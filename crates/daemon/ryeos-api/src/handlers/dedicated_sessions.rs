@@ -7248,6 +7248,16 @@ async fn resolve_approval(
             "hosted execution placement changed while approval delivery was reserved".into(),
         ));
     }
+    // A paused approval is not attached to a worker epoch: its decision is
+    // recorded, never delivered to the request that paused.
+    if let Some(paused) = state
+        .state_store
+        .dedicated_session_approval(&placement_thread_id, &req.approval_id)
+        .map_err(internal)?
+        .filter(|approval| approval.state == "paused")
+    {
+        return record_paused_approval_decision(&state, &ctx, &session, &paused, &req);
+    }
     let approval = state
         .state_store
         .pending_dedicated_session_approvals(&placement_thread_id)
@@ -7670,6 +7680,185 @@ async fn resolve_approval(
         "delivery_state": "settled",
         "delivery": delivery,
     }))
+}
+
+/// Record a person's late decision on a paused approval. It binds the same
+/// request digest, option set and (for a rule whose content is delivered
+/// separately) the review digest the pause recorded, so an accept names what
+/// the approver saw. Nothing reaches any worker here: the request that paused
+/// was already answered with the `expire` reply. A decline just records; an
+/// accept is held, bounded by the pause lifetime and the session, for an
+/// exact re-request in the restored session's first turn, where the restored
+/// run's own launch record decides whether it may be taken.
+fn record_paused_approval_decision(
+    state: &AppState,
+    ctx: &HandlerContext,
+    session: &ryeos_app::state_store::DedicatedSessionRecord,
+    approval: &ryeos_app::runtime_db::DedicatedSessionApprovalRecord,
+    req: &ApprovalResolveRequest,
+) -> Result<Value, HandlerError> {
+    if approval.request_digest != req.request_digest {
+        return Err(HandlerError::BadRequest(
+            "approval request digest does not match the paused authority".into(),
+        ));
+    }
+    if let Some(refusal) = approval_option_set_refusal(approval, &req.option_set_digest) {
+        return Err(refusal);
+    }
+    let pause = state
+        .state_store
+        .dedicated_session_approval_pause(&approval.placement_thread_id, &approval.approval_id)
+        .map_err(internal)?
+        .ok_or_else(|| internal("paused approval has no recorded pause"))?;
+    if req.accept
+        && let Some(refusal) = ryeos_app::dedicated_session_service::check_paused_accept_offer(
+            state,
+            &session.admitted_capsule_hash,
+            &approval.operation_class,
+            &approval.requested_authority,
+        )
+        .map_err(internal)?
+    {
+        return Err(accept_refusal_error(refusal));
+    }
+    let review_digest = paused_review_digest(
+        state,
+        &session.admitted_capsule_hash,
+        approval,
+        &pause,
+        req.accept,
+        req.review_digest.as_deref(),
+    )?;
+    let decision = if req.accept { "accept" } else { "decline" };
+    let chosen =
+        ryeos_app::dedicated_session_service::approval_reply_choice(&approval.replies, decision)
+            .map_err(internal)?;
+    let control = json!({
+        "kind":"paused_approval_decision",
+        "approval_id":approval.approval_id,
+        "request_digest":approval.request_digest,
+        "match_digest":pause.match_digest,
+        "decision":decision,
+        "option_set_digest":approval.option_set_digest,
+        "reply_digest":chosen.reply_digest,
+        "worker_option_label":chosen.worker_option_label,
+        "worker_option_scope":chosen.worker_option_scope,
+        "review_digest":review_digest,
+    });
+    let decision_digest =
+        ryeos_state::objects::canonical_value_digest(&control).map_err(internal)?;
+    if let Err(error) = state
+        .state_store
+        .record_paused_dedicated_session_approval_decision(
+            &approval.placement_thread_id,
+            &approval.approval_id,
+            &approval.request_digest,
+            req.accept,
+            &ctx.fingerprint,
+            &control,
+            &decision_digest,
+        )
+    {
+        if format!("{error:#}").contains("approval_pause_expired") {
+            return Err(HandlerError::Structured {
+                code: "approval_pause_expired".to_owned(),
+                status: 409,
+                body: json!({
+                    "code": "approval_pause_expired",
+                    "error": "this paused approval's pause lifetime passed before the decision was recorded; nothing was granted",
+                }),
+            });
+        }
+        return Err(internal(error));
+    }
+    let operation_id = ryeos_state::objects::canonical_value_digest(&json!({
+        "schema":"ryeos.hosted_approval_paused_decision_fact.v1",
+        "chain_root_id":session.chain_root_id,
+        "placement_thread_id":approval.placement_thread_id,
+        "approval_id":approval.approval_id,
+        "decision_digest":decision_digest,
+    }))
+    .map_err(internal)?;
+    append_root_fact_once(
+        state,
+        session,
+        "hosted_approval.paused_decision_recorded",
+        &operation_id,
+        json!({
+            "schema":1,
+            "origin":"owner_authorized",
+            "chain_root_id":session.chain_root_id,
+            "placement_thread_id":approval.placement_thread_id,
+            "approval_id":approval.approval_id,
+            "request_digest":approval.request_digest,
+            "match_digest":pause.match_digest,
+            "decision_digest":decision_digest,
+            "decision_principal":ctx.fingerprint,
+            "decision":decision,
+            "option_set_digest":approval.option_set_digest,
+            "reply_digest":chosen.reply_digest,
+            "worker_option_label":chosen.worker_option_label,
+            "worker_option_scope":chosen.worker_option_scope,
+            "review_digest":review_digest,
+        }),
+    )?;
+    Ok(json!({
+        "chain_root_id":session.chain_root_id,
+        "placement_thread_id":session.placement_thread_id,
+        "decision": if req.accept { "accepted" } else { "denied" },
+        "delivery_state": "paused_decision_recorded",
+        "approval_state": if req.accept { "decided_paused_accept" } else { "decided_paused_decline" },
+    }))
+}
+
+/// The review digest a late decision on a paused approval binds. A request
+/// whose rule declares no separately delivered content takes none. An accept
+/// of one whose rule does must name exactly the digest the pause recorded,
+/// the newest content delivered when the approval paused; a decline binds
+/// none.
+fn paused_review_digest(
+    state: &AppState,
+    capsule_hash: &str,
+    approval: &ryeos_app::runtime_db::DedicatedSessionApprovalRecord,
+    pause: &ryeos_app::runtime_db::DedicatedSessionApprovalPause,
+    accept: bool,
+    named_review_digest: Option<&str>,
+) -> Result<Option<String>, HandlerError> {
+    let review = ryeos_app::dedicated_session_service::approval_review_content(
+        state,
+        &approval.placement_thread_id,
+        capsule_hash,
+        approval.worker_boot_epoch,
+        &approval.requested_authority,
+    )
+    .map_err(internal)?;
+    if review == ryeos_app::dedicated_session_service::ApprovalReviewContent::NotRequired {
+        if named_review_digest.is_some() {
+            return Err(HandlerError::Structured {
+                code: "approval_review_digest_not_admitted".to_owned(),
+                status: 400,
+                body: json!({
+                    "code": "approval_review_digest_not_admitted",
+                    "error": "this request carries everything reviewable itself; a decision on it names no review digest",
+                }),
+            });
+        }
+        return Ok(None);
+    }
+    if !accept {
+        return Ok(None);
+    }
+    match (pause.review_digest.as_deref(), named_review_digest) {
+        (Some(recorded), Some(named)) if recorded == named => Ok(Some(recorded.to_owned())),
+        (Some(recorded), _) => Err(accept_refusal_error(
+            ryeos_app::dedicated_session_service::AcceptRefusal::ReviewContentMismatch {
+                review_digest: recorded.to_owned(),
+            },
+        )),
+        (None, _) => Err(accept_refusal_error(
+            ryeos_app::dedicated_session_service::AcceptRefusal::ReviewContentNotDelivered,
+        )),
+    }
 }
 
 #[derive(Debug, Deserialize)]

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T02:54:30Z:e39b7b2a3b1fd2ca0d9223a425583201fd4b9bf624dcc462a12f7b3b562ada1e:1tUm/QBxYSkprd9LNKvoFLXH4K4U5Bp67fRrFg9KBjhB3jsnkESo8g8/9SpbAeAfi9fXWOytvrIDz/qXmjIrCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T04:18:54Z:8ebe68965358a147b63c70e52def04d629819145000a81e18016f47125bc9670:GVHIbysbsCdjRULfpynMoZhJ5Bd9AWX/nI2W5lPT2XwCNzY5Bwv7gCCTNd+r6duWsHWsQmzA4wDVAnWbg26YDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core plus the graph workflow bundles.
 schema: 1
 exact_bundles:
@@ -165,6 +165,10 @@ policies:
     minimum_terminal_for: null
   approval_ceiling:
     schema: 2
+    # How long a worker approval nobody decided in time may stay durably
+    # paused for a later decision, in seconds; a worker profile declaring a
+    # longer pause is refused at admission. 0 admits no pause.
+    max_pause_lifetime_seconds: 0
     # Which classes of worker approval request an owner may accept, per host
     # class: read for the host class and isolation mode a run recorded at its
     # own launch. Narrow-only: `allow` still needs the admitted profile to allow

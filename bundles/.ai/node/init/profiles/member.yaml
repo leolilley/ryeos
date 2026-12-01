@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T02:54:30Z:35790dc3ccf20738bfc6e23a351afa0dff92962efac4add03319f957d601482d:o5Xjg2UZdrsYYwG+C8LA00PBg4N+sm/zLmAMV9qKZGJJYIAo1r2PXN5+nkhyABCzQ0Tlc1ZsQNWltVIVDF/ZAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T04:18:54Z:9382091b5dc61e4914b14f8a4e55c9c8a15f18b4d273323924d6456ef08a07fa:u5HVntJ5IhlJbQKl4CX9651d4Djnvv0rbFvOIia+xdbcuKwnuG3qGofjPOTRyICnZxLNNyplpa7tLaiCd/XwDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # The durable node that hosts members: standard's bundles and policy on a
 # hosted container whose floor requires a durable root, with sign-up on. No
 # member class is declared yet, so no key is admitted into one.
@@ -209,6 +209,10 @@ policies:
     minimum_terminal_for: null
   approval_ceiling:
     schema: 2
+    # How long a worker approval nobody decided in time may stay durably
+    # paused for a later decision, in seconds; a worker profile declaring a
+    # longer pause is refused at admission. 0 admits no pause.
+    max_pause_lifetime_seconds: 0
     # Which classes of worker approval request an owner may accept, per host
     # class: read for the host class and isolation mode a run recorded at its
     # own launch. Narrow-only: `allow` still needs the admitted profile to allow

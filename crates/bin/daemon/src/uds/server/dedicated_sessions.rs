@@ -1233,6 +1233,10 @@ pub(super) async fn start(
         subject_contract,
         route_fixed_params,
     } = admitted_session_capsule(state, &request.thread_id, &request.dependency_ref)?;
+    ryeos_app::dedicated_session_service::refuse_pause_lifetime_above_node_ceiling(
+        state,
+        &capsule_hash,
+    )?;
     if continuation != request.continue_from.is_some() {
         bail!(
             "continuation_mode_mismatch: a worker execution admitted as a continuation names its predecessor with continue_from, and no other execution may"

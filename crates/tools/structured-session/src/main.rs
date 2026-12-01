@@ -165,6 +165,13 @@ struct StructuredWorkload {
     ceremony_active: bool,
     bound_session_id: Option<String>,
     held_turn: HeldTurn,
+    /// The turn the bridge ended typed `approval_paused` while the worker may
+    /// still be running it. Until the worker ends that turn itself, its turn
+    /// events are absorbed and no new turn starts.
+    paused_turn: Option<RunningTurn>,
+    /// A person's late accept of a paused approval, deliverable only in the
+    /// first turn after it is armed.
+    paused_accept: Option<PausedAccept>,
     profile: StructuredSessionProfile,
     route_set: String,
     allowed_effect_classes: HashSet<RouteEffectClass>,
@@ -265,6 +272,10 @@ impl HeldTurn {
     }
 }
 
+/// Stable code of a held turn ended because an approval in it expired
+/// undecided under a rule whose expiry pauses: the approval is durably paused
+/// and the worker was sent the rule's `expire` reply.
+const APPROVAL_PAUSED: &str = "approval_paused";
 /// Stable code of a held turn ended because its session was cancelled.
 const TURN_CANCELLED: &str = "turn_cancelled";
 /// Stable code of a held turn ended because its worker failed.
@@ -447,6 +458,25 @@ impl FixedApprovalReplies {
             "expire":entry(&self.expire),
         })
     }
+}
+
+/// A person's late accept of a paused approval, armed for the first turn that
+/// starts after it. Within that turn only, the first server request of the
+/// same method whose match digest equals the paused one (and, for a rule with
+/// separately delivered review content, whose newest content digest equals
+/// what the approver saw) gets the bound accept reply, once. Anything else is
+/// a new approval, and an accept unused when that turn ends lapses.
+#[derive(Clone, Debug)]
+struct PausedAccept {
+    approval_id: String,
+    method: String,
+    match_digest: String,
+    review_digest: Option<String>,
+    reply_digest: String,
+    worker_option_label: String,
+    decision_digest: String,
+    /// The first turn minted after the accept was armed.
+    turn_id: Option<String>,
 }
 
 /// What an approval decision names about the reply it chooses: the option set
@@ -912,7 +942,28 @@ struct ServerRequestRule {
     /// delivered. Absent, the request carries everything reviewable itself.
     #[serde(default)]
     review_content: Option<ReviewContent>,
+    /// What the bridge does when the approval expires undecided.
+    #[serde(default)]
+    on_expiry: ExpiryAction,
+    /// How long a paused approval may wait for a decision.
+    #[serde(default)]
+    pause_lifetime_seconds: Option<u64>,
+    /// The transport fields removed from a request before its re-request
+    /// match digest is taken.
+    #[serde(default)]
+    match_exclude_pointers: Vec<String>,
     display: ValueTemplate,
+}
+
+/// What a rule does when its approval expires undecided. Both send the
+/// rule's `expire` reply, so the worker never waits on RyeOS; `pause` also
+/// keeps the approval durably paused and ends the turn typed.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum ExpiryAction {
+    #[default]
+    ExpireReply,
+    Pause,
 }
 
 /// Where a request's reviewable content is delivered: the newest durable
@@ -1211,6 +1262,7 @@ fn validate_structured_session_profile(profile: &StructuredSessionProfile) -> Re
         if request.reply_http_path.is_some() != http_transport {
             bail!("structured-session reply HTTP path contradicts its transport");
         }
+        validate_expiry_action(request)?;
     }
     if let Some(workload_client) = &profile.workload_client
         && workload_client
@@ -1493,6 +1545,53 @@ fn validate_structured_session_profile(profile: &StructuredSessionProfile) -> Re
 /// `completed_turn_id` are required pointers at the bridge's turn id. A start
 /// edge is admitted only where `start_admitted` holds: on any notification,
 /// and on a route only when that route starts the turn.
+/// A pausing rule can be accepted, declares a bounded pause lifetime, and
+/// excludes only the message id or members under its params from its match;
+/// a rule that does not pause declares neither field.
+fn validate_expiry_action(rule: &ServerRequestRule) -> Result<()> {
+    use ryeos_engine::structured_session_profile::{
+        MAX_MATCH_EXCLUDE_POINTERS, MAX_PAUSE_LIFETIME_SECONDS,
+    };
+    if rule.on_expiry != ExpiryAction::Pause {
+        if rule.pause_lifetime_seconds.is_some() || !rule.match_exclude_pointers.is_empty() {
+            bail!(
+                "structured-session pause_lifetime_seconds and match_exclude_pointers need \
+                 on_expiry `pause`"
+            );
+        }
+        return Ok(());
+    }
+    if rule.deny_only {
+        bail!("a deny-only structured-session server request cannot pause");
+    }
+    if !rule
+        .pause_lifetime_seconds
+        .is_some_and(|seconds| (1..=MAX_PAUSE_LIFETIME_SECONDS).contains(&seconds))
+    {
+        bail!("structured-session on_expiry `pause` needs a bounded pause_lifetime_seconds");
+    }
+    if rule.match_exclude_pointers.len() > MAX_MATCH_EXCLUDE_POINTERS {
+        bail!("structured-session match exclude pointers exceed their bound");
+    }
+    let mut seen = HashSet::new();
+    for pointer in &rule.match_exclude_pointers {
+        let under_params = pointer
+            .strip_prefix("/params/")
+            .is_some_and(|rest| !rest.is_empty() && !rest.split('/').any(str::is_empty));
+        if pointer.len() > 512
+            || pointer.chars().any(char::is_control)
+            || !(pointer == "/id" || under_params)
+            || !seen.insert(pointer.as_str())
+        {
+            bail!(
+                "structured-session match exclude pointer `{pointer}` must be `/id` or name a \
+                 member under `/params/`, once"
+            );
+        }
+    }
+    Ok(())
+}
+
 fn validate_turn_edges(observations: &[ObservationRule], start_admitted: bool) -> Result<()> {
     let bridge_turn_id = |template: Option<&ValueTemplate>| {
         matches!(
@@ -1655,6 +1754,12 @@ enum RefusalClass {
     /// An accept does not name the newest reviewable content delivered for
     /// the request's item, or none was delivered.
     ApprovalReviewContentMismatch,
+    /// A turn-starting route was asked for while the worker is still running
+    /// the turn the bridge ended because its approval paused.
+    PausedTurnStillRunning,
+    /// A late accept was armed while a turn runs, while a paused turn is still
+    /// running, or beside another armed accept.
+    PausedAcceptNotArmable,
 }
 
 impl RefusalClass {
@@ -1673,6 +1778,8 @@ impl RefusalClass {
             Self::AmbiguousNotification => "ambiguous_notification",
             Self::TurnIdNotCurrent => "turn_id_not_current",
             Self::ApprovalReviewContentMismatch => "approval_review_content_mismatch",
+            Self::PausedTurnStillRunning => "paused_turn_still_running",
+            Self::PausedAcceptNotArmable => "paused_accept_not_armable",
         }
     }
 }
@@ -3567,6 +3674,8 @@ impl StructuredWorkload {
             ceremony_active: false,
             bound_session_id: None,
             held_turn: HeldTurn::default(),
+            paused_turn: None,
+            paused_accept: None,
             profile,
             route_set,
             allowed_effect_classes,
@@ -3673,6 +3782,7 @@ impl StructuredWorkload {
                 let workspace = self.route_workspace.clone();
                 self.handle_route(route_id, payload, &workspace, RouteAudience::Runtime)
             }
+            Some("paused_accept") => self.arm_paused_accept(control),
             Some("runtime_recover") => {
                 require_exact_keys(control, &["kind", "upstream_session_id"])?;
                 let upstream_session_id = control
@@ -3851,6 +3961,10 @@ impl StructuredWorkload {
             return Err(anyhow::Error::new(RefusalClass::TurnAlreadyRunning)
                 .context("a turn is already running in this structured session"));
         }
+        if route.turn_start && self.paused_turn.is_some() {
+            return Err(anyhow::Error::new(RefusalClass::PausedTurnStillRunning)
+                .context("the worker is still running the turn whose approval paused"));
+        }
         let expected_binding = prepare_session_binding(
             route.session_binding.as_ref(),
             &self.bound_session_id,
@@ -3901,6 +4015,9 @@ impl StructuredWorkload {
             self.held_turn.hold(turn);
             turn_id
         });
+        if let Some(turn_id) = minted_turn.as_deref() {
+            self.bind_paused_accept(turn_id)?;
+        }
         let response = self.call_raw(method, params, ROUTE_CALL_TIMEOUT);
         self.active_progress_notifications.clear();
         let response = match response {
@@ -4154,9 +4271,23 @@ impl StructuredWorkload {
                 .cloned()
                 .ok_or_else(|| anyhow!("expired server request has no admitted rule"))?;
             let context = template_context(pending.clone(), bridge);
-            let expiry_event = approval_expired_event(&rule, &context, &replies.expire)?;
+            let pausing = rule.on_expiry == ExpiryAction::Pause;
+            let expiry_event = if pausing {
+                let review_digest = rule.review_content.as_ref().and_then(|review| {
+                    review_item(review, &context)
+                        .and_then(|item| self.current_review_digest(review, &item))
+                });
+                approval_paused_event(&rule, &context, &replies, review_digest)?
+            } else {
+                approval_expired_event(&rule, &context, &replies.expire)?
+            };
+            // The worker gets the `expire` reply either way: it never waits on
+            // RyeOS, and nothing is granted by absence.
             self.deliver_server_request_response(&request_id, &rule, &replies.expire.reply)?;
             let event_sequence = self.push_sequenced_event(expiry_event)?;
+            if pausing {
+                self.end_turn_for_pause(&context);
+            }
             self.expired_server_requests
                 .push_back(ExpiredServerRequest {
                     id,
@@ -4490,6 +4621,17 @@ impl StructuredWorkload {
                             format!("approval reply did not evaluate at arrival: {error}"),
                         )
                     })?;
+                if self.paused_bridge_root().is_some() {
+                    // The request belongs to the turn RyeOS already ended
+                    // because an approval in it paused: nothing in that turn
+                    // can be decided any more, so it gets the fail-closed
+                    // `expire` reply at once and is recorded nowhere.
+                    self.deliver_server_request_response(id, &rule, &replies.expire.reply)?;
+                    return Ok(());
+                }
+                if self.deliver_paused_accept(&rule, &context, &replies)? {
+                    return Ok(());
+                }
                 let reply_summary = replies.summary();
                 let option_set_digest = replies.option_set_digest.clone();
                 if self
@@ -4619,6 +4761,12 @@ impl StructuredWorkload {
                     }
                 }
                 let payload = evaluate_template(&rule.payload, &context)?;
+                if self.paused_turn.is_some() {
+                    let observations = evaluate_observations(&rule.observations, &context)?;
+                    if self.absorb_paused_turn_event(&payload, &observations) {
+                        return Ok(());
+                    }
+                }
                 self.check_upstream_turn_id(&payload)?;
                 self.note_review_content(&rule.event_type, &payload)?;
                 let mut observations = evaluate_observations(&rule.observations, &context)?;
@@ -4648,6 +4796,7 @@ impl StructuredWorkload {
                     self.ceremony_active = false;
                 }
                 self.push_event(notification_event(&rule, payload, observations))?;
+                self.settle_paused_accept()?;
                 let unstarted = rule.ends_unstarted_turn
                     && self
                         .held_turn
@@ -4876,6 +5025,9 @@ impl StructuredWorkload {
 
     /// The bridge root templates read now.
     fn bridge_root(&self) -> Value {
+        if let Some(paused) = self.paused_bridge_root() {
+            return paused;
+        }
         self.held_turn
             .current()
             .map_or_else(idle_bridge_root, |turn| turn.bridge_root())
@@ -4959,6 +5111,250 @@ impl StructuredWorkload {
             }
         }
         Ok(())
+    }
+
+    /// End the turn a paused approval arrived in, typed `approval_paused`
+    /// under its minted id. The worker was sent the `expire` reply and may
+    /// still be running that turn: it is kept as the paused turn, whose
+    /// events are absorbed until the worker ends it.
+    fn end_turn_for_pause(&mut self, context: &Value) {
+        let arrived_in = context.pointer("/bridge/turn_id").and_then(Value::as_str);
+        let Some(turn) = self
+            .held_turn
+            .current()
+            .filter(|turn| Some(turn.turn_id.as_str()) == arrived_in)
+        else {
+            return;
+        };
+        if end_held_turn(&self.held_turn, &self.events, APPROVAL_PAUSED) {
+            self.paused_turn = Some(turn);
+        }
+    }
+
+    /// The bridge root while a paused turn is still running in the worker:
+    /// the paused turn's ids, so its events can be told apart.
+    fn paused_bridge_root(&self) -> Option<Value> {
+        if self.held_turn.lock().is_some() {
+            return None;
+        }
+        self.paused_turn.as_ref().map(|turn| {
+            let mut root = json!({"turn":"paused","turn_id":turn.turn_id});
+            if let Some(upstream) = &turn.upstream_turn_id {
+                root["upstream_turn_id"] = Value::String(upstream.clone());
+            }
+            root
+        })
+    }
+
+    /// Absorb one event of the paused turn: RyeOS already ended that turn, so
+    /// nothing of it is forwarded. An end edge naming it releases the paused
+    /// turn. Returns whether the event belonged to the paused turn.
+    fn absorb_paused_turn_event(&mut self, payload: &Value, observations: &[Value]) -> bool {
+        let Some(turn) = self.paused_turn.as_ref() else {
+            return false;
+        };
+        if self.held_turn.lock().is_some() {
+            return false;
+        }
+        let names_turn = |value: Option<&Value>| value.is_some_and(|value| !value.is_null());
+        let edges = observations
+            .iter()
+            .filter(|observation| observation.get("kind").and_then(Value::as_str) == Some("state"))
+            .collect::<Vec<_>>();
+        if !names_turn(payload.get("turn_id"))
+            && !names_turn(payload.get("upstream_turn_id"))
+            && edges.is_empty()
+        {
+            return false;
+        }
+        let ended = edges.iter().any(|edge| {
+            edge.get("next").and_then(Value::as_str) == Some("idle")
+                && edge.get("completed_turn_id").and_then(Value::as_str)
+                    == Some(turn.turn_id.as_str())
+        });
+        if ended {
+            self.paused_turn = None;
+        }
+        true
+    }
+
+    /// Arm a person's late accept of a paused approval for the first turn
+    /// that starts after this. Refused while a turn runs, while the paused
+    /// turn is still running, or beside another armed accept.
+    fn arm_paused_accept(&mut self, control: &Map<String, Value>) -> Result<Value> {
+        require_exact_keys(
+            control,
+            &[
+                "kind",
+                "approval_id",
+                "method",
+                "match_digest",
+                "review_digest",
+                "reply_digest",
+                "worker_option_label",
+                "decision_digest",
+            ],
+        )?;
+        let digest = |key: &str| {
+            control
+                .get(key)
+                .and_then(Value::as_str)
+                .filter(|digest| lillux::valid_hash(digest))
+                .map(str::to_owned)
+                .ok_or_else(|| anyhow!("paused accept has no canonical {key}"))
+        };
+        let text = |key: &str| {
+            control
+                .get(key)
+                .and_then(Value::as_str)
+                .filter(|value| !value.is_empty() && value.len() <= 256)
+                .map(str::to_owned)
+                .ok_or_else(|| anyhow!("paused accept has no bounded {key}"))
+        };
+        let method = text("method")?;
+        let rule = self
+            .profile
+            .server_requests
+            .iter()
+            .find(|rule| rule.method == method)
+            .ok_or_else(|| anyhow!("paused accept names no admitted server-request rule"))?;
+        if rule.on_expiry != ExpiryAction::Pause {
+            bail!("paused accept names a rule that does not pause");
+        }
+        let review_digest = match control.get("review_digest") {
+            None | Some(Value::Null) => None,
+            Some(_) => Some(digest("review_digest")?),
+        };
+        if rule.review_content.is_some() != review_digest.is_some() {
+            bail!("paused accept review digest contradicts its rule");
+        }
+        let worker_option_label = text("worker_option_label")?;
+        validate_worker_option_label(&worker_option_label)?;
+        if self.held_turn.lock().is_some()
+            || self.paused_turn.is_some()
+            || self.paused_accept.is_some()
+        {
+            return Err(
+                anyhow::Error::new(RefusalClass::PausedAcceptNotArmable).context(
+                    "a late accept is armed only while no turn runs and no other accept is armed",
+                ),
+            );
+        }
+        self.paused_accept = Some(PausedAccept {
+            approval_id: text("approval_id")?,
+            method,
+            match_digest: digest("match_digest")?,
+            review_digest,
+            reply_digest: digest("reply_digest")?,
+            worker_option_label,
+            decision_digest: digest("decision_digest")?,
+            turn_id: None,
+        });
+        Ok(json!({"armed":true}))
+    }
+
+    /// Bind an armed accept to the turn just minted, when it is the first turn
+    /// since arming; lapse one bound to an earlier turn.
+    fn bind_paused_accept(&mut self, minted: &str) -> Result<()> {
+        self.settle_paused_accept()?;
+        if let Some(accept) = self.paused_accept.as_mut()
+            && accept.turn_id.is_none()
+        {
+            accept.turn_id = Some(minted.to_owned());
+        }
+        Ok(())
+    }
+
+    /// Lapse an armed accept whose turn has ended, typed, once.
+    fn settle_paused_accept(&mut self) -> Result<()> {
+        let held = self.held_turn.current().map(|turn| turn.turn_id);
+        let lapsed = self.paused_accept.as_ref().is_some_and(|accept| {
+            accept
+                .turn_id
+                .as_ref()
+                .is_some_and(|turn| held.as_ref() != Some(turn))
+        });
+        if !lapsed {
+            return Ok(());
+        }
+        let accept = self
+            .paused_accept
+            .take()
+            .ok_or_else(|| anyhow!("armed accept disappeared"))?;
+        self.push_event(json!({
+            "event_type":"approval.paused_accept_lapsed",
+            "payload":{
+                "approval_id":accept.approval_id,
+                "decision_digest":accept.decision_digest,
+                "turn_id":accept.turn_id,
+            }
+        }))
+    }
+
+    /// Deliver an armed late accept to a request that exactly re-asks the
+    /// paused one, in the accept's turn: same method, same match digest, the
+    /// newest review content equal to what the approver saw, an accept the
+    /// rule still allows for this request, and an accept reply whose digest
+    /// and label are the ones bound. The accept is consumed before the reply
+    /// is sent, so it is delivered at most once. Returns whether it was.
+    fn deliver_paused_accept(
+        &mut self,
+        rule: &ServerRequestRule,
+        context: &Value,
+        replies: &FixedApprovalReplies,
+    ) -> Result<bool> {
+        self.settle_paused_accept()?;
+        let Some(accept) = self.paused_accept.as_ref() else {
+            return Ok(false);
+        };
+        let held = self.held_turn.current().map(|turn| turn.turn_id);
+        let message = context
+            .get("message")
+            .ok_or_else(|| anyhow!("re-request context has no message"))?;
+        let match_digest = request_match_digest(rule, message)?;
+        let review_matches = match &rule.review_content {
+            None => accept.review_digest.is_none(),
+            Some(review) => {
+                let current = review_item(review, context)
+                    .and_then(|item| self.current_review_digest(review, &item));
+                current.is_some() && current == accept.review_digest
+            }
+        };
+        let exact = accept.turn_id.is_some()
+            && accept.turn_id == held
+            && accept.method == rule.method
+            && accept.match_digest == match_digest
+            && review_matches
+            && approval_accept_allowed(rule, context)
+            && replies.accept.reply_digest == accept.reply_digest
+            && replies.accept.worker_option_label == accept.worker_option_label;
+        if !exact {
+            return Ok(false);
+        }
+        let accept = self
+            .paused_accept
+            .take()
+            .ok_or_else(|| anyhow!("armed accept disappeared"))?;
+        let request_id = message
+            .get("id")
+            .cloned()
+            .ok_or_else(|| anyhow!("re-request has no id"))?;
+        self.deliver_server_request_response(&request_id, rule, &replies.accept.reply)?;
+        self.push_event(json!({
+            "event_type":"approval.paused_accept_delivered",
+            "payload":{
+                "approval_id":accept.approval_id,
+                "decision_digest":accept.decision_digest,
+                "request_id":request_id,
+                "request_digest":ryeos_state::objects::canonical_value_digest(message)?,
+                "match_digest":match_digest,
+                "review_digest":accept.review_digest,
+                "reply_digest":accept.reply_digest,
+                "worker_option_label":accept.worker_option_label,
+                "turn_id":accept.turn_id,
+            }
+        }))?;
+        Ok(true)
     }
 
     /// End the held turn typed because the session failed while it ran.
@@ -5220,6 +5616,52 @@ fn approval_expired_event(
             "worker_option_scope":expire.worker_option_scope.as_str()
         }
     }))
+}
+
+/// The event a pausing rule's expiry records: the expiry's own fields, the
+/// option set and the match digest a later accept is bound to, the newest
+/// reviewable content digest when the rule delivers it separately, and the
+/// rule's declared pause lifetime. Only digests and labels leave the bridge.
+fn approval_paused_event(
+    rule: &ServerRequestRule,
+    context: &Value,
+    replies: &FixedApprovalReplies,
+    review_digest: Option<String>,
+) -> Result<Value> {
+    let message = context
+        .get("message")
+        .ok_or_else(|| anyhow!("approval pause context has no pending message"))?;
+    let mut event = approval_expired_event(rule, context, &replies.expire)?;
+    event["event_type"] = json!("approval.paused");
+    let payload = event["payload"]
+        .as_object_mut()
+        .ok_or_else(|| anyhow!("approval pause payload is not an object"))?;
+    payload.insert(
+        "match_digest".to_owned(),
+        json!(request_match_digest(rule, message)?),
+    );
+    payload.insert(
+        "option_set_digest".to_owned(),
+        json!(replies.option_set_digest),
+    );
+    payload.insert("review_digest".to_owned(), json!(review_digest));
+    payload.insert(
+        "pause_lifetime_seconds".to_owned(),
+        json!(rule.pause_lifetime_seconds),
+    );
+    payload.insert("method".to_owned(), json!(rule.method));
+    Ok(event)
+}
+
+/// The digest a re-request must match to receive a late accept: the whole
+/// request with only the rule's declared transport fields removed.
+fn request_match_digest(rule: &ServerRequestRule, message: &Value) -> Result<String> {
+    ryeos_state::objects::canonical_value_digest(
+        &ryeos_engine::structured_session_profile::request_match_value(
+            message,
+            &rule.match_exclude_pointers,
+        ),
+    )
 }
 
 fn require_successful_internal_route(result: &Value, stage: &str) -> Result<()> {
@@ -10797,5 +11239,417 @@ server.serve_forever()
         close_session_turn(&fixture.workload.held_turn, &fixture.events, &Ok(()));
         assert_eq!(fixture.events_of("turn.failed").len(), 3);
         fixture.finish();
+    }
+
+    /// The approval method of the pause fixture.
+    const PAUSE_METHOD: &str = "item/approve";
+
+    /// The turn profile with one acceptable server-request rule that pauses
+    /// at expiry, excluding the JSON-RPC id and the per-turn item, turn and
+    /// timestamp fields from its re-request match. Its stand-in worker answers
+    /// every route call in order and logs every line it is sent to `wire`.
+    fn pause_profile(wire: &std::path::Path) -> StructuredSessionProfile {
+        let script = format!(
+            r#"n=0; while IFS= read -r line; do printf '%s\n' "$line" >> '{}'; case "$line" in *'"method"'*) n=$((n+1)); printf '{{"id":%d,"result":{{}}}}\n' "$n";; esac; done"#,
+            wire.display()
+        );
+        let mut profile = turn_profile_value(&script);
+        let reply = |decision: &str| {
+            json!({
+                "reply":{"op":"literal","value":{"decision":decision}},
+                "worker_option_label":decision,
+                "worker_option_scope":"once"
+            })
+        };
+        profile["server_requests"] = json!([{
+            "method":PAUSE_METHOD,
+            "schema":"any.json",
+            "operation_class":"command_execution",
+            "correlation":{
+                "upstream_session_pointer":"/message/params/threadId",
+                "operation_pointer":"/bridge/turn_id"
+            },
+            "responses":{
+                "accept":reply("accept"),
+                "decline":reply("decline"),
+                "expire":reply("decline")
+            },
+            "deny_only":false,
+            "permission_delta_fields":[],
+            "required_review_fields":["/message/params/command"],
+            "on_expiry":"pause",
+            "pause_lifetime_seconds":3600,
+            "match_exclude_pointers":["/id","/params/itemId","/params/startedAtMs","/params/turnId"],
+            "display":{"op":"literal","value":{}}
+        }]);
+        let profile: StructuredSessionProfile = serde_json::from_value(profile).unwrap();
+        validate_structured_session_profile(&profile).unwrap();
+        profile
+    }
+
+    /// A bridge over the pause profile, bound to `thread-one`, and the file
+    /// its worker logs every line it is sent to.
+    struct PauseFixture {
+        turns: TurnFixture,
+        wire: std::path::PathBuf,
+        _wire_root: tempfile::TempDir,
+    }
+
+    impl PauseFixture {
+        fn start() -> Self {
+            let wire_root = tempfile::tempdir().unwrap();
+            let wire = wire_root.path().join("wire");
+            let mut turns = TurnFixture::start(
+                pause_profile(&wire),
+                HashMap::from([("any.json".to_owned(), json!({"type":"object"}))]),
+            );
+            turns.workload.bound_session_id = Some("thread-one".to_owned());
+            Self {
+                turns,
+                wire,
+                _wire_root: wire_root,
+            }
+        }
+
+        fn request(id: &str, turn: &str, item: &str, command: &str) -> Value {
+            json!({
+                "id":id,
+                "method":PAUSE_METHOD,
+                "params":{
+                    "threadId":"thread-one",
+                    "turnId":turn,
+                    "itemId":item,
+                    "startedAtMs":id.len(),
+                    "command":command
+                }
+            })
+        }
+
+        /// Ask, then let the request expire undecided.
+        fn ask_and_pause(&mut self, request: Value) {
+            self.turns.workload.route(request).unwrap();
+            for pending in self.turns.workload.server_requests.values_mut() {
+                pending.expires_at = MonotonicDeadline::after(Duration::ZERO);
+            }
+            self.turns.workload.expire_server_requests().unwrap();
+        }
+
+        /// The worker ends the turn the pause ended for RyeOS.
+        fn end_worker_turn(&mut self, wire_turn: &str) {
+            self.turns
+                .workload
+                .route(json!({"method":"turn/completed","params":{"turn":{"id":wire_turn}}}))
+                .unwrap();
+        }
+
+        /// The control arming a late accept of the paused request.
+        fn arm(&mut self) -> Result<Value> {
+            let paused = self.turns.events_of("approval.paused").remove(0);
+            let accept_digest =
+                ryeos_state::objects::canonical_value_digest(&json!({"decision":"accept"}))
+                    .unwrap();
+            self.turns.workload.handle_control(json!({
+                "kind":"paused_accept",
+                "approval_id":"approval-paused",
+                "method":PAUSE_METHOD,
+                "match_digest":paused["payload"]["match_digest"],
+                "review_digest":null,
+                "reply_digest":accept_digest,
+                "worker_option_label":"accept",
+                "decision_digest":"d".repeat(64),
+            }))
+        }
+
+        /// Wait for the worker to log a line equal to `expected`.
+        fn wire_carries(&self, expected: &Value) -> bool {
+            let deadline = MonotonicDeadline::after(Duration::from_secs(2));
+            loop {
+                let carried = std::fs::read_to_string(&self.wire)
+                    .unwrap_or_default()
+                    .lines()
+                    .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+                    .any(|line| &line == expected);
+                if carried || deadline.has_elapsed() {
+                    return carried;
+                }
+                lillux::time::sleep(Duration::from_millis(5));
+            }
+        }
+    }
+
+    #[test]
+    fn a_paused_approval_sends_the_expire_reply_and_ends_the_turn_typed() {
+        let mut fixture = PauseFixture::start();
+        fixture.turns.start_turn().unwrap();
+        let minted = fixture.turns.held_turn().unwrap();
+        fixture.ask_and_pause(PauseFixture::request("req-1", "wire-1", "item-1", "ls"));
+
+        // The worker got the `expire` reply: it never waits on RyeOS.
+        assert!(fixture.wire_carries(&json!({"id":"req-1","result":{"decision":"decline"}})));
+        assert!(fixture.turns.events_of("approval.expired").is_empty());
+        let paused = fixture.turns.events_of("approval.paused");
+        assert_eq!(paused.len(), 1);
+        let payload = &paused[0]["payload"];
+        let rule = fixture.turns.workload.profile.server_requests[0].clone();
+        let message = PauseFixture::request("req-1", "wire-1", "item-1", "ls");
+        assert_eq!(
+            payload["match_digest"],
+            request_match_digest(&rule, &message).unwrap()
+        );
+        assert_eq!(
+            payload["request_digest"],
+            ryeos_state::objects::canonical_value_digest(&message).unwrap()
+        );
+        assert_eq!(
+            payload["option_set_digest"],
+            FixedApprovalReplies::at_arrival(&rule, &json!({"message":{}}))
+                .unwrap()
+                .option_set_digest
+        );
+        assert_eq!(payload["review_digest"], Value::Null);
+        assert_eq!(payload["pause_lifetime_seconds"], 3600);
+        assert_eq!(payload["operation_id"], minted.as_str());
+
+        // The turn ended typed under its minted id, with its end edge.
+        let failed = fixture.turns.events_of("turn.failed");
+        assert_eq!(failed.len(), 1);
+        assert_eq!(failed[0]["payload"]["turn_id"], minted.as_str());
+        assert_eq!(failed[0]["payload"]["code"], APPROVAL_PAUSED);
+        assert_eq!(
+            failed[0]["session_observations"][0]["completed_turn_id"],
+            minted.as_str()
+        );
+        assert!(fixture.turns.held_turn().is_none());
+
+        // While the worker still runs that turn no new turn starts, and its
+        // events are absorbed; a request in it gets the `expire` reply and
+        // is recorded nowhere.
+        let refused = fixture.turns.start_turn().unwrap_err();
+        assert_eq!(refusal_class(&refused), "paused_turn_still_running");
+        fixture
+            .turns
+            .workload
+            .route(PauseFixture::request("req-late", "wire-1", "item-2", "ls"))
+            .unwrap();
+        assert!(fixture.wire_carries(&json!({"id":"req-late","result":{"decision":"decline"}})));
+        assert_eq!(fixture.turns.events_of("approval.requested").len(), 1);
+        fixture.end_worker_turn("wire-1");
+        assert!(fixture.turns.events_of("turn.completed").is_empty());
+        assert!(fixture.turns.workload.paused_turn.is_none());
+        fixture.turns.start_turn().unwrap();
+        fixture.turns.finish();
+    }
+
+    #[test]
+    fn the_match_digest_excludes_only_the_declared_transport_fields() {
+        let wire = tempfile::tempdir().unwrap();
+        let rule = pause_profile(&wire.path().join("wire"))
+            .server_requests
+            .remove(0);
+        let original = PauseFixture::request("req-1", "wire-1", "item-1", "ls");
+        let digest = |message: &Value| request_match_digest(&rule, message).unwrap();
+        // Every excluded transport field may change.
+        assert_eq!(
+            digest(&original),
+            digest(&PauseFixture::request("req-2", "wire-2", "item-9", "ls"))
+        );
+        // Anything else is part of the match: the body, the thread, the
+        // method, and a field the rule did not list, even a new one.
+        let mut changed = Vec::new();
+        changed.push(PauseFixture::request(
+            "req-1", "wire-1", "item-1", "rm -rf /",
+        ));
+        let mut other_thread = original.clone();
+        other_thread["params"]["threadId"] = json!("thread-two");
+        changed.push(other_thread);
+        let mut other_method = original.clone();
+        other_method["method"] = json!("item/other");
+        changed.push(other_method);
+        let mut added = original.clone();
+        added["params"]["cwd"] = json!("/");
+        changed.push(added);
+        for message in changed {
+            assert_ne!(digest(&original), digest(&message), "{message}");
+        }
+        // The match is over the whole request with only those fields removed.
+        let mut stripped = original.clone();
+        stripped.as_object_mut().unwrap().remove("id");
+        for field in ["itemId", "startedAtMs", "turnId"] {
+            stripped["params"].as_object_mut().unwrap().remove(field);
+        }
+        assert_eq!(
+            digest(&original),
+            ryeos_state::objects::canonical_value_digest(&stripped).unwrap()
+        );
+        // Excluding the method or the whole body is never admitted.
+        let admitted = |excludes: Value| {
+            let profile: StructuredSessionProfile =
+                serde_json::from_value(pause_profile_value_with_excludes(excludes)).unwrap();
+            validate_structured_session_profile(&profile)
+        };
+        admitted(json!(["/id", "/params/turnId"])).unwrap();
+        for refused in [
+            json!(["/method"]),
+            json!(["/params"]),
+            json!(["/params/"]),
+            json!([""]),
+            json!(["/id", "/id"]),
+        ] {
+            assert!(admitted(refused.clone()).is_err(), "{refused}");
+        }
+    }
+
+    /// The pause profile's value with its rule's exclude list replaced.
+    fn pause_profile_value_with_excludes(excludes: Value) -> Value {
+        let mut value = turn_profile_value("true");
+        let mut rule = json!({
+            "method":PAUSE_METHOD,
+            "schema":"any.json",
+            "operation_class":"command_execution",
+            "correlation":{
+                "upstream_session_pointer":"/message/params/threadId",
+                "operation_pointer":"/bridge/turn_id"
+            },
+            "responses":{
+                "accept":{"reply":{"op":"literal","value":{}},"worker_option_label":"accept","worker_option_scope":"once"},
+                "decline":{"reply":{"op":"literal","value":{}},"worker_option_label":"decline","worker_option_scope":"once"},
+                "expire":{"reply":{"op":"literal","value":{}},"worker_option_label":"decline","worker_option_scope":"once"}
+            },
+            "deny_only":false,
+            "permission_delta_fields":[],
+            "on_expiry":"pause",
+            "pause_lifetime_seconds":3600,
+            "display":{"op":"literal","value":{}}
+        });
+        rule["match_exclude_pointers"] = excludes;
+        value["server_requests"] = json!([rule]);
+        value
+    }
+
+    #[test]
+    fn only_the_id_changed_is_delivered() {
+        let mut fixture = PauseFixture::start();
+        fixture.turns.start_turn().unwrap();
+        fixture.ask_and_pause(PauseFixture::request("req-1", "wire-1", "item-1", "ls"));
+        fixture.end_worker_turn("wire-1");
+        assert_eq!(fixture.arm().unwrap(), json!({"armed":true}));
+        // Arming twice is refused: one accept, once.
+        let refused = fixture.arm().unwrap_err();
+        assert_eq!(refusal_class(&refused), "paused_accept_not_armable");
+
+        fixture.turns.start_turn().unwrap();
+        let restored_turn = fixture.turns.held_turn().unwrap();
+        // The worker asks again: a new id, a new turn and item, same body.
+        fixture
+            .turns
+            .workload
+            .route(PauseFixture::request("req-2", "wire-2", "item-7", "ls"))
+            .unwrap();
+        assert!(fixture.wire_carries(&json!({"id":"req-2","result":{"decision":"accept"}})));
+        assert!(fixture.turns.workload.server_requests.is_empty());
+        assert_eq!(fixture.turns.events_of("approval.requested").len(), 1);
+        let delivered = fixture.turns.events_of("approval.paused_accept_delivered");
+        assert_eq!(delivered.len(), 1);
+        assert_eq!(delivered[0]["payload"]["approval_id"], "approval-paused");
+        assert_eq!(delivered[0]["payload"]["decision_digest"], "d".repeat(64));
+        assert_eq!(delivered[0]["payload"]["turn_id"], restored_turn.as_str());
+        assert!(fixture.turns.workload.paused_accept.is_none());
+        fixture.turns.finish();
+    }
+
+    #[test]
+    fn one_body_field_changed_is_a_new_approval() {
+        let mut fixture = PauseFixture::start();
+        fixture.turns.start_turn().unwrap();
+        fixture.ask_and_pause(PauseFixture::request("req-1", "wire-1", "item-1", "ls"));
+        fixture.end_worker_turn("wire-1");
+        fixture.arm().unwrap();
+        fixture.turns.start_turn().unwrap();
+        fixture
+            .turns
+            .workload
+            .route(PauseFixture::request("req-2", "wire-2", "item-1", "ls -a"))
+            .unwrap();
+        let requested = fixture.turns.events_of("approval.requested");
+        assert_eq!(requested.len(), 2);
+        assert_eq!(requested[1]["payload"]["request_id"], "req-2");
+        assert!(
+            fixture
+                .turns
+                .events_of("approval.paused_accept_delivered")
+                .is_empty()
+        );
+        assert!(
+            fixture
+                .turns
+                .workload
+                .server_requests
+                .contains_key(&canonical_id(&json!("req-2")).unwrap())
+        );
+        // The accept is still armed for an exact re-request in this turn.
+        assert!(fixture.turns.workload.paused_accept.is_some());
+        fixture.turns.finish();
+    }
+
+    #[test]
+    fn a_second_matching_re_request_is_a_new_approval() {
+        let mut fixture = PauseFixture::start();
+        fixture.turns.start_turn().unwrap();
+        fixture.ask_and_pause(PauseFixture::request("req-1", "wire-1", "item-1", "ls"));
+        fixture.end_worker_turn("wire-1");
+        fixture.arm().unwrap();
+        fixture.turns.start_turn().unwrap();
+        for id in ["req-2", "req-3"] {
+            fixture
+                .turns
+                .workload
+                .route(PauseFixture::request(id, "wire-2", "item-7", "ls"))
+                .unwrap();
+        }
+        assert!(fixture.wire_carries(&json!({"id":"req-2","result":{"decision":"accept"}})));
+        assert_eq!(
+            fixture
+                .turns
+                .events_of("approval.paused_accept_delivered")
+                .len(),
+            1
+        );
+        let requested = fixture.turns.events_of("approval.requested");
+        assert_eq!(requested.len(), 2);
+        assert_eq!(requested[1]["payload"]["request_id"], "req-3");
+        fixture.turns.finish();
+    }
+
+    #[test]
+    fn a_re_ask_after_the_first_turn_finds_the_accept_lapsed() {
+        let mut fixture = PauseFixture::start();
+        fixture.turns.start_turn().unwrap();
+        fixture.ask_and_pause(PauseFixture::request("req-1", "wire-1", "item-1", "ls"));
+        fixture.end_worker_turn("wire-1");
+        fixture.arm().unwrap();
+        // The first restored turn ends without the worker asking again.
+        fixture.turns.start_turn().unwrap();
+        let first = fixture.turns.held_turn().unwrap();
+        fixture.end_worker_turn("wire-2");
+        let lapsed = fixture.turns.events_of("approval.paused_accept_lapsed");
+        assert_eq!(lapsed.len(), 1);
+        assert_eq!(lapsed[0]["payload"]["approval_id"], "approval-paused");
+        assert_eq!(lapsed[0]["payload"]["turn_id"], first.as_str());
+        assert!(fixture.turns.workload.paused_accept.is_none());
+        // A later turn's exact re-ask is a new approval.
+        fixture.turns.start_turn().unwrap();
+        fixture
+            .turns
+            .workload
+            .route(PauseFixture::request("req-2", "wire-3", "item-7", "ls"))
+            .unwrap();
+        assert!(
+            fixture
+                .turns
+                .events_of("approval.paused_accept_delivered")
+                .is_empty()
+        );
+        assert_eq!(fixture.turns.events_of("approval.requested").len(), 2);
+        fixture.turns.finish();
     }
 }

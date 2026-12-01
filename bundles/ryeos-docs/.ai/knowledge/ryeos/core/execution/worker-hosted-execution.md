@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T03:06:24Z:cec68ecfc6924ae3c0ecfec3dcc001a43fa91d3276a34ff3ebe89785ab2cc159:TDAmRsDC2dinSp+ZAgivww/0W9Euqek1k8I06goCUr8mje/aYLu5KNEg5rb5ZDFfeIdA0OAjug4Y1pbtQT+xDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T04:18:54Z:80390aba8967bfc014cc7d13bf5ac89fd2555390ce0b6f347f3a91e62f4bbe59:D6o0hRhyj44XWv+xqdl8w1pD7i6Lp/rler58mt7AfadHtIxC7qQYqI7LP1LvOhWuCUQv179usxkrlnSpJzrRAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/core/execution"
 name: "worker-hosted-execution"
@@ -960,6 +960,58 @@ when the content was delivered. Codex's file-change rule reviews the newest
 `item.file_change_patch_updated` event for its item, whose payload carries the
 patch's changes up to 256 KiB; a larger patch is delivered as null, so it
 cannot be accepted, only declined.
+
+A rule may declare what happens when its approval expires undecided:
+`on_expiry: expire_reply` (the default) or `pause`. Both send the worker the
+rule's `expire` reply, so the worker never waits on RyeOS and absence never
+becomes permission. With `pause` the rule declares `pause_lifetime_seconds`
+(at most 30 days) and may list `match_exclude_pointers`, the transport fields
+of the request (`/id`, or members under `/params/`) that a later re-request may
+change; a deny-only rule cannot pause. The bridge records `approval.paused` with
+the request digest, the option set, the review digest (for a rule with
+`review_content`) and a match digest: the canonical digest of the whole request
+with only those fields removed. The list excludes, never includes, so a
+forgotten field narrows the match. The turn ends typed `turn.failed` with code
+`approval_paused` under its minted id; until the worker ends that turn itself,
+its turn events are absorbed, a request in it gets the `expire` reply and is
+recorded nowhere, and a turn start is refused as `paused_turn_still_running`.
+
+The daemon moves the pending approval to `paused`, with its pause deadline
+counted from the approval's own recorded expiry plus the rule's lifetime,
+lowered to the node's ceiling, and appends the root fact
+`hosted_approval.paused` beside `hosted_session.approval_expired`. A decision
+already reserved when the request expired ends `expired` as before. A paused
+approval is not attached to a worker epoch, so a worker epoch fence does not
+retire it, and it survives a daemon restart; the restart pass only ends pauses
+whose deadline has passed. It ends `expired_paused` when its deadline passes or
+at once when its session ends. The node's `approval_ceiling` policy carries
+`max_pause_lifetime_seconds`; a session whose admitted profile declares a longer
+pause is refused at admission as `pause_lifetime_above_node_ceiling`. The
+shipped `standard` and `development` profiles set it to 86400; every other
+shipped profile sets 0, which admits no pausing rule.
+
+A decision on a paused approval is recorded, never delivered to the request
+that paused: it binds the same request digest and option set, and an accept of
+a rule with `review_content` must name exactly the review digest the pause
+recorded. A decline moves it to `decided_paused_decline`. An accept must be
+offered by the worker and allowed by the profile's rule; it moves the approval
+to `decided_paused_accept`, still bounded by the pause deadline and the
+session, and appends `hosted_approval.paused_decision_recorded`. A decision
+after the deadline is refused as `approval_pause_expired` (409) and the
+approval ends `expired_paused`. A recorded accept is judged on the restored
+run's own fresh launch record, never on the run that paused: if the restored
+run does not record an enforced host class the ceiling allows, the accept is
+refused with the usual accept refusal and the approval ends `expired_paused`.
+An allowed accept arms the restored bridge for its first turn only: the first
+request of the same method whose match digest equals the paused one, whose
+newest review content digest equals what the approver saw, and whose accept
+reply has the bound digest and label gets that accept reply, once, recorded as
+`approval.paused_accept_delivered` under the decision's digest. Any other
+request, a second matching one, or one in a later turn is a new approval; an
+accept unused when that turn ends lapses as `approval.paused_accept_lapsed`.
+Restoring a dormant session and starting its first turn with the decision as a
+typed RyeOS input is not built yet, so a recorded late accept is not delivered
+today.
 
 Worker facts are `worker_asserted` or `upstream_reported`, not proof of success.
 Reserved I/O boundaries are `daemon_reserved_io`; observed responses are

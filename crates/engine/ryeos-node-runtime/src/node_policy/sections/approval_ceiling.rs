@@ -13,6 +13,11 @@
 //! Shipped profiles list allow only under host classes whose isolation mode is
 //! `enforce`.
 //!
+//! The same section caps how long a worker approval nobody decided in time
+//! may stay durably paused for a later decision: a profile whose rule
+//! declares a longer pause lifetime is refused at admission, and 0 admits no
+//! pausing rule at all.
+//!
 //! The section has no daemon fallback: registration makes it a required member
 //! of every complete node-policy generation, read at accept time.
 
@@ -35,6 +40,10 @@ pub const MAX_APPROVAL_CEILING_HOST_CLASSES: usize = 32;
 pub const MAX_APPROVAL_CEILING_CLASSES: usize = 128;
 /// Longest operation class name, the same bound a worker's request carries.
 pub const MAX_OPERATION_CLASS_BYTES: usize = 256;
+/// Longest pause ceiling a node may set, the same bound the profile compiler
+/// puts on a rule's declared pause lifetime.
+pub const MAX_PAUSE_LIFETIME_CEILING_SECONDS: u64 =
+    ryeos_engine::structured_session_profile::MAX_PAUSE_LIFETIME_SECONDS;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -52,12 +61,21 @@ pub struct ApprovalCeilingPolicy {
     /// Host class to `operation_class` (the profile's own strings) to what
     /// this node allows for a run recorded under that host class.
     pub host_classes: BTreeMap<String, BTreeMap<String, ApprovalClassRule>>,
+    /// Longest pause lifetime, in seconds, a worker profile's rule may
+    /// declare for an approval that expires undecided. 0 admits no pause.
+    pub max_pause_lifetime_seconds: u64,
 }
 
 impl ApprovalCeilingPolicy {
     pub fn validate(&self) -> anyhow::Result<()> {
         if self.schema != POLICY_SCHEMA {
             bail!("node approval_ceiling policy schema is not current");
+        }
+        if self.max_pause_lifetime_seconds > MAX_PAUSE_LIFETIME_CEILING_SECONDS {
+            bail!(
+                "node approval_ceiling max_pause_lifetime_seconds exceeds \
+                 {MAX_PAUSE_LIFETIME_CEILING_SECONDS}"
+            );
         }
         if self.host_classes.len() > MAX_APPROVAL_CEILING_HOST_CLASSES {
             bail!(
@@ -108,7 +126,8 @@ impl ApprovalCeilingPolicy {
                 == Some(&ApprovalClassRule::Allow)
     }
 
-    /// A policy that lists no host class, so no accept is allowed. Builds
+    /// A policy that lists no host class and admits no pause, so no accept is
+    /// allowed and nothing pauses. Builds
     /// exact test snapshots only; a node's policy always comes from its signed
     /// generation.
     #[cfg(any(test, feature = "test-support"))]
@@ -116,6 +135,7 @@ impl ApprovalCeilingPolicy {
         Self {
             schema: POLICY_SCHEMA,
             host_classes: BTreeMap::new(),
+            max_pause_lifetime_seconds: 0,
         }
     }
 }
@@ -171,7 +191,8 @@ mod tests {
 
     #[test]
     fn a_body_listing_no_host_class_allows_nothing() {
-        let policy = policy(json!({"schema": 2, "host_classes": {}}));
+        let policy =
+            policy(json!({"schema": 2, "max_pause_lifetime_seconds": 0, "host_classes": {}}));
         assert_eq!(policy, ApprovalCeilingPolicy::as_shipped());
         for class in ["file_change", "command_execution"] {
             assert!(!policy.allows("local", IsolationMode::Enforce, class));
@@ -180,10 +201,12 @@ mod tests {
 
     #[test]
     fn each_host_class_narrows_on_its_own() {
-        let policy = policy(json!({"schema": 2, "host_classes": {
-            "local": {"file_change": "allow", "command_execution": "refuse"},
-            "local_unconfined": {"command_execution": "allow"},
-        }}));
+        let policy = policy(
+            json!({"schema": 2, "max_pause_lifetime_seconds": 0, "host_classes": {
+                "local": {"file_change": "allow", "command_execution": "refuse"},
+                "local_unconfined": {"command_execution": "allow"},
+            }}),
+        );
         assert!(policy.allows("local", IsolationMode::Enforce, "file_change"));
         assert!(
             !policy.allows("local", IsolationMode::Enforce, "command_execution"),
@@ -206,9 +229,11 @@ mod tests {
 
     #[test]
     fn an_unlisted_host_class_refuses_every_class() {
-        let policy = policy(json!({"schema": 2, "host_classes": {
-            "local": {"file_change": "allow", "command_execution": "allow"},
-        }}));
+        let policy = policy(
+            json!({"schema": 2, "max_pause_lifetime_seconds": 0, "host_classes": {
+                "local": {"file_change": "allow", "command_execution": "allow"},
+            }}),
+        );
         for class in ["file_change", "command_execution", "additional_permissions"] {
             assert!(!policy.allows("hosted", IsolationMode::Enforce, class));
         }
@@ -216,9 +241,11 @@ mod tests {
 
     #[test]
     fn a_run_whose_isolation_mode_is_not_enforce_is_refused_even_where_allowed() {
-        let policy = policy(json!({"schema": 2, "host_classes": {
-            "local": {"file_change": "allow", "command_execution": "allow"},
-        }}));
+        let policy = policy(
+            json!({"schema": 2, "max_pause_lifetime_seconds": 0, "host_classes": {
+                "local": {"file_change": "allow", "command_execution": "allow"},
+            }}),
+        );
         for class in ["file_change", "command_execution"] {
             assert!(policy.allows("local", IsolationMode::Enforce, class));
             assert!(!policy.allows("local", IsolationMode::Disabled, class));
@@ -242,18 +269,39 @@ mod tests {
             json!({"host_classes": {}}),
             json!({"schema": 2}),
             json!({"schema": 3, "host_classes": {}}),
-            json!({"schema": 2, "host_classes": {}, "default_widening": "auto"}),
-            json!({"schema": 2, "host_classes": {"local": {"file_change": "sometimes"}}}),
-            json!({"schema": 2, "host_classes": {"local": ["file_change"]}}),
-            json!({"schema": 2, "host_classes": {"local": {"": "allow"}}}),
-            json!({"schema": 2, "host_classes": {"local": {"x".repeat(257): "allow"}}}),
-            json!({"schema": 2, "host_classes": {"local": {"file\nchange": "allow"}}}),
-            json!({"schema": 2, "host_classes": {"": {"file_change": "allow"}}}),
-            json!({"schema": 2, "host_classes": {"Local": {"file_change": "allow"}}}),
-            json!({"schema": 2, "host_classes": {"local class": {}}}),
+            json!({"schema": 2, "max_pause_lifetime_seconds": 0, "host_classes": {}, "default_widening": "auto"}),
+            json!({"schema": 2, "max_pause_lifetime_seconds": 0, "host_classes": {"local": {"file_change": "sometimes"}}}),
+            json!({"schema": 2, "max_pause_lifetime_seconds": 0, "host_classes": {"local": ["file_change"]}}),
+            json!({"schema": 2, "max_pause_lifetime_seconds": 0, "host_classes": {"local": {"": "allow"}}}),
+            json!({"schema": 2, "max_pause_lifetime_seconds": 0, "host_classes": {"local": {"x".repeat(257): "allow"}}}),
+            json!({"schema": 2, "max_pause_lifetime_seconds": 0, "host_classes": {"local": {"file\nchange": "allow"}}}),
+            json!({"schema": 2, "max_pause_lifetime_seconds": 0, "host_classes": {"": {"file_change": "allow"}}}),
+            json!({"schema": 2, "max_pause_lifetime_seconds": 0, "host_classes": {"Local": {"file_change": "allow"}}}),
+            json!({"schema": 2, "max_pause_lifetime_seconds": 0, "host_classes": {"local class": {}}}),
         ] {
             assert!(parse(body.clone()).is_err(), "{body}");
         }
+    }
+
+    #[test]
+    fn the_pause_ceiling_is_required_and_bounded() {
+        let policy = policy(json!({"schema": 2, "max_pause_lifetime_seconds": 86400,
+            "host_classes": {}}));
+        assert_eq!(policy.max_pause_lifetime_seconds, 86400);
+        for body in [
+            json!({"schema": 2, "host_classes": {}}),
+            json!({"schema": 2, "max_pause_lifetime_seconds": -1, "host_classes": {}}),
+            json!({"schema": 2, "max_pause_lifetime_seconds": "1d", "host_classes": {}}),
+            json!({"schema": 2, "host_classes": {},
+                "max_pause_lifetime_seconds": MAX_PAUSE_LIFETIME_CEILING_SECONDS + 1}),
+        ] {
+            assert!(parse(body.clone()).is_err(), "{body}");
+        }
+        assert!(
+            parse(json!({"schema": 2, "host_classes": {},
+                "max_pause_lifetime_seconds": MAX_PAUSE_LIFETIME_CEILING_SECONDS}))
+            .is_ok()
+        );
     }
 
     #[test]
@@ -261,15 +309,15 @@ mod tests {
         let too_many_classes: serde_json::Map<String, Value> = (0..=MAX_APPROVAL_CEILING_CLASSES)
             .map(|index| (format!("class_{index}"), json!("refuse")))
             .collect();
-        assert!(parse(json!({"schema": 2, "host_classes": {"local": too_many_classes}})).is_err());
+        assert!(parse(json!({"schema": 2, "max_pause_lifetime_seconds": 0, "host_classes": {"local": too_many_classes}})).is_err());
         let at_limit: serde_json::Map<String, Value> = (0..MAX_APPROVAL_CEILING_CLASSES)
             .map(|index| (format!("class_{index}"), json!("refuse")))
             .collect();
-        assert!(parse(json!({"schema": 2, "host_classes": {"local": at_limit}})).is_ok());
+        assert!(parse(json!({"schema": 2, "max_pause_lifetime_seconds": 0, "host_classes": {"local": at_limit}})).is_ok());
         let too_many_hosts: serde_json::Map<String, Value> = (0
             ..=MAX_APPROVAL_CEILING_HOST_CLASSES)
             .map(|index| (format!("host{index}"), json!({})))
             .collect();
-        assert!(parse(json!({"schema": 2, "host_classes": too_many_hosts})).is_err());
+        assert!(parse(json!({"schema": 2, "max_pause_lifetime_seconds": 0, "host_classes": too_many_hosts})).is_err());
     }
 }

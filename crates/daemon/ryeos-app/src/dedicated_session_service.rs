@@ -560,6 +560,12 @@ fn append_authoritative_observation_batch(
         through_sequence,
         result,
     )?);
+    observation_events.extend(approval_pause_fact_events(
+        session,
+        worker_boot_epoch,
+        batch_digest,
+        result,
+    )?);
     crate::authoritative_root_fact::append_once_with_followups(
         state,
         &session.placement_thread_id,
@@ -2869,28 +2875,8 @@ fn decide_accept(
     operation_class: &str,
     requested_authority: &Value,
 ) -> Option<AcceptRefusal> {
-    if requested_authority
-        .get("accept_allowed")
-        .and_then(Value::as_bool)
-        != Some(true)
-    {
-        return Some(AcceptRefusal::NotOffered);
-    }
-    match rule_verdict(
-        contract,
-        request_method(requested_authority),
-        operation_class,
-    ) {
-        RuleVerdict::Acceptable => {}
-        RuleVerdict::DenyOnly => {
-            return Some(AcceptRefusal::RefusedByProfile {
-                operation_class: operation_class.to_owned(),
-            });
-        }
-        RuleVerdict::UnnamedMethod => return Some(AcceptRefusal::UnnamedMethod),
-        RuleVerdict::ClassMismatch { profile_class } => {
-            return Some(AcceptRefusal::ClassMismatch { profile_class });
-        }
+    if let Some(refusal) = decide_accept_offer(contract, operation_class, requested_authority) {
+        return Some(refusal);
     }
     let RecordedRunEnclosure::Recorded {
         host_class,
@@ -2917,6 +2903,114 @@ fn decide_accept(
             host_class: host_class.clone(),
         }
     })
+}
+
+/// The part of the accept decision that reads no run: the worker's report,
+/// then the admitted profile's rule for the request's method.
+fn decide_accept_offer(
+    contract: &Value,
+    operation_class: &str,
+    requested_authority: &Value,
+) -> Option<AcceptRefusal> {
+    if requested_authority
+        .get("accept_allowed")
+        .and_then(Value::as_bool)
+        != Some(true)
+    {
+        return Some(AcceptRefusal::NotOffered);
+    }
+    match rule_verdict(
+        contract,
+        request_method(requested_authority),
+        operation_class,
+    ) {
+        RuleVerdict::Acceptable => None,
+        RuleVerdict::DenyOnly => Some(AcceptRefusal::RefusedByProfile {
+            operation_class: operation_class.to_owned(),
+        }),
+        RuleVerdict::UnnamedMethod => Some(AcceptRefusal::UnnamedMethod),
+        RuleVerdict::ClassMismatch { profile_class } => {
+            Some(AcceptRefusal::ClassMismatch { profile_class })
+        }
+    }
+}
+
+/// Whether a person's late accept of a paused approval may be recorded: the
+/// worker's report and the admitted profile's rule must allow it. The run's
+/// enclosure and the node's ceiling are judged later, on the restored run's
+/// own fresh launch record, never on the run that paused.
+pub fn check_paused_accept_offer(
+    state: &AppState,
+    capsule_hash: &str,
+    operation_class: &str,
+    requested_authority: &Value,
+) -> Result<Option<AcceptRefusal>> {
+    let profile = admitted_structured_protocol(state, capsule_hash)?;
+    Ok(decide_accept_offer(
+        &profile.contract,
+        operation_class,
+        requested_authority,
+    ))
+}
+
+/// The control that arms a recorded late accept in a restored session's
+/// bridge, for the first turn the session starts.
+pub fn paused_accept_control(
+    approval: &crate::runtime_db::DedicatedSessionApprovalRecord,
+    pause: &crate::runtime_db::DedicatedSessionApprovalPause,
+) -> Result<Value> {
+    let accept = approval_reply_choice(&approval.replies, "accept")?;
+    let decision_digest = approval
+        .decision_digest
+        .as_deref()
+        .ok_or_else(|| anyhow!("a recorded late accept has no decision digest"))?;
+    let method = request_method(&approval.requested_authority)
+        .ok_or_else(|| anyhow!("a paused approval names no method"))?;
+    Ok(json!({
+        "kind":"paused_accept",
+        "approval_id":approval.approval_id,
+        "method":method,
+        "match_digest":pause.match_digest,
+        "review_digest":pause.review_digest,
+        "reply_digest":accept.reply_digest,
+        "worker_option_label":accept.worker_option_label,
+        "decision_digest":decision_digest,
+    }))
+}
+
+/// Judge a recorded late accept on the restored run: the full accept check,
+/// reading the run's fresh launch record (a restore is a new launch of the
+/// same run, whose record replaces the one the run paused under). A refusal
+/// ends the paused approval `expired_paused`, so nothing is ever delivered for
+/// it; an allowed accept returns the control that arms it in the restored
+/// bridge.
+pub fn claim_late_accept_on_restored_run(
+    state: &AppState,
+    session: &DedicatedSessionRecord,
+    approval_id: &str,
+) -> Result<std::result::Result<Value, AcceptRefusal>> {
+    let approval = state
+        .state_store
+        .dedicated_session_approval(&session.placement_thread_id, approval_id)?
+        .filter(|approval| approval.state == "decided_paused_accept")
+        .ok_or_else(|| anyhow!("no recorded late accept is open for this approval"))?;
+    let pause = state
+        .state_store
+        .dedicated_session_approval_pause(&session.placement_thread_id, approval_id)?
+        .ok_or_else(|| anyhow!("a recorded late accept has no pause"))?;
+    if let Some(refusal) = check_accept(
+        state,
+        &session.placement_thread_id,
+        &session.admitted_capsule_hash,
+        &approval.operation_class,
+        &approval.requested_authority,
+    )? {
+        state
+            .state_store
+            .end_paused_dedicated_session_approval(&session.placement_thread_id, approval_id)?;
+        return Ok(Err(refusal));
+    }
+    Ok(Ok(paused_accept_control(&approval, &pause)?))
 }
 
 /// Whether surfaces may offer accept for this request in this session: the
@@ -3294,7 +3388,8 @@ fn approval_expiry_fact_events(
         .ok_or_else(|| anyhow!("worker events are not a bounded array"))?;
     for (index, event) in events.iter().enumerate() {
         let event: WorkerEvent = serde_json::from_value(event.clone())?;
-        if event.event_type != "approval.expired" {
+        // A pause is an expiry too: the worker was sent the `expire` reply.
+        if event.event_type != "approval.expired" && event.event_type != "approval.paused" {
             continue;
         }
         let upstream_request_id = event
@@ -3830,9 +3925,259 @@ fn project_worker_events(
                     worker_boot_epoch,
                     request_digest,
                 )?;
+        } else if event.event_type == "approval.paused" {
+            project_approval_pause(state, session, worker_boot_epoch, &event.payload)?;
         }
     }
     Ok(())
+}
+
+/// What a worker's `approval.paused` observation reports, checked against the
+/// retained thread and turn and the replies recorded when the request
+/// arrived.
+struct ObservedApprovalPause {
+    approval_id: String,
+    upstream_request_id: Value,
+    request_digest: String,
+    option_set_digest: String,
+    match_digest: String,
+    review_digest: Option<String>,
+    method: String,
+    pause_lifetime_seconds: u64,
+}
+
+fn observed_approval_pause(
+    session: &DedicatedSessionRecord,
+    worker_boot_epoch: u64,
+    payload: &Value,
+) -> Result<ObservedApprovalPause> {
+    let digest = |key: &str| {
+        payload
+            .get(key)
+            .and_then(Value::as_str)
+            .filter(|digest| lillux::valid_hash(digest))
+            .map(str::to_owned)
+            .ok_or_else(|| anyhow!("paused approval event has no canonical {key}"))
+    };
+    let upstream_request_id = payload
+        .get("request_id")
+        .cloned()
+        .ok_or_else(|| anyhow!("paused approval event has no request id"))?;
+    let request_digest = digest("request_digest")?;
+    let observed_thread = payload
+        .get("upstream_session_id")
+        .and_then(Value::as_str)
+        .ok_or_else(|| anyhow!("paused approval event has no upstream-session correlation"))?;
+    let observed_turn = payload
+        .get("operation_id")
+        .and_then(Value::as_str)
+        .ok_or_else(|| anyhow!("paused approval event has no operation correlation"))?;
+    if session.remote_thread_id.as_deref() != Some(observed_thread)
+        || session.current_turn_id.as_deref() != Some(observed_turn)
+    {
+        bail!("paused approval event does not correlate to the retained thread and turn");
+    }
+    let review_digest = match payload.get("review_digest") {
+        None | Some(Value::Null) => None,
+        Some(_) => Some(digest("review_digest")?),
+    };
+    let method = payload
+        .get("method")
+        .and_then(Value::as_str)
+        .filter(|method| !method.is_empty() && method.len() <= 256)
+        .ok_or_else(|| anyhow!("paused approval event has no bounded method"))?
+        .to_owned();
+    let pause_lifetime_seconds = payload
+        .get("pause_lifetime_seconds")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| anyhow!("paused approval event has no pause lifetime"))?;
+    Ok(ObservedApprovalPause {
+        approval_id: observed_expiry_approval_id(
+            worker_boot_epoch,
+            &upstream_request_id,
+            &request_digest,
+        )?,
+        upstream_request_id,
+        request_digest,
+        option_set_digest: digest("option_set_digest")?,
+        match_digest: digest("match_digest")?,
+        review_digest,
+        method,
+        pause_lifetime_seconds,
+    })
+}
+
+/// The pause lifetime a paused approval gets: the lifetime the admitted
+/// profile's rule for its method declares, which the worker must report
+/// exactly, lowered to the node's current ceiling. `None` when the rule does
+/// not pause or the node now allows no pause, so the approval simply expires.
+fn admitted_pause_lifetime_seconds(
+    state: &AppState,
+    session: &DedicatedSessionRecord,
+    pause: &ObservedApprovalPause,
+) -> Result<Option<u64>> {
+    let profile = admitted_structured_protocol(state, &session.admitted_capsule_hash)?;
+    let declared = profile
+        .contract
+        .get("server_requests")
+        .and_then(Value::as_array)
+        .and_then(|rules| {
+            rules
+                .iter()
+                .find(|rule| rule.get("method").and_then(Value::as_str) == Some(pause.method.as_str()))
+        })
+        .and_then(ryeos_engine::structured_session_profile::rule_pause_lifetime_seconds)
+        .ok_or_else(|| {
+            anyhow!("approval_pause_not_admitted: the admitted profile's rule for the request's method does not pause")
+        })?;
+    if declared != pause.pause_lifetime_seconds {
+        bail!(
+            "approval_pause_lifetime_mismatch: the worker reported a pause lifetime other than \
+             the admitted rule's"
+        );
+    }
+    let ceiling = state
+        .node_policy
+        .require::<ApprovalCeilingPolicy>()?
+        .max_pause_lifetime_seconds;
+    Ok(Some(declared.min(ceiling)).filter(|seconds| *seconds > 0))
+}
+
+/// Project a worker's report that an approval expired undecided under a
+/// pausing rule. The pause deadline counts from the approval's own recorded
+/// expiry, never projection time, so replay lands on the same deadline.
+fn project_approval_pause(
+    state: &AppState,
+    session: &DedicatedSessionRecord,
+    worker_boot_epoch: u64,
+    payload: &Value,
+) -> Result<()> {
+    let pause = observed_approval_pause(session, worker_boot_epoch, payload)?;
+    let expire_reply = observed_expiry_reply(payload)?;
+    let approval = state
+        .state_store
+        .dedicated_session_approval(&session.placement_thread_id, &pause.approval_id)?
+        .ok_or_else(|| anyhow!("paused approval event names no recorded approval"))?;
+    if approval_reply_choice(&approval.replies, "expire")? != expire_reply {
+        bail!(
+            "approval_reply_digest_mismatch: the paused approval's reply is not the expire reply \
+             recorded when the request arrived"
+        );
+    }
+    if approval.option_set_digest != pause.option_set_digest
+        || request_method(&approval.requested_authority) != Some(pause.method.as_str())
+    {
+        bail!("paused approval event contradicts the approval recorded when the request arrived");
+    }
+    let Some(lifetime) = admitted_pause_lifetime_seconds(state, session, &pause)? else {
+        return state.state_store.observe_dedicated_session_approval_expiry(
+            &session.placement_thread_id,
+            &pause.approval_id,
+            worker_boot_epoch,
+            &pause.request_digest,
+        );
+    };
+    let pause_expires_at_ms = i64::try_from(lifetime)?
+        .checked_mul(1000)
+        .and_then(|lifetime| approval.expires_at_ms.checked_add(lifetime))
+        .ok_or_else(|| anyhow!("approval pause deadline overflow"))?;
+    state.state_store.observe_dedicated_session_approval_pause(
+        crate::runtime_db::ObservedDedicatedSessionApprovalPause {
+            placement_thread_id: &session.placement_thread_id,
+            approval_id: &pause.approval_id,
+            worker_boot_epoch,
+            request_digest: &pause.request_digest,
+            option_set_digest: &pause.option_set_digest,
+            match_digest: &pause.match_digest,
+            review_digest: pause.review_digest.as_deref(),
+            pause_expires_at_ms,
+        },
+    )
+}
+
+const APPROVAL_PAUSE_FACT: &str = "hosted_approval.paused";
+
+/// Root testimony for each `approval.paused` event a pushed batch carries:
+/// the approval, its request and match digests, the option set and review
+/// digest a late accept is bound to, and the pause lifetime the worker
+/// reported. The projection checks the lifetime against the admitted rule
+/// and the node ceiling.
+fn approval_pause_fact_events(
+    session: &DedicatedSessionRecord,
+    worker_boot_epoch: u64,
+    batch_digest: &str,
+    result: &Value,
+) -> Result<Vec<NewEventRecord>> {
+    let mut facts = Vec::new();
+    let events = result
+        .get("events")
+        .and_then(Value::as_array)
+        .ok_or_else(|| anyhow!("worker events are not a bounded array"))?;
+    for event in events {
+        let event: WorkerEvent = serde_json::from_value(event.clone())?;
+        if event.event_type != "approval.paused" {
+            continue;
+        }
+        let pause = observed_approval_pause(session, worker_boot_epoch, &event.payload)?;
+        facts.push(NewEventRecord {
+            event_type: APPROVAL_PAUSE_FACT.to_owned(),
+            storage_class: "indexed".to_owned(),
+            payload: json!({
+                "schema":1,
+                "operation_id":ryeos_state::objects::canonical_value_digest(&json!({
+                    "schema":"ryeos.hosted_approval_pause_observation.v1",
+                    "chain_root_id":session.chain_root_id,
+                    "placement_thread_id":session.placement_thread_id,
+                    "worker_boot_epoch":worker_boot_epoch,
+                    "approval_id":pause.approval_id,
+                }))?,
+                "origin":"daemon_accepted_worker_observation",
+                "chain_root_id":session.chain_root_id,
+                "placement_thread_id":session.placement_thread_id,
+                "worker_boot_epoch":worker_boot_epoch,
+                "approval_id":pause.approval_id,
+                "upstream_request_id":pause.upstream_request_id,
+                "request_digest":pause.request_digest,
+                "match_digest":pause.match_digest,
+                "option_set_digest":pause.option_set_digest,
+                "review_digest":pause.review_digest,
+                "method":pause.method,
+                "pause_lifetime_seconds":pause.pause_lifetime_seconds,
+                "batch_digest":batch_digest,
+            }),
+        });
+    }
+    Ok(facts)
+}
+
+/// Refuse, at a session's admission, a profile any of whose rules declares a
+/// pause lifetime above the node's ceiling. A node whose ceiling is 0 admits
+/// no pausing rule.
+pub fn refuse_pause_lifetime_above_node_ceiling(
+    state: &AppState,
+    capsule_hash: &str,
+) -> Result<()> {
+    let Some(profile) = admitted_session_capsule(state, capsule_hash)?.structured_session_profile
+    else {
+        return Ok(());
+    };
+    let ceiling = state
+        .node_policy
+        .require::<ApprovalCeilingPolicy>()?
+        .max_pause_lifetime_seconds;
+    pause_lifetime_within_ceiling(&profile.contract, ceiling)
+}
+
+/// The admission rule behind [`refuse_pause_lifetime_above_node_ceiling`].
+pub fn pause_lifetime_within_ceiling(contract: &Value, ceiling_seconds: u64) -> Result<()> {
+    match ryeos_engine::structured_session_profile::longest_pause_lifetime_seconds(contract) {
+        Some(declared) if declared > ceiling_seconds => bail!(
+            "pause_lifetime_above_node_ceiling: the admitted profile pauses an approval for \
+             {declared} seconds, above this node's approval_ceiling max_pause_lifetime_seconds \
+             {ceiling_seconds}"
+        ),
+        _ => Ok(()),
+    }
 }
 
 /// Execute one opaque integration-owned request across a durable at-most-once
@@ -8095,7 +8440,37 @@ mod tests {
     use super::*;
 
     fn ceiling(host_classes: serde_json::Value) -> ApprovalCeilingPolicy {
-        serde_json::from_value(json!({"schema": 2, "host_classes": host_classes})).unwrap()
+        serde_json::from_value(json!({
+            "schema": 2,
+            "host_classes": host_classes,
+            "max_pause_lifetime_seconds": 0,
+        }))
+        .unwrap()
+    }
+
+    /// A profile whose rules pause for longer than the node's ceiling is
+    /// refused at admission, typed; a ceiling of 0 admits no pausing rule,
+    /// and a profile that pauses nothing is admitted under any ceiling.
+    #[test]
+    fn a_pause_lifetime_above_the_node_ceiling_is_refused() {
+        let pausing = json!({"server_requests": [
+            {"method": "m/exec", "operation_class": "command_execution",
+             "on_expiry": "pause", "pause_lifetime_seconds": 3600},
+            {"method": "m/file", "operation_class": "file_change",
+             "on_expiry": "pause", "pause_lifetime_seconds": 7200},
+            {"method": "m/perm", "operation_class": "additional_permissions",
+             "on_expiry": "expire_reply"},
+        ]});
+        pause_lifetime_within_ceiling(&pausing, 86400).unwrap();
+        pause_lifetime_within_ceiling(&pausing, 7200).unwrap();
+        for ceiling in [7199, 3600, 0] {
+            let error = pause_lifetime_within_ceiling(&pausing, ceiling).unwrap_err();
+            assert!(
+                format!("{error:#}").starts_with("pause_lifetime_above_node_ceiling"),
+                "{error:#}"
+            );
+        }
+        pause_lifetime_within_ceiling(&accept_contract(), 0).unwrap();
     }
 
     /// The isolation a launch records, as the launch record stores it.

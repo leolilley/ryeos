@@ -833,6 +833,64 @@ impl StateStore {
         )
     }
 
+    pub fn observe_dedicated_session_approval_pause(
+        &self,
+        pause: crate::runtime_db::ObservedDedicatedSessionApprovalPause<'_>,
+    ) -> Result<()> {
+        let g = self.lock()?;
+        g.runtime_db.observe_dedicated_session_approval_pause(pause)
+    }
+
+    pub fn dedicated_session_approval_pause(
+        &self,
+        placement_thread_id: &str,
+        approval_id: &str,
+    ) -> Result<Option<crate::runtime_db::DedicatedSessionApprovalPause>> {
+        let g = self.lock()?;
+        g.runtime_db
+            .dedicated_session_approval_pause(placement_thread_id, approval_id)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_paused_dedicated_session_approval_decision(
+        &self,
+        placement_thread_id: &str,
+        approval_id: &str,
+        request_digest: &str,
+        accept: bool,
+        decision_principal: &str,
+        decision: &serde_json::Value,
+        decision_digest: &str,
+    ) -> Result<()> {
+        let g = self.lock()?;
+        g.runtime_db
+            .record_paused_dedicated_session_approval_decision(
+                placement_thread_id,
+                approval_id,
+                request_digest,
+                accept,
+                decision_principal,
+                decision,
+                decision_digest,
+            )
+    }
+
+    pub fn end_paused_dedicated_session_approval(
+        &self,
+        placement_thread_id: &str,
+        approval_id: &str,
+    ) -> Result<()> {
+        let g = self.lock()?;
+        g.runtime_db
+            .end_paused_dedicated_session_approval(placement_thread_id, approval_id)
+    }
+
+    pub fn expire_lapsed_paused_dedicated_session_approvals(&self) -> Result<usize> {
+        let g = self.lock()?;
+        g.runtime_db
+            .expire_lapsed_paused_dedicated_session_approvals()
+    }
+
     /// Existing session/workspace journals authorize removal before Lillux
     /// touches the kernel resource. No StateStore lock spans OS operations;
     /// restart replays the same exact intent after a removal/commit crash.

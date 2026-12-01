@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T02:54:30Z:ba4ae4a1cf1caf31578aae8905f9229d864b65d58ae963ac3e429bfdf2e72678:Cg+PXMtCcgwW77RjzgDDfs+QRk2vmgrc1wR1zX7gymD4YosUvgHFTi2GJudEwJT6/pIyYsN/LhwhxSiuVbrrCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T04:18:54Z:99e4538eff044cba3b384e9fcb3d16d1fbcf205512e85738fa1ee67b7529bb87:Bxa39JDzdix9TrYLeeM3gr8DnmtMPBn52fCbjf64yqRCHba9QU2azD+o7Og7vcVoOlFfuMxoMAxMXJ3+Rgb/Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Controller of remote Codex authoring leases: runs the Codex app server
 # and the render-sandbox lease adapter, and runs no schedules.
 schema: 1
@@ -191,6 +191,10 @@ policies:
     minimum_terminal_for: null
   approval_ceiling:
     schema: 2
+    # How long a worker approval nobody decided in time may stay durably
+    # paused for a later decision, in seconds; a worker profile declaring a
+    # longer pause is refused at admission. 0 admits no pause.
+    max_pause_lifetime_seconds: 0
     # Which classes of worker approval request an owner may accept, per host
     # class: read for the host class and isolation mode a run recorded at its
     # own launch. Narrow-only: `allow` still needs the admitted profile to allow

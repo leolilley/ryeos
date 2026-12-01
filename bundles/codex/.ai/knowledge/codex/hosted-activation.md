@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T03:06:24Z:cc750a913bd887b4aedfc14bce22c373a304eda03f3902d19fdf6371a48f61df:QC3Xlp4+h2LQJhUsWpDBJx8HqmCJ9AM1nEdSMcQvCBQQ+VmNOhfiMV2Px6wGKjCYrgAy7LizfDOVm/vZr0SKDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T04:18:54Z:13213e7033f02fa252f3589aaa2290563a8ece7a4964d4d70a7ba5a0d65805f8:JuQg8ZaBNTt8lWx/61+JSrAYpUMcw4u8cFg3r4pm376kLef/1o1vb7+jHt24BAbnd03yd1Ap2NouTJsxdxm6Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: codex
 tags: [codex, hosted-execution, structured-session, credentials, acceptance]
@@ -527,7 +527,15 @@ and can always deliver decline. The command-execution and file-change rules are
 not `deny_only`: accept is delivered only for a request with no permission
 delta and every reviewable field, on a run recorded under an enforced host
 class the node's approval ceiling allows; any other accept is refused before
-upstream contact. The permissions rule remains `deny_only`. The authoring profile instead pins
+upstream contact. Both rules declare `on_expiry: pause` with a
+`pause_lifetime_seconds` of 86400: an approval nobody decides within its 15
+minutes still gets the `decline` expire reply, and the approval is kept
+durably paused for a later decision. Their re-request match excludes `/id`,
+`/params/itemId`, `/params/startedAtMs` and `/params/turnId`, the fields a
+re-ask in a later turn necessarily changes; every other field, `approvalId`
+and `environmentId` included, must be equal. A file change also needs its
+newest patch digest equal to what the approver saw. The permissions rule
+remains `deny_only` and expires with its reply. The authoring profile instead pins
 `approval_policy=never` and `danger-full-access`; request-level
 `approvalPolicy` remains forbidden, so callers cannot weaken or replace either
 baseline. Its signed `experimentalApi` capability enables dynamic tools only.

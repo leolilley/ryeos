@@ -1823,6 +1823,14 @@
       "required_review_fields": [
         "/message/params/command"
       ],
+      "on_expiry": "pause",
+      "pause_lifetime_seconds": 86400,
+      "match_exclude_pointers": [
+        "/id",
+        "/params/itemId",
+        "/params/startedAtMs",
+        "/params/turnId"
+      ],
       "display": {
         "op": "object",
         "fields": {
@@ -1919,6 +1927,14 @@
         "event_item_pointer": "/item_id",
         "content_pointer": "/changes"
       },
+      "on_expiry": "pause",
+      "pause_lifetime_seconds": 86400,
+      "match_exclude_pointers": [
+        "/id",
+        "/params/itemId",
+        "/params/startedAtMs",
+        "/params/turnId"
+      ],
       "display": {
         "op": "object",
         "fields": {

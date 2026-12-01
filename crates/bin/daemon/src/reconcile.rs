@@ -2913,6 +2913,18 @@ pub async fn reconcile_dedicated_worker_startup(state: &AppState) -> Result<()> 
             "preserved exact bounded approval-required outcomes across daemon restart"
         );
     }
+    // A paused approval survives the restart untouched; only one whose pause
+    // lifetime has passed ends, as it would have while the daemon ran.
+    let lapsed_paused_approvals = state
+        .state_store
+        .expire_lapsed_paused_dedicated_session_approvals()
+        .context("end paused approvals whose pause lifetime has passed")?;
+    if lapsed_paused_approvals != 0 {
+        tracing::info!(
+            lapsed_paused_approvals,
+            "ended paused approvals whose pause lifetime passed"
+        );
+    }
     let repaired_target_attachments = ryeos_api::handlers::worker_placements::reconcile_observed_target_handoff_attachments_before_detachment(state)
         .await
         .context("reconcile target handoff attachments before worker detachment")?;

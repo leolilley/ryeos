@@ -58,6 +58,136 @@ pub const BRIDGE_UPSTREAM_TURN_ID_POINTER: &str = "/bridge/upstream_turn_id";
 /// ended before its response arrived reads `ended` beside that turn's id.
 pub const BRIDGE_TURN_POINTER: &str = "/bridge/turn";
 
+/// Longest pause a server-request rule may declare for an approval nobody
+/// decided in time. A node's approval ceiling can only lower it.
+pub const MAX_PAUSE_LIFETIME_SECONDS: u64 = 30 * 24 * 60 * 60;
+
+/// Most transport fields one rule may exclude from its re-request match.
+pub const MAX_MATCH_EXCLUDE_POINTERS: usize = 16;
+
+/// What a server-request rule does when its approval expires undecided.
+/// `expire_reply` sends the rule's `expire` reply and the approval ends.
+/// `pause` sends the same reply, so the worker never waits, and keeps the
+/// approval durably paused for a later decision.
+pub const ON_EXPIRY_ACTIONS: [&str; 2] = ["expire_reply", "pause"];
+
+/// The value a paused approval's re-request match digest is taken over: the
+/// whole request message with each excluded transport field removed. The
+/// list excludes, never includes, so a field it forgets narrows the match. A
+/// pointer names an object member; one that names nothing removes nothing.
+pub fn request_match_value(message: &Value, exclude_pointers: &[String]) -> Value {
+    let mut value = message.clone();
+    for pointer in exclude_pointers {
+        let Some((parent, last)) = pointer.rsplit_once('/') else {
+            continue;
+        };
+        let token = last.replace("~1", "/").replace("~0", "~");
+        if let Some(Value::Object(members)) = value.pointer_mut(parent) {
+            members.remove(&token);
+        }
+    }
+    value
+}
+
+/// The pause lifetime an admitted server-request rule declares, when its
+/// expiry action is `pause`.
+pub fn rule_pause_lifetime_seconds(rule: &Value) -> Option<u64> {
+    (rule.get("on_expiry").and_then(Value::as_str) == Some("pause"))
+        .then(|| rule.get("pause_lifetime_seconds").and_then(Value::as_u64))
+        .flatten()
+}
+
+/// The longest pause lifetime any server-request rule of an admitted profile
+/// declares, or `None` when no rule pauses.
+pub fn longest_pause_lifetime_seconds(contract: &Value) -> Option<u64> {
+    contract
+        .get("server_requests")
+        .and_then(Value::as_array)?
+        .iter()
+        .filter_map(rule_pause_lifetime_seconds)
+        .max()
+}
+
+/// Refuse an exclude pointer that could widen a match past transport fields:
+/// it must be the message `/id` or name a member under `/params/`, and may
+/// never remove the method or the whole body.
+fn validate_match_exclude_pointer(pointer: &str) -> Result<()> {
+    validate_pointer(pointer)?;
+    let under_params = pointer
+        .strip_prefix("/params/")
+        .is_some_and(|rest| !rest.is_empty() && !rest.split('/').any(str::is_empty));
+    if pointer.len() > 512 || !(pointer == "/id" || under_params) {
+        bail!(
+            "structured-session match exclude pointer `{pointer}` must be `/id` or name a member \
+             under `/params/`"
+        );
+    }
+    Ok(())
+}
+
+/// Validate a rule's expiry action. With `pause` the rule declares a bounded
+/// `pause_lifetime_seconds` and may list the transport fields its re-request
+/// match excludes; a deny-only rule cannot pause, since nothing could ever
+/// accept it. Without `pause`, neither field is admitted.
+fn validate_expiry_action(rule: &serde_json::Map<String, Value>) -> Result<()> {
+    let action = match rule.get("on_expiry") {
+        None => "expire_reply",
+        Some(value) => value
+            .as_str()
+            .filter(|action| ON_EXPIRY_ACTIONS.contains(action))
+            .ok_or_else(|| {
+                anyhow!(
+                    "structured-session server-request on_expiry must be `expire_reply` or `pause`"
+                )
+            })?,
+    };
+    if action != "pause" {
+        if rule.contains_key("pause_lifetime_seconds")
+            || rule.contains_key("match_exclude_pointers")
+        {
+            bail!(
+                "structured-session pause_lifetime_seconds and match_exclude_pointers need \
+                 on_expiry `pause`"
+            );
+        }
+        return Ok(());
+    }
+    if rule.get("deny_only").and_then(Value::as_bool) != Some(false) {
+        bail!("a deny-only structured-session server request cannot pause");
+    }
+    let lifetime = rule
+        .get("pause_lifetime_seconds")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| {
+            anyhow!("structured-session on_expiry `pause` needs pause_lifetime_seconds")
+        })?;
+    if lifetime == 0 || lifetime > MAX_PAUSE_LIFETIME_SECONDS {
+        bail!(
+            "structured-session pause_lifetime_seconds must be between 1 and \
+             {MAX_PAUSE_LIFETIME_SECONDS}"
+        );
+    }
+    if rule.contains_key("match_exclude_pointers") {
+        let pointers = bounded_array(
+            rule,
+            "match_exclude_pointers",
+            0,
+            MAX_MATCH_EXCLUDE_POINTERS,
+        )?;
+        let mut seen = BTreeSet::new();
+        for pointer in pointers {
+            let pointer = pointer.as_str().ok_or_else(|| {
+                anyhow!("structured-session match exclude pointers must be strings")
+            })?;
+            validate_match_exclude_pointer(pointer)?;
+            if !seen.insert(pointer) {
+                bail!("structured-session match exclude pointer `{pointer}` is duplicated");
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Provider-neutral ingress mapping compiled as part of the signed protocol
 /// profile. It names wire fields, never a Tool implementation or live grant.
 /// Keep this type shared with the bridge; do not add a second runtime parser
@@ -965,8 +1095,12 @@ pub fn compile(
                 "reply_http_path",
                 "grant_pointers",
                 "review_content",
+                "on_expiry",
+                "pause_lifetime_seconds",
+                "match_exclude_pointers",
             ],
         )?;
+        validate_expiry_action(item)?;
         if let Some(review) = item.get("review_content") {
             validate_review_content(review, &durable_event_types)?;
         }
@@ -3859,6 +3993,129 @@ mod tests {
             refused["server_requests"][0]["responses"]["accept"][field] = value;
             assert!(compile(&serde_json::to_vec(&refused).unwrap(), &schemas()).is_err());
         }
+    }
+
+    /// A rule's expiry action defaults to `expire_reply`. `pause` needs an
+    /// acceptable rule and a bounded pause lifetime, and may exclude only the
+    /// message id or members under `/params/` from its re-request match;
+    /// without `pause` neither field is admitted.
+    #[test]
+    fn a_pausing_rule_declares_a_bounded_lifetime_and_only_transport_exclusions() {
+        let mut profile: Value =
+            serde_json::from_slice(&fixture_profile("session.start", "session/start")).unwrap();
+        configure_http_profile(&mut profile);
+        let response = |decision: &str| {
+            json!({
+                "reply":{"op":"literal","value":{"decision":decision}},
+                "worker_option_label":decision,
+                "worker_option_scope":"once"
+            })
+        };
+        profile["server_requests"] = json!([{
+            "method":"permission.asked",
+            "schema":"schema/request.json",
+            "operation_class":"command_execution",
+            "correlation":{
+                "upstream_session_pointer":"/message/params/sessionID",
+                "operation_pointer":"/message/params/permissionID"
+            },
+            "responses":{
+                "accept":response("accept"),
+                "decline":response("decline"),
+                "expire":response("decline")
+            },
+            "deny_only":false,
+            "permission_delta_fields":[],
+            "reply_http_path":"/permissions/{request_id}",
+            "display":{"op":"object","fields":{}}
+        }]);
+        let compiles = |profile: &Value| compile(&serde_json::to_vec(profile).unwrap(), &schemas());
+        compiles(&profile).expect("a rule without on_expiry expires with its reply");
+        let mut explicit = profile.clone();
+        explicit["server_requests"][0]["on_expiry"] = json!("expire_reply");
+        compiles(&explicit).unwrap();
+
+        let mut pausing = profile.clone();
+        pausing["server_requests"][0]["on_expiry"] = json!("pause");
+        pausing["server_requests"][0]["pause_lifetime_seconds"] = json!(86400);
+        pausing["server_requests"][0]["match_exclude_pointers"] =
+            json!(["/id", "/params/itemId", "/params/startedAtMs"]);
+        let admitted = compiles(&pausing).unwrap();
+        assert_eq!(
+            longest_pause_lifetime_seconds(&admitted.contract),
+            Some(86400)
+        );
+        assert_eq!(longest_pause_lifetime_seconds(&profile), None);
+
+        let refused = |edit: &dyn Fn(&mut Value)| {
+            let mut refused = pausing.clone();
+            edit(&mut refused["server_requests"][0]);
+            compiles(&refused).is_err()
+        };
+        assert!(refused(&|rule| rule["on_expiry"] = json!("decline")));
+        assert!(refused(&|rule| {
+            rule.as_object_mut()
+                .unwrap()
+                .remove("pause_lifetime_seconds");
+        }));
+        assert!(refused(&|rule| rule["pause_lifetime_seconds"] = json!(0)));
+        assert!(refused(&|rule| {
+            rule["pause_lifetime_seconds"] = json!(MAX_PAUSE_LIFETIME_SECONDS + 1)
+        }));
+        assert!(refused(&|rule| rule["deny_only"] = json!(true)));
+        for pointer in [
+            "/method",
+            "/params",
+            "/params/",
+            "",
+            "/jsonrpc",
+            "params/itemId",
+        ] {
+            assert!(
+                refused(&|rule| rule["match_exclude_pointers"] = json!([pointer])),
+                "{pointer}"
+            );
+        }
+        assert!(refused(
+            &|rule| rule["match_exclude_pointers"] = json!(["/id", "/id"])
+        ));
+        assert!(refused(&|rule| {
+            rule["match_exclude_pointers"] = json!(
+                (0..=MAX_MATCH_EXCLUDE_POINTERS)
+                    .map(|index| format!("/params/field{index}"))
+                    .collect::<Vec<_>>()
+            )
+        }));
+        // Without `pause` neither pause field is admitted.
+        for field in ["pause_lifetime_seconds", "match_exclude_pointers"] {
+            let mut stray = profile.clone();
+            stray["server_requests"][0][field] = pausing["server_requests"][0][field].clone();
+            assert!(compiles(&stray).is_err(), "{field}");
+        }
+    }
+
+    /// The match value removes exactly the excluded members and nothing else.
+    #[test]
+    fn the_match_value_removes_only_the_excluded_members() {
+        let message = json!({
+            "id":7,
+            "method":"approve",
+            "params":{"itemId":"i","command":"ls","a/b":1,"nested":{"x":1,"y":2}}
+        });
+        let value = request_match_value(
+            &message,
+            &[
+                "/id".to_owned(),
+                "/params/itemId".to_owned(),
+                "/params/a~1b".to_owned(),
+                "/params/nested/x".to_owned(),
+                "/params/absent".to_owned(),
+            ],
+        );
+        assert_eq!(
+            value,
+            json!({"method":"approve","params":{"command":"ls","nested":{"y":2}}})
+        );
     }
 
     /// A server-request rule may name where its reviewable content is

@@ -135,3 +135,73 @@ fn shipped_profiles_allow_accept_only_on_enforced_host_classes_for_acceptable_wo
         "expected every shipped profile, saw {checked}"
     );
 }
+
+/// The init profiles that let an approval nobody decided in time pause for a
+/// later decision. Every other shipped profile admits no pause.
+const PAUSING_PROFILES: [&str; 2] = ["standard.yaml", "development.yaml"];
+
+/// Only the standard and development init profiles set a pause ceiling, and
+/// every shipped worker rule that pauses declares a lifetime within it; under
+/// any other shipped profile a pausing worker profile is refused at admission.
+#[test]
+fn shipped_profiles_cap_the_pause_lifetime_of_every_shipped_pausing_rule() {
+    let mut longest = 0u64;
+    for bundle in std::fs::read_dir(bundles_dir()).unwrap() {
+        let workers = bundle.unwrap().path().join(".ai/workers");
+        let Ok(workers) = std::fs::read_dir(&workers) else {
+            continue;
+        };
+        for worker in workers {
+            let hosted = worker.unwrap().path().join("lib/hosted");
+            let Ok(entries) = std::fs::read_dir(&hosted) else {
+                continue;
+            };
+            for entry in entries {
+                let path = entry.unwrap().path();
+                if !path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.ends_with(".profile.json"))
+                {
+                    continue;
+                }
+                let document: serde_json::Value =
+                    serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+                if let Some(declared) =
+                    ryeos_engine::structured_session_profile::longest_pause_lifetime_seconds(
+                        &document,
+                    )
+                {
+                    longest = longest.max(declared);
+                }
+            }
+        }
+    }
+    assert!(longest > 0, "no shipped worker rule pauses");
+    for entry in std::fs::read_dir(profiles_dir()).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_none_or(|extension| extension != "yaml") {
+            continue;
+        }
+        let profile: serde_yaml::Value =
+            serde_yaml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let ceiling: ApprovalCeilingPolicy =
+            serde_yaml::from_value(profile["policies"]["approval_ceiling"].clone())
+                .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+        let name = path.file_name().unwrap().to_str().unwrap();
+        if PAUSING_PROFILES.contains(&name) {
+            assert!(
+                ceiling.max_pause_lifetime_seconds >= longest,
+                "{} caps the pause below a shipped worker rule's {longest} seconds",
+                path.display()
+            );
+        } else {
+            assert_eq!(
+                ceiling.max_pause_lifetime_seconds,
+                0,
+                "{} admits a pause",
+                path.display()
+            );
+        }
+    }
+}

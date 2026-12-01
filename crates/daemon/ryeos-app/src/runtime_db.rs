@@ -2829,7 +2829,7 @@ CREATE TABLE IF NOT EXISTS dedicated_session_approval (
     requested_authority_json TEXT NOT NULL,
     replies_json TEXT NOT NULL,
     option_set_digest TEXT NOT NULL,
-    state TEXT NOT NULL CHECK (state IN ('pending', 'decision_reserved', 'delivery_contacting', 'delivery_settled', 'delivery_unknown', 'expired', 'stale_epoch')),
+    state TEXT NOT NULL CHECK (state IN ('pending', 'decision_reserved', 'delivery_contacting', 'delivery_settled', 'delivery_unknown', 'expired', 'stale_epoch', 'paused', 'decided_paused_accept', 'decided_paused_decline', 'expired_paused')),
     decision_principal TEXT,
     decision_json TEXT,
     decision_digest TEXT,
@@ -2839,7 +2839,15 @@ CREATE TABLE IF NOT EXISTS dedicated_session_approval (
     resolved_at_ms INTEGER,
     delivery_contacted_at_ms INTEGER,
     delivery_settled_at_ms INTEGER,
-    PRIMARY KEY (placement_thread_id, approval_id)
+    match_digest TEXT,
+    review_digest TEXT,
+    pause_expires_at_ms INTEGER,
+    PRIMARY KEY (placement_thread_id, approval_id),
+    CHECK ((state IN ('paused', 'decided_paused_accept', 'decided_paused_decline', 'expired_paused'))
+        = (match_digest IS NOT NULL AND pause_expires_at_ms IS NOT NULL)),
+    CHECK (state NOT IN ('decided_paused_accept', 'decided_paused_decline')
+        OR (decision_principal IS NOT NULL AND decision_json IS NOT NULL
+            AND decision_digest IS NOT NULL))
 );
 
 CREATE INDEX IF NOT EXISTS idx_dedicated_session_approval_pending
@@ -3080,7 +3088,10 @@ const RUNTIME_OPERATOR_SCHEMA_EPOCH_MASK: u32 = 0x0000_00ff;
 // `upstream_turn_id`, so a stored turn keyed by a worker's id is not carried.
 // The same epoch carries launch metadata schema 43: a run's recorded
 // isolation provenance names the host class it ran under, which the worker
-// approval accept check reads for that run.
+// approval accept check reads for that run. The same epoch carries the paused
+// and expired_paused approval states (with the decided_paused_accept and
+// decided_paused_decline states of a late decision and the match_digest,
+// review_digest and pause_expires_at_ms columns they need).
 const RUNTIME_OPERATOR_SCHEMA_EPOCH: u32 = 152;
 
 /// Most steps up the child links a launch-lineage walk takes before it refuses
@@ -6850,6 +6861,24 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
                         pk: false,
                         not_null: false,
                     },
+                    sqlite_schema::ColumnSpec {
+                        name: "match_digest",
+                        col_type: "TEXT",
+                        pk: false,
+                        not_null: false,
+                    },
+                    sqlite_schema::ColumnSpec {
+                        name: "review_digest",
+                        col_type: "TEXT",
+                        pk: false,
+                        not_null: false,
+                    },
+                    sqlite_schema::ColumnSpec {
+                        name: "pause_expires_at_ms",
+                        col_type: "INTEGER",
+                        pk: false,
+                        not_null: false,
+                    },
                 ],
             },
             sqlite_schema::TableSpec {
@@ -8758,6 +8787,51 @@ pub struct DedicatedSessionApprovalRecord {
     pub delivery_settled_at_ms: Option<i64>,
 }
 
+/// What a paused approval keeps beside its request: the digest an exact
+/// re-request must match, the reviewable content digest the approver must
+/// have seen when the rule delivers it separately, and when the pause ends.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DedicatedSessionApprovalPause {
+    pub match_digest: String,
+    pub review_digest: Option<String>,
+    pub pause_expires_at_ms: i64,
+}
+
+/// A worker's report that an approval expired undecided under a rule whose
+/// expiry pauses.
+pub struct ObservedDedicatedSessionApprovalPause<'a> {
+    pub placement_thread_id: &'a str,
+    pub approval_id: &'a str,
+    pub worker_boot_epoch: u64,
+    pub request_digest: &'a str,
+    pub option_set_digest: &'a str,
+    pub match_digest: &'a str,
+    pub review_digest: Option<&'a str>,
+    pub pause_expires_at_ms: i64,
+}
+
+/// The approval states a paused approval and its recorded late accept hold
+/// while the session may still restore. Both end `expired_paused` when the
+/// pause lifetime passes or the session ends.
+const OPEN_PAUSED_APPROVAL_STATES_SQL: &str = "'paused','decided_paused_accept'";
+
+/// End every open paused approval of a session that is ending: a paused
+/// approval never outlives its session.
+fn end_paused_approvals_with_session(
+    tx: &rusqlite::Transaction<'_>,
+    placement_thread_id: &str,
+    now: i64,
+) -> Result<()> {
+    tx.execute(
+        &format!(
+            "UPDATE dedicated_session_approval SET state='expired_paused', resolved_at_ms=?2
+          WHERE placement_thread_id=?1 AND state IN ({OPEN_PAUSED_APPROVAL_STATES_SQL})"
+        ),
+        params![placement_thread_id, now],
+    )?;
+    Ok(())
+}
+
 fn validate_worker_process_record(record: &WorkerProcessRecord) -> Result<()> {
     for (label, value, max) in [
         (
@@ -10620,6 +10694,7 @@ impl RuntimeDb {
               WHERE placement_thread_id=?1 AND state IN ('pending', 'decision_reserved')",
                 params![placement_thread_id, now],
             )?;
+            end_paused_approvals_with_session(&tx, placement_thread_id, now)?;
             // The session named no worker, so the profile's lock can only be
             // released by what no worker, session or reservation still claims:
             // the same orphan test the boot reconcile applies, in this
@@ -10712,6 +10787,9 @@ impl RuntimeDb {
             )?;
             if changed != 1 {
                 bail!("dedicated start failure lost its session-state CAS");
+            }
+            if next_state == "terminal" {
+                end_paused_approvals_with_session(&tx, placement_thread_id, now)?;
             }
             if cleanup_proved {
                 tx.execute(
@@ -14983,6 +15061,251 @@ impl RuntimeDb {
         })
     }
 
+    /// Project a worker's report that an approval expired undecided under a
+    /// rule whose expiry pauses. A pending approval becomes `paused` with its
+    /// match digest, review digest and pause deadline. An approval whose
+    /// decision was already reserved when it expired was decided by someone
+    /// present, so it ends `expired` exactly as a plain expiry does. The
+    /// pause names the option set recorded when the request arrived.
+    pub fn observe_dedicated_session_approval_pause(
+        &self,
+        pause: ObservedDedicatedSessionApprovalPause<'_>,
+    ) -> Result<()> {
+        self.conn.with_sql(|conn| {
+            validate_bounded_runtime_text("approval session id", pause.placement_thread_id, 256)?;
+            validate_bounded_runtime_text("approval id", pause.approval_id, 256)?;
+            validate_sha256("approval request digest", pause.request_digest)?;
+            validate_sha256("approval option-set digest", pause.option_set_digest)?;
+            validate_sha256("approval match digest", pause.match_digest)?;
+            if let Some(review_digest) = pause.review_digest {
+                validate_sha256("approval review digest", review_digest)?;
+            }
+            if pause.pause_expires_at_ms < 0 {
+                bail!("approval pause deadline must be non-negative");
+            }
+            let epoch = i64::try_from(pause.worker_boot_epoch)?;
+            let now = lillux::time::timestamp_millis() as i64;
+            let changed = conn.execute(
+                "UPDATE dedicated_session_approval
+                SET state=CASE WHEN state='pending' THEN 'paused' ELSE 'expired' END,
+                    match_digest=CASE WHEN state='pending' THEN ?6 ELSE NULL END,
+                    review_digest=CASE WHEN state='pending' THEN ?7 ELSE NULL END,
+                    pause_expires_at_ms=CASE WHEN state='pending' THEN ?8 ELSE NULL END,
+                    resolved_at_ms=CASE WHEN state='pending' THEN NULL ELSE ?9 END
+              WHERE placement_thread_id=?1 AND approval_id=?2 AND worker_boot_epoch=?3
+                AND request_digest=?4 AND option_set_digest=?5
+                AND state IN ('pending','decision_reserved','delivery_contacting','delivery_unknown')",
+                params![
+                    pause.placement_thread_id,
+                    pause.approval_id,
+                    epoch,
+                    pause.request_digest,
+                    pause.option_set_digest,
+                    pause.match_digest,
+                    pause.review_digest,
+                    pause.pause_expires_at_ms,
+                    now
+                ],
+            )?;
+            if changed == 1 {
+                return Ok(());
+            }
+            let existing = conn
+                .query_row(
+                    "SELECT state, match_digest FROM dedicated_session_approval
+                  WHERE placement_thread_id=?1 AND approval_id=?2 AND worker_boot_epoch=?3
+                    AND request_digest=?4 AND option_set_digest=?5",
+                    params![
+                        pause.placement_thread_id,
+                        pause.approval_id,
+                        epoch,
+                        pause.request_digest,
+                        pause.option_set_digest
+                    ],
+                    |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
+                )
+                .optional()?;
+            match existing {
+                // Projection replay of the same report.
+                Some((state, Some(match_digest)))
+                    if state != "expired" && match_digest == pause.match_digest =>
+                {
+                    Ok(())
+                }
+                Some((state, None)) if state == "expired" => Ok(()),
+                Some((state, _)) if state == "delivery_settled" => {
+                    bail!("worker pause contradicts an already-settled approval delivery")
+                }
+                _ => bail!("observed approval pause lost its exact id/epoch/digest CAS"),
+            }
+        })
+    }
+
+    /// The pause a paused approval keeps, or `None` when it never paused.
+    pub fn dedicated_session_approval_pause(
+        &self,
+        placement_thread_id: &str,
+        approval_id: &str,
+    ) -> Result<Option<DedicatedSessionApprovalPause>> {
+        self.conn.with_sql(|conn| {
+            validate_bounded_runtime_text("approval session id", placement_thread_id, 256)?;
+            validate_bounded_runtime_text("approval id", approval_id, 256)?;
+            let row = conn
+                .query_row(
+                    "SELECT match_digest, review_digest, pause_expires_at_ms
+                   FROM dedicated_session_approval
+                  WHERE placement_thread_id=?1 AND approval_id=?2
+                    AND match_digest IS NOT NULL AND pause_expires_at_ms IS NOT NULL",
+                    params![placement_thread_id, approval_id],
+                    |row| {
+                        Ok(DedicatedSessionApprovalPause {
+                            match_digest: row.get(0)?,
+                            review_digest: row.get(1)?,
+                            pause_expires_at_ms: row.get(2)?,
+                        })
+                    },
+                )
+                .optional()?;
+            Ok(row)
+        })
+    }
+
+    /// Record a person's late decision on a paused approval: `accept` marks it
+    /// `decided_paused_accept`, still bounded by its pause deadline and its
+    /// session, and `decline` marks it `decided_paused_decline`. Nothing is
+    /// sent to any worker here. A pause whose deadline has passed ends
+    /// `expired_paused` instead and the decision is refused; absence never
+    /// becomes permission. Replaying the same decision is a no-op.
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_paused_dedicated_session_approval_decision(
+        &self,
+        placement_thread_id: &str,
+        approval_id: &str,
+        request_digest: &str,
+        accept: bool,
+        decision_principal: &str,
+        decision: &serde_json::Value,
+        decision_digest: &str,
+    ) -> Result<()> {
+        self.conn.with_sql(|conn| {
+            validate_bounded_runtime_text("approval session id", placement_thread_id, 256)?;
+            validate_bounded_runtime_text("approval id", approval_id, 256)?;
+            validate_bounded_runtime_text("approval principal", decision_principal, 256)?;
+            validate_sha256("approval request digest", request_digest)?;
+            validate_sha256("approval decision digest", decision_digest)?;
+            let decision_json = serde_json::to_string(decision)?;
+            validate_bounded_runtime_text("approval decision", &decision_json, 16 * 1024)?;
+            let next_state = if accept {
+                "decided_paused_accept"
+            } else {
+                "decided_paused_decline"
+            };
+            let now = lillux::time::timestamp_millis() as i64;
+            let tx = conn.unchecked_transaction()?;
+            tx.execute(
+                "UPDATE dedicated_session_approval SET state='expired_paused', resolved_at_ms=?3
+              WHERE placement_thread_id=?1 AND approval_id=?2 AND state='paused'
+                AND pause_expires_at_ms<=?3",
+                params![placement_thread_id, approval_id, now],
+            )?;
+            let changed = tx.execute(
+                "UPDATE dedicated_session_approval
+                SET state=?4, decision_principal=?5, decision_json=?6, decision_digest=?7,
+                    resolved_at_ms=CASE WHEN ?4='decided_paused_decline' THEN ?8 ELSE NULL END
+              WHERE placement_thread_id=?1 AND approval_id=?2 AND request_digest=?3
+                AND state='paused' AND pause_expires_at_ms>?8",
+                params![
+                    placement_thread_id,
+                    approval_id,
+                    request_digest,
+                    next_state,
+                    decision_principal,
+                    decision_json,
+                    decision_digest,
+                    now
+                ],
+            )?;
+            if changed == 1 {
+                tx.commit()?;
+                return Ok(());
+            }
+            let state = tx
+                .query_row(
+                    "SELECT state, decision_digest FROM dedicated_session_approval
+                  WHERE placement_thread_id=?1 AND approval_id=?2 AND request_digest=?3",
+                    params![placement_thread_id, approval_id, request_digest],
+                    |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
+                )
+                .optional()?;
+            tx.commit()?;
+            match state {
+                Some((state, Some(recorded)))
+                    if state == next_state && recorded == decision_digest =>
+                {
+                    Ok(())
+                }
+                Some((state, _)) if state == "expired_paused" => bail!(
+                    "approval_pause_expired: the paused approval ended before the decision was \
+                     recorded"
+                ),
+                _ => bail!("paused approval decision lost its exact id/digest/state CAS"),
+            }
+        })
+    }
+
+    /// End one open paused approval at once, as when its recorded late accept
+    /// cannot be taken on the restored run. Ending an already ended one is a
+    /// no-op.
+    pub fn end_paused_dedicated_session_approval(
+        &self,
+        placement_thread_id: &str,
+        approval_id: &str,
+    ) -> Result<()> {
+        self.conn.with_sql(|conn| {
+            validate_bounded_runtime_text("approval session id", placement_thread_id, 256)?;
+            validate_bounded_runtime_text("approval id", approval_id, 256)?;
+            let now = lillux::time::timestamp_millis() as i64;
+            let changed = conn.execute(
+                &format!(
+                    "UPDATE dedicated_session_approval SET state='expired_paused', resolved_at_ms=?3
+                  WHERE placement_thread_id=?1 AND approval_id=?2
+                    AND state IN ({OPEN_PAUSED_APPROVAL_STATES_SQL})"
+                ),
+                params![placement_thread_id, approval_id, now],
+            )?;
+            if changed == 1 {
+                return Ok(());
+            }
+            let ended: bool = conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM dedicated_session_approval
+                  WHERE placement_thread_id=?1 AND approval_id=?2 AND state='expired_paused')",
+                params![placement_thread_id, approval_id],
+                |row| row.get(0),
+            )?;
+            if !ended {
+                bail!("paused approval end lost its id/state CAS");
+            }
+            Ok(())
+        })
+    }
+
+    /// End every open paused approval whose pause deadline has passed, so a
+    /// late accept never outlives its declared lifetime. Returns how many
+    /// ended.
+    pub fn expire_lapsed_paused_dedicated_session_approvals(&self) -> Result<usize> {
+        self.conn.with_sql(|conn| {
+            let now = lillux::time::timestamp_millis() as i64;
+            Ok(conn.execute(
+                &format!(
+                    "UPDATE dedicated_session_approval SET state='expired_paused', resolved_at_ms=?1
+                  WHERE state IN ({OPEN_PAUSED_APPROVAL_STATES_SQL})
+                    AND pause_expires_at_ms<=?1"
+                ),
+                params![now],
+            )?)
+        })
+    }
+
     /// Reserve removal only after the workspace is closed and every worker
     /// epoch is proved settled. The retained scope set is derived from the
     /// existing attachment and pre-contact journals, never a filesystem scan.
@@ -15954,6 +16277,9 @@ impl RuntimeDb {
               WHERE placement_thread_id=?1 AND worker_boot_epoch=?2 AND state='delivery_contacting'",
                 params![placement_thread_id, epoch, now],
             )?;
+            // A paused approval is not attached to a worker epoch: it waits
+            // for a decision whichever worker the session later runs, so the
+            // fence leaves it alone.
             tx.execute(
                 "UPDATE dedicated_session_approval SET state='stale_epoch', resolved_at_ms=?3
               WHERE placement_thread_id=?1 AND worker_boot_epoch=?2
@@ -16317,6 +16643,7 @@ impl RuntimeDb {
               WHERE placement_thread_id=?1 AND state IN ('pending', 'decision_reserved')",
                 params![placement_thread_id, now],
             )?;
+            end_paused_approvals_with_session(&tx, placement_thread_id, now)?;
             // Terminal settlement owns the credential lease release in the same
             // durable transaction. This closes the crash window where a dead
             // worker had terminalized its session but left the profile fenced.
@@ -29875,6 +30202,287 @@ mod tests {
         db.revoke_credential_profile("P-fence", "fp:operator", 1)
             .unwrap();
         assert!(fence("P-fence", "fp:operator", &slot_digests(&[("A_KEY", 'a')])).is_err());
+    }
+
+    /// A dedicated session `T-pause` on worker `worker-pause` (boot epoch 1)
+    /// with a running turn and one pending approval `approval-paused`.
+    fn seed_pausable_approval(db: &crate::runtime_db::test_native::TestRuntime) {
+        db.create_credential_profile(NewCredentialProfile {
+            activation: crate::runtime_db::CredentialActivation::Ceremony,
+            profile_id: "P-pause",
+            owner_principal: "fp:operator",
+            home_id: "home-pause",
+        })
+        .unwrap();
+        db.acquire_credential_profile("P-pause", "fp:operator", "login-owner")
+            .unwrap();
+        let login_epoch = db
+            .begin_credential_enrollment(
+                "P-pause",
+                "login-owner",
+                "login-pause",
+                lillux::time::timestamp_millis() as i64 + 60_000,
+            )
+            .unwrap();
+        db.complete_credential_enrollment(
+            "P-pause",
+            "login-owner",
+            "login-pause",
+            login_epoch,
+            &serde_json::json!({"account_label": "fixture"}),
+        )
+        .unwrap();
+        db.release_credential_profile("P-pause", "login-owner")
+            .unwrap();
+        db.conn
+            .with_sql(|connection| {
+                Ok(connection.execute(
+                    "INSERT INTO execution_workspace (
+                    workspace_id, thread_id, launch_owner, backend_id,
+                    base_snapshot, root_path, state, created_at_ms, updated_at_ms
+                 ) VALUES ('W-pause', 'T-pause', 'dedicated_worker_session', 'trusted-daemon',
+                           'a', '/tmp/workspace-pause', 'ready', 1, 1)",
+                    [],
+                )?)
+            })
+            .unwrap();
+        let generation = db
+            .acquire_credential_profile("P-pause", "fp:operator", "worker-pause")
+            .unwrap();
+        db.admit_dedicated_session(NewDedicatedSession {
+            placement_thread_id: "T-pause",
+            chain_root_id: "T-pause",
+            owner_principal: "fp:operator",
+            admitted_capsule_hash: &"c".repeat(64),
+            workspace_id: "W-pause",
+            candidate_required: false,
+            candidate_disposition: DedicatedCandidateDisposition::OwnerDecision,
+            credential_profile_id: "P-pause",
+            credential_generation: generation,
+            credential_lock_owner: "worker-pause",
+        })
+        .unwrap();
+        let now = lillux::time::timestamp_millis() as i64;
+        db.attach_worker_process(&WorkerProcessRecord {
+            worker_instance_id: "worker-pause".to_owned(),
+            boot_identity_hash: "b".repeat(64),
+            session_capsule_hash: "c".repeat(64),
+            boot_epoch: 1,
+            lifecycle_generation: 1,
+            process_identity: fake_process_identity(125, 125),
+            control_channel_identity: "fd:11".to_owned(),
+            state: WorkerProcessState::Attached,
+            daemon_generation_id: "daemon-one".to_owned(),
+            placement_thread_id: "T-pause".to_owned(),
+            cleanup_state: "owned".to_owned(),
+            created_at_ms: now,
+            updated_at_ms: now,
+        })
+        .unwrap();
+        db.complete_worker_binding("worker-pause", "T-pause", 1)
+            .unwrap();
+        let command = db
+            .reserve_dedicated_session_command(NewDedicatedSessionCommand {
+                placement_thread_id: "T-pause",
+                idempotency_key: "turn-pause",
+                worker_boot_epoch: 1,
+                command_kind: "request",
+                request_digest: &"d".repeat(64),
+                payload: &serde_json::json!({"operation": "fixture_turn"}),
+            })
+            .unwrap();
+        db.mark_dedicated_command_contacted("T-pause", command.command_sequence, 1)
+            .unwrap();
+        db.observe_dedicated_session_state(
+            "T-pause",
+            1,
+            "idle",
+            "turn_running",
+            None,
+            Some("turn-pause"),
+        )
+        .unwrap();
+        db.create_dedicated_session_approval(NewDedicatedSessionApproval {
+            placement_thread_id: "T-pause",
+            approval_id: "approval-paused",
+            worker_instance_id: "worker-pause",
+            worker_boot_epoch: 1,
+            request_digest: &"e".repeat(64),
+            operation_class: "command_execution",
+            requested_authority: &serde_json::json!({}),
+            replies: &serde_json::json!({}),
+            option_set_digest: &"0".repeat(64),
+            expires_at_ms: now + 60_000,
+        })
+        .unwrap();
+    }
+
+    /// The worker's pause report for `approval-paused`, with a pause deadline
+    /// `pause_ms` from now.
+    fn pause_seeded_approval(db: &crate::runtime_db::test_native::TestRuntime, pause_ms: i64) {
+        db.observe_dedicated_session_approval_pause(ObservedDedicatedSessionApprovalPause {
+            placement_thread_id: "T-pause",
+            approval_id: "approval-paused",
+            worker_boot_epoch: 1,
+            request_digest: &"e".repeat(64),
+            option_set_digest: &"0".repeat(64),
+            match_digest: &"f".repeat(64),
+            review_digest: None,
+            pause_expires_at_ms: lillux::time::timestamp_millis() as i64 + pause_ms,
+        })
+        .unwrap();
+    }
+
+    fn seeded_approval_state(db: &crate::runtime_db::test_native::TestRuntime) -> String {
+        db.dedicated_session_approval("T-pause", "approval-paused")
+            .unwrap()
+            .unwrap()
+            .state
+    }
+
+    #[test]
+    fn a_paused_approval_survives_daemon_and_worker_restart() {
+        let (tmp, db) = fresh_db();
+        seed_pausable_approval(&db);
+        pause_seeded_approval(&db, 3_600_000);
+        assert_eq!(seeded_approval_state(&db), "paused");
+        // Replaying the same report is a no-op.
+        pause_seeded_approval(&db, 3_600_000);
+        assert_eq!(seeded_approval_state(&db), "paused");
+        assert!(
+            db.pending_dedicated_session_approvals("T-pause")
+                .unwrap()
+                .is_empty()
+        );
+
+        // The worker epoch ends: pending approvals of that epoch go stale, a
+        // paused one is not attached to any epoch and stays.
+        db.fence_abandoned_worker_process("worker-pause", "T-pause", 1, "reaped")
+            .unwrap();
+        assert_eq!(seeded_approval_state(&db), "paused");
+        // The daemon restarts: the store reopens and the restart pass ends
+        // only lapsed pauses.
+        drop(db);
+        let db = crate::runtime_db::test_native::TestRuntime::open(&tmp.path().join("runtime.db"));
+        assert_eq!(
+            db.expire_lapsed_paused_dedicated_session_approvals()
+                .unwrap(),
+            0
+        );
+        assert_eq!(seeded_approval_state(&db), "paused");
+        let pause = db
+            .dedicated_session_approval_pause("T-pause", "approval-paused")
+            .unwrap()
+            .unwrap();
+        assert_eq!(pause.match_digest, "f".repeat(64));
+        assert_eq!(pause.review_digest, None);
+
+        // A late accept is recorded, not delivered, and replays idempotently.
+        let decision = serde_json::json!({"decision": "accept"});
+        let digest = ryeos_state::objects::canonical_value_digest(&decision).unwrap();
+        for _ in 0..2 {
+            db.record_paused_dedicated_session_approval_decision(
+                "T-pause",
+                "approval-paused",
+                &"e".repeat(64),
+                true,
+                "fp:operator",
+                &decision,
+                &digest,
+            )
+            .unwrap();
+        }
+        assert_eq!(seeded_approval_state(&db), "decided_paused_accept");
+    }
+
+    #[test]
+    fn a_paused_approval_ends_with_its_session() {
+        let (_tmp, db) = fresh_db();
+        seed_pausable_approval(&db);
+        pause_seeded_approval(&db, 3_600_000);
+        db.settle_worker_process("worker-pause", "T-pause", 1, "reaped", "fixture end")
+            .unwrap();
+        assert_eq!(seeded_approval_state(&db), "paused");
+        db.terminalize_dedicated_session("T-pause", "worker-pause", 1, "fixture_end")
+            .unwrap();
+        assert_eq!(seeded_approval_state(&db), "expired_paused");
+        // Nothing can be decided on it any more.
+        let decision = serde_json::json!({"decision": "accept"});
+        assert!(
+            db.record_paused_dedicated_session_approval_decision(
+                "T-pause",
+                "approval-paused",
+                &"e".repeat(64),
+                true,
+                "fp:operator",
+                &decision,
+                &ryeos_state::objects::canonical_value_digest(&decision).unwrap(),
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn a_paused_approval_expires_without_granting() {
+        let (_tmp, db) = fresh_db();
+        seed_pausable_approval(&db);
+        // Its pause lifetime has already passed.
+        pause_seeded_approval(&db, -1);
+        assert_eq!(seeded_approval_state(&db), "paused");
+        let decision = serde_json::json!({"decision": "accept"});
+        let error = db
+            .record_paused_dedicated_session_approval_decision(
+                "T-pause",
+                "approval-paused",
+                &"e".repeat(64),
+                true,
+                "fp:operator",
+                &decision,
+                &ryeos_state::objects::canonical_value_digest(&decision).unwrap(),
+            )
+            .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("approval_pause_expired"),
+            "{error:#}"
+        );
+        let approval = db
+            .dedicated_session_approval("T-pause", "approval-paused")
+            .unwrap()
+            .unwrap();
+        assert_eq!(approval.state, "expired_paused");
+        assert_eq!(approval.decision_digest, None);
+        assert_eq!(
+            db.expire_lapsed_paused_dedicated_session_approvals()
+                .unwrap(),
+            0
+        );
+    }
+
+    #[test]
+    fn a_decision_reserved_before_the_pause_ends_expired() {
+        let (_tmp, db) = fresh_db();
+        seed_pausable_approval(&db);
+        let decision = serde_json::json!({"decision": "decline"});
+        let digest = ryeos_state::objects::canonical_value_digest(&decision).unwrap();
+        db.reserve_dedicated_session_approval_decision(
+            "T-pause",
+            "approval-paused",
+            1,
+            &"e".repeat(64),
+            "fp:operator",
+            &decision,
+            &digest,
+            "reservation-pause",
+        )
+        .unwrap();
+        // Someone present decided in time: the pause does not hold it open.
+        pause_seeded_approval(&db, 3_600_000);
+        assert_eq!(seeded_approval_state(&db), "expired");
+        assert!(
+            db.dedicated_session_approval_pause("T-pause", "approval-paused")
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]

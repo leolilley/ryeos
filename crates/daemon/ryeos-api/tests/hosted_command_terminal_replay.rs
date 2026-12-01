@@ -360,9 +360,20 @@ fn seed_pending_turn_fixture_with_schema(
     early_progress: bool,
     schema: Value,
 ) -> PendingTurnFixture {
+    seed_pending_turn_fixture_with_capsule(state, root, early_progress, schema, json!({}))
+}
+
+/// As above, with `extra` merged into the session's frozen profile contract.
+fn seed_pending_turn_fixture_with_capsule(
+    state: &ryeos_app::state::AppState,
+    root: &str,
+    early_progress: bool,
+    schema: Value,
+    extra: Value,
+) -> PendingTurnFixture {
     let owner = "fp:test-operator";
     let (capsule_hash, protocol_profile_hash, protocol_schema_hashes) =
-        store_structured_session_capsule_with_schema(state, schema);
+        store_capsule_with_contract(state, schema, extra);
     let launch_owner = format!("claim-{root}");
     let launch_claim = state
         .state_store
@@ -3121,6 +3132,7 @@ fn a_file_change_is_accepted_on_an_enforced_local_class_and_refused_on_an_unconf
     let ceiling: ApprovalCeilingPolicy = serde_json::from_value(json!({
         "schema": 2,
         "host_classes": {"local": {"file_change": "allow", "command_execution": "allow"}},
+        "max_pause_lifetime_seconds": 0,
     }))
     .unwrap();
     state.node_policy = std::sync::Arc::new(
@@ -3478,4 +3490,232 @@ fn a_review_digest_on_a_request_that_needs_none_is_refused() {
         structured_refusal(&error),
         ("approval_review_digest_not_admitted", 400)
     );
+}
+
+/// The command method of the pause fixtures; its rule pauses for an hour.
+const PAUSING_METHOD: &str = "item/commandExecution/requestApproval";
+
+/// Give `state` a node that allows command accepts on enforced `local` runs
+/// and pauses of up to a day, and seed a pending turn on a session whose
+/// frozen profile pauses `PAUSING_METHOD` approvals for an hour.
+fn pausing_fixture(state: &mut ryeos_app::state::AppState, root: &str) -> PendingTurnFixture {
+    use ryeos_node_runtime::node_policy::sections::approval_ceiling::ApprovalCeilingPolicy;
+    let ceiling: ApprovalCeilingPolicy = serde_json::from_value(json!({
+        "schema": 2,
+        "host_classes": {"local": {"command_execution": "allow"}},
+        "max_pause_lifetime_seconds": 86400,
+    }))
+    .unwrap();
+    state.node_policy = std::sync::Arc::new(
+        (*state.node_policy)
+            .clone()
+            .with_test_record(std::sync::Arc::new(ceiling)),
+    );
+    let pending = seed_pending_turn_fixture_with_capsule(
+        state,
+        root,
+        false,
+        json!(ryeos_state::objects::PERSISTENT_SESSION_CAPSULE_SCHEMA_VERSION),
+        json!({"server_requests": [
+            {"method": PAUSING_METHOD,
+             "operation_class": "command_execution",
+             "deny_only": false,
+             "on_expiry": "pause",
+             "pause_lifetime_seconds": 3600},
+        ]}),
+    );
+    project_turn_start(state, root, &pending.turn_id);
+    pending
+}
+
+/// A pending, acceptable approval of `PAUSING_METHOD` on the fixture's turn.
+fn create_pausable_approval(
+    state: &ryeos_app::state::AppState,
+    root: &str,
+    pending: &PendingTurnFixture,
+    request: &str,
+) -> ryeos_app::runtime_db::DedicatedSessionApprovalRecord {
+    let upstream_request_id = json!(request);
+    let request_digest =
+        ryeos_state::objects::canonical_value_digest(&json!({"fixture_request":request})).unwrap();
+    let replies = fixture_approval_replies();
+    let approval_id = ryeos_state::objects::canonical_value_digest(&json!({
+        "worker_boot_epoch":1,
+        "upstream_request_id":upstream_request_id,
+        "request_digest":request_digest,
+    }))
+    .unwrap();
+    state
+        .state_store
+        .create_dedicated_session_approval(ryeos_app::state_store::NewDedicatedSessionApproval {
+            placement_thread_id: root,
+            approval_id: &approval_id,
+            worker_instance_id: &pending.worker_instance_id,
+            worker_boot_epoch: 1,
+            request_digest: &request_digest,
+            operation_class: "command_execution",
+            requested_authority: &json!({
+                "request_id":upstream_request_id,
+                "method":PAUSING_METHOD,
+                "accept_allowed":true,
+            }),
+            replies: &replies,
+            option_set_digest: &ryeos_app::dedicated_session_service::approval_option_set_digest(
+                &replies,
+            )
+            .unwrap(),
+            expires_at_ms: lillux::time::timestamp_millis() as i64 + 60_000,
+        })
+        .unwrap();
+    state
+        .state_store
+        .dedicated_session_approval(root, &approval_id)
+        .unwrap()
+        .unwrap()
+}
+
+/// The worker's pushed `approval.paused` observation for one approval,
+/// ingested and therefore acknowledged.
+fn ingest_approval_pause(
+    state: &ryeos_app::state::AppState,
+    root: &str,
+    turn_id: &str,
+    first_sequence: u64,
+    previous_digest: Option<&str>,
+    approval: &ryeos_app::runtime_db::DedicatedSessionApprovalRecord,
+) -> String {
+    let mut batch = json!({
+        "first_sequence":first_sequence,
+        "count":1,
+        "previous_digest":previous_digest,
+        "events":[{"event_type":"approval.paused","payload":{
+            "request_id":approval.requested_authority["request_id"],
+            "operation_class":"command_execution",
+            "upstream_session_id":"upstream-thread",
+            "operation_id":turn_id,
+            "request_digest":approval.request_digest,
+            "reply_digest":fixture_approval_replies()["expire"]["reply_digest"],
+            "worker_option_label":"decline",
+            "worker_option_scope":"once",
+            "match_digest":"f".repeat(64),
+            "option_set_digest":approval.option_set_digest,
+            "review_digest":null,
+            "pause_lifetime_seconds":3600,
+            "method":PAUSING_METHOD,
+        }}],
+        "session_observations":[],
+    });
+    let digest = ryeos_state::objects::canonical_value_digest(&batch).unwrap();
+    batch["batch_digest"] = Value::String(digest.clone());
+    ryeos_app::dedicated_session_service::ingest_observation_batch(state, root, 1, batch).unwrap();
+    digest
+}
+
+/// Record an owner's late accept of a paused approval, as the resolver does.
+fn record_late_accept(
+    state: &ryeos_app::state::AppState,
+    approval: &ryeos_app::runtime_db::DedicatedSessionApprovalRecord,
+) {
+    let decision = json!({"kind":"paused_approval_decision","approval_id":approval.approval_id});
+    state
+        .state_store
+        .record_paused_dedicated_session_approval_decision(
+            &approval.placement_thread_id,
+            &approval.approval_id,
+            &approval.request_digest,
+            true,
+            "fp:test-operator",
+            &decision,
+            &ryeos_state::objects::canonical_value_digest(&decision).unwrap(),
+        )
+        .unwrap();
+}
+
+/// A late accept is judged on the restored run's own fresh launch record,
+/// never on the record of the run that paused: a restore that did not run
+/// enclosed refuses it, typed, and the paused approval ends without anything
+/// being delivered. A restore that re-enforces gets the control arming the
+/// accept, bound to the paused request's match digest.
+#[test]
+fn a_non_enforce_restore_refuses_the_late_accept() {
+    use ryeos_app::dedicated_session_service::{AcceptRefusal, claim_late_accept_on_restored_run};
+    let root = "T-late-accept-restore";
+    let (_tmp, _state_owner, mut state) = test_state::build_test_state();
+    let pending = pausing_fixture(&mut state, root);
+    let state = state;
+    let record = |mode: &str| {
+        state
+            .state_store
+            .seed_isolation_provenance(
+                root,
+                recorded_isolation("local", mode),
+                "test-only-node-policy-snapshot",
+            )
+            .unwrap();
+    };
+    // The run paused while enforced.
+    record("enforce");
+    let unconfined = create_pausable_approval(&state, root, &pending, "late-one");
+    let first = ingest_approval_pause(&state, root, &pending.turn_id, 1, None, &unconfined);
+    let state_of = |approval_id: &str| {
+        state
+            .state_store
+            .dedicated_session_approval(root, approval_id)
+            .unwrap()
+            .unwrap()
+            .state
+    };
+    assert_eq!(state_of(&unconfined.approval_id), "paused");
+    let pause = state
+        .state_store
+        .dedicated_session_approval_pause(root, &unconfined.approval_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(pause.match_digest, "f".repeat(64));
+    assert_eq!(
+        pause.pause_expires_at_ms,
+        unconfined.expires_at_ms + 3_600_000
+    );
+    record_late_accept(&state, &unconfined);
+    assert_eq!(state_of(&unconfined.approval_id), "decided_paused_accept");
+
+    // The restored run recorded itself unconfined.
+    record("disabled");
+    let session = state.state_store.dedicated_session(root).unwrap().unwrap();
+    let refusal = claim_late_accept_on_restored_run(&state, &session, &unconfined.approval_id)
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(
+        refusal,
+        AcceptRefusal::NotEnforced {
+            host_class: "local".to_owned(),
+            isolation_mode: "disabled".to_owned(),
+        }
+    );
+    assert_eq!(state_of(&unconfined.approval_id), "expired_paused");
+
+    // A restore that re-enforces arms the accept for its first turn.
+    let enforced = create_pausable_approval(&state, root, &pending, "late-two");
+    ingest_approval_pause(
+        &state,
+        root,
+        &pending.turn_id,
+        2,
+        Some(first.as_str()),
+        &enforced,
+    );
+    record_late_accept(&state, &enforced);
+    record("enforce");
+    let control = claim_late_accept_on_restored_run(&state, &session, &enforced.approval_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(control["kind"], "paused_accept");
+    assert_eq!(control["approval_id"], enforced.approval_id.as_str());
+    assert_eq!(control["method"], PAUSING_METHOD);
+    assert_eq!(control["match_digest"], "f".repeat(64));
+    assert_eq!(
+        control["reply_digest"],
+        fixture_approval_replies()["accept"]["reply_digest"]
+    );
+    assert_eq!(state_of(&enforced.approval_id), "decided_paused_accept");
 }

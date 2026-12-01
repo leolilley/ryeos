@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T02:54:30Z:6661051f7d1f8b825d1d0831d25e02822d6cf40e0a08c43db0a1022a6c7b7ff0:C12ISlDmuSpbYDW9RUtVzaUceMTe/igmtGmwalfBQk/0q0iApMnbadu5X36vURKIZqekNZ1m8ntdh9SkOfgBDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T04:18:54Z:672ba520f5139e51940f1dbf51e3c9e224577edf49642903a9307cf0c78dda07:8eMnhWqtXeWrOyPx62k4viNtobGRJJLzF9k3KkVFnyIIU/yQcAUpEt8bFkYXKTPILikdij66PHTxSGwhrOQ5AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - codex
@@ -191,6 +191,10 @@ policies:
     minimum_terminal_for: null
   approval_ceiling:
     schema: 2
+    # How long a worker approval nobody decided in time may stay durably
+    # paused for a later decision, in seconds; a worker profile declaring a
+    # longer pause is refused at admission. 0 admits no pause.
+    max_pause_lifetime_seconds: 0
     # Which classes of worker approval request an owner may accept, per host
     # class: read for the host class and isolation mode a run recorded at its
     # own launch. Narrow-only: `allow` still needs the admitted profile to allow
