@@ -122,7 +122,7 @@ fn write_sealed_vault_names(state_path: &Path, node: &SigningKey, operator: &str
     }))?;
     let signed = lillux::signature::sign_content(&body, node, "#", None);
     std::fs::write(
-        state_path.join(".ai/node/policies/sealed_vault_names.yaml"),
+        state_path.join(".ryeos/node/policies/sealed_vault_names.yaml"),
         signed,
     )?;
     Ok(())
@@ -344,7 +344,7 @@ version: "1.0.0"
 }
 
 fn write_graph(project: &Path, signer: &SigningKey, name: &str, body: &str) -> Result<()> {
-    let graphs = project.join(".ai/graphs");
+    let graphs = project.join(".ryeos/graphs");
     std::fs::create_dir_all(&graphs)?;
     std::fs::write(
         graphs.join(format!("{name}.yaml")),
@@ -597,14 +597,14 @@ fn plant_short_turn(state_path: &Path, fixture: &FastFixture) -> Result<()> {
     let source = common::workspace_root()
         .join("bundles")
         .join(BUNDLE_NAME)
-        .join(".ai/worker-executions/claude-code/bounded-turn.yaml");
+        .join(".ryeos/worker-executions/claude-code/bounded-turn.yaml");
     let body = lillux::signature::strip_signature_lines(&std::fs::read_to_string(&source)?);
     let mut item: serde_yaml::Value = serde_yaml::from_str(&body)?;
     item["category"] = serde_yaml::Value::from(SHORT_TURN_BUNDLE);
     item["limits"]["duration_seconds"] = serde_yaml::Value::from(SHORT_TURN_SECONDS);
-    let bundle_root = state_path.join(".ai/bundles").join(SHORT_TURN_BUNDLE);
+    let bundle_root = state_path.join(".ryeos/bundles").join(SHORT_TURN_BUNDLE);
     let path = bundle_root.join(format!(
-        ".ai/worker-executions/{SHORT_TURN_BUNDLE}/bounded-turn.yaml"
+        ".ryeos/worker-executions/{SHORT_TURN_BUNDLE}/bounded-turn.yaml"
     ));
     std::fs::create_dir_all(path.parent().context("item path has no parent")?)?;
     std::fs::write(
@@ -632,7 +632,7 @@ fn plant_stub_environment(state_path: &Path, fixture: &FastFixture) -> Result<()
     let source = common::workspace_root()
         .join("bundles")
         .join(BUNDLE_NAME)
-        .join(".ai/config/claude-code/environments/trusted-lane.yaml");
+        .join(".ryeos/config/claude-code/environments/trusted-lane.yaml");
     let body = lillux::signature::strip_signature_lines(&std::fs::read_to_string(&source)?);
     let mut item: serde_yaml::Value = serde_yaml::from_str(&body)?;
     item["category"] = serde_yaml::Value::from(format!("{ENVIRONMENT_BUNDLE}/environments"));
@@ -640,9 +640,9 @@ fn plant_stub_environment(state_path: &Path, fixture: &FastFixture) -> Result<()
     let executable: serde_yaml::Value =
         serde_yaml::from_str("{kind: literal, value: /stub/claude-code/bin/claude}")?;
     item["configuration"]["process_environment"]["CLAUDE_CODE_EXECUTABLE"] = executable;
-    let bundle_root = state_path.join(".ai/bundles").join(ENVIRONMENT_BUNDLE);
+    let bundle_root = state_path.join(".ryeos/bundles").join(ENVIRONMENT_BUNDLE);
     let path = bundle_root.join(format!(
-        ".ai/config/{ENVIRONMENT_BUNDLE}/environments/trusted-lane.yaml"
+        ".ryeos/config/{ENVIRONMENT_BUNDLE}/environments/trusted-lane.yaml"
     ));
     std::fs::create_dir_all(path.parent().context("item path has no parent")?)?;
     std::fs::write(

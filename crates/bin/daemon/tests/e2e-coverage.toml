@@ -588,7 +588,7 @@ paths = ["crates/daemon/ryeos-app/src/event_stream.rs"]
 
 [tests.threads_list_read_e2e]
 covers = []
-paths = ["bundles/core/.ai/services/threads/list.yaml", "crates/daemon/ryeos-api/src/handlers/threads_list.rs", "crates/daemon/ryeos-api/src/read_envelope.rs", "crates/daemon/ryeos-app/src/handler_context.rs", "crates/daemon/ryeos-app/src/kind_profiles.rs", "crates/daemon/ryeos-app/src/seat_authority.rs", "crates/daemon/ryeos-app/src/thread_list_read.rs", "crates/state/ryeos-state/src/queries.rs"]
+paths = ["bundles/core/.ryeos/services/threads/list.yaml", "crates/daemon/ryeos-api/src/handlers/threads_list.rs", "crates/daemon/ryeos-api/src/read_envelope.rs", "crates/daemon/ryeos-app/src/handler_context.rs", "crates/daemon/ryeos-app/src/kind_profiles.rs", "crates/daemon/ryeos-app/src/seat_authority.rs", "crates/daemon/ryeos-app/src/thread_list_read.rs", "crates/state/ryeos-state/src/queries.rs"]
 authority = true
 
 [tests.tool_spill_e2e]

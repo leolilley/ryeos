@@ -52,7 +52,7 @@ pub fn boot(_project_path: Option<&Path>) -> Result<Engine> {
 fn build_kind_registry(bundle_roots: &[PathBuf], trust_store: &TrustStore) -> Result<KindRegistry> {
     let mut search = Vec::new();
     for r in bundle_roots {
-        let p = r.join(".ai").join("node").join("engine").join("kinds");
+        let p = r.join(".ryeos").join("node").join("engine").join("kinds");
         if p.exists() {
             search.push(p);
         }

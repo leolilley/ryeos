@@ -1,4 +1,4 @@
-//! Static `.ai` item/dependency topology over signed items, shared by the
+//! Static `.ryeos` item/dependency topology over signed items, shared by the
 //! item, project, run and definition field handlers. It is not the deferred
 //! portable execution projection over runtime events, node receipts, CAS
 //! objects, and refs.
@@ -585,7 +585,7 @@ fn add_context_edges(
 
 /// Add authored workflow-definition edges from graph item structure.
 ///
-/// These are declared/static edges derived from `.ai` item contents. They are
+/// These are declared/static edges derived from `.ryeos` item contents. They are
 /// not runtime execution trace edges and not the future portable execution graph
 /// projection over events, receipts, CAS objects, and refs.
 fn add_workflow_definition_edges(

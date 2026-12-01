@@ -389,9 +389,7 @@ async fn another_principals_seat_lists_none_of_its_threads() {
     let listed = |result: anyhow::Result<serde_json::Value>| {
         result.expect("thread list")["rows"].to_string()
     };
-    let beta_rows = listed(
-        call_core_thread_list(&state, beta_seat, json!({})).await,
-    );
+    let beta_rows = listed(call_core_thread_list(&state, beta_seat, json!({})).await);
     assert!(
         !beta_rows.contains("T-alpha-list"),
         "B lists none of A's threads: {beta_rows}"
@@ -401,9 +399,7 @@ async fn another_principals_seat_lists_none_of_its_threads() {
         "B lists its own: {beta_rows}"
     );
 
-    let alpha_rows = listed(
-        call_core_thread_list(&state, alpha_seat, json!({})).await,
-    );
+    let alpha_rows = listed(call_core_thread_list(&state, alpha_seat, json!({})).await);
     assert!(
         alpha_rows.contains("T-alpha-list"),
         "A lists its own: {alpha_rows}"

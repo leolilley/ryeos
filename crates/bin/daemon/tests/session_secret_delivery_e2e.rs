@@ -352,7 +352,7 @@ fn plant_session_worker(
     report_path: &Path,
 ) -> Result<()> {
     common::fast_fixture::register_workflow_bundles(state_path, fixture)?;
-    let bundle_root = state_path.join(".ai/bundles").join(BUNDLE_NAME);
+    let bundle_root = state_path.join(".ryeos/bundles").join(BUNDLE_NAME);
     let script = SESSION_WORKER_SCRIPT
         .replace("@@NAME@@", SECRET_NAME)
         .replace(
@@ -366,7 +366,7 @@ fn plant_session_worker(
         &fixture.publisher,
     )?;
     let source = worker_source()?;
-    let source_root = bundle_root.join(".ai/workers/session-secret-fixture/lib/portable");
+    let source_root = bundle_root.join(".ryeos/workers/session-secret-fixture/lib/portable");
     for (path, bytes) in &source {
         let destination = source_root.join(path);
         std::fs::create_dir_all(destination.parent().context("source path has no parent")?)?;
@@ -399,7 +399,7 @@ config:
         source_directory_digest(&source)?,
     );
     write_signed(
-        &bundle_root.join(".ai/workers/session-secret-fixture/portable.yaml"),
+        &bundle_root.join(".ryeos/workers/session-secret-fixture/portable.yaml"),
         &worker_body,
         fixture,
     )?;
@@ -433,7 +433,7 @@ requires:
       - ryeos.runtime.dedicated_session.terminate
 "#;
     write_signed(
-        &bundle_root.join(".ai/worker-executions/session-secret-fixture/session.yaml"),
+        &bundle_root.join(".ryeos/worker-executions/session-secret-fixture/session.yaml"),
         execution_body,
         fixture,
     )?;
@@ -456,7 +456,7 @@ workload_client: null
 "#
     );
     write_signed(
-        &bundle_root.join(".ai/config/session-secret-fixture/environments/default.yaml"),
+        &bundle_root.join(".ryeos/config/session-secret-fixture/environments/default.yaml"),
         &environment_body,
         fixture,
     )?;
@@ -497,7 +497,7 @@ fn write_sealed_vault_names(
     }))?;
     let signed = lillux::signature::sign_content(&body, node, "#", None);
     std::fs::write(
-        state_path.join(".ai/node/policies/sealed_vault_names.yaml"),
+        state_path.join(".ryeos/node/policies/sealed_vault_names.yaml"),
         signed,
     )?;
     Ok(())
@@ -609,7 +609,7 @@ async fn launch_session(
 
 fn fixture_project() -> Result<tempfile::TempDir> {
     let project = common::process_scopes::tempdir()?;
-    std::fs::create_dir_all(project.path().join(".ai"))?;
+    std::fs::create_dir_all(project.path().join(".ryeos"))?;
     std::fs::write(
         project.path().join("fixture.txt"),
         b"session secret fixture\n",

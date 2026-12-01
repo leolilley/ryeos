@@ -109,9 +109,9 @@ async fn ryeos_config_is_isolated_by_durable_user_principal() {
     let principal_a_key = "aa".repeat(32);
     assert!(
         tmp.path()
-            .join(".ai/principals")
+            .join(".ryeos/principals")
             .join(principal_a_key)
-            .join("space/.ai/config/ryeos-ui.yaml")
+            .join("space/.ryeos/config/ryeos-ui.yaml")
             .is_file()
     );
 }
@@ -144,9 +144,9 @@ async fn a_stored_light_or_dark_theme_reads_as_system_and_can_be_replaced() {
         .expect("writes the config file");
     let file = tmp
         .path()
-        .join(".ai/principals")
+        .join(".ryeos/principals")
         .join("dd".repeat(32))
-        .join("space/.ai/config/ryeos-ui.yaml");
+        .join("space/.ryeos/config/ryeos-ui.yaml");
     let text = std::fs::read_to_string(&file).expect("config file");
     std::fs::write(
         &file,
@@ -198,9 +198,9 @@ async fn a_theme_that_is_not_installed_is_refused_and_a_stored_one_reads_as_syst
     // A well-formed ref to a theme that is later uninstalled reads as system.
     let file = tmp
         .path()
-        .join(".ai/principals")
+        .join(".ryeos/principals")
         .join("ee".repeat(32))
-        .join("space/.ai/config/ryeos-ui.yaml");
+        .join("space/.ryeos/config/ryeos-ui.yaml");
     let text = std::fs::read_to_string(&file).unwrap();
     std::fs::write(
         &file,
@@ -256,7 +256,7 @@ async fn config_get_grants_the_session_the_ground_pictures_of_its_active_themes(
     let root = ryeos_engine::test_support::workspace_root();
     let item: serde_json::Value = serde_yaml::from_str(
         &std::fs::read_to_string(
-            root.join("bundles/ryeos-ui/.ai/services/ui/ryeos-ui/config/get.yaml"),
+            root.join("bundles/ryeos-ui/.ryeos/services/ui/ryeos-ui/config/get.yaml"),
         )
         .unwrap(),
     )
@@ -276,7 +276,7 @@ async fn config_get_grants_the_session_the_ground_pictures_of_its_active_themes(
     );
     // Every profile that lists config/get as a seat read keeps the item's
     // tier whole, so no profile can drop the catalogue unseen.
-    let mut profiles: Vec<_> = std::fs::read_dir(root.join("bundles/.ai/node/init/profiles"))
+    let mut profiles: Vec<_> = std::fs::read_dir(root.join("bundles/.ryeos/node/init/profiles"))
         .unwrap()
         .map(|entry| entry.unwrap().path())
         .filter(|path| path.extension().is_some_and(|ext| ext == "yaml"))

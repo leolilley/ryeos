@@ -888,7 +888,7 @@ mod tests {
     fn signed_standard_policy_drives_capture_closure_and_materialization() {
         let raw = include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../../bundles/.ai/node/init/profiles/standard.yaml"
+            "/../../../bundles/.ryeos/node/init/profiles/standard.yaml"
         ));
         let body = lillux::signature::strip_signature_lines(raw);
         let profile: ryeos_node_runtime::node_policy::generation::NodeInitProfile =
@@ -927,7 +927,7 @@ mod tests {
             (".git/config", b"git metadata\n".as_slice()),
             (".env", b"LOCAL_ONLY=value\n".as_slice()),
             ("target/debug/output", b"build output\n".as_slice()),
-            (".ai/.bundles.lock", b"".as_slice()),
+            (".ryeos/.bundles.lock", b"".as_slice()),
         ] {
             let path = project.path().join(relative);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -1105,7 +1105,7 @@ mod tests {
             std::fs::read(materialized.path().join(".dev-keys/PUBLISHER_DEV.pem")).unwrap(),
             b"public development fixture\n"
         );
-        for excluded in [".git", ".env", "target", ".ai/.bundles.lock"] {
+        for excluded in [".git", ".env", "target", ".ryeos/.bundles.lock"] {
             assert!(!materialized.path().join(excluded).exists(), "{excluded}");
         }
     }

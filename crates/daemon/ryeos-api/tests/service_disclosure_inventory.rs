@@ -45,7 +45,7 @@ fn services() -> Vec<(String, Value)> {
     let mut found = Vec::new();
     let bundles = repo().join("bundles");
     for bundle in std::fs::read_dir(&bundles).unwrap().flatten() {
-        let root = bundle.path().join(".ai/services");
+        let root = bundle.path().join(".ryeos/services");
         let mut files = Vec::new();
         collect(&root, &mut files);
         for file in files {
@@ -70,7 +70,7 @@ fn route_targets() -> Vec<(String, bool)> {
     let bundles = repo().join("bundles");
     for bundle in std::fs::read_dir(&bundles).unwrap().flatten() {
         let mut files = Vec::new();
-        collect(&bundle.path().join(".ai/node/routes"), &mut files);
+        collect(&bundle.path().join(".ryeos/node/routes"), &mut files);
         for file in files {
             let text = std::fs::read_to_string(&file).unwrap();
             let open = text.lines().any(|line| line.trim() == "auth: none");
@@ -780,7 +780,7 @@ fn declared_interim() -> Vec<(String, String, String)> {
     let mut found = Vec::new();
     let bundles = repo().join("bundles");
     for bundle in std::fs::read_dir(&bundles).unwrap().flatten() {
-        let root = bundle.path().join(".ai/services");
+        let root = bundle.path().join(".ryeos/services");
         let mut files = Vec::new();
         collect(&root, &mut files);
         for file in files {

@@ -943,7 +943,7 @@ mod tests {
         }
         let mut ambiguous = value;
         ambiguous["external_content"][0]["locator"] = serde_json::json!({
-            "root": "bundle:codex", "path": ".ai/bin/owner"
+            "root": "bundle:codex", "path": ".ryeos/bin/owner"
         });
         assert!(
             declarations_from_composed(

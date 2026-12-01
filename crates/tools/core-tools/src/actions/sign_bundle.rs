@@ -272,10 +272,10 @@ pub(super) fn sign_bundle_items_with_trust_in_place(
         .context("load handler descriptors")?;
     let parser_dispatcher = ParserDispatcher::new(parser_tools, Arc::new(handlers));
 
-    // 4. Walk every kind's directory under source/.ai/<kind_dir>/
+    // 4. Walk every kind's directory under source/.ryeos/<kind_dir>/
     let ai_dir = source.join(AI_DIR);
     if !ai_dir.is_dir() {
-        bail!("source has no .ai/ directory at {}", ai_dir.display());
+        bail!("source has no .ryeos/ directory at {}", ai_dir.display());
     }
 
     let mut report = SignBundleReport {
@@ -591,7 +591,7 @@ fn mark_bundle_item_source_failed(
     Ok(())
 }
 
-/// Fail loudly when a populated `.ai/<dir>` is not covered by any registered
+/// Fail loudly when a populated `.ryeos/<dir>` is not covered by any registered
 /// kind. The kind loop only visits directories for kinds present in the loaded
 /// registry; an item directory whose kind lives in a bundle that was neither
 /// passed as a registry root nor defined by the source would otherwise be
@@ -599,7 +599,7 @@ fn mark_bundle_item_source_failed(
 /// signed bundle. This makes the "publish with the right registry roots"
 /// ordering enforced instead of advisory.
 fn check_all_item_dirs_covered(ai_dir: &Path, kinds: &KindRegistry) -> Result<()> {
-    // Top-level `.ai/` directory each registered kind owns.
+    // Top-level `.ryeos/` directory each registered kind owns.
     let mut covered: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     for kind_name in kinds.kinds() {
         if let Some(schema) = kinds.get(kind_name)

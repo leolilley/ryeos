@@ -1,0 +1,37 @@
+# ryeos:signed:2026-12-01T05:03:56Z:3e67c8d2cc0b1aea0c064696422f7a60a3168a7f89c5786b3e4fd9235c63392e:+c56q+BN2xKA6X3oHiic737TASuoONWU/piePk1YD+XShSAEULuLoT1aPxUNklYZr2LjPDykX59eMjs4kdOoBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+name: ryeos-ui-assistant-observe
+title: Assistant · observe
+version: "1.0.0"
+description: Explicitly selected observation-only assistant composition
+extends: surface:ryeos/ui/assistant
+
+capabilities:
+  sources:
+    - ryeos.execute.service.bundle/list
+    - ryeos.execute.service.commands/list
+    - ryeos.execute.service.node/status
+    - ryeos.execute.service.projects/list
+    - ryeos.execute.service.scheduler/list
+    - ryeos.execute.service.threads/list
+    - ryeos.execute.service.worker-executions/approvals
+    - ryeos.execute.service.ui/ryeos-ui/config/get
+    - ryeos.execute.service.ui/ryeos-ui/coverage/wording
+    - ryeos.execute.service.ui/ryeos-ui/dimension/get
+    - ryeos.execute.service.ui/ryeos-ui/execution/occurrence
+    - ryeos.execute.service.ui/ryeos-ui/field/execution
+    - ryeos.execute.service.ui/ryeos-ui/files/read
+    - ryeos.execute.service.ui/ryeos-ui/files/tree
+    - ryeos.execute.service.ui/ryeos-ui/gc/status
+    - ryeos.execute.service.ui/ryeos-ui/items/list
+    - ryeos.execute.service.ui/ryeos-ui/node/activity
+    - ryeos.execute.service.ui/ryeos-ui/node/usage
+    - ryeos.execute.service.ui/ryeos-ui/remotes/list
+    - ryeos.execute.service.ui/ryeos-ui/thread/inspect
+    - ryeos.execute.service.ui/ryeos-ui/thread/tree
+    - ryeos.execute.service.ui/ryeos-ui/timeline/raw
+    - ryeos.execute.service.ui/ryeos-ui/timeline/thread
+    - ryeos.execute.service.ui/ryeos-ui/work/approval-history
+    - ryeos.execute.service.ui/ryeos-ui/work/attention
+    - ryeos.execute.service.ui/ryeos-ui/work/candidate
+    - ryeos.execute.service.ui/ryeos-ui/work/list
+  affordances: []

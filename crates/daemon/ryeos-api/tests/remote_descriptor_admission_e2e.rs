@@ -460,10 +460,10 @@ async fn remote_admit_refuses_an_edited_pin_before_releasing_token() {
     assert_eq!(contacts.claim_count.load(Ordering::SeqCst), 0);
 }
 
-/// Gives the checkout at `root` a `.ai/manifest.yaml` declaring `name`.
+/// Gives the checkout at `root` a `.ryeos/manifest.yaml` declaring `name`.
 fn declare_project(root: &std::path::Path, name: &str) {
-    std::fs::create_dir_all(root.join(".ai")).unwrap();
-    std::fs::write(root.join(".ai/manifest.yaml"), format!("name: {name}\n")).unwrap();
+    std::fs::create_dir_all(root.join(".ryeos")).unwrap();
+    std::fs::write(root.join(".ryeos/manifest.yaml"), format!("name: {name}\n")).unwrap();
 }
 
 #[tokio::test]
