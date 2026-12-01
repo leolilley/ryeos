@@ -342,8 +342,8 @@ async fn a_notice_appears_in_the_next_request_body_is_bounded_and_survives_resta
 }
 
 /// The provider's signed wire form for a required tool call, spliced under
-/// its `schemas:` (the chat-completions form).
-const TOOL_CHOICE_SCHEMA: &str = "  tool_choice:\n    any: {tool_choice: required}\n    named: {tool_choice: {type: function, function: {name: \"{name}\"}}}\n";
+/// its `schemas:` (the chat-completions form; the rig indents it).
+const TOOL_CHOICE_SCHEMA: &str = "tool_choice:\n  any: {tool_choice: required}\n  named: {tool_choice: {type: function, function: {name: \"{name}\"}}}\n";
 
 fn forced_options(header: &'static str) -> RigOptions<'static> {
     RigOptions {
