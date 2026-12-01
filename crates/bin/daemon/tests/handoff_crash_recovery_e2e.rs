@@ -12,6 +12,9 @@
 #![recursion_limit = "256"]
 
 use ryeosd::test_support as common;
+#[cfg(feature = "crash-qualification-test-support")]
+#[path = "common/project_push.rs"]
+mod project_push;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -7806,6 +7809,563 @@ async fn settled_portable_command_lost_ack_replays_after_real_daemon_restart_on_
     anyhow::ensure!(
         std::fs::read(&contact_marker)? == contacts_at_cut,
         "exact replay contacted the worker a second time"
+    );
+    daemon.retain_evidence_on_drop(false);
+    Ok(())
+}
+
+/// The project the publication fixture's session is pinned to: the name its
+/// pushed HEAD is keyed by.
+#[cfg(feature = "crash-qualification-test-support")]
+const PUBLICATION_PROJECT_NAME: &str = "publication-fixture";
+
+/// The candidate the publication fixture's worker authors into its workspace.
+#[cfg(feature = "crash-qualification-test-support")]
+const PUBLICATION_CANDIDATE_PATH: &str = ".ai/knowledge/test/publication/candidate.md";
+
+/// The independent evaluator the publication fixture qualifies its candidate
+/// with.
+#[cfg(feature = "crash-qualification-test-support")]
+const PUBLICATION_EVALUATOR_REF: &str = "tool:test/publication/evaluate";
+
+/// The portable worker, changed so that its first turn writes one file into
+/// its workspace: the frozen candidate then differs from its base.
+#[cfg(feature = "crash-qualification-test-support")]
+fn portable_worker_script_that_authors_a_candidate() -> Result<Vec<u8>> {
+    let original = std::str::from_utf8(PORTABLE_WORKER_SCRIPT)?;
+    let needle = "    if frame['kind'] == 'request':\n";
+    anyhow::ensure!(
+        original.matches(needle).count() == 1,
+        "portable fixture request boundary changed"
+    );
+    let instrumented = original.replacen(
+        needle,
+        &format!(
+            concat!(
+                "    if frame['kind'] == 'request':\n",
+                "        if isinstance(frame['body'], dict) and frame['body'].get('route_id') == 'session.start':\n",
+                "            candidate = os.path.join(os.environ['RYEOS_WORKSPACE'], '{path}')\n",
+                "            os.makedirs(os.path.dirname(candidate), exist_ok=True)\n",
+                "            with open(candidate, 'w', encoding='utf-8') as authored:\n",
+                "                authored.write('# Publication candidate\\n')\n",
+            ),
+            path = PUBLICATION_CANDIDATE_PATH,
+        ),
+        1,
+    );
+    Ok(instrumented.into_bytes())
+}
+
+/// Plant the publication fixture's checkout: its declared name and a signed
+/// evaluator that accepts exactly a candidate that differs from its base and
+/// holds the worker's file.
+#[cfg(feature = "crash-qualification-test-support")]
+fn plant_publication_project(project: &Path, signer: &SigningKey) -> Result<()> {
+    std::fs::create_dir_all(project.join(".ai/tools/test/publication"))?;
+    std::fs::write(
+        project.join(".ai/manifest.yaml"),
+        format!("name: {PUBLICATION_PROJECT_NAME}\n"),
+    )?;
+    let evaluator = format!(
+        concat!(
+            "# ryeos-tool:\n",
+            "#   category: test/publication\n",
+            "#   version: \"1.0.0\"\n",
+            "#   description: Independently evaluate one exact candidate generation\n",
+            "#   executor_id: tool:ryeos/core/runtimes/python/script\n",
+            "#   execution_protocol: protocol:ryeos/core/opaque\n",
+            "#   effects: live\n",
+            "#   workspace_access: immutable_current_generation\n",
+            "#   filesystem_authority: node_policy\n",
+            "#   network_authority: node_policy\n",
+            "#   config_schema:\n",
+            "#     type: object\n",
+            "#     additionalProperties: true\n",
+            "import json, sys\n",
+            "from pathlib import Path\n",
+            "\n",
+            "request = json.loads(sys.stdin.buffer.read(65537))\n",
+            "project = Path(sys.argv[2])\n",
+            "candidate = request[\"candidate_snapshot_hash\"]\n",
+            "base = request[\"base_snapshot_hash\"]\n",
+            "accepted = candidate != base and (project / \"{path}\").is_file()\n",
+            "print(json.dumps({{\"schema_version\": 1, \"candidate_snapshot_hash\": candidate,\n",
+            "                  \"base_snapshot_hash\": base, \"accepted\": accepted,\n",
+            "                  \"evidence\": {{\"operation\": \"publication-fixture-evaluator\"}}}},\n",
+            "                 sort_keys=True, separators=(\",\", \":\")))\n",
+        ),
+        path = PUBLICATION_CANDIDATE_PATH,
+    );
+    std::fs::write(
+        project.join(".ai/tools/test/publication/evaluate.py"),
+        lillux::signature::sign_content(&evaluator, signer, "#", None),
+    )?;
+    Ok(())
+}
+
+/// Read one dedicated session of a stopped daemon by its chain.
+#[cfg(feature = "crash-qualification-test-support")]
+fn stopped_session(
+    state_path: &Path,
+    chain_root_id: &str,
+) -> Result<ryeos_app::runtime_db::DedicatedSessionRecord> {
+    let store = open_daemon_state(state_path)?;
+    let placement = store
+        .current_chain_placement_thread_id(chain_root_id)?
+        .context("publication fixture chain has no placement")?;
+    store
+        .dedicated_session(&placement)?
+        .context("publication fixture has no dedicated session")
+}
+
+/// The owner's HEAD of the publication fixture's project, read from a stopped
+/// daemon.
+#[cfg(feature = "crash-qualification-test-support")]
+fn stopped_project_head(state_path: &Path, owner_principal: &str) -> Result<Option<String>> {
+    let trust = ryeos_engine::trust::TrustStore::load_node_registry(state_path)?;
+    let owner = trust
+        .owner_for(owner_principal)
+        .map_err(|error| anyhow::anyhow!("owner of {owner_principal}: {error}"))?
+        .principal;
+    let name = ryeos_state::project_identity::ProjectName::new(PUBLICATION_PROJECT_NAME)?;
+    let head_key = ryeos_state::project_identity::ProjectHeadKey::owned_by(&owner, &name);
+    let store = open_daemon_state(state_path)?;
+    store.with_state_db(|db| db.read_project_head(&head_key))
+}
+
+/// How many root facts of each candidate-publication type a stopped daemon
+/// holds, over every thread it lists.
+#[cfg(feature = "crash-qualification-test-support")]
+fn stopped_publication_facts(state_path: &Path) -> Result<BTreeMap<String, usize>> {
+    let store = open_daemon_state(state_path)?;
+    let mut counts = BTreeMap::new();
+    for thread in store.list_threads(10_000)? {
+        for event in store.latest_thread_events(&thread.thread_id, 10_000)? {
+            if event.event_type.starts_with("hosted_candidate.publication")
+                || event.event_type == "hosted_candidate.published"
+            {
+                *counts.entry(event.event_type).or_insert(0) += 1;
+            }
+        }
+    }
+    Ok(counts)
+}
+
+/// Poll the live session's state until it is `wanted`.
+#[cfg(feature = "crash-qualification-test-support")]
+async fn await_session_state(
+    daemon: &DaemonHarness,
+    chain_root_id: &str,
+    wanted: &str,
+) -> Result<serde_json::Value> {
+    let mut last = None;
+    for _ in 0..600 {
+        let response = daemon
+            .post_execute(
+                "service:worker-executions/status",
+                ".",
+                serde_json::json!({"chain_root_id":chain_root_id}),
+            )
+            .await?;
+        if response.0 == reqwest::StatusCode::OK
+            && response
+                .1
+                .pointer("/result/state")
+                .and_then(serde_json::Value::as_str)
+                == Some(wanted)
+        {
+            return Ok(response.1);
+        }
+        last = Some(response);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    anyhow::bail!("session never reached `{wanted}`: {last:?}")
+}
+
+/// Ask for the candidate's publication while the daemon is armed to park at
+/// `boundary`, and return once it has announced the boundary on stderr. The
+/// request itself never answers.
+#[cfg(feature = "crash-qualification-test-support")]
+async fn publish_until_parked(
+    daemon: &DaemonHarness,
+    chain_root_id: &str,
+    base_snapshot_hash: &str,
+    boundary: &str,
+) -> Result<()> {
+    let marker = format!(
+        "{}candidate_publication:{boundary}",
+        ryeos_app::env_contract::TEST_CRASH_CUT_REACHED_PREFIX
+    );
+    let publish = daemon.post_execute(
+        "service:worker-executions/publish",
+        ".",
+        serde_json::json!({
+            "chain_root_id":chain_root_id,
+            "expected_previous_hash":base_snapshot_hash,
+        }),
+    );
+    let parked = async {
+        for _ in 0..1_200 {
+            if daemon.stderr_so_far().lines().any(|line| line == marker) {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        anyhow::bail!("publication never reached {boundary}")
+    };
+    tokio::select! {
+        answered = publish => anyhow::bail!(
+            "publication answered before it reached {boundary}: {answered:?}\n{}",
+            daemon.stderr_tail(80)
+        ),
+        parked = parked => parked,
+    }
+}
+
+/// A frozen candidate is evaluated, qualified and published, and the daemon is
+/// killed twice inside the publication: once after the candidate is staged
+/// (`publishing`, HEAD untouched) and once after HEAD names the candidate but
+/// before the result fact. The first recovery proves nothing was published and
+/// returns the candidate to `publish_ready`; the second finds HEAD on the
+/// candidate and settles it published. HEAD moves once, one published fact is
+/// rooted, and a later publish is an idempotent replay.
+#[cfg(feature = "crash-qualification-test-support")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_staged_candidate_is_published_once_after_a_crash() -> Result<()> {
+    settled_or_host_unqualified(
+        a_staged_candidate_is_published_once_after_a_crash_on_qualified_host().await,
+    )
+}
+
+#[cfg(feature = "crash-qualification-test-support")]
+async fn a_staged_candidate_is_published_once_after_a_crash_on_qualified_host() -> Result<()> {
+    use ryeos_app::env_contract::CANDIDATE_PUBLICATION_TEST_CUT_ENV;
+
+    let project = common::process_scopes::tempdir()?;
+    let worker_script = portable_worker_script_that_authors_a_candidate()?;
+    let (mut daemon, fixture) = DaemonHarness::start_fast_with(
+        |state_path, _user_space, fixture| {
+            plant_portable_worker_with_script(
+                state_path,
+                fixture,
+                &format!("fp:{}", fixture.user_fp()),
+                &worker_script,
+            )
+        },
+        |_| {},
+    )
+    .await?;
+    let owner_principal = format!("fp:{}", fixture.user_fp());
+    plant_publication_project(project.path(), &fixture.publisher)?;
+    let project_path = project
+        .path()
+        .canonicalize()?
+        .to_str()
+        .context("project path is not UTF-8")?
+        .to_owned();
+
+    // Base B is the owner's pushed HEAD; the session is pinned to it with
+    // HEAD as its admitted publication destination.
+    let captured = project_push::capture_ai_only_snapshot(project.path(), None)?;
+    let base_snapshot_hash = project_push::push_snapshot(&daemon, &project_path, &captured)
+        .await?
+        .snapshot_hash;
+    let launch_body = serde_json::json!({
+        "launch_id":"L-77777777777777777777777777777777",
+        "item_ref":PORTABLE_EXECUTION_REF,
+        "ref_bindings":{},
+        "project_path":project_path,
+        "parameters":{"credential_profile_id":PORTABLE_CREDENTIAL_PROFILE_ID},
+        "execution_policy":ryeos_app::execution_policy::ExecutionPolicy::local_pinned_current_head(
+            ryeos_app::execution_policy::ExecutionResponse::Accepted,
+            ryeos_state::project_identity::PushedProject::test_named(PUBLICATION_PROJECT_NAME),
+        ),
+    });
+    let (status, launch) = daemon.post_json("/execute/launch", launch_body).await?;
+    if !matches!(
+        status,
+        reqwest::StatusCode::OK | reqwest::StatusCode::ACCEPTED
+    ) {
+        let stderr = daemon.drain_stderr_nonblocking().await;
+        let detail = format!("publication fixture launch returned {status}: {launch}\n{stderr}");
+        return Err(refuse_launch_or_host_unqualified(detail, &launch, &stderr));
+    }
+    let chain_root_id = launch
+        .get("thread_id")
+        .or_else(|| launch.get("chain_root_id"))
+        .or_else(|| launch.pointer("/result/thread_id"))
+        .or_else(|| launch.pointer("/result/chain_root_id"))
+        .and_then(serde_json::Value::as_str)
+        .with_context(|| format!("publication fixture launch returned no chain root: {launch}"))?
+        .to_owned();
+    let mut command_result = None;
+    let mut last_command = None;
+    for _ in 0..120 {
+        let response = daemon
+            .post_execute(
+                "service:worker-executions/command",
+                ".",
+                serde_json::json!({
+                    "chain_root_id":chain_root_id,
+                    "idempotency_key":"publication-fixture-session-start",
+                    "route_id":"session.start",
+                    "payload":{},
+                }),
+            )
+            .await?;
+        if response.0 == reqwest::StatusCode::OK {
+            command_result = Some(response.1);
+            break;
+        }
+        last_command = Some(response);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let first_command = command_result.with_context(|| {
+        format!("publication fixture never accepted its first command: {last_command:?}")
+    })?;
+    let (status, terminated) = daemon
+        .post_execute(
+            "service:worker-executions/terminate",
+            ".",
+            completed_termination_request(&daemon, &chain_root_id, &first_command).await?,
+        )
+        .await?;
+    anyhow::ensure!(
+        status == reqwest::StatusCode::OK,
+        "publication fixture termination returned {status}: {terminated}"
+    );
+    await_session_state(&daemon, &chain_root_id, "frozen").await?;
+
+    // The frozen candidate C, read from the stopped node.
+    daemon.kill_daemon().await?;
+    let frozen = stopped_session(&daemon.state_path, &chain_root_id)?;
+    let candidate_snapshot_hash = frozen
+        .candidate_snapshot_hash
+        .clone()
+        .context("frozen session retained no candidate")?;
+    let candidate_validation_hash = frozen
+        .candidate_validation_hash
+        .clone()
+        .context("frozen candidate has no validation identity")?;
+    anyhow::ensure!(
+        candidate_snapshot_hash != base_snapshot_hash,
+        "the worker's authored file must make the candidate differ from its base"
+    );
+    anyhow::ensure!(
+        stopped_project_head(&daemon.state_path, &owner_principal)?.as_deref()
+            == Some(base_snapshot_hash.as_str()),
+        "HEAD must still be the base before publication"
+    );
+
+    // Evaluate and qualify C, then publish it with the first cut armed.
+    daemon
+        .respawn_with(|command| {
+            command.env(CANDIDATE_PUBLICATION_TEST_CUT_ENV, "publishing_reserved");
+        })
+        .await?;
+    let (status, validated) = daemon
+        .post_execute(
+            "service:worker-executions/validate-candidate-closure-and-base",
+            ".",
+            serde_json::json!({
+                "chain_root_id":chain_root_id,
+                "candidate_snapshot_hash":candidate_snapshot_hash,
+                "candidate_validation_hash":candidate_validation_hash,
+            }),
+        )
+        .await?;
+    anyhow::ensure!(
+        status == reqwest::StatusCode::OK,
+        "candidate validation returned {status}: {validated}"
+    );
+    let evaluator_launch_id = format!(
+        "L-{}",
+        &lillux::sha256_hex(b"publication-fixture-evaluate")[..32]
+    );
+    let (status, evaluation) = daemon
+        .post_execute(
+            "service:worker-executions/start-candidate-evaluation",
+            ".",
+            serde_json::json!({
+                "chain_root_id":chain_root_id,
+                "candidate_snapshot_hash":candidate_snapshot_hash,
+                "candidate_validation_hash":candidate_validation_hash,
+                "evaluator_item_ref":PUBLICATION_EVALUATOR_REF,
+                "evaluator_parameters":{
+                    "base_snapshot_hash":base_snapshot_hash,
+                    "candidate_snapshot_hash":candidate_snapshot_hash,
+                },
+                "evaluator_ref_bindings":{},
+                "launch_id":evaluator_launch_id,
+            }),
+        )
+        .await?;
+    anyhow::ensure!(
+        status == reqwest::StatusCode::OK,
+        "candidate evaluation returned {status}: {evaluation}"
+    );
+    let evaluator_thread_id = evaluation
+        .pointer("/result/thread_id")
+        .and_then(serde_json::Value::as_str)
+        .with_context(|| format!("candidate evaluation named no thread: {evaluation}"))?
+        .to_owned();
+    let mut evaluator_status = None;
+    for _ in 0..1_200 {
+        evaluator_status = daemon
+            .get_thread(&evaluator_thread_id)
+            .await?
+            .and_then(|detail| {
+                detail
+                    .pointer("/thread/status")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_owned)
+            });
+        if evaluator_status
+            .as_deref()
+            .is_some_and(|status| !matches!(status, "created" | "running"))
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    anyhow::ensure!(
+        evaluator_status.as_deref() == Some("completed"),
+        "the evaluator did not complete: {evaluator_status:?}\n{}",
+        daemon.stderr_tail(80)
+    );
+    let (status, qualified) = daemon
+        .post_execute(
+            "service:worker-executions/qualify-candidate",
+            ".",
+            serde_json::json!({
+                "chain_root_id":chain_root_id,
+                "candidate_snapshot_hash":candidate_snapshot_hash,
+                "candidate_validation_hash":candidate_validation_hash,
+                "evaluator_chain_root_id":evaluator_thread_id,
+                "evaluator_terminal_thread_id":evaluator_thread_id,
+                "evaluator_item_ref":PUBLICATION_EVALUATOR_REF,
+            }),
+        )
+        .await?;
+    anyhow::ensure!(
+        status == reqwest::StatusCode::OK
+            && qualified.pointer("/result/accepted") == Some(&serde_json::json!(true)),
+        "candidate qualification returned {status}: {qualified}"
+    );
+    await_session_state(&daemon, &chain_root_id, "publish_ready").await?;
+
+    // Cut 1: staged, HEAD untouched.
+    publish_until_parked(
+        &daemon,
+        &chain_root_id,
+        &base_snapshot_hash,
+        "publishing_reserved",
+    )
+    .await?;
+    daemon.kill_daemon().await?;
+    anyhow::ensure!(
+        stopped_session(&daemon.state_path, &chain_root_id)?.state == "publishing",
+        "the first cut must leave the candidate staged"
+    );
+    anyhow::ensure!(
+        stopped_project_head(&daemon.state_path, &owner_principal)?.as_deref()
+            == Some(base_snapshot_hash.as_str()),
+        "the first cut precedes any HEAD contact"
+    );
+
+    // Recovery proves the staged publication did not apply and returns the
+    // candidate to the owner; the retry is cut after its HEAD write.
+    daemon
+        .respawn_with(|command| {
+            command.env(CANDIDATE_PUBLICATION_TEST_CUT_ENV, "head_advanced");
+        })
+        .await?;
+    await_session_state(&daemon, &chain_root_id, "publish_ready").await?;
+    publish_until_parked(
+        &daemon,
+        &chain_root_id,
+        &base_snapshot_hash,
+        "head_advanced",
+    )
+    .await?;
+    daemon.kill_daemon().await?;
+    anyhow::ensure!(
+        stopped_session(&daemon.state_path, &chain_root_id)?.state == "publishing",
+        "the second cut must leave the publication unsettled"
+    );
+    anyhow::ensure!(
+        stopped_project_head(&daemon.state_path, &owner_principal)?.as_deref()
+            == Some(candidate_snapshot_hash.as_str()),
+        "the second cut follows the HEAD write"
+    );
+
+    // Recovery finds HEAD on the candidate and settles it published, once.
+    daemon.respawn_with(|_| {}).await?;
+    let mut settled = None;
+    for _ in 0..600 {
+        let response = daemon
+            .post_execute(
+                "service:worker-executions/status",
+                ".",
+                serde_json::json!({"chain_root_id":chain_root_id}),
+            )
+            .await?;
+        let state = response
+            .1
+            .pointer("/result/state")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned);
+        if response.0 == reqwest::StatusCode::OK
+            && state
+                .as_deref()
+                .is_some_and(|state| state != "publishing" && state != "publish_ready")
+        {
+            settled = state;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    settled.context("the recovered publication never settled")?;
+    let (status, replay) = daemon
+        .post_execute(
+            "service:worker-executions/publish",
+            ".",
+            serde_json::json!({
+                "chain_root_id":chain_root_id,
+                "expected_previous_hash":base_snapshot_hash,
+            }),
+        )
+        .await?;
+    anyhow::ensure!(
+        status == reqwest::StatusCode::OK
+            && replay.pointer("/result/published") == Some(&serde_json::json!(true))
+            && replay.pointer("/result/idempotent") == Some(&serde_json::json!(true))
+            && replay.pointer("/result/snapshot_hash")
+                == Some(&serde_json::json!(candidate_snapshot_hash)),
+        "a publish after recovery must replay the settled publication: {status} {replay}"
+    );
+    daemon.kill_daemon().await?;
+
+    let session = stopped_session(&daemon.state_path, &chain_root_id)?;
+    anyhow::ensure!(
+        session.publication_result.as_deref()
+            == Some(format!("published:{candidate_snapshot_hash}").as_str()),
+        "the session must settle published: {:?}",
+        session.publication_result
+    );
+    anyhow::ensure!(
+        stopped_project_head(&daemon.state_path, &owner_principal)?.as_deref()
+            == Some(candidate_snapshot_hash.as_str()),
+        "HEAD names the candidate"
+    );
+    let facts = stopped_publication_facts(&daemon.state_path)?;
+    let count = |event_type: &str| facts.get(event_type).copied().unwrap_or(0);
+    anyhow::ensure!(
+        count("hosted_candidate.publication_reserved") == 2
+            && count("hosted_candidate.publication_not_applied") == 1
+            && count("hosted_candidate.published") == 1
+            && count("hosted_candidate.publication_unknown") == 0,
+        "two reservations, one proven not applied and one published: {facts:?}"
     );
     daemon.retain_evidence_on_drop(false);
     Ok(())

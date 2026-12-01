@@ -619,6 +619,7 @@ paths = [
     "crates/bin/daemon/tests/graph_crash_recovery_e2e.rs",
     "crates/bin/daemon/tests/handoff_crash_recovery_e2e.rs",
     "crates/bin/daemon/tests/project_schedule_deploy_e2e.rs",
+    "crates/daemon/ryeos-api/src/handlers/dedicated_sessions.rs",
     "crates/daemon/ryeos-api/src/handlers/project_apply_snapshot.rs",
     "crates/daemon/ryeos-app/src/dedicated_session_service.rs",
     "crates/daemon/ryeos-app/src/env_contract.rs",

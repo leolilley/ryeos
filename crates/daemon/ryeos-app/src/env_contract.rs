@@ -108,6 +108,15 @@ pub const DETACHED_BIRTH_TEST_CUT_ENV: &str = "RYEOS_DETACHED_BIRTH_TEST_CUT";
 #[cfg(feature = "crash-qualification-test-support")]
 pub const FOLLOW_DELIVERY_TEST_CUT_ENV: &str = "RYEOS_FOLLOW_DELIVERY_TEST_CUT";
 
+/// Test-only crash-cut selector for an owner's candidate publication, as one
+/// boundary: `publishing_reserved` (the reservation is rooted and the session
+/// is `publishing`, HEAD not yet contacted) or `head_advanced` (HEAD names the
+/// candidate, no result fact yet). Read in-process by the daemon itself; never
+/// forwarded into any spawned child environment and absent from production
+/// builds.
+#[cfg(feature = "crash-qualification-test-support")]
+pub const CANDIDATE_PUBLICATION_TEST_CUT_ENV: &str = "RYEOS_CANDIDATE_PUBLICATION_TEST_CUT";
+
 /// Line prefix a process writes to stderr when it parks at a selected
 /// test-only crash cut, followed by `<site>:<boundary>`. The qualification
 /// harness waits for this line and then SIGKILLs the parked process.
@@ -668,6 +677,7 @@ mod tests {
                 (SCHEDULER_RESET_TEST_CUT_ENV, "purge_armed:main"),
                 (DETACHED_BIRTH_TEST_CUT_ENV, "sealed_unborn"),
                 (FOLLOW_DELIVERY_TEST_CUT_ENV, "terminal_marked"),
+                (CANDIDATE_PUBLICATION_TEST_CUT_ENV, "publishing_reserved"),
             ]))
             .unwrap()
             .build();
@@ -676,6 +686,7 @@ mod tests {
         assert!(!map.contains_key(SCHEDULER_RESET_TEST_CUT_ENV));
         assert!(!map.contains_key(DETACHED_BIRTH_TEST_CUT_ENV));
         assert!(!map.contains_key(FOLLOW_DELIVERY_TEST_CUT_ENV));
+        assert!(!map.contains_key(CANDIDATE_PUBLICATION_TEST_CUT_ENV));
     }
 
     #[test]
