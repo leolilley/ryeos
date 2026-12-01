@@ -86,7 +86,7 @@ fn assert_refused(outcome: &StartOutcome, attempt: &str, cause: &str) {
 }
 
 async fn stopped_node() -> DaemonHarness {
-    let (mut harness, _fixture) = DaemonHarness::start_fast()
+    let (mut harness, _fixture) = DaemonHarness::start_fast_core_only_prepared()
         .await
         .expect("start fast daemon");
     harness.stop_gracefully().await.expect("orderly stop");

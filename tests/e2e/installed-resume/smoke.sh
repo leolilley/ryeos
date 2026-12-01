@@ -115,6 +115,83 @@ bounded() {
   bounded_for "$COMMAND_TIMEOUT" "$@"
 }
 
+# Under the host service, a start whose daemon fails to bind is refused with
+# that failure, and a second start against the same held port is refused as
+# promptly: the readiness timeout is never what ends it. Run before any thread
+# exists, so the stop is clean; the node's own endpoint is restored after.
+held_port_starts() {
+  [[ "$HOST_SERVICE" == "1" ]] || return 0
+  ryeos_term_begin VERIFY "repeated supervised start against a held port"
+  local original_bind port_file holder_pid held_port attempt output status
+  original_bind="$(timeout 5 ryeos node status --json | python3 -c '
+import json, sys
+def find(node):
+    if isinstance(node, dict):
+        if isinstance(node.get("bind"), str):
+            return node["bind"]
+        for value in node.values():
+            found = find(value)
+            if found:
+                return found
+    elif isinstance(node, list):
+        for value in node:
+            found = find(value)
+            if found:
+                return found
+    return None
+print(find(json.load(sys.stdin)) or "")
+')"
+  [[ -n "$original_bind" ]] || {
+    ryeos_term_fail "the running node reports no bind address"
+    return 1
+  }
+  bounded ryeos stop
+  port_file="$WORK_ROOT/held-port"
+  python3 -c '
+import socket, sys, time
+held = socket.socket()
+held.bind(("127.0.0.1", 0))
+held.listen()
+with open(sys.argv[1], "w") as port_file:
+    port_file.write(str(held.getsockname()[1]))
+time.sleep(600)
+' "$port_file" &
+  holder_pid=$!
+  for _ in $(seq 1 50); do
+    [[ -s "$port_file" ]] && break
+    sleep 0.1
+  done
+  held_port="$(cat "$port_file")"
+  for attempt in first second; do
+    set +e
+    output="$(timeout 120 ryeos start --bind "127.0.0.1:$held_port" 2>&1)"
+    status=$?
+    set -e
+    if [[ "$status" == "0" ]]; then
+      ryeos_term_fail "the $attempt supervised start against a held port succeeded"
+      printf '%s\n' "$output" >&2
+      kill "$holder_pid" 2>/dev/null || true
+      return 1
+    fi
+    if [[ "$status" == "124" ]] || grep -Fq "timed out waiting for RyeOS daemon lifecycle readiness" <<<"$output"; then
+      ryeos_term_fail "the $attempt supervised start waited instead of reporting the bind failure"
+      printf '%s\n' "$output" >&2
+      kill "$holder_pid" 2>/dev/null || true
+      return 1
+    fi
+    if ! grep -Fq "failed to bind" <<<"$output"; then
+      ryeos_term_fail "the $attempt supervised start did not name the bind failure"
+      printf '%s\n' "$output" >&2
+      kill "$holder_pid" 2>/dev/null || true
+      return 1
+    fi
+  done
+  kill "$holder_pid" 2>/dev/null || true
+  bounded ryeos start --bind "$original_bind"
+  wait_ready
+  ryeos_term_end success VERIFY "both supervised starts were refused with the bind failure"
+}
+
 mkdir -p "$PROJECT_ROOT/.ryeos/tools/smoke" "$PROJECT_ROOT/.ryeos/graphs/smoke"
 # The tool's wrapper runtime declares native_resume, so a daemon restart
 # respawns the process under the resumed graph instead of failing it.
@@ -279,6 +356,7 @@ ryeos_term_info "signing resumable fixture"
 bounded ryeos --project "$PROJECT_ROOT" sign tool:smoke/resume_runtime tool:smoke/resume graph:smoke/resume
 bounded ryeos start
 wait_ready
+held_port_starts
 
 ryeos_term_begin VERIFY "launching resumable fixture"
 LAUNCH_JSON="$(bounded ryeos --project "$PROJECT_ROOT" execute --async graph:smoke/resume --json)"
@@ -326,53 +404,3 @@ fi
 
 ryeos_term_end success "VERIFY COMPLETE" "thread $THREAD_ID resumed in chain $CHAIN_ROOT"
 printf '%s\n' "$PROOF_JSON"
-
-# Under the host service, a start whose daemon fails to bind is refused with
-# that failure, and a second start against the same held port is refused as
-# promptly: the readiness timeout is never what ends it.
-if [[ "$HOST_SERVICE" == "1" ]]; then
-  ryeos_term_begin VERIFY "repeated supervised start against a held port"
-  bounded ryeos stop
-  HOLDER_PORT_FILE="$WORK_ROOT/held-port"
-  python3 -c '
-import socket, sys, time
-held = socket.socket()
-held.bind(("127.0.0.1", 0))
-held.listen()
-with open(sys.argv[1], "w") as port_file:
-    port_file.write(str(held.getsockname()[1]))
-time.sleep(600)
-' "$HOLDER_PORT_FILE" &
-HOLDER_PID=$!
-for _ in $(seq 1 50); do
-  [[ -s "$HOLDER_PORT_FILE" ]] && break
-  sleep 0.1
-done
-HELD_PORT="$(cat "$HOLDER_PORT_FILE")"
-for attempt in first second; do
-  set +e
-  START_OUTPUT="$(timeout 120 ryeos start --bind "127.0.0.1:$HELD_PORT" 2>&1)"
-  START_STATUS=$?
-  set -e
-  if [[ "$START_STATUS" == "0" ]]; then
-    ryeos_term_fail "the $attempt supervised start against a held port succeeded"
-    printf '%s\n' "$START_OUTPUT" >&2
-    kill "$HOLDER_PID" 2>/dev/null || true
-    exit 1
-  fi
-  if [[ "$START_STATUS" == "124" ]] || grep -Fq "timed out waiting for RyeOS daemon lifecycle readiness" <<<"$START_OUTPUT"; then
-    ryeos_term_fail "the $attempt supervised start waited instead of reporting the bind failure"
-    printf '%s\n' "$START_OUTPUT" >&2
-    kill "$HOLDER_PID" 2>/dev/null || true
-    exit 1
-  fi
-  if ! grep -Fq "failed to bind" <<<"$START_OUTPUT"; then
-    ryeos_term_fail "the $attempt supervised start did not name the bind failure"
-    printf '%s\n' "$START_OUTPUT" >&2
-    kill "$HOLDER_PID" 2>/dev/null || true
-    exit 1
-  fi
-done
-kill "$HOLDER_PID" 2>/dev/null || true
-ryeos_term_end success VERIFY "both supervised starts were refused with the bind failure"
-fi
