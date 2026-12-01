@@ -75,6 +75,19 @@ node_delegation() {
   return 1
 }
 
+# Informational, printed on every adapter before the workload check: the
+# unit's (or enclosure's) cgroups with their events, and every process whose
+# cgroup names a ryeos unit, so layouts can be compared between adapters.
+dump_cgroups() {
+  local delegation="$1" parent
+  parent="$(dirname "$delegation")"
+  echo "--- cgroups below $parent" >&2
+  sudo -n find "$parent" -mindepth 1 -maxdepth 4 -type d -print \
+    -exec sh -c 'cat "$1/cgroup.events" 2>/dev/null' _ {} \; >&2 || true
+  echo "--- processes in ryeos cgroups" >&2
+  sudo -n sh -c 'for p in /proc/[0-9]*; do c=$(cat "$p/cgroup" 2>/dev/null); case "$c" in *ryeos-*) printf "%s %s :: %s\n" "$p" "$(tr "\0" " " <"$p/cmdline" | cut -c1-90)" "$c";; esac; done' >&2 || true
+}
+
 # Workload cgroups below the delegation that hold a process (not the daemon's
 # own controller leaf).
 populated_workloads() {
@@ -400,14 +413,10 @@ ryeos_term_suspend
 WORKLOADS=""
 if [[ "$HOST_SERVICE" == "1" ]]; then
   DELEGATION="$(node_delegation)"
+  dump_cgroups "$DELEGATION"
   WORKLOADS="$(populated_workloads "$DELEGATION")"
   [[ -n "$WORKLOADS" ]] || {
     ryeos_term_fail "no populated workload cgroup below $DELEGATION before the stop"
-    # What the delegation holds, so a wrong place and a missing workload can
-    # be told apart: every cgroup below the unit's slice entry with its events.
-    echo "--- cgroups below $(dirname "$DELEGATION")" >&2
-    find "$(dirname "$DELEGATION")" -mindepth 1 -maxdepth 3 -type d -print \
-      -exec sh -c 'cat "$1/cgroup.events" 2>/dev/null; cat "$1/cgroup.procs" 2>/dev/null | head -5' _ {} \; >&2 || true
     exit 1
   }
 fi
