@@ -1277,6 +1277,9 @@ pub struct SurfaceComposition {
     /// Immutable admission provenance, not another selection/layout owner.
     /// Seat facets override this baseline when the operator changes subject.
     admitted_saved_tabs: BTreeMap<ViewSetId, AdmittedSavedSurfaceTab>,
+    /// Each admitted view set's authored id, as its Surface's seed names it,
+    /// to the mounted set. A set a person adds or duplicates has no entry.
+    authored_view_sets: BTreeMap<String, ViewSetId>,
 }
 
 /// Borrowed projection of the single canonical mounted payload. Not a second
@@ -1384,6 +1387,16 @@ impl AdmittedSavedSurfaceTab {
     }
 }
 impl SurfaceComposition {
+    /// The mounted view set the Surface's seed names `id`, while it is still
+    /// one of this Surface's sets.
+    pub fn authored_view_set(&self, id: &str) -> Option<ViewSetId> {
+        let view_set_id = *self.authored_view_sets.get(id)?;
+        self.view_sets
+            .iter()
+            .any(|set| set.id == view_set_id)
+            .then_some(view_set_id)
+    }
+
     pub fn admitted_saved_tab(&self, id: ViewSetId) -> Option<&AdmittedSavedSurfaceTab> {
         self.view_sets
             .iter()
@@ -2426,6 +2439,11 @@ impl PresentationComposition {
                 active_view_set,
                 mount_bindings,
                 admitted_saved_tabs: BTreeMap::new(),
+                authored_view_sets: manifest
+                    .tabs
+                    .iter()
+                    .map(|tab| (tab.seed.id.clone(), tab.view_set_id))
+                    .collect(),
             },
         );
         self.dialogs.extend(contextual);

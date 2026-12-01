@@ -836,6 +836,18 @@ impl RyeOsCore {
         )
     }
 
+    /// Switch to the active Surface's view set its seed names `id`. A set
+    /// that is gone, or an id the Surface never seeded, changes nothing.
+    pub(crate) fn select_authored_view_set(&mut self, id: &str) -> Vec<RyeOsEffect> {
+        let Some(view_set_id) = self
+            .active_surface()
+            .and_then(|surface| surface.authored_view_set(id))
+        else {
+            return Vec::new();
+        };
+        self.dispatch_intent(RyeOsUiIntent::SelectViewSet { view_set_id })
+    }
+
     pub(crate) fn dispatch_intent(&mut self, intent: RyeOsUiIntent) -> Vec<RyeOsEffect> {
         if self.overlay_offers_intent(&intent) {
             self.ui.overlay.open = false;

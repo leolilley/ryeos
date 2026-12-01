@@ -499,6 +499,15 @@ fn layout_view_count(layout: &LayoutSeedSpec) -> usize {
     }
 }
 
+/// A view set's authored id: 1 to 64 ASCII letters, digits, `-` or `_`.
+pub fn is_view_set_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+}
+
 pub fn validate_seeds(seeds: &[ViewSetSeedSpec]) -> Result<(), String> {
     if seeds.len() > MAX_VIEW_SETS {
         return Err(format!("view_sets exceeds {MAX_VIEW_SETS} entries"));
@@ -510,14 +519,7 @@ pub fn validate_seeds(seeds: &[ViewSetSeedSpec]) -> Result<(), String> {
         if seed.schema != VIEW_SET_COMPOSITION_SCHEMA {
             return Err(format!("{location}.schema is not current"));
         }
-        if seed.id.is_empty()
-            || seed.id.len() > 64
-            || !seed
-                .id
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
-            || !ids.insert(&seed.id)
-        {
+        if !is_view_set_id(&seed.id) || !ids.insert(&seed.id) {
             return Err(format!("{location}.id must be a unique bounded identifier"));
         }
         if seed.title.trim().is_empty()

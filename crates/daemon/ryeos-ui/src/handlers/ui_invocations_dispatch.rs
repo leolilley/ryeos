@@ -1327,7 +1327,8 @@ fn resolve_binding_request(
                 | ryeos_client_base::ui::content::AffordanceInvoke::SaveActiveSurface { .. }
                 | ryeos_client_base::ui::content::AffordanceInvoke::SaveParticularSurface {
                     ..
-                } => {
+                }
+                | ryeos_client_base::ui::content::AffordanceInvoke::SelectViewSet { .. } => {
                     return Err(HandlerError::BadRequest(
                         "UI-local affordance crossed execution dispatch".into(),
                     )

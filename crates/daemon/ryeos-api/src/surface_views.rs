@@ -177,6 +177,18 @@ pub struct EmbeddedSurfaceIdentity {
     /// degraded entry carrying its typed refusal.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub view_sets: BTreeMap<String, EmbeddedViewIdentity>,
+    /// Each embedded set's authored id to the `view_set:` ref it came from,
+    /// so a target named by id is judged by that set's identity.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub view_set_ids: BTreeMap<String, String>,
+}
+
+/// The view sets embedded in one surface: identities by ref, the ref of each
+/// embedded set's authored id, and the refusals of those left out.
+pub(crate) struct EmbeddedViewSets {
+    pub(crate) identities: BTreeMap<String, EmbeddedViewIdentity>,
+    pub(crate) ids: BTreeMap<String, String>,
+    pub(crate) failures: Vec<(String, String)>,
 }
 
 /// Why a view set a surface names is not part of its effective presentation.
@@ -389,6 +401,7 @@ fn embed_identity_view_results(
             surface,
             views,
             view_sets: BTreeMap::new(),
+            view_set_ids: BTreeMap::new(),
         },
         failures,
     }
@@ -448,13 +461,11 @@ fn embed_view_set_results(
     refs: &[String],
     resolved: ResolvedViewSets,
     admit: ViewSetAdmission<'_>,
-) -> (
-    BTreeMap<String, EmbeddedViewIdentity>,
-    Vec<(String, String)>,
-) {
+) -> EmbeddedViewSets {
     let by_ref: BTreeMap<String, Result<(Value, EffectiveUiItemIdentity), String>> =
         resolved.into_iter().collect();
     let mut identities = BTreeMap::new();
+    let mut ids = BTreeMap::new();
     let mut failures = Vec::new();
     let mut bodies = Vec::new();
     let mut seen_ids = BTreeSet::new();
@@ -497,12 +508,21 @@ fn embed_view_set_results(
         };
         identities.insert(view_set_ref.clone(), entry);
         match outcome {
-            Ok(body) => bodies.push(body),
+            Ok(body) => {
+                if let Some(id) = body.get("id").and_then(Value::as_str) {
+                    ids.insert(id.to_owned(), view_set_ref.clone());
+                }
+                bodies.push(body);
+            }
             Err(refusal) => failures.push((view_set_ref.clone(), refusal.to_string())),
         }
     }
     composed_value["view_sets"] = Value::Array(bodies);
-    (identities, failures)
+    EmbeddedViewSets {
+        identities,
+        ids,
+        failures,
+    }
 }
 
 /// Resolve and embed a surface's view sets inside a checked generation.
@@ -512,12 +532,13 @@ fn embed_view_sets_in_generation(
     project_content: Option<&dyn ryeos_engine::project_content::AuthoritativeProjectContent>,
     composed_value: &mut Value,
     admit: ViewSetAdmission<'_>,
-) -> (
-    BTreeMap<String, EmbeddedViewIdentity>,
-    Vec<(String, String)>,
-) {
+) -> EmbeddedViewSets {
     let Some(refs) = view_set_refs(composed_value) else {
-        return (BTreeMap::new(), Vec::new());
+        return EmbeddedViewSets {
+            identities: BTreeMap::new(),
+            ids: BTreeMap::new(),
+            failures: Vec::new(),
+        };
     };
     let unique: Vec<String> = refs
         .iter()
@@ -561,13 +582,14 @@ pub fn embed_surface_views_in_generation(
     if !composed_value.is_object() {
         return Vec::new();
     }
-    let (_, mut view_set_failures) = embed_view_sets_in_generation(
+    let mut view_set_failures = embed_view_sets_in_generation(
         generation,
         project_root,
         None,
         composed_value,
         admit_view_set,
-    );
+    )
+    .failures;
     let resolved = resolve_identity_views_in_generation(
         generation,
         project_root,
@@ -644,13 +666,18 @@ fn embed_effective_surface_views(
                 surface,
                 views: BTreeMap::new(),
                 view_sets: BTreeMap::new(),
+                view_set_ids: BTreeMap::new(),
             },
             failures: Vec::new(),
         };
     }
     // View sets are embedded first: the views a set arranges are then
     // collected with every other view the surface names.
-    let (view_sets, view_set_failures) = embed_view_sets_in_generation(
+    let EmbeddedViewSets {
+        identities: view_sets,
+        ids: view_set_ids,
+        failures: view_set_failures,
+    } = embed_view_sets_in_generation(
         generation,
         project_root,
         project_content,
@@ -670,6 +697,7 @@ fn embed_effective_surface_views(
         resolved,
     );
     embedded.identity.view_sets = view_sets;
+    embedded.identity.view_set_ids = view_set_ids;
     embedded.failures.splice(0..0, view_set_failures);
     embedded
 }
@@ -971,6 +999,7 @@ mod tests {
                     },
                 )]),
                 view_sets: BTreeMap::new(),
+                view_set_ids: BTreeMap::new(),
             }
         );
         assert!(
@@ -1045,8 +1074,8 @@ mod tests {
             .into_iter()
             .map(|(r, result)| (r.to_string(), result))
             .collect();
-        let (identities, failures) = embed_view_set_results(&mut surface, &refs, resolved, admit);
-        (surface, identities, failures)
+        let embedded = embed_view_set_results(&mut surface, &refs, resolved, admit);
+        (surface, embedded.identities, embedded.failures)
     }
 
     #[test]

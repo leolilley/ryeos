@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T01:38:37Z:78ea1b5e534bfa97e6262394b83930791681ea2270165bc0e49c713eb83a4208:NwldouIzgIjZX8iIDTF2oN+bY53qktKDQoxtPDTI4vLwiDf1gLY9FDRrJDj2GufyyhwfVza7eCmULkj/xXywCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T15:39:04Z:4569b8da1ce58ea5665fe17c703da667a2a86588d84dc36b64ee649791cd8459:HsIZy2k9xjpHusSkkltP4daUFVM5/wwfZNHPk7kcLJ+Zfz+bxTaWkfqLfRaGt3/vXcWSujPNXX4E1eZPPtjpCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "engine/kinds/view"
 version: "1.3.0"
 # A project file may not take the ref of a view an installed bundle
@@ -255,6 +255,7 @@ composed_value_contract:
                   value: { type: single, prim: any }
                   merge: { type: single, prim: mapping }
                   open_view: { type: single, prim: string }
+                  select_view_set: { type: single, prim: string }
                   drill: { type: single, prim: boolean }
                   notice: { type: single, prim: string }
     refresh:

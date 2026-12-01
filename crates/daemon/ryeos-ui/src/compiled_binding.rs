@@ -14,6 +14,7 @@ use serde_json::Value;
 use ryeos_api::surface_views::{
     EffectiveUiItemIdentity, EmbeddedSurfaceIdentity, EmbeddedViewIdentity,
 };
+use ryeos_engine::contracts::ItemSourceRoot;
 use ryeos_node_runtime::node_policy::sections::read_disclosure::ReadDisclosurePolicy;
 
 /// Informational summary derived from the compiled grant. It is never an
@@ -245,6 +246,9 @@ pub const REFUSAL_PROJECT_EXECUTING_AFFORDANCE: &str = "project_authored_executi
 /// Name of the refusal for an input route on a project-authored surface.
 pub const REFUSAL_PROJECT_SURFACE_ROUTE: &str = "project_authored_surface_route";
 /// Name of the refusal for a target outside the composing surface's lane.
+/// A `select_view_set` affordance naming a view set that is not one of the
+/// Surface's sets from the affordance's own bundle.
+pub const REFUSAL_VIEW_SET_TARGET_NOT_OWN: &str = "view_set_target_not_own";
 pub const REFUSAL_TARGET_OUTSIDE_SURFACE_CEILING: &str = "target_outside_surface_ceiling";
 
 /// Typed refusal of a binding target before it is resolved.
@@ -319,6 +323,8 @@ impl Authority {
 /// The grant one owner (the surface, or one view) compiles under.
 struct OwnerGrant<'a> {
     authority: Authority,
+    /// Authored ids of the Surface's view sets this owner may switch to.
+    view_set_targets: BTreeSet<String>,
     source_ceiling: &'a [String],
     affordance_ceiling: &'a [String],
     project_source_ceiling: &'a [String],
@@ -391,6 +397,34 @@ impl OwnerGrant<'_> {
     }
 }
 
+/// The authored ids of the Surface's embedded view sets that came from the
+/// same registered root as `owner` (the same bundle, the node, or the
+/// project). A set from another bundle, or an owner or set from a loose search
+/// root, is never a switch target.
+fn own_view_sets(
+    identities: &EmbeddedSurfaceIdentity,
+    owner: &EffectiveUiItemIdentity,
+) -> BTreeSet<String> {
+    let Some(owner_root) = owner.origins.first().map(|origin| &origin.source_root) else {
+        return BTreeSet::new();
+    };
+    if matches!(owner_root, ItemSourceRoot::Search { .. }) {
+        return BTreeSet::new();
+    }
+    identities
+        .view_set_ids
+        .iter()
+        .filter(|(_, view_set_ref)| {
+            matches!(
+                identities.view_sets.get(*view_set_ref),
+                Some(EmbeddedViewIdentity::Resolved { identity })
+                    if identity.origins.first().map(|origin| &origin.source_root) == Some(owner_root)
+            )
+        })
+        .map(|(id, _)| id.clone())
+        .collect()
+}
+
 /// The reason recorded when a target could not be compiled. A typed refusal
 /// keeps its own name; any other failure is a resolution failure.
 fn target_failure_reason(error: &anyhow::Error) -> String {
@@ -461,8 +495,9 @@ impl SessionCompiledUiBinding {
                 optional_capability_lane(effective_surface, "affordances")?.unwrap_or_default(),
             ),
         };
-        let grant_for = |authority: Authority| OwnerGrant {
+        let grant_for = |authority: Authority, owner: &EffectiveUiItemIdentity| OwnerGrant {
             authority,
+            view_set_targets: own_view_sets(&context.identities, owner),
             source_ceiling: &source_ceiling,
             affordance_ceiling: &affordance_ceiling,
             project_source_ceiling: context.project_source_ceiling,
@@ -470,7 +505,7 @@ impl SessionCompiledUiBinding {
             has_project: context.project_root.is_some(),
             seat_reads: context.seat_reads,
         };
-        let surface_grant = grant_for(surface_authority);
+        let surface_grant = grant_for(surface_authority, &context.identities.surface);
 
         let mut sources = BTreeMap::new();
         let mut affordances = BTreeMap::new();
@@ -513,7 +548,7 @@ impl SessionCompiledUiBinding {
             // canonical ref remains inside `identity`; substituting it here
             // would break aliases and let two declared aliases collide.
             let coordinate_view_ref = declared_view_ref.clone();
-            let view_grant = grant_for(Authority::of(identity).under(surface_authority));
+            let view_grant = grant_for(Authority::of(identity).under(surface_authority), identity);
             if view_grant.authority == Authority::Node {
                 compile_art(
                     view.get("picture"),
@@ -1247,6 +1282,21 @@ fn compile_affordances(
             continue;
         }
         match invoke.get("plane").and_then(Value::as_str) {
+            Some("ui")
+                if invoke
+                    .get("select_view_set")
+                    .is_some_and(|target| match target.as_str() {
+                        Some(id) => !grant.view_set_targets.contains(id),
+                        None => true,
+                    }) =>
+            {
+                attenuated.push(AttenuatedUiBinding {
+                    coordinate,
+                    reason: format!(
+                        "{REFUSAL_VIEW_SET_TARGET_NOT_OWN}: a view-set switch may target only a view set of this Surface shipped from the affordance's own bundle"
+                    ),
+                });
+            }
             Some("ui") => {
                 out.entry(view_ref.to_string()).or_default().insert(
                     id.to_string(),
@@ -1514,6 +1564,7 @@ mod tests {
                             identity: identity(view_ref, 'b'),
                         },
                     )]),
+                    view_set_ids: BTreeMap::new(),
                 },
             },
             &surface,
@@ -1577,6 +1628,95 @@ mod tests {
         })
     }
 
+    fn shipped_by(item_ref: &str, byte: char, bundle: &str) -> EffectiveUiItemIdentity {
+        EffectiveUiItemIdentity {
+            origins: vec![ryeos_api::surface_views::UiItemOrigin {
+                source_root: ItemSourceRoot::Bundle {
+                    name: bundle.to_string(),
+                },
+                signer_fingerprint: Some("f".repeat(64)),
+            }],
+            ..identity(item_ref, byte)
+        }
+    }
+
+    #[test]
+    fn a_view_set_switch_is_admitted_only_to_a_set_from_the_owners_own_bundle() {
+        let view_ref = "view:prog/scene";
+        let surface = serde_json::json!({
+            "capabilities": {"sources": [], "affordances": []},
+            "views": {view_ref: {
+                "widget": "rows",
+                "affordances": [
+                    {"id": "own", "invoke": {"plane": "ui", "select_view_set": "chapter-2"}},
+                    {"id": "foreign", "invoke": {"plane": "ui", "select_view_set": "home"}},
+                    {"id": "unknown", "invoke": {"plane": "ui", "select_view_set": "chapter-9"}}
+                ]
+            }}
+        });
+        let compiled = SessionCompiledUiBinding::compile(
+            BindingCompileContext {
+                contract_revision: "test.v1",
+                principal_id: "principal:test",
+                signer_project: &ryeos_engine::trust::NO_PROJECT,
+                caller_scopes: &[],
+                project_root: Some("/project"),
+                node_policy_generation_digest: "policy:test",
+                project_source_ceiling: &[],
+                seat_reads: test_seat_reads(),
+                identities: EmbeddedSurfaceIdentity {
+                    request_engine_generation_identity: "engine:test".into(),
+                    surface: shipped_by("surface:prog/root", 'a', "prog"),
+                    views: BTreeMap::from([(
+                        view_ref.into(),
+                        EmbeddedViewIdentity::Resolved {
+                            identity: shipped_by(view_ref, 'b', "prog"),
+                        },
+                    )]),
+                    view_sets: BTreeMap::from([
+                        (
+                            "view_set:prog/chapter-2".into(),
+                            EmbeddedViewIdentity::Resolved {
+                                identity: shipped_by("view_set:prog/chapter-2", 'c', "prog"),
+                            },
+                        ),
+                        (
+                            "view_set:ryeos/home".into(),
+                            EmbeddedViewIdentity::Resolved {
+                                identity: shipped_by("view_set:ryeos/home", 'd', "ryeos-ui"),
+                            },
+                        ),
+                    ]),
+                    view_set_ids: BTreeMap::from([
+                        ("chapter-2".into(), "view_set:prog/chapter-2".into()),
+                        ("home".into(), "view_set:ryeos/home".into()),
+                    ]),
+                },
+            },
+            &surface,
+            |item_ref| anyhow::bail!("no target is resolved here: {item_ref}"),
+        )
+        .unwrap();
+
+        let retained = &compiled.binding.affordances[view_ref];
+        assert!(matches!(
+            retained.get("own"),
+            Some(CompiledUiAffordance::Local { .. })
+        ));
+        for id in ["foreign", "unknown"] {
+            assert!(!retained.contains_key(id), "{id} must not be retained");
+            let coordinate = format!("affordance:{view_ref}:{id}");
+            assert!(
+                compiled.binding.attenuated.iter().any(|entry| {
+                    entry.coordinate == coordinate
+                        && entry.reason.starts_with(REFUSAL_VIEW_SET_TARGET_NOT_OWN)
+                }),
+                "{id} is attenuated with its reason: {:?}",
+                compiled.binding.attenuated
+            );
+        }
+    }
+
     #[test]
     fn each_distinct_target_is_resolved_once_with_the_same_binding() {
         let view_ref = "view:test/input";
@@ -1600,6 +1740,7 @@ mod tests {
                         identity: identity(view_ref, 'b'),
                     },
                 )]),
+                view_set_ids: BTreeMap::new(),
             },
         };
         let target = |item_ref: &str| {
@@ -1709,6 +1850,7 @@ mod tests {
                     request_engine_generation_identity: "engine:test".into(),
                     surface: identity("surface:test/root", 'a'),
                     views: BTreeMap::new(),
+                    view_set_ids: BTreeMap::new(),
                 },
             },
             &value,
@@ -1795,6 +1937,7 @@ mod tests {
                             identity: identity("view:test/input", 'b'),
                         },
                     )]),
+                    view_set_ids: BTreeMap::new(),
                 },
             },
             &value,
@@ -1943,6 +2086,7 @@ mod tests {
                     request_engine_generation_identity: "engine:test".into(),
                     surface: identity_of(SURFACE_REF, 'a', surface_trust),
                     views,
+                    view_set_ids: BTreeMap::new(),
                 },
             },
             surface,
@@ -2567,6 +2711,7 @@ mod tests {
                     request_engine_generation_identity: "engine:test".into(),
                     surface: identity(SURFACE_REF, 'a'),
                     views: BTreeMap::new(),
+                    view_set_ids: BTreeMap::new(),
                 },
             },
             &authored,
@@ -2803,6 +2948,7 @@ mod tests {
                             reason: reason.to_string(),
                         },
                     )]),
+                    view_set_ids: BTreeMap::new(),
                 },
             },
             &authored,
@@ -3091,6 +3237,7 @@ mod tests {
                     request_engine_generation_identity: "engine:test".into(),
                     surface: identity("surface:test/root", 'a'),
                     views: BTreeMap::new(),
+                    view_set_ids: BTreeMap::new(),
                 },
             },
             surface,
@@ -3205,6 +3352,7 @@ mod tests {
                             identity: identity(view_ref, 'b'),
                         },
                     )]),
+                    view_set_ids: BTreeMap::new(),
                 },
             },
             surface,

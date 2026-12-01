@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-26T01:30:21Z:483b1d66ae4e15573bcd5de169681a0ef5d638309095544927c3bc5ce1db88b1:3z9w4e47n7AN+uFg5q40TAsyVqyLDDubCOPIv/uSvc83zIWSM3KdhQYDwwcF9By4pSRW7kxXVGclWUimz/huDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T15:39:04Z:00ebcf60b1eddf0cb363dc9207513a8896a2871a16ab0761290fc46d58d82784:8LEmNgq2XgRdp3G07lc/ypHOFxkL08loQJZiGFCO3nguibV4WH9DQv5HB3P96vfWdHJekEPdk0UONaupBIypDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "engine/kinds/surface"
 version: "3.0.0"
 # A project file may not take the ref of a surface an installed bundle
@@ -271,6 +271,7 @@ composed_value_contract:
                   value: { type: single, prim: any }
                   merge: { type: single, prim: mapping }
                   open_view: { type: single, prim: string }
+                  select_view_set: { type: single, prim: string }
                   drill: { type: single, prim: boolean }
                   notice: { type: single, prim: string }
     instruments:

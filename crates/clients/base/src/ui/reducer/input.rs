@@ -603,6 +603,11 @@ impl RyeOsCore {
                 );
                 Vec::new()
             }
+            Some(super::content::AffordanceInvoke::SelectViewSet { view_set }) => {
+                let effects = self.select_authored_view_set(&view_set);
+                self.clear_focused_input();
+                effects
+            }
             Some(super::content::AffordanceInvoke::Ui {
                 facet,
                 value,

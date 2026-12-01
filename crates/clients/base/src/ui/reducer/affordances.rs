@@ -159,6 +159,9 @@ impl RyeOsCore {
                 &persist_affordance,
                 context,
             ),
+            Some(super::content::AffordanceInvoke::SelectViewSet { view_set }) => {
+                self.select_authored_view_set(&view_set)
+            }
             Some(super::content::AffordanceInvoke::Ui {
                 facet,
                 value,
@@ -1345,6 +1348,64 @@ mod tests {
             core.effects_for_facet("selection").is_empty(),
             "an explicit per-source empty policy is not an inheritance fallback"
         );
+    }
+
+    #[test]
+    fn a_view_set_switch_selects_the_set_its_surface_seeded_by_id() {
+        let mut session = session_with_surface(serde_json::json!({
+            "name":"Switch by authored id",
+            "view_sets":[
+                {"schema":2,"id":"intro","title":"Intro","root":{"type":"group","views":["view:test/intro"],"active":0}},
+                {"schema":2,"id":"chapter-2","title":"Chapter 2","root":{"type":"group","views":["view:test/chapter"],"active":0}}
+            ],
+            "views":{
+                "view:test/intro":{
+                    "widget":"rows",
+                    "affordances":[
+                        {"id":"next","invoke":{"plane":"ui","select_view_set":"chapter-2"}},
+                        {"id":"nowhere","invoke":{"plane":"ui","select_view_set":"chapter-9"}}
+                    ]
+                },
+                "view:test/chapter":{"widget":"text"}
+            }
+        }));
+        for attachment in &mut session.binding_attachments {
+            attachment.posture = crate::ui::binding::UiEffectivePosture::Interactive;
+        }
+        let mut core = test_support_core(session);
+        let sets: Vec<_> = core
+            .active_surface()
+            .unwrap()
+            .view_sets()
+            .iter()
+            .map(|set| set.id)
+            .collect();
+        assert_eq!(core.active_view_set().unwrap().id, sets[0]);
+        let intro_tile = core.active_view_set().unwrap().focused_tile;
+        let intro = core.active_view_set().unwrap().tiles[&intro_tile]
+            .instance_key
+            .clone();
+        let activate = |core: &mut RyeOsCore, affordance_id: &str| {
+            core.dispatch(RyeOsEvent::Ui {
+                event: RyeOsUiEvent::Activate {
+                    intent: RyeOsUiIntent::InvokeAffordance {
+                        instance_key: intro.clone(),
+                        view_ref: "view:test/intro".to_string(),
+                        affordance_id: affordance_id.to_string(),
+                        record: serde_json::json!({}),
+                    },
+                },
+            })
+        };
+
+        activate(&mut core, "nowhere");
+        assert_eq!(
+            core.active_view_set().unwrap().id,
+            sets[0],
+            "an id the Surface never seeded changes nothing"
+        );
+        activate(&mut core, "next");
+        assert_eq!(core.active_view_set().unwrap().id, sets[1]);
     }
 
     #[test]

@@ -2284,6 +2284,13 @@ pub enum AffordanceInvoke {
         /// single-lens surface.
         drill: bool,
     },
+    /// Switch the presentation to one of its Surface's view sets, named by
+    /// the set's authored id. Client-local: it calls nothing and writes no
+    /// facet. The daemon admits the target only when the set is one the
+    /// affordance's own bundle ships for the same Surface.
+    SelectViewSet {
+        view_set: String,
+    },
     Rye {
         tokens: Vec<String>,
         args: Value,
@@ -2306,6 +2313,22 @@ pub enum AffordanceInvoke {
     },
 }
 
+/// Every other `invoke` field. Any one of them beside `select_view_set`
+/// refuses the affordance.
+const SELECT_VIEW_SET_EXCLUSIVE: [&str; 11] = [
+    "facet",
+    "value",
+    "merge",
+    "open_view",
+    "drill",
+    "operation",
+    "persist_affordance",
+    "ref",
+    "args",
+    "tokens",
+    "notice",
+];
+
 /// Parse an affordance's `invoke` block, substituting namespaced
 /// placeholders from the produced payload. Validation runs at binding
 /// resolution: an affordance whose placeholders the producer cannot supply
@@ -2321,6 +2344,21 @@ pub fn resolve_affordance_invoke(
     let invoke = affordance.get("invoke")?;
     match invoke.get("plane").and_then(Value::as_str)? {
         "ui" => {
+            if let Some(target) = invoke.get("select_view_set") {
+                // A view-set switch is one outcome on its own. Combined with a
+                // facet write, a view to open, an operation or a service, the
+                // affordance is refused rather than half applied.
+                let alone = SELECT_VIEW_SET_EXCLUSIVE
+                    .iter()
+                    .all(|field| invoke.get(*field).is_none());
+                let view_set = target.as_str()?;
+                if !alone || !crate::surface::view_sets::is_view_set_id(view_set) {
+                    return None;
+                }
+                return Some(AffordanceInvoke::SelectViewSet {
+                    view_set: view_set.to_string(),
+                });
+            }
             if let Some(operation) = invoke.get("operation") {
                 // Presence selects the closed composition-operation grammar.
                 // Malformed operations must not fall through to facet writes.
@@ -4369,6 +4407,57 @@ mod tests {
                 open_view: Some("view:ryeos/chain/timeline".into()),
                 drill: false,
             }
+        );
+    }
+
+    #[test]
+    fn a_view_set_switch_parses_alone_and_refuses_any_other_outcome() {
+        let record = json!({});
+        let parse = |invoke: Value| {
+            resolve_affordance_invoke(
+                &json!({ "invoke": invoke }),
+                Producer::Selection,
+                &Payload::Selection(&record),
+            )
+        };
+        assert_eq!(
+            parse(json!({ "plane": "ui", "select_view_set": "chapter-2" })),
+            Some(AffordanceInvoke::SelectViewSet {
+                view_set: "chapter-2".into()
+            })
+        );
+        for (field, value) in [
+            ("facet", json!("input.route")),
+            ("value", json!("x")),
+            ("merge", json!({})),
+            ("open_view", json!("view:ryeos/chain/timeline")),
+            ("drill", json!(true)),
+            ("operation", json!("open_saved_view_set")),
+            ("ref", json!("service:ui/ryeos-ui/field/project")),
+            ("args", json!({})),
+            ("tokens", json!(["thread"])),
+            ("notice", json!("done")),
+        ] {
+            let mut invoke = json!({ "plane": "ui", "select_view_set": "chapter-2" });
+            invoke[field] = value;
+            assert_eq!(parse(invoke), None, "`{field}` beside select_view_set");
+        }
+        for bad in [
+            json!(""),
+            json!("has space"),
+            json!("a/b"),
+            json!(7),
+            json!(null),
+        ] {
+            assert_eq!(
+                parse(json!({ "plane": "ui", "select_view_set": bad.clone() })),
+                None,
+                "select_view_set {bad}"
+            );
+        }
+        assert_eq!(
+            parse(json!({ "plane": "ui", "select_view_set": "x".repeat(65) })),
+            None
         );
     }
 
