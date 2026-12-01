@@ -41,7 +41,7 @@ fn outside_interpreter(dir: &Path) -> PathBuf {
 }
 
 fn plant(project: &Path, name: &str, ext: &str, body: &str, signer: &SigningKey) {
-    let dir = project.join(".ai/tools/interpcheck");
+    let dir = project.join(".ryeos/tools/interpcheck");
     std::fs::create_dir_all(&dir).expect("create tools dir");
     std::fs::write(
         dir.join(format!("{name}.{ext}")),
@@ -52,9 +52,9 @@ fn plant(project: &Path, name: &str, ext: &str, body: &str, signer: &SigningKey)
 
 fn project(h: &DaemonHarness, name: &str) -> PathBuf {
     let project = h.user_space.path().join(name);
-    std::fs::create_dir_all(project.join(".ai")).expect("create project");
+    std::fs::create_dir_all(project.join(".ryeos")).expect("create project");
     std::fs::write(
-        project.join(".ai/manifest.source.yaml"),
+        project.join(".ryeos/manifest.source.yaml"),
         format!("name: {name}\nversion: \"0.1.0\"\n"),
     )
     .expect("write manifest");
