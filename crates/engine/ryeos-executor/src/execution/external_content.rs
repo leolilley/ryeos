@@ -1538,7 +1538,7 @@ pub(crate) fn classify_content_binding_refusal(
         .find_map(|cause| cause.downcast_ref::<ExternalContentBindingUnavailable>())?;
     Some(
         crate::dispatch_error::DispatchError::LaunchResourceNotFound {
-            code: "external_content_binding_unavailable".to_owned(),
+            code: super::launch_refusal::EXTERNAL_CONTENT_BINDING_UNAVAILABLE_CODE.to_owned(),
             message: format!(
                 "no active operator binding for manifest {} and consumer {}; {}",
                 unavailable.manifest_hash,
@@ -1596,7 +1596,7 @@ pub(crate) fn classify_quarantined_large_object(
     )
 }
 
-pub(crate) const LARGE_OBJECT_QUARANTINED_CODE: &str = "large_object_quarantined";
+pub(crate) use super::launch_refusal::LARGE_OBJECT_QUARANTINED_CODE;
 
 pub(crate) fn bind_external_realizations(
     state: &ryeos_app::state::AppState,

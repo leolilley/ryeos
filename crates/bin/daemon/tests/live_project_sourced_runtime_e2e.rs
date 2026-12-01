@@ -165,14 +165,16 @@ async fn a_scheduled_live_fire_of_a_source_scoped_tool_is_refused_typed() {
         );
         tokio::time::sleep(Duration::from_millis(250)).await;
     };
-    // The retained fire and thread keep only the closed outcome class; the
-    // typed code is in the daemon's own log.
+    // The retained fire and thread keep the refusal's fixed code, never its
+    // detail; the detail is in the daemon's own log.
     assert!(
-        evidence.contains("launch_preparation_failed"),
-        "the fire must fail in launch preparation: {evidence}"
+        evidence.contains(&format!("\"outcome\":\"{CODE}\"")),
+        "the fire must record the typed refusal as its outcome: {evidence}"
     );
-    let logged = h.stderr_so_far().contains(CODE);
-    eprintln!("daemon log names {CODE}: {logged}");
+    assert!(
+        !evidence.contains("launch_preparation_failed"),
+        "a refusal of the closed set must not fall back to the class: {evidence}"
+    );
     assert!(
         !project.join("written-by-tool.txt").exists(),
         "the refused tool must not have run"

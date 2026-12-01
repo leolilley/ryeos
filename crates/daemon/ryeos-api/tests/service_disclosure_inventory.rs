@@ -275,6 +275,77 @@ fn every_declared_block_parses() {
     }
 }
 
+/// Launch-preparation refusal codes a failed thread and its scheduled fire
+/// keep, which the thread's owner reads through every thread and fire reader.
+/// Each is member-safe because it is a fixed token with no payload and names
+/// only a cure the caller already received in the launch response; any detail
+/// stays in the operator's diagnostics record and the daemon log. The list is
+/// pinned against the executor's closed set: a new refusal fails this test
+/// until it is classified here with its reason.
+const MEMBER_SAFE_LAUNCH_REFUSAL_CODES: &[(&str, &str)] = &[
+    (
+        "external_content_binding_unavailable",
+        "the content has no operator binding; names no manifest, consumer or binding id",
+    ),
+    (
+        "external_content_project_identity_absent",
+        "the launch stated no project identity; names no project, snapshot or consumer",
+    ),
+    (
+        "large_object_quarantined",
+        "scrub quarantined a large object the launch needs; names no hash",
+    ),
+    (
+        "live_project_unavailable_to_sourced_runtime",
+        "the requested live project cannot reach this runtime; names no tool, runtime or path",
+    ),
+    (
+        "reference_roots_unavailable",
+        "no reference-root resolver is installed; names no root",
+    ),
+    (
+        "reference_root_unproven",
+        "a reference root is no longer proven; names no root or path",
+    ),
+    (
+        "reference_root_changed",
+        "a reference root is no longer the registered directory; names no root or path",
+    ),
+    (
+        "reference_file_changed",
+        "a referenced file changed or is absent; names no file, path or hash",
+    ),
+    (
+        "reference_quarantined",
+        "scrub quarantined a referenced file; names no file, path or hash",
+    ),
+];
+
+#[test]
+fn every_launch_refusal_code_an_owner_reads_is_classified_member_safe() {
+    use ryeos_executor::execution::launch_refusal::LaunchPreparationRefusal;
+    let produced: Vec<&str> = LaunchPreparationRefusal::ALL
+        .iter()
+        .map(|refusal| refusal.code())
+        .collect();
+    let classified: Vec<&str> = MEMBER_SAFE_LAUNCH_REFUSAL_CODES
+        .iter()
+        .map(|(code, _)| *code)
+        .collect();
+    assert_eq!(
+        produced, classified,
+        "every launch refusal code kept on a thread must be classified member-safe here"
+    );
+    for (code, reason) in MEMBER_SAFE_LAUNCH_REFUSAL_CODES {
+        assert!(
+            code.bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte == b'_'),
+            "{code}: a member-safe code is a fixed lowercase token"
+        );
+        assert!(!reason.is_empty(), "{code}: classified without a reason");
+    }
+}
+
 /// Free-text leaves a principal still receives, because the seat that owns the
 /// answer reads them today: service, pointer, and the milestone that removes
 /// it. Each is an exception to the rule that free text never sits in a tier.
