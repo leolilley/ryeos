@@ -13,6 +13,9 @@ use anyhow::Context as _;
 
 pub(crate) struct BoundSourceClosure {
     mounts: Vec<ryeos_engine::isolation::IsolationReadOnlyMountAuthority>,
+    /// Project-relative destination of the isolation mount when the closure
+    /// is placed in the project namespace; absent for every other delivery.
+    project_mount: Option<String>,
     sealed_identity_env: String,
     execution_entry_path: PathBuf,
     execution_root: PathBuf,
@@ -76,6 +79,7 @@ fn bind_external_source_bytes(
         resolution,
         Path::new("/workspace"),
         SourceMountPlacement::ExecutionRuntime,
+        None,
     )?
     else {
         anyhow::ensure!(expected.is_none(), "retained external source was not bound");
@@ -128,6 +132,31 @@ fn bind_external_source_bytes(
 }
 
 impl BoundSourceClosure {
+    /// Mark the project-namespace source mount as a declared overlay
+    /// placeholder when the executor's single derivation produced it. An
+    /// empty derivation (no project mount, no copy-on-write base, or a
+    /// destination already present in the base) declares nothing. A derived
+    /// path that is not this binding's own mount is refused before anything
+    /// is sent.
+    fn declare_mount_placeholders(&mut self, derived: &[String]) -> anyhow::Result<()> {
+        if derived.is_empty() {
+            return Ok(());
+        }
+        let Some(relative) = self.project_mount.clone() else {
+            anyhow::bail!("a mount placeholder was derived for a source bound outside the project");
+        };
+        super::require_derived_mount_placeholders(std::slice::from_ref(&relative), derived, None)?;
+        anyhow::ensure!(
+            derived.len() == 1,
+            "one source binding derives at most one mount placeholder"
+        );
+        let [mount] = self.mounts.as_mut_slice() else {
+            anyhow::bail!("project source closure must bind exactly one isolation mount");
+        };
+        *mount = mount.clone().declare_overlay_placeholder(relative)?;
+        Ok(())
+    }
+
     fn member_path(&self, relative: &str) -> anyhow::Result<String> {
         ryeos_engine::runtime::validate_source_member_path(relative)?;
         anyhow::ensure!(
@@ -371,19 +400,29 @@ fn mount_destinations_overlap(left: &Path, right: &Path) -> bool {
     left.starts_with(right) || right.starts_with(left)
 }
 
+/// `base_snapshot` is the pinned generation a copy-on-write project lower was
+/// materialized from, when the launch runs in one; it decides whether the
+/// project-placed mount is a declared placeholder.
 pub(crate) fn bind_source(
     state: &ryeos_app::state::AppState,
     resolution: &ryeos_engine::resolution::ResolutionOutput,
     workspace: &Path,
     placement: SourceMountPlacement,
+    base_snapshot: Option<&str>,
 ) -> anyhow::Result<Option<BoundSourceClosure>> {
-    bind_source_with(
+    let Some(mut bound) = bind_source_with(
         state,
         resolution,
         workspace,
         BindingMode::IsolationMount(placement),
         None,
-    )
+    )?
+    else {
+        return Ok(None);
+    };
+    let derived = super::declared_mount_placeholders(state, resolution, placement, base_snapshot)?;
+    bound.declare_mount_placeholders(&derived)?;
+    Ok(Some(bound))
 }
 
 /// Redeem the source projection held by an authenticated qualification root.
@@ -587,8 +626,11 @@ fn bind_source_projection_with(
         }
     };
     authority.ensure_guard(&guard)?;
+    let project_mount =
+        (mode == BindingMode::IsolationMount(SourceMountPlacement::Project)).then(|| mount.clone());
     Ok(BoundSourceClosure {
         mounts,
+        project_mount,
         sealed_identity_env,
         execution_entry_path: destination.join(entry),
         execution_root: destination,
@@ -963,6 +1005,7 @@ pub(crate) mod tests {
         std::os::unix::fs::symlink("baseline.toml", cache.path().join("alias")).unwrap();
         let bound = BoundSourceClosure {
             mounts: Vec::new(),
+            project_mount: None,
             sealed_identity_env: "{}".to_owned(),
             execution_entry_path: workspace.path().join("not-mounted/profile.json"),
             execution_root: workspace.path().join("not-mounted"),
@@ -1006,6 +1049,487 @@ pub(crate) mod tests {
                 .source_directory()
                 .open_pinned_regular_descendant(Path::new("../baseline.toml"), false)
                 .is_err()
+        );
+    }
+
+    #[test]
+    fn launch_and_freeze_derive_the_same_mount_placeholders() {
+        use super::super::{derive_mount_placeholders, require_derived_mount_placeholders};
+        use ryeos_state::objects::{AdmittedDirectCommandClosure, AdmittedExecutionClosure};
+        const SOURCE: &str = ".ryeos/tools/ryeos/core/evaluate";
+        let closure = |argument: serde_json::Value| AdmittedExecutionClosure::DirectItemExecutor {
+            execution_plan: serde_json::json!({
+                "plan_id":"test", "root_executor_id":"@subprocess", "root_ref":"tool:test/run", "item_kind":"tool",
+                "nodes":[{"node_type":"dispatch_subprocess", "id":"spawn", "spec":{
+                    "cmd":"/python", "args":[argument]
+                }, "executor_chain":[]}],
+                "entrypoint":"spawn", "capabilities":{"requires_model":false,"requires_subprocess":true,"requires_network":false,"custom":[]},
+                "materialization_requirements":[], "network_authority_ceiling":"node_policy", "filesystem_authority_ceiling":"node_policy",
+                "target_requirement":null, "endpoint_requirement":{"kind":"local"}, "external_endpoint_binding":null, "subprocess_limits":null, "resource_authority_ceiling":"node_policy", "cache_key":"test", "executor_authorities":[]
+            }),
+            protocol_descriptor_document: String::new(),
+            command: AdmittedDirectCommandClosure::NodePolicy,
+            admitted_project_root: Some("/project".into()),
+        };
+        let source = || -> anyhow::Result<Option<String>> { Ok(Some(SOURCE.to_owned())) };
+        let empty_base = || -> anyhow::Result<Option<ryeos_state::objects::ProjectTree>> {
+            Ok(Some(base_tree(&[])))
+        };
+        for (consumes_members, argument) in [
+            (
+                true,
+                serde_json::json!({"kind":"admitted_source_member", "relative_path":"lib/run.py"}),
+            ),
+            (
+                false,
+                serde_json::json!({"kind":"literal", "value":".ryeos/tools/test/run.py"}),
+            ),
+        ] {
+            let retained = closure(argument);
+            for enforced in [true, false] {
+                let launch = derive_mount_placeholders(
+                    source_member_placement(consumes_members, enforced),
+                    source,
+                    empty_base,
+                )
+                .unwrap();
+                let freeze = derive_mount_placeholders(
+                    capsule_source_placement(&retained, enforced).unwrap(),
+                    source,
+                    empty_base,
+                )
+                .unwrap();
+                assert_eq!(launch, freeze, "{consumes_members} {enforced}");
+                require_derived_mount_placeholders(&launch, &freeze, Some(freeze.as_slice()))
+                    .unwrap();
+            }
+        }
+        assert_eq!(
+            derive_mount_placeholders(SourceMountPlacement::Project, source, empty_base).unwrap(),
+            vec![SOURCE.to_owned()]
+        );
+        // Runtime placement never consults the source mount or the base.
+        assert!(
+            derive_mount_placeholders(
+                SourceMountPlacement::ExecutionRuntime,
+                || unreachable!("runtime placement has no project placeholder"),
+                || unreachable!("runtime placement reads no base generation"),
+            )
+            .unwrap()
+            .is_empty()
+        );
+        assert!(
+            derive_mount_placeholders(
+                SourceMountPlacement::Project,
+                || Ok(None),
+                || unreachable!("no source mount reads no base generation"),
+            )
+            .unwrap()
+            .is_empty()
+        );
+        // Without a copy-on-write base there is no lower and no placeholder.
+        assert!(
+            derive_mount_placeholders(SourceMountPlacement::Project, source, || Ok(None))
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    /// A base project tree holding exactly `files` (paths only).
+    fn base_tree(files: &[&str]) -> ryeos_state::objects::ProjectTree {
+        ryeos_state::objects::ProjectTree {
+            files: files
+                .iter()
+                .map(|path| ((*path).to_owned(), "a".repeat(64)))
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn a_project_local_tool_under_a_pinned_graph_declares_nothing_for_its_borrowing_child() {
+        use super::super::{derive_mount_placeholders, require_placeholders_within_owner};
+        const LOCAL: &str = ".ryeos/tools/echo";
+        // The tool's directory is in the base generation the lower came from.
+        let base = || -> anyhow::Result<Option<ryeos_state::objects::ProjectTree>> {
+            Ok(Some(base_tree(&[
+                ".ryeos/graphs/flow.yaml",
+                ".ryeos/tools/echo/echo.py",
+            ])))
+        };
+        let child = derive_mount_placeholders(
+            SourceMountPlacement::Project,
+            || Ok(Some(LOCAL.to_owned())),
+            base,
+        )
+        .unwrap();
+        assert!(child.is_empty());
+        // The graph owner has no source closure, so its set is empty too, and
+        // the borrowing child proceeds exactly as before placeholders existed.
+        let owner =
+            derive_mount_placeholders(SourceMountPlacement::Project, || Ok(None), base).unwrap();
+        assert!(owner.is_empty());
+        require_placeholders_within_owner(&child, &owner).unwrap();
+        let mut bound = BoundSourceClosure::for_placeholder_tests(LOCAL);
+        bound.declare_mount_placeholders(&child).unwrap();
+        assert_eq!(bound.mounts()[0].overlay_placeholder(), None);
+    }
+
+    #[test]
+    fn a_source_mount_over_a_file_in_the_base_is_refused() {
+        use super::super::{MountPlaceholderRefusal, derive_mount_placeholders};
+        const SOURCE: &str = ".ryeos/tools/ryeos/core/evaluate";
+        let derive = |files: &[&str]| {
+            let tree = base_tree(files);
+            derive_mount_placeholders(
+                SourceMountPlacement::Project,
+                || Ok(Some(SOURCE.to_owned())),
+                || Ok(Some(tree)),
+            )
+            .unwrap_err()
+        };
+        let error = derive(&[".ryeos/tools/ryeos"]);
+        assert_eq!(
+            error.downcast_ref::<MountPlaceholderRefusal>(),
+            Some(&MountPlaceholderRefusal::AncestorIsFile {
+                path: SOURCE.to_owned(),
+                ancestor: ".ryeos/tools/ryeos".to_owned(),
+            })
+        );
+        assert!(error.to_string().contains(SOURCE), "{error}");
+        let error = derive(&[SOURCE]);
+        assert_eq!(
+            error.downcast_ref::<MountPlaceholderRefusal>(),
+            Some(&MountPlaceholderRefusal::LeafNotDirectory(
+                SOURCE.to_owned()
+            ))
+        );
+        assert!(error.to_string().contains(SOURCE), "{error}");
+    }
+
+    #[test]
+    fn the_derivation_follows_the_pinned_base_generation_not_the_live_tree() {
+        use super::super::{derive_mount_placeholders, load_base_project_tree};
+        use ryeos_state::objects::{ProjectSnapshot, ProjectTree};
+        const SOURCE: &str = ".ryeos/tools/ryeos/core/evaluate";
+        let temporary = tempfile::tempdir().unwrap();
+        let state = ryeos_app::test_support::TestState::open(
+            temporary.path(),
+            std::sync::Arc::new(ryeos_state::TrustStore::new()),
+        )
+        .unwrap();
+        let authority = state.pinned_authority().unwrap();
+        let guard = authority.acquire_shared_guard().unwrap();
+        let mut stage = authority
+            .require_recovery()
+            .unwrap()
+            .begin_staged_cas_roots_admitted(&guard, "placeholder-base-test")
+            .unwrap();
+        let cas = authority.cas_store().unwrap();
+        let mut store_generation = |tree: ProjectTree| {
+            let project_tree_hash = stage
+                .store_object_admitted(&guard, &cas, &tree.to_value())
+                .unwrap();
+            let snapshot = ProjectSnapshot {
+                project_tree_hash,
+                effective_policy_hash: "b".repeat(64),
+                message: None,
+                parent_hashes: Vec::new(),
+                created_at: "2026-11-30T00:00:00Z".to_owned(),
+                source: "placeholder-base-test".to_owned(),
+            };
+            stage
+                .store_object_admitted(&guard, &cas, &snapshot.to_value())
+                .unwrap()
+        };
+        let without = store_generation(base_tree(&["README.md"]));
+        let with = store_generation(base_tree(&[
+            ".ryeos/tools/ryeos/core/evaluate/tool.py",
+            "README.md",
+        ]));
+        let derive = |snapshot: &str| {
+            derive_mount_placeholders(
+                SourceMountPlacement::Project,
+                || Ok(Some(SOURCE.to_owned())),
+                || load_base_project_tree(&cas, snapshot).map(Some),
+            )
+            .unwrap()
+        };
+        // The live tree has the directory, the pinned generation does not:
+        // the result follows the generation and declares the placeholder.
+        let live = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(live.path().join(SOURCE)).unwrap();
+        std::fs::write(live.path().join(SOURCE).join("tool.py"), b"live").unwrap();
+        assert_eq!(derive(&without), vec![SOURCE.to_owned()]);
+        // The reverse: the generation has it, the live tree does not.
+        std::fs::remove_dir_all(live.path().join(".ryeos")).unwrap();
+        assert!(derive(&with).is_empty());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_bundle_tool_absent_from_the_base_is_declared_and_filtered_at_freeze() {
+        use super::super::derive_mount_placeholders;
+        use std::os::fd::AsRawFd as _;
+        const SOURCE: &str = ".ryeos/tools/ryeos/core/evaluate";
+        let derived = derive_mount_placeholders(
+            SourceMountPlacement::Project,
+            || Ok(Some(SOURCE.to_owned())),
+            || Ok(Some(base_tree(&[".ryeos/config.yaml"]))),
+        )
+        .unwrap();
+        assert_eq!(derived, vec![SOURCE.to_owned()]);
+        let mut bound = BoundSourceClosure::for_placeholder_tests(SOURCE);
+        bound.declare_mount_placeholders(&derived).unwrap();
+        assert_eq!(bound.mounts()[0].overlay_placeholder(), Some(SOURCE));
+
+        // The lower matches the base; launch created the chain in the upper
+        // through the view, and the run wrote one real file elsewhere.
+        let lower_dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(lower_dir.path().join(".ryeos")).unwrap();
+        std::fs::write(lower_dir.path().join(".ryeos/config.yaml"), b"base").unwrap();
+        let state_dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(state_dir.path().join("upper").join(SOURCE)).unwrap();
+        std::fs::write(state_dir.path().join("upper/result.txt"), b"real").unwrap();
+        std::fs::create_dir_all(state_dir.path().join("work")).unwrap();
+        let lower = lillux::PinnedDirectory::open(lower_dir.path())
+            .unwrap()
+            .unwrap();
+        let backend = lillux::PinnedDirectory::open(state_dir.path())
+            .unwrap()
+            .unwrap();
+        let project_fd = lower.try_clone_descriptor().unwrap();
+        let state_fd = backend.try_clone_descriptor().unwrap();
+        let observation = lillux::operate_linux_overlay_workspace(
+            project_fd.as_raw_fd() as u32,
+            state_fd.as_raw_fd() as u32,
+            lillux::LinuxOverlayWorkspaceOperation::Observe,
+            16,
+            &derived,
+        )
+        .unwrap();
+        assert_eq!(
+            observation
+                .mutations
+                .iter()
+                .map(|mutation| mutation.path.as_str())
+                .collect::<Vec<_>>(),
+            vec!["result.txt"]
+        );
+    }
+
+    #[test]
+    fn an_underived_mount_placeholder_is_refused_before_sending() {
+        use super::super::{MountPlaceholderRefusal, require_derived_mount_placeholders};
+        const SOURCE: &str = ".ryeos/tools/ryeos/core/evaluate";
+        let derived = vec![SOURCE.to_owned()];
+        assert_eq!(
+            require_derived_mount_placeholders(&[".ryeos/tools/other".to_owned()], &derived, None),
+            Err(MountPlaceholderRefusal::NotDerived(
+                ".ryeos/tools/other".to_owned()
+            ))
+        );
+        assert_eq!(
+            require_derived_mount_placeholders(&["../outside".to_owned()], &derived, None),
+            Err(MountPlaceholderRefusal::NotCanonical(
+                "../outside".to_owned()
+            ))
+        );
+        assert_eq!(
+            require_derived_mount_placeholders(&derived, &derived, Some(&[][..])),
+            Err(MountPlaceholderRefusal::OutsideShadowPaths(
+                SOURCE.to_owned()
+            ))
+        );
+        require_derived_mount_placeholders(&[], &derived, Some(&[][..])).unwrap();
+
+        let cache = tempfile::tempdir().unwrap();
+        let workspace = tempfile::tempdir().unwrap();
+        let (records, _) = external_delivery::source_records();
+        let source_directory = lillux::PinnedDirectory::open(cache.path())
+            .unwrap()
+            .unwrap();
+        let mount = ryeos_engine::isolation::IsolationReadOnlyMountAuthority::new(
+            cache.path().to_path_buf(),
+            workspace.path().join(SOURCE),
+            source_directory.inherited_descriptor_authority().unwrap(),
+        );
+        let mut bound = BoundSourceClosure {
+            mounts: vec![mount],
+            project_mount: Some(SOURCE.to_owned()),
+            sealed_identity_env: "{}".to_owned(),
+            execution_entry_path: workspace.path().join(SOURCE).join("tool.py"),
+            execution_root: workspace.path().join(SOURCE),
+            members: std::collections::BTreeSet::new(),
+            source_directory,
+            custody_cache_root: lillux::PinnedDirectory::open(cache.path())
+                .unwrap()
+                .unwrap(),
+            private_workspace_identity: None,
+            records,
+            _leases: Vec::new(),
+        };
+        // A project mount the derivation did not produce is refused and the
+        // mount stays undeclared.
+        let error = bound
+            .declare_mount_placeholders(&[".ryeos/tools/other".to_owned()])
+            .unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<MountPlaceholderRefusal>(),
+            Some(&MountPlaceholderRefusal::NotDerived(SOURCE.to_owned()))
+        );
+        assert_eq!(bound.mounts()[0].overlay_placeholder(), None);
+        bound.declare_mount_placeholders(&derived).unwrap();
+        assert_eq!(bound.mounts()[0].overlay_placeholder(), Some(SOURCE));
+        // Nothing is declared for a closure delivered outside the project.
+        bound.project_mount = None;
+        bound.mounts = Vec::new();
+        bound.declare_mount_placeholders(&[]).unwrap();
+    }
+
+    impl BoundSourceClosure {
+        /// A project-placed binding with one real mount at `relative`.
+        fn for_placeholder_tests(relative: &str) -> Self {
+            let cache = tempfile::tempdir().unwrap().keep();
+            let workspace = tempfile::tempdir().unwrap().keep();
+            let (records, _) = external_delivery::source_records();
+            let source_directory = lillux::PinnedDirectory::open(&cache).unwrap().unwrap();
+            let mount = ryeos_engine::isolation::IsolationReadOnlyMountAuthority::new(
+                cache.clone(),
+                workspace.join(relative),
+                source_directory.inherited_descriptor_authority().unwrap(),
+            );
+            Self {
+                mounts: vec![mount],
+                project_mount: Some(relative.to_owned()),
+                sealed_identity_env: "{}".to_owned(),
+                execution_entry_path: workspace.join(relative).join("tool.py"),
+                execution_root: workspace.join(relative),
+                members: std::collections::BTreeSet::new(),
+                source_directory,
+                custody_cache_root: lillux::PinnedDirectory::open(&cache).unwrap().unwrap(),
+                private_workspace_identity: None,
+                records,
+                _leases: Vec::new(),
+            }
+        }
+    }
+
+    fn declared_project_mount(
+        relative: &str,
+    ) -> ryeos_engine::isolation::IsolationReadOnlyMountAuthority {
+        let source = tempfile::tempdir().unwrap();
+        let workspace = tempfile::tempdir().unwrap();
+        let directory = lillux::PinnedDirectory::open(source.path())
+            .unwrap()
+            .unwrap();
+        ryeos_engine::isolation::IsolationReadOnlyMountAuthority::new(
+            source.path().to_path_buf(),
+            workspace.path().join(relative),
+            directory.inherited_descriptor_authority().unwrap(),
+        )
+        .declare_overlay_placeholder(relative.to_owned())
+        .unwrap()
+    }
+
+    #[test]
+    fn a_borrowing_child_within_its_owner_set_proceeds() {
+        use super::super::{declared_overlay_placeholders, require_placeholders_within_owner};
+        const SOURCE: &str = ".ryeos/tools/ryeos/core/evaluate";
+        let child = declared_overlay_placeholders(&[declared_project_mount(SOURCE)]);
+        assert_eq!(child, vec![SOURCE.to_owned()]);
+        require_placeholders_within_owner(&child, &[SOURCE.to_owned()]).unwrap();
+        require_placeholders_within_owner(
+            &child,
+            &[".ryeos/tools/other".to_owned(), SOURCE.to_owned()],
+        )
+        .unwrap();
+        // A child that declares nothing borrows any owner's view.
+        require_placeholders_within_owner(&[], &[]).unwrap();
+    }
+
+    #[test]
+    fn a_borrowing_child_outside_its_owner_set_is_refused() {
+        use super::super::{
+            MountPlaceholderRefusal, declared_overlay_placeholders,
+            require_placeholders_within_owner,
+        };
+        const SOURCE: &str = ".ryeos/tools/ryeos/core/evaluate";
+        const EXTRA: &str = ".ryeos/tools/echo";
+        let child = declared_overlay_placeholders(&[
+            declared_project_mount(SOURCE),
+            declared_project_mount(EXTRA),
+        ]);
+        // One placeholder outside the owner's set refuses the whole launch,
+        // naming it; the two sets are never merged.
+        assert_eq!(
+            require_placeholders_within_owner(&child, &[SOURCE.to_owned()]),
+            Err(MountPlaceholderRefusal::OutsideWorkspaceOwner(
+                EXTRA.to_owned()
+            ))
+        );
+        assert_eq!(
+            require_placeholders_within_owner(&child, &[]),
+            Err(MountPlaceholderRefusal::OutsideWorkspaceOwner(
+                EXTRA.to_owned()
+            ))
+        );
+        let error = anyhow::Error::from(
+            require_placeholders_within_owner(&child, &[SOURCE.to_owned()]).unwrap_err(),
+        );
+        assert!(error.to_string().contains(EXTRA), "{error}");
+    }
+
+    /// `declare_overlay_placeholder` is public only because the executor
+    /// crate calls it across the crate graph. Pin its production callers to
+    /// exactly the signed source-closure binding, so no other path can turn a
+    /// mount into a backend-created placeholder.
+    #[test]
+    fn overlay_placeholder_declaration_has_one_production_caller() {
+        fn visit(directory: &Path, files: &mut Vec<PathBuf>) {
+            for entry in std::fs::read_dir(directory).unwrap() {
+                let path = entry.unwrap().path();
+                let name = path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("");
+                if path.is_dir() {
+                    if name != "target" && !name.starts_with('.') {
+                        visit(&path, files);
+                    }
+                } else if name.ends_with(".rs") {
+                    files.push(path);
+                }
+            }
+        }
+        let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let crates = crates.canonicalize().unwrap();
+        let mut files = Vec::new();
+        visit(&crates, &mut files);
+        let needle = format!(".{}(", "declare_overlay_placeholder");
+        let mut callers = Vec::new();
+        for path in files {
+            let source = std::fs::read_to_string(&path).unwrap();
+            // Production code only: stop at the first test module. Whole
+            // integration-test files are scanned, which only widens the pin.
+            let production = source.split("#[cfg(test)]").next().unwrap_or("");
+            let count = production.matches(&needle).count();
+            if count > 0 {
+                callers.push((
+                    path.strip_prefix(&crates)
+                        .unwrap()
+                        .to_string_lossy()
+                        .into_owned(),
+                    count,
+                ));
+            }
+        }
+        callers.sort();
+        assert_eq!(
+            callers,
+            vec![(
+                "engine/ryeos-executor/src/execution/source_closure.rs".to_owned(),
+                1
+            )]
         );
     }
 
