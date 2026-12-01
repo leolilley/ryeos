@@ -1065,6 +1065,15 @@ class UnsignedItems(unittest.TestCase):
     # directory, so the kind rule does not reach it; it is checked by name.
     BUNDLE_MANIFEST = "manifest.yaml"
 
+    # Tracked YAML under an item root that the kind rule leaves out on purpose,
+    # each with why no signature check is lost. The earlier rule checked every
+    # such YAML; a test holds that rule's set minus this one's to exactly these.
+    OUTSIDE_ITEM_SPACE = {
+        ITEM_ROOT + "/tools/ryeos/development/runner-host/lib/sccache-scope.yaml":
+            "data under the tool kind's excluded lib/; its only reader, sccache-scope.py beside it, "
+            "loads it with yaml.safe_load and verifies no signature",
+    }
+
     # path -> owner (and the row that decides it).
     PINNED = {
         ITEM_ROOT + "/config/development/ryeos/gnu-python-private-products.yaml": "Registry (R-70)",
@@ -1199,6 +1208,38 @@ class UnsignedItems(unittest.TestCase):
         tracked = self.tracked_files()
         self.assertGreater(len(tracked), 1000, "the scan must see the tracked files")
         self.assertEqual(self.problems(TOP, tracked), [])
+
+    def earlier_rule(self, tracked: list[str]) -> list[str]:
+        """What the guard checked before the kind rule: every YAML under an item
+        root except a bundle's source manifest."""
+        out = []
+        for path in tracked:
+            split = self.root_and_rest(path)
+            if split is not None and path.endswith(".yaml") and not path.endswith("/manifest.source.yaml"):
+                out.append(path)
+        return sorted(out)
+
+    def drift(self, root: Path, tracked: list[str]) -> tuple[list[str], list[str]]:
+        """(YAML the earlier rule checked that is no longer checked and not
+        listed in OUTSIDE_ITEM_SPACE, listed paths that are checked again or gone)."""
+        dropped = set(self.earlier_rule(tracked)) - set(self.checked(root, tracked))
+        return sorted(dropped - set(self.OUTSIDE_ITEM_SPACE)), sorted(set(self.OUTSIDE_ITEM_SPACE) - dropped)
+
+    def test_every_yaml_the_earlier_rule_checked_is_still_checked_or_listed(self):
+        unlisted, stale = self.drift(TOP, self.tracked_files())
+        self.assertEqual(
+            unlisted, [],
+            "a YAML the earlier rule checked is no longer checked: list it in OUTSIDE_ITEM_SPACE "
+            "with why no reader trusts it as a signed item",
+        )
+        self.assertEqual(stale, [], "a path in OUTSIDE_ITEM_SPACE is checked again or gone: remove it")
+
+    def test_a_dropped_yaml_not_listed_is_refused(self):
+        tmp, tracked = self.plant({"bundles/x/@/tools/x/lib/data.yaml": "a: 1\n"})
+        self.addCleanup(tmp.cleanup)
+        unlisted, stale = self.drift(Path(tmp.name), tracked)
+        self.assertIn(self.at("bundles/x/@/tools/x/lib/data.yaml"), unlisted)
+        self.assertEqual(stale, sorted(self.OUTSIDE_ITEM_SPACE), "a listed path absent from the tree is stale")
 
     def test_the_kind_schemas_are_read(self):
         tracked = self.tracked_files()
