@@ -1829,7 +1829,7 @@ mod tests {
         let tree = write_object(
             &cas_root,
             &crate::objects::ProjectTree {
-                files: BTreeMap::from([(".ai/directives/test/example.md".to_string(), file)]),
+                files: BTreeMap::from([(".ryeos/directives/test/example.md".to_string(), file)]),
             }
             .to_value(),
         );
@@ -1948,7 +1948,7 @@ mod tests {
             &cas_root,
             &json!({
                 "kind": "item_source",
-                "item_ref": ".ai/directives/test/example.md",
+                "item_ref": ".ryeos/directives/test/example.md",
                 "content_blob_hash": blob_hash,
                 "integrity": "none",
                 "signature_info": null,
@@ -2006,7 +2006,7 @@ mod tests {
             &cas_root,
             &json!({
                 "kind": "item_source",
-                "item_ref": ".ai/directives/test/example.md",
+                "item_ref": ".ryeos/directives/test/example.md",
                 "content_blob_hash": declared_blob,
                 "integrity": "none",
                 "signature_info": null,
@@ -2027,7 +2027,7 @@ mod tests {
             &cas_root,
             &json!({
                 "kind": "item_source",
-                "item_ref": ".ai/directives/test/actual.md",
+                "item_ref": ".ryeos/directives/test/actual.md",
                 "content_blob_hash": h("ab"),
                 "integrity": "none",
                 "signature_info": null,
@@ -2038,7 +2038,7 @@ mod tests {
             &cas_root,
             &json!({
                 "kind": "source_manifest",
-                "item_source_hashes": { ".ai/directives/test/declared.md": item }
+                "item_source_hashes": { ".ryeos/directives/test/declared.md": item }
             }),
         );
 
@@ -2077,7 +2077,7 @@ mod tests {
             json!({"kind": "bundle_event", "schema": 1}),
             json!({
                 "kind": "project_snapshot",
-                "schema": crate::objects::ProjectSnapshot::SCHEMA - 1,
+                "schema": crate::objects::ProjectSnapshot::SUPERSEDED_LAYOUT_SCHEMA - 1,
                 "project_tree_hash": h("11"),
                 "effective_policy_hash": h("12"),
                 "message": null,
@@ -2095,6 +2095,20 @@ mod tests {
                 "current kind must pass its complete typed validator: {value}"
             );
         }
+        // A head of the superseded layout is kept history: closure walks it for
+        // its links, while every launch reader refuses it.
+        let superseded = json!({
+            "kind": "project_snapshot",
+            "schema": crate::objects::ProjectSnapshot::SUPERSEDED_LAYOUT_SCHEMA,
+            "project_tree_hash": h("11"),
+            "effective_policy_hash": h("12"),
+            "message": null,
+            "parent_hashes": [],
+            "created_at": "2026-07-14T00:00:00Z",
+            "source": "manual_push"
+        });
+        assert!(validate_current_object(&superseded).is_ok());
+        assert!(crate::objects::ProjectSnapshot::from_value(&superseded).is_err());
     }
 
     #[test]
@@ -2497,7 +2511,7 @@ mod tests {
         let tree = write_object(
             &cas_root,
             &crate::objects::ProjectTree {
-                files: BTreeMap::from([(".ai/directives/test/example.md".to_string(), file)]),
+                files: BTreeMap::from([(".ryeos/directives/test/example.md".to_string(), file)]),
             }
             .to_value(),
         );

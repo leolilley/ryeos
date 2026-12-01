@@ -1,0 +1,103 @@
+//! The superseded name of the RyeOS control directory.
+//!
+//! The control directory of every space (a node's app root, a project, a
+//! bundle) is [`crate::AI_DIR`]. Its earlier name is kept here, and only here,
+//! so the daemon and the CLI can refuse a root that has only the old one.
+//! Nothing ever renames it: a node is re-initialised and a project's directory
+//! is renamed by its owner.
+
+use std::path::Path;
+
+/// The control directory's name before decision 65. Read only to refuse it.
+pub const SUPERSEDED_CONTROL_DIR: &str = ".ai";
+
+/// A root that holds only the superseded control directory.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ControlDirectorySuperseded {
+    pub root: std::path::PathBuf,
+}
+
+impl ControlDirectorySuperseded {
+    pub const CODE: &'static str = "control_directory_superseded";
+}
+
+impl std::fmt::Display for ControlDirectorySuperseded {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{}: {} has {SUPERSEDED_CONTROL_DIR}/ but no {}/; RyeOS reads only {}/ and never renames it. \
+             Re-initialise a node; rename a project's {SUPERSEDED_CONTROL_DIR}/ to {}/ yourself",
+            Self::CODE,
+            self.root.display(),
+            crate::AI_DIR,
+            crate::AI_DIR,
+            crate::AI_DIR,
+        )
+    }
+}
+
+impl std::error::Error for ControlDirectorySuperseded {}
+
+/// Which control directories a root holds, read without following a final
+/// symlink.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ControlDirectories {
+    pub current: bool,
+    pub superseded: bool,
+}
+
+impl ControlDirectories {
+    pub fn observe(root: &Path) -> Self {
+        let present = |name: &str| {
+            std::fs::symlink_metadata(root.join(name))
+                .map(|metadata| metadata.file_type().is_dir())
+                .unwrap_or(false)
+        };
+        Self {
+            current: present(crate::AI_DIR),
+            superseded: present(SUPERSEDED_CONTROL_DIR),
+        }
+    }
+
+    /// Both present: the current one wins, and doctor says so.
+    pub fn both(&self) -> bool {
+        self.current && self.superseded
+    }
+}
+
+/// Refuse a root whose only control directory is the superseded one. A root
+/// with neither (not yet initialised) or with the current one passes.
+pub fn refuse_superseded_control_directory(root: &Path) -> Result<(), ControlDirectorySuperseded> {
+    let observed = ControlDirectories::observe(root);
+    if observed.superseded && !observed.current {
+        return Err(ControlDirectorySuperseded {
+            root: root.to_path_buf(),
+        });
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_superseded_directory_is_refused_and_nothing_is_renamed() {
+        let root = tempfile::tempdir().unwrap();
+        assert!(refuse_superseded_control_directory(root.path()).is_ok());
+
+        std::fs::create_dir(root.path().join(SUPERSEDED_CONTROL_DIR)).unwrap();
+        let refused = refuse_superseded_control_directory(root.path()).unwrap_err();
+        assert!(
+            refused
+                .to_string()
+                .starts_with("control_directory_superseded:")
+        );
+        assert!(root.path().join(SUPERSEDED_CONTROL_DIR).is_dir());
+        assert!(!root.path().join(crate::AI_DIR).exists(), "never renamed");
+
+        std::fs::create_dir(root.path().join(crate::AI_DIR)).unwrap();
+        assert!(refuse_superseded_control_directory(root.path()).is_ok());
+        assert!(ControlDirectories::observe(root.path()).both());
+    }
+}

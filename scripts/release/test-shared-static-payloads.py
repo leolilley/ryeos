@@ -123,7 +123,7 @@ class SharedStaticPayloads(unittest.TestCase):
         data = b"one supervisor build"
         digest = hashlib.sha256(data).hexdigest()
         for bundle in (OWNER, "render-sandbox", "modal-sandbox"):
-            bin_dir = directory / "bundles" / bundle / ".ai/bin" / TRIPLE
+            bin_dir = directory / "bundles" / bundle / ".ryeos/bin" / TRIPLE
             bin_dir.mkdir(parents=True)
             (bin_dir / SUPERVISOR).write_bytes(content.get(bundle, data) if content else data)
             blob = digest if not content or bundle not in content else hashlib.sha256(content[bundle]).hexdigest()
@@ -147,7 +147,7 @@ class SharedStaticPayloads(unittest.TestCase):
         with tempfile.TemporaryDirectory() as raw:
             directory = Path(raw)
             record = self.published(directory)
-            source = directory / "bundles/modal-sandbox/.ai/bin" / TRIPLE / f"{SUPERVISOR}.item_source.json"
+            source = directory / "bundles/modal-sandbox/.ryeos/bin" / TRIPLE / f"{SUPERVISOR}.item_source.json"
             source.write_text(json.dumps({"content_blob_hash": "0" * 64}))
             with self.assertRaisesRegex(tool.Refused, "different hash"):
                 tool.verify(directory, record, TRIPLE)
@@ -156,7 +156,7 @@ class SharedStaticPayloads(unittest.TestCase):
         with tempfile.TemporaryDirectory() as raw:
             directory = Path(raw)
             record = self.published(directory)
-            (directory / "bundles/modal-sandbox/.ai/bin" / TRIPLE / SUPERVISOR).unlink()
+            (directory / "bundles/modal-sandbox/.ryeos/bin" / TRIPLE / SUPERVISOR).unlink()
             with self.assertRaisesRegex(tool.Refused, "no installed"):
                 tool.verify(directory, record, TRIPLE)
 

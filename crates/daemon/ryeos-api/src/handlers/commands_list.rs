@@ -91,7 +91,7 @@ mod tests {
     fn projection_exposes_complete_signed_command_grammar() {
         let command: CommandDef = serde_yaml::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../../bundles/core/.ai/node/commands/remote-worker-run.yaml"
+            "/../../../bundles/core/.ryeos/node/commands/remote-worker-run.yaml"
         )))
         .unwrap();
         let projected = command_projection(&command, true);
