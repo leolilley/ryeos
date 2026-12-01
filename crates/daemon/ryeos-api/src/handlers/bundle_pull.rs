@@ -44,8 +44,8 @@ use std::time::Duration;
 use anyhow::Context as _;
 use ryeos_engine::trust::{
     IndexEntry, IndexLane, MAX_INDEX_BYTES, MAX_PUBLICATION_MANIFEST_BYTES, NODE_DOMAIN,
-    PublicationManifest, PublicationRefusal, ServedIndex, ServedPublication, TrustStore,
-    compute_fingerprint, is_publication_id,
+    PublicationManifest, PublicationRefusal, PublicationRootKind, ServedIndex, ServedPublication,
+    TrustStore, compute_fingerprint, is_publication_id,
 };
 use ryeos_executor::executor::ServiceAvailability;
 use serde_json::{Value, json};
@@ -138,6 +138,14 @@ pub enum PullRefusal {
     #[error("publication_blob_mismatch: {0}")]
     BlobMismatch(String),
     #[error(
+        "publication_root_kind_unsupported: the publication's root is a {found}; a pull reads \
+         only a {supported}"
+    )]
+    RootKindUnsupported {
+        found: PublicationRootKind,
+        supported: PublicationRootKind,
+    },
+    #[error(
         "publication_publisher_unpinned: the bundle is signed by publisher fp:{fingerprint}, \
          which this node does not trust. The pull never adds trust. Obtain the publisher's \
          PUBLISHER_TRUST.toml from a source you trust, check it names fp:{fingerprint}, stop the \
@@ -165,6 +173,7 @@ impl PullRefusal {
             Self::ManifestMismatch(_) => "publication_manifest_mismatch",
             Self::FormatUnsupported { .. } => "publication_format_unsupported",
             Self::BlobMismatch(_) => "publication_blob_mismatch",
+            Self::RootKindUnsupported { .. } => "publication_root_kind_unsupported",
             Self::PublisherUnpinned { .. } => "publication_publisher_unpinned",
         }
     }
@@ -422,6 +431,9 @@ fn shape_refusal(what: &str, error: PublicationRefusal) -> PullRefusal {
             found,
             supported,
         },
+        PublicationRefusal::RootKindUnsupported { found, supported } => {
+            PullRefusal::RootKindUnsupported { found, supported }
+        }
         other => PullRefusal::Malformed(format!("{what}: {other}")),
     }
 }
@@ -463,6 +475,11 @@ pub(crate) fn verify_publication_at(
     record
         .validate_shape()
         .map_err(|error| shape_refusal("the record", error))?;
+    // A pull installs a bundle export; any other root kind is refused here,
+    // before any of its fields is read as a bundle's.
+    let manifest_hash = record
+        .bundle_export_manifest_hash()
+        .map_err(|error| shape_refusal("the record", error))?;
 
     let recomputed = record
         .body_hash()
@@ -495,7 +512,7 @@ pub(crate) fn verify_publication_at(
             "the manifest exceeds its size bound".into(),
         ));
     }
-    if lillux::sha256_hex(canonical.as_bytes()) != record.root.manifest_hash {
+    if lillux::sha256_hex(canonical.as_bytes()) != manifest_hash {
         return Err(PullRefusal::ManifestMismatch(
             "the manifest does not hash to the record's manifest_hash".into(),
         ));
@@ -1303,6 +1320,9 @@ fn check_entry_against_publication(
             "the index entry's {what} is not the verified publication's"
         )))
     };
+    if entry.root_kind != record.root_kind() {
+        return differs("root_kind");
+    }
     if entry.id != record.id {
         return differs("id");
     }
@@ -1421,17 +1441,7 @@ async fn resolve_through_registry(
     crate::registry_pin::admit_index(app_root, registry, index.body.sequence, &digest)
         .map_err(registry_refusal)?;
 
-    let entry = index
-        .resolve(bundle, version)
-        .map_err(|error| coded(error.code(), 422, error.to_string()))?
-        .clone();
-    if entry.lane != IndexLane::Publication {
-        return Err(refuse(PullRefusal::IndexLaneUnsupported {
-            name: entry.name.clone(),
-            version: entry.version.clone(),
-            lane: "native",
-        }));
-    }
+    let entry = resolve_bundle_entry(&index, bundle, version)?;
     let target = entry_target(&origin, &entry, allow_internal)?;
     let pins = Pins::parse(&pin.node_fingerprint, &entry.record_hash).map_err(refuse)?;
     Ok(RegistryResolved {
@@ -1444,6 +1454,38 @@ async fn resolve_through_registry(
             entry,
         },
     })
+}
+
+/// The one bundle-export entry `bundle@version` names in a verified index.
+/// The index's own resolve considers bundle-export entries only, so a catalog
+/// channel pointer's set name never comes back as a bundle name and never
+/// reaches a bundle-name guard. An entry in any lane but the publication lane
+/// is refused.
+fn resolve_bundle_entry(
+    index: &ServedIndex,
+    bundle: &str,
+    version: &str,
+) -> HandlerResult<IndexEntry> {
+    let entry = index
+        .resolve(bundle, version)
+        .map_err(|error| coded(error.code(), 422, error.to_string()))?
+        .clone();
+    if entry.root_kind != PublicationRootKind::BundleExport {
+        return Err(PullRefusal::RootKindUnsupported {
+            found: entry.root_kind,
+            supported: PublicationRootKind::BundleExport,
+        }
+        .into_handler_error());
+    }
+    if entry.lane != IndexLane::Publication {
+        return Err(PullRefusal::IndexLaneUnsupported {
+            name: entry.name.clone(),
+            version: entry.version.clone(),
+            lane: "native",
+        }
+        .into_handler_error());
+    }
+    Ok(entry)
 }
 
 pub async fn handle(
@@ -1630,7 +1672,14 @@ async fn pull_publication(
                 origin: format!("publication:{}", target.id),
                 publication_record_hash: Some(pins.expect.clone()),
                 pinned_node: Some(pins.node.clone()),
-                manifest_hash: Some(verified.served.record.root.manifest_hash.clone()),
+                manifest_hash: Some(
+                    verified
+                        .served
+                        .record
+                        .bundle_export_manifest_hash()
+                        .map_err(|error| refuse(shape_refusal("the record", error)))?
+                        .to_owned(),
+                ),
                 index_sequence: indexed.as_ref().map(|indexed| indexed.sequence),
             },
             evidence,

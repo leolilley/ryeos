@@ -17,8 +17,8 @@ use std::sync::Arc;
 use ryeos_engine::trust::{
     MAX_PUBLICATION_MANIFEST_BYTES, ManifestEntry, PUBLICATION_MANIFEST_KIND,
     PUBLICATION_MANIFEST_SCHEMA, PublicationLedger, PublicationManifest, PublicationReason,
-    PublicationRecord, PublicationRefusal, PublicationStatus, SignerRole, SignerStatus,
-    publish_record, retire_publication,
+    PublicationRecord, PublicationRefusal, PublicationRoot, PublicationStatus, SignerRole,
+    SignerStatus, publish_record, retire_publication,
 };
 use ryeos_executor::executor::ServiceAvailability;
 use ryeos_node_runtime::node_policy::sections::publication::PublicationPolicy;
@@ -37,7 +37,8 @@ fn refusal_error(refusal: &PublicationRefusal) -> HandlerError {
         PublicationRefusal::Malformed(_)
         | PublicationRefusal::Expired
         | PublicationRefusal::NotAfterTooFar { .. } => 400,
-        PublicationRefusal::FormatUnsupported { .. } => 422,
+        PublicationRefusal::FormatUnsupported { .. }
+        | PublicationRefusal::RootKindUnsupported { .. } => 422,
         PublicationRefusal::BadSignature | PublicationRefusal::SignerNotOperator => 403,
         PublicationRefusal::NotFound => 404,
         PublicationRefusal::AlreadyExists => 409,
@@ -299,9 +300,14 @@ pub async fn publish(
         .validate_shape()
         .map_err(|refusal| refusal_error(&refusal))?;
 
-    // The record must name a manifest this node froze, for this bundle, whose
-    // every blob is present and fits the record's read bound.
-    let loaded = crate::published::load_manifest(&state, &record.root.manifest_hash)
+    // Only a bundle-export record is published here; any other root kind is
+    // refused, typed. The record must name a manifest this node froze, for
+    // this bundle, whose every blob is present and fits the record's read
+    // bound.
+    let manifest_hash = record
+        .bundle_export_manifest_hash()
+        .map_err(|refusal| refusal_error(&refusal))?;
+    let loaded = crate::published::load_manifest(&state, manifest_hash)
         .map_err(|refusal| refusal_error(&refusal))?;
     let malformed = |text: &str| refusal_error(&PublicationRefusal::Malformed(text.to_owned()));
     if loaded.manifest.bundle_name != record.bundle_name {
@@ -460,16 +466,25 @@ pub async fn list(
             ),
             PublicationStatus::Unknown => continue,
         };
-        publications.push(json!({
+        let mut row = json!({
             "id": record.id,
+            "root_kind": record.root_kind().as_str(),
             "bundle_name": record.bundle_name,
             "version": record.version,
-            "manifest_hash": record.root.manifest_hash,
             "not_after": record.not_after,
             "record_hash": record.body_hash().map_err(|refusal| refusal_error(&refusal))?,
             "status": status,
             "retired": retired,
-        }));
+        });
+        // Each root kind reports its own hash under its own name.
+        let (hash_field, hash) = match &record.root {
+            PublicationRoot::BundleExport { manifest_hash } => ("manifest_hash", manifest_hash),
+            PublicationRoot::CatalogChannelPointer { pointer_hash } => {
+                ("pointer_hash", pointer_hash)
+            }
+        };
+        row[hash_field] = json!(hash);
+        publications.push(row);
     }
     Ok(json!({ "publications": publications }))
 }

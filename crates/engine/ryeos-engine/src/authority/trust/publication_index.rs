@@ -1,6 +1,10 @@
 //! The publication index: a node-signed, short-lived list of what a node's
 //! live publications are, by bundle name and version, so a stranger can pull
-//! by `name@version` instead of by a printed link.
+//! by `name@version` instead of by a printed link. Each entry also records
+//! its publication's root kind: a bundle export is listed by bundle name and
+//! version, a catalog channel pointer by set name and channel. A reader
+//! branches on the root kind before it reads a name, so a set name never
+//! stands in for a bundle name.
 //!
 //! The index is derived, never authored: the node builds it from its live,
 //! unretired, unexpired publications, and every field of an entry except the
@@ -21,7 +25,7 @@ use base64::Engine as _;
 use lillux::crypto::{Signer as _, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 
-use super::publication::{is_publication_hash, is_publication_id};
+use super::publication::{PublicationRootKind, is_publication_hash, is_publication_id};
 use crate::bundle_requirement::{BundleRequirement, validate_requirements};
 
 /// Schema tag of the index body.
@@ -48,11 +52,28 @@ pub enum IndexLane {
     Native,
 }
 
-/// One bundle version a node serves.
+impl IndexLane {
+    /// The one lane an entry of `root_kind` belongs to: a catalog channel
+    /// pointer resolves into the native lane, a bundle export is the
+    /// publication lane.
+    pub fn for_root_kind(root_kind: PublicationRootKind) -> Self {
+        match root_kind {
+            PublicationRootKind::BundleExport => Self::Publication,
+            PublicationRootKind::CatalogChannelPointer => Self::Native,
+        }
+    }
+}
+
+/// One bundle version, or one set channel, a node serves.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct IndexEntry {
+    /// Always [`IndexLane::for_root_kind`] of `root_kind`.
     pub lane: IndexLane,
+    /// The root kind of the publication this entry lists. For a bundle
+    /// export `name` and `version` are the bundle's; for a catalog channel
+    /// pointer they are the set name and the channel.
+    pub root_kind: PublicationRootKind,
     /// The publication id.
     pub id: String,
     /// SHA-256 of the canonical record body: what the pull's `--expect` pins.
@@ -79,7 +100,8 @@ pub struct PublicationIndexBody {
     pub sequence: u64,
     pub generated_at: String,
     pub valid_until: String,
-    /// Sorted, with no two entries for one `(name, version)`.
+    /// Sorted by `(root_kind, name, version)`, with no two entries for one
+    /// such triple.
     pub entries: Vec<IndexEntry>,
 }
 
@@ -154,8 +176,11 @@ impl PublicationIndexBody {
         if self.entries.len() > MAX_INDEX_ENTRIES {
             return malformed("too many entries");
         }
-        let mut previous: Option<(&str, &str)> = None;
+        let mut previous: Option<(PublicationRootKind, &str, &str)> = None;
         for entry in &self.entries {
+            if entry.lane != IndexLane::for_root_kind(entry.root_kind) {
+                return malformed("an entry's lane does not match its root kind");
+            }
             if !is_publication_id(&entry.id) {
                 return malformed("an entry id is not 32 lowercase hex digits");
             }
@@ -176,11 +201,13 @@ impl PublicationIndexBody {
             if lillux::time::unix_secs_from_iso8601(&entry.not_after).is_none() {
                 return malformed("an entry not_after is not a canonical UTC instant");
             }
-            let key = (entry.name.as_str(), entry.version.as_str());
+            let key = (entry.root_kind, entry.name.as_str(), entry.version.as_str());
             if let Some(before) = previous
                 && before >= key
             {
-                return malformed("entries are not sorted by (name, version) without repeats");
+                return malformed(
+                    "entries are not sorted by (root_kind, name, version) without repeats",
+                );
             }
             previous = Some(key);
         }
@@ -257,23 +284,26 @@ impl ServedIndex {
         Ok(())
     }
 
-    /// Resolve `name@version` to its one entry. A name that is not listed, or a
+    /// Resolve bundle `name@version` to its one bundle-export entry. Only
+    /// bundle-export entries are considered: a catalog channel pointer's set
+    /// name is never read as a bundle name. A name that is not listed, or a
     /// version that is not listed under it, is a typed refusal that names the
     /// versions the index does hold.
     pub fn resolve(&self, name: &str, version: &str) -> Result<&IndexEntry, ResolveRefusal> {
-        let versions: Vec<&str> = self
-            .body
-            .entries
-            .iter()
+        let bundles = || {
+            self.body
+                .entries
+                .iter()
+                .filter(|entry| entry.root_kind == PublicationRootKind::BundleExport)
+        };
+        let versions: Vec<&str> = bundles()
             .filter(|entry| entry.name == name)
             .map(|entry| entry.version.as_str())
             .collect();
         if versions.is_empty() {
             return Err(ResolveRefusal::UnknownName(name.to_owned()));
         }
-        self.body
-            .entries
-            .iter()
+        bundles()
             .find(|entry| entry.name == name && entry.version == version)
             .ok_or_else(|| ResolveRefusal::UnknownVersion {
                 name: name.to_owned(),
@@ -325,6 +355,7 @@ mod tests {
     fn entry(name: &str, version: &str, byte: u8) -> IndexEntry {
         IndexEntry {
             lane: IndexLane::Publication,
+            root_kind: PublicationRootKind::BundleExport,
             id: format!("{byte:02x}").repeat(16),
             record_hash: format!("{byte:02x}").repeat(32),
             name: name.to_owned(),
@@ -471,5 +502,59 @@ mod tests {
         let version = index.resolve("demo", "2.0.0").unwrap_err();
         assert_eq!(version.code(), "index_unknown_version");
         assert!(version.to_string().contains("1.0.0, 1.1.0"), "{version}");
+    }
+
+    #[test]
+    fn index_entry_lane_must_match_root_kind() {
+        let pointer = |lane: IndexLane| {
+            let mut entry = entry("core-set", "stable", 4);
+            entry.root_kind = PublicationRootKind::CatalogChannelPointer;
+            entry.lane = lane;
+            entry
+        };
+        body(vec![pointer(IndexLane::Native)])
+            .validate_shape()
+            .unwrap();
+        assert_eq!(
+            body(vec![pointer(IndexLane::Publication)])
+                .validate_shape()
+                .unwrap_err()
+                .code(),
+            "index_malformed"
+        );
+        let mut native_export = entry("demo", "1.0.0", 1);
+        native_export.lane = IndexLane::Native;
+        assert_eq!(
+            body(vec![native_export])
+                .validate_shape()
+                .unwrap_err()
+                .code(),
+            "index_malformed"
+        );
+
+        // A signed index carrying a disagreeing entry is refused when it is
+        // verified, so the signature cannot carry it past the check.
+        let mut forged =
+            ServedIndex::sign(body(vec![pointer(IndexLane::Native)]), &node()).unwrap();
+        forged.body.entries[0].lane = IndexLane::Publication;
+        assert_eq!(
+            forged
+                .verify(&node().verifying_key(), NOW + 10)
+                .unwrap_err()
+                .code(),
+            "index_malformed"
+        );
+
+        // A pointer entry and a bundle entry may share a name and label; the
+        // bundle resolve never answers with the pointer.
+        let mut same_name = pointer(IndexLane::Native);
+        same_name.name = "demo".to_owned();
+        same_name.version = "1.0.0".to_owned();
+        let index =
+            ServedIndex::sign(body(vec![entry("demo", "1.0.0", 1), same_name]), &node()).unwrap();
+        index.verify(&node().verifying_key(), NOW + 10).unwrap();
+        let resolved = index.resolve("demo", "1.0.0").unwrap();
+        assert_eq!(resolved.root_kind, PublicationRootKind::BundleExport);
+        assert_eq!(resolved.id, "01".repeat(16));
     }
 }

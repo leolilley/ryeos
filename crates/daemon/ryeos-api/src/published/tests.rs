@@ -159,3 +159,107 @@ fn the_index_state_is_private_and_an_unreadable_one_is_refused_not_reset() {
         "the state is left as it was"
     );
 }
+
+#[test]
+fn native_entry_emitted_for_a_pointer_publication() {
+    use lillux::crypto::SigningKey;
+    use ryeos_engine::trust::{
+        CatalogChannelPointerBody, ChannelPointerCoordinate, PublicationRootKind,
+    };
+
+    let now = 1_800_000_000_u64;
+    let node = SigningKey::from_bytes(&[3; 32]);
+    let catalog_publisher = SigningKey::from_bytes(&[4; 32]);
+    let coordinate = ChannelPointerCoordinate {
+        catalog_publication_attestation_hash: "1".repeat(64),
+        catalog_publication_hash: "2".repeat(64),
+        catalog_snapshot_hash: "3".repeat(64),
+        set_attestation_hash: "4".repeat(64),
+        set_hash: "5".repeat(64),
+    };
+    let pointer = SignedCatalogChannelPointer::sign(
+        CatalogChannelPointerBody::new(
+            "ryeos-official",
+            "core-set",
+            "stable",
+            coordinate,
+            1,
+            &lillux::time::iso8601_from_unix_secs(now + 86_400),
+        ),
+        &catalog_publisher,
+    )
+    .unwrap();
+    let bytes = pointer.canonical_bytes().unwrap();
+    let pointer_hash = lillux::sha256_hex(&bytes);
+    let record = PublicationRecord::new_channel_pointer(
+        &"a".repeat(32),
+        "nonce",
+        &lillux::signature::compute_fingerprint(&node.verifying_key()),
+        &pointer_hash,
+        "core-set",
+        "stable",
+        &lillux::time::iso8601_from_unix_secs(now + 3600),
+        &lillux::time::iso8601_from_unix_secs(now),
+        1 << 20,
+    );
+    record.validate_shape().unwrap();
+
+    let listing = pointer_listing(&record, &pointer_hash, &bytes).unwrap();
+    let entry = index_entry(&record, record.body_hash().unwrap(), listing);
+    assert_eq!(entry.lane, IndexLane::Native);
+    assert_eq!(entry.root_kind, PublicationRootKind::CatalogChannelPointer);
+    assert_eq!(entry.name, "core-set");
+    assert_eq!(entry.version, "stable");
+    assert_eq!(
+        entry.publisher,
+        lillux::crypto::fingerprint(&catalog_publisher.verifying_key())
+    );
+    assert!(entry.requires.is_empty());
+
+    // The entry is admitted in a signed index, and the bundle resolve does
+    // not answer with it.
+    let index = ServedIndex::sign(
+        PublicationIndexBody {
+            schema: PUBLICATION_INDEX_SCHEMA.to_owned(),
+            node_fingerprint: record.node_fingerprint.clone(),
+            sequence: 1,
+            generated_at: lillux::time::iso8601_from_unix_secs(now),
+            valid_until: lillux::time::iso8601_from_unix_secs(now + INDEX_VALIDITY_SECS),
+            entries: vec![entry],
+        },
+        &node,
+    )
+    .unwrap();
+    index.verify(&node.verifying_key(), now + 10).unwrap();
+    assert!(index.resolve("core-set", "stable").is_err());
+
+    // Bytes that are not the named object, or a pointer for another channel,
+    // are left out of the index.
+    assert!(pointer_listing(&record, &"f".repeat(64), &bytes).is_err());
+    let mut other = record.clone();
+    other.version = "beta".to_owned();
+    assert!(pointer_listing(&other, &pointer_hash, &bytes).is_err());
+
+    // A bundle-export record still lists in the publication lane.
+    let export = PublicationRecord::new(
+        &"b".repeat(32),
+        "nonce",
+        &record.node_fingerprint,
+        &"6".repeat(64),
+        "demo",
+        "1.0.0",
+        &record.not_after,
+        &record.created_at,
+        1 << 20,
+    );
+    let entry = index_entry(
+        &export,
+        export.body_hash().unwrap(),
+        RootListing {
+            publisher: "7".repeat(64),
+            requires: Vec::new(),
+        },
+    );
+    assert_eq!(entry.lane, IndexLane::Publication);
+    assert_eq!(entry.root_kind, PublicationRootKind::BundleExport);
+}

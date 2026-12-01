@@ -260,7 +260,10 @@ fn a_record_with_an_unknown_schema_is_refused_as_an_unsupported_format() {
     let text = refusal.to_string();
     assert!(text.contains("the publication record"), "{text}");
     assert!(text.contains("ryeos.publication/v9"), "{text}");
-    assert!(text.contains("ryeos.publication/v1"), "{text}");
+    assert!(
+        text.contains(ryeos_engine::trust::PUBLICATION_SCHEMA),
+        "{text}"
+    );
 }
 
 #[test]
@@ -904,6 +907,7 @@ fn the_lane_receipt_says_only_what_the_node_enforces() {
 fn indexed_entry(verified: &VerifiedPublication) -> IndexEntry {
     IndexEntry {
         lane: IndexLane::Publication,
+        root_kind: PublicationRootKind::BundleExport,
         id: verified.served.record.id.clone(),
         record_hash: verified.served.record_hash.clone(),
         name: verified.manifest.bundle_name.clone(),
@@ -1054,4 +1058,93 @@ fn a_bad_entry_id_is_refused_before_a_url_is_formed() {
     let target = entry_target("https://registry.example", &entry, false).unwrap();
     assert_eq!(target.id, ID);
     assert_eq!(target.origin, "https://registry.example");
+}
+
+#[test]
+fn a_pointer_entry_set_name_never_reaches_a_bundle_name_guard() {
+    let node = node_key();
+    let fingerprint = node_fp();
+    let entry = |root_kind: PublicationRootKind, name: &str, version: &str, byte: u8| IndexEntry {
+        lane: IndexLane::for_root_kind(root_kind),
+        root_kind,
+        id: format!("{byte:02x}").repeat(16),
+        record_hash: format!("{byte:02x}").repeat(32),
+        name: name.to_owned(),
+        version: version.to_owned(),
+        publisher: "ab".repeat(32),
+        requires: Vec::new(),
+        not_after: lillux::time::iso8601_from_unix_secs(NOW + 86_400),
+    };
+    let index = |entries: Vec<IndexEntry>| {
+        ServedIndex::sign(
+            ryeos_engine::trust::PublicationIndexBody {
+                schema: ryeos_engine::trust::PUBLICATION_INDEX_SCHEMA.to_owned(),
+                node_fingerprint: fingerprint.clone(),
+                sequence: 1,
+                generated_at: lillux::time::iso8601_from_unix_secs(NOW),
+                valid_until: lillux::time::iso8601_from_unix_secs(NOW + 3600),
+                entries,
+            },
+            &node,
+        )
+        .unwrap()
+    };
+
+    // A pointer alone: its set name is not a bundle name the pull can
+    // resolve, so nothing is handed to the name guards. `core` and a natively
+    // held name are the names those guards exist for.
+    for set_name in ["core", "official-set"] {
+        let pointers = index(vec![entry(
+            PublicationRootKind::CatalogChannelPointer,
+            set_name,
+            "stable",
+            1,
+        )]);
+        pointers.verify(&node.verifying_key(), NOW + 10).unwrap();
+        let refused = resolve_bundle_entry(&pointers, set_name, "stable").unwrap_err();
+        let HandlerError::Structured { code, .. } = refused else {
+            panic!("a typed refusal, not {refused:?}");
+        };
+        assert_eq!(code, "index_unknown_name", "{set_name}");
+    }
+
+    // A pointer and a bundle under one name and label: the pull resolves the
+    // bundle only.
+    let both = index(vec![
+        entry(PublicationRootKind::BundleExport, "demo", "1.0.0", 2),
+        entry(
+            PublicationRootKind::CatalogChannelPointer,
+            "demo",
+            "1.0.0",
+            3,
+        ),
+    ]);
+    both.verify(&node.verifying_key(), NOW + 10).unwrap();
+    let resolved = resolve_bundle_entry(&both, "demo", "1.0.0").unwrap();
+    assert_eq!(resolved.root_kind, PublicationRootKind::BundleExport);
+    assert_eq!(resolved.id, "02".repeat(16));
+
+    // An entry that names the pointer's record is refused when it is compared
+    // with the verified publication, before anything is staged.
+    let verified = verify(&published(), NOW).unwrap();
+    let mut pointer_entry = indexed_entry(&verified);
+    pointer_entry.root_kind = PublicationRootKind::CatalogChannelPointer;
+    pointer_entry.lane = IndexLane::Native;
+    assert_eq!(
+        check_entry_against_publication(&pointer_entry, &verified)
+            .unwrap_err()
+            .code(),
+        "index_entry_differs_from_manifest"
+    );
+}
+
+#[test]
+fn a_pointer_record_is_refused_by_the_pull_typed() {
+    let mut published = published();
+    published.body["record"]["root"] = json!({
+        "kind": "catalog_channel_pointer",
+        "pointer_hash": "c".repeat(64),
+    });
+    let refusal = verify(&published, NOW).unwrap_err();
+    assert_eq!(refusal.code(), "publication_root_kind_unsupported");
 }

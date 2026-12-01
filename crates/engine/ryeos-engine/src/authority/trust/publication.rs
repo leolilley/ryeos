@@ -1,5 +1,9 @@
-//! Publications: a node's operator offers one frozen bundle export to anyone
-//! who holds a link, for a bounded time.
+//! Publications: a node's operator offers one root to anyone who holds a
+//! link, for a bounded time. The root is one of a closed set of kinds: a
+//! frozen bundle export, or a catalog channel pointer (a catalog-publisher
+//! signed document that names the exact catalog coordinate an official set's
+//! channel stands at). A reader that handles only one kind refuses the others
+//! with `publication_root_kind_unsupported`.
 //!
 //! The operator signs a publication record with their own key, client side.
 //! The node never holds that key: at publish it checks that the signer is an
@@ -14,9 +18,9 @@
 //! does not name its key, can be tested against a candidate public key, and
 //! that would link this node's operator to a key seen elsewhere.
 //!
-//! The closure a publication may serve is not stored. It is derived in memory
-//! from the frozen export manifest, a content-addressed object the record
-//! names: the manifest hash plus every entry hash.
+//! The closure a bundle-export publication may serve is not stored. It is
+//! derived in memory from the frozen export manifest, a content-addressed
+//! object the record names: the manifest hash plus every entry hash.
 //!
 //! Retiring a publication writes a node-signed tombstone named by the
 //! publication id, which stays in force if the record file is put back. The
@@ -45,7 +49,12 @@ use super::{
 use crate::roots::RuntimeRoot;
 
 /// Schema tag of the publication record body.
-pub const PUBLICATION_SCHEMA: &str = "ryeos.publication/v1";
+pub const PUBLICATION_SCHEMA: &str = "ryeos.publication/v2";
+
+/// Format version 1 had a single root kind, written as free text. Version 2
+/// names one of the closed [`PublicationRootKind`]s; version 1 is refused,
+/// never read.
+pub const PUBLICATION_SCHEMA_V1_REFUSED: &str = "ryeos.publication/v1";
 /// Schema tag of the frozen export manifest.
 pub const PUBLICATION_MANIFEST_SCHEMA: &str = "ryeos.publication.bundle-export-manifest/v2";
 
@@ -75,8 +84,6 @@ pub fn is_normalised_file_mode(mode: u32) -> bool {
 /// Object kind the frozen manifest carries, so the content store's
 /// reachability walk can follow its entries to their blobs.
 pub const PUBLICATION_MANIFEST_KIND: &str = "publication_manifest";
-/// Root kind of a publication that serves a frozen bundle export.
-pub const PUBLICATION_ROOT_BUNDLE_EXPORT: &str = "bundle_export";
 /// What every record states about retiring and copying.
 pub const PUBLICATION_STATEMENT: &str = "published by the operator of this node; retiring it stops this node serving it; copies already taken are not recalled and remain verifiable against the publisher's signature";
 /// What the tombstone and the capability report state about who retired.
@@ -150,6 +157,15 @@ pub enum PublicationRefusal {
     AlreadyExists,
     #[error("publication_store: {0}")]
     Store(String),
+    /// The record's root is a kind this reader does not handle.
+    #[error(
+        "publication_root_kind_unsupported: the publication's root is a {found}; this reader \
+         reads only a {supported}"
+    )]
+    RootKindUnsupported {
+        found: PublicationRootKind,
+        supported: PublicationRootKind,
+    },
 }
 
 impl PublicationRefusal {
@@ -165,6 +181,7 @@ impl PublicationRefusal {
             Self::Retired { .. } => "publication_retired",
             Self::AlreadyExists => "publication_exists",
             Self::Store(_) => "publication_store",
+            Self::RootKindUnsupported { .. } => "publication_root_kind_unsupported",
         }
     }
 }
@@ -211,11 +228,58 @@ pub fn is_publication_id(value: &str) -> bool {
 
 // ── The record ──────────────────────────────────────────────────────
 
+/// What a publication's root is: a closed set. A record naming any other kind
+/// does not parse.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PublicationRootKind {
+    /// A frozen bundle export, named by its export manifest's hash.
+    BundleExport,
+    /// A catalog channel pointer document, named by its content hash.
+    CatalogChannelPointer,
+}
+
+impl PublicationRootKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::BundleExport => "bundle_export",
+            Self::CatalogChannelPointer => "catalog_channel_pointer",
+        }
+    }
+}
+
+impl std::fmt::Display for PublicationRootKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// The root a record names, tagged by `kind`. Each kind carries exactly its
+/// own hash field; an unknown kind or a field of another kind does not parse.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PublicationRoot {
-    pub kind: String,
-    pub manifest_hash: String,
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum PublicationRoot {
+    /// The frozen export manifest object's hash.
+    BundleExport { manifest_hash: String },
+    /// The content-store object hash of the signed pointer document.
+    CatalogChannelPointer { pointer_hash: String },
+}
+
+impl PublicationRoot {
+    pub fn kind(&self) -> PublicationRootKind {
+        match self {
+            Self::BundleExport { .. } => PublicationRootKind::BundleExport,
+            Self::CatalogChannelPointer { .. } => PublicationRootKind::CatalogChannelPointer,
+        }
+    }
+
+    /// The one content hash the root names, whatever its kind.
+    pub fn hash(&self) -> &str {
+        match self {
+            Self::BundleExport { manifest_hash } => manifest_hash.as_str(),
+            Self::CatalogChannelPointer { pointer_hash } => pointer_hash.as_str(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -236,10 +300,13 @@ pub struct PublicationRecord {
     pub nonce: String,
     pub node_fingerprint: String,
     pub root: PublicationRoot,
+    /// For a bundle export, the bundle's name. For a catalog channel pointer,
+    /// the official set's name.
     pub bundle_name: String,
-    /// The bundle's own version, read from its signed manifest at freeze and
-    /// never typed: publish refuses a record whose version is not the frozen
-    /// manifest's. A label only: nothing orders bundles by it or calls one
+    /// For a bundle export, the bundle's own version, read from its signed
+    /// manifest at freeze and never typed: publish refuses a record whose
+    /// version is not the frozen manifest's. For a catalog channel pointer,
+    /// the channel label. A label only: nothing orders by it or calls one
     /// newer or fresher.
     pub version: String,
     /// RFC 3339 UTC instant after which the node stops serving.
@@ -256,7 +323,7 @@ pub struct PublicationRecord {
 /// numeric version is written in all three parts, so a version has one
 /// written form and an index never lists one bundle twice under `1.0` and
 /// `1.0.0`.
-fn is_bundle_version(version: &str) -> bool {
+pub(crate) fn is_bundle_version(version: &str) -> bool {
     (1..=64).contains(&version.len())
         && version
             .bytes()
@@ -264,10 +331,16 @@ fn is_bundle_version(version: &str) -> bool {
         && crate::bundle_requirement::is_canonical_version(version)
 }
 
+/// A bundle or set name as a record holds it: 1 to 128 bytes without `/` or
+/// NUL.
+pub(crate) fn is_publication_name(name: &str) -> bool {
+    !name.is_empty() && name.len() <= 128 && !name.contains(['\0', '/'])
+}
+
 const BUNDLE_VERSION_RULE: &str = "must be 1 to 64 bytes of [0-9A-Za-z.+_-], and a numeric version is written in three parts (1.0.0, not 1.0)";
 
 impl PublicationRecord {
-    /// Build a record for the manifest at `manifest_hash`.
+    /// Build a record for the bundle export manifest at `manifest_hash`.
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         id: &str,
@@ -280,15 +353,68 @@ impl PublicationRecord {
         created_at: &str,
         max_bytes_per_read: u64,
     ) -> Self {
+        Self::with_root(
+            id,
+            nonce,
+            node_fingerprint,
+            PublicationRoot::BundleExport {
+                manifest_hash: manifest_hash.to_owned(),
+            },
+            bundle_name,
+            version,
+            not_after,
+            created_at,
+            max_bytes_per_read,
+        )
+    }
+
+    /// Build a record for the catalog channel pointer object at
+    /// `pointer_hash`, naming the official set `set_name` and its `channel`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_channel_pointer(
+        id: &str,
+        nonce: &str,
+        node_fingerprint: &str,
+        pointer_hash: &str,
+        set_name: &str,
+        channel: &str,
+        not_after: &str,
+        created_at: &str,
+        max_bytes_per_read: u64,
+    ) -> Self {
+        Self::with_root(
+            id,
+            nonce,
+            node_fingerprint,
+            PublicationRoot::CatalogChannelPointer {
+                pointer_hash: pointer_hash.to_owned(),
+            },
+            set_name,
+            channel,
+            not_after,
+            created_at,
+            max_bytes_per_read,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn with_root(
+        id: &str,
+        nonce: &str,
+        node_fingerprint: &str,
+        root: PublicationRoot,
+        bundle_name: &str,
+        version: &str,
+        not_after: &str,
+        created_at: &str,
+        max_bytes_per_read: u64,
+    ) -> Self {
         Self {
             schema: PUBLICATION_SCHEMA.to_owned(),
             id: id.to_owned(),
             nonce: nonce.to_owned(),
             node_fingerprint: node_fingerprint.to_owned(),
-            root: PublicationRoot {
-                kind: PUBLICATION_ROOT_BUNDLE_EXPORT.to_owned(),
-                manifest_hash: manifest_hash.to_owned(),
-            },
+            root,
             bundle_name: bundle_name.to_owned(),
             version: version.to_owned(),
             not_after: not_after.to_owned(),
@@ -316,20 +442,31 @@ impl PublicationRecord {
         if !is_publication_hash(&self.node_fingerprint) {
             return malformed("node_fingerprint is not a fingerprint");
         }
-        if self.root.kind != PUBLICATION_ROOT_BUNDLE_EXPORT
-            || !is_publication_hash(&self.root.manifest_hash)
-        {
-            return malformed("root must be a bundle_export naming a manifest hash");
+        // Both kinds hold a name and a label in the same two fields, under
+        // the same rules: a set name reaches the same public listings a
+        // bundle name does, and a channel label the same places a version
+        // does, so each is an identifier under one grammar.
+        let (hash_field, name_field, label_field) = match &self.root {
+            PublicationRoot::BundleExport { .. } => ("manifest_hash", "bundle_name", "version"),
+            PublicationRoot::CatalogChannelPointer { .. } => (
+                "pointer_hash",
+                "set name (bundle_name)",
+                "channel (version)",
+            ),
+        };
+        if !is_publication_hash(self.root.hash()) {
+            return Err(PublicationRefusal::Malformed(format!(
+                "root {hash_field} is not a lowercase SHA-256 digest"
+            )));
         }
-        if self.bundle_name.is_empty()
-            || self.bundle_name.len() > 128
-            || self.bundle_name.contains(['\0', '/'])
-        {
-            return malformed("bundle_name must be 1 to 128 bytes without `/`");
+        if !is_publication_name(&self.bundle_name) {
+            return Err(PublicationRefusal::Malformed(format!(
+                "{name_field} must be 1 to 128 bytes without `/`"
+            )));
         }
         if !is_bundle_version(&self.version) {
             return Err(PublicationRefusal::Malformed(format!(
-                "version {BUNDLE_VERSION_RULE}"
+                "{label_field} {BUNDLE_VERSION_RULE}"
             )));
         }
         if lillux::time::unix_secs_from_iso8601(&self.not_after).is_none()
@@ -385,6 +522,22 @@ impl PublicationRecord {
 
     pub fn not_after_secs(&self) -> u64 {
         lillux::time::unix_secs_from_iso8601(&self.not_after).unwrap_or(0)
+    }
+
+    pub fn root_kind(&self) -> PublicationRootKind {
+        self.root.kind()
+    }
+
+    /// The frozen export manifest hash, for a reader that handles only bundle
+    /// exports. Any other root kind is refused, typed.
+    pub fn bundle_export_manifest_hash(&self) -> Result<&str, PublicationRefusal> {
+        match &self.root {
+            PublicationRoot::BundleExport { manifest_hash } => Ok(manifest_hash.as_str()),
+            other => Err(PublicationRefusal::RootKindUnsupported {
+                found: other.kind(),
+                supported: PublicationRootKind::BundleExport,
+            }),
+        }
     }
 }
 
@@ -827,12 +980,13 @@ impl PublicationLedger {
         Ok(ledger)
     }
 
-    /// Manifest hashes the content store must keep: those of publications that
-    /// are neither retired nor past `not_after` at `now`. A manifest object
-    /// reaches its entry blobs through its registered links, so these are the
+    /// Root object hashes the content store must keep: those of publications
+    /// that are neither retired nor past `not_after` at `now`, whatever their
+    /// root kind. A manifest object reaches its entry blobs through its
+    /// registered links, and a pointer document stands alone, so these are the
     /// only roots a sweep needs. A retired or expired publication stops being
-    /// a root, and its closure may be collected.
-    pub fn pinned_manifest_hashes(&self, now: u64) -> Vec<String> {
+    /// a root, and what it named may be collected.
+    pub fn pinned_root_hashes(&self, now: u64) -> Vec<String> {
         let mut hashes: Vec<String> = self
             .publications
             .iter()
@@ -842,7 +996,7 @@ impl PublicationLedger {
                     PublicationStatus::Live(_)
                 )
             })
-            .map(|stored| stored.record.root.manifest_hash.clone())
+            .map(|stored| stored.record.root.hash().to_owned())
             .collect();
         hashes.sort();
         hashes.dedup();

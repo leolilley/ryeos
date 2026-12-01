@@ -340,13 +340,20 @@ impl PublicationsReport {
                         ));
                     }
                 }
-                None => report.live.push(LivePublicationFacts {
-                    id: record.id.clone(),
-                    bundle_name: record.bundle_name.clone(),
-                    version: record.version.clone(),
-                    manifest_hash: record.root.manifest_hash.clone(),
-                    not_after: record.not_after.clone(),
-                }),
+                // This report version describes a live publication as a
+                // bundle export with its manifest hash; a live publication of
+                // another root kind is not listed here.
+                None => {
+                    if let Ok(manifest_hash) = record.bundle_export_manifest_hash() {
+                        report.live.push(LivePublicationFacts {
+                            id: record.id.clone(),
+                            bundle_name: record.bundle_name.clone(),
+                            version: record.version.clone(),
+                            manifest_hash: manifest_hash.to_owned(),
+                            not_after: record.not_after.clone(),
+                        });
+                    }
+                }
             }
         }
         report.live.sort_by(|a, b| a.id.cmp(&b.id));

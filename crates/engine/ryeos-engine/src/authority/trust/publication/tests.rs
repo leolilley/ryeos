@@ -407,7 +407,9 @@ fn only_live_publications_pin_their_manifest() {
     let node = Node::new();
     let with_manifest = |digit: char, not_after: u64, manifest: char| {
         let mut record = node.record(digit, not_after);
-        record.root.manifest_hash = manifest.to_string().repeat(64);
+        record.root = PublicationRoot::BundleExport {
+            manifest_hash: manifest.to_string().repeat(64),
+        };
         node.publish(record).unwrap().record.id
     };
     let _live = with_manifest('a', NOW + DAY, '1');
@@ -423,14 +425,11 @@ fn only_live_publications_pin_their_manifest() {
     .unwrap();
     let ledger = PublicationLedger::load(node.root.path(), &node.node.verifying_key()).unwrap();
     assert_eq!(
-        ledger.pinned_manifest_hashes(NOW + 5),
+        ledger.pinned_root_hashes(NOW + 5),
         vec!["1".repeat(64), "3".repeat(64)]
     );
     // Once a publication passes not_after, its manifest is no longer pinned.
-    assert_eq!(
-        ledger.pinned_manifest_hashes(NOW + 10),
-        vec!["1".repeat(64)]
-    );
+    assert_eq!(ledger.pinned_root_hashes(NOW + 10), vec!["1".repeat(64)]);
 }
 
 fn manifest_with_mode(mode: u32) -> PublicationManifest {
@@ -481,4 +480,115 @@ fn a_manifest_records_only_the_two_normalised_modes_in_format_version_2() {
     let mut old = manifest_with_mode(0o644);
     old.schema = PUBLICATION_MANIFEST_SCHEMA_V1_REFUSED.to_owned();
     assert!(old.validate_shape().is_err());
+}
+
+#[test]
+fn unknown_publication_root_kind_is_refused_at_parse() {
+    let node = Node::new();
+    let record = node.record('1', NOW + 3600);
+    let mut value = serde_json::to_value(&record).unwrap();
+    assert_eq!(value["root"]["kind"], "bundle_export");
+    serde_json::from_value::<PublicationRecord>(value.clone()).unwrap();
+
+    value["root"]["kind"] = serde_json::json!("git_tree");
+    assert!(serde_json::from_value::<PublicationRecord>(value.clone()).is_err());
+
+    // A known kind carrying another kind's hash field does not parse either.
+    value["root"] = serde_json::json!({
+        "kind": "catalog_channel_pointer",
+        "manifest_hash": "a".repeat(64),
+    });
+    assert!(serde_json::from_value::<PublicationRecord>(value.clone()).is_err());
+    value["root"] = serde_json::json!({
+        "kind": "bundle_export",
+        "manifest_hash": "a".repeat(64),
+        "pointer_hash": "b".repeat(64),
+    });
+    assert!(serde_json::from_value::<PublicationRecord>(value).is_err());
+}
+
+#[test]
+fn channel_pointer_record_validates_set_and_channel_labels() {
+    let node = Node::new();
+    let pointer = |set_name: &str, channel: &str| {
+        PublicationRecord::new_channel_pointer(
+            &"1".repeat(32),
+            "nonce",
+            &fp(&node.node),
+            &"c".repeat(64),
+            set_name,
+            channel,
+            &lillux::time::iso8601_from_unix_secs(NOW + 3600),
+            &lillux::time::iso8601_from_unix_secs(NOW),
+            1 << 20,
+        )
+    };
+    let good = pointer("official-core", "stable");
+    good.validate_shape().unwrap();
+    assert_eq!(good.root_kind(), PublicationRootKind::CatalogChannelPointer);
+    assert_eq!(good.root.hash(), "c".repeat(64));
+    let value = serde_json::to_value(&good).unwrap();
+    assert_eq!(value["root"]["kind"], "catalog_channel_pointer");
+    assert_eq!(value["root"]["pointer_hash"], "c".repeat(64));
+    assert_eq!(
+        serde_json::from_value::<PublicationRecord>(value).unwrap(),
+        good
+    );
+
+    let long_name = "s".repeat(129);
+    let long_channel = "c".repeat(65);
+    let cases: [(&str, &str); 7] = [
+        ("", "stable"),
+        ("a/b", "stable"),
+        (&long_name, "stable"),
+        ("official-core", ""),
+        ("official-core", "has space"),
+        ("official-core", "1.0"),
+        ("official-core", &long_channel),
+    ];
+    for (set_name, channel) in cases {
+        let refusal = pointer(set_name, channel).validate_shape().unwrap_err();
+        assert_eq!(
+            refusal.code(),
+            "publication_malformed",
+            "{set_name:?} {channel:?}"
+        );
+    }
+
+    let mut bad_hash = good.clone();
+    bad_hash.root = PublicationRoot::CatalogChannelPointer {
+        pointer_hash: "not-a-hash".to_owned(),
+    };
+    assert_eq!(
+        bad_hash.validate_shape().unwrap_err().code(),
+        "publication_malformed"
+    );
+
+    // A reader that handles only bundle exports refuses it, typed.
+    let refusal = good.bundle_export_manifest_hash().unwrap_err();
+    assert_eq!(refusal.code(), "publication_root_kind_unsupported");
+    assert!(
+        refusal.to_string().contains("catalog_channel_pointer"),
+        "{refusal}"
+    );
+}
+
+#[test]
+fn v1_publication_record_is_refused() {
+    assert!(PUBLICATION_SCHEMA.ends_with("/v2"));
+    assert_ne!(PUBLICATION_SCHEMA, PUBLICATION_SCHEMA_V1_REFUSED);
+    let node = Node::new();
+    let mut value = serde_json::to_value(node.record('1', NOW + 3600)).unwrap();
+    value["schema"] = serde_json::json!(PUBLICATION_SCHEMA_V1_REFUSED);
+    let record: PublicationRecord = serde_json::from_value(value).unwrap();
+    let refusal = record.validate_shape().unwrap_err();
+    assert_eq!(refusal.code(), "publication_format_unsupported");
+    assert!(
+        refusal.to_string().contains(PUBLICATION_SCHEMA_V1_REFUSED),
+        "{refusal}"
+    );
+    assert!(
+        node.publish(record).unwrap_err().code() == "publication_format_unsupported",
+        "publish refuses a v1 record"
+    );
 }

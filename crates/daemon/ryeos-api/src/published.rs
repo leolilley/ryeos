@@ -25,11 +25,13 @@ use axum::extract::Request;
 use axum::http::{Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use ryeos_app::state::AppState;
+use ryeos_engine::bundle_requirement::BundleRequirement;
 use ryeos_engine::trust::{
-    Closure, INDEX_VALIDITY_SECS, IndexEntry, IndexLane, MAX_PUBLICATION_MANIFEST_BYTES,
-    PUBLICATION_INDEX_SCHEMA, PublicationIndexBody, PublicationLedger, PublicationManifest,
-    PublicationRefusal, PublicationStatus, ServedIndex, StoredPublication, is_publication_hash,
-    is_publication_id, load_publication, served_ledger_path,
+    Closure, INDEX_VALIDITY_SECS, IndexEntry, IndexLane, MAX_CATALOG_CHANNEL_POINTER_BYTES,
+    MAX_PUBLICATION_MANIFEST_BYTES, PUBLICATION_INDEX_SCHEMA, PublicationIndexBody,
+    PublicationLedger, PublicationManifest, PublicationRecord, PublicationRefusal, PublicationRoot,
+    PublicationStatus, ServedIndex, SignedCatalogChannelPointer, StoredPublication,
+    is_publication_hash, is_publication_id, load_publication, served_ledger_path,
 };
 use ryeos_node_runtime::node_policy::sections::publication::PublicationPolicy;
 use serde_json::{Value, json};
@@ -365,6 +367,12 @@ impl Refused {
             PublicationRefusal::SignerNotOperator => {
                 Self::new(StatusCode::FORBIDDEN, "publication_signer_not_operator")
             }
+            // This node serves only bundle exports' describe and blob
+            // routes; a publication of another root kind is refused, typed.
+            PublicationRefusal::RootKindUnsupported { found, .. } => {
+                Self::new(StatusCode::NOT_FOUND, "publication_root_kind_unsupported")
+                    .with(json!({ "root_kind": found.as_str() }))
+            }
             other => Self::unavailable(other),
         }
     }
@@ -451,6 +459,7 @@ fn list(app: &AppState) -> Result<Served, Refused> {
         {
             live.push(json!({
                 "id": stored.record.id,
+                "root_kind": stored.record.root_kind().as_str(),
                 "bundle_name": stored.record.bundle_name,
                 "version": stored.record.version,
                 "not_after": stored.record.not_after,
@@ -523,7 +532,7 @@ fn index_sequence(app_root: &Path, entries_digest: &str) -> Result<u64, String> 
 /// The bundle manifest's path inside a frozen export.
 const BUNDLE_MANIFEST_PATH: &str = ".ai/manifest.yaml";
 
-type Requires = Arc<Vec<ryeos_engine::bundle_requirement::BundleRequirement>>;
+type Requires = Arc<Vec<BundleRequirement>>;
 
 /// Cached by export manifest hash, up to one per entry an index can list.
 fn requires_cache() -> &'static Mutex<HashMap<String, Requires>> {
@@ -573,10 +582,64 @@ fn frozen_requires(app: &AppState, loaded: &LoadedManifest) -> Result<Requires, 
     Ok(requires)
 }
 
-/// The node-signed index of the live publications, by name and version. It is
-/// derived here from the same checks `list` applies; each entry's publisher is
-/// read from the frozen manifest the record binds, and its requirements from
-/// the bundle manifest that frozen manifest carries.
+/// What a publication's root object adds to its index entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RootListing {
+    publisher: String,
+    requires: Vec<BundleRequirement>,
+}
+
+/// The listing of a catalog channel pointer root: the bytes must be the
+/// object `pointer_hash` names, parse as a pointer, and name the record's own
+/// set and channel. The publisher is the catalog publisher the pointer names;
+/// as with a bundle export's publisher it is a hint, and a reader verifies the
+/// pointer under the key it trusts. A set requires no bundles here.
+fn pointer_listing(
+    record: &PublicationRecord,
+    pointer_hash: &str,
+    bytes: &[u8],
+) -> Result<RootListing, String> {
+    if lillux::sha256_hex(bytes) != pointer_hash {
+        return Err("the pointer bytes do not hash to the record's pointer_hash".into());
+    }
+    let pointer =
+        SignedCatalogChannelPointer::parse_unverified(bytes).map_err(|error| error.to_string())?;
+    if pointer.body.set_name != record.bundle_name || pointer.body.channel != record.version {
+        return Err("the pointer names another set or channel than the record".into());
+    }
+    Ok(RootListing {
+        publisher: pointer.publisher,
+        requires: Vec::new(),
+    })
+}
+
+/// One index entry for `record`. The lane follows the root kind: a catalog
+/// channel pointer is listed in the native lane, a bundle export in the
+/// publication lane.
+fn index_entry(
+    record: &PublicationRecord,
+    record_hash: String,
+    listing: RootListing,
+) -> IndexEntry {
+    let root_kind = record.root_kind();
+    IndexEntry {
+        lane: IndexLane::for_root_kind(root_kind),
+        root_kind,
+        id: record.id.clone(),
+        record_hash,
+        name: record.bundle_name.clone(),
+        version: record.version.clone(),
+        publisher: listing.publisher,
+        requires: listing.requires,
+        not_after: record.not_after.clone(),
+    }
+}
+
+/// The node-signed index of the live publications, by root kind, name and
+/// version. It is derived here from the same checks `list` applies. A bundle
+/// export entry's publisher is read from the frozen manifest the record
+/// binds, and its requirements from the bundle manifest that frozen manifest
+/// carries; a catalog channel pointer entry's publisher from the pointer.
 fn index(app: &AppState) -> Result<Served, Refused> {
     let node_key = app.identity.signing_key().verifying_key();
     let ledger =
@@ -590,39 +653,56 @@ fn index(app: &AppState) -> Result<Served, Refused> {
         {
             continue;
         }
-        let loaded = match load_manifest(app, &stored.record.root.manifest_hash) {
-            Ok(loaded) => loaded,
-            Err(error) => {
-                tracing::warn!(id = %stored.record.id, error = %error, "a publication is left out of the index: its manifest is unreadable");
-                continue;
+        let listing = match &stored.record.root {
+            PublicationRoot::BundleExport { manifest_hash } => {
+                let loaded = match load_manifest(app, manifest_hash) {
+                    Ok(loaded) => loaded,
+                    Err(error) => {
+                        tracing::warn!(id = %stored.record.id, error = %error, "a publication is left out of the index: its manifest is unreadable");
+                        continue;
+                    }
+                };
+                let requires = match frozen_requires(app, &loaded) {
+                    Ok(requires) => requires,
+                    Err(error) => {
+                        tracing::warn!(id = %stored.record.id, error = %error, "a publication is left out of the index: its bundle manifest is unreadable");
+                        continue;
+                    }
+                };
+                RootListing {
+                    publisher: loaded.manifest.publisher_fingerprint.clone(),
+                    requires: requires.as_ref().clone(),
+                }
             }
-        };
-        let requires = match frozen_requires(app, &loaded) {
-            Ok(requires) => requires,
-            Err(error) => {
-                tracing::warn!(id = %stored.record.id, error = %error, "a publication is left out of the index: its bundle manifest is unreadable");
-                continue;
+            PublicationRoot::CatalogChannelPointer { pointer_hash } => {
+                let listed = with_cas(app, |cas| {
+                    cas.get_object_bytes_bounded(
+                        pointer_hash,
+                        MAX_CATALOG_CHANNEL_POINTER_BYTES as u64,
+                    )
+                })
+                .map_err(|error| format!("{error:#}"))
+                .and_then(|bytes| bytes.ok_or_else(|| "the pointer is not in the store".to_owned()))
+                .and_then(|bytes| pointer_listing(&stored.record, pointer_hash, &bytes));
+                match listed {
+                    Ok(listing) => listing,
+                    Err(error) => {
+                        tracing::warn!(id = %stored.record.id, error = %error, "a publication is left out of the index: its channel pointer is unreadable");
+                        continue;
+                    }
+                }
             }
         };
         let record_hash = stored.record.body_hash().map_err(Refused::from_refusal)?;
-        entries.push(IndexEntry {
-            lane: IndexLane::Publication,
-            id: stored.record.id.clone(),
-            record_hash,
-            name: stored.record.bundle_name.clone(),
-            version: stored.record.version.clone(),
-            publisher: loaded.manifest.publisher_fingerprint.clone(),
-            requires: requires.as_ref().clone(),
-            not_after: stored.record.not_after.clone(),
-        });
+        entries.push(index_entry(&stored.record, record_hash, listing));
     }
-    // The index is ordered by (name, version). The sort is stable over the
-    // ledger's publication order, so of two live publications of one
-    // `(name, version)` the earlier published is listed and the other is left
-    // out until the first is retired.
-    entries.sort_by(|a, b| (&a.name, &a.version).cmp(&(&b.name, &b.version)));
-    entries
-        .dedup_by(|later, earlier| later.name == earlier.name && later.version == earlier.version);
+    // The index is ordered by (root_kind, name, version). The sort is stable
+    // over the ledger's publication order, so of two live publications of one
+    // such triple the earlier published is listed and the other is left out
+    // until the first is retired.
+    let key = |entry: &IndexEntry| (entry.root_kind, entry.name.clone(), entry.version.clone());
+    entries.sort_by_key(key);
+    entries.dedup_by(|later, earlier| key(later) == key(earlier));
     let mut body = PublicationIndexBody {
         schema: PUBLICATION_INDEX_SCHEMA.to_owned(),
         node_fingerprint: lillux::signature::compute_fingerprint(&node_key),
@@ -642,8 +722,11 @@ fn index(app: &AppState) -> Result<Served, Refused> {
 
 fn describe(app: &AppState, id: &str) -> Result<Served, Refused> {
     let stored = load_live(app, id)?;
-    let loaded =
-        load_manifest(app, &stored.record.root.manifest_hash).map_err(Refused::from_refusal)?;
+    let manifest_hash = stored
+        .record
+        .bundle_export_manifest_hash()
+        .map_err(Refused::from_refusal)?;
+    let loaded = load_manifest(app, manifest_hash).map_err(Refused::from_refusal)?;
     let served = stored.served().map_err(Refused::from_refusal)?;
     let mut body = serde_json::to_value(&served).map_err(Refused::unavailable)?;
     body["manifest"] = serde_json::to_value(&loaded.manifest).map_err(Refused::unavailable)?;
@@ -654,8 +737,11 @@ fn describe(app: &AppState, id: &str) -> Result<Served, Refused> {
 
 fn blob(app: &AppState, id: &str, hash: &str) -> Result<Served, Refused> {
     let stored = load_live(app, id)?;
-    let loaded =
-        load_manifest(app, &stored.record.root.manifest_hash).map_err(Refused::from_refusal)?;
+    let manifest_hash = stored
+        .record
+        .bundle_export_manifest_hash()
+        .map_err(Refused::from_refusal)?;
+    let loaded = load_manifest(app, manifest_hash).map_err(Refused::from_refusal)?;
     // Membership comes first and is answered from memory: nothing about the
     // requested hash is looked up in the store until it is in the closure.
     if !is_publication_hash(hash) || !loaded.closure.contains(hash) {

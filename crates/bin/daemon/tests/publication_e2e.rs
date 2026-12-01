@@ -183,7 +183,9 @@ async fn a_stranger_reads_a_published_bundle_and_only_that_bundle() {
     );
     // A record naming a manifest this node never froze is refused.
     let mut unfrozen = record.clone();
-    unfrozen.root.manifest_hash = "d".repeat(64);
+    unfrozen.root = ryeos_engine::trust::PublicationRoot::BundleExport {
+        manifest_hash: "d".repeat(64),
+    };
     let (status, _) = publish(&h, &unfrozen, &fixture.user).await;
     assert_ne!(status, 200);
 

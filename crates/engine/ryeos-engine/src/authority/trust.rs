@@ -29,6 +29,7 @@ use base64::Engine as _;
 use lillux::crypto::{Signature, Verifier, VerifyingKey};
 
 mod bundle_lane;
+mod catalog_channel_pointer;
 mod endorsement;
 mod key_link;
 mod ownership;
@@ -36,6 +37,7 @@ mod publication;
 mod publication_index;
 mod registry;
 pub use bundle_lane::*;
+pub use catalog_channel_pointer::*;
 pub use endorsement::*;
 pub use key_link::*;
 pub use ownership::*;

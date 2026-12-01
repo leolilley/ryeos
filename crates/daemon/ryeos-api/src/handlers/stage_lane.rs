@@ -190,7 +190,12 @@ pub(crate) fn prepare_apply_lane(
     let verified = verify_publication_at(&body, &node_key, &pins, None)
         .map_err(|error| evidence_invalid(format!("the publication evidence: {error}")))?;
 
-    if verified.served.record.root.manifest_hash != manifest_hash {
+    let record_manifest_hash = verified
+        .served
+        .record
+        .bundle_export_manifest_hash()
+        .map_err(|error| evidence_invalid(format!("the publication evidence: {error}")))?;
+    if record_manifest_hash != manifest_hash {
         return Err(evidence_invalid(
             "the record's manifest hash is not the one the stage's record names",
         ));
