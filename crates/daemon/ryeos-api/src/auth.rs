@@ -508,6 +508,175 @@ pub fn membership_class_for_key(state: &AppState, key: &str) -> anyhow::Result<O
     Ok(class)
 }
 
+/// Why a request's timestamp is refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FreshnessRefusal {
+    Unparseable,
+    Expired,
+    PredatesNodeStart,
+}
+
+impl std::fmt::Display for FreshnessRefusal {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unparseable => formatter.write_str("invalid timestamp"),
+            Self::Expired => formatter.write_str("request expired"),
+            Self::PredatesNodeStart => write!(
+                formatter,
+                "{REQUEST_PREDATES_NODE_START}: the request was signed before this node started; sign it again"
+            ),
+        }
+    }
+}
+
+/// The timestamp judgement every signed request goes through: inside the
+/// skew window, and not earlier than this daemon's start. The remembered
+/// nonces live in memory and are gone after a restart, so a request signed
+/// before this daemon started could be replayed inside the freshness window.
+/// Any such request is refused: the client signs again. The start is taken in
+/// whole seconds from the exact instant, so a request signed in the same
+/// second the daemon started still verifies.
+fn check_request_freshness(state: &AppState, timestamp: &str) -> Result<(), FreshnessRefusal> {
+    let req_time: u64 = timestamp
+        .parse()
+        .map_err(|_| FreshnessRefusal::Unparseable)?;
+    let now_exact = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+    let now = now_exact.as_secs();
+    if now.abs_diff(req_time) > TIMESTAMP_MAX_AGE_SECS {
+        return Err(FreshnessRefusal::Expired);
+    }
+    let started_at = now_exact
+        .saturating_sub(state.started_at.elapsed())
+        .as_secs();
+    if req_time < started_at {
+        return Err(FreshnessRefusal::PredatesNodeStart);
+    }
+    Ok(())
+}
+
+/// Record `nonce` for `fingerprint` in the node's one replay guard. `false`
+/// when the nonce was already seen inside the window (or the per-key ceiling
+/// is reached): the request is a replay and is refused.
+fn record_request_nonce(fingerprint: &str, nonce: &str) -> bool {
+    let mut guard = match REPLAY_GUARD.lock() {
+        Ok(g) => g,
+        Err(poisoned) => {
+            tracing::warn!("replay guard mutex was poisoned, recovering");
+            poisoned.into_inner()
+        }
+    };
+    guard.check_and_record(fingerprint, nonce)
+}
+
+/// Why a request signed by one bound key was refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BoundKeyRefusal {
+    /// One or more of the four signing headers is absent.
+    SignatureRequired,
+    /// The request is signed by a key other than the bound one.
+    KeyMismatch,
+    /// The bound key has no usable grant now (removed, lapsed or unreadable).
+    GrantUnusable,
+    /// The timestamp is not a number.
+    InvalidTimestamp,
+    /// The timestamp is outside the skew window.
+    Expired,
+    /// The timestamp is earlier than this daemon's start.
+    PredatesNodeStart,
+    /// The signature does not verify over the request's canonical string.
+    InvalidSignature,
+    /// The nonce was already used.
+    Replayed,
+}
+
+impl BoundKeyRefusal {
+    /// Stable machine code for the refusal.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::SignatureRequired => "browser_session_signature_required",
+            Self::KeyMismatch => "browser_session_key_mismatch",
+            Self::GrantUnusable => "browser_session_key_no_longer_owner",
+            Self::InvalidTimestamp => "request_timestamp_invalid",
+            Self::Expired => "request_expired",
+            Self::PredatesNodeStart => REQUEST_PREDATES_NODE_START,
+            Self::InvalidSignature => "request_signature_invalid",
+            Self::Replayed => "request_replayed",
+        }
+    }
+}
+
+/// Verify that `headers` carry a `ryeos-request-v1` signature by exactly
+/// `bound_key` (`fp:<fingerprint>`) over this request's method, canonical
+/// path, body digest, timestamp, nonce and this node's audience, and record
+/// its nonce in the same replay guard `verify_request` uses. It judges the
+/// key's grant only for the signature and its expiry; it grants no scopes and
+/// does not consult membership or forwarding. Returns the request digest.
+pub fn verify_request_by_bound_key(
+    state: &AppState,
+    bound_key: &str,
+    method: &str,
+    uri: &axum::http::Uri,
+    headers: &axum::http::HeaderMap,
+    body: &[u8],
+) -> Result<String, BoundKeyRefusal> {
+    let header = |name: &str| {
+        headers
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+    };
+    let key_id = header("x-ryeos-key-id");
+    let timestamp = header("x-ryeos-timestamp");
+    let nonce = header("x-ryeos-nonce");
+    let signature = header("x-ryeos-signature");
+    if key_id.is_empty() || timestamp.is_empty() || nonce.is_empty() || signature.is_empty() {
+        return Err(BoundKeyRefusal::SignatureRequired);
+    }
+    if key_id != bound_key {
+        return Err(BoundKeyRefusal::KeyMismatch);
+    }
+    let fingerprint = bound_key
+        .strip_prefix("fp:")
+        .ok_or(BoundKeyRefusal::KeyMismatch)?;
+    check_request_freshness(state, timestamp).map_err(|refusal| match refusal {
+        FreshnessRefusal::Unparseable => BoundKeyRefusal::InvalidTimestamp,
+        FreshnessRefusal::Expired => BoundKeyRefusal::Expired,
+        FreshnessRefusal::PredatesNodeStart => BoundKeyRefusal::PredatesNodeStart,
+    })?;
+    let auth_key = load_authorized_key_unjudged(
+        fingerprint,
+        &state.config.authorized_keys_dir,
+        &state.identity,
+    )
+    .map_err(|_| BoundKeyRefusal::GrantUnusable)?;
+    let audience = state.identity.principal_id();
+    let body_hash = lillux::cas::sha256_hex(body);
+    let content_hash = request_content_hash(
+        method,
+        &canonical_path(uri),
+        &body_hash,
+        timestamp,
+        nonce,
+        &audience,
+    );
+    let sig_bytes = base64::engine::general_purpose::STANDARD
+        .decode(signature)
+        .map_err(|_| BoundKeyRefusal::InvalidSignature)?;
+    let sig = Signature::from_slice(&sig_bytes).map_err(|_| BoundKeyRefusal::InvalidSignature)?;
+    auth_key
+        .public_key
+        .verify(content_hash.as_bytes(), &sig)
+        .map_err(|_| BoundKeyRefusal::InvalidSignature)?;
+    auth_key
+        .grant
+        .ensure_unexpired(lillux::time::unix_secs_now())
+        .map_err(|_| BoundKeyRefusal::GrantUnusable)?;
+    if !record_request_nonce(fingerprint, nonce) {
+        return Err(BoundKeyRefusal::Replayed);
+    }
+    Ok(content_hash)
+}
+
 pub(crate) fn verify_request(
     state: &AppState,
     method: &str,
@@ -555,28 +724,7 @@ pub(crate) fn verify_request(
     let fingerprint = &key_id[3..];
 
     // Check timestamp freshness
-    let req_time: u64 = timestamp
-        .parse()
-        .map_err(|_| "invalid timestamp".to_string())?;
-    let now_exact = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
-    let now = now_exact.as_secs();
-    if now.abs_diff(req_time) > TIMESTAMP_MAX_AGE_SECS {
-        return Err("request expired".into());
-    }
-    // The remembered nonces live in memory and are gone after a restart, so
-    // a request signed before this daemon started could be replayed inside
-    // the freshness window. Any such request is refused: the client signs
-    // again. The start is taken in whole seconds from the exact instant, so a
-    // request signed in the same second the daemon started still verifies.
-    let started_at = now_exact
-        .saturating_sub(state.started_at.elapsed())
-        .as_secs();
-    if req_time < started_at {
-        return Err(format!(
-            "{REQUEST_PREDATES_NODE_START}: the request was signed before this node started; sign it again"
-        )
-        .into());
-    }
+    check_request_freshness(state, timestamp).map_err(|refusal| refusal.to_string())?;
 
     // Load authorized key file. Expiry is judged only after the signature
     // check below, so a caller that does not hold the key learns nothing about
@@ -733,17 +881,8 @@ pub(crate) fn verify_request(
         judge_membership(state, &auth_key.grant, fingerprint, auth_key.scopes.clone())?;
 
     // Replay check
-    {
-        let mut guard = match REPLAY_GUARD.lock() {
-            Ok(g) => g,
-            Err(poisoned) => {
-                tracing::warn!("replay guard mutex was poisoned, recovering");
-                poisoned.into_inner()
-            }
-        };
-        if !guard.check_and_record(fingerprint, nonce) {
-            return Err("replayed request".into());
-        }
+    if !record_request_nonce(fingerprint, nonce) {
+        return Err("replayed request".into());
     }
 
     Ok(Principal {
@@ -973,6 +1112,49 @@ mod tests {
                 s("name")
             );
         }
+    }
+
+    #[test]
+    fn a_bound_session_signature_does_not_verify_on_another_route() {
+        let vectors: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../support/ryeos-request-signing/tests/vectors/request_signing.json"
+        ))
+        .unwrap();
+        let v = vectors["vectors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|v| v["name"] == "bound_session_request")
+            .unwrap();
+        let s = |k: &str| v[k].as_str().unwrap();
+        let key = SigningKey::from_bytes(&[7u8; 32]);
+        let public = key.verifying_key();
+        let sig_bytes = base64::engine::general_purpose::STANDARD
+            .decode(s("signature"))
+            .unwrap();
+        let sig = Signature::from_slice(&sig_bytes).unwrap();
+        let timestamp = v["timestamp"].as_u64().unwrap().to_string();
+        let body_hash = lillux::cas::sha256_hex(s("body").as_bytes());
+        let hash_for = |path: &str| {
+            request_content_hash(
+                s("method"),
+                path,
+                &body_hash,
+                &timestamp,
+                s("nonce"),
+                s("audience"),
+            )
+        };
+        assert!(
+            public
+                .verify(hash_for("/ui/invocations").as_bytes(), &sig)
+                .is_ok()
+        );
+        assert!(
+            public
+                .verify(hash_for("/ui/other").as_bytes(), &sig)
+                .is_err()
+        );
     }
 
     use base64::Engine;

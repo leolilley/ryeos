@@ -43,6 +43,7 @@ async fn a_non_operator_seat_cannot_launch_into_a_project_root() {
             project_path: Some(project.path().display().to_string()),
             user_principal_id: Some(principal.clone()),
             scopes: None,
+            bind_session_to_key: false,
         },
         ryeos_app::handler_context::HandlerContext::new(principal, vec!["*".into()], true),
         state.clone(),

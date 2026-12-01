@@ -97,6 +97,7 @@ async fn live_presentation_in_project(
             project_path: Some(spelling.display().to_string()),
             user_principal_id: Some(principal.clone()),
             scopes: None,
+            bind_session_to_key: false,
         },
         operator,
         Arc::new(state.clone()),
@@ -222,6 +223,7 @@ pub async fn live_shipped_presentation_in_project(
             project_path: Some(project_root.display().to_string()),
             user_principal_id: Some(principal.clone()),
             scopes: None,
+            bind_session_to_key: false,
         },
         operator,
         Arc::new(state.clone()),
@@ -250,6 +252,7 @@ pub async fn live_shipped_presentation(
             project_path: None,
             user_principal_id: Some(principal.clone()),
             scopes: None,
+            bind_session_to_key: false,
         },
         ryeos_app::handler_context::HandlerContext::new(principal, vec!["*".into()], true),
         Arc::new(state.clone()),
@@ -499,6 +502,8 @@ pub fn launch_context(
             std::time::Duration::from_secs(60),
         ),
         user_principal_id,
+        bound_key: None,
+        owner: None,
         project_authority: project_root.map(|project_root| {
             Arc::new(
                 lillux::PinnedDirectory::open(std::path::Path::new(project_root))

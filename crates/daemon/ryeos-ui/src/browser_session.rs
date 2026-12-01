@@ -95,6 +95,12 @@ pub struct LaunchContext {
     pub granted_caps: Vec<String>,
     pub timing: SessionTiming,
     pub user_principal_id: Option<String>,
+    /// The minting key, `fp:<fingerprint>`, when the minter asked the session
+    /// to be bound to it. Every later request on the session must then be
+    /// signed by exactly this key.
+    pub bound_key: Option<String>,
+    /// The owner the minting key resolved to at mint time, recorded once.
+    pub owner: Option<ryeos_engine::trust::ResolvedOwner>,
     /// Exact live project directory selected while the signed caller's
     /// project authority was checked. The browser retains no filesystem
     /// coordinate capable of replacing this descriptor authority.
@@ -741,6 +747,11 @@ pub struct BrowserSession {
     pub principal_id: String,
     pub granted_caps: Vec<String>,
     pub user_principal_id: Option<String>,
+    /// The key every request on this session must be signed by, when the
+    /// session was minted bound. Cookie-only requests are refused.
+    pub bound_key: Option<String>,
+    /// The owner the minting key resolved to at mint time.
+    pub owner: Option<ryeos_engine::trust::ResolvedOwner>,
     /// Original authored launch composition. It is immutable provenance, not
     /// a mutable current/default project authority.
     pub root_attachment_id: String,
@@ -881,6 +892,8 @@ impl BrowserSessionStore {
             principal_id,
             granted_caps: ctx.granted_caps,
             user_principal_id: ctx.user_principal_id,
+            bound_key: ctx.bound_key,
+            owner: ctx.owner,
             root_attachment_id: attachment_id.clone(),
             attachments: HashMap::from([(attachment_id, attachment.clone())]),
             pending_transfer_attachments: HashMap::new(),
@@ -4122,6 +4135,8 @@ pub(crate) mod tests {
             granted_caps: vec!["ui.read".into()],
             timing: test_timing(),
             user_principal_id: None,
+            bound_key: None,
+            owner: None,
             project_authority: None,
             registered_project_id: None,
             seat_project: ryeos_client_base::ui::UiSeatProject::Projectless,
@@ -5309,6 +5324,49 @@ pub(crate) mod tests {
         );
     }
 
+    fn fixture_owner(digit: char) -> ryeos_engine::trust::ResolvedOwner {
+        ryeos_engine::trust::ResolvedOwner {
+            principal: format!("pid:v1:{}", digit.to_string().repeat(64))
+                .parse()
+                .expect("fixture principal"),
+            via: ryeos_engine::trust::OwnerVia::Solo,
+        }
+    }
+
+    #[test]
+    fn a_bound_mint_records_its_key_and_owner_on_the_session() {
+        let store = BrowserSessionStore::new();
+        let mut ctx = test_context();
+        ctx.bound_key = Some(format!("fp:{}", "cd".repeat(32)));
+        ctx.owner = Some(fixture_owner('a'));
+        let (session_id, token) = mint(&store, ctx);
+        assert_eq!(store.consume_launch_token(&token), Some(session_id.clone()));
+        let session = store.get_session(&session_id).unwrap();
+        assert_eq!(session.bound_key, Some(format!("fp:{}", "cd".repeat(32))));
+        assert_eq!(session.owner, Some(fixture_owner('a')));
+    }
+
+    #[test]
+    fn an_unbound_mint_records_no_key_and_keeps_its_owner() {
+        let store = BrowserSessionStore::new();
+        let mut ctx = test_context();
+        ctx.owner = Some(fixture_owner('b'));
+        let (session_id, token) = mint(&store, ctx);
+        assert_eq!(store.consume_launch_token(&token), Some(session_id.clone()));
+        let session = store.get_session(&session_id).unwrap();
+        assert_eq!(session.bound_key, None);
+        assert_eq!(session.owner, Some(fixture_owner('b')));
+
+        let (second_id, second_token) = mint(&store, test_context());
+        assert_eq!(
+            store.consume_launch_token(&second_token),
+            Some(second_id.clone())
+        );
+        let second = store.get_session(&second_id).unwrap();
+        assert_eq!(second.bound_key, None);
+        assert_eq!(second.owner, None);
+    }
+
     #[test]
     fn session_record_derives_posture_from_compiled_binding() {
         let store = BrowserSessionStore::new();
@@ -5322,6 +5380,8 @@ pub(crate) mod tests {
             granted_caps: vec![],
             timing: test_timing(),
             user_principal_id: Some(format!("fp:{}", "ab".repeat(32))),
+            bound_key: None,
+            owner: None,
             project_authority: None,
             registered_project_id: None,
             seat_project: ryeos_client_base::ui::UiSeatProject::Projectless,

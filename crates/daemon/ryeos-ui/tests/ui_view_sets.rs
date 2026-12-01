@@ -478,6 +478,7 @@ async fn a_project_surface_with_an_inline_view_set_is_refused() {
             project_path: Some(project.display().to_string()),
             user_principal_id: Some(principal.clone()),
             scopes: None,
+            bind_session_to_key: false,
         },
         operator,
         Arc::new(state.clone()),

@@ -112,6 +112,20 @@
       "string_to_sign": "ryeos-request-v1\nGET\n/x?a=1&a=2&b=0\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\n1700000007\nnonce-f\nfp:audience-node",
       "content_hash": "11f0c759c322e4e6ebcc93887a32cbfd7dfcf74f3243fdcfe7fa8eb7df3c75e1",
       "signature": "P5BEhL+DW28+Q+EH4k43mrRuudHpqkLBrxsph/nC1s77AjFfHPPPy7Vju/L6X2PVLtsitWAoGdQAF1rlY96mDA=="
+    },
+    {
+      "name": "bound_session_request",
+      "method": "POST",
+      "path_and_query": "/ui/invocations",
+      "body": "{\"input\":{\"view\":\"home\"}}",
+      "timestamp": 1700000008,
+      "nonce": "bound-session-nonce-1",
+      "audience": "fp:audience-node",
+      "canonical_path": "/ui/invocations",
+      "body_digest": "1059835bb2a8b2af6f68a585a0f9814c79fed4a39ce209f188fecc656721914e",
+      "string_to_sign": "ryeos-request-v1\nPOST\n/ui/invocations\n1059835bb2a8b2af6f68a585a0f9814c79fed4a39ce209f188fecc656721914e\n1700000008\nbound-session-nonce-1\nfp:audience-node",
+      "content_hash": "697a8718d63d013c92ed5a3f8838e97c7a53949ede78e1b78f465ee7a333d23e",
+      "signature": "4x0zWFhJRm8NnO+rCDHqPbcaAE/Nr8W4woDmnHPuY2OafLyNJoaJbqbHB2XBC9rOZUCOKDxTZzZIEj/W7juoAA=="
     }
   ]
 }

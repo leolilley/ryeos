@@ -68,6 +68,11 @@ pub struct Request {
     /// ceiling. A minter can only ask for less authority, never more.
     #[serde(default)]
     pub scopes: Option<Vec<String>>,
+    /// Ask the session to be bound to the minting key: every request on it
+    /// must then be signed by exactly this key, and the session ends when the
+    /// key stops acting for the owner it had at mint time.
+    #[serde(default)]
+    pub bind_session_to_key: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -114,6 +119,31 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
             HandlerError::Forbidden(format!("{UI_LAUNCH_MINT_CAP} capability required")).into(),
         );
     }
+    // The owner the minting key acts for, resolved once here and recorded on
+    // the session. A key that owns nothing cannot hold a bound session.
+    let owner = match state.engine.trust_store.owner_for(&ctx.fingerprint) {
+        Ok(owner) => Some(owner),
+        Err(refusal) if req.bind_session_to_key => {
+            let code = refusal.code();
+            return Err(HandlerError::Structured {
+                code: code.to_owned(),
+                status: 409,
+                body: serde_json::json!({
+                    "code": code,
+                    "error": format!("a key-bound session needs a key that acts for an owner: {refusal}"),
+                }),
+            }
+            .into());
+        }
+        Err(_) => None,
+    };
+    let bound_key = req.bind_session_to_key.then(|| {
+        if ctx.fingerprint.starts_with("fp:") {
+            ctx.fingerprint.clone()
+        } else {
+            format!("fp:{}", ctx.fingerprint)
+        }
+    });
     let authorized_project = req
         .project_path
         .as_deref()
@@ -202,6 +232,8 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
         granted_caps: granted_caps.clone(),
         timing: SessionTiming::from_policy(session_policy),
         user_principal_id,
+        bound_key,
+        owner,
         project_authority,
         registered_project_id,
         seat_project,

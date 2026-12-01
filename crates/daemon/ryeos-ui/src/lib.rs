@@ -7,6 +7,7 @@
 extern crate self as ryeos_ui;
 pub mod art;
 pub mod assets;
+pub mod bound_session;
 pub mod browser_session;
 pub mod compiled_binding;
 pub mod handlers;

@@ -679,6 +679,8 @@ mod tests {
                 std::time::Duration::from_secs(60),
             ),
             user_principal_id: None,
+            bound_key: None,
+            owner: None,
             project_authority: None,
             registered_project_id: None,
             seat_project: ryeos_client_base::ui::UiSeatProject::Projectless,

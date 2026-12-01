@@ -320,6 +320,7 @@ fn compile_saved_surface_context(
         project_path: canonical.as_ref().map(|path| path.display().to_string()),
         user_principal_id: None,
         scopes: None,
+        bind_session_to_key: false,
     };
     let context = HandlerContext::new(
         session.principal_id.clone(),
@@ -888,6 +889,7 @@ pub async fn handle_projects_open(
         project_path: Some(root.clone()),
         user_principal_id: None,
         scopes: None,
+        bind_session_to_key: false,
     };
     let (compiled_binding, presentation) = super::ui_launch_mint::compile_session_binding(
         &compile_request,
@@ -1202,6 +1204,7 @@ pub async fn handle_particular_view_set_resume(
             .map(|root| root.display().to_string()),
         user_principal_id: None,
         scopes: None,
+        bind_session_to_key: false,
     };
     let compile_context = HandlerContext::new(
         session.principal_id.clone(),

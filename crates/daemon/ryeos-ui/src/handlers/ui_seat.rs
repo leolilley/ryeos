@@ -1618,6 +1618,7 @@ pub async fn handle_open(
                                     .clone(),
                                 user_principal_id: None,
                                 scopes: None,
+                                bind_session_to_key: false,
                             };
                             let (compiled_binding, presentation) = {
                                 let _timing = crate::phase_timing::PhaseTimer::start(

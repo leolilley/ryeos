@@ -91,6 +91,10 @@ paths = ["crates/daemon/ryeos-api/src/auth.rs", "crates/kernel/lillux/src/crypto
 covers = ["ryeos-engine", "ryeos-knowledge-runtime", "ryeos-node", "ryeos-node-runtime"]
 paths = ["crates/engine/ryeos-engine/src/authority/**"]
 
+[tests.browser_key_session_e2e]
+covers = ["ryeos-api", "ryeos-client-base", "ryeos-ui"]
+paths = ["crates/daemon/ryeos-api/src/auth.rs", "crates/kernel/lillux/src/crypto/**", "crates/kernel/lillux/src/signature.rs"]
+
 [tests.bundle_directive_canonical_refs]
 # reads shipped directive files only; no daemon code beyond the directive definition parser
 covers = ["ryeos-directive-definition"]

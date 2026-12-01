@@ -415,6 +415,7 @@ async fn launch_mint_rejects_invalid_user_principal_as_bad_request() {
         project_path: None,
         user_principal_id: Some("session:not-a-principal".into()),
         scopes: None,
+        bind_session_to_key: false,
     };
 
     let err = ryeos_ui::handlers::ui_launch_mint::handle(
@@ -439,6 +440,7 @@ async fn launch_mint_refuses_a_remote_node_key_whatever_its_scopes() {
         project_path: None,
         user_principal_id: Some(principal.clone()),
         scopes: None,
+        bind_session_to_key: false,
     };
     let context = HandlerContext::new_with_authority(
         principal,
@@ -468,6 +470,7 @@ async fn launch_mint_rejects_mismatched_user_principal() {
         project_path: None,
         user_principal_id: Some(format!("fp:{}", "aa".repeat(32))),
         scopes: None,
+        bind_session_to_key: false,
     };
 
     let err = ryeos_ui::handlers::ui_launch_mint::handle(

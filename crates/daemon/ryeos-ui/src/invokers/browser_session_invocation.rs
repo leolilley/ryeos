@@ -68,6 +68,17 @@ impl CompiledRouteInvocation for CompiledBrowserSessionVerifier {
             None => return Err(RouteDispatchError::Unauthorized),
         };
 
+        crate::bound_session::enforce(
+            &ctx.state,
+            &self.ui,
+            &session,
+            ctx.method.as_str(),
+            &ctx.uri,
+            &ctx.headers,
+            &ctx.body_raw,
+        )
+        .map_err(bound_session_refused)?;
+
         Ok(RouteInvocationResult::Principal(session_route_principal(
             &session.session_id,
             session.user_principal_id.as_deref(),
@@ -120,6 +131,24 @@ pub fn session_revoked() -> RouteDispatchError {
         code: "browser_session_revoked".into(),
         status: 401,
         body,
+        thread_id: None,
+    }
+}
+
+/// The answer to a request on a key-bound session that did not carry a
+/// valid signature by the bound key, or whose key lost its standing: 401 with
+/// a stable code the browser can branch on.
+pub fn bound_session_refused(
+    refusal: crate::bound_session::BoundSessionRefusal,
+) -> RouteDispatchError {
+    let code = refusal.code();
+    RouteDispatchError::Structured {
+        code: code.into(),
+        status: 401,
+        body: serde_json::json!({
+            "error": refusal.message(),
+            "error_code": code,
+        }),
         thread_id: None,
     }
 }

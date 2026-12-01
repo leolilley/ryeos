@@ -233,7 +233,8 @@ pub async fn handle(input: Value, ctx: HandlerContext, state: Arc<AppState>) -> 
     // a request or durable row.
     let project_marker = crate::seat_auth::attachment_project_query_identity(&attachment)?
         .map(|path| path.to_string_lossy().into_owned());
-    let markers = SessionMarkers::for_attachment(&state, &attachment, project_marker.as_deref());
+    let markers = SessionMarkers::for_attachment(&state, &attachment, project_marker.as_deref())
+        .with_recorded_owner(session.owner.as_ref());
     let mut bound = resolve_binding_request(&attachment, &req, &markers)?;
     let item_ref = bound.target.identity.canonical_ref.clone();
     // Every read passes the node's seat read policy: parameters are pinned and
@@ -1524,6 +1525,10 @@ pub(crate) struct SessionMarkers<'a> {
 struct TypedSessionFacts<'a> {
     state: &'a AppState,
     compiled: &'a crate::compiled_binding::SessionCompiledUiBinding,
+    /// The owner the session's key resolved to when the session was minted.
+    /// When present, `@session:principal` answers it; a session that
+    /// recorded none resolves the owner from the live registry.
+    recorded_owner: Option<&'a ryeos_engine::trust::ResolvedOwner>,
 }
 
 impl<'a> SessionMarkers<'a> {
@@ -1537,8 +1542,20 @@ impl<'a> SessionMarkers<'a> {
             typed: Some(TypedSessionFacts {
                 state,
                 compiled: &attachment.compiled_binding,
+                recorded_owner: None,
             }),
         }
+    }
+
+    /// These markers with the owner the session recorded at mint.
+    pub(crate) fn with_recorded_owner(
+        mut self,
+        owner: Option<&'a ryeos_engine::trust::ResolvedOwner>,
+    ) -> Self {
+        if let Some(typed) = self.typed.as_mut() {
+            typed.recorded_owner = owner;
+        }
+        self
     }
 
     #[cfg(test)]
@@ -1567,6 +1584,9 @@ impl<'a> SessionMarkers<'a> {
 
     fn principal(&self) -> Result<String> {
         let facts = self.typed("@session:principal")?;
+        if let Some(owner) = facts.recorded_owner {
+            return Ok(owner.principal.to_string());
+        }
         let key = &facts.compiled.binding.principal_id;
         match facts.state.engine.trust_store.owner_for(key) {
             Ok(owner) => Ok(owner.principal.to_string()),
@@ -2265,6 +2285,8 @@ mod tests {
                 .to_string(),
             granted_caps: vec!["ui.read".to_string()],
             user_principal_id,
+            bound_key: None,
+            owner: None,
             root_attachment_id: "attachment-1".to_string(),
             attachments: Default::default(),
             pending_transfer_attachments: Default::default(),

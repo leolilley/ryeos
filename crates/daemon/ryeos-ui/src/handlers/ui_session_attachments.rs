@@ -101,6 +101,7 @@ pub async fn handle_open_surface(
         project_path: root.compiled_binding.binding.project_root.clone(),
         user_principal_id: None,
         scopes: None,
+        bind_session_to_key: false,
     };
     let (binding, presentation) = super::ui_launch_mint::compile_session_binding(
         &selection,
@@ -720,6 +721,7 @@ pub async fn handle_revise(
         project_path: old.compiled_binding.binding.project_root.clone(),
         user_principal_id: None,
         scopes: None,
+        bind_session_to_key: false,
     };
     let (binding, presentation) = super::ui_launch_mint::compile_session_binding(
         &selection,

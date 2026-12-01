@@ -128,6 +128,38 @@ mod tests {
     }
 
     #[test]
+    fn a_signed_request_digest_names_its_route() {
+        let vectors: serde_json::Value = serde_json::from_str(VECTORS).unwrap();
+        let v = vectors["vectors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|v| v["name"] == "bound_session_request")
+            .unwrap();
+        let s = |k: &str| v[k].as_str().unwrap();
+        let ts = v["timestamp"].as_u64().unwrap().to_string();
+        let digest = body_digest(s("body").as_bytes());
+        let same = content_hash(
+            s("method"),
+            "/ui/invocations",
+            &digest,
+            &ts,
+            s("nonce"),
+            s("audience"),
+        );
+        assert_eq!(same, s("content_hash"));
+        let other = content_hash(
+            s("method"),
+            "/ui/other",
+            &digest,
+            &ts,
+            s("nonce"),
+            s("audience"),
+        );
+        assert_ne!(other, s("content_hash"));
+    }
+
+    #[test]
     fn query_pairs_sort_by_key_then_value_and_keep_repeats() {
         assert_eq!(
             canonical_path_and_query("/objects/get?hashes=def&hashes=abc&hashes=ghi"),
