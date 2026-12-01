@@ -11,7 +11,7 @@ use ryeos_client_base::ui::timeline::RyeOsTimelineEntryVm;
 
 use ryeos_client_base::ui::view_model::{
     RyeOsInputVm, RyeOsRowDetailVm, RyeOsRowVm, RyeOsSectionVm, RyeOsSourceStatusVm,
-    RyeOsTableHierarchyVm, RyeOsTableRowVm, RyeOsTextLineVm, RyeOsTileIntentVm,
+    RyeOsTableHierarchyVm, RyeOsTableRowVm, RyeOsTextLineVm, RyeOsTextRevealVm, RyeOsTileIntentVm,
     RyeOsTimelineDockActionVm, RyeOsTimelineDockVm, RyeOsTimelineLaneVm, RyeOsTone,
     RyeOsViewHeadingVm, RyeOsViewSupplementVm, RyeOsViewTabVm, RyeOsViewVm,
 };
@@ -597,7 +597,12 @@ fn body_in(
         RyeOsViewVm::Sections {
             title, sections, ..
         } => sections_view(instance, title, sections),
-        RyeOsViewVm::Text { title, lines, .. } => text_view(instance, title, lines),
+        RyeOsViewVm::Text {
+            title,
+            lines,
+            reveal,
+            ..
+        } => text_view(instance, title, lines, reveal.as_ref(), local),
         RyeOsViewVm::Document {
             title,
             source_status,
@@ -1064,8 +1069,21 @@ fn record(instance: &RyeOsViewInstanceKey, item: &RyeOsRowVm, style: RowStyle) -
     wrapper
 }
 
-fn text_view(instance: &RyeOsViewInstanceKey, title: &str, lines: &[RyeOsTextLineVm]) -> El {
+fn text_view(
+    instance: &RyeOsViewInstanceKey,
+    title: &str,
+    lines: &[RyeOsTextLineVm],
+    reveal: Option<&RyeOsTextRevealVm>,
+    local: &crate::Local,
+) -> El {
     let p = Palette::get();
+    // A paced reveal draws every line in full, so the layout, the reader's
+    // mirror and copying all hold the complete text from the first frame;
+    // the characters not yet shown are painted transparent.
+    let total: usize = lines.iter().map(|line| line.text.chars().count()).sum();
+    let mut shown =
+        reveal.and_then(|reveal| local.revealed(&reveal.key, reveal.chars_per_second, total));
+    let running = shown.is_some();
     let mut body = col()
         .key(format!("text:{instance:?}"))
         .w_full()
@@ -1079,14 +1097,32 @@ fn text_view(instance: &RyeOsViewInstanceKey, title: &str, lines: &[RyeOsTextLin
             stick_bottom: false,
         });
     for line in lines {
-        body = body.child(
-            text(line.text.clone())
-                .font(theme::data(L.px.type_scale.s12))
-                .color(p.tone(line.tone, p.text))
-                .wrap_anywhere()
-                .selectable(true)
-                .w_full(),
-        );
+        let mut drawn = text(line.text.clone())
+            .font(theme::data(L.px.type_scale.s12))
+            .color(p.tone(line.tone, p.text))
+            .wrap_anywhere()
+            .selectable(true)
+            .w_full();
+        if let Some(left) = shown.as_mut() {
+            let length = line.text.chars().count();
+            let here = (*left).min(length);
+            *left -= here;
+            if here < length {
+                let from = line
+                    .text
+                    .char_indices()
+                    .nth(here)
+                    .map_or(line.text.len(), |(at, _)| at);
+                drawn = drawn.spans(vec![
+                    rune::Span::new(from, line.text.len()).color(Color::TRANSPARENT),
+                ]);
+            }
+        }
+        body = body.child(drawn);
+    }
+    if running && let Some(reveal) = reveal {
+        let key = reveal.key.clone();
+        body = body.on_press(move |app: &mut App| app.local.skip_reveal(&key));
     }
     body
 }

@@ -1333,3 +1333,70 @@ fn the_project_chip_draws_each_seat_project_state_in_both_status_places() {
         );
     }
 }
+
+/// The paced text view's lines, as the element tree holds them.
+fn paced_lines(rt: &Runtime<App>) -> Vec<String> {
+    rt.elements()
+        .into_iter()
+        .filter_map(|element| element.text)
+        .filter(|text| PACED.contains(&text.as_str()))
+        .collect()
+}
+
+const PACED: [&str; 3] = [
+    "The first line of a paced reveal, shown a character at a time.",
+    "A second line follows the first.",
+    "And a third ends it.",
+];
+
+#[test]
+fn a_paced_text_view_holds_every_line_while_it_reveals_and_finishes_at_its_pace() {
+    let mut rt = shell("reveal", (1000.0, 700.0));
+    // 115 characters at 20 a second: a second in, it is still revealing, and
+    // the element tree (the reader's mirror, copying) already has every line.
+    assert!(rt.state.revealing(), "a paced view reveals");
+    assert_eq!(paced_lines(&rt), PACED);
+    // Redrawing the same text does not restart it: it ends near 5.75 s.
+    for _ in 0..(60 * 5) {
+        rt.frame(FRAME);
+    }
+    assert!(!rt.state.revealing(), "the reveal finishes at its pace");
+    assert_eq!(paced_lines(&rt), PACED);
+}
+
+#[test]
+fn a_press_on_a_revealing_text_view_shows_the_rest_at_once() {
+    let mut rt = shell("reveal", (1000.0, 700.0));
+    assert!(rt.state.revealing());
+    press(&mut rt, "text:");
+    rt.frame(FRAME);
+    assert!(!rt.state.revealing(), "a press skips to the end");
+    assert_eq!(paced_lines(&rt), PACED);
+}
+
+#[test]
+fn any_key_on_a_revealing_text_view_shows_the_rest_and_goes_no_further() {
+    let mut rt = shell("reveal", (1000.0, 700.0));
+    assert!(rt.state.revealing());
+    let before = model(&rt);
+    bare_key(&mut rt, Key::Down);
+    rt.frame(FRAME);
+    assert!(!rt.state.revealing(), "a key skips to the end");
+    assert_eq!(model(&rt), before, "the skipping key reaches nothing else");
+}
+
+#[test]
+fn reduced_motion_shows_a_paced_text_view_at_once() {
+    let mut rt = fixture_runtime(
+        presentation::core("reveal"),
+        presentation::dress("reveal"),
+        (1000.0, 700.0),
+    );
+    rt.set_system_reduced_motion(true);
+    rt.frame(0.0);
+    for _ in 0..10 {
+        rt.frame(FRAME);
+    }
+    assert!(!rt.state.revealing(), "reduced motion never paces");
+    assert_eq!(paced_lines(&rt), PACED);
+}

@@ -111,6 +111,8 @@ fn scene_text(name: &str) -> Option<&'static str> {
         "switcher-top" => include_str!("scenes/switcher-top.json"),
         "bare" => include_str!("scenes/bare.json"),
         "overlay" => include_str!("scenes/overlay.json"),
+        // Behaviour tests only: listed in no snapshot set.
+        "reveal" => include_str!("behaviour/reveal.json"),
         _ => return None,
     })
 }
