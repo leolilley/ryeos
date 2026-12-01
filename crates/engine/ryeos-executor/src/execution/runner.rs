@@ -2643,20 +2643,62 @@ pub(crate) fn prepare_managed_dispatch_effect(
     }
 }
 
+/// Typed refusal for a recorded or sealed dispatch whose callee declares a
+/// write its result envelope does not carry.
+const DURABLE_NODE_CALLEE_WRITES_BEYOND_RESULT: &str = "durable_node_callee_writes_beyond_result";
+
+/// A replay serves the stored result and executes nothing, so a recorded
+/// callee's result must be its entire effect. Refuse a callee whose admitted
+/// capsule declares any other write: workspace outputs, a project generation
+/// published as the new head, or the authority to write the live project.
+/// The callee's effect-class ceiling is checked earlier, at preflight. Writes
+/// a capsule does not declare are outside what the node can know.
+fn refuse_callee_writes_beyond_result(
+    subject_ref: &str,
+    project_authority: &ryeos_state::objects::ExecutionProjectAuthority,
+    effective_caps: &[String],
+) -> Result<()> {
+    use ryeos_state::objects::{
+        ExecutionProjectAuthority, PinnedProjectRealization, PinnedTerminalPublication,
+    };
+    let declared_write = if project_authority.workspace_outputs().is_some() {
+        Some("workspace outputs")
+    } else if matches!(
+        project_authority,
+        ExecutionProjectAuthority::PinnedGeneration {
+            realization: PinnedProjectRealization::Cow {
+                terminal_publication: PinnedTerminalPublication::AdvanceHead { .. },
+            },
+            ..
+        }
+    ) {
+        Some("a project generation published as the new head")
+    } else if effective_caps
+        .iter()
+        .any(|cap| cap == ryeos_engine::execution_contract::LIVE_PROJECT_WRITE_CAPABILITY)
+    {
+        Some("live project writes")
+    } else {
+        None
+    };
+    if let Some(write) = declared_write {
+        anyhow::bail!(
+            "{DURABLE_NODE_CALLEE_WRITES_BEYOND_RESULT}: a recorded node's result must be its entire effect; this callee declares {write} (`{subject_ref}`); use a live step for it"
+        );
+    }
+    Ok(())
+}
+
 fn admitted_subject_from_capsule(
     resolved: &ResolvedExecutionRequest,
     capsule: &ryeos_state::objects::AdmittedLaunchCapsule,
     ceiling: ryeos_effect_contract::EffectClass,
 ) -> Result<ryeos_effect_contract::AdmittedDispatchSubject> {
-    // Current effect answers replay values, not workspace mutations. Returning
-    // a recorded builder answer without restoring its outputs would falsely
-    // report work as complete. Immutable selected-product consumers have no
-    // writable output partition and retain ordinary recorded semantics.
-    if capsule.project_authority.workspace_outputs().is_some() {
-        anyhow::bail!(
-            "recorded or sealed execution with workspace outputs requires an admitted replayable output contract; use live producer steps"
-        );
-    }
+    refuse_callee_writes_beyond_result(
+        &resolved.item_ref,
+        &capsule.project_authority,
+        &capsule.effective_caps,
+    )?;
     let (capsule_subject_ref, launch_authority_digest, caller_authority_digest) =
         dispatch_subject_components_from_capsule(capsule)?;
     if capsule_subject_ref != resolved.item_ref {
@@ -11237,6 +11279,76 @@ mod tests {
     use super::*;
     use ryeos_app::launch_metadata::OriginalPushedHeadRef;
     use ryeos_engine::contracts::{EffectivePrincipal, ExecutionHints, Principal};
+
+    #[test]
+    fn a_recorded_dispatch_to_a_callee_declaring_writes_beyond_its_result_is_refused() {
+        use ryeos_state::objects::{
+            EnvironmentAuthority, ExecutionProjectAuthority, PinnedProjectRealization,
+            PinnedTerminalPublication,
+        };
+        let pinned = |realization| {
+            ExecutionProjectAuthority::pinned(
+                "test-project".to_owned(),
+                Some(PathBuf::from("/tmp/test-project")),
+                "a".repeat(64),
+                realization,
+                EnvironmentAuthority::None,
+                Vec::new(),
+            )
+            .unwrap()
+        };
+        let read_only = pinned(PinnedProjectRealization::ReadOnly);
+        let execute = vec!["ryeos.execute.tool.test/audit".to_owned()];
+
+        // A callee whose result is its entire effect is admitted.
+        refuse_callee_writes_beyond_result("tool:test/audit", &read_only, &execute).unwrap();
+        refuse_callee_writes_beyond_result(
+            "tool:test/audit",
+            &pinned(PinnedProjectRealization::Cow {
+                terminal_publication: PinnedTerminalPublication::Discard,
+            }),
+            &execute,
+        )
+        .unwrap();
+        refuse_callee_writes_beyond_result(
+            "tool:test/audit",
+            &ExecutionProjectAuthority::PROJECTLESS,
+            &execute,
+        )
+        .unwrap();
+
+        for (authority, caps, expected) in [
+            (
+                pinned(PinnedProjectRealization::Cow {
+                    terminal_publication: PinnedTerminalPublication::AdvanceHead {
+                        head_ref: "main".to_owned(),
+                        expected_hash: "b".repeat(64),
+                    },
+                }),
+                execute.clone(),
+                "new head",
+            ),
+            (
+                read_only.clone(),
+                vec![ryeos_engine::execution_contract::LIVE_PROJECT_WRITE_CAPABILITY.to_owned()],
+                "live project writes",
+            ),
+        ] {
+            let error = refuse_callee_writes_beyond_result("tool:test/audit", &authority, &caps)
+                .expect_err("a callee writing beyond its result must be refused");
+            let message = error.to_string();
+            assert!(
+                message.starts_with(DURABLE_NODE_CALLEE_WRITES_BEYOND_RESULT),
+                "{message}"
+            );
+            assert!(
+                message.contains("a recorded node's result must be its entire effect"),
+                "{message}"
+            );
+            assert!(message.contains(expected), "{message}");
+            assert!(message.contains("`tool:test/audit`"), "{message}");
+        }
+    }
 
     fn timed_out_completion() -> ExecutionCompletion {
         ExecutionCompletion {

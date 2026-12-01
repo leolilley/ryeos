@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-29T23:05:32Z:435dd98bdcf0596021bb01f1a6f967460cb601d6a30cb24134c20d06bb559c39:0l6PDmbtzhtpV3kYpqxjSPITM0vNQNBPHGYvt4ryYSZNUdpbOylRgj9+7SGRLxcDj8dzocRm+57pbnz0vcdFDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T04:50:56Z:0329c22e4636a87d9647cdc8bdd2b35c2f2c339dc62c43cb9ea393d0e1beabe6:Prn6/WrW3Ql1Ahi0U+IetptC1FCsT076XhqtjIQLvfg9nMNF/cEnvZnoQlkWcBEI1WIPIJ6hSSRat9YAzScLDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/standard/graphs
 tags: [graph, authoring, dag, workflow]
@@ -26,6 +26,58 @@ Invariant: a graph is signed YAML describing explicit nodes, edges, conditions, 
   claimed value; reserve hooks for observers that actually execute.
 
 The graph kind delegates to `runtime:graph-runtime` through the runtime registry.
+
+## Recorded and sealed nodes: author covenants
+
+A node declaring `effects: recorded` (or `sealed`) asks RyeOS to keep its
+result as a durable effect record and to serve that record, instead of
+running the action, on any later run with the same action payload. Two
+covenants follow. RyeOS checks what it can see of each; the rest is the
+author's.
+
+1. **The result is the entire effect.** A replay serves the stored result and
+   executes nothing. Any other write the action makes (a workspace output, a
+   knowledge append, a project write, an external mutation) silently does not
+   happen on a replayed run. A node whose action writes anything beyond its
+   result must stay `live`.
+2. **The action payload is stable across runs.** The payload is the record's
+   identity. A run-scoped value in it (a thread id, a run id, a schedule-fire
+   time, a fresh token) makes every key unique: the record never replays, and
+   each run publishes one more record that retention later prunes.
+
+What RyeOS checks:
+
+- **At graph compile.** The action of a node whose `effects` is not `live` may
+  not read the `execution` root (thread ids, depth, limits, the schedule
+  fire) or the `run` root (graph run id, step). Such a graph is refused with
+  `durable_node_reads_run_scoped_root`, naming the node, the root and the
+  path. There is no opt-out: a node that needs a run-scoped value is `live`.
+  `state` and `inputs` stay readable.
+- **At dispatch.** A recorded or sealed dispatch is refused with
+  `durable_node_callee_writes_beyond_result` ("a recorded node's result must
+  be its entire effect") when the callee's admitted launch declares a write
+  its result does not carry: workspace outputs, a project generation
+  published as the new head, or the `ryeos.write.project.live` capability. A
+  callee whose signed effect-class ceiling does not admit the requested class
+  is refused before that, with `durable_effect_subject_ineligible` or
+  `durable_effect_ceiling_exceeded`.
+  A recorded build of a product producer is the one admitted output-bearing
+  case: its retained answer owns the accepted product witnesses and their
+  closures (see `knowledge:ryeos/core/state/cas-architecture`, "Recorded
+  producer execution").
+- **Directives.** A directive declaring `effects: recorded` or `sealed` is
+  keyed by its provider request body. Its prompt may not read the
+  `execution` root (the schedule fire); such a launch is refused with
+  `durable_directive_reads_run_scoped_root`. `inputs` stay readable.
+
+What RyeOS does not check:
+
+- Values passed through `state` or `inputs` are not checked. A caller can
+  still hand a durable node a run-scoped value that way; the compile rule is
+  necessary, not sufficient.
+- Writes a callee does not declare in its admitted launch are outside RyeOS's
+  knowledge. A tool that appends to a file it was never declared to write
+  passes the dispatch check and loses that write on every replay.
 
 ## Example: a goal, a working directive and a judge
 
