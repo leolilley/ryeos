@@ -9,13 +9,17 @@ use serde::{Deserialize, Serialize};
 
 use super::{HostServiceController, HostServiceInstallation, HostServiceLaunch};
 use crate::{
-    PinnedDirectory, PinnedEntryType, PinnedRegularFile, SubprocessLimits, SubprocessRequest,
+    PinnedDirectory, PinnedDirectoryIdentity, PinnedEntryType, PinnedRegularFile, SubprocessLimits,
+    SubprocessRequest,
 };
 
 const RECORDS: &str = "lillux-host-service";
 const HOST_SERVICE_TEMP_PURPOSE: crate::TempPurpose = crate::TempPurpose::new("host-service");
 const LAUNCH_RECORD: &str = "launch.json";
 const MANAGER_RECORD: &str = "manager.json";
+/// The identity of Lillux's log root as it was when this association was set
+/// up. See [`require_recorded_log_root`].
+const LOG_ROOT_RECORD: &str = "log-root.json";
 const STATE_DIRECTORY: &str = "state";
 const RUN_PROGRAM: &str = "run";
 const DOWN_MARKER: &str = "down";
@@ -44,13 +48,20 @@ const LOG_CREDENTIAL_TOOL: &str = "/usr/bin/chpst";
 const LOG_WRITER_TOOL: &str = "/usr/bin/svlogd";
 // Every association now carries an adapter-rendered logger. Associations
 // published under an earlier contract are refused and must be re-provisioned.
-const RUNIT_INTEGRATION_VERSION: u32 = 3;
+const RUNIT_INTEGRATION_VERSION: u32 = 4;
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RunitUpgradeState {
     schema_version: u32,
     initially_down: bool,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct RunitLogRoot {
+    schema_version: u32,
+    identity: PinnedDirectoryIdentity,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -500,12 +511,14 @@ fn build_staged_service(
     directory: &PinnedDirectory,
     name: &str,
     launch: &HostServiceLaunch,
+    log_root: &PinnedDirectory,
 ) -> Result<()> {
     directory.require_owner(0)?;
     let records = directory.open_or_create_child(OsStr::new(RECORDS), 0o755)?;
     records.require_owner(0)?;
     ensure_root_regular(&records, LAUNCH_RECORD, &canonical_launch(launch)?, 0o644)?;
     ensure_root_regular(&records, MANAGER_RECORD, &manager_bytes()?, 0o644)?;
+    ensure_root_regular(&records, LOG_ROOT_RECORD, &log_root_bytes(log_root)?, 0o644)?;
     ensure_root_regular(directory, RUN_PROGRAM, &run_program(launch)?, 0o755)?;
     // The logger must exist before activation: runsv decides whether the
     // service has one only when it starts supervising the directory.
@@ -590,19 +603,20 @@ pub(super) fn provision(name: &str, launch: &HostServiceLaunch) -> Result<()> {
     validate_logger_tools()?;
     // The logger must find its exact directories when runsv first starts it.
     let (uid, gid) = launch.account.unix_ids().map_err(anyhow::Error::msg)?;
-    ensure_service_log_directories(&open_host_log_parent()?, name, uid, gid)?;
+    let log_root = ensure_service_log_directories(&open_host_log_parent()?, name, uid, gid)?;
     let service_root = service_directory().context("runit is unavailable on this platform")?;
     let parent = PinnedDirectory::open_owned_hierarchy(&service_root, 0)?
         .context("runit service directory is absent")?;
     let service = match parent.open_child_directory(OsStr::new(name))? {
         Some(existing) => {
             require_published_service(&existing, name, launch)?;
+            require_recorded_log_root(&existing, &log_root, 0)?;
             existing
         }
         None => {
             let (staging_name, staging) =
                 parent.create_unique_child(".lillux-host-service-stage", 0o755)?;
-            build_staged_service(&staging, name, launch)?;
+            build_staged_service(&staging, name, launch, &log_root)?;
             parent
                 .rename_child_directory_noreplace(&staging_name, OsStr::new(name), &staging)
                 .map_err(anyhow::Error::from)?;
@@ -1078,10 +1092,70 @@ fn ensure_service_log_directories(
     name: &str,
     uid: u32,
     gid: u32,
-) -> Result<()> {
+) -> Result<PinnedDirectory> {
     require_service_name(name)?;
     let root = ensure_exact_directory(log_parent, OsStr::new(LOG_ROOT_NAME), 0, 0, LOG_ROOT_MODE)?;
     ensure_exact_directory(&root, OsStr::new(name), uid, gid, SERVICE_LOG_MODE)?;
+    Ok(root)
+}
+
+fn log_root_bytes(root: &PinnedDirectory) -> Result<Vec<u8>> {
+    Ok(crate::canonical_json(&serde_json::to_value(RunitLogRoot {
+        schema_version: RUNIT_INTEGRATION_VERSION,
+        identity: root.identity()?,
+    })?)?
+    .into_bytes())
+}
+
+/// Refuse a log root that is not the directory this association was set up
+/// with. A member of the distribution's log group can rename entries in
+/// `/var/log`, so it can move some other administrator-owned directory with
+/// the exact owner and mode into the log root's name; owner and mode checks
+/// alone would accept it. The identity (device and inode) recorded at setup
+/// is compared on every later setup, teardown and doctor inspection.
+///
+/// Within one operation every step works on descriptors that are already
+/// held, so a rename made while the operation runs changes nothing it acts
+/// on: the log root is opened once from the held parent, checked here, and
+/// every later step is relative to that descriptor.
+fn require_recorded_log_root(
+    service: &PinnedDirectory,
+    root: &PinnedDirectory,
+    owner: u32,
+) -> Result<()> {
+    let remedy = "with the node stopped, restore the original log root or remove this \
+                  directory, then run `ryeos node host retire --confirm` and set the \
+                  service up again";
+    let path = root.path().to_path_buf();
+    let records = service
+        .open_child_directory(OsStr::new(RECORDS))?
+        .context("directory is not a Lillux host-service association")?;
+    records.require_owner(owner)?;
+    let Some(file) = records.open_pinned_regular(OsStr::new(LOG_ROOT_RECORD), false)? else {
+        return Err(log_refusal(
+            path,
+            "no log-root identity was recorded for this service".into(),
+            remedy,
+        ));
+    };
+    file.require_owner(owner)?;
+    let recorded: RunitLogRoot =
+        serde_json::from_slice(&file.read_stable_bounded(&file.observation()?, 16 * 1024)?)
+            .context("host-service log-root record is invalid")?;
+    if recorded.schema_version != RUNIT_INTEGRATION_VERSION {
+        return Err(log_refusal(
+            path,
+            format!("a log-root record of contract {}", recorded.schema_version),
+            remedy,
+        ));
+    }
+    if recorded.identity != root.identity()? {
+        return Err(log_refusal(
+            path,
+            "a directory that is not the one setup recorded (its device or inode differs)".into(),
+            remedy,
+        ));
+    }
     Ok(())
 }
 
@@ -1113,7 +1187,13 @@ fn inspect_service_logs(
         let directory = root
             .open_child_directory(OsStr::new(name))?
             .ok_or_else(|| log_refusal(path, "disappeared while opening".into(), remedy))?;
-        require_exact_directory(&directory, uid, gid, SERVICE_LOG_MODE, remedy)
+        require_exact_directory(&directory, uid, gid, SERVICE_LOG_MODE, remedy)?;
+        let service = layout
+            .open_base(&layout.services)?
+            .and_then(|services| services.open_child_directory(OsStr::new(name)).transpose())
+            .transpose()?
+            .context("host-service directory disappeared")?;
+        require_recorded_log_root(&service, &root, layout.owner)
     };
     inspect().map_err(|error| format!("{error:#}"))
 }
@@ -1158,6 +1238,9 @@ fn retire_in(
         && actual != target
     {
         bail!("runit activation link `{name}` belongs to another service; refusing to retire it");
+    }
+    if let Some(root) = layout.open_logs()? {
+        require_recorded_log_root(&directory, &root, layout.owner)?;
     }
     if supervisor_running(&directory)? {
         stop(directory.try_clone()?)?;
@@ -1367,6 +1450,13 @@ mod tests {
             .unwrap();
             set_mode(&records.join(LAUNCH_RECORD), 0o644);
             std::fs::write(records.join(MANAGER_RECORD), manager_bytes().unwrap()).unwrap();
+            let log_root = PinnedDirectory::open(&self.layout.logs).unwrap().unwrap();
+            std::fs::write(
+                records.join(LOG_ROOT_RECORD),
+                log_root_bytes(&log_root).unwrap(),
+            )
+            .unwrap();
+            set_mode(&records.join(LOG_ROOT_RECORD), 0o644);
             std::fs::write(service.join(RUN_PROGRAM), b"#!/bin/sh\n").unwrap();
             std::fs::write(service.join(DOWN_MARKER), b"").unwrap();
             for supervise in [
@@ -1454,6 +1544,71 @@ mod tests {
 
         let error = admit_log_parent(&above, OsStr::new("absent"), owner).unwrap_err();
         assert_eq!(refusal(&error).found, "absent");
+    }
+
+    /// The group-write allowance is only for the log parent: the check every
+    /// other ancestor goes through still refuses a group-writable directory.
+    #[test]
+    fn a_group_writable_ancestor_is_still_refused_by_the_owned_check() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let owner = crate::effective_uid().unwrap();
+        let ancestor = root.join("var");
+        std::fs::create_dir(&ancestor).unwrap();
+        set_mode(&ancestor, 0o755);
+        PinnedDirectory::open(&ancestor)
+            .unwrap()
+            .unwrap()
+            .require_owner(owner)
+            .unwrap();
+        set_mode(&ancestor, 0o775);
+        let error = PinnedDirectory::open(&ancestor)
+            .unwrap()
+            .unwrap()
+            .require_owner(owner)
+            .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("unsafe ownership or permissions"),
+            "{error:#}"
+        );
+    }
+
+    /// Another administrator-owned directory with the exact owner and mode,
+    /// renamed into the log root's name, passes owner and mode checks but is
+    /// refused: setup recorded the original's identity.
+    #[test]
+    fn a_renamed_in_log_root_is_refused_by_identity() {
+        let fixture = Fixture::new();
+        let expected = launch(serde_json::json!({}));
+        fixture.associate("ryeos-swapped", &expected);
+        let layout = &fixture.layout;
+        let original = PinnedDirectory::open(&layout.logs).unwrap().unwrap();
+        let service = PinnedDirectory::open(&fixture.service("ryeos-swapped"))
+            .unwrap()
+            .unwrap();
+        require_recorded_log_root(&service, &original, layout.owner).unwrap();
+
+        let parent = layout.logs.parent().unwrap().to_path_buf();
+        std::fs::rename(&layout.logs, parent.join("log-original")).unwrap();
+        std::fs::create_dir(parent.join("other")).unwrap();
+        set_mode(&parent.join("other"), 0o755);
+        std::fs::rename(parent.join("other"), &layout.logs).unwrap();
+
+        let swapped = PinnedDirectory::open(&layout.logs).unwrap().unwrap();
+        let error = require_recorded_log_root(&service, &swapped, layout.owner).unwrap_err();
+        assert_eq!(refusal(&error).path, layout.logs, "{error:#}");
+        assert!(
+            refusal(&error).found.contains("not the one setup recorded"),
+            "{error:#}"
+        );
+        assert!(refusal(&error).remedy.contains("remove this directory"));
+
+        let error = retire_in(layout, "ryeos-swapped", &expected, &never_stop).unwrap_err();
+        assert!(refusal(&error).found.contains("not the one"), "{error:#}");
+        assert!(
+            fixture.service("ryeos-swapped").exists(),
+            "a refused retirement removes nothing"
+        );
     }
 
     /// Under an admitted group-writable parent, a look-alike log root planted
@@ -1770,6 +1925,6 @@ mod tests {
     fn integration_contract_records_the_adapter_logger_generation() {
         let manager: serde_json::Value = serde_json::from_slice(&manager_bytes().unwrap()).unwrap();
         assert_eq!(manager["schema_version"], RUNIT_INTEGRATION_VERSION);
-        assert_eq!(RUNIT_INTEGRATION_VERSION, 3);
+        assert_eq!(RUNIT_INTEGRATION_VERSION, 4);
     }
 }
