@@ -30,6 +30,23 @@ on:
         description: Node profile each node is initialised with
         type: string
         default: standard
+      bind_host:
+        description: Host part of every node's bind (node-up refuses any that is not loopback)
+        type: string
+        default: 127.0.0.1
+      hold_first_bind:
+        description: Hold the first node's bind with another listener before it comes up (shows the bind refusal)
+        type: boolean
+        default: false
+
+# The inputs, read in one place: every step uses these.
+env:
+  NODE_PROOF_PROOF: ${{ inputs.proof }}
+  NODE_PROOF_BUNDLE_SET: ${{ inputs.bundle_set }}
+  NODE_PROOF_COUNT: ${{ inputs.nodes }}
+  NODE_PROOF_PROFILE: ${{ inputs.profile }}
+  NODE_PROOF_BIND_HOST: ${{ inputs.bind_host }}
+  NODE_PROOF_HOLD_FIRST_BIND: ${{ inputs.hold_first_bind }}
 
 permissions:
   contents: read
@@ -51,8 +68,8 @@ jobs:
 
       - name: Validate the proof name and profile
         env:
-          PROOF: ${{ inputs.proof }}
-          PROFILE: ${{ inputs.profile }}
+          PROOF: ${{ env.NODE_PROOF_PROOF }}
+          PROFILE: ${{ env.NODE_PROOF_PROFILE }}
         run: |
           [[ "$PROOF" =~ ^[a-z0-9-]+$ ]] || { echo "::error::proof must match ^[a-z0-9-]+$"; exit 1; }
           [[ "$PROFILE" =~ ^[a-z0-9-]+$ ]] || { echo "::error::profile must match ^[a-z0-9-]+$"; exit 1; }
@@ -89,7 +106,7 @@ jobs:
         with:
           bundles-changed: "true"
           github-token: ${{ github.token }}
-          bundle-set: ${{ inputs.bundle_set }}
+          bundle-set: ${{ env.NODE_PROOF_BUNDLE_SET }}
 
       - name: Build the standard distribution's binaries
         # One cargo invocation per package with its own unqualified features,
@@ -104,8 +121,10 @@ jobs:
 
       - name: Bring the nodes up
         env:
-          NODES: ${{ inputs.nodes }}
-          PROFILE: ${{ inputs.profile }}
+          NODES: ${{ env.NODE_PROOF_COUNT }}
+          PROFILE: ${{ env.NODE_PROOF_PROFILE }}
+          BIND_HOST: ${{ env.NODE_PROOF_BIND_HOST }}
+          HOLD_FIRST_BIND: ${{ env.NODE_PROOF_HOLD_FIRST_BIND }}
         run: |
           # App roots live under TMPDIR, the loop volume prepare-runner.sh
           # mounts: a node refuses an app root on the root disk.
@@ -114,8 +133,14 @@ jobs:
           install -d -m 0755 "$RUNNER_TEMP/node-proof-logs"
           echo "NODE_PROOF_NODES=$NODES" >> "$GITHUB_ENV"
           echo "NODE_PROOF_RYEOS=$PWD/target/debug/ryeos" >> "$GITHUB_ENV"
+          if [[ "$HOLD_FIRST_BIND" == true ]]; then
+            # Another listener on the first node's port before it comes up:
+            # node-up must stop with the bind refusal, not start a node.
+            python3 -c 'import socket,time; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind((__import__("sys").argv[1], 7471)); s.listen(); time.sleep(3600)' "$BIND_HOST" &
+            sleep 2
+          fi
           for n in $(seq 1 "$NODES"); do
-            bind="127.0.0.1:$((7470 + n))"
+            bind="$BIND_HOST:$((7470 + n))"
             install -d -m 0700 "$root/$n"
             line="$(./.ryeos/tools/ryeos/development/node-proof/lib/node-up.sh \
               --name "node-$n" \
@@ -139,7 +164,7 @@ jobs:
 
       - name: Run the proof
         env:
-          PROOF: ${{ inputs.proof }}
+          PROOF: ${{ env.NODE_PROOF_PROOF }}
         run: |
           set -o pipefail
           ./.ryeos/tools/ryeos/development/node-proof/proofs/"$PROOF".sh 2>&1 \
