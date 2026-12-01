@@ -191,7 +191,11 @@ async fn ryeos_admin_lists_reject_unknown_session_ids() {
     )
     .await
     .expect("an empty answer, not an error");
-    assert_eq!(threads["rows"], json!([]), "a session principal reads no thread");
+    assert_eq!(
+        threads["rows"],
+        json!([]),
+        "a session principal reads no thread"
+    );
     assert!(threads["page"]["next_cursor"].is_null());
 
     #[cfg(feature = "scheduling")]
