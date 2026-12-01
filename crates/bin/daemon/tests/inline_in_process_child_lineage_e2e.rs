@@ -317,6 +317,10 @@ async fn the_execution_tree_of_a_graph_with_an_inline_child_proves_its_edges() {
         1,
         "the tree shows the graph thread and its one inline child: {tree:#?}"
     );
+    assert_eq!(
+        edges[0].relation, "spawned",
+        "the parent signed child_thread_spawned for the inline child, so its edge is spawned"
+    );
     store
         .verify_execution_tree_edges(&edges)
         .unwrap_or_else(|error| {

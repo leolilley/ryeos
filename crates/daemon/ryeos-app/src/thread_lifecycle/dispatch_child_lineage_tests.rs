@@ -167,6 +167,67 @@ fn child_without_an_action_intent_is_owed_no_event() {
 }
 
 #[test]
+fn a_child_with_an_upstream_and_no_action_intent_is_refused() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let (_owner, state) = crate::state::test_support::build(root.path()).expect("compose");
+    let store = &state.state_store;
+    store
+        .create_thread_for_test(&thread_record("T-parent"))
+        .unwrap();
+    store.mark_thread_running("T-parent", None).unwrap();
+    let mut member = thread_record("T-member");
+    member.chain_root_id = "T-parent".to_string();
+    member.upstream_thread_id = Some("T-parent".to_string());
+    store.create_thread_for_test(&member).unwrap();
+
+    let error = state
+        .threads
+        .record_dispatch_child_lineage("T-member")
+        .expect_err("an upstream child with no intent has no event to prove it");
+    assert!(
+        error.to_string().contains(CHILD_LINEAGE_UNRECORDABLE),
+        "{error:#}"
+    );
+    assert!(
+        state
+            .threads
+            .require_dispatch_child_lineage("T-member")
+            .is_err(),
+        "the birth that requires the lineage is refused"
+    );
+    assert!(spawned_events(&state, "T-parent").is_empty());
+}
+
+#[test]
+fn a_tree_edge_with_no_signed_parent_event_is_refused_whatever_it_claims() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let (_owner, state) = crate::state::test_support::build(root.path()).expect("compose");
+    let store = &state.state_store;
+    store
+        .create_thread_for_test(&thread_record("T-parent"))
+        .unwrap();
+    store.mark_thread_running("T-parent", None).unwrap();
+    let mut member = thread_record("T-member");
+    member.chain_root_id = "T-parent".to_string();
+    member.upstream_thread_id = Some("T-parent".to_string());
+    store.create_thread_for_test(&member).unwrap();
+
+    for relation in ["continued", "spawned", "follow"] {
+        let edge = crate::state_store::ExecutionTreeEdgeCandidate {
+            parent_thread_id: "T-parent".to_string(),
+            parent_chain_root_id: "T-parent".to_string(),
+            child_thread_id: "T-member".to_string(),
+            child_chain_root_id: "T-parent".to_string(),
+            relation: relation.to_string(),
+        };
+        assert!(
+            store.verify_execution_tree_edges(&[edge]).is_err(),
+            "an event-less {relation} edge must be refused"
+        );
+    }
+}
+
+#[test]
 fn parent_settling_before_the_append_writes_nothing_and_requires_fails_closed() {
     let root = tempfile::tempdir().expect("tempdir");
     let (_owner, state) = crate::state::test_support::build(root.path()).expect("compose");

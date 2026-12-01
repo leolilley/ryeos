@@ -765,10 +765,20 @@ impl StateStore {
             {
                 bail!("execution tree edge identity contradicts signed snapshots");
             }
-            let continued = child.upstream_thread_id.as_deref()
-                == Some(edge.parent_thread_id.as_str())
-                && edge.parent_chain_root_id == edge.child_chain_root_id;
-            if (edge.relation == "continued") != continued {
+            // The relation is never inferred from the child's lineage; the
+            // parent's signed event below decides it. Here the child's signed
+            // lineage must only be consistent with the claimed relation: a
+            // successor or an inline child is in the parent's chain with the
+            // parent as upstream, and a cross-chain child is a fresh root.
+            let same_chain = edge.parent_chain_root_id == edge.child_chain_root_id;
+            let upstream_is_parent =
+                child.upstream_thread_id.as_deref() == Some(edge.parent_thread_id.as_str());
+            let consistent = match edge.relation.as_str() {
+                "continued" => same_chain && upstream_is_parent,
+                _ if same_chain => upstream_is_parent,
+                _ => child.upstream_thread_id.is_none(),
+            };
+            if !consistent {
                 bail!("execution tree edge relation contradicts signed child lineage");
             }
             let matching = by_parent
