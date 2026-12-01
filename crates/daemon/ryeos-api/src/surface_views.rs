@@ -63,7 +63,8 @@ pub struct UiItemOrigin {
 }
 
 impl UiItemOrigin {
-    fn of(node: &ResolutionProvenanceNode) -> Self {
+    /// The origin of one member of an engine resolution.
+    pub fn of(node: &ResolutionProvenanceNode) -> Self {
         Self {
             source_root: node.source_root.clone(),
             signer_fingerprint: node.signer_fingerprint.clone(),

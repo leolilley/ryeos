@@ -169,6 +169,11 @@ pub struct CompiledUiBinding {
     /// installed.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub project_source_ceiling_digest: String,
+    /// The publisher fingerprints whose UI held node authority when this
+    /// binding was compiled: the node policy's listed first-party publishers
+    /// whose signer was then active.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub node_ui_publishers: BTreeSet<String>,
 }
 
 /// Digest of a project-authoring source list, independent of its order.
@@ -235,6 +240,13 @@ pub struct BindingCompileContext<'a> {
     pub project_source_ceiling: &'a [String],
     /// The node's signed seat read policy.
     pub seat_reads: &'a ReadDisclosurePolicy,
+    /// Fingerprints whose UI keeps node authority: the node policy's listed
+    /// first-party publishers whose signer is active now. Judged at every
+    /// compile, never carried over from an install.
+    pub node_ui_publishers: &'a BTreeSet<String>,
+    /// Node-signed read services a program's UI may bind beyond its own
+    /// bundle's services.
+    pub program_source_ceiling: &'a [String],
 }
 
 /// Name of the refusal for a source a project-authored item binds outside
@@ -246,6 +258,12 @@ pub const REFUSAL_PROJECT_EXECUTING_AFFORDANCE: &str = "project_authored_executi
 /// Name of the refusal for an input route on a project-authored surface.
 pub const REFUSAL_PROJECT_SURFACE_ROUTE: &str = "project_authored_surface_route";
 /// Name of the refusal for a target outside the composing surface's lane.
+/// A program-tier owner binding a source that is neither its own bundle's
+/// service nor on the node's program read list.
+pub const REFUSAL_PROGRAM_SOURCE_OUTSIDE_CEILING: &str = "program_source_outside_ceiling";
+/// A program-tier owner's executing affordance or route, before the visitor
+/// has consented to that program on this node.
+pub const REFUSAL_PROGRAM_ACT_WITHOUT_CONSENT: &str = "program_act_without_consent";
 /// A `select_view_set` affordance naming a view set that is not one of the
 /// Surface's sets from the affordance's own bundle.
 pub const REFUSAL_VIEW_SET_TARGET_NOT_OWN: &str = "view_set_target_not_own";
@@ -286,11 +304,17 @@ impl std::error::Error for UiTargetRefusal {}
 
 /// Who authored a surface or view, as far as binding authority goes. Read
 /// from the engine's weakest-link trust class over the item's extends chain,
-/// so one project-space member makes the whole item project-authored.
+/// so one project-space member makes the whole item project-authored, and
+/// from the signers of its members, so one member from a publisher the node
+/// does not list makes the whole item a program's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Authority {
-    /// Every member is a verified bundle item.
+    /// Every member is a verified bundle item signed by a publisher the
+    /// node's policy lists, whose signer is active.
     Node,
+    /// Every member is a verified bundle item, and at least one is not signed
+    /// by a listed active publisher: a program's UI.
+    Program,
     /// A project-space member signed by a signer pinned for that project.
     Project,
     /// Unsigned, or signed by a signer the node does not trust.
@@ -298,13 +322,23 @@ enum Authority {
 }
 
 impl Authority {
-    fn of(identity: &EffectiveUiItemIdentity) -> Self {
+    fn of(identity: &EffectiveUiItemIdentity, node_ui_publishers: &BTreeSet<String>) -> Self {
         use ryeos_engine::resolution::TrustClass;
         if !identity.is_trusted() {
             return Self::Untrusted;
         }
         match identity.effective_trust_class {
-            TrustClass::TrustedBundle => Self::Node,
+            TrustClass::TrustedBundle
+                if identity.origins.iter().all(|origin| {
+                    origin
+                        .signer_fingerprint
+                        .as_ref()
+                        .is_some_and(|fingerprint| node_ui_publishers.contains(fingerprint))
+                }) =>
+            {
+                Self::Node
+            }
+            TrustClass::TrustedBundle => Self::Program,
             _ => Self::Project,
         }
     }
@@ -315,14 +349,48 @@ impl Authority {
         match (self, surface) {
             (Self::Untrusted, _) | (_, Self::Untrusted) => Self::Untrusted,
             (Self::Project, _) | (_, Self::Project) => Self::Project,
+            (Self::Program, _) | (_, Self::Program) => Self::Program,
             (Self::Node, Self::Node) => Self::Node,
         }
     }
 }
 
+/// The bundle a UI item's root member came from, when it came from one.
+fn root_bundle(identity: &EffectiveUiItemIdentity) -> Option<&str> {
+    match identity.origins.first().map(|origin| &origin.source_root) {
+        Some(ItemSourceRoot::Bundle { name }) => Some(name),
+        _ => None,
+    }
+}
+
+/// The bundle whose services a program-tier owner may read and act through:
+/// the view's own bundle under a node Surface, the Surface's bundle for a
+/// node view inside a program Surface, and, for a program view inside a
+/// program Surface, their bundle only when it is the same one.
+fn program_bundle(
+    view: &EffectiveUiItemIdentity,
+    view_authority: Authority,
+    surface: &EffectiveUiItemIdentity,
+    surface_authority: Authority,
+) -> Option<String> {
+    let bundle = match (view_authority, surface_authority) {
+        (Authority::Program, Authority::Program) => {
+            Some(root_bundle(view)?).filter(|bundle| Some(*bundle) == root_bundle(surface))
+        }
+        (Authority::Program, _) => root_bundle(view),
+        (_, Authority::Program) => root_bundle(surface),
+        _ => None,
+    };
+    bundle.map(str::to_owned)
+}
+
 /// The grant one owner (the surface, or one view) compiles under.
 struct OwnerGrant<'a> {
     authority: Authority,
+    /// For a program-tier owner, the bundle whose services it may read and
+    /// act through; `None` leaves it the node's program read list only.
+    program_bundle: Option<String>,
+    program_source_ceiling: &'a [String],
     /// Authored ids of the Surface's view sets this owner may switch to.
     view_set_targets: BTreeSet<String>,
     source_ceiling: &'a [String],
@@ -348,6 +416,13 @@ impl OwnerGrant<'_> {
         .map(|refusal| refusal.to_string())
     }
 
+    /// Whether `target` is a service the program's own bundle ships.
+    fn is_program_bundle_service(&self, target: &CompiledUiTarget) -> bool {
+        self.program_bundle
+            .as_deref()
+            .is_some_and(|bundle| root_bundle(&target.identity) == Some(bundle))
+    }
+
     /// Why a resolved read target is not admitted as a source, or `None`.
     fn source_refusal(&self, target: &CompiledUiTarget, untrusted_reason: &str) -> Option<String> {
         if self.authority == Authority::Untrusted {
@@ -355,6 +430,15 @@ impl OwnerGrant<'_> {
         }
         if !target.source_safe {
             return Some("source target is not declared read-only".to_string());
+        }
+        if self.authority == Authority::Program
+            && !lane_allows(self.program_source_ceiling, target)
+            && !self.is_program_bundle_service(target)
+        {
+            return Some(format!(
+                "{REFUSAL_PROGRAM_SOURCE_OUTSIDE_CEILING}: a program's view may bind only its own bundle's services and the read services the node lists for programs; `{}` is neither",
+                target.identity.canonical_ref
+            ));
         }
         if self.authority == Authority::Project && !lane_allows(self.project_source_ceiling, target)
         {
@@ -465,7 +549,8 @@ impl SessionCompiledUiBinding {
                 .as_object()
                 .context("effective surface views mapping is not an object")?,
         };
-        let surface_authority = Authority::of(&context.identities.surface);
+        let surface_authority =
+            Authority::of(&context.identities.surface, context.node_ui_publishers);
         let mut attenuated = Vec::new();
         // A view set carries arrangement only, so no authority depends on
         // it; the daemon embeds a set only when it resolved, verified and
@@ -485,7 +570,7 @@ impl SessionCompiledUiBinding {
         // only narrow, and one it omits is the node's list for sources and
         // nothing for affordances.
         let (source_ceiling, affordance_ceiling) = match surface_authority {
-            Authority::Node => (
+            Authority::Node | Authority::Program => (
                 capability_lane(effective_surface, "sources")?,
                 capability_lane(effective_surface, "affordances")?,
             ),
@@ -495,8 +580,12 @@ impl SessionCompiledUiBinding {
                 optional_capability_lane(effective_surface, "affordances")?.unwrap_or_default(),
             ),
         };
-        let grant_for = |authority: Authority, owner: &EffectiveUiItemIdentity| OwnerGrant {
+        let grant_for = |authority: Authority,
+                         program_bundle: Option<String>,
+                         owner: &EffectiveUiItemIdentity| OwnerGrant {
             authority,
+            program_bundle,
+            program_source_ceiling: context.program_source_ceiling,
             view_set_targets: own_view_sets(&context.identities, owner),
             source_ceiling: &source_ceiling,
             affordance_ceiling: &affordance_ceiling,
@@ -505,7 +594,13 @@ impl SessionCompiledUiBinding {
             has_project: context.project_root.is_some(),
             seat_reads: context.seat_reads,
         };
-        let surface_grant = grant_for(surface_authority, &context.identities.surface);
+        let surface_grant = grant_for(
+            surface_authority,
+            (surface_authority == Authority::Program)
+                .then(|| root_bundle(&context.identities.surface).map(str::to_owned))
+                .flatten(),
+            &context.identities.surface,
+        );
 
         let mut sources = BTreeMap::new();
         let mut affordances = BTreeMap::new();
@@ -548,7 +643,22 @@ impl SessionCompiledUiBinding {
             // canonical ref remains inside `identity`; substituting it here
             // would break aliases and let two declared aliases collide.
             let coordinate_view_ref = declared_view_ref.clone();
-            let view_grant = grant_for(Authority::of(identity).under(surface_authority), identity);
+            let view_authority = Authority::of(identity, context.node_ui_publishers);
+            let authority = view_authority.under(surface_authority);
+            let view_grant = grant_for(
+                authority,
+                (authority == Authority::Program)
+                    .then(|| {
+                        program_bundle(
+                            identity,
+                            view_authority,
+                            &context.identities.surface,
+                            surface_authority,
+                        )
+                    })
+                    .flatten(),
+                identity,
+            );
             if view_grant.authority == Authority::Node {
                 compile_art(
                     view.get("picture"),
@@ -559,7 +669,7 @@ impl SessionCompiledUiBinding {
             } else if view.contains_key("picture") {
                 attenuated.push(AttenuatedUiBinding {
                     coordinate: format!("{coordinate_view_ref}/picture"),
-                    reason: "a project-authored view names no art".to_string(),
+                    reason: "a view without node authority names no art".to_string(),
                 });
             }
             let dynamic_parameters = view
@@ -672,12 +782,14 @@ impl SessionCompiledUiBinding {
             &mut resolve_target,
             &mut attenuated,
         );
-        let shaped_by_project_ceiling = surface_authority != Authority::Node
+        let project_shaped =
+            |authority: Authority| matches!(authority, Authority::Project | Authority::Untrusted);
+        let shaped_by_project_ceiling = project_shaped(surface_authority)
             || context.identities.views.values().any(|view| {
                 matches!(
                     view,
                     EmbeddedViewIdentity::Resolved { identity }
-                        if Authority::of(identity) != Authority::Node
+                        if project_shaped(Authority::of(identity, context.node_ui_publishers))
                 )
             });
         let project_source_ceiling_digest = if shaped_by_project_ceiling {
@@ -687,6 +799,7 @@ impl SessionCompiledUiBinding {
         };
         let binding = CompiledUiBinding {
             project_source_ceiling_digest,
+            node_ui_publishers: context.node_ui_publishers.clone(),
             contract_revision: context.contract_revision.to_string(),
             principal_id: context.principal_id.to_string(),
             signer_project: context.signer_project.clone(),
@@ -745,7 +858,8 @@ impl SessionCompiledUiBinding {
                 .affordances
                 .get(&self.binding.surface.canonical_ref),
         );
-        if Authority::of(&self.binding.surface) != Authority::Node {
+        if Authority::of(&self.binding.surface, &self.binding.node_ui_publishers) != Authority::Node
+        {
             clamp_surface_chrome(surface_fields);
         } else if let Some(chip) = surface_fields
             .get_mut("chip")
@@ -785,8 +899,10 @@ impl SessionCompiledUiBinding {
                     Some(EmbeddedViewIdentity::Resolved { identity }) => Some(identity),
                     Some(EmbeddedViewIdentity::Degraded { .. }) | None => None,
                 };
+                let publishers = &self.binding.node_ui_publishers;
                 let node_view = identity.is_some_and(|identity| {
-                    Authority::of(identity).under(Authority::of(&self.binding.surface))
+                    Authority::of(identity, publishers)
+                        .under(Authority::of(&self.binding.surface, publishers))
                         == Authority::Node
                 });
                 if node_view {
@@ -1066,6 +1182,15 @@ fn compile_surface_route(
     let coordinate = "surface_route".to_string();
     match grant.authority {
         Authority::Node => {}
+        Authority::Program => {
+            attenuated.push(AttenuatedUiBinding {
+                coordinate,
+                reason: format!(
+                    "{REFUSAL_PROGRAM_ACT_WITHOUT_CONSENT}: a program's input route acts, and acting needs the visitor's consent to the program"
+                ),
+            });
+            return None;
+        }
         Authority::Project => {
             attenuated.push(AttenuatedUiBinding {
                 coordinate,
@@ -1310,6 +1435,16 @@ fn compile_affordances(
             // Its executing affordance is refused by name before the target
             // is resolved, whatever the target is, and the rest of the item
             // still compiles, as for any other entry outside its grant.
+            // A program acts only through its own bundle's services, and only
+            // after the visitor consents to it on this node.
+            Some("rye") if grant.authority == Authority::Program => {
+                attenuated.push(AttenuatedUiBinding {
+                    coordinate,
+                    reason: format!(
+                        "{REFUSAL_PROGRAM_ACT_WITHOUT_CONSENT}: a program's executing affordance needs the visitor's consent to the program"
+                    ),
+                });
+            }
             Some("rye") if grant.authority == Authority::Project => {
                 attenuated.push(AttenuatedUiBinding {
                     coordinate,
@@ -1452,8 +1587,10 @@ fn mark_authorship(
     retained: Option<&BTreeMap<String, CompiledUiSource>>,
 ) {
     let key = ryeos_api::surface_views::AUTHORSHIP_KEY;
-    let Some(identity) = identity.filter(|identity| Authority::of(identity) != Authority::Node)
-    else {
+    let Some(identity) = identity.filter(|identity| {
+        !identity.is_trusted()
+            || identity.effective_trust_class != ryeos_engine::resolution::TrustClass::TrustedBundle
+    }) else {
         fields.remove(key);
         return;
     };
@@ -1483,6 +1620,10 @@ fn mark_authorship(
 mod tests {
     use super::*;
     use ryeos_engine::resolution::{EffectiveDefinitionDigest, TrustClass};
+
+    /// No listed publisher. Test identities carry no origins, so their
+    /// bundle items keep node authority under it.
+    const NO_PUBLISHERS: &BTreeSet<String> = &BTreeSet::new();
 
     #[test]
     fn result_effect_vocabulary_is_the_three_declared_effects() {
@@ -1554,6 +1695,8 @@ mod tests {
                 node_policy_generation_digest: "policy:test",
                 project_source_ceiling: &[],
                 seat_reads: test_seat_reads(),
+                node_ui_publishers: NO_PUBLISHERS,
+                program_source_ceiling: &[],
                 identities: EmbeddedSurfaceIdentity {
                     view_sets: Default::default(),
                     request_engine_generation_identity: "engine:test".into(),
@@ -1664,6 +1807,8 @@ mod tests {
                 node_policy_generation_digest: "policy:test",
                 project_source_ceiling: &[],
                 seat_reads: test_seat_reads(),
+                node_ui_publishers: NO_PUBLISHERS,
+                program_source_ceiling: &[],
                 identities: EmbeddedSurfaceIdentity {
                     request_engine_generation_identity: "engine:test".into(),
                     surface: shipped_by("surface:prog/root", 'a', "prog"),
@@ -1717,6 +1862,238 @@ mod tests {
         }
     }
 
+    const LISTED: &str = "1111111111111111111111111111111111111111111111111111111111111111";
+    const UNLISTED: &str = "2222222222222222222222222222222222222222222222222222222222222222";
+
+    /// One chain member from `bundle`, verified under `signer`.
+    fn member(bundle: &str, signer: &str) -> ryeos_api::surface_views::UiItemOrigin {
+        ryeos_api::surface_views::UiItemOrigin {
+            source_root: ItemSourceRoot::Bundle {
+                name: bundle.to_string(),
+            },
+            signer_fingerprint: Some(signer.to_string()),
+        }
+    }
+
+    fn with_origins(
+        item_ref: &str,
+        byte: char,
+        origins: Vec<ryeos_api::surface_views::UiItemOrigin>,
+    ) -> EffectiveUiItemIdentity {
+        EffectiveUiItemIdentity {
+            origins,
+            ..identity(item_ref, byte)
+        }
+    }
+
+    fn tier_seat_reads() -> &'static ReadDisclosurePolicy {
+        static POLICY: std::sync::LazyLock<ReadDisclosurePolicy> = std::sync::LazyLock::new(|| {
+            serde_json::from_value(serde_json::json!({
+                "schema": 1,
+                "reads": [
+                    {"target": "service:prog/read"},
+                    {"target": "service:ryeos/read"},
+                    {"target": "service:listed/read"}
+                ]
+            }))
+            .expect("tier seat reads")
+        });
+        &POLICY
+    }
+
+    const SCENE: &str = "view:prog/scene";
+
+    /// A Surface binding one view that reads its own bundle's service, a
+    /// service on the program read list and another bundle's service, and
+    /// acts through its own bundle's service. `prog/*` targets ship in
+    /// bundle `prog`; the others ship in `ryeos-ui`.
+    fn compile_tiers(
+        surface: EffectiveUiItemIdentity,
+        view: EffectiveUiItemIdentity,
+        publishers: &BTreeSet<String>,
+    ) -> SessionCompiledUiBinding {
+        let body = serde_json::json!({
+            "capabilities": {
+                "sources": ["ryeos.execute.service.*"],
+                "affordances": ["ryeos.execute.service.*"]
+            },
+            "views": {SCENE: {
+                "widget": "rows",
+                "sources": {
+                    "default": {"ref": "service:prog/read", "params": {}},
+                    "listed": {"ref": "service:listed/read", "params": {}},
+                    "foreign": {"ref": "service:ryeos/read", "params": {}}
+                },
+                "affordances": [
+                    {"id": "act", "invoke": {"plane": "rye", "ref": "service:prog/write", "args": {}}}
+                ]
+            }}
+        });
+        SessionCompiledUiBinding::compile(
+            BindingCompileContext {
+                contract_revision: "test.v1",
+                principal_id: "principal:test",
+                signer_project: &ryeos_engine::trust::NO_PROJECT,
+                caller_scopes: &[],
+                project_root: Some("/project"),
+                node_policy_generation_digest: "policy:test",
+                project_source_ceiling: &[],
+                seat_reads: tier_seat_reads(),
+                node_ui_publishers: publishers,
+                program_source_ceiling: &["ryeos.execute.service.listed/read".to_string()],
+                identities: EmbeddedSurfaceIdentity {
+                    request_engine_generation_identity: "engine:test".into(),
+                    surface,
+                    views: BTreeMap::from([(
+                        SCENE.into(),
+                        EmbeddedViewIdentity::Resolved { identity: view },
+                    )]),
+                    view_sets: BTreeMap::new(),
+                    view_set_ids: BTreeMap::new(),
+                },
+            },
+            &body,
+            |item_ref| {
+                let bundle = if item_ref.starts_with("service:prog/") {
+                    "prog"
+                } else {
+                    "ryeos-ui"
+                };
+                Ok(CompiledUiTarget {
+                    identity: with_origins(item_ref, 'e', vec![member(bundle, LISTED)]),
+                    required_caps: Vec::new(),
+                    source_safe: item_ref.ends_with("/read"),
+                    dispatch_class: CompiledUiDispatchClass::Verified,
+                    result_effect: None,
+                    parameter_schema: BTreeMap::new(),
+                })
+            },
+        )
+        .unwrap()
+    }
+
+    fn listed() -> BTreeSet<String> {
+        BTreeSet::from([LISTED.to_string()])
+    }
+
+    fn reason_for<'a>(compiled: &'a SessionCompiledUiBinding, coordinate: &str) -> Option<&'a str> {
+        compiled
+            .binding
+            .attenuated
+            .iter()
+            .find(|entry| entry.coordinate == coordinate)
+            .map(|entry| entry.reason.as_str())
+    }
+
+    /// The view compiled at node authority: every source and the affordance
+    /// are retained.
+    fn assert_node_tier(compiled: &SessionCompiledUiBinding) {
+        let sources = &compiled.binding.sources[SCENE];
+        for channel in ["default", "listed", "foreign"] {
+            assert!(sources.contains_key(channel), "node tier keeps {channel}");
+        }
+        assert!(compiled.binding.affordances[SCENE].contains_key("act"));
+    }
+
+    /// The view compiled at the program tier of bundle `prog`: its own and
+    /// the listed read are retained, another bundle's read is refused by
+    /// name, and acting is refused until consent.
+    fn assert_program_tier(compiled: &SessionCompiledUiBinding) {
+        let sources = &compiled.binding.sources[SCENE];
+        assert!(sources.contains_key("default"), "own bundle's read");
+        assert!(sources.contains_key("listed"), "program read list");
+        assert!(!sources.contains_key("foreign"));
+        assert!(
+            reason_for(compiled, &format!("source:{SCENE}:foreign"))
+                .is_some_and(|reason| reason.starts_with(REFUSAL_PROGRAM_SOURCE_OUTSIDE_CEILING)),
+            "{:?}",
+            compiled.binding.attenuated
+        );
+        assert!(
+            !compiled
+                .binding
+                .affordances
+                .get(SCENE)
+                .is_some_and(|items| items.contains_key("act"))
+        );
+        assert!(
+            reason_for(compiled, &format!("affordance:{SCENE}:act"))
+                .is_some_and(|reason| reason.starts_with(REFUSAL_PROGRAM_ACT_WITHOUT_CONSENT)),
+            "{:?}",
+            compiled.binding.attenuated
+        );
+    }
+
+    fn node_surface() -> EffectiveUiItemIdentity {
+        with_origins("surface:ryeos/home", 'a', vec![member("ryeos-ui", LISTED)])
+    }
+
+    #[test]
+    fn ui_signed_by_a_listed_active_publisher_keeps_node_authority() {
+        let compiled = compile_tiers(
+            node_surface(),
+            with_origins(SCENE, 'b', vec![member("prog", LISTED)]),
+            &listed(),
+        );
+        assert_node_tier(&compiled);
+        assert_eq!(compiled.binding.node_ui_publishers, listed());
+    }
+
+    #[test]
+    fn a_third_party_view_in_a_first_party_surface_gets_the_program_tier() {
+        assert_program_tier(&compile_tiers(
+            node_surface(),
+            with_origins(SCENE, 'b', vec![member("prog", UNLISTED)]),
+            &listed(),
+        ));
+    }
+
+    #[test]
+    fn an_empty_publisher_list_gives_no_ui_node_authority() {
+        assert_program_tier(&compile_tiers(
+            with_origins("surface:ryeos/home", 'a', vec![member("prog", LISTED)]),
+            with_origins(SCENE, 'b', vec![member("prog", LISTED)]),
+            &BTreeSet::new(),
+        ));
+    }
+
+    #[test]
+    fn one_unlisted_member_of_the_chain_makes_the_view_a_program() {
+        assert_program_tier(&compile_tiers(
+            node_surface(),
+            with_origins(
+                SCENE,
+                'b',
+                vec![member("prog", LISTED), member("prog", UNLISTED)],
+            ),
+            &listed(),
+        ));
+    }
+
+    #[test]
+    fn a_program_surface_caps_a_first_party_view_to_its_own_program_tier() {
+        // The view itself would keep node authority; the program Surface
+        // composing it caps it at the Surface's bundle.
+        assert_program_tier(&compile_tiers(
+            with_origins("surface:prog/root", 'a', vec![member("prog", UNLISTED)]),
+            with_origins(SCENE, 'b', vec![member("ryeos-ui", LISTED)]),
+            &listed(),
+        ));
+    }
+
+    #[test]
+    fn a_program_view_in_another_programs_surface_has_no_own_bundle() {
+        let compiled = compile_tiers(
+            with_origins("surface:other/root", 'a', vec![member("other", UNLISTED)]),
+            with_origins(SCENE, 'b', vec![member("prog", UNLISTED)]),
+            &listed(),
+        );
+        let sources = &compiled.binding.sources[SCENE];
+        assert!(sources.contains_key("listed"), "program read list only");
+        assert!(!sources.contains_key("default"));
+        assert!(!sources.contains_key("foreign"));
+    }
+
     #[test]
     fn each_distinct_target_is_resolved_once_with_the_same_binding() {
         let view_ref = "view:test/input";
@@ -1730,6 +2107,8 @@ mod tests {
             node_policy_generation_digest: "policy:test",
             project_source_ceiling: &[],
             seat_reads: test_seat_reads(),
+            node_ui_publishers: NO_PUBLISHERS,
+            program_source_ceiling: &[],
             identities: EmbeddedSurfaceIdentity {
                 view_sets: Default::default(),
                 request_engine_generation_identity: "engine:test".into(),
@@ -1845,6 +2224,8 @@ mod tests {
                 node_policy_generation_digest: "policy:test",
                 project_source_ceiling: &[],
                 seat_reads: test_seat_reads(),
+                node_ui_publishers: NO_PUBLISHERS,
+                program_source_ceiling: &[],
                 identities: EmbeddedSurfaceIdentity {
                     view_sets: Default::default(),
                     request_engine_generation_identity: "engine:test".into(),
@@ -1927,6 +2308,8 @@ mod tests {
                 node_policy_generation_digest: "policy:test",
                 project_source_ceiling: &[],
                 seat_reads: test_seat_reads(),
+                node_ui_publishers: NO_PUBLISHERS,
+                program_source_ceiling: &[],
                 identities: EmbeddedSurfaceIdentity {
                     view_sets: Default::default(),
                     request_engine_generation_identity: "engine:test".into(),
@@ -2081,6 +2464,8 @@ mod tests {
                 node_policy_generation_digest: "policy:test",
                 project_source_ceiling,
                 seat_reads: test_seat_reads(),
+                node_ui_publishers: NO_PUBLISHERS,
+                program_source_ceiling: &[],
                 identities: EmbeddedSurfaceIdentity {
                     view_sets: Default::default(),
                     request_engine_generation_identity: "engine:test".into(),
@@ -2706,6 +3091,8 @@ mod tests {
                 node_policy_generation_digest: "policy:test",
                 project_source_ceiling: &[],
                 seat_reads: test_seat_reads(),
+                node_ui_publishers: NO_PUBLISHERS,
+                program_source_ceiling: &[],
                 identities: EmbeddedSurfaceIdentity {
                     view_sets: Default::default(),
                     request_engine_generation_identity: "engine:test".into(),
@@ -2938,6 +3325,8 @@ mod tests {
                 node_policy_generation_digest: "policy:test",
                 project_source_ceiling: &[],
                 seat_reads: test_seat_reads(),
+                node_ui_publishers: NO_PUBLISHERS,
+                program_source_ceiling: &[],
                 identities: EmbeddedSurfaceIdentity {
                     view_sets: Default::default(),
                     request_engine_generation_identity: "engine:test".into(),
@@ -3232,6 +3621,8 @@ mod tests {
                 node_policy_generation_digest: "policy:test",
                 project_source_ceiling: &[],
                 seat_reads: test_seat_reads(),
+                node_ui_publishers: NO_PUBLISHERS,
+                program_source_ceiling: &[],
                 identities: EmbeddedSurfaceIdentity {
                     view_sets,
                     request_engine_generation_identity: "engine:test".into(),
@@ -3342,6 +3733,8 @@ mod tests {
                 node_policy_generation_digest: "policy:test",
                 project_source_ceiling: &[],
                 seat_reads: policy,
+                node_ui_publishers: NO_PUBLISHERS,
+                program_source_ceiling: &[],
                 identities: EmbeddedSurfaceIdentity {
                     view_sets: Default::default(),
                     request_engine_generation_identity: "engine:test".into(),

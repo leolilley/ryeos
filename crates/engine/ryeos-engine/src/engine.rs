@@ -1062,6 +1062,11 @@ impl CheckedEngineGeneration<'_> {
         self.engine.signer_label(fingerprint)
     }
 
+    /// See [`Engine::signer_is_active`].
+    pub fn signer_is_active(&self, fingerprint: &str) -> bool {
+        self.engine.signer_is_active(fingerprint)
+    }
+
     /// See [`Engine::installed_bundle_config_ids`].
     pub fn installed_bundle_config_ids(&self, prefix: &str) -> Result<Vec<String>, EngineError> {
         self.engine.installed_bundle_config_ids(prefix)
@@ -1652,6 +1657,13 @@ impl Engine {
         ids.sort();
         ids.dedup();
         Ok(ids)
+    }
+
+    /// Whether `fingerprint` is a signer this node trusts now and has neither
+    /// retired nor revoked. A signer trusted with no lifecycle record is
+    /// active.
+    pub fn signer_is_active(&self, fingerprint: &str) -> bool {
+        self.trust_store.is_active_signer(fingerprint)
     }
 
     /// The label the node's trust registry records for a signer, when it

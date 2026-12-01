@@ -751,6 +751,16 @@ impl TrustStore {
         self.records.get(fingerprint)
     }
 
+    /// Whether `fingerprint` is a signer this store trusts now and has neither
+    /// retired nor revoked. A signer trusted with no lifecycle record is
+    /// active.
+    pub fn is_active_signer(&self, fingerprint: &str) -> bool {
+        match self.signer(fingerprint) {
+            Some(record) => record.status == SignerStatus::Active,
+            None => self.get(fingerprint).is_some(),
+        }
+    }
+
     /// Every registry record in fingerprint order, revoked ones included.
     pub fn records(&self) -> impl Iterator<Item = &SignerRecord> {
         self.records.values()
@@ -2270,6 +2280,19 @@ mod tests {
         let (class, _) =
             verify_item_signature(&content, &header, &envelope, &store, &bundle_ctx()).unwrap();
         assert_eq!(class, TrustClass::Trusted);
+    }
+
+    #[test]
+    fn only_a_trusted_signer_neither_retired_nor_revoked_is_active() {
+        let (_, vk, fp) = gen_key();
+        let (_, node_vk, _) = gen_key2();
+        let store_of = |status| {
+            TrustStore::from_registry(node_vk, vec![publisher_record(&vk, status)]).unwrap()
+        };
+        assert!(store_of(SignerStatus::Active).is_active_signer(&fp));
+        assert!(!store_of(SignerStatus::Retired).is_active_signer(&fp));
+        assert!(!store_of(SignerStatus::Revoked).is_active_signer(&fp));
+        assert!(!store_of(SignerStatus::Active).is_active_signer(&"0".repeat(64)));
     }
 
     #[test]

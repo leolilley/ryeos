@@ -3413,6 +3413,10 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
     // browser session is bounded by. Live sessions exist only in a running
     // node, so their count is not available here.
     checks.push(ui_browser_sessions_check(&config.app_root, initialized));
+    checks.push(ui_first_party_publishers_check(
+        &config.app_root,
+        initialized,
+    ));
 
     // Vault names the signed ceilings do not list are operator-only.
     checks.push(vault_names_without_ceiling_check(
@@ -5499,6 +5503,113 @@ fn ui_browser_sessions_check(
     }
 }
 
+/// Doctor row `ui_first_party_publishers`: whether every publisher the
+/// node's `ui_program_authority` policy lists is a signer this node trusts
+/// and has neither retired nor revoked. A listed publisher that is not gives
+/// its UI no node authority, so its views open as a program's.
+fn ui_first_party_publishers_check(
+    app_root: &std::path::Path,
+    initialized: bool,
+) -> ryeos_core_tools::actions::doctor::CheckResult {
+    use ryeos_core_tools::actions::doctor::{FAIL, NA};
+    use ryeos_node_runtime::node_policy::sections::ui_program_authority::UiProgramAuthorityPolicy;
+    const NAME: &str = "ui_first_party_publishers";
+    if !initialized {
+        return check(NAME, NA, serde_json::json!({ "note": "not initialized" }));
+    }
+    let loaded = (|| -> Result<(UiProgramAuthorityPolicy, Vec<ryeos_engine::trust::SignerRecord>)> {
+        let isolation =
+            ryeos_node_runtime::engine_init::load_locked_registered_definition_isolation(app_root)?;
+        let node_trust = isolation
+            .registered_generation_node_trust()
+            .context("retained isolation generation omitted node trust")?;
+        let policy = crate::node_descriptors::load_verified_policy_snapshot_with_trust(
+            app_root, node_trust,
+        )?;
+        let policy = policy.require::<UiProgramAuthorityPolicy>()?.clone();
+        let node_key = ryeos_engine::trust::load_node_verifying_key(app_root)?;
+        let (records, _) = ryeos_engine::trust::load_signer_records_reporting(
+            &ryeos_engine::trust::signers_dir(app_root),
+            &node_key,
+        )?;
+        Ok((policy, records))
+    })();
+    match loaded {
+        Ok((policy, records)) => first_party_publishers_row(&policy, &records),
+        Err(error) => {
+            let error = ryeos_node::name_policy_generation_cure(app_root, error);
+            if let Some(detail) = stale_section_schema_detail(&error) {
+                return check(NAME, FAIL, detail);
+            }
+            check(
+                NAME,
+                FAIL,
+                serde_json::json!({
+                    "error": format!("{error:#}"),
+                    "fix": "publish a complete valid `.ryeos/node/policies/` generation whose ui_program_authority section is schema 1 (first_party_publishers, program_sources); then run `ryeos node doctor` again",
+                }),
+            )
+        }
+    }
+}
+
+/// The `ui_first_party_publishers` row for a policy and the node's signer
+/// records: OK when every listed publisher is an active signer, a warning
+/// naming each one that is retired, revoked or unknown, and a warning when
+/// the list is empty.
+fn first_party_publishers_row(
+    policy: &ryeos_node_runtime::node_policy::sections::ui_program_authority::UiProgramAuthorityPolicy,
+    records: &[ryeos_engine::trust::SignerRecord],
+) -> ryeos_core_tools::actions::doctor::CheckResult {
+    use ryeos_core_tools::actions::doctor::{OK, WARN};
+    use ryeos_engine::trust::SignerStatus;
+    const NAME: &str = "ui_first_party_publishers";
+    if policy.first_party_publishers.is_empty() {
+        return check(
+            NAME,
+            WARN,
+            serde_json::json!({
+                "listed": 0,
+                "note": "no publisher is listed, so no installed UI has node authority: every view opens as a program's",
+                "fix": "list the ryeos-ui publisher's fingerprint in the ui_program_authority section's first_party_publishers through a policy-generation replacement",
+            }),
+        );
+    }
+    let inactive: Vec<serde_json::Value> = policy
+        .first_party_publishers
+        .iter()
+        .filter_map(|fingerprint| {
+            let status = match records
+                .iter()
+                .find(|record| &record.fingerprint == fingerprint)
+            {
+                Some(record) if record.status == SignerStatus::Active => return None,
+                Some(record) => record.status.as_str(),
+                None => "not a trusted signer",
+            };
+            Some(serde_json::json!({ "fingerprint": fingerprint, "status": status }))
+        })
+        .collect();
+    if inactive.is_empty() {
+        check(
+            NAME,
+            OK,
+            serde_json::json!({ "listed": policy.first_party_publishers.len() }),
+        )
+    } else {
+        check(
+            NAME,
+            WARN,
+            serde_json::json!({
+                "listed": policy.first_party_publishers.len(),
+                "inactive": inactive,
+                "note": "a listed publisher that is retired, revoked or untrusted gives its UI no node authority: its views open as a program's",
+                "fix": "replace the ui_program_authority section's first_party_publishers through a policy-generation replacement, listing the publisher's current active key",
+            }),
+        )
+    }
+}
+
 /// Doctor row `vault_names_without_ceiling`: the sealed vault names that the
 /// node's signed `sealed_vault_names` policy does not list. Such a name is
 /// operator-only, so a principal that received it before the ceilings existed
@@ -7365,6 +7476,71 @@ mod tests {
                 .contains("not a release")
         );
         assert!(lane_marker_check(&record(None)).is_none());
+    }
+
+    #[test]
+    fn doctor_names_each_listed_first_party_publisher_that_is_not_active() {
+        use ryeos_core_tools::actions::doctor::{OK, WARN};
+        use ryeos_engine::trust::{SignerRecord, SignerRole, SignerScope, SignerStatus};
+        use ryeos_node_runtime::node_policy::sections::ui_program_authority::UiProgramAuthorityPolicy;
+        let record = |seed: u8, status: SignerStatus| {
+            let key = lillux::crypto::SigningKey::from_bytes(&[seed; 32]);
+            SignerRecord::new(
+                &key.verifying_key(),
+                "publisher",
+                SignerRole::Publisher,
+                SignerScope::operator_default(),
+                status,
+            )
+        };
+        let records = vec![
+            record(1, SignerStatus::Active),
+            record(2, SignerStatus::Retired),
+            record(3, SignerStatus::Revoked),
+        ];
+        let policy = |listed: Vec<String>| UiProgramAuthorityPolicy {
+            schema: 1,
+            first_party_publishers: listed,
+            program_sources: Vec::new(),
+        };
+        let active = records[0].fingerprint.clone();
+        assert_eq!(
+            first_party_publishers_row(&policy(vec![active.clone()]), &records).status,
+            OK
+        );
+        let unknown = "9".repeat(64);
+        let row = first_party_publishers_row(
+            &policy(vec![
+                active,
+                records[1].fingerprint.clone(),
+                records[2].fingerprint.clone(),
+                unknown.clone(),
+            ]),
+            &records,
+        );
+        assert_eq!(row.status, WARN);
+        let inactive = row.detail["inactive"].as_array().unwrap();
+        let named: Vec<(&str, &str)> = inactive
+            .iter()
+            .map(|entry| {
+                (
+                    entry["fingerprint"].as_str().unwrap(),
+                    entry["status"].as_str().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            named,
+            [
+                (records[1].fingerprint.as_str(), "retired"),
+                (records[2].fingerprint.as_str(), "revoked"),
+                (unknown.as_str(), "not a trusted signer"),
+            ]
+        );
+        assert_eq!(
+            first_party_publishers_row(&policy(Vec::new()), &records).status,
+            WARN
+        );
     }
 
     #[test]

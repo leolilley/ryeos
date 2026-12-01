@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T09:27:29Z:15b44ab537e8aefbec5f43b31fb1f668d44827f9213cabfc78ef4cd9de19d058:dLHHewXxKG1FiOfi9qlXQ2yJmjIiUzareLP03YLbmQiJP8WcH1lMcQhF0gUUK/+1lFc+azxwr8BUL5cYiHOiAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T15:45:43Z:f065a46340a9856a9e7a8bbe46be77453c72bc0fdb80fbb07d6ec5a481c885b3:BKhKH7Zz+JvLZpE6apW5eXEcJBrwtt0nf93m9p4AkhtALRGW7+qAqwZDmWcEFCkoWwvSMv3cNCFYKgAFCPi3Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [reference, cli, verbs, aliases, lifecycle]
@@ -559,6 +559,12 @@ Its `ui_browser_sessions` row checks that the signed browser-session policy is
 present and valid (schema 5: session lifetime, idle timeout, launch-token
 lifetime and the `session_scopes` ceiling). The live session count needs the
 running node, so the row reports it as not available offline.
+
+Its `ui_first_party_publishers` row checks that every publisher the signed
+`ui_program_authority` policy lists is a signer this node trusts and has
+neither retired nor revoked. A listed publisher that is not gives its UI no
+node authority, so its views open as a program's; the row names each such
+fingerprint with its status, and warns when the list is empty.
 
 ### `ryeos node capacity repair-account`
 

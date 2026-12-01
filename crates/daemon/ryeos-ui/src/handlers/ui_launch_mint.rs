@@ -343,6 +343,17 @@ pub(crate) fn compile_session_binding(
             )?;
             let project_authoring = load_project_authoring_config(generation)?;
             let seat_reads = state.node_policy.require::<ReadDisclosurePolicy>()?;
+            let program_authority = state.node_policy.require::<
+                ryeos_node_runtime::node_policy::sections::ui_program_authority::UiProgramAuthorityPolicy,
+            >()?;
+            // Listed publishers keep node authority only while their signer
+            // is active, judged against this generation's trust store now.
+            let node_ui_publishers: std::collections::BTreeSet<String> = program_authority
+                .first_party_publishers
+                .iter()
+                .filter(|fingerprint| generation.signer_is_active(fingerprint))
+                .cloned()
+                .collect();
             let binding = SessionCompiledUiBinding::compile(
                 BindingCompileContext {
                     contract_revision: crate::UI_BINDING_CONTRACT_REVISION,
@@ -354,6 +365,8 @@ pub(crate) fn compile_session_binding(
                     identities: composition.identities.clone(),
                     project_source_ceiling: &project_authoring.sources,
                     seat_reads,
+                    node_ui_publishers: &node_ui_publishers,
+                    program_source_ceiling: &program_authority.program_sources,
                 },
                 &composition.compile_body,
                 |target_ref| compile_target(generation, &prepared, target_ref),
@@ -618,6 +631,28 @@ pub fn revalidate_binding_authority(
         }
         .into());
     }
+    // Node authority was given under publishers whose signer was then
+    // active. A listed signer retired or revoked since then takes it back.
+    if let Some(fingerprint) = compiled
+        .binding
+        .node_ui_publishers
+        .iter()
+        .find(|fingerprint| !generation.signer_is_active(fingerprint))
+    {
+        return Err(HandlerError::Structured {
+            code: "ui_binding_stale".to_string(),
+            status: 409,
+            body: serde_json::json!({
+                "code": "ui_binding_stale",
+                "error": format!(
+                    "publisher `{fingerprint}` is no longer an active signer, so its UI no longer holds node authority"
+                ),
+                "retryable": false,
+                "remediation": "mint a new UI session"
+            }),
+        }
+        .into());
+    }
     if current.surface != compiled.binding.surface
         || current.views != compiled.binding.views
         || current.view_sets != compiled.binding.view_sets
@@ -827,9 +862,15 @@ pub(crate) fn compile_target(
         })
         .transpose()?
         .unwrap_or_default();
+    // Where the target came from, so a program's own-bundle services are
+    // judged from the engine's resolution and never from a name.
+    let origins = std::iter::once(&effective.provenance.root)
+        .chain(&effective.provenance.ancestors)
+        .map(ryeos_api::surface_views::UiItemOrigin::of)
+        .collect();
     Ok(CompiledUiTarget {
         identity: ryeos_api::surface_views::EffectiveUiItemIdentity {
-            origins: Vec::new(),
+            origins,
             chain: Vec::new(),
             canonical_ref: effective.canonical_ref,
             effective_definition_digest: effective.effective_definition_digest,
