@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T07:50:50Z:4e24ba1a076b088e657bfd4835905a35056f2df98e0a85db5e31e24dc2df8f01:tchqCfCAc+wYShf7bAfTeVUDv5D5abxSNJQFiMcAprtEG8DaRQpl8akCaPBZjqLgl9fmS3sUAprmA48WvfZiCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T20:29:58Z:2f32d7fe2dfbe0cdead8320560021fb4a677626046d7ac183334fd83d360dc6d:1c1p1uORagUNQ2BQ1l9PjGOc7168IgcX2jQKerM8SjF8uX+a9LGXBEyr0MV4UbNSiZpeQfCxCXUTIcSP7QcrAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # The durable node that hosts members: standard's bundles and policy on a
 # hosted container whose floor requires a durable root, with sign-up on. No
 # member class is declared yet, so no key is admitted into one.
@@ -485,7 +485,7 @@ policies:
       - "node_modules/"
       - "target/"
   external_content:
-    schema: 2
+    schema: 3
     roots: {}
     limits:
       max_depth: 11
@@ -513,6 +513,7 @@ policies:
         store_budget_bytes: 4294967296
         minimum_free_bytes: 2147483648
         max_attempts: 3
+        offline_only_activation_refs: []
   persistent_sessions:
     schema: 1
     enabled: true
