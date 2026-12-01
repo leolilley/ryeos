@@ -9,7 +9,10 @@
 //! build's archive downloads trust; its digest, byte bound and tree digest
 //! are the real ones.
 //!
-//! The plan alone does nothing, a wrong digest is refused and does nothing,
+//! Until node B's operator lifts the publication lane for the bundle, setup
+//! refuses the offer, names the lane entry that would admit it, and fetches
+//! nothing. Once the lift is signed and the node starts under it, the plan
+//! alone does nothing, a wrong digest is refused and does nothing,
 //! and the confirmed plan then pulls the bundle by name and version through
 //! the registry, queues its apply, restarts the node so the apply runs, runs
 //! the activation job to completion and only then writes the route for
@@ -437,6 +440,9 @@ provider:
   context_window: 2048
   signed_free: true
 host_classes: [local, local_unconfined]
+lane_lifts:
+  kinds: [config]
+  facets: []
 activation:
   config_ref: "{ACTIVATION_REF}"
   archives:
@@ -490,19 +496,23 @@ fn rewrite_policy_member(
     Ok(())
 }
 
-/// What node B's operator states before setup can run here: managed
-/// activation may download from the loopback archive host, and the
-/// publication lane lifts the `config` kind for the fixture bundle, whose
-/// activation config, content consumer and provider record are config items
-/// the node loads.
-fn admit_the_fixture(state_path: &Path, fixture: &FastFixture) -> anyhow::Result<()> {
+/// What node B's operator states before setup runs: managed activation may
+/// download from the loopback archive host.
+fn admit_loopback_downloads(state_path: &Path, fixture: &FastFixture) -> anyhow::Result<()> {
     rewrite_policy_member(state_path, fixture, "external_content", |member| {
         member["managed_activation"]["limits"]["allowed_https_hosts"]
             .as_array_mut()
             .ok_or_else(|| anyhow::anyhow!("the member lists no activation hosts"))?
             .push(Value::from("127.0.0.1"));
         Ok(())
-    })?;
+    })
+}
+
+/// The operator's lift: the publication lane admits the `config` kind for
+/// the fixture bundle, whose activation config, content consumer and
+/// provider record are config items the node loads. Written on the stopped
+/// node and sealed again, as the offline policy-apply operation leaves it.
+fn lift_the_fixture_in_the_lane(state_path: &Path, fixture: &FastFixture) -> anyhow::Result<()> {
     rewrite_policy_member(state_path, fixture, "publication_lane", |member| {
         let mut named = serde_json::Map::new();
         named.insert(
@@ -511,7 +521,8 @@ fn admit_the_fixture(state_path: &Path, fixture: &FastFixture) -> anyhow::Result
         );
         member["named_bundles"] = Value::Object(named);
         Ok(())
-    })
+    })?;
+    common::fast_fixture::seal_initialized_state(state_path)
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -529,12 +540,12 @@ async fn setup_local_pulls_applies_and_activates_a_test_support_offer_before_rou
     )
     .await
     .expect("start the publishing node");
-    let (mut b, _b_fixture) =
+    let (mut b, b_fixture) =
         DaemonHarness::start_fast_core_knowledge_with_node_and_user_keys_and_plant(
             SigningKey::from_bytes(&[0x71; 32]),
             SigningKey::from_bytes(&[0x72; 32]),
             |state_path, _, fixture| {
-                admit_the_fixture(state_path, fixture)?;
+                admit_loopback_downloads(state_path, fixture)?;
                 plant_offer_bundle(state_path, fixture, &url, &archive)
             },
         )
@@ -578,6 +589,34 @@ async fn setup_local_pulls_applies_and_activates_a_test_support_offer_before_rou
 
     let route = route_path(&b);
     assert!(!route.exists(), "a route existed before setup");
+    let high_water = ryeos_api::registry_pin::high_water_path(&b.state_path, REGISTRY)
+        .expect("the registry's high-water path");
+
+    // Before the operator lifts the lane for the bundle, setup refuses the
+    // offer, names the entry, and asks nothing of the registry or the
+    // archive host.
+    let refused = ryeos(&b, &["setup", "local", OFFER_ID]);
+    assert_refused(
+        &refused,
+        &[
+            "setup_publication_lane_refuses",
+            &format!("named_bundles.{FIXTURE} = {{ kinds: [config], facets: [] }}"),
+        ],
+    );
+    nothing_staged_or_installed(&b);
+    assert!(
+        !high_water.exists(),
+        "the refused setup read the registry's index"
+    );
+    assert_eq!(server.fetches(), 0, "the refused setup fetched the archive");
+    assert!(!route.exists(), "the refused setup wrote a route");
+
+    // The operator signs the lift and the node starts under it.
+    b.stop_gracefully().await.expect("stop the setup node");
+    lift_the_fixture_in_the_lane(&b.state_path, &b_fixture).expect("lift the lane");
+    b.respawn_with(|_| {})
+        .await
+        .expect("the setup node boots under the lifted lane");
 
     // The plan alone does nothing.
     let planned = succeeded(&ryeos(&b, &["setup", "local", OFFER_ID]), "the plan");

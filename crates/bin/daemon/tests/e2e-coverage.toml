@@ -549,7 +549,7 @@ paths = ["crates/daemon/ryeos-app/src/dedicated_session_service.rs", "crates/dae
 
 [tests.setup_local_offer_e2e]
 covers = ["ryeos-api", "ryeos-cli", "ryeos-directive-definition", "ryeos-engine", "ryeos-http-egress", "ryeos-node"]
-paths = ["crates/daemon/ryeos-api/src/handlers/bundle_pull.rs", "crates/daemon/ryeos-api/src/handlers/bundle_pull/**", "crates/daemon/ryeos-api/src/handlers/external_content_activate.rs", "crates/daemon/ryeos-api/src/registry_pin/**", "crates/daemon/ryeos-app/src/managed_external_content.rs", "crates/daemon/ryeos-app/src/managed_external_content_operation.rs"]
+paths = ["crates/daemon/ryeos-api/src/handlers/bundle_pull.rs", "crates/daemon/ryeos-api/src/handlers/bundle_pull/**", "crates/daemon/ryeos-api/src/handlers/external_content_activate.rs", "crates/daemon/ryeos-api/src/registry_pin/**", "crates/daemon/ryeos-app/src/managed_external_content.rs", "crates/daemon/ryeos-app/src/managed_external_content_operation.rs", "crates/daemon/ryeos-bundle/src/lane.rs", "crates/engine/ryeos-node-runtime/src/node_policy/sections/publication_lane.rs"]
 
 [tests.sse_chain_tail_e2e]
 covers = ["ryeos-api", "ryeos-directive-runtime"]

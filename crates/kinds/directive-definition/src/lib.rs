@@ -47,8 +47,8 @@ pub use request_rejections::{
     validate_request_rejections,
 };
 pub use setup_offer::{
-    OfferedActivation, OfferedArchive, OfferedBundle, OfferedProvider, SETUP_OFFER_CONFIG_PREFIX,
-    SETUP_OFFER_SCHEMA, SetupOffer, archive_host,
+    OfferedActivation, OfferedArchive, OfferedBundle, OfferedLaneLifts, OfferedProvider,
+    SETUP_OFFER_CONFIG_PREFIX, SETUP_OFFER_SCHEMA, SetupOffer, archive_host,
 };
 
 pub const MODEL_BINDING: &str = "model";

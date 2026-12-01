@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T03:47:57Z:0355aab43ebac2633cab254d158f23c59cf75930db5d4dbeb916f38e9703a9ae:vo1Z5FPoLJmn+lyBBGdNu+NjnQ4NG92HI4Kr/3afSaA/58WmGpv7Ff4Dv0Fz506HfH4bRlllONw1CkuFAKONBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T04:13:18Z:a4d96132a7f072cc1d893aff132ab919dd77175c0ed4709252c8732024f7f0c9:cjCK8fpNcOU7hgutFrMJhpavqpaBoBUumglU4A6rX2sryL6cvJxAYsS+QPFhi5GiR5IO+YFdeV5uPiI+NhfeCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "ryeos-runtime/setup-offers"
 schema: ryeos.setup_offer.v1
 # What setup offers: a model that runs on this machine, carried by a
@@ -16,6 +16,11 @@ provider:
   context_window: 2048
   signed_free: true
 host_classes: [local, local_unconfined]
+# The node-loaded kinds the offered bundle carries, which a node's signed
+# publication_lane policy must lift for it before setup will fetch anything.
+lane_lifts:
+  kinds: [config, worker]
+  facets: []
 activation:
   config_ref: "config:ryeos-runtime/qwen3-0.6b-cpu-2048-activation"
   archives:

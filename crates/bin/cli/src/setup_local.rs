@@ -23,6 +23,7 @@ use ryeos_api::handlers::bundle_pull::PullRefusal;
 use ryeos_api::registry_pin::RegistryPin;
 use ryeos_app::managed_external_content::{ActivationHostNotAdmitted, ActivationHostSite};
 use ryeos_directive_definition::{ModelRoutingConfig, SETUP_OFFER_CONFIG_PREFIX, SetupOffer};
+use ryeos_node_runtime::node_policy::sections::publication_lane::PublicationLanePolicy;
 use serde_json::Value;
 
 pub(crate) const PULL_SERVICE: &str = "service:bundle/pull";
@@ -54,10 +55,26 @@ pub(crate) enum LocalSetupRefusal {
     #[error("{0}")]
     HostNotAdmitted(ActivationHostNotAdmitted),
     #[error(
-        "setup_policy_unread: this node's download policy could not be read ({reason}), so the \
-         hosts the downloads reach cannot be checked. Nothing was fetched"
+        "setup_policy_unread: this node's signed policy could not be read ({reason}), so what \
+         setup would fetch cannot be checked against it. Nothing was fetched"
     )]
     PolicyUnread { reason: String },
+    #[error(
+        "{}",
+        publication_lane_message(bundle, missing_kinds, missing_facets, entry_kinds, entry_facets)
+    )]
+    PublicationLaneRefuses {
+        bundle: String,
+        /// The node-loaded kinds the bundle carries that the lane does not
+        /// lift for it.
+        missing_kinds: Vec<String>,
+        /// The declared facets the lane does not lift for it.
+        missing_facets: Vec<String>,
+        /// The complete `named_bundles` entry that would admit the bundle:
+        /// what the node lifts for it now, with what is missing added.
+        entry_kinds: Vec<String>,
+        entry_facets: Vec<String>,
+    },
     #[error(
         "setup_insufficient_space: the named downloads take up to {required} bytes and the \
          node's filesystem has {available} bytes free. Nothing was fetched"
@@ -127,6 +144,36 @@ pub(crate) enum LocalSetupRefusal {
     PlanDigestMismatch { confirmed: String, current: String },
 }
 
+fn publication_lane_message(
+    bundle: &str,
+    missing_kinds: &[String],
+    missing_facets: &[String],
+    entry_kinds: &[String],
+    entry_facets: &[String],
+) -> String {
+    let mut missing = Vec::new();
+    if !missing_kinds.is_empty() {
+        missing.push(format!(
+            "items of the node-loaded kinds {}",
+            missing_kinds.join(", ")
+        ));
+    }
+    if !missing_facets.is_empty() {
+        missing.push(format!("the facets {}", missing_facets.join(", ")));
+    }
+    format!(
+        "setup_publication_lane_refuses: this node's publication lane would refuse `{bundle}`: \
+         it carries {} that the lane does not lift for it. The entry that would admit it is \
+         named_bundles.{bundle} = {{ kinds: [{}], facets: [{}] }} in the node's signed \
+         publication_lane policy; only the node's operator can sign it, and setup signs and \
+         widens no policy. Nothing was fetched. Once the node starts under that entry, run \
+         `ryeos setup` again",
+        missing.join(" and "),
+        entry_kinds.join(", "),
+        entry_facets.join(", "),
+    )
+}
+
 fn registry_choice_message(bundle: &str, version: &str, pinned: &[String]) -> String {
     format!(
         "setup_registry_choice_required: this node pins {} registries ({}), and setup does not \
@@ -147,6 +194,7 @@ impl LocalSetupRefusal {
                 ryeos_app::managed_external_content::SOURCE_HOST_NOT_ADMITTED_CODE
             }
             Self::PolicyUnread { .. } => "setup_policy_unread",
+            Self::PublicationLaneRefuses { .. } => "setup_publication_lane_refuses",
             Self::InsufficientSpace { .. } => "setup_insufficient_space",
             Self::FreeSpaceUnread { .. } => "setup_free_space_unread",
             Self::UnnamedFetch { .. } => "setup_unnamed_fetch",
@@ -175,6 +223,9 @@ pub(crate) struct NodeFacts {
     pub trusted_signers: BTreeSet<String>,
     /// The download hosts the node policy admits for managed activation.
     pub admitted_hosts: Result<Vec<String>, String>,
+    /// The node's sealed publication-lane policy, or why it could not be
+    /// read.
+    pub publication_lane: Result<PublicationLanePolicy, String>,
     /// Free bytes on the filesystem that holds the node's state.
     pub available_bytes: Result<u64, String>,
 }
@@ -425,6 +476,13 @@ pub(crate) fn plan_offer(
             reason: reason.clone(),
         });
     }
+    // The pulled bundle passes the publication lane at stage and again at
+    // apply; until it is installed, the lane must already admit it.
+    if step.restarts()
+        && let Err(refusal) = check_publication_lane(offer, &facts.publication_lane)
+    {
+        return OfferStatus::Refused(refusal);
+    }
     let registry = if step.pulls() {
         let registry = match facts.registries.as_slice() {
             [] => {
@@ -540,6 +598,59 @@ fn check_fetch_hosts(
     }
     let hosts: BTreeSet<String> = admitted.iter().cloned().collect();
     Ok(hosts.into_iter().collect())
+}
+
+/// The offered bundle's needed lifts must be what the node's signed lane
+/// policy lifts for that bundle name. Setup only reads the policy.
+fn check_publication_lane(
+    offer: &SetupOffer,
+    lane: &Result<PublicationLanePolicy, String>,
+) -> Result<(), LocalSetupRefusal> {
+    let lane = lane
+        .as_ref()
+        .map_err(|reason| LocalSetupRefusal::PolicyUnread {
+            reason: reason.clone(),
+        })?;
+    let grants = lane.grants_for(&offer.bundle.name);
+    let granted_facets: BTreeSet<String> = grants
+        .facets
+        .iter()
+        .map(|facet| facet.name().to_owned())
+        .collect();
+    let missing_kinds: Vec<String> = offer
+        .lane_lifts
+        .kinds
+        .iter()
+        .filter(|kind| !grants.kinds.contains(kind))
+        .cloned()
+        .collect();
+    let missing_facets: Vec<String> = offer
+        .lane_lifts
+        .facets
+        .iter()
+        .filter(|facet| !granted_facets.contains(*facet))
+        .cloned()
+        .collect();
+    if missing_kinds.is_empty() && missing_facets.is_empty() {
+        return Ok(());
+    }
+    let entry_kinds: BTreeSet<String> = grants
+        .kinds
+        .iter()
+        .chain(&offer.lane_lifts.kinds)
+        .cloned()
+        .collect();
+    let entry_facets: BTreeSet<String> = granted_facets
+        .into_iter()
+        .chain(offer.lane_lifts.facets.iter().cloned())
+        .collect();
+    Err(LocalSetupRefusal::PublicationLaneRefuses {
+        bundle: offer.bundle.name.clone(),
+        missing_kinds,
+        missing_facets,
+        entry_kinds: entry_kinds.into_iter().collect(),
+        entry_facets: entry_facets.into_iter().collect(),
+    })
 }
 
 /// The named downloads must fit in the free space where they land.
@@ -809,7 +920,16 @@ pub(crate) fn read_node_facts(app_root: &Path) -> NodeFacts {
                 .collect()
         })
         .unwrap_or_default();
-    let admitted_hosts = crate::node_descriptors::load_verified_policy_snapshot(app_root)
+    let policy = crate::node_descriptors::load_verified_policy_snapshot(app_root)
+        .map_err(|error| format!("{error:#}"));
+    let publication_lane = policy.as_ref().map_err(Clone::clone).and_then(|policy| {
+        policy
+            .require::<PublicationLanePolicy>()
+            .cloned()
+            .map_err(|error| format!("{error:#}"))
+    });
+    let admitted_hosts = policy
+        .map_err(|error| anyhow::anyhow!(error))
         .and_then(|policy| {
             let record = policy.require::<
                 ryeos_node_runtime::node_policy::sections::external_content::ExternalContentImportPolicyRecord,
@@ -834,6 +954,7 @@ pub(crate) fn read_node_facts(app_root: &Path) -> NodeFacts {
         registries,
         trusted_signers,
         admitted_hosts,
+        publication_lane,
         available_bytes,
     }
 }
@@ -1425,6 +1546,9 @@ mod tests {
         "../../../../bundles/local-inference/.ai/config/ryeos-runtime/qwen3-0.6b-cpu-2048-activation.yaml"
     );
     const MANIFEST: &str = include_str!("../../../../bundles/local-inference/.ai/manifest.yaml");
+    const OFFER_4096: &str = include_str!(
+        "../../../../bundles/directive/.ai/config/ryeos-runtime/setup-offers/qwen3-0.6b-cpu-4096.yaml"
+    );
 
     fn offer() -> SetupOffer {
         SetupOffer::from_value("fixture", serde_yaml::from_str::<Value>(OFFER).unwrap()).unwrap()
@@ -1440,6 +1564,37 @@ mod tests {
 
     /// A local node that pins one registry and the offer's publisher, admits
     /// the standard download hosts and has plenty of room.
+    /// A publication-lane policy as the shipped profiles carry it, with the
+    /// given kinds lifted for the given bundles.
+    fn lane_lifting(entries: &[(&str, &Vec<String>)]) -> PublicationLanePolicy {
+        use ryeos_node_runtime::node_policy::sections::publication_lane::NamedBundleLane;
+        PublicationLanePolicy {
+            schema: 1,
+            admit_activations: vec!["invoked".to_owned()],
+            liftable_facets: [
+                "bundle_events",
+                "item_authoring",
+                "owns_namespaces",
+                "project_snapshots",
+                "runtime_vault",
+            ]
+            .map(String::from)
+            .to_vec(),
+            named_bundles: entries
+                .iter()
+                .map(|(bundle, kinds)| {
+                    (
+                        (*bundle).to_owned(),
+                        NamedBundleLane {
+                            kinds: (*kinds).clone(),
+                            facets: Vec::new(),
+                        },
+                    )
+                })
+                .collect(),
+        }
+    }
+
     fn facts(offer: &SetupOffer) -> NodeFacts {
         NodeFacts {
             host_class: Ok("local".to_owned()),
@@ -1450,6 +1605,10 @@ mod tests {
                 "release-assets.githubusercontent.com".to_owned(),
                 "releases.openai.com".to_owned(),
             ]),
+            publication_lane: Ok(lane_lifting(&[(
+                offer.bundle.name.as_str(),
+                &offer.lane_lifts.kinds,
+            )])),
             available_bytes: Ok(1 << 40),
         }
     }
@@ -2099,5 +2258,240 @@ mod tests {
                 .get("allow_internal")
                 .is_none()
         );
+    }
+
+    #[test]
+    fn setup_on_an_unlifted_lane_is_refused_before_any_fetch() {
+        let offer = offer();
+        let mut facts = facts(&offer);
+        // The shipped profiles lift nothing for any named bundle.
+        facts.publication_lane = Ok(lane_lifting(&[]));
+        facts.publication_lane.as_ref().unwrap().validate().unwrap();
+        let refusal = refused(plan_offer(
+            "fixture",
+            &offer,
+            &facts,
+            &BundleState::default(),
+        ));
+        assert_eq!(refusal.code(), "setup_publication_lane_refuses");
+        // The refusal comes before the registry is chosen: no plan, no pull
+        // parameters, nothing to fetch from the registry or the archive host.
+        facts.registries.clear();
+        assert_eq!(
+            refused(plan_offer(
+                "fixture",
+                &offer,
+                &facts,
+                &BundleState::default()
+            ))
+            .code(),
+            "setup_publication_lane_refuses",
+            "the lane is checked before the registry"
+        );
+        // A staged bundle not yet applied still needs the lane at apply.
+        let staged = BundleState {
+            stages: vec![StageFact {
+                tree_digest: "e".repeat(64),
+                version: Some(offer.bundle.version.clone()),
+                apply_refused: None,
+                tree: PathBuf::from("/stage/tree"),
+            }],
+            ..BundleState::default()
+        };
+        assert_eq!(
+            refused(plan_offer("fixture", &offer, &facts, &staged)).code(),
+            "setup_publication_lane_refuses"
+        );
+    }
+
+    #[test]
+    fn the_lane_refusal_names_the_exact_entry_the_operator_would_sign() {
+        let offer = offer();
+        assert_eq!(offer.lane_lifts.kinds, vec!["config", "worker"]);
+        let mut facts = facts(&offer);
+        // The node already lifts `config` and an unrelated kind for the
+        // bundle: the entry it would need keeps those and adds `worker`.
+        let held = vec!["config".to_owned(), "theme".to_owned()];
+        facts.publication_lane = Ok(lane_lifting(&[(offer.bundle.name.as_str(), &held)]));
+        let refusal = refused(plan_offer(
+            "fixture",
+            &offer,
+            &facts,
+            &BundleState::default(),
+        ));
+        assert_eq!(
+            refusal,
+            LocalSetupRefusal::PublicationLaneRefuses {
+                bundle: offer.bundle.name.clone(),
+                missing_kinds: vec!["worker".to_owned()],
+                missing_facets: Vec::new(),
+                entry_kinds: vec!["config".to_owned(), "theme".to_owned(), "worker".to_owned()],
+                entry_facets: Vec::new(),
+            }
+        );
+        let message = refusal.to_string();
+        assert!(
+            message.contains(&format!(
+                "named_bundles.{} = {{ kinds: [config, theme, worker], facets: [] }}",
+                offer.bundle.name
+            )),
+            "{message}"
+        );
+        assert!(
+            message.contains("setup signs and widens no policy"),
+            "{message}"
+        );
+        assert!(message.contains("Nothing was fetched"), "{message}");
+    }
+
+    #[test]
+    fn a_lifted_lane_passes_the_check() {
+        let offer = offer();
+        let facts = facts(&offer);
+        let plan = ready(plan_offer(
+            "fixture",
+            &offer,
+            &facts,
+            &BundleState::default(),
+        ));
+        assert_eq!(plan.step, LocalStep::Pull);
+        // Once installed, the lane is the installed bundle's concern; setup
+        // does not ask again.
+        let mut unlifted = facts.clone();
+        unlifted.publication_lane = Ok(lane_lifting(&[]));
+        let installed = BundleState {
+            installed: Some((PathBuf::from("/bundles/x"), offer.bundle.version.clone())),
+            ..BundleState::default()
+        };
+        assert!(matches!(
+            ready(plan_offer("fixture", &offer, &unlifted, &installed)).step,
+            LocalStep::Activate { .. }
+        ));
+    }
+
+    /// The kind that owns each `.ai` item directory, with its activation,
+    /// read from every kind schema the workspace bundles ship: the data the
+    /// node's kind registry answers the lane check from.
+    fn shipped_kind_lookup()
+    -> std::collections::BTreeMap<String, (String, ryeos_engine::kind_registry::Activation)> {
+        let bundles = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../bundles");
+        let mut lookup = std::collections::BTreeMap::new();
+        for bundle in std::fs::read_dir(&bundles).unwrap() {
+            let kinds = bundle.unwrap().path().join(".ai/node/engine/kinds");
+            let Ok(entries) = std::fs::read_dir(&kinds) else {
+                continue;
+            };
+            for kind in entries {
+                let kind = kind.unwrap().path();
+                let name = kind.file_name().unwrap().to_string_lossy().into_owned();
+                let schema = kind.join(format!("{name}.kind-schema.yaml"));
+                let Ok(source) = std::fs::read_to_string(&schema) else {
+                    continue;
+                };
+                let value: Value = serde_yaml::from_str(&source).unwrap();
+                let directory = value["location"]["directory"]
+                    .as_str()
+                    .unwrap_or_else(|| panic!("{} names no directory", schema.display()))
+                    .to_owned();
+                let activation = match value["activation"].as_str() {
+                    Some("invoked") => ryeos_engine::kind_registry::Activation::Invoked,
+                    None | Some("node_loaded") => {
+                        ryeos_engine::kind_registry::Activation::NodeLoaded
+                    }
+                    Some(other) => panic!("{}: unknown activation {other}", schema.display()),
+                };
+                lookup.insert(directory, (name, activation));
+            }
+        }
+        lookup
+    }
+
+    #[test]
+    fn every_offer_names_the_lane_lifts_its_bundle_needs() {
+        let lookup = shipped_kind_lookup();
+        let kind_in_directory = |directory: &str| lookup.get(directory).cloned();
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../bundles")
+            .join(offer().bundle.name);
+        let manifest = ryeos_bundle::manifest::parse_manifest(&root, &offer().bundle.name)
+            .expect("the offered bundle's manifest");
+        let needed =
+            ryeos_bundle::lane::lane_lifts_needed_in_tree(&root, &kind_in_directory, &manifest)
+                .expect("the offered bundle's tree");
+        let needed_kinds: Vec<String> = needed.kinds.into_iter().collect();
+        let needed_facets: Vec<String> = needed
+            .facets
+            .into_iter()
+            .map(|facet| facet.name().to_owned())
+            .collect();
+        for source in [OFFER, OFFER_4096] {
+            let offer =
+                SetupOffer::from_value("fixture", serde_yaml::from_str::<Value>(source).unwrap())
+                    .unwrap();
+            assert_eq!(
+                offer.lane_lifts.kinds, needed_kinds,
+                "{}",
+                offer.provider.id
+            );
+            assert_eq!(
+                offer.lane_lifts.facets, needed_facets,
+                "{}",
+                offer.provider.id
+            );
+        }
+        // What the lane refuses without a lift is what the offer names: the
+        // tree passes under exactly those grants and fails without them.
+        let lifted = ryeos_bundle::lane::LaneGrants {
+            invoked: true,
+            kinds: needed_kinds.clone(),
+            facets: Vec::new(),
+        };
+        for path in walk(&root.join(".ai")) {
+            let relative = format!(
+                ".ai/{}",
+                path.strip_prefix(root.join(".ai")).unwrap().display()
+            );
+            let context = ryeos_bundle::lane::LaneContext {
+                kind_in_directory: &kind_in_directory,
+                manifest: &manifest,
+                grants: &lifted,
+            };
+            ryeos_bundle::lane::refuse_lane_path(&relative, &context)
+                .unwrap_or_else(|refusal| panic!("{relative}: {refusal}"));
+        }
+        // Without the lift, the lane refuses the bundle.
+        let unlifted = ryeos_bundle::lane::LaneGrants::invoked_only();
+        let refused = walk(&root.join(".ai")).into_iter().any(|path| {
+            let relative = format!(
+                ".ai/{}",
+                path.strip_prefix(root.join(".ai")).unwrap().display()
+            );
+            ryeos_bundle::lane::refuse_lane_path(
+                &relative,
+                &ryeos_bundle::lane::LaneContext {
+                    kind_in_directory: &kind_in_directory,
+                    manifest: &manifest,
+                    grants: &unlifted,
+                },
+            )
+            .is_err()
+        });
+        assert!(refused, "the offered bundle passes the lane with no lift");
+    }
+
+    fn walk(root: &std::path::Path) -> Vec<PathBuf> {
+        let mut files = Vec::new();
+        let mut pending = vec![root.to_path_buf()];
+        while let Some(current) = pending.pop() {
+            for entry in std::fs::read_dir(&current).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    pending.push(path);
+                } else {
+                    files.push(path);
+                }
+            }
+        }
+        files
     }
 }

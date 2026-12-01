@@ -40,6 +40,11 @@ pub struct SetupOffer {
     /// bound to any other class the option is absent, with the reason.
     pub host_classes: Vec<String>,
     pub activation: OfferedActivation,
+    /// What the node's publication lane must lift for the offered bundle:
+    /// the node-loaded kinds its items belong to and the manifest facets it
+    /// declares. Setup checks the node's signed lane policy against this
+    /// before any fetch, and never widens that policy itself.
+    pub lane_lifts: OfferedLaneLifts,
     /// An offer a test harness plants: its archives may be served from a
     /// loopback address with a port. A production build refuses it at load.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -81,6 +86,14 @@ pub struct OfferedActivation {
     /// The hosts a download may be redirected to. A redirect elsewhere is
     /// refused, and each archive's digest decides what is kept.
     pub redirect_hosts: Vec<String>,
+}
+
+/// The publication-lane lifts the offered bundle needs, each list sorted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OfferedLaneLifts {
+    pub kinds: Vec<String>,
+    pub facets: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -182,6 +195,24 @@ impl SetupOffer {
             if !is_bare_host(host) {
                 return Err(format!(
                     "redirect host `{host}` is not a bare lowercase host name"
+                ));
+            }
+        }
+        for (field, names) in [
+            ("lane_lifts.kinds", &self.lane_lifts.kinds),
+            ("lane_lifts.facets", &self.lane_lifts.facets),
+        ] {
+            if names.len() > 64
+                || !names.windows(2).all(|pair| pair[0] < pair[1])
+                || !names.iter().all(|name| {
+                    (1..=128).contains(&name.len())
+                        && name.bytes().all(|byte| {
+                            byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_'
+                        })
+                })
+            {
+                return Err(format!(
+                    "{field} must list at most 64 plain lowercase names, sorted and unique"
                 ));
             }
         }

@@ -301,7 +301,20 @@ pub fn refuse_lane_manifest(
             what: format!("the bundle manifest declares {name}"),
         });
     }
-    let facets = [
+    for facet in declared_facets(manifest) {
+        if !grants.facets.contains(&facet) {
+            return Err(LaneRefusal::FacetNotAdmitted {
+                facet: facet.name(),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// The liftable facets a manifest declares, in [`Facet`] order.
+fn declared_facets(manifest: &BundleManifest) -> Vec<Facet> {
+    let authority = &manifest.runtime_authority;
+    [
         (!authority.bundle_events.is_empty(), Facet::BundleEvents),
         (!authority.runtime_vault.is_empty(), Facet::RuntimeVault),
         (!authority.item_authoring.is_empty(), Facet::ItemAuthoring),
@@ -310,15 +323,62 @@ pub fn refuse_lane_manifest(
             Facet::ProjectSnapshots,
         ),
         (!manifest.owns_namespaces.is_empty(), Facet::OwnsNamespaces),
-    ];
-    for (declared, facet) in facets {
-        if declared && !grants.facets.contains(&facet) {
-            return Err(LaneRefusal::FacetNotAdmitted {
-                facet: facet.name(),
-            });
+    ]
+    .into_iter()
+    .filter(|(declared, _)| *declared)
+    .map(|(_, facet)| facet)
+    .collect()
+}
+
+/// What a node's publication-lane policy must lift, beyond the default, for
+/// a bundle to pass the lane: the node-loaded kinds its items belong to and
+/// the liftable facets its manifest declares.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LaneLifts {
+    pub kinds: std::collections::BTreeSet<String>,
+    pub facets: std::collections::BTreeSet<Facet>,
+}
+
+/// The lifts a bundle's files and manifest need, by the rules
+/// [`refuse_lane_path`] and [`refuse_lane_manifest`] apply: an item of a
+/// node-loaded kind needs that kind lifted, and a declared liftable facet
+/// needs that facet lifted. Paths the lane never admits, or that no kind
+/// owns, are not lifts; the lane refuses them whatever the policy says.
+pub fn lane_lifts_needed<'a>(
+    paths: impl IntoIterator<Item = &'a str>,
+    kind_in_directory: KindLookup<'_>,
+    manifest: &BundleManifest,
+) -> LaneLifts {
+    let mut lifts = LaneLifts::default();
+    for path in paths {
+        if NATIVE_EXECUTABLE_DIRS.iter().any(|dir| under(path, dir))
+            || CONTROL_PATHS.iter().any(|control| under(path, control))
+        {
+            continue;
+        }
+        let Some(directory) = item_directory(path) else {
+            continue;
+        };
+        if let Some((kind, Activation::NodeLoaded)) = kind_in_directory(directory) {
+            lifts.kinds.insert(kind);
         }
     }
-    Ok(())
+    lifts.facets.extend(declared_facets(manifest));
+    lifts
+}
+
+/// [`lane_lifts_needed`] over every file of a bundle tree.
+pub fn lane_lifts_needed_in_tree(
+    root: &Path,
+    kind_in_directory: KindLookup<'_>,
+    manifest: &BundleManifest,
+) -> Result<LaneLifts, LaneRefusal> {
+    let files = tree_files(root)?;
+    Ok(lane_lifts_needed(
+        files.iter().map(String::as_str),
+        kind_in_directory,
+        manifest,
+    ))
 }
 
 fn under(path: &str, dir: &str) -> bool {
