@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-11-30T23:29:17Z:b2737d2ec3e12450b8592175a254c78bcbd7cd5cee19c02af25471d172eae217:ikpa6tplbfW9jSxkvzWlz8qIOn6QKv9BFoR/BhthBu1t3jPksL5Sd5YB1Bk1KZC8A3ov1HeKwNWnBUTyHGclCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T04:07:01Z:efaf5ca3d02f4e0f122d0e5d098b0511a41eafe4d8b96d7af8dc414822f30d80:Ma3wEf9+izJApXsxWzTqvij6TD0CfmH/w4f1YLFm+0EV8nDEMsqaxPH/QlfxCzD82zlLspyNHJdW6zga+kIIDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI runner helper in the development bundle; lib/ is
 # excluded from Tool resolution, so this is signed source, not an admitted
 # Tool. It grants no RyeOS authority.
@@ -734,8 +734,22 @@ def job_spans(text: str) -> dict[str, tuple[int, int]]:
     return spans
 
 
-def scope_faults(workflows: Path, actions: Path | None) -> list[str]:
-    """Places outside ci.yml's bundles job that use this cache, and release-side --payloads-only."""
+SCOPE_FILE = Path(__file__).resolve().parent / "bundle-bin-cache-scope.yaml"
+BIN_CACHE_ON = re.compile(r"^\s*bin-cache:\s*[\"']?true[\"']?\s*$")
+
+
+def load_scope(path: Path = SCOPE_FILE) -> dict:
+    import yaml
+    return yaml.safe_load(path.read_text()) or {}
+
+
+def scope_faults(workflows: Path, actions: Path | None, scope: dict | None = None) -> list[str]:
+    """Places the scope data does not allow to use this cache, and release-side --payloads-only."""
+    scope = scope if scope is not None else load_scope()
+    direct = scope["direct"]
+    action_rel = scope["action"]["path"]
+    source = scope["action"]["source"]
+    callers = {name: set(jobs or []) for name, jobs in (scope.get("callers") or {}).items()}
     faults = []
     # The artifact name, or the helper run for anything but its scope check
     # (its own tests and check-scope read no cache).
@@ -746,17 +760,42 @@ def scope_faults(workflows: Path, actions: Path | None) -> list[str]:
     for path in files:
         text = path.read_text(errors="replace")
         lines = text.splitlines()
+        is_workflow = path.parent == workflows
+        spans = job_spans(text) if is_workflow else {}
         allowed: tuple[int, int] | None = None
-        if path.parent == workflows and path.name == "ci.yml":
-            allowed = job_spans(text).get("bundles")
+        if is_workflow and path.name == direct["workflow"]:
+            allowed = spans.get(direct["job"])
+        is_action = actions is not None and not is_workflow and path.relative_to(actions).as_posix() == action_rel
+
+        def job_at(number: int) -> str | None:
+            return next((name for name, (a, b) in spans.items() if a <= number < b), None)
+
         for number, line in enumerate(lines):
+            where = f"{path}:{number + 1}"
             if uses.search(line):
+                if is_action:
+                    if ARTIFACT_PREFIX in line or re.search(r"\brecord\b", line):
+                        faults.append(f"{where}: the cache's action records or uploads entries")
+                    elif "bundle-bin-cache.py" in line and "restore" in line and f"--source {source}" not in line:
+                        continue_line = number + 1 < len(lines) and f"--source {source}" in lines[number + 1]
+                        if not continue_line:
+                            faults.append(f"{where}: the cache's action restores from a source other than {source}")
+                    continue
                 if allowed is None or not (allowed[0] <= number < allowed[1]):
-                    faults.append(f"{path}:{number + 1}: uses the bundle binary cache outside ci.yml's bundles job")
-            if path.parent == workflows and RELEASE_SIDE.match(path.name) and "--payloads-only" in line:
-                faults.append(f"{path}:{number + 1}: a release-side workflow selects --payloads-only")
-            if path.parent == workflows and RELEASE_SIDE.match(path.name) and "GATE_BUNDLE_SELECTION" in line:
-                faults.append(f"{path}:{number + 1}: a release-side workflow sets the gate's bundle selection")
+                    kind = "an unlisted composite action" if not is_workflow else "outside ci.yml's bundles job"
+                    faults.append(f"{where}: uses the bundle binary cache {kind}")
+            if is_action and "--source" in line and f"--source {source}" not in line:
+                faults.append(f"{where}: the cache's action restores from a source other than {source}")
+            if is_workflow and BIN_CACHE_ON.match(line):
+                job = job_at(number)
+                if RELEASE_SIDE.match(path.name):
+                    faults.append(f"{where}: a release-side workflow turns on the bundle binary cache")
+                elif job not in callers.get(path.name, set()):
+                    faults.append(f"{where}: job {job} is not a listed caller of the bundle binary cache")
+            if is_workflow and RELEASE_SIDE.match(path.name) and "--payloads-only" in line:
+                faults.append(f"{where}: a release-side workflow selects --payloads-only")
+            if is_workflow and RELEASE_SIDE.match(path.name) and "GATE_BUNDLE_SELECTION" in line:
+                faults.append(f"{where}: a release-side workflow sets the gate's bundle selection")
     return faults
 
 
@@ -767,7 +806,7 @@ def cmd_check_scope(args) -> int:
         print(f"FAIL: {fault}")
     if faults:
         return 1
-    print("bundle binary cache scope: only ci.yml's bundles job uses it; no release-side workflow selects --payloads-only")
+    print("bundle binary cache scope: ci.yml's bundles job, the restore action (next only) and its listed callers; no release-side workflow selects --payloads-only")
     return 0
 
 

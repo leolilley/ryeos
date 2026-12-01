@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-11-30T23:29:17Z:94355500573aa0438ddbe22858dd496d2756ad45e95fa102f3b5ecb9f1f499b3:uTM0i1Cd8pD9xVubCa0dZf9Ojc8XUKgTadiEvBS5Sqi09T2qUOFRfyVQyAoowMK/l7o3raTZ5eRezAJOEIcFCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T04:07:01Z:453932a82481db38dfd73b06ab11c11a2a03b0084ff3bf58cd907a20bc2b3be0:y4EUdxhi+dzJfJWAZlcuYJM/l293TU3C0FYrGSX3NqrIDWW8Y5dLqbJYkdiB7kkHj19a27ZEB8MsWoOXjDAzCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI runner helper test in the development bundle; lib/ is
 # excluded from Tool resolution, so this is signed source, not an admitted
 # Tool. It grants no RyeOS authority.
@@ -275,9 +275,19 @@ class Scope(unittest.TestCase):
     def tearDown(self):
         self._tmp.cleanup()
 
+    SCOPE = {
+        "direct": {"workflow": "ci.yml", "job": "bundles"},
+        "action": {"path": "restore-bundle-state/action.yml", "source": "next"},
+        "callers": {"ci.yml": ["touched-tests"], "remote-cargo.yml": ["cargo"]},
+    }
+    ACTION_OK = (
+        "runs:\n  steps:\n    - run: |\n        python3 lib/bundle-bin-cache.py --root . restore \\\n"
+        "          --plan p --source next\n    - run: ./scripts/gate.sh --refresh-bundles\n"
+    )
+
     def faults(self, files):
         root = self.tree(files)
-        return bbc.scope_faults(root / ".github/workflows", root / ".github/actions")
+        return bbc.scope_faults(root / ".github/workflows", root / ".github/actions", self.SCOPE)
 
     def test_bundles_job_alone_is_accepted(self):
         self.assertEqual(self.faults({".github/workflows/ci.yml": CI_OK}), [])
@@ -311,13 +321,47 @@ class Scope(unittest.TestCase):
             })
             self.assertTrue(any("selects --payloads-only" in f for f in faults), name)
 
-    def test_composite_action_using_the_cache_is_refused(self):
+    def test_an_unlisted_composite_action_is_refused(self):
         faults = self.faults({
             ".github/workflows/ci.yml": CI_OK,
-            ".github/actions/x/action.yml": "runs:\n  steps:\n    - run: bundle-bin-cache.py restore\n",
+            ".github/actions/x/action.yml": "runs:\n  steps:\n    - run: bundle-bin-cache.py restore --source next\n",
         })
-        self.assertTrue(any("action.yml" in f for f in faults))
+        self.assertTrue(any("an unlisted composite action" in f for f in faults))
 
+    def test_the_listed_action_restoring_from_next_is_accepted(self):
+        self.assertEqual(self.faults({
+            ".github/workflows/ci.yml": CI_OK,
+            ".github/actions/restore-bundle-state/action.yml": self.ACTION_OK,
+        }), [])
+
+    def test_the_listed_action_recording_uploading_or_reading_a_branch_is_refused(self):
+        for planted, expect in (
+            ("python3 lib/bundle-bin-cache.py --root . record --out o", "records or uploads"),
+            ("name: bundle-bins-x", "records or uploads"),
+            ("python3 lib/bundle-bin-cache.py --root . restore --source branch", "other than next"),
+        ):
+            action = self.ACTION_OK + f"    - run: {planted}\n"
+            faults = self.faults({".github/workflows/ci.yml": CI_OK, ".github/actions/restore-bundle-state/action.yml": action})
+            self.assertTrue(any(expect in f for f in faults), planted)
+
+    def test_bin_cache_only_for_listed_callers(self):
+        ci = CI_OK + "  touched-tests:\n    steps:\n      - uses: ./.github/actions/restore-bundle-state\n        with:\n          bin-cache: \"true\"\n"
+        self.assertEqual(self.faults({".github/workflows/ci.yml": ci}), [])
+        planted = CI_OK + "  release-rollover:\n    steps:\n      - uses: ./.github/actions/restore-bundle-state\n        with:\n          bin-cache: true\n"
+        faults = self.faults({".github/workflows/ci.yml": planted})
+        self.assertTrue(any("release-rollover is not a listed caller" in f for f in faults))
+
+    def test_release_side_workflow_turning_on_the_cache_is_refused(self):
+        faults = self.faults({
+            ".github/workflows/ci.yml": CI_OK,
+            ".github/workflows/remote-node-build.yml": "jobs:\n  build:\n    steps:\n      - uses: ./.github/actions/restore-bundle-state\n        with:\n          bin-cache: 'true'\n",
+        })
+        self.assertTrue(any("release-side workflow turns on" in f for f in faults))
+
+    def test_the_real_scope_data_and_tree_pass(self):
+        root = HERE.parents[5] if "HERE" in globals() else Path(bbc.__file__).resolve().parents[5]
+        if (root / ".github/workflows/ci.yml").is_file():
+            self.assertEqual(bbc.scope_faults(root / ".github/workflows", root / ".github/actions"), [])
 
 if __name__ == "__main__":
     unittest.main(verbosity=1)

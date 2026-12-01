@@ -1348,6 +1348,7 @@ jobs:
         with:
           bundles-changed: ${{ needs.classify.outputs.bundles_changed }}
           github-token: ${{ github.token }}
+          bin-cache: "true"
 
       - name: Test the client crates and the UI crate
         env:
@@ -1420,6 +1421,7 @@ jobs:
         with:
           bundles-changed: ${{ needs.classify.outputs.bundles_changed }}
           github-token: ${{ github.token }}
+          bin-cache: "true"
 
       # The synthetic lifecycle adapter's remote-lease test runs real guests in an enclosure with
       # no host libraries, so it needs the statically linked guest executables the workspace
@@ -1513,6 +1515,7 @@ jobs:
         with:
           bundles-changed: ${{ needs.classify.outputs.bundles_changed }}
           github-token: ${{ github.token }}
+          bin-cache: "true"
 
       # The ryeos-ui tests marked #[ignore] need populated handler binaries, which this job
       # restores or refreshes. They run when the change touches ryeos-ui, in their own job beside
@@ -1684,6 +1687,7 @@ jobs:
         with:
           bundles-changed: ${{ needs.classify.outputs.bundles_changed }}
           github-token: ${{ github.token }}
+          bin-cache: "true"
 
       - name: Download the daemon e2e archive
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
@@ -1760,6 +1764,7 @@ jobs:
         with:
           bundles-changed: "false"
           github-token: ${{ github.token }}
+          bin-cache: "true"
 
       - name: Run the 21 rollovers
         env:
@@ -2448,6 +2453,7 @@ jobs:
         with:
           bundles-changed: ${{ needs.classify.outputs.bundles_changed }}
           github-token: ${{ github.token }}
+          bin-cache: "true"
 
       - name: Download the refreshed bundle state
         if: ${{ needs.bundles.result == 'success' && env.PS_FULL == 'true' }}
