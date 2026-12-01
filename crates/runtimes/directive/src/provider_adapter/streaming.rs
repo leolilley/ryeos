@@ -6941,7 +6941,7 @@ mod required_tool_call_tests {
     #[test]
     fn chat_completions_body_carries_the_required_call() {
         let provider = shipped(include_str!(
-            "../../../../../bundles/directive/.ai/config/ryeos-runtime/model-providers/deepseek.yaml"
+            "../../../../../bundles/directive/.ryeos/config/ryeos-runtime/model-providers/deepseek.yaml"
         ));
         let any = forced_body(&provider, &RequiredToolCall::Any);
         assert_eq!(any["tool_choice"], json!("required"));
@@ -6960,7 +6960,7 @@ mod required_tool_call_tests {
     #[test]
     fn anthropic_messages_body_carries_the_required_call() {
         let provider = shipped(include_str!(
-            "../../../../../bundles/directive/.ai/config/ryeos-runtime/model-providers/anthropic.yaml"
+            "../../../../../bundles/directive/.ryeos/config/ryeos-runtime/model-providers/anthropic.yaml"
         ));
         let any = forced_body(&provider, &RequiredToolCall::Any);
         assert_eq!(any["tool_choice"], json!({"type": "any"}));
@@ -6974,7 +6974,7 @@ mod required_tool_call_tests {
     #[test]
     fn google_generate_content_body_carries_the_required_call() {
         let provider = shipped(include_str!(
-            "../../../../../bundles/directive/.ai/config/ryeos-runtime/model-providers/google.yaml"
+            "../../../../../bundles/directive/.ryeos/config/ryeos-runtime/model-providers/google.yaml"
         ));
         let any = forced_body(&provider, &RequiredToolCall::Any);
         assert_eq!(
@@ -6996,7 +6996,7 @@ mod required_tool_call_tests {
     #[test]
     fn an_unforced_turn_leaves_the_body_unchanged() {
         let provider = shipped(include_str!(
-            "../../../../../bundles/directive/.ai/config/ryeos-runtime/model-providers/anthropic.yaml"
+            "../../../../../bundles/directive/.ryeos/config/ryeos-runtime/model-providers/anthropic.yaml"
         ));
         let mut body = json!({"model": "m"});
         apply_required_tool_call(&mut body, &provider, &tools(), None).unwrap();
@@ -7006,7 +7006,7 @@ mod required_tool_call_tests {
     #[test]
     fn a_named_tool_the_turn_does_not_offer_is_refused_typed() {
         let provider = shipped(include_str!(
-            "../../../../../bundles/directive/.ai/config/ryeos-runtime/model-providers/openai.yaml"
+            "../../../../../bundles/directive/.ryeos/config/ryeos-runtime/model-providers/openai.yaml"
         ));
         let mut body = json!({});
         let error = apply_required_tool_call(
@@ -7028,7 +7028,7 @@ mod required_tool_call_tests {
     #[test]
     fn a_provider_without_the_form_is_refused_typed_not_prompted() {
         let mut provider = shipped(include_str!(
-            "../../../../../bundles/directive/.ai/config/ryeos-runtime/model-providers/openai.yaml"
+            "../../../../../bundles/directive/.ryeos/config/ryeos-runtime/model-providers/openai.yaml"
         ));
         provider.schemas.as_mut().unwrap().tool_choice = None;
         let mut body = json!({});

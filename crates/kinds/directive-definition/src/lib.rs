@@ -3506,7 +3506,7 @@ mod shipped_provider_config_tests {
     #[test]
     fn a_profile_tool_choice_form_is_validated_at_load() {
         let mut value: serde_json::Value = serde_yaml::from_str(include_str!(
-            "../../../../bundles/directive/.ai/config/ryeos-runtime/model-providers/zen.yaml"
+            "../../../../bundles/directive/.ryeos/config/ryeos-runtime/model-providers/zen.yaml"
         ))
         .expect("shipped Zen provider YAML");
         let provider: ProviderConfig =
