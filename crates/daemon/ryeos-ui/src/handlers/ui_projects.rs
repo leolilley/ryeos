@@ -2461,9 +2461,7 @@ mod tests {
         let app_root = tempfile::tempdir().unwrap();
         let (trust, _) = person_registry();
         let resolver = HostedPrincipalResolver::for_app_root(app_root.path(), &trust);
-        let error = PrincipalStore::resolve_with(&resolver, "session:abc")
-            .err()
-            .expect("refused");
+        let error = PrincipalStore::resolve_with(&resolver, "session:abc").expect_err("refused");
         assert!(
             error
                 .downcast_ref::<ryeos_app::principal::PrincipalSpaceRefusal>()
