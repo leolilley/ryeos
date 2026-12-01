@@ -1201,7 +1201,9 @@ fn bundle_publish_dependency_roots(
         return bundle_verify_dependency_roots(source_path, registry_roots, app_root);
     }
 
-    if source_bundle_name(source_path)?.as_deref() == Some("core") {
+    if ryeos_core_tools::actions::sign_bundle::source_bundle_name(source_path)?.as_deref()
+        == Some("core")
+    {
         return Ok(vec![source_path.to_path_buf()]);
     }
 
@@ -1233,21 +1235,6 @@ fn reject_unpublished_source_registry_roots(
         }
     }
     Ok(())
-}
-
-fn source_bundle_name(source_path: &Path) -> anyhow::Result<Option<String>> {
-    let source_manifest = source_path
-        .join(ryeos_engine::AI_DIR)
-        .join("manifest.source.yaml");
-    if !source_manifest.exists() {
-        return Ok(None);
-    }
-
-    let raw = std::fs::read_to_string(&source_manifest)
-        .with_context(|| format!("read manifest source {}", source_manifest.display()))?;
-    let source: ryeos_bundle::manifest::BundleManifestSource = serde_yaml::from_str(&raw)
-        .with_context(|| format!("parse manifest source {}", source_manifest.display()))?;
-    Ok(Some(source.name))
 }
 
 fn run_bundle_verify(

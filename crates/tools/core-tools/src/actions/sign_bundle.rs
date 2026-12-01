@@ -505,6 +505,23 @@ pub(super) fn sign_bundle_items_with_trust_in_place(
     Ok(report)
 }
 
+/// The bundle name a source tree's manifest declares, or `None` when the
+/// tree has no source manifest.
+pub fn source_bundle_name(source_path: &Path) -> anyhow::Result<Option<String>> {
+    let source_manifest = source_path
+        .join(ryeos_engine::AI_DIR)
+        .join("manifest.source.yaml");
+    if !source_manifest.exists() {
+        return Ok(None);
+    }
+
+    let raw = std::fs::read_to_string(&source_manifest)
+        .with_context(|| format!("read manifest source {}", source_manifest.display()))?;
+    let source: ryeos_bundle::manifest::BundleManifestSource = serde_yaml::from_str(&raw)
+        .with_context(|| format!("parse manifest source {}", source_manifest.display()))?;
+    Ok(Some(source.name))
+}
+
 fn read_bundle_source_name(source: &Path) -> Result<String> {
     let path = source.join(AI_DIR).join("manifest.source.yaml");
     let bytes = lillux::read_regular_file_bounded_no_follow(&path, 1024 * 1024)
