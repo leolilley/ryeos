@@ -137,12 +137,12 @@ async fn push_head(rig: &stub_rig::Rig) {
     std::fs::write(project.join(LIVE_ONLY), "live\n").expect("live file");
 }
 
-/// Read-only from the caller's own current head.
-fn current_head_policy() -> Value {
+/// Read-only from the caller's own current head of `project`.
+fn current_head_policy(project: &str) -> Value {
     let policy = ExecutionPolicy {
         project: ProjectExecutionPolicy::Pinned {
             source: PinnedSource::CurrentHead {
-                project: ryeos_state::project_identity::PushedProject::test_named(PROJECT_NAME),
+                project: ryeos_state::project_identity::PushedProject::test_named(project),
             },
             realization: PinnedRealization::ReadOnly,
             child_policy: ChildProjectPolicy::Inherit,
@@ -153,12 +153,13 @@ fn current_head_policy() -> Value {
     json!(policy)
 }
 
-async fn launch(
+async fn launch_with(
     rig: &stub_rig::Rig,
+    project: &str,
     item_ref: &str,
     ref_bindings: Value,
     parameters: Value,
-) -> String {
+) -> anyhow::Result<String> {
     launch_item_with_policy(
         rig.h.bind,
         rig.h.user_key.as_ref().expect("user key"),
@@ -167,10 +168,20 @@ async fn launch(
         item_ref,
         ref_bindings,
         parameters,
-        current_head_policy(),
+        current_head_policy(project),
     )
     .await
-    .expect("launch on the current head")
+}
+
+async fn launch(
+    rig: &stub_rig::Rig,
+    item_ref: &str,
+    ref_bindings: Value,
+    parameters: Value,
+) -> String {
+    launch_with(rig, PROJECT_NAME, item_ref, ref_bindings, parameters)
+        .await
+        .expect("launch on the current head")
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -245,5 +256,39 @@ async fn a_graph_on_the_current_head_reads_the_heads_files() {
     assert!(
         detail.contains("LIVE_HIDDEN") && !detail.contains("LIVE_SEEN"),
         "the live tree's file is not visible: {detail}"
+    );
+}
+
+/// The head is the caller's own: a project the caller never pushed has no
+/// current head for it, so the launch is refused and never falls back to the
+/// live tree.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_project_the_caller_never_pushed_is_refused() {
+    let script = "steps:\n  - text: \"never served\"\n";
+    let rig = start_rig(script, RigOptions::default())
+        .await
+        .expect("start rig");
+    push_head(&rig).await;
+
+    let outcome = launch_with(
+        &rig,
+        "never-pushed",
+        DIRECTIVE_REF,
+        json!({ "model": DIRECTIVE_REF }),
+        json!({"name": "probe"}),
+    )
+    .await;
+    if let Ok(thread_id) = outcome {
+        let (status, _) = wait_terminal(&rig.h, &thread_id, MAX_WAIT).await;
+        assert_ne!(
+            status,
+            "completed",
+            "{}",
+            thread_detail(&rig.h, &thread_id, 4000).await
+        );
+    }
+    assert!(
+        rig.stub.requests().await.is_empty(),
+        "no model request on a refused source"
     );
 }
