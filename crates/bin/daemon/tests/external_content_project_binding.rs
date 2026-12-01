@@ -546,9 +546,10 @@ async fn untrusted_signer_revision_refused() -> Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn no_live_write_finds_no_binding() -> Result<()> {
-    // Execute and live-read rights, but not live write: a live launch by this
-    // key states no project identity.
+async fn a_key_with_no_claim_on_the_checkout_never_reaches_the_binding() -> Result<()> {
+    // Execute and live-read rights, but no registration of the checkout and
+    // no live write: the live launch is refused before any project identity
+    // is judged, so the project binding can never authorize it.
     let narrow = SigningKey::from_bytes(&[0x6du8; 32]);
     let scenario = Scenario::start(Some((
         narrow.clone(),
@@ -591,8 +592,11 @@ async fn no_live_write_finds_no_binding() -> Result<()> {
         "a launch with no live write must not run on the project binding: {status}: {body}"
     );
     ensure!(
-        refusal_code(&body).as_deref() == Some(IDENTITY_ABSENT),
-        "a key without live write states no project identity, got {status}: {body}"
+        status == reqwest::StatusCode::FORBIDDEN
+            && body
+                .to_string()
+                .contains("live_project_not_registered_to_caller"),
+        "a key with no claim on the checkout must be refused before admission: {status}: {body}"
     );
     Ok(())
 }
