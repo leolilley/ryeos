@@ -770,6 +770,13 @@ schedules:
         status.is_success(),
         "apply-snapshot refused with {status}: {body}"
     );
+    ensure!(
+        project_apply::deployed_snapshot(&scenario.h, &scenario.live_path)
+            .await?
+            .as_deref()
+            == Some(head2.as_str()),
+        "the deploy must publish the snapshot that declares the schedule"
+    );
 
     let fire = scenario.terminal_fire("synced-earlier-snapshot").await?;
     ensure!(
