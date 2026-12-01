@@ -357,6 +357,10 @@ paths = ["crates/daemon/ryeos-app/src/dedicated_session_service.rs", "crates/dae
 covers = ["ryeos-executor"]
 paths = ["crates/daemon/ryeos-api/src/routes/response_modes/execute_mode.rs"]
 
+[tests.interpreter_rule_e2e]
+covers = ["ryeos-executor"]
+paths = ["crates/engine/ryeos-engine/src/authority/isolation.rs", "crates/engine/ryeos-engine/src/error.rs", "crates/daemon/ryeos-app/src/thread_lifecycle/direct_execution.rs"]
+
 [tests.live_project_sourced_runtime_e2e]
 covers = ["ryeos-effect-contract", "ryeos-executor", "ryeos-project-capture", "ryeos-scheduler", "ryeos-scheduler-contract", "ryeos-scheduler-service"]
 paths = ["crates/daemon/ryeos-app/src/project_root_guard.rs", "crates/daemon/ryeos-app/src/runtime_project_snapshot_service.rs"]

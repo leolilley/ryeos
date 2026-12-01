@@ -371,6 +371,9 @@ jobs:
       - name: Check the declared-checks candidate evaluator
         run: python3 -B tests/development/test_declared_evaluator.py
 
+      - name: Check the shipped candidate integration wrapper
+        run: python3 -B tests/development/test_accept_candidate_tree.py
+
       - name: Check that a profile admits the hosts its bundles' activation recipes use
         run: python3 -B tests/development/test_activation_hosts.py
 
