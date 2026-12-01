@@ -321,6 +321,16 @@ const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
         category: "maintenance",
     },
     LocalCommandDescriptor {
+        tokens: &["trust", "principal", "pin"],
+        summary: "Pin a principal record on a stopped node, showing its keys and the events the pin adds",
+        category: "maintenance",
+    },
+    LocalCommandDescriptor {
+        tokens: &["trust", "principal", "unpin"],
+        summary: "Withdraw a principal's pinned record on a stopped node",
+        category: "maintenance",
+    },
+    LocalCommandDescriptor {
         tokens: &["key", "link-body"],
         summary: "Build the body of a key link from the two public keys",
         category: "maintenance",
@@ -593,6 +603,13 @@ pub async fn try_dispatch(
         }
         ("registry", Some(verb @ ("add" | "remove"))) => {
             crate::lifecycle_registry::run(verb, &argv[2..], console).map_err(map_local_err)?;
+            Ok(true)
+        }
+        ("trust", Some("principal"))
+            if matches!(argv.get(2).map(String::as_str), Some("pin" | "unpin")) =>
+        {
+            crate::lifecycle_trust::run_principal(argv[2].as_str(), &argv[3..], console)
+                .map_err(map_local_err)?;
             Ok(true)
         }
         ("trust", Some(verb @ ("pin" | "scope" | "retire" | "revoke" | "succeed"))) => {
@@ -5569,6 +5586,7 @@ fn trust_identity_checks(app_root: &Path) -> Vec<ryeos_core_tools::actions::doct
         )
     });
     rows.push(key_link_row(app_root, &node_key, &graph));
+    rows.push(principals_row(app_root, &node_key));
     let public_successions: Vec<serde_json::Value> = chain
         .iter()
         .filter(|event| {
@@ -6079,6 +6097,52 @@ fn key_link_row(
         check("key_links", OK, detail)
     } else {
         check("key_links", WARN, detail)
+    }
+}
+
+/// The detail of the `principals` row: each pinned principal with its head
+/// and its keys grouped by state.
+fn principals_detail(pins: &[ryeos_engine::trust::PrincipalPinEntry]) -> serde_json::Value {
+    let principals: Vec<serde_json::Value> = pins
+        .iter()
+        .map(|entry| {
+            let mut keys: std::collections::BTreeMap<&'static str, Vec<String>> =
+                std::collections::BTreeMap::new();
+            for (fp, state) in entry.record.keys() {
+                keys.entry(
+                    ryeos_node::offline_operation::handlers::principal_key_state_name(state),
+                )
+                .or_default()
+                .push(fp.to_owned());
+            }
+            serde_json::json!({
+                "principal": entry.principal.to_string(),
+                "head_seq": entry.record.head_seq(),
+                "head_digest": entry.record.head_digest(),
+                "keys": keys,
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "principals": principals,
+        "note": "a pinned record names the keys that act for a principal on this node; pin or extend one with `ryeos trust principal pin` and withdraw one with `ryeos trust principal unpin`",
+    })
+}
+
+/// The `principals` doctor row: every pinned principal record, or the error
+/// that keeps the pin store from loading.
+fn principals_row(
+    app_root: &Path,
+    node_key: &lillux::crypto::VerifyingKey,
+) -> ryeos_core_tools::actions::doctor::CheckResult {
+    use ryeos_core_tools::actions::doctor::{FAIL, OK};
+    match ryeos_engine::trust::load_principal_pins(app_root, node_key) {
+        Ok(pins) => check("principals", OK, principals_detail(&pins)),
+        Err(error) => check(
+            "principals",
+            FAIL,
+            serde_json::json!({ "error": error.to_string() }),
+        ),
     }
 }
 
@@ -6843,6 +6907,50 @@ fn policy_carry_choices(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_principals_detail_lists_each_pin_with_its_keys_by_state() {
+        use ryeos_engine::trust::{
+            PrincipalEventKind, PrincipalPinEntry, principal_record_for_tests,
+        };
+        let key = |byte: u8| lillux::crypto::SigningKey::from_bytes(&[byte; 32]);
+        let (root, k2, k3) = (key(1), key(2), key(3));
+        let record = principal_record_for_tests(
+            &root,
+            &[
+                (PrincipalEventKind::AddKey, &root, &k2),
+                (PrincipalEventKind::AddKey, &root, &k3),
+                (PrincipalEventKind::RetireKey, &root, &k3),
+            ],
+        );
+        let verified = record.verify().unwrap();
+        let entry = PrincipalPinEntry {
+            principal: verified.principal().clone(),
+            pin_id: "0".repeat(64),
+            record: verified.clone(),
+        };
+        let detail = super::principals_detail(&[entry]);
+        let listed = &detail["principals"][0];
+        assert_eq!(listed["principal"], record.principal);
+        assert_eq!(listed["head_seq"], 3);
+        assert_eq!(listed["head_digest"], verified.head_digest());
+        let fp = |key: &lillux::crypto::SigningKey| {
+            format!(
+                "fp:{}",
+                lillux::signature::compute_fingerprint(&key.verifying_key())
+            )
+        };
+        assert_eq!(listed["keys"]["active"].as_array().unwrap().len(), 2);
+        assert_eq!(listed["keys"]["retired"][0], fp(&k3));
+        assert!(listed["keys"].get("revoked").is_none());
+        assert_eq!(
+            super::principals_detail(&[])["principals"]
+                .as_array()
+                .unwrap()
+                .len(),
+            0
+        );
+    }
+
     #[test]
     fn the_registry_pins_row_lists_verified_pins_and_fails_on_an_invalid_record() {
         use ryeos_api::registry_pin::{
