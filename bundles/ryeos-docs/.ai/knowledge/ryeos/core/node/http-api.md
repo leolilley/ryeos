@@ -253,10 +253,21 @@ being admitted.
 
 ### `GET /threads`
 
-List threads. Authenticated.
+List the threads the caller may read. Authenticated.
 
 - **Source:** `service:threads/list`
-- **Query:** `limit` optional
+- **Query:** all optional: `limit` (1..200, default 50), `cursor`,
+  `if_revision`, `sort` (`default` | `newest` | `watch`), `status`, `kind`,
+  `requested_by`, `active`, `facet_key` with `facet_value`,
+  `exclude_item_prefixes`, `project` (a `pid:v1:<hex>/<name>` identity; a
+  path is refused `thread_list_project_not_identity`), `include_exact_id_only`
+- **Response:** the shared read envelope: `schema`
+  (`ryeos.read.threads.list/v1`), `as_of`, `revision`, `coverage`
+  (`observed`, reason `projection_locator_not_exhaustive`), `rows`, `page`
+  (`next_cursor`, `total`, `total_basis`), `signers`. A row's `project` is
+  `{identity, name}` or null. Rows are only threads the caller may read: a
+  project's threads to the keys of its owner, a projectless thread to the key
+  that launched it.
 - **Used by:** `ryeos remote threads`
 
 ### `GET /threads/{thread_id}`

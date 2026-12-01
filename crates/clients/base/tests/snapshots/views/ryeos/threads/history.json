@@ -17,8 +17,6 @@
             "params": {
               "active": "",
               "limit": 200,
-              "project": "current",
-              "project_path": "@session:project_root",
               "sort": "watch"
             }
           }
@@ -270,7 +268,7 @@
         "title": "Observed Project Threads",
         "type": "tile",
         "view": {
-          "message": "loading service:ui/ryeos-ui/threads/list …",
+          "message": "loading service:threads/list …",
           "title": "Observed Project Threads",
           "type": "placeholder"
         }

@@ -72,7 +72,7 @@ Threads can have parent-child relationships:
 
 | Verb                    | Description                             |
 |-------------------------|-----------------------------------------|
-| `ryeos thread list`     | List all threads                        |
+| `ryeos thread list`     | List the threads the caller may read    |
 | `ryeos thread get <id>` | Get thread detail + result              |
 | `ryeos thread tail <id>` | Tail thread events (live SSE)          |
 | `ryeos thread children <id>` | List direct children            |

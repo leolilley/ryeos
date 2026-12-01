@@ -370,15 +370,25 @@ authored View explicitly when an old saved arrangement reports a missing origin.
 The remote table reports configured remote nodes. Selecting a row does not
 retarget a conversation, change input routing, or establish remote authority.
 
-`view:ryeos/threads/history` is project-scoped by default:
+Both thread tables read the core `service:threads/list`, whose answer is the
+shared read envelope (`schema: ryeos.read.threads.list/v1`, `rows`, `page`,
+`coverage`, `signers`). A row's `project` is `{identity, name}` or null. Rows
+are only threads the caller may read, and a browser seat reads only the
+project it was opened on.
+
+`view:ryeos/threads/history` is project-scoped: it requires a project, and the
+seat's own project bounds the rows:
 
 ```yaml
 sources:
   default:
-    ref: service:ui/ryeos-ui/threads/list
+    ref: service:threads/list
     params:
-      project: current
-      project_path: "@session:project_root"
+      limit: 200
+      sort: watch
+    requires_project: true
+    collection: rows
+    coverage: coverage
 ```
 
 `view:ryeos/node/threads/history` is node-scoped:
@@ -386,9 +396,12 @@ sources:
 ```yaml
 sources:
   default:
-    ref: service:ui/ryeos-ui/threads/list
+    ref: service:threads/list
     params:
+      limit: 200
       sort: watch
+    collection: rows
+    coverage: coverage
 ```
 
 Both thread tables expose the same filter input:

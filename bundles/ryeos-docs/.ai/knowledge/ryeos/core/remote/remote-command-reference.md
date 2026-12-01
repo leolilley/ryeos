@@ -722,11 +722,16 @@ skipped and makes no authenticated contact.
 
 ## `ryeos remote threads`
 
-List threads on a remote node.
+List the threads on a remote node that the signing key may read.
 
 ```bash
 ryeos remote threads --remote prod --limit 50
 ```
+
+The answer is the `GET /threads` read envelope (`schema`
+`ryeos.read.threads.list/v1`, `rows`, `page`, `coverage`, `signers`): a
+project's threads list to the keys of its owner, a projectless thread to the
+key that launched it.
 
 Remote thread list/get services are authenticated, but v1 thread query
 services do not require a dedicated service capability beyond signed

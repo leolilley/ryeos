@@ -4159,7 +4159,7 @@ mod tests {
                 "view:ryeos/ryeos/status": {
                     "widget": "sections",
                     "sources": {
-                        "threads": { "ref": "service:ui/ryeos-ui/threads/list" },
+                        "threads": { "ref": "service:threads/list" },
                         "bundles": { "ref": "service:ui/ryeos-ui/items/list" }
                     },
                     "sections": [
@@ -4227,7 +4227,7 @@ mod tests {
             "views": {
                 "view:ryeos/threads/list": {
                     "widget": "rows",
-                    "sources": { "default": { "ref": "service:ui/ryeos-ui/threads/list", "params": { "limit": 5 }, "collection": "threads" } },
+                    "sources": { "default": { "ref": "service:threads/list", "params": { "limit": 5 }, "collection": "rows" } },
                     "projections": { "primary": "item_ref" }
                 }
             }
@@ -4304,7 +4304,7 @@ mod tests {
             "views": {
                 "view:ryeos/threads/list": {
                     "widget": "rows",
-                    "sources": { "default": { "ref": "service:ui/ryeos-ui/threads/list", "collection": "threads" } },
+                    "sources": { "default": { "ref": "service:threads/list", "collection": "rows" } },
                     "projections": { "primary": "thread_id" },
                     "refresh": { "on_hint": ["thread", "activity"] }
                 },
