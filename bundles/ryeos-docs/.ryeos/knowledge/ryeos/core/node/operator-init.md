@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T05:03:32Z:8ed246d08140bb70c2eaf0efdb90fd6abb647fc66166c45a48a2ee1d6c800c56:7wfzwnjruc1FVfY47C5OeM9+C0MeVmijfiDSEdKtNRLeLXL37g5l778o9WkrxaZLkxfGFMoRefKOMVjCCrYkAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T11:14:53Z:52adf3be161a28ee0da08195797c56dd75160dd1b68ec2abf3b7c821d79ee401:ijkxrvkB+W4pT+0HWEwyoZjRNdP0I98z0+pHQ1yGpyu39fOe7Ouc2aajnYR+pVEa8gFfnixIFDaEDYBjlKH4AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [node, init, setup, bundles, trust, publisher, ryeos-node]
@@ -191,6 +191,22 @@ release installer's default `/usr/local`, or the distribution package) for a
 node that runs this way. Afterwards `ryeos start`, `stop` and `status` go
 through the service. `ryeos node host retire --confirm` removes the association
 again; the node must be stopped first.
+
+Host setup probes the host's service manager and prints which one it uses:
+runit where runit supervises, systemd where systemd is PID 1. A host with
+neither is refused (`host_service_manager_unsupported`), and so is a host where
+both are running (`host_service_manager_ambiguous`). Under systemd, setup
+writes an administrator-owned unit that is never enabled, so nothing starts the
+node at boot until `ryeos start`. It also writes one polkit rule that lets only
+your account run `start`, `stop` and `kill` on that unit. Setup is refused when
+polkit is missing or too old to read `rules.d` rules
+(`host_service_control_unavailable`), and when systemd is older than 254
+(`systemd_delegate_subgroup_unsupported`; Debian 12 ships 252). The node's
+memory and task ceilings sit on the unit's delegated cgroup. Stopping the
+service signals only the daemon: jobs still running are ended by the next
+start's recovery, as under runit. Because of that, systemd logs a "left-over
+process" warning for the unit on that start, which is expected. The service's
+log lines go to the journal (`journalctl -u ryeos-<digest>.service`).
 
 ## What init does not do
 

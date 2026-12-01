@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T05:03:32Z:fcae75060fe85386d15cd1d4239e6f884c1e10e09416c9957063e7b52cfb08a0:J2C3iBnW6ZgUwo0T57YUYGwdMqtQmSz2LgmXpwkE9tgw0sFYxbmMz7t5m4ZIqjGdi0TPfgmm+5w8nsEQWb3WBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T11:14:53Z:a290c027cc7c7ab2299962fc40524d37ea23dd045bce679c038fc0b37000088e:iOjjh06XadROuO1ra6P+Wt3GGnWM8WpyLAmcQgKRhRqVtAL5h8l+0EW6VrXenh3au9MafYpf5Y6qtSe1WkmIBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [node, isolation, security, subprocess, node-policy]
@@ -728,9 +728,12 @@ its logs. It retires only an association whose recorded launch is the RyeOS
 node launch for that exact app root. An association left behind by a deleted
 app root is retired with `ryeos node host retire --orphaned --confirm`.
 
-The native adapter is a Lillux concern. Its first qualified implementation is
-the local Artix/runit adapter; systemd, launchd and Windows require their own
-Lillux adapter and host qualification before RyeOS claims support. Manager
+The native adapter is a Lillux concern, chosen by probing the host: runit where
+runit supervises, systemd (254 or newer, with polkit) where systemd is PID 1.
+Under systemd, the unit's delegated, administrator-owned cgroup encloses the
+node, just as Lillux's own cgroup namespace does under runit. launchd and
+Windows require their own Lillux adapter and host qualification before RyeOS
+claims support. Manager
 files, manager controls and OS-specific delegation paths do not appear in
 RyeOS policy, bundles, worker environments or project configuration. Workloads
 never receive host-service control or elevation authority.

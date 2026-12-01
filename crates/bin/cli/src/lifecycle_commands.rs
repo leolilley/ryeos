@@ -3403,6 +3403,7 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
 
     // Host-wide: native services of nodes whose app root is gone. Read-only
     // enumeration of administrator-owned records; nothing is retired here.
+    checks.push(host_service_manager_check(lillux::host_service_manager()));
     checks.push(host_services_check(ryeos_node::supervision::host_services()));
 
     // 4. Socket bindability — only meaningful when nothing should be holding
@@ -5425,6 +5426,29 @@ fn vault_ceiling_row(
             "fix": "to let another principal receive or write a name, add an entry for it to a sealed_vault_names source (name, recipients, writers) and apply it with the node stopped: `ryeos node policy-apply sealed_vault_names <source.yaml>`; names that only the operator uses need no entry",
         }),
     )
+}
+
+/// The `host_service_manager` row: the native service manager host setup
+/// would use on this host, found by probing, or why there is none.
+fn host_service_manager_check(
+    probed: std::result::Result<lillux::HostServiceManager, lillux::HostServiceManagerRefusal>,
+) -> ryeos_core_tools::actions::doctor::CheckResult {
+    use ryeos_core_tools::actions::doctor::{OK, WARN};
+    match probed {
+        Ok(manager) => check(
+            "host_service_manager",
+            OK,
+            serde_json::json!({ "manager": manager.as_str() }),
+        ),
+        Err(refusal) => check(
+            "host_service_manager",
+            WARN,
+            serde_json::json!({
+                "error": refusal.to_string(),
+                "note": "host setup cannot place a native host service on this host",
+            }),
+        ),
+    }
 }
 
 /// Build a check row in core-tools doctor vocabulary (its constructor is
@@ -7522,6 +7546,22 @@ mod tests {
             launch: Ok(launch),
             activated: true,
         })
+    }
+
+    #[test]
+    fn doctor_names_the_probed_service_manager_or_why_none() {
+        use ryeos_core_tools::actions::doctor::{OK, WARN};
+        let systemd = host_service_manager_check(Ok(lillux::HostServiceManager::Systemd));
+        assert_eq!(systemd.status, OK);
+        assert_eq!(systemd.detail["manager"], "systemd");
+        let refused = host_service_manager_check(Err(lillux::HostServiceManagerRefusal::Ambiguous));
+        assert_eq!(refused.status, WARN);
+        assert!(
+            refused.detail["error"]
+                .as_str()
+                .unwrap()
+                .starts_with("host_service_manager_ambiguous")
+        );
     }
 
     #[test]

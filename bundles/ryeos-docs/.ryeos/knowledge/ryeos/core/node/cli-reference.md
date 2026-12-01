@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T09:00:41Z:41eaaa880db25d96330941f62cafd87c73d9a4bf1962da0a98fe19d0f62990f1:gq9xEWkSdO7QiLx6arwoVBDGk1ML2kjI9teovys932Da3AjBGJ8a09jY0XLA1LpvaH/ukI74w8yAWgrRO6giBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T11:14:53Z:8c6c4f607516ea734b646bc318a3fae8596e5420036f11ae83be93103a0290b4:P9ElGsG2WG/Q39HIm4b2hni/v1u9UqwGSTLkZI9Ue0U0mifGCHneoxzzR8Pfxjlqb74UDbnB4BtHTI27AixMBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [reference, cli, verbs, aliases, lifecycle]
@@ -203,7 +203,12 @@ end-to-end test. A manual check on a runit host: set up a throwaway node with
 `/etc/runit/runsvdir/default/ryeos-<digest>` exists, run
 `ryeos node host retire --confirm --app-root <dir>`, and confirm the link, the
 `/etc/runit/sv/ryeos-<digest>` directory and
-`/var/log/lillux-host-service/ryeos-<digest>` are gone.
+`/var/log/lillux-host-service/ryeos-<digest>` are gone. On a systemd host, the
+continuous-integration systemd job runs the same setup, start, status, stop and
+retire sequence. After retire, `/etc/systemd/system/ryeos-<digest>.service`,
+`/etc/polkit-1/rules.d/50-lillux-ryeos-<digest>.rules` and
+`/var/lib/lillux-host-service/ryeos-<digest>` are gone. The service's lines in
+the host journal remain, under the journal's own rotation.
 
 ### `ryeos node status`
 
