@@ -159,7 +159,8 @@ async fn a_snapshot_schedule_fires_as_the_project_it_was_registered_under() {
     let policy = ExecutionPolicy::local_pinned_snapshot_read_only(
         ExecutionResponse::Accepted,
         first.snapshot_hash.clone(),
-    );
+    )
+    .exclude_operator_vault();
     let (status, body) = h
         .post_execute(
             "service:scheduler/register",
