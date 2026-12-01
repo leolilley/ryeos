@@ -5518,6 +5518,8 @@ async fn run(
             // bound listener.
             // LOAD-BEARING ORDER: settle cancellation tombstones before follow
             // reconciliation can classify an admitted-but-unlaunched child for relaunch.
+            // This also settles the members of a launch-window halt the previous
+            // daemon tombstoned but never settled.
             ryeos_app::cascade::repair_cancelled_window_members(app_state)?;
             startup.phase(
                 ryeos_node::StartupPhase::ReconcilingFollow,
@@ -7023,6 +7025,9 @@ async fn run_periodic_recovery_pass(
             "periodic recovery completed remote follow-terminal deliveries"
         );
     }
+    // Also the live daemon's retry for a launch-window halt whose own
+    // settlement failed: its tombstoned members are settled here with the
+    // cause the durable facts give, before follow reconciliation below.
     ryeos_app::cascade::repair_cancelled_window_members(state)
         .context("periodic cancelled launch-window repair")?;
 
