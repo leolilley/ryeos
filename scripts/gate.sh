@@ -217,10 +217,15 @@ if [[ "$refresh_bundles" == "1" ]]; then
         if [[ "${bundle_selection[0]}" == --crates ]]; then
             bundle_selection=(--crates "${bundle_selection[*]:1}")
         fi
-        gate_info "bundle selection: ${bundle_selection[*]} --payloads-only"
+        # --payloads-only narrows what is built; --retain-payloads builds
+        # nothing, and populate refuses the pair.
+        if [[ "${bundle_selection[0]}" != --retain-payloads ]]; then
+            bundle_selection+=(--payloads-only)
+        fi
+        gate_info "bundle selection: ${bundle_selection[*]}"
         CARGO_TARGET_DIR="$GATE_BUNDLE_TARGET_DIR" \
             "$ROOT/scripts/populate-bundles.sh" --key "$KEY" --owner "$OWNER" --bundle-set "$bundle_set" --build-profile test \
-            "${bundle_selection[@]}" --payloads-only
+            "${bundle_selection[@]}"
         # Bundle binaries and signed manifests have been staged into their
         # source trees. The optimized build graph is no longer needed by the
         # test profile and must not compete with it for hosted-runner disk.
