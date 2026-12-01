@@ -341,6 +341,9 @@ pub(super) struct FollowFanoutDoneOutcome {
     pub(super) child_thread_ids: Vec<String>,
     pub(super) statuses: Vec<FanoutItemStatus>,
     pub(super) errors: Vec<ErrorRecord>,
+    /// Failed items that never launched because the cohort's shared spend
+    /// budget was exhausted.
+    pub(super) budget_exhausted: usize,
     pub(super) collect_key: Option<String>,
     pub(super) collect_threads_key: Option<String>,
     pub(super) item_id: String,
