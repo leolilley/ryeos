@@ -1240,7 +1240,7 @@ fn the_latest_state_of_an_entry_decides_the_lane() {
         "2026-11-16T00:00:02Z",
         "T-1",
         "hosted_approval.decision_reserved",
-        json!({"approval_id": "ap-1", "decision": "approve"}),
+        json!({"approval_id": "ap-1", "decision": "accept"}),
     ));
     assert_eq!(lane_label(&events).as_deref(), Some("Working"));
 
@@ -1263,6 +1263,27 @@ fn the_latest_state_of_an_entry_decides_the_lane() {
     assert_eq!(lane_label(&events).as_deref(), Some("Retrying"));
     events.push(graph(4, "graph_step_completed", json!({"status": "ok"})));
     assert_eq!(lane_label(&events).as_deref(), Some("Working"));
+}
+
+#[test]
+fn a_decision_folds_the_ask_to_the_word_the_daemon_wrote() {
+    // The daemon writes `decision` as "accept" or "decline"; each folds the
+    // ask out of pending into its own state.
+    for (decision, state) in [("accept", "accepted"), ("decline", "declined")] {
+        let events = [
+            approval_requested(1),
+            ev(
+                2,
+                "2026-11-16T00:00:02Z",
+                "T-1",
+                "hosted_approval.decision_reserved",
+                json!({"approval_id": "ap-1", "decision": decision}),
+            ),
+        ];
+        let timeline = fold(&events, &definition()).unwrap();
+        let ask = find(&timeline, "ask:ap-1").expect("the ask is folded");
+        assert_eq!(ask.state.as_deref(), Some(state), "{decision}");
+    }
 }
 
 #[test]
