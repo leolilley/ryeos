@@ -293,6 +293,7 @@ impl Walker {
             child_thread_ids,
             statuses,
             errors,
+            budget_exhausted,
             collect_key,
             collect_threads_key,
             item_id,
@@ -398,6 +399,7 @@ impl Walker {
                     .iter()
                     .filter(|status| **status == FanoutItemStatus::Failed)
                     .count(),
+                budget_exhausted,
                 expected: statuses.len(),
                 // Results remain represented by result_hash; receipts do not have
                 // an explicit local-content policy permitting raw result persistence.
