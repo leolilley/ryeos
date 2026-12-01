@@ -86,12 +86,10 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
-  # Every rustc invocation goes through sccache backed by the Actions cache, so
-  # compilation units are shared across jobs, build profiles and lockfile
-  # changes instead of being rebuilt whenever the artifact cache key moves.
-  # Incremental compilation is off because its artifacts cannot be shared.
-  SCCACHE_GHA_ENABLED: "true"
-  RUSTC_WRAPPER: sccache
+  # A job that compiles calls .github/actions/sccache-or-plain, which sets
+  # RUSTC_WRAPPER to sccache on the R2 bucket when the R2 settings are passed,
+  # and leaves plain rustc otherwise. Incremental compilation is off because
+  # its artifacts cannot be shared.
   # A compile whose sccache server dies mid-job runs rustc directly instead
   # of failing; .github/actions/sccache-or-plain covers a server that never starts.
   SCCACHE_IGNORE_SERVER_IO_ERROR: "1"
@@ -250,6 +248,15 @@ jobs:
         run: |
           python3 -I -B ./.ryeos/tools/ryeos/development/runner-host/lib/dockerfile-apt-retry.py self-test
           python3 -I -B ./.ryeos/tools/ryeos/development/runner-host/lib/dockerfile-apt-retry.py check
+
+      - name: The compile cache stays out of release and publish builds
+        # Only the listed workflows and refs may use sccache, R2 settings
+        # appear only as the action's inputs, and the action's backend choice
+        # (off, none, partial, all, probe failure, a plain ref) holds.
+        run: |
+          python3 -I -B ./.ryeos/tools/ryeos/development/runner-host/lib/sccache-scope.py self-test
+          python3 -I -B ./.ryeos/tools/ryeos/development/runner-host/lib/sccache-scope.py check
+          ./.ryeos/tools/ryeos/development/runner-host/lib/test-sccache-or-plain.sh
 
       - name: Check signed files match their signed content hash
         # Mirrors lillux::signature::content_hash_after_signature
@@ -549,6 +556,7 @@ jobs:
     name: Rust formatting, lint, and dependency policy
     needs: [reuse]
     runs-on: ubuntu-latest
+    environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     timeout-minutes: 45
     if: ${{ needs.reuse.outputs.skip != 'true' && (!(github.event_name == 'workflow_dispatch' && inputs.process_scope_probe && !inputs.run_tests && !inputs.merge_gates)) }}
     steps:
@@ -574,6 +582,12 @@ jobs:
         uses: ./.github/actions/sccache-or-plain
         with:
           off: ${{ vars.SCCACHE_OFF == 'true' }}
+          r2-endpoint: ${{ vars.SCCACHE_R2_ENDPOINT }}
+          r2-bucket: ${{ vars.SCCACHE_R2_BUCKET }}
+          r2-read-access-key-id: ${{ secrets.SCCACHE_R2_READ_ACCESS_KEY_ID }}
+          r2-read-secret-access-key: ${{ secrets.SCCACHE_R2_READ_SECRET_ACCESS_KEY }}
+          r2-write-access-key-id: ${{ secrets.SCCACHE_R2_WRITE_ACCESS_KEY_ID }}
+          r2-write-secret-access-key: ${{ secrets.SCCACHE_R2_WRITE_SECRET_ACCESS_KEY }}
 
       - name: Cache cargo artifacts
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
@@ -615,6 +629,7 @@ jobs:
     name: Browser renderer lint and tests
     needs: [reuse]
     runs-on: ubuntu-latest
+    environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     timeout-minutes: 45
     if: ${{ needs.reuse.outputs.skip != 'true' && (!(github.event_name == 'workflow_dispatch' && inputs.process_scope_probe && !inputs.run_tests && !inputs.merge_gates)) }}
     steps:
@@ -637,6 +652,12 @@ jobs:
         uses: ./.github/actions/sccache-or-plain
         with:
           off: ${{ vars.SCCACHE_OFF == 'true' }}
+          r2-endpoint: ${{ vars.SCCACHE_R2_ENDPOINT }}
+          r2-bucket: ${{ vars.SCCACHE_R2_BUCKET }}
+          r2-read-access-key-id: ${{ secrets.SCCACHE_R2_READ_ACCESS_KEY_ID }}
+          r2-read-secret-access-key: ${{ secrets.SCCACHE_R2_READ_SECRET_ACCESS_KEY }}
+          r2-write-access-key-id: ${{ secrets.SCCACHE_R2_WRITE_ACCESS_KEY_ID }}
+          r2-write-secret-access-key: ${{ secrets.SCCACHE_R2_WRITE_SECRET_ACCESS_KEY }}
 
       - name: Cache cargo artifacts
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
@@ -726,6 +747,7 @@ jobs:
     name: Bundle refresh for tests
     needs: [reuse, classify]
     runs-on: ubuntu-latest
+    environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     timeout-minutes: 90
     if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates) || inputs.process_scope_probe || (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.mode != 'ui-only' && (needs.classify.outputs.process_scope != 'false' || needs.classify.outputs.crash != 'false'))) }}
     steps:
@@ -746,6 +768,12 @@ jobs:
         uses: ./.github/actions/sccache-or-plain
         with:
           off: ${{ vars.SCCACHE_OFF == 'true' }}
+          r2-endpoint: ${{ vars.SCCACHE_R2_ENDPOINT }}
+          r2-bucket: ${{ vars.SCCACHE_R2_BUCKET }}
+          r2-read-access-key-id: ${{ secrets.SCCACHE_R2_READ_ACCESS_KEY_ID }}
+          r2-read-secret-access-key: ${{ secrets.SCCACHE_R2_READ_SECRET_ACCESS_KEY }}
+          r2-write-access-key-id: ${{ secrets.SCCACHE_R2_WRITE_ACCESS_KEY_ID }}
+          r2-write-secret-access-key: ${{ secrets.SCCACHE_R2_WRITE_SECRET_ACCESS_KEY }}
 
       - name: Prepare the runner
         run: ./scripts/ci/prepare-runner.sh
@@ -781,6 +809,7 @@ jobs:
     # that gate cannot stop being exercised until release day.
     needs: [reuse, bundles]
     runs-on: ubuntu-latest
+    environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     timeout-minutes: 60
     if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates)) }}
     steps:
@@ -801,6 +830,12 @@ jobs:
         uses: ./.github/actions/sccache-or-plain
         with:
           off: ${{ vars.SCCACHE_OFF == 'true' }}
+          r2-endpoint: ${{ vars.SCCACHE_R2_ENDPOINT }}
+          r2-bucket: ${{ vars.SCCACHE_R2_BUCKET }}
+          r2-read-access-key-id: ${{ secrets.SCCACHE_R2_READ_ACCESS_KEY_ID }}
+          r2-read-secret-access-key: ${{ secrets.SCCACHE_R2_READ_SECRET_ACCESS_KEY }}
+          r2-write-access-key-id: ${{ secrets.SCCACHE_R2_WRITE_ACCESS_KEY_ID }}
+          r2-write-secret-access-key: ${{ secrets.SCCACHE_R2_WRITE_SECRET_ACCESS_KEY }}
 
       - name: Prepare the runner
         # Places TMPDIR on a loop-mounted volume: a mount distinct from the
@@ -831,6 +866,7 @@ jobs:
   workspace-archive:
     name: Workspace test archive
     runs-on: ubuntu-latest
+    environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     timeout-minutes: 60
     needs: [reuse, classify]
     if: ${{ needs.reuse.outputs.skip != 'true' && ((github.event_name != 'workflow_dispatch' || inputs.run_tests) && needs.classify.outputs.mode != 'ui-only') }}
@@ -855,6 +891,12 @@ jobs:
         uses: ./.github/actions/sccache-or-plain
         with:
           off: ${{ vars.SCCACHE_OFF == 'true' }}
+          r2-endpoint: ${{ vars.SCCACHE_R2_ENDPOINT }}
+          r2-bucket: ${{ vars.SCCACHE_R2_BUCKET }}
+          r2-read-access-key-id: ${{ secrets.SCCACHE_R2_READ_ACCESS_KEY_ID }}
+          r2-read-secret-access-key: ${{ secrets.SCCACHE_R2_READ_SECRET_ACCESS_KEY }}
+          r2-write-access-key-id: ${{ secrets.SCCACHE_R2_WRITE_ACCESS_KEY_ID }}
+          r2-write-secret-access-key: ${{ secrets.SCCACHE_R2_WRITE_SECRET_ACCESS_KEY }}
 
       - name: Cache cargo artifacts
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
@@ -950,7 +992,7 @@ jobs:
       - name: Prepare the runner
         # The durable-root probe refuses an app root on the root disk, so this
         # also places TMPDIR on a loop-mounted volume.
-        run: ./scripts/ci/prepare-runner.sh
+        run: ./scripts/ci/prepare-runner.sh --free-more
 
       - name: Download the refreshed bundle state
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
@@ -982,6 +1024,15 @@ jobs:
           ./scripts/gate.sh
           --nextest-run-archive "$RUNNER_TEMP/test-archive/workspace.tar.zst"
           --partition "hash:${{ matrix.shard }}/8"
+
+      - name: Disk left at the end of the shard
+        # Pass or fail: what the extracted archive and the tests' bundle
+        # writes left on /, for sizing the per-shard archives.
+        if: ${{ always() }}
+        run: |
+          df -h /
+          du -sh target target/test-bundles "$RUNNER_TEMP/test-archive" 2>/dev/null || true
+          { echo "### Disk at the end of shard ${{ matrix.shard }}"; echo '```'; df -h /; du -sh target target/test-bundles 2>/dev/null || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload the daemon stderr files of a failed shard
         if: ${{ failure() }}
@@ -1026,7 +1077,7 @@ jobs:
         uses: taiki-e/install-action@e658debeddbabf20b2b866d9235eb08a2375b1ad # nextest
 
       - name: Prepare the runner
-        run: ./scripts/ci/prepare-runner.sh
+        run: ./scripts/ci/prepare-runner.sh --free-more
 
       - name: Download the refreshed bundle state
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
@@ -1100,7 +1151,7 @@ jobs:
         uses: taiki-e/install-action@e658debeddbabf20b2b866d9235eb08a2375b1ad # nextest
 
       - name: Prepare the runner
-        run: ./scripts/ci/prepare-runner.sh
+        run: ./scripts/ci/prepare-runner.sh --free-more
 
       - name: Download the refreshed bundle state
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
@@ -1128,6 +1179,7 @@ jobs:
   scheduler-compositions:
     name: Scheduler composition checks
     runs-on: ubuntu-latest
+    environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     # Three no-default-features checks at -j 1 take 20-30 minutes on a runner; the
     # job ceiling, not a step, bounds a stuck compilation.
     timeout-minutes: 60
@@ -1151,6 +1203,12 @@ jobs:
         uses: ./.github/actions/sccache-or-plain
         with:
           off: ${{ vars.SCCACHE_OFF == 'true' }}
+          r2-endpoint: ${{ vars.SCCACHE_R2_ENDPOINT }}
+          r2-bucket: ${{ vars.SCCACHE_R2_BUCKET }}
+          r2-read-access-key-id: ${{ secrets.SCCACHE_R2_READ_ACCESS_KEY_ID }}
+          r2-read-secret-access-key: ${{ secrets.SCCACHE_R2_READ_SECRET_ACCESS_KEY }}
+          r2-write-access-key-id: ${{ secrets.SCCACHE_R2_WRITE_ACCESS_KEY_ID }}
+          r2-write-secret-access-key: ${{ secrets.SCCACHE_R2_WRITE_SECRET_ACCESS_KEY }}
 
       - name: Cache cargo artifacts
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
@@ -1223,6 +1281,7 @@ jobs:
     name: Browser asset registry tests
     needs: [reuse]
     runs-on: ubuntu-latest
+    environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     timeout-minutes: 45
     if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name == 'workflow_dispatch' && inputs.merge_gates) }}
     steps:
@@ -1243,6 +1302,12 @@ jobs:
         uses: ./.github/actions/sccache-or-plain
         with:
           off: ${{ vars.SCCACHE_OFF == 'true' }}
+          r2-endpoint: ${{ vars.SCCACHE_R2_ENDPOINT }}
+          r2-bucket: ${{ vars.SCCACHE_R2_BUCKET }}
+          r2-read-access-key-id: ${{ secrets.SCCACHE_R2_READ_ACCESS_KEY_ID }}
+          r2-read-secret-access-key: ${{ secrets.SCCACHE_R2_READ_SECRET_ACCESS_KEY }}
+          r2-write-access-key-id: ${{ secrets.SCCACHE_R2_WRITE_ACCESS_KEY_ID }}
+          r2-write-secret-access-key: ${{ secrets.SCCACHE_R2_WRITE_SECRET_ACCESS_KEY }}
 
       # Read the crate cache the other jobs save; never save from here.
       - name: Restore cargo artifacts
@@ -1265,6 +1330,7 @@ jobs:
     name: UI targeted tests
     needs: [reuse, classify]
     runs-on: ubuntu-latest
+    environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     timeout-minutes: 90
     if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.mode == 'ui-only') }}
     steps:
@@ -1285,6 +1351,12 @@ jobs:
         uses: ./.github/actions/sccache-or-plain
         with:
           off: ${{ vars.SCCACHE_OFF == 'true' }}
+          r2-endpoint: ${{ vars.SCCACHE_R2_ENDPOINT }}
+          r2-bucket: ${{ vars.SCCACHE_R2_BUCKET }}
+          r2-read-access-key-id: ${{ secrets.SCCACHE_R2_READ_ACCESS_KEY_ID }}
+          r2-read-secret-access-key: ${{ secrets.SCCACHE_R2_READ_SECRET_ACCESS_KEY }}
+          r2-write-access-key-id: ${{ secrets.SCCACHE_R2_WRITE_ACCESS_KEY_ID }}
+          r2-write-secret-access-key: ${{ secrets.SCCACHE_R2_WRITE_SECRET_ACCESS_KEY }}
 
       # Read the crate cache the other jobs save; never save from here.
       - name: Restore cargo artifacts
@@ -1324,6 +1396,7 @@ jobs:
     name: Changed crates' tests
     needs: [reuse, classify]
     runs-on: ubuntu-latest
+    environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     timeout-minutes: 120
     if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.test_packages != '[]') }}
     steps:
@@ -1357,6 +1430,12 @@ jobs:
         uses: ./.github/actions/sccache-or-plain
         with:
           off: ${{ vars.SCCACHE_OFF == 'true' }}
+          r2-endpoint: ${{ vars.SCCACHE_R2_ENDPOINT }}
+          r2-bucket: ${{ vars.SCCACHE_R2_BUCKET }}
+          r2-read-access-key-id: ${{ secrets.SCCACHE_R2_READ_ACCESS_KEY_ID }}
+          r2-read-secret-access-key: ${{ secrets.SCCACHE_R2_READ_SECRET_ACCESS_KEY }}
+          r2-write-access-key-id: ${{ secrets.SCCACHE_R2_WRITE_ACCESS_KEY_ID }}
+          r2-write-secret-access-key: ${{ secrets.SCCACHE_R2_WRITE_SECRET_ACCESS_KEY }}
 
       # Read the crate cache the other jobs save; never save from here.
       - name: Restore cargo artifacts
@@ -1452,6 +1531,7 @@ jobs:
     name: Daemon e2e archive
     needs: [reuse, classify]
     runs-on: ubuntu-latest
+    environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     timeout-minutes: 90
     if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.e2e_tests != '[]') }}
     steps:
@@ -1485,6 +1565,12 @@ jobs:
         uses: ./.github/actions/sccache-or-plain
         with:
           off: ${{ vars.SCCACHE_OFF == 'true' }}
+          r2-endpoint: ${{ vars.SCCACHE_R2_ENDPOINT }}
+          r2-bucket: ${{ vars.SCCACHE_R2_BUCKET }}
+          r2-read-access-key-id: ${{ secrets.SCCACHE_R2_READ_ACCESS_KEY_ID }}
+          r2-read-secret-access-key: ${{ secrets.SCCACHE_R2_READ_SECRET_ACCESS_KEY }}
+          r2-write-access-key-id: ${{ secrets.SCCACHE_R2_WRITE_ACCESS_KEY_ID }}
+          r2-write-secret-access-key: ${{ secrets.SCCACHE_R2_WRITE_SECRET_ACCESS_KEY }}
 
       # Read the crate cache the workspace archive saves; never save from here.
       - name: Restore cargo artifacts
@@ -1545,6 +1631,7 @@ jobs:
     name: Daemon e2e shard ${{ matrix.shard }}/${{ strategy.job-total }}
     needs: [reuse, classify, e2e-archive]
     runs-on: ubuntu-latest
+    environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     timeout-minutes: 120
     if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.e2e_tests != '[]') }}
     strategy:
@@ -1573,6 +1660,12 @@ jobs:
         uses: ./.github/actions/sccache-or-plain
         with:
           off: ${{ vars.SCCACHE_OFF == 'true' }}
+          r2-endpoint: ${{ vars.SCCACHE_R2_ENDPOINT }}
+          r2-bucket: ${{ vars.SCCACHE_R2_BUCKET }}
+          r2-read-access-key-id: ${{ secrets.SCCACHE_R2_READ_ACCESS_KEY_ID }}
+          r2-read-secret-access-key: ${{ secrets.SCCACHE_R2_READ_SECRET_ACCESS_KEY }}
+          r2-write-access-key-id: ${{ secrets.SCCACHE_R2_WRITE_ACCESS_KEY_ID }}
+          r2-write-secret-access-key: ${{ secrets.SCCACHE_R2_WRITE_SECRET_ACCESS_KEY }}
 
       - name: Restore cargo artifacts
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
@@ -1631,6 +1724,7 @@ jobs:
     name: Long daemon e2e (21 capacity rollovers)
     needs: [reuse]
     runs-on: ubuntu-latest
+    environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     timeout-minutes: 150
     if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name == 'workflow_dispatch' && inputs.long_e2e) }}
     steps:
@@ -1651,6 +1745,12 @@ jobs:
         uses: ./.github/actions/sccache-or-plain
         with:
           off: ${{ vars.SCCACHE_OFF == 'true' }}
+          r2-endpoint: ${{ vars.SCCACHE_R2_ENDPOINT }}
+          r2-bucket: ${{ vars.SCCACHE_R2_BUCKET }}
+          r2-read-access-key-id: ${{ secrets.SCCACHE_R2_READ_ACCESS_KEY_ID }}
+          r2-read-secret-access-key: ${{ secrets.SCCACHE_R2_READ_SECRET_ACCESS_KEY }}
+          r2-write-access-key-id: ${{ secrets.SCCACHE_R2_WRITE_ACCESS_KEY_ID }}
+          r2-write-secret-access-key: ${{ secrets.SCCACHE_R2_WRITE_SECRET_ACCESS_KEY }}
 
       - name: Restore cargo artifacts
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
@@ -1722,11 +1822,6 @@ jobs:
         uses: dtolnay/rust-toolchain@fa04a1451ff1842e2626ccb99004d0195b455a88 # master, pinned
         with:
           toolchain: 1.95.0
-
-      - name: Set up sccache (plain rustc if it is down)
-        uses: ./.github/actions/sccache-or-plain
-        with:
-          off: ${{ vars.SCCACHE_OFF == 'true' }}
 
       - name: Prepare the runner
         # Disk, a loop-mounted volume for the node's durable root, user
@@ -1807,6 +1902,7 @@ jobs:
   crash-archive:
     name: Crash qualification build
     runs-on: ubuntu-latest
+    environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     timeout-minutes: 60
     needs: [reuse, classify]
     if: ${{ needs.reuse.outputs.skip != 'true' && ((github.event_name != 'workflow_dispatch' || inputs.run_tests || (inputs.merge_gates && needs.classify.outputs.crash != 'false')) && needs.classify.outputs.mode != 'ui-only') }}
@@ -1831,6 +1927,12 @@ jobs:
         uses: ./.github/actions/sccache-or-plain
         with:
           off: ${{ vars.SCCACHE_OFF == 'true' }}
+          r2-endpoint: ${{ vars.SCCACHE_R2_ENDPOINT }}
+          r2-bucket: ${{ vars.SCCACHE_R2_BUCKET }}
+          r2-read-access-key-id: ${{ secrets.SCCACHE_R2_READ_ACCESS_KEY_ID }}
+          r2-read-secret-access-key: ${{ secrets.SCCACHE_R2_READ_SECRET_ACCESS_KEY }}
+          r2-write-access-key-id: ${{ secrets.SCCACHE_R2_WRITE_ACCESS_KEY_ID }}
+          r2-write-secret-access-key: ${{ secrets.SCCACHE_R2_WRITE_SECRET_ACCESS_KEY }}
 
       - name: Cache cargo artifacts
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
@@ -1972,6 +2074,7 @@ jobs:
     name: Process-scope native qualification
     needs: [reuse, classify]
     runs-on: ubuntu-24.04
+    environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     timeout-minutes: 60
     if: ${{ needs.reuse.outputs.skip != 'true' && (inputs.process_scope_probe || github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates) || (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.mode != 'ui-only' && needs.classify.outputs.process_scope != 'false')) }}
     env:
@@ -1996,6 +2099,12 @@ jobs:
         uses: ./.github/actions/sccache-or-plain
         with:
           off: ${{ vars.SCCACHE_OFF == 'true' }}
+          r2-endpoint: ${{ vars.SCCACHE_R2_ENDPOINT }}
+          r2-bucket: ${{ vars.SCCACHE_R2_BUCKET }}
+          r2-read-access-key-id: ${{ secrets.SCCACHE_R2_READ_ACCESS_KEY_ID }}
+          r2-read-secret-access-key: ${{ secrets.SCCACHE_R2_READ_SECRET_ACCESS_KEY }}
+          r2-write-access-key-id: ${{ secrets.SCCACHE_R2_WRITE_ACCESS_KEY_ID }}
+          r2-write-secret-access-key: ${{ secrets.SCCACHE_R2_WRITE_SECRET_ACCESS_KEY }}
 
       - name: Cache cargo artifacts
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
@@ -2261,6 +2370,7 @@ jobs:
     name: Process-scope e2e (real isolation) ${{ matrix.shard }}/${{ strategy.job-total }}
     needs: [reuse, bundles, classify]
     runs-on: ubuntu-24.04
+    environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     # Shard 1 runs the session-secret and Claude Code follow suites and every
     # handoff test except the acceptance matrix (or, in a merge gate that
     # selected only them, the authority smoke tests). The other shards split
@@ -2307,6 +2417,12 @@ jobs:
         uses: ./.github/actions/sccache-or-plain
         with:
           off: ${{ vars.SCCACHE_OFF == 'true' }}
+          r2-endpoint: ${{ vars.SCCACHE_R2_ENDPOINT }}
+          r2-bucket: ${{ vars.SCCACHE_R2_BUCKET }}
+          r2-read-access-key-id: ${{ secrets.SCCACHE_R2_READ_ACCESS_KEY_ID }}
+          r2-read-secret-access-key: ${{ secrets.SCCACHE_R2_READ_SECRET_ACCESS_KEY }}
+          r2-write-access-key-id: ${{ secrets.SCCACHE_R2_WRITE_ACCESS_KEY_ID }}
+          r2-write-secret-access-key: ${{ secrets.SCCACHE_R2_WRITE_SECRET_ACCESS_KEY }}
 
       - name: Cache cargo artifacts
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
@@ -2664,6 +2780,7 @@ jobs:
     name: Bundle refresh
     needs: [reuse]
     runs-on: ubuntu-latest
+    environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     timeout-minutes: 120
     if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name == 'workflow_dispatch' && inputs.refresh_bundles) }}
     steps:
@@ -2684,6 +2801,12 @@ jobs:
         uses: ./.github/actions/sccache-or-plain
         with:
           off: ${{ vars.SCCACHE_OFF == 'true' }}
+          r2-endpoint: ${{ vars.SCCACHE_R2_ENDPOINT }}
+          r2-bucket: ${{ vars.SCCACHE_R2_BUCKET }}
+          r2-read-access-key-id: ${{ secrets.SCCACHE_R2_READ_ACCESS_KEY_ID }}
+          r2-read-secret-access-key: ${{ secrets.SCCACHE_R2_READ_SECRET_ACCESS_KEY }}
+          r2-write-access-key-id: ${{ secrets.SCCACHE_R2_WRITE_ACCESS_KEY_ID }}
+          r2-write-secret-access-key: ${{ secrets.SCCACHE_R2_WRITE_SECRET_ACCESS_KEY }}
 
       - name: Cache cargo artifacts
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
@@ -2703,6 +2826,7 @@ jobs:
     name: Installed restart/resume smoke
     needs: [reuse]
     runs-on: ubuntu-24.04
+    environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     # Lillux now resolves a root-owned /usr/bin/sudo symlink hop by hop (sudo-rs
     # on ubuntu-26.04). Move this job to `ubuntu-26.04` once a dispatched run
     # there has shown the elevation path working end to end.
@@ -2728,6 +2852,12 @@ jobs:
         uses: ./.github/actions/sccache-or-plain
         with:
           off: ${{ vars.SCCACHE_OFF == 'true' }}
+          r2-endpoint: ${{ vars.SCCACHE_R2_ENDPOINT }}
+          r2-bucket: ${{ vars.SCCACHE_R2_BUCKET }}
+          r2-read-access-key-id: ${{ secrets.SCCACHE_R2_READ_ACCESS_KEY_ID }}
+          r2-read-secret-access-key: ${{ secrets.SCCACHE_R2_READ_SECRET_ACCESS_KEY }}
+          r2-write-access-key-id: ${{ secrets.SCCACHE_R2_WRITE_ACCESS_KEY_ID }}
+          r2-write-secret-access-key: ${{ secrets.SCCACHE_R2_WRITE_SECRET_ACCESS_KEY }}
 
       - name: Cache cargo artifacts
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
@@ -2762,6 +2892,7 @@ jobs:
     name: Installed browser client smoke
     needs: [reuse]
     runs-on: ubuntu-24.04
+    environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     # Lillux now resolves a root-owned /usr/bin/sudo symlink hop by hop (sudo-rs
     # on ubuntu-26.04). Move this job to `ubuntu-26.04` once a dispatched run
     # there has shown the elevation path working end to end.
@@ -2795,6 +2926,12 @@ jobs:
         uses: ./.github/actions/sccache-or-plain
         with:
           off: ${{ vars.SCCACHE_OFF == 'true' }}
+          r2-endpoint: ${{ vars.SCCACHE_R2_ENDPOINT }}
+          r2-bucket: ${{ vars.SCCACHE_R2_BUCKET }}
+          r2-read-access-key-id: ${{ secrets.SCCACHE_R2_READ_ACCESS_KEY_ID }}
+          r2-read-secret-access-key: ${{ secrets.SCCACHE_R2_READ_SECRET_ACCESS_KEY }}
+          r2-write-access-key-id: ${{ secrets.SCCACHE_R2_WRITE_ACCESS_KEY_ID }}
+          r2-write-secret-access-key: ${{ secrets.SCCACHE_R2_WRITE_SECRET_ACCESS_KEY }}
 
       - name: Cache cargo artifacts
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2

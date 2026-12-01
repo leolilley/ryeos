@@ -399,6 +399,11 @@ pub struct VerifiedConfigSnapshot<T> {
 #[derive(Debug)]
 pub struct VerifiedOptionalConfigSnapshot<T> {
     pub value: Option<T>,
+    /// The merge of every layer below the project (bundles, then node config),
+    /// with the project layer left out. A config that carries ceilings clamps
+    /// the project's values to this, so a project can lower a ceiling but never
+    /// raise or remove one. `None` when no bundle or node layer is present.
+    pub below_project: Option<T>,
     pub dependency_proof: ConfigDependencyProof,
 }
 
@@ -765,6 +770,7 @@ impl VerifiedLoader {
                 &mut verified_present,
             )?;
         }
+        let below_project_count = verified_present.len();
         if self.project_config_enabled {
             match project_content {
                 Some(content) => self.capture_project_config_candidate(
@@ -801,13 +807,20 @@ impl VerifiedLoader {
         if verified_present.is_empty() {
             return Ok(VerifiedOptionalConfigSnapshot {
                 value: None,
+                below_project: None,
                 dependency_proof,
             });
         }
 
+        // The project candidate, when present, is the last entry; everything
+        // before `below_project_count` comes from a bundle or the node config.
         let mut merged = serde_yaml::Value::Null;
+        let mut below_project_merge = None;
         let mut last_path = item_path;
-        for verified in verified_present {
+        for (index, verified) in verified_present.into_iter().enumerate() {
+            if index == below_project_count && index > 0 {
+                below_project_merge = Some((merged.clone(), last_path.clone()));
+            }
             last_path = verified.path.clone();
             let value =
                 serde_yaml::from_str::<serde_yaml::Value>(&verified.content).map_err(|source| {
@@ -818,6 +831,15 @@ impl VerifiedLoader {
                 })?;
             merged = deep_merge_yaml(merged, value);
         }
+        if below_project_merge.is_none() && below_project_count > 0 {
+            below_project_merge = Some((merged.clone(), last_path.clone()));
+        }
+        let below_project = below_project_merge
+            .map(|(value, path)| {
+                serde_yaml::from_value::<T>(value)
+                    .map_err(|source| ConfigLoadError::TypedParseFailed { path, source })
+            })
+            .transpose()?;
         let value = serde_yaml::from_value::<T>(merged).map_err(|source| {
             ConfigLoadError::TypedParseFailed {
                 path: last_path.clone(),
@@ -834,6 +856,7 @@ impl VerifiedLoader {
         }
         Ok(VerifiedOptionalConfigSnapshot {
             value: Some(value),
+            below_project,
             dependency_proof,
         })
     }
