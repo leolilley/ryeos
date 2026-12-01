@@ -4663,6 +4663,7 @@ data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
             malformed_replies: None,
             empty_replies: None,
             profiles: vec![],
+            setup_tiers: Default::default(),
         };
         let msgs = vec![json!({"role": "user", "parts": [{"text": "hi"}]})];
         let body = super::build_request_body(
@@ -4703,6 +4704,7 @@ data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
             malformed_replies: None,
             empty_replies: None,
             profiles: vec![],
+            setup_tiers: Default::default(),
         };
         let body = super::build_request_body(
             &provider,
@@ -4753,6 +4755,7 @@ data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
             malformed_replies: None,
             empty_replies: None,
             profiles: vec![],
+            setup_tiers: Default::default(),
         };
 
         let rendered = super::build_request_body(
@@ -4848,6 +4851,7 @@ data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
             malformed_replies: None,
             empty_replies: None,
             profiles: vec![],
+            setup_tiers: Default::default(),
         };
         let _ =
             super::build_request_body(&provider, "test-model", &[], None, &json!([]), false, None);
@@ -4880,6 +4884,7 @@ data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
             malformed_replies: None,
             empty_replies: None,
             profiles: vec![],
+            setup_tiers: Default::default(),
         };
         let msgs = vec![json!({"role": "user", "parts": [{"text": "hi"}]})];
         let body = super::build_request_body(
@@ -4933,6 +4938,7 @@ data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
             malformed_replies: None,
             empty_replies: None,
             profiles: vec![],
+            setup_tiers: Default::default(),
         };
         let mut body = json!({});
         super::inject_system_prompt(&mut body, "you are helpful", &provider);
@@ -4986,6 +4992,7 @@ data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
             malformed_replies: None,
             empty_replies: None,
             profiles: vec![],
+            setup_tiers: Default::default(),
         };
         let mut body = json!({"contents": []});
         super::inject_system_prompt(&mut body, "be brief", &provider);

@@ -11,6 +11,8 @@ pub mod daemon_preflight;
 pub mod dispatcher;
 mod doctor_external_status;
 mod doctor_public_routes;
+#[cfg(feature = "model-provider-setup")]
+mod doctor_spend_route;
 pub mod effective_metadata;
 pub mod error;
 pub mod exec_stream;

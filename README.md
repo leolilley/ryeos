@@ -224,6 +224,11 @@ ryeos execute directive:ryeos/examples/continuing_research
 ryeos thread get <thread-id>
 ```
 
+The example sets a finite spend limit (`spend_usd: "4"` on the `general` tier),
+so it runs only on a model with a signed spend tariff. Before it saves,
+`ryeos setup` shows every tier it will write and says for each whether spend
+limits work on it; `ryeos node doctor` reports the same for the default route.
+
 Closing the terminal or browser does not cancel the underlying work. The node
 owns the execution.
 

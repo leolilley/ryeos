@@ -11,7 +11,9 @@ use ryeos_node::{
     InitOperatorCeremony, InitOperatorProfile, InitOptions, InitPhase, InitProgress, InitReport,
 };
 #[cfg(feature = "model-provider-setup")]
-use ryeos_node::{LifecycleController, LocalLifecycleEnv, PersistModelRouteOptions};
+use ryeos_node::{
+    LifecycleController, LocalLifecycleEnv, ManagedTierRoute, PersistModelRouteOptions,
+};
 use zeroize::{Zeroize, Zeroizing};
 
 use super::interaction::{
@@ -505,14 +507,17 @@ async fn configure_provider(
             };
             match validation_result {
                 Ok(_) => {
-                    if let Some(model) = model.as_ref() {
-                        persist_model_selection(ui, app_root, provider, model, journal).await?;
-                    }
+                    let saved = match model.as_ref() {
+                        Some(model) => {
+                            persist_model_selection(ui, app_root, provider, model, journal).await?
+                        }
+                        None => false,
+                    };
                     journal.mark(Phase::ProviderValidated);
                     journal.save(app_root)?;
                     return Ok(Some(SetupOutcome {
                         provider: provider.display_name.clone(),
-                        model: model.map(|model| model.display_name),
+                        model: model.filter(|_| saved).map(|model| model.display_name),
                         connected: true,
                     }));
                 }
@@ -548,8 +553,8 @@ async fn configure_provider(
                                     "Validation did not succeed. Save the signed default route anyway?",
                                 )
                                 .await?;
-                        if save_model {
-                            persist_model_selection(
+                        let saved = save_model
+                            && persist_model_selection(
                                 ui,
                                 app_root,
                                 provider,
@@ -557,12 +562,11 @@ async fn configure_provider(
                                 journal,
                             )
                             .await?;
-                        }
                         journal.unmark(Phase::ProviderValidated);
                         journal.save(app_root)?;
                         return Ok(Some(SetupOutcome {
                             provider: provider.display_name.clone(),
-                            model: model.map(|model| model.display_name),
+                            model: model.filter(|_| saved).map(|model| model.display_name),
                             connected: false,
                         }));
                     }
@@ -579,7 +583,7 @@ async fn persist_model_selection(
     provider: &ProviderSetupProjection,
     model: &ProviderSetupModelProjection,
     journal: &mut Journal,
-) -> Result<()> {
+) -> Result<bool> {
     let root = app_root.to_path_buf();
     let mut verification_task =
         tokio::task::spawn_blocking(move || crate::setup::discover_verified_providers(&root));
@@ -601,17 +605,36 @@ async fn persist_model_selection(
         .ok_or_else(|| {
             anyhow!("selected model is no longer present in the verified provider definition")
         })?;
-    let context_window = verified_model.context_window.ok_or_else(|| {
-        anyhow!(
-            "verified setup model '{}' does not declare context_window",
-            verified_model.name
-        )
-    })?;
+    let plan = crate::setup::build_setup_route_plan(
+        verified_provider,
+        verified_model,
+        verified_catalog.routing.as_ref(),
+        &verified_catalog.configs,
+    )
+    .map_err(|error| anyhow!(error))?;
+    // Every tier and what a finite spend limit does on it is shown before
+    // anything is saved; nothing is written unless the person confirms.
+    let mut summary = crate::setup::setup_route_plan_lines(&plan);
+    summary.push(String::new());
+    summary.push("Save these signed routes?".to_string());
+    if !ui
+        .confirm("Model routes and spend limits", &summary.join("\n"))
+        .await?
+    {
+        return Ok(false);
+    }
     let route = PersistModelRouteOptions {
         app_root: app_root.to_path_buf(),
-        provider_id: verified_provider.provider_id.clone(),
-        model_name: verified_model.name.clone(),
-        context_window,
+        provider_id: plan.provider_id.clone(),
+        routes: plan
+            .tiers
+            .iter()
+            .map(|tier| ManagedTierRoute {
+                tier: tier.tier.clone(),
+                model_name: tier.model.clone(),
+                context_window: tier.context_window,
+            })
+            .collect(),
     };
     ui.progress(
         "Default model",
@@ -624,7 +647,8 @@ async fn persist_model_selection(
         .map_err(|error| anyhow!("model route task failed: {error}"))??;
     journal.model_name = Some(verified_model.name.clone());
     journal.mark(Phase::ModelSelected);
-    journal.save(app_root)
+    journal.save(app_root)?;
+    Ok(true)
 }
 
 #[cfg(feature = "model-provider-setup")]
