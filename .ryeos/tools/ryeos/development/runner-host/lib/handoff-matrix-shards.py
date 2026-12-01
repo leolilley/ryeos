@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-11-30T23:35:10Z:12068fcba74055f96004956e9de76fdc33d01b6d4c6e8242b0f2d7d0e89d0192:tkWDXlvD+zB70fQ3WvnijeemcUVqgwExiWKJ2rncUtU0Nyl6tXKbgENa2kDJ8XWkf1u/msAQ8QUZfpEGde8wBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T01:24:41Z:395e11313e5b61bfda4dc7f77ab5823ba8f60107919f3a0e5ba056fe55be6259:R5ja1bMAFwOzO2l4KdbsJpDjDTO01Q2n9ETotcimTq2Mj0ySTXCoOpePhWNxfhoBLEM+rRph2umvgaxf2IxJCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI runner helper in the development bundle; lib/ is
 # excluded from Tool resolution, so this is signed source, not an admitted
 # Tool. It grants no RyeOS authority.
@@ -20,7 +20,7 @@ report as one `RYEOS_HANDOFF_QUALIFICATION_REPORT_JSON=` line. This helper:
           duplicated, unknown or mismatched case, and writes the one report
           the unsharded test would have printed, records in matrix order
 
-The measured seconds live in handoff-matrix-case-seconds.json beside this file;
+The measured seconds live in handoff-matrix-case-seconds.yaml beside this file;
 `merge` prints a fresh table from the run's own timings.
 """
 from __future__ import annotations
@@ -33,7 +33,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 MATRIX_SOURCE = "crates/daemon/ryeos-app/src/worker_handoff.rs"
-SECONDS_FILE = HERE / "handoff-matrix-case-seconds.json"
+SECONDS_FILE = HERE / "handoff-matrix-case-seconds.yaml"
 REPORT_LINE = "RYEOS_HANDOFF_QUALIFICATION_REPORT_JSON="
 REPORT_SCHEMA = "ryeos.worker_handoff_qualification_report.v1"
 
@@ -64,8 +64,15 @@ def matrix_cases(source_text: str) -> list[str]:
 def load_seconds(path: Path) -> dict[str, float]:
     if not path.is_file():
         return {}
-    data = json.loads(path.read_text())
-    return {str(k): float(v) for k, v in data.get("seconds", {}).items()}
+    # One `  <case>: <seconds>` line per case under `seconds:`; comments and
+    # the signature line are skipped. Read without a YAML library, so the
+    # process-scope job needs none.
+    seconds: dict[str, float] = {}
+    for line in path.read_text().splitlines():
+        m = re.fullmatch(r"\s+([A-Za-z0-9_]+):\s*([0-9]+(?:\.[0-9]+)?)\s*", line)
+        if m:
+            seconds[m.group(1)] = float(m.group(2))
+    return seconds
 
 
 def plan(cases: list[str], seconds: dict[str, float], shards: int) -> list[list[str]]:
@@ -152,8 +159,11 @@ def main(argv: list[str] | None = None) -> int:
                 case, _, value = line.partition(" ")
                 if case:
                     table[case] = round(float(value))
-            print("measured case seconds (refresh handoff-matrix-case-seconds.json from this):")
-            print(json.dumps({"seconds": {c: table[c] for c in cases if c in table}}, indent=1))
+            print("measured case seconds (refresh handoff-matrix-case-seconds.yaml from this):")
+            print("seconds:")
+            for c in cases:
+                if c in table:
+                    print(f"  {c}: {table[c]}")
         return 0
     except Fault as fault:
         print(f"FAIL: {fault}", file=sys.stderr)

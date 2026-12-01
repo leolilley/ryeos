@@ -1,0 +1,43 @@
+# ryeos:signed:2026-12-01T01:24:41Z:0f6bdb25ed14d9000341efc0563b3eed60926bbdc1d8f1ad878d757918ea0051:AmqpwGeyjKX7TOK4uL0vZJx0oJVg0TeqPtu3Af+jtQPsoL0V3+TKcwy/DAvQzqo1RPK3vGSQAu/ysIxdwy+fAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# Measured seconds of each handoff acceptance matrix case on a real-isolation
+# runner, read by handoff-matrix-shards.py plan to balance the shards. From
+# ci.yml run 46537921312 (456847d15), the report job's merged per-case timings.
+# Refresh from a later run's report job when the matrix or its cases change.
+seconds:
+  source_before_export: 115
+  source_export_published: 153
+  source_before_prepared_projection: 90
+  source_prepared_projected: 110
+  source_before_writer_cut: 160
+  source_allowance_exported: 91
+  source_writer_cut_published: 112
+  source_commit_projected: 165
+  source_abort_before_no_target: 94
+  source_abort_before_with_target: 119
+  source_abort_published_no_target: 169
+  source_abort_published_with_target: 97
+  source_abort_projected_no_target: 115
+  source_abort_projected_with_target: 174
+  source_before_completion: 91
+  source_completed_before_response: 113
+  target_before_preparation_publication: 156
+  target_preparation_published: 86
+  target_before_abort_stage: 128
+  target_abort_staged: 178
+  target_abort_verified: 103
+  target_abort_reservation_released: 127
+  target_abort_receipt_published: 173
+  target_abort_completed: 102
+  target_before_source_commit_stage: 113
+  target_source_commit_staged: 146
+  target_source_commit_verified: 87
+  target_before_adoption_publication: 109
+  target_adoption_published: 145
+  target_adoption_projected: 87
+  target_before_state_install: 109
+  target_state_installed: 141
+  target_state_install_projected: 87
+  target_attachment_observed: 110
+  target_attachment_projected: 142
+  target_before_completion: 89
+  target_completed_before_response: 111

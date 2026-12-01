@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-11-30T23:35:10Z:49eeb02d62f23b11f2a386b29a26c3ad052dc24aea5cd413e9ecea965bef0d02:8ilCM9aZcmOC/y0fxQCWIaP4a8biA9n3A7Sy+bpzeW16A3M96HQ0UpXObz/Drq4vqrcJEXBZrIL6fLXMYY7WAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T01:24:41Z:b6718b96a31e0b8092bfcb608ac0f3e7e82f5cfa631471c42f3fc1a131ccada8:xMdbSPP53O/LN1SCxCQ7FdQg38qv4YJ6KRzer6vx6z+qBG39SBpY6apL2CoJA2OB2UnGiko4jzzhL2waYzsMAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI runner helper test in the development bundle; lib/ is
 # excluded from Tool resolution, so this is signed source, not an admitted
 # Tool. It grants no RyeOS authority.
@@ -92,6 +92,23 @@ class Plan(unittest.TestCase):
         cases = [f"c{i}" for i in range(37)]
         seconds = {c: (i * 7) % 11 + 1 for i, c in enumerate(cases)}
         self.assertEqual(hms.plan(cases, seconds, 3), hms.plan(cases, seconds, 3))
+
+
+    def test_the_measured_seconds_name_exactly_the_matrix_cases(self):
+        source = HERE.parents[5] / hms.MATRIX_SOURCE
+        if not source.is_file():
+            self.skipTest("not in a checkout")
+        cases = hms.matrix_cases(source.read_text())
+        seconds = hms.load_seconds(hms.SECONDS_FILE)
+        self.assertEqual(sorted(seconds), sorted(cases), "refresh handoff-matrix-case-seconds.yaml from a report job")
+        self.assertTrue(all(v > 0 for v in seconds.values()))
+
+    def test_seconds_file_lines_are_read_and_comments_skipped(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "s.yaml"
+            path.write_text("# ryeos:signed:x\n# a comment: 5\nseconds:\n  a: 12\n  b: 3.5\n")
+            self.assertEqual(hms.load_seconds(path), {"a": 12.0, "b": 3.5})
 
 
 class Merge(unittest.TestCase):
