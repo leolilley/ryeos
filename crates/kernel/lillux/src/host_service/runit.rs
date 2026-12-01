@@ -1456,6 +1456,32 @@ mod tests {
         assert_eq!(refusal(&error).found, "absent");
     }
 
+    /// Under an admitted group-writable parent, a look-alike log root planted
+    /// by another account is refused: admission of the parent never extends to
+    /// what is below it.
+    #[test]
+    fn a_look_alike_log_root_under_a_group_writable_parent_is_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let above = PinnedDirectory::open(&root).unwrap().unwrap();
+        let owner = crate::effective_uid().unwrap();
+        let parent = root.join("log");
+        std::fs::create_dir(&parent).unwrap();
+        set_mode(&parent, 0o775);
+        let admitted = admit_log_parent(&above, OsStr::new("log"), owner).unwrap();
+
+        std::fs::create_dir(parent.join(LOG_ROOT_NAME)).unwrap();
+        let planted = admitted
+            .open_child_directory(OsStr::new(LOG_ROOT_NAME))
+            .unwrap()
+            .unwrap();
+        planted.require_owner(owner).unwrap();
+        // The same directory seen as owned by someone else is not accepted.
+        assert!(planted.require_owner(owner + 1).is_err());
+        set_mode(&parent.join(LOG_ROOT_NAME), 0o775);
+        assert!(planted.require_owner(owner).is_err());
+    }
+
     /// A log directory is created with exactly the owner and mode asked for,
     /// accepted again when it has exactly them, and otherwise refused, typed,
     /// naming what was found. An existing directory is never changed.
