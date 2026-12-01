@@ -1089,6 +1089,17 @@ impl SealedRootExecutionRequest {
         ryeos_state::objects::canonical_value_digest(&self.parameters)
     }
 
+    /// Digest of one named top-level parameter sealed into this admitted root,
+    /// or `None` when the sealed parameters do not carry it. Lets a consumer
+    /// compare a single sealed input across two admitted roots without the
+    /// parameter's value leaving this type.
+    pub fn admitted_parameter_digest(&self, name: &str) -> Result<Option<String>> {
+        self.parameters
+            .get(name)
+            .map(ryeos_state::objects::canonical_value_digest)
+            .transpose()
+    }
+
     /// Private producer input for this exact admitted qualification root.
     /// The callback may select a signed scenario, but cannot replace the
     /// verifier's sealed parameters or receive a second input authority.
@@ -2478,7 +2489,7 @@ mod authority_tests {
         value["verified_subject"]["shadowed"] = json!([{
             "label": "bundle:core",
             "space": serde_json::to_value(ItemSpace::Bundle).unwrap(),
-            "path": "/bundles/core/.ai/tools/ryeos/core/evaluate/unchecked.py",
+            "path": "/bundles/core/.ryeos/tools/ryeos/core/evaluate/unchecked.py",
         }]);
         let shadowing: SealedRootExecutionRequest = serde_json::from_value(value).unwrap();
         assert!(shadowing.admitted_subject_shadows_bundle_item());

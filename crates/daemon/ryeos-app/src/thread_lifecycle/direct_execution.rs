@@ -737,17 +737,24 @@ impl PreparedItemPlan {
             _ => return Ok(()),
         };
         let command_is_project_local = Path::new(&spec.cmd).starts_with(project_root);
-        let interpreter_env_is_project_local = spec.env_sources.iter().any(|(name, source)| {
-            *source == ryeos_engine::contracts::RuntimeEnvSource::RuntimeInterpreter
-                && spec
-                    .env
-                    .get(name)
-                    .is_some_and(|value| Path::new(value).starts_with(project_root))
-        });
-        if command_is_project_local || interpreter_env_is_project_local {
-            bail!(
-                "private admitted-input execution refused: the selected interpreter comes from the live project; declare the interpreter/dependency environment as admitted runtime content or use a non-project interpreter"
-            );
+        let project_interpreter = if command_is_project_local {
+            Some(spec.cmd.as_str())
+        } else {
+            spec.env_sources.iter().find_map(|(name, source)| {
+                (*source == ryeos_engine::contracts::RuntimeEnvSource::RuntimeInterpreter)
+                    .then(|| spec.env.get(name))
+                    .flatten()
+                    .filter(|value| Path::new(value.as_str()).starts_with(project_root))
+                    .map(String::as_str)
+            })
+        };
+        if let Some(interpreter) = project_interpreter {
+            return Err(ryeos_engine::error::EngineError::InterpreterNotAdmitted {
+                command: PathBuf::from(interpreter),
+                canonical: PathBuf::from(interpreter),
+                rule: ryeos_engine::error::InterpreterRule::ProjectInterpreterForPrivateInput,
+            }
+            .into());
         }
         Ok(())
     }
@@ -3348,7 +3355,10 @@ pub fn with_prepared_external_qualification_local_worker_plan<T>(
                 .isolation
                 .capture_verified_command(Path::new(&spec.cmd), None, None)
                 .map_err(|error| {
-                    anyhow!("capture qualification-only Worker executable: {error}")
+                    super::engine_error_in_context(
+                        "capture qualification-only Worker executable",
+                        error,
+                    )
                 })?;
             spec.verified_command = Some(
                 ryeos_engine::contracts::PlanVerifiedCommand::CapturedContent { code: captured },
@@ -3454,7 +3464,9 @@ fn prepare_item_plan_with_logical_context(
                 };
                 let captured = isolation
                     .capture_verified_command(Path::new(&spec.cmd), project_root, live_access)
-                    .map_err(|error| anyhow!("capture direct executable identity: {error}"))?;
+                    .map_err(|error| {
+                        super::engine_error_in_context("capture direct executable identity", error)
+                    })?;
                 spec.verified_command = Some(
                     ryeos_engine::contracts::PlanVerifiedCommand::CapturedContent {
                         code: captured,
@@ -3513,7 +3525,9 @@ pub fn prepare_captured_item_plan(
         if spec.verified_command.is_none() {
             let captured = isolation
                 .capture_verified_command(Path::new(&spec.cmd), None, None)
-                .map_err(|error| anyhow!("capture persistent-session executable: {error}"))?;
+                .map_err(|error| {
+                    super::engine_error_in_context("capture persistent-session executable", error)
+                })?;
             spec.verified_command = Some(
                 ryeos_engine::contracts::PlanVerifiedCommand::CapturedContent { code: captured },
             );
@@ -4482,7 +4496,7 @@ mod tests {
     #[test]
     fn shipped_qualification_protocols_declare_the_captured_class_only_where_fitting() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../bundles/core/.ai/protocols/ryeos/core");
+            .join("../../../bundles/core/.ryeos/protocols/ryeos/core");
         let load = |name: &str| -> ryeos_engine::protocols::ProtocolDescriptor {
             serde_yaml::from_str(&std::fs::read_to_string(dir.join(name)).unwrap()).unwrap()
         };
@@ -4892,7 +4906,7 @@ mod tests {
         else {
             unreachable!("portable direct-plan fixture must dispatch")
         };
-        *tool_path = Some(project_root.join(".ai/tools/test/run.yaml"));
+        *tool_path = Some(project_root.join(".ryeos/tools/test/run.yaml"));
         plan
     }
 
@@ -5343,7 +5357,7 @@ mod tests {
         spec.args = vec![PlanArgument::AdmittedSourceEntry];
         let mut prepared = prepared_plan(plan);
         let entry = Path::new(
-            "/ryeos/persistent-session-workspace/.ai/workers/local-inference/lib/local-tinygrad/bootstrap.py",
+            "/ryeos/persistent-session-workspace/.ryeos/workers/local-inference/lib/local-tinygrad/bootstrap.py",
         );
 
         prepared
@@ -6165,7 +6179,7 @@ execution:
         );
         assert_eq!(
             tool_path.as_deref(),
-            Some(effective.join(".ai/tools/test/run.yaml").as_path())
+            Some(effective.join(".ryeos/tools/test/run.yaml").as_path())
         );
         let Some(ryeos_engine::contracts::PlanStdin::RuntimeParameters { project_path, .. }) =
             &spec.stdin
@@ -6198,9 +6212,19 @@ execution:
             .ensure_no_project_local_interpreter(project_root)
             .expect_err("ambient project interpreter must not enter a private input root");
         assert!(
+            matches!(
+                error.downcast_ref::<ryeos_engine::error::EngineError>(),
+                Some(ryeos_engine::error::EngineError::InterpreterNotAdmitted {
+                    rule: ryeos_engine::error::InterpreterRule::ProjectInterpreterForPrivateInput,
+                    ..
+                })
+            ),
+            "{error:#}"
+        );
+        assert!(
             error
                 .to_string()
-                .contains("selected interpreter comes from the live project")
+                .contains("never runs an interpreter from the live project")
         );
     }
 
@@ -6298,8 +6322,8 @@ execution:
         else {
             panic!("fixture must dispatch");
         };
-        *first_path = Some(PathBuf::from("/opt/first/.ai/workers/example.yaml"));
-        *second_path = Some(PathBuf::from("/srv/second/.ai/workers/example.yaml"));
+        *first_path = Some(PathBuf::from("/opt/first/.ryeos/workers/example.yaml"));
+        *second_path = Some(PathBuf::from("/srv/second/.ryeos/workers/example.yaml"));
 
         for (plan, root) in [(&mut first, "/opt/first"), (&mut second, "/srv/second")] {
             let ryeos_engine::contracts::PlanNode::DispatchSubprocess { spec, .. } =
@@ -6432,7 +6456,7 @@ mod captured_verifier_admission_tests {
 
     fn protocol(name: &str) -> ProtocolDescriptor {
         let path = ryeos_engine::test_support::workspace_root()
-            .join("bundles/core/.ai/protocols/ryeos/core")
+            .join("bundles/core/.ryeos/protocols/ryeos/core")
             .join(name);
         serde_yaml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
     }
@@ -6441,7 +6465,7 @@ mod captured_verifier_admission_tests {
     fn the_shipped_contained_verifier_protocol_is_admitted_to_captured_execution() {
         let tool: serde_json::Value = serde_yaml::from_str(
             &std::fs::read_to_string(ryeos_engine::test_support::workspace_root().join(
-                "bundles/codex/.ai/tools/codex/qualification/consumer-runtime-verifier.yaml",
+                "bundles/codex/.ryeos/tools/codex/qualification/consumer-runtime-verifier.yaml",
             ))
             .unwrap(),
         )

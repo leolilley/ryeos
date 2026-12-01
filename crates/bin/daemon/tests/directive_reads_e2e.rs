@@ -46,7 +46,7 @@ fn plant_mock_provider(
     mock_base_url: &str,
     signer: &SigningKey,
 ) -> anyhow::Result<()> {
-    let dir = root.join(".ai/config/ryeos-runtime/model-providers");
+    let dir = root.join(".ryeos/config/ryeos-runtime/model-providers");
     std::fs::create_dir_all(&dir)?;
     let body = format!(
         r#"family: chat_completions
@@ -80,7 +80,7 @@ pricing:
 
 /// Map the `general` tier to the mock provider.
 fn plant_model_routing(root: &Path, signer: &SigningKey) -> anyhow::Result<()> {
-    let dir = root.join(".ai/config/ryeos-runtime");
+    let dir = root.join(".ryeos/config/ryeos-runtime");
     std::fs::create_dir_all(&dir)?;
     let body = r#"tiers:
   general:
@@ -100,7 +100,7 @@ fn plant_tool(
     reads_argument: Option<&str>,
     signer: &SigningKey,
 ) -> anyhow::Result<()> {
-    let dir = root.join(format!(".ai/tools/{name}"));
+    let dir = root.join(format!(".ryeos/tools/{name}"));
     std::fs::create_dir_all(&dir)?;
     let reads = reads_argument
         .map(|argument| format!("#   reads:\n#     argument: \"{argument}\"\n"))
@@ -114,7 +114,7 @@ fn plant_tool(
 }
 
 fn plant_reader_directive(root: &Path, signer: &SigningKey) -> anyhow::Result<()> {
-    let dir = root.join(".ai/directives");
+    let dir = root.join(".ryeos/directives");
     std::fs::create_dir_all(&dir)?;
     let body = r#"---
 name: reader_child
@@ -135,7 +135,7 @@ Read the notes.
 }
 
 fn plant_parent_graph(root: &Path, signer: &SigningKey) -> anyhow::Result<()> {
-    let dir = root.join(".ai/graphs");
+    let dir = root.join(".ryeos/graphs");
     std::fs::create_dir_all(&dir)?;
     let body = r#"category: test
 version: "1.0.0"

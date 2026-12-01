@@ -31,11 +31,11 @@ struct Cli {
 enum Cmd {
     /// Sign a Rye item by canonical ref after path-anchoring validation.
     Sign {
-        /// Canonical refs or `.ai/...` paths of the items to sign.
+        /// Canonical refs or `.ryeos/...` paths of the items to sign.
         #[arg(value_name = "ITEM_REF", num_args = 0..)]
         item_refs: Vec<String>,
 
-        /// Project root (parent of `.ai/`).
+        /// Project root (parent of `.ryeos/`).
         #[arg(long)]
         project: Option<PathBuf>,
 
@@ -47,11 +47,11 @@ enum Cmd {
     /// Build (re-publish) a bundle from source using the user signing key.
     ///
     /// Runs the full publish pipeline: clean derived artifacts, bootstrap-sign
-    /// kind schemas and parsers, rebuild the CAS manifest when `.ai/bin`
+    /// kind schemas and parsers, rebuild the CAS manifest when `.ryeos/bin`
     /// exists, sign all items, and generate the bundle manifest. The signing
     /// key is auto-resolved from the user root — no `--key` flag needed.
     Build {
-        /// Bundle source root (directory containing `.ai/`).
+        /// Bundle source root (directory containing `.ryeos/`).
         bundle_source: Option<PathBuf>,
 
         /// Registry/dependency root supplying kind schemas + parsers.
@@ -67,7 +67,7 @@ enum Cmd {
 
         /// Effective bundle id the generated manifest must carry — the first
         /// bare-id segment of the bundle's item refs. Defaults to the identity
-        /// declared by `.ai/manifest.source.yaml`. Runtime authority requires
+        /// declared by `.ryeos/manifest.source.yaml`. Runtime authority requires
         /// this to equal the bundle id used in item refs.
         #[arg(long)]
         name: Option<String>,
@@ -90,19 +90,19 @@ enum Cmd {
         no_trust_doc: bool,
     },
 
-    /// Generate + sign `.ai/manifest.yaml` from `.ai/manifest.source.yaml`
+    /// Generate + sign `.ryeos/manifest.yaml` from `.ryeos/manifest.source.yaml`
     /// without running the full publish pipeline.
     ///
     /// Touches only the manifest — no CAS clean, no item signing, no trust
     /// doc. The signing key is auto-resolved from the user root. Use when
     /// iterating on manifest declarations (under `runtime_authority:`).
     ManifestSign {
-        /// Bundle source root (directory containing `.ai/`).
+        /// Bundle source root (directory containing `.ryeos/`).
         bundle_source: Option<PathBuf>,
 
         /// Effective bundle id the manifest must carry — the first bare-id
         /// segment of the bundle's item refs. Defaults to the identity
-        /// declared by `.ai/manifest.source.yaml`.
+        /// declared by `.ryeos/manifest.source.yaml`.
         #[arg(long)]
         name: Option<String>,
     },
@@ -113,7 +113,7 @@ enum Cmd {
     /// operator signing key of the app root unless `--key` names a PEM file;
     /// key material is never printed.
     ProfileSign {
-        /// Init profile file (`.ai/node/init/profiles/<name>.yaml`).
+        /// Init profile file (`.ryeos/node/init/profiles/<name>.yaml`).
         profile: Option<PathBuf>,
 
         /// Signing key PEM file. Defaults to the app root's operator key.
@@ -142,7 +142,7 @@ enum Cmd {
     /// Reads files directly, so it works offline — when the daemon failed to
     /// start or crashed and no live handler can answer.
     Logs {
-        /// App root (parent of `.ai/`). Defaults to RYEOS_APP_ROOT or the XDG
+        /// App root (parent of `.ryeos/`). Defaults to RYEOS_APP_ROOT or the XDG
         /// data dir.
         #[arg(long)]
         app_root: Option<PathBuf>,
@@ -158,7 +158,7 @@ enum Cmd {
     /// name-consistent, bundle verify (headers/parsers/signatures), and a
     /// python-tool import dry-run; advisory checks report `unknown`.
     Doctor {
-        /// Project/bundle source root (directory containing `.ai/`).
+        /// Project/bundle source root (directory containing `.ryeos/`).
         source: Option<PathBuf>,
 
         /// Registry/dependency root supplying kind schemas + runtimes.
@@ -175,7 +175,7 @@ enum Cmd {
 
     /// Verify a bundle source tree without rewriting files.
     BundleVerify {
-        /// Bundle source root (directory containing `.ai/`).
+        /// Bundle source root (directory containing `.ryeos/`).
         source: Option<PathBuf>,
 
         /// Registry/dependency root to include while validating. May be repeated.
@@ -185,7 +185,7 @@ enum Cmd {
 
     /// Sign all signable items in a bundle source tree.
     BundleSign {
-        /// Bundle source root (directory containing `.ai/`).
+        /// Bundle source root (directory containing `.ryeos/`).
         source: Option<PathBuf>,
 
         /// Registry/dependency root supplying kind schemas, parsers, and handlers.
@@ -215,7 +215,7 @@ enum Cmd {
 
     /// Resolve and trust-verify one or more items.
     Verify {
-        /// Canonical refs or `.ai/...` paths of the items to verify.
+        /// Canonical refs or `.ryeos/...` paths of the items to verify.
         #[arg(value_name = "ITEM_REF", num_args = 0..)]
         item_refs: Vec<String>,
 
@@ -243,7 +243,7 @@ enum Cmd {
 
     /// Authorize an HTTP client to call the daemon's authenticated endpoints.
     AuthorizeClient {
-        /// App root directory (contains `.ai/node/identity/`).
+        /// App root directory (contains `.ryeos/node/identity/`).
         #[arg(long)]
         app_root: Option<String>,
 
@@ -1935,19 +1935,19 @@ mod tests {
     fn bundle_verify_refuses_a_dependency_whose_manifest_no_longer_verifies_as_install_does() {
         let (node, source) = node_and_source();
         let node_key = lillux::crypto::load_signing_key(
-            &node.path().join(".ai/node/identity/private_key.pem"),
+            &node.path().join(".ryeos/node/identity/private_key.pem"),
         )
         .unwrap();
         // An installed bundle, registered by the node, whose manifest is no
         // longer signed.
-        let bundle = node.path().join(".ai/bundles/dep");
-        std::fs::create_dir_all(bundle.join(".ai")).unwrap();
+        let bundle = node.path().join(".ryeos/bundles/dep");
+        std::fs::create_dir_all(bundle.join(".ryeos")).unwrap();
         std::fs::write(
-            bundle.join(".ai/manifest.yaml"),
+            bundle.join(".ryeos/manifest.yaml"),
             "name: dep\nversion: '1.0'\nprovides_kinds: []\nrequires_kinds: []\nuses_kinds: []\n",
         )
         .unwrap();
-        let registrations = node.path().join(".ai/node/bundles");
+        let registrations = node.path().join(".ryeos/node/bundles");
         std::fs::create_dir_all(&registrations).unwrap();
         let body =
             serde_yaml::to_string(&serde_json::json!({ "kind": "node", "path": bundle })).unwrap();
@@ -1980,7 +1980,7 @@ mod tests {
     #[test]
     fn bundle_verify_refuses_an_emptied_registration_directory_with_boots_code() {
         let (node, source) = node_and_source();
-        std::fs::create_dir_all(node.path().join(".ai/node/bundles")).unwrap();
+        std::fs::create_dir_all(node.path().join(".ryeos/node/bundles")).unwrap();
         let error =
             bundle_verify_dependency_roots(source.path(), Vec::new(), node.path()).unwrap_err();
         assert_eq!(
@@ -2001,25 +2001,25 @@ mod tests {
             ryeos_engine::trust::SignerScope::everywhere(),
         );
         let node_key = lillux::crypto::load_signing_key(
-            &node.path().join(".ai/node/identity/private_key.pem"),
+            &node.path().join(".ryeos/node/identity/private_key.pem"),
         )
         .unwrap();
 
-        let base = node.path().join(".ai/bundles/base");
-        let pulled = node.path().join(".ai/bundles/pulled");
+        let base = node.path().join(".ryeos/bundles/base");
+        let pulled = node.path().join(".ryeos/bundles/pulled");
         let lane = ryeos_engine::trust::BundleLane::publication(
             "a".repeat(64),
             "b".repeat(64),
             "c".repeat(64),
             "1.0.0",
         );
-        let registrations = node.path().join(".ai/node/bundles");
+        let registrations = node.path().join(".ryeos/node/bundles");
         std::fs::create_dir_all(&registrations).unwrap();
         for (name, provided_kind, bundle, lane) in [
             ("base", "config", base.clone(), None),
             ("pulled", "pulled-kind", pulled.clone(), Some(lane)),
         ] {
-            let schema_dir = bundle.join(".ai/node/engine/kinds").join(provided_kind);
+            let schema_dir = bundle.join(".ryeos/node/engine/kinds").join(provided_kind);
             std::fs::create_dir_all(&schema_dir).unwrap();
             let schema = format!(
                 "location:\n  directory: {provided_kind}\neffective_trust:\n  include_references: false\nresolution: []\nformats:\n  - extensions: [\".yaml\", \".yml\"]\n    parser: parser:ryeos/core/yaml/yaml\n    signature:\n      prefix: \"#\"\ncomposer: handler:ryeos/core/identity\ncomposed_value_contract:\n  root_type: mapping\n  required: {{}}\n"
@@ -2033,7 +2033,7 @@ mod tests {
                 "name: {name}\nversion: \"1.0.0\"\nprovides_kinds: [{provided_kind}]\nrequires_kinds: []\nuses_kinds: []\n"
             );
             std::fs::write(
-                bundle.join(".ai/manifest.yaml"),
+                bundle.join(".ryeos/manifest.yaml"),
                 lillux::signature::sign_content(&manifest, &publisher, "#", None),
             )
             .unwrap();
@@ -2049,9 +2049,9 @@ mod tests {
             )
             .unwrap();
         }
-        std::fs::create_dir_all(source.path().join(".ai")).unwrap();
+        std::fs::create_dir_all(source.path().join(".ryeos")).unwrap();
         std::fs::write(
-            source.path().join(".ai/manifest.source.yaml"),
+            source.path().join(".ryeos/manifest.source.yaml"),
             "name: extra\nversion: \"1.0.0\"\nrequires_kinds: [pulled-kind]\nuses_kinds: []\n",
         )
         .unwrap();
@@ -2069,7 +2069,8 @@ mod tests {
         assert_eq!(skipped.len(), 1);
         assert_eq!(skipped[0].name, "pulled");
         assert_eq!(skipped[0].code, "publication_lane_policy_unavailable");
-        // R-35: boot skipping it must not erase its registration or lane.
+        // Skipping a bundle at boot because its lane policy is unavailable
+        // must not erase its registration or its lane.
         let registered = loader.load_registrations().unwrap();
         assert!(
             registered

@@ -5,7 +5,7 @@
 //! deep profile. Neither bounds the *append-only* logs that grow one line per
 //! event forever:
 //!
-//! - **Schedule fire JSONL** (`.ai/state/schedules/<id>/fires.jsonl`) — one
+//! - **Schedule fire JSONL** (`.ryeos/state/schedules/<id>/fires.jsonl`) — one
 //!   group of lines per fire; never pruned by any other pass.
 //! - **Sync jobs / sync-job attempts** (stable operational tables) — one row
 //!   per remote op; retention for those lives on [`crate::OperationalDb`].
@@ -432,7 +432,7 @@ fn civil_from_days(days: i64) -> (i32, u32, u32) {
     (y as i32, m, d)
 }
 
-/// Age/count-bound every `.ai/state/schedules/<id>/fires.jsonl`.
+/// Age/count-bound every `.ryeos/state/schedules/<id>/fires.jsonl`.
 ///
 /// Fire histories interleave multiple lines per `fire_id` (dispatch → terminal),
 /// so pruning is group-aware: a `fire_id`'s lines are dropped together, and

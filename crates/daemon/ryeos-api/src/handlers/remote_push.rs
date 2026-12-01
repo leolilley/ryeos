@@ -163,7 +163,7 @@ pub async fn handle(
 
     // Resolve scope and remote-path-for-ref from any configured binding.
     // Default scope is `AiOnly` (see `ProjectSyncScope::default`) so an
-    // unbound `remote push` ships only the `.ai/` subtree, never the
+    // unbound `remote push` ships only the `.ryeos/` subtree, never the
     // surrounding codebase or asset trees.
     let report = config::load_remotes_report(&state.config.app_root)?;
     let loaded_remote = config::get_loaded_remote(&report.remotes, &req.remote).ok();

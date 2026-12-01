@@ -113,8 +113,8 @@ struct NodeSelection {
 }
 
 fn find_bundle_member(app: &Path, name: &str, sha256: &str) -> Result<PathBuf> {
-    for bundle in std::fs::read_dir(app.join(".ai/bundles"))? {
-        let bin = bundle?.path().join(".ai/bin");
+    for bundle in std::fs::read_dir(app.join(".ryeos/bundles"))? {
+        let bin = bundle?.path().join(".ryeos/bin");
         let Ok(targets) = std::fs::read_dir(&bin) else {
             continue;
         };
@@ -185,7 +185,7 @@ fn node_selection(app: &Path, binding: &str, inputs: &Path) -> Result<NodeSelect
     // The binding is a signed node-config document; its typed loader lives in
     // ryeos-app, which this crate cannot depend on, so the fields are read raw.
     let text = std::fs::read_to_string(
-        app.join(".ai/node/external_execution")
+        app.join(".ryeos/node/external_execution")
             .join(format!("{binding}.yaml")),
     )?;
     let body: String = text
@@ -201,7 +201,7 @@ fn node_selection(app: &Path, binding: &str, inputs: &Path) -> Result<NodeSelect
             .with_context(|| format!("binding has no {name}"))
     };
     // The node daemon's runtime state directory and its CAS root.
-    let state = app.join(".ai/state");
+    let state = app.join(".ryeos/state");
     let cas = lillux::CasStore::new(state.join("objects"));
     let runtime_hash = field("guest_runtime_manifest_hash")?;
     let runtime =
@@ -312,7 +312,7 @@ fn leased_file_product(
         .file_sha256
         .as_deref()
         .context("file product is not large content")?;
-    let state = app.join(".ai/state");
+    let state = app.join(".ryeos/state");
     let runtime_directory =
         lillux::PinnedDirectory::open(&state)?.context("node has no runtime state directory")?;
     let store = ryeos_state::LargeObjectStore::open_under(&runtime_directory)?
@@ -339,7 +339,7 @@ fn materialize(
         .get_object_bytes_bounded(manifest_hash, 4 * 1024 * 1024)?
         .with_context(|| format!("manifest {manifest_hash} is not in the node's CAS"))?;
     let files = manifest_files(&serde_json::from_slice(&record)?)?;
-    let state = app.join(".ai/state");
+    let state = app.join(".ryeos/state");
     let runtime_directory =
         lillux::PinnedDirectory::open(&state)?.context("node has no runtime state directory")?;
     let store = ryeos_state::LargeObjectStore::open_under(&runtime_directory)?
@@ -393,7 +393,7 @@ fn rehearse_retained(
     let guest_inputs: ryeos_external_execution_contract::ExternalGuestInputProjection =
         serde_json::from_value(bootstrap["guest_inputs"].clone())?;
     let inputs = scratch();
-    let cas = lillux::CasStore::new(app.join(".ai/state/objects"));
+    let cas = lillux::CasStore::new(app.join(".ryeos/state/objects"));
     let mut sources = Vec::new();
     for (index, input) in guest_inputs.inputs.iter().enumerate() {
         use ryeos_external_execution_contract::{GuestMountContentAuthority, GuestMountKind};
@@ -488,7 +488,7 @@ fn rehearse_node(app: &Path, binding: &str, export: Option<&Path>) -> Result<ser
     // The base an allocation of this binding delivered (its reservation's
     // `base_snapshot_hash`); absent, the rehearsal delivers an empty project.
     let base_hash = std::env::var("RYEOS_GUEST_START_REHEARSAL_BASE_SNAPSHOT").ok();
-    let cas = lillux::CasStore::new(app.join(".ai/state/objects"));
+    let cas = lillux::CasStore::new(app.join(".ryeos/state/objects"));
     // A single-file product the activation also mounts (the realization a
     // reservation's qualification use names as its provider executable).
     let file_product = match std::env::var("RYEOS_GUEST_START_REHEARSAL_FILE_PRODUCT") {

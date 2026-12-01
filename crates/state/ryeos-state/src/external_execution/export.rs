@@ -615,31 +615,7 @@ impl<'a> CandidateExportAssembler<'a> {
                                 lillux::canonical_json(&value)?.as_bytes() == member.bytes,
                                 "candidate export object is noncanonical"
                             );
-                            match value.get("kind").and_then(serde_json::Value::as_str) {
-                                Some("project_file") => {
-                                    ProjectFile::from_value(&value)?;
-                                }
-                                Some("project_tree") => {
-                                    ProjectTree::from_value(&value)?;
-                                }
-                                Some("project_snapshot_policy") => {
-                                    ProjectSnapshotPolicy::from_value(&value)?;
-                                }
-                                Some("project_snapshot") => {
-                                    ProjectSnapshot::from_value(&value)?;
-                                }
-                                Some(crate::objects::WORKSPACE_OUTPUT_CAPTURE_KIND) => {
-                                    crate::objects::WorkspaceOutputCapture::from_value(&value)?;
-                                }
-                                Some(crate::objects::EXTERNAL_CONTENT_MANIFEST_KIND) => {
-                                    crate::objects::ExternalContentManifestObject::from_value(
-                                        &value,
-                                    )?;
-                                }
-                                _ => bail!(
-                                    "candidate export cannot import non-project authority objects"
-                                ),
-                            }
+                            validate_imported_object(&value)?;
                             cas.store_object(&value)?
                         }
                     };
@@ -723,6 +699,35 @@ impl<'a> CandidateExportAssembler<'a> {
             _ => bail!("candidate content assembler received a non-export frame"),
         }
     }
+}
+
+/// The one decode every object a candidate export carries goes through
+/// before it is stored. A project snapshot is read by
+/// [`ProjectSnapshot::from_value`], which refuses a head of the superseded
+/// layout typed.
+fn validate_imported_object(value: &serde_json::Value) -> Result<()> {
+    match value.get("kind").and_then(serde_json::Value::as_str) {
+        Some("project_file") => {
+            ProjectFile::from_value(value)?;
+        }
+        Some("project_tree") => {
+            ProjectTree::from_value(value)?;
+        }
+        Some("project_snapshot_policy") => {
+            ProjectSnapshotPolicy::from_value(value)?;
+        }
+        Some("project_snapshot") => {
+            ProjectSnapshot::from_value(value)?;
+        }
+        Some(crate::objects::WORKSPACE_OUTPUT_CAPTURE_KIND) => {
+            crate::objects::WorkspaceOutputCapture::from_value(value)?;
+        }
+        Some(crate::objects::EXTERNAL_CONTENT_MANIFEST_KIND) => {
+            crate::objects::ExternalContentManifestObject::from_value(value)?;
+        }
+        _ => bail!("candidate export cannot import non-project authority objects"),
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1300,5 +1305,29 @@ mod tests {
         );
         assert!(assembler.accept(&data).is_err());
         assert!(assembler.accept(&data).is_err());
+    }
+
+    /// The transfer reader refuses a project snapshot head of the superseded
+    /// layout typed, before anything is stored.
+    #[test]
+    fn a_candidate_export_refuses_a_superseded_layout_head() {
+        let mut superseded = ProjectSnapshot {
+            project_tree_hash: "a".repeat(64),
+            effective_policy_hash: "b".repeat(64),
+            parent_hashes: vec![],
+            created_at: "2026-11-30T00:00:00Z".into(),
+            message: None,
+            source: "external-export-test".into(),
+        }
+        .to_value();
+        validate_imported_object(&superseded).unwrap();
+        superseded["schema"] = serde_json::Value::from(ProjectSnapshot::SUPERSEDED_LAYOUT_SCHEMA);
+        let error = validate_imported_object(&superseded).unwrap_err();
+        assert!(
+            error
+                .downcast_ref::<crate::objects::ProjectSnapshotLayoutSuperseded>()
+                .is_some(),
+            "{error:#}"
+        );
     }
 }

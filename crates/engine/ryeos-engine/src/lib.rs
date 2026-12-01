@@ -7,6 +7,7 @@ pub mod bundle_requirement;
 pub mod composers;
 pub mod config_loading;
 pub mod contracts;
+pub mod control_directory;
 pub mod dispatch;
 pub mod effective_validators;
 pub mod engine;
@@ -61,7 +62,7 @@ pub mod work_tally;
 
 /// The working directory name used in all three spaces.
 /// Every space follows: `base_path / AI_DIR / {kind_directory} / {item_id}`
-pub const AI_DIR: &str = ".ai";
+pub const AI_DIR: &str = ".ryeos";
 
 /// Path under `AI_DIR` where kind schema YAML files live.
 pub const KIND_SCHEMAS_DIR: &str = "node/engine/kinds";

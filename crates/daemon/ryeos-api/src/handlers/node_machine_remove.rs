@@ -1,6 +1,6 @@
 //! `node.machine.remove` — remove a machine declaration.
 //!
-//! Deletes the node-signed record under `.ai/node/machines/`, whether or not it
+//! Deletes the node-signed record under `.ryeos/node/machines/`, whether or not it
 //! still verifies, so a broken record can be cleared. Only the configured local
 //! operator may remove one, as for declaring.
 

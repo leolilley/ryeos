@@ -158,13 +158,13 @@ fn build_live_bundle_engine() -> ryeos_engine::engine::Engine {
     let workflow_bundles = ryeos_engine::test_support::workflow_bundle_roots();
     let ryeos_ui_bundle = ryeos_engine::test_support::workspace_root().join("bundles/ryeos-ui");
 
-    let mut kind_roots = vec![core_bundle.join(".ai/node/engine/kinds")];
+    let mut kind_roots = vec![core_bundle.join(".ryeos/node/engine/kinds")];
     kind_roots.extend(
         workflow_bundles
             .iter()
-            .map(|root| root.join(".ai/node/engine/kinds")),
+            .map(|root| root.join(".ryeos/node/engine/kinds")),
     );
-    kind_roots.push(ryeos_ui_bundle.join(".ai/node/engine/kinds"));
+    kind_roots.push(ryeos_ui_bundle.join(".ryeos/node/engine/kinds"));
     let kinds =
         KindRegistry::load_base(&kind_roots, &trust_store).expect("load live kind registry");
 
@@ -210,6 +210,7 @@ fn build_test_state_with_hosted_policy_choices(
             ryeos_node_runtime::node_policy::shipped_event_storage_record(),
             ryeos_node_runtime::node_policy::shipped_thread_attachments_record(),
             ryeos_node_runtime::node_policy::shipped_approval_ceiling_record(),
+            ryeos_node_runtime::node_policy::shipped_candidate_integration_record(),
             ryeos_node_runtime::node_policy::shipped_bundle_staging_record(),
             ryeos_node_runtime::node_policy::shipped_publication_lane_record(),
             Arc::new(ryeos_engine::history_policy::ResolvedNodeThreadHistoryPolicy::test_policy()),
@@ -372,6 +373,7 @@ fn build_app_state(
                 ryeos_node_runtime::node_policy::shipped_event_storage_record(),
                 ryeos_node_runtime::node_policy::shipped_thread_attachments_record(),
                 ryeos_node_runtime::node_policy::shipped_approval_ceiling_record(),
+                ryeos_node_runtime::node_policy::shipped_candidate_integration_record(),
                 ryeos_node_runtime::node_policy::shipped_bundle_staging_record(),
                 ryeos_node_runtime::node_policy::shipped_publication_lane_record(),
                 Arc::new(
@@ -439,7 +441,7 @@ pub fn admit_key_into_class(
     let vk = key.verifying_key();
     let fp = lillux::signature::compute_fingerprint(&vk);
     let hash = lillux::cas::sha256_hex(format!("test-admission-{fp}").as_bytes());
-    let dir = state.config.app_root.join(".ai/node/admission/tokens");
+    let dir = state.config.app_root.join(".ryeos/node/admission/tokens");
     std::fs::create_dir_all(&dir).expect("admission token directory");
     let body = format!(
         "version = {}\ntoken_hash = \"{hash}\"\nscopes = [\"ryeos.fetch.item.read\"]\nexpires_at_unix = 4102444800\nclass = \"local_client\"\nmembership_class = \"{class}\"\n",

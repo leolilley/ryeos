@@ -20,8 +20,8 @@ digest-pinned image using the existing offline exporter. The destination must
 be absent and Docker access must already be available:
 
 ```sh
-python3 -B .ai/tools/ryeos/development/static-link-inputs/lib/bootstrap.py \
-  --inputs tests/fixtures/static-link-inputs-b/overlay/.ai/config/development/ryeos/static-link-inputs.yaml \
+python3 -B .ryeos/tools/ryeos/development/static-link-inputs/lib/bootstrap.py \
+  --inputs tests/fixtures/static-link-inputs-b/overlay/.ryeos/config/development/ryeos/static-link-inputs.yaml \
   --output /tmp/ryeos-static-link-inputs-b \
   --docker-command docker
 python3 -B tests/fixtures/static-link-inputs-b/check.py \
