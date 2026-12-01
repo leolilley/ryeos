@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T04:50:28Z:8fee2291d92d748c7a55f7e10e4d04c31ab99853e239634bc89e66549ad32419:rGPcgEeWPhk8VyawPqRMNCEESmo5SEILekcR2zdbWAiDRX0tM54qcOp8AINKozBGDbIMeFU3Bm+P8zZtrzdoAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T05:46:59Z:8fee2291d92d748c7a55f7e10e4d04c31ab99853e239634bc89e66549ad32419:rGPcgEeWPhk8VyawPqRMNCEESmo5SEILekcR2zdbWAiDRX0tM54qcOp8AINKozBGDbIMeFU3Bm+P8zZtrzdoAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 version: "0.1.0"
 category: opencode
 description: Run one completion-fenced opencode turn and retain its private candidate for owner review.

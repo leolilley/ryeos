@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T04:50:28Z:e50aab6decf40c54e7428965330117d1a37dd12da55e62e9aec0c63d80fd428a:sD0oXAEAEgbMznovA0O9Pso0jDpTG1kU3cIzWPZvBR3GKInyFqB8cSFvGiPt04rxDqaDyUr3fI7XGX28oroFDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T05:46:59Z:e50aab6decf40c54e7428965330117d1a37dd12da55e62e9aec0c63d80fd428a:sD0oXAEAEgbMznovA0O9Pso0jDpTG1kU3cIzWPZvBR3GKInyFqB8cSFvGiPt04rxDqaDyUr3fI7XGX28oroFDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 version: "0.1.0"
 category: claude-code
 description: "Run one completion-fenced read-write Claude Code turn and retain its private candidate for owner review."

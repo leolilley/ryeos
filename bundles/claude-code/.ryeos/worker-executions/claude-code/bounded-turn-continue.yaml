@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T04:50:27Z:70a69f29c945991012f420cc1bb07f7b081f89187e6bfd4b188c2240303f45e6:FK+NxkBfdrSq6QZh77DrYeVWtF2QIGScYPgstI1b6sBykVw6BSdGBZs+YuKDtiKjbaQ18KD70nLiGlVco0v8Cw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T05:46:59Z:70a69f29c945991012f420cc1bb07f7b081f89187e6bfd4b188c2240303f45e6:FK+NxkBfdrSq6QZh77DrYeVWtF2QIGScYPgstI1b6sBykVw6BSdGBZs+YuKDtiKjbaQ18KD70nLiGlVco0v8Cw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 version: "0.1.0"
 category: claude-code
 description: "Continue the upstream Claude Code conversation of a completed predecessor with one completion-fenced read-write turn, and retain its private candidate for owner review."

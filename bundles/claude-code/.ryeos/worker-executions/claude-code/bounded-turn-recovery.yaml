@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T04:50:28Z:b6aeeaf29b027bb06ac474c041661b10a3574ad7bc34cbeb4034efbdc06ee978:+/FqDkfr0ATz8jREsa0FFgOc3BJJ0dO7TPclazc7BZRg9NYhi+sDbbQKDVu37UNVJX6Wyk1sT+6fg+p4wivhCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T05:46:59Z:b6aeeaf29b027bb06ac474c041661b10a3574ad7bc34cbeb4034efbdc06ee978:+/FqDkfr0ATz8jREsa0FFgOc3BJJ0dO7TPclazc7BZRg9NYhi+sDbbQKDVu37UNVJX6Wyk1sT+6fg+p4wivhCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 version: "0.1.0"
 category: claude-code
 description: "Run one completion-fenced read-write Claude Code turn, require a recovered worker epoch, and retain its private candidate for owner review."

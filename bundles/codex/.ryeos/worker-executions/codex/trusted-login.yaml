@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T04:50:28Z:19617cd5b1e8f96a1f767fba0e58c72e8dd4c09a3e94691839acaae622280762:YYeRyR58yxZqjSwDpsCe7eqcXmX1HO6Q/nT3WqbmtoITiXxPZBJQiZPwbCa0earjbuPd004bgcSAnikKuGkLCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T05:46:59Z:19617cd5b1e8f96a1f767fba0e58c72e8dd4c09a3e94691839acaae622280762:YYeRyR58yxZqjSwDpsCe7eqcXmX1HO6Q/nT3WqbmtoITiXxPZBJQiZPwbCa0earjbuPd004bgcSAnikKuGkLCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 version: "1.0.0"
 category: codex
 description: Open one short-lived RyeOS-owned Codex credential-enrollment execution on an explicitly trusted process-group node.

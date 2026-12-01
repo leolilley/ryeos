@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T04:50:28Z:08fce7d9aa9f8f42ed5905b52f1a83a7480809f5683f61e58a038823ef594b69:sPGf1fyyhVNtEZJ3hDy6CF/LGOPb4F8+UdlkwGuUU8125ErHiSSlXBqbJ8RFufErbu34i0FE6G8FyLTLmfAABQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T05:46:59Z:08fce7d9aa9f8f42ed5905b52f1a83a7480809f5683f61e58a038823ef594b69:sPGf1fyyhVNtEZJ3hDy6CF/LGOPb4F8+UdlkwGuUU8125ErHiSSlXBqbJ8RFufErbu34i0FE6G8FyLTLmfAABQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 version: "1.0.0"
 category: codex
 description: Run one completion-fenced Codex turn and retain its private candidate for owner review.

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T04:50:28Z:2793bd00665b2c30841f6689c093368831b29628ef8a2a936786039030c1fe09:dWsLo+qLSCtJLs8etvj6Zamt/cB7FuiTTdlyn+9EsKR0hlh9io7xV24goNhMGi0+8BuAQox2e1B04ZfePf6RDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T05:46:59Z:2793bd00665b2c30841f6689c093368831b29628ef8a2a936786039030c1fe09:dWsLo+qLSCtJLs8etvj6Zamt/cB7FuiTTdlyn+9EsKR0hlh9io7xV24goNhMGi0+8BuAQox2e1B04ZfePf6RDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 version: "1.0.0"
 category: codex
 description: Run one completion-fenced Codex turn, require a recovered worker epoch, and retain its private candidate for owner review.
