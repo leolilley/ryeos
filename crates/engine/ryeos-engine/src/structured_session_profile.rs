@@ -2349,10 +2349,8 @@ fn validate_turn_edges(observations: Option<&Value>, start_admitted: bool) -> Re
                     bail!("a route's turn start edge is admitted only on a turn-starting route");
                 }
             }
-            (Some("turn_running"), Some("idle")) => {
-                if !reads_bridge_turn_id("completed_turn_id") {
-                    bail!("a turn end edge must take its completed turn id from the bridge");
-                }
+            (Some("turn_running"), Some("idle")) if !reads_bridge_turn_id("completed_turn_id") => {
+                bail!("a turn end edge must take its completed turn id from the bridge");
             }
             _ => {}
         }
