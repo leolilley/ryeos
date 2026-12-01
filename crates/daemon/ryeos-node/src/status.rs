@@ -574,7 +574,7 @@ mod tests {
     }
 
     fn mark_initialized(app_root: &std::path::Path) {
-        let bundles = app_root.join(".ai/node/bundles");
+        let bundles = app_root.join(".ryeos/node/bundles");
         std::fs::create_dir_all(&bundles).unwrap();
         std::fs::write(
             bundles.join("core.yaml"),

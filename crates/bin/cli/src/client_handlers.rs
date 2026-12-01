@@ -281,7 +281,7 @@ fn text_list(value: Option<&Value>, flag: &str) -> Result<Vec<String>, CliError>
 }
 
 /// Sign an endorsement with the operator key, in this process, and hand it to
-/// the node. Per-change: `--item` names the exact items (refs, globs or `.ai`
+/// the node. Per-change: `--item` names the exact items (refs, globs or `.ryeos`
 /// paths) in the project; their digests are read from the signed bytes on disk.
 /// Standing: `--standing --kind <kind> --lifetime-secs <n>` covers a kind in
 /// the project until `n` seconds pass (30 days at most); only kinds whose

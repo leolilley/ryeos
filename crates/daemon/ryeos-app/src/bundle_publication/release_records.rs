@@ -1,7 +1,7 @@
 //! Durable bundle-release operation records and the CAS roots they hold.
 //!
 //! Every release run and every release step writes one record under
-//! `<app_root>/.ai/state/bundle-release/operations/<id>.json`.
+//! `<app_root>/.ryeos/state/bundle-release/operations/<id>.json`.
 //!
 //! - A run record names the pre-minted root thread of one release Graph
 //!   launch. It is written before the Graph's first step and goes terminal
@@ -37,8 +37,8 @@ pub const ABANDON_RELEASE_RECORD_OPERATION: &str = "node.bundle-release.abandon-
 /// launch (a release Graph submission records `submit`).
 pub const PINNED_RELEASE_RUN_OPERATION: &str = "pinned_release_run";
 
-const OPERATIONS_RELATIVE: &str = ".ai/state/bundle-release/operations";
-const ABANDONED_RELATIVE: &str = ".ai/state/bundle-release/abandoned";
+const OPERATIONS_RELATIVE: &str = ".ryeos/state/bundle-release/operations";
+const ABANDONED_RELATIVE: &str = ".ryeos/state/bundle-release/abandoned";
 
 /// Stable code of GC's refusal while a record cannot be read or parsed.
 pub const RELEASE_RECORD_UNREADABLE_CODE: &str = "bundle_release_record_unreadable";

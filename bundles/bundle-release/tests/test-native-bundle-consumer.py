@@ -20,7 +20,7 @@ class ConsumerUpdateContract(unittest.TestCase):
         self.assertNotIn("legacy_ref", source)
 
     def test_request_fixture_is_exact_stopped_node_operation(self):
-        path = ROOT / "bundles/bundle-release/.ai/config/bundle-release/stopped-consumer-request.yaml"
+        path = ROOT / "bundles/bundle-release/.ryeos/config/bundle-release/stopped-consumer-request.yaml"
         descriptor = yaml.safe_load(path.read_text())
         self.assertEqual(descriptor["operation"], "stopped_exact_set_update")
         self.assertEqual(descriptor["selection"]["mode"], "channel")
@@ -28,7 +28,7 @@ class ConsumerUpdateContract(unittest.TestCase):
         self.assertTrue(descriptor["operator_signing_key"].startswith("/"))
 
     def test_operator_contract_forbids_mutable_and_live_fallbacks(self):
-        doc = (ROOT / "bundles/ryeos-docs/.ai/knowledge/ryeos/standard/bundle-set-update.md").read_text()
+        doc = (ROOT / "bundles/ryeos-docs/.ryeos/knowledge/ryeos/standard/bundle-set-update.md").read_text()
         for phrase in ("no mutable-name fallback", "no mutable-name"):
             if phrase in doc.lower():
                 break
@@ -49,7 +49,7 @@ class ConsumerUpdateContract(unittest.TestCase):
             self.assertIn(marker, registration)
 
     def test_bootstrap_profiles_authorize_no_unmeasured_catalog(self):
-        profiles = ROOT / "bundles/.ai/node/init/profiles"
+        profiles = ROOT / "bundles/.ryeos/node/init/profiles"
         checked = 0
         for path in profiles.glob("*.yaml"):
             value = yaml.safe_load(path.read_text())
@@ -86,7 +86,7 @@ class ConsumerUpdateContract(unittest.TestCase):
         transaction = (ROOT / "crates/daemon/ryeos-app/src/bundle_set_transaction.rs").read_text()
         remote = (ROOT / "crates/daemon/ryeos-api/src/remote/bundle_set_update.rs").read_text()
         cli = (ROOT / "crates/bin/cli/src/bundle_set_update.rs").read_text()
-        doc = (ROOT / "bundles/ryeos-docs/.ai/knowledge/ryeos/standard/bundle-set-update.md").read_text()
+        doc = (ROOT / "bundles/ryeos-docs/.ryeos/knowledge/ryeos/standard/bundle-set-update.md").read_text()
         for code in ("catalog_rollback_refused", "catalog_equivocation_refused"):
             self.assertIn(code, consumer)
             self.assertIn(code, doc)

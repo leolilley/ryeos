@@ -491,6 +491,23 @@ fn judge_membership(
     Ok((Some(class_id), effective))
 }
 
+/// The membership class of the key `key` (a fingerprint, with or without
+/// `fp:`), by the judgement request authentication applies to the same key:
+/// `None` for a key no class judges (the admitted operator, a peer node, a
+/// grant not admitted by token). An unknown or lapsed key, or a retained class
+/// the membership section no longer declares, refuses.
+pub fn membership_class_for_key(state: &AppState, key: &str) -> anyhow::Result<Option<String>> {
+    let fingerprint = key.strip_prefix("fp:").unwrap_or(key);
+    let auth_key = load_authorized_key(
+        fingerprint,
+        &state.config.authorized_keys_dir,
+        &state.identity,
+    )?;
+    let (class, _) = judge_membership(state, &auth_key.grant, fingerprint, auth_key.scopes.clone())
+        .map_err(|error| anyhow::anyhow!("{error}"))?;
+    Ok(class)
+}
+
 pub(crate) fn verify_request(
     state: &AppState,
     method: &str,
@@ -2600,7 +2617,7 @@ mod tests {
         extra: &str,
     ) -> String {
         let hash = lillux::cas::sha256_hex(token.as_bytes());
-        let dir = state.config.app_root.join(".ai/node/admission/tokens");
+        let dir = state.config.app_root.join(".ryeos/node/admission/tokens");
         std::fs::create_dir_all(&dir).unwrap();
         let body = format!(
             "version = {version}\ntoken_hash = \"{}\"\nscopes = [\"ryeos.fetch.item.read\"]\nexpires_at_unix = 4102444800\nclass = \"local_client\"\n{extra}",
@@ -2856,7 +2873,7 @@ mod tests {
         let version = token_format_version();
         let record_path = |token: &str| {
             state.config.app_root.join(format!(
-                ".ai/node/admission/tokens/{}.claimed",
+                ".ryeos/node/admission/tokens/{}.claimed",
                 lillux::cas::sha256_hex(token.as_bytes())
             ))
         };

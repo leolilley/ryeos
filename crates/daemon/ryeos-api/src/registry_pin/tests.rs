@@ -11,8 +11,8 @@ fn node_key() -> SigningKey {
 
 fn app_root() -> tempfile::TempDir {
     let root = tempfile::tempdir().expect("tempdir");
-    std::fs::create_dir_all(root.path().join(".ai/node")).unwrap();
-    std::fs::create_dir_all(root.path().join(".ai/state")).unwrap();
+    std::fs::create_dir_all(root.path().join(".ryeos/node")).unwrap();
+    std::fs::create_dir_all(root.path().join(".ryeos/state")).unwrap();
     root
 }
 
@@ -115,6 +115,68 @@ fn a_pin_round_trips_and_an_absent_one_is_not_pinned() {
             node_fingerprint: fingerprint(),
         }
     );
+}
+
+#[test]
+fn the_pins_are_listed_and_a_name_form_pull_takes_the_only_one() {
+    let root = app_root();
+    let key = node_key().verifying_key();
+    let empty = list_registry_pins_under(root.path(), &key).unwrap();
+    assert_eq!(empty, RegistryPinsReport::default());
+    let error = choose_registry_in(&empty, None).unwrap_err();
+    assert_eq!(error.code(), "registry_choice_required");
+    assert!(
+        error.to_string().contains("no registry is pinned"),
+        "{error}"
+    );
+
+    for name in ["pull-pub", "mirror"] {
+        write_registry_pin(
+            root.path(),
+            &node_key(),
+            name,
+            "https://registry.example",
+            &fingerprint(),
+        )
+        .unwrap();
+    }
+    let both = list_registry_pins_under(root.path(), &key).unwrap();
+    assert_eq!(both.names(), ["mirror", "pull-pub"]);
+    assert!(both.invalid.is_empty());
+    let error = choose_registry_in(&both, None).unwrap_err();
+    assert_eq!(error.code(), "registry_choice_required");
+    assert!(error.to_string().contains("mirror, pull-pub"), "{error}");
+    assert_eq!(choose_registry_in(&both, Some("mirror")).unwrap(), "mirror");
+    assert_eq!(
+        choose_registry_in(&both, Some("../x")).unwrap_err().code(),
+        "registry_name_invalid"
+    );
+
+    assert!(remove_registry_pin(root.path(), "mirror").unwrap());
+    let one = list_registry_pins_under(root.path(), &key).unwrap();
+    assert_eq!(choose_registry_in(&one, None).unwrap(), "pull-pub");
+
+    // A record that does not verify, or a file that is not a pin, is listed
+    // as invalid and stops an unnamed choice.
+    let dir = registry_pins_dir(root.path());
+    std::fs::write(dir.join("notes.txt"), "x").unwrap();
+    std::fs::write(dir.join("forged.yaml"), "schema: x").unwrap();
+    let mixed = list_registry_pins_under(root.path(), &key).unwrap();
+    assert_eq!(mixed.pins.len(), 1);
+    let invalid: Vec<(&str, &str)> = mixed
+        .invalid
+        .iter()
+        .map(|entry| (entry.name.as_str(), entry.error.code()))
+        .collect();
+    assert_eq!(
+        invalid,
+        [
+            ("forged", "registry_pin_invalid"),
+            ("notes.txt", "registry_name_invalid")
+        ]
+    );
+    let error = choose_registry_in(&mixed, None).unwrap_err();
+    assert_eq!(error.code(), "registry_choice_required");
 }
 
 #[test]
@@ -286,9 +348,9 @@ fn racing_indexes_on_one_registry_lose_no_update() {
 }
 
 fn node_identity(root: &Path) -> ryeos_node_runtime::identity::NodeIdentity {
-    std::fs::create_dir_all(root.join(".ai/node/identity")).unwrap();
+    std::fs::create_dir_all(root.join(".ryeos/node/identity")).unwrap();
     ryeos_node_runtime::identity::NodeIdentity::create(
-        &root.join(".ai/node/identity/private_key.pem"),
+        &root.join(".ryeos/node/identity/private_key.pem"),
     )
     .unwrap()
 }

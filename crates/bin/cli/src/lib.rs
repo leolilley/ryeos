@@ -30,6 +30,7 @@ mod lifecycle_key_link;
 mod lifecycle_key_rotation;
 mod lifecycle_offline_operation;
 mod lifecycle_project;
+mod lifecycle_registry;
 mod lifecycle_release_records;
 mod lifecycle_trust;
 pub mod node_descriptors;

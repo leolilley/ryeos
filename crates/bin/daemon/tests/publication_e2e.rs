@@ -444,7 +444,7 @@ async fn release_records_hold_step_outputs_through_gc_until_the_run_ends() {
     };
     let (h, _fixture) = start().await;
     let frozen = freeze(&h).await;
-    let cas = lillux::CasStore::new(h.state_path.join(".ai/state/objects"));
+    let cas = lillux::CasStore::new(h.state_path.join(".ryeos/state/objects"));
     assert!(cas.has_object(&frozen.manifest_hash).unwrap());
     let records = ReleaseRecordStore::for_app_root(&h.state_path);
 
@@ -525,7 +525,7 @@ fn set_daily_cap(
     node: &SigningKey,
     bytes: u64,
 ) -> anyhow::Result<()> {
-    let path = state_path.join(".ai/node/policies/publication.yaml");
+    let path = state_path.join(".ryeos/node/policies/publication.yaml");
     let raw = std::fs::read_to_string(&path)?;
     let body = lillux::signature::strip_signature_lines(&raw);
     let mut policy: serde_yaml::Value = serde_yaml::from_str(&body)?;
@@ -602,7 +602,7 @@ async fn a_freeze_of_a_bundle_with_an_undeclared_kind_is_refused_naming_the_kind
             // The fixture's manifest declares only `config`; a `tool` item
             // directory is then undeclared.
             register_config_fixture_bundle(state_path, "undeclared", fixture, |root| {
-                let tools = root.join(".ai/tools/fixture-undeclared");
+                let tools = root.join(".ryeos/tools/fixture-undeclared");
                 std::fs::create_dir_all(&tools)?;
                 std::fs::write(tools.join("t.yaml"), "# not a declared kind\n")?;
                 Ok(())
@@ -631,7 +631,7 @@ async fn a_freeze_of_a_bundle_with_an_undeclared_kind_is_refused_naming_the_kind
         "the refusal names the kind: {reply:#}"
     );
     assert!(
-        message.contains(".ai/tools/fixture-undeclared/t.yaml"),
+        message.contains(".ryeos/tools/fixture-undeclared/t.yaml"),
         "the refusal names the path: {reply:#}"
     );
     // Nothing was frozen: the refusal carries no manifest.
@@ -646,10 +646,10 @@ fn plant_bundle(
     name: &str,
     manifest_body: &str,
 ) -> anyhow::Result<()> {
-    let root = state_path.join(".ai/bundles").join(name);
-    std::fs::create_dir_all(root.join(".ai"))?;
+    let root = state_path.join(".ryeos/bundles").join(name);
+    std::fs::create_dir_all(root.join(".ryeos"))?;
     std::fs::write(
-        root.join(".ai/manifest.yaml"),
+        root.join(".ryeos/manifest.yaml"),
         lillux::signature::sign_content_at(
             manifest_body,
             &fixture.publisher,
@@ -659,7 +659,7 @@ fn plant_bundle(
         ),
     )?;
     set_fixture_bundle_modes(&root)?;
-    let registrations = state_path.join(".ai/node/bundles");
+    let registrations = state_path.join(".ryeos/node/bundles");
     std::fs::create_dir_all(&registrations)?;
     std::fs::write(
         registrations.join(format!("{name}.yaml")),

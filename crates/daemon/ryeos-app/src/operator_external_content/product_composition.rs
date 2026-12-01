@@ -1273,7 +1273,7 @@ mod tests {
             relationship_resolution_request(&roots, &cow, "config:example/relationships").is_err()
         );
         let loose = ResolutionRoots::from_flat(
-            Some("/loose/project/.ai".into()),
+            Some("/loose/project/.ryeos".into()),
             vec![],
             ryeos_engine::contracts::LogicalProject::Absent(
                 ryeos_engine::contracts::LogicalProjectAbsence::NotRegistered,
@@ -1310,8 +1310,8 @@ mod tests {
             root: ResolvedAncestor {
                 requested_id: "qualification/verify".into(),
                 resolved_ref: "tool:qualification/verify".into(),
-                source_path: "/bundles/environment-qualification/.ai/tools/qualification/verify.py"
-                    .into(),
+                source_path:
+                    "/bundles/environment-qualification/.ryeos/tools/qualification/verify.py".into(),
                 source_space: ItemSpace::Bundle,
                 source_root: ItemSourceRoot::Bundle {
                     name: "knowledge".into(),
@@ -1420,12 +1420,12 @@ mod tests {
         };
         let bundle = directory.path().join("fixture-bundle");
         sign(
-            &bundle.join(".ai/manifest.yaml"),
+            &bundle.join(".ryeos/manifest.yaml"),
             "name: product-bundle\nversion: '1.0'\nprovides_kinds: []\nrequires_kinds: []\nuses_kinds: []\n",
             &signer,
         );
         sign(
-            &bundle.join(".ai/config/product-fixture/relationships.yaml"),
+            &bundle.join(".ryeos/config/product-fixture/relationships.yaml"),
             &relationship_source("bundle"),
             &signer,
         );
@@ -1440,7 +1440,7 @@ mod tests {
             label: Some("product fixture".into()),
         }]);
         let kinds = ryeos_engine::kind_registry::KindRegistry::load_base(
-            &[core.join(".ai/node/engine/kinds")],
+            &[core.join(".ryeos/node/engine/kinds")],
             &trust,
         )
         .unwrap();
@@ -1519,7 +1519,7 @@ mod tests {
         assert_eq!(recorded(&state.engine), (ItemSpace::Bundle, false));
 
         sign(
-            &project.join(".ai/config/product-fixture/relationships.yaml"),
+            &project.join(".ryeos/config/product-fixture/relationships.yaml"),
             &relationship_source("project"),
             &signer,
         );

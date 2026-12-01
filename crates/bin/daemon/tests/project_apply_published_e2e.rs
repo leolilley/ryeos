@@ -23,9 +23,9 @@ use ryeos_node::offline_operation::apply::{LocalDraft, apply_local};
 use serde_json::{Value, json};
 
 const NAME: &str = "apply-project";
-const A: &str = ".ai/knowledge/demo/a.md";
-const B: &str = ".ai/knowledge/demo/b.md";
-const C: &str = ".ai/knowledge/demo/c.md";
+const A: &str = ".ryeos/knowledge/demo/a.md";
+const B: &str = ".ryeos/knowledge/demo/b.md";
+const C: &str = ".ryeos/knowledge/demo/c.md";
 
 fn write(root: &Path, relative: &str, text: &str) {
     let path = root.join(relative);
@@ -38,7 +38,7 @@ fn read(root: &Path, relative: &str) -> String {
 }
 
 fn declare(root: &Path) {
-    write(root, ".ai/manifest.yaml", &format!("name: {NAME}\n"));
+    write(root, ".ryeos/manifest.yaml", &format!("name: {NAME}\n"));
 }
 
 /// Register `project` as the operator's checkout while the node is stopped.

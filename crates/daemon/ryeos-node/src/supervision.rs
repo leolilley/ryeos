@@ -1802,8 +1802,8 @@ mod tests {
     fn endpoint_replacement_uses_the_exact_stopped_node_state_authority() {
         let tmp = tempfile::tempdir().unwrap();
         let app_root = tmp.path().join("node");
-        std::fs::create_dir_all(app_root.join(".ai/node")).unwrap();
-        std::fs::create_dir_all(app_root.join(".ai/state")).unwrap();
+        std::fs::create_dir_all(app_root.join(".ryeos/node")).unwrap();
+        std::fs::create_dir_all(app_root.join(".ryeos/state")).unwrap();
         let lock = ryeos_node_runtime::state_lock::StateLock::acquire(
             &ryeos_node_runtime::state_lock::default_lock_path(&app_root),
         )
@@ -2275,7 +2275,7 @@ mod tests {
                 "--bearer-file",
                 "/srv/publisher/bearer",
                 "--cas-root",
-                "/node/.ai/state/objects",
+                "/node/.ryeos/state/objects",
                 "--policy",
                 "/srv/publisher/policy.json",
                 "--bundle-release-root",

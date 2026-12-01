@@ -1006,14 +1006,14 @@ impl PublisherMaterializationProof for StandalonePublisherProof {
         let mut after = output.entries.clone();
         let signed = after
             .iter()
-            .find(|entry| entry.path == ".ai/manifest.yaml")
+            .find(|entry| entry.path == ".ryeos/manifest.yaml")
             .context("signed tree omits bundle manifest")?;
         anyhow::ensure!(
             signed.blob_hash.as_deref() == Some(&result.output_manifest_item_hash),
             "signed manifest identity disagrees with materialization"
         );
-        before.retain(|entry| entry.path != ".ai/manifest.yaml");
-        after.retain(|entry| entry.path != ".ai/manifest.yaml");
+        before.retain(|entry| entry.path != ".ryeos/manifest.yaml");
+        after.retain(|entry| entry.path != ".ryeos/manifest.yaml");
         anyhow::ensure!(
             before == after,
             "publisher changed content outside bundle manifest"
@@ -1098,7 +1098,7 @@ impl BundleReleaseEvidenceProof for StandalonePublisherProof {
         let entry = manifest
             .entries
             .iter()
-            .find(|entry| entry.path == ".ai/substrate-release.json")
+            .find(|entry| entry.path == ".ryeos/substrate-release.json")
             .context("substrate product omits measured image receipt")?;
         anyhow::ensure!(
             entry.blob_hash.as_deref() == Some(release.substrate_build_receipt_hash.as_str()),
@@ -1677,8 +1677,8 @@ fn validate_substrate_receipt_tree(manifest: &ExternalContentManifestObject) -> 
     let mut receipts = 0;
     for entry in &manifest.entries {
         match (entry.path.as_str(), &entry.kind) {
-            (".ai", ExternalContentManifestEntryKind::Dir) => {}
-            (".ai/substrate-release.json", ExternalContentManifestEntryKind::File) => {
+            (".ryeos", ExternalContentManifestEntryKind::Dir) => {}
+            (".ryeos/substrate-release.json", ExternalContentManifestEntryKind::File) => {
                 anyhow::ensure!(
                     entry.mode == Some(0o644),
                     "substrate receipt must be a non-executable regular file"
@@ -1813,8 +1813,8 @@ impl ConstrainedBundleTreePublisher for ManifestOnlyTreePublisher {
         let entry = output
             .entries
             .iter_mut()
-            .find(|entry| entry.path == ".ai/manifest.yaml")
-            .context("bundle candidate omits .ai/manifest.yaml")?;
+            .find(|entry| entry.path == ".ryeos/manifest.yaml")
+            .context("bundle candidate omits .ryeos/manifest.yaml")?;
         let input_hash = entry
             .blob_hash
             .as_deref()
@@ -1873,8 +1873,8 @@ mod observed_tool_tests {
             "schema":ryeos_state::objects::EXTERNAL_CONTENT_TREE_SCHEMA,
             "kind":ryeos_state::objects::EXTERNAL_CONTENT_MANIFEST_KIND,
             "entries":[
-                {"path":".ai", "kind":"dir"},
-                {"path":".ai/substrate-release.json", "kind":"file", "mode":420,
+                {"path":".ryeos", "kind":"dir"},
+                {"path":".ryeos/substrate-release.json", "kind":"file", "mode":420,
                     "blob_hash":"a".repeat(64), "size":1}
             ],
             "entry_count":2,"total_bytes":1
@@ -1885,7 +1885,7 @@ mod observed_tool_tests {
         executable.entries[1].mode = Some(0o755);
         assert!(validate_substrate_receipt_tree(&executable).is_err());
         let mut foreign = manifest;
-        foreign.entries[1].path = ".ai/manifest.yaml".into();
+        foreign.entries[1].path = ".ryeos/manifest.yaml".into();
         assert!(validate_substrate_receipt_tree(&foreign).is_err());
     }
 

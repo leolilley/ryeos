@@ -1465,7 +1465,7 @@ composer: handler:ryeos/core/identity
             .and_then(|kind| kind.execution.as_ref())
             .and_then(|execution| execution.source_closure.as_ref())
             .context("temporary signed kind has no source contract")?;
-        let prefix = Path::new(".ai/workers/test").join(logical_root);
+        let prefix = Path::new(".ryeos/workers/test").join(logical_root);
         std::fs::create_dir_all(bundle.path().join(&prefix))?;
         // An inert test entry, never executed and never a production consumer.
         std::fs::write(
@@ -1527,7 +1527,7 @@ composer: handler:ryeos/core/identity
             ),
             "temporary Worker signature invalid"
         );
-        let descriptor = bundle.path().join(".ai/workers/test/factory.yaml");
+        let descriptor = bundle.path().join(".ryeos/workers/test/factory.yaml");
         std::fs::write(&descriptor, &document)?;
         // Resolution is test input derived from the verified actual document;
         // no admitted source/proof owner is constructed here.
@@ -1857,7 +1857,7 @@ composer: handler:ryeos/core/identity
 
         let author = SigningKey::from_bytes(&[122; 32]);
         let author_fingerprint = lillux::signature::compute_fingerprint(&author.verifying_key());
-        let prefix = PathBuf::from(".ai/workers/test/source");
+        let prefix = PathBuf::from(".ryeos/workers/test/source");
         std::fs::create_dir_all(checkout.path().join(&prefix)).unwrap();
         let document = lillux::signature::sign_content("name: unit\n", &author, "#", None);
         std::fs::write(checkout.path().join(&prefix).join("unit.yaml"), &document).unwrap();
@@ -1889,7 +1889,7 @@ composer: handler:ryeos/core/identity
             root: ResolvedAncestor {
                 requested_id: "worker:test/unit".into(),
                 resolved_ref: "worker:test/unit".into(),
-                source_path: checkout.path().join(".ai/workers/test/source/unit.yaml"),
+                source_path: checkout.path().join(".ryeos/workers/test/source/unit.yaml"),
                 source_space: ItemSpace::Project,
                 source_root: ItemSourceRoot::Project,
                 trust_class: TrustClass::TrustedProject,

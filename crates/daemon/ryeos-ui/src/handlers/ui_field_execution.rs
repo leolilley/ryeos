@@ -254,7 +254,7 @@ impl EventAttributePolicy {
     #[cfg(test)]
     fn shipped() -> Self {
         let path = ryeos_engine::test_support::workspace_root()
-            .join("bundles/ryeos-ui/.ai/config/ryeos/ui/field-event-attributes.yaml");
+            .join("bundles/ryeos-ui/.ryeos/config/ryeos/ui/field-event-attributes.yaml");
         let value: Value = serde_yaml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         Self::from_config(value).unwrap()
     }

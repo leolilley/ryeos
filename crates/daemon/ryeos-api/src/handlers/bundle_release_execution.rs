@@ -107,7 +107,7 @@ impl ReleaseSourceGeneration {
             .tempdir()?;
         copy_authoritative_tree(&self.materialization, workspace.path())?;
         let mut directory = workspace.path().to_path_buf();
-        for component in [".ai", "config", "bundle-release"] {
+        for component in [".ryeos", "config", "bundle-release"] {
             directory.push(component);
             match fs::symlink_metadata(&directory) {
                 Ok(metadata) => anyhow::ensure!(
@@ -1611,7 +1611,7 @@ mod tests {
     #[test]
     fn release_graphs_bind_one_exact_child_tool_selection() {
         let assets = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../bundles/bundle-release/.ai/graphs/ryeos/bundle-release");
+            .join("../../../bundles/bundle-release/.ryeos/graphs/ryeos/bundle-release");
         for name in [
             "portable-build",
             "portable-signed-capture",
@@ -1692,7 +1692,7 @@ mod tests {
     #[test]
     fn release_recipe_preflight_rejects_unbound_calibration_parameters() {
         let assets = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../bundles/bundle-release/.ai/config/bundle-release");
+            .join("../../../bundles/bundle-release/.ryeos/config/bundle-release");
         for (filename, producer) in [
             ("calibration-portable-build-products.yaml", "portable-build"),
             (

@@ -694,7 +694,7 @@ impl Loopback {
         // The app's own identity keys, and the operator key its fixture plays the CLI
         // with, are minted afresh for the new app.
         std::fs::remove_dir_all(root.path().join("identity")).unwrap();
-        std::fs::remove_dir_all(root.path().join(".ai/node/operator")).unwrap();
+        std::fs::remove_dir_all(root.path().join(".ryeos/node/operator")).unwrap();
         let state = compose_app(root.path(), store, lifetime, vault, &script);
         (root, store_owner, state)
     }

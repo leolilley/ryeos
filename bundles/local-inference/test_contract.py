@@ -23,25 +23,25 @@ PROFILE_SPECS = {
     "qwen3-0.6b-cpu-2048": 2048,
 }
 ACTIVATION_PATHS = {
-    profile: BUNDLE / f".ai/config/ryeos-runtime/{profile}-activation.yaml"
+    profile: BUNDLE / f".ryeos/config/ryeos-runtime/{profile}-activation.yaml"
     for profile in PROFILE_SPECS
 }
 WORKER_PATHS = {
-    profile: BUNDLE / f".ai/workers/local-inference/{profile}.yaml"
+    profile: BUNDLE / f".ryeos/workers/local-inference/{profile}.yaml"
     for profile in PROFILE_SPECS
 }
 GNU_WORKER_PATH = BUNDLE / "authoring/drafts/workers/local-inference/qwen3-0.6b-gnu-cuda-graph-free-2048-draft.yaml"
-GNU_WORKER_SOURCE = BUNDLE / ".ai/workers/local-inference/lib/local-tinygrad-gnu"
+GNU_WORKER_SOURCE = BUNDLE / ".ryeos/workers/local-inference/lib/local-tinygrad-gnu"
 PROVIDER_PATHS = {
-    profile: BUNDLE / f".ai/config/ryeos-runtime/model-providers/{profile}.yaml"
+    profile: BUNDLE / f".ryeos/config/ryeos-runtime/model-providers/{profile}.yaml"
     for profile in PROFILE_SPECS
 }
 DIRECTIVE_PATHS = {
     profile: BUNDLE
-    / f".ai/directives/local-inference/examples/{profile.replace('-', '_').replace('.', '_')}_smoke.md"
+    / f".ryeos/directives/local-inference/examples/{profile.replace('-', '_').replace('.', '_')}_smoke.md"
     for profile in PROFILE_SPECS
 }
-WORKER_SOURCE = BUNDLE / ".ai/workers/local-inference/lib/local-tinygrad"
+WORKER_SOURCE = BUNDLE / ".ryeos/workers/local-inference/lib/local-tinygrad"
 RELEASE_PATH = (
     REPOSITORY / "scripts/release/local-inference-qwen3-0.6b-v1.json"
 )
@@ -61,14 +61,14 @@ RELEASE_VERIFIER_PATH = (
     REPOSITORY / "scripts/release/verify-local-inference-release.py"
 )
 ACTIVATION_KNOWLEDGE_PATH = (
-    BUNDLE / ".ai/knowledge/local-inference/activation.md"
+    BUNDLE / ".ryeos/knowledge/local-inference/activation.md"
 )
-STANDARD_PROFILE_PATH = REPOSITORY / "bundles/.ai/node/init/profiles/standard.yaml"
+STANDARD_PROFILE_PATH = REPOSITORY / "bundles/.ryeos/node/init/profiles/standard.yaml"
 WORKER_KIND_PATH = (
-    REPOSITORY / "bundles/core/.ai/node/engine/kinds/worker/worker.kind-schema.yaml"
+    REPOSITORY / "bundles/core/.ryeos/node/engine/kinds/worker/worker.kind-schema.yaml"
 )
 WORKER_RUNTIME_PATH = (
-    REPOSITORY / "bundles/core/.ai/runtimes/worker-execution-runtime.yaml"
+    REPOSITORY / "bundles/core/.ryeos/runtimes/worker-execution-runtime.yaml"
 )
 QWEN3_4B_SOURCE_CONTRACT_PATH = (
     BUNDLE / "authoring/contracts/qwen3-4b-bf16-model-source-v1.json"
@@ -403,10 +403,10 @@ class LocalInferenceContractTests(unittest.TestCase):
             directive = DIRECTIVE_PATHS[profile].read_text(encoding="utf-8")
             self.assertIn(f"provider: {profile}", directive)
         for predecessor in (
-            BUNDLE / ".ai/workers/local-inference/local-tinygrad.yaml",
-            BUNDLE / ".ai/config/ryeos-runtime/local-tinygrad-activation.yaml",
-            BUNDLE / ".ai/config/ryeos-runtime/model-providers/local-tinygrad.yaml",
-            BUNDLE / ".ai/directives/local-inference/examples/tinygrad_smoke.md",
+            BUNDLE / ".ryeos/workers/local-inference/local-tinygrad.yaml",
+            BUNDLE / ".ryeos/config/ryeos-runtime/local-tinygrad-activation.yaml",
+            BUNDLE / ".ryeos/config/ryeos-runtime/model-providers/local-tinygrad.yaml",
+            BUNDLE / ".ryeos/directives/local-inference/examples/tinygrad_smoke.md",
         ):
             self.assertFalse(predecessor.exists(), predecessor)
 
@@ -469,7 +469,7 @@ class LocalInferenceContractTests(unittest.TestCase):
             self.assertEqual(init_args[init_args.index(flag) + 1], value, flag)
         self.assertIn('minimum_free_bytes="2147483648"', qualifier)
         self.assertIn(
-            '"$node_root/.ai/node/policies/external_content.yaml"', qualifier
+            '"$node_root/.ryeos/node/policies/external_content.yaml"', qualifier
         )
         self.assertIn('"external_content_policy": json.loads(', qualifier)
         self.assertNotIn('--source "$bundle_source"', qualifier)

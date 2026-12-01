@@ -26,7 +26,7 @@ authorities. There is deliberately no generic signing route.
   writable by group or others, so the node's account cannot replace the
   measured bytes.
 - The publisher's `--cas-root` is always the node's own
-  `<app_root>/.ai/state/objects`. The publisher and the daemon share that one
+  `<app_root>/.ryeos/state/objects`. The publisher and the daemon share that one
   CAS; it is never a separately chosen directory.
 
 ### Declaring the publisher to host setup
