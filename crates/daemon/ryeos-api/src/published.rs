@@ -1021,7 +1021,10 @@ fn blob(app: &AppState, id: &str, hash: &str) -> Result<Served, Refused> {
         | PublicationRefusal::SignerNotOperator => Refused::out_of_scope(),
         other => Refused::from_refusal(other),
     })?;
-    check_stored_publisher_key(app, &stored.record)?;
+    // The blob route answers anything outside a live, sound publication the
+    // same way, so a record whose publisher key no longer matches its root is
+    // out of scope here, never a distinct code.
+    check_stored_publisher_key(app, &stored.record).map_err(|_| Refused::out_of_scope())?;
     // Membership comes first and is answered from memory: nothing about the
     // requested hash is looked up in the store until it is in the closure.
     if !is_publication_hash(hash) {
