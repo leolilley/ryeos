@@ -1026,7 +1026,7 @@ filter = ["require_owner("]
 [services."threads/list"]
 class = "owner_filtered"
 handler_fns = ["handle"]
-filter = ["Some(filter_principal)"]
+filter = ["ctx.thread_reader()", "authorize_exact_thread_subjects("]
 
 [services."threads/receipts"]
 class = "owner_filtered"
@@ -1269,11 +1269,6 @@ handler_fns = ["handle_inspect"]
 filter = ["require_seat_caller("]
 
 [services."ui/ryeos-ui/thread/tree"]
-class = "owner_filtered"
-handler_fns = ["handle"]
-filter = ["require_seat_caller("]
-
-[services."ui/ryeos-ui/threads/list"]
 class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["require_seat_caller("]

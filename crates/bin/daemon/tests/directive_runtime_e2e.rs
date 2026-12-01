@@ -968,7 +968,7 @@ async fn e2e_threads_input_stamps_a_title_with_the_thread() {
         .await
         .expect("threads/list");
     let row = listed
-        .pointer("/result/threads")
+        .pointer("/result/rows")
         .and_then(|v| v.as_array())
         .and_then(|rows| rows.iter().find(|row| row["thread_id"] == first.as_str()))
         .unwrap_or_else(|| panic!("first thread not listed: {listed:#}"));

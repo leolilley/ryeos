@@ -418,6 +418,16 @@ impl SeatCaller {
     }
 }
 
+/// The thread reader a seat reads core threads as: its key, the project its
+/// binding sealed at mint, and whether the read comes from a project-authored
+/// source. The compiled dispatch attaches it to the call it makes; a seat
+/// whose project authority no longer validates reads nothing.
+pub fn seat_thread_reader(
+    attachment: &std::sync::Arc<AdmittedBindingAttachment>,
+) -> Result<ryeos_app::seat_authority::ThreadReader, HandlerError> {
+    crate::thread_authorization::thread_reader(&SeatCaller::Attachment(attachment.clone()))
+}
+
 /// Require the verified principal restored by signed execution or compiled
 /// binding dispatch. Raw browser-session principals are deliberately refused.
 pub fn require_seat_caller(

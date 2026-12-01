@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-16T08:10:46Z:9c88daace1f3ff2519f559fbcd30b799c2f7c55e53d151bcf196690e457ced45:rUzH7XLPR/MhyL5NZXmbWb0c3nyhYHtgmc608b3bsSVwblBARZOzEmIcx83t4LczCwd6n6LB+1Yw3rtKUjELCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T01:04:44Z:eb6aa166cc726cf76e32d1b283435eb843cd498a86f224c6f005d457a733ff9f:oZWchh2R/ObHcKjIk37AVVp5qtsjgmlrcEUiBnXAWBbzsfplFEd59En6tXJDyTJLjYTgQ9WOnNwPl7jgczbnBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 """Supervised-node smoke: read-mostly checks against a RUNNING supervised node.
 
 CI never runs a supervised node (host-setup, runit, enforced isolation, an
@@ -382,7 +382,7 @@ class Smoke:
             listing = json.loads(out)
         except ValueError:
             return ""
-        threads = listing.get("threads", listing) if isinstance(listing, dict) else listing
+        threads = listing.get("rows") if isinstance(listing, dict) else None
         for thread in threads if isinstance(threads, list) else []:
             if "graph:test/anchor_chain" in json.dumps(thread) and thread.get("thread_id"):
                 rc, events, _ = self.ryeos("--no-project", "events", "replay", thread["thread_id"],

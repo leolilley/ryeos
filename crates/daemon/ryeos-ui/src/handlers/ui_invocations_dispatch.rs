@@ -335,9 +335,7 @@ pub async fn handle(input: Value, ctx: HandlerContext, state: Arc<AppState>) -> 
         &ctx,
         &invocation_ctx,
     )
-    .with_seat_reader(crate::thread_authorization::thread_reader(
-        &SeatCaller::Attachment(attachment.clone()),
-    )?);
+    .with_seat_reader(crate::seat_auth::seat_thread_reader(&attachment)?);
 
     let source_safe = bound.target.source_safe;
     let ingress =

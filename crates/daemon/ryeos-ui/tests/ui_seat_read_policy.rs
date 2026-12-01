@@ -469,7 +469,7 @@ async fn a_pin_replaces_the_clients_parameter_before_the_condition_is_judged() {
     )
     .await
     .unwrap_or_else(|error| panic!("pinned read: {}", refusal_text(&error)));
-    assert!(ok["result"]["result"]["threads"].is_array());
+    assert!(ok["result"]["result"]["rows"].is_array());
 }
 
 #[tokio::test]
@@ -544,7 +544,7 @@ async fn a_condition_the_call_does_not_meet_is_refused() {
     )
     .await
     .unwrap_or_else(|error| panic!("matching read: {}", refusal_text(&error)));
-    assert!(ok["result"]["result"]["threads"].is_array());
+    assert!(ok["result"]["result"]["rows"].is_array());
 }
 
 /// Every service a shipped view or Surface binds as a source is either a UI

@@ -454,18 +454,20 @@ async fn read_only_thread_sources_replay_without_recording_service_threads() {
         "only the seat and the owned chain are recorded"
     );
 
-    let node_rows = (ryeos_ui::handlers::ui_threads::DESCRIPTOR.handler)(
+    // A browser cookie is not a key: called outside the compiled dispatch,
+    // the core thread list reads it no thread, and a browser path is no
+    // parameter of it at all.
+    let node_rows = (ryeos_api::handlers::threads_list::DESCRIPTOR.handler)(
         serde_json::json!({ "limit": 100, "sort": "watch" }),
         ctx.clone(),
         state.clone(),
     )
     .await
-    .expect_err("cookie cannot bypass compiled node source binding");
-    assert!(format!("{node_rows:#}").contains("compiled binding coordinate"));
+    .expect("a cookie reads an empty thread list");
+    assert_eq!(node_rows["rows"], serde_json::json!([]));
 
-    let project_rows = (ryeos_ui::handlers::ui_threads::DESCRIPTOR.handler)(
+    let project_rows = (ryeos_api::handlers::threads_list::DESCRIPTOR.handler)(
         serde_json::json!({
-            "project": "current",
             "project_path": state.config.app_root,
             "limit": 100,
             "sort": "watch"
@@ -474,8 +476,8 @@ async fn read_only_thread_sources_replay_without_recording_service_threads() {
         state.clone(),
     )
     .await
-    .expect_err("browser project_path is not admitted project source authority");
-    assert!(format!("{project_rows:#}").contains("compiled binding coordinate"));
+    .expect_err("a browser path is not a thread list parameter");
+    assert!(format!("{project_rows:#}").contains("project_path"));
 
     let listed = (ryeos_ui::handlers::ui_invocations_dispatch::DESCRIPTOR.handler)(
         serde_json::json!({
@@ -504,9 +506,9 @@ async fn read_only_thread_sources_replay_without_recording_service_threads() {
     });
     assert_eq!(listed["result"]["thread"]["recorded"], false);
     assert_eq!(
-        listed["result"]["result"]["threads"]
+        listed["result"]["result"]["rows"]
             .as_array()
-            .expect("threads collection")
+            .expect("thread rows")
             .len(),
         1
     );

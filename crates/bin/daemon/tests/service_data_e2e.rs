@@ -165,10 +165,15 @@ async fn service_threads_list_empty_on_fresh_daemon() {
     let (h, _fixture) = DaemonHarness::start_fast().await.expect("start daemon");
     let (status, body) = exec(&h, "service:threads/list", json!({"limit": 100})).await;
     let result = unwrap_result(status, &body, "threads.list");
+    assert_eq!(
+        result.get("schema").and_then(|v| v.as_str()),
+        Some("ryeos.read.threads.list/v1"),
+        "threads.list answers the shared read envelope: {result}"
+    );
     let threads = result
-        .get("threads")
+        .get("rows")
         .and_then(|v| v.as_array())
-        .expect("threads array");
+        .expect("rows array");
     // threads/list is an unrecorded hot read. It must not create the row that
     // it is trying to observe.
     assert_eq!(
@@ -202,9 +207,9 @@ async fn hot_read_services_do_not_create_threads() {
     let (status, body) = exec(&h, "service:threads/list", json!({"limit": 100})).await;
     let result = unwrap_result(status, &body, "threads.list");
     let threads = result
-        .get("threads")
+        .get("rows")
         .and_then(|v| v.as_array())
-        .expect("threads array");
+        .expect("rows array");
     assert_eq!(
         threads.len(),
         0,
