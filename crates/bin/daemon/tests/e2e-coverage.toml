@@ -581,6 +581,10 @@ covers = ["ryeos-app", "ryeos-engine", "ryeos-graph-definition", "ryeos-graph-ru
 covers = ["ryeos-api", "ryeos-client-transport", "ryeos-directive-runtime"]
 paths = ["crates/daemon/ryeos-app/src/event_stream.rs"]
 
+[tests.tool_arguments_schema_e2e]
+covers = ["ryeos-chat-stub", "ryeos-directive-runtime", "ryeos-engine", "ryeos-runtime"]
+paths = ["crates/engine/ryeos-engine/src/runtime/config_schema.rs", "crates/engine/ryeos-engine/src/registry/inventory.rs"]
+
 [tests.tool_spill_e2e]
 covers = ["ryeos-accounting", "ryeos-chat-stub", "ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-http-egress", "ryeos-provider-contract", "ryeos-runtime"]
 

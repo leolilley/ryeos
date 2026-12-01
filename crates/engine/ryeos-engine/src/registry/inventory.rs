@@ -328,6 +328,19 @@ pub fn descriptor_from_parsed_item(
         );
     }
 
+    // Launch validates caller params against the item's `config_schema`; the
+    // digest lets a consumer tell whether the advertised schema is that one.
+    if let Some(digest) = parsed
+        .get("config_schema")
+        .filter(|schema| !schema.is_null())
+        .and_then(crate::runtime::config_schema::schema_digest)
+    {
+        extra.insert(
+            crate::runtime::config_schema::CONFIG_SCHEMA_DIGEST_KEY.to_owned(),
+            Value::String(digest),
+        );
+    }
+
     let name = flatten_bare_id(&ref_.bare_id);
     let item_id = format!("{}:{}", ref_.kind, ref_.bare_id);
 
