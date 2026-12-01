@@ -498,8 +498,8 @@ struct GcRunInput<'a> {
     external_content_limits:
         ryeos_node_runtime::node_policy::sections::external_content::ExternalContentImportLimits,
     state_store: &'a ryeos_app::state_store::StateStore,
-    /// Root object hashes of live publications: roots for the sweep.
-    publication_roots: Vec<String>,
+    /// The object and blob roots of live publications' closures.
+    publication_roots: crate::published::PublicationRoots,
     accounting: Option<&'a ryeos_app::accounting_db::AccountingDb>,
     scheduler: Option<&'a mut dyn SchedulerRetentionGuard>,
     fire_retention: Option<gc::retention::FireRetentionPolicy>,
@@ -643,16 +643,14 @@ pub async fn run_maintenance_gc(state: &AppState, params: &GcParams) -> Result<G
         .state_store
         .with_state_db(|db| db.pinned_authority())
         .context("capture pinned state authority for GC")?;
-    // A live publication's root object (a frozen manifest, and through it
-    // every blob it serves, or a channel pointer document) stays reachable
-    // until the publication is retired or expires. A store that cannot be
-    // read fails the pass rather than risk collecting one.
-    let publication_roots = ryeos_engine::trust::PublicationLedger::load(
-        &state.config.app_root,
-        &state.identity.signing_key().verifying_key(),
-    )
-    .map_err(|error| anyhow::anyhow!("read the publication store before CAS sweep: {error}"))?
-    .pinned_root_hashes(lillux::time::unix_secs_now());
+    // A live publication's whole closure stays reachable until the
+    // publication is retired or expires: a frozen manifest and every blob it
+    // serves, or a channel pointer and the catalog publication closure it
+    // names. A store or pointer that cannot be read fails the pass rather
+    // than risk collecting one.
+    let publication_roots =
+        crate::published::live_publication_roots(state, lillux::time::unix_secs_now())
+            .context("read the live publications' roots before CAS sweep")?;
     let (guard_ready_tx, guard_ready_rx) =
         tokio::sync::oneshot::channel::<std::result::Result<(), String>>();
     let (command_tx, command_rx) = std::sync::mpsc::sync_channel(1);
@@ -855,7 +853,7 @@ fn run_gc_and_log(input: GcRunInput<'_>) -> Result<GcResult> {
             .active_resume_snapshot_roots()
             .context("failed to collect active runtime snapshot roots")?,
     );
-    operational_object_roots.extend(publication_roots);
+    operational_object_roots.extend(publication_roots.objects);
     if let Some(scheduler) = scheduler.as_deref() {
         operational_object_roots.extend(
             scheduler
@@ -867,6 +865,7 @@ fn run_gc_and_log(input: GcRunInput<'_>) -> Result<GcResult> {
         .with_state_db(|db| db.list_cas_entries_by_state(ryeos_state::CasEntryState::Mirrored))
         .context("read durable mirrored CAS roots before sweep")?;
     let mut operational_blob_roots = std::collections::BTreeSet::new();
+    operational_blob_roots.extend(publication_roots.blobs);
     operational_blob_roots.extend(
         state_store
             .external_execution_blob_roots()
@@ -1619,5 +1618,66 @@ mod tests {
             "a plain root installs no validator"
         );
         assert!(install_retention_composition(None).is_err());
+    }
+
+    /// Sweep the test node's store with `roots` as the publication roots,
+    /// as the maintenance pass supplies them.
+    fn sweep(state: &AppState, roots: &crate::published::PublicationRoots) -> GcResult {
+        let authority = state
+            .state_store
+            .with_state_db(|db| db.pinned_authority())
+            .unwrap();
+        let guard = authority.acquire_exclusive_guard(true).unwrap();
+        gc::run_gc_with_pinned_authority(
+            &authority,
+            &guard,
+            None,
+            &GcParams::default(),
+            &gc::AdditionalCasRoots {
+                object_hashes: roots.objects.iter().cloned().collect(),
+                blob_hashes: roots.blobs.iter().cloned().collect(),
+            },
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn gc_keeps_a_live_pointer_records_closure() {
+        use crate::published::pointer_fixture::*;
+
+        let node = Node::new();
+        let catalog = node.store_catalog_closure();
+        let pointer = node.pointer(&catalog, &catalog_publisher(), 1);
+        let pointer_hash = node.store_pointer(&pointer);
+        let record = node.pointer_record('a', &pointer_hash);
+        node.publish(record.clone());
+        let stray = node.store_blob(b"referenced by nothing");
+
+        let roots =
+            crate::published::live_publication_roots(&node.state, lillux::time::unix_secs_now())
+                .unwrap();
+        assert!(roots.blobs.contains(&pointer_hash), "{roots:?}");
+        assert!(roots.objects.contains(&catalog.attestation), "{roots:?}");
+        let swept = sweep(&node.state, &roots);
+        assert!(node.has_blob(&pointer_hash), "{swept:?}");
+        for hash in [
+            &catalog.attestation,
+            &catalog.publication,
+            &catalog.snapshot,
+        ] {
+            assert!(node.has_object(hash), "{hash} after {swept:?}");
+        }
+        assert!(!node.has_blob(&stray), "the sweep ran: {swept:?}");
+
+        // Once the record is retired nothing roots the closure, and a sweep
+        // may collect it.
+        node.retire(&record.id);
+        let roots =
+            crate::published::live_publication_roots(&node.state, lillux::time::unix_secs_now())
+                .unwrap();
+        assert_eq!(roots, crate::published::PublicationRoots::default());
+        let swept = sweep(&node.state, &roots);
+        assert!(!node.has_blob(&pointer_hash), "{swept:?}");
+        assert!(!node.has_object(&catalog.attestation), "{swept:?}");
     }
 }

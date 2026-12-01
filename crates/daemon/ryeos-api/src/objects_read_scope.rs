@@ -470,6 +470,30 @@ fn closure_cache() -> &'static Mutex<ClosureCache> {
     CACHE.get_or_init(Default::default)
 }
 
+/// Walk the schema-defined closure of `roots` in `cas`, under the bounds every
+/// root-scoped read applies. The report names what is missing, malformed or
+/// unsupported; a caller that needs the whole closure checks
+/// `is_complete()`.
+pub(crate) fn walk_object_closure(
+    cas: &lillux::CasStore,
+    roots: impl IntoIterator<Item = String>,
+) -> Result<ryeos_state::object_closure::ObjectClosureReport> {
+    ryeos_state::object_closure::collect_object_closure_with_cas_and_limits(
+        cas,
+        roots,
+        ryeos_state::object_closure::ObjectClosureLimits {
+            max_objects: ryeos_state::object_closure::REMOTE_CLOSURE_MAX_OBJECTS,
+            max_blobs: ryeos_state::object_closure::REMOTE_CLOSURE_MAX_BLOBS,
+            max_object_bytes: ryeos_state::object_closure::REMOTE_CLOSURE_MAX_OBJECT_BYTES,
+            max_total_object_bytes:
+                ryeos_state::object_closure::REMOTE_CLOSURE_MAX_TOTAL_OBJECT_BYTES,
+            max_blob_bytes: ryeos_state::object_closure::REMOTE_CLOSURE_MAX_BLOB_BYTES,
+            max_total_blob_bytes: ryeos_state::object_closure::REMOTE_CLOSURE_MAX_TOTAL_BLOB_BYTES,
+            max_links_per_object: ryeos_state::object_closure::REMOTE_CLOSURE_MAX_LINKS_PER_OBJECT,
+        },
+    )
+}
+
 fn closure_scope(resolved: ResolvedRoot, state: &AppState) -> Result<Arc<ReadScope>, HandlerError> {
     let mut roots = resolved.objects;
     roots.sort();
@@ -504,21 +528,7 @@ fn closure_scope(resolved: ResolvedRoot, state: &AppState) -> Result<Arc<ReadSco
     }
 
     let cas_read = state.acquire_cas_read().map_err(internal)?;
-    let report = ryeos_state::object_closure::collect_object_closure_with_cas_and_limits(
-        cas_read.cas(),
-        roots,
-        ryeos_state::object_closure::ObjectClosureLimits {
-            max_objects: ryeos_state::object_closure::REMOTE_CLOSURE_MAX_OBJECTS,
-            max_blobs: ryeos_state::object_closure::REMOTE_CLOSURE_MAX_BLOBS,
-            max_object_bytes: ryeos_state::object_closure::REMOTE_CLOSURE_MAX_OBJECT_BYTES,
-            max_total_object_bytes:
-                ryeos_state::object_closure::REMOTE_CLOSURE_MAX_TOTAL_OBJECT_BYTES,
-            max_blob_bytes: ryeos_state::object_closure::REMOTE_CLOSURE_MAX_BLOB_BYTES,
-            max_total_blob_bytes: ryeos_state::object_closure::REMOTE_CLOSURE_MAX_TOTAL_BLOB_BYTES,
-            max_links_per_object: ryeos_state::object_closure::REMOTE_CLOSURE_MAX_LINKS_PER_OBJECT,
-        },
-    )
-    .map_err(internal)?;
+    let report = walk_object_closure(cas_read.cas(), roots).map_err(internal)?;
     let complete = report.is_complete();
     let mut closure = ReadScope {
         objects: report.object_hashes,

@@ -314,6 +314,8 @@ async fn a_stranger_reads_a_published_bundle_and_only_that_bundle() {
     assert_eq!(gone["error"]["code"], "publication_retired");
     assert_eq!(gone["error"]["reason"], "operator");
     assert!(gone["error"]["retired_at"].is_string());
+    // A blob of the retired closure gets the one answer every blob outside
+    // a live closure gets.
     let (status, gone) = get_json(
         &h,
         &format!("/published/{id}/blob/{}", frozen.manifest_hash),
@@ -321,7 +323,7 @@ async fn a_stranger_reads_a_published_bundle_and_only_that_bundle() {
     .await;
     assert_eq!(
         (status, &gone["error"]["code"]),
-        (410, &json!("publication_retired"))
+        (404, &json!("object_not_in_scope"))
     );
     let (_, listed) = get_json(&h, "/published").await;
     assert_eq!(listed["publications"], json!([]));

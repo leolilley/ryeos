@@ -4,7 +4,9 @@
 //! their own key in the CLI; the node never holds that key. `publication/freeze`
 //! ingests the installed bundle into the content store and writes the export
 //! manifest object a record names. `publication/publish` checks the record
-//! against the signer registry and the frozen manifest, countersigns and
+//! against the signer registry and its root (a frozen manifest, or a catalog
+//! channel pointer signed by the catalog publisher this node's policy names,
+//! whose catalog publication closure is in the store), countersigns and
 //! stores it. `publication/retire` writes a node-signed tombstone.
 //! `publication/list` reports what is recorded. Each write refreshes the
 //! capability report's `publications` section.
@@ -15,12 +17,14 @@
 use std::sync::Arc;
 
 use ryeos_engine::trust::{
-    MAX_PUBLICATION_MANIFEST_BYTES, ManifestEntry, PUBLICATION_MANIFEST_KIND,
-    PUBLICATION_MANIFEST_SCHEMA, PublicationLedger, PublicationManifest, PublicationReason,
-    PublicationRecord, PublicationRefusal, PublicationRoot, PublicationStatus, SignerRole,
-    SignerStatus, publish_record, retire_publication,
+    ChannelPointerRefusal, MAX_CATALOG_CHANNEL_POINTER_BYTES, MAX_PUBLICATION_MANIFEST_BYTES,
+    ManifestEntry, PUBLICATION_MANIFEST_KIND, PUBLICATION_MANIFEST_SCHEMA, PublicationLedger,
+    PublicationManifest, PublicationReason, PublicationRecord, PublicationRefusal, PublicationRoot,
+    PublicationStatus, SignedCatalogChannelPointer, SignerRole, SignerStatus, publish_record,
+    retire_publication,
 };
 use ryeos_executor::executor::ServiceAvailability;
+use ryeos_node_runtime::node_policy::sections::bundle_publication::BundlePublicationPolicy;
 use ryeos_node_runtime::node_policy::sections::publication::PublicationPolicy;
 use serde_json::{Value, json};
 
@@ -320,48 +324,19 @@ pub async fn publish(
         .validate_shape()
         .map_err(|refusal| refusal_error(&refusal))?;
 
-    // Only a bundle-export record is published here; any other root kind is
-    // refused, typed. The record must name a manifest this node froze, for
-    // this bundle, whose every blob is present and fits the record's read
-    // bound.
-    let manifest_hash = record
-        .bundle_export_manifest_hash()
-        .map_err(|refusal| refusal_error(&refusal))?;
-    let loaded = crate::published::load_manifest(&state, manifest_hash)
-        .map_err(|refusal| refusal_error(&refusal))?;
-    let malformed = |text: &str| refusal_error(&PublicationRefusal::Malformed(text.to_owned()));
-    if loaded.manifest.bundle_name != record.bundle_name {
-        return Err(malformed(
-            "the record's bundle_name is not the frozen manifest's",
-        ));
-    }
-    if loaded.manifest.bundle_version != record.version {
-        return Err(malformed(
-            "the record's version is not the frozen manifest's bundle_version",
-        ));
-    }
-    record
-        .check_publisher_key(&loaded.manifest.publisher_fingerprint)
-        .map_err(|refusal| refusal_error(&refusal))?;
-    let limit = record.limits.max_bytes_per_read;
-    if loaded.closure.largest_blob() > limit || loaded.bytes.len() as u64 > limit {
-        return Err(malformed(
-            "max_bytes_per_read is smaller than the largest object the publication serves",
-        ));
-    }
-    let missing = crate::published::with_cas(&state, |cas| {
-        for entry in &loaded.manifest.entries {
-            if !cas.has_blob(&entry.hash)? {
-                return Ok(Some(entry.path.clone()));
-            }
+    match &record.root {
+        PublicationRoot::BundleExport { manifest_hash } => {
+            check_bundle_export(&state, &record, manifest_hash)?;
         }
-        Ok(None)
-    })
-    .map_err(|error| HandlerError::Internal(format!("{error:#}")))?;
-    if missing.is_some() {
-        return Err(malformed(
-            "a blob of the frozen manifest is missing from the store; freeze the bundle again",
-        ));
+        PublicationRoot::CatalogChannelPointer { pointer_hash } => {
+            check_channel_pointer(
+                &state,
+                &record,
+                pointer_hash,
+                &|namespace: &str| applied_catalog_publisher(&state, namespace),
+                lillux::time::unix_secs_now(),
+            )?;
+        }
     }
 
     let stored = publish_record(
@@ -389,6 +364,178 @@ pub async fn publish(
         "path": format!("/published/{}", stored.record.id),
         "report": refresh_report(&state),
     }))
+}
+
+/// A bundle-export record must name a manifest this node froze, for this
+/// bundle and version, whose every blob is present and fits the record's read
+/// bound.
+fn check_bundle_export(
+    state: &AppState,
+    record: &PublicationRecord,
+    manifest_hash: &str,
+) -> HandlerResult<()> {
+    let loaded = crate::published::load_manifest(state, manifest_hash)
+        .map_err(|refusal| refusal_error(&refusal))?;
+    let malformed = |text: &str| refusal_error(&PublicationRefusal::Malformed(text.to_owned()));
+    if loaded.manifest.bundle_name != record.bundle_name {
+        return Err(malformed(
+            "the record's bundle_name is not the frozen manifest's",
+        ));
+    }
+    if loaded.manifest.bundle_version != record.version {
+        return Err(malformed(
+            "the record's version is not the frozen manifest's bundle_version",
+        ));
+    }
+    record
+        .check_publisher_key(&loaded.manifest.publisher_fingerprint)
+        .map_err(|refusal| refusal_error(&refusal))?;
+    let limit = record.limits.max_bytes_per_read;
+    if loaded.closure.largest_blob() > limit || loaded.bytes.len() as u64 > limit {
+        return Err(malformed(
+            "max_bytes_per_read is smaller than the largest object the publication serves",
+        ));
+    }
+    let missing = crate::published::with_cas(state, |cas| {
+        for entry in &loaded.manifest.entries {
+            if !cas.has_blob(&entry.hash)? {
+                return Ok(Some(entry.path.clone()));
+            }
+        }
+        Ok(None)
+    })
+    .map_err(|error| HandlerError::Internal(format!("{error:#}")))?;
+    if missing.is_some() {
+        return Err(malformed(
+            "a blob of the frozen manifest is missing from the store; freeze the bundle again",
+        ));
+    }
+    Ok(())
+}
+
+/// Refusal code: the channel pointer does not parse or verify, or has expired.
+/// The body names the pointer's own refusal code as `pointer_code`.
+pub const PUBLICATION_POINTER_INVALID: &str = "publication_pointer_invalid";
+/// Refusal code: the pointer is not signed by the catalog publisher this
+/// node's applied bundle-publication policy names for its namespace, or that
+/// key is not trusted here.
+pub const PUBLICATION_POINTER_PUBLISHER_NOT_CATALOG_PUBLISHER: &str =
+    "publication_pointer_publisher_not_catalog_publisher";
+/// Refusal code: the pointer, or the catalog publication closure its
+/// coordinate names, is not wholly in this node's store.
+pub const PUBLICATION_POINTER_CLOSURE_INCOMPLETE: &str = "publication_pointer_closure_incomplete";
+
+fn pointer_invalid(refusal: &ChannelPointerRefusal) -> HandlerError {
+    let mut error = ryeos_app::handler_error::typed_refusal(
+        PUBLICATION_POINTER_INVALID,
+        422,
+        format!("the channel pointer is refused: {refusal}"),
+    );
+    if let HandlerError::Structured { body, .. } = &mut error {
+        body["pointer_code"] = json!(refusal.code());
+    }
+    error
+}
+
+fn pointer_publisher_refused(message: impl Into<String>) -> HandlerError {
+    ryeos_app::handler_error::typed_refusal(
+        PUBLICATION_POINTER_PUBLISHER_NOT_CATALOG_PUBLISHER,
+        403,
+        message,
+    )
+}
+
+fn pointer_closure_incomplete(message: impl Into<String>) -> HandlerError {
+    ryeos_app::handler_error::typed_refusal(PUBLICATION_POINTER_CLOSURE_INCOMPLETE, 422, message)
+}
+
+/// The catalog publisher fingerprint this node's applied bundle-publication
+/// policy names for `namespace`. A namespace the policy does not authorize
+/// has no catalog publisher here.
+fn applied_catalog_publisher(state: &AppState, namespace: &str) -> HandlerResult<String> {
+    let policy = state
+        .node_policy
+        .require::<BundlePublicationPolicy>()
+        .map_err(|error| HandlerError::Internal(format!("{error:#}")))?;
+    policy
+        .require_catalog(namespace)
+        .map(|catalog| catalog.publisher_fingerprint.clone())
+        .map_err(|error| pointer_publisher_refused(format!("{error:#}")))
+}
+
+/// A catalog channel pointer record is published when, in order: the pointer
+/// document `pointer_hash` names is in this node's store; it parses and
+/// verifies under the key of the catalog publisher that `catalog_publisher`
+/// names for the pointer's namespace, that key being trusted and not revoked
+/// here; the record's bundle_name and version are the pointer's set and
+/// channel; the pointer has not expired at `now`; and the catalog publication
+/// closure the pointer's coordinate names is wholly in the store.
+pub(crate) fn check_channel_pointer(
+    state: &AppState,
+    record: &PublicationRecord,
+    pointer_hash: &str,
+    catalog_publisher: &dyn Fn(&str) -> HandlerResult<String>,
+    now: u64,
+) -> HandlerResult<()> {
+    let bytes = crate::published::with_cas(state, |cas| {
+        cas.get_blob_bounded(pointer_hash, MAX_CATALOG_CHANNEL_POINTER_BYTES as u64)
+    })
+    .map_err(|error| HandlerError::Internal(format!("{error:#}")))?
+    .ok_or_else(|| {
+        pointer_closure_incomplete(
+            "the channel pointer the record names is not in this node's store; store it first",
+        )
+    })?;
+    let unverified =
+        SignedCatalogChannelPointer::parse_unverified(&bytes).map_err(|r| pointer_invalid(&r))?;
+    let publisher = catalog_publisher(&unverified.body.catalog_namespace)?;
+    if unverified.publisher != publisher {
+        return Err(pointer_publisher_refused(format!(
+            "the pointer is signed by {}, not by the catalog publisher this node's policy names \
+             for namespace `{}`",
+            unverified.publisher, unverified.body.catalog_namespace
+        )));
+    }
+    let key = state
+        .engine
+        .trust_store
+        .get(&publisher)
+        .ok_or_else(|| {
+            pointer_publisher_refused(
+                "the catalog publisher key is not trusted on this node, or is revoked",
+            )
+        })?
+        .verifying_key;
+    let pointer = SignedCatalogChannelPointer::parse_and_verify(&bytes, &key)
+        .map_err(|r| pointer_invalid(&r))?;
+    // The record's publisher_public must be the key that signed the pointer.
+    record
+        .check_publisher_key(&publisher)
+        .map_err(|refusal| refusal_error(&refusal))?;
+    let malformed = |text: &str| refusal_error(&PublicationRefusal::Malformed(text.to_owned()));
+    if pointer.body.set_name != record.bundle_name {
+        return Err(malformed(
+            "the record's bundle_name is not the pointer's set_name",
+        ));
+    }
+    if pointer.body.channel != record.version {
+        return Err(malformed(
+            "the record's version is not the pointer's channel",
+        ));
+    }
+    pointer
+        .body
+        .check_not_expired(now)
+        .map_err(|r| pointer_invalid(&r))?;
+    let closure = crate::published::pointer_closure(state, pointer_hash)
+        .map_err(|refusal| refusal_error(&refusal))?;
+    if !closure.complete {
+        return Err(pointer_closure_incomplete(
+            "the catalog publication closure the pointer's coordinate names is not wholly in \
+             this node's store",
+        ));
+    }
+    Ok(())
 }
 
 pub const PUBLISH: ServiceDescriptor = ServiceDescriptor {
@@ -528,3 +675,109 @@ pub const LIST: ServiceDescriptor = ServiceDescriptor {
         })
     },
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::published::pointer_fixture::*;
+
+    /// The catalog publisher this test node's policy names for the fixture
+    /// namespace, standing in for the applied bundle-publication policy.
+    fn fixture_catalog_publisher(namespace: &str) -> HandlerResult<String> {
+        assert_eq!(namespace, NAMESPACE);
+        Ok(fingerprint(&catalog_publisher()))
+    }
+
+    fn check(node: &Node, record: &PublicationRecord, pointer_hash: &str) -> HandlerResult<()> {
+        check_channel_pointer(
+            &node.state,
+            record,
+            pointer_hash,
+            &fixture_catalog_publisher,
+            lillux::time::unix_secs_now(),
+        )
+    }
+
+    fn code_of(error: HandlerError) -> (String, u16, Value) {
+        match error {
+            HandlerError::Structured { code, status, body } => (code, status, body),
+            other => panic!("not a typed refusal: {other}"),
+        }
+    }
+
+    #[test]
+    fn pointer_publication_signed_by_the_catalog_publisher_is_accepted() {
+        let node = Node::new();
+        let catalog = node.store_catalog_closure();
+        let pointer_hash = node.store_pointer(&node.pointer(&catalog, &catalog_publisher(), 1));
+        let record = node.pointer_record('a', &pointer_hash);
+        record.validate_shape().unwrap();
+        check(&node, &record, &pointer_hash).unwrap();
+
+        // A record whose set or channel is not the pointer's is refused.
+        let mut other_channel = record.clone();
+        other_channel.version = "beta".to_owned();
+        let (code, status, _) = code_of(check(&node, &other_channel, &pointer_hash).unwrap_err());
+        assert_eq!((code.as_str(), status), ("publication_malformed", 400));
+    }
+
+    #[test]
+    fn pointer_signed_by_another_key_is_refused_at_publish() {
+        let node = Node::new();
+        let catalog = node.store_catalog_closure();
+
+        // Signed by a key this node trusts, but not the catalog publisher.
+        let other = node.pointer(&catalog, &other_publisher(), 1);
+        let pointer_hash = node.store_pointer(&other);
+        let record = node.pointer_record('a', &pointer_hash);
+        let (code, status, _) = code_of(check(&node, &record, &pointer_hash).unwrap_err());
+        assert_eq!(
+            (code.as_str(), status),
+            (PUBLICATION_POINTER_PUBLISHER_NOT_CATALOG_PUBLISHER, 403)
+        );
+
+        // Naming the catalog publisher does not help: the signature is still
+        // the other key's.
+        let mut forged = other.clone();
+        forged.publisher = fingerprint(&catalog_publisher());
+        let forged_hash = node.store_blob(&forged.canonical_bytes().unwrap());
+        let record = node.pointer_record('b', &forged_hash);
+        let (code, status, body) = code_of(check(&node, &record, &forged_hash).unwrap_err());
+        assert_eq!((code.as_str(), status), (PUBLICATION_POINTER_INVALID, 422));
+        assert_eq!(
+            body["pointer_code"],
+            json!("catalog_channel_pointer_signature_invalid")
+        );
+    }
+
+    #[test]
+    fn pointer_whose_closure_is_absent_is_refused() {
+        let node = Node::new();
+        let catalog = node.store_catalog_closure();
+
+        // A pointer whose coordinate names a catalog publication attestation
+        // this node does not hold.
+        let absent = CatalogClosure {
+            attestation: "1".repeat(64),
+            publication: catalog.publication.clone(),
+            snapshot: catalog.snapshot.clone(),
+        };
+        let pointer_hash = node.store_pointer(&node.pointer(&absent, &catalog_publisher(), 1));
+        let record = node.pointer_record('a', &pointer_hash);
+        let (code, status, _) = code_of(check(&node, &record, &pointer_hash).unwrap_err());
+        assert_eq!(
+            (code.as_str(), status),
+            (PUBLICATION_POINTER_CLOSURE_INCOMPLETE, 422)
+        );
+
+        // A pointer the store does not hold at all.
+        let unstored = node.pointer(&catalog, &catalog_publisher(), 2);
+        let unstored_hash = unstored.content_hash().unwrap();
+        let record = node.pointer_record('b', &unstored_hash);
+        let (code, status, _) = code_of(check(&node, &record, &unstored_hash).unwrap_err());
+        assert_eq!(
+            (code.as_str(), status),
+            (PUBLICATION_POINTER_CLOSURE_INCOMPLETE, 422)
+        );
+    }
+}

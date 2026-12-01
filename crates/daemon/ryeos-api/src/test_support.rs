@@ -28,6 +28,19 @@ pub fn build_test_state() -> (tempfile::TempDir, TestStateStore, AppState) {
 }
 
 fn empty_engine() -> Arc<ryeos_engine::engine::Engine> {
+    // No signers, and a node registry with no recorded succession: every key
+    // owns its own solo principal.
+    empty_engine_with_trust_store(
+        ryeos_engine::trust::TrustStore::empty().with_succession_chain(&[]),
+    )
+}
+
+/// An empty engine (no kinds, parsers or bundles) whose trust store is
+/// `trust_store`. A test that needs the node's own identity in that store
+/// builds the state first and then replaces `state.engine` with this.
+pub fn empty_engine_with_trust_store(
+    trust_store: ryeos_engine::trust::TrustStore,
+) -> Arc<ryeos_engine::engine::Engine> {
     Arc::new(
         ryeos_engine::engine::Engine::new(
             KindRegistry::empty(),
@@ -37,9 +50,7 @@ fn empty_engine() -> Arc<ryeos_engine::engine::Engine> {
             ),
             Vec::new(),
         )
-        // No signers, and a node registry with no recorded succession: every key
-        // owns its own solo principal.
-        .with_trust_store(ryeos_engine::trust::TrustStore::empty().with_succession_chain(&[])),
+        .with_trust_store(trust_store),
     )
 }
 

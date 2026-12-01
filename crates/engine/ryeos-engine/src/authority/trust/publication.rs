@@ -1044,27 +1044,17 @@ impl PublicationLedger {
         Ok(ledger)
     }
 
-    /// Root object hashes the content store must keep: those of publications
-    /// that are neither retired nor past `not_after` at `now`, whatever their
-    /// root kind. A manifest object reaches its entry blobs through its
-    /// registered links, and a pointer document stands alone, so these are the
-    /// only roots a sweep needs. A retired or expired publication stops being
-    /// a root, and what it named may be collected.
-    pub fn pinned_root_hashes(&self, now: u64) -> Vec<String> {
-        let mut hashes: Vec<String> = self
-            .publications
-            .iter()
-            .filter(|stored| {
-                matches!(
-                    self.state_of(&stored.record.id).status(now),
-                    PublicationStatus::Live(_)
-                )
-            })
-            .map(|stored| stored.record.root.hash().to_owned())
-            .collect();
-        hashes.sort();
-        hashes.dedup();
-        hashes
+    /// The publications that are neither retired nor past `not_after` at
+    /// `now`, whatever their root kind: the ones whose closures the content
+    /// store must keep. A retired or expired publication is not listed, and
+    /// what only it named may be collected.
+    pub fn live_publications(&self, now: u64) -> impl Iterator<Item = &StoredPublication> {
+        self.publications.iter().filter(move |stored| {
+            matches!(
+                self.state_of(&stored.record.id).status(now),
+                PublicationStatus::Live(_)
+            )
+        })
     }
 
     pub fn state_of(&self, id: &str) -> PublicationState {

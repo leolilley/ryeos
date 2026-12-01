@@ -9,14 +9,19 @@
 //! A read walks these checks in order: the publication exists, is not retired,
 //! has not passed `not_after`, and its recorded operator key is still an
 //! active operator; then, for a blob, the requested hash is looked up in the
-//! closure derived in memory from the frozen manifest. A hash outside the
-//! closure is refused with `object_not_in_scope`, the same answer whatever
-//! the hash is and whether or not the store holds it, before any read of that
-//! hash. Bytes are reserved against the node-wide rolling 24-hour cap before
-//! they are read and served, and one read never exceeds the record's
-//! `max_bytes_per_read`.
+//! record's closure, derived in memory. A bundle export's closure is its
+//! frozen manifest and every entry blob. A catalog channel pointer's closure
+//! is the pointer document and the catalog publication closure its coordinate
+//! names. Any blob request outside a live record's closure is refused with
+//! `object_not_in_scope`: the same status and code whatever the hash is,
+//! whether or not the store holds it, and whether the record named is
+//! unknown, retired, expired or no longer backed by an active operator, so a
+//! closure is served only while a live record names it. Nothing about the
+//! requested hash is read before that answer. Bytes are reserved against the
+//! node-wide rolling 24-hour cap before they are read and served, and one read
+//! never exceeds the record's `max_bytes_per_read`.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -27,11 +32,12 @@ use axum::response::{IntoResponse, Response};
 use ryeos_app::state::AppState;
 use ryeos_engine::bundle_requirement::BundleRequirement;
 use ryeos_engine::trust::{
-    Closure, INDEX_VALIDITY_SECS, IndexEntry, IndexLane, MAX_CATALOG_CHANNEL_POINTER_BYTES,
-    MAX_PUBLICATION_MANIFEST_BYTES, PUBLICATION_INDEX_SCHEMA, PublicationIndexBody,
-    PublicationLedger, PublicationManifest, PublicationRecord, PublicationRefusal, PublicationRoot,
-    PublicationStatus, ServedIndex, SignedCatalogChannelPointer, StoredPublication,
-    is_publication_hash, is_publication_id, load_publication, served_ledger_path,
+    CatalogChannelPointerBody, Closure, INDEX_VALIDITY_SECS, IndexEntry, IndexLane,
+    MAX_CATALOG_CHANNEL_POINTER_BYTES, MAX_PUBLICATION_MANIFEST_BYTES, PUBLICATION_INDEX_SCHEMA,
+    PublicationIndexBody, PublicationLedger, PublicationManifest, PublicationRecord,
+    PublicationRefusal, PublicationRoot, PublicationStatus, ServedIndex,
+    SignedCatalogChannelPointer, StoredPublication, is_publication_hash, is_publication_id,
+    load_publication, served_ledger_path,
 };
 use ryeos_node_runtime::node_policy::sections::publication::PublicationPolicy;
 use serde_json::{Value, json};
@@ -318,6 +324,211 @@ pub(crate) fn load_manifest(
     Ok(loaded)
 }
 
+// ── Channel pointer closures ────────────────────────────────────────
+
+/// Most pointer closures kept derived in memory.
+const MAX_CACHED_POINTER_CLOSURES: usize = 16;
+
+/// A catalog channel pointer read from the content store, with the closure a
+/// publication of it serves: the pointer document itself plus the catalog
+/// publication closure its coordinate names, walked from the catalog
+/// publication attestation.
+#[derive(Debug)]
+pub struct PointerClosure {
+    pub pointer_hash: String,
+    /// The pointer's exact stored bytes.
+    pub bytes: Vec<u8>,
+    /// The pointer as parsed. Its signature was verified when it was
+    /// published; nothing here re-verifies it.
+    pub pointer: SignedCatalogChannelPointer,
+    /// Objects of the catalog publication closure the store holds.
+    pub objects: BTreeSet<String>,
+    /// Blobs of the catalog publication closure the store holds.
+    pub blobs: BTreeSet<String>,
+    /// Whether the walk found every object and blob it reached, with none
+    /// malformed or of a kind it cannot follow.
+    pub complete: bool,
+}
+
+/// What one member of a pointer closure is in the content store.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PointerClosureMember {
+    /// The pointer document, held as a blob and kept in memory.
+    Pointer,
+    /// An object of the catalog publication closure.
+    Object,
+    /// A blob of the catalog publication closure.
+    Blob,
+}
+
+impl PointerClosure {
+    /// What `hash` is in this closure, or `None` when it is outside it.
+    pub fn member(&self, hash: &str) -> Option<PointerClosureMember> {
+        if hash == self.pointer_hash {
+            Some(PointerClosureMember::Pointer)
+        } else if self.objects.contains(hash) {
+            Some(PointerClosureMember::Object)
+        } else if self.blobs.contains(hash) {
+            Some(PointerClosureMember::Blob)
+        } else {
+            None
+        }
+    }
+}
+
+fn pointer_closure_cache() -> &'static Mutex<HashMap<String, Arc<PointerClosure>>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, Arc<PointerClosure>>>> = OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
+
+/// The pointer document `pointer_hash` names, read bounded from the store and
+/// parsed without a key. The bytes are checked against the hash by the read.
+pub(crate) fn load_pointer(
+    app: &AppState,
+    pointer_hash: &str,
+) -> Result<(Vec<u8>, SignedCatalogChannelPointer), PublicationRefusal> {
+    let bytes = with_cas(app, |cas| {
+        cas.get_blob_bounded(pointer_hash, MAX_CATALOG_CHANNEL_POINTER_BYTES as u64)
+    })
+    .map_err(|error| PublicationRefusal::Store(format!("{error:#}")))?
+    .ok_or_else(|| PublicationRefusal::Store("the channel pointer is not in the store".into()))?;
+    let pointer = SignedCatalogChannelPointer::parse_unverified(&bytes).map_err(|refusal| {
+        PublicationRefusal::Store(format!(
+            "the stored channel pointer is unreadable: {refusal}"
+        ))
+    })?;
+    Ok((bytes, pointer))
+}
+
+/// The closure of the pointer `pointer_hash` names. Only a complete closure is
+/// cached, by pointer hash: the derivation depends only on content-addressed
+/// objects, so a complete one cannot change.
+pub(crate) fn pointer_closure(
+    app: &AppState,
+    pointer_hash: &str,
+) -> Result<Arc<PointerClosure>, PublicationRefusal> {
+    if let Some(found) = pointer_closure_cache()
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .get(pointer_hash)
+    {
+        return Ok(found.clone());
+    }
+    let (bytes, pointer) = load_pointer(app, pointer_hash)?;
+    let root = pointer
+        .body
+        .coordinate
+        .catalog_publication_attestation_hash
+        .clone();
+    let report = with_cas(app, |cas| {
+        crate::objects_read_scope::walk_object_closure(cas, [root])
+    })
+    .map_err(|error| PublicationRefusal::Store(format!("{error:#}")))?;
+    let complete = report.is_complete();
+    let missing_objects: BTreeSet<&str> = report
+        .missing_objects
+        .iter()
+        .map(|item| item.hash.as_str())
+        .collect();
+    let missing_blobs: BTreeSet<&str> = report
+        .missing_blobs
+        .iter()
+        .map(|item| item.hash.as_str())
+        .collect();
+    let objects = report
+        .object_hashes
+        .iter()
+        .filter(|hash| !missing_objects.contains(hash.as_str()))
+        .cloned()
+        .collect();
+    let blobs = report
+        .blob_hashes
+        .iter()
+        .filter(|hash| !missing_blobs.contains(hash.as_str()))
+        .cloned()
+        .collect();
+    let closure = Arc::new(PointerClosure {
+        pointer_hash: pointer_hash.to_owned(),
+        bytes,
+        pointer,
+        objects,
+        blobs,
+        complete,
+    });
+    if complete {
+        let mut cache = pointer_closure_cache()
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        if cache.len() >= MAX_CACHED_POINTER_CLOSURES {
+            cache.clear();
+        }
+        cache.insert(pointer_hash.to_owned(), closure.clone());
+    }
+    Ok(closure)
+}
+
+/// What the content store must keep for the live publications.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PublicationRoots {
+    /// Object roots: each walked through its registered links.
+    pub objects: BTreeSet<String>,
+    /// Blob roots: kept as they are, never parsed.
+    pub blobs: BTreeSet<String>,
+}
+
+/// The roots that keep the whole closure of every publication that is
+/// neither retired nor past `not_after` at `now`. A bundle export is rooted at
+/// its frozen manifest object, which reaches every entry blob through its
+/// links. A catalog channel pointer is rooted at the pointer blob and at the
+/// catalog publication attestation its coordinate names, which reaches that
+/// publication's closure. A store or pointer that cannot be read fails the
+/// call, so a sweep never runs without a live record's roots.
+pub fn live_publication_roots(app: &AppState, now: u64) -> anyhow::Result<PublicationRoots> {
+    let ledger = PublicationLedger::load(
+        &app.config.app_root,
+        &app.identity.signing_key().verifying_key(),
+    )
+    .map_err(|error| anyhow::anyhow!("read the publication store: {error}"))?;
+    let mut roots = PublicationRoots::default();
+    for stored in ledger.live_publications(now) {
+        match &stored.record.root {
+            PublicationRoot::BundleExport { manifest_hash } => {
+                roots.objects.insert(manifest_hash.clone());
+            }
+            PublicationRoot::CatalogChannelPointer { pointer_hash } => {
+                let (_, pointer) = load_pointer(app, pointer_hash).map_err(|error| {
+                    anyhow::anyhow!(
+                        "read the channel pointer of publication {}: {error}",
+                        stored.record.id
+                    )
+                })?;
+                roots.blobs.insert(pointer_hash.clone());
+                roots
+                    .objects
+                    .insert(pointer.body.coordinate.catalog_publication_attestation_hash);
+            }
+        }
+    }
+    Ok(roots)
+}
+
+/// What a describe of a channel pointer publication discloses of the
+/// pointer: the six catalog fields, the coordinate, the sequence and
+/// `not_after`, and nothing else.
+fn pointer_disclosure(body: &CatalogChannelPointerBody) -> Value {
+    json!({
+        "catalog_namespace": body.catalog_namespace,
+        "catalog_publication_attestation_hash": body.catalog_publication_attestation_hash,
+        "catalog_snapshot_hash": body.catalog_snapshot_hash,
+        "set_name": body.set_name,
+        "channel": body.channel,
+        "set_attestation_hash": body.set_attestation_hash,
+        "coordinate": body.coordinate,
+        "sequence": body.sequence,
+        "not_after": body.not_after,
+    })
+}
+
 // ── Answers ─────────────────────────────────────────────────────────
 
 #[derive(Debug)]
@@ -366,12 +577,6 @@ impl Refused {
             PublicationRefusal::Expired => Self::new(StatusCode::GONE, "publication_expired"),
             PublicationRefusal::SignerNotOperator => {
                 Self::new(StatusCode::FORBIDDEN, "publication_signer_not_operator")
-            }
-            // This node serves only bundle exports' describe and blob
-            // routes; a publication of another root kind is refused, typed.
-            PublicationRefusal::RootKindUnsupported { found, .. } => {
-                Self::new(StatusCode::NOT_FOUND, "publication_root_kind_unsupported")
-                    .with(json!({ "root_kind": found.as_str() }))
             }
             PublicationRefusal::PublisherKeyMismatch { .. } => Self::new(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -435,19 +640,19 @@ fn reserve(app: &AppState, bytes: u64) -> Result<(), Refused> {
     }
 }
 
-/// The live publication `id`, whose operator key is still active.
-fn load_live(app: &AppState, id: &str) -> Result<StoredPublication, Refused> {
+/// The live publication `id`, whose operator key is still active, or the
+/// refusal that says why there is none.
+fn load_live_record(app: &AppState, id: &str) -> Result<StoredPublication, PublicationRefusal> {
     let node_key = app.identity.signing_key().verifying_key();
-    let state =
-        load_publication(&app.config.app_root, &node_key, id).map_err(Refused::from_refusal)?;
-    let stored = state
-        .live(lillux::time::unix_secs_now())
-        .map_err(Refused::from_refusal)?
-        .clone();
-    stored
-        .check_operator(&app.engine.trust_store)
-        .map_err(Refused::from_refusal)?;
+    let state = load_publication(&app.config.app_root, &node_key, id)?;
+    let stored = state.live(lillux::time::unix_secs_now())?.clone();
+    stored.check_operator(&app.engine.trust_store)?;
     Ok(stored)
+}
+
+/// [`load_live_record`], answered as a describe answers.
+fn load_live(app: &AppState, id: &str) -> Result<StoredPublication, Refused> {
+    load_live_record(app, id).map_err(Refused::from_refusal)
 }
 
 fn list(app: &AppState) -> Result<Served, Refused> {
@@ -690,10 +895,7 @@ fn index(app: &AppState) -> Result<Served, Refused> {
             }
             PublicationRoot::CatalogChannelPointer { pointer_hash } => {
                 let listed = with_cas(app, |cas| {
-                    cas.get_object_bytes_bounded(
-                        pointer_hash,
-                        MAX_CATALOG_CHANNEL_POINTER_BYTES as u64,
-                    )
+                    cas.get_blob_bounded(pointer_hash, MAX_CATALOG_CHANNEL_POINTER_BYTES as u64)
                 })
                 .map_err(|error| format!("{error:#}"))
                 .and_then(|bytes| bytes.ok_or_else(|| "the pointer is not in the store".to_owned()))
@@ -736,44 +938,119 @@ fn index(app: &AppState) -> Result<Served, Refused> {
 
 fn describe(app: &AppState, id: &str) -> Result<Served, Refused> {
     let stored = load_live(app, id)?;
-    let manifest_hash = stored
-        .record
-        .bundle_export_manifest_hash()
-        .map_err(Refused::from_refusal)?;
-    let loaded = load_manifest(app, manifest_hash).map_err(Refused::from_refusal)?;
-    stored
-        .record
-        .check_publisher_key(&loaded.manifest.publisher_fingerprint)
-        .map_err(Refused::from_refusal)?;
+    check_stored_publisher_key(app, &stored.record)?;
     let served = stored.served().map_err(Refused::from_refusal)?;
     let mut body = serde_json::to_value(&served).map_err(Refused::unavailable)?;
-    body["manifest"] = serde_json::to_value(&loaded.manifest).map_err(Refused::unavailable)?;
+    match &stored.record.root {
+        PublicationRoot::BundleExport { manifest_hash } => {
+            let loaded = load_manifest(app, manifest_hash).map_err(Refused::from_refusal)?;
+            body["manifest"] =
+                serde_json::to_value(&loaded.manifest).map_err(Refused::unavailable)?;
+        }
+        PublicationRoot::CatalogChannelPointer { pointer_hash } => {
+            let (_, pointer) = load_pointer(app, pointer_hash).map_err(Refused::from_refusal)?;
+            body["pointer"] = pointer_disclosure(&pointer.body);
+        }
+    }
     let served = Served::json(&body)?;
     reserve(app, served.bytes.len() as u64)?;
     Ok(served)
 }
 
+/// A stored record's `publisher_public` must still be the key of its root's
+/// signer: the frozen manifest's publisher, or the channel pointer's signer.
+fn check_stored_publisher_key(app: &AppState, record: &PublicationRecord) -> Result<(), Refused> {
+    let expected = match &record.root {
+        PublicationRoot::BundleExport { manifest_hash } => {
+            load_manifest(app, manifest_hash)
+                .map_err(Refused::from_refusal)?
+                .manifest
+                .publisher_fingerprint
+        }
+        PublicationRoot::CatalogChannelPointer { pointer_hash } => {
+            let (_, pointer) = load_pointer(app, pointer_hash).map_err(Refused::from_refusal)?;
+            pointer.publisher
+        }
+    };
+    record
+        .check_publisher_key(&expected)
+        .map_err(Refused::from_refusal)
+}
+
+/// Where the bytes of one closure member come from, with their size.
+enum Member {
+    /// The record's root document, already read and checked.
+    Held(Vec<u8>),
+    /// A content-store object.
+    Object(u64),
+    /// A content-store blob.
+    Blob(u64),
+}
+
+impl Member {
+    fn size(&self) -> u64 {
+        match self {
+            Self::Held(bytes) => bytes.len() as u64,
+            Self::Object(size) | Self::Blob(size) => *size,
+        }
+    }
+}
+
+/// The size of the object or blob `hash`, which the closure walk found in the
+/// store. Called only once `hash` is known to be in a live closure.
+fn stored_size(app: &AppState, hash: &str, object: bool) -> Result<u64, Refused> {
+    let opened = with_cas(app, |cas| {
+        let opened = if object {
+            cas.open_object(hash)?
+        } else {
+            cas.open_blob(hash)?
+        };
+        Ok(opened.map(|(_, size)| size))
+    })
+    .map_err(Refused::unavailable)?;
+    opened.ok_or_else(|| Refused::unavailable("a closure member is missing from the store"))
+}
+
+/// One blob of a live record's closure. A request for any hash outside it,
+/// or naming a record that is not live, is answered `object_not_in_scope`.
 fn blob(app: &AppState, id: &str, hash: &str) -> Result<Served, Refused> {
-    let stored = load_live(app, id)?;
-    let manifest_hash = stored
-        .record
-        .bundle_export_manifest_hash()
-        .map_err(Refused::from_refusal)?;
-    let loaded = load_manifest(app, manifest_hash).map_err(Refused::from_refusal)?;
-    stored
-        .record
-        .check_publisher_key(&loaded.manifest.publisher_fingerprint)
-        .map_err(Refused::from_refusal)?;
+    let stored = load_live_record(app, id).map_err(|refusal| match refusal {
+        PublicationRefusal::NotFound
+        | PublicationRefusal::Retired { .. }
+        | PublicationRefusal::Expired
+        | PublicationRefusal::SignerNotOperator => Refused::out_of_scope(),
+        other => Refused::from_refusal(other),
+    })?;
+    check_stored_publisher_key(app, &stored.record)?;
     // Membership comes first and is answered from memory: nothing about the
     // requested hash is looked up in the store until it is in the closure.
-    if !is_publication_hash(hash) || !loaded.closure.contains(hash) {
+    if !is_publication_hash(hash) {
         return Err(Refused::out_of_scope());
     }
-    let limit = stored.record.limits.max_bytes_per_read;
-    let size = match loaded.closure.blob_size(hash) {
-        Some(size) => size,
-        None => loaded.bytes.len() as u64,
+    let member = match &stored.record.root {
+        PublicationRoot::BundleExport { manifest_hash } => {
+            let loaded = load_manifest(app, manifest_hash).map_err(Refused::from_refusal)?;
+            if loaded.closure.is_manifest(hash) {
+                Member::Held(loaded.bytes.clone())
+            } else {
+                match loaded.closure.blob_size(hash) {
+                    Some(size) => Member::Blob(size),
+                    None => return Err(Refused::out_of_scope()),
+                }
+            }
+        }
+        PublicationRoot::CatalogChannelPointer { pointer_hash } => {
+            let closure = pointer_closure(app, pointer_hash).map_err(Refused::from_refusal)?;
+            match closure.member(hash) {
+                None => return Err(Refused::out_of_scope()),
+                Some(PointerClosureMember::Pointer) => Member::Held(closure.bytes.clone()),
+                Some(PointerClosureMember::Object) => Member::Object(stored_size(app, hash, true)?),
+                Some(PointerClosureMember::Blob) => Member::Blob(stored_size(app, hash, false)?),
+            }
+        }
     };
+    let limit = stored.record.limits.max_bytes_per_read;
+    let size = member.size();
     if size > limit {
         return Err(
             Refused::new(StatusCode::PAYLOAD_TOO_LARGE, "publication_read_too_large")
@@ -781,12 +1058,14 @@ fn blob(app: &AppState, id: &str, hash: &str) -> Result<Served, Refused> {
         );
     }
     reserve(app, size)?;
-    let bytes = if loaded.closure.is_manifest(hash) {
-        loaded.bytes.clone()
-    } else {
-        with_cas(app, |cas| cas.get_blob_bounded(hash, size))
+    let bytes = match member {
+        Member::Held(bytes) => bytes,
+        Member::Object(size) => with_cas(app, |cas| cas.get_object_bytes_bounded(hash, size))
             .map_err(Refused::unavailable)?
-            .ok_or_else(|| Refused::unavailable("a closure blob is missing from the store"))?
+            .ok_or_else(|| Refused::unavailable("a closure object is missing from the store"))?,
+        Member::Blob(size) => with_cas(app, |cas| cas.get_blob_bounded(hash, size))
+            .map_err(Refused::unavailable)?
+            .ok_or_else(|| Refused::unavailable("a closure blob is missing from the store"))?,
     };
     if bytes.len() as u64 != size {
         return Err(Refused::unavailable("a closure blob changed size"));
@@ -803,8 +1082,15 @@ fn handle(
     captures: &BTreeMap<&'static str, String>,
 ) -> Result<Served, Refused> {
     let id = captures.get("id").map(String::as_str).unwrap_or_default();
-    if !matches!(route, PublishedRoute::List | PublishedRoute::Index) && !is_publication_id(id) {
-        return Err(Refused::new(StatusCode::NOT_FOUND, "publication_not_found"));
+    match route {
+        PublishedRoute::List | PublishedRoute::Index => {}
+        // A blob under an id that names no record gets the one answer every
+        // blob outside a live closure gets.
+        PublishedRoute::Blob if !is_publication_id(id) => return Err(Refused::out_of_scope()),
+        _ if !is_publication_id(id) => {
+            return Err(Refused::new(StatusCode::NOT_FOUND, "publication_not_found"));
+        }
+        _ => {}
     }
     match route {
         PublishedRoute::List => list(app),
@@ -864,5 +1150,7 @@ pub async fn serve(app: Arc<AppState>, request: Request) -> Response {
     }
 }
 
+#[cfg(test)]
+pub(crate) mod pointer_fixture;
 #[cfg(test)]
 mod tests;

@@ -275,3 +275,210 @@ fn native_entry_emitted_for_a_pointer_publication() {
     assert_eq!(entry.lane, IndexLane::Publication);
     assert_eq!(entry.root_kind, PublicationRootKind::BundleExport);
 }
+
+/// The answer a refused read gives: status, code and extra body fields.
+fn answer(refused: Refused) -> (StatusCode, &'static str, Value) {
+    (refused.status, refused.code, refused.extra)
+}
+
+#[test]
+fn pointer_describe_discloses_only_the_signed_fields() {
+    use super::pointer_fixture::*;
+
+    let node = Node::new();
+    let catalog = node.store_catalog_closure();
+    let pointer = node.pointer(&catalog, &catalog_publisher(), 1);
+    let pointer_hash = node.store_pointer(&pointer);
+    let record = node.pointer_record('a', &pointer_hash);
+    node.publish(record.clone());
+
+    let served = describe(&node.state, &record.id).unwrap();
+    let body: Value = serde_json::from_slice(&served.bytes).unwrap();
+    let mut top: Vec<&str> = body
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    top.sort_unstable();
+    assert_eq!(
+        top,
+        vec![
+            "node_signature",
+            "operator_signature_digest",
+            "pointer",
+            "record",
+            "record_hash",
+        ]
+    );
+    assert_eq!(body["record"]["root"]["pointer_hash"], json!(pointer_hash));
+    let mut fields: Vec<&str> = body["pointer"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    fields.sort_unstable();
+    assert_eq!(
+        fields,
+        vec![
+            "catalog_namespace",
+            "catalog_publication_attestation_hash",
+            "catalog_snapshot_hash",
+            "channel",
+            "coordinate",
+            "not_after",
+            "sequence",
+            "set_attestation_hash",
+            "set_name",
+        ]
+    );
+    let signed = &pointer.body;
+    assert_eq!(body["pointer"]["catalog_namespace"], json!(NAMESPACE));
+    assert_eq!(
+        body["pointer"]["catalog_publication_attestation_hash"],
+        json!(catalog.attestation)
+    );
+    assert_eq!(
+        body["pointer"]["catalog_snapshot_hash"],
+        json!(catalog.snapshot)
+    );
+    assert_eq!(body["pointer"]["set_name"], json!(SET));
+    assert_eq!(body["pointer"]["channel"], json!(CHANNEL));
+    assert_eq!(
+        body["pointer"]["set_attestation_hash"],
+        json!(signed.set_attestation_hash)
+    );
+    assert_eq!(
+        body["pointer"]["coordinate"],
+        serde_json::to_value(&signed.coordinate).unwrap()
+    );
+    assert_eq!(body["pointer"]["sequence"], json!(1));
+    assert_eq!(body["pointer"]["not_after"], json!(signed.not_after));
+    // Neither the pointer's signature nor its signer is disclosed here; a
+    // reader fetches the signed document as a blob of the closure.
+    let text = String::from_utf8(served.bytes).unwrap();
+    assert!(!text.contains(&pointer.signature), "{text}");
+    assert!(!text.contains(&pointer.publisher), "{text}");
+}
+
+#[test]
+fn blob_outside_every_live_closure_answers_one_refusal() {
+    use super::pointer_fixture::*;
+
+    let node = Node::new();
+    let catalog = node.store_catalog_closure();
+    let live_pointer = node.store_pointer(&node.pointer(&catalog, &catalog_publisher(), 1));
+    let live = node.pointer_record('a', &live_pointer);
+    node.publish(live.clone());
+    let withdrawn_pointer = node.store_pointer(&node.pointer(&catalog, &catalog_publisher(), 2));
+    let withdrawn = node.pointer_record('b', &withdrawn_pointer);
+    node.publish(withdrawn.clone());
+    // The withdrawn record's closure is served while it is live.
+    blob(&node.state, &withdrawn.id, &withdrawn_pointer).unwrap();
+    node.retire(&withdrawn.id);
+    // The live closure is served.
+    let served = blob(&node.state, &live.id, &catalog.attestation).unwrap();
+    assert_eq!(lillux::sha256_hex(&served.bytes), catalog.attestation);
+
+    let held = node.store_blob(b"held in the store, outside every closure");
+    let unknown = "e".repeat(64);
+    let unknown_id = "f".repeat(32);
+    let cases = [
+        ("held but off the closure", live.id.as_str(), held.as_str()),
+        ("unknown", live.id.as_str(), unknown.as_str()),
+        (
+            "in a withdrawn record's closure",
+            live.id.as_str(),
+            withdrawn_pointer.as_str(),
+        ),
+        (
+            "under the withdrawn record",
+            withdrawn.id.as_str(),
+            withdrawn_pointer.as_str(),
+        ),
+        (
+            "a shared member under the withdrawn record",
+            withdrawn.id.as_str(),
+            catalog.attestation.as_str(),
+        ),
+        (
+            "under an unknown record",
+            unknown_id.as_str(),
+            held.as_str(),
+        ),
+        ("under a malformed record id", "not-an-id", held.as_str()),
+    ];
+    let mut answers = Vec::new();
+    for (case, id, hash) in cases {
+        let refused = blob(&node.state, id, hash)
+            .err()
+            .unwrap_or_else(|| panic!("{case}: served"));
+        let got = answer(refused);
+        assert_eq!(
+            (got.0, got.1),
+            (StatusCode::NOT_FOUND, "object_not_in_scope"),
+            "{case}"
+        );
+        answers.push(got);
+    }
+    assert!(
+        answers.windows(2).all(|pair| pair[0] == pair[1]),
+        "the answers differ: {answers:?}"
+    );
+}
+
+#[test]
+fn closure_is_served_only_while_a_live_record_names_it() {
+    use super::pointer_fixture::*;
+
+    let node = Node::new();
+    let catalog = node.store_catalog_closure();
+    let pointer = node.pointer(&catalog, &catalog_publisher(), 1);
+    let pointer_hash = node.store_pointer(&pointer);
+    let record = node.pointer_record('a', &pointer_hash);
+    node.publish(record.clone());
+
+    // The whole closure is served, each member by its own hash: the pointer
+    // document and the catalog publication closure its coordinate names.
+    let served = blob(&node.state, &record.id, &pointer_hash).unwrap();
+    assert_eq!(served.bytes, pointer.canonical_bytes().unwrap());
+    for hash in [
+        &catalog.attestation,
+        &catalog.publication,
+        &catalog.snapshot,
+    ] {
+        let served = blob(&node.state, &record.id, hash).unwrap();
+        assert_eq!(&lillux::sha256_hex(&served.bytes), hash);
+    }
+
+    node.retire(&record.id);
+    for hash in [
+        &pointer_hash,
+        &catalog.attestation,
+        &catalog.publication,
+        &catalog.snapshot,
+    ] {
+        let refused = blob(&node.state, &record.id, hash)
+            .err()
+            .expect("a retired record's closure is not served");
+        assert_eq!(
+            (refused.status, refused.code),
+            (StatusCode::NOT_FOUND, "object_not_in_scope")
+        );
+    }
+    // The record itself still says why it is gone.
+    let gone = describe(&node.state, &record.id)
+        .err()
+        .expect("a retired record is not described");
+    assert_eq!(
+        (gone.status, gone.code),
+        (StatusCode::GONE, "publication_retired")
+    );
+
+    // A new live record naming the same pointer serves the closure again.
+    let again = node.pointer_record('c', &pointer_hash);
+    node.publish(again.clone());
+    let served = blob(&node.state, &again.id, &catalog.attestation).unwrap();
+    assert_eq!(lillux::sha256_hex(&served.bytes), catalog.attestation);
+}
