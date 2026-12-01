@@ -336,6 +336,22 @@ impl SignedCatalogChannelPointer {
     }
 }
 
+/// Write `pointer` into `cas` and return the content hash a publication record
+/// names as its `pointer_hash`. The canonical document is held as a content
+/// blob, not as a typed object: it carries no object `kind`, so the store's
+/// object walks (closure reads, the collector's sweep) never parse it, and a
+/// collector keeps it by naming its hash as a blob root.
+pub fn store_channel_pointer(
+    cas: &lillux::CasStore,
+    pointer: &SignedCatalogChannelPointer,
+) -> anyhow::Result<String> {
+    let bytes = pointer.canonical_bytes()?;
+    if bytes.len() > MAX_CATALOG_CHANNEL_POINTER_BYTES {
+        anyhow::bail!("the pointer exceeds {MAX_CATALOG_CHANNEL_POINTER_BYTES} bytes");
+    }
+    cas.store_blob(&bytes)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

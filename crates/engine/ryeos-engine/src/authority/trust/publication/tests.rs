@@ -424,12 +424,15 @@ fn only_live_publications_pin_their_manifest() {
     )
     .unwrap();
     let ledger = PublicationLedger::load(node.root.path(), &node.node.verifying_key()).unwrap();
-    assert_eq!(
-        ledger.pinned_root_hashes(NOW + 5),
-        vec!["1".repeat(64), "3".repeat(64)]
-    );
+    let roots = |now: u64| -> Vec<String> {
+        ledger
+            .live_publications(now)
+            .map(|stored| stored.record.root.hash().to_owned())
+            .collect()
+    };
+    assert_eq!(roots(NOW + 5), vec!["1".repeat(64), "3".repeat(64)]);
     // Once a publication passes not_after, its manifest is no longer pinned.
-    assert_eq!(ledger.pinned_root_hashes(NOW + 10), vec!["1".repeat(64)]);
+    assert_eq!(roots(NOW + 10), vec!["1".repeat(64)]);
 }
 
 fn manifest_with_mode(mode: u32) -> PublicationManifest {
