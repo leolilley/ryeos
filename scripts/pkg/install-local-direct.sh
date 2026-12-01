@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-11-24T09:52:16Z:9b709f622711eeb10968e6dc93d13b56200b6297bc5e0e558d1fab3e1fe9c054:JqfPatNp8TUW1nQM/DZ28sfn1FA9CXg37OTF/JQ/1v2PNgJ4YbaagYwZVQyEEIdz9CStJGYSFh43gfnP4UzRCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-30T09:22:30Z:4f82312d66fdef0a4a7302a8c1a8946180a24c2821cfb43537693fafacf09b97:5LcnInFUHMAtOyZpmBqYCwvov5yCFXCh3Ee+ekvtQzh5XnbSxpYNHQ6424kdEUq91ko3QvuCq/2cD/OzbMtUCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Fast local packaged-layout install from this checkout.
 #
 # This intentionally skips yay/makepkg but installs the same runtime layout
@@ -33,8 +33,8 @@ Usage: scripts/pkg/install-local-direct.sh [options]
 
 Fast-install the current checkout using the packaged RyeOS layout:
   /usr/bin/ryeos
-  /usr/share/ryeos/<name>/.ai                      (each bundle in the set)
-  ~/.local/share/ryeos/.ai/bundles/<name>          (after init)
+  /usr/share/ryeos/<name>/.ryeos                      (each bundle in the set)
+  ~/.local/share/ryeos/.ryeos/bundles/<name>          (after init)
 Set membership is defined in scripts/pkg/bundle-sets.sh (standard = core,
 scheduling, knowledge, directive, graph, ryeos-docs, ryeos-ui, codex, opencode,
 web, browser). The release-authority set additionally installs the
@@ -503,8 +503,8 @@ require_closed_source_bundle_payloads() {
 
     for name in "$@"; do
         bundle_root="$repo_root/bundles/$name"
-        if [[ ! -s "$bundle_root/.ai/refs/bundles/manifest" \
-            || ! -d "$bundle_root/.ai/objects" ]]; then
+        if [[ ! -s "$bundle_root/.ryeos/refs/bundles/manifest" \
+            || ! -d "$bundle_root/.ryeos/objects" ]]; then
             incomplete+=("$name")
         fi
     done
@@ -559,7 +559,7 @@ collect_selected_source_trust_args() {
     local installed_share_dir="$1"
     shift
     local name trust_file
-    local root_trust_file="$installed_share_dir/.ai/PUBLISHER_TRUST.toml"
+    local root_trust_file="$installed_share_dir/.ryeos/PUBLISHER_TRUST.toml"
 
     if [[ ! -f "$root_trust_file" ]]; then
         ryeos_term_fail "installed source-root trust document not found: $root_trust_file"
@@ -896,7 +896,7 @@ fi
 
 # Host entrypoints and selected standalone service-support binaries go in
 # /usr/bin/. Handler/runtime/tool binaries live inside bundles under
-# /usr/share/ryeos/<name>/.ai/bin/<triple>/ and are resolved
+# /usr/share/ryeos/<name>/.ryeos/bin/<triple>/ and are resolved
 # via bin: references at dispatch time.
 required_bins=(
     ryeosd
@@ -947,7 +947,7 @@ if [[ $run_populate -eq 1 && $install_transaction_active -eq 0 ]]; then
     [[ $populate_all -eq 1 ]] && populate_args+=(--all)
 
     # populate-bundles.sh runs `cargo build` and stages binaries into the
-    # CHECKOUT (bundles/*/.ai/bin, target/). Those belong to the invoking
+    # CHECKOUT (bundles/*/.ryeos/bin, target/). Those belong to the invoking
     # user, and the build must use that user's toolchain — not root's. When
     # this installer is run under sudo, drop the populate step back to
     # $SUDO_USER through their login shell so their rustup env
@@ -985,7 +985,7 @@ elif [[ $run_populate -eq 1 ]]; then
     ryeos_term_info "reusing source closure prepared inside the retained package transaction"
 fi
 
-source_root_trust_doc="$repo_root/bundles/.ai/PUBLISHER_TRUST.toml"
+source_root_trust_doc="$repo_root/bundles/.ryeos/PUBLISHER_TRUST.toml"
 if [[ $run_init -eq 1 ]]; then
     official_publisher_fp="$(bash "$repo_root/scripts/release/official-publisher-fingerprint.sh")" \
         || die "could not resolve the official publisher fingerprint"
@@ -1012,15 +1012,15 @@ require_closed_source_bundle_payloads "$repo_root" "${closed_payload_bundle_name
 # closed catalog. Its default profile is same-named; an explicit profile may
 # intentionally select different policy over the exact same bundle set.
 for name in "${bundle_names[@]}"; do
-    [[ -d "$repo_root/bundles/$name/.ai" ]] || die "missing bundles/$name/.ai"
+    [[ -d "$repo_root/bundles/$name/.ryeos" ]] || die "missing bundles/$name/.ryeos"
 done
-[[ -d "$repo_root/bundles/.ai" && ! -L "$repo_root/bundles/.ai" ]] || \
-    die "missing or unsafe source-root seed data: bundles/.ai"
-[[ -f "$repo_root/bundles/.ai/PUBLISHER_TRUST.toml" && ! -L "$repo_root/bundles/.ai/PUBLISHER_TRUST.toml" ]] || \
-    die "missing or unsafe source-root trust doc: bundles/.ai/PUBLISHER_TRUST.toml"
-ryeos_validate_node_init_root "$repo_root/bundles/.ai/node/init" || \
+[[ -d "$repo_root/bundles/.ryeos" && ! -L "$repo_root/bundles/.ryeos" ]] || \
+    die "missing or unsafe source-root seed data: bundles/.ryeos"
+[[ -f "$repo_root/bundles/.ryeos/PUBLISHER_TRUST.toml" && ! -L "$repo_root/bundles/.ryeos/PUBLISHER_TRUST.toml" ]] || \
+    die "missing or unsafe source-root trust doc: bundles/.ryeos/PUBLISHER_TRUST.toml"
+ryeos_validate_node_init_root "$repo_root/bundles/.ryeos/node/init" || \
     die "source-root node init namespace is not closed"
-node_init_profile_dir="$repo_root/bundles/.ai/node/init/profiles"
+node_init_profile_dir="$repo_root/bundles/.ryeos/node/init/profiles"
 [[ -d "$node_init_profile_dir" && ! -L "$node_init_profile_dir" ]] || \
     die "missing or unsafe source-root node init-profile directory: $node_init_profile_dir"
 unsupported_node_init_profile="$(find "$node_init_profile_dir" -mindepth 1 -maxdepth 1 ! -type f -print -quit)"
@@ -1044,7 +1044,7 @@ done < <(ryeos_node_init_profile_names)
 # compiler remains the authority for signed policy validation/publication.
 state_root="${init_app_root:-$invoking_user_home/.local/share/ryeos}"
 if [[ $run_init -eq 1 ]]; then
-    policy_generation_path="$state_root/.ai/node/policies"
+    policy_generation_path="$state_root/.ryeos/node/policies"
     if [[ $reset_node_policy_generation -eq 1 ]]; then
         [[ -e "$policy_generation_path" && ! -L "$policy_generation_path" ]] || \
             die "--reset-node-policy-generation requires an existing safe policy generation"
@@ -1174,10 +1174,10 @@ done
 
 ryeos_term_update "installing bundle sources" "$share_dir"
 sudo mkdir -p "$share_dir"
-sudo rm -rf "$share_dir/.ai"
-sudo cp -a "$repo_root/bundles/.ai" "$share_dir/.ai"
+sudo rm -rf "$share_dir/.ryeos"
+sudo cp -a "$repo_root/bundles/.ryeos" "$share_dir/.ryeos"
 for path in "$share_dir"/*; do
-    [[ -d "$path/.ai" ]] || continue
+    [[ -d "$path/.ryeos" ]] || continue
     name="$(basename "$path")"
     keep=0
     for bundle_name in "${bundle_names[@]}"; do
@@ -1193,11 +1193,11 @@ for path in "$share_dir"/*; do
 done
 for name in "${bundle_names[@]}"; do
     bundle_dir="$repo_root/bundles/$name"
-    [[ -d "$bundle_dir/.ai" ]] || continue
+    [[ -d "$bundle_dir/.ryeos" ]] || continue
     sudo rm -rf "$share_dir/$name"
     sudo mkdir -p "$share_dir/$name"
-    sudo cp -a "$bundle_dir/.ai" "$share_dir/$name/.ai"
-    # Signed bundle manifests may pin runtime data outside .ai (for example,
+    sudo cp -a "$bundle_dir/.ryeos" "$share_dir/$name/.ryeos"
+    # Signed bundle manifests may pin runtime data outside .ryeos (for example,
     # lifecycle provider specifications). Keep that exact source tree with the
     # installed bundle instead of leaving a manifest that names absent files.
     if [[ -d "$bundle_dir/specs" && ! -L "$bundle_dir/specs" ]]; then
@@ -1298,7 +1298,7 @@ if [[ $run_init -eq 1 ]]; then
     fi
     init_args+=("${INSTALL_INIT_PROFILE_ARGS[@]}")
     init_args+=("${policy_carry_args[@]}")
-    substrate_identity_path="$state_root/.ai/node/substrate-identity.json"
+    substrate_identity_path="$state_root/.ryeos/node/substrate-identity.json"
     if [[ ! -e "$substrate_identity_path" && ! -L "$substrate_identity_path" ]]; then
         native_substrate_sha256="$(native_substrate_digest)" || \
             die "cannot measure the staged native substrate"
@@ -1319,11 +1319,11 @@ if [[ $run_init -eq 1 ]]; then
     ryeos_term_end success INSTALL "node state initialized"
     ryeos_term_begin VERIFY "initialized bundle state"
     for name in "${bundle_names[@]}"; do
-        test -d "$state_root/.ai/bundles/$name/.ai" || \
+        test -d "$state_root/.ryeos/bundles/$name/.ryeos" || \
             die "initialized $name bundle missing from $state_root"
     done
     if [[ $INSTALL_PUBLISH_INITIAL_POLICY -eq 1 ]]; then
-        selected_node_init_profile="$share_dir/.ai/node/init/profiles/$node_init_profile.yaml"
+        selected_node_init_profile="$share_dir/.ryeos/node/init/profiles/$node_init_profile.yaml"
         # Every generation this build publishes carries its signed operator
         # record beside the profile's sections.
         expected_node_policies="$(
@@ -1333,7 +1333,7 @@ if [[ $run_init -eq 1 ]]; then
                 printf '%s\n' _operator-sections.yaml
             } | sort
         )"
-        node_policy_dir="$state_root/.ai/node/policies"
+        node_policy_dir="$state_root/.ryeos/node/policies"
         [[ -n "$expected_node_policies" && -d "$node_policy_dir" && ! -L "$node_policy_dir" ]] || \
             die "selected node init profile was not materialized under $node_policy_dir"
         unsafe_node_policy="$(find "$node_policy_dir" -mindepth 1 -maxdepth 1 ! -type f -print -quit)"
@@ -1355,9 +1355,9 @@ if [[ $run_init -eq 1 ]]; then
     fi
     if [[ "$bundle_set" == "standard" ]]; then
         for name in central-auth environment-qualification; do
-            test ! -e "$state_root/.ai/bundles/$name" || \
+            test ! -e "$state_root/.ryeos/bundles/$name" || \
                 die "initialized standard state unexpectedly contains $name bundle"
-            test ! -e "$state_root/.ai/node/bundles/$name.yaml" || \
+            test ! -e "$state_root/.ryeos/node/bundles/$name.yaml" || \
                 die "initialized standard state unexpectedly contains $name registration"
         done
     fi
@@ -1365,15 +1365,15 @@ if [[ $run_init -eq 1 ]]; then
         # central-host is standard + web; it must NOT drag in the ryeos-ui/browser
         # UI bundles.
         for name in ryeos-ui browser; do
-            test ! -e "$state_root/.ai/bundles/$name" || \
+            test ! -e "$state_root/.ryeos/bundles/$name" || \
                 die "initialized central-host state unexpectedly contains $name bundle"
-            test ! -e "$state_root/.ai/node/bundles/$name.yaml" || \
+            test ! -e "$state_root/.ryeos/node/bundles/$name.yaml" || \
                 die "initialized central-host state unexpectedly contains $name registration"
         done
     fi
     if [[ "$bundle_set" == "standard" ]]; then
         grep -q '^  execute: client:ryeos/tui$' \
-            "$state_root/.ai/bundles/ryeos-ui/.ai/node/commands/tui.yaml" || \
+            "$state_root/.ryeos/bundles/ryeos-ui/.ryeos/node/commands/tui.yaml" || \
             die "initialized tui command is stale or not client-backed"
     fi
 
@@ -1381,7 +1381,7 @@ if [[ $run_init -eq 1 ]]; then
     # Closes the "edited YAML, forgot to re-sign, discover at runtime" loop:
     # run the same preflight verification `ryeos doctor` wraps against every
     # installed bundle and fail the install on any red check. Offline, no daemon.
-    core_tools_bin="$share_dir/core/.ai/bin/x86_64-unknown-linux-gnu/ryeos-core-tools"
+    core_tools_bin="$share_dir/core/.ryeos/bin/x86_64-unknown-linux-gnu/ryeos-core-tools"
     if [[ -x "$core_tools_bin" ]]; then
         ryeos_term_update "installed bundle signatures" "doctor --strict"
         verify_status=0

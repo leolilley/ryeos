@@ -1,6 +1,6 @@
 //! Standalone bundle-manifest signing.
 //!
-//! Generates and signs `.ai/manifest.yaml` from `.ai/manifest.source.yaml`
+//! Generates and signs `.ryeos/manifest.yaml` from `.ryeos/manifest.source.yaml`
 //! without running the full publish pipeline (no CAS clean, no item signing,
 //! no trust doc). It reuses the same idempotent materialize-and-sign step the
 //! publish path's Phase 4 runs, so a manifest authored here is byte-identical
@@ -21,18 +21,18 @@ use crate::actions::publish::{declared_manifest_name, generate_and_sign_manifest
 pub struct ManifestSignReport {
     pub bundle_source: PathBuf,
     pub author_fingerprint: String,
-    /// Path to the generated + signed `.ai/manifest.yaml`.
+    /// Path to the generated + signed `.ryeos/manifest.yaml`.
     pub manifest_generated: PathBuf,
     /// Whether the manifest file was actually (re)written.
     pub manifest_changed: bool,
 }
 
-/// Generate and sign `.ai/manifest.yaml` for the bundle at `bundle_source`.
+/// Generate and sign `.ryeos/manifest.yaml` for the bundle at `bundle_source`.
 ///
 /// `name` overrides the effective bundle id the manifest must carry — the
 /// first bare-id segment of the bundle's item refs, which runtime authority
 /// requires to equal `manifest.name`. `None` uses the identity declared by
-/// `.ai/manifest.source.yaml`. An explicit value must equal that declaration
+/// `.ryeos/manifest.source.yaml`. An explicit value must equal that declaration
 /// or materialization fails loudly.
 pub fn manifest_sign(
     bundle_source: &Path,
@@ -73,7 +73,7 @@ fn manifest_sign_in_place(
     }
     let ai_dir = bundle_source.join(ryeos_engine::AI_DIR);
     if !ai_dir.is_dir() {
-        anyhow::bail!("bundle_source has no .ai/ at {}", ai_dir.display());
+        anyhow::bail!("bundle_source has no .ryeos/ at {}", ai_dir.display());
     }
 
     let (manifest_generated, manifest_changed) =

@@ -14,7 +14,7 @@ import unittest
 from unittest.mock import patch
 
 ROOT=Path(__file__).resolve().parents[2]
-SOURCE=ROOT/'.ai/workers/local-inference/lib/local-tinygrad-gnu'
+SOURCE=ROOT/'.ryeos/workers/local-inference/lib/local-tinygrad-gnu'
 sys.dont_write_bytecode=True
 
 class WorkerPinnedLifecycleTests(unittest.TestCase):

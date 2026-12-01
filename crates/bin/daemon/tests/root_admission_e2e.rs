@@ -21,7 +21,7 @@ const SECOND_DECLARED_CAP: &str = "ryeos.execute.service.health/status";
 
 /// A return-only graph that declares two capabilities it never exercises.
 fn plant_declaring_graph(project_dir: &Path, signer: &SigningKey) -> anyhow::Result<()> {
-    let graphs_dir = project_dir.join(".ai/graphs");
+    let graphs_dir = project_dir.join(".ryeos/graphs");
     std::fs::create_dir_all(&graphs_dir)?;
     let body = format!(
         r#"category: test

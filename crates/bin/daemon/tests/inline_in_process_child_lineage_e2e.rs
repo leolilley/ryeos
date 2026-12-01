@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 
 /// Plant a graph whose single action node calls an in-process service inline.
 fn plant_in_process_service_graph(project_dir: &Path, signer: &SigningKey) -> anyhow::Result<()> {
-    let graphs_dir = project_dir.join(".ai/graphs");
+    let graphs_dir = project_dir.join(".ryeos/graphs");
     std::fs::create_dir_all(&graphs_dir)?;
     let body = r#"category: test
 version: "1.0.0"

@@ -1,7 +1,7 @@
 //! Remote node configuration.
 //!
 //! A remote is a named connection target whose node key is pinned. Each pin
-//! is one node-signed record, `<app_root>/.ai/node/remotes/<name>.yaml`
+//! is one node-signed record, `<app_root>/.ryeos/node/remotes/<name>.yaml`
 //! (schema `ryeos/remote-pin/v1`). The node key signs the record when the
 //! local operator configures the remote; the loader verifies that signature
 //! on every read, so a pinned key, URL or binding cannot be changed by
@@ -1303,8 +1303,8 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let key = node_fixture(tmp.path());
         let project = tmp.path().join("project");
-        std::fs::create_dir_all(project.join(".ai")).unwrap();
-        std::fs::write(project.join(".ai/manifest.yaml"), "name: demo\n").unwrap();
+        std::fs::create_dir_all(project.join(".ryeos")).unwrap();
+        std::fs::write(project.join(".ryeos/manifest.yaml"), "name: demo\n").unwrap();
         write_remote_pin(
             tmp.path(),
             &key,
@@ -1633,8 +1633,8 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let key = node_fixture(tmp.path());
         let project = tmp.path().join("project");
-        std::fs::create_dir_all(project.join(".ai")).unwrap();
-        std::fs::write(project.join(".ai/manifest.yaml"), "name: demo\n").unwrap();
+        std::fs::create_dir_all(project.join(".ryeos")).unwrap();
+        std::fs::write(project.join(".ryeos/manifest.yaml"), "name: demo\n").unwrap();
         let descriptor = signed_descriptor(9, None, true);
         pin_remote(tmp.path(), &key, "origin", &descriptor, None).unwrap();
         let canonical = canonical_local_project_path(&project).unwrap();

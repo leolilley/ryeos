@@ -797,7 +797,7 @@ mod tests {
     fn definition() -> Definition {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..");
         let text = std::fs::read_to_string(
-            root.join("bundles/ryeos-ui/.ai/config/ryeos/ui/timeline/thread.yaml"),
+            root.join("bundles/ryeos-ui/.ryeos/config/ryeos/ui/timeline/thread.yaml"),
         )
         .unwrap();
         Definition::from_yaml(&text).unwrap()
@@ -1062,7 +1062,7 @@ mod tests {
     fn documented_response_fields() -> (Vec<String>, Vec<String>) {
         let text = std::fs::read_to_string(
             std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("../../../bundles/ryeos-ui/.ai/knowledge/ryeos/ui/timeline-v1.md"),
+                .join("../../../bundles/ryeos-ui/.ryeos/knowledge/ryeos/ui/timeline-v1.md"),
         )
         .expect("the timeline contract document is part of the repository");
         let mut always = Vec::new();

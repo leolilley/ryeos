@@ -58,10 +58,10 @@ fn lifecycle_with_real_kinds() -> (TempDir, TestStateStore, Arc<ThreadLifecycleS
     let root = workspace_root();
     let kinds = KindRegistry::load_base(
         &[
-            root.join("bundles/core/.ai/node/engine/kinds"),
-            root.join("bundles/knowledge/.ai/node/engine/kinds"),
-            root.join("bundles/directive/.ai/node/engine/kinds"),
-            root.join("bundles/graph/.ai/node/engine/kinds"),
+            root.join("bundles/core/.ryeos/node/engine/kinds"),
+            root.join("bundles/knowledge/.ryeos/node/engine/kinds"),
+            root.join("bundles/directive/.ryeos/node/engine/kinds"),
+            root.join("bundles/graph/.ryeos/node/engine/kinds"),
         ],
         &trust_store,
     )

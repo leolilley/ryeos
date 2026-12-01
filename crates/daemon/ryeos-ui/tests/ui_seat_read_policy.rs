@@ -593,7 +593,7 @@ fn every_shipped_source_has_an_entry_in_every_profile() {
     }
 
     let root = ryeos_engine::test_support::workspace_root();
-    let ai = root.join("bundles/ryeos-ui/.ai");
+    let ai = root.join("bundles/ryeos-ui/.ryeos");
     let mut files = Vec::new();
     yaml_files(&ai.join("views"), &mut files);
     yaml_files(&ai.join("surfaces"), &mut files);
@@ -612,7 +612,10 @@ fn every_shipped_source_has_an_entry_in_every_profile() {
     );
 
     let mut profiles = Vec::new();
-    yaml_files(&root.join("bundles/.ai/node/init/profiles"), &mut profiles);
+    yaml_files(
+        &root.join("bundles/.ryeos/node/init/profiles"),
+        &mut profiles,
+    );
     assert_eq!(profiles.len(), 16);
     for path in profiles {
         let profile: serde_json::Value =
@@ -663,7 +666,7 @@ mod revisions {
 
     fn profile_paths() -> Vec<std::path::PathBuf> {
         let root = ryeos_engine::test_support::workspace_root();
-        let dir = root.join("bundles/.ai/node/init/profiles");
+        let dir = root.join("bundles/.ryeos/node/init/profiles");
         let mut paths: Vec<_> = std::fs::read_dir(dir)
             .unwrap()
             .map(|entry| entry.unwrap().path())
@@ -695,7 +698,7 @@ mod revisions {
     fn standard() -> ReadDisclosurePolicy {
         policy_of(
             &ryeos_engine::test_support::workspace_root()
-                .join("bundles/.ai/node/init/profiles/standard.yaml"),
+                .join("bundles/.ryeos/node/init/profiles/standard.yaml"),
         )
     }
 
@@ -703,7 +706,9 @@ mod revisions {
     /// target reports them.
     fn declared(name: &str) -> BTreeMap<String, String> {
         let root = ryeos_engine::test_support::workspace_root();
-        let path = root.join(format!("bundles/core/.ai/services/revisions/{name}.yaml"));
+        let path = root.join(format!(
+            "bundles/core/.ryeos/services/revisions/{name}.yaml"
+        ));
         let service: Value = serde_yaml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         service["schema"]
             .as_object()
@@ -755,7 +760,7 @@ mod revisions {
                 "scheme": "signed_revision_record",
                 "signer": "fp:abc",
                 "reason": null,
-                "detail": "/home/operator/project/.ai/revisions/view/a/00000001.yaml"
+                "detail": "/home/operator/project/.ryeos/revisions/view/a/00000001.yaml"
             },
             "unrecorded_change_before": false,
             "tombstone": false,
@@ -767,7 +772,7 @@ mod revisions {
             "provenance": {
                 "authored_by": "runtime",
                 "thread_id": "T-1",
-                "path": "/home/operator/project/.ai/views/a.yaml",
+                "path": "/home/operator/project/.ryeos/views/a.yaml",
                 "acting_principal": "fp:someone",
                 "authoring_capability": "ryeos.author.view"
             }
@@ -800,7 +805,7 @@ mod revisions {
             "content": content,
             "recorded_at": "2026-11-22T00:00:00Z",
             "actor": {"fingerprint": "fp:abc", "role": "authoring"},
-            "provenance": {"path": "/home/operator/project/.ai/views/a.yaml"}
+            "provenance": {"path": "/home/operator/project/.ryeos/views/a.yaml"}
         });
         answer["record"] = record;
         answer.as_object_mut().unwrap().remove("records");
@@ -843,8 +848,9 @@ mod revisions {
         shaping: &ryeos_ui::seat_read_policy::DetachedShaping,
         answer: Value,
     ) -> Result<Value, String> {
-        let path = ryeos_engine::test_support::workspace_root()
-            .join(format!("bundles/core/.ai/services/revisions/{name}.yaml"));
+        let path = ryeos_engine::test_support::workspace_root().join(format!(
+            "bundles/core/.ryeos/services/revisions/{name}.yaml"
+        ));
         let item: Value = serde_yaml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         let tier = ServiceDisclosure::parse(&item["disclosure"]).unwrap();
         let by_item = shape_result(
@@ -1059,7 +1065,7 @@ fn no_shipped_profile_lets_a_seat_reach_the_item_announcement_service() {
         }
     }
     let profiles = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../bundles/.ai/node/init/profiles");
+        .join("../../../bundles/.ryeos/node/init/profiles");
     let mut checked = 0;
     for entry in std::fs::read_dir(&profiles).expect("profiles directory") {
         let path = entry.unwrap().path();

@@ -126,11 +126,11 @@ fn admit_signed_codex_worker() -> anyhow::Result<admitted_worker_evidence::Admit
     roots.extend(workflow.iter().cloned());
     roots.push(codex);
     let trust = ryeos_engine::test_support::live_trust_store();
-    let mut kind_roots = vec![core.join(".ai/node/engine/kinds")];
+    let mut kind_roots = vec![core.join(".ryeos/node/engine/kinds")];
     kind_roots.extend(
         workflow
             .iter()
-            .map(|root| root.join(".ai/node/engine/kinds")),
+            .map(|root| root.join(".ryeos/node/engine/kinds")),
     );
     let kinds = ryeos_engine::kind_registry::KindRegistry::load_base(&kind_roots, &trust)?;
     let (parsers, _) = ryeos_engine::parsers::ParserRegistry::load_base(&roots, &trust, &kinds)?;
@@ -701,7 +701,7 @@ fn ordinary_linked_children(state: &Path, root: &str) -> Vec<String> {
     // Exact-parent authoritative launch links, not thread-list discovery,
     // read from the stopped node's Runtime store through the native test gate.
     ryeos_app::test_support::read_existing_runtime(
-        &state.join(".ai/state/runtime.sqlite3"),
+        &state.join(".ryeos/state/runtime.sqlite3"),
         |connection| {
             let mut statement = connection.prepare(
                 "SELECT child_thread_id FROM thread_child_link WHERE parent_thread_id=?1 ORDER BY child_thread_id",
@@ -723,7 +723,7 @@ fn exact_scoped_producer_observation(state: &Path, root: &str) -> anyhow::Result
     use anyhow::{Context as _, ensure};
 
     let rows = ryeos_app::test_support::read_existing_runtime(
-        &state.join(".ai/state/runtime.sqlite3"),
+        &state.join(".ryeos/state/runtime.sqlite3"),
         |connection| {
             let mut statement = connection.prepare(
                 "SELECT attempt_id, recipe_digest, recipe_generation, scenario_digest, \
@@ -784,7 +784,7 @@ fn exact_scoped_producer_observation(state: &Path, root: &str) -> anyhow::Result
             .as_deref()
             .context("missing retained mount preparation")?,
     )?;
-    let cas = lillux::CasStore::new(state.join(".ai/state/objects"));
+    let cas = lillux::CasStore::new(state.join(".ryeos/state/objects"));
     let observation = cas
         .get_object(object)?
         .context("retained scoped observation absent")?;
@@ -873,7 +873,7 @@ fn install_signed_independent_verifier_fixture(
     }
     let manifest = "name: codex-runtime-fixture\nversion: 1.0.0\ndescription: Exact signed Codex app-server verifier fixture\nprovides_kinds: []\nrequires_kinds: [tool, config]\nuses_kinds: []\n";
     std::fs::write(
-        bundle.join(".ai/manifest.yaml"),
+        bundle.join(".ryeos/manifest.yaml"),
         lillux::signature::sign_content_at(
             manifest,
             &keys.publisher,
@@ -903,7 +903,7 @@ fn admit_independent_verifier_input_root(
     let root = lillux::PinnedDirectory::open(input_root)?
         .context("exact independent verifier input root absent")?;
     let root_identity = root.identity()?;
-    let path = state.join(".ai/node/policies/external_content.yaml");
+    let path = state.join(".ryeos/node/policies/external_content.yaml");
     let source = std::fs::read_to_string(&path)?;
     let mut policy: ExternalContentImportPolicyRecord =
         serde_yaml::from_str(&lillux::signature::strip_signature_lines(&source))?;
@@ -1448,7 +1448,7 @@ async fn capture_codex_subject_for_verifier(
 
     let mut project = tempfile::tempdir()?;
     project.disable_cleanup(true);
-    std::fs::create_dir(project.path().join(".ai"))?;
+    std::fs::create_dir(project.path().join(".ryeos"))?;
     let launch_id = format!("L-{:032x}", rand::random::<u128>());
     let (accepted, terminal) = direct_qualification_terminal_launch(
         harness,
@@ -1600,7 +1600,7 @@ async fn prepare_signed_direct_qualification_fixture(
             common::fast_fixture::register_workflow_bundles(state, fixture)?;
             // The exact Codex member exceeds the fast node's 64 MiB command
             // ceiling. Sign only this disposable fixture's bounded limits.
-            let policy_path = state.join(".ai/node/policies/isolation.yaml");
+            let policy_path = state.join(".ryeos/node/policies/isolation.yaml");
             let raw = std::fs::read_to_string(&policy_path)?;
             let mut policy: Value =
                 serde_yaml::from_str(&lillux::signature::strip_signature_lines(&raw))?;
@@ -1908,7 +1908,7 @@ async fn host_backed_signed_direct_codex_diagnostic() -> anyhow::Result<()> {
         lillux::read_regular_file_bounded_no_follow(&verifier_path, 64 * 1024 * 1024)?;
     let installed_verifier = lillux::read_regular_file_bounded_no_follow(
         &bundle
-            .join(".ai/bin")
+            .join(".ryeos/bin")
             .join(env!("RYEOSD_HOST_TRIPLE"))
             .join(independent_verifier_scenario::VERIFIER_BIN),
         64 * 1024 * 1024,
@@ -2013,12 +2013,12 @@ fn preexisting_codex_producer_inputs(
 ) -> anyhow::Result<codex_runtime_producer::ProductionInputs> {
     use anyhow::{Context as _, ensure};
 
-    let bundle = state.join(".ai/bundles/codex/.ai");
+    let bundle = state.join(".ryeos/bundles/codex/.ryeos");
     // The disposable production fixture installs the Graph, Tool and product
     // relationship; activation remains signed source in the exact checkout.
     let activation = std::fs::read_to_string(
         common::workspace_root()
-            .join("bundles/codex/.ai/config/codex/guest-runtime-activation.yaml"),
+            .join("bundles/codex/.ryeos/config/codex/guest-runtime-activation.yaml"),
     )?;
     let activation: Value =
         serde_yaml::from_str(&lillux::signature::strip_signature_lines(&activation))?;
@@ -2165,7 +2165,7 @@ async fn observe_direct_codex_diagnostic(
         .as_str()
         .filter(|hash| lillux::valid_hash(hash))
         .context("direct diagnostic qualification was not published")?;
-    let cas = lillux::CasStore::new(harness.state_path().join(".ai/state/objects"));
+    let cas = lillux::CasStore::new(harness.state_path().join(".ryeos/state/objects"));
     let attestation: ryeos_state::objects::Attestation = serde_json::from_value(
         cas.get_object(qualification_hash)?
             .context("published direct diagnostic attestation is missing from CAS")?,
@@ -2807,7 +2807,7 @@ async fn signed_external_adapter_remains_admitted_after_real_daemon_restart() {
 
     let manifest = harness
         .state_path
-        .join("synthetic-external/.ai/manifest.yaml");
+        .join("synthetic-external/.ryeos/manifest.yaml");
     let signed_before = std::fs::read(&manifest).expect("signed fixture manifest");
     assert!(
         String::from_utf8_lossy(&signed_before).contains("exact_activation_reconciliation"),
@@ -3201,7 +3201,7 @@ async fn recorded_managed_realization_replays_after_daemon_restart() -> anyhow::
     let (mut harness, fixture) = DaemonHarness::start_fast_with(
         |state_path, _, fixture| {
             common::fast_fixture::register_workflow_bundles(state_path, fixture)?;
-            let path = state_path.join(".ai/node/policies/isolation.yaml");
+            let path = state_path.join(".ryeos/node/policies/isolation.yaml");
             let mut document: Value = serde_yaml::from_str(
                 &lillux::signature::strip_signature_lines(&std::fs::read_to_string(&path)?),
             )?;
@@ -3256,29 +3256,29 @@ async fn recorded_managed_realization_replays_after_daemon_restart() -> anyhow::
         (
             "graphs/test/two-products.yaml",
             include_str!(
-                "../../../../tests/e2e/environment-products/project/.ai/graphs/test/two-products.yaml"
+                "../../../../tests/e2e/environment-products/project/.ryeos/graphs/test/two-products.yaml"
             ),
         ),
         (
             "graphs/test/recorded-producer.yaml",
             include_str!(
-                "../../../../tests/e2e/environment-products/project/.ai/graphs/test/recorded-producer.yaml"
+                "../../../../tests/e2e/environment-products/project/.ryeos/graphs/test/recorded-producer.yaml"
             ),
         ),
         (
             "config/test/two-products.yaml",
             include_str!(
-                "../../../../tests/e2e/environment-products/project/.ai/config/test/two-products.yaml"
+                "../../../../tests/e2e/environment-products/project/.ryeos/config/test/two-products.yaml"
             ),
         ),
         (
             "tools/test/produce.yaml",
             include_str!(
-                "../../../../tests/e2e/environment-products/project/.ai/tools/test/produce.yaml"
+                "../../../../tests/e2e/environment-products/project/.ryeos/tools/test/produce.yaml"
             ),
         ),
     ] {
-        let path = project.path().join(".ai").join(relative);
+        let path = project.path().join(".ryeos").join(relative);
         std::fs::create_dir_all(path.parent().context("fixture definition parent")?)?;
         std::fs::write(
             path,
@@ -3516,7 +3516,7 @@ async fn public_codex_runtime_production_captures_real_workspace_output() -> any
     harness.retain_evidence_on_drop(true);
     let mut project = tempfile::tempdir()?;
     project.disable_cleanup(true);
-    std::fs::create_dir(project.path().join(".ai"))?;
+    std::fs::create_dir(project.path().join(".ryeos"))?;
     // This exact caller coordinate survives an ambiguous HTTP acknowledgement.
     // There is one launch attempt; inspection never recovers IDs by list scan.
     let launch_id = "L-4bd4df404846f1d4a89ccab141c58d80";
@@ -3703,7 +3703,7 @@ async fn public_codex_runtime_production_captures_real_workspace_output() -> any
 
     // Read-only assertion against the exact manifest admitted by public import.
     // This creates no CAS object and manufactures no producer testimony.
-    let cas = lillux::CasStore::new(harness.state_path.join(".ai/state/objects"));
+    let cas = lillux::CasStore::new(harness.state_path.join(".ryeos/state/objects"));
     let imported_manifest =
         ryeos_state::objects::load_if_large_content_manifest(&cas, &inputs.input_manifest_hash)?
             .context("public import's retained manifest")?;

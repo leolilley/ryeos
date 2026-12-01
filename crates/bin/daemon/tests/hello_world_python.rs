@@ -25,7 +25,7 @@ use ryeos_engine::parsers::{ParserDispatcher, ParserRegistry};
 
 fn isolation_app_root() -> PathBuf {
     let root = tempfile::tempdir().unwrap().keep();
-    let fixtures = root.join(".ai/test-fixtures");
+    let fixtures = root.join(".ryeos/test-fixtures");
     fs::create_dir_all(&fixtures).unwrap();
     // A disabled (non-enforcing) policy in the current schema, narrowed to
     // the verified code and project roots these tests exercise.
@@ -65,7 +65,7 @@ fn synth_project_with_hello() -> PathBuf {
         std::process::id(),
         nanos
     ));
-    let tools_dir = project_dir.join(".ai").join("tools");
+    let tools_dir = project_dir.join(".ryeos").join("tools");
     fs::create_dir_all(&tools_dir).unwrap();
 
     // Tool kind schema's .py format declares `after_shebang: true` for
@@ -108,7 +108,7 @@ fn synth_project_with_bundle_local_imports() -> PathBuf {
     // A tool's source closure is its own directory, `lib/` included, so the
     // helpers it imports live beside it.
     let bundle_root = project_dir
-        .join(".ai")
+        .join(".ryeos")
         .join("tools")
         .join("example")
         .join("system");
@@ -159,7 +159,7 @@ fn synth_project_with_function_bundle_local_imports() -> PathBuf {
         nanos
     ));
     let bundle_root = project_dir
-        .join(".ai")
+        .join(".ryeos")
         .join("tools")
         .join("example")
         .join("function");
@@ -196,7 +196,7 @@ fn build_engine_against_bundle() -> Engine {
     let trust_store = ryeosd::test_support::fixture_trust_store();
 
     let bundle_root = workspace_root().join("bundles/core");
-    let kinds_dir = bundle_root.join(".ai/node/engine/kinds");
+    let kinds_dir = bundle_root.join(".ryeos/node/engine/kinds");
     let kinds =
         KindRegistry::load_base(&[kinds_dir], &trust_store).expect("live bundle kinds load");
 

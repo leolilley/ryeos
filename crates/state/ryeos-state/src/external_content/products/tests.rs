@@ -39,42 +39,42 @@ fn authored_product_configs_decode_through_the_exact_state_contract() {
             "authoring-build-support-products",
             include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/../../../.ai/config/development/ryeos/authoring-build-support-products.yaml"
+                "/../../../.ryeos/config/development/ryeos/authoring-build-support-products.yaml"
             )),
         ),
         (
             "authoring-built-utilities-products",
             include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/../../../.ai/config/development/ryeos/authoring-built-utilities-products.yaml"
+                "/../../../.ryeos/config/development/ryeos/authoring-built-utilities-products.yaml"
             )),
         ),
         (
             "authoring-environment-products",
             include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/../../../bundles/environment-qualification/.ai/config/development/ryeos/authoring-environment-products.yaml"
+                "/../../../bundles/environment-qualification/.ryeos/config/development/ryeos/authoring-environment-products.yaml"
             )),
         ),
         (
             "authoring-prepared-input-products",
             include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/../../../bundles/environment-qualification/.ai/config/development/ryeos/authoring-prepared-input-products.yaml"
+                "/../../../bundles/environment-qualification/.ryeos/config/development/ryeos/authoring-prepared-input-products.yaml"
             )),
         ),
         (
             "gnu-python-products",
             include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/../../../.ai/config/development/ryeos/gnu-python-products.yaml"
+                "/../../../.ryeos/config/development/ryeos/gnu-python-products.yaml"
             )),
         ),
         (
             "codex-guest-runtime-products",
             include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/../../../bundles/codex/.ai/config/codex/guest-runtime-products.yaml"
+                "/../../../bundles/codex/.ryeos/config/codex/guest-runtime-products.yaml"
             )),
         ),
     ];
