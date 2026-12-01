@@ -86,7 +86,7 @@ mod tests {
     fn authored_service_schema_matches_the_typed_request() {
         let descriptor: serde_json::Value = serde_yaml::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../../bundles/core/.ai/services/external-content/push-product.yaml"
+            "/../../../bundles/core/.ryeos/services/external-content/push-product.yaml"
         )))
         .unwrap();
         assert_eq!(descriptor["endpoint"], DESCRIPTOR.endpoint);

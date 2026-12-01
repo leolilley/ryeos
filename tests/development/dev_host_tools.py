@@ -18,8 +18,8 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[2]
-TOOLS = ROOT / ".ai/tools/ryeos/development"
-CONFIGS = ROOT / ".ai/config/development/ryeos"
+TOOLS = ROOT / ".ryeos/tools/ryeos/development"
+CONFIGS = ROOT / ".ryeos/config/development/ryeos"
 
 
 def load(name, relative):
@@ -65,10 +65,10 @@ class Scratch(unittest.TestCase):
     def git_worktree(self) -> Path:
         tree = self.tmp / "worktree"
         (tree / "crates/a/src").mkdir(parents=True)
-        (tree / "bundles/core/.ai/config").mkdir(parents=True)
+        (tree / "bundles/core/.ryeos/config").mkdir(parents=True)
         (tree / "Cargo.toml").write_text("[workspace]\n")
         (tree / "crates/a/src/lib.rs").write_text("pub fn a() {}\n")
-        (tree / "bundles/core/.ai/config/x.yaml").write_text("x: 1\n")
+        (tree / "bundles/core/.ryeos/config/x.yaml").write_text("x: 1\n")
         for command in (["init", "-q"], ["add", "."],
                         ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base"]):
             subprocess.run(["git", *command], cwd=tree, check=True, capture_output=True)
@@ -293,10 +293,10 @@ class DriftCheck(Scratch):
         shutil.copy(bin_dir / "ryeosd", target / "ryeosd")
         (bin_dir / "ryeos").write_text("old cli")
         (target / "ryeos").write_text("new cli")
-        app = self.tmp / "app/.ai/bundles"
+        app = self.tmp / "app/.ryeos/bundles"
         shutil.copytree(tree / "bundles/core", app / "core")
-        (app / "core/.ai/objects").mkdir()
-        (app / "core/.ai/objects/ab").write_text("cas")
+        (app / "core/.ryeos/objects").mkdir()
+        (app / "core/.ryeos/objects/ab").write_text("cas")
         config = signed_body(CONFIGS / "dev-node.yaml")
         config.update(installed_bin_dir=str(bin_dir), app_root=str(self.tmp / "app"),
                       target_dir=str(self.tmp / "target"))
@@ -319,12 +319,12 @@ class DriftCheck(Scratch):
         self.assertTrue(rows[("bundle", "core")]["ok"], rows[("bundle", "core")])
         # Change a source and a bundle file in the worktree.
         (tree / "crates/a/src/lib.rs").write_text("pub fn b() {}\n")
-        (tree / "bundles/core/.ai/config/x.yaml").write_text("x: 2\n")
+        (tree / "bundles/core/.ryeos/config/x.yaml").write_text("x: 2\n")
         self.assertEqual(DRIFT.main(["--worktree", str(tree), "--config-file", str(config)]), 1)
         rows = {(r["kind"], r["name"]): r for r in
                 DRIFT.daemon_source_rows(node) + DRIFT.bundle_rows(node, node.app_root, ["core", "graph"])}
         self.assertIn("crates/a/src/lib.rs", rows[("daemon source", "ryeosd")]["detail"])
-        self.assertIn(".ai/config/x.yaml", rows[("bundle", "core")]["detail"])
+        self.assertIn(".ryeos/config/x.yaml", rows[("bundle", "core")]["detail"])
         self.assertFalse(rows[("bundle", "graph")]["ok"])
 
     def test_unknown_revision_is_a_note(self):
@@ -420,7 +420,7 @@ class RenderProviderShape(unittest.TestCase):
 
 
 class NodeEntries(Scratch):
-    """The `.ai/tools` entries map one RyeOS request to a helper's argv."""
+    """The `.ryeos/tools` entries map one RyeOS request to a helper's argv."""
 
     site_config = GuardedCargo.site_config
 
@@ -464,7 +464,7 @@ class NodeEntries(Scratch):
                        "dev-host/lib/rebuild-build-support-inputs.py")
         paths = rebuild.pin_paths(self.tmp)
         self.assertEqual(paths["inventory_path"],
-                         self.tmp / ".ai/config/development/ryeos/authoring-build-support-inputs.yaml")
+                         self.tmp / ".ryeos/config/development/ryeos/authoring-build-support-inputs.yaml")
         self.assertEqual(rebuild.INVENTORY, rebuild.pin_paths(rebuild.ROOT)["inventory_path"])
 
 

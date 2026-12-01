@@ -760,7 +760,7 @@ mod tests {
             .ancestors()
             .nth(3)
             .unwrap();
-        let profile_dir = repository.join("bundles/.ai/node/init/profiles");
+        let profile_dir = repository.join("bundles/.ryeos/node/init/profiles");
         let mut profiles = std::fs::read_dir(&profile_dir)
             .unwrap()
             .map(|entry| {
@@ -782,7 +782,7 @@ mod tests {
         );
 
         for profile in profiles {
-            let path = repository.join(format!("bundles/.ai/node/init/profiles/{profile}.yaml"));
+            let path = repository.join(format!("bundles/.ryeos/node/init/profiles/{profile}.yaml"));
             let source = std::fs::read_to_string(&path).unwrap();
             let document: serde_json::Value = serde_yaml::from_str(&source).unwrap();
             let policy: NodeExecutionAdmissionPolicy =

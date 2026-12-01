@@ -44,7 +44,7 @@ fn collect(dir: &Path, out: &mut Vec<PathBuf>) {
 fn services() -> Vec<(String, Value)> {
     let mut found = Vec::new();
     for bundle in std::fs::read_dir(repo().join("bundles")).unwrap().flatten() {
-        let root = bundle.path().join(".ai/services");
+        let root = bundle.path().join(".ryeos/services");
         let mut files = Vec::new();
         collect(&root, &mut files);
         for file in files {
@@ -176,7 +176,7 @@ fn ingest_ignore_needs_a_key_on_the_service_and_the_route() {
         "ingest-ignore must have no public tier"
     );
     let route: Value = serde_yaml::from_str(
-        &std::fs::read_to_string(repo().join("bundles/core/.ai/node/routes/ingest-ignore.yaml"))
+        &std::fs::read_to_string(repo().join("bundles/core/.ryeos/node/routes/ingest-ignore.yaml"))
             .unwrap()
             .lines()
             .filter(|line| !line.starts_with('#'))

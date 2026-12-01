@@ -1123,7 +1123,7 @@ async fn prepare_refuses_an_item_edited_in_place_although_composes_are_cached() 
     assert!(after_retry.hits > after_prepare.hits);
 
     // Edit the Config in place: same ref, same signer, different content.
-    let path = test_state::fixture_bundle_root(&state).join(".ai/config/test/presentation.yaml");
+    let path = test_state::fixture_bundle_root(&state).join(".ryeos/config/test/presentation.yaml");
     let original = std::fs::read_to_string(&path).unwrap();
     let body: String = original
         .lines()
@@ -1170,7 +1170,7 @@ async fn prepare_refuses_an_item_edited_in_place_although_composes_are_cached() 
 /// Rewrite the fixture Config in place with a different title and a valid
 /// signature, so the admission retained by a prepared seat no longer holds.
 fn edit_fixture_config_in_place(state: &ryeos_app::state::AppState) {
-    let path = test_state::fixture_bundle_root(state).join(".ai/config/test/presentation.yaml");
+    let path = test_state::fixture_bundle_root(state).join(".ryeos/config/test/presentation.yaml");
     let body: String = std::fs::read_to_string(&path)
         .unwrap()
         .lines()
@@ -1324,7 +1324,7 @@ async fn claim_succeeds_after_a_project_file_appears_at_the_shell_config_ref() {
     )
     .unwrap();
     let body = "category: test\nversion: '1'\nshared_presentation:\n  schema: 2\n  title: Project presentation\n  launcher: launch\n  dialogs:\n    - id: launch\n      title: Launch\n      view: 'view:ryeos/home'\n  capabilities:\n    sources: ['*']\n    affordances: ['*']\n";
-    let dir = state.config.app_root.join(".ai/config/test");
+    let dir = state.config.app_root.join(".ryeos/config/test");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join("presentation.yaml"),

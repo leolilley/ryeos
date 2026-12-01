@@ -1,35 +1,35 @@
 //! Operator-side `ryeos init` (Model B) — bootstraps operator config, node space,
 //! pins the official publisher key into the operator's trust store, discovers
 //! bundles from a source directory, installs them under
-//! `<app_root>/.ai/bundles/`, and writes signed registration records
-//! at `<app_root>/.ai/node/bundles/<name>.yaml`.
+//! `<app_root>/.ryeos/bundles/`, and writes signed registration records
+//! at `<app_root>/.ryeos/node/bundles/<name>.yaml`.
 //!
 //! # Bundle discovery
 //!
 //! `--source` points to a directory containing bundle subdirectories.
-//! Each immediate child directory that contains a `.ai/` subdirectory
+//! Each immediate child directory that contains a `.ryeos/` subdirectory
 //! is recognized as a bundle. The bundle name is the directory name.
 //!
 //! Source layout (e.g. `/usr/share/ryeos`):
 //! ```text
-//! .ai/
+//! .ryeos/
 //!   PUBLISHER_TRUST.toml
 //!   node/init/profiles/<profile>.yaml
 //! core/
-//!   .ai/
+//!   .ryeos/
 //!     handlers/ parsers/ services/ tools/ config/ knowledge/
 //!     node/engine/kinds/ node/commands/ node/routes/
 //!     bin/<triple>/
 //!     PUBLISHER_TRUST.toml
 //! standard/
-//!   .ai/
+//!   .ryeos/
 //!     ...same shape...
 //! ```
 //!
-//! After init, installed at `<app_root>/.ai/bundles/`:
+//! After init, installed at `<app_root>/.ryeos/bundles/`:
 //! ```text
-//! core/.ai/...      ← copied from source/core/
-//! standard/.ai/...  ← copied from source/standard/
+//! core/.ryeos/...      ← copied from source/core/
+//! standard/.ryeos/...  ← copied from source/standard/
 //! ```
 //!
 //! Each bundle selected by the signed initialization profile is copied as-is.
@@ -42,7 +42,7 @@
 //! created by init — they belong to the app-root runtime layout.
 //!
 //! Directories that are NOT immediate children of `--source`, or that
-//! lack a `.ai/` subdirectory, are silently skipped. Hidden directories
+//! lack a `.ryeos/` subdirectory, are silently skipped. Hidden directories
 //! (starting with `.`) are also skipped.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -99,7 +99,7 @@ pub const OFFICIAL_PUBLISHER_PUBKEY: [u8; 32] = [
 
 #[derive(Debug)]
 pub struct InitOptions {
-    /// App root (parent of `.ai/`). Defaults to XDG data dir / ryeos.
+    /// App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos.
     /// Contains operator config, mutable node state, and installed bundle
     /// content — there is no separate user-space tier.
     pub app_root: PathBuf,
@@ -109,7 +109,7 @@ pub struct InitOptions {
     /// Optional explicit local lifecycle endpoint for the same configuration.
     pub uds_path: Option<PathBuf>,
     /// Source directory containing one or more bundle subdirectories.
-    /// Each immediate child that contains a `.ai/` directory is a bundle;
+    /// Each immediate child that contains a `.ryeos/` directory is a bundle;
     /// the bundle name is its directory name.
     ///
     /// Examples:
@@ -121,7 +121,7 @@ pub struct InitOptions {
     /// Each file contains `public_key`, `fingerprint`, and `owner` fields.
     pub trust_files: Vec<PathBuf>,
     /// Optional publisher-signed node bootstrap profile selected explicitly
-    /// from `<source>/.ai/node/init/profiles/<name>.yaml`. A profile selects
+    /// from `<source>/.ryeos/node/init/profiles/<name>.yaml`. A profile selects
     /// an exact bundle inventory and the first complete node-policy
     /// generation. It is create-once and never becomes live policy authority.
     pub node_profile: Option<String>,
@@ -597,16 +597,16 @@ pub struct InitProgress {
 /// Run `ryeos init` end-to-end (Model B).
 ///
 /// Order:
-///   1. Layout: create `<app_root>/.ai/{node,state,bundles,config}`
+///   1. Layout: create `<app_root>/.ryeos/{node,state,bundles,config}`
 ///   2. Pin official publisher key into user trust dir + additional trust files
 ///   3. Verify the selected profile and refuse, before any key exists, when
 ///      its capability floor needs durable app-root storage the host lacks
-///   4. Operator key (load-or-create at `<app_root>/.ai/node/operator/signing/private_key.pem`)
-///   5. Node key (load-or-create at `<app_root>/.ai/node/identity/private_key.pem`)
+///   4. Operator key (load-or-create at `<app_root>/.ryeos/node/operator/signing/private_key.pem`)
+///   5. Node key (load-or-create at `<app_root>/.ryeos/node/identity/private_key.pem`)
 ///      and authoring key (load-or-create at
-///      `<app_root>/.ai/node/authoring/signing/private_key.pem`)
+///      `<app_root>/.ryeos/node/authoring/signing/private_key.pem`)
 ///   6. Self-trust both keys (write signed `<fp>.toml` into user trust dir)
-///   7. Discover bundles in `source_dir` — scan for child dirs containing `.ai/`
+///   7. Discover bundles in `source_dir` — scan for child dirs containing `.ryeos/`
 ///   8. Install each discovered bundle + write registration record
 ///   9. Vault X25519 keypair
 ///   10. Post-init trust verification
@@ -1058,7 +1058,7 @@ fn run_init_under_lock_on_storage(
     if discovered.is_empty() {
         bail!(
             "no bundles found in {} — expected immediate child directories \
-             containing a `.ai/` subdirectory",
+             containing a `.ryeos/` subdirectory",
             opts.source_dir.display()
         );
     }
@@ -1776,7 +1776,7 @@ fn check_replacement_bindings(
 /// Whether the operator-signed capacity issuance exists. Its absence on an
 /// existing node is refused later, where the issuance is bound.
 fn capacity_issuance_present(app_root: &Path) -> Result<bool> {
-    let path = app_root.join(".ai/config/onboarding/native-capacity-issuance.json");
+    let path = app_root.join(".ryeos/config/onboarding/native-capacity-issuance.json");
     match fs::symlink_metadata(&path) {
         Ok(_) => Ok(true),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
@@ -2745,7 +2745,7 @@ fn verify_trusted_seed_yaml(content: &str, path: &Path, trust_store: &TrustStore
 /// Discover bundles in a source directory.
 ///
 /// Scans immediate children of `source_dir` for published bundle trees
-/// containing `.ai/manifest.yaml`. A directory containing only release source
+/// containing `.ryeos/manifest.yaml`. A directory containing only release source
 /// material (for example `manifest.source.yaml`) is not installable and is not
 /// part of the initialized generation. Hidden directories (starting with `.`)
 /// and names that don't pass [`is_valid_bundle_name`] are skipped.
@@ -3445,8 +3445,8 @@ mod tests {
 
     fn copy_source_seed(target_source: &Path) {
         copy_dir_recursive(
-            &workspace_root().join("bundles/.ai"),
-            &target_source.join(".ai"),
+            &workspace_root().join("bundles/.ryeos"),
+            &target_source.join(".ryeos"),
         )
         .expect("copy source-root seed data");
     }
@@ -3491,29 +3491,33 @@ mod tests {
             );
         }
 
-        // Core at .ai/bundles/core/.ai/
+        // Core at .ryeos/bundles/core/.ryeos/
         assert!(
-            state.join(".ai/bundles/core/.ai").is_dir(),
-            "core should be installed at .ai/bundles/core/.ai/"
+            state.join(".ryeos/bundles/core/.ryeos").is_dir(),
+            "core should be installed at .ryeos/bundles/core/.ryeos/"
         );
         for name in ["knowledge", "directive", "graph", "ryeos-docs"] {
             assert!(
-                state.join(".ai/bundles").join(name).join(".ai").is_dir(),
-                "{name} should be installed at .ai/bundles/{name}/.ai/"
+                state
+                    .join(".ryeos/bundles")
+                    .join(name)
+                    .join(".ryeos")
+                    .is_dir(),
+                "{name} should be installed at .ryeos/bundles/{name}/.ryeos/"
             );
         }
         // Registrations
-        assert!(state.join(".ai/node/bundles/core.yaml").exists());
+        assert!(state.join(".ryeos/node/bundles/core.yaml").exists());
         for name in ["knowledge", "directive", "graph", "ryeos-docs"] {
             assert!(
                 state
-                    .join(".ai/node/bundles")
+                    .join(".ryeos/node/bundles")
                     .join(format!("{name}.yaml"))
                     .exists(),
                 "{name} registration must exist"
             );
         }
-        let core_registration = fs::read_to_string(state.join(".ai/node/bundles/core.yaml"))
+        let core_registration = fs::read_to_string(state.join(".ryeos/node/bundles/core.yaml"))
             .expect("read core registration");
         let registration_body: serde_json::Value = serde_yaml::from_str(
             &lillux::signature::strip_signature_lines_with_envelope(&core_registration, "#", None),
@@ -3521,21 +3525,21 @@ mod tests {
         .expect("parse signed core registration body");
         assert_eq!(
             registration_body,
-            bundle_registration_value(&state.join(".ai/bundles/core")),
+            bundle_registration_value(&state.join(".ryeos/bundles/core")),
             "bundle registration must name only its node-owned installed path; command authority comes from node policy"
         );
         // Kind schemas inside core
         assert!(
             state
-                .join(".ai/bundles/core/.ai/node/engine/kinds")
+                .join(".ryeos/bundles/core/.ryeos/node/engine/kinds")
                 .is_dir(),
             "core kind schemas must be inside the installed bundle"
         );
-        assert!(state.join(".ai/node/identity/private_key.pem").exists());
-        assert!(state.join(".ai/node/vault").is_dir());
+        assert!(state.join(".ryeos/node/identity/private_key.pem").exists());
+        assert!(state.join(".ryeos/node/vault").is_dir());
         assert!(
             state
-                .join(".ai/node/operator/signing/private_key.pem")
+                .join(".ryeos/node/operator/signing/private_key.pem")
                 .exists()
         );
     }
@@ -3578,17 +3582,17 @@ mod tests {
         assert!(text.contains("No identity or key was created"), "{text}");
         assert!(
             !state
-                .join(".ai/node/operator/signing/private_key.pem")
+                .join(".ryeos/node/operator/signing/private_key.pem")
                 .exists()
         );
-        assert!(!state.join(".ai/node/identity/private_key.pem").exists());
+        assert!(!state.join(".ryeos/node/identity/private_key.pem").exists());
         assert!(
             !state
-                .join(".ai/node/identity/public-identity.json")
+                .join(".ryeos/node/identity/public-identity.json")
                 .exists()
         );
-        assert!(!state.join(".ai/node/vault/private_key.pem").exists());
-        assert!(!state.join(".ai/node/vault/public_key.pem").exists());
+        assert!(!state.join(".ryeos/node/vault/private_key.pem").exists());
+        assert!(!state.join(".ryeos/node/vault/public_key.pem").exists());
     }
 
     #[test]
@@ -3615,10 +3619,10 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("No identity or key was created"), "{text}");
-        assert!(!state.join(".ai/node/identity/private_key.pem").exists());
+        assert!(!state.join(".ryeos/node/identity/private_key.pem").exists());
         assert!(
             !state
-                .join(".ai/node/operator/signing/private_key.pem")
+                .join(".ryeos/node/operator/signing/private_key.pem")
                 .exists()
         );
     }
@@ -3657,14 +3661,14 @@ mod tests {
         );
         run_init_on_storage(&opts, None, durable_root, |_| Ok(()))
             .expect("a durable root must admit the member profile");
-        assert!(state.join(".ai/node/identity/private_key.pem").exists());
+        assert!(state.join(".ryeos/node/identity/private_key.pem").exists());
     }
 
     fn authored_profile(
         name: &str,
     ) -> ryeos_node_runtime::node_policy::generation::NodeInitProfile {
         let raw = fs::read_to_string(
-            workspace_root().join(format!("bundles/.ai/node/init/profiles/{name}.yaml")),
+            workspace_root().join(format!("bundles/.ryeos/node/init/profiles/{name}.yaml")),
         )
         .unwrap();
         serde_yaml::from_str(&lillux::signature::strip_signature_lines(&raw)).unwrap()
@@ -3805,7 +3809,7 @@ mod tests {
     #[test]
     fn every_authored_profile_compiles_under_each_host_class_it_declares() {
         let table = ryeos_node_runtime::node_policy::NodePolicyTable::new();
-        let directory = workspace_root().join("bundles/.ai/node/init/profiles");
+        let directory = workspace_root().join("bundles/.ryeos/node/init/profiles");
         let mut names = fs::read_dir(&directory)
             .unwrap()
             .map(|entry| {
@@ -3930,10 +3934,10 @@ mod tests {
         );
         assert!(
             !state
-                .join(".ai/node/operator/signing/private_key.pem")
+                .join(".ryeos/node/operator/signing/private_key.pem")
                 .exists()
         );
-        assert!(!state.join(".ai/node/identity/private_key.pem").exists());
+        assert!(!state.join(".ryeos/node/identity/private_key.pem").exists());
 
         let mut unbound = make_opts(&state, tmp.path());
         unbound.host_class = None;
@@ -4068,11 +4072,11 @@ mod tests {
 
         let report = run_init(&opts).expect("init hosted-node profile");
         assert_eq!(report.bundles_installed, vec!["core".to_string()]);
-        assert!(state.join(".ai/bundles/core/.ai").is_dir());
-        assert!(state.join(".ai/node/bundles/core.yaml").exists());
+        assert!(state.join(".ryeos/bundles/core/.ryeos").is_dir());
+        assert!(state.join(".ryeos/node/bundles/core.yaml").exists());
         for name in ["knowledge", "directive", "graph", "ryeos-docs"] {
             assert!(
-                !state.join(".ai/bundles").join(name).exists(),
+                !state.join(".ryeos/bundles").join(name).exists(),
                 "hosted-node init proof must not install {name}"
             );
         }
@@ -4085,11 +4089,11 @@ mod tests {
         let user = tmp.path().join("home");
         let report = run_init(&make_opts(&state, &user)).expect("init");
         assert_eq!(report.official_publisher_pinned, OFFICIAL_PUBLISHER_FP);
-        assert!(state.join(".ai/node/identity/private_key.pem").exists());
-        assert!(state.join(".ai/node/vault").is_dir());
+        assert!(state.join(".ryeos/node/identity/private_key.pem").exists());
+        assert!(state.join(".ryeos/node/vault").is_dir());
         assert!(
             state
-                .join(".ai/node/operator/signing/private_key.pem")
+                .join(".ryeos/node/operator/signing/private_key.pem")
                 .exists()
         );
         let registry = TrustStore::load_node_registry(&state).expect("node signer registry");
@@ -4115,7 +4119,7 @@ mod tests {
             })
             .expect("load init-owned bootstrap config");
         assert_eq!(config.app_root, state);
-        assert!(state.join(".ai/node/config.yaml").is_file());
+        assert!(state.join(".ryeos/node/config.yaml").is_file());
     }
 
     #[test]
@@ -4128,7 +4132,7 @@ mod tests {
         let key_path = root.authoring_signing_key_path();
         assert_eq!(
             key_path,
-            state.join(".ai/node/authoring/signing/private_key.pem")
+            state.join(".ryeos/node/authoring/signing/private_key.pem")
         );
         let authoring = lillux::crypto::load_signing_key(&key_path).expect("authoring key");
         let fingerprint = compute_fingerprint(&authoring.verifying_key());
@@ -4394,8 +4398,8 @@ mod tests {
         let state = tmp.path().join("state");
         let user = tmp.path().join("home");
         let report = run_init(&make_opts(&state, &user)).expect("init");
-        let vault_priv = state.join(".ai/node/vault/private_key.pem");
-        let vault_pub = state.join(".ai/node/vault/public_key.pem");
+        let vault_priv = state.join(".ryeos/node/vault/private_key.pem");
+        let vault_pub = state.join(".ryeos/node/vault/public_key.pem");
         assert!(vault_priv.exists(), "vault private key must exist");
         assert!(vault_pub.exists(), "vault public key must exist");
         let sk = lillux::vault::read_secret_key(&vault_priv).unwrap();
@@ -4430,7 +4434,7 @@ mod tests {
         let user = tmp.path().join("home");
         let opts = make_opts(&state, &user);
         let r1 = run_init(&opts).expect("init #1");
-        let genesis_path = state.join(".ai/node/operator/genesis.json");
+        let genesis_path = state.join(".ryeos/node/operator/genesis.json");
         let genesis = fs::read(&genesis_path).expect("operator genesis #1");
         let r2 = run_init(&opts).expect("init #2");
         assert_eq!(r1.user_key_fingerprint, r2.user_key_fingerprint);
@@ -4586,7 +4590,7 @@ mod tests {
         assert!(verify_init_completion(&state).unwrap().is_some());
 
         let node_key = SigningKey::from_pkcs8_pem(
-            &fs::read_to_string(state.join(".ai/node/identity/private_key.pem")).unwrap(),
+            &fs::read_to_string(state.join(".ryeos/node/identity/private_key.pem")).unwrap(),
         )
         .unwrap();
         let lock =
@@ -4624,10 +4628,10 @@ mod tests {
         body["schema"] = serde_json::json!(5);
         body.as_object_mut().unwrap().remove("max_art_grants");
         let identity = ryeos_node_runtime::identity::NodeIdentity::load(
-            &state.join(".ai/node/identity/private_key.pem"),
+            &state.join(".ryeos/node/identity/private_key.pem"),
         )
         .expect("node identity");
-        let path = state.join(".ai/node/policies/ui_browser_sessions.yaml");
+        let path = state.join(".ryeos/node/policies/ui_browser_sessions.yaml");
         fs::remove_file(&path).unwrap();
         fs::write(
             &path,
@@ -4701,7 +4705,7 @@ mod tests {
             .expect("prepared policy replacement");
         let replacement_digest = update.generation().digest().to_owned();
         let identity = ryeos_node_runtime::identity::NodeIdentity::load(
-            &state.join(".ai/node/identity/private_key.pem"),
+            &state.join(".ryeos/node/identity/private_key.pem"),
         )
         .expect("node identity");
         ryeos_node_runtime::node_policy::generation::publish_policy_update(
@@ -4765,7 +4769,7 @@ mod tests {
             .prepare_replacement(&table, policies, Path::new("operator-policy.yaml"))
             .expect("the reclassed generation compiles on its own");
         let identity = ryeos_node_runtime::identity::NodeIdentity::load(
-            &state.join(".ai/node/identity/private_key.pem"),
+            &state.join(".ryeos/node/identity/private_key.pem"),
         )
         .expect("node identity");
         ryeos_node_runtime::node_policy::generation::publish_policy_update(
@@ -4804,7 +4808,7 @@ mod tests {
         let opts = make_opts(&state, &user);
         run_init(&opts).expect("initial generation");
 
-        let installed_manifest = state.join(".ai/bundles/core/.ai/manifest.yaml");
+        let installed_manifest = state.join(".ryeos/bundles/core/.ryeos/manifest.yaml");
         let predecessor = fs::read_to_string(&installed_manifest).expect("installed manifest");
         let obsolete = predecessor.replacen(
             "runtime_authority:\n",
@@ -4817,7 +4821,7 @@ mod tests {
         run_init(&opts).expect("prospective generation must replace obsolete predecessor");
         assert_eq!(
             fs::read(&installed_manifest).expect("replaced installed manifest"),
-            fs::read(workspace_root().join("bundles/core/.ai/manifest.yaml"))
+            fs::read(workspace_root().join("bundles/core/.ryeos/manifest.yaml"))
                 .expect("current source manifest")
         );
     }
@@ -4830,7 +4834,7 @@ mod tests {
         let opts = make_opts(&state, &user);
         let _ = run_init(&opts).expect("init #1");
 
-        let policy_dir = state.join(".ai/node/policies");
+        let policy_dir = state.join(".ryeos/node/policies");
         let before = fs::read_dir(&policy_dir)
             .unwrap()
             .map(|entry| {
@@ -4984,7 +4988,7 @@ mod tests {
             )
             .expect("prepare the native_capacity member replacement");
         let (operator, _, _) = load_or_create_operator_key(
-            &state.join(".ai/node/operator/signing/private_key.pem"),
+            &state.join(".ryeos/node/operator/signing/private_key.pem"),
             None,
         )
         .expect("operator key");
@@ -5000,7 +5004,7 @@ mod tests {
         )
         .expect("amend the issuance");
         let identity = ryeos_node_runtime::identity::NodeIdentity::load(
-            &state.join(".ai/node/identity/private_key.pem"),
+            &state.join(".ryeos/node/identity/private_key.pem"),
         )
         .expect("node identity");
         ryeos_node_runtime::node_policy::generation::publish_policy_update(
@@ -5096,7 +5100,7 @@ mod tests {
             as_capacity_policy(&operator_body)
         );
         let amendments = || {
-            crate::native_capacity::read_capacity_policy_amendments(&state.join(".ai/state"))
+            crate::native_capacity::read_capacity_policy_amendments(&state.join(".ryeos/state"))
                 .expect("amendment evidence")
                 .len()
         };
@@ -5124,7 +5128,7 @@ mod tests {
         // The reset is applied the way the daemon applies it: no operator key,
         // the node key signing under the operator's request.
         let node = ryeos_node_runtime::identity::NodeIdentity::load(
-            &state.join(".ai/node/identity/private_key.pem"),
+            &state.join(".ryeos/node/identity/private_key.pem"),
         )
         .unwrap();
         let operator = lillux::crypto::load_signing_key(
@@ -5145,7 +5149,7 @@ mod tests {
         // The amendment and the completion the node wrote are node-signed
         // and carry the request's digest; both verify through it.
         let request_digest = request.digest().unwrap();
-        let amendment_document = fs::read_dir(state.join(".ai/config/onboarding"))
+        let amendment_document = fs::read_dir(state.join(".ryeos/config/onboarding"))
             .unwrap()
             .filter_map(Result::ok)
             .filter(|entry| {
@@ -5192,7 +5196,7 @@ mod tests {
         // Re-signed by the node over the forged digest: the signature holds,
         // and the request's own signer is what is refused.
         let node_key = ryeos_node_runtime::identity::NodeIdentity::load(
-            &state.join(".ai/node/identity/private_key.pem"),
+            &state.join(".ryeos/node/identity/private_key.pem"),
         )
         .unwrap();
         let canonical = lillux::canonical_json(&tampered["body"]).unwrap();
@@ -5259,7 +5263,7 @@ mod tests {
         // group-writable), so the replacement refuses before the completion
         // record is removed or any generation is published.
         let log = state
-            .join(".ai/state")
+            .join(".ryeos/state")
             .join(crate::native_capacity::POLICY_AMENDMENT_EVIDENCE_LOG);
         fs::set_permissions(&log, fs::Permissions::from_mode(0o660)).unwrap();
         let error = run_init_under_lock(
@@ -5735,8 +5739,9 @@ mod tests {
         let (lock, _) = node_with_pre_cut_capacity_records(&state, &user, &|json| {
             json.replace("\"target_pid\"", "\"target_pidx\"")
         });
-        let files =
-            |name: &str| std::fs::read(state.join(".ai/node/native-capacity").join(name)).unwrap();
+        let files = |name: &str| {
+            std::fs::read(state.join(".ryeos/node/native-capacity").join(name)).unwrap()
+        };
         let (account, anchor) = (files("account"), files("anchor"));
         let epoch = ryeos_app::runtime_db::RuntimeDb::current_operator_schema_epoch();
         let error = crate::offline_operation::handlers::reset_execution_history_for_test(
@@ -5845,10 +5850,10 @@ mod tests {
         let state = tmp.path().join("state");
         let user = tmp.path().join("home");
         run_init(&make_opts(&state, &user)).expect("initial standard generation");
-        let node_key = fs::read(state.join(".ai/node/identity/private_key.pem")).unwrap();
+        let node_key = fs::read(state.join(".ryeos/node/identity/private_key.pem")).unwrap();
         let operator_key =
-            fs::read(state.join(".ai/node/operator/signing/private_key.pem")).unwrap();
-        fs::write(state.join(".ai/state/preserved-sentinel"), b"preserved").unwrap();
+            fs::read(state.join(".ryeos/node/operator/signing/private_key.pem")).unwrap();
+        fs::write(state.join(".ryeos/state/preserved-sentinel"), b"preserved").unwrap();
 
         let replacement = InitOptions {
             app_root: state.clone(),
@@ -5880,15 +5885,15 @@ mod tests {
             profile.exact_bundles().iter().cloned().collect()
         );
         assert_eq!(
-            fs::read(state.join(".ai/node/identity/private_key.pem")).unwrap(),
+            fs::read(state.join(".ryeos/node/identity/private_key.pem")).unwrap(),
             node_key
         );
         assert_eq!(
-            fs::read(state.join(".ai/node/operator/signing/private_key.pem")).unwrap(),
+            fs::read(state.join(".ryeos/node/operator/signing/private_key.pem")).unwrap(),
             operator_key
         );
         assert_eq!(
-            fs::read(state.join(".ai/state/preserved-sentinel")).unwrap(),
+            fs::read(state.join(".ryeos/state/preserved-sentinel")).unwrap(),
             b"preserved"
         );
     }
@@ -6063,7 +6068,7 @@ mod tests {
         run_init(&opts).expect("initial current generation");
 
         let identity = ryeos_node_runtime::identity::NodeIdentity::load(
-            &state.join(".ai/node/identity/private_key.pem"),
+            &state.join(".ryeos/node/identity/private_key.pem"),
         )
         .unwrap();
         let predecessor = serde_json::json!({
@@ -6077,7 +6082,7 @@ mod tests {
             &identity,
         )
         .unwrap();
-        fs::write(state.join(".ai/node/policies/ingest_ignore.yaml"), bytes).unwrap();
+        fs::write(state.join(".ryeos/node/policies/ingest_ignore.yaml"), bytes).unwrap();
 
         let error = run_init(&opts).expect_err("ordinary init must not reinterpret schema 1");
         assert!(
@@ -6120,7 +6125,7 @@ mod tests {
         copy_dir_recursive(&workspace_root().join("bundles/core"), &source.join("core"))
             .expect("copy core bundle");
         copy_source_seed(&source);
-        fs::remove_file(source.join(".ai/node/init/profiles/standard.yaml"))
+        fs::remove_file(source.join(".ryeos/node/init/profiles/standard.yaml"))
             .expect("remove selected node profile");
 
         let state = tmp.path().join("state");
@@ -6395,7 +6400,7 @@ mod tests {
     fn parse_manifest_fails_when_missing() {
         let tmp = tempfile::tempdir().unwrap();
         let bundle = tmp.path().join("no-manifest");
-        fs::create_dir_all(bundle.join(".ai")).unwrap();
+        fs::create_dir_all(bundle.join(".ryeos")).unwrap();
         let error = parse_manifest(&bundle, "no-manifest").unwrap_err();
         assert!(error.to_string().contains("required generated"));
     }
@@ -6404,8 +6409,8 @@ mod tests {
     fn parse_manifest_rejects_invalid_yaml() {
         let tmp = tempfile::tempdir().unwrap();
         let bundle = tmp.path().join("bad-manifest");
-        fs::create_dir_all(bundle.join(".ai")).unwrap();
-        fs::write(bundle.join(".ai/manifest.yaml"), "not: [valid\nyaml").unwrap();
+        fs::create_dir_all(bundle.join(".ryeos")).unwrap();
+        fs::write(bundle.join(".ryeos/manifest.yaml"), "not: [valid\nyaml").unwrap();
         assert!(parse_manifest(&bundle, "bad-manifest").is_err());
     }
 
@@ -6428,9 +6433,9 @@ mod tests {
 
         // Create a bundle that requires "magic" kind — nothing provides it
         let needy = tmp.path().join("needy");
-        fs::create_dir_all(needy.join(".ai")).unwrap();
+        fs::create_dir_all(needy.join(".ryeos")).unwrap();
         fs::write(
-            needy.join(".ai/manifest.source.yaml"),
+            needy.join(".ryeos/manifest.source.yaml"),
             "name: needy\nversion: '1.0'\nrequires_kinds:\n  - magic\n",
         )
         .unwrap();
@@ -6454,7 +6459,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         // No generated manifest: dependency validation must fail closed.
         let bare = tmp.path().join("bare");
-        fs::create_dir_all(bare.join(".ai")).unwrap();
+        fs::create_dir_all(bare.join(".ryeos")).unwrap();
 
         let bundles = vec![("bare".to_string(), bare)];
         let error = validate_manifest_dependencies(&bundles).unwrap_err();
@@ -6466,14 +6471,14 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         // Bundle provides and requires the same kind — self-sufficient
         let selfish = tmp.path().join("selfish");
-        fs::create_dir_all(selfish.join(".ai/node/engine/kinds/foo")).unwrap();
+        fs::create_dir_all(selfish.join(".ryeos/node/engine/kinds/foo")).unwrap();
         fs::write(
-            selfish.join(".ai/node/engine/kinds/foo/foo.kind-schema.yaml"),
+            selfish.join(".ryeos/node/engine/kinds/foo/foo.kind-schema.yaml"),
             "kind: config\ndirectory: foo\nextensions: []\n",
         )
         .unwrap();
         fs::write(
-            selfish.join(".ai/manifest.source.yaml"),
+            selfish.join(".ryeos/manifest.source.yaml"),
             "name: selfish\nversion: '1.0'\nrequires_kinds:\n  - foo\n",
         )
         .unwrap();
@@ -6492,14 +6497,14 @@ mod tests {
 
         // Provider bundle — has a kind schema for "alpha"
         let provider = tmp.path().join("provider");
-        fs::create_dir_all(provider.join(".ai/node/engine/kinds/alpha")).unwrap();
+        fs::create_dir_all(provider.join(".ryeos/node/engine/kinds/alpha")).unwrap();
         fs::write(
-            provider.join(".ai/node/engine/kinds/alpha/alpha.kind-schema.yaml"),
+            provider.join(".ryeos/node/engine/kinds/alpha/alpha.kind-schema.yaml"),
             "kind: config\ndirectory: alpha\nextensions: []\n",
         )
         .unwrap();
         fs::write(
-            provider.join(".ai/manifest.source.yaml"),
+            provider.join(".ryeos/manifest.source.yaml"),
             "name: provider\nversion: '1.0'\nrequires_kinds: []\n",
         )
         .unwrap();
@@ -6507,9 +6512,9 @@ mod tests {
 
         // Consumer bundle
         let consumer = tmp.path().join("consumer");
-        fs::create_dir_all(consumer.join(".ai")).unwrap();
+        fs::create_dir_all(consumer.join(".ryeos")).unwrap();
         fs::write(
-            consumer.join(".ai/manifest.source.yaml"),
+            consumer.join(".ryeos/manifest.source.yaml"),
             "name: consumer\nversion: '1.0'\nrequires_kinds:\n  - alpha\n",
         )
         .unwrap();
@@ -6531,9 +6536,9 @@ mod tests {
     fn manifest_name_must_match_bundle_directory() {
         let tmp = tempfile::tempdir().unwrap();
         let bundle = tmp.path().join("real-name");
-        fs::create_dir_all(bundle.join(".ai")).unwrap();
+        fs::create_dir_all(bundle.join(".ryeos")).unwrap();
         fs::write(
-            bundle.join(".ai/manifest.yaml"),
+            bundle.join(".ryeos/manifest.yaml"),
             "name: wrong-name\nversion: '1.0'\nprovides_kinds: []\nrequires_kinds: []\n",
         )
         .unwrap();
@@ -6577,14 +6582,14 @@ typo_field: oops
         let source = tmp.path().join("source");
         copy_source_seed(&source);
         let needy = source.join("needy");
-        fs::create_dir_all(needy.join(".ai")).unwrap();
+        fs::create_dir_all(needy.join(".ryeos")).unwrap();
         // Need a PUBLISHER_TRUST.toml for the bundle (copy from dev keys)
         let dev_trust = workspace_root().join(".dev-keys/PUBLISHER_DEV_TRUST.toml");
         if dev_trust.exists() {
             fs::copy(&dev_trust, needy.join("PUBLISHER_TRUST.toml")).unwrap();
         }
         fs::write(
-            needy.join(".ai/manifest.source.yaml"),
+            needy.join(".ryeos/manifest.source.yaml"),
             "name: needy\nversion: '1.0'\nrequires_kinds:\n  - nonexistent-kind\n",
         )
         .unwrap();
@@ -6624,7 +6629,7 @@ typo_field: oops
         );
 
         // Critical: no bundles should be installed (non-mutating failure)
-        let bundles_dir = state.join(".ai/bundles");
+        let bundles_dir = state.join(".ryeos/bundles");
         if bundles_dir.exists() {
             let installed: Vec<_> = fs::read_dir(&bundles_dir)
                 .unwrap()
@@ -6641,7 +6646,7 @@ typo_field: oops
         }
 
         // No registrations written
-        let regs_dir = state.join(".ai/node/bundles");
+        let regs_dir = state.join(".ryeos/node/bundles");
         if regs_dir.exists() {
             let regs: Vec<_> = fs::read_dir(&regs_dir)
                 .unwrap()
@@ -6669,7 +6674,7 @@ typo_field: oops
 
     #[test]
     fn derive_provides_kinds_scans_core_schemas() {
-        let ai_dir = workspace_root().join("bundles/core/.ai");
+        let ai_dir = workspace_root().join("bundles/core/.ryeos");
         let kinds = derive_provides_kinds(&ai_dir).expect("derive core provides_kinds");
         assert!(
             kinds.contains(&"config".to_string()),
@@ -6701,7 +6706,7 @@ typo_field: oops
             ("graph", "graph"),
             ("knowledge", "knowledge"),
         ] {
-            let ai_dir = workspace_root().join("bundles").join(bundle).join(".ai");
+            let ai_dir = workspace_root().join("bundles").join(bundle).join(".ryeos");
             let kinds = derive_provides_kinds(&ai_dir)
                 .unwrap_or_else(|error| panic!("derive {bundle} provides_kinds: {error}"));
             assert_eq!(
@@ -6723,7 +6728,7 @@ typo_field: oops
     fn materialize_manifest_derives_provides_from_schemas() {
         let tmp = tempfile::tempdir().unwrap();
         let bundle = tmp.path().join("test-bundle");
-        let ai_dir = bundle.join(".ai");
+        let ai_dir = bundle.join(".ryeos");
         fs::create_dir_all(ai_dir.join("node/engine/kinds/mykind")).unwrap();
         fs::write(
             ai_dir.join("node/engine/kinds/mykind/mykind.kind-schema.yaml"),
@@ -6756,14 +6761,14 @@ typo_field: oops
     fn parse_manifest_rejects_source_only_bundle() {
         let tmp = tempfile::tempdir().unwrap();
         let bundle = tmp.path().join("dev-bundle");
-        let ai_dir = bundle.join(".ai");
+        let ai_dir = bundle.join(".ryeos");
         fs::create_dir_all(ai_dir.join("node/engine/kinds/custom")).unwrap();
         fs::write(
             ai_dir.join("node/engine/kinds/custom/custom.kind-schema.yaml"),
             "kind: config\ndirectory: custom\nextensions: []\n",
         )
         .unwrap();
-        // No .ai/manifest.yaml (not published), only source
+        // No .ryeos/manifest.yaml (not published), only source
         fs::write(
             ai_dir.join("manifest.source.yaml"),
             "name: dev-bundle\nversion: '0.1'\ndescription: 'dev test'\nrequires_kinds: []\n",
@@ -6778,7 +6783,7 @@ typo_field: oops
     fn parse_manifest_reads_generated_and_ignores_source() {
         let tmp = tempfile::tempdir().unwrap();
         let bundle = tmp.path().join("pub-bundle");
-        let ai_dir = bundle.join(".ai");
+        let ai_dir = bundle.join(".ryeos");
         fs::create_dir_all(&ai_dir).unwrap();
         // Generated manifest (simulates publish output — not signed here, just the body)
         fs::write(

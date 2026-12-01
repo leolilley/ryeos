@@ -554,7 +554,7 @@ mod tests {
     fn member_profile_policies() -> std::collections::BTreeMap<String, Value> {
         let raw = std::fs::read_to_string(
             ryeos_engine::test_support::workspace_root()
-                .join("bundles/.ai/node/init/profiles/member.yaml"),
+                .join("bundles/.ryeos/node/init/profiles/member.yaml"),
         )
         .unwrap();
         let profile: crate::node_policy::generation::NodeInitProfile =
@@ -595,7 +595,7 @@ mod tests {
     fn the_hosted_node_profile_refuses_a_membership_class() {
         let raw = std::fs::read_to_string(
             ryeos_engine::test_support::workspace_root()
-                .join("bundles/.ai/node/init/profiles/hosted-node.yaml"),
+                .join("bundles/.ryeos/node/init/profiles/hosted-node.yaml"),
         )
         .unwrap();
         let profile: crate::node_policy::generation::NodeInitProfile =

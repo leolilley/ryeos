@@ -3,7 +3,7 @@
 //! A project is identified by the principal that owns it and a name:
 //! `pid:v1:<64 lowercase hex>/<name>`. The owner is a principal id, never a
 //! key fingerprint (see [`crate::principal_id`]). The name comes from the
-//! project's `.ai/manifest.yaml` `name:`; that is a claim, never
+//! project's `.ryeos/manifest.yaml` `name:`; that is a claim, never
 //! trust. The owner is never read from the tree: it is the principal the
 //! node's resolver says the authenticated launcher of a registered live
 //! checkout speaks for, or the principal whose head key a pushed head was
@@ -21,7 +21,7 @@ use crate::principal_id::PrincipalId;
 
 /// Relative path of the file whose `name:` is a project's name: the
 /// project's own manifest.
-pub const PROJECT_DECLARATION_PATH: &str = ".ai/manifest.yaml";
+pub const PROJECT_DECLARATION_PATH: &str = ".ryeos/manifest.yaml";
 
 /// Upper bound on a manifest read for its name.
 pub const MAX_PROJECT_DECLARATION_BYTES: u64 = 64 * 1024;
@@ -385,7 +385,7 @@ impl ProjectHeadKey {
 }
 
 /// The project name a tree claims: the top-level `name:` of its
-/// `.ai/manifest.yaml`, the same name its items are namespaced under. It is
+/// `.ryeos/manifest.yaml`, the same name its items are namespaced under. It is
 /// an unverified claim: the manifest's signature is not checked here, and a
 /// signature would not be bound to a location anyway, so a copied tree would
 /// carry a valid one. Trust comes from a checkout registration or a head
@@ -620,7 +620,7 @@ mod tests {
         let pinned = lillux::PinnedDirectory::open(root.path()).unwrap().unwrap();
         assert_eq!(ProjectDeclaration::read(&pinned).unwrap(), None);
 
-        std::fs::create_dir(root.path().join(".ai")).unwrap();
+        std::fs::create_dir(root.path().join(".ryeos")).unwrap();
         assert_eq!(ProjectDeclaration::read(&pinned).unwrap(), None);
 
         std::fs::write(root.path().join(PROJECT_DECLARATION_PATH), "name: demo\n").unwrap();
@@ -632,7 +632,7 @@ mod tests {
         std::fs::write(elsewhere.path().join("manifest.yaml"), "name: other\n").unwrap();
         std::fs::remove_file(root.path().join(PROJECT_DECLARATION_PATH)).unwrap();
         let target = elsewhere.path().join("manifest.yaml");
-        lillux::PinnedDirectory::open(&root.path().join(".ai"))
+        lillux::PinnedDirectory::open(&root.path().join(".ryeos"))
             .unwrap()
             .unwrap()
             .create_symlink(

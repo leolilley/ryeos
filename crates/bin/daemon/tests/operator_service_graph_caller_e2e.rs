@@ -55,7 +55,7 @@ fn second_key() -> SigningKey {
 
 /// A graph whose one step calls `service:remote/descriptor`.
 fn plant_probe_graph(project_dir: &Path, signer: &SigningKey) -> anyhow::Result<()> {
-    let graphs_dir = project_dir.join(".ai/graphs");
+    let graphs_dir = project_dir.join(".ryeos/graphs");
     std::fs::create_dir_all(&graphs_dir)?;
     let body = format!(
         r#"category: test

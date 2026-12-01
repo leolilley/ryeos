@@ -73,7 +73,7 @@ const CHILD_SENTINEL: &str = "child-sentinel-9f3a2b";
 /// actually consumed the child's result on resume, not merely advanced past the
 /// follow node.
 fn plant_child_graph(project_dir: &Path, signer: &SigningKey) -> anyhow::Result<()> {
-    let graphs_dir = project_dir.join(".ai/graphs");
+    let graphs_dir = project_dir.join(".ryeos/graphs");
     std::fs::create_dir_all(&graphs_dir)?;
     // `output:` sets GraphResult.result — the child's terminal envelope `result`.
     let body = r#"category: test
@@ -101,7 +101,7 @@ config:
 /// `requires.capabilities.declared` grants execute authority over the child so
 /// the follow admission passes. `mark` runs only AFTER the follow node resumes.
 fn plant_parent_follow_graph(project_dir: &Path, signer: &SigningKey) -> anyhow::Result<()> {
-    let graphs_dir = project_dir.join(".ai/graphs");
+    let graphs_dir = project_dir.join(".ryeos/graphs");
     std::fs::create_dir_all(&graphs_dir)?;
     // `fetch` consumes the child result on resume and assigns the child's value
     // from the graph child's authored return (`result.child_ran`). Graph follow
@@ -149,7 +149,7 @@ config:
 /// A project-writing tool used to prove that a pinned COW generation may move
 /// before the graph reaches its first follow boundary.
 fn plant_project_mutating_tool(project_dir: &Path, signer: &SigningKey) -> anyhow::Result<()> {
-    let tool_dir = project_dir.join(".ai/tools/mutate");
+    let tool_dir = project_dir.join(".ryeos/tools/mutate");
     std::fs::create_dir_all(&tool_dir)?;
     let body = r#"# ryeos-tool:
 #   category: mutate
@@ -182,7 +182,7 @@ fn plant_mutating_parent_follow_graph(
     project_dir: &Path,
     signer: &SigningKey,
 ) -> anyhow::Result<()> {
-    let graphs_dir = project_dir.join(".ai/graphs");
+    let graphs_dir = project_dir.join(".ryeos/graphs");
     std::fs::create_dir_all(&graphs_dir)?;
     let body = r#"category: test
 version: "1.0.0"
@@ -677,7 +677,7 @@ async fn pinned_graph_follow_preserves_authority_after_an_ordinary_project_write
 /// (the follow child declares no caps), so the dispatch is denied and the child
 /// terminates with a failure envelope.
 fn plant_failing_child_graph(project_dir: &Path, signer: &SigningKey) -> anyhow::Result<()> {
-    let graphs_dir = project_dir.join(".ai/graphs");
+    let graphs_dir = project_dir.join(".ryeos/graphs");
     std::fs::create_dir_all(&graphs_dir)?;
     let body = r#"category: test
 version: "1.0.0"
@@ -703,7 +703,7 @@ config:
 /// A PARENT following the failing child with an `on_error` branch: the child's
 /// failure must route the resumed parent to `recover`, NOT the success `unreached`.
 fn plant_parent_on_error_graph(project_dir: &Path, signer: &SigningKey) -> anyhow::Result<()> {
-    let graphs_dir = project_dir.join(".ai/graphs");
+    let graphs_dir = project_dir.join(".ryeos/graphs");
     std::fs::create_dir_all(&graphs_dir)?;
     let body = r#"category: test
 version: "1.0.0"
@@ -841,7 +841,7 @@ async fn graph_follow_child_failure_routes_parent_on_error() {
 // ══ #25 daemon e2e: two sequential follow nodes ════════════════════════════════
 
 fn plant_seq_child_a(project_dir: &Path, signer: &SigningKey) -> anyhow::Result<()> {
-    let graphs_dir = project_dir.join(".ai/graphs");
+    let graphs_dir = project_dir.join(".ryeos/graphs");
     std::fs::create_dir_all(&graphs_dir)?;
     let body = r#"category: test
 version: "1.0.0"
@@ -863,7 +863,7 @@ config:
 }
 
 fn plant_seq_directive_child_b(project_dir: &Path, signer: &SigningKey) -> anyhow::Result<()> {
-    let directives_dir = project_dir.join(".ai/directives");
+    let directives_dir = project_dir.join(".ryeos/directives");
     std::fs::create_dir_all(&directives_dir)?;
     let body = r#"---
 name: child_b
@@ -883,7 +883,7 @@ Reply with a short acknowledgement.
 
 /// fetch1 (follow child_a) → fetch2 (follow child_b) → done.
 fn plant_parent_sequential_graph(project_dir: &Path, signer: &SigningKey) -> anyhow::Result<()> {
-    let graphs_dir = project_dir.join(".ai/graphs");
+    let graphs_dir = project_dir.join(".ryeos/graphs");
     std::fs::create_dir_all(&graphs_dir)?;
     let body = r#"category: test
 version: "1.0.0"
@@ -1090,7 +1090,7 @@ fn plant_mock_provider(
     mock_base_url: &str,
     signer: &SigningKey,
 ) -> anyhow::Result<()> {
-    let dir = root.join(".ai/config/ryeos-runtime/model-providers");
+    let dir = root.join(".ryeos/config/ryeos-runtime/model-providers");
     std::fs::create_dir_all(&dir)?;
     let body = format!(
         r#"family: chat_completions
@@ -1124,7 +1124,7 @@ pricing:
 
 /// Map the `general` tier to the mock provider.
 fn plant_model_routing(root: &Path, signer: &SigningKey) -> anyhow::Result<()> {
-    let dir = root.join(".ai/config/ryeos-runtime");
+    let dir = root.join(".ryeos/config/ryeos-runtime");
     std::fs::create_dir_all(&dir)?;
     let body = r#"tiers:
   general:
@@ -1140,7 +1140,7 @@ fn plant_model_routing(root: &Path, signer: &SigningKey) -> anyhow::Result<()> {
 /// A cost-bearing follow CHILD: a directive that calls the (mock) LLM, incurring
 /// 10 input / 5 output tokens.
 fn plant_cost_directive_child(project_dir: &Path, signer: &SigningKey) -> anyhow::Result<()> {
-    let dir = project_dir.join(".ai/directives");
+    let dir = project_dir.join(".ryeos/directives");
     std::fs::create_dir_all(&dir)?;
     let body = r#"---
 name: costchild
@@ -1158,7 +1158,7 @@ Say hello.
 
 /// A PARENT graph that follows the cost-bearing directive child.
 fn plant_parent_cost_graph(project_dir: &Path, signer: &SigningKey) -> anyhow::Result<()> {
-    let graphs_dir = project_dir.join(".ai/graphs");
+    let graphs_dir = project_dir.join(".ryeos/graphs");
     std::fs::create_dir_all(&graphs_dir)?;
     let body = r#"category: test
 version: "1.0.0"
@@ -1379,7 +1379,7 @@ async fn graph_follow_live_input_records_service_under_the_callers_exact_project
     plant_parent_cost_graph(project.path(), &fixture.publisher).expect("plant parent graph");
     let project_path = project.path().to_str().expect("utf-8 project path");
     let input_project = tempfile::tempdir().expect("operator input project tempdir");
-    std::fs::create_dir(input_project.path().join(".ai"))
+    std::fs::create_dir(input_project.path().join(".ryeos"))
         .expect("create operator input project descriptor root");
     let input_project_root = input_project
         .path()

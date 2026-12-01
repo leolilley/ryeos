@@ -1,11 +1,11 @@
 post_install() {
-    if [[ ! -d /usr/share/ryeos/.ai ]]; then
-        echo "ERROR: /usr/share/ryeos/.ai missing — signed source-root data unavailable" >&2
+    if [[ ! -d /usr/share/ryeos/.ryeos ]]; then
+        echo "ERROR: /usr/share/ryeos/.ryeos missing — signed source-root data unavailable" >&2
         return 1
     fi
     for bundle_path in /usr/share/ryeos/*/; do
-        if [[ ! -d "$bundle_path/.ai" ]]; then
-            echo "ERROR: $bundle_path/.ai missing — bundle structure incorrect" >&2
+        if [[ ! -d "$bundle_path/.ryeos" ]]; then
+            echo "ERROR: $bundle_path/.ryeos missing — bundle structure incorrect" >&2
             return 1
         fi
     done

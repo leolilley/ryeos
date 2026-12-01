@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Record or compare a node's complete native artifact set.
 
-Reads Core's `.ai/bin/**` binaries with their `*.item_source.json` sidecars,
+Reads Core's `.ryeos/bin/**` binaries with their `*.item_source.json` sidecars,
 the Core bundle manifests, the explicitly named daemon/CLI/handler binaries and
 optionally one Python interpreter (resolved executable hash plus version).
 Emits one canonical JSON record whose `digest` is the sha256 over the record
@@ -67,9 +67,9 @@ def core_root(root):
         real_dir(root / "bundles", "bundles")
         real_dir(nested, "bundles/core")
         return nested
-    if os.path.lexists(root / ".ai"):
+    if os.path.lexists(root / ".ryeos"):
         return root
-    fail("root holds neither bundles/core nor .ai")
+    fail("root holds neither bundles/core nor .ryeos")
 
 
 def normalized_manifest_hash(path):
@@ -121,8 +121,8 @@ def interpreter_record(path):
 
 def build_record(root, binaries=(), interpreter=None):
     core = core_root(root)
-    ai = core / ".ai"
-    real_dir(ai, ".ai")
+    ai = core / ".ryeos"
+    real_dir(ai, ".ryeos")
     manifests = {}
     for name in MANIFESTS:
         path = ai / name
@@ -133,7 +133,7 @@ def build_record(root, binaries=(), interpreter=None):
         fail("manifest.yaml is missing")
 
     bin_dir = ai / "bin"
-    real_dir(bin_dir, ".ai/bin")
+    real_dir(bin_dir, ".ryeos/bin")
     names = walk_bin(bin_dir)
     sidecars = {n for n in names if n.endswith(SIDECAR)}
     payloads = {n for n in names if n not in sidecars}
