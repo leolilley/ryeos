@@ -17,14 +17,12 @@ body:
     frame_detail: "200 at most · sorted by watch"
 sources:
   default:
-    ref: service:ui/ryeos-ui/threads/list
+    ref: service:threads/list
     params:
-      project: current
-      project_path: "@session:project_root"
       limit: 200
       sort: watch
     requires_project: true
-    collection: threads
+    collection: rows
     coverage: coverage
 projections:
   columns:
@@ -65,7 +63,7 @@ projections:
       labels:
         yesterday: yesterday
   expand:
-    fields: [thread_id, chain_root_id, project.name, project.path, item_ref, requested_by, created_at]
+    fields: [thread_id, chain_root_id, project.name, project.identity, item_ref, requested_by, created_at]
   tone:
     field: status
     map:

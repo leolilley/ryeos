@@ -28,7 +28,7 @@ affordances:
 sections:
   - title: Threads
     source_channel: threads
-    collection: threads
+    collection: rows
     projection:
       primary: item_ref
       meta: status

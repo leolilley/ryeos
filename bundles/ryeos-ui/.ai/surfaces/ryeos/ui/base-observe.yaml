@@ -16,6 +16,7 @@ capabilities:
     - ryeos.execute.service.node/status
     - ryeos.execute.service.projects/list
     - ryeos.execute.service.scheduler/list
+    - ryeos.execute.service.threads/list
     - ryeos.execute.service.worker-executions/approvals
     - ryeos.execute.service.ui/ryeos-ui/config/get
     - ryeos.execute.service.ui/ryeos-ui/coverage/wording
@@ -31,7 +32,6 @@ capabilities:
     - ryeos.execute.service.ui/ryeos-ui/remotes/list
     - ryeos.execute.service.ui/ryeos-ui/thread/inspect
     - ryeos.execute.service.ui/ryeos-ui/thread/tree
-    - ryeos.execute.service.ui/ryeos-ui/threads/list
     - ryeos.execute.service.ui/ryeos-ui/timeline/raw
     - ryeos.execute.service.ui/ryeos-ui/timeline/thread
     - ryeos.execute.service.ui/ryeos-ui/work/approval-history

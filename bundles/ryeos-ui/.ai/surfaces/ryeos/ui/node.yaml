@@ -14,7 +14,7 @@ capabilities:
     - ryeos.execute.service.bundle/list
     - ryeos.execute.service.projects/list
     - ryeos.execute.service.commands/list
-    - ryeos.execute.service.ui/ryeos-ui/threads/list
+    - ryeos.execute.service.threads/list
     - ryeos.execute.service.ui/ryeos-ui/thread/inspect
     - ryeos.execute.service.ui/ryeos-ui/thread/tree
     - ryeos.execute.service.ui/ryeos-ui/node/activity

@@ -15,7 +15,7 @@ input:
   # the thread handle. One source for now (threads); extensible to items/files.
   mentions:
     ref: service:threads/list
-    collection: threads
+    collection: rows
     reference: thread_id
     label: item_ref
   command_submit: command_dispatch

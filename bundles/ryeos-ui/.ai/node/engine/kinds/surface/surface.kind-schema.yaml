@@ -18,6 +18,9 @@ thread_profile:
   supports_continuation: false
   supports_operator_followup: false
   retirement_fence: true
+  # A seat is read by its exact id, never listed beside the threads it
+  # presents.
+  listing: exact_id_only
 
 formats:
   - extensions: [".yaml", ".yml"]
