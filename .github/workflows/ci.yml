@@ -704,6 +704,11 @@ jobs:
       - name: Check Rune JS snippets match the declared list
         run: python3 -I .ryeos/tools/ryeos/development/browser-assets-production/lib/check-rune-snippets.py
 
+      # The packaged bridge sets link targets in the page's mirror: drive the real
+      # `syncA11y` with hostile targets and fail on any that is set or followed.
+      - name: Check the Rune bridge refuses hostile link targets
+        run: python3 -I .ryeos/tools/ryeos/development/browser-assets-production/lib/check-bridge-links.py
+
   secrets:
     name: Secret scan
     needs: [reuse]
