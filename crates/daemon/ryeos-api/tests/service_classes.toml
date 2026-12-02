@@ -336,7 +336,6 @@ handler_fns = ["handle"]
 gate_in = ["crates/daemon/ryeos-app/src/operator_external_content.rs::release"]
 
 [services."external-content/release-qualification-acceptance"]
-class = "operator_only"
 handler_fns = ["handle"]
 
 [services."external-content/run-product-qualification-worker"]
