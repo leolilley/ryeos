@@ -538,9 +538,36 @@ pub fn effective_external_content_declarations(
         .get(EXTERNAL_REALIZATIONS_DERIVED_KEY)
     {
         let realized = crate::external_realization::RealizedExternalContentSet::from_value(value)?;
-        if realized.iter().len() != declarations.len()
+        // A runtime's standing slot is realized beside the root's own
+        // declarations. The root may not declare an id any standing slot of
+        // this launch uses; that is refused before any entry is matched, so a
+        // root declaration can never be taken for the runtime's.
+        let standing = standing_runtime_realizations(resolution)?;
+        if let Some(standing) = &standing
+            && let Some(declaration) = declarations
+                .iter()
+                .find(|declaration| standing.iter().any(|(_, slot, _)| slot == declaration.id))
+        {
+            return Err(anyhow::Error::new(
+                crate::error::EngineError::RealizationIdDeclaredTwice {
+                    id: declaration.id.clone(),
+                },
+            ));
+        }
+        // Only an entry that matches a pinned standing slot of this launch
+        // exactly is set aside; any other entry, including one that merely
+        // looks runtime-owned, counts against the root's declarations.
+        let root_entries: Vec<_> = realized
+            .iter()
+            .filter(|entry| {
+                !standing
+                    .as_ref()
+                    .is_some_and(|standing| realized_entry_is_standing_slot(standing, entry))
+            })
+            .collect();
+        if root_entries.len() != declarations.len()
             || declarations.iter().any(|declaration| {
-                !realized.iter().any(|entry| {
+                !root_entries.iter().any(|entry| {
                     entry.id == declaration.id
                         && entry.kind == declaration.kind
                         && entry.mode == declaration.mode
@@ -649,6 +676,57 @@ pub fn standing_runtime_realizations(
         .get(EXTERNAL_RUNTIME_STANDING_REALIZATIONS_DERIVED_KEY)
         .map(StandingRuntimeRealizations::from_value)
         .transpose()
+}
+
+/// The declaration a pinned standing slot realizes. It is built from the
+/// launch's own record, so its digest is the record's manifest hash and no
+/// other. A host slot has none.
+pub fn standing_slot_declaration(
+    slot_id: &str,
+    source: &StandingRuntimeSource,
+) -> Option<ExternalContentDeclaration> {
+    let StandingRuntimeSource::Pinned {
+        manifest_hash,
+        kind,
+        mount_root,
+        mount,
+        ..
+    } = source
+    else {
+        return None;
+    };
+    Some(ExternalContentDeclaration {
+        id: slot_id.to_owned(),
+        kind: *kind,
+        mode: ExternalContentMode::Pinned,
+        locator: None,
+        bundle_binary: None,
+        digest: Some(manifest_hash.clone()),
+        exclude: Vec::new(),
+        metadata_hint: None,
+        qualification_allowance: None,
+        mount_root: *mount_root,
+        mount: mount.clone(),
+    })
+}
+
+/// Whether a realized entry is exactly the realization of a pinned standing
+/// slot: same id, manifest hash, kind, mount root and mount, pinned. A match
+/// on fewer of these is not a match.
+pub fn realized_entry_is_standing_slot(
+    standing: &StandingRuntimeRealizations,
+    entry: &crate::external_realization::RealizedExternalContent,
+) -> bool {
+    standing.iter().any(|(_, slot_id, record)| {
+        slot_id == entry.id
+            && standing_slot_declaration(slot_id, &record.source).is_some_and(|declaration| {
+                entry.mode == ExternalContentMode::Pinned
+                    && declaration.digest.as_deref() == Some(entry.manifest_hash.as_str())
+                    && declaration.kind == entry.kind
+                    && declaration.mount_root == entry.mount_root
+                    && declaration.mount == entry.mount
+            })
+    })
 }
 
 /// Install the standing record before the effective definition digest is
@@ -1348,6 +1426,7 @@ mod tests {
                 qualification_hash: "3".repeat(64),
                 product_witness_hash: "4".repeat(64),
                 entry_digest: "5".repeat(64),
+                generation_digest: "6".repeat(64),
                 kind: ExternalContentKind::Tree,
                 mount_root: ExternalContentMountRoot::ExecutionRuntime,
                 mount: "python".to_owned(),
@@ -1511,6 +1590,132 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    fn standing_pinned(slot_manifest: &str) -> StandingRuntimeRealizations {
+        StandingRuntimeRealizations::new(BTreeMap::from([(
+            standing_realization_key("tool:test/runtime", "python"),
+            StandingRuntimeRealization {
+                source: StandingRuntimeSource::Pinned {
+                    acceptance_hash: "1".repeat(64),
+                    manifest_hash: slot_manifest.to_owned(),
+                    qualification_hash: "3".repeat(64),
+                    product_witness_hash: "4".repeat(64),
+                    entry_digest: "5".repeat(64),
+                    generation_digest: "6".repeat(64),
+                    kind: ExternalContentKind::Tree,
+                    mount_root: ExternalContentMountRoot::ExecutionRuntime,
+                    mount: "python".to_owned(),
+                },
+            },
+        )]))
+        .unwrap()
+    }
+
+    fn standing_entry(manifest: &str) -> serde_json::Value {
+        serde_json::json!({
+            "id":"python","kind":"tree","mode":"pinned","manifest_hash":manifest,
+            "entry_count":1,"total_bytes":1,
+            "mount_root":"execution_runtime","mount":"python"
+        })
+    }
+
+    #[test]
+    fn only_an_exact_standing_match_is_set_aside_from_the_root_count() {
+        let contract = contract(&[], 2);
+        let manifest = "a".repeat(64);
+        let mut resolution = product_resolution();
+        insert_standing_runtime_realizations(&mut resolution, standing_pinned(&manifest)).unwrap();
+        let selection = product_selection(&resolution);
+        insert_resolved_product_selections(
+            &mut resolution,
+            product_selections(selection),
+            &contract,
+        )
+        .unwrap();
+        let root_entry = serde_json::json!({
+            "id":"runtime","kind":"tree","mode":"pinned","manifest_hash":"6".repeat(64),
+            "entry_count":1,"total_bytes":1,"mount_root":"project","mount":"environment/runtime"
+        });
+        let check = |entries: Vec<serde_json::Value>| {
+            let mut candidate = resolution.clone();
+            candidate.composed.derived.insert(
+                EXTERNAL_REALIZATIONS_DERIVED_KEY.to_owned(),
+                serde_json::Value::Array(entries),
+            );
+            effective_external_content_declarations(
+                &candidate,
+                Some(&contract),
+                DeclaringAuthority::Project,
+            )
+        };
+
+        // The root's entry plus the exact standing entry is the whole set.
+        check(vec![standing_entry(&manifest), root_entry.clone()]).unwrap();
+
+        // An extra entry that merely looks runtime-owned is counted.
+        let mut extra = standing_entry(&manifest);
+        extra["id"] = serde_json::json!("python-extra");
+        extra["mount"] = serde_json::json!("python-extra");
+        assert!(check(vec![standing_entry(&manifest), extra, root_entry.clone()]).is_err());
+        // An unrelated untagged extra is counted.
+        let mut unrelated = standing_entry(&"b".repeat(64));
+        unrelated["id"] = serde_json::json!("zextra");
+        unrelated["mount"] = serde_json::json!("zextra");
+        assert!(check(vec![root_entry.clone(), unrelated]).is_err());
+        // Each field of the exact match matters.
+        assert!(check(vec![standing_entry(&"b".repeat(64)), root_entry.clone()]).is_err());
+        let mut moved = standing_entry(&manifest);
+        moved["mount"] = serde_json::json!("elsewhere");
+        assert!(check(vec![moved, root_entry.clone()]).is_err());
+        let mut rooted = standing_entry(&manifest);
+        rooted["mount_root"] = serde_json::json!("project");
+        assert!(check(vec![rooted, root_entry.clone()]).is_err());
+        let mut captured = standing_entry(&manifest);
+        captured["mode"] = serde_json::json!("captured");
+        assert!(check(vec![captured, root_entry.clone()]).is_err());
+        // The standing entry does not stand in for a missing root entry.
+        assert!(check(vec![standing_entry(&manifest)]).is_err());
+    }
+
+    #[test]
+    fn a_root_declaring_a_standing_slot_id_is_refused_before_matching() {
+        let contract = contract(&[], 2);
+        let mut resolution = product_resolution();
+        // The root's own product slot is `runtime`; a standing slot of the
+        // same id is a second owner for it.
+        let record = StandingRuntimeRealizations::new(BTreeMap::from([(
+            standing_realization_key("tool:test/runtime", "runtime"),
+            StandingRuntimeRealization {
+                source: StandingRuntimeSource::Host,
+            },
+        )]))
+        .unwrap();
+        insert_standing_runtime_realizations(&mut resolution, record).unwrap();
+        let selection = product_selection(&resolution);
+        insert_resolved_product_selections(
+            &mut resolution,
+            product_selections(selection),
+            &contract,
+        )
+        .unwrap();
+        resolution.composed.derived.insert(
+            EXTERNAL_REALIZATIONS_DERIVED_KEY.to_owned(),
+            serde_json::json!([{
+                "id":"runtime","kind":"tree","mode":"pinned","manifest_hash":"6".repeat(64),
+                "entry_count":1,"total_bytes":1,"mount_root":"project","mount":"environment/runtime"
+            }]),
+        );
+        let error = effective_external_content_declarations(
+            &resolution,
+            Some(&contract),
+            DeclaringAuthority::Project,
+        )
+        .unwrap_err();
+        assert!(matches!(
+            error.downcast_ref::<crate::error::EngineError>(),
+            Some(crate::error::EngineError::RealizationIdDeclaredTwice { .. })
+        ));
     }
 
     #[test]

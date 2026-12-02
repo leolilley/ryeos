@@ -156,3 +156,83 @@ fn every_function_admitting_root_selections_also_admits_the_standing_runtime_pro
         );
     }
 }
+
+/// The standing record is realized inside the one admission every fresh
+/// launch reaches next, because the realized set cannot exist before the
+/// product selections are committed. This guard pins, by function name, that
+/// each fresh caller reaches that admission and that the admission seals the
+/// standing slots through the same seal functions, and that a recovering
+/// caller re-proves them.
+const FRESH_REALIZERS: &[(&str, &str, &[&str])] = &[
+    (
+        "crates/engine/ryeos-executor/src/execution/runner.rs",
+        "finalize_direct_effective_program",
+        &["admit_external_realizations_in_publication("],
+    ),
+    (
+        "crates/engine/ryeos-executor/src/execution/effective_program_projection.rs",
+        "capture_and_finalize_fresh_effective_program_once",
+        &["admit_external_realizations("],
+    ),
+    (
+        "crates/engine/ryeos-executor/src/execution/launch.rs",
+        "prepare_managed_launch_authority_in_mode",
+        &["recover_external_realizations("],
+    ),
+];
+
+fn body_of(root: &Path, relative: &str, function: &str) -> String {
+    let text = std::fs::read_to_string(root.join(relative)).expect("source readable");
+    let production = rust_source_text::production_text(relative, &text);
+    function_bodies(&production)
+        .into_iter()
+        .find(|(name, _)| name == function)
+        .unwrap_or_else(|| panic!("{relative}: `{function}` not found"))
+        .1
+}
+
+#[test]
+fn standing_slots_are_sealed_by_the_admission_every_fresh_launch_reaches() {
+    let root = workspace_root();
+    for (relative, function, required) in FRESH_REALIZERS {
+        let body = body_of(&root, relative, function);
+        for call in *required {
+            assert!(
+                body.contains(call),
+                "{relative}: `{function}` no longer calls {call}"
+            );
+        }
+        let standing_at = body
+            .find(STANDING)
+            .unwrap_or_else(|| panic!("{relative}: `{function}` lacks {STANDING}"));
+        let realized_at = body.find(required[0]).expect("checked above");
+        assert!(
+            standing_at < realized_at,
+            "{relative}: `{function}` realizes before the standing products are admitted"
+        );
+    }
+
+    let admission = "crates/daemon/ryeos-app/src/external_content_admission.rs";
+    let entry = body_of(
+        &root,
+        admission,
+        "admit_external_realizations_in_publication",
+    );
+    assert!(
+        entry.contains("standing_slots(") && entry.contains("&standing"),
+        "the realization admission no longer reads the standing slots"
+    );
+    let sealing = body_of(&root, admission, "admit_declarations_in_publication");
+    for needle in [
+        "SealAuthority::StandingProfile(",
+        "seal_pinned_content_realization(",
+        "seal_pinned_large_realization(",
+    ] {
+        assert!(sealing.contains(needle), "the standing loop lost {needle}");
+    }
+    let recovery = body_of(&root, admission, "recover_external_realizations");
+    assert!(
+        recovery.contains("standing_slots("),
+        "recovery no longer checks the standing slots"
+    );
+}

@@ -5684,6 +5684,7 @@ mod tests {
             qualification_hash: "3".repeat(64),
             product_witness_hash: "4".repeat(64),
             entry_digest: "5".repeat(64),
+            generation_digest: "6".repeat(64),
             kind: ExternalContentKind::Tree,
             mount_root: ExternalContentMountRoot::ExecutionRuntime,
             mount: "python".to_owned(),

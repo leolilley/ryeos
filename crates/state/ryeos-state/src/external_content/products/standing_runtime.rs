@@ -37,6 +37,10 @@ pub enum StandingRuntimeSource {
         product_witness_hash: String,
         /// Canonical digest of the applied `runtime_products` entry.
         entry_digest: String,
+        /// Digest of the node policy generation applied at this launch. It is
+        /// the authority the realization of the pinned manifest rests on; the
+        /// generation that accepted the testimony stays in the acceptance.
+        generation_digest: String,
         kind: ExternalContentKind,
         mount_root: ExternalContentMountRoot,
         mount: String,
@@ -114,6 +118,7 @@ impl StandingRuntimeRealizations {
                 qualification_hash,
                 product_witness_hash,
                 entry_digest,
+                generation_digest,
                 mount,
                 ..
             } = &record.source
@@ -124,6 +129,7 @@ impl StandingRuntimeRealizations {
                     qualification_hash,
                     product_witness_hash,
                     entry_digest,
+                    generation_digest,
                 ] {
                     if !lillux::valid_hash(hash) || hash.bytes().any(|b| b.is_ascii_uppercase()) {
                         bail!("standing runtime realization carries a non-canonical hash");
@@ -162,6 +168,7 @@ mod tests {
                 qualification_hash: "c".repeat(64),
                 product_witness_hash: "d".repeat(64),
                 entry_digest: "e".repeat(64),
+                generation_digest: "f".repeat(64),
                 kind: ExternalContentKind::Tree,
                 mount_root: ExternalContentMountRoot::ExecutionRuntime,
                 mount: "python".to_owned(),
@@ -221,6 +228,19 @@ mod tests {
             .source
         {
             *manifest_hash = "not-a-hash".to_owned();
+        }
+        assert!(bad.validate().is_err());
+
+        let mut bad = record();
+        if let StandingRuntimeSource::Pinned {
+            generation_digest, ..
+        } = &mut bad
+            .realizations
+            .get_mut(&standing_realization_key(RUNTIME, "python"))
+            .unwrap()
+            .source
+        {
+            *generation_digest = "F".repeat(64);
         }
         assert!(bad.validate().is_err());
     }

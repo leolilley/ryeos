@@ -240,6 +240,7 @@ pub fn standing_slots_of_declarer(
 pub fn decide_standing_runtime_products(
     slots: &[StandingRuntimeSlot],
     policy: &RuntimeProductsPolicy,
+    generation_digest: &str,
     verify: &mut dyn FnMut(
         &StandingRuntimeSlot,
         &RuntimeProductEntry,
@@ -271,6 +272,7 @@ pub fn decide_standing_runtime_products(
                     entry_digest: ryeos_state::objects::canonical_value_digest(
                         &serde_json::to_value(entry)?,
                     )?,
+                    generation_digest: generation_digest.to_owned(),
                     kind: slot.kind,
                     mount_root: slot.mount_root,
                     mount: slot.mount.clone(),
@@ -346,8 +348,9 @@ pub fn admit_standing_runtime_products(
         None
     } else {
         let policy = state.node_policy.require::<RuntimeProductsPolicy>()?;
+        let generation = state.node_policy.generation_digest();
         let now = lillux::time::iso8601_now();
-        decide_standing_runtime_products(&slots, policy, &mut |slot, entry| {
+        decide_standing_runtime_products(&slots, policy, generation, &mut |slot, entry| {
             super::qualification_testimony::verify_current_profile_runtime_acceptance(
                 state,
                 &slot.runtime_ref,
@@ -1863,6 +1866,8 @@ mod standing_tests {
         }
     }
 
+    const GENERATION: &str = "9999999999999999999999999999999999999999999999999999999999999999";
+
     fn accepted() -> ProfileRuntimeAcceptance {
         ProfileRuntimeAcceptance {
             acceptance_hash: "1".repeat(64),
@@ -1882,7 +1887,7 @@ mod standing_tests {
     #[test]
     fn a_chain_with_no_slot_has_no_record_and_never_asks_the_verifier() {
         let policy = policy(vec![], &[]);
-        let decided = decide_standing_runtime_products(&[], &policy, &mut |_, _| {
+        let decided = decide_standing_runtime_products(&[], &policy, GENERATION, &mut |_, _| {
             panic!("no slot, no verification")
         })
         .unwrap();
@@ -1895,6 +1900,7 @@ mod standing_tests {
         let error = decide_standing_runtime_products(
             &[slot(SCRIPT, "python"), slot(FUNCTION, "python")],
             &policy,
+            GENERATION,
             &mut |_, _| panic!("a host line and an unstated slot verify nothing"),
         )
         .unwrap_err();
@@ -1911,6 +1917,7 @@ mod standing_tests {
         let record = decide_standing_runtime_products(
             &[slot(FUNCTION, "python"), slot(SCRIPT, "python")],
             &policy,
+            GENERATION,
             &mut |slot, entry| {
                 verified.push((slot.runtime_ref.clone(), entry.slot_id.clone()));
                 Ok(accepted())
@@ -1935,6 +1942,7 @@ mod standing_tests {
                 qualification_hash: "3".repeat(64),
                 product_witness_hash: "2".repeat(64),
                 entry_digest: expected_entry_digest,
+                generation_digest: GENERATION.to_owned(),
                 kind: ExternalContentKind::Tree,
                 mount_root: ExternalContentMountRoot::ExecutionRuntime,
                 mount: "python".to_owned(),
@@ -1945,16 +1953,20 @@ mod standing_tests {
     #[test]
     fn a_failed_verification_propagates_typed_and_never_falls_to_host() {
         let policy = policy(vec![entry_value(FUNCTION, "python")], &[]);
-        let error =
-            decide_standing_runtime_products(&[slot(FUNCTION, "python")], &policy, &mut |_, _| {
+        let error = decide_standing_runtime_products(
+            &[slot(FUNCTION, "python")],
+            &policy,
+            GENERATION,
+            &mut |_, _| {
                 Err(
                     super::super::qualification_testimony::profile_acceptance_refused(
                         super::super::qualification_testimony::RUNTIME_PRODUCT_ACCEPTANCE_MISSING,
                         "no acceptance",
                     ),
                 )
-            })
-            .unwrap_err();
+            },
+        )
+        .unwrap_err();
         let refused = super::super::qualification_testimony::ProfileAcceptanceRefused::find(&error)
             .expect("the verifier's typed refusal survives");
         assert_eq!(refused.code(), "runtime_product_acceptance_missing");
@@ -1966,9 +1978,12 @@ mod standing_tests {
         } else {
             policy(vec![entry_value(FUNCTION, "python")], &[])
         };
-        decide_standing_runtime_products(&[slot(FUNCTION, "python")], &policy, &mut |_, _| {
-            Ok(accepted())
-        })
+        decide_standing_runtime_products(
+            &[slot(FUNCTION, "python")],
+            &policy,
+            GENERATION,
+            &mut |_, _| Ok(accepted()),
+        )
         .unwrap()
         .unwrap()
     }

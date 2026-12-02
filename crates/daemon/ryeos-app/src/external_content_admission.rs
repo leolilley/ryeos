@@ -162,6 +162,121 @@ fn require_admission_binding(
         })
 }
 
+/// A pinned runtime slot as this launch's standing record states it. Built only
+/// from the record in the launch's own derived values, which exists because the
+/// profile verifier passed at this launch; nothing is cached and no binding is
+/// written for it.
+struct StandingSlot {
+    runtime_ref: String,
+    declaration: ExternalContentDeclaration,
+    generation_digest: String,
+}
+
+/// What stands in for the operator's content binding when a pinned declaration
+/// is sealed. Only the binding lookup differs between the two; every other
+/// integrity check of the seal runs the same.
+enum SealAuthority<'a> {
+    /// An active operator binding for (manifest, consumer authority).
+    OperatorBinding(&'a ryeos_state::objects::ExternalContentConsumerAuthority),
+    /// The verified standing record of this launch, for exactly its
+    /// (runtime ref, slot id, manifest hash) and no other declaration.
+    StandingProfile(&'a StandingSlot),
+}
+
+fn require_seal_authority(
+    state: &AppState,
+    cas: &lillux::CasStore,
+    declaration: &ExternalContentDeclaration,
+    manifest_hash: &str,
+    authority: &SealAuthority<'_>,
+) -> anyhow::Result<()> {
+    match authority {
+        SealAuthority::OperatorBinding(consumer) => {
+            require_admission_binding(state, cas, manifest_hash, consumer).map(|_| ())
+        }
+        SealAuthority::StandingProfile(slot) => {
+            let expected = &slot.declaration;
+            require_declaration_is_standing_slot(slot, declaration, manifest_hash)?;
+            if slot.generation_digest != state.node_policy.generation_digest() {
+                anyhow::bail!(
+                    "standing realization of slot `{}` of `{}` rests on a node policy generation that is no longer applied",
+                    expected.id,
+                    slot.runtime_ref
+                );
+            }
+            tracing::info!(
+                runtime = %slot.runtime_ref,
+                slot = %expected.id,
+                generation = %slot.generation_digest,
+                "sealing a pinned runtime slot on the applied node policy generation"
+            );
+            Ok(())
+        }
+    }
+}
+
+/// The standing record stands in for a binding only for the exact declaration
+/// it built: same id, kind, mode, mount, manifest hash and no locator. Any
+/// other declaration, even of the same manifest, is not covered.
+fn require_declaration_is_standing_slot(
+    slot: &StandingSlot,
+    declaration: &ExternalContentDeclaration,
+    manifest_hash: &str,
+) -> anyhow::Result<()> {
+    let expected = &slot.declaration;
+    if declaration.id != expected.id
+        || declaration.kind != expected.kind
+        || declaration.mode != expected.mode
+        || declaration.mount_root != expected.mount_root
+        || declaration.mount != expected.mount
+        || declaration.locator.is_some()
+        || declaration.bundle_binary.is_some()
+        || declaration.digest.as_deref() != expected.digest.as_deref()
+        || expected.digest.as_deref() != Some(manifest_hash)
+    {
+        anyhow::bail!(
+            "external content `{}` is not the standing realization of slot `{}` of `{}`",
+            declaration.id,
+            expected.id,
+            slot.runtime_ref
+        );
+    }
+    Ok(())
+}
+
+/// The pinned runtime slots of a launch's standing record. A host slot, an
+/// absent record and a record with no pinned slot yield nothing: only a pinned
+/// slot realizes content.
+fn standing_slots(
+    resolution: &ryeos_engine::resolution::ResolutionOutput,
+) -> anyhow::Result<Vec<StandingSlot>> {
+    let Some(record) = ryeos_engine::external_content::standing_runtime_realizations(resolution)?
+    else {
+        return Ok(Vec::new());
+    };
+    Ok(record
+        .iter()
+        .filter_map(|(runtime_ref, slot_id, realization)| {
+            let declaration = ryeos_engine::external_content::standing_slot_declaration(
+                slot_id,
+                &realization.source,
+            )?;
+            let ryeos_engine::external_content::StandingRuntimeSource::Pinned {
+                generation_digest,
+                ..
+            } = &realization.source
+            else {
+                return None;
+            };
+            Some(StandingSlot {
+                runtime_ref: runtime_ref.to_owned(),
+                declaration,
+                generation_digest: generation_digest.clone(),
+            })
+        })
+        .collect())
+}
+
 /// Called after the existing source-admission pass, by both binding and launch.
 /// Declarative programs can have no executable source closure; do not invent
 /// one or infer source-loading authority from the external-content declaration.
@@ -803,14 +918,42 @@ pub fn recover_external_realizations(
     state: &AppState,
     resolution: &ryeos_engine::resolution::ResolutionOutput,
 ) -> anyhow::Result<Option<AdmittedExternalRealizations>> {
+    let standing = standing_slots(resolution)?;
     let Some(value) = resolution
         .composed
         .derived
         .get(ryeos_engine::external_content::EXTERNAL_REALIZATIONS_DERIVED_KEY)
     else {
+        if let Some(slot) = standing.first() {
+            anyhow::bail!(
+                "recovered launch records a standing realization of slot `{}` of `{}` but no realized set",
+                slot.declaration.id,
+                slot.runtime_ref
+            );
+        }
         return Ok(None);
     };
     let realized = RealizedExternalContentSet::from_value(value)?;
+    // Every pinned slot the standing record names must be in the stored set,
+    // exactly; the stored set is re-proved below and nothing is sealed again.
+    for slot in &standing {
+        let declaration = &slot.declaration;
+        let present = realized.iter().any(|entry| {
+            entry.id == declaration.id
+                && entry.mode == declaration.mode
+                && Some(entry.manifest_hash.as_str()) == declaration.digest.as_deref()
+                && entry.kind == declaration.kind
+                && entry.mount_root == declaration.mount_root
+                && entry.mount == declaration.mount
+        });
+        if !present {
+            anyhow::bail!(
+                "recovered realized set lacks the standing realization of slot `{}` of `{}`",
+                declaration.id,
+                slot.runtime_ref
+            );
+        }
+    }
     let store = ExternalRealizationStore::new(
         pinned_state_authority(state)?,
         state
@@ -869,12 +1012,18 @@ pub fn admit_external_realizations_in_publication(
         .get(kind)
         .and_then(|schema| schema.external_content_contract());
     let declarer = ryeos_engine::external_content::declaring_authority(resolution)?;
-    let Some(declarations) =
-        ryeos_engine::external_content::effective_external_content_declarations(
-            resolution, contract, declarer,
-        )?
-    else {
-        return inherit_external_realizations(state, resolution, inherited);
+    let standing = standing_slots(resolution)?;
+    // A launch whose root declares nothing still realizes its runtime's pinned
+    // slots, so a root with no declarations does not skip this admission.
+    let declarations = ryeos_engine::external_content::effective_external_content_declarations(
+        resolution, contract, declarer,
+    )?;
+    let declarations = match declarations {
+        Some(declarations) => declarations,
+        None if standing.is_empty() => {
+            return inherit_external_realizations(state, resolution, inherited);
+        }
+        None => Vec::new(),
     };
 
     admit_declarations_in_publication(
@@ -888,6 +1037,7 @@ pub fn admit_external_realizations_in_publication(
         inherited,
         publication,
         kind,
+        &standing,
     )
 }
 
@@ -951,6 +1101,7 @@ pub(crate) fn admit_pending_consumer_literal_realizations_in_publication(
         None,
         publication,
         kind,
+        &[],
     )?
     .ok_or_else(|| anyhow::anyhow!("pending consumer produced no literal realization"))?;
     Ok((admitted, declarations))
@@ -1004,6 +1155,7 @@ pub fn admit_portable_content_dependency_in_publication(
         inherited,
         publication,
         "content-dependency",
+        &[],
     )?
     .ok_or_else(|| anyhow::anyhow!("content dependency produced no external realization"))
 }
@@ -1019,7 +1171,21 @@ fn admit_declarations_in_publication(
     inherited: Option<&RealizedExternalContentSet>,
     publication: &mut Option<PendingCasPublication>,
     diagnostic_kind: &str,
+    standing: &[StandingSlot],
 ) -> anyhow::Result<Option<AdmittedExternalRealizations>> {
+    // A declaration whose id a standing slot uses is refused before anything
+    // is sealed, so no declaration can borrow the slot's authority.
+    if let Some(declaration) = declarations.iter().find(|declaration| {
+        standing
+            .iter()
+            .any(|slot| slot.declaration.id == declaration.id)
+    }) {
+        return Err(anyhow::Error::new(
+            ryeos_engine::error::EngineError::RealizationIdDeclaredTwice {
+                id: declaration.id.clone(),
+            },
+        ));
+    }
     if publication.is_none() {
         let authority = pinned_state_authority(state)?;
         let guard = authority.acquire_shared_guard()?;
@@ -1083,9 +1249,11 @@ fn admit_declarations_in_publication(
                 &mut sink,
                 &mut content_total,
                 state,
-                retained_consumer
-                    .as_ref()
-                    .expect("locator-free declaration resolved consumer authority"),
+                &SealAuthority::OperatorBinding(
+                    retained_consumer
+                        .as_ref()
+                        .expect("locator-free declaration resolved consumer authority"),
+                ),
             )?);
             continue;
         }
@@ -1107,9 +1275,11 @@ fn admit_declarations_in_publication(
                 &mut sink,
                 &mut large_total,
                 state,
-                retained_consumer
-                    .as_ref()
-                    .expect("locator-free declaration resolved consumer authority"),
+                &SealAuthority::OperatorBinding(
+                    retained_consumer
+                        .as_ref()
+                        .expect("locator-free declaration resolved consumer authority"),
+                ),
             )?);
             continue;
         }
@@ -1226,6 +1396,55 @@ fn admit_declarations_in_publication(
             mount_root: declaration.mount_root,
             mount: declaration.mount.clone(),
         });
+    }
+
+    // The pinned runtime slots of this launch's standing record go through the
+    // same seal functions; only the binding lookup is replaced.
+    for slot in standing {
+        let digest = slot
+            .declaration
+            .digest
+            .as_deref()
+            .expect("a standing slot declaration is pinned to its manifest");
+        let seal_authority = SealAuthority::StandingProfile(slot);
+        if let Some(value) = cas.get_object(digest)?
+            && value.get("kind").and_then(serde_json::Value::as_str)
+                == Some(ryeos_state::objects::EXTERNAL_CONTENT_MANIFEST_KIND)
+        {
+            realized.push(seal_pinned_content_realization(
+                &slot.declaration,
+                digest,
+                &authority,
+                &guard,
+                &cas,
+                &mut sink,
+                &mut content_total,
+                state,
+                &seal_authority,
+            )?);
+        } else if let Some(large_manifest) =
+            ryeos_state::objects::load_if_large_content_manifest(&cas, digest)?
+        {
+            realized.push(seal_pinned_large_realization(
+                &slot.declaration,
+                digest,
+                large_manifest,
+                contract,
+                &authority,
+                &guard,
+                &cas,
+                &mut sink,
+                &mut large_total,
+                state,
+                &seal_authority,
+            )?);
+        } else {
+            anyhow::bail!(
+                "standing realization of slot `{}` of `{}` names manifest {digest}, which is not retained",
+                slot.declaration.id,
+                slot.runtime_ref
+            );
+        }
     }
 
     let realized = merge_child_and_inherited_realizations(realized, inherited)?;
@@ -1407,9 +1626,9 @@ fn seal_pinned_content_realization(
     sink: &mut GuardedCasBlobSink<'_>,
     content_total: &mut u64,
     state: &AppState,
-    consumer: &ryeos_state::objects::ExternalContentConsumerAuthority,
+    seal_authority: &SealAuthority<'_>,
 ) -> anyhow::Result<RealizedExternalContent> {
-    require_admission_binding(state, cas, digest, consumer)?;
+    require_seal_authority(state, cas, declaration, digest, seal_authority)?;
     if declaration.locator.is_some() || declaration.bundle_binary.is_some() {
         anyhow::bail!(
             "external content `{}` must bind retained bytes without a live locator",
@@ -1574,7 +1793,7 @@ fn seal_pinned_large_realization(
     sink: &mut GuardedCasBlobSink<'_>,
     large_total: &mut u64,
     state: &AppState,
-    consumer: &ryeos_state::objects::ExternalContentConsumerAuthority,
+    seal_authority: &SealAuthority<'_>,
 ) -> anyhow::Result<RealizedExternalContent> {
     let grant = contract
         .and_then(|contract| contract.large_content.as_ref())
@@ -1584,7 +1803,7 @@ fn seal_pinned_large_realization(
                 declaration.id
             )
         })?;
-    require_admission_binding(state, cas, digest, consumer)?;
+    require_seal_authority(state, cas, declaration, digest, seal_authority)?;
     if declaration.locator.is_some() || declaration.bundle_binary.is_some() {
         anyhow::bail!(
             "external content `{}` must bind large bytes from the retained store, not a live locator",
@@ -2174,6 +2393,125 @@ mod content_binding_missing_tests {
             missing.fix().contains(
                 "ryeos external-content bindings worker:provider/hosted installed_bundle"
             )
+        );
+    }
+}
+
+#[cfg(test)]
+mod standing_seal_tests {
+    use super::*;
+    use ryeos_engine::contracts::{ItemSourceRoot, ItemSpace};
+    use ryeos_engine::external_content::{
+        EXTERNAL_RUNTIME_STANDING_REALIZATIONS_DERIVED_KEY, ExternalContentMode,
+        StandingRuntimeRealization, StandingRuntimeRealizations, StandingRuntimeSource,
+        standing_realization_key,
+    };
+    use ryeos_engine::resolution::{
+        KindComposedView, ResolutionOutput, ResolutionStepName, ResolvedAncestor, TrustClass,
+    };
+    use ryeos_state::objects::ExternalContentMountRoot;
+
+    const RUNTIME: &str = "tool:ryeos/core/runtimes/python/function";
+
+    fn pinned(manifest: &str) -> StandingRuntimeSource {
+        StandingRuntimeSource::Pinned {
+            acceptance_hash: "1".repeat(64),
+            manifest_hash: manifest.to_owned(),
+            qualification_hash: "3".repeat(64),
+            product_witness_hash: "4".repeat(64),
+            entry_digest: "5".repeat(64),
+            generation_digest: "6".repeat(64),
+            kind: ExternalContentKind::Tree,
+            mount_root: ExternalContentMountRoot::ExecutionRuntime,
+            mount: "python".to_owned(),
+        }
+    }
+
+    /// A Python tool with no `external_content` of its own.
+    fn tool_resolution(standing: Option<StandingRuntimeSource>) -> ResolutionOutput {
+        let mut resolution = ResolutionOutput {
+            root: ResolvedAncestor {
+                requested_id: "tool:project/script".to_owned(),
+                resolved_ref: "tool:project/script".to_owned(),
+                source_path: "/diagnostic/script.yaml".into(),
+                source_space: ItemSpace::Bundle,
+                source_root: ItemSourceRoot::Project,
+                trust_class: TrustClass::TrustedBundle,
+                signer_fingerprint: Some("a".repeat(64)),
+                alias_resolution: None,
+                added_by: ResolutionStepName::PipelineInit,
+                raw_content: "fixture".to_owned(),
+                source_content_digest: "b".repeat(64),
+                raw_content_digest: "c".repeat(64),
+            },
+            ancestors: Vec::new(),
+            references_edges: Vec::new(),
+            referenced_items: Vec::new(),
+            step_outputs: Default::default(),
+            effective_trust_class: TrustClass::TrustedBundle,
+            composed: KindComposedView::identity(serde_json::json!({})),
+        };
+        if let Some(source) = standing {
+            let record = StandingRuntimeRealizations::new(std::collections::BTreeMap::from([(
+                standing_realization_key(RUNTIME, "python"),
+                StandingRuntimeRealization { source },
+            )]))
+            .unwrap();
+            resolution.composed.derived.insert(
+                EXTERNAL_RUNTIME_STANDING_REALIZATIONS_DERIVED_KEY.to_owned(),
+                record.to_value().unwrap(),
+            );
+        }
+        resolution
+    }
+
+    #[test]
+    fn a_tool_with_no_external_content_realizes_its_pinned_runtime_slot_by_the_standing_record() {
+        let manifest = "a".repeat(64);
+        let resolution = tool_resolution(Some(pinned(&manifest)));
+        let slots = standing_slots(&resolution).unwrap();
+        assert_eq!(slots.len(), 1);
+        let slot = &slots[0];
+        assert_eq!(slot.runtime_ref, RUNTIME);
+        assert_eq!(slot.generation_digest, "6".repeat(64));
+        assert_eq!(slot.declaration.id, "python");
+        assert_eq!(slot.declaration.mode, ExternalContentMode::Pinned);
+        assert_eq!(slot.declaration.digest.as_deref(), Some(manifest.as_str()));
+        assert!(slot.declaration.locator.is_none());
+        // The declaration the record built is the one it covers.
+        require_declaration_is_standing_slot(slot, &slot.declaration, &manifest).unwrap();
+    }
+
+    #[test]
+    fn host_and_missing_records_admit_nothing() {
+        assert!(
+            standing_slots(&tool_resolution(Some(StandingRuntimeSource::Host)))
+                .unwrap()
+                .is_empty()
+        );
+        assert!(standing_slots(&tool_resolution(None)).unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_standing_record_covers_no_other_declaration() {
+        let manifest = "a".repeat(64);
+        let slots = standing_slots(&tool_resolution(Some(pinned(&manifest)))).unwrap();
+        let slot = &slots[0];
+        // The root declaring the standing manifest under its own id.
+        let mut root = slot.declaration.clone();
+        root.id = "root_python".to_owned();
+        assert!(require_declaration_is_standing_slot(slot, &root, &manifest).is_err());
+        // The same id and manifest at another mount.
+        let mut moved = slot.declaration.clone();
+        moved.mount = "elsewhere".to_owned();
+        assert!(require_declaration_is_standing_slot(slot, &moved, &manifest).is_err());
+        // The same id with another manifest.
+        let mut other = slot.declaration.clone();
+        other.digest = Some("b".repeat(64));
+        assert!(require_declaration_is_standing_slot(slot, &other, &"b".repeat(64)).is_err());
+        // A manifest hash that is not the record's.
+        assert!(
+            require_declaration_is_standing_slot(slot, &slot.declaration, &"b".repeat(64)).is_err()
         );
     }
 }
