@@ -280,7 +280,10 @@ fn read_tree(
 
 /// Read the credential set of the node at `app_root`, keyed by path below
 /// its state dir.
-fn read_credential_set(app_root: &Path) -> Result<BTreeMap<String, Vec<u8>>> {
+/// The node's credential set as a backup reads it, by path below the state
+/// dir: the grant trees, the trust tree, the offline-operation ledger, the key
+/// homes and the vault store. A restore reads its target with it.
+pub fn read_credential_set(app_root: &Path) -> Result<BTreeMap<String, Vec<u8>>> {
     let state_dir = app_root.join(ryeos_engine::AI_DIR);
     let mut files = BTreeMap::new();
     let mut remaining = TREE_BUDGET.max_entries;
@@ -621,7 +624,41 @@ pub fn verify_backup(
     recovery: Option<&VaultSecretKey>,
     staging: &Path,
 ) -> Result<VerifyReport> {
+    verify_parsed(parse_backup(bytes)?, pinned, recovery, staging).map(|opened| opened.report)
+}
+
+/// A backup verified against a pinned node with its recovery key, and its
+/// sealed files opened in memory. Only a restore asks for this.
+pub struct OpenedBackup {
+    pub report: VerifyReport,
+    pub parsed: ParsedBackup,
+    /// Every sealed file's plaintext, by path. Never written by verify.
+    pub opened: BTreeMap<String, zeroize::Zeroizing<Vec<u8>>>,
+}
+
+/// Verify `bytes` as [`verify_backup`] does, pinned and with the recovery
+/// key, and keep the opened sealed files for the caller.
+pub fn verify_and_open_backup(
+    bytes: &[u8],
+    pinned: &str,
+    recovery: &VaultSecretKey,
+    staging: &Path,
+) -> Result<OpenedBackup> {
     let parsed = parse_backup(bytes)?;
+    ensure!(
+        parsed.manifest.kind == BACKUP_KIND,
+        "credential_backup_kind_mismatch: a restore takes a credential backup, not a {}",
+        parsed.manifest.kind
+    );
+    verify_parsed(parsed, Some(pinned), Some(recovery), staging)
+}
+
+fn verify_parsed(
+    parsed: ParsedBackup,
+    pinned: Option<&str>,
+    recovery: Option<&VaultSecretKey>,
+    staging: &Path,
+) -> Result<OpenedBackup> {
     let manifest = &parsed.manifest;
     let identity: PublicIdentityDoc = serde_json::from_slice(
         parsed
@@ -655,17 +692,18 @@ pub fn verify_backup(
         .iter()
         .filter(|file| file.form == FileForm::Sealed)
         .count();
+    let mut opened = BTreeMap::new();
     let sealed_files_opened = match recovery {
         None => false,
         Some(_) if manifest.kind == REVOCATION_EXPORT_KIND => bail!(
             "credential_backup_recipient_mismatch: a revocation export carries no sealed files to open"
         ),
         Some(recovery) => {
-            open_sealed_files(&parsed, recovery, &fingerprint, &staged_root)?;
+            opened = open_sealed_files(&parsed, recovery, &fingerprint, &staged_root)?;
             true
         }
     };
-    Ok(VerifyReport {
+    let report = VerifyReport {
         kind: manifest.kind.clone(),
         source_node: manifest.source_node.clone(),
         created_at: manifest.created_at.clone(),
@@ -677,6 +715,11 @@ pub fn verify_backup(
         ledger_last_sequence: None,
         sealed_files,
         absent_keys: manifest.absent_keys.clone(),
+    };
+    Ok(OpenedBackup {
+        report,
+        parsed,
+        opened,
     })
 }
 
@@ -767,13 +810,13 @@ fn open_sealed_files(
     recovery: &VaultSecretKey,
     fingerprint: &str,
     staged_root: &Path,
-) -> Result<()> {
+) -> Result<BTreeMap<String, zeroize::Zeroizing<Vec<u8>>>> {
     let offered = lillux::vault::encode_public_key(&recovery.public_key());
     ensure!(
         offered == parsed.manifest.recovery_recipient,
         "credential_backup_recipient_mismatch: the recovery key offered is not the one this backup is sealed to"
     );
-    let mut opened: BTreeMap<&str, zeroize::Zeroizing<Vec<u8>>> = BTreeMap::new();
+    let mut opened: BTreeMap<String, zeroize::Zeroizing<Vec<u8>>> = BTreeMap::new();
     for file in &parsed.manifest.files {
         if file.form != FileForm::Sealed {
             continue;
@@ -787,7 +830,7 @@ fn open_sealed_files(
             })?;
         let plaintext = lillux::vault::open(recovery, &envelope)
             .with_context(|| format!("credential_backup_tampered: {} does not open", file.path))?;
-        opened.insert(file.path.as_str(), zeroize::Zeroizing::new(plaintext));
+        opened.insert(file.path.clone(), zeroize::Zeroizing::new(plaintext));
     }
     let node_pem = opened
         .get(PRIVATE_KEYS[0].1)
@@ -815,7 +858,7 @@ fn open_sealed_files(
             "credential_backup_key_mismatch: the backup carries a vault store but no vault key"
         );
     }
-    Ok(())
+    Ok(opened)
 }
 
 #[cfg(test)]

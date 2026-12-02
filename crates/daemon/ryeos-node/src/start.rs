@@ -101,6 +101,8 @@ pub async fn start_with_endpoint_configuration(
     // runs (`ryeos start` does so in process); a start that spawns `ryeosd`
     // directly applies them at the top of the daemon's own startup.
     require_start_not_inhibited(&original_config.app_root)?;
+    // An unfinished credential restore refuses here too, before any launch.
+    crate::credential_restore::require_no_unfinished_restore(&original_config.app_root)?;
 
     // Resolve launch ownership only after acquiring the same lifecycle lock
     // retained by host association publication. Otherwise a start that first

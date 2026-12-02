@@ -231,6 +231,11 @@ const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
         category: "maintenance",
     },
     LocalCommandDescriptor {
+        tokens: &["node", "backup", "restore"],
+        summary: "Restore a credential backup onto a stopped node of the same identity, revocations first",
+        category: "maintenance",
+    },
+    LocalCommandDescriptor {
         tokens: &["node", "backup", "verify"],
         summary: "Verify a credential backup or revocation export offline, against a pinned node",
         category: "meta",
@@ -673,6 +678,11 @@ pub async fn try_dispatch(
         }
         ("node", Some("backup")) if argv.get(2).map(String::as_str) == Some("create") => {
             crate::lifecycle_credential_backup::run_create(&argv[3..], console)
+                .map_err(map_local_err)?;
+            Ok(true)
+        }
+        ("node", Some("backup")) if argv.get(2).map(String::as_str) == Some("restore") => {
+            crate::lifecycle_credential_backup::run_restore(&argv[3..], console)
                 .map_err(map_local_err)?;
             Ok(true)
         }

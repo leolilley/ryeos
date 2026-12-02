@@ -19,6 +19,28 @@ pub fn verify(
     staging: &Path,
 ) -> Result<VerifyReport> {
     let mut report = ryeos_app::credential_backup::verify_backup(bytes, pinned, recovery, staging)?;
+    report.ledger_last_sequence = Some(verify_staged_ledger(staging)?);
+    Ok(report)
+}
+
+/// Verify `bytes` as a restore needs it: pinned, with the recovery key, as a
+/// credential backup (not an export), ledger included; the sealed files stay
+/// open in memory for the restore.
+pub fn verify_and_open(
+    bytes: &[u8],
+    pinned: &str,
+    recovery: &VaultSecretKey,
+    staging: &Path,
+) -> Result<ryeos_app::credential_backup::OpenedBackup> {
+    let mut opened =
+        ryeos_app::credential_backup::verify_and_open_backup(bytes, pinned, recovery, staging)?;
+    opened.report.ledger_last_sequence = Some(verify_staged_ledger(staging)?);
+    Ok(opened)
+}
+
+/// The offline-operation ledger staged below `staging`, walked under the
+/// staged public identity's key. Returns its last sequence.
+fn verify_staged_ledger(staging: &Path) -> Result<u64> {
     let identity = ryeos_node_runtime::identity::NodeIdentity::load_public_identity(
         &ryeos_engine::trust::node_public_identity_path(staging),
     )
@@ -26,8 +48,6 @@ pub fn verify(
     let (fingerprint, key) = identity
         .verified_key()
         .context("credential_backup_no_identity: the staged public identity does not verify")?;
-    let last = crate::offline_operation::apply::verify_ledger_with_key(staging, &fingerprint, &key)
-        .context("credential_backup_record_invalid: the offline-operation ledger does not verify under the node key")?;
-    report.ledger_last_sequence = Some(last);
-    Ok(report)
+    crate::offline_operation::apply::verify_ledger_with_key(staging, &fingerprint, &key)
+        .context("credential_backup_record_invalid: the offline-operation ledger does not verify under the node key")
 }

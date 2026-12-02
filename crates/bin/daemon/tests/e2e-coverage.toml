@@ -71,11 +71,14 @@ paths = [
     "crates/daemon/ryeos-api/src/handlers/trust_list.rs",
     "crates/daemon/ryeos-app/src/bundle_transaction.rs",
     "crates/daemon/ryeos-app/src/credential_backup.rs",
+    "crates/daemon/ryeos-app/src/credential_restore.rs",
     "crates/daemon/ryeos-app/src/live_project_path.rs",
     "crates/daemon/ryeos-app/src/operator_authority.rs",
     "crates/daemon/ryeos-app/src/principal.rs",
     "crates/daemon/ryeos-app/src/project_owner.rs",
     "crates/daemon/ryeos-app/src/project_registry.rs",
+    "crates/daemon/ryeos-node/src/credential_backup.rs",
+    "crates/daemon/ryeos-node/src/credential_restore.rs",
     "crates/daemon/ryeos-node/src/key_link.rs",
     "crates/daemon/ryeos-node/src/offline_operation/**",
     "crates/engine/ryeos-engine/src/authority/trust/**",
@@ -189,7 +192,7 @@ authority = true
 
 [tests.credential_backup_cli_e2e]
 covers = ["ryeos-cli", "ryeos-node"]
-paths = ["crates/daemon/ryeos-app/src/credential_backup.rs", "crates/daemon/ryeos-app/src/credential_backup_tests.rs", "crates/engine/ryeos-node-runtime/src/grant_revocation.rs", "crates/engine/ryeos-node-runtime/src/identity.rs", "crates/kernel/lillux/src/vault.rs"]
+paths = ["crates/daemon/ryeos-app/src/credential_backup.rs", "crates/daemon/ryeos-app/src/credential_backup_tests.rs", "crates/daemon/ryeos-app/src/credential_restore.rs", "crates/daemon/ryeos-app/src/credential_restore_tests.rs", "crates/engine/ryeos-node-runtime/src/grant_revocation.rs", "crates/engine/ryeos-node-runtime/src/identity.rs", "crates/kernel/lillux/src/vault.rs"]
 authority = true
 
 [tests.delegate_e2e]

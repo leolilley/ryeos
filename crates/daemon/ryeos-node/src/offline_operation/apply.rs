@@ -236,6 +236,70 @@ pub fn verify_ledger_with_key(
     Ok(tip.last_sequence)
 }
 
+/// The operation a restore's own ledger entry names. It is not in the
+/// operation table: no request for it is ever submitted or applied.
+pub const RESTORE_OPERATION: &str = "node.credentials.restore";
+
+/// Append a restore's own entry to the offline-operation ledger of
+/// `app_root`: a receipt whose request is signed by the node itself and names
+/// [`RESTORE_OPERATION`] with `arguments`. The head moves past every head the
+/// ledger held before, so no request signed before the restore applies
+/// afterwards. The caller holds the state lock.
+pub fn append_restore_entry(
+    app_root: &Path,
+    node: &NodeIdentity,
+    arguments: Value,
+    result: Value,
+) -> Result<SignedReceipt> {
+    let store = Store::for_app_root(app_root);
+    store.create_layout()?;
+    let ledger = Ledger::new(&store, node);
+    let state = ledger
+        .load()
+        .context("verify the offline-operation ledger")?;
+    let now = lillux::time::iso8601_now();
+    let request = SignedRequest::sign(
+        RequestBody {
+            schema: REQUEST_SCHEMA.to_owned(),
+            node_fingerprint: node.fingerprint().to_owned(),
+            signer_fingerprint: node.fingerprint().to_owned(),
+            signer_grant_digest: None,
+            signer_origin_site_id: None,
+            operation: RESTORE_OPERATION.to_owned(),
+            arguments,
+            inputs: BTreeMap::new(),
+            expected_result: BTreeMap::new(),
+            precondition: BTreeMap::from([(FACT_LEDGER_HEAD.to_owned(), state.head.clone())]),
+            issued_at: now.clone(),
+            not_after: now,
+        },
+        node.signing_key(),
+    )?;
+    let (receipt, _) = ledger.append(
+        &state,
+        ReceiptDraft {
+            request,
+            measured_preconditions: BTreeMap::from([(
+                FACT_LEDGER_HEAD.to_owned(),
+                state.head.clone(),
+            )]),
+            result,
+            discarded_grant_digests: Vec::new(),
+        },
+    )?;
+    Ok(receipt)
+}
+
+/// The newest retained receipt of the ledger of `app_root`, verified.
+pub fn last_receipt(app_root: &Path, node: &NodeIdentity) -> Result<Option<SignedReceipt>> {
+    let store = Store::for_app_root(app_root);
+    let ledger = Ledger::new(&store, node);
+    let state = ledger
+        .load()
+        .context("verify the offline-operation ledger")?;
+    Ok(ledger.recent(&state, 1)?.pop())
+}
+
 pub(super) fn node_identity(app_root: &Path) -> Result<Option<NodeIdentity>, String> {
     let path = RuntimeRoot::new(app_root.to_path_buf()).node_signing_key_path();
     match lillux::read_optional_regular_file_bounded_no_follow(&path, 64 * 1024) {
@@ -267,6 +331,9 @@ pub fn apply_with_options(
     options: &ApplyOptions,
 ) -> Result<ApplyReport> {
     validate_table().context("the compiled operation table is invalid")?;
+    // An unfinished credential restore is finished by running it again,
+    // never built on.
+    crate::credential_restore::require_no_unfinished_restore(app_root)?;
     let mut report = ApplyReport::default();
     let node = match node_identity(app_root) {
         Ok(Some(node)) => node,
@@ -1580,6 +1647,7 @@ pub fn apply_local_with_options(
     let lock = StateLock::acquire(&default_lock_path(app_root))
         .context("offline operations apply to a stopped node, and its state lock is held")?;
     lock.ensure_protects_app_root(app_root)?;
+    crate::credential_restore::require_no_unfinished_restore(app_root)?;
     let node = node_identity(app_root)
         .map_err(|error| anyhow!("{error}"))?
         .context("the node has no identity; it is not initialized")?;

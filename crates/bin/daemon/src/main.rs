@@ -4093,6 +4093,10 @@ async fn run(
         runtime.binding().account.require_current_process()?;
         runtime.binding().validate(&selected_app_root)?;
     }
+    // A credential restore that stopped part-way left its journal: the node
+    // holds a mix of restored and earlier credentials, so nothing starts on
+    // it, not even offline operations, until the restore is run again.
+    ryeos_node::credential_restore::require_no_unfinished_restore(&selected_app_root)?;
     // Signed offline operations come first, before every check that could
     // refuse this start: several of them repair exactly what those checks
     // refuse (a restart inhibition, a broken init completion, a capacity

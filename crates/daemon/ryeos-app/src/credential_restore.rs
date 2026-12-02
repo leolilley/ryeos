@@ -32,7 +32,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Result, bail};
 use lillux::crypto::VerifyingKey;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 use crate::credential_backup::ParsedBackup;
@@ -88,7 +88,8 @@ pub struct RestorePlan {
 }
 
 /// The choices of a plan, for the receipt.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RestorePlanSummary {
     /// Grant files added from the backup.
     pub restored_grants: Vec<String>,
@@ -106,7 +107,8 @@ pub struct RestorePlanSummary {
     pub offline_ledger: ChainChoice,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ChainChoice {
     pub source: String,
     pub entries: usize,

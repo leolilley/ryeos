@@ -4173,3 +4173,481 @@ fn a_backup_signed_whole_by_another_node_is_refused_against_the_original_pin() {
         "without a pin the ledger result is consistency only"
     );
 }
+
+// ── The credential restore ───────────────────────────────────────────────
+
+fn backup_of(fx: &Fixture, recovery: &lillux::vault::VaultSecretKey) -> Vec<u8> {
+    ryeos_app::credential_backup::create_backup(fx.path(), &fx.node, &recovery.public_key())
+        .unwrap()
+        .0
+}
+
+fn export_of(fx: &Fixture) -> Vec<u8> {
+    let staging = tempfile::tempdir().unwrap();
+    ryeos_app::credential_backup::create_revocation_export(fx.path(), &fx.node, staging.path())
+        .unwrap()
+        .0
+}
+
+/// An app root with a state dir and no node key, as a removed node leaves it.
+fn fresh_node() -> tempfile::TempDir {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(RuntimeRoot::new(root.path().to_path_buf()).state()).unwrap();
+    root
+}
+
+fn restore_onto(
+    target: &Path,
+    backup: &[u8],
+    recovery: &lillux::vault::VaultSecretKey,
+    pinned: &str,
+    exports: &[Vec<u8>],
+    without_revocations_export: bool,
+) -> anyhow::Result<Value> {
+    let staging = tempfile::tempdir().unwrap();
+    crate::credential_restore::restore(crate::credential_restore::RestoreRequest {
+        app_root: target,
+        backup,
+        recovery,
+        pinned,
+        exports,
+        without_revocations_export,
+        staging: staging.path(),
+    })
+}
+
+fn node_of(target: &Path) -> NodeIdentity {
+    NodeIdentity::load(&RuntimeRoot::new(target.to_path_buf()).node_signing_key_path()).unwrap()
+}
+
+/// Whether `key`'s grant on `target` authenticates: present, signed by the
+/// node and not tombstoned.
+fn live_on(target: &Path, key: &SigningKey) -> bool {
+    matches!(
+        ryeos_node_runtime::identity::load_verified_authorized_key(
+            &fingerprint(key),
+            &authorized_keys_dir(target),
+            &node_of(target),
+        ),
+        Ok(Some(_))
+    )
+}
+
+fn revoke(fx: &Fixture, key: &SigningKey) {
+    fx.drop_request(&revoke_request(fx, &fingerprint(key), "test revoke"));
+    let report = fx.run();
+    assert_eq!(report.applied.len(), 1, "{:?}", report.stopped);
+}
+
+fn grant_file(key: &SigningKey) -> String {
+    format!("node/auth/authorized_keys/{}.toml", fingerprint(key))
+}
+
+#[test]
+fn a_restore_onto_a_removed_node_brings_back_live_grants_and_never_a_revoked_one() {
+    let fx = fixture();
+    let recovery = lillux::vault::VaultSecretKey::generate();
+    let (member, _) = fx.remote_principal(&[RESTART_SCOPE], SITE, WildcardPolicy::Reject);
+    let (revoked, _) = fx.remote_principal(&[RESTART_SCOPE], SITE, WildcardPolicy::Reject);
+    revoke(&fx, &revoked);
+    let backup = backup_of(&fx, &recovery);
+
+    let target = fresh_node();
+    let outcome = restore_onto(
+        target.path(),
+        &backup,
+        &recovery,
+        fx.node.fingerprint(),
+        &[],
+        true,
+    )
+    .unwrap();
+    assert_eq!(node_of(target.path()).fingerprint(), fx.node.fingerprint());
+    assert!(live_on(target.path(), &member));
+    assert!(!live_on(target.path(), &revoked));
+    assert_eq!(outcome["resumed"], json!(false));
+    assert_eq!(
+        outcome["stated_limits"].as_array().unwrap().len(),
+        crate::credential_restore::STATED_LIMITS.len()
+    );
+
+    // The receipt is signed by the restored node and says what was done.
+    let receipt = crate::credential_restore::read_receipt(
+        target.path(),
+        node_of(target.path()).verifying_key(),
+    )
+    .unwrap()
+    .expect("a receipt");
+    assert!(receipt.body.without_revocations_export);
+    assert!(
+        receipt
+            .body
+            .plan
+            .restored_grants
+            .contains(&grant_file(&member))
+    );
+    assert!(receipt.body.backup_age_secs < 600);
+    assert!(
+        receipt
+            .body
+            .keys_restored
+            .iter()
+            .any(|path| path.starts_with("node/identity/"))
+    );
+    // The ledger carried the revoke and gained the restore's own entry.
+    let last = last_receipt(target.path(), &node_of(target.path()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(last.body.request.body.operation, RESTORE_OPERATION);
+    assert_eq!(last.body.sequence, fx.ledger().last_sequence + 1);
+    crate::credential_restore::require_no_unfinished_restore(target.path()).unwrap();
+}
+
+#[test]
+fn a_fresh_restore_with_no_export_needs_the_operator_to_accept_the_risk() {
+    let fx = fixture();
+    let recovery = lillux::vault::VaultSecretKey::generate();
+    let backup = backup_of(&fx, &recovery);
+    let target = fresh_node();
+    let error = restore_onto(
+        target.path(),
+        &backup,
+        &recovery,
+        fx.node.fingerprint(),
+        &[],
+        false,
+    )
+    .unwrap_err();
+    assert!(
+        format!("{error:#}").contains("restore_revocations_export_required"),
+        "{error:#}"
+    );
+    assert!(
+        !RuntimeRoot::new(target.path().to_path_buf())
+            .node_signing_key_path()
+            .exists()
+    );
+    crate::credential_restore::require_no_unfinished_restore(target.path()).unwrap();
+}
+
+#[test]
+fn a_restore_needs_the_pinned_node_its_recovery_key_and_the_same_identity() {
+    let fx = fixture();
+    let recovery = lillux::vault::VaultSecretKey::generate();
+    let backup = backup_of(&fx, &recovery);
+    let target = fresh_node();
+    let refused = |pinned: &str, recovery: &lillux::vault::VaultSecretKey| {
+        format!(
+            "{:#}",
+            restore_onto(target.path(), &backup, recovery, pinned, &[], true).unwrap_err()
+        )
+    };
+    let other_pin = format!("fp:{}", "0".repeat(64));
+    assert!(refused(&other_pin, &recovery).contains("credential_backup_pin_mismatch"));
+    let other_recovery = lillux::vault::VaultSecretKey::generate();
+    assert!(
+        refused(fx.node.fingerprint(), &other_recovery)
+            .contains("credential_backup_recipient_mismatch")
+    );
+    assert!(
+        !RuntimeRoot::new(target.path().to_path_buf())
+            .node_signing_key_path()
+            .exists()
+    );
+
+    // A node with another identity is never overwritten.
+    let other = fixture();
+    let error = restore_onto(
+        other.path(),
+        &backup,
+        &recovery,
+        fx.node.fingerprint(),
+        &[],
+        true,
+    )
+    .unwrap_err();
+    assert!(
+        format!("{error:#}").contains("restore_identity_mismatch"),
+        "{error:#}"
+    );
+    assert_eq!(
+        node_of(other.path()).fingerprint(),
+        other.node.fingerprint()
+    );
+}
+
+#[test]
+fn a_grant_revoked_after_the_backup_stays_revoked_when_the_export_is_supplied() {
+    let fx = fixture();
+    let recovery = lillux::vault::VaultSecretKey::generate();
+    let (member, _) = fx.remote_principal(&[RESTART_SCOPE], SITE, WildcardPolicy::Reject);
+    let backup = backup_of(&fx, &recovery);
+    revoke(&fx, &member);
+    let export = export_of(&fx);
+
+    let with_export = fresh_node();
+    restore_onto(
+        with_export.path(),
+        &backup,
+        &recovery,
+        fx.node.fingerprint(),
+        std::slice::from_ref(&export),
+        false,
+    )
+    .unwrap();
+    assert!(!live_on(with_export.path(), &member));
+
+    // Without the export the operator accepted the risk: the grant is back,
+    // and the receipt says so with the backup's age.
+    let without = fresh_node();
+    restore_onto(
+        without.path(),
+        &backup,
+        &recovery,
+        fx.node.fingerprint(),
+        &[],
+        true,
+    )
+    .unwrap();
+    assert!(live_on(without.path(), &member));
+    let receipt = crate::credential_restore::read_receipt(
+        without.path(),
+        node_of(without.path()).verifying_key(),
+    )
+    .unwrap()
+    .unwrap();
+    assert!(receipt.body.without_revocations_export);
+    assert!(receipt.body.exports.is_empty());
+}
+
+#[test]
+fn a_newer_revoke_and_a_newer_grant_on_the_target_survive_restoring_an_older_backup() {
+    let fx = fixture();
+    let recovery = lillux::vault::VaultSecretKey::generate();
+    let (member, _) = fx.remote_principal(&[RESTART_SCOPE], SITE, WildcardPolicy::Reject);
+    let backup = backup_of(&fx, &recovery);
+    revoke(&fx, &member);
+    let (newer, _) = fx.remote_principal(&[RESTART_SCOPE], SITE, WildcardPolicy::Reject);
+
+    restore_onto(
+        fx.path(),
+        &backup,
+        &recovery,
+        fx.node.fingerprint(),
+        &[],
+        false,
+    )
+    .unwrap();
+    assert!(!live_on(fx.path(), &member));
+    assert!(live_on(fx.path(), &newer));
+    let receipt = crate::credential_restore::read_receipt(fx.path(), fx.node.verifying_key())
+        .unwrap()
+        .unwrap();
+    assert!(
+        receipt
+            .body
+            .plan
+            .tombstoned_grants
+            .contains(&grant_file(&member))
+    );
+    assert_eq!(receipt.body.plan.offline_ledger.source, "target");
+}
+
+#[test]
+fn an_interrupted_restore_refuses_start_and_apply_and_finishes_when_run_again() {
+    let fx = fixture();
+    let recovery = lillux::vault::VaultSecretKey::generate();
+    let (member, _) = fx.remote_principal(&[RESTART_SCOPE], SITE, WildcardPolicy::Reject);
+    let backup = backup_of(&fx, &recovery);
+    let target = fresh_node();
+
+    // Stop after the first planned file, long before the grants, which are
+    // written last.
+    crate::credential_restore::STOP_AFTER_FILES.with(|stop| stop.set(Some(1)));
+    let stopped = restore_onto(
+        target.path(),
+        &backup,
+        &recovery,
+        fx.node.fingerprint(),
+        &[],
+        true,
+    );
+    crate::credential_restore::STOP_AFTER_FILES.with(|stop| stop.set(None));
+    assert!(stopped.is_err());
+    assert!(
+        !target
+            .path()
+            .join(ryeos_engine::AI_DIR)
+            .join(grant_file(&member))
+            .exists()
+    );
+    let unfinished = format!(
+        "{:#}",
+        crate::credential_restore::require_no_unfinished_restore(target.path()).unwrap_err()
+    );
+    assert!(unfinished.contains("restore_unfinished"), "{unfinished}");
+    let apply = apply_pending_offline_operations(target.path(), &BareHost).unwrap_err();
+    assert!(
+        format!("{apply:#}").contains("restore_unfinished"),
+        "{apply:#}"
+    );
+
+    // Another backup does not take over the unfinished restore.
+    let other_recovery = lillux::vault::VaultSecretKey::generate();
+    let other_backup = backup_of(&fx, &other_recovery);
+    let error = restore_onto(
+        target.path(),
+        &other_backup,
+        &other_recovery,
+        fx.node.fingerprint(),
+        &[],
+        true,
+    )
+    .unwrap_err();
+    assert!(
+        format!("{error:#}").contains("restore_journal_mismatch"),
+        "{error:#}"
+    );
+
+    let finished = restore_onto(
+        target.path(),
+        &backup,
+        &recovery,
+        fx.node.fingerprint(),
+        &[],
+        true,
+    )
+    .unwrap();
+    assert_eq!(finished["resumed"], json!(true));
+    assert!(live_on(target.path(), &member));
+    crate::credential_restore::require_no_unfinished_restore(target.path()).unwrap();
+    // The receipt records the first plan's choices.
+    let receipt = crate::credential_restore::read_receipt(
+        target.path(),
+        node_of(target.path()).verifying_key(),
+    )
+    .unwrap()
+    .unwrap();
+    assert!(
+        receipt
+            .body
+            .plan
+            .restored_grants
+            .contains(&grant_file(&member))
+    );
+}
+
+#[test]
+fn a_one_use_grant_spent_before_the_backup_stays_spent_after_a_restore() {
+    let fx = fixture();
+    let recovery = lillux::vault::VaultSecretKey::generate();
+    let grant = lillux::sha256_hex(b"grant");
+    let first = lillux::sha256_hex(b"first");
+    let second = lillux::sha256_hex(b"second");
+    assert!(matches!(
+        spend_grant_use(fx.path(), &fx.node, &grant, &first, LINK_SCOPE, 1).unwrap(),
+        Ok(Claim::Claimed)
+    ));
+    let backup = backup_of(&fx, &recovery);
+    let target = fresh_node();
+    restore_onto(
+        target.path(),
+        &backup,
+        &recovery,
+        fx.node.fingerprint(),
+        &[],
+        true,
+    )
+    .unwrap();
+    let refused = spend_grant_use(
+        target.path(),
+        &node_of(target.path()),
+        &grant,
+        &second,
+        LINK_SCOPE,
+        1,
+    )
+    .unwrap()
+    .unwrap_err();
+    assert_eq!(refused.reason, RefusalReason::GrantUsesExhausted);
+}
+
+#[test]
+fn a_use_after_the_backup_stays_spent_after_a_restore_with_the_export() {
+    let fx = fixture();
+    let recovery = lillux::vault::VaultSecretKey::generate();
+    let grant = lillux::sha256_hex(b"grant");
+    let first = lillux::sha256_hex(b"first");
+    let second = lillux::sha256_hex(b"second");
+    let backup = backup_of(&fx, &recovery);
+    assert!(matches!(
+        spend_grant_use(fx.path(), &fx.node, &grant, &first, LINK_SCOPE, 1).unwrap(),
+        Ok(Claim::Claimed)
+    ));
+    let export = export_of(&fx);
+    let target = fresh_node();
+    restore_onto(
+        target.path(),
+        &backup,
+        &recovery,
+        fx.node.fingerprint(),
+        std::slice::from_ref(&export),
+        false,
+    )
+    .unwrap();
+    let refused = spend_grant_use(
+        target.path(),
+        &node_of(target.path()),
+        &grant,
+        &second,
+        LINK_SCOPE,
+        1,
+    )
+    .unwrap()
+    .unwrap_err();
+    assert_eq!(refused.reason, RefusalReason::GrantUsesExhausted);
+}
+
+#[test]
+fn a_request_applied_before_the_backup_is_refused_as_a_replay_after_a_restore() {
+    let fx = fixture();
+    let recovery = lillux::vault::VaultSecretKey::generate();
+    let request = fx.sign(fx.restart_body());
+    fx.drop_request(&request);
+    assert_eq!(fx.run().applied.len(), 1);
+    let backup = backup_of(&fx, &recovery);
+    restore_onto(
+        fx.path(),
+        &backup,
+        &recovery,
+        fx.node.fingerprint(),
+        &[],
+        false,
+    )
+    .unwrap();
+    fx.drop_request(&request);
+    assert!(fx.run().applied.is_empty());
+    assert_eq!(fx.only_refusal(), RefusalReason::Replayed);
+}
+
+#[test]
+fn a_request_signed_against_the_head_before_a_restore_is_refused_stale() {
+    let fx = fixture();
+    let recovery = lillux::vault::VaultSecretKey::generate();
+    let backup = backup_of(&fx, &recovery);
+    // Signed against the head the node holds now, and not yet applied.
+    let request = fx.sign(fx.restart_body());
+    restore_onto(
+        fx.path(),
+        &backup,
+        &recovery,
+        fx.node.fingerprint(),
+        &[],
+        false,
+    )
+    .unwrap();
+    assert_eq!(fx.ledger().last_sequence, 1, "the restore's own entry");
+    fx.drop_request(&request);
+    assert!(fx.run().applied.is_empty());
+    assert_eq!(fx.only_refusal(), RefusalReason::StaleLedgerHead);
+}

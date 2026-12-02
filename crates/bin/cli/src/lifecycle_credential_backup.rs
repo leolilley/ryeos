@@ -86,6 +86,29 @@ struct ExportArgs {
     json: bool,
 }
 
+#[derive(Parser, Debug)]
+#[command(
+    name = "ryeos node backup restore",
+    about = "Restore a credential backup onto a stopped node of the same identity",
+    long_about = "Restores a credential backup onto this stopped node, which has no node key (a removed node) or the backup's own node key; another identity is refused. --node pins the node fingerprint and is required: it is never read from the backup. --recovery-key is the key the backup is sealed to. Every file is verified against the pinned node before anything is written. Each --revocations export (from `ryeos node authorization export-revocations`) is applied before any grant, so a grant or signer revoked after the backup was taken stays revoked; a restore onto a node that holds no credentials of its own needs an export or --without-revocations-export. A restore adds and revokes and never un-issues: grants and revocations the node holds are kept, the longest signer chain and offline-operation ledger win, and a fork refuses. It writes a node-signed receipt and one ledger entry, so no request signed before the restore applies after it. If it stops part-way the node will not start until this command is run again with the same files. Stated limits: restoring on a second host while the original node runs gives two nodes with one identity, undetected; the vault reverts to the backup's values.",
+    no_binary_name = true
+)]
+struct RestoreArgs {
+    file: PathBuf,
+    #[arg(long = "node")]
+    node: String,
+    #[arg(long)]
+    recovery_key: PathBuf,
+    #[arg(long = "revocations")]
+    revocations: Vec<PathBuf>,
+    #[arg(long)]
+    without_revocations_export: bool,
+    #[arg(long)]
+    app_root: Option<PathBuf>,
+    #[arg(long)]
+    json: bool,
+}
+
 fn app_root(explicit: Option<PathBuf>) -> Result<PathBuf> {
     Ok(ryeos_node::NodeConfig::load_local(explicit)?.app_root)
 }
@@ -221,20 +244,72 @@ fn verify_file(
         ryeos_app::credential_backup::MAX_BACKUP_BYTES,
     )
     .with_context(|| format!("read {}", file.display()))?;
-    let recovery = match recovery_key {
-        None => None,
-        Some(path) => {
-            let size = std::fs::symlink_metadata(path)
-                .with_context(|| format!("read the recovery key {}", path.display()))?
-                .len();
-            if size > RECOVERY_KEY_MAX_BYTES {
-                bail!("the recovery key {} is too large", path.display());
-            }
-            Some(lillux::vault::read_secret_key(path)?)
-        }
-    };
+    let recovery = recovery_key.map(read_recovery_key).transpose()?;
     let staging = Staging::new()?;
     ryeos_node::credential_backup::verify(&bytes, pinned, recovery.as_ref(), &staging.0)
+}
+
+fn read_recovery_key(path: &Path) -> Result<lillux::vault::VaultSecretKey> {
+    let size = std::fs::symlink_metadata(path)
+        .with_context(|| format!("read the recovery key {}", path.display()))?
+        .len();
+    if size > RECOVERY_KEY_MAX_BYTES {
+        bail!("the recovery key {} is too large", path.display());
+    }
+    lillux::vault::read_secret_key(path)
+}
+
+fn read_backup_file(file: &Path) -> Result<Vec<u8>> {
+    lillux::read_regular_file_bounded_no_follow(
+        file,
+        ryeos_app::credential_backup::MAX_BACKUP_BYTES,
+    )
+    .with_context(|| format!("read {}", file.display()))
+}
+
+pub fn run_restore(argv: &[String], console: &crate::tty::Console) -> Result<()> {
+    let Some(args) = parse_or_render_help::<RestoreArgs>(argv, console)? else {
+        return Ok(());
+    };
+    let app_root = app_root(args.app_root.clone())?;
+    let backup = read_backup_file(&args.file)?;
+    let exports = args
+        .revocations
+        .iter()
+        .map(|path| read_backup_file(path))
+        .collect::<Result<Vec<_>>>()?;
+    let recovery = read_recovery_key(&args.recovery_key)?;
+    let staging = Staging::new()?;
+    let outcome =
+        ryeos_node::credential_restore::restore(ryeos_node::credential_restore::RestoreRequest {
+            app_root: &app_root,
+            backup: &backup,
+            recovery: &recovery,
+            pinned: &args.node,
+            exports: &exports,
+            without_revocations_export: args.without_revocations_export,
+            staging: &staging.0,
+        })?;
+    if args.json {
+        return crate::tty::write_json(&json!({ "status": "restored", "restore": outcome }))
+            .map_err(Into::into);
+    }
+    console.text(&format!(
+        "restored node {} from a backup made {} ({} s old)\n{}\n",
+        outcome["node_fingerprint"].as_str().unwrap_or_default(),
+        outcome["backup_created_at"].as_str().unwrap_or_default(),
+        outcome["backup_age_secs"],
+        serde_json::to_string_pretty(&outcome)?
+    ))?;
+    if outcome["without_revocations_export"] == json!(true) {
+        console.text(
+            "no revocation export was applied: a grant or signer revoked after the backup was taken is live again; revoke it again, or restore with --revocations\n",
+        )?;
+    }
+    for limit in ryeos_node::credential_restore::STATED_LIMITS {
+        console.text(&format!("limit: {limit}\n"))?;
+    }
+    Ok(())
 }
 
 pub fn run_export_revocations(argv: &[String], console: &crate::tty::Console) -> Result<()> {
@@ -326,5 +401,21 @@ mod tests {
         assert!(VerifyArgs::try_parse_from(["/tmp/b.tar", "--node", "fp:abc"]).is_ok());
         assert!(ExportArgs::try_parse_from(["--out", "/tmp/r.tar"]).is_ok());
         assert!(RecoveryKeyArgs::try_parse_from(["--out", "/tmp/k"]).is_ok());
+        let restore = RestoreArgs::try_parse_from([
+            "/tmp/b.tar",
+            "--node",
+            "fp:abc",
+            "--recovery-key",
+            "/tmp/k",
+            "--revocations",
+            "/tmp/r1.tar",
+            "--revocations",
+            "/tmp/r2.tar",
+        ])
+        .unwrap();
+        assert_eq!(restore.revocations.len(), 2);
+        assert!(!restore.without_revocations_export);
+        // The pin is never optional: a restore never reads it from the backup.
+        assert!(RestoreArgs::try_parse_from(["/tmp/b.tar", "--recovery-key", "/tmp/k"]).is_err());
     }
 }
