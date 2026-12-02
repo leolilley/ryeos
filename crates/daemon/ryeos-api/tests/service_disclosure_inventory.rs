@@ -3078,6 +3078,24 @@ const KEYED_ROUTE_AUTH: &[&str] = &["ryeos_signed", "browser_session"];
 const KEYLESS_ROUTES: &[(&str, &str, &str, &[&str], &str, &str, &str)] = &[
     (
         "core",
+        "identity/self-enrol",
+        "/identity/self-enrol",
+        &["POST"],
+        "json",
+        "ryeos_signed_self_certified",
+        "a key with no grant asks for one under the operator's signed self-enrolment policy; the request carries a full signature by the named key with the freshness and nonce guard, every eligibility failure answers one code, and attempts are bounded per key",
+    ),
+    (
+        "core",
+        "identity/self-enrol/renew",
+        "/identity/self-enrol/renew",
+        &["POST"],
+        "json",
+        "ryeos_signed_self_certified",
+        "an enrolled key renews its grant under the same policy and the same checks as self-enrol, within the renewal window",
+    ),
+    (
+        "core",
         "admission/claim",
         "/admission/claim",
         &["POST"],
