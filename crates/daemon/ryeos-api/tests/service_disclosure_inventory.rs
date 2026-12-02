@@ -2259,6 +2259,8 @@ const AUTHORITY_WRITES: &[&str] = &[
     // Authorized-key grants: revoke.
     "revoke_authorized_key",
     "revoke_authorized_key_cascade",
+    // A remote qualification acceptance released: ends an admission source.
+    "release_acceptance",
     // The same three asked of another node through the remote client.
     "RemoteClient::authorize_key",
     "RemoteClient::revoke_key",
