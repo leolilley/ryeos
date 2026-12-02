@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T20:02:44Z:a7e537add93b12d259e922704e38c84196b3386afd37a8a1610083eb859b44e5:AoVo5Vcw2O97jovOGUXa63DfvuzEDW+DyHFp6qDlhc2Z3X4YH8lOBYWjZTKDy32Q32qAxQbdO3zgvwm8HLdOAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T16:10:49Z:5fc727e1a003743b6c006cfaa5100b0866d958ee824537fac43e0899b10cedc4:9pv8rhRXeAlDPtDFxk7pskg32yk2OpQOZy+j2opL5P/r82HZuH1beEoonemuBhxw+WorJbyagzgsLJZ8poTFAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "signed-offline-operations"
@@ -169,6 +169,22 @@ because that install moved the registrations the request pins: the receipt is
 operator signs a new plan for the stages left staged. A crash part-way keeps
 the intent record, and the next start resumes it, counting a stage that is gone
 as applied when the installed bundle of its name has the plan's tree digest.
+
+Each stage of a plan names `replace` and `allow_rollback`, both required. A
+stage with `replace: false` installs a bundle the node does not hold; a held
+name is refused `bundle_already_installed`. A stage with `replace: true`
+updates a publication-lane bundle the node already holds, in place: under the
+registry lock the node reads the installed bundle's lane marker as it stands
+then and refuses the update, typed and with nothing changed, when the
+publisher or the node differs from the marker's, when the stage's index
+sequence is below the marker's, when the same version arrives under another
+record hash, when the version is not above the installed one, when it is the
+installed record already, or when another installed bundle's requirements
+would be left unmet. `allow_rollback: true` lifts only the version order;
+nothing else. A native bundle is never replaced this way. An accepted update
+swaps the tree in one step and rewrites the marker with the new record hash,
+index sequence and version; a failure leaves the old tree and marker byte for
+byte as they were.
 
 `node.registry.pin` and `node.registry.unpin` set and remove a registry pin: a
 node-signed record at `.ryeos/node/registries/<name>.yaml` naming a registry

@@ -75,7 +75,7 @@ pub async fn handle(
     // Validate bundle name locally before hitting the network.
     crate::handlers::bundle_install::validate_name(&req.bundle_name)?;
 
-    if let Some(report) = precheck_install(&req.bundle_name, &state)? {
+    if let Some(report) = precheck_install(&req.bundle_name, &state, false)? {
         return Ok(report);
     }
 
@@ -124,8 +124,15 @@ pub async fn handle(
 /// installed locally is refused. Reconcile/check run under the same global ->
 /// per-name lock order used by the final mutation, then release both before a
 /// socket is opened, so a known installed generation costs no transfer and no
-/// remote wait blocks unrelated bundle mutations.
-pub(crate) fn precheck_install(bundle_name: &str, state: &AppState) -> Result<Option<Value>> {
+/// remote wait blocks unrelated bundle mutations. `replacing` is an update of
+/// the installed bundle of that name: the interrupted-install repair still
+/// runs, and an installed generation is the thing being replaced, not a
+/// refusal.
+pub(crate) fn precheck_install(
+    bundle_name: &str,
+    state: &AppState,
+    replacing: bool,
+) -> Result<Option<Value>> {
     let bundles_root = state
         .config
         .app_root
@@ -142,7 +149,7 @@ pub(crate) fn precheck_install(bundle_name: &str, state: &AppState) -> Result<Op
     if let Some(report) = reconcile_remote_install(bundle_name, state, &transaction)? {
         return Ok(Some(report));
     }
-    if local_target.exists() {
+    if !replacing && local_target.exists() {
         return Err(anyhow::Error::new(ryeos_app::handler_error::typed_refusal(
             "bundle_already_installed",
             409,
