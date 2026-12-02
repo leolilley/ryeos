@@ -326,6 +326,16 @@ const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
         category: "maintenance",
     },
     LocalCommandDescriptor {
+        tokens: &["trust", "principal", "pin"],
+        summary: "Pin a principal record on a stopped node, showing its keys and the events the pin adds",
+        category: "maintenance",
+    },
+    LocalCommandDescriptor {
+        tokens: &["trust", "principal", "unpin"],
+        summary: "Withdraw a principal's pinned record on a stopped node",
+        category: "maintenance",
+    },
+    LocalCommandDescriptor {
         tokens: &["key", "link-body"],
         summary: "Build the body of a key link from the two public keys",
         category: "maintenance",
@@ -612,6 +622,13 @@ pub async fn try_dispatch(
         }
         ("registry", Some(verb @ ("add" | "remove"))) => {
             crate::lifecycle_registry::run(verb, &argv[2..], console).map_err(map_local_err)?;
+            Ok(true)
+        }
+        ("trust", Some("principal"))
+            if matches!(argv.get(2).map(String::as_str), Some("pin" | "unpin")) =>
+        {
+            crate::lifecycle_trust::run_principal(argv[2].as_str(), &argv[3..], console)
+                .map_err(map_local_err)?;
             Ok(true)
         }
         ("trust", Some(verb @ ("pin" | "scope" | "retire" | "revoke" | "succeed"))) => {
@@ -5879,6 +5896,7 @@ fn trust_identity_checks(app_root: &Path) -> Vec<ryeos_core_tools::actions::doct
         )
     });
     rows.push(key_link_row(app_root, &node_key, &graph));
+    rows.push(principals_row(app_root, &node_key));
     let public_successions: Vec<serde_json::Value> = chain
         .iter()
         .filter(|event| {
@@ -6476,6 +6494,52 @@ fn key_link_row(
     }
 }
 
+/// The detail of the `principals` row: each pinned principal with its head
+/// and its keys grouped by state.
+fn principals_detail(pins: &[ryeos_engine::trust::PrincipalPinEntry]) -> serde_json::Value {
+    let principals: Vec<serde_json::Value> = pins
+        .iter()
+        .map(|entry| {
+            let mut keys: std::collections::BTreeMap<&'static str, Vec<String>> =
+                std::collections::BTreeMap::new();
+            for (fp, state) in entry.record.keys() {
+                keys.entry(
+                    ryeos_node::offline_operation::handlers::principal_key_state_name(state),
+                )
+                .or_default()
+                .push(fp.to_owned());
+            }
+            serde_json::json!({
+                "principal": entry.principal.to_string(),
+                "head_seq": entry.record.head_seq(),
+                "head_digest": entry.record.head_digest(),
+                "keys": keys,
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "principals": principals,
+        "note": "a pinned record names the keys that act for a principal on this node; pin or extend one with `ryeos trust principal pin` and withdraw one with `ryeos trust principal unpin`",
+    })
+}
+
+/// The `principals` doctor row: every pinned principal record, or the error
+/// that keeps the pin store from loading.
+fn principals_row(
+    app_root: &Path,
+    node_key: &lillux::crypto::VerifyingKey,
+) -> ryeos_core_tools::actions::doctor::CheckResult {
+    use ryeos_core_tools::actions::doctor::{FAIL, OK};
+    match ryeos_engine::trust::load_principal_pins(app_root, node_key) {
+        Ok(pins) => check("principals", OK, principals_detail(&pins)),
+        Err(error) => check(
+            "principals",
+            FAIL,
+            serde_json::json!({ "error": error.to_string() }),
+        ),
+    }
+}
+
 /// The doctor row for a loaded bundle that was installed through a
 /// publication: where its bytes came from, and that no release evidence chain
 /// exists for it.
@@ -6502,6 +6566,24 @@ fn lane_marker_check(
 fn skipped_lane_check(
     bundle: &ryeos_node_runtime::bundle_bootstrap::SkippedLaneBundle,
 ) -> ryeos_core_tools::actions::doctor::CheckResult {
+    if bundle.code == ryeos_node_runtime::bundle_bootstrap::BUNDLE_SIGNER_REVOKED {
+        let signer = bundle.signer.as_ref();
+        return check(
+            ryeos_node_runtime::bundle_bootstrap::BUNDLE_SIGNER_REVOKED,
+            ryeos_core_tools::actions::doctor::FAIL,
+            serde_json::json!({
+                "bundle": bundle.name,
+                "signer_fingerprint": signer.map(|signer| signer.fingerprint.as_str()),
+                // `signer_revoked`: the node's trust registry revoked the key.
+                // `principal_key_revoked`: a pinned principal record did.
+                "revoked_by": signer.map(|signer| signer.standing_code),
+                "code": bundle.code,
+                "error": bundle.message,
+                "summary": "bundles left out at start because their signer is revoked are reported here",
+                "note": "a signer of this bundle has lost standing, so the bundle is not loaded and contributes nothing; remove it with bundle remove, or install a build signed by a key that stands",
+            }),
+        );
+    }
     check(
         "bundle_lane_not_loaded",
         ryeos_core_tools::actions::doctor::FAIL,
@@ -7238,6 +7320,50 @@ fn policy_carry_choices(
 #[cfg(test)]
 mod tests {
     #[test]
+    fn the_principals_detail_lists_each_pin_with_its_keys_by_state() {
+        use ryeos_engine::trust::{
+            PrincipalEventKind, PrincipalPinEntry, principal_record_for_tests,
+        };
+        let key = |byte: u8| lillux::crypto::SigningKey::from_bytes(&[byte; 32]);
+        let (root, k2, k3) = (key(1), key(2), key(3));
+        let record = principal_record_for_tests(
+            &root,
+            &[
+                (PrincipalEventKind::AddKey, &root, &k2),
+                (PrincipalEventKind::AddKey, &root, &k3),
+                (PrincipalEventKind::RetireKey, &root, &k3),
+            ],
+        );
+        let verified = record.verify().unwrap();
+        let entry = PrincipalPinEntry {
+            principal: verified.principal().clone(),
+            pin_id: "0".repeat(64),
+            record: verified.clone(),
+        };
+        let detail = super::principals_detail(&[entry]);
+        let listed = &detail["principals"][0];
+        assert_eq!(listed["principal"], record.principal);
+        assert_eq!(listed["head_seq"], 3);
+        assert_eq!(listed["head_digest"], verified.head_digest());
+        let fp = |key: &lillux::crypto::SigningKey| {
+            format!(
+                "fp:{}",
+                lillux::signature::compute_fingerprint(&key.verifying_key())
+            )
+        };
+        assert_eq!(listed["keys"]["active"].as_array().unwrap().len(), 2);
+        assert_eq!(listed["keys"]["retired"][0], fp(&k3));
+        assert!(listed["keys"].get("revoked").is_none());
+        assert_eq!(
+            super::principals_detail(&[])["principals"]
+                .as_array()
+                .unwrap()
+                .len(),
+            0
+        );
+    }
+
+    #[test]
     fn the_registry_pins_row_lists_verified_pins_and_fails_on_an_invalid_record() {
         use ryeos_api::registry_pin::{
             InvalidRegistryPin, RegistryError, RegistryPin, RegistryPinsReport,
@@ -7327,6 +7453,7 @@ mod tests {
             message:
                 "publication_lane_never_admitted: bin/tool is in a native executable directory"
                     .to_owned(),
+            signer: None,
         };
         let row = skipped_lane_check(&skipped);
         assert_eq!(row.name, "bundle_lane_not_loaded");
@@ -7344,6 +7471,33 @@ mod tests {
                 .as_str()
                 .unwrap()
                 .contains("remove it with bundle remove"),
+            "{}",
+            row.detail
+        );
+    }
+
+    #[test]
+    fn a_bundle_left_out_for_a_signer_without_standing_is_a_failing_row_under_its_code() {
+        let skipped = ryeos_node_runtime::bundle_bootstrap::SkippedLaneBundle {
+            name: "native-demo".to_owned(),
+            code: ryeos_node_runtime::bundle_bootstrap::BUNDLE_SIGNER_REVOKED,
+            message: "signer_revoked: signer ab of .ryeos/manifest.yaml".to_owned(),
+            signer: Some(ryeos_node_runtime::bundle_bootstrap::SkippedSigner {
+                fingerprint: "ab".repeat(32),
+                standing_code: "principal_key_revoked",
+            }),
+        };
+        let row = skipped_lane_check(&skipped);
+        assert_eq!(row.name, "bundle_signer_revoked");
+        assert_eq!(row.status, ryeos_core_tools::actions::doctor::FAIL);
+        assert_eq!(row.detail["bundle"], "native-demo");
+        assert_eq!(row.detail["code"], "bundle_signer_revoked");
+        assert_eq!(row.detail["signer_fingerprint"], "ab".repeat(32));
+        assert_eq!(row.detail["revoked_by"], "principal_key_revoked");
+        assert!(
+            row.detail["summary"].as_str().unwrap().contains(
+                "bundles left out at start because their signer is revoked are reported here"
+            ),
             "{}",
             row.detail
         );
