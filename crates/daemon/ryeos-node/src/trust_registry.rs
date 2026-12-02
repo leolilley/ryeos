@@ -1118,7 +1118,11 @@ composed_value_contract:
             &ai.join("node/engine/kinds/held/held.kind-schema.yaml"),
             sign(HELD_KIND_SCHEMA).as_bytes(),
         );
-        write_fixture(&ai.join("items/one.yaml"), sign("value: 1\n").as_bytes());
+        // The item names its bundle, so two trees never share an item's bytes.
+        write_fixture(
+            &ai.join("items/one.yaml"),
+            sign(&format!("value: 1\nbundle: {name}\n")).as_bytes(),
+        );
         write_fixture(
             &ai.join("node/commands/run.yaml"),
             sign("tokens: [run]\n").as_bytes(),
