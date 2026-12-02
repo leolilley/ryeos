@@ -1,8 +1,10 @@
-# ryeos:signed:2026-11-24T11:27:27Z:3ee22efe44a7de30d53eb8b4be09d23938529d923555d72106a79a2e39a9c01b:Q+aI/Lw++KnNmaJncWkXgu/Hemmp5mbJsGyZrp4g0V2Cz/zKFDp3E848fIlOKasI5DtUwMHnYvHlIkxGoeQUCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:12Z:0af48d4dbf765db67e02a063866bc0cb3f8e933f0b61f3aeca6e84857ad72c7a:3hrgRAhvf3xOoH9yk4pdfsDh2pi1RlFYJP7CCYY4Mq4FcROr+h8Kqj7RvVsAp75HNXo0/tSzUYpLsrcHPJspAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "threads"
 name: "timeline"
 kind: service
 endpoint: threads.timeline
+class: owner_filtered
+issues_authority: false
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false

@@ -1089,6 +1089,17 @@ impl SealedRootExecutionRequest {
         ryeos_state::objects::canonical_value_digest(&self.parameters)
     }
 
+    /// Digest of one named top-level parameter sealed into this admitted root,
+    /// or `None` when the sealed parameters do not carry it. Lets a consumer
+    /// compare a single sealed input across two admitted roots without the
+    /// parameter's value leaving this type.
+    pub fn admitted_parameter_digest(&self, name: &str) -> Result<Option<String>> {
+        self.parameters
+            .get(name)
+            .map(ryeos_state::objects::canonical_value_digest)
+            .transpose()
+    }
+
     /// Private producer input for this exact admitted qualification root.
     /// The callback may select a signed scenario, but cannot replace the
     /// verifier's sealed parameters or receive a second input authority.

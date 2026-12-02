@@ -6301,7 +6301,7 @@ async fn command(
         json!({"route_id":req.route_id,"payload":req.payload}),
     )
     .await
-    .map_err(|error| HandlerError::BadRequest(format!("{error:#}")))?;
+    .map_err(command_refusal)?;
     let object = result
         .as_object_mut()
         .ok_or_else(|| internal("worker command result is not an object"))?;
@@ -7638,6 +7638,96 @@ fn authorize_candidate_operation_refs(
     Ok(())
 }
 
+const BOUNDED_CANDIDATE_NOT_COMPLETED: &str = "bounded_candidate_not_completed";
+
+/// The structured refusal of a bounded candidate whose root records a command
+/// past its completion fence that may have contacted the provider.
+fn contact_after_bounded_terminal(command_sequence: u64, contact: &str) -> HandlerError {
+    HandlerError::Structured {
+        code: CONTACT_AFTER_BOUNDED_TERMINAL.to_owned(),
+        status: 409,
+        body: json!({
+            "code": CONTACT_AFTER_BOUNDED_TERMINAL,
+            "error": "a command past the bounded turn's completion fence may have contacted the provider; the candidate is kept for review and is never evaluated, integrated or qualified",
+            "command_sequence": command_sequence,
+            "contact": contact,
+        }),
+    }
+}
+
+/// Map a command's refusal: a new bounded route on a session that is not idle
+/// is a structured refusal carrying its stable code and the session's state;
+/// any other failure keeps its text.
+fn command_refusal(error: anyhow::Error) -> HandlerError {
+    match error.downcast_ref::<ryeos_app::dedicated_session_service::BoundedRouteSessionNotIdle>() {
+        Some(refusal) => HandlerError::Structured {
+            code: ryeos_app::dedicated_session_service::BOUNDED_ROUTE_SESSION_NOT_IDLE.to_owned(),
+            status: 409,
+            body: json!({
+                "code": ryeos_app::dedicated_session_service::BOUNDED_ROUTE_SESSION_NOT_IDLE,
+                "error": "a bounded worker route needs an approval-free idle session, and no provider contact was claimed",
+                "session_state": refusal.session_state,
+            }),
+        },
+        None => HandlerError::BadRequest(format!("{error:#}")),
+    }
+}
+const CONTACT_AFTER_BOUNDED_TERMINAL: &str = "contact_after_bounded_terminal";
+
+/// Refuse, with a stable code, a bounded worker's candidate whose turn did not
+/// end `completed` with a completion fence: a turn that failed, ran out of
+/// budget, or whose provider contact is unknown after a restart keeps its
+/// candidate for review, but that candidate is never evaluated, integrated or
+/// qualified. A completed turn whose root records a provider contact past its
+/// completion fence is refused the same way, and the contact stays recorded.
+/// Any other session is left to the caller's own refusal.
+fn refuse_bounded_candidate_unqualifiable(
+    state: &AppState,
+    session: &ryeos_app::state_store::DedicatedSessionRecord,
+) -> Result<(), HandlerError> {
+    refuse_bounded_candidate_not_completed(session)?;
+    if session.candidate_disposition
+        != ryeos_app::runtime_db::DedicatedCandidateDisposition::RetainedForReview
+    {
+        return Ok(());
+    }
+    if let Some((command_sequence, contact)) =
+        ryeos_app::dedicated_session_service::bounded_contact_after_completion_fence(state, session)
+            .map_err(internal)?
+    {
+        return Err(contact_after_bounded_terminal(command_sequence, contact));
+    }
+    Ok(())
+}
+
+fn refuse_bounded_candidate_not_completed(
+    session: &ryeos_app::state_store::DedicatedSessionRecord,
+) -> Result<(), HandlerError> {
+    if session.candidate_disposition
+        != ryeos_app::runtime_db::DedicatedCandidateDisposition::RetainedForReview
+        || (session.terminal_reason.as_deref() == Some("completed")
+            && session.completion_fence.is_some())
+    {
+        return Ok(());
+    }
+    let outcome = session
+        .bounded_outcome
+        .as_ref()
+        .and_then(|outcome| serde_json::to_value(outcome.kind).ok())
+        .and_then(|kind| kind.as_str().map(str::to_owned))
+        .unwrap_or_else(|| "none".to_owned());
+    Err(HandlerError::Structured {
+        code: BOUNDED_CANDIDATE_NOT_COMPLETED.to_owned(),
+        status: 409,
+        body: json!({
+            "code": BOUNDED_CANDIDATE_NOT_COMPLETED,
+            "error": "the bounded turn did not complete; its candidate is kept for review and is never evaluated, integrated or qualified",
+            "terminal_reason": session.terminal_reason,
+            "bounded_outcome": outcome,
+        }),
+    })
+}
+
 fn candidate_evaluation_source_ready(
     session: &ryeos_app::state_store::DedicatedSessionRecord,
     candidate_snapshot_hash: &str,
@@ -7661,6 +7751,7 @@ async fn start_candidate_evaluation(
     ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> Result<Value, HandlerError> {
+    refuse_reserved_snapshot_parameters(&req.evaluator_parameters)?;
     start_candidate_operation(
         CandidateOperationLaunchRequest {
             chain_root_id: req.chain_root_id,
@@ -7686,6 +7777,7 @@ async fn start_candidate_integration(
     ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> Result<Value, HandlerError> {
+    refuse_integration_caller_content(&req.authoring_parameters, &req.authoring_ref_bindings)?;
     let initial = owned_session(&state, &ctx, &req.chain_root_id)?;
     let placement_thread_id = initial.placement_thread_id.clone();
     let operation_lock = disposition_operation_lock(&placement_thread_id);
@@ -7749,7 +7841,9 @@ async fn start_candidate_integration(
             candidate_snapshot_hash: req.candidate_snapshot_hash,
             candidate_validation_hash: req.candidate_validation_hash,
             item_ref: req.authoring_wrapper_item_ref,
-            parameters: req.authoring_parameters,
+            // The caller's parameters were refused above unless empty; the
+            // wrapper is always launched with the empty object its schema holds.
+            parameters: Value::Object(serde_json::Map::new()),
             ref_bindings: req.authoring_ref_bindings,
             launch_id: req.launch_id,
             pre_reserved_thread_id: Some(reserved_thread_id),
@@ -7895,6 +7989,380 @@ fn refuse_reserved_base_config(parameters: &Value) -> Result<(), HandlerError> {
     Ok(())
 }
 
+/// The two snapshot hashes an evaluator judges: the daemon seals them from the
+/// session's verified records (the evaluated generation and its recorded
+/// base), so an evaluation's evidence names the trees that were evaluated, not
+/// trees a caller named. A caller cannot supply either.
+const CANDIDATE_SNAPSHOT_PARAMETER: &str = "candidate_snapshot_hash";
+const BASE_SNAPSHOT_PARAMETER: &str = "base_snapshot_hash";
+
+/// A caller of a candidate evaluation never names the snapshot hashes; the
+/// daemon seals them. Refused before any state is read or anything launched.
+fn refuse_reserved_snapshot_parameters(parameters: &Value) -> Result<(), HandlerError> {
+    // Absent parameters are none; anything else that is not an object would
+    // be dropped by sealing, so it is refused rather than silently lost.
+    if !matches!(parameters, Value::Null | Value::Object(_)) {
+        return Err(HandlerError::BadRequest(
+            "evaluator parameters must be an object (or absent): the daemon seals its own values into that object".into(),
+        ));
+    }
+    for reserved in [CANDIDATE_SNAPSHOT_PARAMETER, BASE_SNAPSHOT_PARAMETER] {
+        if parameters
+            .as_object()
+            .is_some_and(|object| object.contains_key(reserved))
+        {
+            return Err(HandlerError::BadRequest(format!(
+                "evaluator parameters may not name `{reserved}`: the daemon alone seals it from the session's verified records"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Refusal code for a bounded candidate whose changes cannot be integrated.
+const CANDIDATE_INTEGRATION_PATHS_REFUSED: &str = "candidate_integration_paths_refused";
+
+/// What the caller does after an integration gate refuses. Every gate runs
+/// after the qualification's one reserved integration launch was activated,
+/// and the refusal settles that launch as `launch_admission_failed` with no
+/// thread bound and nothing launched. A launch coordinate is used once, so
+/// the only way on is a fresh qualification reserving a new one.
+const CANDIDATE_INTEGRATION_REFUSED_NEXT: &str = "requalify the candidate with a fresh integration_launch_id: this refusal settled the reserved integration launch as launch_admission_failed, never bound, and a reserved launch is used once";
+
+/// Why one changed path of a bounded candidate cannot be integrated, or `None`
+/// when it can. A path in the node's live-execution control floor is refused,
+/// and so is every path under the item directory: item bytes reach a published
+/// head only through signed authoring, never as files a worker wrote. Where a
+/// registered kind owns the directory, the refusal names that kind.
+fn integration_path_refusal(
+    path: &str,
+    kinds: &ryeos_engine::kind_registry::KindRegistry,
+) -> Option<Value> {
+    if ryeos_state::project_sync::is_live_execution_denied_path(path) {
+        return Some(json!({"path": path, "reason": "control_floor"}));
+    }
+    if path == ryeos_engine::AI_DIR {
+        return Some(json!({"path": path, "reason": "item_root", "kind": Value::Null}));
+    }
+    let rest = path
+        .strip_prefix(ryeos_engine::AI_DIR)
+        .and_then(|rest| rest.strip_prefix('/'))?;
+    let directory = rest.split('/').next().unwrap_or_default();
+    let kind = kinds
+        .kind_in_directory(directory)
+        .map(|(kind, _)| kind.to_owned());
+    Some(json!({"path": path, "reason": "item_root", "kind": kind}))
+}
+
+/// Judge a bounded candidate's changes before its integration launches. Both
+/// trees are loaded through the verified snapshot closure, which admits only
+/// regular files of the two normalized modes, so a tree that fails it is
+/// refused. Every refused path is named at once; nothing is launched.
+fn refuse_unadmissible_integration_paths(
+    state: &AppState,
+    base_snapshot_hash: &str,
+    candidate_snapshot_hash: &str,
+    kinds: &ryeos_engine::kind_registry::KindRegistry,
+) -> Result<(), HandlerError> {
+    let changed = {
+        let cas_read = state.acquire_cas_read().map_err(internal)?;
+        let cas = cas_read.cas();
+        let load = |hash: &str| {
+            ryeos_state::project_materialization::VerifiedProjectSnapshotClosure::load(cas, hash)
+                .map_err(|error| HandlerError::Structured {
+                    code: CANDIDATE_INTEGRATION_PATHS_REFUSED.to_owned(),
+                    status: 409,
+                    body: json!({
+                        "code": CANDIDATE_INTEGRATION_PATHS_REFUSED,
+                        "error": format!("snapshot {hash} is not a verified project tree: {error:#}"),
+                        "paths": [],
+                        "next": CANDIDATE_INTEGRATION_REFUSED_NEXT,
+                    }),
+                })
+        };
+        let base = load(base_snapshot_hash)?;
+        let candidate = load(candidate_snapshot_hash)?;
+        changed_paths_between(&base.tree().tree().files, &candidate.tree().tree().files)
+    };
+    let refused: Vec<Value> = changed
+        .iter()
+        .filter_map(|path| integration_path_refusal(path, kinds))
+        .collect();
+    if refused.is_empty() {
+        return Ok(());
+    }
+    Err(HandlerError::Structured {
+        code: CANDIDATE_INTEGRATION_PATHS_REFUSED.to_owned(),
+        status: 409,
+        body: json!({
+            "code": CANDIDATE_INTEGRATION_PATHS_REFUSED,
+            "error": "the candidate changes paths that integration never writes: the node's control floor, or the item directory, whose items reach a head only through signed authoring",
+            "paths": refused,
+            "next": CANDIDATE_INTEGRATION_REFUSED_NEXT,
+        }),
+    })
+}
+
+/// An integration takes no caller content: the wrapper's inputs are the
+/// session's sealed records alone.
+fn refuse_integration_caller_content(
+    parameters: &Value,
+    ref_bindings: &BTreeMap<String, String>,
+) -> Result<(), HandlerError> {
+    let empty_parameters = match parameters {
+        Value::Null => true,
+        Value::Object(object) => object.is_empty(),
+        _ => false,
+    };
+    if !empty_parameters || !ref_bindings.is_empty() {
+        return Err(HandlerError::BadRequest(
+            "candidate integration takes no authoring_parameters or authoring_ref_bindings: the wrapper reads only the session's sealed records".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Refusal code for an integration wrapper that holds more than the node's
+/// candidate-integration ceiling.
+const CANDIDATE_INTEGRATION_WRAPPER_EXCEEDS_CEILING: &str =
+    "candidate_integration_wrapper_exceeds_ceiling";
+
+/// Everything an integration wrapper holds that the node's ceiling does not
+/// list, sorted. What it holds is its signed declared capabilities (the
+/// composed `requires.capabilities.declared` list and the kind's effective
+/// capability fact) and every manifest-backed runtime authority it requests,
+/// as the capability strings a launch would mint for it. A state home whose
+/// namespace cannot be resolved from the wrapper's empty parameters is held
+/// under its family name and is always excess. A malformed `requires` block
+/// is an error, as it is at launch.
+fn integration_wrapper_excess(
+    wrapper_ref: &str,
+    requires: Option<&Value>,
+    effective_caps: &[String],
+    ceiling: &ryeos_node_runtime::node_policy::sections::candidate_integration::CandidateIntegrationPolicy,
+) -> Result<Vec<String>, String> {
+    let mut held: BTreeSet<String> = effective_caps.iter().cloned().collect();
+    let mut unresolved = BTreeSet::new();
+    if let Some(requires) = requires.filter(|value| !value.is_null()) {
+        let requirements = ryeos_bundle::runtime_authority::parse_runtime_requires(requires)?;
+        held.extend(requirements.declared.iter().cloned());
+        let runtime_authority = &requirements.manifest.runtime_authority;
+        if !runtime_authority.is_empty() {
+            let bundle_id =
+                ryeos_app::callback_token::effective_bundle_id_from_item_ref(wrapper_ref)
+                    .unwrap_or_default();
+            held.extend(runtime_authority.requested_caps(&bundle_id));
+            match runtime_authority.requested_state_home_cap(&bundle_id, &Value::Null) {
+                Ok(capability) => held.extend(capability),
+                Err(_) => {
+                    unresolved.insert("runtime_authority.state_home".to_owned());
+                }
+            }
+        }
+    }
+    let mut excess: BTreeSet<String> = held
+        .into_iter()
+        .filter(|capability| !ceiling.permits(capability))
+        .collect();
+    excess.extend(unresolved);
+    Ok(excess.into_iter().collect())
+}
+
+/// Refuse an integration wrapper whose composed item holds anything beyond
+/// the node's `candidate_integration` ceiling, before anything is launched.
+fn refuse_integration_wrapper_beyond_ceiling(
+    state: &AppState,
+    wrapper_ref: &str,
+    composed: &ryeos_engine::resolution::KindComposedView,
+) -> Result<(), HandlerError> {
+    let ceiling = state
+        .node_policy
+        .require::<ryeos_node_runtime::node_policy::sections::candidate_integration::CandidateIntegrationPolicy>()
+        .map_err(internal)?;
+    let refusal = |error: String, excess: Vec<String>| HandlerError::Structured {
+        code: CANDIDATE_INTEGRATION_WRAPPER_EXCEEDS_CEILING.to_owned(),
+        status: 403,
+        body: json!({
+            "code": CANDIDATE_INTEGRATION_WRAPPER_EXCEEDS_CEILING,
+            "error": error,
+            "wrapper_item_ref": wrapper_ref,
+            "excess": excess,
+            "next": CANDIDATE_INTEGRATION_REFUSED_NEXT,
+        }),
+    };
+    let excess = integration_wrapper_excess(
+        wrapper_ref,
+        composed.composed.get("requires"),
+        &composed
+            .policy_fact_string_seq(ryeos_executor::execution::launch::POLICY_FACT_EFFECTIVE_CAPS),
+        ceiling,
+    )
+    .map_err(|reason| {
+        refusal(
+            format!("the integration wrapper's requirements cannot be judged: {reason}"),
+            Vec::new(),
+        )
+    })?;
+    if excess.is_empty() {
+        return Ok(());
+    }
+    Err(refusal(
+        "the integration wrapper holds capabilities or runtime authority beyond the node's candidate_integration wrapper_ceiling".to_owned(),
+        excess,
+    ))
+}
+
+/// Refusal code for an integration whose captured generation is not exactly
+/// the candidate it integrated.
+const CANDIDATE_INTEGRATION_RESULT_DIFFERS: &str = "candidate_integration_result_differs";
+
+/// An integration writes nothing into its workspace, so the generation it
+/// captures is exactly the candidate it integrated. Integration testimony
+/// whose result snapshot differs from its source candidate, or that names
+/// either one not at all, is refused.
+fn refuse_integration_result_differs(integration: &Value) -> Result<(), HandlerError> {
+    let source = integration
+        .get("source_candidate_snapshot_hash")
+        .and_then(Value::as_str);
+    let result = integration
+        .get("result_candidate_snapshot_hash")
+        .and_then(Value::as_str);
+    if source.is_some() && source == result {
+        return Ok(());
+    }
+    Err(HandlerError::Structured {
+        code: CANDIDATE_INTEGRATION_RESULT_DIFFERS.to_owned(),
+        status: 409,
+        body: json!({
+            "code": CANDIDATE_INTEGRATION_RESULT_DIFFERS,
+            "error": "the integrated generation differs from the candidate it integrated: an integration writes nothing",
+            "source_candidate_snapshot_hash": source,
+            "result_candidate_snapshot_hash": result,
+        }),
+    })
+}
+
+/// Refusal code for an integrated candidate re-evaluated by another evaluator
+/// or under another base config than the accepted evaluation it integrated.
+const CANDIDATE_INTEGRATION_EVALUATOR_DIFFERS: &str = "candidate_integration_evaluator_differs";
+
+/// The identity publication compares between the accepted evaluation an
+/// integration named and the integrated re-evaluation: the evaluator item the
+/// daemon sealed, and the digest of the `base_config` parameter it sealed
+/// (null when the evaluation had none). Read from the evaluator's admitted
+/// capsule, which must be the one the testimony names.
+fn sealed_evaluator_identity(state: &AppState, evaluation: &Value) -> Result<Value, HandlerError> {
+    let thread_id = evaluation
+        .pointer("/evaluator/terminal_thread_id")
+        .and_then(Value::as_str)
+        .ok_or_else(|| internal("candidate evaluation names no evaluator thread"))?;
+    let capsule_hash = evaluation
+        .pointer("/evaluator/capsule_hash")
+        .and_then(Value::as_str)
+        .ok_or_else(|| internal("candidate evaluation names no evaluator capsule"))?;
+    let capsule = state
+        .state_store
+        .admitted_launch_capsule(thread_id)
+        .map_err(internal)?
+        .ok_or_else(|| internal("candidate evaluator capsule disappeared"))?;
+    if capsule.content_hash().map_err(internal)? != capsule_hash {
+        return Err(internal(
+            "candidate evaluator capsule differs from its evaluation testimony",
+        ));
+    }
+    let sealed =
+        ryeos_app::thread_lifecycle::SealedRootExecutionRequest::decode_from_admitted_capsule(
+            &capsule,
+        )
+        .map_err(internal)?;
+    if evaluation
+        .pointer("/evaluator/item_ref")
+        .and_then(Value::as_str)
+        != Some(sealed.item_ref())
+    {
+        return Err(internal(
+            "candidate evaluation names another evaluator than its sealed capsule",
+        ));
+    }
+    Ok(json!({
+        "item_ref": sealed.item_ref(),
+        "base_config_digest": sealed
+            .admitted_parameter_digest(BASE_CONFIG_PARAMETER)
+            .map_err(internal)?,
+    }))
+}
+
+/// An integrated candidate is judged by the same evaluator, under the same
+/// sealed base config, as the accepted evaluation its integration named.
+/// Each side is a [`sealed_evaluator_identity`].
+fn refuse_integrated_evaluator_differs(
+    original: &Value,
+    integrated: &Value,
+) -> Result<(), HandlerError> {
+    fn item_ref(identity: &Value) -> Option<&str> {
+        identity.get("item_ref").and_then(Value::as_str)
+    }
+    let config = |identity: &Value| {
+        identity
+            .get("base_config_digest")
+            .cloned()
+            .unwrap_or(Value::Null)
+    };
+    if item_ref(original).is_some()
+        && item_ref(original) == item_ref(integrated)
+        && config(original) == config(integrated)
+    {
+        return Ok(());
+    }
+    Err(HandlerError::Structured {
+        code: CANDIDATE_INTEGRATION_EVALUATOR_DIFFERS.to_owned(),
+        status: 409,
+        body: json!({
+            "code": CANDIDATE_INTEGRATION_EVALUATOR_DIFFERS,
+            "error": "the integrated candidate was evaluated by another evaluator or under another base config than the accepted evaluation its integration named",
+            "accepted_evaluator": original,
+            "integrated_evaluator": integrated,
+        }),
+    })
+}
+
+/// Before an integrated candidate publishes: its integration wrote nothing,
+/// and its re-evaluation is the accepted evaluation's evaluator and base
+/// config. A candidate published without integration is not judged here.
+fn refuse_unpublishable_integration(
+    state: &AppState,
+    session: &ryeos_app::state_store::DedicatedSessionRecord,
+) -> Result<(), HandlerError> {
+    let Some(evaluation) = session.candidate_evaluation.as_ref() else {
+        return Ok(());
+    };
+    let Some(integration) = evaluation
+        .get("integration")
+        .filter(|value| !value.is_null())
+    else {
+        return Ok(());
+    };
+    refuse_integration_result_differs(integration)?;
+    let original = integration
+        .get("source_evaluation")
+        .filter(|value| !value.is_null())
+        .ok_or_else(|| internal("integration testimony carries no source evaluation"))?;
+    refuse_integrated_evaluator_differs(
+        &sealed_evaluator_identity(state, original)?,
+        &sealed_evaluator_identity(state, evaluation)?,
+    )
+}
+
+fn seal_snapshot_hashes(parameters: Value, candidate: &str, base: &str) -> Value {
+    let mut object = match parameters {
+        Value::Object(object) => object,
+        _ => serde_json::Map::new(),
+    };
+    object.insert(CANDIDATE_SNAPSHOT_PARAMETER.to_owned(), json!(candidate));
+    object.insert(BASE_SNAPSHOT_PARAMETER.to_owned(), json!(base));
+    Value::Object(object)
+}
+
 fn seal_base_config(parameters: Value, testimony: Value) -> Value {
     let mut object = match parameters {
         Value::Object(object) => object,
@@ -7945,6 +8413,7 @@ async fn start_candidate_operation(
         ryeos_app::thread_lifecycle::CandidateOperationPurpose::Integrate {
             accepted_evaluation_hash,
         } => {
+            refuse_bounded_candidate_unqualifiable(&state, &session)?;
             if req.integration.is_some()
                 || !candidate_evaluation_source_ready(
                     &session,
@@ -8230,6 +8699,46 @@ async fn start_candidate_operation(
         scheduled_fire: None,
         validate_only: false,
     };
+    if matches!(
+        &req.purpose,
+        ryeos_app::thread_lifecycle::CandidateOperationPurpose::Integrate { .. }
+    ) {
+        refuse_unadmissible_integration_paths(
+            &state,
+            &base_snapshot_hash,
+            &req.candidate_snapshot_hash,
+            &base.request_engine.kinds,
+        )?;
+        // The wrapper is judged against the node's ceiling before preflight
+        // (which also validates its parameters), resolved from the base with
+        // the base's own engine and plan context: the candidate changes no
+        // path under the item directory, so the base resolves the same item.
+        let wrapper_ref =
+            ryeos_engine::canonical_ref::CanonicalRef::parse(&req.item_ref).map_err(|error| {
+                HandlerError::BadRequest(format!("invalid integration wrapper ref: {error}"))
+            })?;
+        let (_, wrapper_resolution) = base
+            .request_engine
+            .effective_item_with_resolution(ryeos_engine::engine::EffectiveItemRequest {
+                logical_project: base_plan_context.logical_project.clone(),
+                item_ref: wrapper_ref,
+                expected_kind: None,
+                project_root: Some(base.effective_path.clone()),
+                subject_resolution_authority: base_plan_context
+                    .subject_resolution_authority
+                    .clone(),
+            })
+            .map_err(|error| {
+                HandlerError::BadRequest(format!(
+                    "candidate integration wrapper does not resolve: {error}"
+                ))
+            })?;
+        refuse_integration_wrapper_beyond_ceiling(
+            &state,
+            &req.item_ref,
+            &wrapper_resolution.composed,
+        )?;
+    }
     // The checks come from the BASE generation only, resolved with the base's
     // own engine, plan context and signer project: a candidate that edits its
     // own copy of the config changes nothing the evaluator is given.
@@ -8301,6 +8810,16 @@ async fn start_candidate_operation(
                 changed_paths_testimony(&changed_paths)?,
             )
         }
+    };
+    // An evaluation always judges the verified generation against its recorded
+    // base; both hashes are sealed here, never taken from the caller.
+    let parameters = match &req.purpose {
+        ryeos_app::thread_lifecycle::CandidateOperationPurpose::Evaluate => seal_snapshot_hashes(
+            parameters,
+            &req.candidate_snapshot_hash,
+            &base_snapshot_hash,
+        ),
+        ryeos_app::thread_lifecycle::CandidateOperationPurpose::Integrate { .. } => parameters,
     };
     let base_binding = ryeos_app::thread_lifecycle::AdmittedProjectBinding::from_provenance(
         &base.request_engine,
@@ -8430,6 +8949,18 @@ async fn start_candidate_operation(
     let root_admission = preflight
         .root_admission
         .ok_or_else(|| internal("candidate evaluator preflight returned no root admission"))?;
+    // The exact admitted wrapper composition is judged again: it is what
+    // launches, whatever the resolution before preflight saw.
+    if matches!(
+        &req.purpose,
+        ryeos_app::thread_lifecycle::CandidateOperationPurpose::Integrate { .. }
+    ) {
+        refuse_integration_wrapper_beyond_ceiling(
+            &state,
+            &req.item_ref,
+            &root_admission.resolution_output().composed,
+        )?;
+    }
     let handler_context = ctx
         .narrowed_for_execution(effective_caps.clone(), &current_site_id, &origin_site_id)
         .map_err(internal)?;
@@ -9566,6 +10097,7 @@ fn verified_candidate_source(
     let direct = session.candidate_snapshot_hash.as_deref() == Some(candidate_snapshot_hash)
         && session.candidate_validation_hash.as_deref() == Some(candidate_validation_hash);
     if integration.is_none() && direct {
+        refuse_bounded_candidate_unqualifiable(state, session)?;
         if !candidate_evaluation_source_ready(
             session,
             candidate_snapshot_hash,
@@ -9595,6 +10127,7 @@ fn verified_candidate_source(
         .candidate_validation_hash
         .as_deref()
         .ok_or_else(|| internal("retained source candidate has no validation identity"))?;
+    refuse_bounded_candidate_unqualifiable(state, session)?;
     if !candidate_evaluation_source_ready(session, source_candidate, source_validation) {
         return Err(HandlerError::BadRequest(
             "integration source is no longer an exact retained candidate".into(),
@@ -10086,6 +10619,7 @@ async fn validate_candidate_closure_and_base(
     state: Arc<AppState>,
 ) -> Result<Value, HandlerError> {
     let session = owned_session(&state, &ctx, &req.chain_root_id)?;
+    refuse_bounded_candidate_unqualifiable(&state, &session)?;
     if !candidate_evaluation_source_ready(
         &session,
         &req.candidate_snapshot_hash,
@@ -10307,6 +10841,9 @@ async fn qualify_candidate(
         &req.candidate_validation_hash,
         req.integration.as_ref(),
     )?;
+    if let Some(integration) = verified_source.integration_evidence.as_ref() {
+        refuse_integration_result_differs(integration)?;
+    }
     let base_snapshot_hash = verified_source.base_snapshot_hash.clone();
     let closure_evidence = verified_source.closure_evidence.clone();
 
@@ -11251,6 +11788,7 @@ async fn publish(
             "idempotent":true,
         }));
     }
+    refuse_unpublishable_integration(&state, &session)?;
     let project_lock = super::project_apply_snapshot::project_apply_lock(&head_key.ref_path());
     let _project_guard = project_lock.lock_owned().await;
     let pinned = state
@@ -11821,9 +12359,11 @@ mod evaluator_contract_tests;
 #[cfg(test)]
 mod tests {
     use super::{
-        BaseConfigFacts, CHANGED_PATHS_MAX_BYTES, CHANGED_PATHS_MAX_ENTRIES, base_config_testimony,
-        changed_paths_between, changed_paths_digest, changed_paths_testimony,
-        refuse_reserved_base_config, seal_base_config, seal_changed_paths,
+        BaseConfigFacts, CHANGED_PATHS_MAX_BYTES, CHANGED_PATHS_MAX_ENTRIES,
+        StartCandidateEvaluationRequest, base_config_testimony, changed_paths_between,
+        changed_paths_digest, changed_paths_testimony, refuse_reserved_base_config,
+        refuse_reserved_snapshot_parameters, seal_base_config, seal_changed_paths,
+        seal_snapshot_hashes, start_candidate_evaluation,
     };
 
     fn facts(kind: &str, trusted: bool, hash: &str) -> BaseConfigFacts {
@@ -11917,6 +12457,88 @@ mod tests {
         assert!(refuse_reserved_base_config(&json!(["not", "an", "object"])).is_err());
         refuse_reserved_base_config(&json!({"candidate_snapshot_hash": "a"})).unwrap();
         refuse_reserved_base_config(&serde_json::Value::Null).unwrap();
+    }
+
+    #[test]
+    fn a_caller_cannot_supply_either_snapshot_hash() {
+        for name in ["candidate_snapshot_hash", "base_snapshot_hash"] {
+            let mut parameters = serde_json::Map::new();
+            parameters.insert(name.to_owned(), json!("a".repeat(64)));
+            let error = refuse_reserved_snapshot_parameters(&serde_json::Value::Object(parameters))
+                .expect_err("a caller-named snapshot hash is refused");
+            assert!(format!("{error:?}").contains(name), "{error:?}");
+        }
+        refuse_reserved_snapshot_parameters(&json!({"accept_unchecked": true})).unwrap();
+        refuse_reserved_snapshot_parameters(&serde_json::Value::Null).unwrap();
+    }
+
+    #[test]
+    fn evaluator_parameters_that_are_not_an_object_are_refused_not_dropped() {
+        for parameters in [
+            json!(["accept_unchecked"]),
+            json!("accept_unchecked"),
+            json!(true),
+            json!(7),
+        ] {
+            let error = refuse_reserved_snapshot_parameters(&parameters)
+                .expect_err("a non-object is refused before sealing");
+            assert!(
+                matches!(&error, crate::handler_error::HandlerError::BadRequest(message) if message.contains("must be an object")),
+                "{parameters}: {error:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_sealed_snapshot_hashes_are_the_daemons_values() {
+        let sealed = seal_snapshot_hashes(json!({"accept_unchecked": true}), "c", "b");
+        assert_eq!(
+            sealed,
+            json!({"accept_unchecked": true, "candidate_snapshot_hash": "c", "base_snapshot_hash": "b"})
+        );
+        assert_eq!(
+            seal_snapshot_hashes(serde_json::Value::Null, "c", "b"),
+            json!({"candidate_snapshot_hash": "c", "base_snapshot_hash": "b"})
+        );
+    }
+
+    /// A caller passing another snapshot as the candidate or the base is
+    /// refused by the evaluation service itself, and nothing is launched.
+    #[tokio::test]
+    async fn an_evaluation_naming_its_own_snapshot_hash_is_refused_and_launches_nothing() {
+        let (_tmp, _owner, state) = crate::test_support::build_test_state();
+        let state = std::sync::Arc::new(state);
+        for name in ["candidate_snapshot_hash", "base_snapshot_hash"] {
+            let mut parameters = serde_json::Map::new();
+            parameters.insert(name.to_owned(), json!("c".repeat(64)));
+            let request: StartCandidateEvaluationRequest = serde_json::from_value(json!({
+                "chain_root_id": "T-source",
+                "candidate_snapshot_hash": "a".repeat(64),
+                "candidate_validation_hash": "b".repeat(64),
+                "evaluator_item_ref": "tool:ryeos/core/evaluate/declared",
+                "evaluator_parameters": serde_json::Value::Object(parameters),
+                "launch_id": "L-0123456789abcdef0123456789abcdef",
+            }))
+            .unwrap();
+            let context = crate::handler_context::HandlerContext::new_with_authority(
+                "fp:owner".to_owned(),
+                vec!["*".to_owned()],
+                true,
+                None,
+                None,
+            );
+            let error = start_candidate_evaluation(request, context, state.clone())
+                .await
+                .expect_err("a caller-named snapshot hash is refused");
+            assert!(
+                matches!(&error, crate::handler_error::HandlerError::BadRequest(message) if message.contains(name)),
+                "{error:?}"
+            );
+        }
+        assert!(
+            state.state_store.list_threads(100).unwrap().is_empty(),
+            "a refused evaluation launches no thread"
+        );
     }
 
     #[test]
@@ -12338,12 +12960,12 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::{
-        CandidatePublicationRecovery, CheckpointRequest, CommandObservationRequest, CommandRequest,
-        HandoffPreflightRequest, HandoffRequest, QualifyCandidateRequest, ResumeRequest,
-        StartCandidateEvaluationRequest, StartCandidateIntegrationRequest,
+        BOUNDED_CANDIDATE_NOT_COMPLETED, CandidatePublicationRecovery, CheckpointRequest,
+        CommandObservationRequest, CommandRequest, HandlerError, HandoffPreflightRequest,
+        HandoffRequest, QualifyCandidateRequest, ResumeRequest, StartCandidateIntegrationRequest,
         classify_candidate_publication_recovery, decode_worker_handoff_service_response,
         exact_reaped_source_worker_authority, handoff_status_value, latest_handoff_job_for_chain,
-        validate_source_handoff_job_coordinates,
+        refuse_bounded_candidate_not_completed, validate_source_handoff_job_coordinates,
     };
     use ryeos_app::worker_handoff::{
         WORKER_SESSION_HANDOFF_OPERATION, WorkerHandoffJobRole, WorkerSessionHandoffJobOperation,
@@ -13143,5 +13765,378 @@ mod tests {
             .is_err(),
             "qualification must not accept an incomplete integration coordinate"
         );
+    }
+
+    fn bounded_session_for_refusal(
+        disposition: ryeos_app::runtime_db::DedicatedCandidateDisposition,
+        terminal_reason: &str,
+        outcome: Option<ryeos_runtime::callback::DedicatedSessionBoundedOutcomeKind>,
+    ) -> ryeos_app::runtime_db::DedicatedSessionRecord {
+        ryeos_app::runtime_db::DedicatedSessionRecord {
+            placement_thread_id: "T-placement".to_owned(),
+            chain_root_id: "T-root".to_owned(),
+            owner_principal: "fp:owner".to_owned(),
+            admitted_capsule_hash: "a".repeat(64),
+            worker_instance_id: None,
+            worker_boot_epoch: None,
+            workspace_id: "workspace:bounded".to_owned(),
+            candidate_required: true,
+            candidate_disposition: disposition,
+            credential_profile_id: "credential:bounded".to_owned(),
+            credential_generation: 1,
+            remote_thread_id: None,
+            current_turn_id: None,
+            state: "terminal".to_owned(),
+            send_boundary: "outcome_unknown".to_owned(),
+            candidate_snapshot_hash: Some("b".repeat(64)),
+            candidate_validation_hash: Some("c".repeat(64)),
+            candidate_evaluation_hash: None,
+            candidate_evaluation: None,
+            candidate_qualification: None,
+            candidate_disposition_root_id: None,
+            candidate_disposition_operation_id: None,
+            publication_result: Some("retained_for_review".to_owned()),
+            completion_fence: None,
+            bounded_outcome: outcome.map(|kind| {
+                ryeos_runtime::callback::DedicatedSessionBoundedOutcome {
+                    kind,
+                    dimension: None,
+                    approval: None,
+                }
+            }),
+            terminal_reason: Some(terminal_reason.to_owned()),
+            created_at_ms: 1,
+            updated_at_ms: 2,
+        }
+    }
+
+    #[test]
+    fn a_bounded_candidate_whose_turn_did_not_complete_is_refused_with_its_code() {
+        use ryeos_app::runtime_db::DedicatedCandidateDisposition::{
+            OwnerDecision, RetainedForReview,
+        };
+        use ryeos_runtime::callback::DedicatedSessionBoundedOutcomeKind::OutcomeUnknown;
+
+        let unknown =
+            bounded_session_for_refusal(RetainedForReview, "failed", Some(OutcomeUnknown));
+        let error = refuse_bounded_candidate_not_completed(&unknown).unwrap_err();
+        let HandlerError::Structured { code, status, body } = error else {
+            panic!("expected a structured refusal, got {error:?}");
+        };
+        assert_eq!(code, BOUNDED_CANDIDATE_NOT_COMPLETED);
+        assert_eq!(status, 409);
+        assert_eq!(body["code"], BOUNDED_CANDIDATE_NOT_COMPLETED);
+        assert_eq!(body["terminal_reason"], "failed");
+        assert_eq!(body["bounded_outcome"], "outcome_unknown");
+
+        // `completed` without its completion fence is not a completed turn.
+        let unfenced = bounded_session_for_refusal(RetainedForReview, "completed", None);
+        assert!(refuse_bounded_candidate_not_completed(&unfenced).is_err());
+
+        // An owner-decided session is left to the caller's own refusal.
+        let owner = bounded_session_for_refusal(OwnerDecision, "failed", Some(OutcomeUnknown));
+        assert!(refuse_bounded_candidate_not_completed(&owner).is_ok());
+    }
+}
+
+#[cfg(test)]
+mod integration_admission_tests {
+    use super::{
+        CANDIDATE_INTEGRATION_EVALUATOR_DIFFERS, CANDIDATE_INTEGRATION_PATHS_REFUSED,
+        CANDIDATE_INTEGRATION_REFUSED_NEXT, CANDIDATE_INTEGRATION_RESULT_DIFFERS,
+        CANDIDATE_INTEGRATION_WRAPPER_EXCEEDS_CEILING, CONTACT_AFTER_BOUNDED_TERMINAL,
+        command_refusal, contact_after_bounded_terminal, integration_path_refusal,
+        integration_wrapper_excess, refuse_integrated_evaluator_differs,
+        refuse_integration_caller_content, refuse_integration_result_differs,
+        refuse_integration_wrapper_beyond_ceiling, refuse_unadmissible_integration_paths,
+    };
+    use crate::handler_error::HandlerError;
+    use ryeos_engine::kind_registry::KindRegistry;
+    use ryeos_node_runtime::node_policy::sections::candidate_integration::CandidateIntegrationPolicy;
+    use serde_json::{Value, json};
+    use std::collections::BTreeMap;
+
+    const WRAPPER: &str = "tool:external-candidate-authoring/integrate";
+
+    fn structured(error: &HandlerError) -> (&str, u16, &Value) {
+        match error {
+            HandlerError::Structured { code, status, body } => (code.as_str(), *status, body),
+            other => panic!("expected a typed refusal, got {other:?}"),
+        }
+    }
+
+    fn ceiling(listed: &[&str]) -> CandidateIntegrationPolicy {
+        CandidateIntegrationPolicy {
+            schema: 1,
+            wrapper_ceiling: listed.iter().map(|entry| (*entry).to_owned()).collect(),
+        }
+    }
+
+    fn live_kinds() -> KindRegistry {
+        KindRegistry::load_base(
+            &[ryeos_engine::test_support::core_bundle_root().join(".ryeos/node/engine/kinds")],
+            &ryeos_engine::test_support::live_trust_store(),
+        )
+        .expect("load the core kind registry")
+    }
+
+    #[test]
+    fn a_control_floor_path_is_refused_as_the_floor() {
+        let floor = ryeos_state::project_sync::live_execution_denied_control_paths()
+            .into_iter()
+            .next()
+            .expect("the node has a live-execution control floor");
+        let refusal = integration_path_refusal(&floor, &KindRegistry::empty())
+            .expect("a control-floor path is refused");
+        assert_eq!(refusal["reason"], json!("control_floor"), "{refusal}");
+        assert_eq!(refusal["path"], json!(floor));
+    }
+
+    #[test]
+    fn a_path_under_a_kind_directory_is_refused_naming_the_kind() {
+        let kinds = live_kinds();
+        let (kind, _) = kinds
+            .kind_in_directory("tools")
+            .expect("a core kind owns the tools directory");
+        let refusal = integration_path_refusal(".ryeos/tools/p/integrate.py", &kinds)
+            .expect("an item path is refused");
+        assert_eq!(refusal["reason"], json!("item_root"));
+        assert_eq!(refusal["kind"], json!(kind));
+    }
+
+    #[test]
+    fn an_item_path_no_kind_owns_and_the_item_root_itself_are_refused_with_no_kind() {
+        let kinds = KindRegistry::empty();
+        for path in [".ryeos/revisions/r/1.yaml", ".ryeos"] {
+            let refusal = integration_path_refusal(path, &kinds)
+                .unwrap_or_else(|| panic!("{path} is refused"));
+            assert_eq!(refusal["reason"], json!("item_root"), "{path}");
+            assert!(refusal["kind"].is_null(), "{path}: {refusal}");
+        }
+    }
+
+    #[test]
+    fn an_ordinary_project_path_is_admitted() {
+        assert!(integration_path_refusal("src/main.rs", &KindRegistry::empty()).is_none());
+        assert!(integration_path_refusal("src/main.rs", &live_kinds()).is_none());
+    }
+
+    #[test]
+    fn an_integration_refuses_caller_parameters_and_bindings() {
+        let no_bindings = BTreeMap::new();
+        let error = refuse_integration_caller_content(&json!({"content": "x"}), &no_bindings)
+            .expect_err("caller parameters are refused");
+        assert!(matches!(error, HandlerError::BadRequest(_)), "{error:?}");
+        let bindings = BTreeMap::from([("target".to_owned(), "tool:p/x".to_owned())]);
+        let error = refuse_integration_caller_content(&Value::Null, &bindings)
+            .expect_err("caller bindings are refused");
+        assert!(matches!(error, HandlerError::BadRequest(_)), "{error:?}");
+        assert!(refuse_integration_caller_content(&json!("text"), &no_bindings).is_err());
+        refuse_integration_caller_content(&Value::Null, &no_bindings).unwrap();
+        refuse_integration_caller_content(&json!({}), &no_bindings).unwrap();
+    }
+
+    #[test]
+    fn a_tree_that_fails_verified_load_is_refused_with_the_paths_code() {
+        let (_tmp, _owner, state) = crate::test_support::build_test_state();
+        let error = refuse_unadmissible_integration_paths(
+            &state,
+            &"a".repeat(64),
+            &"b".repeat(64),
+            &KindRegistry::empty(),
+        )
+        .expect_err("an unknown snapshot is not a verified tree");
+        let (code, status, body) = structured(&error);
+        assert_eq!(code, CANDIDATE_INTEGRATION_PATHS_REFUSED);
+        assert_eq!(status, 409);
+        assert_eq!(body["code"], json!(CANDIDATE_INTEGRATION_PATHS_REFUSED));
+        assert_eq!(body["next"], json!(CANDIDATE_INTEGRATION_REFUSED_NEXT));
+    }
+
+    #[test]
+    fn a_wrapper_holding_nothing_is_within_the_empty_ceiling() {
+        let shipped = ceiling(&[]);
+        assert!(
+            integration_wrapper_excess(WRAPPER, None, &[], &shipped)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            integration_wrapper_excess(WRAPPER, Some(&json!({})), &[], &shipped)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_declared_capability_exceeds_the_empty_ceiling_and_fits_one_that_lists_it() {
+        let requires = json!({"capabilities": {"declared": ["ryeos.execute.tool.example"]}});
+        let excess =
+            integration_wrapper_excess(WRAPPER, Some(&requires), &[], &ceiling(&[])).unwrap();
+        assert_eq!(excess, vec!["ryeos.execute.tool.example".to_owned()]);
+        assert!(
+            integration_wrapper_excess(
+                WRAPPER,
+                Some(&requires),
+                &[],
+                &ceiling(&["ryeos.execute.tool.example"]),
+            )
+            .unwrap()
+            .is_empty()
+        );
+        let from_fact = integration_wrapper_excess(
+            WRAPPER,
+            None,
+            &["ryeos.execute.tool.other".to_owned()],
+            &ceiling(&["ryeos.execute.tool.example"]),
+        )
+        .unwrap();
+        assert_eq!(from_fact, vec!["ryeos.execute.tool.other".to_owned()]);
+    }
+
+    #[test]
+    fn runtime_authority_exceeds_the_empty_ceiling_and_fits_one_that_lists_its_capability() {
+        let requires = json!({"capabilities": {"manifest": {"runtime_authority": {
+            "item_authoring": [{"kind": "knowledge", "namespace": "test/external-candidate/integration"}]
+        }}}});
+        let authoring = ryeos_bundle::runtime_authority::item_author_cap(
+            "knowledge",
+            "test/external-candidate/integration",
+        );
+        let excess =
+            integration_wrapper_excess(WRAPPER, Some(&requires), &[], &ceiling(&[])).unwrap();
+        assert_eq!(excess, vec![authoring.clone()]);
+        assert!(
+            integration_wrapper_excess(WRAPPER, Some(&requires), &[], &ceiling(&[&authoring]))
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_malformed_requires_block_cannot_be_judged() {
+        let requires = json!({"capabilites": {"declared": []}});
+        assert!(integration_wrapper_excess(WRAPPER, Some(&requires), &[], &ceiling(&[])).is_err());
+    }
+
+    #[test]
+    fn the_shipped_ceiling_refuses_a_wrapper_holding_authority_with_a_typed_403() {
+        let (_tmp, _owner, state) = crate::test_support::build_test_state();
+        let composed = ryeos_engine::resolution::KindComposedView::identity(json!({
+            "requires": {"capabilities": {"declared": ["ryeos.execute.tool.example"]}}
+        }));
+        let error = refuse_integration_wrapper_beyond_ceiling(&state, WRAPPER, &composed)
+            .expect_err("the shipped ceiling lists nothing");
+        let (code, status, body) = structured(&error);
+        assert_eq!(code, CANDIDATE_INTEGRATION_WRAPPER_EXCEEDS_CEILING);
+        assert_eq!(status, 403);
+        assert_eq!(body["excess"], json!(["ryeos.execute.tool.example"]));
+        assert_eq!(body["wrapper_item_ref"], json!(WRAPPER));
+        assert_eq!(body["next"], json!(CANDIDATE_INTEGRATION_REFUSED_NEXT));
+        let empty = ryeos_engine::resolution::KindComposedView::identity(json!({}));
+        refuse_integration_wrapper_beyond_ceiling(&state, WRAPPER, &empty).unwrap();
+    }
+
+    #[test]
+    fn an_integration_result_must_be_its_source_candidate() {
+        let source = "c".repeat(64);
+        refuse_integration_result_differs(&json!({
+            "source_candidate_snapshot_hash": source,
+            "result_candidate_snapshot_hash": source,
+        }))
+        .unwrap();
+        for testimony in [
+            json!({
+                "source_candidate_snapshot_hash": source,
+                "result_candidate_snapshot_hash": "d".repeat(64),
+            }),
+            json!({"source_candidate_snapshot_hash": source}),
+            json!({}),
+        ] {
+            let error = refuse_integration_result_differs(&testimony)
+                .expect_err("a differing or unnamed result is refused");
+            let (code, status, _) = structured(&error);
+            assert_eq!(code, CANDIDATE_INTEGRATION_RESULT_DIFFERS, "{testimony}");
+            assert_eq!(status, 409);
+        }
+    }
+
+    fn evaluator(item_ref: &str, config: Option<&str>) -> Value {
+        json!({"item_ref": item_ref, "base_config_digest": config})
+    }
+
+    #[test]
+    fn the_integrated_evaluation_must_use_the_accepted_evaluator_and_base_config() {
+        let digest = "1".repeat(64);
+        refuse_integrated_evaluator_differs(
+            &evaluator("tool:p/evaluate", Some(&digest)),
+            &evaluator("tool:p/evaluate", Some(&digest)),
+        )
+        .unwrap();
+        refuse_integrated_evaluator_differs(
+            &evaluator("tool:p/evaluate", None),
+            &evaluator("tool:p/evaluate", None),
+        )
+        .unwrap();
+        for (original, integrated) in [
+            (
+                evaluator("tool:p/evaluate", Some(&digest)),
+                evaluator("tool:p/other", Some(&digest)),
+            ),
+            (
+                evaluator("tool:p/evaluate", Some(&digest)),
+                evaluator("tool:p/evaluate", Some(&"2".repeat(64))),
+            ),
+            (
+                evaluator("tool:p/evaluate", Some(&digest)),
+                evaluator("tool:p/evaluate", None),
+            ),
+        ] {
+            let error = refuse_integrated_evaluator_differs(&original, &integrated)
+                .expect_err("another evaluator or base config is refused");
+            let (code, status, _) = structured(&error);
+            assert_eq!(code, CANDIDATE_INTEGRATION_EVALUATOR_DIFFERS);
+            assert_eq!(status, 409);
+        }
+    }
+
+    #[test]
+    fn a_contact_past_the_fence_is_a_structured_refusal_with_its_fields() {
+        let HandlerError::Structured { code, status, body } =
+            contact_after_bounded_terminal(4, "outcome_unknown")
+        else {
+            panic!("expected a structured refusal");
+        };
+        assert_eq!(code, CONTACT_AFTER_BOUNDED_TERMINAL);
+        assert_eq!(status, 409);
+        assert_eq!(body["code"], CONTACT_AFTER_BOUNDED_TERMINAL);
+        assert_eq!(body["command_sequence"], 4);
+        assert_eq!(body["contact"], "outcome_unknown");
+    }
+
+    #[test]
+    fn a_busy_session_refusal_maps_to_its_code_and_other_failures_keep_their_text() {
+        let typed = anyhow::Error::new(
+            ryeos_app::dedicated_session_service::BoundedRouteSessionNotIdle {
+                session_state: "turn_running".to_owned(),
+            },
+        )
+        .context("command refused");
+        let HandlerError::Structured { code, status, body } = command_refusal(typed) else {
+            panic!("expected a structured refusal");
+        };
+        assert_eq!(
+            code,
+            ryeos_app::dedicated_session_service::BOUNDED_ROUTE_SESSION_NOT_IDLE
+        );
+        assert_eq!(status, 409);
+        assert_eq!(body["code"], code);
+        assert_eq!(body["session_state"], "turn_running");
+
+        let HandlerError::BadRequest(message) = command_refusal(anyhow::anyhow!("something else"))
+        else {
+            panic!("an untyped failure keeps its text");
+        };
+        assert_eq!(message, "something else");
     }
 }

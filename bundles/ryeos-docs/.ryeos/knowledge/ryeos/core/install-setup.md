@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T05:05:55Z:14f3c701af21c65c8b37fc4a19e8865ae61e0d47a9ef41ba30e6d0afb3440db6:KVsWv/TuruT7Hrwa2xuwM4crMwdJCwvgvnjTMMBA87m5dunxLoIzIQgtQD87UJxhbo/21zVkiIBwum8GNtDWDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-02T17:55:16Z:2e7cfe3f55fd55966e994781ee1847fd5be8a20035ac50dc7f28ac7b396c5c2b:fw+jf3MVF5X3IBCijdefhRjnJeWt+pY4KRISPsbucguhLzehlQ1xxOwVy+LtmltdHAjbYZUBX0bxnVzDVV4zBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [fundamentals, install, setup, init, bundles, getting-started]
@@ -42,7 +42,7 @@ ryeos init --node-profile standard --host-class local`.
 The user lifecycle surface is exactly `ryeos init`, `ryeos start`,
 `ryeos stop`, and `ryeos node status`, with the one-time
 `ryeos node host setup` (and `ryeos node host retire`) that hands start, stop
-and status to a native host service. There is no restart, enable/disable, or
+and status to a native host service. Both run their own administrator step: it never uses an administrator credential cached by an earlier command. At a terminal it may ask for the administrator password once, for this command; without a terminal (a script, a service, a worker) it never asks, and runs only if the host's rules allow the exact command without a password, otherwise failing at once with "a password is required". There is no restart, enable/disable, or
 separate probe command. Lifecycle commands
 are local-node operations and ignore `RYEOSD_URL`.
 

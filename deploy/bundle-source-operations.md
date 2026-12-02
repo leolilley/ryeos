@@ -42,16 +42,17 @@ policy digests exactly match the export. It never manufactures replacement
 publisher authority, overwrites a live head, or infers a successor.
 
 The release-authority node does not load a publisher private key from its app
-root or `AppState`. Its constrained publisher is an independently operated
-authenticated service configured at process startup with
-`RYEOS_BUNDLE_PUBLISHER_URL` and `RYEOS_BUNDLE_PUBLISHER_BEARER` (both or
-neither). The endpoint must use HTTPS, except for a loopback development
-sidecar, and must expose only the closed operations for exact build/capture
+root or `AppState`. Its constrained publisher is a separately supervised,
+authenticated service declared to `ryeos node host setup --confirm` (see
+`deploy/constrained-bundle-publisher.md`). The daemon reaches it only through
+the `--bundle-publisher-bind` and `--bundle-publisher-bearer-file` launch
+arguments host setup derives from that declaration; nothing about the publisher
+is read from the daemon's environment. The bind is loopback; a publisher
+reached across hosts must sit behind HTTPS terminated by authenticated
+infrastructure. It exposes only the closed operations for exact build/capture
 recipe authoring, Core-seed and substrate-build recipe authorization, tree
 signing, bundle/substrate generation authorization, and catalog-successor
-authorization. See
-`deploy/release-authority.env.example`; inject the bearer from the deployment
-secret store.
+authorization. The bearer file is node-owned with mode 0600.
 
 The authenticated JSON endpoints are `POST /v1/bundle-recipe/authorize-build`,
 `POST /v1/bundle-recipe/authorize-capture`,

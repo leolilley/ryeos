@@ -1869,7 +1869,10 @@ impl LockedRyeOsPrincipalStoreExt for LockedPrincipalStore {
 
 fn resolve_principal_store(ctx: &HandlerContext, state: &AppState) -> Result<PrincipalStore> {
     if let Some(user_principal_id) = compiled_user_principal_id(state)? {
-        let resolver = HostedPrincipalResolver::for_app_root(&state.config.app_root);
+        let resolver = HostedPrincipalResolver::for_app_root(
+            &state.config.app_root,
+            &state.engine.trust_store,
+        );
         return PrincipalStore::resolve_with(&resolver, &user_principal_id);
     }
     require_local_store_principal(ctx, state)?;
@@ -1881,7 +1884,10 @@ async fn locked_principal_store(
     state: &AppState,
 ) -> Result<LockedPrincipalStore> {
     if let Some(user_principal_id) = compiled_user_principal_id(state)? {
-        let resolver = HostedPrincipalResolver::for_app_root(&state.config.app_root);
+        let resolver = HostedPrincipalResolver::for_app_root(
+            &state.config.app_root,
+            &state.engine.trust_store,
+        );
         return PrincipalStore::locked_with(&resolver, &user_principal_id).await;
     }
     require_local_store_principal(ctx, state)?;
@@ -2066,7 +2072,10 @@ pub(crate) async fn lock_launch_project_registration(
     let store = if ryeos_app::operator_authority::require_admitted_operator(state, ctx).is_ok() {
         PrincipalStore::locked_principal(LOCAL_PRINCIPAL_ID).await?
     } else {
-        let resolver = HostedPrincipalResolver::for_app_root(&state.config.app_root);
+        let resolver = HostedPrincipalResolver::for_app_root(
+            &state.config.app_root,
+            &state.engine.trust_store,
+        );
         PrincipalStore::locked_with(&resolver, &ctx.fingerprint).await?
     };
     let still_registered = store.load_projects()?.projects.into_iter().any(|project| {
@@ -2357,14 +2366,118 @@ mod tests {
         );
     }
 
+    fn test_project_row(local_id: &str, root: &str) -> ProjectEntry {
+        ProjectEntry {
+            local_id: local_id.into(),
+            name: local_id.into(),
+            root: root.into(),
+            added_at: "2026-11-22T00:00:00Z".into(),
+            tags: Vec::new(),
+        }
+    }
+
+    /// A node registry with three active keys: `a`, `b` (a different
+    /// person), and `c`, which a live key link joins to `a`'s principal.
+    /// Returns the keys as `fp:` fingerprints in that order.
+    fn person_registry() -> (ryeos_engine::trust::TrustStore, [String; 3]) {
+        use ryeos_engine::trust::{
+            KeyLinkEntry, SignerRecord, SignerRole, SignerScope, SignerStatus, SuccessionGraph,
+            TrustStore, compute_fingerprint,
+        };
+        let node = lillux::crypto::SigningKey::from_bytes(&[1u8; 32]).verifying_key();
+        let keys =
+            [0x11u8, 0x12, 0x13].map(|seed| lillux::crypto::SigningKey::from_bytes(&[seed; 32]));
+        let bare = keys
+            .iter()
+            .map(|key| compute_fingerprint(&key.verifying_key()))
+            .collect::<Vec<_>>();
+        let records = keys
+            .iter()
+            .map(|key| {
+                SignerRecord::new(
+                    &key.verifying_key(),
+                    "ui-projects-test",
+                    SignerRole::ProjectAuthor,
+                    SignerScope::authoring_default(),
+                    SignerStatus::Active,
+                )
+            })
+            .collect();
+        let principal = SuccessionGraph::default()
+            .ownership_of(&bare[0])
+            .unwrap()
+            .principal;
+        let link = KeyLinkEntry {
+            id: "link-test".into(),
+            principal,
+            key: bare[2].clone(),
+            linked_by: bare[0].clone(),
+            created_at_secs: 1,
+            not_after_secs: u64::MAX,
+        };
+        let trust = TrustStore::from_registry(node, records)
+            .unwrap()
+            .with_succession_chain(&[])
+            .with_key_links(vec![link]);
+        (trust, [0, 1, 2].map(|index| format!("fp:{}", bare[index])))
+    }
+
+    #[test]
+    fn a_project_registered_from_one_key_is_listed_for_another_key_of_the_same_person() {
+        let app_root = tempfile::tempdir().unwrap();
+        let (trust, [key_a, key_b, key_c]) = person_registry();
+        let resolver = HostedPrincipalResolver::for_app_root(app_root.path(), &trust);
+
+        // Key A registers a project in its space.
+        let from_a = PrincipalStore::resolve_with(&resolver, &key_a).unwrap();
+        ryeos_app::principal::write_yaml_atomic(
+            &from_a.paths().projects_config(),
+            &ProjectsFile {
+                version: PROJECTS_VERSION,
+                projects: vec![test_project_row("shared", "/srv/shared")],
+            },
+        )
+        .unwrap();
+
+        // Key C, joined to A's person, lists the same project from the same file.
+        let from_c = PrincipalStore::resolve_with(&resolver, &key_c).unwrap();
+        assert_eq!(from_c.paths(), from_a.paths());
+        let listed = from_c.load_projects().unwrap().projects;
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].local_id, "shared");
+
+        // Key B is another person and sees none of it.
+        let from_b = PrincipalStore::resolve_with(&resolver, &key_b).unwrap();
+        assert_ne!(from_b.paths(), from_a.paths());
+        assert!(from_b.load_projects().unwrap().projects.is_empty());
+
+        // The state sits under the person's owner component, not a key.
+        let root = from_a.paths().root.to_string_lossy().into_owned();
+        assert!(root.contains("/.ryeos/principals/pid-v1-"), "{root}");
+    }
+
+    #[test]
+    fn a_key_with_no_owner_cannot_reach_any_project_space() {
+        let app_root = tempfile::tempdir().unwrap();
+        let (trust, _) = person_registry();
+        let resolver = HostedPrincipalResolver::for_app_root(app_root.path(), &trust);
+        let error = PrincipalStore::resolve_with(&resolver, "session:abc").expect_err("refused");
+        assert!(
+            error
+                .downcast_ref::<ryeos_app::principal::PrincipalSpaceRefusal>()
+                .is_some(),
+            "{error:#}"
+        );
+        assert!(!app_root.path().join(".ryeos").exists());
+    }
+
     #[test]
     fn a_project_opens_only_from_the_callers_own_registry() {
         let app_root = tempfile::tempdir().unwrap();
-        let resolver = HostedPrincipalResolver::for_app_root(app_root.path());
-        let owner =
-            PrincipalStore::resolve_with(&resolver, &format!("fp:{}", "a".repeat(64))).unwrap();
-        let caller =
-            PrincipalStore::resolve_with(&resolver, &format!("fp:{}", "b".repeat(64))).unwrap();
+        let (trust, [key_a, key_b, _]) = person_registry();
+        let resolver = HostedPrincipalResolver::for_app_root(app_root.path(), &trust);
+        let owner = PrincipalStore::resolve_with(&resolver, &key_a).unwrap();
+        let caller = PrincipalStore::resolve_with(&resolver, &key_b).unwrap();
         let row = |local_id: &str, root: &str| ProjectEntry {
             local_id: local_id.into(),
             name: local_id.into(),

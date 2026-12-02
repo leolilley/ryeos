@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-18T22:21:29Z:862c435bd950cf8856122ec57f60a7177eb712850c4c0d6286265f4fdf141b2f:GrGG/x7qJT5JBL6v3HdRgepvM4Rw4JH+CUWL84ezSLu/MN70jh4Ac49vVZ7vY3ky9D37AlUgqx49UlakWroaAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T07:50:50Z:480e4db31c0c4e6b400755dcaff78bb8964047ed63d3a00252be60c244e54b1b:cSrGdTwPTLRCh3wJxT2Sb5QYGCKHjp/K3xPgLdSx2s3cBE3jTueUCbcSnWgjZWzh/IgP3Zn4rhgNnhZO4jbBDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 name: ryeos-ui-node
 title: Node
 version: "1.0.0"
@@ -14,7 +14,7 @@ capabilities:
     - ryeos.execute.service.bundle/list
     - ryeos.execute.service.projects/list
     - ryeos.execute.service.commands/list
-    - ryeos.execute.service.ui/ryeos-ui/threads/list
+    - ryeos.execute.service.threads/list
     - ryeos.execute.service.ui/ryeos-ui/thread/inspect
     - ryeos.execute.service.ui/ryeos-ui/thread/tree
     - ryeos.execute.service.ui/ryeos-ui/node/activity

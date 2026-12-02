@@ -275,6 +275,77 @@ fn every_declared_block_parses() {
     }
 }
 
+/// Launch-preparation refusal codes a failed thread and its scheduled fire
+/// keep, which the thread's owner reads through every thread and fire reader.
+/// Each is member-safe because it is a fixed token with no payload and names
+/// only a cure the caller already received in the launch response; any detail
+/// stays in the operator's diagnostics record and the daemon log. The list is
+/// pinned against the executor's closed set: a new refusal fails this test
+/// until it is classified here with its reason.
+const MEMBER_SAFE_LAUNCH_REFUSAL_CODES: &[(&str, &str)] = &[
+    (
+        "external_content_binding_unavailable",
+        "the content has no operator binding; names no manifest, consumer or binding id",
+    ),
+    (
+        "external_content_project_identity_absent",
+        "the launch stated no project identity; names no project, snapshot or consumer",
+    ),
+    (
+        "large_object_quarantined",
+        "scrub quarantined a large object the launch needs; names no hash",
+    ),
+    (
+        "live_project_unavailable_to_sourced_runtime",
+        "the requested live project cannot reach this runtime; names no tool, runtime or path",
+    ),
+    (
+        "reference_roots_unavailable",
+        "no reference-root resolver is installed; names no root",
+    ),
+    (
+        "reference_root_unproven",
+        "a reference root is no longer proven; names no root or path",
+    ),
+    (
+        "reference_root_changed",
+        "a reference root is no longer the registered directory; names no root or path",
+    ),
+    (
+        "reference_file_changed",
+        "a referenced file changed or is absent; names no file, path or hash",
+    ),
+    (
+        "reference_quarantined",
+        "scrub quarantined a referenced file; names no file, path or hash",
+    ),
+];
+
+#[test]
+fn every_launch_refusal_code_an_owner_reads_is_classified_member_safe() {
+    use ryeos_executor::execution::launch_refusal::LaunchPreparationRefusal;
+    let produced: Vec<&str> = LaunchPreparationRefusal::ALL
+        .iter()
+        .map(|refusal| refusal.code())
+        .collect();
+    let classified: Vec<&str> = MEMBER_SAFE_LAUNCH_REFUSAL_CODES
+        .iter()
+        .map(|(code, _)| *code)
+        .collect();
+    assert_eq!(
+        produced, classified,
+        "every launch refusal code kept on a thread must be classified member-safe here"
+    );
+    for (code, reason) in MEMBER_SAFE_LAUNCH_REFUSAL_CODES {
+        assert!(
+            code.bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte == b'_'),
+            "{code}: a member-safe code is a fixed lowercase token"
+        );
+        assert!(!reason.is_empty(), "{code}: classified without a reason");
+    }
+}
+
 /// Free-text leaves a principal still receives, because the seat that owns the
 /// answer reads them today: service, pointer, and the milestone that removes
 /// it. Each is an exception to the rule that free text never sits in a tier.
@@ -599,9 +670,6 @@ const INTERIM_FREE_TEXT: &[(&str, &str, &str)] = &[
         "/threads/*/follow/cohort/expected",
         "per-chain publication",
     ),
-    ("ui/ryeos-ui/threads/list", "/threads/*/project/name", "m4"),
-    ("ui/ryeos-ui/threads/list", "/threads/*/project/path", "m4"),
-    ("ui/ryeos-ui/threads/list", "/threads/*/requested_by", "m4"),
     (
         "ui/ryeos-ui/timeline/raw",
         "/events/*/payload",
@@ -1107,8 +1175,9 @@ fn the_publication_services_disclose_nothing_to_a_non_operator() {
 // The three-way service table.
 //
 // Every service is operator-only, owner-filtered or node-public, and the class
-// is data in `service_classes.toml`, not a field of the service item. The
-// guard reads the handler's own production text, so a `disclosure: {}` block
+// is a required field of the service item (`class`), as is `issues_authority`.
+// `service_classes.toml` holds only how to find each handler and what it must
+// show; a `class` key there is refused. The guard reads the handler's own production text, so a `disclosure: {}` block
 // alone (which refuses the answer only after the handler has run) never
 // counts as an operator check.
 // ---------------------------------------------------------------------------
@@ -1122,7 +1191,6 @@ const OPERATOR_CHECKS: &[&str] = &[
     "require_local_operator_seat(",
     "operator_caller(",
     "require_operator(",
-    "require_operator_call(",
 ];
 
 /// The only services allowed a public (keyless) tier. Each answers a caller
@@ -1141,9 +1209,9 @@ const HANDLER_DIRS: &[&str] = &[
     "crates/daemon/ryeos-ui/src/handlers",
 ];
 
-/// The keys an entry of `service_classes.toml` may carry.
+/// The keys an entry of `service_classes.toml` may carry. The class is not one
+/// of them: it is authored on the service item.
 const ENTRY_KEYS: &[&str] = &[
-    "class",
     "handler_fns",
     "gate_in",
     "filter",
@@ -2141,6 +2209,18 @@ fn inline_closure(registration: &str) -> bool {
     !delegates
 }
 
+/// Each service's class as its item declares it.
+fn declared_classes() -> BTreeMap<String, String> {
+    services()
+        .into_iter()
+        .filter_map(|(name, body)| {
+            body.get("class")
+                .and_then(Value::as_str)
+                .map(|class| (name, class.to_owned()))
+        })
+        .collect()
+}
+
 fn strings_of(entry: &toml::Value, key: &str) -> Vec<String> {
     entry
         .get(key)
@@ -2155,12 +2235,194 @@ fn strings_of(entry: &toml::Value, key: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// Functions and methods that write authority. A service whose handler chain
+/// reaches any of them must declare `issues_authority: true`. This is the only
+/// place the list is named.
+///
+/// An entry is a bare name, or `qualifier::name` where the name is not unique
+/// in the workspace. `a|b::name` accepts either module spelling (a module and
+/// the alias a handler imports it as). A qualified entry counts a path call
+/// whose last segment is one of the qualifiers; a method call counts only when
+/// the qualifier is a type (capitalised) that the text names, directly or
+/// through one of `TYPE_WITNESSES`. A path call under any other module does
+/// not count.
+const AUTHORITY_WRITES: &[&str] = &[
+    // Authorized-key grants: issue.
+    "create_authorized_key_toml",
+    "create_authorized_key_toml_for_subject",
+    "write_authorized_key_toml",
+    "write_authorized_remote_node_key_toml",
+    "run_authorize_client_with_authority",
+    // Authorized-key grants: extend.
+    "renew_authorized_key_toml",
+    // Authorized-key grants: revoke.
+    "revoke_authorized_key",
+    "revoke_authorized_key_cascade",
+    // The same three asked of another node through the remote client.
+    "RemoteClient::authorize_key",
+    "RemoteClient::revoke_key",
+    // Principal-pin and trust-record writes.
+    "write_remote_pin",
+    "config::pin_remote",
+    "write_registry_pin",
+    "apply_registry_pin",
+    "apply_registry_unpin",
+    "remove_registry_pin",
+    "write_key_link",
+    // Delegations: write and revoke.
+    "remote_delegation|delegation_lib::store_delegation",
+    "remote_delegation|delegation_lib::write_tombstone",
+    "RemoteClient::revoke_delegation",
+    // Standing-authority re-arm: re-pins a schedule to the owner's current
+    // grant generation.
+    "rewrite_schedule_authority",
+    // Node-policy apply.
+    "publish_policy_update",
+    "apply_pending_offline_operations",
+    "offline_operation::apply_with_options",
+    "offline_operation::apply_local",
+    // Enrolment: minting an admission token and claiming one.
+    "mint_admission_token_with_policy",
+    "RemoteClient::admission_claim",
+    // Endorsement.
+    "record_endorsement",
+    "revoke_endorsement",
+];
+
+/// Names that stand for a type in handler text without the type being spelled:
+/// the helpers that hand back a `RemoteClient`.
+const TYPE_WITNESSES: &[(&str, &[&str])] =
+    &[("RemoteClient", &["named_remote_client", "delegated_client"])];
+
+/// The identifier segment that ends `head`, if any.
+fn trailing_identifier(head: &str) -> &str {
+    let head = head.trim_end();
+    let start = head
+        .rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .map_or(0, |at| at + 1);
+    &head[start..]
+}
+
+/// Whether `text` names `identifier` as a whole word.
+fn names_identifier(text: &str, identifier: &str) -> bool {
+    let bytes = text.as_bytes();
+    let mut from = 0;
+    while let Some(found) = text[from..].find(identifier) {
+        let at = from + found;
+        let end = at + identifier.len();
+        from = at + 1;
+        if (at == 0 || !identifier_byte(bytes[at - 1]))
+            && (end >= bytes.len() || !identifier_byte(bytes[end]))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether `text` (code with comments and literals blanked) makes the call an
+/// `AUTHORITY_WRITES` entry names, by the matching rule documented there.
+fn names_call(text: &str, entry: &str) -> bool {
+    let (qualifiers, name) = match entry.rsplit_once("::") {
+        Some((qualifiers, name)) => (qualifiers.split('|').collect::<Vec<_>>(), name),
+        None => (Vec::new(), entry),
+    };
+    let bytes = text.as_bytes();
+    let mut from = 0;
+    while let Some(found) = text[from..].find(name) {
+        let at = from + found;
+        let end = at + name.len();
+        from = at + 1;
+        if at > 0 && identifier_byte(bytes[at - 1]) {
+            continue;
+        }
+        if end < bytes.len() && identifier_byte(bytes[end]) {
+            continue;
+        }
+        let after = text[end..].trim_start();
+        if !(after.starts_with('(') || after.starts_with("::<")) {
+            continue;
+        }
+        if qualifiers.is_empty() {
+            return true;
+        }
+        let before = text[..at].trim_end();
+        if before.ends_with('.') {
+            let named = qualifiers.iter().any(|qualifier| {
+                qualifier.starts_with(|c: char| c.is_ascii_uppercase())
+                    && (names_identifier(text, qualifier)
+                        || TYPE_WITNESSES
+                            .iter()
+                            .filter(|(witnessed, _)| witnessed == qualifier)
+                            .flat_map(|(_, witnesses)| witnesses.iter())
+                            .any(|witness| names_identifier(text, witness)))
+            });
+            if named {
+                return true;
+            }
+        } else if let Some(path) = before.strip_suffix("::") {
+            if qualifiers.contains(&trailing_identifier(path)) {
+                return true;
+            }
+        } else {
+            // A call imported by name: the module is not in the text.
+            return true;
+        }
+    }
+    false
+}
+
+fn authority_writes_reached(handler_text: &str) -> Vec<&'static str> {
+    AUTHORITY_WRITES
+        .iter()
+        .copied()
+        .filter(|entry| names_call(handler_text, entry))
+        .collect()
+}
+
+/// What a handler chain says about `issues_authority`.
+#[derive(Debug, PartialEq, Eq)]
+enum AuthorityVerdict {
+    Holds,
+    /// Declared `false` but the chain reaches these writes.
+    DeclaredFalseButReaches(Vec<&'static str>),
+    /// Declared `true` and the chain reaches no listed write: allowed, listed.
+    DeclaredTrueReachingNone,
+}
+
+fn authority_verdict(declared: bool, handler_text: &str) -> AuthorityVerdict {
+    let reached = authority_writes_reached(handler_text);
+    match (declared, reached.is_empty()) {
+        (false, false) => AuthorityVerdict::DeclaredFalseButReaches(reached),
+        (true, true) => AuthorityVerdict::DeclaredTrueReachingNone,
+        _ => AuthorityVerdict::Holds,
+    }
+}
+
+/// What is wrong with one `service_classes.toml` entry on its own.
+fn entry_problems(name: &str, entry: &toml::Value) -> Vec<String> {
+    let mut problems = Vec::new();
+    for key in entry.as_table().map(|t| t.keys()).into_iter().flatten() {
+        if key == "class" {
+            problems.push(format!(
+                "{name}: `class` is authored on the service item, not in this table"
+            ));
+        } else if !ENTRY_KEYS.contains(&key.as_str()) {
+            problems.push(format!("{name}: unknown key `{key}`"));
+        }
+    }
+    problems
+}
+
 /// What the table says that does not hold: structural errors (a malformed
 /// entry or a chain that does not link, never a gap) and failed checks, each
 /// as (service, check).
 struct TableOutcome {
     structure: Vec<String>,
     failures: BTreeSet<(String, String)>,
+    /// Services declared `issues_authority: true` whose handler chain reaches
+    /// no listed write. Allowed; reported.
+    authority_declared_unreached: Vec<String>,
 }
 
 fn evaluate_table() -> TableOutcome {
@@ -2175,6 +2437,7 @@ fn evaluate_table() -> TableOutcome {
         .expect("service_classes.toml has a `services` table");
     let mut structure = Vec::new();
     let mut failures = BTreeSet::new();
+    let mut authority_declared_unreached = Vec::new();
     let sources = handler_sources();
     let handler_code: BTreeMap<String, String> = sources
         .iter()
@@ -2188,18 +2451,19 @@ fn evaluate_table() -> TableOutcome {
             structure.push(format!("{name}: no entry in service_classes.toml"));
             continue;
         };
-        let class = entry
-            .get("class")
-            .and_then(toml::Value::as_str)
-            .unwrap_or("");
-        for key in entry.as_table().map(|t| t.keys()).into_iter().flatten() {
-            if !ENTRY_KEYS.contains(&key.as_str()) {
-                structure.push(format!("{name}: unknown key `{key}`"));
-            }
-        }
+        let class = body.get("class").and_then(Value::as_str).unwrap_or("");
+        structure.extend(entry_problems(&name, entry));
         if !matches!(class, "operator_only" | "owner_filtered" | "node_public") {
-            structure.push(format!("{name}: class `{class}` is not one of the three"));
+            structure.push(format!(
+                "{name}: the service item's class `{class}` is not one of the three"
+            ));
             continue;
+        }
+        let issues_authority = body.get("issues_authority").and_then(Value::as_bool);
+        if issues_authority.is_none() {
+            structure.push(format!(
+                "{name}: the service item declares no boolean `issues_authority`"
+            ));
         }
         let mut fail = |check: String| {
             failures.insert((name.clone(), check));
@@ -2340,6 +2604,20 @@ fn evaluate_table() -> TableOutcome {
             .map(|(_, item)| item.as_str())
             .collect::<Vec<_>>()
             .join("\n");
+        if let Some(declared) = issues_authority {
+            match authority_verdict(declared, &handler_text) {
+                AuthorityVerdict::Holds => {}
+                AuthorityVerdict::DeclaredFalseButReaches(reached) => {
+                    fail(format!(
+                        "issues_authority_false_but_reaches:{}",
+                        reached.join(",")
+                    ));
+                }
+                AuthorityVerdict::DeclaredTrueReachingNone => {
+                    authority_declared_unreached.push(name.clone());
+                }
+            }
+        }
 
         match class {
             "operator_only" => {
@@ -2390,6 +2668,7 @@ fn evaluate_table() -> TableOutcome {
     TableOutcome {
         structure,
         failures,
+        authority_declared_unreached,
     }
 }
 
@@ -2426,6 +2705,11 @@ fn the_three_way_table_holds_except_the_dated_gaps() {
         "service_classes.toml is malformed or does not link to the handlers: {:#?}",
         outcome.structure
     );
+    for name in &outcome.authority_declared_unreached {
+        println!(
+            "{name}: issues_authority is true but its handler chain reaches no listed authority write"
+        );
+    }
     let mut listed: BTreeSet<(String, String)> = BTreeSet::new();
     for (service, check, why, fixed_by, date) in EXPECTED_GAPS {
         assert!(
@@ -2536,6 +2820,188 @@ fn the_table_scan_helpers_read_code_not_prose() {
 }
 
 #[test]
+fn every_service_item_declares_a_known_class_and_a_boolean_issues_authority() {
+    for (name, body) in services() {
+        let class = body.get("class").and_then(Value::as_str);
+        assert!(
+            matches!(
+                class,
+                Some("operator_only" | "owner_filtered" | "node_public")
+            ),
+            "{name}: class {class:?} is not one of the three"
+        );
+        assert!(
+            body.get("issues_authority")
+                .and_then(Value::as_bool)
+                .is_some(),
+            "{name}: issues_authority must be a boolean"
+        );
+    }
+}
+
+/// Whether a service has no daemon handler.
+fn is_handlerless(body: &Value) -> bool {
+    matches!(
+        body.get("availability").and_then(Value::as_str),
+        Some("local" | "stopped_node")
+    )
+}
+
+/// Handlerless services that are not declared `operator_only`.
+fn handlerless_not_operator_only(items: &[(String, Value)]) -> Vec<String> {
+    items
+        .iter()
+        .filter(|(_, body)| {
+            is_handlerless(body)
+                && body.get("class").and_then(Value::as_str) != Some("operator_only")
+        })
+        .map(|(name, _)| name.clone())
+        .collect()
+}
+
+#[test]
+fn every_handlerless_service_is_operator_only() {
+    let offenders = handlerless_not_operator_only(&services());
+    assert!(
+        offenders.is_empty(),
+        "services with no daemon handler must be operator_only: {offenders:?}"
+    );
+}
+
+#[test]
+fn a_planted_handlerless_service_that_is_not_operator_only_is_caught() {
+    let planted = vec![
+        (
+            "planted/local".to_owned(),
+            serde_json::json!({"availability": "local", "class": "owner_filtered"}),
+        ),
+        (
+            "planted/stopped".to_owned(),
+            serde_json::json!({"availability": "stopped_node"}),
+        ),
+        (
+            "planted/ok".to_owned(),
+            serde_json::json!({"availability": "local", "class": "operator_only"}),
+        ),
+        (
+            "planted/served".to_owned(),
+            serde_json::json!({"class": "owner_filtered"}),
+        ),
+    ];
+    assert_eq!(
+        handlerless_not_operator_only(&planted),
+        vec!["planted/local".to_owned(), "planted/stopped".to_owned()]
+    );
+}
+
+#[test]
+fn a_class_key_left_in_the_fixture_is_refused() {
+    let planted: toml::Value = "class = \"operator_only\"\nhandler_fns = [\"handle\"]\n"
+        .parse()
+        .expect("planted entry parses");
+    let problems = entry_problems("planted/service", &planted);
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(problems[0].contains("`class`"), "{problems:?}");
+    let clean: toml::Value = "handler_fns = [\"handle\"]\n".parse().expect("parses");
+    assert!(entry_problems("planted/service", &clean).is_empty());
+}
+
+#[test]
+fn a_handler_reaching_an_authority_write_must_declare_issues_authority() {
+    let grant = code_only("async fn handle() { let _ = create_authorized_key_toml(&dir, &key); }");
+    assert_eq!(
+        authority_verdict(false, &grant),
+        AuthorityVerdict::DeclaredFalseButReaches(vec!["create_authorized_key_toml"])
+    );
+    assert_eq!(authority_verdict(true, &grant), AuthorityVerdict::Holds);
+
+    let through_a_method = code_only(
+        "async fn handle() { let client = named_remote_client(); client.revoke_key(&fp).await?; }",
+    );
+    assert_eq!(
+        authority_verdict(false, &through_a_method),
+        AuthorityVerdict::DeclaredFalseButReaches(vec!["RemoteClient::revoke_key"])
+    );
+
+    // The same method name on a client the text never ties to RemoteClient, and
+    // a same-named function in an unrelated module, are not the listed writes.
+    let unrelated_method = code_only("async fn handle() { other.revoke_key(&fp); }");
+    assert_eq!(
+        authority_verdict(false, &unrelated_method),
+        AuthorityVerdict::Holds
+    );
+    let unrelated_module =
+        code_only("fn handle() { grant_revocation::write_tombstone(&d); config::pin_remote(1); }");
+    assert_eq!(
+        authority_verdict(false, &unrelated_module),
+        AuthorityVerdict::DeclaredFalseButReaches(vec!["config::pin_remote"])
+    );
+    let wrong_module = code_only("fn handle() { grant_revocation::write_tombstone(&d); }");
+    assert_eq!(
+        authority_verdict(false, &wrong_module),
+        AuthorityVerdict::Holds
+    );
+    let delegation = code_only("fn handle() { delegation_lib::write_tombstone(&d); }");
+    assert!(matches!(
+        authority_verdict(false, &delegation),
+        AuthorityVerdict::DeclaredFalseButReaches(_)
+    ));
+
+    let endorsement = code_only("fn go() { revoke_endorsement(&a, &b); }");
+    assert!(matches!(
+        authority_verdict(false, &endorsement),
+        AuthorityVerdict::DeclaredFalseButReaches(_)
+    ));
+
+    let read_only = code_only("async fn handle() { list_authorized_keys(&dir); }");
+    assert_eq!(
+        authority_verdict(false, &read_only),
+        AuthorityVerdict::Holds
+    );
+    assert_eq!(
+        authority_verdict(true, &read_only),
+        AuthorityVerdict::DeclaredTrueReachingNone
+    );
+
+    // A name in a comment, a string or a longer identifier is not a call.
+    let prose = code_only(
+        "// create_authorized_key_toml(x)\nfn a() { let s = \"write_remote_pin(\"; my_apply_local(1); }",
+    );
+    assert_eq!(authority_verdict(false, &prose), AuthorityVerdict::Holds);
+}
+
+#[test]
+fn every_listed_authority_write_names_a_function_in_the_source() {
+    fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                rust_files(&path, out);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                out.push(path);
+            }
+        }
+    }
+    let mut files = Vec::new();
+    rust_files(&repo().join("crates"), &mut files);
+    let text: String = files
+        .iter()
+        .filter_map(|file| std::fs::read_to_string(file).ok())
+        .collect::<Vec<_>>()
+        .join("\n");
+    for entry in AUTHORITY_WRITES {
+        let name = entry.rsplit_once("::").map_or(*entry, |(_, name)| name);
+        assert!(
+            text.contains(&format!("fn {name}")),
+            "AUTHORITY_WRITES names `{entry}`, which no source file defines"
+        );
+    }
+}
+
+#[test]
 fn the_weaker_owner_proofs_are_exactly_the_listed_services() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/service_classes.toml");
     let text = std::fs::read_to_string(&path).unwrap();
@@ -2544,9 +3010,10 @@ fn the_weaker_owner_proofs_are_exactly_the_listed_services() {
         .get("services")
         .and_then(toml::Value::as_table)
         .expect("a `services` table");
+    let classes = declared_classes();
     let mut weaker = BTreeSet::new();
     for (name, entry) in entries {
-        let class = entry.get("class").and_then(toml::Value::as_str);
+        let class = classes.get(name).map(String::as_str);
         let filters = strings_of(entry, "filter");
         if class == Some("owner_filtered")
             && !filters.is_empty()
@@ -2558,10 +3025,7 @@ fn the_weaker_owner_proofs_are_exactly_the_listed_services() {
         }
     }
     for name in WEAKER_OWNER_PROOF {
-        let class = entries
-            .get(*name)
-            .and_then(|entry| entry.get("class"))
-            .and_then(toml::Value::as_str);
+        let class = classes.get(*name).map(String::as_str);
         assert_eq!(
             class,
             Some("owner_filtered"),
@@ -2598,4 +3062,847 @@ fn the_registration_scan_finds_the_descriptor_around_an_endpoint() {
     let constant_code = code_only(constant);
     let registration = registration_text(constant, &constant_code, "g.h").expect("registration");
     assert!(calls_item(&registration, "go", None));
+}
+
+/// Route authentication modes that admit a caller only by a key the node
+/// verifies. Any other `auth` value, including one this list does not know,
+/// counts as reachable without a key.
+const KEYED_ROUTE_AUTH: &[&str] = &["ryeos_signed", "browser_session"];
+
+/// Every shipped route reachable without a key, with why it may be: bundle,
+/// route id, path, methods, response mode, auth mode and the reason. What a
+/// visitor with no key may read of an owner's content is decided only by a
+/// signed publication, served through the `/published` routes the daemon
+/// builds in code (not a bundle route, so not listed here). Adding an entry is
+/// a decision to be reviewed, never a way to silence the test.
+const KEYLESS_ROUTES: &[(&str, &str, &str, &[&str], &str, &str, &str)] = &[
+    (
+        "core",
+        "admission/claim",
+        "/admission/claim",
+        &["POST"],
+        "json",
+        "none",
+        "redeems a one-time hashed admission token a signed caller minted; reads no content",
+    ),
+    (
+        "core",
+        "external-execution/channel-attach",
+        "/external-execution/channel/attach",
+        &["POST"],
+        "json",
+        "external_occurrence",
+        "admitted by the external occurrence credential a launch issued; reads no owner content",
+    ),
+    (
+        "core",
+        "external-execution/channel-exchange",
+        "/external-execution/channel/exchange",
+        &["POST"],
+        "json",
+        "external_channel",
+        "admitted by the external channel credential a launch issued; reads no owner content",
+    ),
+    (
+        "core",
+        "external-execution/channel-stream",
+        "/external-execution/channel/{placement_thread_id}/{occurrence_id}/stream",
+        &["GET"],
+        "channel_stream",
+        "none",
+        "each frame is admitted by its own channel admission; serves no owner content to a caller with no key",
+    ),
+    (
+        "core",
+        "health/status",
+        "/health",
+        &["GET"],
+        "json",
+        "none",
+        "node liveness only, through the service's declared public tier",
+    ),
+    (
+        "core",
+        "identity/public-key",
+        "/public-key",
+        &["GET"],
+        "json",
+        "none",
+        "the node's public key only, through the service's declared public tier",
+    ),
+    (
+        "ryeos-public",
+        "public/front",
+        "/",
+        &["GET", "HEAD"],
+        "static",
+        "none",
+        "signed static bytes of the public page",
+    ),
+    (
+        "ryeos-ui",
+        "ui/assets",
+        "/ui/assets/{asset}",
+        &["GET"],
+        "static",
+        "none",
+        "signed static browser assets",
+    ),
+    (
+        "ryeos-ui",
+        "ui/index",
+        "/ui",
+        &["GET"],
+        "static",
+        "none",
+        "signed static browser shell",
+    ),
+    (
+        "ryeos-ui",
+        "ui/launch",
+        "/ui/launch/{token}",
+        &["GET"],
+        "browser_launch",
+        "none",
+        "redeems a one-time launch token a signed caller minted; not a way to read content",
+    ),
+];
+
+/// The set of shipped routes reachable without a key is exactly the reviewed
+/// list above. Every bundle's route directory is scanned, including bundles in
+/// no install set, and each route's `auth` is read by parsing the YAML.
+#[test]
+fn keyless_surface_is_the_reviewed_set() {
+    let mut found: BTreeSet<(String, String, String, Vec<String>, String, String)> =
+        BTreeSet::new();
+    let bundles = repo().join("bundles");
+    for bundle in std::fs::read_dir(&bundles).unwrap().flatten() {
+        let bundle_name = bundle.file_name().to_string_lossy().into_owned();
+        let mut files = Vec::new();
+        collect(&bundle.path().join(".ryeos/node/routes"), &mut files);
+        for file in files {
+            let route = yaml(&file);
+            let auth = match route.get("auth") {
+                Some(Value::String(auth)) => auth.clone(),
+                other => panic!("{}: `auth` must be a string, got {other:?}", file.display()),
+            };
+            if KEYED_ROUTE_AUTH.contains(&auth.as_str()) {
+                continue;
+            }
+            let text = |key: &str| {
+                route
+                    .get(key)
+                    .and_then(Value::as_str)
+                    .unwrap_or_else(|| panic!("{}: `{key}` must be a string", file.display()))
+                    .to_owned()
+            };
+            let methods = route
+                .get("methods")
+                .and_then(Value::as_array)
+                .unwrap_or_else(|| panic!("{}: `methods` must be a list", file.display()))
+                .iter()
+                .map(|method| method.as_str().expect("method is a string").to_owned())
+                .collect::<Vec<_>>();
+            let mode = route
+                .pointer("/response/mode")
+                .and_then(Value::as_str)
+                .unwrap_or_else(|| panic!("{}: `response.mode` must be a string", file.display()))
+                .to_owned();
+            found.insert((
+                bundle_name.clone(),
+                text("id"),
+                text("path"),
+                methods,
+                mode,
+                auth,
+            ));
+        }
+    }
+    let expected = KEYLESS_ROUTES
+        .iter()
+        .map(|(bundle, id, path, methods, mode, auth, reason)| {
+            assert!(!reason.is_empty(), "{id}: every keyless route states why");
+            (
+                (*bundle).to_owned(),
+                (*id).to_owned(),
+                (*path).to_owned(),
+                methods.iter().map(|method| (*method).to_owned()).collect(),
+                (*mode).to_owned(),
+                (*auth).to_owned(),
+            )
+        })
+        .collect::<BTreeSet<_>>();
+    assert_eq!(
+        found, expected,
+        "a new keyless entry needs its own Review ruling (the keyless exemption is for \
+         publications only)"
+    );
+}
+
+/// Every place the production code builds an HTTP router, with what answers
+/// there and who may call it. A `Router::new(` in production text that is not
+/// listed here, or a listed one that is gone, fails the guard.
+const CODE_ROUTERS: &[(&str, &str)] = &[
+    (
+        "crates/bin/daemon/src/startup.rs",
+        "the node's outer router: two lifecycle routes with no key, then every other path to the application dispatcher, which serves the `/published` table and the bundle-driven route table",
+    ),
+    (
+        "crates/daemon/ryeos-api/src/lib.rs",
+        "the in-process application router: its fallback is the bundle-driven route table, each route keyed or listed in the bundle pin",
+    ),
+    (
+        "crates/daemon/ryeos-api/src/publisher_server.rs",
+        "the external publisher's own server, a separate binary on loopback or behind a terminator; every route needs the publisher bearer",
+    ),
+    (
+        "crates/support/ryeos-chat-stub/src/server.rs",
+        "the scripted chat stub for tests; it is not part of any node surface",
+    ),
+];
+
+/// Every route registered with a path literal in production code: (file, path,
+/// who may call it, why).
+const CODE_ROUTES: &[(&str, &str, &str, &str)] = &[
+    (
+        "crates/bin/daemon/src/startup.rs",
+        "/_ryeos/health",
+        "none",
+        "node liveness: the lifecycle phase only, no content",
+    ),
+    (
+        "crates/bin/daemon/src/startup.rs",
+        "/_ryeos/ready",
+        "none",
+        "node readiness: the lifecycle phase only, no content",
+    ),
+    (
+        "crates/daemon/ryeos-api/src/publisher_server.rs",
+        "/v1/bundle-recipe/authorize-build",
+        "publisher_bearer",
+        "typed publisher operation",
+    ),
+    (
+        "crates/daemon/ryeos-api/src/publisher_server.rs",
+        "/v1/bundle-recipe/authorize-capture",
+        "publisher_bearer",
+        "typed publisher operation",
+    ),
+    (
+        "crates/daemon/ryeos-api/src/publisher_server.rs",
+        "/v1/bundle-tree/sign",
+        "publisher_bearer",
+        "typed publisher operation",
+    ),
+    (
+        "crates/daemon/ryeos-api/src/publisher_server.rs",
+        "/v1/bundle-generation/authorize",
+        "publisher_bearer",
+        "typed publisher operation",
+    ),
+    (
+        "crates/daemon/ryeos-api/src/publisher_server.rs",
+        "/v1/bundle-catalog/authorize-successor",
+        "publisher_bearer",
+        "typed publisher operation",
+    ),
+    (
+        "crates/daemon/ryeos-api/src/publisher_server.rs",
+        "/v1/substrate-release/authorize",
+        "publisher_bearer",
+        "typed publisher operation",
+    ),
+    (
+        "crates/daemon/ryeos-api/src/publisher_server.rs",
+        "/v1/substrate-core/authorize-recipe",
+        "publisher_bearer",
+        "typed publisher operation",
+    ),
+    (
+        "crates/daemon/ryeos-api/src/publisher_server.rs",
+        "/v1/substrate-build/authorize-recipe",
+        "publisher_bearer",
+        "typed publisher operation",
+    ),
+    (
+        "crates/support/ryeos-chat-stub/src/server.rs",
+        "/chat/completions",
+        "none",
+        "test stub only",
+    ),
+    (
+        "crates/support/ryeos-chat-stub/src/server.rs",
+        "/v1/chat/completions",
+        "none",
+        "test stub only",
+    ),
+    (
+        "crates/support/ryeos-chat-stub/src/server.rs",
+        "/_stub/requests",
+        "none",
+        "test stub only",
+    ),
+    (
+        "crates/support/ryeos-chat-stub/src/server.rs",
+        "/_stub/health",
+        "none",
+        "test stub only",
+    ),
+];
+
+/// Every other call that shapes a router: a `.route(` whose path is not a
+/// string literal, `.route_service(`, `.nest(`, `.nest_service(`, `.merge(` and
+/// the fallbacks, as (file, call with its first argument, why).
+const CODE_OTHER_SITES: &[(&str, &str, &str)] = &[
+    (
+        "crates/bin/daemon/src/startup.rs",
+        ".fallback(application_dispatch)",
+        "every path the two lifecycle routes do not match goes to the application dispatcher, which serves the publication table keyless and every bundle route under its own `auth`",
+    ),
+    (
+        "crates/daemon/ryeos-api/src/lib.rs",
+        ".fallback(routes::dispatcher::route_dispatcher)",
+        "the in-process application router sends every path to the bundle-driven route dispatcher, each route keyed or listed in the bundle pin",
+    ),
+];
+
+/// The routes the publication table serves without a key, every one a GET.
+const PUBLISHED_TABLE: &[&str] = &[
+    "/published",
+    "/published/index",
+    "/published/{id}",
+    "/published/{id}/blob/{hash}",
+];
+
+fn production_rust_files() -> Vec<(String, String)> {
+    fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if path.is_dir() {
+                if name != "tests" && name != "target" && name != "test_support" {
+                    walk(&path, out);
+                }
+            } else if path.extension().is_some_and(|ext| ext == "rs")
+                && !name.ends_with("tests.rs")
+                && !name.contains("test_support")
+            {
+                out.push(path);
+            }
+        }
+    }
+    let root = repo().join("crates");
+    let mut files = Vec::new();
+    walk(&root, &mut files);
+    files.sort();
+    files
+        .into_iter()
+        .map(|file| {
+            let label = file
+                .strip_prefix(repo())
+                .unwrap()
+                .components()
+                .skip(1)
+                .collect::<PathBuf>();
+            let label = label.to_string_lossy().replace('\\', "/");
+            let source = std::fs::read_to_string(&file).unwrap();
+            let text = rust_source_text::production_text(&label, &source);
+            (label, text)
+        })
+        .collect()
+}
+
+/// The calls that add paths to a router, or take over the paths it does not
+/// match. They count only in a file that names `Router` or `axum`, since the
+/// words are common elsewhere. A router handed in by a function that names
+/// neither is the limit of this scan.
+const ROUTER_METHODS: &[&str] = &[
+    ".route(",
+    ".route_service(",
+    ".nest(",
+    ".nest_service(",
+    ".merge(",
+    ".fallback(",
+    ".fallback_service(",
+];
+
+/// The first argument of the call whose `(` ends at `rest`'s start: up to the
+/// first top-level comma or the closing parenthesis, whitespace collapsed.
+fn first_argument(rest: &str) -> String {
+    let mut depth = 0usize;
+    let mut in_string = false;
+    let mut out = String::new();
+    for ch in rest.chars() {
+        if in_string {
+            out.push(ch);
+            if ch == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' => {
+                in_string = true;
+                out.push(ch);
+            }
+            '(' | '[' | '{' => {
+                depth += 1;
+                out.push(ch);
+            }
+            ')' | ']' | '}' if depth == 0 => break,
+            ')' | ']' | '}' => {
+                depth -= 1;
+                out.push(ch);
+            }
+            ',' if depth == 0 => break,
+            _ => out.push(ch),
+        }
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Every router-shaping call in `text`: (method, first argument as written).
+fn router_sites(text: &str) -> Vec<(String, String)> {
+    let mut found = Vec::new();
+    if !text.contains("Router") && !text.contains("axum") {
+        return found;
+    }
+    for method in ROUTER_METHODS {
+        let mut rest = text;
+        while let Some(at) = rest.find(method) {
+            rest = &rest[at + method.len()..];
+            let argument = first_argument(rest);
+            if !argument.is_empty() {
+                found.push(((*method).to_owned(), argument));
+            }
+        }
+    }
+    found
+}
+
+/// A `.route(` with a string-literal path: the path. Every other site is
+/// listed by method and expression.
+fn split_sites(sites: Vec<(String, String)>) -> (Vec<String>, Vec<String>) {
+    let mut paths = Vec::new();
+    let mut others = Vec::new();
+    for (method, argument) in sites {
+        if method == ".route("
+            && let Some(path) = argument
+                .strip_prefix('"')
+                .and_then(|body| body.strip_suffix('"'))
+        {
+            paths.push(path.to_owned());
+        } else {
+            others.push(format!("{method}{argument})"));
+        }
+    }
+    (paths, others)
+}
+
+/// Every router build: `Router::new(` and `Router::<S>::new(`.
+fn builds_a_router(text: &str) -> bool {
+    text.contains("Router::new(")
+        || text.match_indices("Router::<").any(|(at, _)| {
+            text[at..]
+                .split_once(">::")
+                .is_some_and(|(_, tail)| tail.starts_with("new("))
+        })
+}
+
+/// Whether the one bearer layer is added after the last route, so it wraps
+/// every route of the router. Layers added to a router apply only to routes
+/// registered before them.
+fn bearer_layer_wraps_every_route(text: &str) -> bool {
+    let Some(last_route) = text.rfind(".route(") else {
+        return false;
+    };
+    text.rfind("require_publisher_bearer,")
+        .is_some_and(|layer| layer > last_route)
+        && text
+            .matches(".layer(middleware::from_fn_with_state(")
+            .count()
+            == 1
+}
+
+/// Whether a module file named like `*tests.rs` is declared only under a test
+/// cfg by the file that declares it: `declarer` is that file's text.
+fn declares_under_test_cfg(declarer: &str, stem: &str) -> bool {
+    let lines: Vec<&str> = declarer
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    for (at, line) in lines.iter().enumerate() {
+        let Some(name) = line
+            .strip_suffix(';')
+            .and_then(|head| head.rsplit_once("mod "))
+            .map(|(_, name)| name.trim())
+        else {
+            continue;
+        };
+        let mut attrs = Vec::new();
+        let mut back = at;
+        while back > 0 && lines[back - 1].starts_with("#[") {
+            back -= 1;
+            attrs.push(lines[back]);
+        }
+        let names_the_file = name == stem
+            || attrs
+                .iter()
+                .any(|attr| attr.contains(&format!("{stem}.rs\"")));
+        if names_the_file
+            && attrs
+                .iter()
+                .any(|attr| attr.contains("cfg(test)") || attr.contains("cfg(all(test"))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Files the production walk leaves out because they are named `*tests.rs`.
+fn excluded_test_module_files() -> Vec<PathBuf> {
+    fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if path.is_dir() {
+                if name != "tests" && name != "target" && name != "test_support" {
+                    walk(&path, out);
+                }
+            } else if name.ends_with("tests.rs") && !name.contains("test_support") {
+                out.push(path);
+            }
+        }
+    }
+    let mut files = Vec::new();
+    walk(&repo().join("crates"), &mut files);
+    files.sort();
+    files
+}
+
+/// A route the daemon builds in code is in a reviewed list with who may call
+/// it, as the bundle routes are in `keyless_surface_is_the_reviewed_set`. A
+/// new router, a new `.route(` path, or a second place that serves the
+/// publication table fails here until a Review ruling admits it.
+#[test]
+fn code_built_routes_are_the_reviewed_set() {
+    let files = production_rust_files();
+
+    let mut routers = BTreeSet::new();
+    let mut routes = BTreeSet::new();
+    let mut other_sites = BTreeSet::new();
+    let mut published_sites = Vec::new();
+    for (label, text) in &files {
+        let label = format!("crates/{label}");
+        if builds_a_router(text) {
+            routers.insert(label.clone());
+        }
+        let (paths, others) = split_sites(router_sites(text));
+        for path in paths {
+            routes.insert((label.clone(), path));
+        }
+        for site in others {
+            other_sites.insert((label.clone(), site));
+        }
+        for (at, _) in text.match_indices("is_published_path(") {
+            let before = &text[..at];
+            if !before.trim_end().ends_with("fn") {
+                published_sites.push(label.clone());
+            }
+        }
+    }
+
+    let expected_routers: BTreeSet<String> = CODE_ROUTERS
+        .iter()
+        .map(|(file, reason)| {
+            assert!(!reason.trim().is_empty(), "{file} needs a reason");
+            (*file).to_owned()
+        })
+        .collect();
+    assert_eq!(
+        routers, expected_routers,
+        "a new router built in production code needs its own Review ruling"
+    );
+
+    let expected_routes: BTreeSet<(String, String)> = CODE_ROUTES
+        .iter()
+        .map(|(file, path, caller, reason)| {
+            assert!(!reason.trim().is_empty(), "{path} needs a reason");
+            assert!(
+                ["none", "publisher_bearer"].contains(caller),
+                "{path}: `{caller}` is not a known way a code route is keyed"
+            );
+            ((*file).to_owned(), (*path).to_owned())
+        })
+        .collect();
+    assert_eq!(
+        routes, expected_routes,
+        "a new route registered in production code needs its own Review ruling"
+    );
+
+    let expected_other: BTreeSet<(String, String)> = CODE_OTHER_SITES
+        .iter()
+        .map(|(file, site, reason)| {
+            assert!(!reason.trim().is_empty(), "{site} needs a reason");
+            ((*file).to_owned(), (*site).to_owned())
+        })
+        .collect();
+    assert_eq!(
+        other_sites, expected_other,
+        "a route with a non-literal path, a nested or merged router, a route service or a \
+         fallback in production code needs its own Review ruling"
+    );
+
+    assert_eq!(
+        published_sites,
+        ["crates/bin/daemon/src/startup.rs"],
+        "the publication table is served from exactly one place: the application dispatcher"
+    );
+    let table: Vec<&str> = ryeos_api::published::PUBLISHED_ROUTES
+        .iter()
+        .map(|(_, path)| *path)
+        .collect();
+    assert_eq!(
+        table, PUBLISHED_TABLE,
+        "a new publication route needs its own Review ruling (the keyless exemption is for \
+         publications only)"
+    );
+}
+
+/// The guard fails on a route that is not listed: planted sources with an
+/// extra literal route, a route by constant, a nested router, a merged one and
+/// a second fallback are all found by the same scan.
+#[test]
+fn the_code_route_scan_finds_a_planted_route() {
+    let planted = r#"
+        pub fn router() -> Router {
+            Router::new()
+                .route("/_ryeos/health", get(health))
+                .route(
+                    "/_ryeos/extra",
+                    get(extra),
+                )
+        }
+    "#;
+    let (paths, others) = split_sites(router_sites(planted));
+    assert_eq!(paths, ["/_ryeos/health", "/_ryeos/extra"]);
+    assert!(others.is_empty());
+
+    let hidden = format!(
+        "{planted}\n#[cfg(test)]\nmod tests {{ fn t() {{ x.route(\"/only/test\", y); }} }}\n"
+    );
+    let text = rust_source_text::production_text("planted.rs", &hidden);
+    let (paths, _) = split_sites(router_sites(&text));
+    assert!(!paths.iter().any(|path| path == "/only/test"));
+
+    let shaped = r#"
+        fn router() -> Router {
+            Router::<State>::new()
+                .route(PROBE_PATH, get(probe))
+                .route(&format!("/x/{}", id), get(x))
+                .nest("/inner", inner())
+                .nest_service("/files", files)
+                .route_service("/svc", svc)
+                .merge(other_router(a, b))
+                .fallback(first)
+                .fallback_service(second)
+        }
+    "#;
+    assert!(builds_a_router(shaped));
+    let (paths, others) = split_sites(router_sites(shaped));
+    assert!(paths.is_empty());
+    for expected in [
+        ".route(PROBE_PATH)",
+        ".route(&format!(\"/x/{}\", id))",
+        ".nest(\"/inner\")",
+        ".nest_service(\"/files\")",
+        ".route_service(\"/svc\")",
+        ".merge(other_router(a, b))",
+        ".fallback(first)",
+        ".fallback_service(second)",
+    ] {
+        assert!(
+            others.iter().any(|site| site == expected),
+            "{expected}: {others:?}"
+        );
+    }
+    assert!(!builds_a_router("let r = Other::new();"));
+}
+
+/// Every route of the publisher router sits under its bearer layer, and a
+/// layer added before the last route would leave that route open.
+#[test]
+fn the_publisher_bearer_layer_wraps_every_route() {
+    let source = include_str!("../src/publisher_server.rs");
+    let text = rust_source_text::production_text("publisher_server.rs", source);
+    assert!(
+        bearer_layer_wraps_every_route(&text),
+        "the publisher router must add its one bearer layer after its last route"
+    );
+    let open_route = r#"
+        Router::new()
+            .route("/a", post(a))
+            .layer(middleware::from_fn_with_state(
+                state.clone(),
+                require_publisher_bearer,
+            ))
+            .route("/b", post(b))
+    "#;
+    assert!(!bearer_layer_wraps_every_route(open_route));
+    let no_layer = r#"Router::new().route("/a", post(a)).with_state(state)"#;
+    assert!(!bearer_layer_wraps_every_route(no_layer));
+}
+
+/// A `*tests.rs` file is left out of the production walk, so each must be a
+/// module its declarer includes only under a test cfg.
+#[test]
+fn excluded_test_module_files_are_declared_under_a_test_cfg() {
+    let mut undeclared = Vec::new();
+    for file in excluded_test_module_files() {
+        let stem = file.file_stem().unwrap().to_string_lossy().into_owned();
+        let dir = file.parent().unwrap();
+        let mut candidates = vec![dir.to_path_buf()];
+        if let Some(parent) = dir.parent() {
+            candidates.push(parent.to_path_buf());
+        }
+        let declared = candidates.iter().any(|candidate| {
+            std::fs::read_dir(candidate)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|path| path.extension().is_some_and(|ext| ext == "rs"))
+                .any(|path| {
+                    std::fs::read_to_string(&path)
+                        .is_ok_and(|text| declares_under_test_cfg(&text, &stem))
+                })
+        });
+        if !declared {
+            undeclared.push(file.display().to_string());
+        }
+    }
+    assert!(
+        undeclared.is_empty(),
+        "these `*tests.rs` files are skipped by the production scan but not declared under a \
+         test cfg: {undeclared:?}"
+    );
+
+    assert!(declares_under_test_cfg(
+        "#[cfg(test)]\nmod a_tests;\n",
+        "a_tests"
+    ));
+    assert!(declares_under_test_cfg(
+        "#[cfg(test)]\n#[path = \"x/a_tests.rs\"]\nmod renamed;\n",
+        "a_tests"
+    ));
+    assert!(declares_under_test_cfg(
+        "#[cfg(all(test, target_os = \"linux\"))]\nmod a_tests;\n",
+        "a_tests"
+    ));
+    assert!(!declares_under_test_cfg("mod a_tests;\n", "a_tests"));
+    assert!(!declares_under_test_cfg(
+        "#[cfg(feature = \"x\")]\nmod a_tests;\n",
+        "a_tests"
+    ));
+}
+
+struct NoAuthority;
+
+macro_rules! never_called {
+    ($($name:ident: $request:ty),* $(,)?) => {
+        $(
+            fn $name<'a>(
+                &'a self,
+                _request: $request,
+            ) -> ryeos_app::bundle_publication::producer::ProducerFuture<'a> {
+                unreachable!("the publisher authority must not be reached without the bearer")
+            }
+        )*
+    };
+}
+
+impl ryeos_app::bundle_publication::producer::BundlePublisherAuthority for NoAuthority {
+    never_called! {
+        authorize_core_seed_recipe: ryeos_app::bundle_publication::core_seed::CoreSeedRecipeRequest,
+        authorize_build_recipe: ryeos_app::bundle_publication::recipe::AuthorizeBuildRecipeRequest,
+        authorize_capture_recipe: ryeos_app::bundle_publication::recipe::AuthorizeCaptureRecipeRequest,
+        authorize_substrate_build_recipe: ryeos_app::bundle_publication::recipe::AuthorizeSubstrateBuildRecipeRequest,
+        sign_tree: ryeos_app::bundle_publication::producer::RequestTreeSigningRequest,
+        authorize_generation: ryeos_app::bundle_publication::producer::RequestAuthorizationRequest,
+        authorize_substrate_release: ryeos_app::bundle_publication::producer::SubstrateReleaseAuthorizationRequest,
+        authorize_catalog_successor: ryeos_app::bundle_publication::producer::CatalogRequestPublicationRequest,
+    }
+}
+
+/// The real publisher router, served on loopback: every path the list marks
+/// `publisher_bearer` refuses a request with no bearer, a wrong one and a
+/// malformed one with the same typed 401, before it reads the body. The same
+/// request with the right bearer gets past the check, so the refusals are the
+/// bearer's and not a missing route.
+#[tokio::test]
+async fn every_publisher_bearer_route_refuses_a_missing_or_wrong_bearer() {
+    let bearer = "publisher-bearer-for-the-guard".to_owned();
+    let state = ryeos_api::publisher_server::PublisherServerState::new(
+        std::sync::Arc::new(NoAuthority),
+        bearer.clone(),
+    )
+    .unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, ryeos_api::publisher_server::router(state))
+            .await
+            .unwrap();
+    });
+    let client = reqwest::Client::new();
+
+    let paths: Vec<&str> = CODE_ROUTES
+        .iter()
+        .filter(|(_, _, caller, _)| *caller == "publisher_bearer")
+        .map(|(_, path, _, _)| *path)
+        .collect();
+    assert!(!paths.is_empty());
+    for path in paths {
+        let url = format!("http://{address}{path}");
+        for authorization in [
+            None,
+            Some("Bearer not-the-bearer".to_owned()),
+            Some(format!("Basic {bearer}")),
+            Some(bearer.clone()),
+            Some("Bearer ".to_owned()),
+        ] {
+            let mut request = client.post(&url).json(&serde_json::json!({}));
+            if let Some(value) = &authorization {
+                request = request.header("authorization", value);
+            }
+            let response = request.send().await.unwrap();
+            assert_eq!(
+                response.status().as_u16(),
+                401,
+                "{path} with authorization {authorization:?}"
+            );
+            let body: serde_json::Value = response.json().await.unwrap();
+            assert_eq!(body["error"], "publisher authentication failed", "{path}");
+        }
+        let response = client
+            .post(&url)
+            .header("authorization", format!("Bearer {bearer}"))
+            .json(&serde_json::json!({}))
+            .send()
+            .await
+            .unwrap();
+        assert_ne!(
+            response.status().as_u16(),
+            401,
+            "{path} refused the right bearer"
+        );
+    }
 }

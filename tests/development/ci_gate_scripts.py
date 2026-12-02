@@ -623,6 +623,58 @@ class BundleBins(unittest.TestCase):
                 self.assertIn("could not decide", why)
 
 
+class Readers(unittest.TestCase):
+    """A merge gate selects the readers of a changed shared fixture or shipped data."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        write(self.root, "Cargo.toml", '[workspace]\nmembers = ["crates/api", "crates/ui", "crates/node", "crates/far", "crates/bin/daemon"]\n')
+        write(self.root, "crates/api/Cargo.toml", '[package]\nname = "api"\n')
+        write(self.root, "crates/api/src/test_support.rs", "pub fn fixture() {}")
+        write(self.root, "crates/ui/Cargo.toml", '[package]\nname = "ui"\n[dev-dependencies]\napi = { path = "../api" }\n')
+        write(self.root, "crates/node/Cargo.toml", '[package]\nname = "node"\n')
+        write(self.root, "crates/node/tests/matrix.rs", 'const P: &str = "bundles/.ryeos/node/init/profiles/standard.yaml";')
+        write(self.root, "crates/far/Cargo.toml", '[package]\nname = "far"\n')
+        write(self.root, "crates/far/src/lib.rs", "fn f() {}")
+        write(self.root, "crates/bin/daemon/Cargo.toml", '[package]\nname = "ryeosd"\n[dependencies]\napi = { path = "../../api" }\n')
+        write(self.root, "bundles/.ryeos/node/init/profiles/standard.yaml", "a: 1")
+        self.map(
+            '[readers]\nfixture_globs = ["crates/**/src/test_support.rs"]\n'
+            '[[readers.data]]\npaths = ["bundles/.ryeos/node/init/profiles/**"]\nmarkers = ["node/init/profiles"]\n'
+        )
+
+    def map(self, readers: str):
+        write(self.root, classify_mod.E2E_COVERAGE, "[tests]\n" + readers)
+
+    def names(self, paths):
+        return [(p["package"], p["args"]) for p in classify_mod.add_reader_packages(str(self.root), paths, [])]
+
+    def test_a_changed_test_support_selects_its_dependents_dev_included(self):
+        self.assertEqual(self.names(["crates/api/src/test_support.rs"]),
+                         [("ryeosd", list(classify_mod.LIB_AND_BIN_ARGS)), ("ui", [])])
+
+    def test_a_changed_profile_selects_every_package_that_reads_it(self):
+        self.assertEqual(self.names(["bundles/.ryeos/node/init/profiles/standard.yaml"]), [("node", [])])
+
+    def test_an_unrelated_change_selects_nothing(self):
+        self.assertEqual(self.names(["crates/far/src/lib.rs"]), [])
+
+    def test_an_already_selected_package_keeps_its_entry(self):
+        packages = [{"package": "ui", "manifest": None, "args": ["--lib"]}]
+        out = classify_mod.add_reader_packages(str(self.root), ["crates/api/src/test_support.rs"], packages)
+        self.assertIn({"package": "ui", "manifest": None, "args": ["--lib"]}, out)
+
+    def test_a_broken_readers_table_is_an_error(self):
+        self.map('[readers]\nfixture_globs = "not a list"\n')
+        with self.assertRaises(ValueError):
+            classify_mod.add_reader_packages(str(self.root), ["crates/api/src/test_support.rs"], [])
+        self.map('[[readers.data]]\npaths = ["x"]\n')
+        with self.assertRaises(ValueError):
+            classify_mod.load_readers(self.root)
+
+
 class SourceGuards(unittest.TestCase):
     """Workspace source guards run on any Rust change under crates/."""
 
@@ -1049,38 +1101,148 @@ class AcknowledgedAdvisoryNeedsStableToolchain(unittest.TestCase):
 
 
 class UnsignedItems(unittest.TestCase):
-    """Every YAML item under .ryeos/ or bundles/*/.ryeos/ carries a signature header
-    (X-42: two committed-unsigned configs broke a release step). The exceptions
-    are pinned here, each naming its owner; a pin whose file is now signed or
-    gone fails, so the list only shrinks."""
+    """Every item under the item root (.ryeos/, ITEM_ROOT below) or a bundle's item root carries a signature header
+    (X-42: two committed-unsigned configs broke a release step). What counts as
+    an item is read from the signed kind schemas, by the engine's own rule: a
+    file under a kind's location directory, with an extension that kind
+    declares, and no path component that is hidden or one of the kind's
+    excluded directories. Each bundle's manifest.yaml is checked by name. The
+    exceptions are pinned here, each naming its owner and the row that signs or
+    deletes it; a pin whose file is now signed or gone fails, so the list only
+    shrinks."""
 
-    # path -> owner (and the row that decides it). Registry's three are unsigned
-    # configs and a graph that the release path does not load as signed items;
-    # R-70 reads them and signs or deletes them.
-    PINNED = {
-        ".ryeos/config/development/ryeos/gnu-python-private-products.yaml": "Registry (R-70)",
-        ".ryeos/config/development/ryeos/gnu-python-private-qualified-runtime.yaml": "Registry (R-70)",
-        ".ryeos/graphs/ryeos/development/gnu-python-private-production.yaml": "Registry (R-70)",
+    # The item directory's name, read from this one place.
+    ITEM_ROOT = ".ryeos"
+    # A bundle's signed manifest sits at the item root, outside every kind's
+    # directory, so the kind rule does not reach it; it is checked by name.
+    BUNDLE_MANIFEST = "manifest.yaml"
+
+    # Tracked YAML under an item root that the kind rule leaves out on purpose,
+    # each with why no signature check is lost. The earlier rule checked every
+    # such YAML; a test holds that rule's set minus this one's to exactly these.
+    OUTSIDE_ITEM_SPACE = {
+        ITEM_ROOT + "/tools/ryeos/development/runner-host/lib/sccache-scope.yaml":
+            "data under the tool kind's excluded lib/; its only reader, sccache-scope.py beside it, "
+            "loads it with yaml.safe_load and verifies no signature",
+        ITEM_ROOT + "/tools/ryeos/development/runner-host/lib/bundle-bin-cache-scope.yaml":
+            "data under the tool kind's excluded lib/; its only reader, bundle-bin-cache.py beside it, "
+            "loads it with yaml.safe_load and verifies no signature",
+        ITEM_ROOT + "/tools/ryeos/development/runner-host/lib/workspace-archive-groups.yaml":
+            "data under the tool kind's excluded lib/; its only reader, test-archive-shards.py beside it, "
+            "loads it with yaml.safe_load and verifies no signature",
+        ITEM_ROOT + "/tools/ryeos/development/runner-host/lib/workspace-test-binary-seconds.yaml":
+            "data under the tool kind's excluded lib/; its only reader, test-archive-shards.py beside it, "
+            "loads it with yaml.safe_load and verifies no signature",
+        ITEM_ROOT + "/tools/ryeos/development/runner-host/lib/handoff-matrix-case-seconds.yaml":
+            "data under the tool kind's excluded lib/; its only reader, handoff-matrix-shards.py beside it, "
+            "reads its case lines without a YAML library and verifies no signature",
     }
-    # A bundle's source manifest is the build input the signed manifest is
-    # generated from; it is unsigned by design, whatever the bundle.
-    BUILD_INPUT_NAME = "manifest.source.yaml"
+
+    # path -> owner (and the row that decides it).
+    PINNED = {
+        ITEM_ROOT + "/config/development/ryeos/gnu-python-private-products.yaml": "Registry (R-70)",
+        ITEM_ROOT + "/config/development/ryeos/gnu-python-private-qualified-runtime.yaml": "Registry (R-70)",
+        ITEM_ROOT + "/graphs/ryeos/development/gnu-python-private-production.yaml": "Registry (R-70)",
+        ITEM_ROOT + "/knowledge/ryeos/future/automated-offline-solve-campaigns.md": "Cross-cutting (X-18)",
+        ITEM_ROOT + "/knowledge/ryeos/future/effective-non-executable-items.md": "Cross-cutting (X-18)",
+        ITEM_ROOT + "/knowledge/ryeos/future/enduring-working-environment.md": "Cross-cutting (X-18)",
+        ITEM_ROOT + "/knowledge/ryeos/future/execution-spans-within-a-thread.md": "Cross-cutting (X-18)",
+        ITEM_ROOT + "/knowledge/ryeos/future/experience-to-reusable-knowledge.md": "Cross-cutting (X-18)",
+        ITEM_ROOT + "/knowledge/ryeos/future/generation-state-capsules.md": "Cross-cutting (X-18)",
+        ITEM_ROOT + "/knowledge/ryeos/future/governed-adaptation-and-memory-evidence.md": "Cross-cutting (X-18)",
+        ITEM_ROOT + "/knowledge/ryeos/future/nested-execution-ownership-and-evidence.md": "Cross-cutting (X-18)",
+        ITEM_ROOT + "/knowledge/ryeos/future/per-row-affordance-gating.md": "Cross-cutting (X-18)",
+        ITEM_ROOT + "/knowledge/ryeos/future/provider-call-effect-records.md": "Cross-cutting (X-18)",
+        ITEM_ROOT + "/knowledge/ryeos/future/route-composition-reload-context.md": "Cross-cutting (X-18)",
+        ITEM_ROOT + "/knowledge/ryeos/future/signed-envelope-v2-authenticated-metadata.md": "Cross-cutting (X-18)",
+        ITEM_ROOT + "/knowledge/ryeos/future/signing-json-config-jsonc.md": "Cross-cutting (X-18)",
+        ITEM_ROOT + "/knowledge/ryeos/future/source-vs-composed-contracts.md": "Cross-cutting (X-18)",
+        ITEM_ROOT + "/knowledge/ryeos/future/substrate-growth-roadmap.md": "Cross-cutting (X-18)",
+        ITEM_ROOT + "/knowledge/ryeos/papers/README.md": "Cross-cutting (X-4)",
+        ITEM_ROOT + "/knowledge/ryeos/papers/execution-is-an-object.md": "Cross-cutting (X-4)",
+        ITEM_ROOT + "/knowledge/ryeos/papers/measurement-not-benchmarking.md": "Cross-cutting (X-4)",
+        ITEM_ROOT + "/knowledge/ryeos/papers/portable-execution-white-paper-thesis.md": "Cross-cutting (X-4)",
+        ITEM_ROOT + "/knowledge/ryeos/papers/semantics-of-forgetting.md": "Cross-cutting (X-4)",
+        ITEM_ROOT + "/knowledge/ryeos/papers/series-map.md": "Cross-cutting (X-4)",
+        ITEM_ROOT + "/knowledge/ryeos/papers/sincerity-under-open-frames.md": "Cross-cutting (X-4)",
+        ITEM_ROOT + "/knowledge/ryeos/papers/testimony-not-determinism.md": "Cross-cutting (X-4)",
+        ITEM_ROOT + "/knowledge/ryeos/papers/the-corporate-agent.md": "Cross-cutting (X-4)",
+        ITEM_ROOT + "/knowledge/ryeos/papers/white-paper-relation.md": "Cross-cutting (X-4)",
+    }
+
+    @classmethod
+    def root_and_rest(cls, path: str) -> tuple[str, str] | None:
+        """Split a tracked path into its item root and the path below it."""
+        root = re.escape(cls.ITEM_ROOT)
+        match = re.match(rf"^((?:bundles/[^/]+/)?{root})/(.+)$", path)
+        return (match.group(1), match.group(2)) if match else None
+
+    @classmethod
+    def kind_schema_paths(cls, tracked: list[str]) -> list[str]:
+        root = re.escape(cls.ITEM_ROOT)
+        pattern = re.compile(rf"^bundles/[^/]+/{root}/node/engine/kinds/([^/]+)/\1\.kind-schema\.yaml$")
+        return sorted(path for path in tracked if pattern.match(path))
 
     @staticmethod
-    def in_item_directory(path: str) -> bool:
-        return path.endswith(".yaml") and (
-            path.startswith(".ryeos/") or re.match(r"^bundles/[^/]+/\.ryeos/", path) is not None
+    def parse_kind_schema(text: str, name: str) -> tuple[str, list[str], list[str]]:
+        """(directory, excluded directories, extensions) of one kind schema."""
+        location = re.search(r"^location:\n((?:[ \t]+.*\n?)+)", text, re.M)
+        if location is None:
+            raise AssertionError(f"{name}: no location block")
+        directory = re.search(r"^\s+directory:\s*['\"]?([^'\"\s#]+)", location.group(1), re.M)
+        if directory is None:
+            raise AssertionError(f"{name}: no location.directory")
+        excluded = re.search(r"^\s+excluded_directories:\s*\[([^\]]*)\]", location.group(1), re.M)
+        excluded_names = [] if excluded is None else [
+            value.strip().strip("'\"") for value in excluded.group(1).split(",") if value.strip()
+        ]
+        extensions = sorted(
+            {value for listed in re.findall(r"extensions:\s*\[([^\]]*)\]", text)
+             for value in re.findall(r"['\"]([^'\"]+)['\"]", listed)}
         )
+        if not extensions:
+            raise AssertionError(f"{name}: declares no extensions")
+        return directory.group(1).strip("/"), excluded_names, extensions
+
+    def kinds(self, root: Path, tracked: list[str]) -> list[tuple[str, list[str], list[str]]]:
+        return [
+            self.parse_kind_schema((root / path).read_text(), path)
+            for path in self.kind_schema_paths(tracked)
+        ]
+
+    @staticmethod
+    def is_item(rest: str, kinds: list[tuple[str, list[str], list[str]]]) -> bool:
+        for directory, excluded, extensions in kinds:
+            if not rest.startswith(directory + "/"):
+                continue
+            components = rest[len(directory) + 1:].split("/")
+            # As the engine: any component, the file name included, that is
+            # hidden or names an excluded directory leaves the file out.
+            if any(part.startswith(".") or part in excluded for part in components):
+                continue
+            if any(components[-1].endswith(extension) for extension in extensions):
+                return True
+        return False
 
     @staticmethod
     def is_signed(first_two_lines: bytes) -> bool:
         return b"ryeos:signed:" in first_two_lines
 
-    def unsigned(self, root: Path, tracked: list[str]) -> list[str]:
+    def checked(self, root: Path, tracked: list[str]) -> list[str]:
+        kinds = self.kinds(root, tracked)
         out = []
         for path in tracked:
-            if not self.in_item_directory(path) or Path(path).name == self.BUILD_INPUT_NAME:
+            split = self.root_and_rest(path)
+            if split is None:
                 continue
+            _, rest = split
+            if rest == self.BUNDLE_MANIFEST or self.is_item(rest, kinds):
+                out.append(path)
+        return sorted(out)
+
+    def unsigned(self, root: Path, tracked: list[str]) -> list[str]:
+        out = []
+        for path in self.checked(root, tracked):
             full = root / path
             if full.is_symlink() or not full.is_file():
                 continue
@@ -1100,43 +1262,666 @@ class UnsignedItems(unittest.TestCase):
                 found.append(f"{path} is pinned as unsigned ({owner}) but is signed or gone: remove the pin")
         return found
 
-    def test_the_repository_has_no_unsigned_item_beyond_the_pins(self):
+    def tracked_files(self) -> list[str]:
         tracked = subprocess.run(
             ["git", "ls-files", "-z"], cwd=TOP, check=True, capture_output=True
         ).stdout.decode().split("\0")
+        return [path for path in tracked if path]
+
+    def test_the_repository_has_no_unsigned_item_beyond_the_pins(self):
+        tracked = self.tracked_files()
         self.assertGreater(len(tracked), 1000, "the scan must see the tracked files")
-        self.assertEqual(self.problems(TOP, [p for p in tracked if p]), [])
+        self.assertEqual(self.problems(TOP, tracked), [])
+
+    def earlier_rule(self, tracked: list[str]) -> list[str]:
+        """What the guard checked before the kind rule: every YAML under an item
+        root except a bundle's source manifest."""
+        out = []
+        for path in tracked:
+            split = self.root_and_rest(path)
+            if split is not None and path.endswith(".yaml") and not path.endswith("/manifest.source.yaml"):
+                out.append(path)
+        return sorted(out)
+
+    def drift(self, root: Path, tracked: list[str]) -> tuple[list[str], list[str]]:
+        """(YAML the earlier rule checked that is no longer checked and not
+        listed in OUTSIDE_ITEM_SPACE, listed paths that are checked again or gone)."""
+        dropped = set(self.earlier_rule(tracked)) - set(self.checked(root, tracked))
+        return sorted(dropped - set(self.OUTSIDE_ITEM_SPACE)), sorted(set(self.OUTSIDE_ITEM_SPACE) - dropped)
+
+    def test_every_yaml_the_earlier_rule_checked_is_still_checked_or_listed(self):
+        unlisted, stale = self.drift(TOP, self.tracked_files())
+        self.assertEqual(
+            unlisted, [],
+            "a YAML the earlier rule checked is no longer checked: list it in OUTSIDE_ITEM_SPACE "
+            "with why no reader trusts it as a signed item",
+        )
+        self.assertEqual(stale, [], "a path in OUTSIDE_ITEM_SPACE is checked again or gone: remove it")
+
+    def test_a_dropped_yaml_not_listed_is_refused(self):
+        tmp, tracked = self.plant({"bundles/x/@/tools/x/lib/data.yaml": "a: 1\n"})
+        self.addCleanup(tmp.cleanup)
+        unlisted, stale = self.drift(Path(tmp.name), tracked)
+        self.assertIn(self.at("bundles/x/@/tools/x/lib/data.yaml"), unlisted)
+        self.assertEqual(stale, sorted(self.OUTSIDE_ITEM_SPACE), "a listed path absent from the tree is stale")
+
+    def test_the_kind_schemas_are_read(self):
+        tracked = self.tracked_files()
+        by_directory = {directory: (excluded, extensions) for directory, excluded, extensions in self.kinds(TOP, tracked)}
+        self.assertIn("lib", by_directory["tools"][0], "the tool kind excludes lib/")
+        self.assertIn(".py", by_directory["tools"][1])
+        self.assertIn(".md", by_directory["knowledge"][1])
+        self.assertGreater(len(self.checked(TOP, tracked)), 1000, "the scan must see the items")
+
+    def at(self, path: str) -> str:
+        """A fixture path written with `@` for the item root."""
+        return path.replace("@", self.ITEM_ROOT)
 
     def plant(self, files: dict[str, str]) -> tuple[tempfile.TemporaryDirectory, list[str]]:
         tmp = tempfile.TemporaryDirectory()
-        for name, text in files.items():
+        schemas = {
+            "bundles/core/@/node/engine/kinds/tool/tool.kind-schema.yaml":
+                "location:\n  directory: tools\n  excluded_directories: [lib]\nformats:\n  - extensions: [\".py\"]\n  - extensions: [\".yaml\", \".yml\"]\n",
+            "bundles/knowledge/@/node/engine/kinds/knowledge/knowledge.kind-schema.yaml":
+                "location:\n  directory: knowledge\nformats:\n  - extensions: [\".md\"]\n",
+            "bundles/core/@/node/engine/kinds/config/config.kind-schema.yaml":
+                "location:\n  directory: config\nformats:\n  - extensions: [\".yaml\", \".yml\"]\n",
+        }
+        schemas = {name: "# ryeos:signed:2026:abc:sig:key\n" + text for name, text in schemas.items()}
+        everything = {self.at(name): text for name, text in {**schemas, **files}.items()}
+        for name, text in everything.items():
             write(Path(tmp.name), name, text)
-        return tmp, list(files)
+        return tmp, list(everything)
 
-    def test_a_planted_unsigned_item_is_refused(self):
-        tmp, tracked = self.plant({"bundles/x/.ryeos/config/a.yaml": "name: a\n"})
+    def unsigned_lines(self, files: dict[str, str]) -> list[str]:
+        tmp, tracked = self.plant(files)
         self.addCleanup(tmp.cleanup)
-        found = self.problems(Path(tmp.name), tracked)
-        self.assertTrue(any("bundles/x/.ryeos/config/a.yaml is an unsigned item" in line for line in found), found)
+        return [line for line in self.problems(Path(tmp.name), tracked) if "is an unsigned item" in line]
 
-    def test_a_signed_item_a_source_manifest_and_other_files_pass(self):
-        tmp, tracked = self.plant(
+    def test_a_planted_unsigned_yaml_md_or_py_item_is_refused(self):
+        found = self.unsigned_lines(
             {
-                ".ryeos/config/a.yaml": "# ryeos:signed:2026:abc:sig:key\nname: a\n",
-                "bundles/x/.ryeos/manifest.source.yaml": "name: x\n",
-                "bundles/x/.ryeos/pictures/blobs/b.webp": "bin",
+                "bundles/x/@/config/a.yaml": "name: a\n",
+                "@/knowledge/x/note.md": "# A note\n",
+                "bundles/x/@/tools/x/run.py": "print(1)\n",
+            }
+        )
+        for path in ["bundles/x/@/config/a.yaml", "@/knowledge/x/note.md", "bundles/x/@/tools/x/run.py"]:
+            self.assertTrue(any(line.startswith(f"{self.at(path)} is an unsigned item") for line in found), (path, found))
+
+    def test_an_unsigned_bundle_manifest_is_refused(self):
+        found = self.unsigned_lines({"bundles/x/@/manifest.yaml": "name: x\n"})
+        self.assertTrue(any(line.startswith(self.at("bundles/x/@/manifest.yaml") + " is an unsigned item") for line in found), found)
+
+    def test_a_source_manifest_inside_a_kind_directory_is_refused(self):
+        found = self.unsigned_lines({"@/config/manifest.source.yaml": "name: x\n"})
+        self.assertTrue(any(line.startswith(self.at("@/config/manifest.source.yaml") + " is an unsigned item") for line in found), found)
+
+    def test_signed_items_and_files_outside_the_item_space_pass(self):
+        found = self.unsigned_lines(
+            {
+                "@/config/a.yaml": "# ryeos:signed:2026:abc:sig:key\nname: a\n",
+                "@/knowledge/x/note.md": "<!-- ryeos:signed:2026:abc:sig:key -->\n# A note\n",
+                "bundles/x/@/manifest.source.yaml": "name: x\n",
+                "bundles/x/@/tools/x/lib/helper.py": "print(1)\n",
+                "bundles/x/@/tools/x/.hidden/run.py": "print(1)\n",
+                "bundles/x/@/tools/x/notes.md": "not a tool format\n",
+                "bundles/x/@/pictures/blobs/b.webp": "bin",
                 "docs/a.yaml": "name: a\n",
             }
         )
-        self.addCleanup(tmp.cleanup)
-        found = [line for line in self.problems(Path(tmp.name), tracked) if "is an unsigned item" in line]
         self.assertEqual(found, [])
 
     def test_a_stale_pin_is_refused(self):
-        tmp, tracked = self.plant({".ryeos/config/development/ryeos/gnu-python-private-products.yaml": "# ryeos:signed:2026:abc:sig:key\nname: a\n"})
+        tmp, tracked = self.plant({"@/config/development/ryeos/gnu-python-private-products.yaml": "# ryeos:signed:2026:abc:sig:key\nname: a\n"})
         self.addCleanup(tmp.cleanup)
         found = self.problems(Path(tmp.name), tracked)
         self.assertTrue(any("gnu-python-private-products.yaml is pinned as unsigned (Registry (R-70))" in line for line in found), found)
+
+
+class FullCiSubjects(unittest.TestCase):
+    """The merge gate's full-CI selection covers what those suites test.
+
+    Each `[full_ci.<suite>]` path list in the e2e coverage map is hand-kept, so
+    a file the suite depends on can be missed (X-76: reconcile.rs and
+    recovery_tests.rs were). This derives each suite's subjects and fails when
+    one is outside the selection: the suite's own test files, read from the
+    scripts that run them (the crash phases in scripts/gate.sh, the
+    process-scope suites in ci.yml), and every Rust file that names the suite's
+    test-only feature (SUBJECTS_FILE). A file that only wires such code in is
+    not selected; each of its feature sites is pinned by content in
+    SUBJECTS_FILE with its reason. A pinned site is one line (a mod, a use, a
+    call, a field), or a whole cfg-gated statement inside a function through
+    its closing brace, so an edit to its body changes the pin. A gated item
+    with a body (a mod, fn, impl or struct block) is never pinned: it lives in
+    its own selected file. SUBJECTS_FILE itself is selected by both suites, so
+    changing a pin selects them."""
+
+    COVERAGE = "crates/bin/daemon/tests/e2e-coverage.toml"
+    SUBJECTS_FILE = "crates/bin/daemon/tests/full-ci-subjects.toml"
+    ITEM_KEYWORDS = (
+        "mod ", "pub mod ", "pub(crate) mod ", "fn ", "pub fn ", "pub(crate) fn ", "pub(super) fn ",
+        "async fn ", "pub async fn ", "pub(crate) async fn ", "impl ", "impl<", "unsafe impl ",
+        "struct ", "pub struct ", "pub(crate) struct ", "enum ", "pub enum ", "trait ", "pub trait ",
+    )
+
+    @staticmethod
+    def normalise(text: str) -> str:
+        return " ".join(text.split())
+
+    @staticmethod
+    def item_end(lines: list[str], start: int) -> tuple[int, bool]:
+        """(last line of the item starting at `start`, whether it opens a block)."""
+        head = lines[start].strip()
+        if head.startswith(("use ", "pub use ", "pub(crate) use ")):
+            k = start
+            while not lines[k].rstrip().endswith(";"):
+                k += 1
+            return k, False
+        depth, block = 0, False
+        for k in range(start, len(lines)):
+            text = lines[k]
+            code = "" if text.lstrip().startswith("//") else text.split(" //")[0]
+            for ch in code:
+                if ch in "([":
+                    depth += 1
+                elif ch in ")]":
+                    depth -= 1
+                elif ch == "{":
+                    block = block or depth == 0
+                    depth += 1
+                elif ch == "}":
+                    depth -= 1
+                    if block and depth == 0:
+                        return k, True
+                elif ch in ";," and depth == 0 and not block:
+                    return k, False
+        raise AssertionError(f"unterminated item at line {start + 1}")
+
+    @classmethod
+    def sites(cls, text: str, feature: str) -> list[tuple[str, str]]:
+        """Each site naming `feature`: (normalised text, kind), kind in line, statement, item."""
+        lines = text.split("\n")
+        out, k = [], 0
+        while k < len(lines):
+            stripped = lines[k].strip()
+            if feature not in lines[k] or stripped.startswith("//"):
+                k += 1
+                continue
+            if not stripped.startswith("#["):
+                out.append((cls.normalise(lines[k]), "line"))
+                k += 1
+                continue
+            j = k + 1
+            while lines[j].strip().startswith("#["):
+                j += 1
+            end, block = cls.item_end(lines, j)
+            kind = "line"
+            if block:
+                kind = "item" if lines[j].strip().startswith(cls.ITEM_KEYWORDS) else "statement"
+            out.append((cls.normalise("\n".join(lines[k:end + 1])), kind))
+            k = end + 1
+        return out
+
+    @staticmethod
+    def crash_phase_tests(gate_sh: str) -> list[str]:
+        body = re.search(r"^crash_phase_test\(\) \{\n(.*?)^\}", gate_sh, re.S | re.M)
+        if body is None:
+            raise AssertionError("scripts/gate.sh has no crash_phase_test()")
+        tests = re.findall(r"\)\s+echo\s+([a-z0-9_]+)\s*;;", body.group(1))
+        if not tests:
+            raise AssertionError("crash_phase_test() names no test")
+        return tests
+
+    @staticmethod
+    def process_scope_tests(ci: str) -> list[str]:
+        suites = re.search(r"SUITES: [^\n]*\|\| '([a-z0-9_ ]+)'", ci)
+        native = re.search(r"\n  process-scope-native:\n(.*?)\n  [a-z0-9-]+:\n", ci, re.S)
+        if suites is None or native is None:
+            raise AssertionError("ci.yml: the process-scope suites or the native job are not found")
+        return sorted(set(suites.group(1).split()) | set(re.findall(r"--test ([a-z0-9_]+)", native.group(1))))
+
+    @staticmethod
+    def files_of_test(tracked: list[str], name: str) -> list[str]:
+        found = [p for p in tracked if re.search(rf"/tests/{re.escape(name)}(\.rs|/main\.rs)$", p)]
+        if not found:
+            raise AssertionError(f"no test file for `{name}`")
+        return found
+
+    def read(self, root: Path, tracked: list[str]):
+        import tomllib
+
+        data = tomllib.loads((root / self.SUBJECTS_FILE).read_text())
+        coverage = classify_mod.load_full_ci(root)
+        features = {name: entry["feature"] for name, entry in data["suite"].items()}
+        self.assertEqual(set(features), set(coverage), "a feature for each full-CI suite")
+        tests = {
+            "crash": self.crash_phase_tests((root / "scripts/gate.sh").read_text()),
+            "process_scope": self.process_scope_tests((root / ".github/workflows/ci.yml").read_text()),
+        }
+        pins: dict[tuple[str, str], dict[str, str]] = {}
+        for pin in data.get("pin", []):
+            pins.setdefault((pin["suite"], pin["file"]), {})[self.normalise(pin["site"])] = pin["reason"]
+        return coverage, features, tests, pins
+
+    def subjects(self, root: Path, tracked: list[str], suite: str, feature: str, tests: list[str]) -> dict[str, str]:
+        """{path: why} for one suite."""
+        out = {}
+        for name in tests:
+            for path in self.files_of_test(tracked, name):
+                out[path] = f"runs as {name}"
+        for path in tracked:
+            if not (path.startswith("crates/") and path.endswith(".rs")):
+                continue
+            support = path.startswith("crates/bin/daemon/tests/common/")
+            if "/tests/" in path and not support:
+                continue
+            if feature in (root / path).read_text():
+                out.setdefault(path, f"names {feature}")
+        return out
+
+    def problems(self, root: Path, tracked: list[str]) -> list[str]:
+        coverage, features, tests, pins = self.read(root, tracked)
+        found = []
+        for suite in sorted(coverage):
+            globs = [classify_mod.glob_regex(g) for g in coverage[suite]["paths"]]
+            if not any(g.match(self.SUBJECTS_FILE) for g in globs):
+                found.append(f"[full_ci.{suite}] does not select {self.SUBJECTS_FILE}")
+            for path, why in sorted(self.subjects(root, tracked, suite, features[suite], tests[suite]).items()):
+                if any(g.match(path) for g in globs):
+                    continue
+                pinned = pins.get((suite, path))
+                if pinned is None:
+                    found.append(f"{path} ({why}) is not selected by [full_ci.{suite}]: add it, or pin its sites")
+                    continue
+                seen = set()
+                for site, kind in self.sites((root / path).read_text(), features[suite]):
+                    if kind == "item":
+                        found.append(f"{path}: a gated item with a body is never pinned; move it to its own selected file: {site}")
+                    elif site not in pinned:
+                        found.append(f"{path}: unpinned {kind} site for [full_ci.{suite}]: {site}")
+                    seen.add(site)
+                for site in pinned:
+                    if site not in seen:
+                        found.append(f"{path}: pinned site is gone (stale pin): {site}")
+        for (suite, path) in pins:
+            if suite not in coverage:
+                found.append(f"{self.SUBJECTS_FILE}: pin for unknown suite {suite}")
+        return found
+
+    def tracked_files(self) -> list[str]:
+        out = subprocess.run(["git", "ls-files", "-z"], cwd=TOP, check=True, capture_output=True).stdout
+        return [p for p in out.decode().split("\0") if p]
+
+    def test_the_selection_covers_every_subject(self):
+        self.assertEqual(self.problems(TOP, self.tracked_files()), [])
+
+    def test_the_crash_and_process_scope_tests_are_read_from_their_scripts(self):
+        _, _, tests, _ = self.read(TOP, self.tracked_files())
+        self.assertIn("handoff_crash_recovery_e2e", tests["crash"])
+        self.assertIn("root_overlay_native", tests["process_scope"])
+
+    def test_reconcile_and_recovery_tests_stay_selected_by_listing(self):
+        tracked = self.tracked_files()
+        coverage, features, tests, _ = self.read(TOP, tracked)
+        for suite in ("crash", "process_scope"):
+            derived = self.subjects(TOP, tracked, suite, features[suite], tests[suite])
+            globs = [classify_mod.glob_regex(g) for g in coverage[suite]["paths"]]
+            for path in ("crates/bin/daemon/src/reconcile.rs", "crates/bin/daemon/src/recovery_tests.rs"):
+                self.assertTrue(any(g.match(path) for g in globs), f"{path} left [full_ci.{suite}]")
+                self.assertNotIn(path, derived, f"{path} is now derived for {suite}: say so in the map")
+
+    def test_without_the_six_process_scope_additions_the_check_fails(self):
+        six = [
+            "crates/bin/daemon/src/uds/server/scoped_child.rs",
+            "crates/daemon/ryeos-api/src/handlers/dedicated_sessions.rs",
+            "crates/daemon/ryeos-api/src/handlers/worker_placements.rs",
+            "crates/engine/ryeos-external-execution/tests/guest_occurrence_owner_native.rs",
+            "crates/kernel/lillux/tests/private_source_owner.rs",
+            "crates/kernel/lillux/tests/root_overlay_native.rs",
+        ]
+        root = self.copy_tree(self.tracked_files())
+        text = (root / self.COVERAGE).read_text()
+        for path in six:
+            self.assertIn(f'    "{path}",\n', text)
+            text = text.replace(f'    "{path}",\n', "", 1)
+        (root / self.COVERAGE).write_text(text)
+        found = self.problems(root, self.tracked_files())
+        for path in six:
+            self.assertTrue(any(line.startswith(path) for line in found), (path, found))
+
+    def copy_tree(self, tracked: list[str]) -> Path:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        for path in tracked:
+            if path.endswith(".rs") or path in (self.COVERAGE, self.SUBJECTS_FILE, "scripts/gate.sh", ".github/workflows/ci.yml"):
+                source = TOP / path
+                if source.is_file() and not source.is_symlink():
+                    target = root / path
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(source.read_bytes())
+        return root
+
+    def planted(self, path: str, edit) -> list[str]:
+        tracked = self.tracked_files()
+        root = self.copy_tree(tracked)
+        target = root / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(edit(target.read_text() if target.exists() else ""))
+        return self.problems(root, sorted(set(tracked) | {path}))
+
+    def test_a_planted_subject_outside_the_selection_fails(self):
+        path = "crates/daemon/ryeos-app/src/planted_cut.rs"
+        found = self.planted(path, lambda _: '#[cfg(feature = "crash-qualification-test-support")]\npub fn cut() {}\n')
+        self.assertTrue(any(line.startswith(path) and "not selected" in line for line in found), found)
+
+    def test_an_unpinned_site_in_a_pinned_file_fails(self):
+        path = "crates/bin/daemon/src/bootstrap.rs"
+        found = self.planted(path, lambda t: t + '\n#[cfg(feature = "crash-qualification-test-support")]\nconst PLANTED: u8 = 0;\n')
+        self.assertTrue(any("unpinned line site" in line and "PLANTED" in line for line in found), found)
+
+    def test_a_same_count_swap_of_a_pinned_site_fails(self):
+        path = "crates/bin/daemon/src/test_support/mod.rs"
+        found = self.planted(path, lambda t: t.replace("pub mod runtime_phase_cut;", "pub mod planted_cut;", 1))
+        self.assertTrue(any("unpinned line site" in line and "planted_cut" in line for line in found), found)
+        self.assertTrue(any("stale pin" in line and "runtime_phase_cut" in line for line in found), found)
+
+    def test_an_inline_module_in_a_pinned_file_is_refused(self):
+        path = "crates/bin/daemon/src/main.rs"
+        found = self.planted(path, lambda t: t + '\n#[cfg(feature = "crash-qualification-test-support")]\nmod planted {\n    pub fn cut() {}\n}\n')
+        self.assertTrue(any("never pinned" in line and "mod planted" in line for line in found), found)
+
+    def test_an_edit_inside_a_pinned_statement_fails(self):
+        path = "crates/bin/daemon/src/uds/server.rs"
+        found = self.planted(path, lambda t: t.replace('if method == "runtime.test_phase_cut" {\n        return true;', 'if method == "runtime.test_phase_cut" {\n        let _planted = 1;\n        return true;', 1))
+        self.assertTrue(any("unpinned statement site" in line and "_planted" in line for line in found), found)
+        self.assertTrue(any("stale pin" in line for line in found), found)
+
+    def test_a_removed_pinned_site_fails_as_stale(self):
+        path = "crates/bin/daemon/src/config.rs"
+        found = self.planted(path, lambda t: t.replace("pub scoped_reserved_attempt_gate: bool,", "", 1))
+        self.assertTrue(any(line.startswith(path) and "stale pin" in line for line in found), found)
+
+    def test_a_fifth_crash_phase_must_be_selected(self):
+        tracked = self.tracked_files()
+        root = self.copy_tree(tracked)
+        gate = (root / "scripts/gate.sh").read_text()
+        gate = gate.replace("        *) return 1 ;;", "        planted) echo planted_crash_e2e ;;\n        *) return 1 ;;", 1)
+        (root / "scripts/gate.sh").write_text(gate)
+        planted = "crates/bin/daemon/tests/planted_crash_e2e.rs"
+        write(root, planted, "// planted\n")
+        found = self.problems(root, sorted(set(tracked) | {planted}))
+        self.assertTrue(any(line.startswith(planted) and "runs as planted_crash_e2e" in line for line in found), found)
+
+
+class NodeHelpers(unittest.TestCase):
+    """The roadmap node helpers' offline test runs here, so CI runs it: the
+    node table reader, rm-node-down's table refusals, and every helper's
+    refusal of a missing or unusable node root, node table or fetch override.
+    It needs no node: each helper case is refused before anything is read or
+    touched."""
+
+    SCRIPT = TOP / ".ryeos/tools/ryeos/development/dev-host/lib/test-rm-node-table.sh"
+
+    def test_node_helpers_offline_checks_pass(self) -> None:
+        result = subprocess.run(["bash", str(self.SCRIPT)], capture_output=True, text=True, timeout=120)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("test-rm-node-table: ok", result.stdout)
+
+
+class ProductionSpawns(unittest.TestCase):
+    """Every process this repository's production code starts outside Lillux
+    is known. Lillux's spawns go through its fork barrier, so a child holds
+    none of the process's fork-sensitive descriptors between fork and exec.
+    Outside Lillux, a `std::process::Command` or `tokio::process::Command`
+    constructor, or a `fork`, `vfork` or `posix_spawn` call, in production code
+    fails this check unless it is pinned below by its file and exact line text,
+    with the reason it is safe outside the barrier (or why it never forks).
+    Test code is left out by path (`tests/`, `build.rs`, benches, examples,
+    `test_support/`, `tests.rs`, `*_tests.rs`, `test_host.rs`) and by
+    `#[cfg(test)]` items, which are found by reading the code structurally
+    (comments, strings, raw strings and character literals are skipped
+    before braces are counted)."""
+
+    SKIPPED_PATH = re.compile(
+        r"(^|/)(tests|benches|examples|test_support)/|(^|/)build\.rs$|(^|/)tests\.rs$|_tests\.rs$|(^|/)test_host\.rs$"
+    )
+    QUALIFIED = re.compile(r"\b(?:std|tokio)::process::Command::new\(")
+    BARE = re.compile(r"(?<![\w:])(?:process::)?Command::new\(")
+    FORKS = re.compile(r"\blibc::(?:fork|vfork|posix_spawn|posix_spawnp)\(|\bunistd::fork\(")
+    IMPORTS_PROCESS_COMMAND = re.compile(
+        r"\b(?:std|tokio)::process::(?:\{[^}]*\bCommand\b[^}]*\}|Command\b)|use (?:std|tokio)::process;"
+    )
+    CFG_TEST = re.compile(r"^\s*#\[cfg\((?:test|all\((?:[^()]*,\s*)?test(?:\s*,[^()]*)?\))\)\]\s*$")
+
+    # (file, exact line text) -> why it is safe outside the fork barrier.
+    PINNED = {
+        ("crates/bin/cli/src/lifecycle_commands.rs", "let output = std::process::Command::new(ryeosd)"):
+            "installed_ryeosd_revision (doctor, stale-daemon warning): no state, operator or start lock is held or taken by another task in the fork-to-exec gap",
+        ("crates/bin/cli/src/offline_dispatch.rs", "let mut command = std::process::Command::new(captured.handle.path());"):
+            "replace_current_process: exec in place, no fork",
+        ("crates/bin/cli/src/offline_dispatch.rs", "let output = std::process::Command::new(&ryeosd)"):
+            "run_standalone_service: its StateLock is taken and dropped before the spawn; nothing is held during it",
+        ("crates/daemon/ryeos-node/src/start.rs", "let child = Command::new(&ryeosd)"):
+            "the ryeosd launch: the start lock is held across the spawn and never re-taken in the gap; its descriptor is O_CLOEXEC (the start lock and the barrier: X-93)",
+        ("crates/clients/web/src/bin/web.rs", "Command::new(\"xdg-open\").arg(url).spawn()"):
+            "the web client opens the operator's browser; the crate takes no fork-sensitive lock",
+        ("crates/clients/web/src/bin/web.rs", "Command::new(\"open\").arg(url).spawn()"):
+            "the web client opens the operator's browser; the crate takes no fork-sensitive lock",
+        ("crates/host-adapters/lillux-oci-hook/src/docker_runtime.rs", "Err(std::process::Command::new(runtime)"):
+            "exec of the installed runtime in place, no fork",
+        ("crates/host-adapters/modal-guest-launcher/src/main.rs", "let status = std::process::Command::new(program)"):
+            "the guest launcher runs its owner as a child; the crate takes no fork-sensitive lock",
+        ("crates/tools/browser-tools/src/browser.rs", "let mut command = Command::new(node_path);"):
+            "the node runner: the action's session flock is held across the spawn and never re-taken in the gap; its descriptor is O_CLOEXEC (std OpenOptions)",
+        ("crates/tools/session-exec/src/main.rs", "let error = std::process::Command::new(&target).args(arguments).exec();"):
+            "exec in place, no fork",
+    }
+
+    @staticmethod
+    def cfg_test_spans(text: str) -> list[tuple[int, int]]:
+        """(start, end) of each item a `#[cfg(test)]` (or a cfg with `test` as
+        a direct `all` conjunct) attribute governs, by counting braces in code
+        only."""
+        n = len(text)
+        code = [True] * n
+        i = 0
+        while i < n:
+            c = text[i]
+            if text.startswith("//", i):
+                j = text.find("\n", i)
+                j = n if j < 0 else j
+                code[i:j] = [False] * (j - i)
+                i = j
+                continue
+            if text.startswith("/*", i):
+                depth, j = 1, i + 2
+                while j < n and depth:
+                    if text.startswith("/*", j):
+                        depth, j = depth + 1, j + 2
+                    elif text.startswith("*/", j):
+                        depth, j = depth - 1, j + 2
+                    else:
+                        j += 1
+                code[i:j] = [False] * (j - i)
+                i = j
+                continue
+            raw = re.match(r'b?r(#*)"', text[i:i + 300])
+            if raw and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] == "_")):
+                close = '"' + raw.group(1)
+                j = text.find(close, i + raw.end())
+                j = n if j < 0 else j + len(close)
+                code[i:j] = [False] * (j - i)
+                i = j
+                continue
+            if c == '"':
+                j = i + 1
+                while j < n and text[j] != '"':
+                    j += 2 if text[j] == "\\" else 1
+                j = min(n, j + 1)
+                code[i:j] = [False] * (j - i)
+                i = j
+                continue
+            if c == "'":
+                literal = re.match(r"'(?:\\u\{[0-9a-fA-F]+\}|\\.|[^\\'\n])'", text[i:i + 12])
+                if literal:
+                    j = i + literal.end()
+                    code[i:j] = [False] * (j - i)
+                    i = j
+                    continue
+            i += 1
+        starts = [0]
+        for line in text.split("\n"):
+            starts.append(starts[-1] + len(line) + 1)
+        spans = []
+        for number, line in enumerate(text.split("\n")):
+            if not ProductionSpawns.CFG_TEST.match(line):
+                continue
+            depth, opened, j = 0, False, starts[number + 1]
+            while j < n:
+                if code[j]:
+                    ch = text[j]
+                    if ch in "{([":
+                        depth += 1
+                        opened = opened or ch == "{"
+                    elif ch in "})]":
+                        depth -= 1
+                        if opened and depth == 0 and ch == "}":
+                            break
+                    elif ch == ";" and depth == 0:
+                        break
+                j += 1
+            spans.append((starts[number], j))
+        return spans
+
+    @classmethod
+    def found(cls, root: Path, tracked: list[str]) -> list[tuple[str, int, str]]:
+        out = []
+        for path in tracked:
+            if not path.startswith("crates/") or not path.endswith(".rs"):
+                continue
+            if path.startswith("crates/kernel/lillux/") or cls.SKIPPED_PATH.search(path):
+                continue
+            text = (root / path).read_text(errors="replace")
+            if not (cls.QUALIFIED.search(text) or cls.BARE.search(text) or cls.FORKS.search(text)):
+                continue
+            imports = cls.IMPORTS_PROCESS_COMMAND.search(text) is not None
+            spans = cls.cfg_test_spans(text)
+            lines = text.split("\n")
+            hits = list(cls.QUALIFIED.finditer(text)) + list(cls.FORKS.finditer(text))
+            if imports:
+                hits += [m for m in cls.BARE.finditer(text)
+                         if not text[max(0, m.start() - 17):m.start()].endswith(("std::process::", "tokio::process::"))]
+            seen = set()
+            for match in hits:
+                if any(start <= match.start() < end for start, end in spans):
+                    continue
+                number = text.count("\n", 0, match.start()) + 1
+                if number in seen:
+                    continue
+                seen.add(number)
+                out.append((path, number, lines[number - 1].strip()))
+        return sorted(out)
+
+    @classmethod
+    def problems(cls, root: Path, tracked: list[str]) -> list[str]:
+        found = cls.found(root, tracked)
+        keys = {(path, text) for path, _, text in found}
+        problems = [
+            f"{path}:{number}: a process is started outside Lillux's fork barrier: `{text}`; "
+            "start it through a Lillux spawn, or pin it here with why it is safe"
+            for path, number, text in found
+            if (path, text) not in cls.PINNED
+        ]
+        problems += [
+            f"{path}: pinned spawn `{text}` is gone or changed: remove or update the pin"
+            for path, text in cls.PINNED
+            if (path, text) not in keys
+        ]
+        # A pin names one line. If its text occurs more than once in the
+        # file, a second spawn could hide behind it, so the text must be
+        # unique there.
+        for path, text in cls.PINNED:
+            full = root / path
+            if not full.is_file():
+                continue
+            count = sum(1 for line in full.read_text(errors="replace").split("\n") if line.strip() == text)
+            if count > 1:
+                problems.append(
+                    f"{path}: pinned spawn `{text}` occurs {count} times in the file; a pin must name exactly one line"
+                )
+        return problems
+
+    def tracked_files(self) -> list[str]:
+        tracked = subprocess.run(
+            ["git", "ls-files", "-z", "crates"], cwd=TOP, check=True, capture_output=True
+        ).stdout.decode().split("\0")
+        return [path for path in tracked if path]
+
+    def test_the_repository_starts_no_unpinned_process_outside_the_barrier(self):
+        tracked = self.tracked_files()
+        self.assertGreater(len(tracked), 500, "the scan must see the tracked crates")
+        self.assertEqual(self.problems(TOP, tracked), [])
+
+    def planted(self, files: dict[str, str]) -> list[str]:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        for name, text in files.items():
+            write(Path(tmp.name), name, text)
+        pinned = {key: reason for key, reason in self.PINNED.items()}
+        self.addCleanup(setattr, ProductionSpawns, "PINNED", self.PINNED)
+        ProductionSpawns.PINNED = {}
+        try:
+            return self.problems(Path(tmp.name), list(files))
+        finally:
+            ProductionSpawns.PINNED = pinned
+
+    def test_a_planted_production_spawn_is_refused(self):
+        found = self.planted({
+            "crates/x/src/lib.rs": "use std::process::Command;\npub fn f() { Command::new(\"true\").status().unwrap(); }\n",
+            "crates/y/src/lib.rs": "pub fn g() { let _ = tokio::process::Command::new(\"true\").spawn(); }\n",
+            "crates/z/src/lib.rs": "pub fn h() { unsafe { libc::fork(); } }\n",
+        })
+        for path in ["crates/x/src/lib.rs", "crates/y/src/lib.rs", "crates/z/src/lib.rs"]:
+            self.assertTrue(any(line.startswith(path + ":") for line in found), (path, found))
+
+    def test_test_code_and_lillux_are_left_out(self):
+        found = self.planted({
+            "crates/x/src/lib.rs": (
+                "pub fn f() -> char { '\"' }\n"
+                "pub const S: &str = r#\"} {\"#;\n"
+                "#[cfg(test)]\nmod tests {\n    fn t() { let _ = std::process::Command::new(\"true\").status(); }\n}\n"
+            ),
+            "crates/x/tests/e2e.rs": "fn t() { let _ = std::process::Command::new(\"true\").status(); }\n",
+            "crates/x/build.rs": "fn main() { let _ = std::process::Command::new(\"true\").status(); }\n",
+            "crates/kernel/lillux/src/exec.rs": "fn s() { let _ = std::process::Command::new(\"true\").spawn(); }\n",
+        })
+        self.assertEqual(found, [])
+
+    def test_a_production_spawn_after_a_test_item_is_still_found(self):
+        found = self.planted({
+            "crates/x/src/lib.rs": (
+                "#[cfg(test)]\nfn helper() -> char { '{' }\n"
+                "pub fn f() { let _ = std::process::Command::new(\"true\").status(); }\n"
+            ),
+        })
+        self.assertTrue(any(line.startswith("crates/x/src/lib.rs:3:") for line in found), found)
+
+    def test_a_pinned_line_that_occurs_twice_is_refused(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path, text = next(iter(self.PINNED))
+        write(Path(tmp.name), path, f"fn a() {{\n    {text}\n}}\nfn b() {{\n    {text}\n}}\n")
+        problems = self.problems(Path(tmp.name), [path])
+        self.assertTrue(any("occurs 2 times" in line for line in problems), problems)
+
+    def test_a_stale_pin_is_refused(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        write(Path(tmp.name), "crates/x/src/lib.rs", "pub fn f() {}\n")
+        problems = self.problems(Path(tmp.name), ["crates/x/src/lib.rs"])
+        self.assertTrue(any("pinned spawn" in line and "is gone or changed" in line for line in problems), problems)
 
 
 if __name__ == "__main__":
