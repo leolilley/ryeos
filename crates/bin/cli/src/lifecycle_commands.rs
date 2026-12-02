@@ -5938,7 +5938,7 @@ fn trust_identity_checks(app_root: &Path) -> Vec<ryeos_core_tools::actions::doct
                 && event
                     .predecessor
                     .as_deref()
-                    .is_some_and(|predecessor| ryeos_engine::trust::is_known_public(predecessor))
+                    .is_some_and(ryeos_engine::trust::is_known_public)
         })
         .map(|event| {
             serde_json::json!({
@@ -7293,7 +7293,10 @@ mod tests {
 
     fn development_signing_key() -> lillux::crypto::SigningKey {
         lillux::crypto::load_signing_key(
-            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.dev-keys/PUBLISHER_DEV.pem"),
+            &Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../../.dev-keys/PUBLISHER_DEV.pem")
+                .canonicalize()
+                .unwrap(),
         )
         .unwrap()
     }
