@@ -70,11 +70,37 @@ pub enum ApplyRefusalCode {
     /// The name may not be taken by a publication stage: it is `core`, it is
     /// held by a native install, or it is held by a laned bundle.
     LaneNameRefused,
+    /// The publication's signed offer window has closed: the record's
+    /// `not_after` has passed at apply. The bundle is pulled again.
+    PublicationOfferExpired,
+    /// A replacement names a bundle that is not installed.
+    BundleNotInstalled,
+    /// A replacement's stage was not pulled from a publication, so it cannot
+    /// update a publication-lane bundle.
+    UpdateRequiresPublicationStage,
+    /// The update's publisher key differs from the installed marker's.
+    PublicationPublisherChanged,
+    /// The update's serving node key differs from the installed marker's.
+    PublicationNodeChanged,
+    /// The update came through an index older than the installed bundle's.
+    UpdateIndexRollbackRefused,
+    /// The update is the installed version under another record.
+    UpdateEquivocationRefused,
+    /// The update's version does not order above the installed one, and the
+    /// signed stage does not allow a rollback.
+    UpdateRollbackRefused,
+    /// A version on either side is not comparable.
+    UpdateVersionNotComparable,
+    /// Another installed bundle requires a version the update does not meet.
+    UpdateStrandsDependent,
+    /// The stage is exactly what is installed: the same version from the
+    /// same publication record. There is nothing to apply.
+    UpdateAlreadyCurrent,
 }
 
 impl ApplyRefusalCode {
     /// Every code, in the order the documentation lists them.
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 26] = [
         Self::StageNotFound,
         Self::StageRecordUnverified,
         Self::StageEvidenceMismatch,
@@ -90,6 +116,17 @@ impl ApplyRefusalCode {
         Self::LaneEvidenceInvalid,
         Self::LanePolicyUnavailable,
         Self::LaneNameRefused,
+        Self::PublicationOfferExpired,
+        Self::BundleNotInstalled,
+        Self::UpdateRequiresPublicationStage,
+        Self::PublicationPublisherChanged,
+        Self::PublicationNodeChanged,
+        Self::UpdateIndexRollbackRefused,
+        Self::UpdateEquivocationRefused,
+        Self::UpdateRollbackRefused,
+        Self::UpdateVersionNotComparable,
+        Self::UpdateStrandsDependent,
+        Self::UpdateAlreadyCurrent,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -109,6 +146,17 @@ impl ApplyRefusalCode {
             Self::LaneEvidenceInvalid => "lane_evidence_invalid",
             Self::LanePolicyUnavailable => "lane_policy_unavailable",
             Self::LaneNameRefused => "lane_name_refused",
+            Self::PublicationOfferExpired => "publication_offer_expired",
+            Self::BundleNotInstalled => "bundle_not_installed",
+            Self::UpdateRequiresPublicationStage => "update_requires_publication_stage",
+            Self::PublicationPublisherChanged => "publication_publisher_changed",
+            Self::PublicationNodeChanged => "publication_node_changed",
+            Self::UpdateIndexRollbackRefused => "update_index_rollback_refused",
+            Self::UpdateEquivocationRefused => "update_equivocation_refused",
+            Self::UpdateRollbackRefused => "update_rollback_refused",
+            Self::UpdateVersionNotComparable => "update_version_not_comparable",
+            Self::UpdateStrandsDependent => "update_strands_dependent",
+            Self::UpdateAlreadyCurrent => "update_already_current",
         }
     }
 
@@ -611,33 +659,15 @@ mod tests {
         // A directory with no record.
         let bare = "b".repeat(64);
         std::fs::create_dir(area.root().join(&bare)).unwrap();
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            std::fs::set_permissions(
-                area.root().join(&bare),
-                std::fs::Permissions::from_mode(0o700),
-            )
-            .unwrap();
-        }
+        lillux::tree_entry::test_support::set_mode(&area.root().join(&bare), 0o700).unwrap();
         assert_eq!(code(&bare, &node), ApplyRefusalCode::StageNotFound);
         // A wider directory.
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            std::fs::set_permissions(
-                area.root().join(&digest),
-                std::fs::Permissions::from_mode(0o750),
-            )
-            .unwrap();
-            assert_eq!(
-                code(&digest, &node),
-                ApplyRefusalCode::StageRecordUnverified
-            );
-            std::fs::set_permissions(
-                area.root().join(&digest),
-                std::fs::Permissions::from_mode(0o700),
-            )
-            .unwrap();
-        }
+        lillux::tree_entry::test_support::set_mode(&area.root().join(&digest), 0o750).unwrap();
+        assert_eq!(
+            code(&digest, &node),
+            ApplyRefusalCode::StageRecordUnverified
+        );
+        lillux::tree_entry::test_support::set_mode(&area.root().join(&digest), 0o700).unwrap();
         // An edited evidence file.
         std::fs::write(area.root().join(&digest).join("note.json"), b"{ }").unwrap();
         assert_eq!(

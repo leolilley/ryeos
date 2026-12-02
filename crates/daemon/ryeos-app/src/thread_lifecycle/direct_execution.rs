@@ -737,17 +737,24 @@ impl PreparedItemPlan {
             _ => return Ok(()),
         };
         let command_is_project_local = Path::new(&spec.cmd).starts_with(project_root);
-        let interpreter_env_is_project_local = spec.env_sources.iter().any(|(name, source)| {
-            *source == ryeos_engine::contracts::RuntimeEnvSource::RuntimeInterpreter
-                && spec
-                    .env
-                    .get(name)
-                    .is_some_and(|value| Path::new(value).starts_with(project_root))
-        });
-        if command_is_project_local || interpreter_env_is_project_local {
-            bail!(
-                "private admitted-input execution refused: the selected interpreter comes from the live project; declare the interpreter/dependency environment as admitted runtime content or use a non-project interpreter"
-            );
+        let project_interpreter = if command_is_project_local {
+            Some(spec.cmd.as_str())
+        } else {
+            spec.env_sources.iter().find_map(|(name, source)| {
+                (*source == ryeos_engine::contracts::RuntimeEnvSource::RuntimeInterpreter)
+                    .then(|| spec.env.get(name))
+                    .flatten()
+                    .filter(|value| Path::new(value.as_str()).starts_with(project_root))
+                    .map(String::as_str)
+            })
+        };
+        if let Some(interpreter) = project_interpreter {
+            return Err(ryeos_engine::error::EngineError::InterpreterNotAdmitted {
+                command: PathBuf::from(interpreter),
+                canonical: PathBuf::from(interpreter),
+                rule: ryeos_engine::error::InterpreterRule::ProjectInterpreterForPrivateInput,
+            }
+            .into());
         }
         Ok(())
     }
@@ -3348,7 +3355,10 @@ pub fn with_prepared_external_qualification_local_worker_plan<T>(
                 .isolation
                 .capture_verified_command(Path::new(&spec.cmd), None, None)
                 .map_err(|error| {
-                    anyhow!("capture qualification-only Worker executable: {error}")
+                    super::engine_error_in_context(
+                        "capture qualification-only Worker executable",
+                        error,
+                    )
                 })?;
             spec.verified_command = Some(
                 ryeos_engine::contracts::PlanVerifiedCommand::CapturedContent { code: captured },
@@ -3454,7 +3464,9 @@ fn prepare_item_plan_with_logical_context(
                 };
                 let captured = isolation
                     .capture_verified_command(Path::new(&spec.cmd), project_root, live_access)
-                    .map_err(|error| anyhow!("capture direct executable identity: {error}"))?;
+                    .map_err(|error| {
+                        super::engine_error_in_context("capture direct executable identity", error)
+                    })?;
                 spec.verified_command = Some(
                     ryeos_engine::contracts::PlanVerifiedCommand::CapturedContent {
                         code: captured,
@@ -3513,7 +3525,9 @@ pub fn prepare_captured_item_plan(
         if spec.verified_command.is_none() {
             let captured = isolation
                 .capture_verified_command(Path::new(&spec.cmd), None, None)
-                .map_err(|error| anyhow!("capture persistent-session executable: {error}"))?;
+                .map_err(|error| {
+                    super::engine_error_in_context("capture persistent-session executable", error)
+                })?;
             spec.verified_command = Some(
                 ryeos_engine::contracts::PlanVerifiedCommand::CapturedContent { code: captured },
             );
@@ -4523,6 +4537,7 @@ mod tests {
         let proof = lillux::AbortedProcess { pid: 42, pgid: 42 };
         for retained in [None, Some(proof)] {
             let failure = SpawnItemFailure::engine(EngineError::SubprocessSpawnFailed {
+                placeholder_refusal: None,
                 reason: "before contact (diagnostic text is not authority)".into(),
                 aborted_before_attachment: retained,
             });
@@ -4663,6 +4678,7 @@ mod tests {
 
         for proof in [None, Some(lillux::AbortedProcess { pid: 42, pgid: 42 })] {
             let error = persistent_session_spawn_error(EngineError::SubprocessSpawnFailed {
+                placeholder_refusal: None,
                 reason: "cleanup proved (diagnostic text is not authority)".into(),
                 aborted_before_attachment: proof,
             });
@@ -6198,9 +6214,19 @@ execution:
             .ensure_no_project_local_interpreter(project_root)
             .expect_err("ambient project interpreter must not enter a private input root");
         assert!(
+            matches!(
+                error.downcast_ref::<ryeos_engine::error::EngineError>(),
+                Some(ryeos_engine::error::EngineError::InterpreterNotAdmitted {
+                    rule: ryeos_engine::error::InterpreterRule::ProjectInterpreterForPrivateInput,
+                    ..
+                })
+            ),
+            "{error:#}"
+        );
+        assert!(
             error
                 .to_string()
-                .contains("selected interpreter comes from the live project")
+                .contains("never runs an interpreter from the live project")
         );
     }
 
