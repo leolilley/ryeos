@@ -312,6 +312,29 @@ pub struct CapacityArguments {
     pub reason: String,
 }
 
+/// Move one bundle-release operation record aside, named by its operation
+/// id, its file name, or its path inside the operations directory.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AbandonReleaseRecordArguments {
+    pub record: String,
+    pub reason: String,
+}
+
+impl AbandonReleaseRecordArguments {
+    pub fn validate(&self) -> Result<()> {
+        ensure!(
+            !self.record.is_empty() && self.record.len() <= 4096 && !self.record.contains('\0'),
+            "the record to abandon is empty or not a name"
+        );
+        ensure!(
+            !self.reason.trim().is_empty() && self.reason.len() <= 1024,
+            "abandoning a bundle release record needs a reason of at most 1024 bytes"
+        );
+        Ok(())
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExecutionHistoryResetArguments {
@@ -749,6 +772,44 @@ fn run_trust_change(
     }))
 }
 
+/// A registry change that stops a key (retire or revoke): the key's grants
+/// end first, then the registry event is written, and the receipt carries
+/// both.
+fn run_trust_stop(
+    ctx: &HandlerContext<'_>,
+    change: crate::trust_registry::Change,
+    fingerprint: &str,
+    stop: crate::signer_grants::SignerStop,
+) -> Result<Value> {
+    let operator_fp = operator_public(ctx)?.fingerprint().to_owned();
+    let auth_dir = super::authorized_keys_dir(ctx.app_root);
+    let (outcome, ended) = crate::trust_registry::apply_change_with(
+        ctx.app_root,
+        ctx.state_lock,
+        &trust_actor(ctx, &operator_fp),
+        &change,
+        || {
+            crate::signer_grants::end_signer_grants(
+                &auth_dir,
+                ctx.node,
+                fingerprint,
+                stop,
+                &operator_fp,
+                ctx.request_digest,
+            )
+        },
+    )?;
+    let mut receipt = json!({
+        "records": outcome.records,
+        "events_written": outcome.events_written,
+        "registry_digest": outcome.registry_digest,
+    });
+    if let (Some(receipt), Value::Object(grants)) = (receipt.as_object_mut(), ended.to_receipt()) {
+        receipt.extend(grants);
+    }
+    Ok(receipt)
+}
+
 pub(super) fn trust_pin(ctx: &HandlerContext<'_>) -> Result<Value> {
     let arguments: TrustPinArguments = ctx.arguments()?;
     arguments.validate()?;
@@ -805,22 +866,28 @@ pub(super) fn trust_scope_change(ctx: &HandlerContext<'_>) -> Result<Value> {
 pub(super) fn trust_retire(ctx: &HandlerContext<'_>) -> Result<Value> {
     let arguments: TrustFingerprintArguments = ctx.arguments()?;
     arguments.validate()?;
-    run_trust_change(
+    let fingerprint = arguments.fingerprint.clone();
+    run_trust_stop(
         ctx,
         crate::trust_registry::Change::Retire {
             fingerprint: arguments.fingerprint,
         },
+        &fingerprint,
+        crate::signer_grants::SignerStop::Retired,
     )
 }
 
 pub(super) fn trust_revoke(ctx: &HandlerContext<'_>) -> Result<Value> {
     let arguments: TrustFingerprintArguments = ctx.arguments()?;
     arguments.validate()?;
-    run_trust_change(
+    let fingerprint = arguments.fingerprint.clone();
+    run_trust_stop(
         ctx,
         crate::trust_registry::Change::Revoke {
             fingerprint: arguments.fingerprint,
         },
+        &fingerprint,
+        crate::signer_grants::SignerStop::Revoked,
     )
 }
 
@@ -1343,6 +1410,30 @@ pub(super) fn retire(ctx: &HandlerContext<'_>) -> Result<Value> {
         },
     )?;
     Ok(serde_json::to_value(report)?)
+}
+
+// ── Bundle-release records ───────────────────────────────────────────────
+
+pub(super) fn validate_abandon_release_record(
+    request: &super::contract::RequestBody,
+) -> Result<()> {
+    let arguments: AbandonReleaseRecordArguments =
+        serde_json::from_value(request.arguments.clone())?;
+    arguments.validate()
+}
+
+/// The record is moved, never deleted; what it named is no longer rooted.
+pub(super) fn abandon_release_record(ctx: &HandlerContext<'_>) -> Result<Value> {
+    let arguments: AbandonReleaseRecordArguments = ctx.arguments()?;
+    arguments.validate()?;
+    ctx.operator_authorized()?;
+    let report = ryeos_app::bundle_publication::release_records::ReleaseRecordStore::for_app_root(
+        ctx.app_root,
+    )
+    .abandon(&arguments.record)?;
+    let mut value = serde_json::to_value(report)?;
+    value["reason"] = Value::String(arguments.reason);
+    Ok(value)
 }
 
 // ── Capacity and restart ─────────────────────────────────────────────────
@@ -2472,7 +2563,7 @@ mod tests {
         std::fs::create_dir_all(&imports).unwrap();
         let body: Value = serde_yaml::from_str(&format!(
             r#"
-schema: 2
+schema: {}
 roots: {{}}
 declared_roots:
   release-imports:
@@ -2487,6 +2578,7 @@ limits:
 managed_activation:
   enabled: false
 "#,
+            ryeos_node_runtime::node_policy::sections::external_content::EXTERNAL_CONTENT_POLICY_SCHEMA,
             imports.display()
         ))
         .unwrap();

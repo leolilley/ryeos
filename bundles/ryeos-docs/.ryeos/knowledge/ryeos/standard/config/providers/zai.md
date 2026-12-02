@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-08-11T02:28:37Z:a4ae500d2bd246b1301f647156322f436b877c204fdcd677a11a7f5a351ccb6d:RzeA/rCQpxvzr9Zjg6MxAZt6Qtiq64ztQUx3untFjqFPqCU0wRWe2tESDz3cgdeoujCYfNCUq3zXc4JPvoJZAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T05:06:26Z:1bc253154c70987e6a90d0a187a1dc5f1342f823cbacef633ed3036fcdc8385b:s8vBobF6+eNQQpwrHlt1SKOaiq8NtNIOIVODqqpo2kIWDOtv25lhENKxiCBa06TtCpHURLFqaIvkmoFJ11kRBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/standard/config/providers
 tags: [provider, zai, glm, models]
@@ -37,12 +37,14 @@ The signed `free-fast-no-thinking` profile disables provider reasoning only for
 that zero-priced model, matching the fast request shape used for latency
 measurement. Other advertised models retain Z.AI's normal reasoning behavior.
 
-These per-model prices currently provide estimates and settlement
-presentation; they are not a hard spend certificate. The provider intentionally
-has no `spend_authority`, so a launch requiring hard accounting fails closed for
-every Z.AI model. Exact zero pricing for `glm-4.7-flash` must not be confused
-with the provider-wide `pricing.explicitly_free` authority used by wholly free
-providers.
+The `pricing:` prices provide estimates and settlement presentation; they are
+not a hard spend certificate. Only `glm-5.2` carries a signed spend tariff
+(`spend_authority` on its profile), so a finite `spend_usd` runs on it and is
+refused on every other Z.AI model. The `glm-4.7-flash` profile's tariff has
+zero rates, which bound no spend, so a finite limit is refused there too. Exact
+zero pricing for `glm-4.7-flash` must not be confused with the provider-wide
+`pricing.explicitly_free` authority used by wholly free providers.
+`setup_tiers` routes `general` and `high` to `glm-5.2`.
 
 ## Coding Plan is a separate product
 

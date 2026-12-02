@@ -777,6 +777,7 @@ mod tests {
             store_budget_bytes: 32768,
             minimum_free_bytes: 4096,
             max_attempts: 3,
+            offline_only_activation_refs: Vec::new(),
         }
     }
 
@@ -862,7 +863,7 @@ mod tests {
     #[test]
     fn offline_root_authority_digest_binds_only_the_selected_node_root() {
         let mut policy = ExternalContentImportPolicyRecord {
-            schema: 2,
+            schema: ryeos_node_runtime::node_policy::sections::external_content::EXTERNAL_CONTENT_POLICY_SCHEMA,
             declared_roots: std::collections::BTreeMap::new(),
             roots: std::collections::BTreeMap::from([
                 (

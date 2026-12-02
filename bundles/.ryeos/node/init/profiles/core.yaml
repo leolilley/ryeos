@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T05:03:47Z:723e26d169c089866f66d2ceb7baa46ba79b3ec5a577a3c20e7923a57506ef18:RdDohKoMcbmBNuANKz2QHq2ytHdN9AfW2OXlznPMnEbq8m/6z2ZxRoJESFR919cR5n4dLuUTAfmfFpmUOzG+BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T08:21:50Z:2ca358be043df13ecd6417b34d65fcc8411668bcdd3dc466b0356d5d96ca682b:vPHfvs6xYOeZPlkOnlY2DfgVPC9V9gqtSzwOoxvwir43DPONPB8/5nZn1s8HtR+e23+a8dJ7MSCZOs4jiouKDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core profile: the substrate alone.
 schema: 1
 exact_bundles:
@@ -436,7 +436,7 @@ policies:
       - "node_modules/"
       - "target/"
   external_content:
-    schema: 2
+    schema: 3
     roots: {}
     limits:
       max_depth: 8
@@ -462,6 +462,7 @@ policies:
         store_budget_bytes: 1073741824
         minimum_free_bytes: 1073741824
         max_attempts: 3
+        offline_only_activation_refs: []
   persistent_sessions:
     schema: 1
     enabled: true

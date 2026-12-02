@@ -51,7 +51,8 @@ pub fn plant_hard_budget_mock_provider(
     let dir = root.join(".ryeos/config/ryeos-runtime/model-providers");
     std::fs::create_dir_all(&dir)?;
     let body = format!(
-        r#"family: chat_completions
+        r#"category: "ryeos-runtime/model-providers"
+family: chat_completions
 transport:
   kind: remote_http
   base_url: "{mock_base_url}"

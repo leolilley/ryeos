@@ -295,7 +295,7 @@ fn lane_requirement_guard(
     laned: bool,
 ) -> Result<()> {
     use ryeos_bundle::requirements::{
-        Installed, Registered, refuse_native_requiring_laned, refuse_unmet_requirements,
+        Installed, Registered, refuse_native_requiring_laned, refuse_unmet_bundle_requirements,
     };
     let staged = ryeos_bundle::manifest::load_verified_manifest(
         &staging.join(ryeos_engine::AI_DIR),
@@ -365,7 +365,7 @@ fn lane_requirement_guard(
     // at a satisfying version. The kinds were judged at the pull against the
     // running node; an install does not judge them again.
     if laned {
-        refuse_unmet_requirements(&staged, &installed, &|_| true).map_err(|refusal| {
+        refuse_unmet_bundle_requirements(&staged, &installed).map_err(|refusal| {
             anyhow::Error::new(ryeos_app::handler_error::typed_refusal(
                 refusal.code(),
                 409,
@@ -1030,13 +1030,10 @@ pub fn extract_bundle_archive(archive: &[u8], name: &str, into: &Path) -> Result
             if copied != size {
                 bail!("bundle archive entry `{}` is truncated", relative.display());
             }
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt as _;
-                let mode = entry.header().mode().unwrap_or(0o644);
-                let mode = if mode & 0o111 != 0 { 0o755 } else { 0o644 };
-                fs::set_permissions(&destination, fs::Permissions::from_mode(mode))?;
-            }
+            let mode = entry.header().mode().unwrap_or(0o644);
+            let mode = if mode & 0o111 != 0 { 0o755 } else { 0o644 };
+            lillux::set_open_regular_file_mode(&file, mode)
+                .with_context(|| format!("set the mode of {}", destination.display()))?;
         } else {
             bail!(
                 "bundle archive entry `{}` is a link or special file; a bundle archive holds only directories and regular files",
@@ -1743,14 +1740,7 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<()> {
             copy_dir_recursive(&from, &to)?;
         } else if file_type.is_symlink() {
             let link_target = fs::read_link(&from)?;
-            #[cfg(unix)]
-            std::os::unix::fs::symlink(&link_target, &to)
-                .with_context(|| format!("failed to symlink {}", to.display()))?;
-            #[cfg(not(unix))]
-            {
-                let _ = link_target;
-                bail!("symlinks unsupported on this platform: {}", from.display());
-            }
+            lillux::create_tree_symlink(&link_target, &to)?;
         } else {
             fs::copy(&from, &to).with_context(|| {
                 format!("failed to copy {} -> {}", from.display(), to.display())
@@ -2334,17 +2324,15 @@ mod tests {
         fs::remove_file(tree.join("extra.txt")).unwrap();
 
         // A link is refused outright, not hashed.
-        std::os::unix::fs::symlink("a.txt", tree.join("link")).unwrap();
+        lillux::tree_entry::test_support::make_symlink(Path::new("a.txt"), &tree.join("link"))
+            .unwrap();
         let error = check(ApplyRefusalCode::TreeDigestMismatch).unwrap_err();
         assert_eq!(refusal_code(&error), Some(ApplyRefusalCode::TreeInvalid));
         fs::remove_file(tree.join("link")).unwrap();
 
         // A group-writable directory (a daemon umask of 002) is refused until
         // the copy's directory modes are set, which the staged check does.
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            fs::set_permissions(tree.join(".ryeos"), fs::Permissions::from_mode(0o775)).unwrap();
-        }
+        lillux::tree_entry::test_support::set_mode(&tree.join(".ryeos"), 0o775).unwrap();
         let error = check(ApplyRefusalCode::TreeDigestMismatch).unwrap_err();
         assert_eq!(refusal_code(&error), Some(ApplyRefusalCode::TreeInvalid));
         lillux::set_tree_directory_modes(&tree).unwrap();

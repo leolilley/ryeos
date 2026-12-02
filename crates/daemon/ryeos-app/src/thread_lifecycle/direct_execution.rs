@@ -4537,6 +4537,7 @@ mod tests {
         let proof = lillux::AbortedProcess { pid: 42, pgid: 42 };
         for retained in [None, Some(proof)] {
             let failure = SpawnItemFailure::engine(EngineError::SubprocessSpawnFailed {
+                placeholder_refusal: None,
                 reason: "before contact (diagnostic text is not authority)".into(),
                 aborted_before_attachment: retained,
             });
@@ -4677,6 +4678,7 @@ mod tests {
 
         for proof in [None, Some(lillux::AbortedProcess { pid: 42, pgid: 42 })] {
             let error = persistent_session_spawn_error(EngineError::SubprocessSpawnFailed {
+                placeholder_refusal: None,
                 reason: "cleanup proved (diagnostic text is not authority)".into(),
                 aborted_before_attachment: proof,
             });

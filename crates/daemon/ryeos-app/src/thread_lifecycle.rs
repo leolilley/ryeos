@@ -6043,12 +6043,13 @@ impl ThreadLifecycleService {
     }
 
     /// Recover a `waiting` follow waiter whose child chain already reached a
-    /// non-continued terminal but was never recorded — the crash window between
-    /// persisting the child's terminal and `record_follow_child_terminal`.
+    /// non-continued terminal but was never recorded: the window between
+    /// persisting the child's terminal and `record_follow_child_terminal`, open
+    /// after a crash and, under load, to the periodic follow reconcile.
     /// `reconcile` proper cannot catch it (it skips terminal threads), so without
-    /// this the parent hangs forever. Synthesizes a DEGRADED FAILURE envelope from
-    /// the persisted terminal record (canonical outputs/warnings are gone after a
-    /// restart) and flips the waiter to `ready`. Returns the `follow_key` if it
+    /// this the parent hangs forever. Stores the canonical envelope persisted
+    /// with the terminal, or a DEGRADED FAILURE envelope when the terminal was
+    /// persisted without one, and flips the waiter to `ready`. Returns the `follow_key` if it
     /// flipped, so the caller can drive the parent resume; `None` if the chain is not
     /// yet terminal or no `waiting` waiter awaits it.
     pub fn recover_terminal_follow_child(
@@ -6096,17 +6097,28 @@ impl ThreadLifecycleService {
             // still own it; nothing to recover here.
             None => return Ok(None),
         };
-        let (result, error) = self
-            .get_thread_result(&terminal.thread_id)?
-            .map(|r| (r.result, r.error))
-            .unwrap_or((None, None));
-        let envelope = degraded_follow_envelope(
-            &terminal.thread_id,
-            &terminal.status,
-            result.as_ref(),
-            error.as_ref(),
-            None,
-        );
+        // The canonical envelope is persisted with the terminal itself, so the
+        // recovery hands the parent the same envelope the finalize callback
+        // would have, whichever of the two reaches the waiter first. Only a
+        // terminal persisted without one is degraded.
+        let authority = self
+            .state_store
+            .get_thread_terminal_authority(&terminal.thread_id)?
+            .ok_or_else(|| {
+                anyhow!(
+                    "follow recovery lost the terminal authority of {}",
+                    terminal.thread_id
+                )
+            })?;
+        let envelope = authority.managed_envelope.unwrap_or_else(|| {
+            degraded_follow_envelope(
+                &terminal.thread_id,
+                &terminal.status,
+                authority.result.as_ref(),
+                authority.error.as_ref(),
+                authority.final_cost.as_ref(),
+            )
+        });
         let flipped = self.state_store.mark_follow_child_terminal(
             child_chain_root_id,
             &terminal.thread_id,
