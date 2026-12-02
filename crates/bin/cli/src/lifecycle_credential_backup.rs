@@ -234,7 +234,7 @@ fn verify_file(
         }
     };
     let staging = Staging::new()?;
-    ryeos_app::credential_backup::verify_backup(&bytes, pinned, recovery.as_ref(), &staging.0)
+    ryeos_node::credential_backup::verify(&bytes, pinned, recovery.as_ref(), &staging.0)
 }
 
 pub fn run_export_revocations(argv: &[String], console: &crate::tty::Console) -> Result<()> {

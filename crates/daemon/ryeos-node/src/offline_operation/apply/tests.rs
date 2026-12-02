@@ -4031,7 +4031,7 @@ fn a_credential_backup_is_written_once_and_verifies_against_the_node() {
     assert_eq!(report.applied.len(), 1, "{:?}", report.stopped);
     let bytes = std::fs::read(&output).unwrap();
     let staging = tempfile::tempdir().unwrap();
-    let verified = ryeos_app::credential_backup::verify_backup(
+    let verified = crate::credential_backup::verify(
         &bytes,
         Some(fx.node.fingerprint()),
         Some(&recovery),
@@ -4057,6 +4057,60 @@ fn a_credential_backup_is_written_once_and_verifies_against_the_node() {
         .filter(|path| path.starts_with("state/offline-operations/ledger/"))
         .collect();
     assert!(!receipts.is_empty(), "the ledger is carried");
+    let staging = tempfile::tempdir().unwrap();
+    let verified = crate::credential_backup::verify(
+        &std::fs::read(&second).unwrap(),
+        Some(fx.node.fingerprint()),
+        None,
+        staging.path(),
+    )
+    .unwrap();
+    assert_eq!(verified.ledger_last_sequence, Some(1));
+}
+
+#[test]
+fn a_backed_up_ledger_with_a_bad_receipt_signature_is_refused_without_the_recovery_key() {
+    let fx = fixture();
+    let outside = tempfile::tempdir().unwrap();
+    let recovery = lillux::vault::VaultSecretKey::generate();
+    fx.drop_request(&backup_request(
+        &fx,
+        &recovery,
+        &outside.path().join("first.backup"),
+    ));
+    assert_eq!(fx.run().applied.len(), 1);
+    // Damage the one receipt's signature; the backup's manifest then signs
+    // over the damaged bytes, so only the ledger check can catch it.
+    let receipt_path = fx.store.ledger_dir().join(format!("{:020}.json", 1));
+    let mut receipt: Value =
+        serde_json::from_slice(&std::fs::read(&receipt_path).unwrap()).unwrap();
+    let signature = receipt["signature"].as_str().unwrap().to_owned();
+    let flipped = if signature.starts_with('A') { "B" } else { "A" };
+    receipt["signature"] = Value::String(format!("{flipped}{}", &signature[1..]));
+    std::fs::write(&receipt_path, serde_json::to_vec(&receipt).unwrap()).unwrap();
+    let (backup, _) =
+        ryeos_app::credential_backup::create_backup(fx.path(), &fx.node, &recovery.public_key())
+            .unwrap();
+    let staging = tempfile::tempdir().unwrap();
+    ryeos_app::credential_backup::verify_backup(
+        &backup,
+        Some(fx.node.fingerprint()),
+        None,
+        staging.path(),
+    )
+    .expect("the backup's own checks pass: the manifest signs the damaged bytes");
+    let staging = tempfile::tempdir().unwrap();
+    let error = crate::credential_backup::verify(
+        &backup,
+        Some(fx.node.fingerprint()),
+        None,
+        staging.path(),
+    )
+    .unwrap_err();
+    assert!(
+        format!("{error:#}").contains("credential_backup_record_invalid"),
+        "{error:#}"
+    );
 }
 
 #[test]

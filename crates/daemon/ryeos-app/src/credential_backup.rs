@@ -598,6 +598,10 @@ pub struct VerifyReport {
     pub grant_records: usize,
     pub signer_records: usize,
     pub principal_pins: usize,
+    /// The offline-operation ledger's last sequence. This crate cannot read
+    /// that ledger, so it is `None` here; the node's verifier
+    /// (`ryeos_node::credential_backup::verify`) judges the ledger and fills it.
+    pub ledger_last_sequence: Option<u64>,
     pub sealed_files: usize,
     pub absent_keys: Vec<String>,
 }
@@ -670,6 +674,7 @@ pub fn verify_backup(
         grant_records,
         signer_records,
         principal_pins,
+        ledger_last_sequence: None,
         sealed_files,
         absent_keys: manifest.absent_keys.clone(),
     })
