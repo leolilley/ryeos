@@ -1,6 +1,8 @@
-# ryeos:signed:2026-12-01T19:36:31Z:95ac2a4d04534a7018e597c91c9f6a2faac889cc19f72d82ac7b3de6b0727529:A/keqaJli6F7O2H7YsdV8ivXrUJbh+GXbK8FY2BADoJ3rk8HbEpigfqc3ZfrRTJlIDcXHM/ZrrmHKKOBIGviDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-02T08:07:33Z:e74f4a2aa8ad26f0951508c78b090e358730c040997c55855f88eae47a16f62d:QNo3zV7usEKhHw9zcPbxDboEoeimoVutsMnHNNJSm2k3dJi8ZUHiETNtp0RxQ3TcbBPkc0LEywdSozhlrydhAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.release-qualification-acceptance
+class: operator_only
+issues_authority: false
 required_caps: ["ryeos.execute.service.external-content/release-qualification-acceptance"]
 schema:
   coordinate_id: string
