@@ -2734,7 +2734,7 @@ jobs:
       # The enclosure's pid 1 is tini, the init the shipped image runs.
       - name: Install the enclosure init
         run: |
-          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-install.sh tini
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-install.sh --runtime-only tini
           test -x /usr/bin/tini
 
       - name: Probe the cgroup host
