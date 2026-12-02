@@ -169,6 +169,15 @@ time.sleep(600)
     if [[ "$attempt" == "second" ]] && command -v strace >/dev/null 2>&1; then
       trace_prefix=(strace -f -tt -e trace=execve,flock,openat,write -s 80 -o "$WORK_ROOT/held-port-start-second.trace")
     fi
+    poll_log="$WORK_ROOT/held-port-service-$attempt.log"
+    : >"$poll_log"
+    (
+      for _ in $(seq 1 40); do
+        printf '%s ' "$(date -u +%T.%N)" >>"$poll_log"
+        sudo -n sh -c 'for d in /etc/runit/sv/ryeos-*; do sv status "$d"; done' 2>&1 | sed 's#/etc/runit/sv/ryeos-[0-9a-f]*#svc#' >>"$poll_log"
+        sleep 0.2
+      done
+    ) &
     timeout 120 "${trace_prefix[@]}" ryeos start --bind "127.0.0.1:$held_port" >"$start_log" 2>&1 &
     start_pid=$!
     for _ in $(seq 1 150); do
@@ -194,6 +203,8 @@ time.sleep(600)
       else
         echo "-- no strace on this runner" >&2
       fi
+      echo "-- service state sampled every 0.2 s from this start's launch" >&2
+      cat "$poll_log" >&2
       echo "-- diagnostic: ask the supervisor up directly, then look again" >&2
       sudo -n sh -c 'for d in /etc/runit/sv/ryeos-*; do sv up "$d" 2>&1; sleep 3; sv status "$d" 2>&1; done' >&2 2>&1 || true
       date -u +%T.%N >&2
