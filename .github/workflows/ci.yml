@@ -1746,8 +1746,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
-          sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-install.sh libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@fa04a1451ff1842e2626ccb99004d0195b455a88 # master, pinned
