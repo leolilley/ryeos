@@ -6018,10 +6018,13 @@ fn first_contact_past_fence(
     commands: impl IntoIterator<Item = (u64, &'static str)>,
 ) -> Option<(u64, &'static str)> {
     commands.into_iter().find(|(sequence, contact)| {
+        // The classes proved not to have contacted are listed; every other
+        // class, including one added later, counts as contact, so the check
+        // fails closed.
         *sequence > fence_sequence
-            && matches!(
+            && !matches!(
                 *contact,
-                "contacted_settled" | "contacted_failed" | "outcome_unknown"
+                "verified_uncontacted" | "reserved_uncontacted" | "budget_exhausted_uncontacted"
             )
     })
 }
@@ -8163,6 +8166,11 @@ mod tests {
         ] {
             assert_eq!(first_contact_past_fence(2, [(3, uncontacted)]), None);
         }
+        // A class this rule has never heard of counts as contact.
+        assert_eq!(
+            first_contact_past_fence(2, [(3, "a_future_contact_class")]),
+            Some((3, "a_future_contact_class"))
+        );
         assert_eq!(first_contact_past_fence(2, []), None);
     }
 
