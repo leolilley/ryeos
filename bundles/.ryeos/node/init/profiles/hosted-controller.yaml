@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T21:10:52Z:a6025e4ab795197fe45e0902c03249c94d98966a569f2f14310bf1b996e5b841:l0VgGfym9XfNy1hOUo13MNmac1CyWCEpmMIQtL51NV79jVTanKKRJ+02GTlDLnt4vNLqcl59R1RBhb0AkSQlBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-02T05:21:18Z:b091a2bbd020ba2d3a2c34b75e8c1e1748f7baee8dfd1b577254d333f1bd97d7:5tM6oQpTuA8+VooZBWXKqrMg9PD/LHpMcr0B5v8TZIgvM7e8V1CraO7heVVSE50IGSErhSalZjfPZ82XfykYDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Controller of remote Codex authoring leases: runs the Codex app server
 # and the render-sandbox lease adapter, and runs no schedules.
 schema: 1
