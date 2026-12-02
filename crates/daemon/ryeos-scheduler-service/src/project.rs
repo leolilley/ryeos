@@ -1099,6 +1099,7 @@ fn write_reconciled_schedule(
         limits: schedule.limits.clone(),
         max_fires: schedule.max_fires,
         expires_at: schedule.expires_at.clone(),
+        sealed_project: None,
     };
     ctx.request
         .caller

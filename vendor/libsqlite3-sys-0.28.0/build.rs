@@ -179,6 +179,8 @@ mod build_bundled {
                 .flag("-DSQLITE_DEFAULT_WORKER_THREADS=0")
                 .flag("-DSQLITE_OMIT_SHARED_CACHE")
                 .flag("-DSQLITE_MAX_MMAP_SIZE=0");
+            #[cfg(feature = "ryeos-test-hooks")]
+            cfg.flag("-DRYEOS_NATIVE_TEST_HOOKS");
         }
         #[cfg(feature = "ryeos-bound-vfs")]
         let sqlite_source = {

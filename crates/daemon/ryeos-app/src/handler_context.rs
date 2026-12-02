@@ -227,6 +227,14 @@ pub struct HandlerContext {
     /// survives narrowing, so a nested launch still names where it came from.
     #[serde(skip)]
     launch_origin_chain: Option<String>,
+    /// Authoritative chain root of the execution that dispatched this service
+    /// call, read by the executor from that execution's own thread record.
+    /// `None` for every call no execution dispatched. Meaning-blind: the
+    /// executor sets it for any service. Local dispatch context only: never
+    /// serialized, never caller input, never read from a sealed invocation,
+    /// and dropped when the context is narrowed for a nested execution.
+    #[serde(skip)]
+    invoking_chain_root: Option<String>,
     /// Original managed caller budget. Service audit-root birth and JSON
     /// deserialization cannot create, locate or renew this authority.
     #[serde(skip)]
@@ -265,6 +273,7 @@ impl HandlerContext {
             forwarding_scopes: None,
             recorded_service_root_id: None,
             launch_origin_chain: None,
+            invoking_chain_root: None,
             original_execution_budget: None,
             task_scope: None,
             minted_session_grant: None,
@@ -291,6 +300,7 @@ impl HandlerContext {
             forwarding_scopes: None,
             recorded_service_root_id: None,
             launch_origin_chain: None,
+            invoking_chain_root: None,
             original_execution_budget: None,
             task_scope: None,
             minted_session_grant: None,
@@ -318,6 +328,7 @@ impl HandlerContext {
             forwarding_scopes: None,
             recorded_service_root_id: None,
             launch_origin_chain: None,
+            invoking_chain_root: None,
             original_execution_budget: None,
             task_scope: None,
             minted_session_grant: None,
@@ -346,6 +357,7 @@ impl HandlerContext {
             forwarding_scopes: None,
             recorded_service_root_id: None,
             launch_origin_chain: None,
+            invoking_chain_root: None,
             original_execution_budget: None,
             task_scope: None,
             minted_session_grant: None,
@@ -396,6 +408,20 @@ impl HandlerContext {
     /// from inside an execution.
     pub fn launch_origin_chain(&self) -> Option<&str> {
         self.launch_origin_chain.as_deref()
+    }
+
+    /// Bind the chain root of the execution that dispatched this service
+    /// call. Set by the executor only, from the dispatching thread's own
+    /// record; it replaces whatever the context carried.
+    pub fn with_invoking_chain_root(mut self, chain_root: Option<String>) -> Self {
+        self.invoking_chain_root = chain_root;
+        self
+    }
+
+    /// Chain root of the execution that dispatched this service call, if an
+    /// execution did.
+    pub fn invoking_chain_root(&self) -> Option<&str> {
+        self.invoking_chain_root.as_deref()
     }
 
     /// Record the content hash of the signed request that authenticated this
@@ -763,6 +789,9 @@ impl HandlerContext {
         // A nested execution receives its own lifecycle root. The parent
         // service's append authority must never cross that boundary.
         narrowed.recorded_service_root_id = None;
+        // A nested execution's own service calls are bound by the executor
+        // from that execution's chain, never from this caller's.
+        narrowed.invoking_chain_root = None;
         narrowed.validate_execution_authority(
             &narrowed.fingerprint,
             &narrowed.scopes,
@@ -1236,6 +1265,41 @@ pub mod budget_test_support {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_request_cannot_supply_the_invoking_chain_root() {
+        let base = serde_json::to_value(HandlerContext::new("fp".into(), vec!["cap".into()], true))
+            .unwrap();
+        assert!(
+            base.get("invoking_chain_root").is_none(),
+            "the invoking chain root is never serialized"
+        );
+        let mut supplied = base.clone();
+        supplied["invoking_chain_root"] = serde_json::json!("T-forged");
+        assert!(
+            serde_json::from_value::<HandlerContext>(supplied).is_err(),
+            "a context deserialized from request JSON refuses the field"
+        );
+        let decoded = serde_json::from_value::<HandlerContext>(base).unwrap();
+        assert_eq!(decoded.invoking_chain_root(), None);
+
+        let dispatched = decoded.with_invoking_chain_root(Some("T-graph".into()));
+        assert_eq!(dispatched.invoking_chain_root(), Some("T-graph"));
+        assert!(
+            serde_json::to_value(&dispatched)
+                .unwrap()
+                .get("invoking_chain_root")
+                .is_none()
+        );
+        let narrowed = dispatched
+            .narrowed_for_execution(vec!["cap".into()], "site:a", "site:a")
+            .unwrap();
+        assert_eq!(
+            narrowed.invoking_chain_root(),
+            None,
+            "a nested execution never inherits its caller's chain root"
+        );
+    }
 
     #[test]
     fn a_service_calls_launch_origin_survives_narrowing_for_a_nested_launch() {

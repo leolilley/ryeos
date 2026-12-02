@@ -11,6 +11,12 @@
 //!   `^1.2` is below 2.0.0, `^0.5` below 0.6.0, `^0.0` below 0.1.0, `^0.0.3`
 //!   below 0.0.4).
 //!
+//! A manifest's `requires_kinds` and `uses_kinds` entries are kind
+//! requirements: a bare kind name (`tool`), which asks only that the node know
+//! the kind, or a name and a version requirement in the same grammar
+//! (`tool@^1.7`), which asks that the node's kind schema for it declare a
+//! version the requirement admits. See [`KindRequirement`].
+//!
 //! A comparable version is `N`, `N.N` or `N.N.N` of decimal numbers without
 //! leading zeros; a missing part reads as 0, so `1.0` equals `1.0.0`. A
 //! requirement on anything else is refused where the manifest is written
@@ -148,6 +154,78 @@ impl VersionReq {
     }
 }
 
+/// The code of a kind requirement that is not a kind name, optionally followed
+/// by `@` and a version requirement in the grammar above.
+pub const KIND_REQUIREMENT_INVALID: &str = "kind_requirement_invalid";
+
+/// One entry of a manifest's `requires_kinds` or `uses_kinds`, parsed. The
+/// entry itself stays a string in the manifest, as written, so signed bytes
+/// round-trip; this is its meaning.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KindRequirement<'a> {
+    /// The kind name.
+    pub kind: &'a str,
+    /// The version requirement as written, when the entry has one. A bare name
+    /// asks only that the kind be known; it implies no version.
+    pub version: Option<&'a str>,
+    /// The parsed version requirement, when the entry has one.
+    pub version_req: Option<VersionReq>,
+}
+
+impl<'a> KindRequirement<'a> {
+    /// Parse `kind` or `kind@<requirement>`. The kind name is a lowercase
+    /// ASCII letter followed by lowercase letters, digits, `_` or `-`.
+    pub fn parse(entry: &'a str) -> Result<Self, RequirementError> {
+        let invalid = |detail: &str| RequirementError::KindRequirementInvalid {
+            entry: entry.to_owned(),
+            detail: detail.to_owned(),
+        };
+        let (kind, version) = match entry.split_once('@') {
+            Some((kind, version)) => (kind, Some(version)),
+            None => (entry, None),
+        };
+        let mut chars = kind.bytes();
+        if !chars.next().is_some_and(|first| first.is_ascii_lowercase())
+            || !chars.all(|byte| {
+                byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_' || byte == b'-'
+            })
+        {
+            return Err(invalid(
+                "the kind name is a lowercase letter followed by lowercase letters, digits, `_` or `-`",
+            ));
+        }
+        let version_req = match version {
+            None => None,
+            Some(version) => Some(VersionReq::parse(version).map_err(|_| {
+                invalid("the version after `@` is an exact version (`1.2.3`) or a caret over one (`^1.2`)")
+            })?),
+        };
+        Ok(Self {
+            kind,
+            version,
+            version_req,
+        })
+    }
+}
+
+/// The kind name of a kind requirement entry: everything before `@`, or the
+/// whole entry. For an entry that does not parse, the result names no kind a
+/// node has; manifests are checked with [`validate_kind_requirements`] where
+/// they are read.
+pub fn kind_requirement_name(entry: &str) -> &str {
+    entry.split_once('@').map_or(entry, |(kind, _)| kind)
+}
+
+/// Check every entry of a `requires_kinds` or `uses_kinds` list.
+pub fn validate_kind_requirements<'a>(
+    entries: impl IntoIterator<Item = &'a String>,
+) -> Result<(), RequirementError> {
+    for entry in entries {
+        KindRequirement::parse(entry)?;
+    }
+    Ok(())
+}
+
 /// Why a requirement list is refused where a manifest is written or read.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum RequirementError {
@@ -163,6 +241,8 @@ pub enum RequirementError {
     Duplicate { name: String },
     #[error("{count} bundle requirements; at most {MAX_BUNDLE_REQUIREMENTS}")]
     TooMany { count: usize },
+    #[error("{KIND_REQUIREMENT_INVALID}: `{entry}`: {detail}")]
+    KindRequirementInvalid { entry: String, detail: String },
 }
 
 impl RequirementError {
@@ -174,6 +254,7 @@ impl RequirementError {
             Self::Unsorted { .. } => "requirements_unsorted",
             Self::Duplicate { .. } => "requirement_duplicate",
             Self::TooMany { .. } => "requirements_too_many",
+            Self::KindRequirementInvalid { .. } => KIND_REQUIREMENT_INVALID,
         }
     }
 }
@@ -217,6 +298,50 @@ pub fn validate_requirements(requirements: &[BundleRequirement]) -> Result<(), R
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_kind_requirement_is_a_name_or_a_name_and_a_version_requirement() {
+        let bare = KindRequirement::parse("tool").unwrap();
+        assert_eq!(
+            (bare.kind, bare.version, bare.version_req),
+            ("tool", None, None)
+        );
+
+        let caret = KindRequirement::parse("worker_execution@^1.7").unwrap();
+        assert_eq!(caret.kind, "worker_execution");
+        assert_eq!(caret.version, Some("^1.7"));
+        let req = caret.version_req.unwrap();
+        assert!(req.matches("1.7.0") && req.matches("1.9.3"));
+        assert!(!req.matches("1.6.9") && !req.matches("2.0.0"));
+
+        let exact = KindRequirement::parse("view@1.3.0").unwrap();
+        assert!(exact.version_req.unwrap().matches("1.3.0"));
+        assert!(!exact.version_req.unwrap().matches("1.3.1"));
+
+        for entry in [
+            "",
+            "Tool",
+            "1tool",
+            "to ol",
+            "tool@",
+            "tool@latest",
+            "tool@>=1.0",
+            "tool@^",
+            "tool@1.0@2",
+            "@1.0",
+            "tool@1.0.0.0",
+        ] {
+            let error = KindRequirement::parse(entry).unwrap_err();
+            assert_eq!(error.code(), KIND_REQUIREMENT_INVALID, "{entry:?}");
+            assert!(error.to_string().contains(&format!("`{entry}`")), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_kind_requirement_name_is_what_comes_before_the_at() {
+        assert_eq!(kind_requirement_name("tool"), "tool");
+        assert_eq!(kind_requirement_name("tool@^1.7"), "tool");
+    }
 
     #[test]
     fn a_comparable_version_has_one_written_form() {

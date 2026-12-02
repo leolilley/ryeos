@@ -1,10 +1,10 @@
-# ryeos:signed:2026-11-24T20:26:06Z:62f3a0dcaef640005db9698cbf8ae2b9d19ce7687dd1d86362457810ec2c4e7d:qZiq+tldGZaisfoF3Hqql3tAYdedOoZCn1e8Q5DQ5sBtDfdYjPHMGTaq0kXLC8riq1IGg67R/XyxXqRpgtyjCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-29T22:50:32Z:bdcf007af7c4ae0aa71d41aff1fd663609c8e4bc3a9369fd7adf7187218d6983:wxh1hK83e/hH/Wcpv7v6TfYomq6dn0QkSm2dHBesIo4n7OtHHengCP3+HVDwSg1DENg9pznpscRQVeDSxzrwDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: worker-executions
 name: start-candidate-evaluation
 kind: service
 endpoint: worker-executions.start-candidate-evaluation
 required_caps: ["ryeos.execute.service.worker-executions/start-candidate-evaluation"]
-schema: {chain_root_id: string, candidate_snapshot_hash: string, candidate_validation_hash: string, evaluator_item_ref: string, evaluator_parameters: object?, evaluator_ref_bindings: object?, integration: object?, launch_id: string}
+schema: {chain_root_id: string, candidate_snapshot_hash: string, candidate_validation_hash: string, evaluator_item_ref: string, evaluator_parameters: object?, evaluator_ref_bindings: object?, evaluator_base_config_ref: string?, integration: object?, launch_id: string}
 description: Launch an evaluator resolved from the exact immutable base against one exact retained candidate view without publication authority.
 disclosure:
   principal:
