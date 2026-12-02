@@ -1,9 +1,11 @@
-# ryeos:signed:2026-11-24T11:27:28Z:774d49b406d70fca85a5d87fef160e7104f6fb754da4f14dc685acd1586bbe20:IDoniZf4HjjsvV8PScQzzhpIIsttgpL//ux0V7Zema+h9Eabl3B/xa5MuJv83sDI7LD1AZhOOMW1WRWd/L+qCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:13Z:a06d4327d1124775ad001a76a1a52b6227bb80d061f68b2301c165c6ad4f9275:Syz1HwzdkSbsbOicqo6MJIKlomuM6JdEjmC0PBc2qWA7kQ0heb3Dsl18WYN8AsPMTHWVNlPkT+dSpw5Ivm1WDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: ryeos-ui/threads/list
 version: "1.0.0"
 description: Thread listing for RyeOS UI — returns recent threads with status, kind, item_ref, and timestamps.
 endpoint: ui.ryeos.threads.list
+class: owner_filtered
+issues_authority: false
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false

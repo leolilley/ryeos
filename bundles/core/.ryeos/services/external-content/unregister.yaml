@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-24T20:26:05Z:1cdd36fd5eb599d3cb5cd74be18d974d77f1bfb1c092884e068d35940dc36a6e:UiReQVO6K72bYaaohP55chPtiJepzHjvIqUpAge/fXO6eU1NOrdRGWDEfi8HkJdP5z8gtduhCOPztnqDAB2MBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:11Z:a6a9b3f0285669c89cf1db5e9c5b09ed692548c3b3ee7358b483a36d3dd6396b:n4LrRDyfObS36yIEbA/5AMSuNNkJA+Wfl4nqPCfSCX8DEa30EY2yEtaeVpGvkRA1Rq1c9PEfcvARisB2M42TAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.unregister
+class: operator_only
+issues_authority: false
 required_caps: ["ryeos.execute.service.external-content/unregister"]
 schema:
   file_sha256: string
