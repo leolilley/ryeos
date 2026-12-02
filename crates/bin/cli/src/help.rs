@@ -1,10 +1,13 @@
 //! CLI help — static lifecycle section + dynamic command discovery.
 //!
 //! `ryeos help` prints lifecycle commands (always available) and lists the
-//! rest from the signed bundles installed beside the CLI binary. No daemon,
-//! app root or node identity is involved.
+//! rest from the signed bundles installed beside the CLI binary. Node
+//! features (verified snapshot, effective item metadata, the descriptor
+//! cache) run only when a node app root is explicitly selected; help never
+//! resolves a default app root.
 
 use std::collections::BTreeMap;
+use std::fs;
 use std::path::Path;
 
 use crate::error::CliError;
@@ -14,6 +17,28 @@ use ryeos_runtime::CommandAvailability;
 use serde_json::Value;
 
 use crate::node_descriptors::LoadedCommandDescriptor;
+
+const HELP_CACHE_SCHEMA: &str = "ryeos/help-descriptor-cache/v1";
+const HELP_CACHE_MAX_BYTES: u64 = 2 * 1024 * 1024;
+const HELP_CACHE_MAX_ROWS: usize = 10_000;
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CachedHelpRow {
+    pub tokens: String,
+    pub description: String,
+    #[serde(default)]
+    pub aliases: Vec<String>,
+    pub category: String,
+}
+
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HelpDescriptorCache {
+    schema: String,
+    registration_identity: String,
+    rows: Vec<CachedHelpRow>,
+}
 
 #[derive(Debug, Clone)]
 pub(crate) struct DescriptorHelpRow {
@@ -40,7 +65,14 @@ pub(crate) struct ResolvedCommandHelp {
 ///
 /// This path intentionally has no app/project arguments: it cannot construct
 /// an effective-item engine or resolve an execution target.
-pub(crate) fn descriptor_rows(commands: &[ryeos_runtime::CommandDef]) -> Vec<DescriptorHelpRow> {
+pub(crate) fn descriptor_rows(snapshot: &NodeConfigSnapshot) -> Vec<DescriptorHelpRow> {
+    descriptor_rows_from_commands(&snapshot.commands)
+}
+
+/// [`descriptor_rows`] for a bare command list, such as an install's.
+pub(crate) fn descriptor_rows_from_commands(
+    commands: &[ryeos_runtime::CommandDef],
+) -> Vec<DescriptorHelpRow> {
     let mut rows = commands
         .iter()
         .filter(|command| !(command.tokens.len() == 1 && command.tokens[0].len() <= 1))
@@ -87,6 +119,155 @@ pub(crate) fn descriptor_rows(commands: &[ryeos_runtime::CommandDef]) -> Vec<Des
     rows
 }
 
+pub(crate) fn read_cached_descriptor_rows(app_root: &Path) -> Vec<CachedHelpRow> {
+    let path = help_cache_path(app_root);
+    let metadata = match fs::symlink_metadata(&path) {
+        Ok(metadata)
+            if metadata.file_type().is_file()
+                && !metadata.file_type().is_symlink()
+                && metadata.len() <= HELP_CACHE_MAX_BYTES =>
+        {
+            metadata
+        }
+        _ => return Vec::new(),
+    };
+    if metadata.len() == 0 {
+        return Vec::new();
+    }
+    let source = match lillux::read_regular_file_bounded_no_follow(&path, HELP_CACHE_MAX_BYTES)
+        .and_then(|bytes| String::from_utf8(bytes).map_err(anyhow::Error::from))
+    {
+        Ok(source) => source,
+        Err(_) => return Vec::new(),
+    };
+    let cache: HelpDescriptorCache = match serde_json::from_str(&source) {
+        Ok(cache) => cache,
+        Err(_) => return Vec::new(),
+    };
+    if cache.schema != HELP_CACHE_SCHEMA
+        || cache.registration_identity.len() != 64
+        || !cache
+            .registration_identity
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'))
+        || cache.rows.len() > HELP_CACHE_MAX_ROWS
+    {
+        return Vec::new();
+    }
+    cache
+        .rows
+        .into_iter()
+        .filter(|row| {
+            valid_cache_field(&row.tokens)
+                && valid_cache_field(&row.description)
+                && valid_cache_field(&row.category)
+                && row.aliases.len() <= 64
+                && row.aliases.iter().all(|alias| valid_cache_field(alias))
+        })
+        .collect()
+}
+
+pub(crate) fn write_verified_descriptor_cache(
+    app_root: &Path,
+    snapshot: &NodeConfigSnapshot,
+    rows: &[DescriptorHelpRow],
+) -> anyhow::Result<()> {
+    let cache = HelpDescriptorCache {
+        schema: HELP_CACHE_SCHEMA.to_string(),
+        registration_identity: verified_registration_identity(snapshot)?,
+        rows: rows
+            .iter()
+            .map(|row| CachedHelpRow {
+                tokens: row.tokens.clone(),
+                description: row.description.clone(),
+                aliases: row.aliases.clone(),
+                category: row.category.clone(),
+            })
+            .collect(),
+    };
+    let bytes = serde_json::to_vec(&cache)?;
+    if bytes.len() as u64 > HELP_CACHE_MAX_BYTES {
+        anyhow::bail!("verified help descriptor cache exceeds size limit");
+    }
+    lillux::atomic_write(&help_cache_path(app_root), &bytes)
+        .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+    Ok(())
+}
+
+fn help_cache_path(app_root: &Path) -> std::path::PathBuf {
+    app_root
+        .join(ryeos_engine::AI_DIR)
+        .join("state")
+        .join("cache")
+        .join("cli")
+        .join("help-descriptors-v1.json")
+}
+
+fn verified_registration_identity(snapshot: &NodeConfigSnapshot) -> anyhow::Result<String> {
+    let mut identity = Vec::new();
+    for bundle in &snapshot.bundles {
+        identity.extend_from_slice(bundle.name.as_bytes());
+        identity.push(0);
+        identity.extend_from_slice(&fs::read(&bundle.source_file).map_err(|error| {
+            anyhow::anyhow!(
+                "read verified registration {}: {error}",
+                bundle.source_file.display()
+            )
+        })?);
+        identity.push(0xff);
+    }
+    identity.extend_from_slice(&serde_json::to_vec(&snapshot.commands)?);
+    Ok(lillux::cas::sha256_hex(&identity))
+}
+
+fn valid_cache_field(value: &str) -> bool {
+    value.len() <= 16 * 1024
+        && !value
+            .chars()
+            .any(|value| value.is_control() && !matches!(value, '\n' | '\t'))
+}
+
+/// Resolve effective metadata for one selected descriptor. Callers are
+/// expected to run this off the terminal event task.
+pub(crate) fn resolve_selected_command_help(
+    descriptor: &LoadedCommandDescriptor,
+    snapshot: &NodeConfigSnapshot,
+    app_root: &Path,
+    project_path: &str,
+) -> Result<ResolvedCommandHelp, String> {
+    let Some(execute_ref) = descriptor.execute_ref() else {
+        return Ok(ResolvedCommandHelp::default());
+    };
+    let bundle_roots = crate::effective_metadata::snapshot_bundle_roots(snapshot);
+    let project_root = (project_path != ".").then(|| Path::new(project_path));
+    let engine = crate::effective_metadata::build_effective_item_engine(
+        app_root,
+        project_root,
+        &bundle_roots,
+    )
+    .map_err(|error| format!("{error:#}"))?;
+    let value = crate::effective_metadata::resolve_effective_composed_value(
+        app_root,
+        &engine,
+        execute_ref,
+        project_root,
+    )
+    .map_err(|error| format!("{error:#}"))?
+    .ok_or_else(|| format!("effective target '{execute_ref}' was not found"))?;
+    let metadata = ItemHelpMetadata::from_composed(&value);
+    let is_offline = command_is_offline_capable(
+        command_availability(descriptor),
+        metadata.is_offline_dispatch(),
+    );
+    Ok(ResolvedCommandHelp {
+        description: metadata.description,
+        required_caps: metadata.required_caps,
+        schema: metadata.schema,
+        availability: metadata.availability,
+        is_offline,
+    })
+}
+
 /// Immediate shell-native reference used by `ryeos --help` and `ryeos -h`.
 /// It deliberately avoids loading installed node state.
 pub fn print_quick_help(console: &crate::tty::Console) -> std::io::Result<()> {
@@ -117,17 +298,35 @@ pub fn print_quick_help(console: &crate::tty::Console) -> std::io::Result<()> {
     console.document(&document)
 }
 
-/// Print top-level help. Static lifecycle help always renders; bundle
-/// commands come from the install's verified command list, or a one-line note
-/// says they are listed once the CLI is installed.
+/// A node the operator selected explicitly (`--app-root`, or a readable
+/// `RYEOS_APP_ROOT`). Node-backed help features run only for one.
+#[derive(Debug, Clone, Copy)]
+pub struct SelectedNode<'a> {
+    pub app_root: &'a Path,
+    pub project_path: &'a str,
+}
+
+/// Print top-level help. Static lifecycle help always renders. Bundle
+/// commands come from the selected node's verified config when one is
+/// selected and verifies (a failure is shown as a warning); otherwise from the
+/// install's verified command list, with a one-line note when no install
+/// exists.
 pub fn print_help(
     console: &crate::tty::Console,
     help: &crate::help_source::HelpCommands,
+    node: Option<SelectedNode<'_>>,
 ) -> std::io::Result<()> {
-    console.document(&build_top_level_help(help))
+    let (document, warning) = build_top_level_help(help, node);
+    if let Some(warning) = warning {
+        console.warning(&warning)?;
+    }
+    console.document(&document)
 }
 
-fn build_top_level_help(help: &crate::help_source::HelpCommands) -> crate::tty::Document {
+fn build_top_level_help(
+    help: &crate::help_source::HelpCommands,
+    node: Option<SelectedNode<'_>>,
+) -> (crate::tty::Document, Option<crate::tty::Diagnostic>) {
     let mut document = crate::tty::Document::titled("CLI FOR RYEOS");
     let mut usage = crate::tty::Section::named("usage");
     usage.rows.push(crate::tty::Row::text(
@@ -182,8 +381,30 @@ fn build_top_level_help(help: &crate::help_source::HelpCommands) -> crate::tty::
             ),
     );
 
-    // ── Bundle commands from the installed share directory ──
-    let discovered = help_rows(&help.commands);
+    // ── Bundle commands: the selected node when there is one, else the install ──
+    let mut warning = None;
+    let node_rows = node.and_then(|node| {
+        match crate::node_descriptors::load_verified_snapshot(node.app_root) {
+            Ok(snapshot) => Some(
+                command_rows(&snapshot, node.app_root, ".")
+                    .into_iter()
+                    .map(|row| ListedCommand {
+                        tokens: row.tokens,
+                        description: row.description,
+                        is_offline: Some(row.is_offline),
+                    })
+                    .collect::<Vec<_>>(),
+            ),
+            Err(err) => {
+                warning = Some(crate::tty::Diagnostic::warning(format!(
+                    "installed node config failed verification: {err:#}"
+                )));
+                None
+            }
+        }
+    });
+    let from_node = node_rows.is_some();
+    let discovered = node_rows.unwrap_or_else(|| help_rows(&help.commands));
 
     if !discovered.is_empty() {
         let mut offline_cmds: Vec<(&str, &str)> = Vec::new();
@@ -232,7 +453,7 @@ fn build_top_level_help(help: &crate::help_source::HelpCommands) -> crate::tty::
         }
     }
 
-    if help.source == crate::help_source::HelpSource::BuiltinOnly {
+    if !from_node && help.source == crate::help_source::HelpSource::BuiltinOnly {
         document
             .hints
             .push(crate::tty::Hint::new(crate::help_source::NO_INSTALL_NOTE));
@@ -243,7 +464,7 @@ fn build_top_level_help(help: &crate::help_source::HelpCommands) -> crate::tty::
     document.hints.push(crate::tty::Hint::new(
         "Set `RYEOS_TTY=always` or `RYEOS_TTY=never` to override terminal presentation detection.",
     ));
-    document
+    (document, warning)
 }
 
 /// One listed command. `is_offline` is `None` when the descriptor leaves the
@@ -348,15 +569,17 @@ pub fn print_command_help(
     console: &crate::tty::Console,
     command_tokens: &[String],
     help: &crate::help_source::HelpCommands,
+    node: Option<SelectedNode<'_>>,
 ) -> Result<(), CliError> {
-    let document = build_command_help(command_tokens, help);
+    let document = build_command_help(command_tokens, help, node);
     console.document(&document)?;
     Ok(())
 }
 
-fn build_command_help(
+pub(crate) fn build_command_help(
     command_tokens: &[String],
     help: &crate::help_source::HelpCommands,
+    node: Option<SelectedNode<'_>>,
 ) -> crate::tty::Document {
     let is_lifecycle = crate::lifecycle_commands::local_command_descriptors()
         .iter()
@@ -371,7 +594,17 @@ fn build_command_help(
     if is_lifecycle {
         return build_lifecycle_command_help(command_tokens);
     }
-    if let Some(document) = build_installed_command_help(command_tokens, &help.commands) {
+    if let Some(node) = node
+        && let Ok(snapshot) = crate::node_descriptors::load_verified_snapshot(node.app_root)
+        && let Some(document) = build_installed_command_help(
+            command_tokens,
+            &snapshot.commands,
+            Some((node, &snapshot)),
+        )
+    {
+        return document;
+    }
+    if let Some(document) = build_installed_command_help(command_tokens, &help.commands, None) {
         return document;
     }
     let mut document = build_lifecycle_command_help(command_tokens);
@@ -511,12 +744,25 @@ fn command_dispatch_mode(
 fn build_installed_command_help(
     command_tokens: &[String],
     commands: &[ryeos_runtime::CommandDef],
+    node: Option<(SelectedNode<'_>, &NodeConfigSnapshot)>,
 ) -> Option<crate::tty::Document> {
     let command_descriptor = crate::node_descriptors::command_descriptors(commands)
         .into_iter()
         .find(|command| command.tokens == command_tokens)?;
     let execute_ref = command_descriptor.execute_ref();
-    let item: Option<ItemHelpMetadata> = None;
+    let item = node.and_then(|(node, snapshot)| {
+        let bundle_roots = crate::effective_metadata::snapshot_bundle_roots(snapshot);
+        let project_root = (node.project_path != ".").then(|| Path::new(node.project_path));
+        let engine = crate::effective_metadata::build_effective_item_engine(
+            node.app_root,
+            project_root,
+            &bundle_roots,
+        )
+        .ok()?;
+        execute_ref.and_then(|execute| {
+            resolve_effective_help(node.app_root, &engine, execute, node.project_path)
+        })
+    });
 
     let command = command_descriptor.tokens.join(" ");
     let description = item

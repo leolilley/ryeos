@@ -43,11 +43,32 @@ pub struct Cli {
 
 /// Handle every help form. Returns `None` when the invocation is not help.
 ///
-/// Help never resolves an app root, a project or a node identity: its command
-/// list comes from the install beside the binary (or the built-in verbs).
+/// Help never resolves the default app root. Its command list comes from the
+/// install beside the binary (or the built-in verbs); node-backed features
+/// run only when a node is explicitly selected (`--app-root`, or a readable
+/// `RYEOS_APP_ROOT`).
 async fn run_help(cli: &Cli, console: &crate::tty::Console) -> Option<Result<(), CliError>> {
-    if let Some(help_idx) = cli.rest.iter().position(|t| t == "--help" || t == "-h") {
-        let command_tokens = &cli.rest[..help_idx];
+    let is_help = cli.rest.iter().any(|t| t == "--help" || t == "-h")
+        || cli.rest == ["commands"]
+        || cli.rest.first().is_some_and(|token| token == "help");
+    if !is_help {
+        return None;
+    }
+    let app_root = crate::help_source::explicit_app_root(&cli.rest);
+    let project_path = cli
+        .project
+        .as_ref()
+        .and_then(|path| path.to_str())
+        .unwrap_or(".");
+    let node = app_root
+        .as_deref()
+        .map(|app_root| crate::help::SelectedNode {
+            app_root,
+            project_path,
+        });
+    let rest = crate::help_source::without_app_root_flag(&cli.rest);
+    if let Some(help_idx) = rest.iter().position(|t| t == "--help" || t == "-h") {
+        let command_tokens = &rest[..help_idx];
         return Some(if command_tokens.is_empty() {
             crate::help::print_quick_help(console).map_err(CliError::from)
         } else {
@@ -55,23 +76,24 @@ async fn run_help(cli: &Cli, console: &crate::tty::Console) -> Option<Result<(),
                 console,
                 command_tokens,
                 &crate::help_source::load_help_commands(),
+                node,
             )
         });
     }
 
-    if cli.rest == ["commands"] {
+    if rest == ["commands"] {
         return Some(
-            crate::help::print_help(console, &crate::help_source::load_help_commands())
+            crate::help::print_help(console, &crate::help_source::load_help_commands(), node)
                 .map_err(CliError::from),
         );
     }
 
     // Explicit `ryeos help` is the bounded interactive command browser. Its
     // plain and redirected forms preserve deterministic one-shot output.
-    if cli.rest.first().is_some_and(|token| token == "help") {
-        let force_plain = cli.rest.iter().any(|token| token == "--plain");
-        let exhaustive = cli.rest.iter().any(|token| token == "--all");
-        let help_tokens = cli.rest[1..]
+    if rest.first().is_some_and(|token| token == "help") {
+        let force_plain = rest.iter().any(|token| token == "--plain");
+        let exhaustive = rest.iter().any(|token| token == "--all");
+        let help_tokens = rest[1..]
             .iter()
             .filter(|token| !matches!(token.as_str(), "--plain" | "--all"))
             .cloned()
@@ -91,15 +113,17 @@ async fn run_help(cli: &Cli, console: &crate::tty::Console) -> Option<Result<(),
                 crate::tty::help_flow::run(
                     console,
                     &help,
+                    node.map(|node| node.app_root),
+                    project_path,
                     (!help_tokens.is_empty()).then_some(help_tokens.as_slice()),
                 )
                 .await,
             );
         }
         return Some(if help_tokens.is_empty() {
-            crate::help::print_help(console, &help).map_err(CliError::from)
+            crate::help::print_help(console, &help, node).map_err(CliError::from)
         } else {
-            crate::help::print_command_help(console, &help_tokens, &help)
+            crate::help::print_command_help(console, &help_tokens, &help, node)
         });
     }
     None
@@ -169,7 +193,16 @@ pub async fn run(cli: Cli, console: &crate::tty::Console) -> Result<(), CliError
 
     // 4. No command = help
     if cli.rest.is_empty() {
-        crate::help::print_help(console, &crate::help_source::load_help_commands())?;
+        crate::help::print_help(
+            console,
+            &crate::help_source::load_help_commands(),
+            crate::help_source::explicit_app_root(&cli.rest)
+                .as_deref()
+                .map(|app_root| crate::help::SelectedNode {
+                    app_root,
+                    project_path: body_project_path.as_deref().unwrap_or("."),
+                }),
+        )?;
         return Ok(());
     }
 

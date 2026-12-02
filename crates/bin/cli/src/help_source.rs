@@ -51,6 +51,46 @@ impl HelpCommands {
 /// Line shown when no install supplies bundle commands.
 pub const NO_INSTALL_NOTE: &str = "Bundle commands are listed when the CLI is installed.";
 
+/// The node help is explicitly pointed at, if any: the value of `--app-root`
+/// in `args`, else `RYEOS_APP_ROOT` when set and its directory is readable.
+/// Help never falls back to the default data directory, so with neither it
+/// has no node and node-backed features stay off.
+pub fn explicit_app_root(args: &[String]) -> Option<PathBuf> {
+    explicit_app_root_from(args, std::env::var_os("RYEOS_APP_ROOT"))
+}
+
+/// [`explicit_app_root`] with the environment value passed in.
+pub fn explicit_app_root_from(
+    args: &[String],
+    env_value: Option<std::ffi::OsString>,
+) -> Option<PathBuf> {
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        if arg == "--app-root" {
+            return iter.next().map(PathBuf::from);
+        }
+        if let Some(value) = arg.strip_prefix("--app-root=") {
+            return Some(PathBuf::from(value));
+        }
+    }
+    let path = PathBuf::from(env_value.filter(|value| !value.is_empty())?);
+    std::fs::read_dir(&path).ok().map(|_| path)
+}
+
+/// `args` without any `--app-root <dir>` / `--app-root=<dir>` selection.
+pub fn without_app_root_flag(args: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        if arg == "--app-root" {
+            iter.next();
+        } else if !arg.starts_with("--app-root=") {
+            out.push(arg.clone());
+        }
+    }
+    out
+}
+
 /// The share directory of the install a binary at `executable` belongs to:
 /// `<dir of executable>/../share/ryeos`.
 pub fn share_dir_for_executable(executable: &Path) -> Option<PathBuf> {
@@ -228,6 +268,29 @@ mod tests {
         assert_eq!(
             share_dir_for_executable(Path::new("/opt/p/bin/ryeos")),
             Some(PathBuf::from("/opt/p/bin/../share/ryeos"))
+        );
+    }
+
+    #[test]
+    fn app_root_flag_wins_and_env_must_be_readable() {
+        let args = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(
+            explicit_app_root_from(&args(&["help", "--app-root", "/x"]), None),
+            Some(PathBuf::from("/x"))
+        );
+        assert_eq!(
+            explicit_app_root_from(&args(&["help"]), Some(dir.path().into())),
+            Some(dir.path().to_path_buf())
+        );
+        assert_eq!(
+            explicit_app_root_from(&args(&["help"]), Some(dir.path().join("absent").into())),
+            None
+        );
+        assert_eq!(explicit_app_root_from(&args(&["help"]), None), None);
+        assert_eq!(
+            without_app_root_flag(&args(&["help", "--app-root", "/x", "init"])),
+            args(&["help", "init"])
         );
     }
 

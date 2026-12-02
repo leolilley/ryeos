@@ -9,18 +9,20 @@ fn ryeos_binary() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_ryeos"))
 }
 
-/// Run `ryeos <args>` with a hostile app root and an empty HOME.
-fn run_help(binary: &Path, home: &Path, app_root: &Path, args: &[&str]) -> Output {
-    Command::new(binary)
+/// Run `ryeos <args>` with an empty HOME and, optionally, `RYEOS_APP_ROOT`.
+fn run_help(binary: &Path, home: &Path, app_root: Option<&Path>, args: &[&str]) -> Output {
+    let mut command = Command::new(binary);
+    command
         .args(args)
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
         .env("HOME", home)
-        .env("RYEOS_APP_ROOT", app_root)
         .env("RYEOS_TTY", "never")
-        .current_dir(home)
-        .output()
-        .expect("run ryeos")
+        .current_dir(home);
+    if let Some(app_root) = app_root {
+        command.env("RYEOS_APP_ROOT", app_root);
+    }
+    command.output().expect("run ryeos")
 }
 
 struct Sandbox {
@@ -76,7 +78,12 @@ fn help_without_an_install_lists_built_ins_and_a_note() {
         &["help", "--all"][..],
         &["help", "authorize-key"][..],
     ] {
-        let output = run_help(&ryeos_binary(), &sandbox.home, &sandbox.unreadable, args);
+        let output = run_help(
+            &ryeos_binary(),
+            &sandbox.home,
+            Some(&sandbox.unreadable),
+            args,
+        );
         assert_clean(&sandbox, &output);
         let stdout = text(&output.stdout);
         assert!(
@@ -84,13 +91,18 @@ fn help_without_an_install_lists_built_ins_and_a_note() {
             "{args:?}: {stdout}"
         );
     }
-    let output = run_help(
-        &ryeos_binary(),
-        &sandbox.home,
-        &sandbox.unreadable,
-        &["help"],
-    );
+    let output = run_help(&ryeos_binary(), &sandbox.home, None, &["help"]);
     assert!(text(&output.stdout).contains("node status"));
+}
+
+#[test]
+fn help_with_no_node_selected_leaves_home_empty() {
+    let sandbox = sandbox();
+    for args in [&["help"][..], &["help", "authorize-key"][..]] {
+        let output = run_help(&ryeos_binary(), &sandbox.home, None, args);
+        assert_clean(&sandbox, &output);
+        assert!(text(&output.stdout).contains("RYEOS"), "{args:?}");
+    }
 }
 
 const COMMAND_BODY: &str = "tokens:\n- authorize-key\ndescription: Authorize a key for the node\ndispatch:\n  kind: execute_ref\n  execute: service:identity/authorize-key\n";
@@ -147,7 +159,12 @@ fn help_reads_the_install_beside_the_binary_and_skips_unverified_items() {
         ),
     );
 
-    let output = run_help(&installed, &sandbox.home, &sandbox.unreadable, &["help"]);
+    let output = run_help(
+        &installed,
+        &sandbox.home,
+        Some(&sandbox.unreadable),
+        &["help"],
+    );
     assert_clean(&sandbox, &output);
     let stdout = text(&output.stdout);
     assert!(stdout.contains("authorize-key"), "{stdout}");
@@ -160,7 +177,7 @@ fn help_reads_the_install_beside_the_binary_and_skips_unverified_items() {
     let output = run_help(
         &installed,
         &sandbox.home,
-        &sandbox.unreadable,
+        Some(&sandbox.unreadable),
         &["help", "authorize-key"],
     );
     assert_clean(&sandbox, &output);

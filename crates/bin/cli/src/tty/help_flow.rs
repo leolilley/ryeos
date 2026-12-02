@@ -1,6 +1,8 @@
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use ryeos_app::node_config::NodeConfigSnapshot;
 use ryeos_runtime::{
     CommandArgumentArity, CommandArgumentKind, CommandAvailability, CommandProjectResolution,
 };
@@ -11,7 +13,7 @@ use super::interaction::{
 };
 use super::{Console, Tone, theme};
 use crate::error::CliError;
-use crate::help::{DescriptorHelpRow, ResolvedCommandHelp};
+use crate::help::{CachedHelpRow, DescriptorHelpRow, ResolvedCommandHelp};
 
 const MINIMUM_WIDTH: u16 = 40;
 const MINIMUM_HEIGHT: u16 = 12;
@@ -26,6 +28,7 @@ enum HelpEntry {
         description: String,
         category: String,
     },
+    Cached(CachedHelpRow),
     Installed(Box<DescriptorHelpRow>),
 }
 
@@ -33,6 +36,7 @@ impl HelpEntry {
     fn tokens(&self) -> &str {
         match self {
             Self::Local { tokens, .. } => tokens,
+            Self::Cached(row) => &row.tokens,
             Self::Installed(row) => &row.tokens,
         }
     }
@@ -40,6 +44,7 @@ impl HelpEntry {
     fn description(&self) -> &str {
         match self {
             Self::Local { description, .. } => description,
+            Self::Cached(row) => &row.description,
             Self::Installed(row) => &row.description,
         }
     }
@@ -51,6 +56,13 @@ impl HelpEntry {
                 description,
                 category,
             } => format!("{tokens} {description} {category}"),
+            Self::Cached(row) => format!(
+                "{} {} {} {}",
+                row.tokens,
+                row.aliases.join(" "),
+                row.description,
+                row.category
+            ),
             Self::Installed(row) => format!(
                 "{} {} {} {}",
                 row.tokens,
@@ -64,9 +76,17 @@ impl HelpEntry {
     fn matches_tokens(&self, tokens: &str) -> bool {
         self.tokens() == tokens
             || matches!(self,
+                Self::Cached(row) if row.aliases.iter().any(|alias| alias == tokens)
+            )
+            || matches!(self,
                 Self::Installed(row) if row.aliases.iter().any(|alias| alias == tokens)
             )
     }
+}
+
+struct Discovery {
+    snapshot: NodeConfigSnapshot,
+    entries: Vec<HelpEntry>,
 }
 
 struct DetailState {
@@ -77,6 +97,9 @@ struct DetailState {
 }
 
 struct DetailContext<'a> {
+    snapshot: &'a Option<NodeConfigSnapshot>,
+    app_root: Option<&'a Path>,
+    project_path: &'a str,
     width: u16,
     height: u16,
     resolution_cache: &'a HashMap<String, ResolutionResult>,
@@ -112,30 +135,48 @@ pub(crate) fn supported_geometry() -> bool {
 pub(crate) async fn run(
     console: &Console,
     help: &crate::help_source::HelpCommands,
+    app_root: Option<&Path>,
+    project_path: &str,
     initial_tokens: Option<&[String]>,
 ) -> Result<(), CliError> {
     let initial_target = initial_tokens.map(|tokens| tokens.join(" "));
+    // Node features (cache, discovery, status, effective metadata) run only
+    // for an explicitly selected node; otherwise the install's list is used.
     let mut entries = local_entries();
-    entries.extend(
-        crate::help::descriptor_rows(&help.commands)
-            .into_iter()
-            .map(|row| HelpEntry::Installed(Box::new(row))),
-    );
+    match app_root {
+        Some(app_root) => entries.extend(
+            crate::help::read_cached_descriptor_rows(app_root)
+                .into_iter()
+                .map(HelpEntry::Cached),
+        ),
+        None => entries.extend(
+            crate::help::descriptor_rows_from_commands(&help.commands)
+                .into_iter()
+                .map(|row| HelpEntry::Installed(Box::new(row))),
+        ),
+    }
     let (mut width, mut height) = terminal_geometry(console);
     let mut list = ListState::new(to_list_items(entries), list_rows(height));
     let mut filter = TextInput::new(120);
     let mut filtering = false;
     let mut legend = false;
-    let node_status = match &help.source {
-        crate::help_source::HelpSource::Installed(_) => "installed commands",
-        crate::help_source::HelpSource::BuiltinOnly => "built-in commands only",
+    let mut node_status = match (app_root, &help.source) {
+        (Some(_), _) => "checking".to_string(),
+        (None, crate::help_source::HelpSource::Installed(_)) => "no node selected".to_string(),
+        (None, crate::help_source::HelpSource::BuiltinOnly) => {
+            "no node selected; built-in commands only".to_string()
+        }
     };
-    let mut verification_status = match &help.source {
-        crate::help_source::HelpSource::Installed(_) => "verified command surface".to_string(),
-        crate::help_source::HelpSource::BuiltinOnly => {
+    let mut verification_status = match (app_root, &help.source) {
+        (Some(_), _) => "verifying commands".to_string(),
+        (None, crate::help_source::HelpSource::Installed(_)) => {
+            "verified installed commands".to_string()
+        }
+        (None, crate::help_source::HelpSource::BuiltinOnly) => {
             crate::help_source::NO_INSTALL_NOTE.to_string()
         }
     };
+    let mut snapshot = None;
     let mut view = View::Index;
     let mut detail = None;
     let mut resolution_cache = HashMap::<String, ResolutionResult>::new();
@@ -143,6 +184,29 @@ pub(crate) async fn run(
     let mut guard = TerminalGuard::enter()?;
     let mut frame = Frame::stdout();
 
+    let mut discovery_task = app_root.map(|app_root| {
+        let discovery_root = app_root.to_path_buf();
+        tokio::task::spawn_blocking(move || {
+            let snapshot = crate::node_descriptors::load_verified_snapshot(&discovery_root)?;
+            let descriptor_rows = crate::help::descriptor_rows(&snapshot);
+            if let Err(error) = crate::help::write_verified_descriptor_cache(
+                &discovery_root,
+                &snapshot,
+                &descriptor_rows,
+            ) {
+                tracing::debug!(error = %error, "could not refresh help descriptor cache");
+            }
+            let entries = descriptor_rows
+                .into_iter()
+                .map(|row| HelpEntry::Installed(Box::new(row)))
+                .collect();
+            Ok::<_, anyhow::Error>(Discovery { snapshot, entries })
+        })
+    });
+    let mut status_task = app_root.map(|app_root| {
+        let status_root = app_root.to_path_buf();
+        tokio::spawn(async move { super::lifecycle_summary(status_root).await.status })
+    });
     let mut resolution_task = None;
 
     if let Some(target) = initial_target.as_deref()
@@ -153,6 +217,9 @@ pub(crate) async fn run(
         open_detail(
             entry,
             &DetailContext {
+                snapshot: &snapshot,
+                app_root,
+                project_path,
                 width,
                 height,
                 resolution_cache: &resolution_cache,
@@ -176,7 +243,7 @@ pub(crate) async fn run(
                         filter: &filter,
                         filtering,
                         legend,
-                        node_status,
+                        node_status: &node_status,
                         verification_status: &verification_status,
                         detail: detail.as_ref(),
                         width,
@@ -187,6 +254,93 @@ pub(crate) async fn run(
             let event = events.next().await?;
             if matches!(event, Event::Tick) {
                 dirty = false;
+            if discovery_task
+                .as_ref()
+                .is_some_and(tokio::task::JoinHandle::is_finished)
+            {
+                dirty = true;
+                let outcome = discovery_task.take().expect("finished task present").await;
+                match outcome {
+                    Ok(Ok(discovery)) => {
+                        verification_status = "verified command surface".to_string();
+                        snapshot = Some(discovery.snapshot);
+                        let mut entries = local_entries();
+                        entries.extend(discovery.entries);
+                        list.replace_items(to_list_items(entries));
+                        let target = detail
+                            .as_ref()
+                            .filter(|detail| matches!(&detail.entry, HelpEntry::Cached(_)))
+                            .map(|detail| detail.entry.tokens().to_string())
+                            .or_else(|| (view == View::Index).then(|| initial_target.clone()).flatten());
+                        if let Some(target) = target {
+                            if let Some(entry) = list
+                                .find(|item| {
+                                    matches!(&item.value, HelpEntry::Installed(_))
+                                        && item.value.matches_tokens(&target)
+                                })
+                                .map(|item| item.value.clone())
+                            {
+                                open_detail(
+                                    entry,
+                                    &DetailContext {
+                                        snapshot: &snapshot,
+                                        app_root,
+                                        project_path,
+                                        width,
+                                        height,
+                                        resolution_cache: &resolution_cache,
+                                    },
+                                    &mut detail,
+                                    &mut resolution_task,
+                                );
+                                view = View::Detail;
+                            } else if detail
+                                .as_ref()
+                                .is_some_and(|detail| matches!(&detail.entry, HelpEntry::Cached(_)))
+                            {
+                                if let Some(task) = resolution_task.take() {
+                                    task.abort();
+                                }
+                                detail = None;
+                                view = View::Index;
+                                verification_status =
+                                    "verified command surface; cached command is no longer installed"
+                                        .to_string();
+                            }
+                        }
+                    }
+                    Ok(Err(error)) => {
+                        verification_status = format!("descriptor warning: {error:#}");
+                        discard_unverified_cache(
+                            &mut list,
+                            &filter,
+                            &mut view,
+                            &mut detail,
+                            &mut resolution_task,
+                        );
+                    }
+                    Err(error) => {
+                        verification_status = format!("descriptor task failed: {error}");
+                        discard_unverified_cache(
+                            &mut list,
+                            &filter,
+                            &mut view,
+                            &mut detail,
+                            &mut resolution_task,
+                        );
+                    }
+                }
+            }
+            if status_task
+                .as_ref()
+                .is_some_and(tokio::task::JoinHandle::is_finished)
+            {
+                dirty = true;
+                node_status = match status_task.take().expect("finished task present").await {
+                    Ok(status) => status,
+                    Err(error) => format!("status error: {error}"),
+                };
+            }
             if resolution_task
                 .as_ref()
                 .is_some_and(tokio::task::JoinHandle::is_finished)
@@ -253,6 +407,9 @@ pub(crate) async fn run(
                     open_detail(
                         entry,
                         &DetailContext {
+                            snapshot: &snapshot,
+                            app_root,
+                            project_path,
                             width,
                             height,
                             resolution_cache: &resolution_cache,
@@ -299,12 +456,40 @@ pub(crate) async fn run(
     }
     .await;
 
+    if let Some(task) = discovery_task {
+        task.abort();
+    }
+    if let Some(task) = status_task {
+        task.abort();
+    }
     if let Some(task) = resolution_task {
         task.abort();
     }
     let clear_result = frame.clear().map_err(CliError::from);
     let restore_result = guard.restore().map_err(CliError::from);
     interaction_result.and(clear_result).and(restore_result)
+}
+
+fn discard_unverified_cache(
+    list: &mut ListState<HelpEntry>,
+    filter: &TextInput,
+    view: &mut View,
+    detail: &mut Option<DetailState>,
+    resolution_task: &mut Option<ResolutionTask>,
+) {
+    let filter_value = filter.value().to_string();
+    list.replace_items(to_list_items(local_entries()));
+    list.set_filter(&filter_value);
+    if detail
+        .as_ref()
+        .is_some_and(|detail| matches!(&detail.entry, HelpEntry::Cached(_)))
+    {
+        if let Some(task) = resolution_task.take() {
+            task.abort();
+        }
+        *detail = None;
+        *view = View::Index;
+    }
 }
 
 fn handle_index_key(
@@ -431,6 +616,28 @@ fn open_detail(
         usize::from(context.width).saturating_sub(4).max(1),
         pager_rows(context.height),
     );
+    if !context.resolution_cache.contains_key(entry.tokens())
+        && let (HelpEntry::Installed(row), Some(snapshot), Some(app_root)) =
+            (&entry, context.snapshot, context.app_root)
+        && row.descriptor.execute_ref().is_some()
+    {
+        let descriptor = row.descriptor.clone();
+        let snapshot = snapshot.clone();
+        let app_root = PathBuf::from(app_root);
+        let project_path = context.project_path.to_string();
+        let tokens = entry.tokens().to_string();
+        *resolution_task = Some(tokio::task::spawn_blocking(move || {
+            (
+                tokens,
+                crate::help::resolve_selected_command_help(
+                    &descriptor,
+                    &snapshot,
+                    &app_root,
+                    &project_path,
+                ),
+            )
+        }));
+    }
     *detail = Some(DetailState {
         entry,
         base,
@@ -530,6 +737,12 @@ fn render(
 }
 
 fn descriptor_detail(entry: &HelpEntry) -> String {
+    if let HelpEntry::Cached(row) = entry {
+        return format!(
+            "ryeos {}\n{}\n\nCached descriptor summary\nVerified command detail is still loading.\n",
+            row.tokens, row.description
+        );
+    }
     let HelpEntry::Installed(row) = entry else {
         return local_detail(entry.tokens(), entry.description());
     };
