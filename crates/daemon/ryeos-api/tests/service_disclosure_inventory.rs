@@ -2600,3 +2600,178 @@ fn the_registration_scan_finds_the_descriptor_around_an_endpoint() {
     let registration = registration_text(constant, &constant_code, "g.h").expect("registration");
     assert!(calls_item(&registration, "go", None));
 }
+
+/// Route authentication modes that admit a caller only by a key the node
+/// verifies. Any other `auth` value, including one this list does not know,
+/// counts as reachable without a key.
+const KEYED_ROUTE_AUTH: &[&str] = &["ryeos_signed", "browser_session"];
+
+/// Every shipped route reachable without a key, with why it may be: bundle,
+/// route id, path, methods, response mode, auth mode and the reason. What a
+/// visitor with no key may read of an owner's content is decided only by a
+/// signed publication, served through the `/published` routes the daemon
+/// builds in code (not a bundle route, so not listed here). Adding an entry is
+/// a decision to be reviewed, never a way to silence the test.
+const KEYLESS_ROUTES: &[(&str, &str, &str, &[&str], &str, &str, &str)] = &[
+    (
+        "core",
+        "admission/claim",
+        "/admission/claim",
+        &["POST"],
+        "json",
+        "none",
+        "redeems a one-time hashed admission token a signed caller minted; reads no content",
+    ),
+    (
+        "core",
+        "external-execution/channel-attach",
+        "/external-execution/channel/attach",
+        &["POST"],
+        "json",
+        "external_occurrence",
+        "admitted by the external occurrence credential a launch issued; reads no owner content",
+    ),
+    (
+        "core",
+        "external-execution/channel-exchange",
+        "/external-execution/channel/exchange",
+        &["POST"],
+        "json",
+        "external_channel",
+        "admitted by the external channel credential a launch issued; reads no owner content",
+    ),
+    (
+        "core",
+        "external-execution/channel-stream",
+        "/external-execution/channel/{placement_thread_id}/{occurrence_id}/stream",
+        &["GET"],
+        "channel_stream",
+        "none",
+        "each frame is admitted by its own channel admission; serves no owner content to a caller with no key",
+    ),
+    (
+        "core",
+        "health/status",
+        "/health",
+        &["GET"],
+        "json",
+        "none",
+        "node liveness only, through the service's declared public tier",
+    ),
+    (
+        "core",
+        "identity/public-key",
+        "/public-key",
+        &["GET"],
+        "json",
+        "none",
+        "the node's public key only, through the service's declared public tier",
+    ),
+    (
+        "ryeos-public",
+        "public/front",
+        "/",
+        &["GET", "HEAD"],
+        "static",
+        "none",
+        "signed static bytes of the public page",
+    ),
+    (
+        "ryeos-ui",
+        "ui/assets",
+        "/ui/assets/{asset}",
+        &["GET"],
+        "static",
+        "none",
+        "signed static browser assets",
+    ),
+    (
+        "ryeos-ui",
+        "ui/index",
+        "/ui",
+        &["GET"],
+        "static",
+        "none",
+        "signed static browser shell",
+    ),
+    (
+        "ryeos-ui",
+        "ui/launch",
+        "/ui/launch/{token}",
+        &["GET"],
+        "browser_launch",
+        "none",
+        "redeems a one-time launch token a signed caller minted; not a way to read content",
+    ),
+];
+
+/// The set of shipped routes reachable without a key is exactly the reviewed
+/// list above. Every bundle's route directory is scanned, including bundles in
+/// no install set, and each route's `auth` is read by parsing the YAML.
+#[test]
+fn keyless_surface_is_the_reviewed_set() {
+    let mut found: BTreeSet<(String, String, String, Vec<String>, String, String)> =
+        BTreeSet::new();
+    let bundles = repo().join("bundles");
+    for bundle in std::fs::read_dir(&bundles).unwrap().flatten() {
+        let bundle_name = bundle.file_name().to_string_lossy().into_owned();
+        let mut files = Vec::new();
+        collect(&bundle.path().join(".ryeos/node/routes"), &mut files);
+        for file in files {
+            let route = yaml(&file);
+            let auth = match route.get("auth") {
+                Some(Value::String(auth)) => auth.clone(),
+                other => panic!("{}: `auth` must be a string, got {other:?}", file.display()),
+            };
+            if KEYED_ROUTE_AUTH.contains(&auth.as_str()) {
+                continue;
+            }
+            let text = |key: &str| {
+                route
+                    .get(key)
+                    .and_then(Value::as_str)
+                    .unwrap_or_else(|| panic!("{}: `{key}` must be a string", file.display()))
+                    .to_owned()
+            };
+            let methods = route
+                .get("methods")
+                .and_then(Value::as_array)
+                .unwrap_or_else(|| panic!("{}: `methods` must be a list", file.display()))
+                .iter()
+                .map(|method| method.as_str().expect("method is a string").to_owned())
+                .collect::<Vec<_>>();
+            let mode = route
+                .pointer("/response/mode")
+                .and_then(Value::as_str)
+                .unwrap_or_else(|| panic!("{}: `response.mode` must be a string", file.display()))
+                .to_owned();
+            found.insert((
+                bundle_name.clone(),
+                text("id"),
+                text("path"),
+                methods,
+                mode,
+                auth,
+            ));
+        }
+    }
+    let expected = KEYLESS_ROUTES
+        .iter()
+        .map(|(bundle, id, path, methods, mode, auth, reason)| {
+            assert!(!reason.is_empty(), "{id}: every keyless route states why");
+            (
+                (*bundle).to_owned(),
+                (*id).to_owned(),
+                (*path).to_owned(),
+                methods.iter().map(|method| (*method).to_owned()).collect(),
+                (*mode).to_owned(),
+                (*auth).to_owned(),
+            )
+        })
+        .collect::<BTreeSet<_>>();
+    assert_eq!(
+        found, expected,
+        "a new keyless entry needs its own Review ruling (the keyless exemption is for \
+         publications only)"
+    );
+}
