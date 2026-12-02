@@ -2389,6 +2389,9 @@ async fn run_init_command(argv: &[String], console: &crate::tty::Console) -> Res
                 },
             ));
         }
+        status
+            .rows
+            .extend(runtime_products_receipt_rows(&opts.app_root));
         console.success(&status)?;
     }
     Ok(())
@@ -3741,6 +3744,7 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
                     &snapshot,
                 ));
                 checks.push(remote_content_testimonies_check(&config.app_root));
+                checks.push(runtime_products_check_for_node(&config.app_root, &roots));
                 checks.extend(bundle_state_checks(
                     &config.app_root,
                     &snapshot
@@ -3814,6 +3818,11 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
     } else {
         checks.push(check(
             "node_config",
+            NA,
+            serde_json::json!({ "note": "not initialized" }),
+        ));
+        checks.push(check(
+            "runtime_products",
             NA,
             serde_json::json!({ "note": "not initialized" }),
         ));
@@ -6549,6 +6558,254 @@ fn node_policy_check(app_root: &std::path::Path) -> ryeos_core_tools::actions::d
     }
 }
 
+/// What the node's applied `runtime_products` policy states for each bundle
+/// runtime slot. A runtime is a tool item under a `runtimes` path segment of
+/// a bundle's tools tree; its slots are the `external_product_slots` its
+/// signed item declares. Bundle signatures are judged by the per-bundle rows,
+/// not here.
+fn declared_runtime_slots(bundle_roots: &[PathBuf]) -> Result<Vec<(String, String)>> {
+    fn walk(dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
+        let entries = match std::fs::read_dir(dir) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error).with_context(|| format!("read {}", dir.display())),
+        };
+        for entry in entries {
+            let path = entry?.path();
+            if path.is_dir() {
+                walk(&path, out)?;
+            } else if path.extension().is_some_and(|ext| ext == "yaml") {
+                out.push(path);
+            }
+        }
+        Ok(())
+    }
+    let mut slots = Vec::new();
+    for root in bundle_roots {
+        let tools = root.join(ryeos_engine::AI_DIR).join("tools");
+        let mut files = Vec::new();
+        walk(&tools, &mut files)?;
+        files.sort();
+        for path in files {
+            let relative = path.strip_prefix(&tools).expect("walked under tools");
+            if !relative
+                .components()
+                .any(|component| component.as_os_str() == "runtimes")
+            {
+                continue;
+            }
+            let raw = std::fs::read_to_string(&path)
+                .with_context(|| format!("read {}", path.display()))?;
+            let document: serde_yaml::Value =
+                serde_yaml::from_str(&lillux::signature::strip_signature_lines(&raw))
+                    .with_context(|| format!("parse {}", path.display()))?;
+            let Some(declared) = document
+                .get("external_product_slots")
+                .and_then(serde_yaml::Value::as_sequence)
+            else {
+                continue;
+            };
+            let item_ref = format!("tool:{}", relative.with_extension("").display());
+            for slot in declared {
+                let id = slot
+                    .get("id")
+                    .and_then(serde_yaml::Value::as_str)
+                    .with_context(|| format!("{}: a product slot has no id", path.display()))?;
+                slots.push((item_ref.clone(), id.to_owned()));
+            }
+        }
+    }
+    slots.sort();
+    slots.dedup();
+    Ok(slots)
+}
+
+/// Whether a `config:` ref names a config item in one of the bundles or the
+/// node's own tree. Existence only; the item's signature and content are
+/// judged where it is used.
+fn config_ref_resolves(app_root: &Path, bundle_roots: &[PathBuf], item_ref: &str) -> bool {
+    let Some(path) = item_ref.strip_prefix("config:") else {
+        return false;
+    };
+    std::iter::once(app_root)
+        .chain(bundle_roots.iter().map(PathBuf::as_path))
+        .any(|root| {
+            root.join(ryeos_engine::AI_DIR)
+                .join("config")
+                .join(format!("{path}.yaml"))
+                .is_file()
+        })
+}
+
+const UNPINNED_HOST_WORDING: &str =
+    "unpinned host interpreter (the node uses the interpreter its service environment gives it)";
+
+/// The `runtime_products` row: for each runtime slot, the source the applied
+/// policy states. It states policy only: it never resolves an interpreter and
+/// never reads the service environment. An unstated slot fails the row, since
+/// a launch of that runtime is refused.
+fn runtime_products_check(
+    policy: &ryeos_node_runtime::node_policy::sections::runtime_products::RuntimeProductsPolicy,
+    generation_digest: &str,
+    slots: &[(String, String)],
+    acceptance_policy_resolves: &dyn Fn(&str) -> bool,
+) -> ryeos_core_tools::actions::doctor::CheckResult {
+    use ryeos_core_tools::actions::doctor::{FAIL, NA, OK, WARN};
+    use ryeos_node_runtime::node_policy::sections::runtime_products::SlotSource;
+    let mut status = OK;
+    let mut rows = Vec::new();
+    for (runtime, slot) in slots {
+        let row = match policy.slot_source(runtime, slot) {
+            SlotSource::Entry(entry) => {
+                let resolves = acceptance_policy_resolves(&entry.acceptance_policy_ref);
+                if !resolves && status == OK {
+                    status = WARN;
+                }
+                serde_json::json!({
+                    "runtime": runtime,
+                    "slot": slot,
+                    "source": "entry",
+                    "attester": entry.attester.principal,
+                    "acceptance_policy_ref": entry.acceptance_policy_ref,
+                    "acceptance_policy_resolves": resolves,
+                })
+            }
+            SlotSource::HostInterpreter => serde_json::json!({
+                "runtime": runtime,
+                "slot": slot,
+                "source": "host",
+                "statement": UNPINNED_HOST_WORDING,
+            }),
+            SlotSource::Unstated => {
+                status = FAIL;
+                serde_json::json!({
+                    "runtime": runtime,
+                    "slot": slot,
+                    "source": "unstated",
+                    "statement": "the policy states no source for this slot; a launch of the runtime is refused",
+                    "fix": "add an entry or a host_interpreters line for this slot to the node's runtime_products policy",
+                })
+            }
+        };
+        rows.push(row);
+    }
+    if slots.is_empty() {
+        status = NA;
+    }
+    check(
+        "runtime_products",
+        status,
+        serde_json::json!({
+            "generation_digest": generation_digest,
+            "slots": rows,
+            "provenance": "each launch records the arm it took (pinned with the applied generation digest, or host) in its resolution",
+        }),
+    )
+}
+
+/// The `runtime_products` row read offline from the node's applied policy
+/// generation, the same way the `node_policy` row reads it.
+fn runtime_products_check_for_node(
+    app_root: &Path,
+    bundle_roots: &[PathBuf],
+) -> ryeos_core_tools::actions::doctor::CheckResult {
+    use ryeos_core_tools::actions::doctor::{FAIL, NA};
+    use ryeos_node_runtime::node_policy::sections::runtime_products::RuntimeProductsPolicy;
+    let snapshot = match crate::node_descriptors::load_verified_policy_snapshot(app_root) {
+        Ok(snapshot) => snapshot,
+        Err(_) => {
+            return check(
+                "runtime_products",
+                NA,
+                serde_json::json!({ "note": "the node policy generation does not compile; see the node_policy row" }),
+            );
+        }
+    };
+    let policy = match snapshot.require::<RuntimeProductsPolicy>() {
+        Ok(policy) => policy,
+        Err(error) => {
+            return check(
+                "runtime_products",
+                FAIL,
+                serde_json::json!({ "error": format!("{error:#}") }),
+            );
+        }
+    };
+    match declared_runtime_slots(bundle_roots) {
+        Ok(slots) => {
+            runtime_products_check(policy, snapshot.generation_digest(), &slots, &|item| {
+                config_ref_resolves(app_root, bundle_roots, item)
+            })
+        }
+        Err(error) => check(
+            "runtime_products",
+            FAIL,
+            serde_json::json!({
+                "generation_digest": snapshot.generation_digest(),
+                "error": format!("{error:#}"),
+                "note": "the installed bundles' runtime items could not be read",
+            }),
+        ),
+    }
+}
+
+/// The `runtime_products` lines `ryeos init` prints after the node is
+/// initialized, from the same row the doctor shows.
+fn runtime_products_receipt_rows(app_root: &Path) -> Vec<crate::tty::Row> {
+    let roots: Vec<PathBuf> = match crate::node_descriptors::load_verified_snapshot(app_root) {
+        Ok(snapshot) => snapshot.bundles.iter().map(|b| b.path.clone()).collect(),
+        Err(error) => {
+            return vec![crate::tty::Row::key_value(
+                "runtime products",
+                format!("not read: {error:#}"),
+            )];
+        }
+    };
+    runtime_products_lines(&runtime_products_check_for_node(app_root, &roots))
+        .into_iter()
+        .map(|(label, value)| crate::tty::Row::key_value(label, value))
+        .collect()
+}
+
+/// A `runtime_products` row as (label, value) lines.
+fn runtime_products_lines(
+    row: &ryeos_core_tools::actions::doctor::CheckResult,
+) -> Vec<(String, String)> {
+    let mut lines = Vec::new();
+    if let Some(digest) = row.detail["generation_digest"].as_str() {
+        lines.push(("policy generation".to_owned(), digest.to_owned()));
+    }
+    for slot in row.detail["slots"].as_array().into_iter().flatten() {
+        let label = format!(
+            "runtime slot {} {}",
+            slot["runtime"].as_str().unwrap_or("?"),
+            slot["slot"].as_str().unwrap_or("?")
+        );
+        let value = match slot["source"].as_str() {
+            Some("entry") => format!(
+                "entry, attester {}, acceptance policy {} ({})",
+                slot["attester"].as_str().unwrap_or("?"),
+                slot["acceptance_policy_ref"].as_str().unwrap_or("?"),
+                if slot["acceptance_policy_resolves"] == true {
+                    "resolves"
+                } else {
+                    "does not resolve"
+                }
+            ),
+            Some("host") => format!("host, {UNPINNED_HOST_WORDING}"),
+            _ => "unstated: a launch of this runtime is refused".to_owned(),
+        };
+        lines.push((label, value));
+    }
+    if let Some(note) = row.detail["note"].as_str().or(row.detail["error"].as_str()) {
+        lines.push(("runtime products".to_owned(), note.to_owned()));
+    }
+    if let Some(provenance) = row.detail["provenance"].as_str() {
+        lines.push(("provenance".to_owned(), provenance.to_owned()));
+    }
+    lines
+}
+
 /// The finding for a section stored at a schema this release no longer reads:
 /// the section, the stored and required schemas, and the exact command.
 /// `error` must already carry the node's own profile and host class.
@@ -8046,6 +8303,128 @@ mod tests {
         let check = remote_content_testimonies_check(directory.path());
         assert_eq!(check.name, "remote_content_testimonies");
         assert_eq!(check.status, ryeos_core_tools::actions::doctor::NA);
+    }
+
+    fn runtime_products_policy_for_test(
+        entries: serde_json::Value,
+        host: serde_json::Value,
+    ) -> ryeos_node_runtime::node_policy::sections::runtime_products::RuntimeProductsPolicy {
+        serde_json::from_value(serde_json::json!({
+            "schema": 1,
+            "entries": entries,
+            "host_interpreters": host,
+        }))
+        .unwrap()
+    }
+
+    const PY: &str = "tool:ryeos/core/runtimes/python/script";
+
+    #[test]
+    fn doctor_runtime_products_row_states_the_host_line_unpinned_with_the_generation() {
+        use ryeos_core_tools::actions::doctor::OK;
+        let policy = runtime_products_policy_for_test(
+            serde_json::json!([]),
+            serde_json::json!([{ "runtime_item_ref": PY, "slot_id": "python" }]),
+        );
+        let row = runtime_products_check(
+            &policy,
+            "gen-digest-1",
+            &[(PY.to_owned(), "python".to_owned())],
+            &|_| false,
+        );
+        assert_eq!(row.name, "runtime_products");
+        assert_eq!(row.status, OK);
+        assert_eq!(row.detail["generation_digest"], "gen-digest-1");
+        assert_eq!(row.detail["slots"][0]["source"], "host");
+        assert_eq!(row.detail["slots"][0]["statement"], UNPINNED_HOST_WORDING);
+        assert!(
+            row.detail["provenance"]
+                .as_str()
+                .unwrap()
+                .contains("each launch records the arm it took")
+        );
+        let lines = runtime_products_lines(&row);
+        assert!(
+            lines
+                .iter()
+                .any(|(_, value)| value.contains("unpinned host interpreter"))
+        );
+        assert!(lines.iter().any(|(_, value)| value == "gen-digest-1"));
+    }
+
+    #[test]
+    fn doctor_runtime_products_row_fails_an_unstated_slot() {
+        use ryeos_core_tools::actions::doctor::FAIL;
+        let policy = runtime_products_policy_for_test(serde_json::json!([]), serde_json::json!([]));
+        let row = runtime_products_check(
+            &policy,
+            "gen-digest-2",
+            &[(PY.to_owned(), "python".to_owned())],
+            &|_| false,
+        );
+        assert_eq!(row.status, FAIL);
+        assert_eq!(row.detail["slots"][0]["source"], "unstated");
+        assert!(row.detail["slots"][0]["fix"].is_string());
+    }
+
+    #[test]
+    fn doctor_runtime_products_row_shows_an_entry_with_its_attester() {
+        use ryeos_core_tools::actions::doctor::{OK, WARN};
+        let attester_key = lillux::crypto::SigningKey::from_bytes(&[7u8; 32]);
+        let attester_public = attester_key.verifying_key();
+        let origin_key = lillux::crypto::SigningKey::from_bytes(&[9u8; 32]);
+        let origin_public = origin_key.verifying_key();
+        let principal = format!("fp:{}", lillux::crypto::fingerprint(&attester_public));
+        let policy = runtime_products_policy_for_test(
+            serde_json::json!([{
+                "runtime_item_ref": PY,
+                "slot_id": "python",
+                "attester": {
+                    "principal": principal,
+                    "origin_site_id": ryeos_node_runtime::identity::site_id_for_key(&origin_public),
+                },
+                "attester_verifying_key": attester_public.to_bytes(),
+                "origin_node_verifying_key": origin_public.to_bytes(),
+                "product": {
+                    "witness_hash": "a".repeat(64),
+                    "qualification_hash": "b".repeat(64),
+                    "relationship": "runtime_to_qualified_runtime",
+                },
+                "acceptance_policy_ref": "config:ryeos/core/acceptance/gnu-python",
+                "acceptance_policy_digest": "c".repeat(64),
+                "qualification_policy_ref": "config:ryeos/core/qualification/gnu-python",
+                "qualification_policy_digest": "d".repeat(64),
+            }]),
+            serde_json::json!([]),
+        );
+        let slots = [(PY.to_owned(), "python".to_owned())];
+        let row = runtime_products_check(&policy, "gen-digest-3", &slots, &|_| true);
+        assert_eq!(row.status, OK, "{}", row.detail);
+        assert_eq!(row.detail["slots"][0]["source"], "entry");
+        assert_eq!(row.detail["slots"][0]["attester"], principal);
+        assert_eq!(row.detail["slots"][0]["acceptance_policy_resolves"], true);
+        let unresolved = runtime_products_check(&policy, "gen-digest-3", &slots, &|_| false);
+        assert_eq!(unresolved.status, WARN);
+    }
+
+    #[test]
+    fn doctor_runtime_products_row_reads_the_initialized_node_offline() {
+        use ryeos_core_tools::actions::doctor::OK;
+        let directory = tempfile::tempdir().unwrap();
+        let app_root = directory.path().join("state");
+        ryeos_node::run_init(&doctor_init_options(&app_root, false)).expect("initialize the node");
+        let snapshot = crate::node_descriptors::load_verified_snapshot(&app_root).unwrap();
+        let roots: Vec<PathBuf> = snapshot.bundles.iter().map(|b| b.path.clone()).collect();
+        let row = runtime_products_check_for_node(&app_root, &roots);
+        assert_eq!(row.status, OK, "{}", row.detail);
+        assert!(row.detail["generation_digest"].is_string());
+        assert!(
+            row.detail["slots"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|slot| slot["source"] == "host")
+        );
     }
 
     #[test]

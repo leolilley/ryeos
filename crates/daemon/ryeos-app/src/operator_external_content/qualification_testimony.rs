@@ -3250,6 +3250,72 @@ mod tests {
     }
 
     #[test]
+    fn a_policy_without_an_entry_accepts_nothing_on_the_profiles_word() {
+        let (f, _entry) = profile_fixture();
+        // No entry at all, and a policy that states only a host interpreter
+        // line: neither names the well-formed testimony.
+        for policy in [
+            profile_policy(Vec::new()),
+            RuntimeProductsPolicy {
+                schema: 1,
+                entries: Vec::new(),
+                host_interpreters: vec![
+                    ryeos_node_runtime::node_policy::sections::runtime_products::HostInterpreterLine {
+                        runtime_item_ref: "tool:fixtures/runtimes/python".into(),
+                        slot_id: "runtime".into(),
+                    },
+                ],
+            },
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let (_owner, mut state) = crate::state::test_support::build(root.path()).unwrap();
+            state.node_policy = Arc::new(
+                ryeos_node_runtime::node_policy::NodePolicySnapshot::from_test_records(vec![
+                    Arc::new(policy),
+                ]),
+            );
+            let outcome =
+                accept_testimony_under_profile(&state, f.testimony.clone(), "fp:deliverer", NOW)
+                    .unwrap();
+            assert!(matches!(
+                outcome,
+                ProfileTestimonyAcceptance::NoProfileEntry
+            ));
+        }
+    }
+
+    #[test]
+    fn an_entry_naming_an_absent_acceptance_policy_is_refused_at_resolution() {
+        let (f, entry) = profile_fixture();
+        // The fixture's acceptance ref names no config in the node's bundles.
+        let root = tempfile::tempdir().unwrap();
+        let state = profile_state(root.path(), vec![entry.clone()]);
+        let verified = verify_remote_qualification_testimony(
+            &f.testimony,
+            &entry.attester_key().unwrap(),
+            &entry.origin_node_key().unwrap(),
+        )
+        .unwrap();
+        let resolved = resolve_admitting_policies(
+            &state,
+            &verified,
+            Some(PinnedPolicyDigests {
+                acceptance: &entry.acceptance_policy_digest,
+                qualification: &entry.qualification_policy_digest,
+            }),
+        );
+        assert!(
+            resolved.is_err(),
+            "an acceptance policy that does not exist must not resolve"
+        );
+        // Through the acceptance itself the same refusal arrives as an error,
+        // and nothing is accepted.
+        let outcome =
+            accept_testimony_under_profile(&state, f.testimony.clone(), "fp:deliverer", NOW);
+        assert!(outcome.is_err(), "nothing is accepted on a missing policy");
+    }
+
+    #[test]
     fn a_revoked_attester_or_origin_node_key_refuses() {
         use ryeos_engine::trust::{
             SignerRecord, SignerRole, SignerScope, SignerStatus, TrustStore,
