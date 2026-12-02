@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T20:29:58Z:408a6d6064fbaf6545000944afcd54fe52a58b6fcdce0326ac438d760116a800:nSpJOmvjRQdigPSvmN8TYdnoDyx8XAR8whiIXvG2RNOOdRC3kLN5ieH2ox4eQdMpT9KWAEJQeQys1f9pHknrDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-02T02:33:13Z:5d6c47d40c0053052bf6967405d3fef8b0cc8c161039752f21fdde110b33693c:rfH8sCMjqCN4Buf5Vnk0/9UZ2BgrgoH6Sw2n+1nSPGQreXhecc0QNMcbo2o9ILmtZFR7OPhZ25UoXN1/DzzzCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - bundle-release
@@ -370,7 +370,7 @@ policies:
     admission_token_ttl_secs: 600
     allow_loopback_http: true
   membership:
-    schema: 1
+    schema: 2
     classes: {}
   client_address:
     schema: 1
