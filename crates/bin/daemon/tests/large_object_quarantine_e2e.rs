@@ -6,8 +6,9 @@
 //!
 //! 1. `service:external-content/import` stages a file from a declared import
 //!    root into the node's large-object store, and
-//!    `service:external-content/bind` binds it to a pinned project Tool that
-//!    declares it as locator-free pinned external content. The Tool launches.
+//!    `service:external-content/bind` binds it to the project (owner and
+//!    name) whose Tool declares it as locator-free pinned external content.
+//!    The Tool launches from the snapshot that is the caller's current head.
 //! 2. One byte of the stored object is flipped on disk.
 //! 3. `service:external-content/scrub` lists the object in
 //!    `objects_quarantined`, moves it (and its sidecar) under the store's
@@ -43,6 +44,7 @@ const PAYLOAD_NAME: &str = "weights.bin";
 const PAYLOAD_BYTES: usize = 32 * 1024 * 1024 + 17;
 const MAXIMUM_BYTES: u64 = 64 * 1024 * 1024;
 const TOOL_REF: &str = "tool:test/weights-reader";
+const PROJECT_NAME: &str = "quarantine-project";
 const QUARANTINED_CODE: &str = "large_object_quarantined";
 
 /// Deterministic incompressible bytes.
@@ -173,7 +175,19 @@ async fn import_payload(h: &DaemonHarness) -> Result<Value> {
     Ok(imported)
 }
 
-/// Capture the project as an exact snapshot through the ordinary Tool.
+/// The project identity `<owner>/<name>` this node resolves for the calling
+/// key and the project named `name`.
+async fn project_identity(h: &DaemonHarness, name: &str) -> Result<String> {
+    let owner = service(h, "service:project/owner", json!({})).await?;
+    let owner = owner["owner"]
+        .as_str()
+        .with_context(|| format!("project/owner returned no owner: {owner}"))?;
+    Ok(format!("{owner}/{name}"))
+}
+
+/// Capture the project as an exact snapshot through the ordinary Tool. The
+/// snapshot becomes the caller's current head for the name the project
+/// declares, so a launch pinned to it states that project identity.
 async fn snapshot_project(h: &DaemonHarness, project: &Path) -> Result<String> {
     let (status, response) = tokio::time::timeout(
         Duration::from_secs(150),
@@ -367,7 +381,7 @@ async fn scrub_quarantines_rotten_object_launch_refuses_reimport_heals_and_purge
     std::fs::create_dir_all(project.path().join(".ryeos"))?;
     std::fs::write(
         project.path().join(".ryeos/manifest.yaml"),
-        "name: quarantine-project\n",
+        format!("name: {PROJECT_NAME}\n"),
     )?;
 
     // 1. Import, bind, and launch the healthy consumer.
@@ -387,17 +401,21 @@ async fn scrub_quarantines_rotten_object_launch_refuses_reimport_heals_and_purge
     );
     write_consumer_tool(project.path(), &fixture, &manifest_hash)?;
     let snapshot_hash = snapshot_project(&h, project.path()).await?;
+    let project_identity = project_identity(&h, PROJECT_NAME).await?;
     let bound = service(
         &h,
         "service:external-content/bind",
         json!({
             "staging_id": imported["staging_id"], "request_digest": imported["request_digest"],
-            "manifest_hash": manifest_hash, "consumer_ref": TOOL_REF,
-            "consumer_kind": "pinned_project", "project_snapshot_hash": snapshot_hash,
-            "project_path": project.path(),
+            "manifest_hash": manifest_hash, "consumer_kind": "project_product",
+            "project_identity": project_identity,
         }),
     )
     .await?;
+    ensure!(
+        bound["project_identity"] == project_identity.as_str(),
+        "bind named another project: {bound}"
+    );
     let binding_subject_id = bound["binding_subject_id"]
         .as_str()
         .context("bind returned no binding subject")?

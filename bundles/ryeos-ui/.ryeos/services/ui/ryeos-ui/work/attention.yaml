@@ -1,9 +1,11 @@
-# ryeos:signed:2026-12-01T05:03:59Z:954c0b6a7c417abda0622f8d687bd77f257d604c6552fae9b880be5109001a23:wZ4ERSu5TEiRnrVXxSFdhBZLd+Z2URDNPDUTsEsWE5s1Xv1Mj8kY/JCJwm0juXBY3TOReYAw1ebZ3yyiVRanAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-02T11:27:30Z:ef41cf498ab3be465822742594c055c4d963d01a56188afc00227716dbd6e7f8:1f1B7PRX7qjvC+nrBn553Sf57H/I4y1zA4hlUdklDylwFfxEsPwX+5FSg+bQBuri0RjoQpqLlorJKchbnFNiCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: ryeos-ui/work/attention
 version: "1.0.0"
 description: Bounded principal/project attention items backed by exact domain projections.
 endpoint: ui.ryeos.work.attention
+class: owner_filtered
+issues_authority: false
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false

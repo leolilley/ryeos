@@ -1,20 +1,29 @@
 //! Typed setup-domain operations used by onboarding and `ryeos setup`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
-use ryeos_directive_definition::{ProviderConfig, ProviderSetupProjection};
+use ryeos_directive_definition::{
+    FiniteSpendSupport, ModelRoutingConfig, ProviderConfig, ProviderSetupModelProjection,
+    ProviderSetupProjection,
+};
 use serde_json::Value;
 use zeroize::Zeroizing;
 
 use crate::error::{CliError, CliTransportError};
 
 const SUPPORTED_PROVIDER_VALIDATION_REF: &str = "service:model-providers/validate";
+const MODEL_ROUTING_PATH: &str = "ryeos-runtime/model_routing.yaml";
 
 #[derive(Debug)]
 pub(crate) struct ProviderCatalog {
     pub providers: Vec<ProviderSetupProjection>,
+    /// Every provider record that parsed and validated, by provider id, so a
+    /// route to any model can be checked for spend support.
+    pub configs: BTreeMap<String, ProviderConfig>,
+    /// The effective model routing, when it resolved.
+    pub routing: Option<ModelRoutingConfig>,
     pub warnings: Vec<String>,
 }
 
@@ -68,6 +77,7 @@ pub(crate) fn discover_verified_providers(app_root: &Path) -> Result<ProviderCat
         }
     }
     let mut providers = Vec::new();
+    let mut configs = BTreeMap::new();
     for id in ids {
         let item_ref = format!("config:ryeos-runtime/model-providers/{id}");
         let value = match crate::effective_metadata::resolve_effective_composed_value(
@@ -102,7 +112,29 @@ pub(crate) fn discover_verified_providers(app_root: &Path) -> Result<ProviderCat
             Ok(projection) => providers.push(projection),
             Err(error) => warnings.push(format!("{error:#}")),
         }
+        configs.insert(id, provider);
     }
+    // Read the routing as a launch sees it: the node's managed route over the
+    // bundles' routing. An ordinary item read sees the bundles only, so a
+    // route setup wrote would look unwritten.
+    let routing = match engine.load_trusted_node_over_bundle_config(MODEL_ROUTING_PATH) {
+        Ok(Some(value)) => match serde_json::from_value::<ModelRoutingConfig>(value) {
+            Ok(routing) => Some(routing),
+            Err(error) => {
+                warnings.push(format!(
+                    "verified model routing has invalid schema: {error}"
+                ));
+                None
+            }
+        },
+        Ok(None) => None,
+        Err(error) => {
+            warnings.push(format!(
+                "verified model routing failed resolution: {error:#}"
+            ));
+            None
+        }
+    };
     providers.sort_by(|left, right| {
         right
             .recommended
@@ -112,8 +144,187 @@ pub(crate) fn discover_verified_providers(app_root: &Path) -> Result<ProviderCat
     });
     Ok(ProviderCatalog {
         providers,
+        configs,
+        routing,
         warnings,
     })
+}
+
+/// One tier first-run setup would write, with what a finite spend limit does
+/// on it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PlannedTier {
+    pub tier: String,
+    pub model: String,
+    pub context_window: u64,
+    pub spend: FiniteSpendSupport,
+}
+
+/// A tier setup leaves on the current routing, on a model no signed spend
+/// authority bounds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct UnboundedTier {
+    pub tier: String,
+    pub provider_id: String,
+    pub model: String,
+}
+
+/// Everything setup would write, and what it would leave unbounded, shown
+/// before anything is saved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SetupRoutePlan {
+    pub provider_id: String,
+    /// `general` first, then the provider's setup tiers by name.
+    pub tiers: Vec<PlannedTier>,
+    /// Models of the chosen provider whose spend limits work, for a chosen
+    /// model that has none.
+    pub bounded_alternatives: Vec<String>,
+    /// Routed tiers outside the plan whose model has no spend bound.
+    pub unbounded_elsewhere: Vec<UnboundedTier>,
+    /// The current routing did not resolve, so the tiers outside the plan
+    /// could not be checked.
+    pub routing_unread: bool,
+}
+
+/// Build the route plan for a chosen provider and model. `general` is the
+/// chosen model; every other tier the provider names in its `setup_tiers` is
+/// added beside it. Routed tiers outside the plan are checked against the
+/// verified provider records.
+pub(crate) fn build_setup_route_plan(
+    provider: &ProviderSetupProjection,
+    chosen: &ProviderSetupModelProjection,
+    routing: Option<&ModelRoutingConfig>,
+    configs: &BTreeMap<String, ProviderConfig>,
+) -> Result<SetupRoutePlan, String> {
+    let context_window = chosen.context_window.ok_or_else(|| {
+        format!(
+            "verified setup model '{}' does not declare context_window",
+            chosen.name
+        )
+    })?;
+    let mut tiers = vec![PlannedTier {
+        tier: ryeos_node::DEFAULT_MODEL_TIER.to_string(),
+        model: chosen.name.clone(),
+        context_window,
+        spend: chosen.spend.clone(),
+    }];
+    for tier in &provider.tiers {
+        if tier.tier == ryeos_node::DEFAULT_MODEL_TIER {
+            continue;
+        }
+        tiers.push(PlannedTier {
+            tier: tier.tier.clone(),
+            model: tier.model.clone(),
+            context_window: tier.context_window,
+            spend: tier.spend.clone(),
+        });
+    }
+    let bounded_alternatives = if chosen.spend.supports_finite_spend() {
+        Vec::new()
+    } else {
+        provider
+            .models
+            .iter()
+            .filter(|model| model.spend.supports_finite_spend())
+            .map(|model| model.name.clone())
+            .collect()
+    };
+    let planned: BTreeSet<&str> = tiers.iter().map(|tier| tier.tier.as_str()).collect();
+    let unbounded_elsewhere = routing
+        .map(|routing| {
+            routing
+                .tiers
+                .iter()
+                .filter(|(tier, _)| !planned.contains(tier.as_str()))
+                .filter(|(_, route)| {
+                    !configs.get(&route.provider).is_some_and(|config| {
+                        config
+                            .finite_spend_support(&route.model)
+                            .supports_finite_spend()
+                    })
+                })
+                .map(|(tier, route)| UnboundedTier {
+                    tier: tier.clone(),
+                    provider_id: route.provider.clone(),
+                    model: route.model.clone(),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(SetupRoutePlan {
+        provider_id: provider.provider_id.clone(),
+        tiers,
+        bounded_alternatives,
+        unbounded_elsewhere,
+        routing_unread: routing.is_none(),
+    })
+}
+
+/// What a finite `spend_usd` does on one route, in one line.
+pub(crate) fn spend_status_line(spend: &FiniteSpendSupport) -> String {
+    match spend {
+        FiniteSpendSupport::Tariff {
+            input_per_million: Some(input),
+            output_per_million: Some(output),
+        } => format!(
+            "spend limits work: ${} in / ${} out per million",
+            input.to_canonical_string(),
+            output.to_canonical_string()
+        ),
+        FiniteSpendSupport::Tariff { .. } => "spend limits work: signed tariff".to_string(),
+        FiniteSpendSupport::ChargeCap { maximum } => format!(
+            "spend limits work: provider-enforced cap ${} per request",
+            maximum.to_canonical_string()
+        ),
+        FiniteSpendSupport::ExplicitlyFree => {
+            "spend limits work: the route is signed explicitly free".to_string()
+        }
+        FiniteSpendSupport::Unsupported => {
+            "no signed spend tariff: a directive with a finite spend_usd is refused on it"
+                .to_string()
+        }
+    }
+}
+
+/// The plan as the lines setup shows before it asks to save.
+pub(crate) fn setup_route_plan_lines(plan: &SetupRoutePlan) -> Vec<String> {
+    let mut lines = vec![format!("Routes to {}:", plan.provider_id)];
+    for tier in &plan.tiers {
+        lines.push(format!(
+            "  {}: {} - {}",
+            tier.tier,
+            tier.model,
+            spend_status_line(&tier.spend)
+        ));
+    }
+    if !plan.bounded_alternatives.is_empty() {
+        lines.push(format!(
+            "Models on {} with a signed tariff: {}",
+            plan.provider_id,
+            plan.bounded_alternatives.join(", ")
+        ));
+    }
+    // Grouped by provider so a routing with many tiers stays a few lines.
+    let mut unbounded: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for tier in &plan.unbounded_elsewhere {
+        unbounded
+            .entry(tier.provider_id.as_str())
+            .or_default()
+            .push(tier.tier.as_str());
+    }
+    for (provider_id, tiers) in unbounded {
+        lines.push(format!(
+            "Still routed to {provider_id} with no tariff: {}",
+            tiers.join(", ")
+        ));
+    }
+    if plan.routing_unread {
+        lines.push(
+            "The current model routing did not resolve, so the tiers setup leaves as they are were not checked for a tariff."
+                .to_string(),
+        );
+    }
+    lines
 }
 
 pub(crate) struct LocalSetupClient {
@@ -242,5 +453,182 @@ impl LocalSetupClient {
         .map_err(CliError::from);
         drop(body);
         result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TARIFF: &str = r#"
+    spend_authority:
+      billing_principal: p
+      credential_authority_generation: g
+      pricing_contract_subject: s
+      tariff:
+        schema_version: 1
+        currency: usd
+        pricing_generation: t
+        input_per_million: "1"
+        output_per_million: "5"
+        covered_dimensions: [input_tokens, output_tokens]"#;
+
+    fn provider(setup_tiers: &str, models: &str) -> ProviderConfig {
+        let yaml = format!(
+            r#"
+family: chat_completions
+transport: {{kind: remote_http, base_url: "https://example.invalid"}}
+schemas:
+  streaming: {{mode: delta_merge}}
+  output_limit: {{path: max_tokens, semantics: provider_native_output_tokens}}
+body_template: {{model: "{{model}}", messages: "{{messages}}", stream: "{{stream}}"}}
+profiles:
+  - name: priced
+    match: ["priced-*"]{TARIFF}
+{setup_tiers}
+extra:
+  setup:
+    display_name: Fixture
+    models:
+{models}
+"#
+        );
+        let provider: ProviderConfig =
+            serde_json::from_value(serde_yaml::from_str::<Value>(&yaml).expect("yaml"))
+                .expect("provider config");
+        provider.validate("").expect("valid provider");
+        provider
+    }
+
+    fn routing(entries: &[(&str, &str, &str)]) -> ModelRoutingConfig {
+        let tiers = entries
+            .iter()
+            .map(|(tier, provider, model)| {
+                (
+                    tier.to_string(),
+                    serde_json::json!({"provider": provider, "model": model, "context_window": 1000}),
+                )
+            })
+            .collect::<serde_json::Map<_, _>>();
+        serde_json::from_value(serde_json::json!({ "tiers": tiers })).expect("routing")
+    }
+
+    fn catalog(entries: &[(&str, ProviderConfig)]) -> BTreeMap<String, ProviderConfig> {
+        entries
+            .iter()
+            .map(|(id, config)| (id.to_string(), config.clone()))
+            .collect()
+    }
+
+    const MODELS: &str = "      - {name: priced-small, context_window: 100000}
+      - {name: priced-large, context_window: 200000}
+      - {name: plain-1, context_window: 50000}";
+
+    #[test]
+    fn setup_writes_general_and_every_provider_tier_with_its_tariff() {
+        let chosen_provider = provider(
+            "setup_tiers: {general: priced-small, high: priced-large}",
+            MODELS,
+        );
+        let projection = chosen_provider.setup_projection("chosen").unwrap();
+        let chosen = projection
+            .models
+            .iter()
+            .find(|model| model.name == "priced-large")
+            .unwrap();
+        let unpriced = provider("", "      - {name: other-1, context_window: 1000}");
+        let routes = routing(&[
+            ("general", "unpriced", "other-1"),
+            ("high", "unpriced", "other-1"),
+            ("fast", "unpriced", "other-1"),
+            ("code", "chosen", "priced-small"),
+        ]);
+        let configs = catalog(&[("chosen", chosen_provider.clone()), ("unpriced", unpriced)]);
+        let plan = build_setup_route_plan(&projection, chosen, Some(&routes), &configs).unwrap();
+        let tiers: Vec<_> = plan
+            .tiers
+            .iter()
+            .map(|tier| (tier.tier.as_str(), tier.model.as_str(), tier.context_window))
+            .collect();
+        // The chosen model wins `general`; the provider's other tiers follow.
+        assert_eq!(
+            tiers,
+            vec![
+                ("general", "priced-large", 200_000),
+                ("high", "priced-large", 200_000)
+            ]
+        );
+        assert!(
+            plan.tiers
+                .iter()
+                .all(|tier| tier.spend.supports_finite_spend())
+        );
+        assert!(plan.bounded_alternatives.is_empty());
+        assert!(!plan.routing_unread);
+        // `code` is on a tariffed model; only `fast` stays unbounded.
+        assert_eq!(
+            plan.unbounded_elsewhere,
+            vec![UnboundedTier {
+                tier: "fast".to_string(),
+                provider_id: "unpriced".to_string(),
+                model: "other-1".to_string(),
+            }]
+        );
+        let lines = setup_route_plan_lines(&plan);
+        assert!(
+            lines.iter().any(|line| line
+                == "  general: priced-large - spend limits work: $1 in / $5 out per million"),
+            "{lines:#?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|line| line == "Still routed to unpriced with no tariff: fast"),
+            "{lines:#?}"
+        );
+    }
+
+    #[test]
+    fn setup_reports_a_model_without_a_tariff() {
+        let chosen_provider = provider("", MODELS);
+        let projection = chosen_provider.setup_projection("chosen").unwrap();
+        let chosen = projection
+            .models
+            .iter()
+            .find(|model| model.name == "plain-1")
+            .unwrap();
+        let configs = catalog(&[("chosen", chosen_provider.clone())]);
+        let plan = build_setup_route_plan(&projection, chosen, None, &configs).unwrap();
+        assert_eq!(plan.tiers.len(), 1);
+        assert!(plan.routing_unread);
+        assert_eq!(plan.tiers[0].tier, "general");
+        assert_eq!(plan.tiers[0].spend, FiniteSpendSupport::Unsupported);
+        assert_eq!(
+            plan.bounded_alternatives,
+            vec!["priced-small".to_string(), "priced-large".to_string()]
+        );
+        let lines = setup_route_plan_lines(&plan);
+        assert!(
+            lines.iter().any(|line| line
+                == "  general: plain-1 - no signed spend tariff: a directive with a finite spend_usd is refused on it"),
+            "{lines:#?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|line| line
+                    == "Models on chosen with a signed tariff: priced-small, priced-large"),
+            "{lines:#?}"
+        );
+    }
+
+    #[test]
+    fn a_chosen_model_without_a_context_window_has_no_plan() {
+        let chosen_provider = provider("", "      - {name: priced-small}");
+        let projection = chosen_provider.setup_projection("chosen").unwrap();
+        let error =
+            build_setup_route_plan(&projection, &projection.models[0], None, &BTreeMap::new())
+                .unwrap_err();
+        assert!(error.contains("context_window"), "{error}");
     }
 }

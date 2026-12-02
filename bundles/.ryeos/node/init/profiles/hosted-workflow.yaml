@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T14:05:27Z:33c677fb98bec3efa2b9b9182e1769246ca4da16a354a2082d59b5cfe35584c7:y5BLy4lzkVHXii9PMR/A2kYz/UBQe4Z4Nj2vPTB5FxX+8FhWoolZgbSqo4GfpuA66IHbgOwiyniENlNMMKgKBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-02T11:27:30Z:72e651c324ff9a55812de3b337acf12930797111a5b3923e4d62015d1b592aaa:ni4BAEdhrL3sBiKCZfpdDm5Kn4SsgBKcHrIBJy9eDZmosnTrs0mx+I0ueZCjUJ6y2NumRlsCb90eYoJCLIwrDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - codex
@@ -331,7 +331,7 @@ policies:
     admission_token_ttl_secs: 600
     allow_loopback_http: true
   membership:
-    schema: 1
+    schema: 2
     classes: {}
   client_address:
     schema: 1
@@ -455,7 +455,7 @@ policies:
       - "node_modules/"
       - "target/"
   external_content:
-    schema: 2
+    schema: 3
     roots: {}
     limits:
       max_depth: 11
@@ -486,6 +486,7 @@ policies:
         store_budget_bytes: 4294967296
         minimum_free_bytes: 2147483648
         max_attempts: 3
+        offline_only_activation_refs: []
   persistent_sessions:
     schema: 1
     enabled: true
@@ -664,7 +665,6 @@ policies:
       - target: service:ui/ryeos-ui/schedules/list
       - target: service:ui/ryeos-ui/thread/inspect
       - target: service:ui/ryeos-ui/thread/tree
-      - target: service:ui/ryeos-ui/threads/list
       - target: service:ui/ryeos-ui/timeline/raw
       - target: service:ui/ryeos-ui/timeline/thread
       - target: service:ui/ryeos-ui/work/approval-history

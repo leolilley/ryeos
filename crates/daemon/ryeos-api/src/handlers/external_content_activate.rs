@@ -964,9 +964,10 @@ async fn run_attempt(
                 staging_id: imported.import.staging_id,
                 request_digest: imported.import.request_digest,
                 manifest_hash: imported.import.manifest_hash,
-                consumer_ref: activation.document.consumer_ref.clone(),
+                consumer_ref: Some(activation.document.consumer_ref.clone()),
                 consumer_kind:
                     ryeos_app::operator_external_content::BindConsumerKind::InstalledBundle,
+                project_identity: None,
                 project_snapshot_hash: None,
                 project_path: None,
                 product_selections: None,
@@ -2722,6 +2723,7 @@ mod tests {
             store_budget_bytes: 131072,
             minimum_free_bytes: 1,
             max_attempts: 2,
+            offline_only_activation_refs: Vec::new(),
         }
     }
 

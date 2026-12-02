@@ -1,5 +1,5 @@
-//! `ryeos trust {pin,scope,retire,revoke,succeed}`: request builders for the
-//! signed offline trust operations.
+//! `ryeos trust {pin,scope,retire,revoke,succeed}` and `ryeos trust principal
+//! {pin,unpin}`: request builders for the signed offline trust operations.
 //!
 //! Each verb turns its flags into an operation, arguments and inputs and
 //! applies it to the stopped local node through the same library the daemon
@@ -150,6 +150,55 @@ struct SucceedArgs {
     json: bool,
 }
 
+/// Largest principal record the verb reads; the operation's input slot allows
+/// the same.
+const PRINCIPAL_RECORD_MAX_BYTES: u64 = 1024 * 1024;
+
+#[derive(Parser, Debug)]
+#[command(
+    name = "ryeos trust principal pin",
+    about = "Pin a principal record on a stopped node",
+    long_about = "Verifies the record, shows the keys it names and the events the pin adds (revokes first), and writes a node-signed pin beside the record. --expect-head is the digest of the record's last event as the operator read it; a record with another head is refused. A pinned record may later be replaced only by one that extends it. The node must be stopped.",
+    no_binary_name = true
+)]
+struct PrincipalPinArgs {
+    /// The principal record file (JSON).
+    #[arg(long = "record")]
+    record: PathBuf,
+
+    /// Digest of the record's last event (64 lowercase hex).
+    #[arg(long = "expect-head")]
+    expect_head: String,
+
+    #[arg(long)]
+    app_root: Option<PathBuf>,
+
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Parser, Debug)]
+#[command(
+    name = "ryeos trust principal unpin",
+    about = "Withdraw the pinned record of a principal on a stopped node",
+    long_about = "Writes a node-signed tombstone for the principal's pin. The pin cannot be put back. The node must be stopped.",
+    no_binary_name = true
+)]
+struct PrincipalUnpinArgs {
+    /// The principal, pid:v1:<hex>.
+    principal: String,
+
+    /// Why the pin is withdrawn.
+    #[arg(long)]
+    reason: String,
+
+    #[arg(long)]
+    app_root: Option<PathBuf>,
+
+    #[arg(long)]
+    json: bool,
+}
+
 fn app_root(explicit: Option<PathBuf>) -> Result<PathBuf> {
     Ok(ryeos_node::NodeConfig::load_local(explicit)?.app_root)
 }
@@ -202,6 +251,131 @@ pub fn run(verb: &str, argv: &[String], console: &crate::tty::Console) -> Result
         "succeed" => run_succeed(argv, console),
         other => bail!("unknown trust verb `{other}`"),
     }
+}
+
+/// `ryeos trust principal <verb>`; `argv` follows the verb.
+pub fn run_principal(verb: &str, argv: &[String], console: &crate::tty::Console) -> Result<()> {
+    match verb {
+        "pin" => run_principal_pin(argv, console),
+        "unpin" => run_principal_unpin(argv, console),
+        other => bail!("unknown trust principal verb `{other}`"),
+    }
+}
+
+/// What a principal pin shows the operator before it is applied: the keys the
+/// record names with their states, then the events the pin adds, revokes
+/// first.
+fn describe_principal_pin(
+    principal: &str,
+    head_seq: u64,
+    head_digest: &str,
+    report: &ryeos_engine::trust::PinReport,
+) -> String {
+    let mut text = format!("principal {principal}\nhead {head_seq} {head_digest}\nkeys:\n");
+    for (fp, state) in &report.keys {
+        text.push_str(&format!(
+            "  {fp} {}\n",
+            ryeos_node::offline_operation::handlers::principal_key_state_name(*state)
+        ));
+    }
+    if report.added_events.is_empty() {
+        text.push_str("events added: none\n");
+    } else {
+        text.push_str("events added (revokes first):\n");
+        for event in &report.added_events {
+            let kind = serde_json::to_value(event.kind)
+                .ok()
+                .and_then(|value| value.as_str().map(str::to_owned))
+                .unwrap_or_else(|| "?".to_owned());
+            text.push_str(&format!("  {} {kind} {}\n", event.seq, event.subject));
+        }
+    }
+    text
+}
+
+fn run_principal_pin(argv: &[String], console: &crate::tty::Console) -> Result<()> {
+    let Some(args) = parse_or_render_help::<PrincipalPinArgs>(argv, console)? else {
+        return Ok(());
+    };
+    let app_root = app_root(args.app_root.clone())?;
+    refuse_running(&app_root)?;
+    let bytes = crate::offline_apply::read_input(
+        &args.record,
+        "principal record",
+        PRINCIPAL_RECORD_MAX_BYTES,
+    )?;
+    let arguments = ryeos_node::offline_operation::handlers::PrincipalPinArguments {
+        expected_head_digest: args.expect_head.clone(),
+    };
+    arguments.validate()?;
+    let (_, verified) = ryeos_node::offline_operation::handlers::parse_principal_record(&bytes)?;
+    if verified.head_digest() != args.expect_head {
+        // The record's own head is not shown: the expected head must come
+        // from the person, out of band, never be copied from the record.
+        bail!(
+            "principal_pin_head_mismatch: the record's head is not the expected head {}; \
+             confirm the head with the person whose record this is, out of band",
+            args.expect_head
+        );
+    }
+    let report = ryeos_node::offline_operation::handlers::principal_pin_plan(&app_root, &verified)?;
+    if !args.json {
+        console.text(&describe_principal_pin(
+            &verified.principal().to_string(),
+            verified.head_seq(),
+            verified.head_digest(),
+            &report,
+        ))?;
+    }
+    let host = crate::offline_apply::CliHost::new();
+    let applied = host.apply(
+        &app_root,
+        "node.principal.pin",
+        serde_json::to_value(arguments)?,
+        BTreeMap::from([("record".to_owned(), bytes)]),
+        BTreeMap::new(),
+    )?;
+    if args.json {
+        return crate::tty::write_json(
+            &json!({ "status": "applied", "verb": "principal pin", "result": applied.result }),
+        )
+        .map_err(Into::into);
+    }
+    console.text("pinned\n")?;
+    Ok(())
+}
+
+fn run_principal_unpin(argv: &[String], console: &crate::tty::Console) -> Result<()> {
+    let Some(args) = parse_or_render_help::<PrincipalUnpinArgs>(argv, console)? else {
+        return Ok(());
+    };
+    let app_root = app_root(args.app_root.clone())?;
+    refuse_running(&app_root)?;
+    let arguments = ryeos_node::offline_operation::handlers::PrincipalUnpinArguments {
+        principal: args.principal.clone(),
+        reason: args.reason.clone(),
+    };
+    arguments.validate()?;
+    let host = crate::offline_apply::CliHost::new();
+    let applied = host.apply(
+        &app_root,
+        "node.principal.unpin",
+        serde_json::to_value(arguments)?,
+        BTreeMap::new(),
+        BTreeMap::new(),
+    )?;
+    if args.json {
+        return crate::tty::write_json(
+            &json!({ "status": "applied", "verb": "principal unpin", "result": applied.result }),
+        )
+        .map_err(Into::into);
+    }
+    console.text(&format!(
+        "unpinned {} (pin {})\n",
+        applied.result["principal"].as_str().unwrap_or("?"),
+        applied.result["pin_id"].as_str().unwrap_or("?"),
+    ))?;
+    Ok(())
 }
 
 fn run_pin(argv: &[String], console: &crate::tty::Console) -> Result<()> {
@@ -437,6 +611,49 @@ mod tests {
         assert!(
             ScopeArgs::try_parse_from(["fp", "--any-project", "--project", "own:beta"]).is_err()
         );
+    }
+
+    #[test]
+    fn principal_pin_preview_lists_keys_and_revokes_first() {
+        use ryeos_engine::trust::{PrincipalEventKind, principal_record_for_tests};
+        let key = |byte: u8| lillux::crypto::SigningKey::from_bytes(&[byte; 32]);
+        let (root, k2, k3) = (key(1), key(2), key(3));
+        let record = principal_record_for_tests(
+            &root,
+            &[
+                (PrincipalEventKind::AddKey, &root, &k2),
+                (PrincipalEventKind::AddKey, &root, &k3),
+                (PrincipalEventKind::RevokeKey, &root, &k2),
+            ],
+        );
+        let verified = record.verify().unwrap();
+        let report = ryeos_engine::trust::pin_report(None, &verified);
+        let text = describe_principal_pin(
+            &verified.principal().to_string(),
+            verified.head_seq(),
+            verified.head_digest(),
+            &report,
+        );
+        assert!(text.contains(&format!("principal {}", record.principal)));
+        let k2_fp = format!(
+            "fp:{}",
+            lillux::signature::compute_fingerprint(&k2.verifying_key())
+        );
+        assert!(text.contains(&format!("  {k2_fp} revoked\n")), "{text}");
+        let revoke = text.find("3 revoke_key").expect("the revoke is listed");
+        let add = text.find("1 add_key").expect("the adds are listed");
+        assert!(revoke < add, "{text}");
+    }
+
+    #[test]
+    fn principal_pin_arguments_parse() {
+        let pin = PrincipalPinArgs::try_parse_from(["--record", "r.json", "--expect-head", "ab"])
+            .unwrap();
+        assert_eq!(pin.expect_head, "ab");
+        let unpin =
+            PrincipalUnpinArgs::try_parse_from(["pid:v1:aa", "--reason", "because"]).unwrap();
+        assert_eq!(unpin.reason, "because");
+        assert!(PrincipalUnpinArgs::try_parse_from(["pid:v1:aa"]).is_err());
     }
 
     #[test]

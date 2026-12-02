@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-30T10:30:36Z:950782e3e3b2a63cbd2c6df85f7fbbb2e411912d35788dbc358489f8cd893b8a:1hRo2SJ3y39nEohACkIQtvW0oxemuQ1dAtr6O9tQTeEdg2hB8RnThOSkLcbrIW+gUMkDYZg7KS2o3UOJC+V0CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-02T02:33:24Z:fc3337832dccde51dfa14524d5cada902c046fcbf7f45b72fe21954b12957c9d:OdloB2lKFR18tgFl6ztW2IrOTW1584/4oZjhMJc6ojFw8vb1dMQS2BBr2AZcZSgYOaUCF3Jchx9KMScHboXEDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: bundle.pull
+class: operator_only
+issues_authority: false
 required_caps: ["ryeos.execute.service.bundle/pull"]
 schema:
   source: string
@@ -8,5 +10,7 @@ schema:
   expect: string?
   from: string?
   allow_internal: boolean?
-description: "Fetch, verify and stage a published bundle. The source is a /published/<id> link with the node key and record hash to pin (node, expect), or <bundle>@<version> resolved through a registry pinned on this node (from, or the only one pinned): its signed index is verified under the registry's pinned key, refused if older than or forked from one already seen, and its entry gives the record hash. Either way the pinned node key and record hash are checked first. The bundle is staged, not installed; it takes effect at the next start by a signed operation. The publisher must already be trusted on this node; the pull never adds trust."
+  replace: boolean?
+  allow_rollback: boolean?
+description: "Fetch, verify and stage a published bundle. The source is a /published/<id> link with the node key and record hash to pin (node, expect), or <bundle>@<version> resolved through a registry pinned on this node (from, or the only one pinned): its signed index is verified under the registry's pinned key, refused if older than or forked from one already seen, and its entry gives the record hash. Either way the pinned node key and record hash are checked first. The bundle is staged, not installed; it takes effect at the next start by a signed operation. The publisher must already be trusted on this node; the pull never adds trust. With replace: true, a pull by name is an update of the publication-lane bundle this node already holds under that name: before any payload is fetched the update rules judge it against the installed bundle's lane marker (same publisher key and serving node, an index no older, one version one record, a version above the installed one unless allow_rollback: true), and an update that would leave another installed bundle's requirements unmet is refused. A target that is the installed record answers already_current and stages nothing. The stage replaces nothing by itself: it takes effect through a signed apply-plan stage with replace at the next start. A natively installed or absent name with replace is refused. allow_rollback needs replace."
 disclosure: {}

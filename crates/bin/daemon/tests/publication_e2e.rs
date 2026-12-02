@@ -330,12 +330,23 @@ async fn a_stranger_reads_a_published_bundle_and_only_that_bundle() {
 async fn a_publication_stops_being_served_after_not_after() {
     let (h, fixture) = start().await;
     let frozen = freeze(&h).await;
-    let record = record(&frozen, 0x21, 3);
+    // A window long enough that the publish and the first read land inside it
+    // however loaded the runner is, then a wait that ends only once
+    // `not_after` has passed by the clock the node reads.
+    let not_after = now_plus(30);
+    let record = record_at(&frozen, 0x21, not_after);
     let (status, published) = publish(&h, &record, &fixture.user).await;
     assert_eq!(status, 200, "{published:#}");
     let (status, _) = get(&h, &format!("/published/{}", record.id)).await;
     assert_eq!(status, 200);
-    tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+    let waited_from = std::time::Instant::now();
+    while lillux::time::unix_secs_now() <= not_after + 1 {
+        assert!(
+            waited_from.elapsed() < std::time::Duration::from_secs(60),
+            "the clock did not pass not_after {not_after} within 60 s"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    }
     let (status, gone) = get_json(&h, &format!("/published/{}", record.id)).await;
     assert_eq!(status, 410, "{gone:#}");
     assert_eq!(gone["error"]["code"], "publication_expired");

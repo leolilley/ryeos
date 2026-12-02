@@ -427,6 +427,9 @@ pub enum EngineError {
     SubprocessSpawnFailed {
         reason: String,
         aborted_before_attachment: Option<lillux::AbortedProcess>,
+        /// The isolation adapter's typed overlay placeholder refusal at
+        /// creation, decoded strictly from its launch refusal.
+        placeholder_refusal: Option<lillux::LinuxOverlayPlaceholderRefusal>,
     },
 
     #[error("budget exhausted for thread `{thread_id}`")]
@@ -444,6 +447,16 @@ pub enum EngineError {
 
     #[error("isolation policy refused execution: {reason}")]
     IsolationPolicyRefused { reason: String },
+
+    /// A mount placeholder was refused, with its closed reason and
+    /// project-relative path: an overlay placeholder decoded strictly from the
+    /// adapter's refusal document, or a mount target the executor would not
+    /// place in an admitted-input root.
+    #[error("mount placeholder {path} refused: {}", reason.as_str())]
+    OverlayPlaceholderRefused {
+        reason: lillux::LinuxOverlayPlaceholderReason,
+        path: String,
+    },
 
     #[error(
         "isolation policy field `{field}` is {value_ms} ms, above the maximum of {maximum_ms} ms"

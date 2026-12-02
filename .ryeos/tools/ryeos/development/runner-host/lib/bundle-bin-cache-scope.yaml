@@ -1,0 +1,26 @@
+# ryeos:signed:2026-12-01T04:07:01Z:9f23589d92dce160ac53db28e53f37248de19a117f710414480d337075b24af4:+MEgStacYi/A3NE6vsCZ97Vv/u9yj4lzk1855cpFOaBKvpuDAKXGDqrcGYJCrIJh3mX2IHyGlZzKlicM0XzTBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# Who may reach the bundle payload binary cache, read by bundle-bin-cache.py
+# check-scope. Anything not listed is refused, and release-side workflows are
+# refused whatever this file says.
+#
+# direct: the one workflow job that runs the helper's restore and record and
+#   uploads entries (bundle-bins- artifacts).
+# action: the one composite action that may run the helper, only as
+#   `restore --source next`; it never records or uploads entries.
+# callers: workflow jobs allowed to pass `bin-cache: "true"` to that action.
+direct:
+  workflow: ci.yml
+  job: bundles
+action:
+  path: restore-bundle-state/action.yml
+  source: next
+callers:
+  ci.yml:
+    - ui-gate
+    - touched-tests
+    - touched-ui-ignored
+    - e2e-shard
+    - long-e2e
+    - process-scope-e2e
+  remote-cargo.yml:
+    - cargo

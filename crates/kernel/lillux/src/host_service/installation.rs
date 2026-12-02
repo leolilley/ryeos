@@ -225,11 +225,10 @@ pub fn run_as_administrator(program: &Path, arguments: &[OsString]) -> Result<()
         let elevating = pin_administrator_elevator(Path::new("/usr/bin/sudo"))?
             .inherited_descriptor_authority()?;
         let interactive = std::io::IsTerminal::is_terminal(&std::io::stdin());
-        let mut command =
-            administrator_command(elevating.path(), program.path(), arguments, interactive);
-        configure_inherited_descriptor_authorities(&mut command, &[elevating])
-            .map_err(anyhow::Error::msg)?;
-        run_administrator_command(command)
+        let mut request =
+            administrator_command(elevating.path(), program.path(), arguments, interactive)?;
+        request.inherited_fds.push(elevating);
+        run_administrator_command(request)
     }
     #[cfg(not(unix))]
     {
@@ -243,29 +242,50 @@ pub fn run_as_administrator(program: &Path, arguments: &[OsString]) -> Result<()
 /// command runs only on a rule that allows it without a password or on a
 /// password typed for this command. With a terminal on stdin the operator may
 /// be asked for that password once. Without one, `-n` makes the utility
-/// refuse instead of asking and stdin is closed, so a command the host's rules
-/// do not allow fails at once and never waits.
+/// refuse instead of asking and stdin is `/dev/null`, so a command the host's
+/// rules do not allow fails at once and never waits. The environment is empty.
 #[cfg(unix)]
 fn administrator_command(
     elevator: &Path,
     program: &Path,
     arguments: &[OsString],
     interactive: bool,
-) -> Command {
-    let mut command = Command::new(elevator);
-    command.env_clear().arg("-k");
+) -> Result<crate::SubprocessRequest> {
+    let text = |value: &std::ffi::OsStr, what: &str| {
+        value
+            .to_str()
+            .map(str::to_owned)
+            .with_context(|| format!("the {what} is not UTF-8: {}", value.to_string_lossy()))
+    };
+    let mut args = vec!["-k".to_owned()];
     if !interactive {
-        command.arg("-n").stdin(std::process::Stdio::null());
+        args.push("-n".to_owned());
     }
-    command.arg(program).args(arguments);
-    command
+    args.push(text(program.as_os_str(), "administrator program path")?);
+    for argument in arguments {
+        args.push(text(argument, "administrator program argument")?);
+    }
+    Ok(crate::SubprocessRequest {
+        cmd: text(elevator.as_os_str(), "elevation utility path")?,
+        argv0: None,
+        args,
+        cwd: None,
+        envs: Vec::new(),
+        stdin_data: (!interactive).then(String::new),
+        timeout: 0.0,
+        limits: None,
+        inherited_fds: Vec::new(),
+        inherited_fd_mappings: Vec::new(),
+        supervised_status: None,
+    })
 }
 
+/// Run the elevation in this process's own session, through the fork barrier:
+/// the utility's password prompt needs the controlling terminal.
 #[cfg(unix)]
-fn run_administrator_command(mut command: Command) -> Result<()> {
-    let status = command
-        .status()
-        .context("request host administrator authority")?;
+fn run_administrator_command(request: crate::SubprocessRequest) -> Result<()> {
+    let status =
+        crate::run_in_caller_session(request).context("request host administrator authority")?;
     if !status.success() {
         bail!("host administrator command failed: {status}");
     }
@@ -407,7 +427,7 @@ mod tests {
 
     #[test]
     fn elevation_ignores_cached_credentials_never_prompts_and_names_the_program() {
-        let command = administrator_command(
+        let request = administrator_command(
             Path::new("/usr/bin/sudo"),
             Path::new("/opt/x/bin/ryeosd"),
             &[
@@ -415,8 +435,15 @@ mod tests {
                 OsString::from("--app-root"),
             ],
             false,
+        )
+        .unwrap();
+        assert_eq!(
+            request.stdin_data.as_deref(),
+            Some(""),
+            "no terminal: stdin is /dev/null"
         );
-        let arguments: Vec<_> = command.get_args().collect();
+        assert!(request.envs.is_empty());
+        let arguments = request.args;
         assert_eq!(
             arguments,
             [
@@ -453,12 +480,15 @@ mod tests {
         .unwrap();
         std::fs::set_permissions(&elevator, std::fs::Permissions::from_mode(0o755)).unwrap();
         let started = std::time::Instant::now();
-        let error = run_administrator_command(administrator_command(
-            &elevator,
-            Path::new("/opt/x/bin/ryeosd"),
-            &[OsString::from("host-retire"), OsString::from("--orphaned")],
-            false,
-        ))
+        let error = run_administrator_command(
+            administrator_command(
+                &elevator,
+                Path::new("/opt/x/bin/ryeosd"),
+                &[OsString::from("host-retire"), OsString::from("--orphaned")],
+                false,
+            )
+            .unwrap(),
+        )
         .unwrap_err();
         assert!(
             error.to_string().contains("exit status: 1"),
@@ -473,13 +503,18 @@ mod tests {
 
     #[test]
     fn at_a_terminal_elevation_still_ignores_cached_credentials_and_may_prompt_once() {
-        let command = administrator_command(
+        let request = administrator_command(
             Path::new("/usr/bin/sudo"),
             Path::new("/opt/x/bin/ryeosd"),
             &[OsString::from("host-retire"), OsString::from("--app-root")],
             true,
+        )
+        .unwrap();
+        assert_eq!(
+            request.stdin_data, None,
+            "at a terminal: stdin is the terminal"
         );
-        let arguments: Vec<_> = command.get_args().collect();
+        let arguments = request.args;
         assert_eq!(
             arguments,
             ["-k", "/opt/x/bin/ryeosd", "host-retire", "--app-root"]

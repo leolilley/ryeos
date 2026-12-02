@@ -249,33 +249,7 @@ impl StateStore {
         g.runtime_db.thread_stop_origin(thread_id)
     }
 
-    /// The spend columns of the child's link, or `None` when no link has been
-    /// recorded.
-    pub fn child_link_spend(
-        &self,
-        child_thread_id: &str,
-    ) -> Result<Option<runtime_db::ChildLinkSpend>> {
-        let g = self.lock()?;
-        g.runtime_db.child_link_spend(child_thread_id)
-    }
-
-    /// Settle the child's link, releasing `released_usd_nanos` of its draw.
-    /// Only after the child's accounting settlement is durable; see
-    /// [`runtime_db::RuntimeDb::release_child_link_draw`].
-    pub fn release_child_link_draw(
-        &self,
-        child_thread_id: &str,
-        released_usd_nanos: i64,
-        settled_at_ms: i64,
-    ) -> Result<bool> {
-        let _permit = self.acquire_write_permit()?;
-        let g = self.lock()?;
-        g.runtime_db
-            .release_child_link_draw(child_thread_id, released_usd_nanos, settled_at_ms)
-    }
-
-    /// Settle a child's link that carries no spend draw; see
-    /// [`runtime_db::RuntimeDb::settle_child_link`].
+    /// Settle a child's link; see [`runtime_db::RuntimeDb::settle_child_link`].
     pub fn settle_child_link(&self, child_thread_id: &str, settled_at_ms: i64) -> Result<bool> {
         let _permit = self.acquire_write_permit()?;
         let g = self.lock()?;
@@ -366,7 +340,6 @@ impl StateStore {
                 relation,
                 runtime_db::ChildLinkStopPolicy::None,
                 cancel_on_parent_end,
-                None,
             ) {
                 tracing::warn!(
                     parent_thread_id,
@@ -444,7 +417,6 @@ impl StateStore {
             effective_relation,
             stop_policy,
             cancel_on_parent_end,
-            None,
         )?;
         Ok(effective_stop)
     }
