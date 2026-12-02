@@ -98,8 +98,31 @@ pub struct StagedBundleApply<'a> {
     /// The evidence bytes that were verified against the record's digests. An
     /// audit of the evidence reads these and never the evidence files.
     pub evidence: &'a std::collections::BTreeMap<String, Vec<u8>>,
-    /// Install over an installed bundle of that name.
-    pub replace: bool,
+    /// What to do when a bundle of that name is installed.
+    pub replace: StageReplace,
+}
+
+/// What an apply of a staged bundle does about an installed bundle of the
+/// same name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StageReplace {
+    /// The name must not be installed; an installed name is refused.
+    No,
+    /// Install over an installed bundle of that name that no publication lane
+    /// holds. A laned bundle is never replaced this way.
+    Over,
+    /// Replace an installed publication-lane bundle with a newer publication
+    /// of the same name, under the update rules. The lane and its marker stay;
+    /// the marker is rewritten from the stage. `allow_rollback` lifts only the
+    /// version order of those rules.
+    LaneUpdate { allow_rollback: bool },
+}
+
+impl StageReplace {
+    /// Whether an installed bundle of the name is replaced at all.
+    pub fn replaces(self) -> bool {
+        !matches!(self, Self::No)
+    }
 }
 
 pub trait OfflineHost {

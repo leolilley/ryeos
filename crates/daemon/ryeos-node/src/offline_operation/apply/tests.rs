@@ -2539,7 +2539,7 @@ mod apply_staged {
     use crate::offline_operation::bundle_apply::{
         bundle_set_after, bundle_set_after_plan, installed_bundle_names,
     };
-    use crate::offline_operation::host::StagedBundleApply;
+    use crate::offline_operation::host::{StageReplace, StagedBundleApply};
 
     const OPERATION: &str = "node.bundle.apply-staged";
     const PLAN_OPERATION: &str = "node.bundle.apply-staged-plan";
@@ -2566,6 +2566,8 @@ mod apply_staged {
         behaviour: Behaviour,
         calls: Cell<usize>,
         seen: RefCell<Vec<(String, String, bool)>>,
+        /// What each call was asked to do about an installed bundle.
+        modes: RefCell<Vec<StageReplace>>,
     }
 
     impl StagingHost {
@@ -2574,6 +2576,7 @@ mod apply_staged {
                 behaviour,
                 calls: Cell::new(0),
                 seen: RefCell::new(Vec::new()),
+                modes: RefCell::new(Vec::new()),
             }
         }
     }
@@ -2604,8 +2607,9 @@ mod apply_staged {
             self.seen.borrow_mut().push((
                 request.staged.record.bundle_name.clone(),
                 request.staged.record.tree_digest.clone(),
-                request.replace,
+                request.replace.replaces(),
             ));
+            self.modes.borrow_mut().push(request.replace);
             let install = || -> anyhow::Result<Value> {
                 let registrations = request.app_root.join(".ryeos/node/bundles");
                 std::fs::create_dir_all(&registrations)?;
@@ -2614,7 +2618,7 @@ mod apply_staged {
                     b"kind: node\n",
                 )?;
                 Ok(
-                    json!({ "name": request.staged.record.bundle_name, "replaced": request.replace }),
+                    json!({ "name": request.staged.record.bundle_name, "replaced": request.replace.replaces() }),
                 )
             };
             match &self.behaviour {
@@ -3148,6 +3152,8 @@ mod apply_staged {
                     "name": name,
                     "staged_digest": digest,
                     "record_hash": RECORD_HASH,
+                    "replace": false,
+                    "allow_rollback": false,
                 }))
                 .collect::<Vec<_>>(),
             "expected_bundle_set": expected,
@@ -3273,6 +3279,101 @@ mod apply_staged {
         assert_eq!(result["outcome"], "refused");
         assert_eq!(result["code"], "bundle_already_installed");
         assert_eq!(stages_left(&fx), 2);
+    }
+
+    /// Mark stage `index` of a plan as a replacement.
+    fn mark_replace(arguments: &mut Value, index: usize, allow_rollback: bool) {
+        arguments["bundles"][index]["replace"] = json!(true);
+        arguments["bundles"][index]["allow_rollback"] = json!(allow_rollback);
+    }
+
+    #[test]
+    fn a_replace_stage_over_an_installed_bundle_reaches_the_host_as_a_lane_update() {
+        let fx = fixture();
+        let stages = stage_plan(&fx, &["base", "site"]);
+        // `base` is installed with another tree, which a plain stage refuses
+        // and a replacement stage does not.
+        install_like_the_host(&fx, "base", b"an older base");
+        let mut arguments = plan_arguments(&fx, &stages, None);
+        mark_replace(&mut arguments, 0, true);
+        let request = fx.sign(fx.body(PLAN_OPERATION, arguments));
+        fx.drop_request(&request);
+        let host = StagingHost::new(Behaviour::Install);
+        let report = run_with(&fx, &host);
+        assert_eq!(report.applied.len(), 1, "{:?}", report.stopped);
+        assert_eq!(
+            *host.modes.borrow(),
+            [
+                StageReplace::LaneUpdate {
+                    allow_rollback: true
+                },
+                StageReplace::No
+            ]
+        );
+        let result = receipt_result(&fx, &request);
+        assert_eq!(result["outcome"], "applied", "{result}");
+        assert_eq!(result["applied"][0]["replaced"], true);
+        assert_eq!(result["applied"][1]["replaced"], false);
+    }
+
+    #[test]
+    fn a_replace_stage_without_allow_rollback_asks_for_no_rollback() {
+        let fx = fixture();
+        let stages = stage_plan(&fx, &["base"]);
+        install_like_the_host(&fx, "base", b"an older base");
+        let mut arguments = plan_arguments(&fx, &stages, None);
+        mark_replace(&mut arguments, 0, false);
+        let request = fx.sign(fx.body(PLAN_OPERATION, arguments));
+        fx.drop_request(&request);
+        let host = StagingHost::new(Behaviour::Install);
+        run_with(&fx, &host);
+        assert_eq!(
+            *host.modes.borrow(),
+            [StageReplace::LaneUpdate {
+                allow_rollback: false
+            }]
+        );
+    }
+
+    #[test]
+    fn a_replace_stage_for_a_bundle_that_is_not_installed_is_refused_before_any_install() {
+        let fx = fixture();
+        let stages = stage_plan(&fx, &["base", "site"]);
+        let mut arguments = plan_arguments(&fx, &stages, None);
+        mark_replace(&mut arguments, 1, false);
+        let request = fx.sign(fx.body(PLAN_OPERATION, arguments));
+        fx.drop_request(&request);
+        let host = StagingHost::new(Behaviour::Install);
+        let report = run_with(&fx, &host);
+        assert_eq!(report.applied.len(), 1, "{:?}", report.stopped);
+        assert_eq!(host.calls.get(), 0);
+        let result = receipt_result(&fx, &request);
+        assert_eq!(result["outcome"], "refused");
+        assert_eq!(result["code"], "bundle_not_installed");
+        assert!(installed_bundle_names(fx.path()).unwrap().is_empty());
+        assert_eq!(stages_left(&fx), 2);
+    }
+
+    #[test]
+    fn a_refused_update_stops_the_plan_and_names_the_refusal() {
+        let fx = fixture();
+        let stages = stage_plan(&fx, &["base", "site"]);
+        install_like_the_host(&fx, "site", b"an older site");
+        let mut arguments = plan_arguments(&fx, &stages, None);
+        mark_replace(&mut arguments, 1, false);
+        let request = fx.sign(fx.body(PLAN_OPERATION, arguments));
+        fx.drop_request(&request);
+        let host = StagingHost::new(Behaviour::RefuseName(
+            "site".to_owned(),
+            ApplyRefusalCode::UpdateRollbackRefused,
+        ));
+        run_with(&fx, &host);
+        let result = receipt_result(&fx, &request);
+        assert_eq!(result["outcome"], "partially_applied");
+        assert_eq!(result["applied"], json!(["base"]));
+        assert_eq!(result["refused"]["name"], "site");
+        assert_eq!(result["refused"]["code"], "update_rollback_refused");
+        assert_eq!(result["still_staged"], json!(["site"]));
     }
 
     #[test]
