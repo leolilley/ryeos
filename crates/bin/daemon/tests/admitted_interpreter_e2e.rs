@@ -92,6 +92,43 @@ fn admit_import_root(state: &Path, fixture: &FastFixture, input_root: &Path) -> 
     Ok(())
 }
 
+/// Switch the fixture's local lane to enforced isolation through the signed
+/// Core backend, as the other enforced e2e fixtures do. A realization-member
+/// command is launched only from a descriptor-mounted, enforced sandbox, so a
+/// node that cannot enforce fails these tests rather than skipping them.
+fn enforce_isolation(state: &Path, fixture: &FastFixture) -> Result<()> {
+    let path = state.join(".ryeos/node/policies/isolation.yaml");
+    let mut document: Value = serde_yaml::from_str(&lillux::signature::strip_signature_lines(
+        &std::fs::read_to_string(&path)?,
+    ))?;
+    let document_policy: ryeos_engine::isolation::IsolationPolicyDocument =
+        serde_json::from_value(document["policy"].clone())?;
+    let mut isolation = document_policy
+        .into_selected_policy()
+        .map_err(anyhow::Error::msg)?;
+    isolation.mode = ryeos_engine::isolation::IsolationMode::Enforce;
+    isolation.backend = Some(ryeos_isolation_protocol::IsolationBackendSelection {
+        bundle: "core".into(),
+        implementation: "linux-lillux".into(),
+    });
+    isolation.filesystem.proc_filesystem =
+        ryeos_isolation_protocol::IsolationProcFilesystem::PidNamespace;
+    ryeos_engine::isolation::IsolationRuntime::validate_policy(&isolation)?;
+    document["policy"] = serde_json::to_value(
+        ryeos_engine::isolation::IsolationPolicyDocument::from_selected_policy(isolation),
+    )?;
+    std::fs::write(
+        path,
+        lillux::signature::sign_content(
+            &serde_yaml::to_string(&document)?,
+            &fixture.node,
+            "#",
+            None,
+        ),
+    )?;
+    Ok(())
+}
+
 /// Write the fixture interpreter tree under `inputs`.
 fn write_interpreter_tree(inputs: &Path) -> Result<()> {
     let member = inputs.join(TREE_NAME).join(MEMBER_PATH);
@@ -210,10 +247,18 @@ impl Scenario {
         write_interpreter_tree(inputs.path())?;
         let input_root = inputs.path().to_path_buf();
         let (h, fixture) = DaemonHarness::start_fast_with(
-            move |state, _user, fixture| admit_import_root(state, fixture, &input_root),
+            move |state, _user, fixture| {
+                admit_import_root(state, fixture, &input_root)?;
+                enforce_isolation(state, fixture)
+            },
             |_| {},
         )
         .await?;
+        let mode = common::fast_fixture::node_isolation_mode(&h.state_path)?;
+        ensure!(
+            mode == "enforce",
+            "the fixture node must run enforced isolation, not `{mode}`"
+        );
 
         let imported = service(
             &h,
@@ -411,6 +456,17 @@ async fn member_absent_from_the_manifest_is_refused_at_launch() -> Result<()> {
     ensure!(
         refusal_code(&body).as_deref() != Some(BINDING_UNAVAILABLE),
         "the bound tree must be found; only its member is absent: {body}"
+    );
+    // The node enforces isolation, so the refusal is the member's absence and
+    // not the enforcement requirement.
+    let text = body.to_string();
+    ensure!(
+        !text.contains("require enforced descriptor-mounted isolation"),
+        "the refusal must not be the enforcement refusal: {body}"
+    );
+    ensure!(
+        text.contains("is absent from"),
+        "the refusal must name the absent member: {body}"
     );
     Ok(())
 }
