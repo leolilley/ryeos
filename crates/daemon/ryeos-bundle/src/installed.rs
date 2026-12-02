@@ -27,7 +27,8 @@ pub struct RegisteredBundle {
 /// For each, the bundle's `.ryeos/manifest.yaml` must be a regular, signed,
 /// trusted file whose `provides_kinds` equals the kinds the tree provides.
 /// A node that trusts a known-public key while any of those manifests verifies
-/// under another key is mixed and is refused (`known_public_trust_in_mixed_node`).
+/// under an official publisher key is mixed and is refused
+/// (`known_public_trust_in_mixed_node`).
 pub fn plan_inputs_from_registrations(
     registrations: &[RegisteredBundle],
     trust_store: &TrustStore,

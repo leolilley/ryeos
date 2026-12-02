@@ -2689,18 +2689,32 @@ fn refuse_known_public_trust_in_mixed_set(
         .iter()
         .map(|(key, _)| compute_fingerprint(key))
         .collect();
+    // Without a known-public key there is nothing that could load beside the
+    // official set, so nothing to judge.
+    if !held
+        .iter()
+        .any(|fingerprint| ryeos_engine::trust::is_known_public(fingerprint))
+    {
+        return Ok(());
+    }
+    let unjudgeable = |reason: String| {
+        anyhow::Error::new(ryeos_engine::trust::KnownPublicTrustUnjudgeable { reason })
+    };
     let mut verifying = Vec::new();
     if let Some(name) = opts.node_profile.as_deref() {
         let profile = source_node_init_dir(&opts.source_dir)
             .join("profiles")
             .join(format!("{name}.yaml"));
-        verifying.extend(signer_fingerprint_of_signed_file(&profile, "#"));
+        verifying.push(signer_fingerprint_of_signed_file(&profile, "#").map_err(unjudgeable)?);
     }
     for (_, bundle_path) in discover_bundles(&opts.source_dir)? {
-        verifying.extend(signer_fingerprint_of_signed_file(
-            &bundle_path.join(ryeos_engine::AI_DIR).join("manifest.yaml"),
-            "#",
-        ));
+        verifying.push(
+            signer_fingerprint_of_signed_file(
+                &bundle_path.join(ryeos_engine::AI_DIR).join("manifest.yaml"),
+                "#",
+            )
+            .map_err(unjudgeable)?,
+        );
     }
     ryeos_engine::trust::judge_mixed_node(
         held.iter().map(|fingerprint| {
@@ -2714,10 +2728,13 @@ fn refuse_known_public_trust_in_mixed_set(
     Ok(())
 }
 
-/// The signer named in a signed file's header; `None` for a file that cannot
-/// be read or is unsigned (its own verification refuses it later).
-fn signer_fingerprint_of_signed_file(path: &Path, prefix: &str) -> Option<String> {
-    let content = fs::read_to_string(path).ok()?;
+/// The signer named in a signed file's header, or why it cannot be read.
+fn signer_fingerprint_of_signed_file(
+    path: &Path,
+    prefix: &str,
+) -> std::result::Result<String, String> {
+    let content =
+        fs::read_to_string(path).map_err(|error| format!("read {}: {error}", path.display()))?;
     let envelope = SignatureEnvelope {
         prefix: prefix.into(),
         suffix: None,
@@ -2725,6 +2742,7 @@ fn signer_fingerprint_of_signed_file(path: &Path, prefix: &str) -> Option<String
     };
     ryeos_engine::item_resolution::parse_signature_header(&content, &envelope)
         .map(|header| header.signer_fingerprint)
+        .ok_or_else(|| format!("{} has no signature header", path.display()))
 }
 
 pub fn load_trusted_init_node_profile(
@@ -3519,6 +3537,24 @@ mod tests {
             error
                 .to_string()
                 .contains("known_public_trust_in_mixed_node"),
+            "{error:#}"
+        );
+    }
+
+    #[test]
+    fn init_refuses_the_development_trust_file_beside_an_unsigned_bundle_manifest() {
+        let source = tempfile::tempdir().unwrap();
+        let bundle = source.path().join("core/.ryeos");
+        fs::create_dir_all(&bundle).unwrap();
+        fs::write(bundle.join("manifest.yaml"), "name: core\n").unwrap();
+        let state = tempfile::tempdir().unwrap();
+        let mut opts = make_opts(state.path(), state.path());
+        opts.source_dir = source.path().to_path_buf();
+        opts.node_profile = None;
+        let error = refuse_known_public_trust_in_mixed_set(&opts, &pins_with_the_development_key())
+            .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("known_public_trust_unjudgeable"),
             "{error:#}"
         );
     }

@@ -120,6 +120,41 @@ impl std::fmt::Display for KnownPublicTrustRefused {
 
 impl std::error::Error for KnownPublicTrustRefused {}
 
+/// Refusal code when a node holds a known-public key and the signers of its
+/// profile or bundles cannot all be read, so the mixed-node judgment cannot be
+/// made.
+pub const KNOWN_PUBLIC_TRUST_UNJUDGEABLE_CODE: &str = "known_public_trust_unjudgeable";
+
+/// A node that holds a known-public key and whose profile or bundle signers
+/// cannot all be read: refused, because an unread official signer would
+/// otherwise pass the judgment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KnownPublicTrustUnjudgeable {
+    pub reason: String,
+}
+
+impl KnownPublicTrustUnjudgeable {
+    pub fn code(&self) -> &'static str {
+        KNOWN_PUBLIC_TRUST_UNJUDGEABLE_CODE
+    }
+}
+
+impl std::fmt::Display for KnownPublicTrustUnjudgeable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{}: this node trusts a known-public key, and the signer of its profile or of an \
+             installed bundle cannot be read ({}), so whether it is mixed cannot be judged. \
+             Repair or remove the unreadable bundle, or initialise without the development \
+             trust file",
+            self.code(),
+            self.reason
+        )
+    }
+}
+
+impl std::error::Error for KnownPublicTrustUnjudgeable {}
+
 /// Judge one node. `held` is every signer the node trusts, with its standing;
 /// `verifying` is the fingerprints that verify the node profile and each
 /// installed bundle. A node none of whose verifying keys is official passes:

@@ -460,8 +460,10 @@ pub fn apply_change(
 }
 
 /// Pinning a known-public key (the development publisher key) on a node whose
-/// installed bundles are signed by another key would make it a mixed node:
-/// refused with the same code the start and doctor judgments use.
+/// registered bundles are signed by an official publisher key would make it a
+/// mixed node: refused with the same code the start and doctor judgments use.
+/// A bundle signer that cannot be read refuses the pin too
+/// (`known_public_trust_unjudgeable`).
 fn refuse_known_public_pin_on_mixed_node(app_root: &Path, change: &Change) -> Result<()> {
     let Change::Pin { key, .. } = change else {
         return Ok(());
@@ -784,6 +786,37 @@ mod tests {
             "{error:#}"
         );
         assert!(!ran, "a refused pin runs nothing before the write");
+        let store = TrustStore::load_node_registry(root.path()).unwrap();
+        assert!(!store.is_trusted(&ryeos_engine::trust::compute_fingerprint(
+            &development_key().verifying_key()
+        )));
+    }
+
+    #[test]
+    fn a_broken_registration_beside_an_official_bundle_refuses_the_development_key_pin() {
+        let (root, node) = node_setup();
+        let l = lock(root.path());
+        let official = SigningKey::from_bytes(&[13u8; 32]);
+        let _official = ryeos_engine::trust::treat_as_official(
+            &ryeos_engine::trust::compute_fingerprint(&official.verifying_key()),
+        );
+        install_bundle_signed_by(root.path(), &node, "core", &official);
+        std::fs::write(
+            root.path().join(".ryeos/node/bundles/broken.yaml"),
+            "not a signed registration\n",
+        )
+        .unwrap();
+        let error = apply_change(
+            root.path(),
+            &l,
+            &actor(&node, "r1"),
+            &pin_publisher(development_key().verifying_key()),
+        )
+        .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("known_public_trust_unjudgeable"),
+            "{error:#}"
+        );
         let store = TrustStore::load_node_registry(root.path()).unwrap();
         assert!(!store.is_trusted(&ryeos_engine::trust::compute_fingerprint(
             &development_key().verifying_key()

@@ -1524,33 +1524,13 @@ mod tests {
         }
 
         fn write_manifest(&self) {
-            self.write_test_bundle_manifest(
+            self.write_signed(
+                &self
+                    .bundle
+                    .join(ryeos_engine::AI_DIR)
+                    .join("manifest.yaml"),
                 "name: test\nversion: '1.0'\nprovides_kinds: []\nrequires_kinds: []\nuses_kinds: []\n",
             );
-        }
-
-        /// The test bundle's manifest, signed as every bundle manifest of
-        /// this fixture is.
-        fn write_test_bundle_manifest(&self, body: &str) {
-            self.write_bundle_manifest(
-                &self.bundle.join(ryeos_engine::AI_DIR).join("manifest.yaml"),
-                body,
-            );
-        }
-
-        /// The fixture trusts the development key and its core bundle is
-        /// development-signed, so every bundle manifest it writes is too: a
-        /// node that trusts a known-public key beside a bundle whose manifest
-        /// is signed by another key is mixed and is refused.
-        fn write_bundle_manifest(&self, path: &Path, body: &str) {
-            let dev_key = SigningKey::from_pkcs8_pem(
-                &std::fs::read_to_string(
-                    workspace_root().join(".dev-keys").join("PUBLISHER_DEV.pem"),
-                )
-                .unwrap(),
-            )
-            .unwrap();
-            self.write_signed_with(path, body, &dev_key);
         }
 
         fn write_registration(&self) {
@@ -1736,7 +1716,11 @@ mod tests {
                     .join("client.kind-schema.yaml"),
                 &lillux::signature::strip_signature_lines(&content),
             );
-            self.write_test_bundle_manifest(
+            self.write_signed(
+                &self
+                    .bundle
+                    .join(ryeos_engine::AI_DIR)
+                    .join("manifest.yaml"),
                 "name: test\nversion: '1.0'\nprovides_kinds: [client]\nrequires_kinds: []\nuses_kinds: []\n",
             );
         }
@@ -1996,7 +1980,11 @@ else:
 
         // A metadata runtime must not lose the installed generation lifeline.
         // Deliberately tamper outside the registry owner to exercise its check.
-        fixture.write_test_bundle_manifest(
+        fixture.write_signed(
+            &fixture
+                .bundle
+                .join(ryeos_engine::AI_DIR)
+                .join("manifest.yaml"),
             "name: test\nversion: '2.0'\nprovides_kinds: []\nrequires_kinds: []\nuses_kinds: []\n",
         );
         assert!(definitions.ensure_registered_generation_current().is_err());
@@ -2057,7 +2045,7 @@ else:
             .join("bundles")
             .join("second");
         std::fs::create_dir_all(second_bundle.join(ryeos_engine::AI_DIR)).unwrap();
-        fixture.write_bundle_manifest(
+        fixture.write_signed(
             &second_bundle
                 .join(ryeos_engine::AI_DIR)
                 .join("manifest.yaml"),

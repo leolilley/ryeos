@@ -5789,24 +5789,48 @@ fn known_public_trust_check(
             );
         }
     };
-    if let Err(refused) =
+    if let Err(error) =
         ryeos_node_runtime::bundle_bootstrap::judge_installed_node(app_root, &store, None)
     {
+        if let Some(refused) = error
+            .chain()
+            .find_map(|cause| cause.downcast_ref::<ryeos_engine::trust::KnownPublicTrustRefused>())
+        {
+            return check(
+                "known_public_trust",
+                FAIL,
+                serde_json::json!({
+                    "code": refused.code(),
+                    "fingerprint": refused.fingerprint,
+                    "status": refused.status.as_str(),
+                    "official_signer": refused.official_signer,
+                    "fix": "this node trusts a key whose private half is public beside bundles signed by the official publisher key. Reinstall from an official-signed set without the development trust file; on a node that keeps state, replace its dev-signed bundles with official-signed ones, then retire and revoke the development key",
+                }),
+            );
+        }
+        let code = error
+            .chain()
+            .find_map(|cause| {
+                cause.downcast_ref::<ryeos_engine::trust::KnownPublicTrustUnjudgeable>()
+            })
+            .map(|refused| refused.code())
+            .unwrap_or(ryeos_engine::trust::KNOWN_PUBLIC_TRUST_UNJUDGEABLE_CODE);
         return check(
             "known_public_trust",
             FAIL,
             serde_json::json!({
-                "code": refused.code(),
-                "fingerprint": refused.fingerprint,
-                "status": refused.status.as_str(),
-                "official_signer": refused.official_signer,
-                "fix": "this node trusts a key whose private half is public beside bundles signed by the official publisher key. Reinstall from an official-signed set without the development trust file; on a node that keeps state, replace its dev-signed bundles with official-signed ones, then retire and revoke the development key",
+                "code": code,
+                "error": format!("{error:#}"),
+                "fix": "this node trusts a known-public key and a bundle's signer cannot be read; repair or remove that bundle, or reinstall without the development trust file",
             }),
         );
     }
+    // The judgment above has read every signer whenever a known-public key is
+    // held; without one there is nothing to warn about.
     let verifying = ryeos_node_runtime::bundle_bootstrap::installed_bundle_signer_fingerprints(
         app_root, &store,
-    );
+    )
+    .unwrap_or_default();
     if let Some((known_public, third_party)) = ryeos_engine::trust::known_public_beside_third_party(
         records
             .iter()
