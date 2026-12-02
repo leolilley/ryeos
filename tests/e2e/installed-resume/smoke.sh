@@ -165,7 +165,11 @@ time.sleep(600)
   for attempt in first second; do
     start_log="$WORK_ROOT/held-port-start-$attempt.log"
     set +e
-    timeout 120 ryeos start --bind "127.0.0.1:$held_port" >"$start_log" 2>&1 &
+    trace_prefix=()
+    if [[ "$attempt" == "second" ]] && command -v strace >/dev/null 2>&1; then
+      trace_prefix=(strace -f -tt -e trace=execve,flock,openat,write -s 80 -o "$WORK_ROOT/held-port-start-second.trace")
+    fi
+    timeout 120 "${trace_prefix[@]}" ryeos start --bind "127.0.0.1:$held_port" >"$start_log" 2>&1 &
     start_pid=$!
     for _ in $(seq 1 150); do
       kill -0 "$start_pid" 2>/dev/null || break
@@ -184,6 +188,12 @@ time.sleep(600)
       sudo -n sh -c 'for d in /etc/runit/sv/ryeos-*; do echo "$d"; ls -la --time-style=full-iso "$d" "$d/supervise" 2>&1; sv status "$d" 2>&1; done' >&2 2>&1 || true
       echo "-- service log (full, since this step began)" >&2
       sudo -n sh -c 'for f in /var/log/lillux-host-service/*/current; do tail -n 400 "$f" | grep -v "ryeos.metrics" | cut -c1-220; done' >&2 2>&1 || true
+      if [[ -s "$WORK_ROOT/held-port-start-second.trace" ]]; then
+        echo "-- trace of the second start (execve, flock, writes)" >&2
+        grep -v "ENOENT" "$WORK_ROOT/held-port-start-second.trace" | grep -E "execve|flock|runit|/sv|control|desired|lock" | tail -n 80 | cut -c1-260 >&2
+      else
+        echo "-- no strace on this runner" >&2
+      fi
       echo "-- diagnostic: ask the supervisor up directly, then look again" >&2
       sudo -n sh -c 'for d in /etc/runit/sv/ryeos-*; do sv up "$d" 2>&1; sleep 3; sv status "$d" 2>&1; done' >&2 2>&1 || true
       date -u +%T.%N >&2
