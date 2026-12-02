@@ -36,6 +36,7 @@
 [authority]
 paths = [
     "crates/bin/daemon/tests/e2e-coverage.toml",
+    "crates/bin/cli/src/lifecycle_credential_backup.rs",
     "crates/bin/cli/src/lifecycle_key_link.rs",
     "crates/bin/cli/src/lifecycle_offline_operation.rs",
     "crates/bin/cli/src/lifecycle_trust.rs",
@@ -45,6 +46,7 @@ paths = [
     "crates/daemon/ryeos-api/src/handlers/remote_offline_operations.rs",
     "crates/daemon/ryeos-api/src/handlers/trust_list.rs",
     "crates/daemon/ryeos-app/src/bundle_transaction.rs",
+    "crates/daemon/ryeos-app/src/credential_backup.rs",
     "crates/daemon/ryeos-app/src/live_project_path.rs",
     "crates/daemon/ryeos-app/src/operator_authority.rs",
     "crates/daemon/ryeos-app/src/principal.rs",
@@ -159,6 +161,11 @@ covers = ["ryeos-engine", "ryeos-executor"]
 [tests.controller_grant_inventory_e2e]
 covers = ["ryeos-codex-external-configuration", "ryeos-node-runtime"]
 paths = ["crates/daemon/ryeos-api/src/auth.rs", "crates/daemon/ryeos-app/src/runtime_vault_service.rs", "crates/daemon/ryeos-app/src/vault/**", "crates/kernel/lillux/src/vault.rs"]
+authority = true
+
+[tests.credential_backup_cli_e2e]
+covers = ["ryeos-cli", "ryeos-node"]
+paths = ["crates/daemon/ryeos-app/src/credential_backup.rs", "crates/daemon/ryeos-app/src/credential_backup_tests.rs", "crates/engine/ryeos-node-runtime/src/grant_revocation.rs", "crates/engine/ryeos-node-runtime/src/identity.rs", "crates/kernel/lillux/src/vault.rs"]
 authority = true
 
 [tests.delegate_e2e]
