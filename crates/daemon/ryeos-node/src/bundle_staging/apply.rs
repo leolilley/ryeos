@@ -73,11 +73,34 @@ pub enum ApplyRefusalCode {
     /// The publication's signed offer window has closed: the record's
     /// `not_after` has passed at apply. The bundle is pulled again.
     PublicationOfferExpired,
+    /// A replacement names a bundle that is not installed.
+    BundleNotInstalled,
+    /// A replacement's stage was not pulled from a publication, so it cannot
+    /// update a publication-lane bundle.
+    UpdateRequiresPublicationStage,
+    /// The update's publisher key differs from the installed marker's.
+    PublicationPublisherChanged,
+    /// The update's serving node key differs from the installed marker's.
+    PublicationNodeChanged,
+    /// The update came through an index older than the installed bundle's.
+    UpdateIndexRollbackRefused,
+    /// The update is the installed version under another record.
+    UpdateEquivocationRefused,
+    /// The update's version does not order above the installed one, and the
+    /// signed stage does not allow a rollback.
+    UpdateRollbackRefused,
+    /// A version on either side is not comparable.
+    UpdateVersionNotComparable,
+    /// Another installed bundle requires a version the update does not meet.
+    UpdateStrandsDependent,
+    /// The stage is exactly what is installed: the same version from the
+    /// same publication record. There is nothing to apply.
+    UpdateAlreadyCurrent,
 }
 
 impl ApplyRefusalCode {
     /// Every code, in the order the documentation lists them.
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 26] = [
         Self::StageNotFound,
         Self::StageRecordUnverified,
         Self::StageEvidenceMismatch,
@@ -94,6 +117,16 @@ impl ApplyRefusalCode {
         Self::LanePolicyUnavailable,
         Self::LaneNameRefused,
         Self::PublicationOfferExpired,
+        Self::BundleNotInstalled,
+        Self::UpdateRequiresPublicationStage,
+        Self::PublicationPublisherChanged,
+        Self::PublicationNodeChanged,
+        Self::UpdateIndexRollbackRefused,
+        Self::UpdateEquivocationRefused,
+        Self::UpdateRollbackRefused,
+        Self::UpdateVersionNotComparable,
+        Self::UpdateStrandsDependent,
+        Self::UpdateAlreadyCurrent,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -114,6 +147,16 @@ impl ApplyRefusalCode {
             Self::LanePolicyUnavailable => "lane_policy_unavailable",
             Self::LaneNameRefused => "lane_name_refused",
             Self::PublicationOfferExpired => "publication_offer_expired",
+            Self::BundleNotInstalled => "bundle_not_installed",
+            Self::UpdateRequiresPublicationStage => "update_requires_publication_stage",
+            Self::PublicationPublisherChanged => "publication_publisher_changed",
+            Self::PublicationNodeChanged => "publication_node_changed",
+            Self::UpdateIndexRollbackRefused => "update_index_rollback_refused",
+            Self::UpdateEquivocationRefused => "update_equivocation_refused",
+            Self::UpdateRollbackRefused => "update_rollback_refused",
+            Self::UpdateVersionNotComparable => "update_version_not_comparable",
+            Self::UpdateStrandsDependent => "update_strands_dependent",
+            Self::UpdateAlreadyCurrent => "update_already_current",
         }
     }
 
