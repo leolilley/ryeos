@@ -134,7 +134,7 @@ fn build_from_node_config(
         .require::<CommandRegistrationAuthority>()?;
     let (snapshot, excluded) = crate::node_config::loader::NodeConfigLoader {
         app_root: &state.config.app_root,
-        trust_store: state.engine.trust_store(),
+        trust_store: &state.engine.trust_store,
     }
     .load_full_reporting(
         &crate::node_config::NodeConfigTable::new(),
