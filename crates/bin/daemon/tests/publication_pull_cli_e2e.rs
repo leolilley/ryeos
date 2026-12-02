@@ -899,6 +899,244 @@ async fn the_top_of_a_chain_applied_alone_is_refused_and_installs_nothing() {
     );
 }
 
+/// A registry in front of a real publishing node, for these tests only. It
+/// forwards every GET to the publisher unchanged, records each path, and
+/// answers `/published/index` with the publisher's index after `alter` has
+/// edited it and the publisher's node key has signed it again, so the edited
+/// index verifies under the key the puller pins.
+struct AlteringRegistry {
+    upstream: String,
+    client: reqwest::Client,
+    node: SigningKey,
+    alter: Box<dyn Fn(&mut ryeos_engine::trust::ServedIndex) + Send + Sync>,
+    requested: std::sync::Mutex<Vec<String>>,
+}
+
+impl AlteringRegistry {
+    /// Start the registry on a loopback port; returns its address and the
+    /// handle that reads the recorded request paths.
+    async fn start<F>(
+        a: &DaemonHarness,
+        node: SigningKey,
+        alter: F,
+    ) -> (std::net::SocketAddr, std::sync::Arc<Self>)
+    where
+        F: Fn(&mut ryeos_engine::trust::ServedIndex) + Send + Sync + 'static,
+    {
+        let registry = std::sync::Arc::new(Self {
+            upstream: format!("http://{}", a.bind),
+            client: reqwest::Client::new(),
+            node,
+            alter: Box::new(alter),
+            requested: std::sync::Mutex::new(Vec::new()),
+        });
+        let app = axum::Router::new()
+            .fallback(Self::forward)
+            .with_state(registry.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind the registry");
+        let addr = listener.local_addr().expect("registry address");
+        tokio::spawn(async move {
+            axum::serve(listener, app)
+                .await
+                .expect("serve the registry");
+        });
+        (addr, registry)
+    }
+
+    async fn forward(
+        axum::extract::State(registry): axum::extract::State<std::sync::Arc<Self>>,
+        uri: axum::http::Uri,
+    ) -> axum::response::Response {
+        use axum::http::{StatusCode, header::CONTENT_TYPE};
+        let path = uri.path().to_owned();
+        registry.requested.lock().unwrap().push(path.clone());
+        let answered = registry
+            .client
+            .get(format!("{}{path}", registry.upstream))
+            .send()
+            .await
+            .expect("forward to the publisher");
+        let status = StatusCode::from_u16(answered.status().as_u16()).expect("a status");
+        let content_type = answered
+            .headers()
+            .get(CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or("application/octet-stream")
+            .to_owned();
+        let mut body = answered
+            .bytes()
+            .await
+            .expect("the publisher's body")
+            .to_vec();
+        if path == "/published/index" && status == StatusCode::OK {
+            let mut index: ryeos_engine::trust::ServedIndex =
+                serde_json::from_slice(&body).expect("the publisher's index parses");
+            (registry.alter)(&mut index);
+            let resigned = ryeos_engine::trust::ServedIndex::sign(index.body, &registry.node)
+                .expect("sign the altered index");
+            body = serde_json::to_vec(&resigned).expect("encode the altered index");
+        }
+        axum::response::Response::builder()
+            .status(status)
+            .header(CONTENT_TYPE, content_type)
+            .body(axum::body::Body::from(body))
+            .expect("build the registry's answer")
+    }
+
+    fn blob_paths(&self) -> Vec<String> {
+        self.requested
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|path| path.contains("/blob/"))
+            .cloned()
+            .collect()
+    }
+}
+
+/// Publish `ryeos-docs`, pin an altering registry in front of the publisher on
+/// a fresh puller, and pull `ryeos-docs@<version>` by name through it. Returns
+/// the puller, the registry handle, the pull's output and the hash of the
+/// bundle manifest's blob in the publication.
+async fn pull_through_altering_registry<F>(
+    alter: F,
+) -> (
+    DaemonHarness,
+    DaemonHarness,
+    std::sync::Arc<AlteringRegistry>,
+    Output,
+    String,
+)
+where
+    F: Fn(&mut ryeos_engine::trust::ServedIndex) + Send + Sync + 'static,
+{
+    const REGISTRY: &str = "altered-pub";
+    let (a, a_fixture) = start_publisher().await;
+    let (mut b, _b_fixture) = start_puller().await;
+    let shared = publish(&a, &an_hour_from_now());
+    let described: Value = reqwest::get(format!("http://{}/published/{}", a.bind, shared.id))
+        .await
+        .expect("GET the publication")
+        .json()
+        .await
+        .expect("the publication answer is JSON");
+    let manifest_blob = described["manifest"]["entries"]
+        .as_array()
+        .expect("the manifest's entries")
+        .iter()
+        .find(|entry| entry["path"] == ".ryeos/manifest.yaml")
+        .and_then(|entry| entry["hash"].as_str())
+        .expect("the publication lists the bundle manifest")
+        .to_owned();
+
+    let (addr, registry) = AlteringRegistry::start(&a, a_fixture.node.clone(), alter).await;
+    succeeded(
+        &ryeos(
+            &b,
+            &[
+                "registry",
+                "add",
+                REGISTRY,
+                &format!("http://{addr}"),
+                "--node",
+                &shared.node,
+            ],
+        ),
+        "ryeos registry add",
+    );
+    b.stop_gracefully().await.expect("stop the pulling node");
+    b.respawn_with(|_| {})
+        .await
+        .expect("the pulling node boots");
+
+    let output = ryeos(
+        &b,
+        &[
+            "pull",
+            &format!("{BUNDLE}@{}", shared.version),
+            "--from",
+            REGISTRY,
+        ],
+    );
+    (a, b, registry, output, manifest_blob)
+}
+
+/// Nothing of the bundle is staged: no stage directory, no listed stage.
+fn assert_no_stage_for_bundle(b: &DaemonHarness) {
+    assert_nothing_staged(b);
+    let listed = succeeded(&ryeos(b, &["bundle", "list"]), "ryeos bundle list");
+    assert!(
+        !field(&listed, "staged")
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|entry| entry["name"] == BUNDLE),
+        "a refused pull left a listed stage: {listed:#}"
+    );
+}
+
+/// The index entry's `not_after` differs from the verified record's, so the
+/// pull is refused when the record is checked, before the manifest blob or
+/// any other blob is requested.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_registry_whose_index_entry_differs_from_the_record_is_refused_before_any_blob() {
+    let (_a, b, registry, output, _manifest_blob) = pull_through_altering_registry(|index| {
+        let entry = index
+            .body
+            .entries
+            .iter_mut()
+            .find(|entry| entry.name == BUNDLE)
+            .expect("the index lists the bundle");
+        let secs =
+            lillux::time::unix_secs_from_iso8601(&entry.not_after).expect("the entry's not_after");
+        entry.not_after = instant(secs - 60);
+    })
+    .await;
+
+    assert_refused(&output, &["index_entry_differs_from_manifest", "not_after"]);
+    assert_no_stage_for_bundle(&b);
+    let blobs = registry.blob_paths();
+    assert!(
+        blobs.is_empty(),
+        "a blob was requested after the index entry differed from the record: {blobs:?}"
+    );
+}
+
+/// The index entry names a requirement the bundle's own manifest does not
+/// carry. The record and publication agree with the entry, so the pull reads
+/// the one manifest blob, finds the difference, and requests no payload blob.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_registry_whose_index_entry_differs_from_the_manifest_is_refused_before_any_payload() {
+    let (_a, b, registry, output, manifest_blob) = pull_through_altering_registry(|index| {
+        let entry = index
+            .body
+            .entries
+            .iter_mut()
+            .find(|entry| entry.name == BUNDLE)
+            .expect("the index lists the bundle");
+        entry.requires = vec![ryeos_engine::bundle_requirement::BundleRequirement {
+            name: "knowledge".to_owned(),
+            version: "^0.5".to_owned(),
+        }];
+    })
+    .await;
+
+    assert_refused(&output, &["index_entry_differs_from_manifest", "requires"]);
+    assert_no_stage_for_bundle(&b);
+    let blobs = registry.blob_paths();
+    assert_eq!(
+        blobs.len(),
+        1,
+        "only the manifest blob may be read: {blobs:?}"
+    );
+    assert!(
+        blobs[0].ends_with(&format!("/blob/{manifest_blob}")),
+        "the one blob read is not the bundle manifest's: {blobs:?}"
+    );
+}
+
 const UPDATED: &str = "upd-demo";
 
 fn updated_manifest(version: &str) -> String {
