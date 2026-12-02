@@ -63,8 +63,9 @@ mod temp_name;
 const CONDITIONAL_RECOVERY_TEMP_PURPOSE: TempPurpose = TempPurpose::new("authoring");
 /// Owner token for empty mount-target reservations.
 const MOUNT_TARGET_TEMP_PURPOSE: TempPurpose = TempPurpose::new("mount-target");
-/// Owner token for publications made by Lillux's own unit tests.
-#[cfg(test)]
+/// Owner token for publications made by Lillux's own unit tests and its
+/// test support.
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) const TEST_TEMP_PURPOSE: TempPurpose = TempPurpose::new("test");
 pub use temp_name::{
     SecureTempClass, SecureTempOwnership, TempPurpose, classify_secure_temp_name,
@@ -794,6 +795,67 @@ struct RegularFileIdentity {
     filesystem: FilesystemIdentity,
     inode: u64,
 }
+
+#[cfg(all(target_os = "linux", any(test, feature = "test-support")))]
+impl PinnedDirectory {
+    /// Test support: leave `target_name` as a conditional byte replacement
+    /// that a process loss interrupted while replacing its bytes with
+    /// `new_bytes`. The stage holds the new bytes, the recovery marker records
+    /// the old and new files, and the target has been moved aside; with
+    /// `committed`, the stage has also taken the target's name.
+    pub fn plant_interrupted_conditional_replacement(
+        &self,
+        target_name: &OsStr,
+        new_bytes: &[u8],
+        committed: bool,
+    ) -> Result<()> {
+        use std::os::unix::ffi::OsStrExt as _;
+        let stage_name = OsStr::new(".planted.stage");
+        let quarantine_name = OsStr::new(".planted.quarantine");
+        self.atomic_write_if_same(stage_name, None, new_bytes, 0o600, TEST_TEMP_PURPOSE)?;
+        let old = self
+            .open_regular(target_name, false)?
+            .context("the planted replacement's target exists")?;
+        let stage = self
+            .open_regular(stage_name, false)?
+            .context("the planted stage exists")?;
+        let marker = serde_json::to_vec(&ConditionalByteReplacementRecovery {
+            schema: 1,
+            target_name: target_name.as_bytes().to_vec(),
+            stage_name: stage_name.as_bytes().to_vec(),
+            quarantine_name: quarantine_name.as_bytes().to_vec(),
+            expected_target: regular_file_identity(&old)?,
+            staged_target: regular_file_identity(&stage)?,
+        })?;
+        self.atomic_write_if_same(
+            &Self::conditional_byte_recovery_name(target_name),
+            None,
+            &marker,
+            0o600,
+            TEST_TEMP_PURPOSE,
+        )?;
+        let c = |name: &OsStr| std::ffi::CString::new(name.as_bytes());
+        rename_noreplace_between(
+            &self.directory,
+            &c(target_name)?,
+            &self.directory,
+            &c(quarantine_name)?,
+        )?;
+        if committed {
+            rename_noreplace_between(
+                &self.directory,
+                &c(stage_name)?,
+                &self.directory,
+                &c(target_name)?,
+            )?;
+        }
+        Ok(())
+    }
+}
+
+/// The name prefix of the marker an interrupted conditional byte replacement
+/// leaves beside its target.
+const CONDITIONAL_BYTE_RECOVERY_PREFIX: &str = ".secure.authoring.recovery.";
 
 #[cfg(target_os = "linux")]
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
@@ -7622,11 +7684,94 @@ impl PinnedDirectory {
         }
     }
 
+    /// Whether `name` is the recovery marker an interrupted conditional byte
+    /// replacement leaves in its directory.
+    pub fn is_conditional_byte_recovery_marker(name: &OsStr) -> bool {
+        name.to_str()
+            .is_some_and(|name| name.starts_with(CONDITIONAL_BYTE_RECOVERY_PREFIX))
+    }
+
+    /// Recover every interrupted conditional byte replacement in this
+    /// directory, taking its exclusive lock so a live replacement is never
+    /// taken for an interrupted one. Each recovery marker names its target, so
+    /// a replacement interrupted after the target was moved aside is restored
+    /// too. A store calls this before it classifies its entries, so a process
+    /// or power loss inside a replacement never leaves a name the store must
+    /// refuse. A caller that already holds the directory's lock calls
+    /// [`Self::recover_conditional_byte_replacements_held`] instead: a second
+    /// lock description in one process waits for the first. Returns the
+    /// targets recovered.
+    pub fn recover_conditional_byte_replacements_atomic(
+        &self,
+    ) -> crate::atomic_fs::AtomicMutationResult<Vec<OsString>> {
+        let _lock = self
+            .lock_exclusive()
+            .map_err(crate::atomic_fs::AtomicMutationError::before)?;
+        self.recover_conditional_byte_replacements_held()
+    }
+
+    /// [`Self::recover_conditional_byte_replacements_atomic`] for a caller
+    /// that holds this directory's exclusive lock.
+    pub fn recover_conditional_byte_replacements_held(
+        &self,
+    ) -> crate::atomic_fs::AtomicMutationResult<Vec<OsString>> {
+        #[cfg(not(target_os = "linux"))]
+        {
+            Err(crate::atomic_fs::AtomicMutationError::before(
+                anyhow::anyhow!("conditional byte replacement requires Linux renameat2"),
+            ))
+        }
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::ffi::OsStringExt as _;
+            let entries = self
+                .entries_no_follow()
+                .map_err(crate::atomic_fs::AtomicMutationError::before)?;
+            let mut recovered = Vec::new();
+            for entry in entries {
+                if entry.entry_type != PinnedEntryType::Regular
+                    || !Self::is_conditional_byte_recovery_marker(&entry.name)
+                {
+                    continue;
+                }
+                let Some(marker) = self
+                    .open_regular(&entry.name, false)
+                    .map_err(crate::atomic_fs::AtomicMutationError::namespace_changed)?
+                else {
+                    continue;
+                };
+                let observation = observe_open_regular_file(&marker)
+                    .map_err(crate::atomic_fs::AtomicMutationError::namespace_changed)?;
+                let bytes = read_open_regular_file_stable_bounded(&marker, &observation, 16 * 1024)
+                    .map_err(crate::atomic_fs::AtomicMutationError::namespace_changed)?;
+                let record: ConditionalByteReplacementRecovery = serde_json::from_slice(&bytes)
+                    .context("decode conditional authoring recovery record")
+                    .map_err(crate::atomic_fs::AtomicMutationError::namespace_changed)?;
+                let target = OsString::from_vec(record.target_name);
+                if Self::conditional_byte_recovery_name(&target) != entry.name {
+                    return Err(crate::atomic_fs::AtomicMutationError::namespace_changed(
+                        anyhow::anyhow!(
+                            "a conditional authoring recovery marker does not name its own target"
+                        ),
+                    ));
+                }
+                validate_child_name(&target)
+                    .map_err(crate::atomic_fs::AtomicMutationError::namespace_changed)?;
+                self.recover_conditional_byte_replacement(&target)?;
+                recovered.push(target);
+            }
+            Ok(recovered)
+        }
+    }
+
     #[cfg(target_os = "linux")]
     fn conditional_byte_recovery_name(name: &OsStr) -> OsString {
         use std::os::unix::ffi::OsStrExt as _;
         let digest = crate::sha256_hex(name.as_bytes());
-        OsString::from(format!(".secure.authoring.recovery.{}", &digest[..32]))
+        OsString::from(format!(
+            "{CONDITIONAL_BYTE_RECOVERY_PREFIX}{}",
+            &digest[..32]
+        ))
     }
 
     #[cfg(target_os = "linux")]

@@ -299,6 +299,23 @@ async fn call_service(
     .await
 }
 
+/// Call the core thread list as the compiled dispatch calls it for `attachment`:
+/// under the seat's principal, with the seat's own thread reader attached.
+async fn call_core_thread_list(
+    state: &Arc<AppState>,
+    attachment: Arc<ryeos_ui::browser_session::AdmittedBindingAttachment>,
+    params: serde_json::Value,
+) -> anyhow::Result<serde_json::Value> {
+    let reader = ryeos_ui::seat_auth::seat_thread_reader(&attachment)?;
+    let ctx = HandlerContext::new(
+        attachment.compiled_binding.binding.principal_id.clone(),
+        vec!["ui.read".into()],
+        true,
+    )
+    .with_seat_reader(reader);
+    (ryeos_api::handlers::threads_list::DESCRIPTOR.handler)(params, ctx, state.clone()).await
+}
+
 fn unstated() -> LogicalProject {
     LogicalProject::Absent(ryeos_state::project_identity::LogicalProjectAbsence::NotRegistered)
 }
@@ -370,17 +387,9 @@ async fn another_principals_seat_lists_none_of_its_threads() {
     let state = Arc::new(state);
 
     let listed = |result: anyhow::Result<serde_json::Value>| {
-        result.expect("thread list")["threads"].to_string()
+        result.expect("thread list")["rows"].to_string()
     };
-    let beta_rows = listed(
-        call_service(
-            &ryeos_ui::handlers::ui_threads::DESCRIPTOR,
-            &state,
-            beta_seat,
-            json!({}),
-        )
-        .await,
-    );
+    let beta_rows = listed(call_core_thread_list(&state, beta_seat, json!({})).await);
     assert!(
         !beta_rows.contains("T-alpha-list"),
         "B lists none of A's threads: {beta_rows}"
@@ -390,15 +399,7 @@ async fn another_principals_seat_lists_none_of_its_threads() {
         "B lists its own: {beta_rows}"
     );
 
-    let alpha_rows = listed(
-        call_service(
-            &ryeos_ui::handlers::ui_threads::DESCRIPTOR,
-            &state,
-            alpha_seat,
-            json!({}),
-        )
-        .await,
-    );
+    let alpha_rows = listed(call_core_thread_list(&state, alpha_seat, json!({})).await);
     assert!(
         alpha_rows.contains("T-alpha-list"),
         "A lists its own: {alpha_rows}"

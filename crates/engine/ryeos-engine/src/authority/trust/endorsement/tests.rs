@@ -1150,6 +1150,55 @@ fn a_rotated_operator_endorses_the_root_principals_project_and_the_retired_root_
     );
 }
 
+#[test]
+fn a_replacement_a_crash_interrupted_is_recovered_at_load_and_a_stray_file_is_still_refused() {
+    for committed in [false, true] {
+        let node = Node::new();
+        let trust = node.trust();
+        let item = signed_item(&node.authoring, "name: view\n");
+        node.record(
+            &trust,
+            &node.operator,
+            node.items_body(&node.operator, PROJECT, vec![item_for("view", &item.2)]),
+        )
+        .unwrap();
+        // An endorsement lives in its project's directory under the store.
+        let dir = std::fs::read_dir(endorsements_dir(node.path()))
+            .unwrap()
+            .map(|entry| entry.unwrap())
+            .find(|entry| entry.file_type().unwrap().is_dir() && entry.file_name() != REVOKED_DIR)
+            .expect("the project's endorsement directory")
+            .path();
+        let name = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .find(|name| name.to_string_lossy().ends_with(".json"))
+            .expect("the recorded endorsement");
+        let bytes = std::fs::read(dir.join(&name)).unwrap();
+        lillux::PinnedDirectory::open(&dir)
+            .unwrap()
+            .unwrap()
+            .plant_interrupted_conditional_replacement(&name, &bytes, committed)
+            .unwrap();
+
+        let recovered = EndorsementLedger::load(node.path(), &node.node.verifying_key());
+        assert!(
+            recovered.is_ok(),
+            "committed {committed}: {:?}",
+            recovered.err()
+        );
+        let left: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|entry| entry.starts_with('.'))
+            .collect();
+        assert!(left.is_empty(), "committed {committed}: {left:?}");
+
+        std::fs::write(dir.join("stray.json"), b"not an endorsement").unwrap();
+        assert!(EndorsementLedger::load(node.path(), &node.node.verifying_key()).is_err());
+    }
+}
+
 /// A store for `node` whose operator is named by a principal record rooted at
 /// `root`: the record adds the operator, then applies `later` to it, and its
 /// `vouch` events carry `vouched`.
