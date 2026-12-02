@@ -2978,7 +2978,7 @@ fn production_rust_files() -> Vec<(String, String)> {
                     walk(&path, out);
                 }
             } else if path.extension().is_some_and(|ext| ext == "rs")
-                && name != "tests.rs"
+                && !name.ends_with("tests.rs")
                 && !name.contains("test_support")
             {
                 out.push(path);
