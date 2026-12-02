@@ -1,8 +1,8 @@
 // member-home is the Surface a member's session opens. Its ceiling may name a
 // service only when the node's own classes clear it for a member: node-public,
-// or owner-filtered with no condition outstanding (ruling 1.83). The classes
-// and outstanding conditions are Hosting's, kept verbatim and dated in a
-// fixture until the node's service table lands as signed data.
+// or owner-filtered with no condition outstanding (ruling 1.83). Each class is
+// read from the service item's own signed `class` field; the outstanding
+// conditions are Hosting's, kept verbatim and dated in a fixture.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -21,8 +21,47 @@ fn yaml(relative: &str) -> serde_yaml::Value {
         .unwrap_or_else(|error| panic!("{}: {error}", path.display()))
 }
 
-/// Service name → (class, outstanding conditions) from Hosting's fixture.
+/// Service name → its signed `class`, from every bundle's service items. A
+/// service's name is its item path under `.ryeos/services/`, without `.yaml`.
+fn signed_classes() -> BTreeMap<String, String> {
+    fn walk(root: &std::path::Path, dir: &std::path::Path, out: &mut BTreeMap<String, String>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk(root, &path, out);
+            } else if path.extension().is_some_and(|ext| ext == "yaml") {
+                let name = path
+                    .strip_prefix(root)
+                    .unwrap()
+                    .with_extension("")
+                    .to_string_lossy()
+                    .into_owned();
+                let body: serde_yaml::Value =
+                    serde_yaml::from_str(&std::fs::read_to_string(&path).unwrap())
+                        .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+                let class = body["class"]
+                    .as_str()
+                    .unwrap_or_else(|| panic!("{} declares no class", path.display()))
+                    .to_owned();
+                out.insert(name, class);
+            }
+        }
+    }
+    let bundles = ryeos_engine::test_support::workspace_root().join("bundles");
+    let mut classes = BTreeMap::new();
+    for bundle in std::fs::read_dir(&bundles).unwrap() {
+        let services = bundle.unwrap().path().join(".ryeos/services");
+        if services.is_dir() {
+            walk(&services, &services, &mut classes);
+        }
+    }
+    classes
+}
+
+/// Service name → (signed class, outstanding conditions from Hosting's
+/// fixture). A fixture row naming no service item fails here.
 fn conditions() -> BTreeMap<String, (String, Vec<String>)> {
+    let classes = signed_classes();
     let text = include_str!("fixtures/ih2-member-home-conditions.json");
     let doc: Json = serde_json::from_str(text).unwrap();
     assert!(
@@ -42,10 +81,11 @@ fn conditions() -> BTreeMap<String, (String, Vec<String>)> {
                 .iter()
                 .map(|value| value.as_str().unwrap().to_owned())
                 .collect();
-            (
-                name.clone(),
-                (row["class"].as_str().unwrap().to_owned(), outstanding),
-            )
+            let class = classes
+                .get(name)
+                .unwrap_or_else(|| panic!("the fixture names `{name}`, which no bundle serves"))
+                .clone();
+            (name.clone(), (class, outstanding))
         })
         .collect()
 }
