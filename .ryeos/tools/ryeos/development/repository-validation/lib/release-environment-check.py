@@ -1,18 +1,21 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-02T03:12:37Z:bd9b13c28cbed137369a1a7e32a79995564a92786f7e47d24011ff0b2185ee2a:M46raiftvcB9TjqqNGYcKlYZMSLb0tQUexlaRsCwMfNUoJ/plPT8QDUk85TqkOyXVAdj5LPiJKWdfZKhBqcfBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-02T05:32:54Z:1eff4dddfe6a316d1effff2cc76f822fc8f2d6da223e4e4c6ebf7b88cb8dc970:hlr5xXlDzsms5gG7rkU07ggP6Il86xrX3/TRSk6eRMo5dCjV14xou/CUHzd+OMqooEe7AVdArBHfr9lVDBfaDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
-"""Every publishing job of a publish-* workflow waits for the release environment.
+"""Every publishing job of every workflow waits for the release environment.
 
 A job counts as publishing when it holds a write permission (contents,
-packages, id-token, attestations) or reads a secret other than GITHUB_TOKEN.
-Each such job must name `environment: release` (whose required reviewer
-approves a real publish) and run only when not a dry run (its `if:` names
-`!inputs.dry_run`), so a dry-run dispatch never reaches it and never waits.
-A job that runs on a dry run must not name the release environment.
+packages, id-token, attestations; write-all; its own `permissions:` or, when it
+declares none, the workflow's) or reads a secret other than GITHUB_TOKEN. Each
+such job must name `environment: release` (whose required reviewer approves a
+real publish) and run only when not a dry run: its `if:` is a conjunction
+(terms joined by &&, no ||) with `!inputs.dry_run` among the terms. A job that
+runs on a dry run must not name the release environment. A publishing job that
+is meant to run without the reviewer is listed in EXEMPT below with a one-line
+reason, printed on every run.
 
-  release-environment-check.py check       check .github/workflows/publish-*.yml
+  release-environment-check.py check       check .github/workflows/*.yml
   release-environment-check.py self-test   planted faults refused, the tree passes
 """
 from __future__ import annotations
@@ -26,68 +29,114 @@ from pathlib import Path
 import yaml
 
 ENVIRONMENT = "release"
+# (workflow file, job) -> why it publishes without the release environment.
+EXEMPT: dict[tuple[str, str], str] = {
+    ("qualify-composition-images.yml", "build"): "pending Leo's decision (decision 89): composition images signed with the publisher key; recommended to take the environment",
+    ("qualify-contained-workflow-image.yml", "build"): "pending Leo's decision (decision 89): contained-workflow image signed with the publisher key; recommended to take the environment",
+    ("build-controller-from-release.yml", "build"): "pending the Coordinator: pushes the controller image built from a published release (packages: write, no publisher key)",
+}
 WRITE = {"contents", "packages", "id-token", "attestations"}
+# Secret name prefixes that confer no publishing authority, with why. A job
+# reading only these (and GITHUB_TOKEN) is not publishing on that account.
+NON_PUBLISHING_SECRETS = {
+    "SCCACHE_R2_": "compile-cache credentials; where they may be read is held by runner-host/lib/sccache-scope.py",
+}
 SECRET = re.compile(r"secrets\.([A-Za-z0-9_]+)")
 
 
-def publishing(job: dict) -> list[str]:
+def guarded(condition) -> bool:
+    """True when the job's `if:` is a pure && conjunction with !inputs.dry_run as a term."""
+    text = str(condition or "").strip()
+    if text.startswith("${{") and text.endswith("}}"):
+        text = text[3:-2]
+    if "||" in text:
+        return False
+    terms = [t.strip().strip("()").replace(" ", "") for t in text.split("&&")]
+    return "!inputs.dry_run" in terms
+
+
+def publishing(job: dict, workflow_perms) -> list[str]:
     """Why a job counts as publishing (empty when it does not)."""
     reasons = []
-    perms = job.get("permissions") or {}
+    perms = job["permissions"] if "permissions" in job else (workflow_perms or {})
     if isinstance(perms, dict):
         reasons += [f"{k}: write" for k, v in perms.items() if k in WRITE and v == "write"]
     elif perms == "write-all":
         reasons.append("write-all")
-    names = set(SECRET.findall(yaml.safe_dump(job)))
-    reasons += [f"secrets.{n}" for n in sorted(names - {"GITHUB_TOKEN"})]
+    names = set(SECRET.findall(yaml.safe_dump(job, sort_keys=False)))
+    reasons += [
+        f"secrets.{n}" for n in sorted(names - {"GITHUB_TOKEN"})
+        if not any(n.startswith(prefix) for prefix in NON_PUBLISHING_SECRETS)
+    ]
     return reasons
 
 
-def faults(workflows: Path) -> list[str]:
-    found = []
-    for path in sorted(workflows.glob("publish-*.y*ml")):
+def faults(workflows: Path) -> tuple[list[str], list[str]]:
+    """(faults, exemption notes) over every workflow file."""
+    found, notes = [], []
+    seen_exempt = set()
+    for path in sorted(workflows.glob("*.y*ml")):
         doc = yaml.safe_load(path.read_text()) or {}
+        workflow_perms = doc.get("permissions")
         for name, job in (doc.get("jobs") or {}).items():
             if not isinstance(job, dict):
                 continue
             env = job.get("environment")
             env_name = env.get("name") if isinstance(env, dict) else env
-            guarded = "!inputs.dry_run" in str(job.get("if", "")).replace(" ", "")
-            why = publishing(job)
+            is_guarded = guarded(job.get("if"))
+            why = publishing(job, workflow_perms)
             where = f"{path.name} job {name}"
+            key = (path.name, name)
+            if why and key in EXEMPT:
+                seen_exempt.add(key)
+                notes.append(f"{where} publishes ({', '.join(why)}) without the environment: {EXEMPT[key]}")
+                continue
             if why:
                 if env_name != ENVIRONMENT:
                     found.append(f"{where} publishes ({', '.join(why)}) but does not name environment: {ENVIRONMENT}")
-                if not guarded:
-                    found.append(f"{where} publishes but its if: does not exclude a dry run (!inputs.dry_run)")
-            elif env_name == ENVIRONMENT and not guarded:
+                if not is_guarded:
+                    found.append(f"{where} publishes but its if: is not a conjunction with !inputs.dry_run")
+            elif env_name == ENVIRONMENT and not is_guarded:
                 found.append(f"{where} names the release environment but runs on a dry run")
-    return found
+    for key in sorted(set(EXEMPT) - seen_exempt):
+        found.append(f"{key[0]} job {key[1]} is listed as exempt but does not publish (or is gone): remove it from EXEMPT")
+    return found, notes
 
 
 def check(root: Path) -> int:
-    found = faults(root / ".github" / "workflows")
+    found, notes = faults(root / ".github" / "workflows")
+    for prefix, why in NON_PUBLISHING_SECRETS.items():
+        print(f"not publishing: secrets.{prefix}*: {why}")
+    for note in notes:
+        print(f"exempt: {note}")
     for f in found:
         print(f"::error::{f}")
     if found:
         return 1
-    print("release environment: every publishing job of the publish-* workflows waits for it; no dry-run job does")
+    print("release environment: every publishing job waits for it or is listed above; no dry-run job names it")
     return 0
 
 
 def self_test(root: Path) -> int:
     source = root / ".github" / "workflows"
-    assert not faults(source), f"self-test: the tree has faults: {faults(source)}"
+    assert not faults(source)[0], f"self-test: the tree has faults: {faults(source)[0]}"
     job = (
         "name: p\non: workflow_dispatch\njobs:\n  publish:\n    if: ${{ !inputs.dry_run }}\n{env}"
         "    permissions:\n      contents: write\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n"
     )
     plants = {
         "a publishing job without the environment": (job.format(env=""), "does not name environment"),
-        "a publishing job a dry run reaches": (job.replace("if: ${{ !inputs.dry_run }}", "if: ${{ always() }}").format(env="    environment: release\n"), "does not exclude a dry run"),
+        "a publishing job a dry run reaches": (job.replace("if: ${{ !inputs.dry_run }}", "if: ${{ always() }}").format(env="    environment: release\n"), "not a conjunction"),
         "a secret-reading job without the environment": (
             "name: p\non: workflow_dispatch\njobs:\n  sign:\n    if: ${{ !inputs.dry_run }}\n    runs-on: ubuntu-latest\n"
             "    steps:\n      - env:\n          K: ${{ secrets.RYEOS_PUBLISHER_KEY }}\n        run: echo\n", "does not name environment"),
+        "an inherited workflow-level write without a secret": (
+            "name: p\non: workflow_dispatch\npermissions:\n  packages: write\njobs:\n  push:\n    if: ${{ !inputs.dry_run }}\n"
+            "    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n", "does not name environment"),
+        "a publishing job outside publish-* names": (
+            job.format(env="").replace("name: p", "name: q"), "does not name environment"),
+        "a guard widened with || always()": (
+            job.replace("if: ${{ !inputs.dry_run }}", "if: ${{ !inputs.dry_run || always() }}").format(env="    environment: release\n"), "not a conjunction"),
         "a dry-run job naming the environment": (
             "name: p\non: workflow_dispatch\njobs:\n  rehearse:\n    if: ${{ inputs.dry_run }}\n    environment: release\n"
             "    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n", "runs on a dry run"),
@@ -97,8 +146,9 @@ def self_test(root: Path) -> int:
             work = Path(tmp)
             for p in source.glob("*.y*ml"):
                 shutil.copyfile(p, work / p.name)
-            (work / "publish-planted.yml").write_text(text)
-            got = faults(work)
+            target = "qualify-planted.yml" if label == "a publishing job outside publish-* names" else "publish-planted.yml"
+            (work / target).write_text(text)
+            got = faults(work)[0]
             assert any(expect in f for f in got), f"self-test: {label}: not refused ({got})"
             print(f"refused as expected: {label}")
     print("release environment self-test passed")
