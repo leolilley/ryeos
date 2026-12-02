@@ -175,7 +175,7 @@ pub(crate) async fn run_setup(console: &Console, app_root: PathBuf) -> Result<()
     let setup = configure_provider(&mut ui, &app_root, &mut journal).await?;
     ui.finish()?;
     if let Some(setup) = setup {
-        let mut status = StatusBanner::new(Tone::Success, "SETUP COMPLETE");
+        let mut status = StatusBanner::new(Tone::Good, "SETUP COMPLETE");
         status.rows.push(Row::key_value("provider", setup.provider));
         status.rows.push(Row::key_value(
             "model",
@@ -1280,7 +1280,8 @@ impl FlowUi {
         cancelling: bool,
     ) -> Result<()> {
         let mut lines = self.header(title, None);
-        lines.push(format!("  {} {status}", if cancelling { "▲" } else { "◆" }));
+        let tone = if cancelling { Tone::Warn } else { Tone::Good };
+        lines.push(format!("  {} {status}", super::theme::glyph(tone, true)));
         if let Some(detail) = detail {
             lines.extend(wrap_indented(
                 detail,
@@ -1322,7 +1323,7 @@ impl Drop for FlowUi {
 
 fn cancelled(ui: FlowUi, console: &Console, journal: &Journal, detail: &str) -> Result<()> {
     ui.finish()?;
-    let mut status = StatusBanner::new(Tone::Warning, "INITIALIZATION CANCELLED");
+    let mut status = StatusBanner::new(Tone::Warn, "INITIALIZATION CANCELLED");
     status.detail = Some(detail.to_string());
     if let Some(fingerprint) = &journal.operator_fingerprint {
         status
@@ -1338,7 +1339,7 @@ fn render_completion(
     journal: &Journal,
     #[cfg(feature = "model-provider-setup")] setup: Option<&SetupOutcome>,
 ) -> Result<()> {
-    let mut status = StatusBanner::new(Tone::Success, "RYEOS INITIALIZED");
+    let mut status = StatusBanner::new(Tone::Good, "RYEOS INITIALIZED");
     status.rows = vec![
         Row::key_value(
             "operator",

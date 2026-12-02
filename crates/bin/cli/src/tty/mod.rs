@@ -113,7 +113,7 @@ impl Console {
                 .map(|value| {
                     theme::style(
                         &format!("  ·  {value}"),
-                        Tone::Secondary,
+                        Tone::Muted,
                         self.capabilities.color,
                     )
                 })
@@ -177,12 +177,12 @@ impl Console {
             for value in &diagnostic.context {
                 lines.push(format!(
                     "   {}",
-                    theme::style(value, Tone::Secondary, self.capabilities.color)
+                    theme::style(value, Tone::Muted, self.capabilities.color)
                 ));
             }
             if let Some(hint) = &diagnostic.hint {
                 lines.push(String::new());
-                let value = theme::style(&hint.0, Tone::Secondary, self.capabilities.color);
+                let value = theme::style(&hint.0, Tone::Muted, self.capabilities.color);
                 lines.push(format!("   hint  {value}"));
             }
         } else {
@@ -244,7 +244,7 @@ impl Console {
                 }
                 lines.push(theme::style(
                     &format!("hint  {}", hint.0),
-                    Tone::Secondary,
+                    Tone::Muted,
                     self.capabilities.color,
                 ));
             }
@@ -286,7 +286,7 @@ fn append_rows(lines: &mut Vec<String>, rows: &[Row], capabilities: TerminalCapa
                 };
                 let key = theme::style(
                     &format!("{key:key_width$}"),
-                    Tone::Secondary,
+                    Tone::Muted,
                     capabilities.color,
                 );
                 let prefix = format!("{marker} {key}  ");
@@ -1158,13 +1158,7 @@ struct CommandFrame<'a> {
 fn command_frame_lines(frame: CommandFrame<'_>, capabilities: TerminalCapabilities) -> Vec<String> {
     let mut lines = Vec::new();
     lines.push(theme::style(frame.title, Tone::Neutral, capabilities.color));
-    append_frame_row(
-        &mut lines,
-        "phase",
-        frame.phase,
-        Tone::Secondary,
-        capabilities,
-    );
+    append_frame_row(&mut lines, "phase", frame.phase, Tone::Muted, capabilities);
     append_frame_row(
         &mut lines,
         "command",
@@ -1180,14 +1174,14 @@ fn command_frame_lines(frame: CommandFrame<'_>, capabilities: TerminalCapabiliti
         capabilities,
     );
     if let Some(detail) = frame.detail {
-        append_frame_row(&mut lines, "detail", detail, Tone::Secondary, capabilities);
+        append_frame_row(&mut lines, "detail", detail, Tone::Muted, capabilities);
     }
     if !frame.payload.is_empty() {
         lines.push(String::new());
         for (label, value) in frame.payload {
             let tone = match *label {
-                "error" => Tone::Failure,
-                "hint" => Tone::Secondary,
+                "error" => Tone::Danger,
+                "hint" => Tone::Muted,
                 _ => Tone::Neutral,
             };
             append_frame_row(&mut lines, label, value, tone, capabilities);
@@ -1207,7 +1201,7 @@ fn append_frame_row(
     const KEY_WIDTH: usize = 13;
     let label = sanitize_terminal_inline(label);
     let label = format!("{label:<width$}", width = KEY_WIDTH);
-    let key = theme::style(&label, Tone::Secondary, capabilities.color);
+    let key = theme::style(&label, Tone::Muted, capabilities.color);
     let prefix = format!("  {key} ");
     for (index, logical_line) in value.split('\n').enumerate() {
         let logical_line = logical_line.strip_suffix('\r').unwrap_or(logical_line);
@@ -1223,9 +1217,9 @@ fn append_frame_row(
 
 fn frame_status_tone(status: &str) -> Tone {
     match status {
-        "complete" | "completed" | "success" => Tone::Success,
-        "error" | "failed" | "cancelled" => Tone::Failure,
-        "opening stream" | "streaming" | "running" => Tone::Active,
+        "complete" | "completed" | "success" => Tone::Good,
+        "error" | "failed" | "cancelled" => Tone::Danger,
+        "opening stream" | "streaming" | "running" => Tone::Accent,
         _ => Tone::Neutral,
     }
 }
@@ -1514,7 +1508,7 @@ fn render_lines(home: &TtyHomeFile, capabilities: TerminalCapabilities) -> Vec<S
         TtyScreen::Home => "portable verified execution".to_string(),
         TtyScreen::Help => "verified command surface".to_string(),
     };
-    lines.push(theme::style(&subtitle, Tone::Secondary, capabilities.color));
+    lines.push(theme::style(&subtitle, Tone::Muted, capabilities.color));
     lines.push(String::new());
     let mut node_row = Row::key_value(
         "node",
@@ -1565,10 +1559,10 @@ fn render_lines(home: &TtyHomeFile, capabilities: TerminalCapabilities) -> Vec<S
 
 fn node_status_tone(status: &str) -> Tone {
     match status {
-        "running" => Tone::Success,
-        "loading" | "starting" | "remote override" => Tone::Active,
-        "stale" | "unresponsive" | "not initialized" => Tone::Warning,
-        "failed" | "config error" | "status error" => Tone::Failure,
+        "running" => Tone::Good,
+        "loading" | "starting" | "remote override" => Tone::Accent,
+        "stale" | "unresponsive" | "not initialized" => Tone::Warn,
+        "failed" | "config error" | "status error" => Tone::Danger,
         _ => Tone::Neutral,
     }
 }
@@ -1608,7 +1602,7 @@ fn render_help_items(
                 &[Row::text(format!(
                     "… {remaining} more · use `ryeos commands` for the full reference"
                 ))
-                .with_tone(Tone::Secondary)],
+                .with_tone(Tone::Muted)],
                 capabilities,
             );
         }
@@ -1918,11 +1912,11 @@ mod tests {
 
     #[test]
     fn command_frame_status_uses_semantic_gruvbox_tone() {
-        assert_eq!(frame_status_tone("complete"), Tone::Success);
-        assert_eq!(frame_status_tone("streaming"), Tone::Active);
-        assert_eq!(frame_status_tone("error"), Tone::Failure);
-        assert_eq!(node_status_tone("running"), Tone::Success);
-        assert_eq!(node_status_tone("unresponsive"), Tone::Warning);
+        assert_eq!(frame_status_tone("complete"), Tone::Good);
+        assert_eq!(frame_status_tone("streaming"), Tone::Accent);
+        assert_eq!(frame_status_tone("error"), Tone::Danger);
+        assert_eq!(node_status_tone("running"), Tone::Good);
+        assert_eq!(node_status_tone("unresponsive"), Tone::Warn);
     }
 
     #[test]

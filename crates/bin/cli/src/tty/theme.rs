@@ -1,34 +1,54 @@
 use std::time::Duration;
 
+use ryeos_client_base::theme as palette;
+use ryeos_client_base::ui::view_model::RyeOsTone;
+
 pub(super) const SPINNER_TICK_INTERVAL: Duration = Duration::from_millis(100);
 // A three-dot arc moving clockwise around the complete eight-dot Braille
 // perimeter: 1 → 4 → 5 → 6 → 8 → 7 → 3 → 2.
 const UNICODE_SPINNER: &[&str] = &["⠋", "⠙", "⠸", "⢰", "⣠", "⣄", "⡆", "⠇"];
 const ASCII_SPINNER: &[&str] = &[".", "o", "O", "o"];
 
+/// The CLI's inks: the five view-model tones under their shared names, plus
+/// `Muted` for secondary text. Colours and glyphs come from the shared terminal
+/// palette, so a row looks the same here as in the terminal client.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tone {
-    Success,
-    Active,
-    Warning,
-    Failure,
+    Good,
+    Warn,
+    Danger,
+    Accent,
     Neutral,
-    Secondary,
+    Muted,
+}
+
+impl From<RyeOsTone> for Tone {
+    fn from(tone: RyeOsTone) -> Self {
+        match tone {
+            RyeOsTone::Good => Tone::Good,
+            RyeOsTone::Warn => Tone::Warn,
+            RyeOsTone::Danger => Tone::Danger,
+            RyeOsTone::Accent => Tone::Accent,
+            RyeOsTone::Neutral => Tone::Neutral,
+        }
+    }
+}
+
+impl Tone {
+    fn view_tone(self) -> Option<RyeOsTone> {
+        match self {
+            Tone::Good => Some(RyeOsTone::Good),
+            Tone::Warn => Some(RyeOsTone::Warn),
+            Tone::Danger => Some(RyeOsTone::Danger),
+            Tone::Accent => Some(RyeOsTone::Accent),
+            Tone::Neutral => Some(RyeOsTone::Neutral),
+            Tone::Muted => None,
+        }
+    }
 }
 
 pub fn glyph(tone: Tone, unicode: bool) -> &'static str {
-    match (tone, unicode) {
-        (Tone::Success, true) => "◆",
-        (Tone::Active, true) => "⠋",
-        (Tone::Warning, true) => "▲",
-        (Tone::Failure, true) => "✕",
-        (Tone::Neutral | Tone::Secondary, true) => "•",
-        (Tone::Success, false) => "OK",
-        (Tone::Active, false) => "..",
-        (Tone::Warning, false) => "WARN",
-        (Tone::Failure, false) => "ERROR",
-        (Tone::Neutral | Tone::Secondary, false) => "-",
-    }
+    palette::tone_glyph(tone.view_tone().unwrap_or(RyeOsTone::Neutral), unicode)
 }
 
 pub(super) fn spinner(frame: usize, unicode: bool) -> &'static str {
@@ -40,20 +60,34 @@ pub(super) fn spinner(frame: usize, unicode: bool) -> &'static str {
     frames[frame % frames.len()]
 }
 
+/// SGR foreground for a named terminal colour: 0-7 are 30-37, 8-15 are 90-97.
+fn foreground(index: u8) -> u8 {
+    if index < 8 {
+        30 + index
+    } else {
+        90 + index - 8
+    }
+}
+
 pub fn style(value: &str, tone: Tone, color: bool) -> String {
     if !color {
         return value.to_string();
     }
-    let code = match tone {
-        // Keep these semantic tones aligned with the Gruvbox tokens in the UI.
-        Tone::Success => "1;38;2;142;192;124",
-        Tone::Active => "38;2;214;93;14",
-        Tone::Warning => "1;38;2;250;189;47",
-        Tone::Failure => "1;38;2;251;73;52",
-        Tone::Neutral => "38;2;213;196;161",
-        Tone::Secondary => "38;2;168;153;132",
+    let index = match tone.view_tone() {
+        Some(view_tone) => palette::tone_index(view_tone),
+        None => Some(palette::MUTED_INDEX),
     };
-    format!("\x1b[{code}m{value}\x1b[0m")
+    let mut codes = Vec::new();
+    if matches!(tone, Tone::Good | Tone::Warn | Tone::Danger) {
+        codes.push("1".to_string());
+    }
+    if let Some(index) = index {
+        codes.push(foreground(index).to_string());
+    }
+    if codes.is_empty() {
+        return value.to_string();
+    }
+    format!("\x1b[{}m{value}\x1b[0m", codes.join(";"))
 }
 
 #[cfg(test)]
@@ -61,13 +95,39 @@ mod tests {
     use super::*;
 
     #[test]
-    fn semantic_tones_use_the_ui_gruvbox_tokens() {
-        assert!(style("x", Tone::Active, true).contains("38;2;214;93;14"));
-        assert!(style("x", Tone::Success, true).contains("38;2;142;192;124"));
-        assert!(style("x", Tone::Warning, true).contains("38;2;250;189;47"));
-        assert!(style("x", Tone::Failure, true).contains("38;2;251;73;52"));
-        assert!(style("x", Tone::Neutral, true).contains("38;2;213;196;161"));
-        assert!(style("x", Tone::Secondary, true).contains("38;2;168;153;132"));
+    fn inks_take_the_shared_terminal_palette() {
+        assert_eq!(style("x", Tone::Good, true), "\x1b[1;32mx\x1b[0m");
+        assert_eq!(style("x", Tone::Warn, true), "\x1b[1;33mx\x1b[0m");
+        assert_eq!(style("x", Tone::Danger, true), "\x1b[1;31mx\x1b[0m");
+        assert_eq!(style("x", Tone::Accent, true), "\x1b[93mx\x1b[0m");
+        assert_eq!(style("x", Tone::Muted, true), "\x1b[90mx\x1b[0m");
+        // Neutral is the terminal's own ink: no escape at all.
+        assert_eq!(style("x", Tone::Neutral, true), "x");
+        for tone in [
+            Tone::Good,
+            Tone::Warn,
+            Tone::Danger,
+            Tone::Accent,
+            Tone::Neutral,
+            Tone::Muted,
+        ] {
+            assert_eq!(style("x", tone, false), "x");
+        }
+    }
+
+    #[test]
+    fn glyphs_match_the_terminal_client_for_every_view_tone() {
+        for tone in [
+            RyeOsTone::Good,
+            RyeOsTone::Warn,
+            RyeOsTone::Danger,
+            RyeOsTone::Accent,
+            RyeOsTone::Neutral,
+        ] {
+            assert_eq!(glyph(tone.into(), true), palette::tone_glyph(tone, true));
+            assert_eq!(glyph(tone.into(), false), palette::tone_glyph(tone, false));
+        }
+        assert_eq!(glyph(Tone::Muted, true), glyph(Tone::Neutral, true));
     }
 
     #[test]
