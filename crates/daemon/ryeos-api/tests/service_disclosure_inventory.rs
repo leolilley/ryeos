@@ -97,6 +97,7 @@ fn route_targets() -> Vec<(String, bool)> {
 const OPERATOR_ONLY: &[&str] = &[
     "bundle-release/authority-calibrate",
     "bundle-release/authority-measure",
+    "bundle-release/bootstrap",
     "bundle-release/catalog-remote-publish",
     "bundle-release/catalog-request-publication",
     "bundle-release/core-seed-build",

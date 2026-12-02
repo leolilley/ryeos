@@ -1,0 +1,18 @@
+# ryeos:signed:2026-12-02T05:28:53Z:c4d1a5e4a1c679f4963adb4c111f29753ebdccf8c0eeb9b4f9be950d6445f62f:ZLLPU0PiXQkiSCI62KH/b/cF2H8CD7PGsJW/RxGOsfFesSh/AI+Gr3fRpcnYkeM3G6EvaP0H5FJOQHmMC+xiAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+name: bootstrap
+version: "1.0.0"
+description: Start the first release of a catalog (Core, substrate release, first bundle set and catalog head) from an admitted RyeOS development project; accepted once per catalog.
+endpoint: bundle-release.bootstrap
+availability: daemon_only
+required_caps: ["ryeos.execute.service.bundle-release/bootstrap"]
+schema:
+  project_path: string
+  catalog_remote: string
+  source_snapshot_hash: string
+  target: object
+  catalog_namespace: string
+  channel: string
+  set_name: string
+# Release tooling that builds, signs or publishes with the node's publishing authority and reads source paths; only the node operator runs it.
+disclosure: {}

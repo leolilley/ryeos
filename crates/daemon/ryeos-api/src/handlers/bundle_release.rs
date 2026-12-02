@@ -17,7 +17,7 @@ use ryeos_app::{
         CoreSeedInspectRequest, GenerationBuildRequest, GenerationCaptureRequest,
         GenerationFinalizeRequest, GenerationQualifyRequest, GenesisSetComposeRequest,
         InputInspectRequest, RequestAuthorizationRequest, RequestTreeSigningRequest,
-        SetComposeRequest, StatusRequest, SubmitRequest, SubstrateReleaseAuthorizationRequest,
+        SetComposeRequest, StatusRequest, SubstrateReleaseAuthorizationRequest,
         SubstrateReleaseFinalizeRequest,
     },
     handler_context::HandlerContext,
@@ -35,6 +35,7 @@ use super::bundle_release_execution::{
 };
 
 const RELEASE_GRAPH_REF: &str = "graph:ryeos/bundle-release/publish";
+const BOOTSTRAP_GRAPH_REF: &str = "graph:ryeos/bundle-release/bootstrap";
 const NATIVE_QUALIFY_TOOL_REF: &str = "tool:ryeos/bundle-release/native-qualify";
 const SUBSTRATE_BUILD_GRAPH_REF: &str = "graph:ryeos/bundle-release/substrate-build";
 const SUBSTRATE_QUALIFY_TOOL_REF: &str = "tool:ryeos/bundle-release/substrate-qualify";
@@ -2532,8 +2533,36 @@ fn handler<T: DeserializeOwned + Send + 'static>(
     })
 }
 
+/// The Graph a release launch runs, the project it runs in and its input.
+struct ReleaseLaunch {
+    graph_ref: &'static str,
+    project_path: String,
+    parameters: Value,
+}
+
+impl ReleaseLaunch {
+    fn of(operation: &BundleReleaseOperation) -> anyhow::Result<Self> {
+        Ok(match operation {
+            BundleReleaseOperation::Submit(request) => Self {
+                graph_ref: RELEASE_GRAPH_REF,
+                project_path: request.project_path.clone(),
+                parameters: serde_json::to_value(request)?,
+            },
+            BundleReleaseOperation::Bootstrap(request) => Self {
+                graph_ref: BOOTSTRAP_GRAPH_REF,
+                project_path: request.project_path.clone(),
+                parameters: serde_json::to_value(request)?,
+            },
+            other => anyhow::bail!(
+                "bundle release operation {} does not launch a release Graph",
+                other.name()
+            ),
+        })
+    }
+}
+
 async fn run_release_graph(
-    request: SubmitRequest,
+    launch: ReleaseLaunch,
     root_thread_id: String,
     context: HandlerContext,
     state: Arc<AppState>,
@@ -2543,7 +2572,7 @@ async fn run_release_graph(
         let project_path = ryeos_app::live_project_path::admit_handler_live_path(
             &state,
             &context,
-            std::path::Path::new(&request.project_path),
+            std::path::Path::new(&launch.project_path),
         )?
         .canonical;
         let resolved_authority =
@@ -2592,7 +2621,7 @@ async fn run_release_graph(
             requested_call: None,
             disclosure_class: ryeos_app::operator_authority::disclosure_class_for(&state, &context),
         };
-        let parameters = serde_json::to_value(&request)?;
+        let parameters = launch.parameters;
         let acting_principal = context.fingerprint.clone();
         let dispatch_request = ryeos_executor::dispatch::DispatchRequest {
             launch_mode: "wait",
@@ -2618,7 +2647,7 @@ async fn run_release_graph(
             effect_authority: None,
         };
         ryeos_executor::dispatch::dispatch_with_handler_context(
-            RELEASE_GRAPH_REF,
+            launch.graph_ref,
             context,
             &dispatch_request,
             &exec_ctx,
@@ -4207,8 +4236,10 @@ fn set_compose_handler(
     })
 }
 
+/// Launch one release Graph (a submission or the first release of a
+/// catalog) and return at once; the Graph runs on a tracked task.
 async fn dispatch_release_graph(
-    request: SubmitRequest,
+    operation: BundleReleaseOperation,
     context: HandlerContext,
     state: Arc<AppState>,
 ) -> anyhow::Result<Value> {
@@ -4216,8 +4247,8 @@ async fn dispatch_release_graph(
         context.verified,
         "bundle release submission requires an authenticated caller"
     );
-    let operation = BundleReleaseOperation::Submit(request.clone());
     operation.validate()?;
+    let launch = ReleaseLaunch::of(&operation)?;
     let authorities = state
         .extensions
         .get::<BundleReleaseAuthorities>()
@@ -4232,7 +4263,7 @@ async fn dispatch_release_graph(
     let refused_authorities = Arc::clone(&authorities);
     let spawned = tasks.spawn(async move {
         let task_state = Arc::clone(&state);
-        let outcome = run_release_graph(request, root_thread_id.clone(), context, state).await;
+        let outcome = run_release_graph(launch, root_thread_id.clone(), context, state).await;
         let (result, error) = match &outcome {
             Ok(result) => (Some(result), None),
             Err(error) => (None, Some(format!("{error:#}"))),
@@ -4295,7 +4326,19 @@ fn submit_handler(
     Box::pin(async move {
         ryeos_app::operator_authority::require_admitted_operator(&state, &context)?;
         let request = crate::handler_error::parse_request(params)?;
-        dispatch_release_graph(request, context, state).await
+        dispatch_release_graph(BundleReleaseOperation::Submit(request), context, state).await
+    })
+}
+
+fn bootstrap_handler(
+    params: Value,
+    context: HandlerContext,
+    state: Arc<AppState>,
+) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>> {
+    Box::pin(async move {
+        ryeos_app::operator_authority::require_admitted_operator(&state, &context)?;
+        let request = crate::handler_error::parse_request(params)?;
+        dispatch_release_graph(BundleReleaseOperation::Bootstrap(request), context, state).await
     })
 }
 
@@ -4549,6 +4592,13 @@ pub const SUBMIT: ServiceDescriptor = ServiceDescriptor {
     required_caps: &["ryeos.execute.service.bundle-release/submit"],
     handler: submit_handler,
 };
+pub const BOOTSTRAP: ServiceDescriptor = ServiceDescriptor {
+    service_ref: "service:bundle-release/bootstrap",
+    endpoint: "bundle-release.bootstrap",
+    availability: ServiceAvailability::DaemonOnly,
+    required_caps: &["ryeos.execute.service.bundle-release/bootstrap"],
+    handler: bootstrap_handler,
+};
 descriptor!(
     STATUS,
     "service:bundle-release/status",
@@ -4580,6 +4630,7 @@ pub const ALL: &[ServiceDescriptor] = &[
     CATALOG_REQUEST_PUBLICATION,
     CATALOG_REMOTE_PUBLISH,
     SUBMIT,
+    BOOTSTRAP,
     STATUS,
 ];
 
@@ -4641,6 +4692,8 @@ mod tests {
             STATUS,
             SUBSTRATE_RELEASE_AUTHORIZATION,
             SUBSTRATE_RELEASE_FINALIZE,
+            BOOTSTRAP,
+            SUBMIT,
         ] {
             // Empty parameters: the refusal comes before the request is
             // read, so a request that could never parse is still refused as
@@ -4738,6 +4791,50 @@ mod tests {
             format!("{refused:#}").contains("local action requires the configured local operator"),
             "{refused:#}"
         );
+    }
+
+    #[tokio::test]
+    async fn a_malformed_bootstrap_request_is_refused_and_writes_no_record() {
+        let (_node, _state_owner, state) = crate::test_support::build_test_state_with_bundles();
+        let operator = ryeos_node_runtime::operator_identity::test_support::load_operator(
+            &state.config.app_root,
+        )
+        .unwrap();
+        let state = Arc::new(state);
+        let context = HandlerContext::new_with_authority(
+            operator.principal_id().to_string(),
+            vec!["*".to_owned()],
+            true,
+            Some(ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::LocalClient),
+            None,
+        );
+        let complete = json!({
+            "project_path": "/source",
+            "catalog_remote": "bundle-source",
+            "source_snapshot_hash": "a".repeat(64),
+            "target": {},
+            "catalog_namespace": "official",
+            "channel": "stable",
+            "set_name": "first",
+        });
+        let mut unknown = complete.clone();
+        unknown["bundle_name"] = json!("core");
+        let mut missing = complete.clone();
+        missing.as_object_mut().unwrap().remove("set_name");
+        for params in [unknown, missing] {
+            let refused = (BOOTSTRAP.handler)(params, context.clone(), Arc::clone(&state))
+                .await
+                .expect_err("a malformed bootstrap request must be refused");
+            assert!(
+                !format!("{refused:#}").contains("configured local operator"),
+                "the operator passed its check and the request was refused: {refused:#}"
+            );
+            let records =
+                ryeos_app::bundle_publication::release_records::ReleaseRecordStore::for_app_root(
+                    &state.config.app_root,
+                );
+            assert!(records.load_all().unwrap().is_empty());
+        }
     }
 
     #[test]
