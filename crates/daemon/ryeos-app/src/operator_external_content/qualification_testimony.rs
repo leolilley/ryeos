@@ -122,6 +122,72 @@ fn selection_refused(message: &str) -> anyhow::Error {
     anyhow::Error::new(SelectedQualificationRefused::new(message))
 }
 
+/// The profile has no acceptance for a runtime product slot, or has more than
+/// one.
+pub const RUNTIME_PRODUCT_ACCEPTANCE_MISSING: &str = "runtime_product_acceptance_missing";
+pub const RUNTIME_PRODUCT_ACCEPTANCE_AMBIGUOUS: &str = "runtime_product_acceptance_ambiguous";
+/// The keys a profile entry pins are not the keys its acceptance recorded.
+pub const RUNTIME_PRODUCT_KEYS_CHANGED: &str = "runtime_product_keys_changed";
+/// A selector named an acceptance the applied node policy generation issued.
+/// Only an operator's acceptance can be named by a binding or a selection.
+pub const PROFILE_ACCEPTANCE_NOT_SELECTABLE: &str = "profile_acceptance_not_selectable";
+
+/// A typed refusal about a profile-issued acceptance. Its `code` is one of the
+/// constants above; it travels as an `anyhow` cause and keeps its message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProfileAcceptanceRefused {
+    code: &'static str,
+    message: String,
+}
+
+impl ProfileAcceptanceRefused {
+    fn new(code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+        }
+    }
+
+    pub fn code(&self) -> &'static str {
+        self.code
+    }
+
+    /// The refusal in `error`'s cause chain, if any.
+    pub fn find(error: &anyhow::Error) -> Option<&Self> {
+        error.chain().find_map(|cause| cause.downcast_ref::<Self>())
+    }
+}
+
+impl std::fmt::Display for ProfileAcceptanceRefused {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{}: {}", self.code, self.message)
+    }
+}
+
+impl std::error::Error for ProfileAcceptanceRefused {}
+
+fn profile_acceptance_refused(code: &'static str, message: impl Into<String>) -> anyhow::Error {
+    anyhow::Error::new(ProfileAcceptanceRefused::new(code, message))
+}
+
+/// A binding or selection may name only an operator's acceptance. One the
+/// node policy generation issued is the profile's own record of what it
+/// admitted; it is looked up by the profile entry, never selected.
+fn require_selectable_acceptance(
+    evidence: &RemoteQualificationAcceptanceEvidence,
+) -> anyhow::Result<()> {
+    if matches!(
+        evidence.issuer,
+        RemoteQualificationAcceptanceIssuer::ProfileGeneration { .. }
+    ) {
+        return Err(profile_acceptance_refused(
+            PROFILE_ACCEPTANCE_NOT_SELECTABLE,
+            "the acceptance was issued by the applied node policy generation; a binding or selection can name only an operator's acceptance",
+        ));
+    }
+    Ok(())
+}
+
 /// A testimony the origin has derived and the operator has yet to sign. The
 /// daemon holds no operator key: the operator signs
 /// [`Attestation::signing_bytes`] of `unsigned` where the key lives and
@@ -847,11 +913,21 @@ fn require_unrevoked_profile_keys(
     trust_store: &ryeos_engine::trust::TrustStore,
     entry: &RuntimeProductEntry,
 ) -> anyhow::Result<()> {
-    for (label, key) in [
-        ("attester", entry.attester_key()?),
-        ("origin node", entry.origin_node_key()?),
-    ] {
-        let fingerprint = lillux::crypto::fingerprint(&key);
+    require_keys_unrevoked(
+        trust_store,
+        &entry.attester_key()?,
+        &entry.origin_node_key()?,
+    )
+}
+
+/// The same check for any attester and origin node key pair.
+fn require_keys_unrevoked(
+    trust_store: &ryeos_engine::trust::TrustStore,
+    attester_key: &lillux::crypto::VerifyingKey,
+    origin_node_key: &lillux::crypto::VerifyingKey,
+) -> anyhow::Result<()> {
+    for (label, key) in [("attester", attester_key), ("origin node", origin_node_key)] {
+        let fingerprint = lillux::crypto::fingerprint(key);
         if trust_store
             .signer(&fingerprint)
             .is_some_and(|record| record.status == ryeos_engine::trust::SignerStatus::Revoked)
@@ -1200,6 +1276,315 @@ fn admit_and_publish_acceptance(
     })
 }
 
+/// Everything a current acceptance must satisfy that depends on neither the
+/// caller nor a grant. The operator verifiers and the profile verifier each
+/// read their own keys, grant and expected digests, then hand them here.
+struct CurrentAcceptanceCheck<'a> {
+    state: &'a AppState,
+    loaded: &'a LoadedAcceptance,
+    /// The keys the retained testimony is re-verified with now.
+    attester_key: &'a lillux::crypto::VerifyingKey,
+    origin_node_key: &'a lillux::crypto::VerifyingKey,
+    /// The origin site `admit` requires the testimony to come from.
+    origin_site_id: &'a str,
+    acceptance_policy: &'a RemoteQualificationAcceptancePolicy,
+    /// The digest the resolved acceptance policy must still have: the one
+    /// recorded at acceptance on the operator path, the entry's pin on the
+    /// profile path.
+    expected_acceptance_policy_digest: &'a str,
+    origin_policy: &'a ProductQualificationPolicySource,
+    /// The digest the resolved qualification policy must have, when a profile
+    /// entry pins one.
+    expected_qualification_policy_digest: Option<&'a str>,
+    qualification_policy_ref: &'a str,
+    required_claims: &'a [String],
+    /// The received product the testimony is joined to; the content lane has
+    /// none.
+    received_product: Option<&'a VerifiedProductWitness>,
+    /// Checks only the profile path applies. The operator path leaves it
+    /// `None`: an operator's acceptance ignores release tombstones and the
+    /// trust registry's revocations.
+    profile_guards: Option<ProfileAcceptanceGuards<'a>>,
+    now: &'a str,
+}
+
+/// A key the node's trust registry has revoked, or a release tombstone for the
+/// coordinate, attester and origin site, refuses a profile acceptance.
+struct ProfileAcceptanceGuards<'a> {
+    trust_store: &'a ryeos_engine::trust::TrustStore,
+    tombstone_key: &'a str,
+}
+
+/// Check a loaded, published acceptance against the policies now in force.
+/// In order: the acceptance policy is the digest expected; `before_verify`
+/// (the caller's grant reads); the profile guards when present; the retained
+/// testimony re-verified with the given keys; `after_verify` (the caller's
+/// binding or ownership checks); the qualification policy is the digest
+/// expected; the product join; the origin's policy; and admission, which
+/// enforces expiry, age, skew, claims and verifier identity. The caller has
+/// already established that the acceptance is the published head.
+fn require_current_acceptance(
+    check: CurrentAcceptanceCheck<'_>,
+    before_verify: impl FnOnce() -> anyhow::Result<()>,
+    after_verify: impl FnOnce(&VerifiedRemoteQualificationTestimony) -> anyhow::Result<()>,
+) -> anyhow::Result<VerifiedRemoteQualificationTestimony> {
+    check
+        .acceptance_policy
+        .require_unchanged_since_acceptance(check.expected_acceptance_policy_digest)?;
+    before_verify()?;
+    if let Some(guards) = &check.profile_guards {
+        require_keys_unrevoked(
+            guards.trust_store,
+            check.attester_key,
+            check.origin_node_key,
+        )?;
+        require_no_release_tombstone(check.state, guards.tombstone_key)?;
+    }
+    let live = verify_remote_qualification_testimony(
+        &check.loaded.evidence.testimony,
+        check.attester_key,
+        check.origin_node_key,
+    )?;
+    after_verify(&live)?;
+    if let Some(expected) = check.expected_qualification_policy_digest {
+        require_pinned_policy_digest(
+            "remote qualification policy",
+            &qualification_policy_digest(check.origin_policy)?,
+            expected,
+        )?;
+    }
+    if let Some(product) = check.received_product {
+        require_received_product_join(product, live.evidence.product()?)?;
+    }
+    require_origin_policy(&live.evidence, check.origin_policy, check.required_claims)?;
+    admit(
+        check.acceptance_policy,
+        &check.loaded.evidence.acceptance_policy_ref,
+        &live,
+        check.origin_site_id,
+        check.qualification_policy_ref,
+        check.required_claims,
+        check.now,
+    )?;
+    Ok(live)
+}
+
+/// What a runtime product slot's profile acceptance proved, from a fresh
+/// verification against the profile entry's own keys and policy digests.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProfileRuntimeAcceptance {
+    pub acceptance_hash: String,
+    pub product_witness_hash: String,
+    pub qualification_hash: String,
+    /// The manifest of the received product, as a product selection pins it.
+    pub manifest_hash: String,
+    pub coordinate_id: String,
+}
+
+/// Whether a loaded acceptance is a profile acceptance for exactly this entry:
+/// the attester, origin site, witness, qualification and policy refs. The
+/// keys it recorded are compared separately so a changed key is its own
+/// refusal.
+fn profile_acceptance_names_entry(entry: &RuntimeProductEntry, loaded: &LoadedAcceptance) -> bool {
+    matches!(
+        loaded.evidence.issuer,
+        RemoteQualificationAcceptanceIssuer::ProfileGeneration { .. }
+    ) && loaded.evidence.lane == QualificationLane::Product
+        && loaded.verified.evidence.product().is_ok_and(|evidence| {
+            profile_entry_matches(
+                entry,
+                &loaded.verified.testimony.issuer,
+                &loaded.verified.body,
+                evidence,
+            )
+        })
+}
+
+/// The one profile acceptance that names this entry. The coordinate cannot be
+/// computed from the entry's fields, so the published heads are listed and
+/// filtered.
+fn find_profile_acceptance(
+    state: &AppState,
+    authority: &PinnedStateAuthority,
+    limits: ObjectClosureLimits,
+    entry: &RuntimeProductEntry,
+) -> anyhow::Result<LoadedAcceptance> {
+    let heads = state.state_store.with_state_db(|db| {
+        db.list_generic_head_refs(REMOTE_QUALIFICATION_TESTIMONY_HEAD_NAMESPACE)
+    })?;
+    let node_key = *state.identity.verifying_key();
+    let mut matching = Vec::new();
+    for head in heads {
+        if head.signer != state.identity.fingerprint() {
+            continue;
+        }
+        // Another coordinate's acceptance, or one that no longer verifies, is
+        // not a candidate for this entry.
+        let Ok(attestation) = load_acceptance_attestation(authority, limits, &head.target_hash)
+        else {
+            continue;
+        };
+        let Ok(loaded) = verify_acceptance_attestation(&attestation, &node_key) else {
+            continue;
+        };
+        if loaded.hash == head.target_hash && profile_acceptance_names_entry(entry, &loaded) {
+            matching.push(loaded);
+        }
+    }
+    let description = format!(
+        "slot `{}` of `{}` for attester {} at origin site {}",
+        entry.slot_id,
+        entry.runtime_item_ref,
+        entry.attester.principal,
+        entry.attester.origin_site_id
+    );
+    let found = matching.pop().ok_or_else(|| {
+        profile_acceptance_refused(
+            RUNTIME_PRODUCT_ACCEPTANCE_MISSING,
+            format!("no profile acceptance names {description}"),
+        )
+    })?;
+    if !matching.is_empty() {
+        return Err(profile_acceptance_refused(
+            RUNTIME_PRODUCT_ACCEPTANCE_AMBIGUOUS,
+            format!(
+                "{} profile acceptances name {description}",
+                matching.len() + 1
+            ),
+        ));
+    }
+    Ok(found)
+}
+
+/// The keys the acceptance recorded must be the keys the entry pins now.
+fn require_acceptance_keys_match_entry(
+    evidence: &RemoteQualificationAcceptanceEvidence,
+    entry: &RuntimeProductEntry,
+) -> anyhow::Result<()> {
+    if evidence.attester_verifying_key != entry.attester_verifying_key
+        || evidence.origin_node_verifying_key != entry.origin_node_verifying_key
+    {
+        return Err(profile_acceptance_refused(
+            RUNTIME_PRODUCT_KEYS_CHANGED,
+            format!(
+                "the keys node runtime_products pins for slot `{}` of `{}` are not the keys its acceptance recorded; the testimony must be accepted again under the current profile",
+                entry.slot_id, entry.runtime_item_ref
+            ),
+        ));
+    }
+    Ok(())
+}
+
+/// Fresh check, at launch or selection, that the applied profile's entry for a
+/// runtime slot still stands on a profile-issued acceptance. The acceptance is
+/// found from the entry alone and the testimony is re-verified with the
+/// entry's own keys; no grant, remote pin or caller identity is read. Runs
+/// handler processes, so it must be called unguarded.
+pub(crate) fn verify_current_profile_runtime_acceptance(
+    state: &AppState,
+    runtime_item_ref: &str,
+    slot_id: &str,
+    entry: &RuntimeProductEntry,
+    now: &str,
+) -> anyhow::Result<ProfileRuntimeAcceptance> {
+    ensure!(
+        entry.runtime_item_ref == runtime_item_ref && entry.slot_id == slot_id,
+        "node runtime_products entry names another runtime slot"
+    );
+    require_unguarded_resolution("profile runtime product acceptance check")?;
+    let attester_key = entry.attester_key()?;
+    let origin_node_key = entry.origin_node_key()?;
+    let limits = closure_limits(state)?;
+    let authority = state.state_store.pinned_state_authority()?;
+    let candidate = find_profile_acceptance(state, &authority, limits, entry)?;
+    require_acceptance_keys_match_entry(&candidate.evidence, entry)?;
+    ensure!(
+        candidate.evidence.acceptance_policy_digest == entry.acceptance_policy_digest,
+        "remote qualification acceptance was made under a different acceptance policy than the node runtime_products entry pins"
+    );
+    let owner_principal = entry.attester.principal.as_str();
+    let acceptance_policy = resolve_acceptance_policy(state, &entry.acceptance_policy_ref)?;
+    let origin_policy = resolve_current_bundle_qualification_policy(
+        state,
+        &acceptance_policy.qualification_policy_ref,
+    )?;
+    let (loaded, product) = with_state_guard(&authority, |guard| {
+        read_published_acceptance(
+            state,
+            &authority,
+            guard,
+            limits,
+            owner_principal,
+            &candidate.hash,
+        )
+    })?;
+    ensure!(
+        loaded.evidence == candidate.evidence,
+        "remote qualification acceptance changed while it was read"
+    );
+    let product = product.context("remote product acceptance has no received product")?;
+    let tombstone_key = RemoteQualificationAcceptanceTombstone::key(
+        &loaded.verified.coordinate_id,
+        &entry.attester.principal,
+        &entry.attester.origin_site_id,
+    )?;
+    let live = require_current_acceptance(
+        CurrentAcceptanceCheck {
+            state,
+            loaded: &loaded,
+            attester_key: &attester_key,
+            origin_node_key: &origin_node_key,
+            origin_site_id: &entry.attester.origin_site_id,
+            acceptance_policy: &acceptance_policy,
+            expected_acceptance_policy_digest: &entry.acceptance_policy_digest,
+            origin_policy: &origin_policy,
+            expected_qualification_policy_digest: Some(&entry.qualification_policy_digest),
+            qualification_policy_ref: &acceptance_policy.qualification_policy_ref,
+            required_claims: &acceptance_policy.required_claims,
+            received_product: Some(&product),
+            profile_guards: Some(ProfileAcceptanceGuards {
+                trust_store: &state.engine.trust_store,
+                tombstone_key: &tombstone_key,
+            }),
+            now,
+        },
+        || Ok(()),
+        |live| {
+            require_profile_entry_match(entry, live)?;
+            ensure!(
+                live.evidence.owner_principal() == entry.attester.principal,
+                "remote qualification belongs to another owner"
+            );
+            Ok(())
+        },
+    )?;
+    // The acceptance and its product must still be the same after the
+    // unguarded policy resolution above.
+    let (current, current_product) = with_state_guard(&authority, |guard| {
+        read_published_acceptance(
+            state,
+            &authority,
+            guard,
+            limits,
+            owner_principal,
+            &candidate.hash,
+        )
+    })?;
+    ensure!(
+        current.hash == loaded.hash
+            && current_product.map(|current| current.attestation_hash)
+                == Some(product.attestation_hash.clone()),
+        "remote qualification acceptance changed while its policy was re-resolved"
+    );
+    Ok(ProfileRuntimeAcceptance {
+        acceptance_hash: loaded.hash,
+        product_witness_hash: live.evidence.product()?.product_witness_hash.clone(),
+        qualification_hash: live.body.qualification_attestation_hash,
+        manifest_hash: product.evidence.manifest_hash,
+        coordinate_id: live.coordinate_id,
+    })
+}
+
 /// Fresh launch check for a binding that selects a remote testimony. It
 /// re-reads the attester's current grant, the published acceptance, the
 /// receiver's acceptance policy and the origin's qualification policy, and
@@ -1239,6 +1624,7 @@ pub(crate) fn verify_current_remote_runtime_testimony(
             &remote.acceptance_hash,
         )
     })?;
+    require_selectable_acceptance(&loaded.evidence)?;
     ensure!(
         loaded.evidence.acceptance_policy_ref == remote.acceptance_policy_ref,
         "remote qualification acceptance was made under a different policy"
@@ -1247,41 +1633,47 @@ pub(crate) fn verify_current_remote_runtime_testimony(
         loaded.evidence.lane == QualificationLane::Product,
         "remote qualification acceptance is not a product acceptance"
     );
-    acceptance_policy
-        .require_unchanged_since_acceptance(&loaded.evidence.acceptance_policy_digest)?;
-    let product = product.context("remote product acceptance has no received product")?;
+    let origin_node_key = loaded.evidence.origin_node_key()?;
+    let now = lillux::time::iso8601_now();
     // The live grant keys re-verify the testimony: a rotated or revoked
     // attester or origin node key stops launches here even though the
     // retained keys still verify.
-    let origin_node_key = loaded.evidence.origin_node_key()?;
-    require_current_origin_node_grant(state, &origin_node_key, &grant.origin_site_id)?;
-    let live = verify_remote_qualification_testimony(
-        &loaded.evidence.testimony,
-        &grant.key,
-        &origin_node_key,
+    let live = require_current_acceptance(
+        CurrentAcceptanceCheck {
+            state,
+            loaded: &loaded,
+            attester_key: &grant.key,
+            origin_node_key: &origin_node_key,
+            origin_site_id: &grant.origin_site_id,
+            acceptance_policy: &acceptance_policy,
+            expected_acceptance_policy_digest: &loaded.evidence.acceptance_policy_digest,
+            origin_policy: &origin_policy,
+            expected_qualification_policy_digest: None,
+            qualification_policy_ref: policy_ref,
+            required_claims: &binding.qualification.required_claims,
+            received_product: product.as_ref(),
+            profile_guards: None,
+            now: &now,
+        },
+        || {
+            product
+                .as_ref()
+                .context("remote product acceptance has no received product")?;
+            require_current_origin_node_grant(state, &origin_node_key, &grant.origin_site_id)
+        },
+        |live| {
+            let live_evidence = live.evidence.product()?;
+            ensure!(
+                live.body.qualification_attestation_hash == binding.attestation_hash
+                    && live.testimony.issuer == binding.owner_principal
+                    && live_evidence.result.subject_manifest_hash == expected_manifest_hash,
+                "remote qualification differs from the signed runtime binding"
+            );
+            Ok(())
+        },
     )?;
+    let product = product.context("remote product acceptance has no received product")?;
     let live_evidence = live.evidence.product()?;
-    ensure!(
-        live.body.qualification_attestation_hash == binding.attestation_hash
-            && live.testimony.issuer == binding.owner_principal
-            && live_evidence.result.subject_manifest_hash == expected_manifest_hash,
-        "remote qualification differs from the signed runtime binding"
-    );
-    require_received_product_join(&product, live_evidence)?;
-    require_origin_policy(
-        &live.evidence,
-        &origin_policy,
-        &binding.qualification.required_claims,
-    )?;
-    admit(
-        &acceptance_policy,
-        &remote.acceptance_policy_ref,
-        &live,
-        &grant.origin_site_id,
-        policy_ref,
-        &binding.qualification.required_claims,
-        &lillux::time::iso8601_now(),
-    )?;
     // The acceptance and its product must still be the same after the
     // unguarded policy resolution above.
     let (current, current_product) = with_state_guard(&authority, |guard| {
@@ -1371,6 +1763,7 @@ pub(crate) fn verify_current_remote_selection_testimony(
             &remote.acceptance_hash,
         )
     })?;
+    require_selectable_acceptance(&loaded.evidence)?;
     if loaded.evidence.acceptance_policy_ref != remote.acceptance_policy_ref {
         return Err(selection_refused(
             "remote qualification acceptance was made under a different policy",
@@ -1381,52 +1774,54 @@ pub(crate) fn verify_current_remote_selection_testimony(
             "remote qualification acceptance is not a product acceptance",
         ));
     }
-    acceptance_policy
-        .require_unchanged_since_acceptance(&loaded.evidence.acceptance_policy_digest)?;
-    let accepted_product =
-        accepted_product.context("remote product acceptance has no received product")?;
-    if accepted_product.attestation_hash != product.attestation_hash {
-        return Err(selection_refused(
-            "remote qualification acceptance names a different received product",
-        ));
-    }
+    let origin_node_key = loaded.evidence.origin_node_key()?;
+    let now = lillux::time::iso8601_now();
     // The live grant keys re-verify the testimony: a rotated or revoked
     // attester or origin node key stops selection here even though the
     // retained keys still verify.
-    let origin_node_key = loaded.evidence.origin_node_key()?;
-    require_current_origin_node_grant(state, &origin_node_key, &grant.origin_site_id)?;
-    let live = verify_remote_qualification_testimony(
-        &loaded.evidence.testimony,
-        &grant.key,
-        &origin_node_key,
+    let live = require_current_acceptance(
+        CurrentAcceptanceCheck {
+            state,
+            loaded: &loaded,
+            attester_key: &grant.key,
+            origin_node_key: &origin_node_key,
+            origin_site_id: &grant.origin_site_id,
+            acceptance_policy: &acceptance_policy,
+            expected_acceptance_policy_digest: &loaded.evidence.acceptance_policy_digest,
+            origin_policy: &origin_policy,
+            expected_qualification_policy_digest: None,
+            qualification_policy_ref: policy_ref,
+            required_claims: &relationship.qualification.required_claims,
+            received_product: Some(product),
+            profile_guards: None,
+            now: &now,
+        },
+        || {
+            let accepted_product = accepted_product
+                .as_ref()
+                .context("remote product acceptance has no received product")?;
+            if accepted_product.attestation_hash != product.attestation_hash {
+                return Err(selection_refused(
+                    "remote qualification acceptance names a different received product",
+                ));
+            }
+            require_current_origin_node_grant(state, &origin_node_key, &grant.origin_site_id)
+        },
+        |live| {
+            if live.testimony.issuer != context.fingerprint {
+                return Err(selection_refused(
+                    "the remote product testimony's attester is not the selecting operator",
+                ));
+            }
+            if live.body.qualification_attestation_hash != qualification_hash {
+                return Err(selection_refused(
+                    "remote product testimony differs from the selected qualification",
+                ));
+            }
+            require_selected_source_is_accepted(&selector.witness_source, &loaded.evidence)
+        },
     )?;
     let evidence = live.evidence.product()?;
-    if live.testimony.issuer != context.fingerprint {
-        return Err(selection_refused(
-            "the remote product testimony's attester is not the selecting operator",
-        ));
-    }
-    if live.body.qualification_attestation_hash != qualification_hash {
-        return Err(selection_refused(
-            "remote product testimony differs from the selected qualification",
-        ));
-    }
-    require_selected_source_is_accepted(&selector.witness_source, &loaded.evidence)?;
-    require_received_product_join(product, evidence)?;
-    require_origin_policy(
-        &live.evidence,
-        &origin_policy,
-        &relationship.qualification.required_claims,
-    )?;
-    admit(
-        &acceptance_policy,
-        &remote.acceptance_policy_ref,
-        &live,
-        &grant.origin_site_id,
-        policy_ref,
-        &relationship.qualification.required_claims,
-        &lillux::time::iso8601_now(),
-    )?;
     require_testimony_consumer_content(evidence)?;
     if let Some(consumer_context) = &origin_policy.policy.consumer_execution_context {
         consumer_context.validate_relationship_consumer(&relationship.consumer)?;
@@ -1633,6 +2028,7 @@ pub(crate) fn verify_retained_remote_testimony_guarded(
     authority.ensure_guard(guard)?;
     let loaded =
         load_acceptance_guarded(state, authority, guard, limits, &retained.acceptance_hash)?;
+    require_selectable_acceptance(&loaded.evidence)?;
     ensure!(
         loaded.evidence == retained.acceptance
             && loaded.verified.evidence.product()? == &proof.evidence
@@ -2948,5 +3344,381 @@ mod tests {
                 "{at}: {error}"
             );
         }
+    }
+
+    const NOW: &str = "2026-10-22T00:00:00Z";
+
+    /// A node whose policy names the closure bounds the acceptance lookup
+    /// needs and the given profile entries.
+    fn profile_state(root: &std::path::Path, entries: Vec<RuntimeProductEntry>) -> AppState {
+        let (_owner, mut state) = crate::state::test_support::build(root).unwrap();
+        state.node_policy = Arc::new(
+            ryeos_node_runtime::node_policy::NodePolicySnapshot::from_test_records(vec![
+                Arc::new(NodeObjectClosurePolicy {
+                    schema: 1,
+                    max_roots: 256,
+                    max_objects: 32_768,
+                    max_blobs: 32_768,
+                    max_object_bytes: 32 * 1024 * 1024,
+                    max_total_object_bytes: 64 * 1024 * 1024,
+                    max_blob_bytes: 128 * 1024 * 1024,
+                    max_total_blob_bytes: 128 * 1024 * 1024,
+                    max_response_bytes: 256 * 1024 * 1024,
+                    max_links_per_object: 100_000,
+                    local_verification: None,
+                }),
+                Arc::new(profile_policy(entries)),
+            ]),
+        );
+        state
+    }
+
+    /// The acceptance evidence a profile generation records for `entry`.
+    fn profile_acceptance_evidence(
+        f: &Fixture,
+        entry: &RuntimeProductEntry,
+    ) -> RemoteQualificationAcceptanceEvidence {
+        let mut evidence = f.evidence.clone();
+        evidence.attester_verifying_key = entry.attester_verifying_key;
+        evidence.origin_node_verifying_key = entry.origin_node_verifying_key;
+        evidence.acceptance_policy_digest = entry.acceptance_policy_digest.clone();
+        evidence.issuer = RemoteQualificationAcceptanceIssuer::ProfileGeneration {
+            generation_digest: "f".repeat(64),
+            attester_principal: entry.attester.principal.clone(),
+        };
+        evidence
+    }
+
+    /// Sign `evidence` as this node's acceptance, store it and publish it as
+    /// the head `head_name`. Returns the acceptance hash.
+    fn publish_acceptance(
+        state: &AppState,
+        f: &Fixture,
+        evidence: &RemoteQualificationAcceptanceEvidence,
+        head_name: &str,
+    ) -> String {
+        let signer = crate::state_store::NodeIdentitySigner::from_identity(&state.identity);
+        let attestation = Attestation::unsigned(
+            f.testimony.subject_hash.clone(),
+            REMOTE_QUALIFICATION_ACCEPTANCE_CLAIM.into(),
+            REMOTE_QUALIFICATION_ACCEPTANCE_POLICY.into(),
+            NOW.into(),
+            f.testimony.expires_at.clone(),
+            serde_json::to_value(evidence).unwrap(),
+        )
+        .sign(&signer)
+        .unwrap();
+        let authority = state.state_store.pinned_state_authority().unwrap();
+        let guard = authority.acquire_shared_guard().unwrap();
+        let stored = authority
+            .cas_store()
+            .unwrap()
+            .put_object(&attestation.to_value())
+            .unwrap();
+        state
+            .state_store
+            .with_state_db(|db| {
+                db.write_generic_head_ref(
+                    REMOTE_QUALIFICATION_TESTIMONY_HEAD_NAMESPACE,
+                    head_name,
+                    &stored.hash,
+                    &signer,
+                    &guard,
+                )
+            })
+            .unwrap();
+        stored.hash
+    }
+
+    fn write_tombstone(state: &AppState, key: &str) {
+        let authority = state.state_store.pinned_state_authority().unwrap();
+        let guard = authority.acquire_shared_guard().unwrap();
+        let signer = crate::state_store::NodeIdentitySigner::from_identity(&state.identity);
+        state
+            .state_store
+            .with_state_db(|db| {
+                db.write_generic_head_ref(
+                    REMOTE_QUALIFICATION_ACCEPTANCE_TOMBSTONE_HEAD_NAMESPACE,
+                    key,
+                    &"a".repeat(64),
+                    &signer,
+                    &guard,
+                )
+            })
+            .unwrap();
+    }
+
+    fn typed_code(error: &anyhow::Error) -> &'static str {
+        ProfileAcceptanceRefused::find(error)
+            .unwrap_or_else(|| panic!("not a typed profile refusal: {error:#}"))
+            .code()
+    }
+
+    #[test]
+    fn an_operator_acceptance_is_not_a_profile_acceptance_for_an_entry() {
+        let (f, entry) = profile_fixture();
+        let root = tempfile::tempdir().unwrap();
+        let state = profile_state(root.path(), vec![entry.clone()]);
+        let authority = state.state_store.pinned_state_authority().unwrap();
+        let limits = closure_limits(&state).unwrap();
+        // An operator's acceptance of the same testimony is not the profile's.
+        let coordinate = f.evidence.verify().unwrap().coordinate_id;
+        publish_acceptance(&state, &f, &f.evidence, &coordinate);
+        let error = find_profile_acceptance(&state, &authority, limits, &entry).unwrap_err();
+        assert_eq!(typed_code(&error), RUNTIME_PRODUCT_ACCEPTANCE_MISSING);
+    }
+
+    #[test]
+    fn the_profile_verifier_refuses_no_acceptance_two_acceptances_and_changed_keys() {
+        let (f, entry) = profile_fixture();
+        let verify = |state: &AppState, entry: &RuntimeProductEntry| {
+            verify_current_profile_runtime_acceptance(
+                state,
+                &entry.runtime_item_ref,
+                &entry.slot_id,
+                entry,
+                NOW,
+            )
+            .unwrap_err()
+        };
+        let root = tempfile::tempdir().unwrap();
+        let state = profile_state(root.path(), vec![entry.clone()]);
+        let error = verify(&state, &entry);
+        assert_eq!(typed_code(&error), RUNTIME_PRODUCT_ACCEPTANCE_MISSING);
+
+        let evidence = profile_acceptance_evidence(&f, &entry);
+        let coordinate = f.evidence.verify().unwrap().coordinate_id;
+        let hash = publish_acceptance(&state, &f, &evidence, &coordinate);
+        let authority = state.state_store.pinned_state_authority().unwrap();
+        let limits = closure_limits(&state).unwrap();
+        let found = find_profile_acceptance(&state, &authority, limits, &entry).unwrap();
+        assert_eq!(found.hash, hash);
+        require_acceptance_keys_match_entry(&found.evidence, &entry).unwrap();
+
+        // The entry now pins another attester key: nothing is verified with
+        // the keys the acceptance stored.
+        let mut rekeyed = entry.clone();
+        rekeyed.attester_verifying_key = KeySigner::new(8).verifying_key().to_bytes();
+        let error = verify(&state, &rekeyed);
+        assert_eq!(typed_code(&error), RUNTIME_PRODUCT_KEYS_CHANGED);
+        let mut rekeyed = entry.clone();
+        rekeyed.origin_node_verifying_key = KeySigner::new(8).verifying_key().to_bytes();
+        let error = verify(&state, &rekeyed);
+        assert_eq!(typed_code(&error), RUNTIME_PRODUCT_KEYS_CHANGED);
+
+        // A second acceptance naming the same entry makes it ambiguous.
+        publish_acceptance(&state, &f, &evidence, &"e".repeat(64));
+        let error = verify(&state, &entry);
+        assert_eq!(typed_code(&error), RUNTIME_PRODUCT_ACCEPTANCE_AMBIGUOUS);
+
+        // The entry must name the slot it is asked about.
+        let error = verify_current_profile_runtime_acceptance(
+            &state,
+            "tool:fixtures/runtimes/other",
+            &entry.slot_id,
+            &entry,
+            NOW,
+        )
+        .unwrap_err();
+        assert!(
+            error.to_string().contains("another runtime slot"),
+            "{error}"
+        );
+    }
+
+    /// A receiver acceptance policy that admits the fixture testimony.
+    fn fixture_acceptance_policy(
+        f: &Fixture,
+        entry: &RuntimeProductEntry,
+    ) -> RemoteQualificationAcceptancePolicy {
+        let verified = f.evidence.verify().unwrap();
+        let evidence = verified.evidence.product().unwrap();
+        let artifact_digest = canonical_value_digest(
+            &serde_json::to_value(&evidence.verifier.artifact_identity).unwrap(),
+        )
+        .unwrap();
+        let mut holdings = vec![evidence.origin_holdings.verifier.clone()];
+        holdings.extend(evidence.origin_holdings.worker.clone());
+        holdings.sort();
+        holdings.dedup();
+        RemoteQualificationAcceptancePolicy {
+            schema: ryeos_state::external_content::products::qualification_testimony::REMOTE_QUALIFICATION_ACCEPTANCE_POLICY_SCHEMA.into(),
+            qualification_policy_ref: evidence.policy_source.canonical_ref.clone(),
+            trusted_attesters: vec![entry.attester.clone()],
+            required_claims: evidence.result.claims.clone(),
+            allowed_claims: evidence.result.claims.clone(),
+            accepted_verifier_definition_digests: vec![
+                evidence.verifier.effective_definition_digest.clone(),
+            ],
+            accepted_verifier_artifact_digests: vec![artifact_digest],
+            accepted_origin_holdings: holdings,
+            allowed_lanes: vec![QualificationLane::Product],
+            max_testimony_age_seconds: 7 * 24 * 60 * 60,
+            max_clock_skew_seconds: 60,
+        }
+    }
+
+    /// Run the common acceptance check for the fixture, with the keys and
+    /// digests a caller would hand it.
+    fn run_common_check(
+        state: &AppState,
+        f: &Fixture,
+        entry: &RuntimeProductEntry,
+        policy: &RemoteQualificationAcceptancePolicy,
+        expected_acceptance_digest: &str,
+        expected_qualification_digest: Option<&str>,
+        guards: Option<ProfileAcceptanceGuards<'_>>,
+    ) -> anyhow::Result<VerifiedRemoteQualificationTestimony> {
+        let attestation = acceptance(f);
+        let loaded =
+            verify_acceptance_attestation(&attestation, &f.receiver.verifying_key()).unwrap();
+        let verified = f.evidence.verify().unwrap();
+        let origin_policy = verified.evidence.policy_source().clone();
+        let attester_key = entry.attester_key().unwrap();
+        let origin_node_key = entry.origin_node_key().unwrap();
+        let claims = policy.required_claims.clone();
+        require_current_acceptance(
+            CurrentAcceptanceCheck {
+                state,
+                loaded: &loaded,
+                attester_key: &attester_key,
+                origin_node_key: &origin_node_key,
+                origin_site_id: &entry.attester.origin_site_id,
+                acceptance_policy: policy,
+                expected_acceptance_policy_digest: expected_acceptance_digest,
+                origin_policy: &origin_policy,
+                expected_qualification_policy_digest: expected_qualification_digest,
+                qualification_policy_ref: &origin_policy.canonical_ref,
+                required_claims: &claims,
+                received_product: None,
+                profile_guards: guards,
+                now: NOW,
+            },
+            || Ok(()),
+            |_| Ok(()),
+        )
+    }
+
+    #[test]
+    fn the_common_check_serves_both_the_operator_and_the_profile_path() {
+        use ryeos_engine::trust::{
+            SignerRecord, SignerRole, SignerScope, SignerStatus, TrustStore,
+        };
+        let (f, entry) = profile_fixture();
+        let root = tempfile::tempdir().unwrap();
+        let state = profile_state(root.path(), vec![entry.clone()]);
+        let policy = fixture_acceptance_policy(&f, &entry);
+        let digest = policy.digest().unwrap();
+        let verified = f.evidence.verify().unwrap();
+        let qualification_digest =
+            qualification_policy_digest(verified.evidence.policy_source()).unwrap();
+        let tombstone_key = RemoteQualificationAcceptanceTombstone::key(
+            &verified.coordinate_id,
+            &entry.attester.principal,
+            &entry.attester.origin_site_id,
+        )
+        .unwrap();
+        let empty = TrustStore::empty();
+        let guards = |trust_store| {
+            Some(ProfileAcceptanceGuards {
+                trust_store,
+                tombstone_key: &tombstone_key,
+            })
+        };
+
+        // Operator side: no profile guards, no qualification pin.
+        run_common_check(&state, &f, &entry, &policy, &digest, None, None).unwrap();
+        // Profile side: entry digests and guards, nothing revoked or released.
+        run_common_check(
+            &state,
+            &f,
+            &entry,
+            &policy,
+            &digest,
+            Some(&qualification_digest),
+            guards(&empty),
+        )
+        .unwrap();
+
+        // Either side refuses a digest other than the expected one.
+        for guarded in [false, true] {
+            let error = run_common_check(
+                &state,
+                &f,
+                &entry,
+                &policy,
+                &"0".repeat(64),
+                None,
+                guarded.then(|| guards(&empty)).flatten(),
+            )
+            .unwrap_err();
+            assert!(
+                error.to_string().contains("changed since acceptance"),
+                "{error}"
+            );
+        }
+        let error = run_common_check(
+            &state,
+            &f,
+            &entry,
+            &policy,
+            &digest,
+            Some(&"0".repeat(64)),
+            guards(&empty),
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("pins"), "{error}");
+
+        // A revoked key refuses the profile side only.
+        let node = KeySigner::new(11).verifying_key();
+        let revoked = TrustStore::from_registry(
+            node,
+            vec![SignerRecord::new(
+                &entry.attester_key().unwrap(),
+                "profile-test",
+                SignerRole::ProjectAuthor,
+                SignerScope::authoring_default(),
+                SignerStatus::Revoked,
+            )],
+        )
+        .unwrap();
+        let error = run_common_check(
+            &state,
+            &f,
+            &entry,
+            &policy,
+            &digest,
+            Some(&qualification_digest),
+            guards(&revoked),
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("is revoked"), "{error}");
+        run_common_check(&state, &f, &entry, &policy, &digest, None, None).unwrap();
+
+        // A release tombstone refuses the profile side only.
+        write_tombstone(&state, &tombstone_key);
+        let error = run_common_check(
+            &state,
+            &f,
+            &entry,
+            &policy,
+            &digest,
+            Some(&qualification_digest),
+            guards(&empty),
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("released"), "{error}");
+        run_common_check(&state, &f, &entry, &policy, &digest, None, None).unwrap();
+    }
+
+    #[test]
+    fn a_profile_acceptance_is_not_selectable_by_a_binding_or_a_selection() {
+        let (f, entry) = profile_fixture();
+        require_selectable_acceptance(&f.evidence).unwrap();
+        let error =
+            require_selectable_acceptance(&profile_acceptance_evidence(&f, &entry)).unwrap_err();
+        assert_eq!(typed_code(&error), PROFILE_ACCEPTANCE_NOT_SELECTABLE);
+        let wrapped = error.context("select");
+        assert_eq!(typed_code(&wrapped), PROFILE_ACCEPTANCE_NOT_SELECTABLE);
     }
 }
