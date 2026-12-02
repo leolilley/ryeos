@@ -1524,12 +1524,24 @@ mod tests {
         }
 
         fn write_manifest(&self) {
-            self.write_signed(
+            // The fixture trusts the development key and its core bundle is
+            // development-signed, so the test bundle's manifest is too: a node
+            // that trusts a known-public key beside a bundle signed by another
+            // key is mixed and is refused.
+            let dev_key = SigningKey::from_pkcs8_pem(
+                &std::fs::read_to_string(
+                    workspace_root().join(".dev-keys").join("PUBLISHER_DEV.pem"),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+            self.write_signed_with(
                 &self
                     .bundle
                     .join(ryeos_engine::AI_DIR)
                     .join("manifest.yaml"),
                 "name: test\nversion: '1.0'\nprovides_kinds: []\nrequires_kinds: []\nuses_kinds: []\n",
+                &dev_key,
             );
         }
 
