@@ -50,6 +50,18 @@ use ryeos_state::external_content::qualification_subject::ContentQualificationSu
 
 const BUNDLE_NAME: &str = "external-candidate-authoring";
 
+/// The entry-count assertion names the tree's entries when the count is off,
+/// so an extra file shows up by name.
+#[test]
+#[should_panic(expected = "runtime/extra-file")]
+fn a_count_mismatch_names_the_extra_entry() {
+    let tree = private_directory();
+    std::fs::write(tree.path().join("known-file"), b"x").unwrap();
+    std::fs::write(tree.path().join("extra-file"), b"x").unwrap();
+    // The root plus two files is three entries; ask for two.
+    assert_logical_entry_count(tree.path(), 2);
+}
+
 #[test]
 fn guest_and_activated_runtime_qualifications_publish_real_current_attestations() {
     run_on_test_node(None, |root, mut state| async move {
