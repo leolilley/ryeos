@@ -330,6 +330,7 @@ impl HostServiceController for RunitService {
         // reports the service down; on timeout it exits non-zero.
         let seconds = timeout.as_secs().max(1);
         self.control_with(&["-w", &seconds.to_string(), "down"], seconds as f64 + 5.0)
+            .map(drop)
     }
     fn capture_upgrade_state(&self) -> Result<serde_json::Value> {
         Ok(serde_json::to_value(RunitUpgradeState {
