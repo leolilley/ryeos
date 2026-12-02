@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-02T04:04:52Z:bf4cfa0d2a39d70123c99506646918e299e3de6a14c9a8df0219835807cd77a9:ZRDTkVTZOalXpW5bn3YhIs58fzaWti1xbJOFq5vqy9GN2ygaGuySY8/GUO4brWbXzZZaGliu6xsqciEUds4pDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-02T05:00:48Z:c22d91c0bef7996c451f5b0726feff2b31c5b54e6158b7cf342d227c1954e6e8:Ojc/kL0BCCYlTPnuUlnLICk8zDH2310fzKQ7Zv9bSQQy6Rqs6z1fQ/FEbHb8O6ouGOTEd2W5xY+Kw2aNYbdAAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [reference, cli, verbs, aliases, lifecycle]
@@ -14,13 +14,17 @@ The `ryeos` CLI has two execution paths:
 
 1. Local verbs that run without daemon dispatch:
    <!-- local-verbs -->`init`, `start`, `stop`, `identity`, `node status`,
-   `node doctor`, `node reset ...`, `node offline-operation ...`,
+   `node doctor`, `node reset ...`, `node offline-operation sign`,
+   `node offline-operation facts`, `node offline-operation list`,
    `node external-execution ...`, `trust pin`, `trust scope`, `trust retire`,
-   `trust revoke`, `trust succeed`, `publish`<!-- /local-verbs -->.
-   They are built into the CLI, or are bundle commands whose handler runs in
-   the CLI.
+   `trust revoke`, `trust succeed`<!-- /local-verbs -->.
+   They are built into the CLI, or are bundle commands whose availability is
+   `local` or `stopped_node`. `node offline-operation facts` and `list` read
+   the local node's volume; with `--remote` or `--url` they call a node
+   instead. `node offline-operation submit` always calls a running node.
 2. Daemon-backed verbs declared by signed bundle YAML and dispatched over
-   HTTP to a running daemon. `authorize-key` is one of these: with the node
+   HTTP to a running daemon. `authorize-key`, `publish` and
+   `node offline-operation submit` are among these: with the node
    stopped it refuses "initialized but not running". `ryeos help <verb>` prints
    each verb's dispatch mode.
 
@@ -1073,7 +1077,7 @@ until the external snapshot driver is retired.
 - `ryeos remote-descriptor --name <name> --url <url>` — ask the running daemon for this node's signed remote descriptor (a trust pin signed by the node key inside the daemon). The reply carries the descriptor and its signed `yaml`.
 - `ryeos admission-token --class <local_client|remote_node|remote_principal> --membership-class <class id> --scopes <scope,...> [--origin-site-id <site:id>] [--label <label>] [--ttl-secs <seconds>] [--grant-lifetime-secs <seconds>]` — mint a one-time local admission token file that admits one grant class into one membership class. `--membership-class` is required and must name a class of the node's membership policy, or the mint is refused `membership_class_unknown`. `--origin-site-id` is required for `remote_principal` and refused otherwise.
 - `ryeos bundle publish <source>` — the full bundle release pipeline (sign, manifest, trust doc).
-- `ryeos publish <bundle> --not-after <YYYY-MM-DD or RFC 3339 UTC instant>` — publish an installed bundle to anyone holding the link, signing the record with your operator key in this CLI.
+- `ryeos publish <bundle> --not-after <YYYY-MM-DD or RFC 3339 UTC instant>` — publish an installed bundle to anyone holding the link, signing the record with your operator key in this CLI. The handler runs in the CLI and calls the node's publication service, so the node must be running.
   The node also serves `GET /published/index` with no credential: a node-signed list of its live publications by name and version, with each entry's record hash and the bundle's `requires_bundles`. Its sequence moves up only when the list changes and is kept in `<app root>/.ryeos/state/publication-index.state`. If that file becomes unreadable, the index answers 503 and the sequence is not reset, because pullers refuse a lower sequence than one they have seen: restore the file, or write `{"sequence": N, "entries_digest": ""}` with N above the last sequence the node served.
 - `ryeos pull <https://host/published/id> --node fp:<node key fingerprint> --expect <record hash> [--allow-internal true]` — fetch, verify and stage a published bundle. It is staged, not installed; it takes effect at the next start by a signed operation (`ryeos node bundle-staging apply`).
 - `ryeos registry add <name> <url> --node fp:<key>` and `ryeos registry remove <name>` — queue the signed request that pins, or unpins, a registry: a node whose signed `/published/index` names resolve through. Nothing changes until the node's next start applies it; the receipt is read with `ryeos node offline-operation list`. A pin grants nothing: the publisher pin and the node key still bind every pulled byte.
