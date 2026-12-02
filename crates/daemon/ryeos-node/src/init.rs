@@ -913,7 +913,7 @@ fn run_init_under_lock_on_storage(
         }
     }
     let bootstrap_trust = bootstrap_trust_store(existing_registry.as_ref(), &publisher_pins)?;
-    refuse_known_public_trust_in_mixed_set(&opts, &publisher_pins)?;
+    refuse_known_public_trust_in_mixed_set(opts, &publisher_pins)?;
 
     // ── 3. Durable storage the selected profile requires ──
     // Publisher trust is pinned, so the profile verifies now. A node whose
