@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-02T05:14:19Z:adfb5f9b0ef94366ead0744038a5c60dea8521abc48fa0d03b1be3928d17422e:NcSzH55cGBEaPqZR4//KfrZa8fe2uR5wYWQn+hRWP9jo+UB7lja9Hy7Aav/PWZ5o+FOpwYzXxN6wYvSjO2FcDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-02T08:59:27Z:593796de9b779430aaeb781f5321f960a68204bc268021d45ba2bf19a315612f:HK5wx8PQHZMBoEJiKcMnbmEeOBTK1CsDPEVLM03j0HychKhGqJfifYkjI86u3S4UEtrZSwt2j116invP9jGcAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -21,8 +21,13 @@
 # laid out by scripts/release/materialize-release-bundles.sh (checksum, path safety, private-key scan, official
 # publisher on every trust document); bin/ryeos and bin/ryeosd come from the release's node archive after its
 # checksum; the run supplies only the binaries a release does not ship (lillux, the set's host-support
-# binaries). The run's commit must be the tag's commit. BUILD-SOURCE.json records the tag and both archive
-# digests under "release".
+# binaries), installed by name; any other binary in the run is refused. The run's commit (its manifest and its
+# head sha, which must agree) must be the commit origin's tag names; a local tag of that name pointing elsewhere
+# is refused. BUILD-SOURCE.json records under "release" the tag, both archive digests and each run-sourced
+# binary's digest.
+# Limit: the .sha256 files come from the same release as the archives, so ryeos and ryeosd rest on the
+# repository's release custody, not on a signature checked here. The bundles rest on the official publisher
+# signatures `ryeos init` checks when the node is initialised without development trust (--no-dev-trust).
 set -euo pipefail
 # The checkout this helper lives in; the build's commit is checked out from it.
 REPO="$(cd "$(dirname "$0")/../../../../../.." && pwd)"
@@ -53,6 +58,7 @@ trap cleanup EXIT
 
 conclusion=$(gh run view "$run" --repo "$GH_REPO" --json conclusion,workflowName -q '.workflowName+"|"+.conclusion')
 [ "$conclusion" = "Remote node build|success" ] || { echo "run $run is not a successful Remote node build ($conclusion)" >&2; exit 2; }
+head_sha=$(gh run view "$run" --repo "$GH_REPO" --json headSha -q .headSha)
 gh run download "$run" --repo "$GH_REPO" -D "$work/dl"
 mapfile -t archives < <(find "$work/dl" -type f -name 'ryeos-node-*.tar.zst')
 [ "${#archives[@]}" -eq 1 ] || { echo "expected exactly one ryeos-node-*.tar.zst in run $run, found ${#archives[@]}" >&2; exit 2; }
@@ -61,6 +67,7 @@ m=$work/x/manifest.json
 [ "$(jq -r .run_id "$m")" = "$run" ] || { echo "the artifact's manifest names another run" >&2; exit 2; }
 commit=$(jq -r .commit "$m"); set=$(jq -r .bundle_set "$m")
 case "$commit" in *[!0-9a-f]*|"") echo "bad commit in manifest" >&2; exit 2;; esac
+[ "$commit" = "$head_sha" ] || { echo "the artifact's manifest names commit $commit, but run $run built $head_sha" >&2; exit 2; }
 # Every shipped binary must be listed in the manifest with the hash it has now, and nothing may be unlisted.
 jq -r '.binaries | to_entries[] | "\(.value)  \(.key)"' "$m" | sort -k2 > "$work/want"
 ( cd "$work/x/target/release" && sha256sum -- * | sort -k2 ) > "$work/got"
@@ -75,13 +82,31 @@ mapfile -t names < <(ryeos_bundle_set_names "$set")
 [ "${#names[@]}" -gt 0 ] || { echo "unknown bundle set: $set" >&2; exit 2; }
 
 out=$work/stage; mkdir -p "$out/bin"
-install -m 0755 "$work/x/target/release"/* -t "$out/bin"
 cp "$m" "$out/BUILD-SOURCE.json"
 if [ -n "$tag" ]; then
   version=${tag#v}
-  git -C "$REPO" fetch -q origin "refs/tags/$tag:refs/tags/$tag"
-  tag_commit=$(git -C "$REPO" rev-parse --verify "refs/tags/$tag^{commit}")
-  [ "$tag_commit" = "$commit" ] || { echo "run $run built $commit, but $tag is $tag_commit" >&2; exit 2; }
+  # The tag's commit as origin names it: the peeled entry of an annotated tag, else the tag itself.
+  remote=$(git -C "$REPO" ls-remote origin "refs/tags/$tag" "refs/tags/$tag^{}")
+  tag_commit=$(awk -v t="refs/tags/$tag^{}" '$2==t{print $1}' <<<"$remote")
+  [ -n "$tag_commit" ] || tag_commit=$(awk -v t="refs/tags/$tag" '$2==t{print $1}' <<<"$remote")
+  [ -n "$tag_commit" ] || { echo "origin has no tag $tag" >&2; exit 2; }
+  if local_commit=$(git -C "$REPO" rev-parse -q --verify "refs/tags/$tag^{commit}"); then
+    [ "$local_commit" = "$tag_commit" ] || { echo "the local tag $tag ($local_commit) differs from origin's ($tag_commit)" >&2; exit 2; }
+  fi
+  [ "$tag_commit" = "$commit" ] || { echo "run $run built $commit, but origin's $tag is $tag_commit" >&2; exit 2; }
+  # From the run, only what a release does not ship, by name; anything else it ships is refused.
+  mapfile -t support < <(ryeos_bundle_set_host_support_bins "$set")
+  run_bins=()
+  for bin in "$work/x/target/release"/*; do
+    b=$(basename "$bin")
+    case " ryeos ryeosd " in *" $b "*) continue ;; esac
+    if [ "$b" = lillux ] || printf '%s\n' "${support[@]}" | grep -qxF -- "$b"; then
+      run_bins+=("$b")
+    else
+      echo "run $run ships $b, which a release-tag stage does not take from a run" >&2; exit 2
+    fi
+  done
+  for b in "${run_bins[@]}"; do install -m 0755 "$work/x/target/release/$b" "$out/bin/$b"; done
   rel=$work/release; mkdir "$rel"
   bundles_archive=ryeos-bundles-$version-x86_64.tar.gz
   node_archive=ryeos-node-$version-x86_64-unknown-linux-gnu.tar.gz
@@ -98,11 +123,14 @@ if [ -n "$tag" ]; then
   "$src/scripts/release/materialize-release-bundles.sh" --version "$version" \
     --archive "$rel/$bundles_archive" --checksum "$rel/$bundles_archive.sha256" \
     --set "$set" --output "$out/share/ryeos" >/dev/null
+  run_digests=$( (cd "$out/bin" && for b in "${run_bins[@]}"; do sha256sum -- "$b"; done) \
+    | jq -R -s 'split("\n") | map(select(length > 0) | split("  ") | {(.[1]): .[0]}) | add // {}')
   jq --arg tag "$tag" --arg bundles "$(cut -d' ' -f1 "$rel/$bundles_archive.sha256")" \
-    --arg node "$(cut -d' ' -f1 "$rel/$node_archive.sha256")" \
-    '. + {release: {tag: $tag, bundles_archive_sha256: $bundles, node_archive_sha256: $node}}' \
+    --arg node "$(cut -d' ' -f1 "$rel/$node_archive.sha256")" --argjson run_bins "$run_digests" \
+    '. + {release: {tag: $tag, bundles_archive_sha256: $bundles, node_archive_sha256: $node, run_binaries_sha256: $run_bins}}' \
     "$m" > "$out/BUILD-SOURCE.json"
 else
+install -m 0755 "$work/x/target/release"/* -t "$out/bin"
 ( cd "$src" && ./scripts/ci/unpack-bundle-state.sh "$work/x/bundle-state.tar.zst" )
 mkdir -p "$out/share/ryeos"
 [ -d "$src/bundles/.ryeos" ] && [ ! -L "$src/bundles/.ryeos" ] || { echo "missing source-root seed data bundles/.ryeos" >&2; exit 2; }
