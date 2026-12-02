@@ -322,7 +322,7 @@ policies:
     admission_token_ttl_secs: null
     allow_loopback_http: true
   membership:
-    schema: 2
+    schema: 3
     classes: {}
   client_address:
     schema: 1

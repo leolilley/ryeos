@@ -233,7 +233,7 @@ fn build_test_state_with_hosted_policy_choices(
 pub fn empty_membership_record() -> Arc<dyn ryeos_node_runtime::node_policy::ErasedNodePolicy> {
     Arc::new(
         ryeos_node_runtime::node_policy::sections::membership::MembershipPolicy {
-            schema: 2,
+            schema: ryeos_node_runtime::node_policy::sections::membership::MEMBERSHIP_POLICY_SCHEMA,
             classes: Default::default(),
         },
     )
@@ -277,7 +277,9 @@ pub fn set_membership_classes_with_surfaces(
                         "storage_bytes": null,
                         "live_threads": 0,
                         "schedules": 0,
-                        "provider_contacts_per_day": 0
+                        "provider_contacts_per_day": 0,
+                        "tool_memory_bytes": null,
+                        "tool_processes": null
                     },
                     "lifetime": {
                         "session_sliding_days": 7,
@@ -293,7 +295,10 @@ pub fn set_membership_classes_with_surfaces(
         })
         .collect::<serde_json::Map<_, _>>();
     let policy: ryeos_node_runtime::node_policy::sections::membership::MembershipPolicy =
-        serde_json::from_value(serde_json::json!({"schema": 2, "classes": classes}))
+        serde_json::from_value(serde_json::json!({
+            "schema": ryeos_node_runtime::node_policy::sections::membership::MEMBERSHIP_POLICY_SCHEMA,
+            "classes": classes
+        }))
             .expect("test membership classes parse");
     policy.validate().expect("test membership classes validate");
     state.node_policy = Arc::new(

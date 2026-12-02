@@ -1212,6 +1212,8 @@ admission_enabled: {admission_enabled}
       live_threads: 0
       schedules: 0
       provider_contacts_per_day: 0
+      tool_memory_bytes: null
+      tool_processes: null
     lifetime:
       session_sliding_days: 7
       retention_days_after_last_renewal: 90
@@ -1229,7 +1231,10 @@ admission_enabled: {admission_enabled}
                 .map(|id| format!("\n  {id}:{class}"))
                 .collect::<String>()
         };
-        let body = format!("schema: 2\nclasses:{classes}");
+        let body = format!(
+            "schema: {}\nclasses:{classes}",
+            ryeos_node_runtime::node_policy::sections::membership::MEMBERSHIP_POLICY_SCHEMA
+        );
         let path = app_root.join(".ryeos/node/policies/membership.yaml");
         std::fs::write(path, lillux::signature::sign_content(&body, key, "#", None)).unwrap();
     }

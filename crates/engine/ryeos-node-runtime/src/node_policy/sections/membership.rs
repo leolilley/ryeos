@@ -95,6 +95,13 @@ pub struct MembershipQuotas {
     pub schedules: Option<u64>,
     #[serde(deserialize_with = "required_nullable")]
     pub provider_contacts_per_day: Option<u64>,
+    /// Memory ceiling of the per-member parent scope every tool launch of a
+    /// member runs under. `null` for a class that holds no launch capability.
+    #[serde(deserialize_with = "required_nullable")]
+    pub tool_memory_bytes: Option<u64>,
+    /// Process ceiling of that same per-member parent scope.
+    #[serde(deserialize_with = "required_nullable")]
+    pub tool_processes: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -170,6 +177,9 @@ pub struct MembershipClass {
     /// pinned principal record. Required in every class, with no default.
     pub record_self_extension: RecordSelfExtension,
 }
+
+/// The current schema of the membership section. Any other number is refused.
+pub const MEMBERSHIP_POLICY_SCHEMA: u32 = 3;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -259,7 +269,7 @@ impl MembershipClass {
 
 impl MembershipPolicy {
     pub fn validate(&self) -> anyhow::Result<()> {
-        if self.schema != 2 {
+        if self.schema != MEMBERSHIP_POLICY_SCHEMA {
             bail!("membership policy schema is not current");
         }
         for (id, class) in &self.classes {
@@ -347,6 +357,8 @@ mod tests {
         "live_threads",
         "schedules",
         "provider_contacts_per_day",
+        "tool_memory_bytes",
+        "tool_processes",
     ];
 
     fn ctx() -> NodePolicyContext {
@@ -374,7 +386,9 @@ mod tests {
                 "storage_bytes": null,
                 "live_threads": 0,
                 "schedules": 0,
-                "provider_contacts_per_day": 0
+                "provider_contacts_per_day": 0,
+                "tool_memory_bytes": null,
+                "tool_processes": null
             },
             "lifetime": {
                 "session_sliding_days": 7,
@@ -389,7 +403,7 @@ mod tests {
     }
 
     fn body(class: Value) -> Value {
-        serde_json::json!({"schema": 2, "classes": {"guest": class}})
+        serde_json::json!({"schema": MEMBERSHIP_POLICY_SCHEMA, "classes": {"guest": class}})
     }
 
     fn refusal(body: &Value) -> String {
@@ -401,7 +415,7 @@ mod tests {
 
     #[test]
     fn empty_classes_compile() {
-        let body = serde_json::json!({"schema": 2, "classes": {}});
+        let body = serde_json::json!({"schema": MEMBERSHIP_POLICY_SCHEMA, "classes": {}});
         assert!(MembershipPolicySection.parse(&ctx(), &body).is_ok());
     }
 
@@ -592,7 +606,7 @@ mod tests {
         for bad in ["", "Guest", "a_b", "a.b", long.as_str()] {
             let mut classes = serde_json::Map::new();
             classes.insert(bad.to_string(), class());
-            let body = serde_json::json!({"schema": 2, "classes": classes});
+            let body = serde_json::json!({"schema": MEMBERSHIP_POLICY_SCHEMA, "classes": classes});
             assert!(
                 MembershipPolicySection.parse(&ctx(), &body).is_err(),
                 "{bad:?}"
@@ -601,14 +615,14 @@ mod tests {
         let mut classes = serde_json::Map::new();
         classes.insert("a-1".into(), class());
         classes.insert("a".repeat(64), class());
-        let ok = serde_json::json!({"schema": 2, "classes": classes});
+        let ok = serde_json::json!({"schema": MEMBERSHIP_POLICY_SCHEMA, "classes": classes});
         assert!(MembershipPolicySection.parse(&ctx(), &ok).is_ok());
     }
 
     #[test]
     fn unknown_schema_is_refused() {
         let mut body = body(class());
-        body["schema"] = Value::from(3);
+        body["schema"] = Value::from(MEMBERSHIP_POLICY_SCHEMA + 1);
         assert!(MembershipPolicySection.parse(&ctx(), &body).is_err());
     }
 
@@ -678,7 +692,7 @@ mod tests {
         hosted_floor(&mut policies).retain(|entry| entry != "storage:durable_root");
         policies.insert(
             SECTION_NAME.into(),
-            serde_json::json!({"schema": 2, "classes": {}}),
+            serde_json::json!({"schema": MEMBERSHIP_POLICY_SCHEMA, "classes": {}}),
         );
         check_generation(&policies).unwrap();
     }
@@ -712,9 +726,11 @@ mod tests {
     }
 
     #[test]
-    fn a_schema_1_membership_section_is_refused_as_stale() {
-        let body = serde_json::json!({"schema": 1, "classes": {}});
-        assert!(refusal(&body).contains("schema is not current"));
+    fn an_older_membership_schema_is_refused_as_stale() {
+        for schema in 1..MEMBERSHIP_POLICY_SCHEMA {
+            let body = serde_json::json!({"schema": schema, "classes": {}});
+            assert!(refusal(&body).contains("schema is not current"), "{schema}");
+        }
     }
 
     #[test]
