@@ -264,7 +264,7 @@ pub(crate) fn resolve_selected_command_help(
 /// Immediate shell-native reference used by `ryeos --help` and `ryeos -h`.
 /// It deliberately avoids loading installed node state.
 pub fn print_quick_help(console: &crate::tty::Console) -> std::io::Result<()> {
-    let mut document = crate::tty::Document::titled("CLI FOR RYEOS");
+    let mut document = crate::tty::Document::titled("RYEOS HELP");
     document.sections.push(
         crate::tty::Section::named("usage")
             .row("ryeos <command> [args...]", "Run a ryeos command")
@@ -313,7 +313,7 @@ fn build_top_level_help(
     app_root: &Path,
     snapshot: &anyhow::Result<NodeConfigSnapshot>,
 ) -> (crate::tty::Document, Option<crate::tty::Diagnostic>) {
-    let mut document = crate::tty::Document::titled("CLI FOR RYEOS");
+    let mut document = crate::tty::Document::titled("RYEOS HELP");
     let mut usage = crate::tty::Section::named("usage");
     usage.rows.push(crate::tty::Row::text(
         "ryeos [-p PROJECT] [--debug] <command...> [args...]",

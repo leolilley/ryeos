@@ -114,7 +114,7 @@ impl LifecycleProgress {
         };
         let mut out = io::stdout().lock();
         let summary = format!(
-            "{}  RYEOS  {}  {}",
+            "{} {}  {}",
             self.line.success_glyph(),
             self.line.success("NODE ONLINE"),
             self.line.dim(&format!("{qualifier} · {elapsed}")),
@@ -149,7 +149,7 @@ impl LifecycleProgress {
         };
         let mut out = io::stdout().lock();
         let summary = format!(
-            "{}  RYEOS  {}  {}",
+            "{} {}  {}",
             self.line.success_glyph(),
             self.line.success("NODE OFFLINE"),
             self.line.dim(&format!("{qualifier} · {elapsed}")),
@@ -420,7 +420,7 @@ fn render_progress_state(
         .map(|detail| format!(" · {detail}"))
         .unwrap_or_default();
     let plain = format!(
-        "{spinner}  RYEOS  {:<5}  {bar}  {}{detail} · {elapsed}",
+        "{spinner} {:<5}  {bar}  {}{detail} · {elapsed}",
         current.verb, current.label
     );
     let plain = super::clamp_visible(&plain, width.saturating_sub(1).max(1));

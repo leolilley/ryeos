@@ -1395,7 +1395,7 @@ fn render_completion(
     journal: &Journal,
     #[cfg(feature = "model-provider-setup")] setup: Option<&SetupOutcome>,
 ) -> Result<()> {
-    let mut status = StatusBanner::new(Tone::Good, "RYEOS INITIALIZED");
+    let mut status = StatusBanner::new(Tone::Good, "INITIALIZED");
     status.rows = vec![
         Row::key_value(
             "operator",

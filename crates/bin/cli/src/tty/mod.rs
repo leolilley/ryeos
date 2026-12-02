@@ -119,7 +119,7 @@ impl Console {
                     )
                 })
                 .unwrap_or_default();
-            lines.push(format!("{glyph}  RYEOS  {heading}{detail}"));
+            lines.push(format!("{glyph} {heading}{detail}"));
         } else {
             let detail = status
                 .detail
@@ -169,22 +169,25 @@ impl Console {
                     DiagnosticLevel::Warning => "WARNING",
                     DiagnosticLevel::Error => "COMMAND FAILED",
                 });
+            // Headline, the reason, what to do next, then the raw detail
+            // dimmed underneath.
             let heading = theme::style(heading, tone, self.capabilities.color);
-            lines.push(format!("{glyph}  RYEOS  {heading}"));
-            lines.push(format!(
-                "   {}",
-                theme::style(&diagnostic.message, Tone::Neutral, self.capabilities.color)
-            ));
-            for value in &diagnostic.context {
-                lines.push(format!(
-                    "   {}",
-                    theme::style(value, Tone::Muted, self.capabilities.color)
-                ));
-            }
+            lines.push(format!("{glyph} {heading}"));
+            lines.push(String::new());
+            lines.push(format!("  {}", diagnostic.message));
             if let Some(hint) = &diagnostic.hint {
                 lines.push(String::new());
-                let value = theme::style(&hint.0, Tone::Muted, self.capabilities.color);
-                lines.push(format!("   hint  {value}"));
+                let label = theme::style("next", Tone::Accent, self.capabilities.color);
+                lines.push(format!("  {label}  {}", hint.0));
+            }
+            if !diagnostic.context.is_empty() {
+                lines.push(String::new());
+                for value in &diagnostic.context {
+                    lines.push(format!(
+                        "  {}",
+                        theme::style(value, Tone::Muted, self.capabilities.color)
+                    ));
+                }
             }
         } else {
             let prefix = match diagnostic.level {
@@ -210,11 +213,7 @@ impl Console {
         let mut lines = Vec::new();
         if let Some(title) = &document.title {
             lines.push(if self.capabilities.tty() {
-                theme::style(
-                    &format!("RYEOS  {title}"),
-                    Tone::Neutral,
-                    self.capabilities.color,
-                )
+                theme::strong(title, self.capabilities.color)
             } else {
                 title.clone()
             });
