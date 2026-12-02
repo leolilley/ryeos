@@ -1,8 +1,10 @@
-# ryeos:signed:2026-11-24T11:27:27Z:5cafaa4bd633e295937e029fd3c4509cf59adb0ef8471ba8016af00a413a58da:uc3jNEHh1QmDMW1eCHdYplKHhmL+jNgqrU91vUE3WokVM4WOwOwWeKlDqJmPh3QIlT++Bn3wfvczbwLfDEq0Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:10Z:fb8d253f7c895707f3bc56aea1ca90cbd40660a06653096afd8c0a04b0bcb484:XjGCL8BBlyXHGtpSwXEDZsg0zeK5WureU196UbZW9gKH8poIiva8y6+2xy5ouNtuttsfiDJZ1Q/7R9/+egoyDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "commands"
 name: "list"
 kind: service
 endpoint: commands.list
+class: owner_filtered
+issues_authority: false
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false
