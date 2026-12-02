@@ -1165,6 +1165,22 @@ mod tests {
     }
 
     #[test]
+    fn a_symlinked_supervise_directory_is_refused_not_followed() {
+        let fixture = Fixture::new();
+        fixture.associate("ryeos-link", &launch(serde_json::json!({})));
+        let service = fixture.service("ryeos-link");
+        let real = service.join("elsewhere");
+        std::fs::rename(service.join(SUPERVISE_DIRECTORY), &real).unwrap();
+        std::os::unix::fs::symlink(&real, service.join(SUPERVISE_DIRECTORY)).unwrap();
+        let directory = PinnedDirectory::open(&service).unwrap().unwrap();
+        assert!(
+            directory
+                .write_fifo_nonblocking(OsStr::new(SUPERVISE_DIRECTORY), OsStr::new(CONTROL), b"u")
+                .is_err()
+        );
+    }
+
+    #[test]
     fn writing_to_a_control_fifo_nobody_reads_reports_no_supervisor() {
         let fixture = Fixture::new();
         fixture.associate("ryeos-noup", &launch(serde_json::json!({})));

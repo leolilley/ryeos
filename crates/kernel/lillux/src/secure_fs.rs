@@ -5780,22 +5780,38 @@ impl PinnedDirectory {
         name: &OsStr,
         bytes: &[u8],
     ) -> Result<bool> {
-        #[cfg(not(unix))]
+        #[cfg(not(target_os = "linux"))]
         {
             let _ = (child, name, bytes);
-            anyhow::bail!("descriptor-relative FIFO writes are unavailable on this platform");
+            anyhow::bail!("descriptor-relative FIFO writes require Linux");
         }
-        #[cfg(unix)]
+        #[cfg(target_os = "linux")]
         {
             use std::os::unix::fs::FileTypeExt as _;
             validate_child_name(child)?;
             validate_child_name(name)?;
             let relative = Path::new(child).join(name);
-            let relative_c = std::ffi::CString::new(relative.as_os_str().as_bytes())?;
-            let fd = unsafe {
+            // The child is pinned path-only, so search permission on it is
+            // enough, and a symlink in its place is refused instead of
+            // followed.
+            let child_c = std::ffi::CString::new(child.as_bytes())?;
+            let child_fd = unsafe {
                 libc::openat(
                     self.directory.as_raw_fd(),
-                    relative_c.as_ptr(),
+                    child_c.as_ptr(),
+                    libc::O_PATH | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+                )
+            };
+            if child_fd < 0 {
+                return Err(std::io::Error::last_os_error())
+                    .with_context(|| format!("pin directory {}", self.path.join(child).display()));
+            }
+            let child_pin = unsafe { std::os::fd::OwnedFd::from_raw_fd(child_fd) };
+            let name_c = std::ffi::CString::new(name.as_bytes())?;
+            let fd = unsafe {
+                libc::openat(
+                    child_pin.as_raw_fd(),
+                    name_c.as_ptr(),
                     libc::O_WRONLY | libc::O_NONBLOCK | libc::O_NOFOLLOW | libc::O_CLOEXEC,
                 )
             };
