@@ -620,3 +620,79 @@ fn warnings_do_not_block_effective_item() {
 
     assert_eq!(output.composed.composed["mode"], "cli_exec");
 }
+
+/// A retired publisher's items resolve only when the node held their
+/// content at retirement. Resolution verifies each item itself, so it has
+/// to apply the holdings rule: a signed, trusted-key item planted after
+/// retirement is refused, and a held one still resolves.
+#[test]
+fn retired_publisher_resolves_only_held_content() {
+    use ryeos_engine::contracts::SignatureEnvelope;
+    use ryeos_engine::trust::{
+        RetiredHoldings, SignerRecord, SignerRole, SignerScope, SignerStatus, held_content_digests,
+    };
+
+    let kinds_dir = tempdir();
+    write_node_schema(&kinds_dir);
+    let kinds = KindRegistry::load_base(&[kinds_dir], &trust_store()).unwrap();
+
+    let publisher = SigningKey::from_bytes(&[11u8; 32]);
+    let publisher_vk = publisher.verifying_key();
+    let publisher_fp = compute_fingerprint(&publisher_vk);
+    let node_vk = SigningKey::from_bytes(&[12u8; 32]).verifying_key();
+    let mut record = SignerRecord::new(
+        &publisher_vk,
+        "retired publisher",
+        SignerRole::Publisher,
+        SignerScope::everywhere(),
+        SignerStatus::Retired,
+    );
+    record.event = "e".repeat(64);
+
+    let project_dir = tempdir();
+    let nodes_dir = project_dir.join(".ryeos").join("nodes");
+    fs::create_dir_all(&nodes_dir).unwrap();
+    let held = lillux::signature::sign_content("refs: []\n", &publisher, "#", None);
+    let planted =
+        lillux::signature::sign_content("refs: []\nplanted: true\n", &publisher, "#", None);
+    fs::write(nodes_dir.join("held.yaml"), &held).unwrap();
+    fs::write(nodes_dir.join("planted.yaml"), &planted).unwrap();
+
+    let envelope = SignatureEnvelope {
+        prefix: "#".to_owned(),
+        suffix: None,
+        after_shebang: false,
+    };
+    let trust = TrustStore::from_registry(node_vk, vec![record])
+        .unwrap()
+        .with_retired_holdings(RetiredHoldings::new(
+            &publisher_fp,
+            held_content_digests(&held, &envelope),
+        ));
+
+    let roots = ResolutionRoots::from_flat(
+        Some(project_dir.join(".ryeos")),
+        vec![],
+        LogicalProject::Absent(ryeos_engine::contracts::LogicalProjectAbsence::NotRegistered),
+    );
+    let parsers = ParserDispatcher::new(
+        ParserRegistry::from_entries(vec![]),
+        Arc::new(HandlerRegistry::empty()),
+    );
+    let composers = ComposerRegistry::new();
+
+    let held_ref = CanonicalRef::parse("node:held").unwrap();
+    run_resolution_pipeline(&held_ref, &kinds, &parsers, &roots, &trust, &composers)
+        .expect("content held at retirement still resolves");
+
+    let planted_ref = CanonicalRef::parse("node:planted").unwrap();
+    let err = run_resolution_pipeline(&planted_ref, &kinds, &parsers, &roots, &trust, &composers)
+        .expect_err("content signed after retirement must not resolve");
+    let ResolutionError::IntegrityFailure { reason, .. } = &err else {
+        panic!("expected an integrity failure, got {err:?}");
+    };
+    assert!(
+        reason.contains("trust_signer_retired_unheld"),
+        "unexpected refusal: {reason}"
+    );
+}

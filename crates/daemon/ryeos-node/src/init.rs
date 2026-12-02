@@ -2862,25 +2862,15 @@ fn bootstrap_trust_store(
     existing: Option<&TrustStore>,
     publishers: &[(VerifyingKey, String)],
 ) -> Result<TrustStore> {
-    use base64::Engine as _;
-    let mut entries = existing.map(TrustStore::signer_entries).unwrap_or_default();
+    let mut store = existing.cloned().unwrap_or_else(TrustStore::empty);
     for (key, label) in publishers {
-        let fingerprint = compute_fingerprint(key);
-        if entries.iter().any(|entry| entry.fingerprint == fingerprint) {
-            continue;
-        }
-        entries.push(ryeos_engine::trust::TrustedSignerEntry {
-            fingerprint,
-            public_key: format!(
-                "ed25519:{}",
-                base64::engine::general_purpose::STANDARD.encode(key.as_bytes())
-            ),
-            label: label.clone(),
-            scope: ryeos_engine::trust::SignerScope::publisher_default(),
-            endorsements: None,
-        });
+        store = store.with_added_signer(
+            key,
+            label,
+            ryeos_engine::trust::SignerScope::publisher_default(),
+        )?;
     }
-    Ok(TrustStore::from_signer_entries(&entries)?)
+    Ok(store)
 }
 
 /// Create the Model B directory layout.

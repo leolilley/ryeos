@@ -410,6 +410,42 @@ impl TrustStore {
         Ok(store)
     }
 
+    /// This store with one more signer trusted in memory under `scope`,
+    /// unless the store already has a signer with that key. Every registry
+    /// record, retired status and holdings record of this store is kept, so
+    /// a retired publisher stays bound to what the node held. Callers that
+    /// need extra keys on top of the node's registry (an init profile, a
+    /// signing tool) use this rather than rebuilding a store from
+    /// [`TrustStore::signer_entries`], which carries neither.
+    pub fn with_added_signer(
+        &self,
+        key: &VerifyingKey,
+        label: &str,
+        scope: SignerScope,
+    ) -> Result<Self, TrustError> {
+        let fingerprint = compute_fingerprint(key);
+        if self.signers.contains_key(&fingerprint) {
+            return Ok(self.clone());
+        }
+        scope
+            .validate()
+            .map_err(|reason| TrustError::RecordTampered {
+                path: PathBuf::from(format!("{fingerprint}.yaml")),
+                reason,
+            })?;
+        let mut store = self.clone();
+        store.signers.insert(
+            fingerprint.clone(),
+            TrustedSigner {
+                fingerprint: fingerprint.clone(),
+                verifying_key: *key,
+                label: Some(label.to_string()),
+            },
+        );
+        store.entry_scopes.insert(fingerprint, scope);
+        Ok(store)
+    }
+
     /// A launch's signer list carries, on each authoring-role signer, the
     /// endorsements the request froze. Every such entry must carry the same
     /// snapshot; the store then judges those signers' items by it.
@@ -1298,6 +1334,13 @@ pub fn verify_item_signature_with_hash(
                     reason: "Ed25519 signature verification failed".into(),
                 })?;
 
+            // A retired signer whose retirement binds holdings verifies only
+            // content the node held when it was retired. The signed body
+            // hash is one of the digests a holdings record lists per file.
+            // The path is left for the caller to fill, as for the other
+            // refusals here.
+            trust_store.refuse_retired_unheld(fingerprint, actual_hash, "")?;
+
             // Step 4: judge scope where the trust class forms.
             match trust_store.scope_decision(fingerprint, context, actual_hash) {
                 ScopeDecision::Admitted => {
@@ -1421,14 +1464,6 @@ pub(crate) fn verify_resolved_item_content_with_hash(
                 &context,
             )
             .map_err(|e| patch_canonical_ref(e, &item.canonical_ref.to_string()))?;
-            // A retired signer verifies only what the node held when it was
-            // retired, judged on the whole-file digest.
-            trust_store.refuse_retired_unheld(
-                &header.signer_fingerprint,
-                actual_content_hash,
-                &item.canonical_ref.to_string(),
-            )?;
-
             Ok(VerifiedItem {
                 resolved: item,
                 signer,
@@ -1467,6 +1502,17 @@ pub(crate) fn patch_canonical_ref(err: EngineError, canonical_ref: &str) -> Engi
             expected,
             actual,
         },
+        EngineError::Trust(TrustError::SignerRetiredUnheld {
+            fingerprint,
+            label,
+            path,
+            digest,
+        }) if path.is_empty() => EngineError::Trust(TrustError::SignerRetiredUnheld {
+            fingerprint,
+            label,
+            path: canonical_ref.to_owned(),
+            digest,
+        }),
         other => other,
     }
 }
@@ -2391,16 +2437,54 @@ mod tests {
     }
 
     #[test]
-    fn retired_signer_still_verifies() {
+    fn retired_signer_verifies_by_whether_its_retirement_binds_holdings() {
         let (sk, vk, fp) = gen_key();
         let (_, node_vk, _) = gen_key2();
-        let store =
+        let (held, envelope, held_header) = signed_with_header(&sk, &fp);
+        let later = build_signed_content("print('later')\n", &sk, &fp, &envelope);
+        let later_header =
+            crate::item_resolution::parse_signature_header(&later, &envelope).unwrap();
+
+        // A retired publisher's retirement binds holdings: held content
+        // verifies, content signed after retirement is refused.
+        let publisher =
             TrustStore::from_registry(node_vk, vec![publisher_record(&vk, SignerStatus::Retired)])
-                .unwrap();
-        let (content, envelope, header) = signed_with_header(&sk, &fp);
+                .unwrap()
+                .with_retired_holdings(RetiredHoldings::new(
+                    &fp,
+                    held_content_digests(&held, &envelope),
+                ));
         let (class, _) =
-            verify_item_signature(&content, &header, &envelope, &store, &bundle_ctx()).unwrap();
+            verify_item_signature(&held, &held_header, &envelope, &publisher, &bundle_ctx())
+                .unwrap();
         assert_eq!(class, TrustClass::Trusted);
+        let refused =
+            verify_item_signature(&later, &later_header, &envelope, &publisher, &bundle_ctx())
+                .unwrap_err();
+        assert!(matches!(
+            refused,
+            EngineError::Trust(TrustError::SignerRetiredUnheld { .. })
+        ));
+
+        // A retired signer whose role does not bind holdings (a rotated
+        // authoring key) still verifies anything it signed.
+        let author = TrustStore::from_registry(
+            node_vk,
+            vec![record_for(
+                &vk,
+                SignerRole::ProjectAuthor,
+                vec![SignerSpace::Bundle],
+                &["*"],
+                &[],
+                SignerStatus::Retired,
+            )],
+        )
+        .unwrap();
+        for (content, header) in [(&held, &held_header), (&later, &later_header)] {
+            let (class, _) =
+                verify_item_signature(content, header, &envelope, &author, &bundle_ctx()).unwrap();
+            assert_eq!(class, TrustClass::Trusted);
+        }
     }
 
     #[test]
@@ -2581,7 +2665,8 @@ mod tests {
         assert_eq!(refusal.code(), "trust_signer_retired_unheld");
         let text = error.to_string();
         assert!(text.contains(&fp), "{text}");
-        assert!(text.contains(&whole), "{text}");
+        let signed_body = content_hash_after_signature(&later, &envelope).unwrap();
+        assert!(text.contains(&signed_body), "{text}");
 
         // Without a holdings record the retired signer holds nothing.
         let bare =
@@ -2603,6 +2688,46 @@ mod tests {
         active
             .refuse_retired_unheld(&fp, &whole, "tool:test/held")
             .unwrap();
+    }
+
+    #[test]
+    fn an_added_signer_keeps_the_retired_publishers_holdings() {
+        let (sk, vk, fp) = gen_key();
+        let (_, node_vk, _) = gen_key2();
+        let (held, envelope, _) = signed_with_header(&sk, &fp);
+        let base =
+            TrustStore::from_registry(node_vk, vec![publisher_record(&vk, SignerStatus::Retired)])
+                .unwrap()
+                .with_retired_holdings(RetiredHoldings::new(
+                    &fp,
+                    held_content_digests(&held, &envelope),
+                ));
+        let (_, extra_vk, extra_fp) = gen_key3();
+        let derived = base
+            .with_added_signer(&extra_vk, "extra", SignerScope::publisher_default())
+            .unwrap();
+
+        assert!(derived.get(&extra_fp).is_some());
+        let held_whole = crate::item_resolution::content_hash(&held);
+        derived
+            .refuse_retired_unheld(&fp, &held_whole, "tool:test/held")
+            .unwrap();
+        let unheld = "f".repeat(64);
+        assert_eq!(
+            derived
+                .refuse_retired_unheld(&fp, &unheld, "tool:test/planted")
+                .unwrap_err()
+                .code(),
+            "trust_signer_retired_unheld"
+        );
+        // A key the store already trusts is left as it was.
+        let again = derived
+            .with_added_signer(&vk, "again", SignerScope::everywhere())
+            .unwrap();
+        assert_eq!(
+            again.refuse_retired_unheld(&fp, &unheld, "x").is_err(),
+            true
+        );
     }
 
     #[test]
