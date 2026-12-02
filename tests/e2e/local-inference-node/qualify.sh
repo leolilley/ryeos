@@ -194,7 +194,7 @@ declared_roots = {}
 if archive_root:
     declared_roots["local-inference-archives"] = {"path": archive_root}
 external = {
-    "schema": 2,
+    "schema": 3,
     "roots": {},
     "declared_roots": declared_roots,
     "limits": {
@@ -227,6 +227,7 @@ external = {
             "store_budget_bytes": 4 * 1024**3,
             "minimum_free_bytes": minimum_free_bytes,
             "max_attempts": 3,
+            "offline_only_activation_refs": [],
         },
     },
 }

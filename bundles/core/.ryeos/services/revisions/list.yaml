@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-24T18:46:54Z:0b1a2758e44ad3d262d0efb555617ef931d629dc087cc599df1f88e33fa67787:IL/QHW6Prp48wBF9+LVBsjaTHVFtL5/dCH5Zt0VA82qkKk6LTPACDBqBRyvfSBBI+4aV04FInpMvDR7uQNfnAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:12Z:dd0b0104284fbf1033cd2a7a02031c1d8966583a4a46873dc7de5ce950692f6f:V9BgQSytWQXqAoaet4Mmi+H/iHKYK+gm5+zd/lt5p11NZ2PI83JyWWuvwAjZh2yiUD8NWDdzk/+JaC/VFreLAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: revisions.list
+class: owner_filtered
+issues_authority: false
 availability: both
 ui_read_only: true
 state_access: read_only_existing

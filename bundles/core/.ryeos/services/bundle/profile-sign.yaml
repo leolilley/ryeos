@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-24T11:14:51Z:010b71f267cf5c541c063b65d85da841ee03a069625b486550b0d8856f07023c:nY2IUyLFTmj3uSFNmbmDPT8FwQEcaqjyblYdZKvV4r7CSPAoHBp37UYW5D4tzkM5Joyekf/jjoZTOl0x81k8Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:10Z:6d3c7cfb7f4a75a216cbf73b015e3ea121760e25dbf3e8c6861ac57d9ea83e59:TSDaHdvWzpM+rjmKKB+lsbmCdKwvkvxvNBoNcglcRl6V/A8neFZ38nXFoCa95o9sH/o1PreGEfwLlBwu9QiGAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: bundle.profile-sign
+class: operator_only
+issues_authority: false
 availability: local
 local_execute: tool:ryeos/core/bundle/profile-sign
 required_caps: []

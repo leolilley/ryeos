@@ -1813,7 +1813,7 @@ fn registration_owner(
         .filter_map(|record| {
             trust.succession().and_then(|graph| {
                 graph
-                    .signing_principal_of(&record.fingerprint)
+                    .signing_principal_of(&record.fingerprint, None)
                     .ok()
                     .flatten()
             })
@@ -2127,6 +2127,203 @@ pub(super) fn command_registration_revoke(ctx: &HandlerContext<'_>) -> Result<Va
         "revoked": true,
         "takes_effect": "at the node's next start",
     }))
+// ── Pinned principal records ─────────────────────────────────────────────
+
+/// The head a principal record must have for `node.principal.pin` to pin it.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PrincipalPinArguments {
+    pub expected_head_digest: String,
+}
+
+impl PrincipalPinArguments {
+    pub fn validate(&self) -> Result<()> {
+        ensure!(
+            is_digest(&self.expected_head_digest),
+            "expected_head_digest is not a lowercase SHA-256 digest"
+        );
+        Ok(())
+    }
+}
+
+/// Which principal's pin `node.principal.unpin` withdraws, and why.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PrincipalUnpinArguments {
+    /// `pid:v1:<hex>`.
+    pub principal: String,
+    pub reason: String,
+}
+
+impl PrincipalUnpinArguments {
+    pub fn validate(&self) -> Result<()> {
+        ensure!(
+            self.principal
+                .strip_prefix("pid:v1:")
+                .is_some_and(is_digest),
+            "principal is not a `pid:v1:` id"
+        );
+        ensure!(
+            !self.reason.trim().is_empty()
+                && self.reason.len() <= ryeos_engine::trust::MAX_PIN_REVOCATION_REASON_BYTES
+                && !self.reason.contains('\0'),
+            "a reason of 1 to 1024 bytes is required"
+        );
+        Ok(())
+    }
+}
+
+/// The name a key state is reported under.
+pub fn principal_key_state_name(state: ryeos_engine::trust::PrincipalKeyState) -> &'static str {
+    use ryeos_engine::trust::PrincipalKeyState;
+    match state {
+        PrincipalKeyState::Active => "active",
+        PrincipalKeyState::Retired => "retired",
+        PrincipalKeyState::Revoked => "revoked",
+    }
+}
+
+/// A principal record read from request input: bounded JSON, verified.
+pub fn parse_principal_record(
+    bytes: &[u8],
+) -> Result<(
+    ryeos_engine::trust::PrincipalRecord,
+    ryeos_engine::trust::VerifiedPrincipalRecord,
+)> {
+    let record: ryeos_engine::trust::PrincipalRecord = read_json(bytes, "principal record")?;
+    let verified = record.verify()?;
+    Ok((record, verified))
+}
+
+/// What pinning `verified` would change on the node at `app_root`: the pin
+/// already in force for its principal, if any, compared with the new record.
+pub fn principal_pin_plan(
+    app_root: &Path,
+    verified: &ryeos_engine::trust::VerifiedPrincipalRecord,
+) -> Result<ryeos_engine::trust::PinReport> {
+    let node_key = ryeos_engine::trust::load_node_verifying_key(app_root)
+        .map_err(|error| anyhow::anyhow!("load the node key: {error}"))?;
+    let pins = ryeos_engine::trust::load_principal_pins(app_root, &node_key)?;
+    let old = pins
+        .iter()
+        .find(|entry| entry.principal == *verified.principal());
+    Ok(ryeos_engine::trust::pin_report(
+        old.map(|entry| &entry.record),
+        verified,
+    ))
+}
+
+pub(super) fn principal_pin(ctx: &HandlerContext<'_>) -> Result<Value> {
+    let arguments: PrincipalPinArguments = ctx.arguments()?;
+    arguments.validate()?;
+    let (record, verified) = parse_principal_record(ctx.inputs.require("record")?)?;
+    ensure!(
+        verified.head_digest() == arguments.expected_head_digest,
+        // The record's own head is not shown, so it is never copied into a
+        // retried request as the expected head.
+        "principal_pin_head_mismatch: the record's head is not the expected head {}; confirm \
+         the head with the person whose record this is, out of band",
+        arguments.expected_head_digest
+    );
+    let report = principal_pin_plan(ctx.app_root, &verified)?;
+    let node_key = ryeos_engine::trust::load_node_verifying_key(ctx.app_root)
+        .map_err(|error| anyhow::anyhow!("load the node key: {error}"))?;
+    let previous = ryeos_engine::trust::load_principal_pins(ctx.app_root, &node_key)?
+        .into_iter()
+        .find(|entry| entry.principal == *verified.principal())
+        .map(|entry| entry.record);
+    ryeos_engine::trust::write_principal_pin(
+        ctx.app_root,
+        ctx.node.signing_key(),
+        &record,
+        ctx.request_digest,
+    )?;
+    let added: Vec<Value> = report
+        .added_events
+        .iter()
+        .map(|event| {
+            Ok(json!({
+                "kind": serde_json::to_value(event.kind)?,
+                "seq": event.seq,
+                "subject": event.subject,
+            }))
+        })
+        .collect::<Result<_>>()?;
+    let keys: Vec<Value> = report
+        .keys
+        .iter()
+        .map(|(fp, state)| json!({ "fp": fp, "state": principal_key_state_name(*state) }))
+        .collect();
+    let ended = end_pinned_stops(ctx, previous.as_ref(), &verified)?;
+    let mut receipt = json!({
+        "principal": verified.principal().to_string(),
+        "head_seq": verified.head_seq(),
+        "head_digest": verified.head_digest(),
+        "added_events": added,
+        "keys": keys,
+    });
+    if let (Some(receipt), Value::Object(grants)) = (receipt.as_object_mut(), ended.to_receipt()) {
+        receipt.extend(grants);
+    }
+    Ok(receipt)
+}
+
+/// End the authorized-key grants of every key a freshly pinned record stops:
+/// revoked keys as revoked, retired keys as retired. A key counts when the
+/// previously pinned record did not already stop it the same way; a repeat of
+/// the pinned head compares against nothing, so a rerun after an interrupted
+/// pin ends any grant left standing. Grants already ended are skipped.
+fn end_pinned_stops(
+    ctx: &HandlerContext<'_>,
+    previous: Option<&ryeos_engine::trust::VerifiedPrincipalRecord>,
+    pinned: &ryeos_engine::trust::VerifiedPrincipalRecord,
+) -> Result<crate::signer_grants::SignerGrantsEnded> {
+    use ryeos_engine::trust::PrincipalKeyState;
+    let previous = previous.filter(|old| old.head_digest() != pinned.head_digest());
+    let state_before = |fp: &str| {
+        previous.and_then(|old| old.keys().find(|(old_fp, _)| *old_fp == fp).map(|(_, s)| s))
+    };
+    let operator_fp = operator_public(ctx)?.fingerprint().to_owned();
+    let auth_dir = super::authorized_keys_dir(ctx.app_root);
+    let mut combined = crate::signer_grants::SignerGrantsEnded {
+        revoked: Vec::new(),
+        operator_grant_ended: false,
+    };
+    for (fp, state) in pinned.keys() {
+        let stop = match state {
+            PrincipalKeyState::Active => continue,
+            PrincipalKeyState::Retired => crate::signer_grants::SignerStop::Retired,
+            PrincipalKeyState::Revoked => crate::signer_grants::SignerStop::Revoked,
+        };
+        if state_before(fp) == Some(state) {
+            continue;
+        }
+        let fingerprint = fp.strip_prefix("fp:").unwrap_or(fp);
+        let ended = crate::signer_grants::end_signer_grants(
+            &auth_dir,
+            ctx.node,
+            fingerprint,
+            stop,
+            &operator_fp,
+            ctx.request_digest,
+        )?;
+        combined.revoked.extend(ended.revoked);
+        combined.operator_grant_ended |= ended.operator_grant_ended;
+    }
+    Ok(combined)
+}
+
+pub(super) fn principal_unpin(ctx: &HandlerContext<'_>) -> Result<Value> {
+    let arguments: PrincipalUnpinArguments = ctx.arguments()?;
+    arguments.validate()?;
+    let pin_id = ryeos_engine::trust::revoke_principal_pin(
+        ctx.app_root,
+        ctx.node.signing_key(),
+        &arguments.principal,
+        &arguments.reason,
+        ctx.request_digest,
+    )?;
+    Ok(json!({ "principal": arguments.principal, "pin_id": pin_id }))
 }
 
 pub(super) fn remote_pin(ctx: &HandlerContext<'_>) -> Result<Value> {
@@ -2694,7 +2891,7 @@ mod tests {
         std::fs::create_dir_all(&imports).unwrap();
         let body: Value = serde_yaml::from_str(&format!(
             r#"
-schema: 2
+schema: {}
 roots: {{}}
 declared_roots:
   release-imports:
@@ -2709,6 +2906,7 @@ limits:
 managed_activation:
   enabled: false
 "#,
+            ryeos_node_runtime::node_policy::sections::external_content::EXTERNAL_CONTENT_POLICY_SCHEMA,
             imports.display()
         ))
         .unwrap();

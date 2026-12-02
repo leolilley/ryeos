@@ -273,9 +273,11 @@ jobs:
       # state is refused.
       - name: Refresh the bundles from this branch
         if: ${{ inputs.bundles == 'branch' }}
-        env:
-          GATE_BUNDLE_TARGET_DIR: ${{ runner.temp }}/ryeos-bundle-target
-        run: ./scripts/gate.sh --refresh-bundles --no-tests
+        uses: ./.github/actions/restore-bundle-state
+        with:
+          bundles-changed: "true"
+          github-token: ${{ github.token }}
+          bin-cache: "true"
 
       - name: Install the wasm-bindgen CLI the renderer's lock names
         if: ${{ inputs.command == 'browser-package' }}

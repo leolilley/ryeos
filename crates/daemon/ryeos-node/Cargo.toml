@@ -44,6 +44,7 @@ libc = { workspace = true }
 [dev-dependencies]
 lillux = { workspace = true, features = ["test-support"] }
 ryeos-app = { workspace = true, features = ["test-support"] }
+ryeos-engine = { workspace = true, features = ["test-support"] }
 ryeos-node-runtime = { workspace = true, features = ["test-support"] }
 ryeos-runtime = { workspace = true }
 tempfile = { workspace = true }

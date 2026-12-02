@@ -23,6 +23,7 @@ mod cache_marks;
 mod effective;
 mod empty_replies;
 mod image_input;
+mod launch_ceilings;
 mod malformed_replies;
 mod request_rejections;
 
@@ -39,6 +40,13 @@ pub use empty_replies::EmptyRepliesPolicy;
 pub use image_input::{
     ImageAcceptConfig, ImageCostConfig, ImageInputConfig, ToolResultImagePlacement,
     UnsupportedImagePolicy, render_note,
+};
+pub use launch_ceilings::{
+    CAPABILITY_RISK_FLOOR_INPUT, CAPABILITY_RISK_FLOOR_KEY, CAPABILITY_RISK_INPUT,
+    CAPABILITY_RISK_KEY, CONTINUATION_CEILING_FIELDS, CONTINUATION_CEILING_INPUT,
+    CONTINUATION_INPUT, CeilingField, EFFECTIVE_CONTINUATION_KEY, EFFECTIVE_EXECUTION_KEY,
+    EXECUTION_CEILING_FIELDS, EXECUTION_CEILING_INPUT, FieldWidth, ZeroMeans, clamp_field,
+    effective_continuation, effective_execution,
 };
 pub use malformed_replies::MalformedRepliesPolicy;
 pub use request_rejections::{
@@ -2422,10 +2430,10 @@ pub struct DirectiveLaunchPreparationInput<'a> {
     pub model_composed: &'a Value,
     pub model_routing: Option<&'a VerifiedConfigItem>,
     pub provider_catalog: &'a BTreeMap<String, VerifiedConfigItem>,
-    /// Verified `ryeos-runtime/execution` config item, when present. The
-    /// derived worst-case spend bound freezes its provider-native output
-    /// ceiling; absence uses the shared runtime default.
-    pub execution: Option<&'a VerifiedConfigItem>,
+    /// The effective `ryeos-runtime/execution` value the launch seals, when
+    /// present. The derived worst-case spend bound freezes its provider-native
+    /// output ceiling; absence uses the shared runtime default.
+    pub execution: Option<&'a Value>,
 }
 
 #[derive(Debug, Clone)]
@@ -2654,17 +2662,17 @@ pub fn prepare_directive_launch(
     })
 }
 
-/// Extract the provider-native output ceiling from the verified execution
-/// config item, applying the shared default when the item or field is
-/// absent. A present field with a non-integer shape is a configuration
-/// error, never a silent default.
+/// Extract the provider-native output ceiling from the effective execution
+/// value, applying the shared default when the value or field is absent. A
+/// present field with a non-integer shape is a configuration error, never a
+/// silent default.
 fn resolve_output_ceiling(
-    execution: Option<&VerifiedConfigItem>,
+    execution: Option<&Value>,
 ) -> std::result::Result<u64, DirectivePreparationError> {
-    let Some(item) = execution else {
+    let Some(value) = execution else {
         return Ok(DEFAULT_MAX_PROVIDER_OUTPUT_TOKENS_PER_TURN);
     };
-    let Some(object) = item.value.as_object() else {
+    let Some(object) = value.as_object() else {
         return Err(DirectivePreparationError::configuration(
             "execution_config_invalid",
             "the execution config input must be a mapping",
@@ -2681,17 +2689,17 @@ fn resolve_output_ceiling(
     }
 }
 
-/// Extract the unknown-outcome retry policy from the verified execution
-/// config item. An absent item or block means such outcomes are never retried;
-/// a present block that does not decode strictly or validate is a
-/// configuration error.
+/// Extract the unknown-outcome retry policy from the effective execution
+/// value. An absent value or block means such outcomes are never retried; a
+/// present block that does not decode strictly or validate is a configuration
+/// error.
 pub fn resolve_unknown_outcome_policy(
-    execution: Option<&VerifiedConfigItem>,
+    execution: Option<&Value>,
 ) -> std::result::Result<Option<UnknownOutcomeRetryPolicy>, DirectivePreparationError> {
-    let Some(item) = execution else {
+    let Some(value) = execution else {
         return Ok(None);
     };
-    let Some(object) = item.value.as_object() else {
+    let Some(object) = value.as_object() else {
         return Err(DirectivePreparationError::configuration(
             "execution_config_invalid",
             "the execution config input must be a mapping",

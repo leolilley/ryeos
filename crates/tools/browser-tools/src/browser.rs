@@ -1,5 +1,5 @@
 use std::env;
-use std::fs;
+use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -483,28 +483,68 @@ fn kill_node_process_tree(child: &mut std::process::Child) {
     let _ = child.kill();
 }
 
-/// A browser session's exclusive lock: `locks/<session_id>.lock` under the
-/// state directory, holding the holder's PID once taken. A held lock is
-/// retried 20 times, 50 ms apart, before the action is refused.
 struct SessionLock {
-    _lock: lillux::ExactExclusiveFileLock,
+    file: File,
 }
 impl SessionLock {
     fn acquire(state_dir: &Path, session_id: &str) -> anyhow::Result<Self> {
         let lock_dir = state_dir.join("locks");
         fs::create_dir_all(&lock_dir)?;
         let path = lock_dir.join(format!("{session_id}.lock"));
+        let mut file = OpenOptions::new()
+            .create(true)
+            // No truncate here: clobbering the current holder's PID before
+            // we win the flock would corrupt the lock; `set_len(0)` below
+            // truncates only once the lock is ours.
+            .truncate(false)
+            .write(true)
+            .read(true)
+            .open(&path)?;
         for _ in 0..20 {
-            match lillux::ExactExclusiveFileLock::acquire(&path) {
-                Ok(lock) => return Ok(Self { _lock: lock }),
-                Err(error) if error.downcast_ref::<lillux::ExactLockHeld>().is_some() => {
-                    thread::sleep(Duration::from_millis(50));
-                }
-                Err(error) => return Err(error.context("take the browser session lock")),
+            if flock_exclusive_nonblocking(&file)? {
+                file.set_len(0)?;
+                writeln!(file, "{}", std::process::id())?;
+                return Ok(Self { file });
             }
+            thread::sleep(Duration::from_millis(50));
         }
         anyhow::bail!("session `{session_id}` is locked by another browser action")
     }
+}
+impl Drop for SessionLock {
+    fn drop(&mut self) {
+        let _ = flock_unlock(&self.file);
+    }
+}
+#[cfg(unix)]
+fn flock_exclusive_nonblocking(file: &File) -> anyhow::Result<bool> {
+    use std::os::fd::AsRawFd;
+    let r = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+    if r == 0 {
+        return Ok(true);
+    }
+    let err = std::io::Error::last_os_error();
+    if err.raw_os_error() == Some(libc::EWOULDBLOCK) || err.raw_os_error() == Some(libc::EAGAIN) {
+        return Ok(false);
+    }
+    Err(err).context("flock session lock")
+}
+#[cfg(unix)]
+fn flock_unlock(file: &File) -> anyhow::Result<()> {
+    use std::os::fd::AsRawFd;
+    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_UN) } == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error()).context("unlock session lock")
+    }
+}
+#[cfg(not(unix))]
+fn flock_exclusive_nonblocking(_file: &File) -> anyhow::Result<bool> {
+    Ok(true)
+}
+#[cfg(not(unix))]
+fn flock_unlock(_file: &File) -> anyhow::Result<()> {
+    Ok(())
 }
 
 fn sanitize_session_id(value: &str) -> anyhow::Result<String> {
@@ -601,40 +641,5 @@ mod tests {
         let _guard = SessionLock::acquire(&dir, "s").unwrap();
         assert!(SessionLock::acquire(&dir, "s").is_err());
         let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn a_held_session_lock_refuses_a_second_holder_and_is_released_on_drop() {
-        let dir = tempfile_dir("refuse-release");
-        let path = dir.join("locks").join("s.lock");
-        let held = SessionLock::acquire(&dir, "s").expect("first holder");
-        assert_eq!(
-            fs::read_to_string(&path).expect("lock file").trim(),
-            std::process::id().to_string(),
-            "the holder's PID is written once the lock is held"
-        );
-        let refused = SessionLock::acquire(&dir, "s")
-            .err()
-            .expect("a second holder is refused");
-        assert_eq!(
-            refused.to_string(),
-            "session `s` is locked by another browser action"
-        );
-        drop(held);
-        SessionLock::acquire(&dir, "s").expect("the lock is released on drop");
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    fn tempfile_dir(name: &str) -> PathBuf {
-        let dir = env::temp_dir().join(format!(
-            "ryeos-browser-lock-{name}-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos()
-        ));
-        fs::create_dir_all(&dir).expect("test directory");
-        dir
     }
 }

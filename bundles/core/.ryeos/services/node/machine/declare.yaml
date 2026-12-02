@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-30T09:22:29Z:fa94c4e85400629cfdd2baba2f8f559f917e982f48e473a4f59413fa2561ce45:W42DQS3bklpvOkOMT7pa4Vpid9NN/HauLSunguns1ZLzIAM7uj4B31QnVp3aZx9QBn7zO3gz9zhPu/mICg8YAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:11Z:14a2346a7a99b64cc56bf2c34249944b48edc0ee58207500f3a3ed698983116f:X7i9punZK7BdfUp5G+A9j7s67NA37wShN2cUAhNO2TpBgi+PJDGL94Gyij2sNvgdGWhHTF9jwf5g5vmELY7ECQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: node.machine.declare
+class: operator_only
+issues_authority: false
 required_caps: ["ryeos.execute.service.node/machine/declare"]
 schema:
   label: string

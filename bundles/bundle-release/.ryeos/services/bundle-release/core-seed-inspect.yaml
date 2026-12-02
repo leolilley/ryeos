@@ -1,9 +1,11 @@
-# ryeos:signed:2026-11-24T20:26:04Z:9d81ba230bc441b269b6b0d0c0e30f41822dbaf1bf658fc21dc82ddb4175d878:/6xcZUK1fmvANT9V3zIbjknULutffrbKAuCyDy15L/nZLY9BAjJ2QU8MoW2zjEhpy493aBaCEUzVSB0wkaelAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:10Z:8a14bfb455936c654c5ca91abad5d86f509073f0e1304bd4ca77aef3fbe9517b:5uk0tf4xMre3kxtsJo2n5NgEew4TQObEtLbIOEbvItlJtgrZod62NfsWCSzjDrPGXZRLZcY6L4Vtl7IhTkCnDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: core-seed-inspect
 version: "1.0.0"
 description: Derive the exact initial Core release input from a verified source snapshot and signed ownership policy.
 endpoint: bundle-release.core-seed-inspect
+class: operator_only
+issues_authority: false
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false
