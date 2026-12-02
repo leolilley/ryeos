@@ -197,7 +197,12 @@ impl RyeOsCore {
                 payload,
             } => self.apply_thread_tail(&thread_id, &payload),
             RyeOsEvent::Tick { now_ms } => {
-                let dt_ms = now_ms.saturating_sub(self.runtime.last_tick_ms);
+                let previous_ms = self.runtime.last_tick_ms;
+                // Decided from the state before the tick moves it: a tick
+                // that moves nothing the view reads leaves the generation
+                // alone, so an idle page is not rebuilt four times a second.
+                let time_driven = self.clock_moves_view(previous_ms, now_ms);
+                let dt_ms = now_ms.saturating_sub(previous_ms);
                 self.runtime.last_tick_ms = now_ms;
                 self.runtime.now_ms = now_ms;
                 if self.runtime.activity_pulse > 0.0 {
@@ -207,8 +212,10 @@ impl RyeOsCore {
                     }
                 }
                 self.expire_field_changes(now_ms);
-                let effects = self.advance_field_playback();
-                self.bump_generation();
+                let (effects, stepped) = self.step_field_playback();
+                if time_driven || stepped {
+                    self.bump_generation();
+                }
                 effects
             }
             RyeOsEvent::Resize { viewport } => {
@@ -3374,6 +3381,116 @@ mod tests {
             event: RyeOsUiEvent::CloseDialog { instance_key: key },
         });
         assert!(build_view_model(&core).dialogs.is_empty());
+    }
+
+    /// A core with nothing time-driven in flight: no pulse, no attention
+    /// window, no flash, no open overlay.
+    fn quiet_core() -> RyeOsCore {
+        let mut core = core(session());
+        core.runtime.activity_pulse = 0.0;
+        core.runtime.attention_until_ms = 0;
+        core
+    }
+
+    fn generation_after_tick(core: &mut RyeOsCore, now_ms: u64) -> (u64, u64) {
+        let before = core.generation;
+        core.dispatch(RyeOsEvent::Tick { now_ms });
+        (before, core.generation)
+    }
+
+    #[test]
+    fn idle_ticks_leave_the_generation_alone() {
+        let mut core = quiet_core();
+        let before = core.generation;
+        for step in 1..=40_u64 {
+            core.dispatch(RyeOsEvent::Tick { now_ms: step * 250 });
+        }
+        assert_eq!(core.generation, before);
+        assert_eq!(core.runtime.now_ms, 10_000, "the clock still advances");
+    }
+
+    #[test]
+    fn a_tick_rebuilds_the_view_while_the_activity_pulse_decays() {
+        let mut core = quiet_core();
+        core.runtime.activity_pulse = 0.5;
+        let mut now_ms = 0;
+        while core.runtime.activity_pulse > 0.0 {
+            now_ms += 250;
+            let (before, after) = generation_after_tick(&mut core, now_ms);
+            assert_ne!(before, after, "a decaying pulse changes the view");
+        }
+        let (before, after) = generation_after_tick(&mut core, now_ms + 250);
+        assert_eq!(before, after, "a spent pulse moves nothing");
+    }
+
+    #[test]
+    fn the_tick_that_ends_the_attention_window_rebuilds_the_view_once() {
+        let mut core = quiet_core();
+        core.runtime.attention_until_ms = 3_000;
+        let (before, after) = generation_after_tick(&mut core, 1_000);
+        assert_ne!(before, after, "inside the window");
+        let (before, after) = generation_after_tick(&mut core, 3_500);
+        assert_ne!(before, after, "the tick that crosses the edge");
+        let (before, after) = generation_after_tick(&mut core, 3_750);
+        assert_eq!(before, after, "past the edge");
+    }
+
+    #[test]
+    fn an_arrival_flash_rebuilds_the_view_until_it_has_run_out() {
+        let mut core = quiet_core();
+        core.dispatch(RyeOsEvent::Tick { now_ms: 10_000 });
+        core.data.timeline_sources.insert(
+            "source".into(),
+            crate::ui::model::RyeOsTimelineSourceCache {
+                arrivals: vec![None, Some(10_000)],
+                ..Default::default()
+            },
+        );
+        let (before, after) = generation_after_tick(&mut core, 10_250);
+        assert_ne!(before, after, "a fresh arrival");
+        let (before, after) = generation_after_tick(&mut core, 12_100);
+        assert_ne!(before, after, "still inside its window");
+        let (before, after) = generation_after_tick(&mut core, 12_350);
+        assert_eq!(before, after, "run out");
+    }
+
+    #[test]
+    fn a_tick_that_changes_an_overlay_rows_elapsed_label_rebuilds_the_view() {
+        let mut core = quiet_core();
+        core.ui.overlay.open = true;
+        core.ui
+            .overlay
+            .needs_you
+            .push(crate::ui::view_model::RyeOsOverlayRowVm {
+                id: "ask".into(),
+                title: "Approve".into(),
+                where_: "ryeos".into(),
+                tone: crate::ui::view_model::RyeOsTone::Warn,
+                since_ms: 0,
+                actions: Vec::new(),
+            });
+        core.dispatch(RyeOsEvent::Tick { now_ms: 10_000 });
+        let (before, after) = generation_after_tick(&mut core, 59_000);
+        assert_eq!(before, after, "still reading `now`");
+        let (before, after) = generation_after_tick(&mut core, 60_250);
+        assert_ne!(before, after, "`now` becomes `1m`");
+        let (before, after) = generation_after_tick(&mut core, 90_000);
+        assert_eq!(before, after, "still `1m`");
+        let (before, after) = generation_after_tick(&mut core, 120_250);
+        assert_ne!(before, after, "`1m` becomes `2m`");
+        core.ui.overlay.open = false;
+        let (before, after) = generation_after_tick(&mut core, 180_500);
+        assert_eq!(before, after, "a closed overlay shows no label");
+    }
+
+    #[test]
+    fn a_tick_across_midnight_rebuilds_the_view() {
+        let mut core = quiet_core();
+        core.dispatch(RyeOsEvent::Tick { now_ms: 86_399_000 });
+        let (before, after) = generation_after_tick(&mut core, 86_399_500);
+        assert_eq!(before, after);
+        let (before, after) = generation_after_tick(&mut core, 86_400_250);
+        assert_ne!(before, after, "the date labels turn over");
     }
 
     #[test]

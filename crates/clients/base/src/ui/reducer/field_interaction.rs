@@ -516,6 +516,12 @@ impl RyeOsCore {
     }
 
     pub(crate) fn advance_field_playback(&mut self) -> Vec<RyeOsEffect> {
+        self.step_field_playback().0
+    }
+
+    /// Step every playing field one frame; the flag is whether any stepped,
+    /// which a tick counts as the view having moved.
+    pub(crate) fn step_field_playback(&mut self) -> (Vec<RyeOsEffect>, bool) {
         let mut targets = BTreeMap::new();
         for (instance_key, _) in self.visible_field_instances() {
             if self.move_freeze_restricts_instance(&instance_key)
@@ -543,9 +549,12 @@ impl RyeOsCore {
             }
         }
         let keys = targets.into_values().collect::<Vec<_>>();
-        keys.into_iter()
+        let stepped = !keys.is_empty();
+        let effects = keys
+            .into_iter()
             .flat_map(|key| self.step_field_cursor(key, FieldStepDirection::Next))
-            .collect()
+            .collect();
+        (effects, stepped)
     }
 
     pub(crate) fn settle_field_source(&mut self, source_key: &str, response: &Value) {
@@ -2204,10 +2213,21 @@ mod tests {
             Some("two")
         );
 
+        // A change still showing keeps the ticks rebuilding the view; the
+        // tick that carries it out of its window does too, and the next one
+        // finds nothing left to move.
+        let before = core.generation;
+        core.dispatch(RyeOsEvent::Tick { now_ms: 4_000 });
+        assert_ne!(core.generation, before, "a showing change");
         core.dispatch(RyeOsEvent::Tick { now_ms: 6_002 });
         let (_, vm) =
             super::super::view_model::field_vm_for_instance(&core, &instance_key).unwrap();
         assert!(vm.changes.is_empty());
+        core.runtime.activity_pulse = 0.0;
+        core.runtime.attention_until_ms = 0;
+        let settled = core.generation;
+        core.dispatch(RyeOsEvent::Tick { now_ms: 6_252 });
+        assert_eq!(core.generation, settled, "an expired change moves nothing");
     }
 
     #[test]
@@ -2404,7 +2424,9 @@ mod tests {
                 .playing
         );
 
-        let next = core.advance_field_playback().into_iter().next().unwrap();
+        let (stepped_effects, stepped) = core.step_field_playback();
+        assert!(stepped, "a playing field is stepped by the tick");
+        let next = stepped_effects.into_iter().next().unwrap();
         assert!(
             core.field_local_mut(&instance_key)
                 .unwrap()

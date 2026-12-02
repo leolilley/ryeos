@@ -3,7 +3,7 @@
 //! row is selected; this only draws it.
 
 use ryeos_client_base::text_surface::{Style, TextSurface};
-use ryeos_client_base::ui::view_model::{RyeOsOverlayRowVm, RyeOsViewModel};
+use ryeos_client_base::ui::view_model::{RyeOsOverlayRowVm, RyeOsViewModel, elapsed_label as elapsed};
 
 use super::primitives::fill_line;
 use super::text::{display_width, truncate};
@@ -149,13 +149,3 @@ fn draw_row(
     surface.draw_text(right_x, y, &truncate(&right, right_width), base);
 }
 
-/// How long since, in the largest whole unit: `now`, `5m`, `2h`, `3d`.
-fn elapsed(ms: i64) -> String {
-    let seconds = ms.max(0) / 1000;
-    match seconds {
-        0..60 => "now".to_owned(),
-        60..3600 => format!("{}m", seconds / 60),
-        3600..86400 => format!("{}h", seconds / 3600),
-        _ => format!("{}d", seconds / 86400),
-    }
-}
