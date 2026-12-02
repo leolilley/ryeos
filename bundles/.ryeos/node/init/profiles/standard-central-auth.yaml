@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T21:24:20Z:82bb965036bde9524123d6bdc1f79dea6c0a7e096f34a40f7f51033fe89cc241:438IPyTRj/7fauuwuQKrXOyMftYKxON7gIYe+fI1YP1ROYCCoshg4bZSYn5xLfF0JX/JSvjkNPbr2+R8B94WCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-02T07:17:29Z:03f7bfd5681806461a1e030fe001aaf142437d633ef5bd63d29610e4a543f552:khyotiXrc835YlpT7z3z2EIf7Kdko8FcFo+06okmzjDP4E2AEBtSKClB+QPN5bYIhTgmTCrGPdYeQgIoGvK5CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Optional application authentication above the standard set.
 schema: 1
 exact_bundles:
@@ -321,7 +321,7 @@ policies:
     admission_token_ttl_secs: null
     allow_loopback_http: true
   membership:
-    schema: 1
+    schema: 2
     classes: {}
   client_address:
     schema: 1

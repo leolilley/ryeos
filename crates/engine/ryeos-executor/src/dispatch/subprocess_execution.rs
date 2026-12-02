@@ -1226,7 +1226,10 @@ async fn dispatch_tool_subprocess(
         parent_thread_id.as_deref(),
         handler_context.as_ref(),
     )
-    .map_err(DispatchError::Internal)?;
+    .map_err(|error| {
+        crate::execution::external_content::classify_quarantined_large_object(&error)
+            .unwrap_or(DispatchError::Internal(error))
+    })?;
 
     let item_ref_for_error = resolved.item_ref.clone();
 
@@ -1375,6 +1378,9 @@ fn validate_direct_source_closure(
         ))
     })?;
     let resolution = admission.resolution_output();
+    // The item's own kind, never the request's thread profile (`tool_run`),
+    // which names no registered kind schema.
+    let item_kind = resolved.resolved_item.kind.as_str();
     let roots = engine.resolution_roots(
         project_root.map(Path::to_path_buf),
         admission
@@ -1397,7 +1403,7 @@ fn validate_direct_source_closure(
     });
     let source_contract = engine
         .kinds
-        .get(&resolved.kind)
+        .get(item_kind)
         .and_then(|schema| schema.execution.as_ref())
         .and_then(|execution| execution.source_closure.as_ref());
     let source_policy = if source_contract.is_some() {
@@ -1414,7 +1420,7 @@ fn validate_direct_source_closure(
         ryeos_engine::launch::plan_builder::resolve_executor_source_policy(
             executor_id,
             &resolution.root.source_path,
-            &resolved.kind,
+            item_kind,
             &engine.kinds,
             &engine.parser_dispatcher,
             &roots,
@@ -1446,7 +1452,7 @@ fn validate_direct_source_closure(
     ryeos_app::source_closure_admission::preview_source_closure(
         state,
         engine,
-        &resolved.kind,
+        item_kind,
         resolution,
         &roots,
         project,

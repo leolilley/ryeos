@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T21:24:20Z:f5162cbcc7126944a780d8c032b357e55af853ee3cc942a2834eb3525b26123a:8iH1CFQJ2h/6xr7Au9s/4Ms7SYT4hQ8iwswX4SrzUH8Y3+UmRjHIy2c23FqBpjrq0JRhaXRc/hLTjEDMjeviDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-02T07:17:29Z:db253d6bd6808cd5a87aed8faaa255c23f8e09280f472d63687afff3e19eddd1:8+Zg5D179l0XOOBXC4qztNFFFqCCatzQbwxmT1++MRO+BeULG8v8irHZVU7E7p7WuTmgAnA6/LgQ+N5DzRGtBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core plus scheduling.
 schema: 1
 exact_bundles:
@@ -289,7 +289,7 @@ policies:
     admission_token_ttl_secs: null
     allow_loopback_http: true
   membership:
-    schema: 1
+    schema: 2
     classes: {}
   client_address:
     schema: 1

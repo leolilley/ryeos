@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T21:24:20Z:4d330e57eaba186e61789655c4e40a3fc2199ba9934a21973548f989ea88be7f:Q3JWbb4iYaCDG9Co2W3dMHxc22xW+7LcH0PSvPGMIpAx1yPp5yk0wjK1TtWsPpiGxUngmmwjo/RwpfLqQosECQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-02T07:17:29Z:7f21cce56683bed51ce962651de3508f78a7581df617b7cf08d23e0dc4b2e61a:ZNcNEtyuwmTKTxbcZgfUsy3xexXWzb5ViT0buWFMjVP+5K7PpnKS72noxT81vi5wQpRVVp8Ygrvkoe3tXHg6AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # The durable node that hosts members: standard's bundles and policy on a
 # hosted container whose floor requires a durable root, with sign-up on. No
 # member class is declared yet, so no key is admitted into one.
@@ -354,7 +354,7 @@ policies:
     admission_token_ttl_secs: 600
     allow_loopback_http: true
   membership:
-    schema: 1
+    schema: 2
     classes: {}
   client_address:
     schema: 1

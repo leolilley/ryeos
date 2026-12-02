@@ -1143,8 +1143,13 @@ fn product_consumer_source(
         .composed
         .derived
         .remove(ryeos_engine::external_content::EXTERNAL_REALIZATIONS_DERIVED_KEY);
+    // A product-slot consumer is generation-scoped: its selections become part
+    // of its identity.
     Ok(
-        match crate::external_content_admission::consumer_authority(&before_realization, subject)? {
+        match crate::external_content_admission::generation_scoped_consumer_authority(
+            &before_realization,
+            subject,
+        )? {
             ExternalContentConsumerAuthority::InstalledBundle {
                 consumer_ref,
                 publisher_fingerprint,
@@ -1164,6 +1169,9 @@ fn product_consumer_source(
                 project_snapshot_hash,
                 source_closure,
             },
+            ExternalContentConsumerAuthority::ProjectProduct { .. } => {
+                bail!("a product-slot consumer has no project-product authority")
+            }
         },
     )
 }
@@ -1268,7 +1276,11 @@ pub async fn compose_selected_products(
         bail!("product batch lost its exact prepared consumer selection");
     }
     let selection_identity_digests = selection_identity_digests(&selected)?;
-    let consumer = crate::external_content_admission::consumer_authority(resolution, &subject)?;
+    // The composed resolution carries its selections, so it is
+    // generation-scoped.
+    let consumer = crate::external_content_admission::generation_scoped_consumer_authority(
+        resolution, &subject,
+    )?;
     let mut bindings = Vec::with_capacity(prepared.imports.len());
     for (declaration_ids, imported) in prepared.imports {
         let manifest_kind = imported.manifest_kind.clone();
