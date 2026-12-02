@@ -732,7 +732,7 @@ import sys
 
 value = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
 item_ref, expected_status = sys.argv[2:4]
-threads = value.get("threads", [])
+threads = value.get("rows", [])
 matches = [
     item for item in threads
     if item.get("item_ref") == item_ref and item.get("status") == expected_status
@@ -764,9 +764,9 @@ before_path, after_path, proof_path = map(Path, (sys.argv[1], sys.argv[2], sys.a
 item_ref, expected_status = sys.argv[3:5]
 before = sorted({
     item["thread_id"]
-    for item in json.loads(before_path.read_text(encoding="utf-8")).get("threads", [])
+    for item in json.loads(before_path.read_text(encoding="utf-8")).get("rows", [])
 })
-after = json.loads(after_path.read_text(encoding="utf-8")).get("threads", [])
+after = json.loads(after_path.read_text(encoding="utf-8")).get("rows", [])
 new = [item for item in after if item.get("thread_id") not in before]
 matches = [
     item for item in new

@@ -113,6 +113,10 @@ pub struct FastFixture {
 /// The workflow bundles layered over Core by the Standard composition.
 const WORKFLOW_BUNDLES: &[&str] = &["knowledge", "directive", "graph", "ryeos-docs"];
 
+/// The node init profiles, under a bundle source's or a node's AI directory.
+/// Named as one literal path so a search for it finds every reader.
+const INIT_PROFILES: &str = "node/init/profiles";
+
 /// The bundles an authored node init profile selects: its `exact_bundles`
 /// list, read from the shipped profile. The profile is the one source of which
 /// bundles a composition carries, so no bundle id is typed here.
@@ -120,9 +124,7 @@ fn authored_exact_bundles(profile: &str) -> Result<Vec<String>> {
     let source = super::workspace_root()
         .join("bundles")
         .join(AI_DIR)
-        .join("node")
-        .join("init")
-        .join("profiles")
+        .join(INIT_PROFILES)
         .join(format!("{profile}.yaml"));
     let raw = fs::read_to_string(&source)
         .with_context(|| format!("read node init profile {}", source.display()))?;
@@ -1072,9 +1074,7 @@ fn materialize_seed_node_policy_generation(
     let source = super::workspace_root()
         .join("bundles")
         .join(AI_DIR)
-        .join("node")
-        .join("init")
-        .join("profiles")
+        .join(INIT_PROFILES)
         .join(format!("{}.yaml", selected_profile.name()));
     let raw = fs::read_to_string(&source)
         .with_context(|| format!("read node init profile {}", source.display()))?;
@@ -1189,9 +1189,7 @@ fn load_authored_profile(
     let source = super::workspace_root()
         .join("bundles")
         .join(AI_DIR)
-        .join("node")
-        .join("init")
-        .join("profiles")
+        .join(INIT_PROFILES)
         .join(format!("{}.yaml", selected_profile.name()));
     let raw = fs::read_to_string(&source)
         .with_context(|| format!("read node init profile {}", source.display()))?;
@@ -1213,18 +1211,12 @@ pub fn author_direct_host_profile_source(
     profile: &str,
     destination: &Path,
 ) -> Result<()> {
-    let profile_dir = destination
-        .join(AI_DIR)
-        .join("node")
-        .join("init")
-        .join("profiles");
+    let profile_dir = destination.join(AI_DIR).join(INIT_PROFILES);
     fs::create_dir_all(&profile_dir)
         .with_context(|| format!("create {}", profile_dir.display()))?;
     let authored = authored_source
         .join(AI_DIR)
-        .join("node")
-        .join("init")
-        .join("profiles")
+        .join(INIT_PROFILES)
         .join(format!("{profile}.yaml"));
     let raw = fs::read_to_string(&authored)
         .with_context(|| format!("read node init profile {}", authored.display()))?;

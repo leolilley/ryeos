@@ -2575,11 +2575,12 @@ fn validate_prospective_staging(
     Ok(())
 }
 
-fn source_node_init_dir(source_dir: &Path) -> PathBuf {
-    source_dir
-        .join(ryeos_engine::AI_DIR)
-        .join("node")
-        .join("init")
+/// The node init profiles under a bundle source's AI directory. Named as one
+/// literal path so a search for it finds every reader.
+const INIT_PROFILES: &str = "node/init/profiles";
+
+fn source_init_profiles_dir(source_dir: &Path) -> PathBuf {
+    source_dir.join(ryeos_engine::AI_DIR).join(INIT_PROFILES)
 }
 
 /// The host class a node names to run its jobs with no isolation backend. It
@@ -2681,9 +2682,7 @@ pub fn load_trusted_init_node_profile(
     trust_store: &TrustStore,
 ) -> Result<ryeos_node_runtime::node_policy::generation::NodeInitProfile> {
     ryeos_node_runtime::node_policy::generation::validate_init_profile_name(name)?;
-    let path = source_node_init_dir(source_dir)
-        .join("profiles")
-        .join(format!("{name}.yaml"));
+    let path = source_init_profiles_dir(source_dir).join(format!("{name}.yaml"));
     let raw = read_trusted_seed_yaml(&path, trust_store)
         .with_context(|| format!("verify init node profile {}", path.display()))?;
     let body = lillux::signature::strip_signature_lines(&raw);

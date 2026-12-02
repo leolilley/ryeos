@@ -1,9 +1,11 @@
-# ryeos:signed:2026-11-24T20:26:04Z:72f6335c07ea0f2a1cc3c5c9bcd86dfffc3b6cb493b393e2632b6c668de12340:9N7yO0uQ005RXJ0TcKUfJVOoktM4BhqKJBoWhsVetxSrwJUFeS7TJMvmE1YcMa1LFVT6KPUnsseo920CxwnjAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:10Z:aef7422750a667bbeba098e5f6f46baaa2f4f25acc1fbe26c74206eec55c594f:YD6aBEZvUagqx2iLO+gDrgFuLDcFMoO8TisGMv7hyFKV6VYGvdk99+OVFzomgzV0fk0IFEK582qWzXvAcOJSDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: substrate-build
 version: "1.0.0"
 description: Materialize one exact substrate release receipt as a retained, signed product.
 endpoint: bundle-release.substrate-build
+class: operator_only
+issues_authority: false
 ui_read_only: false
 state_access: read_write
 record_thread: true

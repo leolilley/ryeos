@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-24T20:26:06Z:27cccc949f928bd8c03236692d342e7d9d387af9e232c4b4e2e31eb418069533:SRWMJSza7K2N2eOIkwU1Jsu/nWNPcy1tyaqer9xf4ZsGtcKKWCjWPdkUvE/RDVzNN+KG8W0JKTI9Tux/QpsNBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:12Z:e246d8fcb26cd96ac56a6b30731952381896876d8cb60dbee4192365507d4d4f:jGop7Em47dgbaZx4SEf4y3/CqRrCLOCuNdbOOUGZVdLs05x4PDMdg6QJyCC7B9gn/ZVo0gdE7dyj+3Kac4HiBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: remote.descriptor
+class: operator_only
+issues_authority: false
 required_caps: ["ryeos.execute.service.remote/descriptor"]
 schema:
   name: string
