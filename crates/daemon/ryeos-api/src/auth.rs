@@ -508,6 +508,138 @@ pub fn membership_class_for_key(state: &AppState, key: &str) -> anyhow::Result<O
     Ok(class)
 }
 
+/// Refuse a request whose timestamp is outside the freshness window, or
+/// earlier than this daemon's start. Every signed-request verifier applies it.
+fn check_request_freshness(state: &AppState, timestamp: &str) -> Result<(), RequestAuthError> {
+    let req_time: u64 = timestamp
+        .parse()
+        .map_err(|_| "invalid timestamp".to_string())?;
+    let now_exact = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+    let now = now_exact.as_secs();
+    if now.abs_diff(req_time) > TIMESTAMP_MAX_AGE_SECS {
+        return Err("request expired".into());
+    }
+    // The remembered nonces live in memory and are gone after a restart, so
+    // a request signed before this daemon started could be replayed inside
+    // the freshness window. Any such request is refused: the client signs
+    // again. The start is taken in whole seconds from the exact instant, so a
+    // request signed in the same second the daemon started still verifies.
+    let started_at = now_exact
+        .saturating_sub(state.started_at.elapsed())
+        .as_secs();
+    if req_time < started_at {
+        return Err(format!(
+            "{REQUEST_PREDATES_NODE_START}: the request was signed before this node started; sign it again"
+        )
+        .into());
+    }
+    Ok(())
+}
+
+/// Remember `nonce` for `fingerprint`, refusing a request that repeats one.
+fn record_request_nonce(fingerprint: &str, nonce: &str) -> Result<(), RequestAuthError> {
+    let mut guard = match REPLAY_GUARD.lock() {
+        Ok(g) => g,
+        Err(poisoned) => {
+            tracing::warn!("replay guard mutex was poisoned, recovering");
+            poisoned.into_inner()
+        }
+    };
+    if !guard.check_and_record(fingerprint, nonce) {
+        return Err("replayed request".into());
+    }
+    Ok(())
+}
+
+/// A request signed by a key that holds no grant, which proved it holds the
+/// key the request's own body names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SelfCertifiedRequest {
+    /// Bare fingerprint of the signing key.
+    pub fingerprint: String,
+    /// `ryeos-request-v1` content hash of the signed request.
+    pub request_digest: String,
+}
+
+/// Verify a request signed by a key that may hold no grant. This is the one
+/// narrow exception to "a key with no grant is refused": the key is not read
+/// from a grant but from the `public_key` field of the request body, and the
+/// request must name that key's own fingerprint in `x-ryeos-key-id`. Every
+/// other check is the ordinary signed-request check: the same timestamp
+/// freshness, the same start-of-node bound, the same full signature over the
+/// same content hash, and the same nonce guard. It decides nothing but who
+/// signed; the service the route serves judges eligibility, and a route may
+/// use this verifier only for the two self-enrolment services.
+pub(crate) fn verify_self_certified_request(
+    state: &AppState,
+    method: &str,
+    uri: &axum::http::Uri,
+    headers: &axum::http::HeaderMap,
+    body: &[u8],
+) -> Result<SelfCertifiedRequest, RequestAuthError> {
+    let header = |name: &str| {
+        headers
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+    };
+    let key_id = header("x-ryeos-key-id");
+    let timestamp = header("x-ryeos-timestamp");
+    let nonce = header("x-ryeos-nonce");
+    let signature = header("x-ryeos-signature");
+    if key_id.is_empty() || timestamp.is_empty() || nonce.is_empty() || signature.is_empty() {
+        return Err("missing auth headers".into());
+    }
+    let fingerprint = key_id
+        .strip_prefix("fp:")
+        .ok_or_else(|| RequestAuthError::from("invalid key ID format"))?;
+    check_request_freshness(state, timestamp)?;
+
+    let public_key = serde_json::from_slice::<serde_json::Value>(body)
+        .ok()
+        .and_then(|value| {
+            value
+                .get("public_key")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+        })
+        .and_then(|text| {
+            let encoded = text.strip_prefix("ed25519:")?.to_owned();
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(encoded)
+                .ok()?;
+            let array: [u8; 32] = bytes.try_into().ok()?;
+            VerifyingKey::from_bytes(&array).ok()
+        })
+        .ok_or_else(|| RequestAuthError::from("the request names no usable public key"))?;
+    if lillux::signature::compute_fingerprint(&public_key) != fingerprint {
+        return Err("the request's public key is not the key it is signed as".into());
+    }
+
+    let audience = state.identity.principal_id();
+    let content_hash = request_content_hash(
+        method,
+        &canonical_path(uri),
+        &lillux::cas::sha256_hex(body),
+        timestamp,
+        nonce,
+        &audience,
+    );
+    let sig_bytes = base64::engine::general_purpose::STANDARD
+        .decode(signature)
+        .map_err(|_| "invalid signature encoding".to_string())?;
+    let sig = Signature::from_slice(&sig_bytes).map_err(|_| "invalid signature".to_string())?;
+    public_key
+        .verify(content_hash.as_bytes(), &sig)
+        .map_err(|_| "invalid signature".to_string())?;
+
+    record_request_nonce(fingerprint, nonce)?;
+    Ok(SelfCertifiedRequest {
+        fingerprint: fingerprint.to_owned(),
+        request_digest: content_hash,
+    })
+}
+
 pub(crate) fn verify_request(
     state: &AppState,
     method: &str,
@@ -554,29 +686,7 @@ pub(crate) fn verify_request(
     }
     let fingerprint = &key_id[3..];
 
-    // Check timestamp freshness
-    let req_time: u64 = timestamp
-        .parse()
-        .map_err(|_| "invalid timestamp".to_string())?;
-    let now_exact = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
-    let now = now_exact.as_secs();
-    if now.abs_diff(req_time) > TIMESTAMP_MAX_AGE_SECS {
-        return Err("request expired".into());
-    }
-    // The remembered nonces live in memory and are gone after a restart, so
-    // a request signed before this daemon started could be replayed inside
-    // the freshness window. Any such request is refused: the client signs
-    // again. The start is taken in whole seconds from the exact instant, so a
-    // request signed in the same second the daemon started still verifies.
-    let started_at = now_exact
-        .saturating_sub(state.started_at.elapsed())
-        .as_secs();
-    if req_time < started_at {
-        return Err(format!(
-            "{REQUEST_PREDATES_NODE_START}: the request was signed before this node started; sign it again"
-        )
-        .into());
-    }
+    check_request_freshness(state, timestamp)?;
 
     // Load authorized key file. Expiry is judged only after the signature
     // check below, so a caller that does not hold the key learns nothing about
@@ -732,19 +842,7 @@ pub(crate) fn verify_request(
     let (member_class, scopes) =
         judge_membership(state, &auth_key.grant, fingerprint, auth_key.scopes.clone())?;
 
-    // Replay check
-    {
-        let mut guard = match REPLAY_GUARD.lock() {
-            Ok(g) => g,
-            Err(poisoned) => {
-                tracing::warn!("replay guard mutex was poisoned, recovering");
-                poisoned.into_inner()
-            }
-        };
-        if !guard.check_and_record(fingerprint, nonce) {
-            return Err("replayed request".into());
-        }
-    }
+    record_request_nonce(fingerprint, nonce)?;
 
     Ok(Principal {
         request_digest: content_hash,
@@ -1665,6 +1763,101 @@ mod tests {
         headers.insert("x-ryeos-nonce", nonce.parse().unwrap());
         headers.insert("x-ryeos-signature", sig_b64.parse().unwrap());
         headers
+    }
+
+    fn self_certified_body(key: &SigningKey) -> Vec<u8> {
+        serde_json::to_vec(&serde_json::json!({
+            "public_key": format!(
+                "ed25519:{}",
+                base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes())
+            ),
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn self_enrol_verifier_admits_a_grantless_key_and_the_ordinary_verifier_refuses_it() {
+        let (_tmp, _store_owner, state) = build_test_state();
+        let key = SigningKey::from_bytes(&[61u8; 32]);
+        let fp = lillux::signature::compute_fingerprint(&key.verifying_key());
+        let audience = state.identity.principal_id();
+        let uri: axum::http::Uri = "/identity/self-enrol".parse().unwrap();
+        let body = self_certified_body(&key);
+        let headers = signed_headers(
+            &key,
+            &fp,
+            "POST",
+            &uri,
+            &body,
+            unix_now(),
+            "nonce-self-cert-admit",
+            &audience,
+        );
+
+        // A key with no grant is refused by the ordinary verifier, which
+        // every other route uses.
+        assert!(verify_request(&state, "POST", &uri, &headers, &body).is_err());
+
+        let admitted = verify_self_certified_request(&state, "POST", &uri, &headers, &body)
+            .expect("the key signed its own named public key");
+        assert_eq!(admitted.fingerprint, fp);
+
+        // The same signed request is a replay the second time.
+        let replay = verify_self_certified_request(&state, "POST", &uri, &headers, &body)
+            .expect_err("a repeated nonce is refused");
+        assert!(replay.to_string().contains("replayed"));
+    }
+
+    #[test]
+    fn self_enrol_verifier_binds_the_signature_to_the_key_the_body_names() {
+        let (_tmp, _store_owner, state) = build_test_state();
+        let signer = SigningKey::from_bytes(&[62u8; 32]);
+        let named = SigningKey::from_bytes(&[63u8; 32]);
+        let signer_fp = lillux::signature::compute_fingerprint(&signer.verifying_key());
+        let named_fp = lillux::signature::compute_fingerprint(&named.verifying_key());
+        let audience = state.identity.principal_id();
+        let uri: axum::http::Uri = "/identity/self-enrol".parse().unwrap();
+
+        // The body names another key than the one signing: refused.
+        let body = self_certified_body(&named);
+        let headers = signed_headers(
+            &signer,
+            &signer_fp,
+            "POST",
+            &uri,
+            &body,
+            unix_now(),
+            "nonce-self-cert-other-key",
+            &audience,
+        );
+        assert!(verify_self_certified_request(&state, "POST", &uri, &headers, &body).is_err());
+
+        // The key id names the other key, signed by someone else: refused.
+        let body = self_certified_body(&named);
+        let headers = signed_headers(
+            &signer,
+            &named_fp,
+            "POST",
+            &uri,
+            &body,
+            unix_now(),
+            "nonce-self-cert-forged",
+            &audience,
+        );
+        assert!(verify_self_certified_request(&state, "POST", &uri, &headers, &body).is_err());
+
+        // A body with no public key names nothing to verify against.
+        let headers = signed_headers(
+            &signer,
+            &signer_fp,
+            "POST",
+            &uri,
+            b"{}",
+            unix_now(),
+            "nonce-self-cert-no-key",
+            &audience,
+        );
+        assert!(verify_self_certified_request(&state, "POST", &uri, &headers, b"{}").is_err());
     }
 
     #[test]

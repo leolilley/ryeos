@@ -519,7 +519,7 @@ fn validate_policy_generation(
 ) -> Result<NodePolicyGeneration> {
     validate_policy_bodies(policy_table, &policies, source_file)?;
     for section in policy_table.sections() {
-        if !policies.contains_key(section.name()) {
+        if !policies.contains_key(section.name()) && section.when_absent().is_none() {
             bail!(
                 "node policy generation requires exactly one `{}` policy",
                 section.name()
@@ -845,6 +845,7 @@ fn load_policy_generation_from_directory(
     } = read_signed_policy_bodies(directory, trust_store)?;
     let missing = policy_table
         .sections()
+        .filter(|section| section.when_absent().is_none())
         .map(|section| section.name())
         .filter(|name| !policies.contains_key(*name))
         .map(str::to_owned)

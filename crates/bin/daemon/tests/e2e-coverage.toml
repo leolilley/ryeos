@@ -543,6 +543,11 @@ paths = ["crates/daemon/ryeos-app/src/scheduled_execution_authority.rs", "crates
 covers = ["ryeos-effect-contract", "ryeos-expression", "ryeos-scheduler", "ryeos-scheduler-contract", "ryeos-scheduler-service"]
 paths = ["crates/daemon/ryeos-app/src/scheduler_boundary.rs"]
 
+[tests.self_enrolment_e2e]
+covers = ["ryeos-node", "ryeos-node-runtime"]
+paths = ["crates/daemon/ryeos-api/src/auth.rs", "crates/daemon/ryeos-api/src/handlers/self_enrol.rs", "crates/daemon/ryeos-api/src/routes/invokers/self_certified_invocation.rs"]
+authority = true
+
 [tests.service_data_e2e]
 covers = ["ryeos-client-base", "ryeos-core-tools", "ryeos-knowledge-runtime", "ryeos-timeline", "ryeos-ui"]
 paths = ["crates/daemon/ryeos-api/src/handlers/**"]

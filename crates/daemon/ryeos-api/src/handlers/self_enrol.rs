@@ -1,0 +1,986 @@
+//! `identity/self-enrol` and `identity/self-enrol-renew`: a key that holds no
+//! grant enrols itself, under the operator's signed `self_enrolment` policy.
+//!
+//! The request is signed by the key being enrolled and reaches the node
+//! through the one route verifier that admits a key with no grant (see
+//! `routes::invokers::self_certified_invocation`). Eligibility is judged here,
+//! once, when the grant is written or renewed; every later request runs under
+//! the grant's scopes like any key's.
+//!
+//! A key is eligible when all of these hold, and every failure of any of them
+//! returns the same code, [`NOT_ELIGIBLE`], so the entry reveals nothing about
+//! who is listed, linked, retired or already holds a grant:
+//! - the policy is on, and the key's owner (a pinned record, a live link or a
+//!   lineage) is a principal the policy lists;
+//! - the configured operator's own grant is current and still covers every
+//!   policy scope, and the scopes are within the node's host-class floor;
+//! - the key is not the node key, an authoring key or the configured operator;
+//! - the key is not retired or revoked (it then has no owner).
+//!
+//! The grant carries exactly the policy's scopes and expires after the policy's
+//! lifetime. It records the owner the key resolved to and the policy generation
+//! as evidence, so that a later move of the owner ends it.
+
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant};
+
+use base64::Engine;
+use serde_json::Value;
+use std::sync::Arc;
+
+use crate::handler_context::HandlerContext;
+use crate::handler_error::{HandlerError, HandlerResult};
+use crate::registry::ServiceDescriptor;
+use ryeos_app::state::AppState;
+use ryeos_executor::executor::ServiceAvailability;
+use ryeos_node_runtime::identity::{
+    AuthorizedBy, AuthorizedKeyCreateError, GrantExpiry, GrantTerms, WildcardPolicy,
+};
+use ryeos_node_runtime::node_policy::sections::self_enrolment::{
+    AdmissionFacts, AdmittedSelfEnrolment, EnrolmentEvidence, ScopeSubject, SelfEnrolmentRecord,
+};
+
+/// The one code every eligibility failure returns.
+pub const NOT_ELIGIBLE: &str = "self_enrolment_not_eligible";
+
+/// Returned when one key asks more often than [`ATTEMPTS_PER_WINDOW`].
+pub const ATTEMPTS_EXCEEDED: &str = "self_enrolment_attempts_exceeded";
+
+/// The most self-enrolment or renewal requests one key may make in one
+/// [`ATTEMPT_WINDOW`], whatever their outcome. A key enrols once and renews
+/// rarely, so a handful covers retries; the bound keeps the entry from being
+/// used to probe eligibility by repetition.
+const ATTEMPTS_PER_WINDOW: usize = 5;
+
+/// The span one key's attempts are counted over.
+const ATTEMPT_WINDOW: Duration = Duration::from_secs(300);
+
+/// Most distinct keys counted at once. A key is free to make, so the count is
+/// bounded in memory: when it is full of unexpired entries, every new key is
+/// refused until some lapse.
+const MAX_TRACKED_KEYS: usize = 4096;
+
+/// The label an enrolled grant carries.
+const ENROLLED_LABEL: &str = "self-enrolled";
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Request {
+    /// Ed25519 public key of the key being enrolled, `ed25519:<base64>`. The
+    /// request is signed by this key.
+    pub public_key: String,
+}
+
+#[derive(serde::Serialize)]
+pub struct Response {
+    pub fingerprint: String,
+    pub scopes: Vec<String>,
+    /// RFC 3339 UTC time at which the grant stops authenticating.
+    pub expires_at: String,
+    /// The principal the key's owner resolved to.
+    pub owner: String,
+    /// The node-policy generation the grant was issued under.
+    pub policy_generation: String,
+}
+
+// ── Attempt bound ───────────────────────────────────────────────────────
+
+#[derive(Default)]
+struct AttemptGuard {
+    seen: HashMap<String, Vec<Instant>>,
+}
+
+impl AttemptGuard {
+    /// Count one attempt by `key`; `false` when the key is over its bound or
+    /// the table is full.
+    fn admit(&mut self, key: &str, now: Instant) -> bool {
+        self.seen.retain(|_, attempts| {
+            attempts.retain(|at| now.duration_since(*at) < ATTEMPT_WINDOW);
+            !attempts.is_empty()
+        });
+        if !self.seen.contains_key(key) && self.seen.len() >= MAX_TRACKED_KEYS {
+            return false;
+        }
+        let attempts = self.seen.entry(key.to_owned()).or_default();
+        if attempts.len() >= ATTEMPTS_PER_WINDOW {
+            return false;
+        }
+        attempts.push(now);
+        true
+    }
+}
+
+static ATTEMPTS: LazyLock<Mutex<AttemptGuard>> =
+    LazyLock::new(|| Mutex::new(AttemptGuard::default()));
+
+fn admit_attempt(key: &str) -> Result<(), HandlerError> {
+    let admitted = ATTEMPTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .admit(key, Instant::now());
+    if admitted {
+        Ok(())
+    } else {
+        Err(HandlerError::Structured {
+            code: ATTEMPTS_EXCEEDED.to_owned(),
+            status: 429,
+            body: serde_json::json!({
+                "error": "too many self-enrolment attempts by this key; wait and try again",
+                "error_code": ATTEMPTS_EXCEEDED,
+            }),
+        })
+    }
+}
+
+// ── Eligibility ─────────────────────────────────────────────────────────
+
+fn not_eligible() -> HandlerError {
+    HandlerError::Structured {
+        code: NOT_ELIGIBLE.to_owned(),
+        status: 403,
+        body: serde_json::json!({
+            "error": "this key is not eligible for self-enrolment, or its enrolment is not due",
+            "error_code": NOT_ELIGIBLE,
+        }),
+    }
+}
+
+/// A key found eligible, with what the grant is written from.
+struct Eligible {
+    /// Bare fingerprint.
+    fingerprint: String,
+    public_key_b64: String,
+    admitted: Arc<AdmittedSelfEnrolment>,
+    evidence: EnrolmentEvidence,
+}
+
+fn via_text(via: &ryeos_engine::trust::OwnerVia) -> String {
+    use ryeos_engine::trust::OwnerVia;
+    match via {
+        OwnerVia::Solo => "solo".to_owned(),
+        OwnerVia::Lineage { root } => format!("lineage:{root}"),
+        OwnerVia::Linked { id } => format!("linked:{id}"),
+        OwnerVia::Record { principal_head } => format!("record:{principal_head}"),
+    }
+}
+
+/// The scopes of the configured operator's own grant, when it is current.
+fn operator_scopes(state: &AppState, now: u64) -> Option<Vec<String>> {
+    let operator =
+        ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(&state.config.app_root)
+            .ok()?;
+    let grant = ryeos_node_runtime::identity::load_verified_authorized_key(
+        operator.fingerprint(),
+        &state.config.authorized_keys_dir,
+        &state.identity,
+    )
+    .ok()??;
+    grant.ensure_unexpired(now).ok()?;
+    Some(grant.scopes)
+}
+
+/// Judge the key named by the request. Every refusal is [`not_eligible`]; the
+/// reason is logged, never returned.
+fn eligibility(
+    state: &AppState,
+    ctx: &HandlerContext,
+    request: &Request,
+) -> Result<Eligible, HandlerError> {
+    let refuse = |reason: &str| {
+        tracing::info!(reason, "self-enrolment refused");
+        not_eligible()
+    };
+    if !ctx.verified {
+        return Err(refuse("the request is not signed"));
+    }
+    let key_b64 = request
+        .public_key
+        .strip_prefix("ed25519:")
+        .ok_or_else(|| HandlerError::BadRequest("public_key must be `ed25519:<base64>`".into()))?;
+    let key_bytes = base64::engine::general_purpose::STANDARD
+        .decode(key_b64)
+        .map_err(|error| {
+            HandlerError::BadRequest(format!("invalid base64 in public_key: {error}"))
+        })?;
+    let key_bytes: [u8; 32] = key_bytes
+        .try_into()
+        .map_err(|_| HandlerError::BadRequest("an ed25519 public key is 32 bytes".into()))?;
+    let public_key = lillux::crypto::VerifyingKey::from_bytes(&key_bytes)
+        .map_err(|_| HandlerError::BadRequest("public_key is not an ed25519 key".into()))?;
+    let fingerprint = lillux::signature::compute_fingerprint(&public_key);
+    // The signer must be the key being enrolled: one key cannot enrol another.
+    if ctx
+        .fingerprint
+        .strip_prefix("fp:")
+        .unwrap_or(&ctx.fingerprint)
+        != fingerprint
+    {
+        return Err(refuse("the signer is not the key named by the request"));
+    }
+
+    let Some(admitted) = state.extensions.get::<AdmittedSelfEnrolment>() else {
+        return Err(refuse("self-enrolment is off on this node"));
+    };
+    let trust = &state.engine.trust_store;
+    let operator_fingerprint =
+        ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(&state.config.app_root)
+            .map(|operator| operator.fingerprint().to_owned())
+            .map_err(|_| refuse("the configured operator cannot be read"))?;
+    if fingerprint == state.identity.fingerprint()
+        || fingerprint == operator_fingerprint
+        || trust.records().any(|record| {
+            record.role == ryeos_engine::trust::SignerRole::Authoring
+                && record.fingerprint == fingerprint
+        })
+    {
+        return Err(refuse(
+            "the key is the node key, an authoring key or the operator",
+        ));
+    }
+
+    let now = lillux::time::unix_secs_now();
+    let owner = trust
+        .owner_for(&fingerprint)
+        .map_err(|error| refuse(error.code()))?;
+    let principal = owner.principal.to_string();
+    if !admitted.policy().lists_principal(&principal) {
+        return Err(refuse("the key's owner is not a listed principal"));
+    }
+
+    let operator_scopes =
+        operator_scopes(state, now).ok_or_else(|| refuse("the operator's grant is not current"))?;
+    let facts = AdmissionFacts {
+        operator_scopes: &operator_scopes,
+        host_class: &state.isolation.inspection().host_class,
+    };
+    admitted
+        .recheck(&facts)
+        .map_err(|refusal| refuse(refusal.code()))?;
+
+    Ok(Eligible {
+        fingerprint,
+        public_key_b64: key_b64.to_owned(),
+        evidence: EnrolmentEvidence {
+            owner: principal,
+            policy_generation: state.node_policy.generation_digest().to_owned(),
+            via: via_text(&owner.via),
+        },
+        admitted,
+    })
+}
+
+fn terms(eligible: &Eligible, ctx: &HandlerContext, now: u64) -> GrantTerms {
+    GrantTerms {
+        expires_at: GrantExpiry::At(now + eligible.admitted.policy().grant_lifetime_secs),
+        offline_constraints: Vec::new(),
+        authorized_by: AuthorizedBy::principal_request(
+            &ctx.fingerprint,
+            ctx.signed_request_digest.clone(),
+        ),
+    }
+}
+
+fn response(eligible: Eligible, terms: &GrantTerms) -> Result<Value, HandlerError> {
+    serde_json::to_value(Response {
+        fingerprint: eligible.fingerprint,
+        scopes: eligible.admitted.policy().scopes.clone(),
+        expires_at: terms.expires_at.to_grant_text(),
+        owner: eligible.evidence.owner,
+        policy_generation: eligible.evidence.policy_generation,
+    })
+    .map_err(|error| HandlerError::Internal(error.to_string()))
+}
+
+// ── identity/self-enrol ─────────────────────────────────────────────────
+
+pub async fn handle(
+    req: Request,
+    ctx: HandlerContext,
+    state: Arc<AppState>,
+) -> HandlerResult<Value> {
+    admit_attempt(&ctx.fingerprint)?;
+    let eligible = eligibility(&state, &ctx, &req)?;
+    let now = lillux::time::unix_secs_now();
+    let terms = terms(&eligible, &ctx, now);
+    let created = ryeos_node_runtime::identity::create_authorized_key_toml(
+        &state.config.authorized_keys_dir,
+        &eligible.fingerprint,
+        &eligible.public_key_b64,
+        &eligible.admitted.policy().scopes,
+        ENROLLED_LABEL,
+        &eligible.evidence.to_granted_by(),
+        &lillux::time::iso8601_from_unix_secs(now),
+        &terms,
+        state.identity.signing_key(),
+    );
+    match created {
+        Ok(_) => {}
+        // A key that already holds a grant renews; saying so would tell a
+        // caller which keys hold one.
+        Err(error)
+            if matches!(
+                error.downcast_ref::<AuthorizedKeyCreateError>(),
+                Some(AuthorizedKeyCreateError::AlreadyExists)
+            ) =>
+        {
+            return Err(not_eligible());
+        }
+        Err(error) => return Err(HandlerError::Internal(format!("{error:#}"))),
+    }
+    response(eligible, &terms)
+}
+
+// ── identity/self-enrol-renew ───────────────────────────────────────────
+
+pub async fn handle_renew(
+    req: Request,
+    ctx: HandlerContext,
+    state: Arc<AppState>,
+) -> HandlerResult<Value> {
+    admit_attempt(&ctx.fingerprint)?;
+    let eligible = eligibility(&state, &ctx, &req)?;
+    let now = lillux::time::unix_secs_now();
+    let policy = eligible.admitted.policy();
+
+    // Only an enrolled grant renews, only for the owner it was written for,
+    // and only once it is near its end.
+    let existing = ryeos_node_runtime::identity::load_verified_authorized_key_unjudged(
+        &eligible.fingerprint,
+        &state.config.authorized_keys_dir,
+        &state.identity,
+    )
+    .ok()
+    .flatten()
+    .ok_or_else(not_eligible)?;
+    let recorded = EnrolmentEvidence::parse(&existing.granted_by).ok_or_else(not_eligible)?;
+    if recorded.owner != eligible.evidence.owner {
+        return Err(not_eligible());
+    }
+    let GrantExpiry::At(expires) = existing.expires_at else {
+        return Err(not_eligible());
+    };
+    if now.saturating_add(policy.renew_before_secs) < expires {
+        return Err(not_eligible());
+    }
+
+    let terms = terms(&eligible, &ctx, now);
+    ryeos_node_runtime::identity::reconcile_authorized_key_toml_scopes(
+        &state.config.authorized_keys_dir,
+        &eligible.fingerprint,
+        &eligible.public_key_b64,
+        &policy.scopes,
+        ENROLLED_LABEL,
+        &eligible.evidence.to_granted_by(),
+        &lillux::time::iso8601_from_unix_secs(now),
+        &terms,
+        &state.identity,
+        WildcardPolicy::Reject,
+        false,
+        None,
+        false,
+    )
+    .map_err(|error| HandlerError::Internal(format!("{error:#}")))?;
+    response(eligible, &terms)
+}
+
+pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
+    service_ref: "service:identity/self-enrol",
+    endpoint: "identity.self-enrol",
+    availability: ServiceAvailability::DaemonOnly,
+    required_caps: &[],
+    handler: |params, ctx, state| {
+        Box::pin(async move {
+            let req: Request = crate::handler_error::parse_request(params)?;
+            handle(req, ctx, state).await.map_err(Into::into)
+        })
+    },
+};
+
+pub const RENEW_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
+    service_ref: "service:identity/self-enrol-renew",
+    endpoint: "identity.self-enrol-renew",
+    availability: ServiceAvailability::DaemonOnly,
+    required_caps: &[],
+    handler: |params, ctx, state| {
+        Box::pin(async move {
+            let req: Request = crate::handler_error::parse_request(params)?;
+            handle_renew(req, ctx, state).await.map_err(Into::into)
+        })
+    },
+};
+
+// ── Policy admission at load ────────────────────────────────────────────
+
+/// What a policy scope names, read from the signed service items and the
+/// offline-operation table.
+fn classify_scope(state: &AppState, scope: &str) -> ScopeSubject {
+    if let Some(subject) = scope.strip_prefix("ryeos.execute.service.") {
+        return classify_service(state, subject);
+    }
+    if let Some(operation) =
+        scope.strip_prefix(ryeos_node_runtime::identity::OFFLINE_OPERATION_SCOPE_PREFIX)
+    {
+        return match ryeos_node::offline_operation::table::lookup(operation) {
+            Some(spec) => ScopeSubject::OfflineOperation {
+                authority_bearing: spec.authority_bearing,
+            },
+            None => ScopeSubject::Unresolved,
+        };
+    }
+    ScopeSubject::Other
+}
+
+fn classify_service(state: &AppState, subject: &str) -> ScopeSubject {
+    let plan_ctx = ryeos_engine::contracts::PlanContext {
+        logical_project: ryeos_engine::contracts::LogicalProject::Absent(
+            ryeos_engine::contracts::LogicalProjectAbsence::Projectless,
+        ),
+        requested_by: ryeos_engine::contracts::EffectivePrincipal::Local(
+            ryeos_engine::contracts::Principal {
+                fingerprint: state.identity.principal_id(),
+                scopes: Vec::new(),
+            },
+        ),
+        project_context: ryeos_engine::contracts::ProjectContext::None,
+        subject_resolution_authority:
+            ryeos_engine::contracts::SubjectResolutionAuthority::Projectless,
+        current_site_id: "site:local".into(),
+        origin_site_id: "site:local".into(),
+        execution_hints: ryeos_engine::contracts::ExecutionHints::default(),
+        scheduled_fire: None,
+        validate_only: true,
+    };
+    let Ok(verified) = ryeos_executor::executor::resolve_and_verify(
+        &state.engine,
+        &plan_ctx,
+        &format!("service:{subject}"),
+        Some("service"),
+    ) else {
+        return ScopeSubject::Unresolved;
+    };
+    let extra = &verified.resolved.metadata.extra;
+    match (
+        ryeos_app::service_registry::extract_service_class(extra),
+        ryeos_app::service_registry::extract_issues_authority(extra),
+    ) {
+        (Ok(class), Ok(issues_authority)) => ScopeSubject::Service {
+            operator_only: class == ryeos_app::service_registry::ServiceClass::OperatorOnly,
+            issues_authority,
+        },
+        _ => ScopeSubject::Unresolved,
+    }
+}
+
+/// Load the node's `self_enrolment` policy against the installed services, the
+/// offline-operation table, the operator's own grant and the node's host
+/// class. A policy with a scope that is not enrollable refuses the node's
+/// start, naming the scope. Returns whether self-enrolment is on; when it is,
+/// the admitted policy is kept in the state's extensions for the service to
+/// judge again at every issue.
+pub fn admit_policy_at_startup(state: &AppState) -> anyhow::Result<bool> {
+    use anyhow::Context as _;
+    let record = SelfEnrolmentRecord::of(&state.node_policy);
+    if record.enabled_policy().is_none() {
+        return Ok(false);
+    }
+    let now = lillux::time::unix_secs_now();
+    let operator_scopes = operator_scopes(state, now).context(
+        "self_enrolment names principals but the configured operator holds no current grant",
+    )?;
+    let facts = AdmissionFacts {
+        operator_scopes: &operator_scopes,
+        host_class: &state.isolation.inspection().host_class,
+    };
+    let admitted = record
+        .admit(&facts, &|scope| classify_scope(state, scope))
+        .map_err(|refusal| anyhow::Error::new(refusal).context("load the self_enrolment policy"))?;
+    match admitted {
+        Some(admitted) => {
+            state.extensions.insert(Arc::new(admitted));
+            Ok(true)
+        }
+        None => Ok(false),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ryeos_node_runtime::node_policy::sections::self_enrolment::SelfEnrolmentPolicy;
+
+    fn key(byte: u8) -> lillux::crypto::SigningKey {
+        lillux::crypto::SigningKey::from_bytes(&[byte; 32])
+    }
+
+    fn fingerprint(key: &lillux::crypto::SigningKey) -> String {
+        lillux::signature::compute_fingerprint(&key.verifying_key())
+    }
+
+    fn public_key_text(key: &lillux::crypto::SigningKey) -> String {
+        format!(
+            "ed25519:{}",
+            base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes())
+        )
+    }
+
+    const SCOPE: &str = "ryeos.execute.service.vault/list";
+    const LIFETIME: u64 = 3_600;
+    const RENEW_BEFORE: u64 = 600;
+
+    fn plain_service(_: &str) -> ScopeSubject {
+        ScopeSubject::Service {
+            operator_only: false,
+            issues_authority: false,
+        }
+    }
+
+    /// A test node whose configured operator holds a wildcard grant, whose
+    /// owner principal the policy lists, and whose policy is admitted.
+    struct Node {
+        _tmp: tempfile::TempDir,
+        _store: ryeos_app::test_support::TestStateStore,
+        state: Arc<AppState>,
+        operator: ryeos_node_runtime::identity::NodeIdentity,
+        owner: String,
+    }
+
+    fn node_with(
+        scopes: &[&str],
+        host_class_hosted: bool,
+    ) -> Result<Node, ryeos_node_runtime::node_policy::sections::self_enrolment::SelfEnrolmentRefusal>
+    {
+        let (tmp, store, mut state) = crate::test_support::build_test_state();
+        let operator = ryeos_node_runtime::operator_identity::test_support::load_operator(
+            &state.config.app_root,
+        )
+        .unwrap();
+        let operator_b64 =
+            base64::engine::general_purpose::STANDARD.encode(operator.verifying_key().as_bytes());
+        ryeos_node_runtime::identity::write_authorized_key_toml(
+            &state.config.authorized_keys_dir,
+            operator.fingerprint(),
+            &operator_b64,
+            &["*".to_owned()],
+            "operator",
+            &format!("fp:{}", operator.fingerprint()),
+            "2026-01-01T00:00:00Z",
+            &GrantTerms::operator(AuthorizedBy::principal_request(
+                operator.fingerprint(),
+                None,
+            )),
+            state.identity.signing_key(),
+            WildcardPolicy::AllowBootstrap,
+        )
+        .unwrap();
+        let owner = state
+            .engine
+            .trust_store
+            .owner_for(operator.fingerprint())
+            .unwrap()
+            .principal
+            .to_string();
+        let record = SelfEnrolmentRecord::Configured(SelfEnrolmentPolicy {
+            schema: 1,
+            principals: vec![owner.clone()],
+            scopes: scopes.iter().map(|scope| (*scope).to_owned()).collect(),
+            grant_lifetime_secs: LIFETIME,
+            renew_before_secs: RENEW_BEFORE,
+        });
+        state.node_policy = Arc::new(
+            (*state.node_policy)
+                .clone()
+                .with_test_record(Arc::new(record.clone())),
+        );
+        let operator_scopes = vec!["*".to_owned()];
+        let host_class = if host_class_hosted { "hosted" } else { "local" };
+        let admitted = record.admit(
+            &AdmissionFacts {
+                operator_scopes: &operator_scopes,
+                host_class,
+            },
+            &|scope| {
+                if scope.starts_with("ryeos.execute.service.") {
+                    plain_service(scope)
+                } else {
+                    ScopeSubject::Other
+                }
+            },
+        )?;
+        state
+            .extensions
+            .insert(Arc::new(admitted.expect("a policy that lists a principal")));
+        Ok(Node {
+            _tmp: tmp,
+            _store: store,
+            state: Arc::new(state),
+            operator,
+            owner,
+        })
+    }
+
+    fn node() -> Node {
+        node_with(&[SCOPE], false).expect("the policy is admitted")
+    }
+
+    /// Join `added` to the operator's owner by a live key link and rebuild the
+    /// state's owner graph from it.
+    fn link(node: &mut Node, added: &lillux::crypto::SigningKey) {
+        let state = Arc::get_mut(&mut node.state).expect("the state is not shared yet");
+        let entry = ryeos_engine::trust::pin_link_for_tests(
+            &state.config.app_root,
+            state.identity.signing_key(),
+            node.operator.signing_key(),
+            added,
+            &node.owner,
+            3_600,
+        )
+        .unwrap();
+        let engine = Arc::make_mut(&mut state.engine);
+        let links = engine
+            .trust_store
+            .succession()
+            .map(|graph| graph.links().cloned().collect::<Vec<_>>())
+            .unwrap_or_default();
+        let mut links = links;
+        links.push(entry);
+        engine.trust_store = engine.trust_store.clone().with_key_links(links);
+    }
+
+    fn caller(key: &lillux::crypto::SigningKey) -> HandlerContext {
+        HandlerContext::new(format!("fp:{}", fingerprint(key)), Vec::new(), true)
+            .with_signed_request_digest(Some("b".repeat(64)))
+    }
+
+    fn request(key: &lillux::crypto::SigningKey) -> Request {
+        Request {
+            public_key: public_key_text(key),
+        }
+    }
+
+    fn code_of(error: HandlerError) -> String {
+        match error {
+            HandlerError::Structured { code, .. } => code,
+            other => panic!("expected a typed refusal, got {other:?}"),
+        }
+    }
+
+    fn grant_of(
+        node: &Node,
+        key: &lillux::crypto::SigningKey,
+    ) -> Option<ryeos_node_runtime::identity::VerifiedAuthorizedKeyGrant> {
+        ryeos_node_runtime::identity::load_verified_authorized_key_unjudged(
+            &fingerprint(key),
+            &node.state.config.authorized_keys_dir,
+            &node.state.identity,
+        )
+        .ok()
+        .flatten()
+    }
+
+    #[tokio::test]
+    async fn self_enrol_writes_exactly_the_policy_scopes_and_expiry_for_a_linked_key() {
+        let mut node = node();
+        let laptop = key(81);
+        link(&mut node, &laptop);
+        let before = lillux::time::unix_secs_now();
+
+        let response = handle(request(&laptop), caller(&laptop), node.state.clone())
+            .await
+            .expect("a key joined to the operator's owner enrols");
+        assert_eq!(response["scopes"], serde_json::json!([SCOPE]));
+        assert_eq!(response["owner"], node.owner.as_str());
+
+        let grant = grant_of(&node, &laptop).expect("the grant was written");
+        assert_eq!(grant.scopes, vec![SCOPE.to_owned()]);
+        let GrantExpiry::At(expires) = grant.expires_at else {
+            panic!("an enrolled grant expires");
+        };
+        assert!(expires >= before + LIFETIME && expires <= before + LIFETIME + 60);
+        let evidence = EnrolmentEvidence::parse(&grant.granted_by).expect("evidence is recorded");
+        assert_eq!(evidence.owner, node.owner);
+        assert!(evidence.via.starts_with("linked:"), "{}", evidence.via);
+        assert_eq!(
+            evidence.policy_generation,
+            node.state.node_policy.generation_digest()
+        );
+        assert_eq!(
+            grant.authorized_by.request_digest.as_deref(),
+            Some("b".repeat(64).as_str())
+        );
+
+        // Enrolling again is refused with the one code, not a conflict.
+        let again = handle(request(&laptop), caller(&laptop), node.state.clone())
+            .await
+            .unwrap_err();
+        assert_eq!(code_of(again), NOT_ELIGIBLE);
+    }
+
+    #[tokio::test]
+    async fn self_enrol_refuses_every_ineligible_key_with_the_one_code() {
+        let mut node = node();
+        // A key of another principal: it resolves to its own solo principal.
+        let stranger = key(82);
+        let error = handle(request(&stranger), caller(&stranger), node.state.clone())
+            .await
+            .unwrap_err();
+        assert_eq!(code_of(error), NOT_ELIGIBLE);
+
+        // The node key and the configured operator never enrol.
+        let node_key = node.state.identity.signing_key().clone();
+        for refused in [&node_key, node.operator.signing_key()] {
+            let error = handle(request(refused), caller(refused), node.state.clone())
+                .await
+                .unwrap_err();
+            assert_eq!(code_of(error), NOT_ELIGIBLE);
+        }
+
+        // A linked key signing a request that names another key.
+        let linked = key(83);
+        link(&mut node, &linked);
+        let error = handle(request(&stranger), caller(&linked), node.state.clone())
+            .await
+            .unwrap_err();
+        assert_eq!(code_of(error), NOT_ELIGIBLE);
+        assert!(grant_of(&node, &stranger).is_none());
+    }
+
+    #[tokio::test]
+    async fn self_enrol_refuses_an_authoring_key_and_a_retired_key() {
+        let mut node = node();
+        let authoring = key(84);
+        let retired = key(85);
+        link(&mut node, &authoring);
+        link(&mut node, &retired);
+        {
+            let state = Arc::get_mut(&mut node.state).unwrap();
+            let engine = Arc::make_mut(&mut state.engine);
+            let records = vec![
+                ryeos_engine::trust::SignerRecord::new(
+                    &authoring.verifying_key(),
+                    "authoring",
+                    ryeos_engine::trust::SignerRole::Authoring,
+                    ryeos_engine::trust::SignerScope::authoring_default(),
+                    ryeos_engine::trust::SignerStatus::Active,
+                ),
+                ryeos_engine::trust::SignerRecord::new(
+                    &retired.verifying_key(),
+                    "retired",
+                    ryeos_engine::trust::SignerRole::Operator,
+                    ryeos_engine::trust::SignerScope::operator_default(),
+                    ryeos_engine::trust::SignerStatus::Retired,
+                ),
+            ];
+            let links = engine
+                .trust_store
+                .succession()
+                .map(|graph| graph.links().cloned().collect::<Vec<_>>())
+                .unwrap_or_default();
+            engine.trust_store = ryeos_engine::trust::TrustStore::from_registry(
+                *state.identity.verifying_key(),
+                records,
+            )
+            .unwrap()
+            .with_succession_chain(&[])
+            .with_key_links(links);
+        }
+        for refused in [&authoring, &retired] {
+            let error = handle(request(refused), caller(refused), node.state.clone())
+                .await
+                .unwrap_err();
+            assert_eq!(code_of(error), NOT_ELIGIBLE);
+            assert!(grant_of(&node, refused).is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn self_enrol_refuses_when_the_operators_grant_is_gone() {
+        let mut node = node();
+        let laptop = key(86);
+        link(&mut node, &laptop);
+        std::fs::remove_file(
+            node.state
+                .config
+                .authorized_keys_dir
+                .join(format!("{}.toml", node.operator.fingerprint())),
+        )
+        .unwrap();
+        let error = handle(request(&laptop), caller(&laptop), node.state.clone())
+            .await
+            .unwrap_err();
+        assert_eq!(code_of(error), NOT_ELIGIBLE);
+    }
+
+    #[tokio::test]
+    async fn self_enrol_is_off_when_the_policy_was_never_admitted() {
+        let mut node = node();
+        let laptop = key(87);
+        link(&mut node, &laptop);
+        let state = Arc::get_mut(&mut node.state).unwrap();
+        state.extensions = Arc::new(ryeos_app::extension_state::ExtensionState::new());
+        let error = handle(request(&laptop), caller(&laptop), node.state.clone())
+            .await
+            .unwrap_err();
+        assert_eq!(code_of(error), NOT_ELIGIBLE);
+    }
+
+    #[tokio::test]
+    async fn self_enrol_renew_rechecks_eligibility_and_waits_for_the_window() {
+        let mut node = node();
+        let laptop = key(88);
+        link(&mut node, &laptop);
+        handle(request(&laptop), caller(&laptop), node.state.clone())
+            .await
+            .unwrap();
+
+        // A fresh grant is not yet near its end.
+        let early = handle_renew(request(&laptop), caller(&laptop), node.state.clone())
+            .await
+            .unwrap_err();
+        assert_eq!(code_of(early), NOT_ELIGIBLE);
+
+        // Bring the grant inside the renewal window by re-dating it.
+        let existing = grant_of(&node, &laptop).unwrap();
+        let near_end = GrantTerms {
+            expires_at: GrantExpiry::At(lillux::time::unix_secs_now() + RENEW_BEFORE / 2),
+            offline_constraints: Vec::new(),
+            authorized_by: existing.authorized_by.clone(),
+        };
+        ryeos_node_runtime::identity::reconcile_authorized_key_toml_scopes(
+            &node.state.config.authorized_keys_dir,
+            &fingerprint(&laptop),
+            &public_key_text(&laptop)["ed25519:".len()..],
+            &existing.scopes,
+            ENROLLED_LABEL,
+            &existing.granted_by,
+            &existing.created_at,
+            &near_end,
+            &node.state.identity,
+            WildcardPolicy::Reject,
+            false,
+            None,
+            false,
+        )
+        .unwrap();
+
+        let before = lillux::time::unix_secs_now();
+        let renewed = handle_renew(request(&laptop), caller(&laptop), node.state.clone())
+            .await
+            .expect("a grant inside the window renews");
+        assert_eq!(renewed["scopes"], serde_json::json!([SCOPE]));
+        let GrantExpiry::At(expires) = grant_of(&node, &laptop).unwrap().expires_at else {
+            panic!("a renewed grant expires");
+        };
+        assert!(expires >= before + LIFETIME && expires <= before + LIFETIME + 60);
+
+        // The renewal judges eligibility again: once the key's link is gone
+        // from the owner graph the same request is refused.
+        {
+            let state = Arc::get_mut(&mut node.state).unwrap();
+            let engine = Arc::make_mut(&mut state.engine);
+            engine.trust_store = engine.trust_store.clone().with_key_links(Vec::new());
+        }
+        let existing = grant_of(&node, &laptop).unwrap();
+        let near_end = GrantTerms {
+            expires_at: GrantExpiry::At(lillux::time::unix_secs_now() + RENEW_BEFORE / 2),
+            offline_constraints: Vec::new(),
+            authorized_by: existing.authorized_by.clone(),
+        };
+        ryeos_node_runtime::identity::reconcile_authorized_key_toml_scopes(
+            &node.state.config.authorized_keys_dir,
+            &fingerprint(&laptop),
+            &public_key_text(&laptop)["ed25519:".len()..],
+            &existing.scopes,
+            ENROLLED_LABEL,
+            &existing.granted_by,
+            &existing.created_at,
+            &near_end,
+            &node.state.identity,
+            WildcardPolicy::Reject,
+            false,
+            None,
+            false,
+        )
+        .unwrap();
+        let refused = handle_renew(request(&laptop), caller(&laptop), node.state.clone())
+            .await
+            .unwrap_err();
+        assert_eq!(code_of(refused), NOT_ELIGIBLE);
+    }
+
+    #[tokio::test]
+    async fn self_enrol_an_enrolled_key_cannot_enrol_another_key() {
+        let mut node = node();
+        let laptop = key(89);
+        let phone = key(90);
+        link(&mut node, &laptop);
+        link(&mut node, &phone);
+        handle(request(&laptop), caller(&laptop), node.state.clone())
+            .await
+            .unwrap();
+        // The enrolled laptop signs a request naming the phone's key.
+        let error = handle(request(&phone), caller(&laptop), node.state.clone())
+            .await
+            .unwrap_err();
+        assert_eq!(code_of(error), NOT_ELIGIBLE);
+        assert!(grant_of(&node, &phone).is_none());
+        // And its grant holds none of the scopes that would let it authorize.
+        let grant = grant_of(&node, &laptop).unwrap();
+        assert!(
+            !grant
+                .scopes
+                .iter()
+                .any(|scope| scope.contains("identity/authorize-key"))
+        );
+    }
+
+    #[test]
+    fn self_enrol_attempts_are_bounded_per_key_and_the_table_is_bounded() {
+        let mut guard = AttemptGuard::default();
+        let now = Instant::now();
+        for _ in 0..ATTEMPTS_PER_WINDOW {
+            assert!(guard.admit("fp:a", now));
+        }
+        assert!(
+            !guard.admit("fp:a", now),
+            "a key over its bound is refused, whatever its outcomes were"
+        );
+        assert!(guard.admit("fp:b", now), "another key is counted apart");
+        assert!(
+            guard.admit("fp:a", now + ATTEMPT_WINDOW + Duration::from_secs(1)),
+            "the count lapses with the window"
+        );
+        let mut full = AttemptGuard::default();
+        for index in 0..MAX_TRACKED_KEYS {
+            assert!(full.admit(&format!("fp:{index}"), now));
+        }
+        assert!(!full.admit("fp:one-more", now));
+    }
+
+    #[tokio::test]
+    async fn self_enrol_over_the_attempt_bound_is_refused_with_its_own_code() {
+        let node = node();
+        let spammer = key(91);
+        let mut last = None;
+        for _ in 0..=ATTEMPTS_PER_WINDOW {
+            last = Some(
+                handle(request(&spammer), caller(&spammer), node.state.clone())
+                    .await
+                    .unwrap_err(),
+            );
+        }
+        assert_eq!(code_of(last.unwrap()), ATTEMPTS_EXCEEDED);
+    }
+
+    #[test]
+    fn self_enrol_a_hosted_class_node_refuses_a_launch_scope_at_load() {
+        let refusal = node_with(&["ryeos.execute.tool.example"], true)
+            .err()
+            .expect("a launch scope is refused on a hosted-class node");
+        assert_eq!(
+            refusal.code(),
+            ryeos_node_runtime::node_policy::sections::self_enrolment::SELF_ENROLMENT_SCOPE_BEYOND_HOST_FLOOR
+        );
+        assert!(node_with(&["ryeos.execute.tool.example"], false).is_ok());
+    }
+}
