@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T19:46:20Z:ba61df3bea6d47708489b27f25a0fb76130c32d8334292943b099089124f46ed:fkitd1+KnchCa42THUvq4Ny3MRL8wC1btnUUUGqQeCR7lKi7DjmnjDGU+J8jK9/Gd9dx1oPa/HdbtGtYK2O7Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-25T07:03:21Z:de794085b8d1f7b9abda2134c73bf78eb5a2243f715f245d68fc740b596e4b63:qpAalNn5uF0woKbawNMrDcY8zhPWMAi+FTYWkouoWsgBwR5jjf2zSUfxjxhLnbcmd4Wy1KckvUFhgtefMe0CCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "engine/kinds/runtime"
 inventory_policy:
   admission:
@@ -24,15 +24,6 @@ execution:
     root_executable: true
     supports_interrupt: false
     supports_continuation: false
-  # A bundle's executor runtime, not the tool it launches, may own the pinned
-  # content its interpreter names. Only a signed bundle supplies this kind, so
-  # the declaring-authority check refuses any runtime from another source.
-  # A runtime mounts only into the execution runtime namespace.
-  external_content:
-    realization_derived: effective_external_realizations
-    allowed_roots: [bundle_binary:own]
-    allowed_mount_roots: [execution_runtime]
-    max_declarations: 8
 formats:
   - extensions: [".yaml", ".yml"]
     parser: parser:ryeos/core/yaml/yaml
@@ -101,8 +92,6 @@ composed_value_contract:
       prim: sequence
       elements: { type: single, prim: string }
     description: { type: single, prim: string }
-    external_content: { type: single, prim: sequence }
-    external_product_slots: { type: single, prim: sequence }
 metadata:
   rules:
     version:
