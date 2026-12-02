@@ -3909,7 +3909,8 @@ async fn every_publisher_bearer_route_refuses_a_missing_or_wrong_bearer() {
 
 /// The words that create or serve a listener outside an axum router: a TCP,
 /// Unix or UDP bind, the Lillux owner-private helpers that bind for the daemon,
-/// the adoption of a bound std listener, and `axum::serve`.
+/// the adoption of a bound std listener, `axum::serve`, and the raw socket
+/// calls that bind without going through std or tokio.
 const LISTENER_TOKENS: &[&str] = &[
     "TcpListener::bind(",
     "UnixListener::bind(",
@@ -3922,6 +3923,10 @@ const LISTENER_TOKENS: &[&str] = &[
     "http1::Builder",
     "serve_connection(",
     "axum::serve",
+    "libc::bind(",
+    "libc::listen(",
+    "socket2::",
+    "nix::sys::socket::bind",
 ];
 
 /// Every place production code binds or serves a listener: (file, call, how
@@ -4090,6 +4095,7 @@ fn the_listener_scan_finds_a_planted_listener() {
             let sock = tokio::net::UdpSocket::bind("0.0.0.0:9").await.unwrap();
             let unix = UnixListener::bind(path).unwrap();
             axum::serve(listener, app).await.unwrap();
+            unsafe { libc::bind(fd, addr, len); libc::listen(fd, 8); }
         }
         #[cfg(test)]
         mod tests {
@@ -4102,5 +4108,7 @@ fn the_listener_scan_finds_a_planted_listener() {
     assert_eq!(words.get("UdpSocket::bind("), Some(&1));
     assert_eq!(words.get("UnixListener::bind("), Some(&1));
     assert_eq!(words.get("axum::serve"), Some(&1));
+    assert_eq!(words.get("libc::bind("), Some(&1));
+    assert_eq!(words.get("libc::listen("), Some(&1));
     assert!(listener_words("let x = 1;").is_empty());
 }
