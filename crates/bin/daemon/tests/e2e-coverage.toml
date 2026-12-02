@@ -488,8 +488,8 @@ covers = ["ryeos-bundle"]
 paths = ["crates/daemon/ryeos-api/src/handlers/bundle_install.rs", "crates/engine/ryeos-engine/src/route_raw.rs", "crates/engine/ryeos-node-runtime/src/node_policy/sections/public_routes.rs"]
 
 [tests.publication_e2e]
-covers = ["ryeos-api", "ryeos-engine", "ryeos-node", "ryeos-node-runtime"]
-paths = ["crates/bin/daemon/src/startup.rs", "crates/daemon/ryeos-api/src/published.rs", "crates/daemon/ryeos-api/src/handlers/publication.rs", "crates/engine/ryeos-engine/src/authority/trust/publication.rs"]
+covers = ["ryeos-api", "ryeos-app", "ryeos-engine", "ryeos-node", "ryeos-node-runtime"]
+paths = ["crates/bin/daemon/src/startup.rs", "crates/daemon/ryeos-api/src/published.rs", "crates/daemon/ryeos-api/src/handlers/publication.rs", "crates/daemon/ryeos-api/src/handlers/bundle_release.rs", "crates/daemon/ryeos-app/src/bundle_publication/producer.rs", "crates/daemon/ryeos-app/src/bundle_publication/release_records.rs", "crates/engine/ryeos-engine/src/authority/trust/publication.rs"]
 
 [tests.publication_pull_e2e]
 covers = ["ryeos-api", "ryeos-engine", "ryeos-http-egress", "ryeos-node"]
