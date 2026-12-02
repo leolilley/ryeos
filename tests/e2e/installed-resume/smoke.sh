@@ -424,9 +424,31 @@ WORKLOADS=""
 if [[ "$HOST_SERVICE" == "1" ]]; then
   DELEGATION="$(node_delegation)"
   dump_cgroups "$DELEGATION"
-  DAEMON_PID="$(bounded ryeos status | sed -n 's/^pid: *//p' | head -1)"
+  STATUS_JSON="$(timeout 5 ryeos node status --json 2>/dev/null || true)"
+  DAEMON_PID="$(python3 -c '
+import json, sys
+def find(value):
+    if isinstance(value, dict):
+        if isinstance(value.get("pid"), int):
+            return value["pid"]
+        for item in value.values():
+            found = find(item)
+            if found is not None:
+                return found
+    elif isinstance(value, list):
+        for item in value:
+            found = find(item)
+            if found is not None:
+                return found
+    return None
+try:
+    pid = find(json.load(sys.stdin))
+except ValueError:
+    pid = None
+print("" if pid is None else pid)' <<<"$STATUS_JSON")"
   [[ -n "$DAEMON_PID" ]] || {
-    ryeos_term_fail "ryeos status named no daemon pid"
+    ryeos_term_fail "ryeos node status named no daemon pid"
+    printf '%s\n' "$STATUS_JSON" >&2
     exit 1
   }
   WORKLOADS="$(workload_identities "$DELEGATION" "$DAEMON_PID")"
