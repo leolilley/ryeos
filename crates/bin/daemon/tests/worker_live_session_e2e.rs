@@ -567,7 +567,11 @@ async fn start_node_on(class: HostClass, other: Option<OtherKey>) -> Result<Node
           -> Result<()> {
         plant_live_worker(state_path, fixture, &report_path)?;
         if let Some(other) = other.as_ref() {
+            // The launched environment exposes the operator vault, so any
+            // launching key must hold that capability before the live-session
+            // rules this test targets are reached.
             let mut scopes = vec![
+                "ryeos.use.vault.operator",
                 "ryeos.execute.*",
                 "ryeos.runtime.dedicated_session.start",
                 "ryeos.runtime.dedicated_session.command",

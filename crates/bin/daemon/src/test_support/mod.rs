@@ -730,6 +730,12 @@ impl DaemonHarness {
                 identity: &identity,
             },
         )?;
+        // The registry's writer ran as the test process; in the real
+        // process-scope mode the running node reads it as its own account.
+        process_scopes::hand_to_node(
+            &self.state_path,
+            &[self.state_path.join(".ryeos/node/projects")],
+        )?;
         Ok(())
     }
 

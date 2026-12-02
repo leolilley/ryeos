@@ -351,6 +351,19 @@ pub fn reclaim_for_test(state_path: &Path) -> Result<()> {
     chown_tree(&owned, 0, 0)
 }
 
+/// Hand `paths` to the node account while the node runs. Files the test
+/// process writes after the node started (a registration made through the
+/// registry's own writer) are owned by the administrator, and the node cannot
+/// open them until they are handed over. A node not in the real mode is
+/// untouched.
+pub fn hand_to_node(state_path: &Path, paths: &[PathBuf]) -> Result<()> {
+    if registry().lock().unwrap().get(state_path).is_none() {
+        return Ok(());
+    }
+    let (uid, gid) = account()?;
+    chown_tree(paths, uid, gid)
+}
+
 /// Fail with the cause when the node's own capability report does not show
 /// every per-scope floor entry provided. The report is the node's record of
 /// what its host proved at start, so this judges the real qualification, not
