@@ -854,6 +854,7 @@ requires:
     declared:
       - ryeos.execute.graph.run_chains_child_a
       - ryeos.execute.graph.run_chains_child_b
+      - ryeos.execute.graph.run_chains_grandchild
 config:
   start: run_chains_fetch_a
   nodes:
