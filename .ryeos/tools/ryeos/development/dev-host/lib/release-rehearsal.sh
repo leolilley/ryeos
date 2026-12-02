@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-02T20:01:45Z:09776adc1885e32c626eb1a5c8f6ece204de18d9d22661802fc87836c9023afd:VriaaeKP4ySPnRLosy/7OIH3gLVups9JHICbfNKOU1SvtGv9uOdX7FxACqPB9yhW904C4IwP4dDcMaBWgoLGCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-02T20:04:36Z:01547add35ea3b02468fb7fd4689079b7a8a1f3da814620d76d689af470f2cbf:hcl2X+/FgKajNWXuV2MQa5kBIHRLsBM8/0IhR5jhNc/SVGnj4fFvX2a16spv4/JOq583zUZABN35WPTbry+ECw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -62,6 +62,10 @@
 # update report, active-bundle-selection.json and bundle list are recorded), Q9
 # (what registry inspect returns for an absent head is recorded as seen).
 set -euo pipefail
+# The operator's shell may export RYEOS_APP_ROOT for another node; nothing here,
+# and no helper it calls, may inherit it. Every node call sets its own below.
+started_app_root=${RYEOS_APP_ROOT:-}
+unset RYEOS_APP_ROOT
 
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../../../../../.." && pwd)"
@@ -98,6 +102,25 @@ done
 case $step in up|inputs|calibrate|genesis|successor|consumer|down|all) ;; *) usage ;; esac
 for v in node_root node_table work; do [[ -n ${!v} ]] || die "--${v//_/-} is required"; done
 [[ $node_root == /* && $node_table == /* && $work == /* ]] || die "--node-root, --node-table and --work must be absolute"
+# Never a node root, or a track's app root, that is an operator's own node: the
+# default app roots, system node state, or the app root this shell was started
+# with. A track's app root also may not hold that app root. The node root itself
+# may hold other nodes' tracks (only this run's tracks are touched).
+refuse_root() {
+    local r holds=${2:-no}; r="$(realpath -m -- "$1")"
+    case $r in
+        "$HOME"/.local/share/ryeos*|/var/lib/ryeos*) die "refused: $1 resolves under an operator's own node state ($r)" ;;
+    esac
+    if [[ -n $started_app_root ]]; then
+        local a; a="$(realpath -m -- "$started_app_root")"
+        if [[ $r == "$a" || $r == "$a"/* ]] || [[ $holds == yes && $a == "$r"/* ]]; then
+            die "refused: $1 ($r) overlaps the RYEOS_APP_ROOT this shell exported ($a)"
+        fi
+    fi
+    return 0
+}
+refuse_root "$node_root"
+for t in "$rel" "$src" "$con"; do refuse_root "$node_root/$t/app" yes; done
 mkdir -p "$work"/{state,out,done}; chmod 0700 "$work"
 seq_file="$work/state/.seq"
 
@@ -186,8 +209,14 @@ do_up() {
         read -r t p b <<<"$spec"
         local cmd=("$here/rm-node-up.sh" "$t" "$p" local "$run" "$b" --node-root "$node_root" --node-table "$node_table" --scopes "$scopes" "${up_flags[@]}")
         local rc=0; "${cmd[@]}" || rc=$?
-        logline up "${cmd[*]}" "$rc" "track=$t" "profile=$p"
+        logline up "${cmd[*]}" "$rc" "track=$t" "profile=$p" "run_id=$run"
         [[ $rc -eq 0 ]] || { echo "release-rehearsal: rm-node-up failed for $t" >&2; exit 1; }
+        # This run brought the track up; down removes only tracks listed here.
+        echo "$t" >> "$work/state/tracks-up"
+        local f
+        for f in "/opt/ryeos-rm-$t/bin"/*; do
+            [[ -f $f ]] && logline up "sha256 $f" 0 "track=$t" "run_id=$run" "binary=$(basename "$f")" "sha256=$(sha256sum -- "$f" | cut -d' ' -f1)"
+        done
     done
     # Identities the later steps pin: the release node into the registry's uploader list and grants.
     run_in "$rel" up "fingerprint public_key site_id" -- remote-descriptor --name "$rel" --url "http://$bind_rel"
@@ -377,6 +406,8 @@ PY
 do_down() {
     local t rc
     for t in "$con" "$src" "$rel"; do
+        grep -qxF -- "$t" "$work/state/tracks-up" 2>/dev/null \
+            || die "refused: $t was not brought up by this run (no entry in $work/state/tracks-up)"
         rc=0; "$here/rm-node-down.sh" "$t" --own-history-only --node-root "$node_root" --node-table "$node_table" ${scopes:+--scopes "$scopes"} || rc=$?
         logline down "rm-node-down.sh $t" "$rc" "track=$t"
         [[ $rc -eq 0 ]] || { echo "release-rehearsal: rm-node-down failed for $t" >&2; exit 1; }
