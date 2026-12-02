@@ -690,6 +690,38 @@ impl ProcessScopeCapability {
     }
 }
 
+/// Limits the qualification probe installs on its own empty scope. They only
+/// prove the provider can install and read back scope-wide ceilings; the
+/// probe child performs a few syscalls and never approaches them.
+const PROBE_SCOPE_LIMITS: ProcessScopeResourceLimits = ProcessScopeResourceLimits {
+    maximum_memory_bytes: 64 * 1024 * 1024,
+    maximum_processes: 16,
+};
+
+/// Whether the qualification probe installed and read back its own
+/// `memory.max`, `memory.swap.max` of 0 and `pids.max`. This is separate from
+/// the lifecycle guarantees: a provider can place and kill a scope it cannot
+/// limit, and then it must not be reported as able to limit one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "status")]
+pub enum ScopeLimitsQualification {
+    Qualified,
+    Refused { reason: String },
+}
+
+impl ScopeLimitsQualification {
+    pub fn is_qualified(&self) -> bool {
+        matches!(self, Self::Qualified)
+    }
+}
+
+/// What one qualification probe proved about an opened provider.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProcessScopeQualification {
+    pub capabilities: BTreeSet<ProcessScopeCapability>,
+    pub resource_limits: ScopeLimitsQualification,
+}
+
 /// How the kernel barrier fared in one lifecycle probe. A probe that does
 /// not request the barrier never writes the freezer, so a host whose
 /// freezer is refused still qualifies termination and recovery.
@@ -1488,15 +1520,17 @@ impl ProcessScopeProvider {
 
     /// Qualify this opened generation using one disposable kernel-only probe.
     /// The caller controls the deadline; reservation, probe and retirement
-    /// share it. Placement, kill and an observed empty scope are always
-    /// probed; the kernel barrier only when `wanted` names quiescence, and
-    /// its refusal withholds quiescence alone. A failed placement, kill or
+    /// share it. Scope-wide limits are installed on the empty probe scope
+    /// first, and a refusal there withholds only the limits fact, naming the
+    /// control that failed. Placement, kill and an observed empty scope are
+    /// always probed; the kernel barrier only when `wanted` names quiescence,
+    /// and its refusal withholds quiescence alone. A failed placement, kill or
     /// retirement qualifies nothing.
     pub fn qualify(
         &self,
         timeout: Duration,
         wanted: &BTreeSet<ProcessScopeCapability>,
-    ) -> Result<BTreeSet<ProcessScopeCapability>, String> {
+    ) -> Result<ProcessScopeQualification, String> {
         let started = std::time::Instant::now();
         let allocation = format!(
             "inspection-{}",
@@ -1504,16 +1538,20 @@ impl ProcessScopeProvider {
         );
         let mut probe = self.reserve(&allocation, timeout)?;
         let recovery = probe.recovery().clone();
+        let resource_limits = probe.install_probe_limits();
         let barrier_wanted = wanted.contains(&ProcessScopeCapability::Quiescence);
         let qualification =
             probe.probe_lifecycle(timeout.saturating_sub(started.elapsed()), barrier_wanted);
         let retirement = self.retire(&recovery, timeout.saturating_sub(started.elapsed()));
         match (qualification, retirement) {
-            (Ok(barrier), Ok(())) => Ok(self
-                .implemented_capabilities()
-                .intersection(&ProcessScopeCapability::qualified_by_probe(&barrier))
-                .copied()
-                .collect()),
+            (Ok(barrier), Ok(())) => Ok(ProcessScopeQualification {
+                capabilities: self
+                    .implemented_capabilities()
+                    .intersection(&ProcessScopeCapability::qualified_by_probe(&barrier))
+                    .copied()
+                    .collect(),
+                resource_limits,
+            }),
             (qualification, retirement) => Err(format!(
                 "process scope qualification failed: {qualification:?}; retirement: {retirement:?}; retained recovery: {recovery:?}"
             )),
@@ -2300,6 +2338,36 @@ impl ProcessScope {
         }
     }
 
+    /// The qualification probe's own limits, installed on its still-unused
+    /// reservation before the lifecycle probe. The reservation stays usable
+    /// for that probe either way.
+    fn install_probe_limits(&self) -> ScopeLimitsQualification {
+        if !self.launch_available {
+            return ScopeLimitsQualification::Refused {
+                reason: "the probe scope was already used".to_owned(),
+            };
+        }
+        let result = match &self.backend {
+            #[cfg(target_os = "linux")]
+            ScopeBackend::LinuxCgroupV2(scope) => scope.install_resource_limits(PROBE_SCOPE_LIMITS),
+            #[cfg(target_os = "linux")]
+            ScopeBackend::PidNamespaceInit(_) => {
+                Err("PID-namespace containment carries no scope-wide resource limits".to_owned())
+            }
+            #[cfg(not(target_os = "linux"))]
+            _ => Err("process scope resource limits are unavailable on this OS".to_owned()),
+        };
+        match result {
+            Ok(()) => ScopeLimitsQualification::Qualified,
+            Err(error) => ScopeLimitsQualification::Refused {
+                reason: format!(
+                    "the probe scope could not install its own memory.max, memory.swap.max of 0 \
+                     and pids.max: {error}"
+                ),
+            },
+        }
+    }
+
     /// Install and read back scope-wide limits while this exact reservation is
     /// still empty. A failure grants no weaker launch path; the owner must
     /// retire the unlaunched reservation through its durable journal.
@@ -3000,6 +3068,59 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     #[ignore = "requires explicitly delegated disposable host scope; no node or installed-state mutation"]
+    fn scope_native_probe_without_a_pids_controller_refuses_limits_naming_pids_max() {
+        if super::super::cgroup::tests::run_in_disposable_delegation(
+            "process_control::scope::tests::scope_native_probe_without_a_pids_controller_refuses_limits_naming_pids_max",
+        ) {
+            return;
+        }
+        let root = std::env::var_os("LILLUX_TEST_CGROUP_PARENT")
+            .expect("set explicit disposable delegation");
+        // A parent below the delegation that hands its children memory but
+        // not pids: a probe leaf under it has memory.max and memory.swap.max
+        // and no pids.max file.
+        let parent =
+            std::path::Path::new(&root).join(format!("no-pids-{:032x}", rand::random::<u128>()));
+        std::fs::create_dir(&parent).unwrap();
+        std::fs::write(parent.join("cgroup.subtree_control"), "+memory").unwrap();
+        let enabled = std::fs::read_to_string(parent.join("cgroup.subtree_control")).unwrap();
+        assert!(
+            enabled.contains("memory") && !enabled.contains("pids"),
+            "{enabled}"
+        );
+        let configuration: ProcessScopeConfiguration = serde_json::from_value(serde_json::json!({
+            "version": SCOPE_CONFIGURATION_VERSION,
+            "backend": {"implementation": "linux_cgroup_v2", "parent": parent}
+        }))
+        .unwrap();
+        let provider = ProcessScopeProvider::open(&configuration).unwrap();
+        let termination_only: BTreeSet<ProcessScopeCapability> =
+            [ProcessScopeCapability::Termination].into();
+        let qualified = provider
+            .qualify(Duration::from_secs(5), &termination_only)
+            .unwrap();
+        // The scope still places and kills; only its limits are refused, and
+        // the refusal names the control file the probe leaf lacked.
+        assert!(
+            qualified
+                .capabilities
+                .contains(&ProcessScopeCapability::Termination)
+        );
+        match &qualified.resource_limits {
+            ScopeLimitsQualification::Refused { reason } => {
+                assert!(reason.contains("pids.max"), "{reason}");
+            }
+            ScopeLimitsQualification::Qualified => {
+                panic!("a probe leaf without pids.max qualified its limits")
+            }
+        }
+        drop(provider);
+        std::fs::remove_dir(&parent).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires explicitly delegated disposable host scope; no node or installed-state mutation"]
     fn scope_native_held_launch_cleanup_and_failed_launch_retain_exact_evidence() {
         if super::super::cgroup::tests::run_in_disposable_delegation(
             "process_control::scope::tests::scope_native_held_launch_cleanup_and_failed_launch_retain_exact_evidence",
@@ -3062,22 +3183,30 @@ mod tests {
         // quiescence; without it, termination and recovery still qualify.
         let termination_only: BTreeSet<ProcessScopeCapability> =
             [ProcessScopeCapability::Termination].into();
+        let termination_qualified = provider
+            .qualify(Duration::from_secs(5), &termination_only)
+            .unwrap();
         assert_eq!(
-            provider
-                .qualify(Duration::from_secs(5), &termination_only)
-                .unwrap(),
+            termination_qualified.capabilities,
             [
                 ProcessScopeCapability::Termination,
                 ProcessScopeCapability::Recovery
             ]
             .into()
         );
+        // A delegated provider installs and reads back the probe's limits.
         assert_eq!(
-            provider
-                .qualify(Duration::from_secs(5), &ProcessScopeCapability::ALL.into())
-                .unwrap(),
+            termination_qualified.resource_limits,
+            ScopeLimitsQualification::Qualified
+        );
+        let all_qualified = provider
+            .qualify(Duration::from_secs(5), &ProcessScopeCapability::ALL.into())
+            .unwrap();
+        assert_eq!(
+            all_qualified.capabilities,
             ProcessScopeCapability::ALL.into()
         );
+        assert!(all_qualified.resource_limits.is_qualified());
         let fixture = tempfile::tempdir().unwrap();
         let marker = fixture.path().join("ran");
         // Ordinary host programs construct the test workload only. They are
