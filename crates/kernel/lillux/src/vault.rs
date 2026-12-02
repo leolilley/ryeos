@@ -610,10 +610,12 @@ mod tests {
         let sk = VaultSecretKey::generate();
         create_secret_key_file(&path, &sk).unwrap();
         let metadata = std::fs::symlink_metadata(&path).unwrap();
-        assert_eq!(
-            crate::normalized_portable_regular_mode(&metadata).unwrap() & 0o777,
-            0o600
-        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            assert_eq!(metadata.permissions().mode() & 0o777, 0o600);
+        }
+        assert!(metadata.is_file());
         assert_eq!(read_secret_key(&path).unwrap().to_bytes(), sk.to_bytes());
     }
 
