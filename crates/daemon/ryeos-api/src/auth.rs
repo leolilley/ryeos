@@ -3112,11 +3112,14 @@ mod tests {
     }
 
     #[test]
-    fn the_launch_gate_refuses_a_launch_capability_on_a_non_enforcing_node() {
+    fn the_launch_gate_refuses_a_sealed_launch_capability_no_class_can_hold() {
+        // A class's ceiling cannot name a launch capability, so a launch
+        // sealed with one for a member (a grant that once held it, or a
+        // narrowed class) is refused as not covered by the member's scopes.
         let (_tmp, _store_owner, mut state) = crate::test_support::build_test_state();
         crate::test_support::set_membership_classes(
             &mut state,
-            &[("guest", &["ryeos.fetch.item.*", "ryeos.execute.tool.*"])],
+            &[("guest", &["ryeos.fetch.item.*"])],
         );
         let scopes = [
             "ryeos.fetch.item.*".to_owned(),
@@ -3130,7 +3133,7 @@ mod tests {
                 Some("guest"),
                 &["ryeos.execute.tool.x".to_owned()],
             )),
-            Some("membership_launch_capability_refused")
+            Some("member_sealed_capability_not_covered")
         );
     }
 
