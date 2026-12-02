@@ -1842,8 +1842,8 @@ mod standing_tests {
             "runtime_item_ref": runtime,
             "slot_id": slot,
             "attester": {"principal": "fp:attester", "origin_site_id": "site:origin"},
-            "attester_verifying_key": [7u8; 32],
-            "origin_node_verifying_key": [9u8; 32],
+            "attester_verifying_key": vec![7u8; 32],
+            "origin_node_verifying_key": vec![9u8; 32],
             "product": {
                 "witness_hash": "b".repeat(64),
                 "qualification_hash": "c".repeat(64),

@@ -1152,6 +1152,7 @@ mod tests {
     }
 
     use super::*;
+    use std::collections::BTreeMap;
 
     #[test]
     fn bundle_binary_requires_own_bundle_signed_kind_grant_and_capture() {
@@ -1509,7 +1510,6 @@ mod tests {
 
     #[test]
     fn standing_runtime_record_reads_back_and_commits_effective_not_authored_identity() {
-        use std::collections::BTreeMap;
         let runtime = "tool:fixture/runtimes/python";
         let mut resolution = product_resolution();
         assert!(
