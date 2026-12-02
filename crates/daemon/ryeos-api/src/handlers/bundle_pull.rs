@@ -156,6 +156,19 @@ pub enum PullRefusal {
          pin that key with `ryeos trust pin --role publisher`"
     )]
     PublisherRetired { fingerprint: String },
+    #[error(
+        "publication_publisher_revoked: the bundle is signed by publisher fp:{fingerprint}, \
+         which this node revoked. A revoked key verifies nothing, so nothing it signed is \
+         pulled. Nothing was staged"
+    )]
+    PublisherRevoked { fingerprint: String },
+    /// A signer in the publication has no standing for what it signed. The
+    /// code is the standing refusal's own; `what` names the signed statement.
+    #[error("{refusal} (signed {what}). Nothing was staged")]
+    SignerStanding {
+        refusal: ryeos_engine::trust::SignerStandingRefusal,
+        what: String,
+    },
 }
 
 impl PullRefusal {
@@ -178,6 +191,8 @@ impl PullRefusal {
             Self::BlobMismatch(_) => "publication_blob_mismatch",
             Self::PublisherUnpinned { .. } => "publication_publisher_unpinned",
             Self::PublisherRetired { .. } => "trust_signer_retired",
+            Self::PublisherRevoked { .. } => "publication_publisher_revoked",
+            Self::SignerStanding { refusal, .. } => refusal.code(),
         }
     }
 
@@ -189,7 +204,7 @@ impl PullRefusal {
         }
     }
 
-    fn into_handler_error(self) -> HandlerError {
+    pub(crate) fn into_handler_error(self) -> HandlerError {
         HandlerError::Structured {
             code: self.code().to_owned(),
             status: self.status(),
@@ -1067,11 +1082,23 @@ pub(crate) fn publisher_admitted(trust: &TrustStore, fingerprint: &str) -> bool 
     !trust.is_retired(fingerprint) && trust.admits_bundle_signer(fingerprint, "bundle_manifest")
 }
 
+/// The publisher's key is one this node pins and has not revoked. A key the
+/// registry revoked is refused first, as revoked: its record is kept but it
+/// is no longer a signer, so the unpinned refusal (which names a pin command)
+/// would send the operator the wrong way.
 pub(crate) fn check_publisher_pinned(
     trust: &TrustStore,
     manifest: &PublicationManifest,
 ) -> Result<(), PullRefusal> {
     let fingerprint = publisher_fingerprint(manifest);
+    if trust
+        .signer(fingerprint)
+        .is_some_and(|record| record.status == ryeos_engine::trust::SignerStatus::Revoked)
+    {
+        return Err(PullRefusal::PublisherRevoked {
+            fingerprint: fingerprint.to_owned(),
+        });
+    }
     // A pull is a new registration: a retired publisher verifies what the
     // node already holds, but nothing it signs is admitted afresh.
     if trust.is_retired(fingerprint) {
@@ -1086,6 +1113,42 @@ pub(crate) fn check_publisher_pinned(
             fingerprint: fingerprint.to_owned(),
         })
     }
+}
+
+/// The publisher may stand behind the bundle manifest's exact content: not
+/// revoked, and not revoked in a pinned principal record without a vouch for
+/// this digest.
+pub(crate) fn check_manifest_standing(
+    trust: &TrustStore,
+    manifest: &PublicationManifest,
+) -> Result<(), PullRefusal> {
+    trust
+        .signer_standing(
+            publisher_fingerprint(manifest),
+            &manifest.bundle_manifest_digest,
+        )
+        .map_err(|refusal| PullRefusal::SignerStanding {
+            refusal,
+            what: "the bundle manifest".to_owned(),
+        })
+}
+
+/// Every signer in a verified tree may stand behind what it signed: the
+/// bundle manifest and each item are judged by their own content hash, so a
+/// vouch for one covers no other.
+pub(crate) fn check_tree_standing(
+    tree: &std::path::Path,
+    trust: &TrustStore,
+) -> Result<(), PullRefusal> {
+    ryeos_bundle::signer_standing::audit_tree_signers(tree, trust).map_err(|refusal| {
+        PullRefusal::SignerStanding {
+            what: format!(
+                "{} with content hash {}",
+                refusal.path, refusal.content_hash
+            ),
+            refusal: refusal.refusal,
+        }
+    })
 }
 
 /// The manifest as the export shape the shared limits and materialisation
@@ -2023,6 +2086,7 @@ async fn pull_publication(
 
     // 4. Trust is the node's own: refuse before any blob moves.
     check_publisher_pinned(&state.engine.node_trust_store, &verified.manifest).map_err(refuse)?;
+    check_manifest_standing(&state.engine.node_trust_store, &verified.manifest).map_err(refuse)?;
     let response = export_response(&verified.manifest);
     validate_export_response(&response, &bundle_name)
         .map_err(|error| refuse(PullRefusal::BlobMismatch(format!("{error:#}"))))?;

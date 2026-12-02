@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-24T20:26:06Z:46c306179ca0f818742f59775b3093dafc8d89989690c18810c3b944db52d27e:eNypN8dBOCnH/LjBcJV4X9L/OjZgF+ssxHzJ22d4cWcTAX8XLWFvnV1/I+RDdQDYDtL+FKGbqmHFMB/A7OveBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:43:21Z:c356a025de99876788b57d249286b1858ecc0828cd3f0223861e08dab7482e4b:6mZTlrEGWOjrDFcI/pEUHXHnzgEm277znBBg3o35CErq0BhSp+cdC6GES0Lhn9hJYeQz2paKbXNFuZFtR3f0DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: remote.delegation-revoke
+class: owner_filtered
+issues_authority: true
 required_caps: ["ryeos.execute.service.remote/delegation-revoke"]
 schema:
   remote: string?

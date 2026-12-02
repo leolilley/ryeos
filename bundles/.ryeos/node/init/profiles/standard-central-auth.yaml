@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T08:21:50Z:3cbc0809660bf909387f5078182e5fa419dad262bf935eb83b94c3a2fec67c1c:3ABwnWwJWsHjl13zYacLqLN/BoUN/GMQo+bggm1cGWxvCTWeRABiCZv8ColreijydEyUf7VgHZuM1Jr2X8/pCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-02T02:33:13Z:e53ebbb7682314466b0abd9096fffa78e2b735a171ab5cbfe2c9072dbc3aa083:s+zjTOjZ0TX+Lq7rGobS5Dl5YJVpGOBeiJEeDIyMtmwvmgpHPURr6VHQoH9b1Z+NuW6NDjHeVFIaunAgRXBGDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Optional application authentication above the standard set.
 schema: 1
 exact_bundles:
@@ -321,7 +321,7 @@ policies:
     admission_token_ttl_secs: null
     allow_loopback_http: true
   membership:
-    schema: 1
+    schema: 2
     classes: {}
   client_address:
     schema: 1
@@ -658,7 +658,6 @@ policies:
       - target: service:ui/ryeos-ui/schedules/list
       - target: service:ui/ryeos-ui/thread/inspect
       - target: service:ui/ryeos-ui/thread/tree
-      - target: service:ui/ryeos-ui/threads/list
       - target: service:ui/ryeos-ui/timeline/raw
       - target: service:ui/ryeos-ui/timeline/thread
       - target: service:ui/ryeos-ui/work/approval-history

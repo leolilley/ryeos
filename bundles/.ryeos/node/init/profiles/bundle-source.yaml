@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T08:21:50Z:c28eb23c5020beb6ffadca45fe6932b4bca12c389b7e528ab1836603ca13c153:2luQNuDRIAVi7aNQS6APU6YlH9BjiCCBUX4/vK92a0InH7zz+zRT0pXt8SyBbloIASkVKKrHzVadmIAilOnPCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-02T02:33:13Z:68cb6f0c8824d006b8142240545316efa58671afe6b72763d3fec17f3b283c69:6XF5fyiIrXVsxEgxGQJEf1Ls8PFvmu3IIE7PIB+GilHP0b8hMt24XSfecLN7iLNtqBPhUS3waJ+Yk+bZfKDWCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - bundle-source
@@ -292,7 +292,7 @@ policies:
     admission_token_ttl_secs: null
     allow_loopback_http: true
   membership:
-    schema: 1
+    schema: 2
     classes: {}
   client_address:
     schema: 1
@@ -648,7 +648,6 @@ policies:
       - target: service:ui/ryeos-ui/schedules/list
       - target: service:ui/ryeos-ui/thread/inspect
       - target: service:ui/ryeos-ui/thread/tree
-      - target: service:ui/ryeos-ui/threads/list
       - target: service:ui/ryeos-ui/timeline/raw
       - target: service:ui/ryeos-ui/timeline/thread
       - target: service:ui/ryeos-ui/work/approval-history

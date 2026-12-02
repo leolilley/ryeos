@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T08:21:50Z:2ca358be043df13ecd6417b34d65fcc8411668bcdd3dc466b0356d5d96ca682b:vPHfvs6xYOeZPlkOnlY2DfgVPC9V9gqtSzwOoxvwir43DPONPB8/5nZn1s8HtR+e23+a8dJ7MSCZOs4jiouKDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-02T02:33:13Z:6b6c7a5070ab1b160c7c073e3543db1df68f561733e7607b987be7497c62af82:xbN8H2e6uV5PI/rkClTa669FZMWgYy1fYTuM+zIHUOHnuPqv3WPpeXjVKjjzhMPVO5gMXys9R6ZARvDPxuMfDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core profile: the substrate alone.
 schema: 1
 exact_bundles:
@@ -286,7 +286,7 @@ policies:
     admission_token_ttl_secs: null
     allow_loopback_http: true
   membership:
-    schema: 1
+    schema: 2
     classes: {}
   client_address:
     schema: 1
@@ -633,7 +633,6 @@ policies:
       - target: service:ui/ryeos-ui/schedules/list
       - target: service:ui/ryeos-ui/thread/inspect
       - target: service:ui/ryeos-ui/thread/tree
-      - target: service:ui/ryeos-ui/threads/list
       - target: service:ui/ryeos-ui/timeline/raw
       - target: service:ui/ryeos-ui/timeline/thread
       - target: service:ui/ryeos-ui/work/approval-history
