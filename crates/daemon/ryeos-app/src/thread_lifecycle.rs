@@ -6457,8 +6457,11 @@ impl ThreadLifecycleService {
         if filter.exclude_kinds.contains(&item.kind) {
             return false;
         }
-        if let Some(project_root) = &filter.project_root
-            && item.project_root.as_deref().map(Path::new) != Some(project_root.as_path())
+        if let Some(project_roots) = &filter.project_roots
+            && !item
+                .project_root
+                .as_deref()
+                .is_some_and(|root| project_roots.iter().any(|scope| Path::new(root) == scope))
         {
             return false;
         }
@@ -7008,7 +7011,7 @@ impl ThreadLifecycleService {
         sort: ryeos_state::queries::ThreadSort,
     ) -> Result<Vec<ThreadListView>> {
         let mut items = self.state_store.list_threads_query(limit, filter, sort)?;
-        if filter.active_only || filter.project_root.is_some() {
+        if filter.active_only || filter.project_roots.is_some() {
             let crate::state_store::FollowParentListSnapshot { waiters, parents } =
                 self.state_store.follow_parent_list_snapshot()?;
             let mut enrichment_ids = items

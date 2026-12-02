@@ -270,6 +270,28 @@ impl ThreadReader {
         }
     }
 
+    /// The key this reader reads as, `fp:<hex>`.
+    pub fn key(&self) -> &str {
+        &self.key
+    }
+
+    /// The project the reader's seat sealed at mint; `Projectless` for a
+    /// signed key.
+    pub fn seat_project(&self) -> &SeatProjectState {
+        &self.seat_project
+    }
+
+    /// Everything this reader's judgement depends on, as canonical text, so a
+    /// cursor or revision can be bound to the reader it was issued to.
+    pub fn judgement_text(&self) -> String {
+        serde_json::json!({
+            "key": self.key,
+            "seat_project": self.seat_project,
+            "project_authored_source": self.project_authored_source,
+        })
+        .to_string()
+    }
+
     /// Whether this reader may read `subject`, judged against `trust` (the
     /// node registry store) now.
     pub fn admits(&self, trust: &TrustStore, subject: &AuthoritativeThreadSubject) -> bool {

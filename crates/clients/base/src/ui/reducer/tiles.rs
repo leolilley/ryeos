@@ -1808,7 +1808,7 @@ mod tests {
                         "invoke": { "plane": "ui", "facet": "input.route", "merge": { "thread": "{record.thread_id}" } }
                     }],
                     "sections": [
-                        { "title": "Threads", "source_channel": "threads", "collection": "threads", "projection": { "primary": "thread_id" }, "activate": "aim-input" },
+                        { "title": "Threads", "source_channel": "threads", "collection": "rows", "projection": { "primary": "thread_id" }, "activate": "aim-input" },
                         { "title": "Bundles", "source_channel": "bundles", "collection": "bundles", "projection": { "primary": "name" } }
                     ]
                 }
@@ -1823,7 +1823,7 @@ mod tests {
         core.data.sources.insert(
             crate::ui::source_key::RyeOsSourceInstanceKey::named(instance_key.clone(), "threads")
                 .encode(),
-            serde_json::json!({ "threads": [ { "thread_id": "T-ab" }, { "thread_id": "T-cd" } ]}),
+            serde_json::json!({ "schema": "ryeos.read.threads.list/v1", "coverage": { "state": "observed", "reason": "projection_locator_not_exhaustive" }, "rows": [ { "thread_id": "T-ab" }, { "thread_id": "T-cd" } ]}),
         );
         core.data.sources.insert(
             crate::ui::source_key::RyeOsSourceInstanceKey::named(instance_key, "bundles").encode(),
@@ -1908,7 +1908,7 @@ mod tests {
                         "bundles": { "ref": "service:bundle/list" }
                     },
                     "sections": [
-                        { "title": "Threads", "source_channel": "threads", "collection": "threads", "projection": { "primary": "thread_id" } },
+                        { "title": "Threads", "source_channel": "threads", "collection": "rows", "projection": { "primary": "thread_id" } },
                         { "title": "Bundles", "source_channel": "bundles", "collection": "bundles", "projection": { "primary": "name" } }
                     ]
                 }
@@ -1923,7 +1923,7 @@ mod tests {
         core.data.sources.insert(
             crate::ui::source_key::RyeOsSourceInstanceKey::named(instance_key.clone(), "threads")
                 .encode(),
-            serde_json::json!({ "threads": [ { "thread_id": "T-ab" }, { "thread_id": "T-cd" } ]}),
+            serde_json::json!({ "schema": "ryeos.read.threads.list/v1", "coverage": { "state": "observed", "reason": "projection_locator_not_exhaustive" }, "rows": [ { "thread_id": "T-ab" }, { "thread_id": "T-cd" } ]}),
         );
         core.data.sources.insert(
             crate::ui::source_key::RyeOsSourceInstanceKey::named(instance_key, "bundles").encode(),
