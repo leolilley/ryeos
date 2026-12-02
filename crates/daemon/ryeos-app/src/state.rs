@@ -240,6 +240,7 @@ impl AppState {
             vault: self.vault.as_ref(),
             provider_env: self.provider_env.as_ref(),
             ceilings: self.vault_ceilings.as_ref(),
+            node_recipients: self,
         }
     }
 

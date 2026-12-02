@@ -2223,6 +2223,22 @@ async fn admit_execution_with_publication(
                 )
                     .into());
             }
+            if let ryeos_app::vault::VaultReadError::PrincipalVaultUnavailable {
+                principal,
+                names,
+            } = &err
+            {
+                return Ok((
+                    StatusCode::FORBIDDEN,
+                    json!({
+                        "error": err.to_string(),
+                        "error_code": ryeos_app::vault::PRINCIPAL_VAULT_UNAVAILABLE,
+                        "names": names,
+                        "principal": principal,
+                    }),
+                )
+                    .into());
+            }
             return Ok((
                 StatusCode::INTERNAL_SERVER_ERROR,
                 json!({
@@ -3420,6 +3436,7 @@ mod tests {
             vault: &vault,
             provider_env: &environment,
             ceilings: &ryeos_app::vault::VaultCeilings::operator_only("fp:alice"),
+            node_recipients: &ryeos_app::vault::TestNodeSecretRecipients::Every,
         };
         let names = vec!["OPENAI_API_KEY".to_owned()];
         // A child acting for another principal under the inherited authority.
@@ -3505,6 +3522,7 @@ mod tests {
                 vault: &vault,
                 provider_env: environment,
                 ceilings: &ryeos_app::vault::VaultCeilings::operator_only("fp:alice"),
+                node_recipients: &ryeos_app::vault::TestNodeSecretRecipients::Every,
             },
             ryeos_app::vault::SecretRecipient { principal },
             &[name.to_owned()],

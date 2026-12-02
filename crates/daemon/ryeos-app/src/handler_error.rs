@@ -166,6 +166,25 @@ pub fn vault_name_handler_error(refusal: &crate::vault::VaultNameRefusal) -> Han
     }
 }
 
+/// The structured response for a delivery refused because the recipient may
+/// not receive the node's own secrets and its principal has no envelope yet:
+/// 403, the stable code, and the names asked for.
+pub fn principal_vault_unavailable_error(error: &crate::vault::VaultReadError) -> HandlerError {
+    let names = match error {
+        crate::vault::VaultReadError::PrincipalVaultUnavailable { names, .. } => names.clone(),
+        _ => Vec::new(),
+    };
+    HandlerError::Structured {
+        code: crate::vault::PRINCIPAL_VAULT_UNAVAILABLE.to_owned(),
+        status: 403,
+        body: serde_json::json!({
+            "code": crate::vault::PRINCIPAL_VAULT_UNAVAILABLE,
+            "error": error.to_string(),
+            "names": names,
+        }),
+    }
+}
+
 /// The structured response for a selection that disagrees with the remote
 /// testimony: 409 because the request is well formed and conflicts with the
 /// testimony the node holds; only a different selection cures it.

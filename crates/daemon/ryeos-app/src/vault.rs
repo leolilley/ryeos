@@ -94,6 +94,21 @@ pub struct SecretRecipient<'a> {
     pub principal: &'a str,
 }
 
+/// Which recipients may receive any of the node's own secrets: the sealed
+/// node store, the provider environment, or a project overlay a launch
+/// admitted. The owner chooses the store, never the names: a recipient this
+/// refuses gets none of them, whatever a name's ceiling lists, and is served
+/// only by its own principal's envelope.
+pub trait NodeSecretRecipients: Send + Sync {
+    /// Whether `principal` (`fp:<hex>`), the key a delivery is made to, may
+    /// receive the node's own secrets.
+    fn may_receive_node_secrets(&self, principal: &str) -> bool;
+}
+
+/// The stable code of a delivery refused because the recipient may not
+/// receive the node's own secrets and its principal has no envelope yet.
+pub const PRINCIPAL_VAULT_UNAVAILABLE: &str = "principal_vault_unavailable";
+
 /// Every secret source one delivery may read. Which one it actually reads is
 /// selected by the admitted environment authority, never by availability.
 #[derive(Clone, Copy)]
@@ -102,6 +117,27 @@ pub struct SecretSources<'a> {
     pub provider_env: &'a ProviderEnvironment,
     /// The per-name ceilings judged on every delivery from the vault.
     pub ceilings: &'a VaultCeilings,
+    /// Who may receive the node's own secrets at all, judged before any
+    /// source or ceiling.
+    pub node_recipients: &'a dyn NodeSecretRecipients,
+}
+
+/// A recipient judgement for tests: `Every` admits every principal (for tests
+/// of what comes after the judgement), `Only` admits exactly the listed ones.
+#[cfg(any(test, feature = "test-support"))]
+pub enum TestNodeSecretRecipients {
+    Every,
+    Only(&'static [&'static str]),
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl NodeSecretRecipients for TestNodeSecretRecipients {
+    fn may_receive_node_secrets(&self, principal: &str) -> bool {
+        match self {
+            Self::Every => true,
+            Self::Only(listed) => listed.contains(&principal),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -405,6 +441,18 @@ pub enum VaultReadError {
     /// authority.
     #[error("{0}")]
     NameRefused(VaultNameRefusal),
+    /// The recipient may not receive the node's own secrets, and its
+    /// principal has no envelope to serve it from yet.
+    #[error(
+        "principal_vault_unavailable: secret(s) [{}] are not delivered to principal `{principal}`: \
+         the node's own secrets go only to the configured operator key or an active operator \
+         signer of this node, and this principal has no envelope of its own yet",
+        names.join(", ")
+    )]
+    PrincipalVaultUnavailable {
+        principal: String,
+        names: Vec<String>,
+    },
     #[error("vault read error: {0}")]
     Internal(#[from] anyhow::Error),
 }
@@ -530,6 +578,12 @@ fn read_authorized_secret_values(
         validate_operator_secret_name(key)?;
         crate::process::validate_spawn_secret_name(key)
             .map_err(|error| anyhow!("vault: invalid declared secret `{key}`: {error:#}"))?;
+    }
+    if !sources.node_recipients.may_receive_node_secrets(principal) {
+        return Err(VaultReadError::PrincipalVaultUnavailable {
+            principal: principal.to_owned(),
+            names: required_secrets.to_vec(),
+        });
     }
     project_authority
         .validate()
@@ -1585,11 +1639,32 @@ impl ReadOnlySealedVault {
     }
 }
 
+/// Read a single named secret from the node store, for one recipient that is
+/// not a launch: the recipient judgement comes first, so a principal that may
+/// not receive the node's own secrets is refused
+/// `principal_vault_unavailable` before anything is read. The caller still
+/// judges the name's ceiling. Returns `Ok(None)` when the name is absent.
+pub fn read_node_secret_for(
+    sources: &SecretSources<'_>,
+    recipient: SecretRecipient<'_>,
+    name: &str,
+) -> std::result::Result<Option<zeroize::Zeroizing<String>>, VaultReadError> {
+    if !sources
+        .node_recipients
+        .may_receive_node_secrets(recipient.principal)
+    {
+        return Err(VaultReadError::PrincipalVaultUnavailable {
+            principal: recipient.principal.to_owned(),
+            names: vec![name.to_owned()],
+        });
+    }
+    Ok(read_named_secret(sources.vault, name)?)
+}
+
 /// Read a single named secret from the vault. Returns `Ok(Some(value))`
-/// when present and `Ok(None)` when absent. Generic launch preparation uses
-/// this only after validating a symbolic requirement against the signed
-/// runtime contract.
-pub fn read_named_secret(
+/// when present and `Ok(None)` when absent. Private to the vault: every
+/// reader outside it goes through a recipient judgement.
+fn read_named_secret(
     vault: &dyn NodeVault,
     name: &str,
 ) -> Result<Option<zeroize::Zeroizing<String>>> {
@@ -1610,6 +1685,7 @@ pub(crate) fn vault_only_sources(vault: &dyn NodeVault) -> SecretSources<'_> {
         vault,
         provider_env: &NO_PROVIDER_ENVIRONMENT,
         ceilings: &OPERATOR_ONLY,
+        node_recipients: &TestNodeSecretRecipients::Every,
     }
 }
 
@@ -1697,6 +1773,76 @@ mod tests {
         assert_eq!(reads(&vault), 1);
     }
 
+    /// Sources whose recipient judgement admits no principal at all.
+    fn refusing_sources(vault: &dyn NodeVault) -> SecretSources<'_> {
+        SecretSources {
+            node_recipients: &TestNodeSecretRecipients::Only(&[]),
+            ..vault_only_sources(vault)
+        }
+    }
+
+    #[test]
+    fn a_recipient_that_may_not_receive_node_secrets_is_refused_by_every_reader_before_any_read() {
+        let vault = fixed_vault(&[("OPENAI_API_KEY", "sk-node-value")]);
+        let sources = refusing_sources(&vault);
+        let declared = names(&["OPENAI_API_KEY"]);
+        let refused = |error: VaultReadError| {
+            let message = error.to_string();
+            assert!(
+                matches!(
+                    &error,
+                    VaultReadError::PrincipalVaultUnavailable { principal, names }
+                        if principal == "op" && names == &declared
+                ),
+                "{message}"
+            );
+            assert!(
+                message.starts_with(PRINCIPAL_VAULT_UNAVAILABLE),
+                "{message}"
+            );
+            assert!(!message.contains("sk-node-value"), "{message}");
+        };
+        // Launch delivery, the dispatch preflight, the presence preview and
+        // the credential re-derivation all share the one reader.
+        refused(
+            authorize_secret_delivery(&sources, OP, &declared, &operator_authority()).unwrap_err(),
+        );
+        refused(
+            check_secret_availability(&sources, OP, &declared, &operator_authority()).unwrap_err(),
+        );
+        refused(
+            report_secret_presence(&sources, OP, &declared, &operator_authority()).unwrap_err(),
+        );
+        refused(
+            read_required_secrets_with_authority(&sources, OP, &declared, &operator_authority())
+                .unwrap_err(),
+        );
+        refused(read_node_secret_for(&sources, OP, "OPENAI_API_KEY").unwrap_err());
+        assert_eq!(reads(&vault), 0, "nothing is read for a refused recipient");
+
+        // The same recipient, admitted, receives the value.
+        let admitted = SecretSources {
+            node_recipients: &TestNodeSecretRecipients::Only(&["op"]),
+            ..vault_only_sources(&vault)
+        };
+        assert_eq!(
+            read_node_secret_for(&admitted, OP, "OPENAI_API_KEY")
+                .unwrap()
+                .as_deref()
+                .map(String::as_str),
+            Some("sk-node-value")
+        );
+    }
+
+    #[test]
+    fn the_output_floor_still_reads_every_node_value_for_a_refused_recipient() {
+        // The floor redacts and delivers nothing, so a member run's output is
+        // still masked against the node store's values.
+        let vault = fixed_vault(&[("OPENAI_API_KEY", "sk-node-value")]);
+        let values = node_held_secret_values(&refusing_sources(&vault)).unwrap();
+        assert!(values.iter().any(|value| value.as_str() == "sk-node-value"));
+    }
+
     #[test]
     fn authorized_delivery_skips_the_store_when_nothing_is_declared() {
         let vault = fixed_vault(&[("OPENAI_API_KEY", "sk-1")]);
@@ -1735,6 +1881,7 @@ mod tests {
             vault: &vault,
             provider_env: &environment,
             ceilings: &ceilings,
+            node_recipients: &TestNodeSecretRecipients::Every,
         };
         let deliver = |principal: &str, name: &str| {
             authorize_secret_delivery(
@@ -1958,6 +2105,7 @@ mod tests {
             vault: &vault,
             provider_env: &environment,
             ceilings: &VaultCeilings::operator_only("op"),
+            node_recipients: &TestNodeSecretRecipients::Every,
         };
         let authority = provider_authority(
             &["OPENAI_API_KEY"],
@@ -1986,6 +2134,7 @@ mod tests {
             vault: &vault,
             provider_env: &environment,
             ceilings: &VaultCeilings::operator_only("op"),
+            node_recipients: &TestNodeSecretRecipients::Every,
         };
         let authority = provider_authority(
             &["A_KEY", "B_KEY"],
@@ -2018,6 +2167,7 @@ mod tests {
             vault: &vault,
             provider_env: &environment,
             ceilings: &VaultCeilings::operator_only("op"),
+            node_recipients: &TestNodeSecretRecipients::Every,
         };
         let narrowed = provider_authority(
             &["ALLOWED", "OTHER"],
@@ -2059,6 +2209,7 @@ mod tests {
             vault: &vault,
             provider_env: &environment,
             ceilings: &VaultCeilings::operator_only("op"),
+            node_recipients: &TestNodeSecretRecipients::Every,
         };
         // The authority admitted for `op` reaches a child launch acting for
         // another principal unchanged; that launch receives nothing.
@@ -2136,6 +2287,7 @@ mod tests {
             vault: &vault,
             provider_env: &environment,
             ceilings: &ceilings,
+            node_recipients: &TestNodeSecretRecipients::Every,
         };
         let sealed = |principal: &str, scopes: &[&str]| {
             sealed_vault_authority(
@@ -2209,6 +2361,7 @@ mod tests {
             vault: &vault,
             provider_env: &environment,
             ceilings: &ceilings,
+            node_recipients: &TestNodeSecretRecipients::Every,
         };
         let delivered = authorize_secret_delivery(
             &sources,
@@ -2251,6 +2404,7 @@ mod tests {
             vault: &vault,
             provider_env: &environment,
             ceilings: &VaultCeilings::operator_only("op"),
+            node_recipients: &TestNodeSecretRecipients::Every,
         };
         let sealed = |scopes: &[&str]| {
             ryeos_state::objects::ExecutionProjectAuthority::projectless(
@@ -2305,6 +2459,7 @@ mod tests {
             vault: &vault,
             provider_env: &environment,
             ceilings: &VaultCeilings::operator_only("op"),
+            node_recipients: &TestNodeSecretRecipients::Every,
         };
         let authority = provider_authority(
             &["EARLY_KEY", "LATER_KEY"],
@@ -2340,6 +2495,7 @@ mod tests {
             vault: &vault,
             provider_env: &environment,
             ceilings: &VaultCeilings::operator_only("op"),
+            node_recipients: &TestNodeSecretRecipients::Every,
         };
         let authority = provider_authority(
             &[name.as_str()],

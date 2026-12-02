@@ -5092,6 +5092,13 @@ fn require_prepared_launch_secret_availability(
                 binding: None,
             }
         }
+        error @ ryeos_app::vault::VaultReadError::PrincipalVaultUnavailable { .. } => {
+            DispatchError::LaunchPolicyForbidden {
+                code: ryeos_app::vault::PRINCIPAL_VAULT_UNAVAILABLE.to_owned(),
+                message: error.to_string(),
+                binding: None,
+            }
+        }
         error @ ryeos_app::vault::VaultReadError::AuthorityViolation(_) => {
             DispatchError::LaunchPreparationFailed {
                 code: "launch_secret_check_failed".to_owned(),

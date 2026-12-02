@@ -210,6 +210,9 @@ pub async fn handle(
         ryeos_app::vault::VaultReadError::NameRefused(refusal) => {
             crate::handler_error::vault_name_handler_error(&refusal)
         }
+        error @ ryeos_app::vault::VaultReadError::PrincipalVaultUnavailable { .. } => {
+            crate::handler_error::principal_vault_unavailable_error(&error)
+        }
         other => HandlerError::Internal(other.to_string()),
     })?;
 

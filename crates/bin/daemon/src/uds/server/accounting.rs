@@ -307,7 +307,8 @@ fn issued_attempt_credential_binding(
         Err(ryeos_app::vault::VaultReadError::MissingSecrets { .. }) => return Ok(None),
         Err(
             error @ (ryeos_app::vault::VaultReadError::AuthorityViolation(_)
-            | ryeos_app::vault::VaultReadError::NameRefused(_)),
+            | ryeos_app::vault::VaultReadError::NameRefused(_)
+            | ryeos_app::vault::VaultReadError::PrincipalVaultUnavailable { .. }),
         ) => {
             return Err(anyhow::Error::new(
                 ryeos_executor::dispatch_error::DispatchError::CapabilityRejected {
@@ -2197,6 +2198,7 @@ mod tests {
             vault: &vault,
             provider_env: environment,
             ceilings: &ryeos_app::vault::VaultCeilings::operator_only("fp:test-operator"),
+            node_recipients: &ryeos_app::vault::TestNodeSecretRecipients::Every,
         };
         let names = vec![WORKFLOW_KEY.to_owned()];
         let child = root

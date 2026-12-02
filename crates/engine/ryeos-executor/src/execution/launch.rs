@@ -6314,6 +6314,15 @@ fn read_launch_secret_env(
                 binding: None,
             }))
         }
+        // A recipient that may not receive the node's own secrets is refused
+        // by its own code, never given an empty value.
+        error @ VaultReadError::PrincipalVaultUnavailable { .. } => {
+            BuildAndLaunchError::LaunchPreparation(Box::new(DispatchError::LaunchPolicyForbidden {
+                code: ryeos_app::vault::PRINCIPAL_VAULT_UNAVAILABLE.to_owned(),
+                message: error.to_string(),
+                binding: None,
+            }))
+        }
         error @ VaultReadError::AuthorityViolation(_) => {
             BuildAndLaunchError::Internal(anyhow::anyhow!("vault read refused: {error}"))
         }

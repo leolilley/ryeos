@@ -101,14 +101,25 @@ pub async fn handle(
                 .vault_ceilings
                 .judge_receive(&credential.secret_name, &ctx.fingerprint, &ctx.scopes)
                 .map_err(|refusal| crate::handler_error::vault_name_handler_error(&refusal))?;
-            ryeos_app::vault::read_named_secret(state.vault.as_ref(), &credential.secret_name)
-                .map_err(|error| HandlerError::Internal(format!("{error:#}")))?
-                .ok_or_else(|| {
-                    HandlerError::BadRequest(format!(
-                        "provider '{}' credential '{}' is not configured",
-                        req.provider_id, credential.secret_name
-                    ))
-                })?
+            ryeos_app::vault::read_node_secret_for(
+                &state.secret_sources(),
+                ryeos_app::vault::SecretRecipient {
+                    principal: &ctx.fingerprint,
+                },
+                &credential.secret_name,
+            )
+            .map_err(|error| match error {
+                error @ ryeos_app::vault::VaultReadError::PrincipalVaultUnavailable { .. } => {
+                    crate::handler_error::principal_vault_unavailable_error(&error)
+                }
+                error => HandlerError::Internal(format!("{error:#}")),
+            })?
+            .ok_or_else(|| {
+                HandlerError::BadRequest(format!(
+                    "provider '{}' credential '{}' is not configured",
+                    req.provider_id, credential.secret_name
+                ))
+            })?
         }),
         None => None,
     };

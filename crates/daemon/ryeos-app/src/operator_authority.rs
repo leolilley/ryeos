@@ -167,6 +167,38 @@ pub fn is_admitted_operator_key(
     )
 }
 
+/// Whether `key` (`fp:<hex>`) may receive the node's own secrets: the
+/// configured operator key, or a key this node's signer registry holds as an
+/// active `Operator`-role signer. A retired or revoked signer is refused, and
+/// so is a key that reaches the operator's principal only by a key link or a
+/// pinned record with no signer entry of its own: a link carries ownership,
+/// not authority. This is narrower than [`is_admitted_operator_key`], which
+/// judges ownership for other purposes.
+pub fn may_receive_node_secrets(
+    app_root: &std::path::Path,
+    trust_store: &ryeos_engine::trust::TrustStore,
+    key: &str,
+) -> bool {
+    if ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(app_root)
+        .is_ok_and(|operator| operator.is_key(key))
+    {
+        return true;
+    }
+    let Some(bare) = key.strip_prefix("fp:") else {
+        return false;
+    };
+    trust_store.signer(bare).is_some_and(|record| {
+        record.role == ryeos_engine::trust::SignerRole::Operator
+            && record.status == ryeos_engine::trust::SignerStatus::Active
+    })
+}
+
+impl crate::vault::NodeSecretRecipients for AppState {
+    fn may_receive_node_secrets(&self, principal: &str) -> bool {
+        may_receive_node_secrets(&self.config.app_root, &self.engine.trust_store, principal)
+    }
+}
+
 /// Require the app root's exact local configured operator.
 pub fn require_local_configured_operator(
     state: &AppState,

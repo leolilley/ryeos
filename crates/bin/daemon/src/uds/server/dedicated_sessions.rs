@@ -657,6 +657,12 @@ fn deliver_session_secrets(
         ryeos_app::vault::VaultReadError::NameRefused(refusal) => {
             anyhow!("{refused_code}: {} ({})", refusal, refusal.code())
         }
+        error @ ryeos_app::vault::VaultReadError::PrincipalVaultUnavailable { .. } => {
+            anyhow!(
+                "{refused_code}: {error} ({})",
+                ryeos_app::vault::PRINCIPAL_VAULT_UNAVAILABLE
+            )
+        }
         ryeos_app::vault::VaultReadError::Internal(error) => {
             error.context("session secret delivery failed")
         }

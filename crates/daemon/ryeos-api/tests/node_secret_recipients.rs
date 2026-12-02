@@ -1,0 +1,172 @@
+//! Who may receive the node's own secrets: the configured operator key, or a
+//! key this node's signer registry holds as an active `Operator`-role signer.
+//! A retired or revoked signer is refused, and so is a key that reaches the
+//! operator's principal only by a key link or a pinned record without its own
+//! signer entry: a link carries ownership, not authority. A refused key gets
+//! `principal_vault_unavailable` from every delivery path, never a value.
+
+use ryeos_api::test_support as test_state;
+use ryeos_app::operator_authority::may_receive_node_secrets;
+use ryeos_app::state::AppState;
+use ryeos_engine::trust::{
+    PrincipalEventKind, PrincipalPinEntry, SignerRecord, SignerRole, SignerScope, SignerSpace,
+    SignerStatus, TrustStore,
+};
+
+fn key_id(key: &lillux::crypto::SigningKey) -> String {
+    format!(
+        "fp:{}",
+        lillux::signature::compute_fingerprint(&key.verifying_key())
+    )
+}
+
+fn operator_signing_key(state: &AppState) -> lillux::crypto::SigningKey {
+    ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
+        .unwrap()
+        .signing_key()
+        .clone()
+}
+
+fn rebuild_store(
+    state: &mut AppState,
+    extra: Vec<SignerRecord>,
+    links: Vec<ryeos_engine::trust::KeyLinkEntry>,
+    pins: Vec<PrincipalPinEntry>,
+) {
+    let mut records: Vec<SignerRecord> = state.engine.trust_store.records().cloned().collect();
+    records.extend(extra);
+    let store = TrustStore::from_registry(*state.identity.verifying_key(), records)
+        .unwrap()
+        .with_succession_chain(&[])
+        .with_key_links(links)
+        .with_principal_records(pins);
+    std::sync::Arc::make_mut(&mut state.engine).trust_store = store;
+}
+
+fn signer_record(
+    key: &lillux::crypto::SigningKey,
+    role: SignerRole,
+    status: SignerStatus,
+) -> SignerRecord {
+    let mut record = SignerRecord::new(
+        &key.verifying_key(),
+        "node-secret-test-key",
+        role,
+        SignerScope {
+            spaces: vec![SignerSpace::Bundle],
+            kinds: vec!["*".to_owned()],
+            projects: Vec::new(),
+        },
+        status,
+    );
+    record.event = "e".repeat(64);
+    record
+}
+
+fn judged(state: &AppState, key: &str) -> bool {
+    may_receive_node_secrets(&state.config.app_root, &state.engine.trust_store, key)
+}
+
+#[test]
+fn the_configured_operator_key_and_an_active_operator_signer_receive_node_secrets() {
+    let (_tmp, _owner, mut state) = test_state::build_test_state();
+    let operator = operator_signing_key(&state);
+    assert!(
+        judged(&state, &key_id(&operator)),
+        "the configured operator"
+    );
+
+    let signer = lillux::crypto::SigningKey::from_bytes(&[51u8; 32]);
+    rebuild_store(
+        &mut state,
+        vec![signer_record(
+            &signer,
+            SignerRole::Operator,
+            SignerStatus::Active,
+        )],
+        Vec::new(),
+        Vec::new(),
+    );
+    assert!(
+        judged(&state, &key_id(&signer)),
+        "an active operator signer"
+    );
+}
+
+#[test]
+fn a_retired_or_revoked_operator_signer_and_a_non_operator_signer_are_refused() {
+    let (_tmp, _owner, mut state) = test_state::build_test_state();
+    let signer = lillux::crypto::SigningKey::from_bytes(&[52u8; 32]);
+    for (role, status) in [
+        (SignerRole::Operator, SignerStatus::Retired),
+        (SignerRole::Operator, SignerStatus::Revoked),
+        (SignerRole::Publisher, SignerStatus::Active),
+    ] {
+        rebuild_store(
+            &mut state,
+            vec![signer_record(&signer, role, status)],
+            Vec::new(),
+            Vec::new(),
+        );
+        assert!(!judged(&state, &key_id(&signer)), "{role:?} {status:?}");
+    }
+    assert!(
+        !judged(&state, &format!("fp:{}", "b".repeat(64))),
+        "a key the node does not know"
+    );
+}
+
+#[test]
+fn a_key_linked_or_pinned_into_the_operators_principal_is_refused_node_secrets() {
+    let (_tmp, _owner, mut state) = test_state::build_test_state();
+    let operator = operator_signing_key(&state);
+
+    // A live key link into the operator's owner: ownership, not authority.
+    let linked = lillux::crypto::SigningKey::from_bytes(&[53u8; 32]);
+    rebuild_store(&mut state, Vec::new(), Vec::new(), Vec::new());
+    let owner_principal = state
+        .engine
+        .trust_store
+        .owner_for(&key_id(&operator))
+        .unwrap()
+        .principal;
+    let owner = owner_principal.to_string();
+    let link = ryeos_engine::trust::pin_link_for_tests(
+        &state.config.app_root,
+        state.identity.signing_key(),
+        &operator,
+        &linked,
+        &owner,
+        3_600,
+    )
+    .unwrap();
+    rebuild_store(&mut state, Vec::new(), vec![link], Vec::new());
+    assert!(
+        state
+            .engine
+            .trust_store
+            .speaks_for(&key_id(&linked), &owner_principal),
+        "the linked key does speak for the operator's owner"
+    );
+    assert!(!judged(&state, &key_id(&linked)), "a linked key");
+
+    // A key the operator's pinned record holds active, with no signer entry.
+    let pinned = lillux::crypto::SigningKey::from_bytes(&[54u8; 32]);
+    let record = ryeos_engine::trust::principal_record_for_tests(
+        &operator,
+        &[(PrincipalEventKind::AddKey, &operator, &pinned)],
+    )
+    .verify()
+    .unwrap();
+    let pin = PrincipalPinEntry {
+        principal: record.principal().clone(),
+        pin_id: "pin".to_owned(),
+        record,
+    };
+    rebuild_store(&mut state, Vec::new(), Vec::new(), vec![pin]);
+    assert!(!judged(&state, &key_id(&pinned)), "a pinned-record key");
+    assert!(
+        judged(&state, &key_id(&operator)),
+        "the operator is unchanged"
+    );
+}
