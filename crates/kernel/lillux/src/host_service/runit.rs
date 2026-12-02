@@ -1128,11 +1128,31 @@ mod tests {
 
     #[test]
     fn an_up_the_supervisor_drops_is_issued_again_until_it_is_taken() {
-        // First up: pending, then dropped (down, nothing pending). The
-        // second up is taken.
-        let (outcome, ups) = confirm_with(&[DOWN_PENDING, DOWN_IDLE, RUNNING], &FAST);
-        outcome.unwrap();
-        assert_eq!(ups, 2);
+        // The first up is shown pending, then dropped (down, nothing
+        // pending, and it stays so); the second up is taken.
+        let ups = std::cell::Cell::new(0u32);
+        let reads_after_first_up = std::cell::Cell::new(0u32);
+        confirm_up(
+            &FAST,
+            || {
+                ups.set(ups.get() + 1);
+                Ok(())
+            },
+            || {
+                if ups.get() >= 2 {
+                    return Ok(RUNNING.to_owned());
+                }
+                reads_after_first_up.set(reads_after_first_up.get() + 1);
+                Ok(if reads_after_first_up.get() == 1 {
+                    DOWN_PENDING
+                } else {
+                    DOWN_IDLE
+                }
+                .to_owned())
+            },
+        )
+        .unwrap();
+        assert_eq!(ups.get(), 2);
     }
 
     #[test]
