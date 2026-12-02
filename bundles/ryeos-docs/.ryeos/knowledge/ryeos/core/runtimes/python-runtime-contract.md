@@ -1,8 +1,8 @@
-<!-- ryeos:signed:2026-12-02T03:51:09Z:e7b110f09bedb467031c19495c1fda02ba2461b1e4728c1a5d61fbd353fb4e3f:c5UiLDBwkcidlvzCL/mdEpAMdtcSt0FAsYAKXYCkfo4F5VQU5rRrAG+gwuBUo0onXhn1M0SGJh8Sr9vRHRJCAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-02T07:13:21Z:9bc573b4e5c23ef0db586b926d1a9d1352dec0f1832fd20cfcdc480c7fa1bb27:Mn/Dc+JmjPOjlN/3DLNfVEgo0LKTl6DHVNQzXDFCCGi1PvMeDeSlJkDrVMsj/WleTYaZdYTTy2+7SPO01bvtCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/runtimes
 tags: [runtime, python, contract, tools]
-version: "1.3.0"
+version: "1.4.0"
 description: Python tool subprocess runtime contract — interpreter, working directory, sys.path, environment, and how params/project_path arrive.
 ---
 
@@ -21,8 +21,37 @@ interpreter selection: the invoked Tool, then its wrappers, then the shared
 runtime. Later interpreter declarations do not replace it or resolve a host
 fallback. Other environment contributions retain their existing layering.
 
-Without a Tool/wrapper selection, the shared runtime uses `local_binary`,
-resolved in this order (first match wins):
+Without a Tool/wrapper selection, the shared runtime's own interpreter applies.
+Both core runtimes declare one product slot, `python`, and a `slot`
+interpreter with two arms:
+
+```yaml
+env_config:
+  interpreter:
+    type: slot
+    slot_id: python
+    pinned: {type: realization_member, realization_id: python, relative_path: python/bin/python3.14}
+    host:   {type: local_binary, binary: python, candidates: [python3], var: RYE_PYTHON, ...}
+```
+
+Which arm runs is decided per launch from the node profile's signed
+`runtime_products` section for that runtime and slot, and from nothing else: not
+the request, the environment, the project or a grant. A profile that pins the
+slot with an entry runs the **pinned** arm, the qualified GNU CPython tree
+mounted as `python-gnu`; if the entry has no current acceptance the launch is
+refused and never falls to the host. A profile that states the host line for the
+slot runs the **host** arm, which is exactly the `local_binary` resolution
+below. A profile that states neither refuses the launch. The pinned arm reads
+no environment (`RYE_PYTHON` is ignored). The slot must be declared by the
+runtime itself, and a declared slot with no `slot` interpreter, or the reverse,
+is refused at compile time. Every launch records which arm it took.
+
+The slot's relationship and the qualification policy it is judged under are
+data shipped in the core bundle:
+`config:ryeos/core/products/gnu-python-products` (relationship
+`runtime_to_qualified_runtime`) and `config:ryeos/core/qualification/gnu-python`.
+
+The host arm uses `local_binary`, resolved in this order (first match wins):
 
 1. **Environment override** — if the `RYE_PYTHON` environment variable is
    set, its value is used verbatim as the interpreter.

@@ -23,7 +23,7 @@ from gnu_python_production import produce, run_production, validate_contract
 CONFIG_PATH = ROOT / ".ryeos/config/development/ryeos/gnu-python-production-inputs.yaml"
 TOOL_PATH = ROOT / ".ryeos/tools/ryeos/development/authoring-environment-production/produce-gnu-python.py"
 PRODUCTS_PATH = ROOT / ".ryeos/config/development/ryeos/gnu-python-products.yaml"
-POLICY_PATH = ROOT / "bundles/environment-qualification/.ryeos/config/ryeos/environments/qualification/gnu-python.yaml"
+POLICY_PATH = ROOT / "bundles/core/.ryeos/config/ryeos/core/qualification/gnu-python.yaml"
 CONSUMER_PATH = ROOT / ".ryeos/config/development/ryeos/gnu-python-qualified-runtime.yaml"
 VERIFIER_PATH = ROOT / "bundles/environment-qualification/.ryeos/tools/ryeos/environments/qualification/gnu-python.yaml"
 VERIFIER_BOOTSTRAP_PATH = ROOT / "bundles/environment-qualification/.ryeos/config/development/ryeos/gnu-python-verifier-bootstrap-activation.yaml"
@@ -524,7 +524,7 @@ class GnuPythonProductionTests(unittest.TestCase):
         })
         qualified = relationships["runtime_to_qualified_runtime"]
         self.assertEqual(qualified["qualification"], {
-            "policy_ref": "config:ryeos/environments/qualification/gnu-python",
+            "policy_ref": "config:ryeos/core/qualification/gnu-python",
             "required_claims": ["gnu_python_extension_startup_providers_v1",
                                 "gnu_python_zlib_1_3_2"],
         })

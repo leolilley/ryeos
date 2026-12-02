@@ -886,8 +886,8 @@ mod tests {
         let qualification = workspace.join("bundles/environment-qualification");
         let policy: serde_yaml::Value = serde_yaml::from_slice(
             &fs::read(
-                qualification
-                    .join(".ryeos/config/ryeos/environments/qualification/gnu-python.yaml"),
+                workspace
+                    .join("bundles/core/.ryeos/config/ryeos/core/qualification/gnu-python.yaml"),
             )
             .unwrap(),
         )

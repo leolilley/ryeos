@@ -1171,7 +1171,7 @@ fn verified_calibration_environment(
         &selected.python_runtime,
         "config:development/ryeos/gnu-python-products",
         "runtime",
-        "config:ryeos/environments/qualification/gnu-python",
+        "config:ryeos/core/qualification/gnu-python",
         &loader,
         context,
         state,
@@ -1340,7 +1340,7 @@ fn verified_calibration_environment(
                     Terminal::SubstrateBuild => SUBSTRATE_BUILD_GRAPH_REF,
                     Terminal::SubstrateQualification => SUBSTRATE_QUALIFY_TOOL_REF,
                 },
-                "config:ryeos/environments/qualification/gnu-python",
+                "config:ryeos/core/qualification/gnu-python",
             ),
             Kind::Platform => (
                 &platform,

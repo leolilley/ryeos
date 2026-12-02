@@ -1,5 +1,5 @@
-# ryeos:signed:2026-10-22T23:38:20Z:a7c081c3008f9baa41e034fdcc8e04fe33577f72ca9a4ccc479258951035fdae:b5UmpKwDkPVuP1euuI9lOhWAUoQxiGw9AclQZbEe50l8Ff1ZwAHh7yXSlUBrbvnFhEfS3/5YDsfkbidXTvDyCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
-category: ryeos/environments/qualification
+# ryeos:signed:2026-12-02T07:12:17Z:1f3a154e0e8de8bfb52d043838ae2a57f953654e4cd6d24e2e869b360479194a:blLZXeeE+eW+1LMVcvCpcIm3AFLiI0FTRjeyEGCrvX29mp6w/8L5rFh2RYbwOHEaNR+auMp4EsiCssfg5J7mCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: ryeos/core/qualification
 version: "1.0.0"
 description: Independent policy for the selected GNU CPython runtime
 product_qualification_policy:

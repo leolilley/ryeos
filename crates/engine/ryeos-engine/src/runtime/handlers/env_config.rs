@@ -546,7 +546,8 @@ mod interpreter_resolution_tests {
     use crate::contracts::{LogicalProject, LogicalProjectAbsence};
     use std::fs;
 
-    fn shared_python_descriptors() -> [Value; 2] {
+    /// The shipped Python runtimes exactly as authored.
+    fn shipped_python_descriptors() -> [Value; 2] {
         [
             include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
@@ -558,6 +559,23 @@ mod interpreter_resolution_tests {
             )),
         ]
         .map(|source| serde_yaml::from_str(source).unwrap())
+    }
+
+    /// The shipped Python runtimes reduced to their host arm: the slot
+    /// interpreter is replaced by its `local_binary` host block and the slot
+    /// declaration is dropped. The layering tests below exercise the plain
+    /// interpreter mechanics, which a slot's host arm shares exactly.
+    fn shared_python_descriptors() -> [Value; 2] {
+        shipped_python_descriptors().map(|mut descriptor| {
+            let interpreter = descriptor[KEY]["interpreter"].clone();
+            assert_eq!(interpreter["type"], "slot");
+            descriptor[KEY]["interpreter"] = interpreter["host"].clone();
+            descriptor
+                .as_object_mut()
+                .unwrap()
+                .remove("external_product_slots");
+            descriptor
+        })
     }
 
     fn realization_env(id: &str) -> Value {
@@ -1260,7 +1278,7 @@ mod interpreter_resolution_tests {
     /// interpreter and declare no slot, or both use the slot form.
     #[test]
     fn the_shipped_python_runtimes_declare_their_slot_and_interpret_it() {
-        let [script, function] = shared_python_descriptors();
+        let [script, function] = shipped_python_descriptors();
         let shape = |descriptor: &Value| -> Option<(Value, Value)> {
             let slots = descriptor
                 .get("external_product_slots")

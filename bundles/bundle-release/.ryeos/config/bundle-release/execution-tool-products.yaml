@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-29T03:29:28Z:5ac14d4417fa01586e90519f1a2736dc5a0f0ca6b568ab6ec3795f906c45f653:ue9oixfoew5yRpJEgoH/k+rfNrJUb1i6XPgW1kWWw0pate3vZ9Fea8Zj7HtdUtVPN0KOZmtjtvqc7J8rrihTAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-02T07:12:17Z:05829ad963bb982d753fbbd91b03ac442ca9af21c2dece181575f65a1e65cccd:OLkCsKpJK9dpB9x3HmK4c+OQBSm4Obb6KhGQN47T7zIrWe6QKJgL+im6Z4oPn8f9VrHEje0Kj5wUjt922pflAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: bundle-release
 version: "2.0.0"
 description: Exact qualified execution products admitted independently by release Tools.
@@ -9,7 +9,7 @@ product_relationships:
       producer: &python_producer {canonical_ref: graph:ryeos/development/gnu-python-production, recipe_binding: product_recipe, product_name: runtime, parameters: {}}
       consumer: {canonical_ref: tool:ryeos/bundle-release/portable-build, declaration_id: python}
       required_product: &python_product {shape: tree, storage: large_content, bounds: {maximum_entries: 10000, maximum_depth: 64, maximum_file_bytes: 134217728, maximum_total_bytes: 268435456}}
-      qualification: &python_qualification {policy_ref: config:ryeos/environments/qualification/gnu-python, required_claims: [gnu_python_extension_startup_providers_v1, gnu_python_zlib_1_3_2]}
+      qualification: &python_qualification {policy_ref: config:ryeos/core/qualification/gnu-python, required_claims: [gnu_python_extension_startup_providers_v1, gnu_python_zlib_1_3_2]}
     - name: python_to_native_build_tool
       producer: *python_producer
       consumer: {canonical_ref: tool:ryeos/bundle-release/native-build, declaration_id: python}

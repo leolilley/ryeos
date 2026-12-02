@@ -1,18 +1,36 @@
-# ryeos:signed:2026-11-30T09:22:29Z:6749dc5660e309a18b77d9c97421ee851c867a7b909634fa0b2ffc5c55270049:lzAWFOkrI9bhx+p+E2i1qRgr0o5Ser1tW8perb9XelTUCMmJlNgxdN0Q8A+h80P489LNR9a0JwdbzvPPNl6SAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-02T07:12:17Z:491f357b620e5ab09023d36234864f22f4ea8648100586eb4fb06ad2121b76a1:P8EK3/ttZJ1pctRasz5mhgGYNlONTrC3f9Pw+fYv0j3+MJYtY5HrhC6HG3K8FLqOIZtr+RlRpwt65a65EF7fCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "ryeos/core/runtimes/python"
-version: "1.2.0"
+version: "1.3.0"
 executor_id: "@subprocess"
 execution_protocol: "protocol:ryeos/core/tool_callback"
 description: "Python script runtime - runs Python scripts that manage their own __main__ entry point"
 
+# The interpreter is chosen per launch from the node profile's standing
+# record for slot `python`: the qualified GNU CPython tree when the profile
+# pins it, the host interpreter when the profile states the host line.
+external_product_slots:
+  - id: python
+    relationship_ref: config:ryeos/core/products/gnu-python-products
+    relationship: runtime_to_qualified_runtime
+    kind: tree
+    mount_root: execution_runtime
+    mount: python-gnu
+
 env_config:
   interpreter:
-    type: local_binary
-    binary: python
-    candidates: [python3]
-    search_paths: []
-    var: RYE_PYTHON
-    path_candidates: [python3]
+    type: slot
+    slot_id: python
+    pinned:
+      type: realization_member
+      realization_id: python
+      relative_path: python/bin/python3.14
+    host:
+      type: local_binary
+      binary: python
+      candidates: [python3]
+      search_paths: []
+      var: RYE_PYTHON
+      path_candidates: [python3]
   env:
     PYTHONDONTWRITEBYTECODE: "1"
     PYTHONUNBUFFERED: "1"

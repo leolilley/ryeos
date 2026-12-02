@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-29T11:09:42Z:d49d47a17062ad1ce40371e72a77483f820434cb8198c82d332df0665903f473:E6nZ7eDEPa5pMXqcZXLRseNYjHSnILux5AyFSPc9pwUfXgzKaRoGAlx0kI8SZ0563KdR76IU4BbmXvBvHa4rDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-02T07:12:17Z:4611b6b17fc4ae0340aaec2c9d90a884c528ee714c4f2666303639c4df4bc3aa:hEbaiR8cpPvV4A5GX2AIgrBfhHlqRf2H0cxK0GxIsI4vv6AX1vYD1iuJQt5lY9X+UZEYzJTI7ynuudKVpcU+Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: development/ryeos
 version: "1.0.0"
 description: Named retained GNU CPython runtime, notices and canonical ELF inventory
@@ -121,5 +121,5 @@ product_relationships:
           maximum_file_bytes: 134217728
           maximum_total_bytes: 268435456
       qualification:
-        policy_ref: config:ryeos/environments/qualification/gnu-python
+        policy_ref: config:ryeos/core/qualification/gnu-python
         required_claims: [gnu_python_extension_startup_providers_v1, gnu_python_zlib_1_3_2]

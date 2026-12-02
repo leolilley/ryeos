@@ -803,6 +803,7 @@ pub fn accept_testimony_under_profile(
             qualification: &entry.qualification_policy_digest,
         }),
     )?;
+    require_policy_attesters_equal_entry(&policies.acceptance, entry)?;
     tracing::info!(
         deliverer,
         attester = %entry.attester.principal,
@@ -889,6 +890,21 @@ fn profile_entry_matches(
         && entry.product.qualification_hash == body.qualification_attestation_hash
         && entry.acceptance_policy_ref == body.acceptance_policy_ref
         && entry.qualification_policy_ref == evidence.policy_source.canonical_ref
+}
+
+/// The entry is the one pin of the attester. An acceptance policy that also
+/// lists attesters must list exactly the entry's attester and origin site;
+/// any difference is a typed policy refusal, never a second source of trust.
+fn require_policy_attesters_equal_entry(
+    policy: &ryeos_state::external_content::products::qualification_testimony::RemoteQualificationAcceptancePolicy,
+    entry: &RuntimeProductEntry,
+) -> anyhow::Result<()> {
+    if policy.trusted_attesters.is_empty() || policy.trusted_attesters == [entry.attester.clone()] {
+        return Ok(());
+    }
+    Err(QualificationRefused::policy_denied(
+        "remote qualification acceptance policy lists attesters that differ from the node runtime_products entry's attester",
+    ))
 }
 
 /// The entry was chosen from the unverified body; the verified testimony must
@@ -3079,6 +3095,52 @@ mod tests {
                 profile_policy(entries),
             )]),
         );
+    }
+
+    #[test]
+    fn a_policy_listing_attesters_must_list_exactly_the_entrys_attester() {
+        use ryeos_state::external_content::products::qualification_testimony::{
+            RemoteQualificationAcceptancePolicy, RemoteQualificationTrustedAttester,
+        };
+        let (_f, entry) = profile_fixture();
+        let mut policy = RemoteQualificationAcceptancePolicy {
+            schema: ryeos_state::external_content::products::qualification_testimony::REMOTE_QUALIFICATION_ACCEPTANCE_POLICY_SCHEMA.into(),
+            qualification_policy_ref: entry.qualification_policy_ref.clone(),
+            trusted_attesters: Vec::new(),
+            required_claims: Vec::new(),
+            allowed_claims: Vec::new(),
+            accepted_verifier_definition_digests: Vec::new(),
+            accepted_verifier_artifact_digests: Vec::new(),
+            accepted_origin_holdings: Vec::new(),
+            allowed_lanes: Vec::new(),
+            max_testimony_age_seconds: 1,
+            max_clock_skew_seconds: 0,
+        };
+        // A policy that carries no attester leaves the entry as the only pin.
+        require_policy_attesters_equal_entry(&policy, &entry).unwrap();
+        policy.trusted_attesters = vec![entry.attester.clone()];
+        require_policy_attesters_equal_entry(&policy, &entry).unwrap();
+        let other = RemoteQualificationTrustedAttester {
+            principal: format!("fp:{}", "0".repeat(64)),
+            origin_site_id: entry.attester.origin_site_id.clone(),
+        };
+        for differing in [
+            vec![other.clone()],
+            vec![entry.attester.clone(), other.clone()],
+            vec![RemoteQualificationTrustedAttester {
+                principal: entry.attester.principal.clone(),
+                origin_site_id: "elsewhere".into(),
+            }],
+        ] {
+            policy.trusted_attesters = differing;
+            let error = require_policy_attesters_equal_entry(&policy, &entry).unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .contains("differ from the node runtime_products entry's attester"),
+                "{error}"
+            );
+        }
     }
 
     #[test]
