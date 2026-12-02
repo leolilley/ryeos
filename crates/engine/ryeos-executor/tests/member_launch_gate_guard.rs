@@ -350,10 +350,7 @@ fn repo_root() -> PathBuf {
 /// Remove every module gated on a `cfg(...)` naming `test`, and comment lines.
 fn production_source(source: &str) -> String {
     let mut text = source.to_owned();
-    loop {
-        let Some(start) = find_test_module(&text) else {
-            break;
-        };
+    while let Some(start) = find_test_module(&text) {
         let Some(open) = text[start..].find('{').map(|offset| start + offset) else {
             break;
         };

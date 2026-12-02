@@ -29,7 +29,6 @@ const CLAIM_MAX_AGE_SECS: u64 = 300;
 const ADMISSION_CLAIM_PROTOCOL_VERSION: u32 = 3;
 // Admission token format this node reads. Any other version is refused as
 // stale, because the class of a token's grant is part of the stored format.
-pub(crate) use ryeos_node_runtime::admission_token::retained_membership_class;
 use ryeos_node_runtime::admission_token::{ADMISSION_TOKEN_FORMAT_VERSION, admission_tokens_dir};
 
 #[derive(serde::Deserialize)]
