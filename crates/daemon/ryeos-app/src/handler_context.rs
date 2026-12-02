@@ -247,6 +247,11 @@ pub struct HandlerContext {
     /// is never request input, and it carries no signed key.
     #[serde(skip)]
     minted_session_grant: Option<MintedSessionGrant>,
+    /// The bounds the invoked service's signed item declares for its handler.
+    /// Set only by the executor from the verified item; never request input
+    /// and never serialized.
+    #[serde(skip)]
+    service_limits: crate::service_registry::ServiceLimits,
     /// The thread reader of the browser seat whose compiled binding made this
     /// call, set by that dispatch alone. A core thread read judges the seat
     /// through it instead of its bare key. It is never serialized, never
@@ -284,6 +289,7 @@ impl HandlerContext {
             original_execution_budget: None,
             task_scope: None,
             minted_session_grant: None,
+            service_limits: crate::service_registry::ServiceLimits::default(),
             seat_reader: None,
         }
     }
@@ -312,6 +318,7 @@ impl HandlerContext {
             original_execution_budget: None,
             task_scope: None,
             minted_session_grant: None,
+            service_limits: crate::service_registry::ServiceLimits::default(),
             seat_reader: None,
         }
     }
@@ -341,6 +348,7 @@ impl HandlerContext {
             original_execution_budget: None,
             task_scope: None,
             minted_session_grant: None,
+            service_limits: crate::service_registry::ServiceLimits::default(),
             seat_reader: None,
         }
     }
@@ -371,6 +379,7 @@ impl HandlerContext {
             original_execution_budget: None,
             task_scope: None,
             minted_session_grant: None,
+            service_limits: crate::service_registry::ServiceLimits::default(),
             seat_reader: None,
         }
     }
@@ -514,6 +523,20 @@ impl HandlerContext {
 
     pub fn task_scope(&self) -> Option<&HandlerTaskScope> {
         self.task_scope.as_ref()
+    }
+
+    /// Install the bounds the invoked service's signed item declares.
+    pub fn with_service_limits(mut self, limits: crate::service_registry::ServiceLimits) -> Self {
+        self.service_limits = limits;
+        self
+    }
+
+    /// The named bound the invoked service's signed item declares. A handler
+    /// that needs a bound its item does not declare cannot run.
+    pub fn service_limit(&self, name: &str) -> Result<u64, HandlerError> {
+        self.service_limits.get(name).ok_or_else(|| {
+            HandlerError::Internal(format!("the service definition declares no `{name}` limit"))
+        })
     }
 
     pub fn recorded_service_root_id(&self) -> Option<&str> {
@@ -835,6 +858,9 @@ impl HandlerContext {
         // A nested execution receives its own lifecycle root. The parent
         // service's append authority must never cross that boundary.
         narrowed.recorded_service_root_id = None;
+        // The bounds belong to the service that was invoked, not to whatever
+        // the nested execution runs.
+        narrowed.service_limits = crate::service_registry::ServiceLimits::default();
         // A seat reader belongs to the one call its seat made.
         narrowed.seat_reader = None;
         // A nested execution's own service calls are bound by the executor
