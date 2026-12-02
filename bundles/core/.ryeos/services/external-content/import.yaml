@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-24T20:26:05Z:d3b4c19c1eebf2ead84da9dd5790d2c3f4a7643cecc76342e6c804494182e942:uHThI1ARytr72uk7NTb6yWUoGapy3ZDyIcCyf7qBmZQKEsGmxl0KSprfcf9SpSg9aZTEif7cG9dCcj40wVShDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:11Z:b982669809a1ff132489243e66cc75b7de4cbaece8fe518fad7aab461e4453bf:BrLtxeCaUf/xb7hrgbYKew6EVsCUuifnz4lQDfQRELVitvzKuDHpo8SCzgW28vdSrKkpdX8BASem2rJpe9QICw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.import
+class: operator_only
+issues_authority: false
 required_caps: ["ryeos.execute.service.external-content/import"]
 schema:
   source: string

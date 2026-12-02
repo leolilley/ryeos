@@ -11,6 +11,9 @@
 
 use std::path::{Path, PathBuf};
 
+#[path = "../../../../tests/support/rust_source_text.rs"]
+mod rust_source_text;
+
 /// What counts as applying the floor at a serving site.
 const FLOOR_CALLS: &[&str] = &[
     "caller_floor(",
@@ -116,29 +119,6 @@ fn workspace_root() -> PathBuf {
         .to_owned()
 }
 
-/// Where a source file's test module starts: a `#[cfg(test)]` line directly
-/// followed by `mod`, `pub mod` or `pub(crate) mod`.
-fn test_module_start(text: &str) -> Option<usize> {
-    let mut from = 0;
-    while let Some(at) = text[from..].find("\n#[cfg(test)]\n") {
-        let start = from + at;
-        let next = text[start + "\n#[cfg(test)]\n".len()..].trim_start();
-        if next.starts_with("mod ")
-            || next.starts_with("pub mod ")
-            || next.starts_with("pub(crate) mod ")
-            || next.starts_with("pub(super) mod ")
-        {
-            return Some(start);
-        }
-        from = start + 1;
-    }
-    None
-}
-
-fn non_test_text(text: &str) -> &str {
-    test_module_start(text).map_or(text, |end| &text[..end])
-}
-
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     for entry in std::fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();
@@ -186,7 +166,7 @@ fn every_serving_file_applies_the_floor_or_is_named_with_a_reason() {
     for file in &files {
         let name = relative(&root, file);
         let text = std::fs::read_to_string(file).unwrap();
-        let floored = applies_floor(non_test_text(&text));
+        let floored = applies_floor(&rust_source_text::production_text(&name, &text));
         applying += usize::from(floored);
         let listed = SERVES_NOTHING_THE_FLOOR_COULD_MATCH
             .iter()
@@ -258,11 +238,11 @@ fn every_event_framing_function_uses_the_floored_envelope_with_the_callers_floor
     for file in &files {
         let name = relative(&root, file);
         let text = std::fs::read_to_string(file).unwrap();
-        let body = non_test_text(&text);
+        let body = rust_source_text::production_text(&name, &text);
         if !body.contains("envelope_for_persisted") {
             continue;
         }
-        for (line, function) in functions(body) {
+        for (line, function) in functions(&body) {
             // The unfloored builder is private to stream_helpers.rs and is
             // called only by the floored one there.
             let unfloored = function.match_indices("envelope_for_persisted(").count();

@@ -1,9 +1,11 @@
-# ryeos:signed:2026-11-24T20:26:04Z:347d3dfd5af12c7e4c2d975d1517176396b7b915e6f81483b5b444e3f40920fa:TmYcqZBhSbzPYNoSNt03WFlA/BTBPriJioCwXOB10cQbn5qPnSEXkUcv/hGfd5LqwWrdjB4JUZ5D28FGWNQlAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:10Z:fae8f3d1759e56d081171e6d5e737db4d6aff1b794ae0022cd6780b95726c894:fh9P46IhIVJFEnBaLHSWse+QYKImJLlHUbWPz12twrokrSnj9wcKhkbGfztdVa2K/oZjky51y22cOw0t2ZZiBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: catalog-remote-publish
 version: "1.0.0"
 description: Transfer an exact publisher CAS closure to a named authenticated bundle-source remote and publish it.
 endpoint: bundle-release.catalog-remote-publish
+class: operator_only
+issues_authority: false
 availability: daemon_only
 required_caps: ["ryeos.execute.service.bundle-release/catalog-remote-publish"]
 result_retention: digest_only
