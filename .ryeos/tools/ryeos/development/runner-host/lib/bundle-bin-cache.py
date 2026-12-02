@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-01T04:07:01Z:efaf5ca3d02f4e0f122d0e5d098b0511a41eafe4d8b96d7af8dc414822f30d80:Ma3wEf9+izJApXsxWzTqvij6TD0CfmH/w4f1YLFm+0EV8nDEMsqaxPH/QlfxCzD82zlLspyNHJdW6zga+kIIDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-02T09:53:48Z:a1bd8808500ad233227e8169e1e1c03cf48a11352dbd7538e80ca0558c4ceffb:7gFDFiIvSjDVrN+lDDdMTQkYpJr9cnzxbHMwmOidZScwMXoKIMl5M1+KKEDukkw9uI8NwpYkFNJ13U1QuiNzCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI runner helper in the development bundle; lib/ is
 # excluded from Tool resolution, so this is signed source, not an admitted
 # Tool. It grants no RyeOS authority.
@@ -64,7 +64,7 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-SCHEMA = "bundle-bin-v1"
+SCHEMA = "bundle-bin-v2"
 ARTIFACT_PREFIX = "bundle-bins-"
 REFRESH_JOB = "Bundle refresh for tests"
 CI_WORKFLOW = ".github/workflows/ci.yml"
@@ -290,6 +290,46 @@ def command_text(*args: str) -> str:
         return "unavailable"
 
 
+# What a runner image can put into a linked binary. The image's own version is
+# not recorded: GitHub rolls new images out over days, so runners on one run
+# differ by it while nothing a build reads has changed. Instead the context
+# names the C toolchain (the compiler that builds the vendored C sources and
+# links, the binutils linker and assembler, clang when present), glibc, the
+# versions of the system packages this job installed (the record apt-install.sh
+# leaves, so a build script's pkg-config finds nothing unnamed), and the
+# environment a build script reads.
+APT_RECORD = "apt-install-packages"
+BUILD_SCRIPT_ENV = ("CC", "CXX", "AR", "CFLAGS", "CXXFLAGS", "LDFLAGS", "PKG_CONFIG_PATH", "CARGO_BUILD_TARGET")
+
+
+def first_line(text: str) -> str:
+    return text.splitlines()[0] if text else ""
+
+
+def installed_packages(environ: dict[str, str]) -> list[str]:
+    """The packages apt-install.sh installed in this job, from its record."""
+    temp = environ.get("RUNNER_TEMP", "")
+    if not temp:
+        return []
+    record = Path(temp) / APT_RECORD
+    # Mark the record read: apt-install.sh refuses any later install in this
+    # job, which would otherwise leave the recorded key short.
+    (Path(temp) / f"{APT_RECORD}.taken").touch()
+    try:
+        lines = record.read_text().split()
+    except FileNotFoundError:
+        return []
+    return sorted(set(lines))
+
+
+def package_versions(packages: list[str]) -> list[str]:
+    out = []
+    for name in packages:
+        version = command_text("dpkg-query", "-W", "-f", "${Version}", name)
+        out.append(f"{name}={version or 'absent'}")
+    return out
+
+
 def base_context(bundle_set: str, profile: str, triple: str, environ: dict[str, str]) -> dict:
     return {
         "schema": SCHEMA,
@@ -301,8 +341,12 @@ def base_context(bundle_set: str, profile: str, triple: str, environ: dict[str, 
         "rustflags": environ.get("RUSTFLAGS", ""),
         "encoded_rustflags": environ.get("CARGO_ENCODED_RUSTFLAGS", ""),
         "image_os": environ.get("ImageOS", ""),
-        "image_version": environ.get("ImageVersion", ""),
-        "libc": command_text("ldd", "--version").splitlines()[0],
+        "libc": first_line(command_text("ldd", "--version")),
+        "cc": first_line(command_text("cc", "--version")),
+        "ld": first_line(command_text("ld", "--version")),
+        "clang": first_line(command_text("clang", "--version")),
+        "link_packages": package_versions(installed_packages(environ)),
+        "build_script_env": {name: environ.get(name, "") for name in BUILD_SCRIPT_ENV},
     }
 
 
