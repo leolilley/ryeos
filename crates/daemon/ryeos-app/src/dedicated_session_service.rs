@@ -3302,7 +3302,16 @@ pub const WORKER_CLEANUP_UNPROVED: &str = "worker_cleanup_unproved";
 
 /// The typed refusal of terminating a session whose worker cannot be proved
 /// gone. It names the session, the worker and the proof the host could not
-/// make, and a refusal of this kind has written nothing.
+/// make. Three paths return it, and they write different things:
+/// - a worker an earlier boot already fenced `dead` with its cleanup
+///   `unproved`, whose identity cannot be read from this host, is refused
+///   before anything is written;
+/// - an unattached session whose credential profile is still locked is
+///   refused before anything is written, naming the lock owner;
+/// - a worker that was still recorded live could not be stopped and proved
+///   gone: this is a recovery step, so before it refuses it has recorded the
+///   outcome reservation and the worker row's `unproved` fence, which is the
+///   durable fact that this worker's cleanup is unproved.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error(
     "worker_cleanup_unproved: the worker `{worker_instance_id}` of this `{session_state}` session is not proved gone ({missing_proof}); its credential profile and workspace stay held"
@@ -6761,7 +6770,14 @@ pub async fn terminate_session_with_bounded_outcome(
             .credential_profile(&session.credential_profile_id)?
             .ok_or_else(|| anyhow!("dedicated session credential profile disappeared"))?;
         if profile.lock_owner.is_some() {
-            bail!("worker cleanup is unproved; the credential profile remains fenced");
+            return Err(anyhow::Error::new(WorkerCleanupUnproved {
+                session_state: session.state.clone(),
+                worker_instance_id: profile.lock_owner.clone().unwrap_or_default(),
+                missing_proof: format!(
+                    "no worker was ever recorded for this session, and the credential profile's lock owner `{}` has not released it",
+                    profile.lock_owner.as_deref().unwrap_or_default()
+                ),
+            }));
         }
         if let Some(outcome) = bounded_outcome.as_ref() {
             state
