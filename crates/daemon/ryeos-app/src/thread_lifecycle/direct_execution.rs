@@ -2630,7 +2630,7 @@ pub(crate) struct ComparablePlan {
 }
 
 impl ComparablePlan {
-    fn of(plan_value: &Value) -> Result<Self> {
+    pub(crate) fn of(plan_value: &Value) -> Result<Self> {
         Ok(Self {
             hash: plan_hash_ignoring_run_bound(plan_value)?,
             value: plan_ignoring_run_bound(plan_value),

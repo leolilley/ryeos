@@ -1046,22 +1046,15 @@ fn prove_unguarded(
         // now, both with process timeouts left out: field paths only, never
         // a value. A managed verifier, or a capsule that retained no direct
         // plan, has none to compare.
-        let differing_plan_paths = match (
-            current_verifier.comparable_plan.as_ref(),
-            &capsule.execution_closure,
-        ) {
-            (
-                Some(current_plan),
-                ryeos_state::objects::AdmittedExecutionClosure::DirectItemExecutor {
-                    execution_plan,
-                    ..
-                },
-            ) => crate::thread_lifecycle::differing_plan_paths(
-                &crate::thread_lifecycle::plan_ignoring_run_bound(execution_plan),
-                &current_plan.value,
-            ),
-            _ => Vec::new(),
+        let retained_plan = match &capsule.execution_closure {
+            ryeos_state::objects::AdmittedExecutionClosure::DirectItemExecutor {
+                execution_plan,
+                ..
+            } => Some(execution_plan),
+            _ => None,
         };
+        let differing_plan_paths =
+            launch_plan_differences(retained_plan, current_verifier.comparable_plan.as_ref());
         // The verifier that ran no longer matches what is re-derived now: a
         // typed, caller-visible refusal (409), never a server fault, whose
         // details list the plan paths that differ.
@@ -5954,6 +5947,23 @@ fn require_canonical_hash(label: &str, value: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The plan fields at which a verifier's retained launch plan and its current
+/// re-derivation differ, both with process timeouts left out: JSON pointers,
+/// never values. Empty for a managed verifier or a capsule that retained no
+/// direct plan.
+fn launch_plan_differences(
+    retained_plan: Option<&serde_json::Value>,
+    current_plan: Option<&crate::thread_lifecycle::ComparablePlan>,
+) -> Vec<String> {
+    match (retained_plan, current_plan) {
+        (Some(retained), Some(current)) => crate::thread_lifecycle::differing_plan_paths(
+            &crate::thread_lifecycle::plan_ignoring_run_bound(retained),
+            &current.value,
+        ),
+        _ => Vec::new(),
+    }
+}
+
 fn require_bounded_name(label: &str, value: &str) -> anyhow::Result<()> {
     if value.is_empty()
         || value.len() > 128
@@ -6022,6 +6032,26 @@ mod tests {
             "execution_plan_hash, runtime_identity"
         );
         assert!(super::differing_artifact_fields(&first, &first).is_empty());
+    }
+
+    #[test]
+    fn a_stale_plan_lists_the_differing_paths_ignoring_the_launch_timeout_and_no_value() {
+        let retained = serde_json::json!({"nodes":[{"spec":{
+            "timeout_secs":30,"cwd":"/work","env":{"API_TOKEN":"hunter2"}}}]});
+        let rederived = serde_json::json!({"nodes":[{"spec":{
+            "timeout_secs":900,"cwd":"/work","env":{"API_TOKEN":"correct-horse"}}}]});
+        let current = crate::thread_lifecycle::ComparablePlan::of(&rederived).unwrap();
+        let paths = super::launch_plan_differences(Some(&retained), Some(&current));
+        assert_eq!(paths, vec!["/nodes/0/spec/env/API_TOKEN"]);
+        let refusal = super::QualificationRefused::stale_with_plan_paths("stale", paths.clone());
+        let typed = super::QualificationRefused::find(&refusal).expect("typed refusal");
+        assert_eq!(typed.code(), super::QualificationRefused::STALE_CODE);
+        let details = typed.details().expect("details").to_string();
+        assert!(details.contains("/nodes/0/spec/env/API_TOKEN"));
+        assert!(!details.contains("hunter2") && !details.contains("correct-horse"));
+
+        assert!(super::launch_plan_differences(None, Some(&current)).is_empty());
+        assert!(super::launch_plan_differences(Some(&retained), None).is_empty());
     }
     use super::*;
     use std::collections::BTreeMap;
