@@ -974,7 +974,7 @@ async fn read_report(path: &Path) -> Result<Value> {
 async fn a_live_session_runs_on_the_operators_registered_checkout() -> Result<()> {
     let mut node = start_node(None).await?;
     let Some(chain_root_id) =
-        running_session(&mut node, "L-live-runs-000000000000000000001").await?
+        running_session(&mut node, "L-553ed8c1ed0997531849546cca4f4ffb").await?
     else {
         return Ok(());
     };
@@ -1015,7 +1015,7 @@ async fn an_unregistered_or_foreign_checkout_is_refused_before_any_effect() -> R
         &other,
         EXECUTION_REF,
         &foreign,
-        "L-foreign-000000000000000000000001",
+        "L-d8752f9bd77d11b50b1b4d098db7b2c6",
         &["live_project_not_registered_to_caller"],
     )
     .await?;
@@ -1030,7 +1030,7 @@ async fn an_unregistered_or_foreign_checkout_is_refused_before_any_effect() -> R
         &other,
         EXECUTION_REF,
         &unregistered_path,
-        "L-unregistered-0000000000000000001",
+        "L-e26c52388d07e28624e17dad544b3f17",
         &["live_project_not_registered_to_caller"],
     )
     .await?;
@@ -1059,7 +1059,7 @@ async fn a_non_operator_key_cannot_open_a_live_session() -> Result<()> {
         &other,
         EXECUTION_REF,
         &own_path,
-        "L-non-operator-0000000000000000001",
+        "L-143d558e9fb26fb63c5e8c672f652663",
         &[
             "live_session_requires_operator",
             "no longer has exact admitted authority",
@@ -1086,7 +1086,7 @@ async fn a_key_without_live_write_cannot_open_a_live_session() -> Result<()> {
         &other,
         EXECUTION_REF,
         &own_path,
-        "L-no-live-write-000000000000000001",
+        "L-0e2f6009ce03661f5c3c37fc61c41b6b",
         &[
             ryeos_app::execution_policy::LIVE_PROJECT_WRITE_CAPABILITY,
             "live_session_requires_live_write",
@@ -1101,7 +1101,8 @@ async fn a_key_without_live_write_cannot_open_a_live_session() -> Result<()> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_second_live_writer_on_the_checkout_is_refused() -> Result<()> {
     let mut node = start_node(None).await?;
-    let Some(first) = running_session(&mut node, "L-second-first-000000000000000001").await? else {
+    let Some(first) = running_session(&mut node, "L-7676a9348c736c289b276e5682f3f324").await?
+    else {
         return Ok(());
     };
     let operator = node.operator.clone();
@@ -1111,7 +1112,7 @@ async fn a_second_live_writer_on_the_checkout_is_refused() -> Result<()> {
         &operator,
         EXECUTION_REF,
         &checkout,
-        "L-second-second-00000000000000001",
+        "L-1628c5a461832c891798ac0bcdafe44f",
         &[HELD],
     )
     .await?;
@@ -1123,7 +1124,8 @@ async fn a_second_live_writer_on_the_checkout_is_refused() -> Result<()> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_live_execute_against_a_session_held_checkout_is_refused_typed() -> Result<()> {
     let mut node = start_node(None).await?;
-    let Some(session) = running_session(&mut node, "L-execute-held-0000000000000001").await? else {
+    let Some(session) = running_session(&mut node, "L-68e605affe2df433ea8a1fc701f321b8").await?
+    else {
         return Ok(());
     };
     // A live read-write /execute of a managed item takes the checkout shared
@@ -1154,7 +1156,7 @@ async fn a_live_execute_against_a_session_held_checkout_is_refused_typed() -> Re
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn apply_waits_on_a_held_checkout_typed() -> Result<()> {
     let mut node = start_node(None).await?;
-    let Some(session) = running_session(&mut node, "L-apply-held-00000000000000000001").await?
+    let Some(session) = running_session(&mut node, "L-2bc56c309ef425208f5870c44c378547").await?
     else {
         return Ok(());
     };
@@ -1196,7 +1198,8 @@ async fn apply_waits_on_a_held_checkout_typed() -> Result<()> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_killed_sessions_lock_does_not_strand_the_checkout() -> Result<()> {
     let mut node = start_node(None).await?;
-    let Some(first) = running_session(&mut node, "L-killed-first-000000000000000001").await? else {
+    let Some(first) = running_session(&mut node, "L-3e442d92472447a8dd2bbf06fd0e04cd").await?
+    else {
         return Ok(());
     };
     // The daemon dies under the session; on restart the session waits to
@@ -1207,7 +1210,7 @@ async fn a_killed_sessions_lock_does_not_strand_the_checkout() -> Result<()> {
     let record = live_record(&node.daemon, &first).await?;
     assert!(record["candidate_snapshot_hash"].is_null(), "{record:#}");
     std::fs::remove_file(node.report_path()).ok();
-    let Some(second) = running_session(&mut node, "L-killed-second-00000000000000001").await?
+    let Some(second) = running_session(&mut node, "L-43c475ef6569d0d69d42625b36614af8").await?
     else {
         return Ok(());
     };
@@ -1219,7 +1222,8 @@ async fn a_killed_sessions_lock_does_not_strand_the_checkout() -> Result<()> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_live_sessions_lock_is_never_released_early() -> Result<()> {
     let mut node = start_node(None).await?;
-    let Some(first) = running_session(&mut node, "L-early-first-0000000000000000001").await? else {
+    let Some(first) = running_session(&mut node, "L-b332b8c493a3ab63992e3c47c512f796").await?
+    else {
         return Ok(());
     };
     // A daemon crash does not end the session: after the restart its hold
@@ -1233,7 +1237,7 @@ async fn a_live_sessions_lock_is_never_released_early() -> Result<()> {
         &operator,
         EXECUTION_REF,
         &checkout,
-        "L-early-second-000000000000000001",
+        "L-aefeca411d6ccb01cfe76c9e4df8e688",
         &[HELD],
     )
     .await?;
@@ -1259,7 +1263,7 @@ async fn a_live_sessions_lock_is_never_released_early() -> Result<()> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_live_session_record_says_unmeasured_and_names_the_enclosure() -> Result<()> {
     let mut node = start_node(None).await?;
-    let Some(session) = running_session(&mut node, "L-record-000000000000000000000001").await?
+    let Some(session) = running_session(&mut node, "L-7ca4559c01d3e7f566a44a51da8a4a91").await?
     else {
         return Ok(());
     };
@@ -1291,7 +1295,7 @@ async fn a_live_session_record_says_unmeasured_and_names_the_enclosure() -> Resu
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_changed_ai_item_is_recorded_as_unsigned() -> Result<()> {
     let mut node = start_node(None).await?;
-    let Some(session) = running_session(&mut node, "L-unsigned-0000000000000000000001").await?
+    let Some(session) = running_session(&mut node, "L-8a05869d6071247dc2f831eb73c985e6").await?
     else {
         return Ok(());
     };
@@ -1319,7 +1323,7 @@ async fn a_changed_ai_item_is_recorded_as_unsigned() -> Result<()> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn no_path_removes_or_discards_a_live_checkout_workspace() -> Result<()> {
     let mut node = start_node(None).await?;
-    let Some(session) = running_session(&mut node, "L-no-remove-000000000000000000001").await?
+    let Some(session) = running_session(&mut node, "L-7f7860d7f0813a672f97328a379422e3").await?
     else {
         return Ok(());
     };
@@ -1364,7 +1368,7 @@ async fn no_path_removes_or_discards_a_live_checkout_workspace() -> Result<()> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_live_session_end_writes_the_record_and_publishes_nothing() -> Result<()> {
     let mut node = start_node(None).await?;
-    let Some(session) = running_session(&mut node, "L-ends-00000000000000000000000001").await?
+    let Some(session) = running_session(&mut node, "L-9f448fcbf39bb2c075040bb22d3616ce").await?
     else {
         return Ok(());
     };
@@ -1394,7 +1398,7 @@ async fn a_request_without_live_mode_admission_is_refused_before_any_mount() -> 
     // A live item launched under a pinned policy is not a live root: its
     // start is refused before any workspace, mount or worker exists.
     let body = json!({
-        "launch_id": "L-not-live-root-0000000000000001",
+        "launch_id": "L-45aa1ab9fd8274d52b6d260713a6bd99",
         "item_ref": EXECUTION_REF,
         "ref_bindings": {"environment": ENVIRONMENT_REF},
         "project_path": checkout.display().to_string(),
@@ -1432,13 +1436,13 @@ async fn a_request_without_live_mode_admission_is_refused_before_any_mount() -> 
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_live_session_writes_nothing_into_the_checkout() -> Result<()> {
-    assert_live_session_writes_nothing(HostClass::Disabled, "L-writes-nothing-0000000000000001")
+    assert_live_session_writes_nothing(HostClass::Disabled, "L-628f5fa6085c2929a7d1abee342010f3")
         .await
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_enforced_live_session_writes_nothing_into_the_checkout() -> Result<()> {
-    assert_live_session_writes_nothing(HostClass::Enforced, "L-writes-nothing-enforced-000001")
+    assert_live_session_writes_nothing(HostClass::Enforced, "L-7f51ea40f4c61a72e85c7ad251b710c5")
         .await
 }
 
@@ -1446,7 +1450,7 @@ async fn an_enforced_live_session_writes_nothing_into_the_checkout() -> Result<(
 async fn a_killed_live_sessions_input_workspace_is_reclaimed() -> Result<()> {
     let mut node = start_node(None).await?;
     node.quiet_worker()?;
-    let Some(session) = running_session(&mut node, "L-reclaimed-00000000000000000001").await?
+    let Some(session) = running_session(&mut node, "L-b092a1542c9f43d47ac863013094667e").await?
     else {
         return Ok(());
     };
