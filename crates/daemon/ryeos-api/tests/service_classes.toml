@@ -820,6 +820,10 @@ filter = ["require_owner("]
 handler_fns = ["handle"]
 filter = ["require_owner("]
 
+[services."threads/run_chains"]
+handler_fns = ["handle"]
+filter = ["require_owner("]
+
 [services."threads/set_facet"]
 handler_fns = ["handle"]
 filter = ["require_owner("]

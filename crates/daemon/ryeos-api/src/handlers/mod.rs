@@ -169,6 +169,7 @@ pub mod threads_input;
 pub mod threads_list;
 pub mod threads_receipts;
 pub mod threads_result;
+pub mod threads_run_chains;
 pub mod threads_set_facet;
 pub mod threads_tail;
 pub mod threads_timeline;
@@ -239,6 +240,7 @@ pub const ALL: &[ServiceDescriptor] = &[
     commands_dispatch::DESCRIPTOR,
     commands_list::DESCRIPTOR,
     threads_chain::DESCRIPTOR,
+    threads_run_chains::DESCRIPTOR,
     threads_input::DESCRIPTOR,
     accounting_summary::DESCRIPTOR,
     usage_summary::DESCRIPTOR,
