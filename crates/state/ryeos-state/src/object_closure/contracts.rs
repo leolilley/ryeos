@@ -2356,15 +2356,10 @@ mod tests {
     }
 
     #[test]
-    fn declarative_project_external_binding_roots_only_its_external_manifest() {
-        let consumer = crate::objects::ExternalContentConsumerAuthority::pinned_project(
-            "tool:project/build".to_owned(),
-            "b".repeat(64),
-            "c".repeat(64),
-            "d".repeat(64),
-            None,
-        )
-        .unwrap();
+    fn project_product_binding_roots_only_its_external_manifest() {
+        let consumer = crate::objects::ExternalContentConsumerAuthority::project_product(
+            format!("pid:v1:{}/alpha", "9".repeat(64)).parse().unwrap(),
+        );
         let binding = crate::objects::ExternalContentBinding::active(
             "a".repeat(64),
             crate::objects::EXTERNAL_CONTENT_MANIFEST_KIND.to_owned(),

@@ -390,7 +390,7 @@ mod tests {
         ] {
             assert_eq!(ApplyRefusalCode::parse(code.as_str()), Some(code));
         }
-        assert_eq!(ApplyRefusalCode::ALL.len(), 16);
+        assert_eq!(ApplyRefusalCode::ALL.len(), 26);
     }
 
     #[test]
