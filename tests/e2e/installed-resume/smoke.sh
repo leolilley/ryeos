@@ -461,12 +461,16 @@ bounded ryeos stop
 if [[ "$HOST_SERVICE" == "1" ]]; then
   # Stopping signals the daemon only: the running job outlives it until the
   # next start's recovery ends it, under either service manager.
+  # The launch shims the daemon spawned may end with it; the job itself must
+  # remain, so at least one recorded identity is still the same process.
+  survivors=0
   for workload in $WORKLOADS; do
-    [[ "$(proc_identity "${workload%%:*}")" == "$workload" ]] || {
-      ryeos_term_fail "workload $workload did not outlive the daemon stop"
-      exit 1
-    }
+    [[ "$(proc_identity "${workload%%:*}")" == "$workload" ]] && survivors=$((survivors + 1))
   done
+  (( survivors > 0 )) || {
+    ryeos_term_fail "no workload outlived the daemon stop: $WORKLOADS"
+    exit 1
+  }
 fi
 bounded ryeos start
 wait_ready
