@@ -317,7 +317,10 @@ fn select_service_handler_context(
     current_site_id: &str,
     origin_site_id: &str,
 ) -> Result<ryeos_app::handler_context::HandlerContext> {
-    match ryeos_app::service_registry::extract_ui_dispatch(metadata)? {
+    // The bounds the signed item declares for its handler travel with the
+    // context, whichever way the context was chosen.
+    let limits = ryeos_app::service_registry::extract_service_limits(metadata)?;
+    let context = match ryeos_app::service_registry::extract_ui_dispatch(metadata)? {
         ryeos_app::service_registry::UiDispatchMode::SessionLocal => local_handler_context
             .ok_or_else(|| {
                 anyhow::anyhow!(
@@ -349,7 +352,8 @@ fn select_service_handler_context(
                 ))
             }
         }
-    }
+    }?;
+    Ok(context.with_service_limits(limits))
 }
 
 /// The terminal a durable stop intent commits for any later finalizer. A

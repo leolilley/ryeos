@@ -1409,21 +1409,37 @@ impl DaemonHarness {
     /// Threads visible to this harness's signed principal, through
     /// `service:threads/list`. A running daemon's projection is never opened
     /// from the test process; threads requested by another principal are not
-    /// listed.
+    /// listed. Pages through the read's cursor (at most 200 rows a page, the
+    /// service's bound) until `limit` rows are listed or no page is left.
     pub async fn list_threads(&self, limit: usize) -> anyhow::Result<Vec<ListedThread>> {
-        let (status, body) = self
-            .post_execute(
-                "service:threads/list",
-                ".",
-                serde_json::json!({ "limit": limit }),
-            )
-            .await?;
-        anyhow::ensure!(status.is_success(), "threads/list failed: {status} {body}");
-        let threads = body
-            .pointer("/result/threads")
-            .cloned()
-            .context("threads/list returned no thread array")?;
-        Ok(serde_json::from_value(threads)?)
+        const PAGE_LIMIT: usize = 200;
+        let mut listed = Vec::new();
+        let mut cursor: Option<String> = None;
+        while listed.len() < limit {
+            let page_limit = (limit - listed.len()).min(PAGE_LIMIT);
+            let mut params = serde_json::json!({ "limit": page_limit });
+            if let Some(cursor) = &cursor {
+                params["cursor"] = serde_json::Value::String(cursor.clone());
+            }
+            let (status, body) = self
+                .post_execute("service:threads/list", ".", params)
+                .await?;
+            anyhow::ensure!(status.is_success(), "threads/list failed: {status} {body}");
+            let rows = body
+                .pointer("/result/rows")
+                .cloned()
+                .with_context(|| format!("threads/list returned no rows array: {body}"))?;
+            let rows: Vec<ListedThread> = serde_json::from_value(rows)?;
+            listed.extend(rows);
+            cursor = body
+                .pointer("/result/page/next_cursor")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned);
+            if cursor.is_none() {
+                break;
+            }
+        }
+        Ok(listed)
     }
 
     /// One thread through `service:threads/get`: `None` when the daemon does

@@ -2981,7 +2981,7 @@ jobs:
         # pid 1 of their own user, pid, mount and cgroup namespace (the
         # enclosure placement, the shipped image's shape).
         run: |
-          "$RUNNER_TEMP/run-suite" claude_code_worker_follow_e2e 6 0
+          "$RUNNER_TEMP/run-suite" claude_code_worker_follow_e2e 8 0
 
       - name: Worker live session (real isolation)
         if: ${{ !cancelled() && matrix.shard == 2 && env.PS_FULL == 'true' && (!inputs.process_scope_suite || inputs.process_scope_suite == 'worker_live_session_e2e') }}

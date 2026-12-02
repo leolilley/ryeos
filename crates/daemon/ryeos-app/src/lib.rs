@@ -141,6 +141,7 @@ pub mod stream_envelope;
 pub mod sync_apply_quarantine_report;
 pub mod temp_dir_guard;
 pub mod thread_lifecycle;
+pub mod thread_list_read;
 pub mod vault;
 pub mod worker_handoff;
 pub mod workspace_removal;

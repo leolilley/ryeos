@@ -25,6 +25,30 @@
 # Tables are sorted by test name; lists are sorted.
 
 
+# [readers]: changes whose readers live in other crates. A change to a shared
+# test fixture (`fixture_globs`: a crate's test_support) selects every workspace
+# package that depends on the crate owning it. A change to shipped data
+# (`[[readers.data]] paths`) selects every package with a Rust file naming one
+# of its `markers`; the readers are found by search on each run, so a reader
+# must name a marker path literally (one string, as "node/init/profiles"), never
+# build it from parts, or the search cannot find it. Every marker must name at
+# least one reader today (--check-e2e-coverage).
+[readers]
+fixture_globs = [
+    "crates/**/src/test_support.rs",
+    "crates/**/src/test_support/**",
+]
+
+# The init profiles, and the policy sections every profile is checked against:
+# a change to either selects the profiles' readers.
+[[readers.data]]
+paths = [
+    "bundles/.ryeos/node/init/profiles/**",
+    "crates/engine/ryeos-node-runtime/src/node_policy/sections/**",
+]
+markers = ["node/init/profiles"]
+
+
 # [authority]: the operator-authority and trust-store surface. A change that
 # matches it (a named path, or a token on a changed line of a changed Rust
 # file; a comment or test module counts, over-selecting is cheap) adds to a
@@ -357,6 +381,10 @@ paths = ["crates/daemon/ryeos-app/src/scheduled_execution_authority.rs"]
 covers = ["lillux", "ryeos-external-candidate-supervisor", "ryeos-external-execution", "ryeos-external-execution-contract", "ryeos-node-runtime", "ryeos-state"]
 paths = ["crates/daemon/ryeos-app/src/dedicated_session_service.rs", "crates/daemon/ryeos-app/src/external_*.rs", "crates/daemon/ryeos-app/src/leased_session_rig.rs", "crates/daemon/ryeos-app/src/persistent_session*"]
 
+[tests.node_start_failure_e2e]
+covers = ["ryeos-node"]
+paths = ["crates/daemon/ryeos-node/src/start.rs", "crates/daemon/ryeos-node/src/status.rs", "crates/daemon/ryeos-node/src/lifecycle_marker.rs"]
+
 [tests.snapshot_launch_identity_e2e]
 covers = ["ryeos-executor"]
 paths = ["crates/daemon/ryeos-api/src/routes/response_modes/execute_mode.rs"]
@@ -600,6 +628,11 @@ covers = ["ryeos-app", "ryeos-engine", "ryeos-graph-definition", "ryeos-graph-ru
 [tests.thread_tail_descriptor_e2e]
 covers = ["ryeos-api", "ryeos-client-transport", "ryeos-directive-runtime"]
 paths = ["crates/daemon/ryeos-app/src/event_stream.rs"]
+
+[tests.threads_list_read_e2e]
+covers = []
+paths = ["bundles/core/.ryeos/services/threads/list.yaml", "crates/daemon/ryeos-api/src/handlers/threads_list.rs", "crates/daemon/ryeos-api/src/read_envelope.rs", "crates/daemon/ryeos-app/src/handler_context.rs", "crates/daemon/ryeos-app/src/kind_profiles.rs", "crates/daemon/ryeos-app/src/seat_authority.rs", "crates/daemon/ryeos-app/src/thread_list_read.rs", "crates/state/ryeos-state/src/queries.rs"]
+authority = true
 
 [tests.tool_spill_e2e]
 covers = ["ryeos-accounting", "ryeos-chat-stub", "ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-http-egress", "ryeos-provider-contract", "ryeos-runtime"]

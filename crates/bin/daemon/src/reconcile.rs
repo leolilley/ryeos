@@ -6347,6 +6347,7 @@ mod tests {
             supports_continuation: false,
             supports_operator_followup: false,
             retirement_fence: false,
+            listing: Default::default(),
         };
         assert!(is_daemon_owned_non_execution_thread(
             &seat,

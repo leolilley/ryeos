@@ -24049,6 +24049,23 @@ impl RuntimeDb {
         })
     }
 
+    /// Every recorded link from `parent_thread_id` as `(child thread,
+    /// relation)`, in link order, whatever the relation.
+    pub fn child_links_of(&self, parent_thread_id: &str) -> Result<Vec<(String, String)>> {
+        self.conn.with_sql(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT child_thread_id, relation FROM thread_child_link
+                  WHERE parent_thread_id = ?1
+                  ORDER BY created_at_ms ASC, child_thread_id ASC",
+            )?;
+            let rows = stmt.query_map(params![parent_thread_id], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?;
+            rows.collect::<std::result::Result<Vec<_>, _>>()
+                .map_err(Into::into)
+        })
+    }
+
     /// The direct children of `parent_thread_id` whose link is a `dispatch`
     /// link flagged to be cancelled when the parent ends, in spawn order. Any
     /// other relation, and any unflagged dispatch link, is excluded.
