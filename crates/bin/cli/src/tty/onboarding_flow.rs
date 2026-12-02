@@ -1501,7 +1501,7 @@ fn progress_lines(
             if step.cancelling {
                 "waiting for a safe mutation boundary…"
             } else {
-                "ctrl+c cancel at the next safe boundary"
+                "ctrl+c cancel at a safe boundary"
             },
             caps
         )
@@ -1828,7 +1828,7 @@ mod tests {
                 "  │",
                 "  ⠋  pinning publisher trust",
                 "",
-                "  ctrl+c cancel at the next safe boundary",
+                "  ctrl+c cancel at a safe boundary",
             ]
         );
     }
