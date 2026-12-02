@@ -408,7 +408,7 @@ pub fn check_generation(
 mod tests {
     use super::*;
 
-    const QUOTA_KEYS: [&str; 9] = [
+    const QUOTA_KEYS: [&str; 11] = [
         "sessions",
         "requests_per_minute",
         "max_request_bytes",
