@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T00:10:43Z:b25039321332dff9bc6cc7209b419d004e2a8af8a467735f3b022cbefaa468b2:oEGI2ozTOuX42Rj2XENq2AI4wgLX+svRwkr4pFpqstWp2ykHAoRzTcbPZ8KQnBsME07hn7n167j7qH50l2u5Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-02T21:40:21Z:14f61dcfc14f058ea7b17cadd54a13460db64119fc560cb603350214c7124adc:B6APR7yYsruvBNyKNUr1/N1nXj8Rv7EOET/NAl/0P8phy0WzFAugvD3gdYMRdz3S1Igan/9CpW7bbINNCJVLDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Measured test seconds per workspace test binary, summed over its tests.
 # The archive job balances its shards on these; each shard's summary prints a
 # fresh table to refresh this file from.
@@ -243,129 +243,27 @@ seconds:
   ryeos-vault: 0.3
   ryeos-web-tools: 0.3
   ryeosd: 426.6
-  ryeosd::acting_principal_e2e: 25.3
-  ryeosd::auth_audience_e2e: 64.8
-  ryeosd::authoring_key_e2e: 1.3
+  ryeosd::authority: 2947.3
   ryeosd::bin/ryeos-bundle-publisher: 0.1
   ryeosd::bin/ryeosd: 204.8
-  ryeosd::bundle_directive_canonical_refs: 0.0
-  ryeosd::bundle_parity: 1.0
-  ryeosd::bundle_registration_validator_e2e: 66.3
-  ryeosd::bundle_staging_apply_e2e: 623.4
-  ryeosd::bundle_staging_lane_e2e: 408.8
-  ryeosd::bundle_state_home_e2e: 116.0
-  ryeosd::callback_probe_e2e: 148.4
-  ryeosd::cancel_follow_e2e: 122.6
-  ryeosd::cancel_running_tool_e2e: 96.9
-  ryeosd::capability_provider_e2e: 133.9
+  ryeosd::bundle_runtime: 1410.0
   ryeosd::capacity_rollover_e2e: 39.1
-  ryeosd::central_auth_login_e2e: 67.8
   ryeosd::claude_code_worker_follow_e2e: 575.1
-  ryeosd::cleanup_e2e: 209.2
-  ryeosd::cleanup_invariants: 29.3
-  ryeosd::cli_execute_stream_e2e: 116.2
-  ryeosd::config_schema_validation_e2e: 1.2
-  ryeosd::controller_grant_inventory_e2e: 593.2
-  ryeosd::delegate_e2e: 373.2
-  ryeosd::directive_compaction_e2e: 2285.4
-  ryeosd::directive_context_pin_e2e: 754.3
-  ryeosd::directive_context_rendering_e2e: 156.5
-  ryeosd::directive_observing_hooks_e2e: 395.3
-  ryeosd::directive_provider_secret_injection_e2e: 200.7
-  ryeosd::directive_reads_e2e: 72.4
-  ryeosd::directive_runtime_e2e: 486.9
-  ryeosd::dispatch_pin: 207.3
-  ryeosd::durable_effect_unproven_ceiling_e2e: 73.2
-  ryeosd::endorsement_e2e: 190.7
-  ryeosd::endorsement_launch_e2e: 47.9
-  ryeosd::event_storage_policy_e2e: 43.0
-  ryeosd::execute_launch_e2e: 371.6
+  ryeosd::directive_context: 2642.8
+  ryeosd::directive_provider: 2875.3
+  ryeosd::directive_runs: 3114.9
   ryeosd::execution_history_reset_scheduler_e2e: 286.0
   ryeosd::external_adapter_restart_e2e: 13.7
-  ryeosd::external_status_e2e: 50.0
-  ryeosd::f4_reporter_revisions: 71.7
-  ryeosd::fast_fixture_smoke: 75.4
-  ryeosd::finish_check_e2e: 322.8
-  ryeosd::goal_judge_e2e: 688.7
-  ryeosd::grant_lifecycle_e2e: 142.3
-  ryeosd::graph_action_completes_with_permitted_cap_e2e: 155.3
+  ryeosd::graph: 1330.9
   ryeosd::graph_crash_recovery_e2e: 328.9
-  ryeosd::graph_fail_node_e2e: 45.8
-  ryeosd::graph_follow_e2e: 325.6
-  ryeosd::graph_native_resume_after_restart_e2e: 0.1
-  ryeosd::graph_segment_continuation_e2e: 98.4
-  ryeosd::graph_spawn_smoke: 17.0
-  ryeosd::handler_route_authority_e2e: 1.3
-  ryeosd::handler_route_http_e2e: 145.6
-  ryeosd::hello_world_python: 1.1
-  ryeosd::host_access_e2e: 144.1
-  ryeosd::image_input_e2e: 485.5
-  ryeosd::install_boundary_guard: 5.7
-  ryeosd::issued_attempt_kill_e2e: 61.0
-  ryeosd::item_revisions_e2e: 301.4
-  ryeosd::keyless_static_routes_e2e: 25.2
-  ryeosd::large_object_quarantine_e2e: 35.5
-  ryeosd::launch_refusal_e2e: 212.2
-  ryeosd::launch_trust_floor_e2e: 280.1
+  ryeosd::launch: 1483.8
   ryeosd::launch_trust_scheduler_e2e: 87.4
   ryeosd::leased_session_startup_e2e: 113.9
-  ryeosd::live_project_sourced_runtime_e2e: 117.6
-  ryeosd::loop_guards_e2e: 89.4
-  ryeosd::mcp_key_grant_e2e: 32.6
-  ryeosd::native_async_cancellation_e2e: 2.3
-  ryeosd::native_resume_after_restart_e2e: 1.0
-  ryeosd::node_journal_e2e: 26.8
-  ryeosd::node_locality_e2e: 184.2
-  ryeosd::objects_read_scope_e2e: 99.7
-  ryeosd::offline_operation_delivery_e2e: 51.5
-  ryeosd::operator_service_graph_caller_e2e: 68.0
-  ryeosd::overlay_seal_unrepresentable_e2e: 39.8
-  ryeosd::pinned_advance_head_e2e: 87.5
-  ryeosd::plan_tool_e2e: 397.9
-  ryeosd::product_transport_large_content_e2e: 643.0
-  ryeosd::project_apply_published_e2e: 39.2
-  ryeosd::project_registration_e2e: 1.0
+  ryeosd::node_misc: 2200.5
+  ryeosd::project: 511.5
   ryeosd::project_schedule_deploy_e2e: 85.9
-  ryeosd::prompt_cache_e2e: 302.5
-  ryeosd::provider_bad_turn_e2e: 767.4
-  ryeosd::public_page_e2e: 54.4
-  ryeosd::public_route_gating_e2e: 56.2
-  ryeosd::public_route_install_e2e: 69.0
-  ryeosd::publication_e2e: 207.4
-  ryeosd::publication_pull_cli_e2e: 479.2
-  ryeosd::publication_pull_e2e: 404.9
-  ryeosd::python_runtime_contract: 6.2
-  ryeosd::qualification_testimony_transport_e2e: 266.0
-  ryeosd::reasoning_roundtrip_e2e: 364.9
-  ryeosd::records_read_e2e: 29.9
-  ryeosd::remote_delegation_e2e: 381.3
-  ryeosd::remote_offline_operation_delivery_e2e: 77.7
-  ryeosd::required_caps_e2e: 0.3
-  ryeosd::restart_resume_retry_e2e: 560.5
-  ryeosd::root_admission_e2e: 174.5
-  ryeosd::route_principal_authority_e2e: 146.8
-  ryeosd::run_deadline_e2e: 517.3
-  ryeosd::runtime_e2e: 181.5
+  ryeosd::publication: 2222.6
   ryeosd::scheduler_authority_e2e: 148.8
-  ryeosd::scheduler_e2e: 474.6
-  ryeosd::service_data_e2e: 517.4
-  ryeosd::service_data_standalone_e2e: 124.3
-  ryeosd::service_dispatch_gates: 36.9
-  ryeosd::service_not_installed_e2e: 51.4
-  ryeosd::service_window_status_e2e: 50.7
   ryeosd::session_secret_delivery_e2e: 113.0
-  ryeosd::sse_chain_tail_e2e: 25.8
-  ryeosd::sse_dispatch_launch_e2e: 188.0
-  ryeosd::sse_live_streaming_e2e: 71.8
-  ryeosd::sse_thread_events_e2e: 77.8
-  ryeosd::state_span_tree: 8.7
-  ryeosd::state_store_integration: 174.0
-  ryeosd::thread_projection_authority: 10.0
-  ryeosd::thread_tail_descriptor_e2e: 82.7
-  ryeosd::tool_spill_e2e: 39.1
-  ryeosd::trust_registry_e2e: 1.5
-  ryeosd::ui_live_rebind_e2e: 174.9
-  ryeosd::ui_session_auth_e2e: 113.9
-  ryeosd::vault_name_ceiling_e2e: 49.9
-  ryeosd::vault_provider_narrow_e2e: 129.4
+  ryeosd::streams: 768.4
 source: next suite 46494309167 (4314627e7), shards 1,2,4-8; shard 3 cancelled

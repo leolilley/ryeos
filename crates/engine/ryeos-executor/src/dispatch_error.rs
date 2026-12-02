@@ -8,7 +8,7 @@
 //!
 //! The variant names — and the `http_status()` arms — are the source
 //! of truth for `/execute` non-200 surfaces. The pin tests in
-//! `crates/bin/daemon/tests/dispatch_pin.rs` lock the resulting status codes and
+//! `crates/bin/daemon/tests/node_misc/dispatch_pin.rs` lock the resulting status codes and
 //! JSON shapes; if a future variant changes the status mapping, the
 //! pin test catches it before the HTTP contract drifts.
 //!

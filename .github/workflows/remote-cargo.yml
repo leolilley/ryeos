@@ -15,6 +15,10 @@ name: Remote cargo
 #   gh workflow run remote-cargo.yml --ref work/<branch> \
 #     -f command=test -f bundles=next -f args="-p ryeosd --test <name>"
 #
+# A daemon test file is either its own binary (tests/<name>.rs: --test <name>)
+# or a module of a family binary (tests/<family>/<name>.rs: --test <family>,
+# and with command=gate add -E 'test(/^<name>::/)' to run that module only).
+#
 # bundles=next restores the bundle state of the newest next CI run whose bundles
 # job succeeded and whose artifact is unexpired (1 day retention), and prints
 # the next sha and run id. It fails if none is available, and refuses if the
@@ -60,7 +64,7 @@ on:
           - fmt
           - browser-package
       args:
-        description: "Arguments after the subcommand, e.g. -p ryeos-ui --lib, or -p ryeosd --all-targets -- -D warnings. gate passes them to scripts/gate.sh (nextest, one process per test, the merge gate's composition features), e.g. -p ryeosd --test node_journal_e2e; plain test is cargo test, all tests as threads of one process, so suites sharing the in-process TestNativeHost lock need -- --test-threads 1 there"
+        description: "Arguments after the subcommand, e.g. -p ryeos-ui --lib, or -p ryeosd --all-targets -- -D warnings. gate passes them to scripts/gate.sh (nextest, one process per test, the merge gate's composition features), e.g. -p ryeosd --test node_misc -E 'test(/^node_journal_e2e::/)'; plain test is cargo test, all tests as threads of one process, so suites sharing the in-process TestNativeHost lock need -- --test-threads 1 there"
         required: true
         type: string
       bundles:

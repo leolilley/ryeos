@@ -370,7 +370,7 @@ pub(crate) fn decode_method_runtime_result(
 /// V5.2 native-runtime cap fields (`launch_mode`, `target_site_id`,
 /// provenance project source) are still surfaced so
 /// `check_dispatch_capabilities` reproduces the pinned 400 wording
-/// (see `crates/bin/daemon/tests/dispatch_pin.rs`).
+/// (see `crates/bin/daemon/tests/node_misc/dispatch_pin.rs`).
 ///
 /// **B1**: `original_root_kind` is the kind parsed from the user's
 /// original `/execute` `item_ref`. The runtime cap gate fires ONLY
