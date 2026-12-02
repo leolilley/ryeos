@@ -1223,6 +1223,8 @@ admission_enabled: {admission_enabled}
       enabled: false
     owner_head_statements: not_required
     record_self_extension: not_allowed
+    spend_usd_nanos_per_period: 0
+    spend_period_secs: 86400
 "#;
         let classes = if ids.is_empty() {
             " {}\n".to_owned()

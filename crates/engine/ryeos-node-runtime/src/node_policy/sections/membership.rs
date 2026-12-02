@@ -176,7 +176,19 @@ pub struct MembershipClass {
     /// Whether a member of this class may have the node extend their
     /// pinned principal record. Required in every class, with no default.
     pub record_self_extension: RecordSelfExtension,
+    /// What a member of this class may spend in one period, in USD
+    /// nano-units, from the member's own principal account. The ledger reads
+    /// it at each hold, never copying it when the account is created; zero
+    /// refuses every spend. Required, with no default.
+    pub spend_usd_nanos_per_period: u64,
+    /// The length of that period, in seconds. Required, with no default.
+    pub spend_period_secs: u64,
 }
+
+/// The shortest spend period a class may name (one hour).
+pub const MIN_SPEND_PERIOD_SECS: u64 = 60 * 60;
+/// The longest spend period a class may name (366 days).
+pub const MAX_SPEND_PERIOD_SECS: u64 = 366 * 24 * 60 * 60;
 
 /// The current schema of the membership section. Any other number is refused.
 pub const MEMBERSHIP_POLICY_SCHEMA: u32 = 3;
@@ -221,6 +233,13 @@ impl MembershipClass {
             bail!(
                 "{RECORD_SELF_EXTENSION_NOT_ENFORCED}: membership class `{id}` sets \
                  record_self_extension: allowed, which this node does not yet enforce"
+            );
+        }
+        if !(MIN_SPEND_PERIOD_SECS..=MAX_SPEND_PERIOD_SECS).contains(&self.spend_period_secs) {
+            bail!(
+                "membership class `{id}` spend_period_secs must be between \
+                 {MIN_SPEND_PERIOD_SECS} and {MAX_SPEND_PERIOD_SECS} (got {})",
+                self.spend_period_secs
             );
         }
         // The section cannot see the node's host class when it compiles, so a
@@ -398,7 +417,9 @@ mod tests {
             "directory_listed_by_default": false,
             "self_enrolment": {"enabled": false},
             "owner_head_statements": "not_required",
-            "record_self_extension": "not_allowed"
+            "record_self_extension": "not_allowed",
+            "spend_usd_nanos_per_period": 0,
+            "spend_period_secs": 86400
         })
     }
 
@@ -450,6 +471,8 @@ mod tests {
             "execute_allowlist",
             "runtime_cap_bundles_reviewed",
             "interpreter_products",
+            "spend_usd_nanos_per_period",
+            "spend_period_secs",
         ] {
             let mut class = class();
             class.as_object_mut().unwrap().remove(key);
@@ -741,6 +764,38 @@ mod tests {
         assert!(
             message.contains(RECORD_SELF_EXTENSION_NOT_ENFORCED),
             "{message}"
+        );
+    }
+
+    #[test]
+    fn a_spend_period_outside_its_bounds_is_refused_and_a_zero_spend_is_a_class() {
+        for secs in [0, MIN_SPEND_PERIOD_SECS - 1, MAX_SPEND_PERIOD_SECS + 1] {
+            let mut class = class();
+            class["spend_period_secs"] = Value::from(secs);
+            let message = refusal(&body(class));
+            assert!(message.contains("spend_period_secs"), "{secs}: {message}");
+        }
+        for secs in [MIN_SPEND_PERIOD_SECS, MAX_SPEND_PERIOD_SECS] {
+            let mut class = class();
+            class["spend_period_secs"] = Value::from(secs);
+            assert!(
+                MembershipPolicySection.parse(&ctx(), &body(class)).is_ok(),
+                "{secs}"
+            );
+        }
+        // Zero is a valid limit: it refuses every spend at the hold.
+        assert_eq!(class()["spend_usd_nanos_per_period"], 0);
+        assert!(
+            MembershipPolicySection
+                .parse(&ctx(), &body(class()))
+                .is_ok()
+        );
+        let mut negative = class();
+        negative["spend_usd_nanos_per_period"] = Value::from(-1);
+        assert!(
+            MembershipPolicySection
+                .parse(&ctx(), &body(negative))
+                .is_err()
         );
     }
 
