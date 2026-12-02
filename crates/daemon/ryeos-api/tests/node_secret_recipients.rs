@@ -143,12 +143,15 @@ fn a_key_linked_or_pinned_into_the_operators_principal_is_refused_node_secrets()
     )
     .unwrap();
     rebuild_store(&mut state, Vec::new(), vec![link], Vec::new());
-    assert!(
+    assert_eq!(
         state
             .engine
             .trust_store
-            .speaks_for(&key_id(&linked), &owner_principal),
-        "the linked key does speak for the operator's owner"
+            .owner_for(&key_id(&linked))
+            .unwrap()
+            .principal,
+        owner_principal,
+        "the linked key resolves to the operator's owner"
     );
     assert!(!judged(&state, &key_id(&linked)), "a linked key");
 
