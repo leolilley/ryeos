@@ -206,6 +206,10 @@ struct RawStore {
 
 fn read_raw(app_root: &Path, node_key: &VerifyingKey) -> Result<RawStore, PrincipalPinRefusal> {
     let root = principal_pins_dir(app_root);
+    // A pin or tombstone write a crash interrupted is finished or rolled back
+    // first, so its recovery record is not read as a stray document.
+    super::recover_interrupted_replacements(&root)
+        .map_err(|error| PrincipalPinRefusal::Store(error.to_string()))?;
     let invalid = |path: &Path, reason: String| PrincipalPinRefusal::Invalid {
         path: path.display().to_string(),
         reason,
@@ -832,6 +836,58 @@ mod tests {
         // The replaced head's record file is gone.
         assert!(!file(app_root.path(), &record_name(&short)).exists());
         assert!(file(app_root.path(), &record_name(&longer)).exists());
+    }
+
+    #[test]
+    fn a_replacement_a_crash_interrupted_is_recovered_at_load_and_a_stray_file_is_still_refused() {
+        for committed in [false, true] {
+            let app_root = tempfile::TempDir::new().unwrap();
+            let (root, a, b) = (key(1), key(2), key(3));
+            let short = root_with(&[(ADD, &root, &a)]);
+            let longer = root_with(&[(ADD, &root, &a), (ADD, &a, &b)]);
+            write_principal_pin(app_root.path(), &node(), &short, &digest(1)).unwrap();
+            let pin_id = revoke_principal_pin(
+                app_root.path(),
+                &node(),
+                &short.principal,
+                "rotated",
+                &digest(2),
+            )
+            .unwrap();
+            write_principal_pin(app_root.path(), &node(), &longer, &digest(3)).unwrap();
+            let dir = principal_pins_dir(app_root.path());
+            let pin_name = format!("{}{PIN_SUFFIX}", hex_of(&longer));
+            let tombstone_name = format!("{pin_id}.json");
+            for (directory, name) in [
+                (dir.clone(), pin_name),
+                (dir.join(PRINCIPAL_PIN_REVOKED_DIR), tombstone_name),
+            ] {
+                let bytes = std::fs::read(directory.join(&name)).unwrap();
+                lillux::PinnedDirectory::open(&directory)
+                    .unwrap()
+                    .unwrap()
+                    .plant_interrupted_conditional_replacement(OsStr::new(&name), &bytes, committed)
+                    .unwrap();
+            }
+
+            let loaded = load(app_root.path());
+            assert!(loaded.is_ok(), "committed {committed}: {:?}", loaded.err());
+            assert_eq!(loaded.unwrap()[0].record.head_seq(), 2);
+            for directory in [dir.clone(), dir.join(PRINCIPAL_PIN_REVOKED_DIR)] {
+                let left: Vec<String> = std::fs::read_dir(&directory)
+                    .unwrap()
+                    .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+                    .filter(|entry| entry.starts_with('.'))
+                    .collect();
+                assert!(left.is_empty(), "committed {committed}: {left:?}");
+            }
+
+            std::fs::write(dir.join("stray.json"), b"not a pin").unwrap();
+            assert_eq!(
+                load(app_root.path()).unwrap_err().code(),
+                "principal_pin_invalid"
+            );
+        }
     }
 
     #[test]

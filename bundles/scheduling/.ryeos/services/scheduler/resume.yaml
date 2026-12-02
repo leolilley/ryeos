@@ -1,8 +1,10 @@
-# ryeos:signed:2026-11-24T20:26:07Z:400ac52c845e240817ce29490bf39d5655c03e65626cd70a19720285256bc8f5:vS+G+5J5MhQ46qi/F9l0K+tAPG4Eclh/ltqUWeD1TGJgANOYm9lG3nsZtjigMAhjx69rB0Ktj++16FKiWSyIDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:13Z:e05c2f66ca31c062edc9ec36b6e610dd741b93da05c5a0482ed2738c3d679867:BwPE1EAUgMeEiMaWbZijMSd4NXlbq/hUjVWm1GdLzv6FC3lIaR5Vf92Ba0JesBJYIchCWbvqbWutSCaMmz/NBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "scheduler"
 name: "resume"
 kind: service
 endpoint: scheduler.resume
+class: owner_filtered
+issues_authority: false
 required_caps: ["ryeos.execute.service.scheduler/resume"]
 description: "Resume a paused schedule"
 disclosure:

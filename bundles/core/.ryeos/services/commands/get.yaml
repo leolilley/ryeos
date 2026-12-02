@@ -1,8 +1,10 @@
-# ryeos:signed:2026-11-24T20:26:05Z:628b4fa9ac97178c373f4deff913bc51112d327c3641eee5ad11b843cfbceef1:SLNoumRSYnU/A2InIkd+xO24xG5UHX7CO8U6alfPgl9Yodg0DPCI8/OpRCNjeqe02ON43oTGQ0xuAb6t/In5Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:10Z:5e4e6999a28950a3320acc76808801c503c57c4eb006204a2b26cc230fd031d5:VV0ojdmbARPW/JYZJR4rc+rgT822OWgmMRQB7ZlFG2DhIOn4R0ZeJ7LjZ8f2FWSNdFq+kLxwFbjronOShd4SAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "commands"
 name: "get"
 kind: service
 endpoint: commands.get
+class: owner_filtered
+issues_authority: false
 required_caps: ["ryeos.execute.service.commands/get"]
 schema:
   command_id: integer
