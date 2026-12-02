@@ -3,6 +3,7 @@
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
@@ -121,12 +122,17 @@ impl RunitService {
     }
 
     fn control(&self, operation: &str) -> Result<()> {
-        self.control_with(&[operation], 5.0)
+        self.control_with(&[operation], 5.0).map(drop)
+    }
+
+    /// The service line `sv status` prints, for the up confirmation below.
+    fn status_line(&self) -> Result<String> {
+        self.control_with(&["status"], 5.0)
     }
 
     /// Run `sv` with `options` ahead of the service directory, bounded by
     /// `timeout` seconds.
-    fn control_with(&self, options: &[&str], timeout: f64) -> Result<()> {
+    fn control_with(&self, options: &[&str], timeout: f64) -> Result<String> {
         let operation = options.join(" ");
         self.directory.ensure_path_binding()?;
         // The selected account receives traversal, not read/list access, to
@@ -168,7 +174,128 @@ impl RunitService {
                 result.stderr.trim()
             );
         }
-        Ok(())
+        Ok(result.stdout)
+    }
+}
+
+/// How `sv status` describes the service, as far as an `up` request cares.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ServiceState {
+    /// Its process is running.
+    Running,
+    /// Down, with the up request still pending in the supervisor, or in the
+    /// finish stage between a run and the next.
+    Pending,
+    /// Down and nothing pending.
+    Idle,
+}
+
+fn classify_status(line: &str) -> Result<ServiceState> {
+    let line = line.trim();
+    if line.starts_with("run:") {
+        Ok(ServiceState::Running)
+    } else if line.starts_with("finish:") {
+        Ok(ServiceState::Pending)
+    } else if line.starts_with("down:") {
+        // The service's own half precedes the logger's `; run: log: ...`.
+        let service = line.split_once("; ").map_or(line, |(service, _)| service);
+        if service.ends_with(", want up") {
+            Ok(ServiceState::Pending)
+        } else {
+            Ok(ServiceState::Idle)
+        }
+    } else {
+        bail!("unrecognised runit service status: {line}")
+    }
+}
+
+/// An `up` the supervisor did not act on: the service stayed down with
+/// nothing pending, through every attempt in the bounded window.
+#[derive(Debug)]
+pub struct UpNotTaken {
+    pub attempts: u32,
+    pub last_status: String,
+}
+
+impl std::fmt::Display for UpNotTaken {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "the runit supervisor did not take the up request after {} attempts; last status: {}",
+            self.attempts, self.last_status
+        )
+    }
+}
+
+impl std::error::Error for UpNotTaken {}
+
+struct UpConfirmation {
+    /// The overall bound on confirming one up.
+    deadline: Duration,
+    /// Between two status reads.
+    poll: Duration,
+    /// How long the service must stay down with nothing pending before the
+    /// up is issued again.
+    settle: Duration,
+    /// Re-issues after the first up.
+    retries: u32,
+}
+
+const UP_CONFIRMATION: UpConfirmation = UpConfirmation {
+    deadline: Duration::from_secs(10),
+    poll: Duration::from_millis(50),
+    settle: Duration::from_millis(300),
+    retries: 3,
+};
+
+/// Issue `up`, then decide from the observed state whether the supervisor
+/// took it. Observed behaviour, not a read of runsv's source: an `sv up`
+/// that reaches a service which exited a moment before is shown as pending
+/// ("want up") for about a second and then dropped, leaving the service down
+/// and never started. So a service seen running, or still pending when the
+/// bound ends, took it; one that returns to down with nothing pending gets
+/// the up again, a few times, and then the typed `UpNotTaken`.
+fn confirm_up(
+    window: &UpConfirmation,
+    mut up: impl FnMut() -> Result<()>,
+    mut status: impl FnMut() -> Result<String>,
+) -> Result<()> {
+    up()?;
+    let mut attempts = 1;
+    let begin = Instant::now();
+    let mut idle_since: Option<Instant> = None;
+    loop {
+        let last = status()?;
+        match classify_status(&last)? {
+            ServiceState::Running => return Ok(()),
+            ServiceState::Pending => idle_since = None,
+            ServiceState::Idle => {
+                let since = *idle_since.get_or_insert_with(Instant::now);
+                if since.elapsed() >= window.settle {
+                    if attempts > window.retries {
+                        return Err(UpNotTaken {
+                            attempts,
+                            last_status: last.trim().to_owned(),
+                        }
+                        .into());
+                    }
+                    up()?;
+                    attempts += 1;
+                    idle_since = None;
+                }
+            }
+        }
+        if begin.elapsed() >= window.deadline {
+            return match classify_status(&last)? {
+                ServiceState::Pending => Ok(()),
+                _ => Err(UpNotTaken {
+                    attempts,
+                    last_status: last.trim().to_owned(),
+                }
+                .into()),
+            };
+        }
+        std::thread::sleep(window.poll);
     }
 }
 
@@ -177,7 +304,11 @@ impl HostServiceController for RunitService {
         self.control("status")
     }
     fn request_up(&self) -> Result<()> {
-        self.control("up")
+        confirm_up(
+            &UP_CONFIRMATION,
+            || self.control("up"),
+            || self.status_line(),
+        )
     }
     fn request_down(&self) -> Result<()> {
         self.control("down")
@@ -961,6 +1092,92 @@ mod tests {
             }
         }))
         .unwrap()
+    }
+
+    const FAST: UpConfirmation = UpConfirmation {
+        deadline: Duration::from_secs(5),
+        poll: Duration::from_millis(1),
+        settle: Duration::from_millis(5),
+        retries: 3,
+    };
+
+    const DOWN_PENDING: &str = "down: /etc/runit/sv/x: 0s, want up; run: log: (pid 9) 10s";
+    const DOWN_IDLE: &str = "down: /etc/runit/sv/x: 2s; run: log: (pid 9) 12s";
+    const RUNNING: &str = "run: /etc/runit/sv/x: (pid 7) 0s; run: log: (pid 9) 12s";
+
+    /// A stub supervisor: `sv status` answers from a script, one per read
+    /// (the last repeats), and each `sv up` is counted.
+    fn confirm_with(script: &[&str], window: &UpConfirmation) -> (Result<()>, u32) {
+        let ups = std::cell::Cell::new(0u32);
+        let reads = std::cell::Cell::new(0usize);
+        let outcome = confirm_up(
+            window,
+            || {
+                ups.set(ups.get() + 1);
+                Ok(())
+            },
+            || {
+                let index = reads.get().min(script.len() - 1);
+                reads.set(reads.get() + 1);
+                Ok(script[index].to_owned())
+            },
+        );
+        (outcome, ups.get())
+    }
+
+    #[test]
+    fn an_up_the_supervisor_drops_is_issued_again_until_it_is_taken() {
+        // First up: pending, then dropped (down, nothing pending). The
+        // second up is taken.
+        let (outcome, ups) = confirm_with(&[DOWN_PENDING, DOWN_IDLE, RUNNING], &FAST);
+        outcome.unwrap();
+        assert_eq!(ups, 2);
+    }
+
+    #[test]
+    fn an_up_taken_at_once_is_issued_once() {
+        let (outcome, ups) = confirm_with(&[RUNNING], &FAST);
+        outcome.unwrap();
+        assert_eq!(ups, 1);
+    }
+
+    #[test]
+    fn an_up_still_pending_at_the_bound_is_accepted() {
+        let window = UpConfirmation {
+            deadline: Duration::from_millis(20),
+            ..FAST
+        };
+        let (outcome, ups) = confirm_with(&[DOWN_PENDING], &window);
+        outcome.unwrap();
+        assert_eq!(ups, 1);
+    }
+
+    #[test]
+    fn an_up_that_is_never_taken_is_the_typed_error_after_bounded_retries() {
+        let (outcome, ups) = confirm_with(&[DOWN_IDLE], &FAST);
+        let error = outcome.unwrap_err();
+        let not_taken = error.downcast_ref::<UpNotTaken>().expect("typed error");
+        assert_eq!(not_taken.attempts, 4);
+        assert_eq!(ups, 4);
+        assert!(not_taken.last_status.starts_with("down:"));
+    }
+
+    #[test]
+    fn the_status_line_is_read_for_the_service_not_its_logger() {
+        assert_eq!(
+            classify_status(DOWN_PENDING).unwrap(),
+            ServiceState::Pending
+        );
+        assert_eq!(classify_status(DOWN_IDLE).unwrap(), ServiceState::Idle);
+        assert_eq!(classify_status(RUNNING).unwrap(), ServiceState::Running);
+        assert_eq!(
+            classify_status("down: /etc/runit/sv/x: 2s; run: log: (pid 9) 12s, want up").unwrap(),
+            ServiceState::Idle
+        );
+        assert!(
+            classify_status("fail: /etc/runit/sv/x: unable to change to service directory")
+                .is_err()
+        );
     }
 
     #[test]
