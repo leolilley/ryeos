@@ -1304,7 +1304,7 @@ composed_value_contract:
         let registered = bundle_tree(root.path(), "registered", &publisher);
         register(root.path(), &node, "registered", &registered);
         // A tree beside it with the same key's signatures, never registered,
-        // and a key-signed file in the registered bundle's root outside `.ai`.
+        // and a key-signed file in the registered bundle's root outside `.ryeos`.
         let stray = bundle_tree(root.path(), "stray", &publisher);
         let loose = registered.join("loose.yaml");
         write_fixture(

@@ -220,7 +220,7 @@ fn refuse_retired_signers(report: PreflightReport) -> Result<PreflightReport> {
 /// each kind schema, each kind item (read with its kind's signature envelope
 /// from `kinds`), and each node route and command. Each such file contributes
 /// the digests [`ryeos_engine::trust::held_content_digests`] names it by. Only
-/// this bundle's own `.ai` tree is read; runtime support files are skipped as
+/// this bundle's own `.ryeos` tree is read; runtime support files are skipped as
 /// preflight skips them.
 pub fn signed_file_digests(
     bundle_root: &Path,
