@@ -12960,11 +12960,10 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::{
-        BOUNDED_CANDIDATE_NOT_COMPLETED, CONTACT_AFTER_BOUNDED_TERMINAL,
-        CandidatePublicationRecovery, CheckpointRequest, CommandObservationRequest, CommandRequest,
-        HandlerError, HandoffPreflightRequest, HandoffRequest, QualifyCandidateRequest,
-        ResumeRequest, StartCandidateIntegrationRequest, classify_candidate_publication_recovery,
-        command_refusal, contact_after_bounded_terminal, decode_worker_handoff_service_response,
+        BOUNDED_CANDIDATE_NOT_COMPLETED, CandidatePublicationRecovery, CheckpointRequest,
+        CommandObservationRequest, CommandRequest, HandlerError, HandoffPreflightRequest,
+        HandoffRequest, QualifyCandidateRequest, ResumeRequest, StartCandidateIntegrationRequest,
+        classify_candidate_publication_recovery, decode_worker_handoff_service_response,
         exact_reaped_source_worker_authority, handoff_status_value, latest_handoff_job_for_chain,
         refuse_bounded_candidate_not_completed, validate_source_handoff_job_coordinates,
     };
@@ -13845,7 +13844,8 @@ mod integration_admission_tests {
     use super::{
         CANDIDATE_INTEGRATION_EVALUATOR_DIFFERS, CANDIDATE_INTEGRATION_PATHS_REFUSED,
         CANDIDATE_INTEGRATION_REFUSED_NEXT, CANDIDATE_INTEGRATION_RESULT_DIFFERS,
-        CANDIDATE_INTEGRATION_WRAPPER_EXCEEDS_CEILING, integration_path_refusal,
+        CANDIDATE_INTEGRATION_WRAPPER_EXCEEDS_CEILING, CONTACT_AFTER_BOUNDED_TERMINAL,
+        command_refusal, contact_after_bounded_terminal, integration_path_refusal,
         integration_wrapper_excess, refuse_integrated_evaluator_differs,
         refuse_integration_caller_content, refuse_integration_result_differs,
         refuse_integration_wrapper_beyond_ceiling, refuse_unadmissible_integration_paths,
