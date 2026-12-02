@@ -71,7 +71,6 @@ handler_fns = ["authority_calibrate_handler"]
 handler_fns = ["authority_measure_handler"]
 
 [services."bundle-release/bootstrap"]
-class = "operator_only"
 handler_fns = ["bootstrap_handler"]
 
 [services."bundle-release/catalog-remote-publish"]
