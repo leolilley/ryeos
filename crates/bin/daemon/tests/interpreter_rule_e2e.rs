@@ -144,6 +144,28 @@ async fn a_python_tool_on_a_venv_interpreter_outside_the_surfaces_is_refused_typ
     assert_not_admitted(status, &body, &interpreter, "a venv interpreter");
 }
 
+/// A tool on an admitted interpreter validates: validation judges the tool by
+/// its own kind, and an ordinary tool is not refused as an internal error.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_python_tool_on_the_system_interpreter_validates() {
+    let (h, fixture) = DaemonHarness::start_fast_with(|_, _, _| Ok(()), |_| {})
+        .await
+        .expect("start daemon");
+    let project = project(&h, "interp-system-project");
+    plant(&project, "py", "py", PYTHON_TOOL, &fixture.user);
+
+    let (status, body) = validate(&h, "tool:interpcheck/py", &project).await;
+    assert!(
+        status.is_success(),
+        "validating a tool on an admitted interpreter must succeed: {status}: {body:#}"
+    );
+    assert_ne!(
+        body.get("code").and_then(Value::as_str),
+        Some("internal"),
+        "validation must not fail as an internal error: {body:#}"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_project_venv_link_to_an_outside_interpreter_is_refused_typed() {
     let outside = tempfile::tempdir().expect("outside dir");
