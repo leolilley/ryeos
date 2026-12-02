@@ -5,14 +5,20 @@ use ryeos_app::{
     bundle_publication::{
         producer::LocalConstrainedPublisherAuthority,
         standalone_publisher::{
-            ManifestOnlyTreePublisher, StandalonePublisherPolicy, StandalonePublisherProof,
-            observe_current_publisher_tool, observe_publisher_tool,
+            ManifestOnlyTreePublisher, ObservedPublisherToolIdentity, StandalonePublisherPolicy,
+            StandalonePublisherProof, observe_current_publisher_tool, observe_publisher_tool,
+            open_administrator_owned_executable, open_private_secret_file,
+            read_private_bearer_file, read_standalone_publisher_policy,
         },
     },
     state_store::NodeIdentitySigner,
 };
 use ryeos_node_runtime::identity::NodeIdentity;
 use std::{net::SocketAddr, path::PathBuf, sync::Arc};
+
+/// Bound on an operator-authored bundle_publication section read for
+/// `--prepare-policy`.
+const MAX_PREPARED_SECTION_BYTES: u64 = 1024 * 1024;
 
 #[derive(Debug, Parser)]
 #[command(name = "ryeos-bundle-publisher")]
@@ -56,7 +62,10 @@ async fn main() -> anyhow::Result<()> {
         return Ok(());
     }
     if let Some(path) = &args.prepare_policy {
-        let section = serde_yaml::from_slice(&std::fs::read(path)?)?;
+        let section = serde_yaml::from_slice(&lillux::read_regular_file_bounded_no_follow(
+            path,
+            MAX_PREPARED_SECTION_BYTES,
+        )?)?;
         let policy = StandalonePublisherPolicy::from_node_policy(
             &section,
             args.catalog_namespace
@@ -77,16 +86,20 @@ async fn main() -> anyhow::Result<()> {
         args.bind.ip().is_loopback(),
         "plain HTTP publisher must bind to loopback"
     );
-    anyhow::ensure!(cas_root.is_dir(), "publication CAS root is absent");
-    let identity = NodeIdentity::load(&publisher_key).context("load publisher key")?;
+    anyhow::ensure!(
+        cas_root.is_absolute(),
+        "publication CAS root must be absolute"
+    );
+    // The running bytes are measured below; they prove what runs only when the
+    // node's account cannot replace the executable or any directory above it.
+    let observed_tool = observe_current_publisher_tool()?;
+    require_administrator_owned_running_executable(&observed_tool)?;
+    let key_file = open_private_secret_file(&publisher_key, "publisher signing key")?;
+    let identity = NodeIdentity::load_from_pinned_file(&key_file).context("load publisher key")?;
+    drop(key_file);
     let signer = Arc::new(NodeIdentitySigner::from_identity(&identity));
-    let bearer = std::fs::read_to_string(&bearer_file).context("read bearer file")?;
-    let bearer = bearer.trim_end_matches(['\r', '\n']).to_owned();
-    let policy: StandalonePublisherPolicy = serde_json::from_slice(
-        &std::fs::read(&policy_path).context("read standalone publisher policy")?,
-    )
-    .context("decode standalone publisher policy")?;
-    policy.validate()?;
+    let bearer = read_private_bearer_file(&bearer_file)?;
+    let policy = read_standalone_publisher_policy(&policy_path)?;
     require_publisher_identity(
         &policy.catalog_publisher_fingerprint,
         identity.fingerprint(),
@@ -104,7 +117,6 @@ async fn main() -> anyhow::Result<()> {
             &bundle_release_root,
             &ownership_trust,
         )?;
-    let observed_tool = observe_current_publisher_tool()?;
     policy.require_observed_tool(&observed_tool)?;
     let cas_root = lillux::PinnedDirectory::open(&cas_root)?.context("pin publication CAS root")?;
     let cas = Arc::new(lillux::CasStore::from_pinned_root(cas_root));
@@ -126,9 +138,29 @@ async fn main() -> anyhow::Result<()> {
         proof,
         signer,
     )?);
-    let state = ryeos_api::publisher_server::PublisherServerState::new(authority, bearer)?;
+    let state = ryeos_api::publisher_server::PublisherServerState::new(
+        authority,
+        bearer.as_str().to_owned(),
+    )?;
     let listener = tokio::net::TcpListener::bind(args.bind).await?;
     axum::serve(listener, ryeos_api::publisher_server::router(state)).await?;
+    Ok(())
+}
+
+/// The executing inode must be the administrator-owned file at the path this
+/// process was started from: the pathname's whole hierarchy is checked, and
+/// its bytes must equal the bytes that were measured from the running image.
+fn require_administrator_owned_running_executable(
+    observed: &ObservedPublisherToolIdentity,
+) -> anyhow::Result<()> {
+    let path = std::env::current_exe().context("locate the running publisher executable")?;
+    let file = open_administrator_owned_executable(&path)?;
+    let digest = file.digest_stable_exact(&file.observation()?)?;
+    anyhow::ensure!(
+        digest == observed.artifact_identity_hash,
+        "the publisher executable at {} is not the running image",
+        path.display()
+    );
     Ok(())
 }
 

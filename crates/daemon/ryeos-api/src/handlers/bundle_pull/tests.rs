@@ -398,8 +398,19 @@ fn an_untrusted_publisher_is_refused_with_the_pin_command() {
     assert_eq!(refusal.code(), "publication_publisher_unpinned");
     assert!(refusal.to_string().contains("ryeos trust pin"), "{refusal}");
     assert!(refusal.to_string().contains(&"c".repeat(64)), "{refusal}");
+    // The node key is trusted, but only for node state: a bundle it signed
+    // would not verify at apply, so it is not admitted as a publisher.
     manifest.publisher_fingerprint = node_fp();
-    assert!(check_publisher_pinned(&trust, &manifest).is_ok());
+    let refusal = check_publisher_pinned(&trust, &manifest).unwrap_err();
+    assert_eq!(refusal.code(), "publication_publisher_unpinned");
+    // A signer trusted for bundles is.
+    let publisher = TrustStore::from_signers(vec![ryeos_engine::trust::TrustedSigner {
+        fingerprint: "c".repeat(64),
+        verifying_key: node_key().verifying_key(),
+        label: None,
+    }]);
+    manifest.publisher_fingerprint = "c".repeat(64);
+    assert!(check_publisher_pinned(&publisher, &manifest).is_ok());
 }
 
 // ── The blob source seam ────────────────────────────────────────────
@@ -866,6 +877,40 @@ fn core_is_never_pulled() {
 }
 
 #[test]
+fn a_pull_of_a_natively_held_name_is_refused_before_any_blob_moves() {
+    fn record(
+        name: &str,
+        lane: Option<ryeos_engine::trust::BundleLane>,
+    ) -> ryeos_node_runtime::node_config_source::BundleRecord {
+        ryeos_node_runtime::node_config_source::BundleRecord {
+            name: name.to_owned(),
+            lane,
+            path: std::path::PathBuf::from(format!("/node/.ryeos/bundles/{name}")),
+            source_file: std::path::PathBuf::from(format!("/node/.ryeos/node/bundles/{name}.yaml")),
+        }
+    }
+    let laned = ryeos_engine::trust::BundleLane {
+        name: ryeos_engine::trust::BUNDLE_LANE_PUBLICATION.to_owned(),
+        publisher_fingerprint: "a".repeat(64),
+        record_hash: "b".repeat(64),
+        node_fingerprint: "c".repeat(64),
+        bundle_version: "1.0.0".to_owned(),
+        index_sequence: None,
+    };
+    let registered = vec![record("base", None), record("pulled", Some(laned))];
+
+    let refusal = precheck_pull_name("base", &registered).unwrap_err();
+    let shown = format!("{refusal:?}");
+    assert!(shown.contains("bundle_name_held_by_native_lane"), "{shown}");
+    assert!(shown.contains("'base'"), "{shown}");
+
+    // A name held by a laned bundle is the install precheck's to judge, and a
+    // free name passes.
+    precheck_pull_name("pulled", &registered).unwrap();
+    precheck_pull_name("free", &registered).unwrap();
+}
+
+#[test]
 fn the_lane_receipt_says_only_what_the_node_enforces() {
     let default = lane_receipt(
         &"a".repeat(64),
@@ -880,7 +925,7 @@ fn the_lane_receipt_says_only_what_the_node_enforces() {
     assert!(default.contains("items that act only when invoked, under the caller's own grants"));
     assert!(!default.contains("kinds ["), "{default}");
     assert!(
-        default.ends_with("is not checked when a stage is applied."),
+        default.ends_with("and the bundle is pulled again."),
         "{default}"
     );
 
@@ -928,7 +973,8 @@ fn a_request_names_exactly_one_complete_form() {
         Ok(Form::Registry {
             from: Some("r"),
             bundle: "demo",
-            version: "1.2.3"
+            version: "1.2.3",
+            update: None,
         })
     ));
     let sole = json!({"source": "demo@1.2.3"});
@@ -1054,4 +1100,349 @@ fn a_bad_entry_id_is_refused_before_a_url_is_formed() {
     let target = entry_target("https://registry.example", &entry, false).unwrap();
     assert_eq!(target.id, ID);
     assert_eq!(target.origin, "https://registry.example");
+}
+
+// ── An update through the registry form ────────────────────────────
+
+fn marker(version: &str, record: char, sequence: Option<u64>) -> ryeos_engine::trust::BundleLane {
+    ryeos_engine::trust::BundleLane {
+        name: ryeos_engine::trust::BUNDLE_LANE_PUBLICATION.to_owned(),
+        publisher_fingerprint: "a".repeat(64),
+        record_hash: record.to_string().repeat(64),
+        node_fingerprint: "c".repeat(64),
+        bundle_version: version.to_owned(),
+        index_sequence: sequence,
+    }
+}
+
+fn target(version: &str, record: char, sequence: Option<u64>) -> LaneCoordinate {
+    lane_update::coordinate(&marker(version, record, sequence))
+}
+
+type Dependents = Vec<(
+    String,
+    Vec<ryeos_engine::bundle_requirement::BundleRequirement>,
+)>;
+
+const ORDINARY: Update = Update {
+    allow_rollback: false,
+};
+const ROLLBACK: Update = Update {
+    allow_rollback: true,
+};
+
+fn refused_code(result: HandlerResult<PullUpdate>) -> String {
+    match result.expect_err("the update is refused") {
+        HandlerError::Structured { code, status, .. } => {
+            assert_eq!(status, 409);
+            code
+        }
+        other => panic!("not a typed refusal: {other:?}"),
+    }
+}
+
+#[test]
+fn a_newer_version_from_the_same_publisher_and_node_is_staged_as_a_replacement() {
+    let verdict = judge_update_held(
+        Held::Laned(marker("1.0.0", 'd', Some(3))),
+        "demo",
+        &target("1.1.0", 'e', Some(4)),
+        &Dependents::new(),
+        ORDINARY,
+    )
+    .unwrap();
+    assert_eq!(
+        verdict,
+        PullUpdate::Replace {
+            installed_version: "1.0.0".to_owned()
+        }
+    );
+}
+
+#[test]
+fn a_version_not_above_the_installed_one_is_refused_unless_rolled_back() {
+    let held = || Held::Laned(marker("1.1.0", 'd', Some(3)));
+    let older = target("1.0.0", 'e', Some(3));
+    assert_eq!(
+        refused_code(judge_update_held(
+            held(),
+            "demo",
+            &older,
+            &Dependents::new(),
+            ORDINARY
+        )),
+        "update_rollback_refused"
+    );
+    assert_eq!(
+        judge_update_held(held(), "demo", &older, &Dependents::new(), ROLLBACK).unwrap(),
+        PullUpdate::Replace {
+            installed_version: "1.1.0".to_owned()
+        }
+    );
+}
+
+#[test]
+fn allow_rollback_lifts_only_the_version_order() {
+    let held = || Held::Laned(marker("1.1.0", 'd', Some(3)));
+    let judged = |target: LaneCoordinate| {
+        refused_code(judge_update_held(
+            held(),
+            "demo",
+            &target,
+            &Dependents::new(),
+            ROLLBACK,
+        ))
+    };
+    let mut other_publisher = target("1.0.0", 'e', Some(3));
+    other_publisher.publisher_fingerprint = "e".repeat(64);
+    assert_eq!(judged(other_publisher), "publication_publisher_changed");
+    let mut other_node = target("1.0.0", 'e', Some(3));
+    other_node.node_fingerprint = "e".repeat(64);
+    assert_eq!(judged(other_node), "publication_node_changed");
+    assert_eq!(
+        judged(target("1.0.0", 'e', Some(2))),
+        "update_index_rollback_refused"
+    );
+    assert_eq!(
+        judged(target("1.0.0", 'e', None)),
+        "update_index_rollback_refused"
+    );
+    // The installed version again under another record is equivocation.
+    assert_eq!(
+        judged(target("1.1.0", 'f', Some(3))),
+        "update_equivocation_refused"
+    );
+}
+
+#[test]
+fn an_update_changing_publisher_or_node_is_refused_without_a_rollback_too() {
+    let held = || Held::Laned(marker("1.0.0", 'd', Some(3)));
+    let mut other_publisher = target("1.1.0", 'e', Some(4));
+    other_publisher.publisher_fingerprint = "e".repeat(64);
+    assert_eq!(
+        refused_code(judge_update_held(
+            held(),
+            "demo",
+            &other_publisher,
+            &Dependents::new(),
+            ORDINARY
+        )),
+        "publication_publisher_changed"
+    );
+    let mut other_node = target("1.1.0", 'e', Some(4));
+    other_node.node_fingerprint = "e".repeat(64);
+    assert_eq!(
+        refused_code(judge_update_held(
+            held(),
+            "demo",
+            &other_node,
+            &Dependents::new(),
+            ORDINARY
+        )),
+        "publication_node_changed"
+    );
+}
+
+#[test]
+fn the_installed_record_again_answers_already_current() {
+    let verdict = judge_update_held(
+        Held::Laned(marker("1.0.0", 'd', Some(3))),
+        "demo",
+        &target("1.0.0", 'd', Some(5)),
+        &Dependents::new(),
+        ORDINARY,
+    )
+    .unwrap();
+    assert_eq!(
+        verdict,
+        PullUpdate::AlreadyCurrent {
+            version: "1.0.0".to_owned()
+        }
+    );
+    let answer = already_current_answer("demo", "1.0.0", &"d".repeat(64));
+    assert_eq!(answer["status"], "already_current");
+    assert_eq!(answer["staged"], false);
+}
+
+#[test]
+fn an_update_of_a_native_or_absent_name_is_refused() {
+    let judged = |held: Held| match judge_update_held(
+        held,
+        "demo",
+        &target("1.1.0", 'e', Some(4)),
+        &Dependents::new(),
+        ORDINARY,
+    )
+    .expect_err("refused")
+    {
+        HandlerError::Structured { code, .. } => code,
+        other => panic!("not a typed refusal: {other:?}"),
+    };
+    assert_eq!(judged(Held::Native), "bundle_name_held_by_native_lane");
+    assert_eq!(judged(Held::Absent), "bundle_not_installed");
+}
+
+#[test]
+fn an_update_that_strands_a_dependent_is_refused_naming_it() {
+    let requires = |name: &str, version: &str| {
+        vec![ryeos_engine::bundle_requirement::BundleRequirement {
+            name: name.to_owned(),
+            version: version.to_owned(),
+        }]
+    };
+    let dependents: Dependents = vec![
+        ("site".to_owned(), requires("demo", "^1.0")),
+        ("unrelated".to_owned(), requires("other", "^9.0")),
+    ];
+    let held = || Held::Laned(marker("1.0.0", 'd', Some(3)));
+    let error = judge_update_held(
+        held(),
+        "demo",
+        &target("2.0.0", 'e', Some(4)),
+        &dependents,
+        ORDINARY,
+    )
+    .expect_err("stranded");
+    let HandlerError::Structured { code, body, .. } = error else {
+        panic!("not a typed refusal");
+    };
+    assert_eq!(code, "update_strands_dependent");
+    assert!(body["error"].as_str().unwrap().contains("`site`"), "{body}");
+    // A version the dependent's requirement still admits is staged.
+    assert!(
+        judge_update_held(
+            held(),
+            "demo",
+            &target("1.4.0", 'e', Some(4)),
+            &dependents,
+            ORDINARY
+        )
+        .is_ok()
+    );
+}
+
+#[test]
+fn replace_is_a_pull_by_name_and_allow_rollback_needs_it() {
+    let form = |body: serde_json::Value| request(body).form().map(|_| ());
+    let update = |body: serde_json::Value| match request(body).form() {
+        Ok(Form::Registry { update, .. }) => update,
+        _ => panic!("not the registry form"),
+    };
+    assert_eq!(update(json!({"source": "demo@1.1.0"})), None);
+    assert_eq!(
+        update(json!({"source": "demo@1.1.0", "replace": true})),
+        Some(ORDINARY)
+    );
+    assert_eq!(
+        update(json!({"source": "demo@1.0.0", "replace": true, "allow_rollback": true})),
+        Some(ROLLBACK)
+    );
+    for body in [
+        json!({"source": "demo@1.0.0", "allow_rollback": true}),
+        json!({"source": "https://h/published/x", "node": "n", "expect": "e", "replace": true}),
+    ] {
+        let refusal = form(body.clone()).expect_err("refused");
+        assert_eq!(refusal.code(), "publication_request_form_invalid", "{body}");
+    }
+}
+
+fn manifest_text(requires_kinds: &str) -> String {
+    format!("name: demo\nversion: 1.1.0\nprovides_kinds: []\nrequires_kinds: {requires_kinds}\n")
+}
+
+fn parsed_manifest(requires_kinds: &str) -> ryeos_bundle::manifest::BundleManifest {
+    ryeos_bundle::manifest::parse_manifest_text(
+        &manifest_text(requires_kinds),
+        std::path::Path::new(".ryeos/manifest.yaml"),
+        "demo",
+    )
+    .unwrap()
+}
+
+#[test]
+fn an_update_needing_a_kind_this_node_cannot_meet_is_refused_before_any_blob() {
+    use ryeos_bundle::requirements::NodeKind;
+    // The installed bundle is itself on the node at its old version; the
+    // target's required kinds are judged as for a first pull.
+    let installed: std::collections::BTreeMap<_, _> = [(
+        "demo".to_owned(),
+        ryeos_bundle::requirements::Installed::Admitted {
+            version: "1.0.0".to_owned(),
+        },
+    )]
+    .into();
+    let unknown = |_: &str| NodeKind::Unknown;
+    let at = |version: &'static str| {
+        move |_: &str| NodeKind::Known {
+            version: Some(version.to_owned()),
+        }
+    };
+
+    // A kind the node does not know.
+    let by_name = parsed_manifest("[workflow]");
+    let refusal = refuse_unmet_for_pull(&by_name, installed.clone(), &[], &unknown)
+        .expect_err("the kind is unknown");
+    assert_eq!(refusal.code(), ryeos_bundle::requirements::MISSING_KIND);
+
+    // A kind version the node's schema does not admit.
+    let versioned = parsed_manifest("[workflow@^2.0.0]");
+    let refusal = refuse_unmet_for_pull(&versioned, installed.clone(), &[], &at("1.4.0"))
+        .expect_err("the version is not admitted");
+    assert_eq!(
+        refusal.code(),
+        ryeos_bundle::requirements::KIND_VERSION_UNSATISFIABLE
+    );
+    refuse_unmet_for_pull(&versioned, installed.clone(), &[], &at("2.1.0")).unwrap();
+
+    // A bundle staged earlier that provides the kind meets the bare name, and
+    // never a versioned requirement, since its schema's version is not known
+    // until it is installed.
+    let earlier = [Earlier {
+        name: "kinds".to_owned(),
+        version: "1.0.0".to_owned(),
+        provides_kinds: vec!["workflow".to_owned()],
+    }];
+    refuse_unmet_for_pull(&by_name, installed.clone(), &earlier, &unknown).unwrap();
+    let refusal = refuse_unmet_for_pull(&versioned, installed, &earlier, &unknown)
+        .expect_err("an unknown version meets no versioned requirement");
+    assert_eq!(
+        refusal.code(),
+        ryeos_bundle::requirements::KIND_VERSION_UNSATISFIABLE
+    );
+}
+
+#[test]
+fn an_update_requires_the_manifests_own_signer_to_be_admitted() {
+    let fingerprint = "c".repeat(64);
+    let text = format!(
+        "# ryeos:signed:2026-12-01T00:00:00Z:{}:signature:{fingerprint}\n{}",
+        "a".repeat(64),
+        manifest_text("[]")
+    );
+    let none = TrustStore::from_signers(Vec::new());
+    let refusal = refuse_unadmitted_manifest_signer(&text, &none).expect_err("not trusted");
+    assert_eq!(refusal.code(), "publication_publisher_unpinned");
+    let trusted = TrustStore::from_signers(vec![ryeos_engine::trust::TrustedSigner {
+        fingerprint,
+        verifying_key: node_key().verifying_key(),
+        label: None,
+    }]);
+    refuse_unadmitted_manifest_signer(&text, &trusted).unwrap();
+    // A manifest with no signature line has no signer to admit.
+    let unsigned =
+        refuse_unadmitted_manifest_signer(&manifest_text("[]"), &trusted).expect_err("unsigned");
+    assert_eq!(unsigned.code(), "publication_malformed");
+}
+
+#[test]
+fn an_update_receipt_says_it_takes_effect_only_through_a_replace_stage() {
+    let receipt = update_receipt("demo", "1.0.0", "1.1.0", false);
+    assert!(receipt.contains("from 1.0.0 to 1.1.0"), "{receipt}");
+    assert!(
+        receipt.contains("signed apply-plan stage with replace"),
+        "{receipt}"
+    );
+    assert!(!receipt.contains("allow_rollback"), "{receipt}");
+    let rolled = update_receipt("demo", "1.1.0", "1.0.0", true);
+    assert!(rolled.contains("replace and allow_rollback"), "{rolled}");
 }

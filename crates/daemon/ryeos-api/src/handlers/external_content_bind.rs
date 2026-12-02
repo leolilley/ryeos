@@ -17,6 +17,13 @@ pub type Request = ryeos_app::operator_external_content::BindRequest;
 
 pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
     req.validate_consumer_request()?;
+    // A project-product binding names a project identity and a retained
+    // manifest; no consumer item, snapshot or path is prepared.
+    if req.consumer_kind == ryeos_app::operator_external_content::BindConsumerKind::ProjectProduct {
+        return Ok(serde_json::to_value(
+            ryeos_app::operator_external_content::bind_project_product(state, ctx, req).await?,
+        )?);
+    }
     if req.product_selections.is_none()
         && req.consumer_kind
             == ryeos_app::operator_external_content::BindConsumerKind::InstalledBundle
@@ -25,11 +32,17 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
             ryeos_app::operator_external_content::bind(state, ctx, req).await?,
         )?);
     }
+    // Validation leaves only selected consumers here: a pinned project is
+    // always a selected consumer.
+    let consumer_ref = req
+        .consumer_ref
+        .clone()
+        .ok_or_else(|| anyhow::anyhow!("selected binding requires a consumer_ref"))?;
     let prepared = prepare_consumer(
         &state,
         &ctx,
         ConsumerPreparation {
-            consumer_ref: req.consumer_ref.clone(),
+            consumer_ref,
             consumer_kind: req.consumer_kind,
             project_snapshot_hash: req.project_snapshot_hash.clone(),
             project_path: req.project_path.clone(),
@@ -39,23 +52,13 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
         },
     )
     .await?;
-    let response = if req.product_selections.is_some() {
-        ryeos_app::operator_external_content::bind_selected_literal_resolution(
-            state,
-            ctx,
-            req,
-            prepared.resolution(),
-        )
-        .await?
-    } else {
-        ryeos_app::operator_external_content::bind_pinned_project(
-            state,
-            ctx,
-            req,
-            prepared.resolution(),
-        )
-        .await?
-    };
+    let response = ryeos_app::operator_external_content::bind_selected_literal_resolution(
+        state,
+        ctx,
+        req,
+        prepared.resolution(),
+    )
+    .await?;
     Ok(serde_json::to_value(response)?)
 }
 
@@ -139,6 +142,13 @@ pub(crate) async fn prepare_consumer(
                     preparation_context.scopes.clone(),
                     &checkout_id,
                 )?
+            }
+            ryeos_app::operator_external_content::BindConsumerKind::ProjectProduct => {
+                return Err(anyhow::Error::new(typed_refusal(
+                    "consumer_preparation_not_applicable",
+                    400,
+                    "a project-product binding names a project, not a consumer to prepare",
+                )));
             }
         };
         if let Some(selections) = preparation.product_selections.as_deref() {

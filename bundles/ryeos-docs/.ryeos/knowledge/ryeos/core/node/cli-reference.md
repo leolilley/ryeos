@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T22:08:44Z:2b9260e9f7110207543ae239d88395b0cddcdc28be26fe4adf85c9d3b289b654:pPyjIxpTHsmXpeGThJz3vbKcdCEDFW+WREQ+uI20Cfhi4HknyxF64L568gs6KbRPTV2F22ajSSic+VgkUPsJDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T16:22:17Z:10995619b4c463ff75deafa899d30bab58743e12b707a304abccb7ab76095fb2:s5v/MXlucxTfntEWX+Wds0nA+Wy08vs5i38z8B4HGZ9oUbUgIvkQcDJsC6xqr2KjRkGLOnt7tRvjKbm14+pjAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [reference, cli, verbs, aliases, lifecycle]
@@ -147,6 +147,17 @@ the configured service without granting any host authority to workers.
 The installed daemon starts with an empty environment and resolves the node's
 persisted bootstrap configuration only after entering the selected account.
 
+The administrator step runs the installed daemon as root through the host's
+administrator utility (on Linux, `sudo -k`, which discards any credential an
+earlier command cached). At a terminal it may ask for the administrator
+password once, for this command. Without a terminal it adds `-n` and closes
+stdin, so it never asks: it runs only if the host's rules allow the exact
+command without a password, and otherwise fails at once with "a password is
+required". For an unattended setup the operator provides that rule, for the
+root-owned `ryeosd` beside `ryeos` with the arguments setup passes:
+`host-provision --app-root <root> --controller-account-json <json>
+--node-resources-json <json>`.
+
 Setup intentionally leaves the native service inert across host boot. Running
 the node remains an explicit `ryeos start` decision, rather than an implicit
 host reboot side effect.
@@ -168,7 +179,9 @@ ryeos node host retire --orphaned --confirm
 ```
 
 Retires the native service that `ryeos node host setup` provisioned, through
-the installed daemon as administrator, like setup. The service is brought down,
+the installed daemon as administrator, like setup, and asks for root the same
+way: never on a cached credential, a password at most once at a terminal, and
+without a terminal only under a rule that allows the exact command. The service is brought down,
 deactivated, and its service definition and logs are removed. Every form
 requires `--confirm`.
 
@@ -355,6 +368,10 @@ The fix, named exactly in each row and refusal, is
 `ryeos node external-execution retire <section>/<id>` on the stopped node, then
 compose the binding again. Recompose skips and lists each stale id with this
 cure; see [`retire`](#ryeos-node-external-execution-retire).
+
+Operator note for the session spend cut, epoch 151.
+
+Every node runs `ryeos node reset execution-history --confirm --schema-cut-from 150 --schema-cut-to 151` on its next upgrade. A detached child's link no longer records any spend: the unused draw, release and session-key columns are gone, and the link keeps only its settlement time. No node policy changes in this cut.
 
 Operator note for the live root identity cut, epoch 149.
 
@@ -601,6 +618,23 @@ account by one debit, so the new epoch's debit sequence skips two numbers and
 never reuses one. The report says `from_account_record`.
 When both files are torn, or the policy forbids re-issuance, nothing renews
 the node and the refusal says to hold it stopped.
+
+### `ryeos node bundle-release abandon-record`
+
+`ryeos node bundle-release abandon-record <operation id or path> --reason "..."`
+applies the signed local-operator-only offline operation
+`node.bundle-release.abandon-record` on a stopped node. A bundle release run
+and each of its steps write an operation record under
+`.ryeos/state/bundle-release/operations`. GC keeps every object or blob a record
+names until its run reaches a terminal state, so a run that never ends holds
+its objects. A record GC cannot read or parse stops every GC pass with
+`bundle_release_record_unreadable` (HTTP 409) until it is abandoned. The verb
+moves the record to `.ryeos/state/bundle-release/abandoned`. The record is kept
+and never deleted, and works on a record that cannot be parsed. It prints which
+objects the record named that are no longer rooted and may be collected by the
+next GC. A rerun after the move reports the record as already abandoned. The
+doctor row `bundle_release_records` gives the record count, the rooted
+objects, blobs and bytes, and names each unreadable record with this command.
 
 ### `ryeos node reset execution-history`
 
@@ -1033,7 +1067,10 @@ until the external snapshot driver is retired.
   The node also serves `GET /published/index` with no credential: a node-signed list of its live publications by name and version, with each entry's record hash and the bundle's `requires_bundles`. Its sequence moves up only when the list changes and is kept in `<app root>/.ryeos/state/publication-index.state`. If that file becomes unreadable, the index answers 503 and the sequence is not reset, because pullers refuse a lower sequence than one they have seen: restore the file, or write `{"sequence": N, "entries_digest": ""}` with N above the last sequence the node served.
 - `ryeos pull <https://host/published/id> --node fp:<node key fingerprint> --expect <record hash> [--allow-internal true]` — fetch, verify and stage a published bundle. It is staged, not installed; it takes effect at the next start by a signed operation (`ryeos node bundle-staging apply`).
 - `ryeos registry add <name> <url> --node fp:<key>` and `ryeos registry remove <name>` — queue the signed request that pins, or unpins, a registry: a node whose signed `/published/index` names resolve through. Nothing changes until the node's next start applies it; the receipt is read with `ryeos node offline-operation list`. A pin grants nothing: the publisher pin and the node key still bind every pulled byte.
-- `ryeos pull <bundle>@<version> [--from <registry>] [--allow-internal true]` — stage that exact bundle through a pinned registry. `--from` may be left out only when exactly one registry is pinned (`registry_choice_required` lists them otherwise), and a version is always required. The node fetches the registry's index, verifies it under the pinned key, refuses one older than (`index_rollback_refused`) or forked from (`index_equivocation_refused`) the last it saw, resolves the entry, then runs the link pull on the entry's record hash and compares the entry with what it verified before staging.
+- `ryeos pull <bundle>@<version> [--from <registry>] [--replace true [--allow-rollback true]] [--allow-internal true]` — stage that exact bundle through a pinned registry. `--from` may be left out only when exactly one registry is pinned (`registry_choice_required` lists them otherwise), and a version is always required. The node fetches the registry's index, verifies it under the pinned key, refuses one older than (`index_rollback_refused`) or forked from (`index_equivocation_refused`) the last it saw, resolves the entry, then plans the pull before fetching anything: each bundle the entry requires is met by an installed bundle at a satisfying version or by the highest satisfying index entry, dependencies first, one version per name, every publisher pinned (refusals: `missing_dependency`, `dependency_unsatisfiable`, `dependency_cycle`, `lane_mixed_plan`, `dependency_plan_too_large`, `publisher_unpinned`, which names every unpinned publisher at once). Each planned bundle is then pulled by the link pull on its entry's record hash, in order, each entry compared with what was verified before staging, and a later bundle counts the earlier ones as present. The answer lists the `plan`, the requirements met by installed bundles (`met_by_installed`), and one entry in `stages` per bundle staged. A refusal part-way leaves the stages already made staged and names them (`staged_before_refusal`).
+
+  `--replace true` makes the pull an update of the publication-lane bundle this node already holds under that name; without it an installed name is still refused. Before any payload is fetched the node reads the installed bundle's lane marker and judges the target, taken from the verified record and the index entry, against it: the publisher key must be the same (`publication_publisher_changed`), the serving node must be the same (`publication_node_changed`), the index sequence must not be below the marker's (`update_index_rollback_refused`), one version must be one record (`update_equivocation_refused`), and the version must order above the installed one (`update_rollback_refused`; versions that cannot be ordered are `update_version_not_comparable`). `--allow-rollback true`, valid only with `--replace`, lifts that last rule alone. An update that would leave another installed bundle's `requires_bundles` unmet is refused naming the dependent (`update_strands_dependent`). The target's requirements and kinds are checked as for a first pull, and its manifest signer must still be one the node admits (`publication_publisher_unpinned`). A name held by a native install is refused (`bundle_name_held_by_native_lane`), and so is a name that is not installed (`bundle_not_installed`). A target that is exactly the installed record answers `update.status` `already_current` and stages nothing. Otherwise the bundle is staged and the answer's `update` says it replaces version X with Y; the receipt says the installed bundle is unchanged and the update takes effect only through a signed apply-plan stage with replace, at the next start.
+- `ryeos node bundle-staging apply-plan --stage <name>:<tree digest>:<record hash> ...` — queue the signed request that applies a pull's stages in the plan's order at the node's next start, one `--stage` per bundle, dependencies first. The request pins the bundle set the whole plan leaves. A refused stage stops the plan: earlier stages stay installed, it and later ones stay staged, and the receipt is `partially_applied`. Each stage is signed stating `replace` and `allow_rollback`, both false unless named: `--replace <name>` signs the stage of that name as an update of the installed publication-lane bundle (the stage of a pull made with `--replace true`), and `--allow-rollback <name>`, which needs `--replace` for the same name, lets its version order below the installed one. A name that is not one of the `--stage` bundles is refused.
 
 ## Endorsement verbs
 

@@ -99,6 +99,14 @@ pub const SCHEDULER_RESET_TEST_CUT_ENV: &str = "RYEOS_SCHEDULER_RESET_TEST_CUT";
 #[cfg(feature = "crash-qualification-test-support")]
 pub const DETACHED_BIRTH_TEST_CUT_ENV: &str = "RYEOS_DETACHED_BIRTH_TEST_CUT";
 
+/// Test-only crash-cut selector for a launch-window halt: the boundary after
+/// a member refused by the shared spend budget halted its window and before
+/// the tombstoned members are settled. Read in-process by the daemon itself;
+/// never forwarded into any spawned child environment and absent from
+/// production builds.
+#[cfg(feature = "crash-qualification-test-support")]
+pub const LAUNCH_WINDOW_HALT_TEST_CUT_ENV: &str = "RYEOS_LAUNCH_WINDOW_HALT_TEST_CUT";
+
 /// Line prefix a process writes to stderr when it parks at a selected
 /// test-only crash cut, followed by `<site>:<boundary>`. The qualification
 /// harness waits for this line and then SIGKILLs the parked process.
@@ -658,6 +666,7 @@ mod tests {
                 (PROJECT_APPLY_TEST_CUT_ENV, "ref_published"),
                 (SCHEDULER_RESET_TEST_CUT_ENV, "purge_armed:main"),
                 (DETACHED_BIRTH_TEST_CUT_ENV, "sealed_unborn"),
+                (LAUNCH_WINDOW_HALT_TEST_CUT_ENV, "halted_unsettled"),
             ]))
             .unwrap()
             .build();
@@ -665,6 +674,7 @@ mod tests {
         assert!(!map.contains_key(PROJECT_APPLY_TEST_CUT_ENV));
         assert!(!map.contains_key(SCHEDULER_RESET_TEST_CUT_ENV));
         assert!(!map.contains_key(DETACHED_BIRTH_TEST_CUT_ENV));
+        assert!(!map.contains_key(LAUNCH_WINDOW_HALT_TEST_CUT_ENV));
     }
 
     #[test]
