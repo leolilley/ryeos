@@ -2724,10 +2724,7 @@ mod tests {
         let again = derived
             .with_added_signer(&vk, "again", SignerScope::everywhere())
             .unwrap();
-        assert_eq!(
-            again.refuse_retired_unheld(&fp, &unheld, "x").is_err(),
-            true
-        );
+        assert!(again.refuse_retired_unheld(&fp, &unheld, "x").is_err());
     }
 
     #[test]
