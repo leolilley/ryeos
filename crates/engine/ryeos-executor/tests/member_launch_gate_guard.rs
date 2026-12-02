@@ -206,79 +206,100 @@ const GATE_CALLS: &[(&str, &str, usize)] = &[
     ),
 ];
 
-/// In each gated entry (file, function header, gate call), none of the
-/// listed side effects may appear before the first gate call. A recovery
-/// entry holds its row's launch claim before the gate by design (it must own
-/// the row to end it with the gate's code), so the claim is not listed there.
-const GATE_ORDER: &[(&str, &str, &str, &[&str])] = &[
+/// Gated entries: (file, function header, gate call). In each, no side
+/// effect in [`EFFECTS`] may come before the first gate call, except the
+/// ones [`ALLOWED_BEFORE_GATE`] names.
+const GATE_ORDER: &[(&str, &str, &str)] = &[
     (
         "crates/engine/ryeos-executor/src/execution/launch.rs",
         "async fn prepare_managed_launch_authority_in_mode(",
         "admit_member_launch_gate(",
-        &[
-            "ensure_read_only_runtime_state",
-            "materialize_native_executor",
-            "run_augmentations",
-            "prepare_or_verify_evidence_attachments",
-            "admit_or_verify_prepared_sessions",
-            "ThreadLaunchClaim::",
-            "spawn_blocking",
-        ],
     ),
     (
         "crates/engine/ryeos-executor/src/execution/runner.rs",
         "pub async fn run_and_wait(",
         "admit_direct_member_launch(",
-        &[
-            "ThreadLaunchClaim::",
-            "prepare_cas_context",
-            "read_admitted_direct_secrets",
-            "spawn_item",
-        ],
     ),
     (
         "crates/engine/ryeos-executor/src/execution/runner.rs",
         "pub async fn run_detached(",
         "admit_direct_member_launch(",
-        &[
-            "ThreadLaunchClaim::",
-            "prepare_cas_context",
-            "read_admitted_direct_secrets",
-            "spawn_item",
-        ],
     ),
     (
         "crates/engine/ryeos-executor/src/execution/runner.rs",
         "async fn run_existing_recovered_thread(",
         "admit_direct_member_launch(",
-        &[
-            "prepare_cas_context",
-            "read_admitted_direct_secrets",
-            "spawn_item",
-        ],
     ),
     (
         "crates/engine/ryeos-executor/src/dispatch.rs",
         "pub(crate) async fn dispatch_method(",
         "admit_member_launch_gate(",
-        &[
-            "ThreadLaunchClaim::",
-            "create_thread",
-            "run_lillux_attached",
-            "callback_tokens",
-        ],
     ),
     (
         "crates/bin/daemon/src/uds/server/dedicated_sessions.rs",
         "pub(super) async fn start(",
         "admit_member_callback_start(",
-        &["spawn", "create_thread", "callback_tokens", "credential"],
     ),
     (
         "crates/bin/daemon/src/uds/server/accounting.rs",
         "pub(super) fn handle_provider_attempt_local_stream_start(",
         "admit_member_callback_start(",
-        &["spawn", "credential", "reserve"],
+    ),
+    (
+        "crates/state/ryeos-scheduler/src/timer.rs",
+        "pub async fn dispatch_fire<",
+        "bind_scheduled_project_authority(",
+    ),
+];
+
+/// Side effects: a launch claim, a scope reservation, a thread row, a token,
+/// a process, a materialization, staging, a secret or credential read, a
+/// scheduler fire write or dispatch.
+const EFFECTS: &[&str] = &[
+    "ThreadLaunchClaim::",
+    "reserve_thread_process_scope",
+    "create_thread",
+    "create_root_thread",
+    "callback_tokens",
+    "thread_auth.mint",
+    "spawn_item",
+    "run_lillux_attached",
+    "spawn_persistent_session",
+    "lillux::spawn",
+    "run_augmentations",
+    "materialize_native_executor",
+    "ensure_read_only_runtime_state",
+    "prepare_or_verify_evidence_attachments",
+    "admit_or_verify_prepared_sessions",
+    "prepare_cas_context",
+    "read_admitted_direct_secrets",
+    "store_object",
+    "claim_fire_snapshot",
+    "persist_fire_snapshot",
+    "dispatch_scheduled_item",
+    "credential",
+];
+
+/// The only side effects allowed before the gate: (file, function header,
+/// effect, reason).
+const ALLOWED_BEFORE_GATE: &[(&str, &str, &str, &str)] = &[
+    (
+        "crates/engine/ryeos-executor/src/execution/runner.rs",
+        "async fn run_existing_recovered_thread(",
+        "ThreadLaunchClaim::",
+        "a recovery claims its own existing row so that a refusal can end that row with the gate's code",
+    ),
+    (
+        "crates/state/ryeos-scheduler/src/timer.rs",
+        "pub async fn dispatch_fire<",
+        "claim_fire_snapshot",
+        "the fire row is reserved so that a refusal is recorded on it and pauses the schedule",
+    ),
+    (
+        "crates/state/ryeos-scheduler/src/timer.rs",
+        "pub async fn dispatch_fire<",
+        "persist_fire_snapshot",
+        "settles that same fire row as failed when the schedule changed before admission",
     ),
 ];
 
@@ -519,13 +540,33 @@ fn every_gated_entry_still_calls_the_gate() {
 fn in_every_gated_entry_the_gate_comes_first() {
     let root = repo_root();
     let mut problems = Vec::new();
-    for (file, header, gate, effects) in GATE_ORDER {
+    for (file, header, gate) in GATE_ORDER {
         let source = std::fs::read_to_string(root.join(file)).expect("read a gated file");
+        let source = production_source(&source);
+        let allowed: Vec<&str> = ALLOWED_BEFORE_GATE
+            .iter()
+            .filter(|(f, h, _, _)| f == file && h == header)
+            .map(|(_, _, effect, _)| *effect)
+            .collect();
+        let effects: Vec<&str> = EFFECTS
+            .iter()
+            .copied()
+            .filter(|effect| !allowed.contains(effect))
+            .collect();
         problems.extend(
-            effects_before_gate(&production_source(&source), header, gate, effects)
+            effects_before_gate(&source, header, gate, &effects)
                 .into_iter()
                 .map(|problem| format!("{file}: {problem}")),
         );
+        // Every allowance still names an effect that is there, so a stale
+        // allowance cannot hide a new one.
+        for effect in &allowed {
+            if effects_before_gate(&source, header, gate, &[*effect]).is_empty() {
+                problems.push(format!(
+                    "{file}: `{header}` no longer has `{effect}` before the gate; remove its allowance"
+                ));
+            }
+        }
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
