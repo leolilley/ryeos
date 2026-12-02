@@ -218,9 +218,11 @@ mod tests {
 
     #[test]
     fn the_shipped_build_does_not_yet_admit_a_retired_known_public_key() {
-        assert!(
-            !RETIRED_KNOWN_PUBLIC_ADMITTED,
-            "flip only with a refusal of every new registration under a retired signer"
-        );
+        const {
+            assert!(
+                !RETIRED_KNOWN_PUBLIC_ADMITTED,
+                "flip only with a refusal of every new registration under a retired signer"
+            )
+        };
     }
 }
