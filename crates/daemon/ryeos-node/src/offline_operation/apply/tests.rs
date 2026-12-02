@@ -4041,6 +4041,22 @@ fn a_credential_backup_is_written_once_and_verifies_against_the_node() {
     assert!(verified.sealed_files_opened);
     assert!(verified.absent_keys.contains(&"authoring".to_owned()));
     assert!(!verified.absent_keys.contains(&"operator".to_owned()));
+
+    // A later backup carries the offline-operation ledger, including the
+    // receipt of the first backup, so a restore never starts it empty.
+    let second = outside.path().join("second.backup");
+    fx.drop_request(&backup_request(&fx, &recovery, &second));
+    assert_eq!(fx.run().applied.len(), 1);
+    let parsed =
+        ryeos_app::credential_backup::parse_backup(&std::fs::read(&second).unwrap()).unwrap();
+    let receipts: Vec<&str> = parsed
+        .manifest
+        .files
+        .iter()
+        .map(|file| file.path.as_str())
+        .filter(|path| path.starts_with("state/offline-operations/ledger/"))
+        .collect();
+    assert!(!receipts.is_empty(), "the ledger is carried");
 }
 
 #[test]

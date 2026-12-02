@@ -4,7 +4,7 @@
 //! themselves under `files/<path below the app root's state dir>`. It carries
 //! the credential set and nothing else: the grant directory and its siblings
 //! (revocation tombstones, delegations and their revocations, the grant-use
-//! ledger), the trust tree (signer records and events, key links, principal
+//! ledger), the offline-operation ledger, the trust tree (signer records and events, key links, principal
 //! records, pins and unpin tombstones), the sealed vault store, and the four
 //! key homes.
 //!
@@ -80,6 +80,11 @@ const REVOCATION_TREES: &[&str] = &[
     "node/trust/principals/revoked",
     "node/trust/links/revoked",
 ];
+/// The offline-operation ledger: its receipts are node-signed and chained, and
+/// requests are signed against its head, so a restore that started it empty
+/// would let a request applied before the backup apply again. Carried whole
+/// and judged by the node's ledger reader when restored.
+const OFFLINE_LEDGER_TREE: &str = "state/offline-operations/ledger";
 /// The trust tree, carried whole.
 const TRUST_TREE: &str = ryeos_engine::trust::NODE_TRUST_DIR;
 /// Key homes: every file below them is sealed except [`PUBLIC_KEY_FILES`].
@@ -281,7 +286,7 @@ fn read_credential_set(app_root: &Path) -> Result<BTreeMap<String, Vec<u8>>> {
     let mut remaining = TREE_BUDGET.max_entries;
     for tree in GRANT_TREES
         .iter()
-        .chain(std::iter::once(&TRUST_TREE))
+        .chain([&TRUST_TREE, &OFFLINE_LEDGER_TREE])
         .chain(KEY_HOMES)
     {
         if let Some(directory) = lillux::PinnedDirectory::open(&state_dir.join(tree))? {
