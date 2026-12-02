@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-02T16:13:41Z:d4b0b4fe2011c4604098dbfe7090c4501a447139ca8e9169cd855b4301ba040f:ZT6JOdMb3v9yqMHWAklfKY8gE/TzIJQPtabb+ED7PTzH5+gDJyi4WiplKW60OYdV5Kislbg6DL7hLkyH72amBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-02T17:47:50Z:8c2a7553167889793e7c03f1f6d7c700d28e3a5da0540ecb4e365c98bbe24a25:0ifxFsiV2VSlF88pB5VqMUEWz3eemKhEmpsFmk7GYsS+lixS8m35W5Av4I8LDcB//+Twcbjz0maVQw11aaSyDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -206,10 +206,10 @@ if head -n1 <<<"$status" | grep -q '^running'; then
     "$ryeos" stop --app-root "$app_root"
     mark "node stopped for the bundle install"
 fi
-if "$ryeos" bundle list --app-root "$app_root" 2>/dev/null | grep -q "\b$name\b"; then
-    "$ryeos" bundle install "$name" "$bundle_dir" --replace --app-root "$app_root"
+if [[ -e $app_root/.ryeos/node/bundles/$name.yaml ]]; then
+    "$ryeos" bundle install "$name" "$bundle_dir" --replace
 else
-    "$ryeos" bundle install "$name" "$bundle_dir" --app-root "$app_root"
+    "$ryeos" bundle install "$name" "$bundle_dir"
 fi
 mark "mock bundle installed ($name)"
 
