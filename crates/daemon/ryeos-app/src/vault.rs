@@ -92,6 +92,19 @@ pub use ryeos_vault::sealed::{recover_rewrap, with_store_lock, write_sealed_secr
 #[derive(Clone, Copy, Debug)]
 pub struct SecretRecipient<'a> {
     pub principal: &'a str,
+    /// Whether the delivery is to a root execution or to one launched under
+    /// another. A declared handler route's principal receives the node's own
+    /// secrets only in its own root dispatch.
+    pub lineage: RecipientLineage,
+}
+
+/// Where in a lineage a delivery is made.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecipientLineage {
+    /// A root execution: a request's own dispatch, a session, a preview.
+    Root,
+    /// An execution launched under another one.
+    Child,
 }
 
 /// Which recipients may receive any of the node's own secrets: the sealed
@@ -100,9 +113,8 @@ pub struct SecretRecipient<'a> {
 /// refuses gets none of them, whatever a name's ceiling lists, and is served
 /// only by its own principal's envelope.
 pub trait NodeSecretRecipients: Send + Sync {
-    /// Whether `principal` (`fp:<hex>`), the key a delivery is made to, may
-    /// receive the node's own secrets.
-    fn may_receive_node_secrets(&self, principal: &str) -> bool;
+    /// Whether `recipient` may receive the node's own secrets.
+    fn may_receive_node_secrets(&self, recipient: SecretRecipient<'_>) -> bool;
 }
 
 /// The stable code of a delivery refused because the recipient may not
@@ -132,10 +144,10 @@ pub enum TestNodeSecretRecipients {
 
 #[cfg(any(test, feature = "test-support"))]
 impl NodeSecretRecipients for TestNodeSecretRecipients {
-    fn may_receive_node_secrets(&self, principal: &str) -> bool {
+    fn may_receive_node_secrets(&self, recipient: SecretRecipient<'_>) -> bool {
         match self {
             Self::Every => true,
-            Self::Only(listed) => listed.contains(&principal),
+            Self::Only(listed) => listed.contains(&recipient.principal),
         }
     }
 }
@@ -579,7 +591,7 @@ fn read_authorized_secret_values(
         crate::process::validate_spawn_secret_name(key)
             .map_err(|error| anyhow!("vault: invalid declared secret `{key}`: {error:#}"))?;
     }
-    if !sources.node_recipients.may_receive_node_secrets(principal) {
+    if !sources.node_recipients.may_receive_node_secrets(recipient) {
         return Err(VaultReadError::PrincipalVaultUnavailable {
             principal: principal.to_owned(),
             names: required_secrets.to_vec(),
@@ -1649,10 +1661,7 @@ pub fn read_node_secret_for(
     recipient: SecretRecipient<'_>,
     name: &str,
 ) -> std::result::Result<Option<zeroize::Zeroizing<String>>, VaultReadError> {
-    if !sources
-        .node_recipients
-        .may_receive_node_secrets(recipient.principal)
-    {
+    if !sources.node_recipients.may_receive_node_secrets(recipient) {
         return Err(VaultReadError::PrincipalVaultUnavailable {
             principal: recipient.principal.to_owned(),
             names: vec![name.to_owned()],
@@ -1693,7 +1702,10 @@ pub(crate) fn vault_only_sources(vault: &dyn NodeVault) -> SecretSources<'_> {
 mod tests {
     use super::*;
 
-    const OP: SecretRecipient<'static> = SecretRecipient { principal: "op" };
+    const OP: SecretRecipient<'static> = SecretRecipient {
+        principal: "op",
+        lineage: RecipientLineage::Root,
+    };
 
     #[test]
     fn empty_vault_trait_returns_empty() {
@@ -1886,7 +1898,10 @@ mod tests {
         let deliver = |principal: &str, name: &str| {
             authorize_secret_delivery(
                 &sources,
-                SecretRecipient { principal },
+                SecretRecipient {
+                    principal,
+                    lineage: RecipientLineage::Root,
+                },
                 &names(&[name]),
                 &sealed_vault_authority(
                     "operator",
@@ -2221,6 +2236,7 @@ mod tests {
             &sources,
             SecretRecipient {
                 principal: "fp:child",
+                lineage: RecipientLineage::Root,
             },
             &names(&["OPENAI_API_KEY"]),
             &inherited,
@@ -2240,6 +2256,7 @@ mod tests {
             &sources,
             SecretRecipient {
                 principal: "fp:child",
+                lineage: RecipientLineage::Root,
             },
             &names(&["OPENAI_API_KEY"]),
             &inherited,
@@ -2300,7 +2317,10 @@ mod tests {
         let deliver = |principal: &str, authority: &_| {
             authorize_secret_delivery(
                 &sources,
-                SecretRecipient { principal },
+                SecretRecipient {
+                    principal,
+                    lineage: RecipientLineage::Root,
+                },
                 &names(&["API_KEY"]),
                 authority,
             )
@@ -2365,7 +2385,10 @@ mod tests {
         };
         let delivered = authorize_secret_delivery(
             &sources,
-            SecretRecipient { principal: "fp:c" },
+            SecretRecipient {
+                principal: "fp:c",
+                lineage: RecipientLineage::Root,
+            },
             &names(&["API_KEY"]),
             &authority,
         )
@@ -2373,7 +2396,10 @@ mod tests {
         assert_eq!(delivered.get("API_KEY"), Some("sk-1"));
         let error = authorize_secret_delivery(
             &sources,
-            SecretRecipient { principal: "fp:d" },
+            SecretRecipient {
+                principal: "fp:d",
+                lineage: RecipientLineage::Root,
+            },
             &names(&["API_KEY"]),
             &authority,
         )

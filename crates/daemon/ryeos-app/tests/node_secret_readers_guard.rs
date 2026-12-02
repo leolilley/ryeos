@@ -480,20 +480,7 @@ fn expected() -> BTreeSet<(String, String, String)> {
 
 #[test]
 fn every_node_only_secret_reader_is_listed_by_file_and_function() {
-    let root = workspace_root();
-    let mut paths = Vec::new();
-    sources(&root, &root.join("crates"), &mut paths);
-    assert!(paths.len() > 500, "the sweep found {} files", paths.len());
-    let files: Vec<(String, String)> = paths
-        .iter()
-        .map(|path| {
-            (
-                path.to_string_lossy().into_owned(),
-                std::fs::read_to_string(root.join(path)).unwrap(),
-            )
-        })
-        .collect();
-    let found = call_sites(&files);
+    let found = call_sites(&workspace_files());
     let expected = expected();
     let unlisted: Vec<_> = found.difference(&expected).collect();
     let stale: Vec<_> = expected.difference(&found).collect();
@@ -502,6 +489,57 @@ fn every_node_only_secret_reader_is_listed_by_file_and_function() {
         "unlisted readers (deliver through the recipient judgement, or list one with its reason): {unlisted:#?}\n\
          listed readers no longer found (remove them): {stale:#?}\n\
          every call site found: {found:#?}"
+    );
+}
+
+/// The one file that may spell a handler route's principal: the constructor
+/// the route compiler calls with the route it verified.
+const ROUTE_HANDLER_CONSTRUCTOR: &str = "crates/daemon/ryeos-app/src/route_handler_principal.rs";
+
+/// Every file whose non-test, non-comment text spells `route-handler:`.
+fn route_handler_literal_files(files: &[(String, String)]) -> BTreeSet<String> {
+    files
+        .iter()
+        .filter(|(path, text)| {
+            rust_source_text::production_text(path, text)
+                .lines()
+                .any(|line| !line.trim_start().starts_with("//") && line.contains("route-handler:"))
+        })
+        .map(|(path, _)| path.clone())
+        .collect()
+}
+
+fn workspace_files() -> Vec<(String, String)> {
+    let root = workspace_root();
+    let mut paths = Vec::new();
+    sources(&root, &root.join("crates"), &mut paths);
+    assert!(paths.len() > 500, "the sweep found {} files", paths.len());
+    paths
+        .iter()
+        .map(|path| {
+            (
+                path.to_string_lossy().into_owned(),
+                std::fs::read_to_string(root.join(path)).unwrap(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn only_the_constructor_spells_a_route_handler_principal() {
+    let files = route_handler_literal_files(&workspace_files());
+    assert_eq!(
+        files,
+        BTreeSet::from([ROUTE_HANDLER_CONSTRUCTOR.to_owned()]),
+        "a route handler's principal is built only by RouteHandlerPrincipal::for_installed_route"
+    );
+    let planted = vec![(
+        "crates/daemon/planted/src/route.rs".to_owned(),
+        "pub fn forge(id: &str) -> String {\n    format!(\"route-handler:{id}\")\n}\n".to_owned(),
+    )];
+    assert_eq!(
+        route_handler_literal_files(&planted),
+        BTreeSet::from(["crates/daemon/planted/src/route.rs".to_owned()])
     );
 }
 

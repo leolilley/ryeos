@@ -6297,6 +6297,11 @@ fn read_launch_secret_env(
         &params.state.secret_sources(),
         ryeos_app::vault::SecretRecipient {
             principal: params.acting_principal,
+            lineage: if params.parent_execution_context.is_none() {
+                ryeos_app::vault::RecipientLineage::Root
+            } else {
+                ryeos_app::vault::RecipientLineage::Child
+            },
         },
         &secret_names,
         params.provenance.project_authority(),

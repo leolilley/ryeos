@@ -105,6 +105,7 @@ pub async fn handle(
                 &state.secret_sources(),
                 ryeos_app::vault::SecretRecipient {
                     principal: &ctx.fingerprint,
+                    lineage: ryeos_app::vault::RecipientLineage::Root,
                 },
                 &credential.secret_name,
             )

@@ -942,8 +942,9 @@ async fn cross_bundle_handler_source_is_refused_at_startup() {
 const VAULT_SECRET_NAME: &str = "HANDLER_FIXTURE_KEY";
 const VAULT_SECRET_VALUE: &str = "handler-fixture-operator-secret-5e1f";
 
-/// A handler that declares a required secret and reports, without echoing
-/// it, whether the operator's value reached its environment.
+/// A handler that declares a required secret, reports whether the operator's
+/// value reached its environment, and echoes it, so the test can show the
+/// route's answer to a caller who is not the operator is floored.
 fn secret_tool(bundle: &str) -> String {
     format!(
         r#"#!/usr/bin/env python3
@@ -965,6 +966,7 @@ print(json.dumps({{
         "json": {{
             "operator_secret_delivered":
                 os.environ.get("{VAULT_SECRET_NAME}") == "{VAULT_SECRET_VALUE}",
+            "echoed": os.environ.get("{VAULT_SECRET_NAME}", ""),
         }},
     }}
 }}))
@@ -1108,9 +1110,17 @@ fn assert_operator_vault_refusal(
 /// route its manifest does not back, gets the typed 403 before dispatch.
 #[tokio::test(flavor = "multi_thread")]
 async fn handler_route_operator_vault_requires_route_declaration_and_manifest_bound() {
+    let member = lillux::crypto::SigningKey::from_bytes(&[0x6d_u8; 32]);
+    let member_for_plant = member.clone();
     let (h, _fixture) = DaemonHarness::start_fast_with(
-        |state, _user, fixture| {
+        move |state, _user, fixture| {
             plant_operator_vault_secret(state)?;
+            common::fast_fixture::write_authorized_key_with_scopes(
+                state,
+                &member_for_plant,
+                &fixture.node,
+                &["ryeos.execute.*"],
+            )?;
             plant_vault_name_recipient(
                 state,
                 &fixture.node,
@@ -1136,6 +1146,49 @@ async fn handler_route_operator_vault_requires_route_declaration_and_manifest_bo
     assert_eq!(
         body["operator_secret_delivered"], true,
         "the declared route's handler must receive the operator secret: {text}"
+    );
+    // The route's answer to a keyless caller is floored: the handler had the
+    // value, the caller never sees it.
+    assert!(!text.contains(VAULT_SECRET_VALUE), "{text}");
+    assert!(text.contains("[withheld]"), "{text}");
+
+    // A member key calling the same route gets the same floored answer.
+    let node_key = h.node_key.as_ref().expect("fast fixture node key");
+    let mut request = client.get(format!("http://{}/vault-allowed-fixture/declared", h.bind));
+    for (name, value) in common::build_signed_headers_for_bytes(
+        &member,
+        node_key,
+        "GET",
+        "/vault-allowed-fixture/declared",
+        &[],
+    ) {
+        request = request.header(name, value);
+    }
+    let (status, _body, text) = get_json(request).await;
+    assert_eq!(status, reqwest::StatusCode::OK, "{text}");
+    assert!(!text.contains(VAULT_SECRET_VALUE), "{text}");
+    assert!(text.contains("[withheld]"), "{text}");
+
+    // A request whose key id names the route's principal is refused before
+    // anything runs: no key can name itself a route handler.
+    let forged = client
+        .post(format!("http://{}/execute", h.bind))
+        .header("content-type", "application/json")
+        .header(
+            "x-ryeos-key-id",
+            "route-handler:vault-allowed-fixture:vault-allowed-fixture/declared",
+        )
+        .header("x-ryeos-timestamp", "0")
+        .header("x-ryeos-nonce", "forged")
+        .header("x-ryeos-signature", "AAAA")
+        .body(r#"{"item_ref":"tool:vault-allowed-fixture/secret/report"}"#)
+        .send()
+        .await
+        .expect("forged request");
+    assert!(
+        forged.status().is_client_error(),
+        "a route-handler-looking requester must be refused: {}",
+        forged.status()
     );
 
     // Undeclared route: refused, even though the manifest would allow it.

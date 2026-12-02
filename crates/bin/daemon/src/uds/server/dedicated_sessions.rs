@@ -641,7 +641,10 @@ fn deliver_session_secrets(
     };
     let delivered = ryeos_app::vault::authorize_secret_delivery(
         &state.secret_sources(),
-        ryeos_app::vault::SecretRecipient { principal: owner },
+        ryeos_app::vault::SecretRecipient {
+            principal: owner,
+            lineage: ryeos_app::vault::RecipientLineage::Root,
+        },
         &names,
         cap.provenance.project_authority(),
     )

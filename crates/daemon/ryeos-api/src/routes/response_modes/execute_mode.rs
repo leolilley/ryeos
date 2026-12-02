@@ -2203,6 +2203,7 @@ async fn admit_execution_with_publication(
             &state.secret_sources(),
             ryeos_app::vault::SecretRecipient {
                 principal: &caller_principal_id,
+                lineage: ryeos_app::vault::RecipientLineage::Root,
             },
             &accepted_preflight
                 .requested_subject
@@ -3444,6 +3445,7 @@ mod tests {
             &sources,
             ryeos_app::vault::SecretRecipient {
                 principal: "fp:child",
+                lineage: ryeos_app::vault::RecipientLineage::Root,
             },
             &names,
             &authority,
@@ -3459,6 +3461,7 @@ mod tests {
             &sources,
             ryeos_app::vault::SecretRecipient {
                 principal: "fp:alice",
+                lineage: ryeos_app::vault::RecipientLineage::Root,
             },
             &names,
             &authority,
@@ -3524,7 +3527,10 @@ mod tests {
                 ceilings: &ryeos_app::vault::VaultCeilings::operator_only("fp:alice"),
                 node_recipients: &ryeos_app::vault::TestNodeSecretRecipients::Every,
             },
-            ryeos_app::vault::SecretRecipient { principal },
+            ryeos_app::vault::SecretRecipient {
+                principal,
+                lineage: ryeos_app::vault::RecipientLineage::Root,
+            },
             &[name.to_owned()],
             authority,
         )

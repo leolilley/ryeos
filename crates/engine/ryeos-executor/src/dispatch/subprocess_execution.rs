@@ -693,6 +693,7 @@ fn report_preview_secret_presence(
         &state.secret_sources(),
         ryeos_app::vault::SecretRecipient {
             principal: recipient_principal,
+            lineage: ryeos_app::vault::RecipientLineage::Root,
         },
         names,
         project_authority,

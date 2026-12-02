@@ -255,7 +255,10 @@ fn prepared_attempt_credential_binding(
 ) -> Result<ryeos_accounting::HexDigest> {
     let secrets = ryeos_app::vault::read_required_secrets_with_authority(
         sources,
-        ryeos_app::vault::SecretRecipient { principal },
+        ryeos_app::vault::SecretRecipient {
+            principal,
+            lineage: ryeos_app::vault::RecipientLineage::Child,
+        },
         names,
         project_authority,
     )
@@ -299,7 +302,10 @@ fn issued_attempt_credential_binding(
 ) -> Result<Option<ryeos_accounting::HexDigest>> {
     let values = match ryeos_app::vault::read_required_secrets_with_authority(
         sources,
-        ryeos_app::vault::SecretRecipient { principal },
+        ryeos_app::vault::SecretRecipient {
+            principal,
+            lineage: ryeos_app::vault::RecipientLineage::Child,
+        },
         names,
         project_authority,
     ) {
@@ -2213,6 +2219,7 @@ mod tests {
                 &sources,
                 ryeos_app::vault::SecretRecipient {
                     principal: WORKFLOW_PRINCIPAL,
+                    lineage: ryeos_app::vault::RecipientLineage::Root,
                 },
                 &names,
                 authority,

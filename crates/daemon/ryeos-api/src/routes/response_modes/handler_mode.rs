@@ -69,6 +69,8 @@ pub struct CompiledHandlerMode {
     result_config: HandlerResultConfig,
     request_body_mode: RawRequestBody,
     execution_principal_id: String,
+    /// The route's fixed principal, minted from the verified installed route.
+    route_handler: ryeos_app::route_handler_principal::RouteHandlerPrincipal,
     execution_scopes: Vec<String>,
     /// The signed route's `source_config.authority.operator_vault`.
     declares_operator_vault: bool,
@@ -281,7 +283,12 @@ impl ResponseMode for HandlerMode {
                 ),
             });
         }
-        let execution_principal_id = format!("route-handler:{}:{}", route_bundle_id, raw.id);
+        let route_handler =
+            ryeos_app::route_handler_principal::RouteHandlerPrincipal::for_installed_route(
+                &route_bundle_id,
+                &raw.id,
+            );
+        let execution_principal_id = route_handler.principal_id();
         // Each execution's project is a workspace this route creates fresh
         // for each request and removes afterwards; the live project write
         // authority it holds therefore covers only that throwaway directory,
@@ -305,6 +312,7 @@ impl ResponseMode for HandlerMode {
             result_config: config.result,
             request_body_mode: raw.request.body.clone(),
             execution_principal_id: execution_principal_id.clone(),
+            route_handler,
             execution_scopes: execution_scopes.clone(),
             declares_operator_vault,
             invoker: Arc::new(CompiledDispatchInvoker {
@@ -322,6 +330,13 @@ impl ResponseMode for HandlerMode {
 impl CompiledResponseMode for CompiledHandlerMode {
     fn is_streaming(&self) -> bool {
         false
+    }
+
+    fn operator_vault_route_handler(
+        &self,
+    ) -> Option<ryeos_app::route_handler_principal::RouteHandlerPrincipal> {
+        self.declares_operator_vault
+            .then(|| self.route_handler.clone())
     }
 
     fn as_any(&self) -> &dyn std::any::Any {

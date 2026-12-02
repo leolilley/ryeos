@@ -3667,6 +3667,11 @@ fn read_admitted_direct_secrets(
         &state.secret_sources(),
         ryeos_app::vault::SecretRecipient {
             principal: &params.acting_principal,
+            lineage: if params.parent_thread_id.is_none() {
+                ryeos_app::vault::RecipientLineage::Root
+            } else {
+                ryeos_app::vault::RecipientLineage::Child
+            },
         },
         &names,
         params.provenance.project_authority(),

@@ -7,7 +7,9 @@
 
 use ryeos_api::test_support as test_state;
 use ryeos_app::operator_authority::may_receive_node_secrets;
+use ryeos_app::route_handler_principal::RouteHandlerPrincipal;
 use ryeos_app::state::AppState;
+use ryeos_app::vault::{NodeSecretRecipients, RecipientLineage, SecretRecipient};
 use ryeos_engine::trust::{
     PrincipalEventKind, PrincipalPinEntry, SignerRecord, SignerRole, SignerScope, SignerSpace,
     SignerStatus, TrustStore,
@@ -169,4 +171,55 @@ fn a_key_linked_or_pinned_into_the_operators_principal_is_refused_node_secrets()
         judged(&state, &key_id(&operator)),
         "the operator is unchanged"
     );
+}
+
+fn delivery_judged(state: &AppState, principal: &str, lineage: RecipientLineage) -> bool {
+    <AppState as NodeSecretRecipients>::may_receive_node_secrets(
+        state,
+        SecretRecipient { principal, lineage },
+    )
+}
+
+#[test]
+fn a_registered_handler_route_receives_node_secrets_only_in_its_own_root_dispatch() {
+    let (_tmp, _owner, state) = test_state::build_test_state();
+    let route = RouteHandlerPrincipal::for_installed_route("mail", "mail.track");
+    let principal = route.principal_id();
+
+    // Unregistered: no route receives anything by its name alone.
+    assert!(!delivery_judged(&state, &principal, RecipientLineage::Root));
+
+    state.route_handlers.replace(vec![route]).unwrap();
+    assert!(delivery_judged(&state, &principal, RecipientLineage::Root));
+    // A thread launched under the route's principal is refused.
+    assert!(!delivery_judged(
+        &state,
+        &principal,
+        RecipientLineage::Child
+    ));
+    // Another route of the same bundle, or the same route id under another
+    // bundle, does not match.
+    assert!(!delivery_judged(
+        &state,
+        "route-handler:mail:mail.other",
+        RecipientLineage::Root
+    ));
+    assert!(!delivery_judged(
+        &state,
+        "route-handler:other:mail.track",
+        RecipientLineage::Root
+    ));
+
+    // Once the route is gone from the table, delivery refuses at once.
+    state.route_handlers.replace(Vec::new()).unwrap();
+    assert!(!delivery_judged(&state, &principal, RecipientLineage::Root));
+}
+
+#[test]
+fn a_member_key_is_refused_whatever_its_lineage() {
+    let (_tmp, _owner, state) = test_state::build_test_state();
+    let member = format!("fp:{}", "d".repeat(64));
+    for lineage in [RecipientLineage::Root, RecipientLineage::Child] {
+        assert!(!delivery_judged(&state, &member, lineage), "{lineage:?}");
+    }
 }

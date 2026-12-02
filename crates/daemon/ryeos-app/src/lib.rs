@@ -108,6 +108,7 @@ pub mod resolution_cache;
 mod retained_bundle_evidence;
 pub mod retention_exclusion;
 pub mod route_diagnostics;
+pub mod route_handler_principal;
 pub mod run_deadline;
 pub mod runtime_capability_admission;
 pub mod runtime_db;

@@ -194,8 +194,17 @@ pub fn may_receive_node_secrets(
 }
 
 impl crate::vault::NodeSecretRecipients for AppState {
-    fn may_receive_node_secrets(&self, principal: &str) -> bool {
-        may_receive_node_secrets(&self.config.app_root, &self.engine.trust_store, principal)
+    /// A key passes [`may_receive_node_secrets`]. A declared handler route's
+    /// principal passes only in its own root dispatch, and only while the
+    /// route is registered now: a route removed or changed since the launch no
+    /// longer matches.
+    fn may_receive_node_secrets(&self, recipient: crate::vault::SecretRecipient<'_>) -> bool {
+        may_receive_node_secrets(
+            &self.config.app_root,
+            &self.engine.trust_store,
+            recipient.principal,
+        ) || (recipient.lineage == crate::vault::RecipientLineage::Root
+            && self.route_handlers.is_registered(recipient.principal))
     }
 }
 
