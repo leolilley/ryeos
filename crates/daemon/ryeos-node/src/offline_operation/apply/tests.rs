@@ -4287,6 +4287,13 @@ fn a_restore_onto_a_removed_node_brings_back_live_grants_and_never_a_revoked_one
             .contains(&grant_file(&member))
     );
     assert!(receipt.body.backup_age_secs < 600);
+    let detail = receipt
+        .body
+        .restored_grants
+        .iter()
+        .find(|grant| grant.path == grant_file(&member))
+        .expect("the restored grant's detail");
+    assert_eq!(detail.fingerprint, fingerprint(&member));
     assert!(
         receipt
             .body

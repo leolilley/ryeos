@@ -101,6 +101,18 @@ struct RestoreJournal {
     keys_restored: Vec<String>,
 }
 
+/// One grant a restore wrote from the backup, as the restored node reads it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RestoredGrant {
+    pub path: String,
+    pub fingerprint: String,
+    pub principal_class: ryeos_engine::principal_contract::AuthorizedKeyPrincipalClass,
+    pub granted_at: String,
+    /// `never` or an RFC 3339 time.
+    pub expires_at: String,
+}
+
 /// One revocation export a restore applied.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -124,6 +136,9 @@ pub struct RestoreReceiptBody {
     pub exports: Vec<ExportApplied>,
     pub without_revocations_export: bool,
     pub plan: RestorePlanSummary,
+    /// Every grant in `plan.restored_grants`, read back from the restored
+    /// node.
+    pub restored_grants: Vec<RestoredGrant>,
     /// Key files the restore wrote from the backup.
     pub keys_restored: Vec<String>,
     /// Keys the backed-up node did not hold; they stay absent.
@@ -447,6 +462,7 @@ pub fn restore(request: RestoreRequest<'_>) -> Result<Value> {
                         .collect(),
                     without_revocations_export: journal.without_revocations_export,
                     plan: journal.summary.clone(),
+                    restored_grants: restored_grants(app_root, &node, &journal.summary)?,
                     keys_restored: journal.keys_restored.clone(),
                     absent_keys: opened.report.absent_keys.clone(),
                     stated_limits: STATED_LIMITS.iter().map(|s| (*s).to_owned()).collect(),
@@ -501,6 +517,35 @@ pub fn restore(request: RestoreRequest<'_>) -> Result<Value> {
         "resumed": resumed,
         "stated_limits": STATED_LIMITS,
     }))
+}
+
+/// The grants a restore wrote, read back through the node's own grant reader.
+fn restored_grants(
+    app_root: &Path,
+    node: &NodeIdentity,
+    summary: &RestorePlanSummary,
+) -> Result<Vec<RestoredGrant>> {
+    let directory = app_root
+        .join(ryeos_engine::AI_DIR)
+        .join("node/auth/authorized_keys");
+    let mut grants = Vec::new();
+    for inspection in ryeos_node_runtime::identity::inspect_authorized_keys(&directory, node)? {
+        let path = format!("node/auth/authorized_keys/{}.toml", inspection.name);
+        if !summary.restored_grants.contains(&path) {
+            continue;
+        }
+        let ryeos_node_runtime::identity::GrantFileState::Current(grant) = inspection.state else {
+            bail!("restore_grant_invalid: the restored grant {path} does not read back as current");
+        };
+        grants.push(RestoredGrant {
+            path,
+            fingerprint: grant.fingerprint.clone(),
+            principal_class: grant.principal_class,
+            granted_at: grant.created_at.clone(),
+            expires_at: grant.expires_at.to_grant_text(),
+        });
+    }
+    Ok(grants)
 }
 
 fn plan(
