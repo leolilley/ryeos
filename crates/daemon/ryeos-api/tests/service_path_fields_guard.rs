@@ -326,6 +326,13 @@ const CLASSIFIED: &[(&str, &str, Class, &str, &str)] = &[
         "require_local_configured_operator(",
     ),
     (
+        "external-content/release-qualification-acceptance",
+        "attester_principal",
+        Class::OperatorOnly,
+        "crates/daemon/ryeos-api/src/handlers/external_content_release_qualification_acceptance.rs",
+        "require_local_configured_operator(",
+    ),
+    (
         "external-content/rebind",
         "product_owner_principal",
         Class::OperatorOnly,
