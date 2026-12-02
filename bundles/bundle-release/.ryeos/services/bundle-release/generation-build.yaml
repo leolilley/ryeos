@@ -1,9 +1,11 @@
-# ryeos:signed:2026-11-24T20:26:04Z:adfd3bdc79e4b5e8d17f3732cde4e0c6f86b8b400a6592df06ef6d3695a7cdb3:lZiNHSsPlO9CJhbD5qf5UCAEM2ZyhJPw6w/omTrFeK3b/Tym1bP7v6Dxhimu1lJHRInOhdb8H4gQ+zCYKkYRDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:10Z:d68d1ede6e21edfbec3c8d3e69c10384298203e12bc42dbb41f7e80b180c99fb:d8rNzwBe2SDYWkI+QGd1jKS1Tk4m/KDa/CBl5D+wUJvThoBpbh0zLBBmwZO0lp/qmhszz7si+/QDr08PekPDAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: generation-build
 version: "1.0.0"
 description: Build exactly the payloads selected by a verified release-input plan into a new clean tree.
 endpoint: bundle-release.generation-build
+class: operator_only
+issues_authority: false
 availability: daemon_only
 required_caps:
   - ryeos.execute.config.bundle-release/execution-environment-products

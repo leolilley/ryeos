@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-24T20:26:06Z:8a879c56b49996416cf1d081b2a1562b73fe1b223f4d06b1da027a38dd5c5d64:wtHxfQt8e+7dkHHBo6nQjjT/HkqwrIZZR/OPwcktg1+luln+lkC4fRVHOqZODUdekhn8hoMb7Ui+pkXUyRbGAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:12Z:2538b00e58583f190c9ff1d675595bc6d3127e3dc2b3ce4064eca53f96ae0767:mK5RGVEj+7Swbvvs9ZS1A5551o/8CdkOjhcWGyRrnXYbirP5QnKq8PlJtQTLkgJ3FV1SfriRGaD3VLNPqjcNBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: remote.offline-operations-status
+class: owner_filtered
+issues_authority: false
 required_caps: ["ryeos.execute.service.remote/offline-operations-status"]
 schema:
   remote: string

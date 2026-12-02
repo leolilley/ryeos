@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-24T20:26:05Z:182101467dfe319d674186cf2bbda1540bb1959108600e7b3545c623cf23c435:QLlbfQ/sMoBL/BSHbrKL16KCZo8kJQhf3IocVV5/5ZrJrz0TPRbnMkZqcnnb5+mgeJgZx2CLS/zZLufGwDDgCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:11Z:0378bf9688e8942d8d2fe00d39fa2da993a7aba5423f580e9b6043eb2d9e079d:fZ+B/EmLLlQCfnE1UtRIVEbC26/IF9zhiBWAyJyyzGxKrYx8+ey+YqVZ2Gr/eAPKB5txCmr0Fc3Nscbz+AI0BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: projection.rebuild
+class: operator_only
+issues_authority: false
 availability: stopped_node
 record_thread: false
 state_access: projection_rebuild
