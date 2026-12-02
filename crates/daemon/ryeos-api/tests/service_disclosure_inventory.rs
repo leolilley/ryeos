@@ -2294,6 +2294,9 @@ const AUTHORITY_WRITES: &[&str] = &[
     // Endorsement.
     "record_endorsement",
     "revoke_endorsement",
+    // Command-registration grants: issue and revoke, applied by rebuilding
+    // and swapping the command registry.
+    "rebuild_command_registry",
 ];
 
 /// Names that stand for a type in handler text without the type being spelled:

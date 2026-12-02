@@ -1,5 +1,7 @@
-# ryeos:signed:2026-12-01T05:09:44Z:5ed58cbfb89236de78474f09d99d992f551431b179c2ee027097330578647978:lcj7YqcKFXYUAylPH8MqhMUpY/CFEnyF45NPRx1SaaFv0zrVViE9VWswbCedRb5PuewUxe3NdLYCbvWSr8N2CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-02T08:12:08Z:d89a0920109fbba6c9766fd830a60f968bd055ca10b51f66dff9d6f1a2b604ca:Q1FVjkN799GxKSAPMnreN7kz9DAIJYrZVPh2ON2Gf3uHzjACjV4kcF9O08JC/1LRxH6yo4DKc5f8c7VwCkMoCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
+class: operator_only
+issues_authority: true
 endpoint: command-registration.revoke
 required_caps: ["ryeos.execute.service.command-registration/revoke"]
 schema:

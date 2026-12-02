@@ -186,19 +186,15 @@ gate_in = ["crates/daemon/ryeos-api/src/handlers/commands_get.rs::load_owned_com
 filter = ["load_owned_command(", "require_owner("]
 
 [services."command-registration/grant"]
-class = "operator_only"
 handler_fns = ["handle_grant"]
 
 [services."command-registration/list"]
-class = "operator_only"
 handler_fns = ["handle_list"]
 
 [services."command-registration/policy"]
-class = "operator_only"
 handler_fns = ["handle_policy"]
 
 [services."command-registration/revoke"]
-class = "operator_only"
 handler_fns = ["handle_revoke"]
 
 [services."credential-profiles/abandon-login"]

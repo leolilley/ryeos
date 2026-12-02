@@ -1,5 +1,7 @@
-# ryeos:signed:2026-12-01T05:09:44Z:47e1b0a404d99a6e6bfd4d8c58f9397e0a37d75ac595559aecc2213fdc712df9:VpuRBeNOtZMLTeeBjMn4/Drao0oz0FnpvjyBAzcdFCOBlyd8EcF/OUB+KR5Cw1awkLvU1FGQ3zkgq+jAfkA5BA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-02T08:12:08Z:539d70521e349e693a8b62e06c6a662b82ddd1189297a304893cac8686d10e55:PbgtS+RCfduSrUP+IgpDHEjVntsMkOGu3X0jdhGZ6dLjcn1ae5UDMaIgeWZe23Fmyc5nF2mMoHQ5GQFjR6IdDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
+class: operator_only
+issues_authority: true
 endpoint: command-registration.grant
 required_caps: ["ryeos.execute.service.command-registration/grant"]
 schema:
