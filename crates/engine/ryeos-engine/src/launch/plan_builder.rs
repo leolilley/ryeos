@@ -935,6 +935,86 @@ pub fn resolve_executor_source_policy(
     }))
 }
 
+/// One executor-chain element that declares product slots, with only the
+/// authored fields that declare content. Judging whether it may declare them is
+/// left to the caller that owns the declaring-authority rule.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChainSlotDeclarer {
+    /// Position in the compiled chain (the root is index 0).
+    pub chain_index: usize,
+    pub resolved_ref: String,
+    pub kind: String,
+    pub source_space: crate::contracts::ItemSpace,
+    pub source_root: crate::contracts::ItemSourceRoot,
+    pub trust_class: crate::resolution::TrustClass,
+    /// The element's `external_content` / `external_product_slots` as authored.
+    pub authored: serde_json::Value,
+}
+
+/// Walk the executor chain from `starting_executor_id` and return every
+/// non-root element that authors `external_product_slots`, in chain order.
+/// Uses the same chain resolution and signature verification as the source
+/// policy and the compiled plan, so all three see one chain.
+pub fn resolve_executor_chain_slot_declarers(
+    starting_executor_id: &str,
+    root_source_path: &Path,
+    root_kind: &str,
+    kinds: &KindRegistry,
+    parsers: &ParserDispatcher,
+    roots: &ResolutionRoots,
+    trust_store: &TrustStore,
+    node_trust_store: &TrustStore,
+    project_authority: Option<(
+        &Path,
+        &dyn crate::project_content::AuthoritativeProjectContent,
+    )>,
+) -> Result<Vec<ChainSlotDeclarer>, EngineError> {
+    let terminal = resolve_executor_chain(
+        starting_executor_id,
+        root_source_path,
+        root_kind,
+        ExecutorChainResolutionContext {
+            kinds,
+            parsers,
+            roots,
+            trust_store,
+            node_trust_store: Some(node_trust_store),
+            project_authority,
+        },
+    )?;
+    let mut declarers = Vec::new();
+    for (index, (intermediate, authority)) in terminal
+        .intermediates
+        .iter()
+        .zip(terminal.verified_chain.iter())
+        .enumerate()
+    {
+        let declares_slots = intermediate
+            .parsed
+            .get("external_product_slots")
+            .is_some_and(|value| value.as_array().is_none_or(|slots| !slots.is_empty()));
+        if !declares_slots {
+            continue;
+        }
+        let mut authored = serde_json::Map::new();
+        for key in ["external_content", "external_product_slots"] {
+            if let Some(value) = intermediate.parsed.get(key) {
+                authored.insert(key.to_owned(), value.clone());
+            }
+        }
+        declarers.push(ChainSlotDeclarer {
+            chain_index: index + 1,
+            resolved_ref: intermediate.resolved_ref.clone(),
+            kind: intermediate.kind.clone(),
+            source_space: intermediate.source_space,
+            source_root: intermediate.source_root.clone(),
+            trust_class: authority.trust_class,
+            authored: serde_json::Value::Object(authored),
+        });
+    }
+    Ok(declarers)
+}
+
 // ── Terminal executor descriptor ─────────────────────────────────────────
 
 /// Execution routine a terminal executor tool selects, declared in DATA via a

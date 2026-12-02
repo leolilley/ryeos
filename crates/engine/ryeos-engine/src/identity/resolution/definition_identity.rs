@@ -152,6 +152,7 @@ impl DefinitionIdentityScope {
                     RealizationDerivedKind::External
                         | RealizationDerivedKind::Source
                         | RealizationDerivedKind::ProductSelection
+                        | RealizationDerivedKind::StandingRuntime
                         | RealizationDerivedKind::ContentDependencies
                 )
             )
@@ -165,6 +166,7 @@ enum RealizationDerivedKind {
     External,
     Source,
     ProductSelection,
+    StandingRuntime,
     ContentDependencies,
 }
 
@@ -174,6 +176,9 @@ fn realization_derived_kind(key: &str) -> Option<RealizationDerivedKind> {
         ryeos_state::objects::SOURCE_CLOSURE_DERIVED_KEY => Some(RealizationDerivedKind::Source),
         crate::external_content::EXTERNAL_PRODUCT_SELECTIONS_DERIVED_KEY => {
             Some(RealizationDerivedKind::ProductSelection)
+        }
+        crate::external_content::EXTERNAL_RUNTIME_STANDING_REALIZATIONS_DERIVED_KEY => {
+            Some(RealizationDerivedKind::StandingRuntime)
         }
         crate::content_dependencies::EFFECTIVE_CONTENT_DEPENDENCIES_DERIVED_KEY => {
             Some(RealizationDerivedKind::ContentDependencies)

@@ -28,6 +28,10 @@ pub use ryeos_state::external_content::products::composition::{
     ResolvedExternalProductSelection, ResolvedExternalProductSelections,
     ResolvedProductConsumerSource,
 };
+pub use ryeos_state::external_content::products::standing_runtime::{
+    EXTERNAL_RUNTIME_STANDING_REALIZATIONS_DERIVED_KEY, StandingRuntimeRealization,
+    StandingRuntimeRealizations, StandingRuntimeSource, standing_realization_key,
+};
 
 /// Pure authored shape, not realization or product-selection authority.
 /// Pending slots can name search/environment targets without inventing hashes.
@@ -633,6 +637,41 @@ pub fn insert_resolved_product_selections(
     Ok(())
 }
 
+/// Closed decoding of the standing runtime realization record. Like the
+/// product selections, this is shape validation: the admission step that wrote
+/// it judged the profile, and recovery compares it with a fresh judgement.
+pub fn standing_runtime_realizations(
+    resolution: &crate::resolution::ResolutionOutput,
+) -> anyhow::Result<Option<StandingRuntimeRealizations>> {
+    resolution
+        .composed
+        .derived
+        .get(EXTERNAL_RUNTIME_STANDING_REALIZATIONS_DERIVED_KEY)
+        .map(StandingRuntimeRealizations::from_value)
+        .transpose()
+}
+
+/// Install the standing record before the effective definition digest is
+/// taken, so the digest commits to it. A second install is refused: the key
+/// is written once per admission.
+pub fn insert_standing_runtime_realizations(
+    resolution: &mut crate::resolution::ResolutionOutput,
+    record: StandingRuntimeRealizations,
+) -> anyhow::Result<()> {
+    if resolution
+        .composed
+        .derived
+        .contains_key(EXTERNAL_RUNTIME_STANDING_REALIZATIONS_DERIVED_KEY)
+    {
+        anyhow::bail!("standing runtime realizations were already admitted for this launch");
+    }
+    resolution.composed.derived.insert(
+        EXTERNAL_RUNTIME_STANDING_REALIZATIONS_DERIVED_KEY.to_owned(),
+        record.to_value()?,
+    );
+    Ok(())
+}
+
 fn validate_resolved_product_consumer_source(
     resolution: &crate::resolution::ResolutionOutput,
     source: &ResolvedProductConsumerSource,
@@ -806,8 +845,8 @@ pub fn runtime_declaring_authority(
 /// (`external_content` / `external_product_slots`) once its declaring authority
 /// and kind contract admit them. A runtime from any source but a signed bundle
 /// is refused. Only literal declarations are returned: a product slot is
-/// unresolved until an authenticated selection fills it, and this derivation
-/// never invents one.
+/// filled by the launch's standing realization record, never by this
+/// derivation, which does not invent one.
 pub fn runtime_owned_external_content_declarations(
     source_root: &crate::contracts::ItemSourceRoot,
     source_space: ItemSpace,
@@ -817,9 +856,6 @@ pub fn runtime_owned_external_content_declarations(
     let declarer = runtime_declaring_authority(source_root, source_space)?;
     let shape = authored_external_content_shape(authored, contract, declarer)?
         .ok_or_else(|| anyhow::anyhow!("executor runtime declares no external content"))?;
-    if !shape.product_slots.is_empty() {
-        anyhow::bail!("executor runtime product slot has no admitted selection");
-    }
     Ok(shape.literal_declarations)
 }
 
@@ -1290,6 +1326,75 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn standing_runtime_record_reads_back_and_commits_effective_not_authored_identity() {
+        use std::collections::BTreeMap;
+        let runtime = "tool:fixture/runtimes/python";
+        let mut resolution = product_resolution();
+        assert!(
+            standing_runtime_realizations(&resolution)
+                .unwrap()
+                .is_none()
+        );
+        let before_effective = resolution.effective_definition_digest().unwrap();
+        let authored = resolution.authored_definition_digest().unwrap();
+
+        let pinned = StandingRuntimeRealization {
+            source: StandingRuntimeSource::Pinned {
+                acceptance_hash: "1".repeat(64),
+                manifest_hash: "2".repeat(64),
+                qualification_hash: "3".repeat(64),
+                product_witness_hash: "4".repeat(64),
+                entry_digest: "5".repeat(64),
+                kind: ExternalContentKind::Tree,
+                mount_root: ExternalContentMountRoot::ExecutionRuntime,
+                mount: "python".to_owned(),
+            },
+        };
+        let host = StandingRuntimeRealization {
+            source: StandingRuntimeSource::Host,
+        };
+        let record = StandingRuntimeRealizations::new(BTreeMap::from([
+            (standing_realization_key(runtime, "python"), pinned.clone()),
+            (standing_realization_key(runtime, "native"), host.clone()),
+        ]))
+        .unwrap();
+        insert_standing_runtime_realizations(&mut resolution, record.clone()).unwrap();
+        assert!(
+            insert_standing_runtime_realizations(&mut resolution, record.clone()).is_err(),
+            "the key is written once"
+        );
+
+        let read = standing_runtime_realizations(&resolution).unwrap().unwrap();
+        assert_eq!(read, record);
+        assert_eq!(read.get(runtime, "python"), Some(&pinned));
+        assert_eq!(read.get(runtime, "native"), Some(&host));
+
+        let after_effective = resolution.effective_definition_digest().unwrap();
+        assert_ne!(before_effective, after_effective);
+        assert_eq!(resolution.authored_definition_digest().unwrap(), authored);
+
+        // Host and pinned are different launches.
+        let mut other = product_resolution();
+        let flipped = StandingRuntimeRealizations::new(BTreeMap::from([
+            (standing_realization_key(runtime, "python"), host.clone()),
+            (standing_realization_key(runtime, "native"), host),
+        ]))
+        .unwrap();
+        insert_standing_runtime_realizations(&mut other, flipped).unwrap();
+        assert_ne!(
+            other.effective_definition_digest().unwrap(),
+            after_effective
+        );
+
+        // A mutated stored value is refused by the closed reader.
+        resolution.composed.derived.insert(
+            EXTERNAL_RUNTIME_STANDING_REALIZATIONS_DERIVED_KEY.to_owned(),
+            serde_json::json!({"caller": "not-authority"}),
+        );
+        assert!(standing_runtime_realizations(&resolution).is_err());
     }
 
     #[test]

@@ -261,6 +261,104 @@ fn owned_realization_declarations(
     }
 }
 
+/// The declaration of a runtime-owned product slot a `realization:` command
+/// names, built from the launch's standing realization record. Fails closed:
+/// a slot with no record is refused typed, and so is one the applied profile
+/// leaves to the host interpreter, because a `realization:` command contradicts
+/// a host line. `None` means the id names no product slot of the owner, so it
+/// resolves among the owner's literal declarations or not at all.
+fn runtime_owned_standing_declaration(
+    owner: &ryeos_engine::contracts::RealizationCommandOwner,
+    realization_id: &str,
+    standing: Option<&ryeos_engine::external_content::StandingRuntimeRealizations>,
+    runtime_contract: Option<&ryeos_engine::kind_registry::KindExternalContentDecl>,
+    root: Option<&[ryeos_engine::external_content::ExternalContentDeclaration]>,
+) -> Result<Option<ryeos_engine::external_content::ExternalContentDeclaration>> {
+    use crate::operator_external_content::product_composition::{
+        STANDING_REALIZATION_HOST_SLOT, STANDING_REALIZATION_MISSING, standing_realization_refused,
+    };
+    use ryeos_engine::external_content::StandingRuntimeSource;
+    let ryeos_engine::contracts::RealizationCommandOwner::Runtime {
+        resolved_ref,
+        source_root,
+        source_space,
+        authored,
+        ..
+    } = owner
+    else {
+        return Ok(None);
+    };
+    let declarer =
+        ryeos_engine::external_content::runtime_declaring_authority(source_root, *source_space)?;
+    let Some(shape) = ryeos_engine::external_content::authored_external_content_shape(
+        authored,
+        runtime_contract,
+        declarer,
+    )?
+    else {
+        return Ok(None);
+    };
+    let Some(slot) = shape
+        .product_slots
+        .iter()
+        .find(|slot| slot.id == realization_id)
+    else {
+        return Ok(None);
+    };
+    let record = standing
+        .and_then(|standing| standing.get(resolved_ref, realization_id))
+        .ok_or_else(|| {
+            standing_realization_refused(
+                STANDING_REALIZATION_MISSING,
+                format!(
+                    "no standing realization is recorded for slot `{realization_id}` of `{resolved_ref}`"
+                ),
+            )
+        })?;
+    let StandingRuntimeSource::Pinned {
+        manifest_hash,
+        kind,
+        mount_root,
+        mount,
+        ..
+    } = &record.source
+    else {
+        return Err(standing_realization_refused(
+            STANDING_REALIZATION_HOST_SLOT,
+            format!(
+                "slot `{realization_id}` of `{resolved_ref}` is left to the host interpreter, so a realization command cannot name it"
+            ),
+        ));
+    };
+    if slot.kind != *kind || slot.mount_root != *mount_root || slot.mount != *mount {
+        bail!(
+            "standing realization of slot `{realization_id}` of `{resolved_ref}` disagrees with the slot the runtime declares"
+        );
+    }
+    if root.is_some_and(|root| root.iter().any(|entry| entry.id == realization_id)) {
+        return Err(anyhow::Error::new(
+            ryeos_engine::error::EngineError::RealizationIdDeclaredTwice {
+                id: realization_id.to_owned(),
+            },
+        ));
+    }
+    Ok(Some(
+        ryeos_engine::external_content::ExternalContentDeclaration {
+            id: slot.id.clone(),
+            kind: slot.kind,
+            mode: ryeos_engine::external_content::ExternalContentMode::Pinned,
+            locator: None,
+            bundle_binary: None,
+            digest: Some(manifest_hash.clone()),
+            exclude: Vec::new(),
+            metadata_hint: None,
+            qualification_allowance: None,
+            mount_root: slot.mount_root,
+            mount: slot.mount.clone(),
+        },
+    ))
+}
+
 fn ensure_realization_command_declaration_matches(
     declaration: &ryeos_engine::external_content::ExternalContentDeclaration,
     realization: &ryeos_engine::external_realization::RealizedExternalContent,
@@ -1011,8 +1109,17 @@ impl PreparedItemPlan {
                     .and_then(|schema| schema.external_content_contract())
             }
         };
-        let declarations =
-            owned_realization_declarations(root_declarations, owner, runtime_contract)?;
+        let standing = ryeos_engine::external_content::standing_runtime_realizations(resolution)?;
+        let declarations = match runtime_owned_standing_declaration(
+            owner,
+            &selector.realization_id,
+            standing.as_ref(),
+            runtime_contract,
+            root_declarations.as_deref(),
+        )? {
+            Some(declaration) => vec![declaration],
+            None => owned_realization_declarations(root_declarations, owner, runtime_contract)?,
+        };
         let declaration = declarations
             .iter()
             .find(|entry| entry.id == selector.realization_id)
@@ -5534,10 +5641,140 @@ mod tests {
                 );
             }
         }
-        // A bundle runtime's unresolved product slot is not a declaration.
-        let error = owned_realization_declarations(None, &bundle_runtime_owner(slots), contract)
-            .unwrap_err();
-        assert!(!error.to_string().is_empty());
+        // A bundle runtime's product slot is not a literal declaration; the
+        // standing realization record is what resolves it.
+        assert!(
+            owned_realization_declarations(None, &bundle_runtime_owner(slots), contract)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_runtime_slot_resolves_only_from_its_standing_record_and_fails_closed() {
+        use crate::operator_external_content::product_composition::{
+            STANDING_REALIZATION_HOST_SLOT, STANDING_REALIZATION_MISSING,
+            StandingRealizationRefused,
+        };
+        use ryeos_engine::external_content::{
+            ExternalContentKind, ExternalContentMountRoot, StandingRuntimeRealization,
+            StandingRuntimeRealizations, StandingRuntimeSource, standing_realization_key,
+        };
+        let directory = tempfile::tempdir().unwrap();
+        let (_store, engine) = realization_identity_fixture(directory.path());
+        let contract = engine
+            .kinds
+            .get("tool")
+            .and_then(|schema| schema.external_content_contract());
+        let slots = json!({"external_product_slots": [{
+            "id":"python", "kind":"tree", "mount_root":"execution_runtime",
+            "mount":"python", "relationship":"product", "relationship_ref":"config:test/rel"
+        }]});
+        let owner = bundle_runtime_owner(slots);
+        let record = |source: StandingRuntimeSource| {
+            StandingRuntimeRealizations::new(std::collections::BTreeMap::from([(
+                standing_realization_key("tool:test/runtime", "python"),
+                StandingRuntimeRealization { source },
+            )]))
+            .unwrap()
+        };
+        let pinned = record(StandingRuntimeSource::Pinned {
+            acceptance_hash: "1".repeat(64),
+            manifest_hash: "2".repeat(64),
+            qualification_hash: "3".repeat(64),
+            product_witness_hash: "4".repeat(64),
+            entry_digest: "5".repeat(64),
+            kind: ExternalContentKind::Tree,
+            mount_root: ExternalContentMountRoot::ExecutionRuntime,
+            mount: "python".to_owned(),
+        });
+        let host = record(StandingRuntimeSource::Host);
+        let resolve = |standing: Option<&StandingRuntimeRealizations>, id: &str| {
+            runtime_owned_standing_declaration(&owner, id, standing, contract, None)
+        };
+
+        // No record: typed, never a host or literal fallback.
+        let error = resolve(None, "python").unwrap_err();
+        assert_eq!(
+            StandingRealizationRefused::find(&error).map(|refused| refused.code()),
+            Some(STANDING_REALIZATION_MISSING),
+            "{error:#}"
+        );
+        // A record for another runtime or slot is not this slot's record.
+        let other = StandingRuntimeRealizations::new(std::collections::BTreeMap::from([(
+            standing_realization_key("tool:test/other", "python"),
+            StandingRuntimeRealization {
+                source: StandingRuntimeSource::Host,
+            },
+        )]))
+        .unwrap();
+        let error = resolve(Some(&other), "python").unwrap_err();
+        assert_eq!(
+            StandingRealizationRefused::find(&error).map(|refused| refused.code()),
+            Some(STANDING_REALIZATION_MISSING)
+        );
+        // A host line contradicts a realization command.
+        let error = resolve(Some(&host), "python").unwrap_err();
+        assert_eq!(
+            StandingRealizationRefused::find(&error).map(|refused| refused.code()),
+            Some(STANDING_REALIZATION_HOST_SLOT)
+        );
+        // A pinned record yields the exact pinned declaration from its manifest.
+        let declaration = resolve(Some(&pinned), "python").unwrap().unwrap();
+        assert_eq!(declaration.id, "python");
+        assert_eq!(declaration.digest.as_deref(), Some("2".repeat(64).as_str()));
+        assert_eq!(
+            declaration.mode,
+            ryeos_engine::external_content::ExternalContentMode::Pinned
+        );
+        assert!(declaration.locator.is_none() && declaration.bundle_binary.is_none());
+        // An id that names no product slot is not decided here.
+        assert!(resolve(Some(&pinned), "literal").unwrap().is_none());
+        // The root declaring the same id is the typed double-owner refusal.
+        let root = vec![
+            serde_json::from_value::<ryeos_engine::external_content::ExternalContentDeclaration>(
+                json!({"id":"python","kind":"tree","mode":"pinned","digest":"a".repeat(64),
+                       "mount_root":"execution_runtime","mount":"python"}),
+            )
+            .unwrap(),
+        ];
+        let error = runtime_owned_standing_declaration(
+            &owner,
+            "python",
+            Some(&pinned),
+            contract,
+            Some(&root),
+        )
+        .unwrap_err();
+        assert!(matches!(
+            error.downcast_ref::<ryeos_engine::error::EngineError>(),
+            Some(ryeos_engine::error::EngineError::RealizationIdDeclaredTwice { .. })
+        ));
+        // A project runtime never owns a slot, standing record or not.
+        let project = runtime_owner(
+            ryeos_engine::contracts::ItemSourceRoot::Project,
+            ryeos_engine::contracts::ItemSpace::Project,
+            json!({"external_product_slots": [{
+                "id":"python", "kind":"tree", "mount_root":"execution_runtime",
+                "mount":"python", "relationship":"product", "relationship_ref":"config:test/rel"
+            }]}),
+        );
+        let error =
+            runtime_owned_standing_declaration(&project, "python", Some(&pinned), contract, None)
+                .unwrap_err();
+        assert!(error.to_string().contains("only from a signed bundle"));
+        // The root owner is not decided here.
+        assert!(
+            runtime_owned_standing_declaration(
+                &ryeos_engine::contracts::RealizationCommandOwner::Root,
+                "python",
+                Some(&pinned),
+                contract,
+                None
+            )
+            .unwrap()
+            .is_none()
+        );
     }
 
     #[test]

@@ -11,8 +11,10 @@ use std::sync::Arc;
 use anyhow::{Context as _, bail};
 use ryeos_engine::contracts::{ItemSpace, SubjectResolutionAuthority};
 use ryeos_engine::external_content::{
+    StandingRuntimeRealization, StandingRuntimeRealizations, StandingRuntimeSource,
     authored_external_content_shape, declaring_authority, insert_resolved_product_selections,
-    pre_product_selection_consumer_digest, resolved_external_product_selections,
+    insert_standing_runtime_realizations, pre_product_selection_consumer_digest,
+    resolved_external_product_selections, standing_realization_key, standing_runtime_realizations,
 };
 use ryeos_engine::resolution::ResolutionOutput;
 use ryeos_state::external_content::products::composition::{
@@ -27,6 +29,11 @@ use super::{BindResponse, RetainedProductImportRequest};
 use crate::handler_context::HandlerContext;
 use crate::state::AppState;
 use ryeos_node_runtime::node_policy::sections::object_closure::NodeObjectClosurePolicy;
+use ryeos_node_runtime::node_policy::sections::runtime_products::{
+    RuntimeProductEntry, RuntimeProductsPolicy, SlotSource,
+};
+
+use super::qualification_testimony::ProfileRuntimeAcceptance;
 
 /// Root selector admission uses the already-admitted execution principal.
 /// This does not import content or create bindings: explicit composition must
@@ -128,6 +135,284 @@ pub fn admit_root_product_selections(
         )?;
         Ok(())
     }
+}
+
+/// A slot-filled runtime slot has no source in the applied profile: neither a
+/// `runtime_products` entry nor a `host_interpreter` line.
+pub const RUNTIME_SLOT_SOURCE_UNSTATED: &str = "runtime_slot_source_unstated";
+/// A recovered launch's recorded standing realization is not what the applied
+/// profile and the current chain produce now.
+pub const STANDING_REALIZATION_MISMATCH: &str = "standing_realization_mismatch";
+/// A `realization:` command names a runtime slot with no standing realization
+/// recorded for the launch.
+pub const STANDING_REALIZATION_MISSING: &str = "standing_realization_missing";
+/// A `realization:` command names a runtime slot the profile leaves to the
+/// host interpreter.
+pub const STANDING_REALIZATION_HOST_SLOT: &str = "standing_realization_host_slot";
+
+/// A typed refusal about a runtime's standing realization. Its `code` is one of
+/// the constants above; it travels as an `anyhow` cause and keeps its message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StandingRealizationRefused {
+    code: &'static str,
+    message: String,
+}
+
+impl StandingRealizationRefused {
+    pub fn code(&self) -> &'static str {
+        self.code
+    }
+
+    /// The refusal in `error`'s cause chain, if any.
+    pub fn find(error: &anyhow::Error) -> Option<&Self> {
+        error.chain().find_map(|cause| cause.downcast_ref::<Self>())
+    }
+}
+
+impl std::fmt::Display for StandingRealizationRefused {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{}: {}", self.code, self.message)
+    }
+}
+
+impl std::error::Error for StandingRealizationRefused {}
+
+pub fn standing_realization_refused(
+    code: &'static str,
+    message: impl Into<String>,
+) -> anyhow::Error {
+    anyhow::Error::new(StandingRealizationRefused {
+        code,
+        message: message.into(),
+    })
+}
+
+/// One product slot a bundle runtime in the executor chain declares.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StandingRuntimeSlot {
+    pub runtime_ref: String,
+    pub slot_id: String,
+    pub kind: ryeos_engine::external_content::ExternalContentKind,
+    pub mount_root: ryeos_engine::external_content::ExternalContentMountRoot,
+    pub mount: String,
+}
+
+/// The slots one chain element declares, once its declaring authority and kind
+/// contract admit them. A runtime from any source but a signed bundle, or one
+/// whose signature does not verify as trusted bundle content, is refused.
+pub fn standing_slots_of_declarer(
+    declarer: &ryeos_engine::launch::plan_builder::ChainSlotDeclarer,
+    contract: Option<&ryeos_engine::kind_registry::KindExternalContentDecl>,
+) -> anyhow::Result<Vec<StandingRuntimeSlot>> {
+    let authority = ryeos_engine::external_content::runtime_declaring_authority(
+        &declarer.source_root,
+        declarer.source_space,
+    )?;
+    if declarer.trust_class != ryeos_engine::resolution::TrustClass::TrustedBundle {
+        bail!(
+            "executor runtime `{}` declares product slots without trusted bundle signing",
+            declarer.resolved_ref
+        );
+    }
+    let shape = authored_external_content_shape(&declarer.authored, contract, authority)?
+        .with_context(|| {
+            format!(
+                "executor runtime `{}` declares no external content",
+                declarer.resolved_ref
+            )
+        })?;
+    Ok(shape
+        .product_slots
+        .into_iter()
+        .map(|slot| StandingRuntimeSlot {
+            runtime_ref: declarer.resolved_ref.clone(),
+            slot_id: slot.id,
+            kind: slot.kind,
+            mount_root: slot.mount_root,
+            mount: slot.mount,
+        })
+        .collect())
+}
+
+/// Decide the standing record from the applied profile, the chain's slots and a
+/// verifier for an entry's current acceptance. Pure over those inputs: it reads
+/// no state itself. A launch whose chain has no slot has no record.
+pub fn decide_standing_runtime_products(
+    slots: &[StandingRuntimeSlot],
+    policy: &RuntimeProductsPolicy,
+    verify: &mut dyn FnMut(
+        &StandingRuntimeSlot,
+        &RuntimeProductEntry,
+    ) -> anyhow::Result<ProfileRuntimeAcceptance>,
+) -> anyhow::Result<Option<StandingRuntimeRealizations>> {
+    if slots.is_empty() {
+        return Ok(None);
+    }
+    let mut realizations = BTreeMap::new();
+    for slot in slots {
+        let source = match policy.slot_source(&slot.runtime_ref, &slot.slot_id) {
+            SlotSource::Unstated => {
+                return Err(standing_realization_refused(
+                    RUNTIME_SLOT_SOURCE_UNSTATED,
+                    format!(
+                        "the applied node profile states neither a runtime_products entry nor a host_interpreter line for slot `{}` of `{}`",
+                        slot.slot_id, slot.runtime_ref
+                    ),
+                ));
+            }
+            SlotSource::HostInterpreter => StandingRuntimeSource::Host,
+            SlotSource::Entry(entry) => {
+                let accepted = verify(slot, entry)?;
+                StandingRuntimeSource::Pinned {
+                    acceptance_hash: accepted.acceptance_hash,
+                    manifest_hash: accepted.manifest_hash,
+                    qualification_hash: accepted.qualification_hash,
+                    product_witness_hash: accepted.product_witness_hash,
+                    entry_digest: ryeos_state::objects::canonical_value_digest(
+                        &serde_json::to_value(entry)?,
+                    )?,
+                    kind: slot.kind,
+                    mount_root: slot.mount_root,
+                    mount: slot.mount.clone(),
+                }
+            }
+        };
+        if realizations
+            .insert(
+                standing_realization_key(&slot.runtime_ref, &slot.slot_id),
+                StandingRuntimeRealization { source },
+            )
+            .is_some()
+        {
+            bail!(
+                "slot `{}` of `{}` is declared twice in one executor chain",
+                slot.slot_id,
+                slot.runtime_ref
+            );
+        }
+    }
+    StandingRuntimeRealizations::new(realizations).map(Some)
+}
+
+/// Compare a recovered launch's recorded standing realization with the one the
+/// applied generation produces now. Any difference, including a record present
+/// where none is produced and the reverse, refuses; nothing passes silently.
+pub fn require_standing_realizations_unchanged(
+    thread_id: &str,
+    recorded: anyhow::Result<Option<StandingRuntimeRealizations>>,
+    recomputed: Option<&StandingRuntimeRealizations>,
+) -> anyhow::Result<()> {
+    let unchanged = matches!(&recorded, Ok(recorded) if recorded.as_ref() == recomputed);
+    if unchanged {
+        return Ok(());
+    }
+    Err(standing_realization_refused(
+        STANDING_REALIZATION_MISMATCH,
+        format!(
+            "standing realization mismatch for launch {thread_id}: end the launch and start it again"
+        ),
+    ))
+}
+
+/// Whether an admission computes the standing realization fresh, or recovers a
+/// launch and must find the recorded one unchanged.
+#[derive(Debug, Clone, Copy)]
+pub enum StandingAdmission<'a> {
+    Fresh,
+    Recovered { thread_id: &'a str },
+}
+
+/// Compute the standing realization of every bundle runtime slot in the
+/// launch's executor chain and record it where the effective definition digest
+/// commits to it. Runs beside `admit_root_product_selections`, before any
+/// digest of the resolution is taken. A chain with no slot-declaring runtime
+/// records nothing. Calls handler processes: run it unguarded.
+#[allow(clippy::too_many_arguments)]
+pub fn admit_standing_runtime_products(
+    state: &AppState,
+    engine: &ryeos_engine::engine::Engine,
+    roots: &ryeos_engine::item_resolution::ResolutionRoots,
+    parsers: &ryeos_engine::parsers::ParserDispatcher,
+    trust_store: &ryeos_engine::trust::TrustStore,
+    project: Option<(
+        &std::path::Path,
+        &dyn ryeos_engine::project_content::AuthoritativeProjectContent,
+    )>,
+    resolution: &mut ResolutionOutput,
+    admission: StandingAdmission<'_>,
+) -> anyhow::Result<()> {
+    let slots = chain_standing_slots(engine, roots, parsers, trust_store, project, resolution)?;
+    let recomputed = if slots.is_empty() {
+        None
+    } else {
+        let policy = state.node_policy.require::<RuntimeProductsPolicy>()?;
+        let now = lillux::time::iso8601_now();
+        decide_standing_runtime_products(&slots, policy, &mut |slot, entry| {
+            super::qualification_testimony::verify_current_profile_runtime_acceptance(
+                state,
+                &slot.runtime_ref,
+                &slot.slot_id,
+                entry,
+                &now,
+            )
+        })?
+    };
+    match admission {
+        StandingAdmission::Fresh => match recomputed {
+            Some(record) => insert_standing_runtime_realizations(resolution, record),
+            None => Ok(()),
+        },
+        StandingAdmission::Recovered { thread_id } => require_standing_realizations_unchanged(
+            thread_id,
+            standing_runtime_realizations(resolution),
+            recomputed.as_ref(),
+        ),
+    }
+}
+
+/// The product slots of the runtimes in the root's executor chain, found the
+/// way the source policy and the compiled plan find that chain.
+fn chain_standing_slots(
+    engine: &ryeos_engine::engine::Engine,
+    roots: &ryeos_engine::item_resolution::ResolutionRoots,
+    parsers: &ryeos_engine::parsers::ParserDispatcher,
+    trust_store: &ryeos_engine::trust::TrustStore,
+    project: Option<(
+        &std::path::Path,
+        &dyn ryeos_engine::project_content::AuthoritativeProjectContent,
+    )>,
+    resolution: &ResolutionOutput,
+) -> anyhow::Result<Vec<StandingRuntimeSlot>> {
+    let Some(executor_id) = resolution
+        .composed
+        .composed
+        .get("executor_id")
+        .and_then(serde_json::Value::as_str)
+    else {
+        return Ok(Vec::new());
+    };
+    let root_kind =
+        ryeos_engine::canonical_ref::CanonicalRef::parse(&resolution.root.resolved_ref)?.kind;
+    let declarers = ryeos_engine::launch::plan_builder::resolve_executor_chain_slot_declarers(
+        executor_id,
+        &resolution.root.source_path,
+        &root_kind,
+        &engine.kinds,
+        parsers,
+        roots,
+        trust_store,
+        &engine.node_trust_store,
+        project,
+    )?;
+    let mut slots = Vec::new();
+    for declarer in &declarers {
+        let contract = engine
+            .kinds
+            .get(&declarer.kind)
+            .and_then(|schema| schema.external_content_contract());
+        slots.extend(standing_slots_of_declarer(declarer, contract)?);
+    }
+    Ok(slots)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1524,5 +1809,261 @@ mod tests {
             &signer,
         );
         assert_eq!(recorded(&state.engine), (ItemSpace::Project, true));
+    }
+}
+
+#[cfg(test)]
+mod standing_tests {
+    use super::*;
+    use ryeos_engine::external_content::{ExternalContentKind, ExternalContentMountRoot};
+    use ryeos_engine::launch::plan_builder::ChainSlotDeclarer;
+    use serde_json::json;
+
+    const FUNCTION: &str = "tool:ryeos/core/runtimes/python/function";
+    const SCRIPT: &str = "tool:ryeos/core/runtimes/python/script";
+
+    fn entry_value(runtime: &str, slot: &str) -> serde_json::Value {
+        json!({
+            "runtime_item_ref": runtime,
+            "slot_id": slot,
+            "attester": {"principal": "fp:attester", "origin_site_id": "site:origin"},
+            "attester_verifying_key": [7u8; 32],
+            "origin_node_verifying_key": [9u8; 32],
+            "product": {
+                "witness_hash": "b".repeat(64),
+                "qualification_hash": "c".repeat(64),
+                "relationship": "runtime_to_qualified_runtime",
+            },
+            "acceptance_policy_ref": "config:ryeos/core/acceptance/python",
+            "acceptance_policy_digest": "d".repeat(64),
+            "qualification_policy_ref": "config:ryeos/core/qualification/python",
+            "qualification_policy_digest": "e".repeat(64),
+        })
+    }
+
+    fn policy(entries: Vec<serde_json::Value>, host: &[(&str, &str)]) -> RuntimeProductsPolicy {
+        serde_json::from_value(json!({
+            "schema": 1,
+            "entries": entries,
+            "host_interpreters": host
+                .iter()
+                .map(|(runtime, slot)| json!({"runtime_item_ref": runtime, "slot_id": slot}))
+                .collect::<Vec<_>>(),
+        }))
+        .unwrap()
+    }
+
+    fn slot(runtime: &str, id: &str) -> StandingRuntimeSlot {
+        StandingRuntimeSlot {
+            runtime_ref: runtime.to_owned(),
+            slot_id: id.to_owned(),
+            kind: ExternalContentKind::Tree,
+            mount_root: ExternalContentMountRoot::ExecutionRuntime,
+            mount: id.to_owned(),
+        }
+    }
+
+    fn accepted() -> ProfileRuntimeAcceptance {
+        ProfileRuntimeAcceptance {
+            acceptance_hash: "1".repeat(64),
+            product_witness_hash: "2".repeat(64),
+            qualification_hash: "3".repeat(64),
+            manifest_hash: "4".repeat(64),
+            coordinate_id: "coordinate".to_owned(),
+        }
+    }
+
+    fn code(error: &anyhow::Error) -> &'static str {
+        StandingRealizationRefused::find(error)
+            .unwrap_or_else(|| panic!("not a typed standing refusal: {error:#}"))
+            .code()
+    }
+
+    #[test]
+    fn a_chain_with_no_slot_has_no_record_and_never_asks_the_verifier() {
+        let policy = policy(vec![], &[]);
+        let decided = decide_standing_runtime_products(&[], &policy, &mut |_, _| {
+            panic!("no slot, no verification")
+        })
+        .unwrap();
+        assert!(decided.is_none());
+    }
+
+    #[test]
+    fn an_unstated_slot_refuses_typed_and_names_the_runtime_and_slot() {
+        let policy = policy(vec![], &[(SCRIPT, "python")]);
+        let error = decide_standing_runtime_products(
+            &[slot(SCRIPT, "python"), slot(FUNCTION, "python")],
+            &policy,
+            &mut |_, _| panic!("a host line and an unstated slot verify nothing"),
+        )
+        .unwrap_err();
+        assert_eq!(code(&error), RUNTIME_SLOT_SOURCE_UNSTATED);
+        let text = error.to_string();
+        assert!(text.contains(FUNCTION) && text.contains("python"), "{text}");
+    }
+
+    #[test]
+    fn a_host_line_records_host_and_an_entry_records_the_verified_pin() {
+        let entry = entry_value(FUNCTION, "python");
+        let policy = policy(vec![entry.clone()], &[(SCRIPT, "python")]);
+        let mut verified = Vec::new();
+        let record = decide_standing_runtime_products(
+            &[slot(FUNCTION, "python"), slot(SCRIPT, "python")],
+            &policy,
+            &mut |slot, entry| {
+                verified.push((slot.runtime_ref.clone(), entry.slot_id.clone()));
+                Ok(accepted())
+            },
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(verified, [(FUNCTION.to_owned(), "python".to_owned())]);
+        assert_eq!(
+            record.get(SCRIPT, "python").unwrap().source,
+            StandingRuntimeSource::Host
+        );
+        let expected_entry_digest = ryeos_state::objects::canonical_value_digest(
+            &serde_json::to_value(policy.entry_for(FUNCTION, "python").unwrap()).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            record.get(FUNCTION, "python").unwrap().source,
+            StandingRuntimeSource::Pinned {
+                acceptance_hash: "1".repeat(64),
+                manifest_hash: "4".repeat(64),
+                qualification_hash: "3".repeat(64),
+                product_witness_hash: "2".repeat(64),
+                entry_digest: expected_entry_digest,
+                kind: ExternalContentKind::Tree,
+                mount_root: ExternalContentMountRoot::ExecutionRuntime,
+                mount: "python".to_owned(),
+            }
+        );
+    }
+
+    #[test]
+    fn a_failed_verification_propagates_typed_and_never_falls_to_host() {
+        let policy = policy(vec![entry_value(FUNCTION, "python")], &[]);
+        let error =
+            decide_standing_runtime_products(&[slot(FUNCTION, "python")], &policy, &mut |_, _| {
+                Err(
+                    super::super::qualification_testimony::profile_acceptance_refused(
+                        super::super::qualification_testimony::RUNTIME_PRODUCT_ACCEPTANCE_MISSING,
+                        "no acceptance",
+                    ),
+                )
+            })
+            .unwrap_err();
+        let refused = super::super::qualification_testimony::ProfileAcceptanceRefused::find(&error)
+            .expect("the verifier's typed refusal survives");
+        assert_eq!(refused.code(), "runtime_product_acceptance_missing");
+    }
+
+    fn some_record(host: bool) -> StandingRuntimeRealizations {
+        let policy = if host {
+            policy(vec![], &[(FUNCTION, "python")])
+        } else {
+            policy(vec![entry_value(FUNCTION, "python")], &[])
+        };
+        decide_standing_runtime_products(&[slot(FUNCTION, "python")], &policy, &mut |_, _| {
+            Ok(accepted())
+        })
+        .unwrap()
+        .unwrap()
+    }
+
+    #[test]
+    fn a_recovered_launch_refuses_every_difference_with_the_required_text() {
+        let pinned = some_record(false);
+        let host = some_record(true);
+        const TEXT: &str =
+            "standing realization mismatch for launch thread-9: end the launch and start it again";
+        // Same, or absent on both sides, passes.
+        require_standing_realizations_unchanged(
+            "thread-9",
+            Ok(Some(pinned.clone())),
+            Some(&pinned),
+        )
+        .unwrap();
+        require_standing_realizations_unchanged("thread-9", Ok(None), None).unwrap();
+        // Changed, absent where one is produced, present where none is
+        // produced, and an unreadable record all refuse.
+        for (recorded, recomputed) in [
+            (Ok(Some(host.clone())), Some(&pinned)),
+            (Ok(None), Some(&pinned)),
+            (Ok(Some(pinned.clone())), None),
+            (Err(anyhow::anyhow!("not a record")), Some(&pinned)),
+            (Err(anyhow::anyhow!("not a record")), None),
+        ] {
+            let error = require_standing_realizations_unchanged("thread-9", recorded, recomputed)
+                .unwrap_err();
+            assert_eq!(code(&error), STANDING_REALIZATION_MISMATCH);
+            assert!(error.to_string().contains(TEXT), "{error}");
+        }
+    }
+
+    fn declarer(
+        source_root: ryeos_engine::contracts::ItemSourceRoot,
+        source_space: ryeos_engine::contracts::ItemSpace,
+        trust_class: ryeos_engine::resolution::TrustClass,
+    ) -> ChainSlotDeclarer {
+        ChainSlotDeclarer {
+            chain_index: 1,
+            resolved_ref: FUNCTION.to_owned(),
+            kind: "tool".to_owned(),
+            source_space,
+            source_root,
+            trust_class,
+            authored: json!({"external_product_slots": [{
+                "id": "python", "kind": "tree", "mount_root": "execution_runtime",
+                "mount": "python", "relationship": "product",
+                "relationship_ref": "config:test/relationship"
+            }]}),
+        }
+    }
+
+    #[test]
+    fn only_a_trusted_bundle_runtime_contributes_slots() {
+        use ryeos_engine::contracts::{ItemSourceRoot, ItemSpace};
+        use ryeos_engine::resolution::TrustClass;
+        let contract = ryeos_engine::kind_registry::KindExternalContentDecl {
+            realization_derived: ryeos_engine::external_content::EXTERNAL_REALIZATIONS_DERIVED_KEY
+                .to_owned(),
+            allowed_roots: Vec::new(),
+            allowed_mount_roots: vec![ExternalContentMountRoot::ExecutionRuntime],
+            max_declarations: 4,
+            large_content: None,
+        };
+        let bundle = ItemSourceRoot::Bundle {
+            name: "core".to_owned(),
+        };
+        let slots = standing_slots_of_declarer(
+            &declarer(bundle.clone(), ItemSpace::Bundle, TrustClass::TrustedBundle),
+            Some(&contract),
+        )
+        .unwrap();
+        assert_eq!(slots, [slot(FUNCTION, "python")]);
+        assert!(
+            standing_slots_of_declarer(
+                &declarer(bundle, ItemSpace::Bundle, TrustClass::UntrustedProject),
+                Some(&contract),
+            )
+            .is_err()
+        );
+        for (root, space) in [
+            (ItemSourceRoot::Project, ItemSpace::Project),
+            (ItemSourceRoot::Node, ItemSpace::Node),
+        ] {
+            let error = standing_slots_of_declarer(
+                &declarer(root, space, TrustClass::TrustedBundle),
+                Some(&contract),
+            )
+            .unwrap_err();
+            assert!(
+                error.to_string().contains("only from a signed bundle"),
+                "{error:#}"
+            );
+        }
     }
 }

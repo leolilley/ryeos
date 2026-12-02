@@ -166,7 +166,10 @@ impl std::fmt::Display for ProfileAcceptanceRefused {
 
 impl std::error::Error for ProfileAcceptanceRefused {}
 
-fn profile_acceptance_refused(code: &'static str, message: impl Into<String>) -> anyhow::Error {
+pub(crate) fn profile_acceptance_refused(
+    code: &'static str,
+    message: impl Into<String>,
+) -> anyhow::Error {
     anyhow::Error::new(ProfileAcceptanceRefused::new(code, message))
 }
 

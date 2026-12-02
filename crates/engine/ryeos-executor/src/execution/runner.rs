@@ -5899,6 +5899,16 @@ pub(crate) fn finalize_direct_effective_program(
     )?;
     let qualification_project_context_resolver =
         super::project_source::qualification_project_context_resolver(state);
+    ryeos_app::operator_external_content::product_composition::admit_standing_runtime_products(
+        state,
+        engine,
+        &roots,
+        &engine.parser_dispatcher,
+        &engine.trust_store,
+        project,
+        &mut resolution,
+        ryeos_app::operator_external_content::product_composition::StandingAdmission::Fresh,
+    )?;
     ryeos_app::operator_external_content::product_composition::admit_root_product_selections(
         state,
         &resolved.current_site_id,
@@ -11139,16 +11149,30 @@ async fn run_existing_recovered_thread(
     })?;
     let retained_resolution = retained_admission.resolution_output();
     let mut selection_resolution = retained_resolution.clone();
+    let recovery_roots = engine.resolution_roots(
+        retained_admission
+            .resolution_workspace()
+            .map(std::path::Path::to_path_buf),
+        params.provenance.signer_project(),
+    );
+    ryeos_app::operator_external_content::product_composition::admit_standing_runtime_products(
+        &state,
+        &engine,
+        &recovery_roots,
+        &engine.parser_dispatcher,
+        &engine.trust_store,
+        None,
+        &mut selection_resolution,
+        ryeos_app::operator_external_content::product_composition::StandingAdmission::Recovered {
+            thread_id: &thread_id,
+        },
+    )
+    .map_err(|error| guard.fail_before_spawn(error))?;
     ryeos_app::operator_external_content::product_composition::admit_root_product_selections(
         &state,
         &params.resolved.current_site_id,
         &engine,
-        &engine.resolution_roots(
-            retained_admission
-                .resolution_workspace()
-                .map(std::path::Path::to_path_buf),
-            params.provenance.signer_project(),
-        ),
+        &recovery_roots,
         retained_admission.resolution_subject_authority(),
         &mut selection_resolution,
         params.resolved.requested_by.as_deref(),
