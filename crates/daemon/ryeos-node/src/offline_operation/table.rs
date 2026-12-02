@@ -1528,6 +1528,9 @@ static OPERATIONS: &[OperationSpec] = &[
             record: "the node-signed tombstone named by the grant id under the grants revoked directory",
             rerun: Rerun::ConvergesOverEffect,
             why: "a grant that already has a tombstone is reported as already revoked and not rewritten, so a request that stopped part way finishes the rest",
+        },
+    },
+    OperationSpec {
         id: "node.principal.pin",
         authority_bearing: true,
         local_signer_only: true,

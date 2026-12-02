@@ -2127,6 +2127,8 @@ pub(super) fn command_registration_revoke(ctx: &HandlerContext<'_>) -> Result<Va
         "revoked": true,
         "takes_effect": "at the node's next start",
     }))
+}
+
 // ── Pinned principal records ─────────────────────────────────────────────
 
 /// The head a principal record must have for `node.principal.pin` to pin it.
