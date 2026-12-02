@@ -162,7 +162,7 @@ fn build_fixture_linking(
         ryeos_node_runtime::node_policy::NodePolicySnapshot::from_test_records(vec![
             Arc::new(closure),
             Arc::new(ExternalContentImportPolicyRecord {
-                schema: 2,
+                schema: ryeos_node_runtime::node_policy::sections::external_content::EXTERNAL_CONTENT_POLICY_SCHEMA,
                 declared_roots: std::collections::BTreeMap::new(),
                 roots: Default::default(),
                 limits: ExternalContentImportLimits {
@@ -840,8 +840,9 @@ async fn admitted_remote_owner_reads_and_stages_own_product_without_ambient_auth
             staging_id: imported["staging_id"].as_str().unwrap().into(),
             request_digest: imported["request_digest"].as_str().unwrap().into(),
             manifest_hash: fixture.evidence.manifest_hash.clone(),
-            consumer_ref: "config:test/not-admitted".into(),
+            consumer_ref: Some("config:test/not-admitted".into()),
             consumer_kind: BindConsumerKind::InstalledBundle,
+            project_identity: None,
             project_snapshot_hash: None,
             project_path: None,
             product_selections: None,

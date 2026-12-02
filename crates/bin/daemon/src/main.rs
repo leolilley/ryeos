@@ -3659,6 +3659,20 @@ fn check_service_catalog_entry(
         tracing::error!(service = desc.service_ref, %message);
         return ServiceCatalogCheck::Failed(message);
     }
+    if let Err(refusal) =
+        ryeos_app::service_registry::extract_service_class(&verified.resolved.metadata.extra)
+    {
+        let message = format!("{}: {refusal}", refusal.code());
+        tracing::error!(service = desc.service_ref, %message);
+        return ServiceCatalogCheck::Failed(message);
+    }
+    if let Err(refusal) =
+        ryeos_app::service_registry::extract_issues_authority(&verified.resolved.metadata.extra)
+    {
+        let message = format!("{}: {refusal}", refusal.code());
+        tracing::error!(service = desc.service_ref, %message);
+        return ServiceCatalogCheck::Failed(message);
+    }
     if !services.has(&endpoint) {
         let message =
             format!("service resolves to endpoint '{endpoint}' but no handler registered");
@@ -3996,58 +4010,9 @@ fn main() -> Result<()> {
 }
 
 #[cfg(feature = "handoff-test-support")]
-fn build_handoff_phase_gate(
-    cli: &Cli,
-) -> Result<Option<Arc<ryeos_app::worker_handoff::test_support::HandoffPhaseGate>>> {
-    use std::str::FromStr as _;
-
-    use ryeos_app::worker_handoff::test_support::{
-        HANDOFF_PHASE_CUT_FD_ENV, HandoffCrashBoundary, HandoffPhaseGate,
-    };
-
-    let descriptor_configured = std::env::var_os(HANDOFF_PHASE_CUT_FD_ENV).is_some();
-    let boundary = match (
-        descriptor_configured,
-        cli.handoff_phase_cut_boundary.as_deref(),
-    ) {
-        (false, None) => return Ok(None),
-        (true, Some(boundary)) => boundary,
-        _ => anyhow::bail!("handoff phase-cut boundary and channel must be supplied together"),
-    };
-    // SAFETY: the test parent minted this exact connected channel through
-    // Lillux and consumed its child authority into this daemon spawn.
-    let writer =
-        unsafe { lillux::take_inherited_duplex_channel_from_env(HANDOFF_PHASE_CUT_FD_ENV) }
-            .map_err(anyhow::Error::msg)
-            .context("adopt inherited handoff phase-cut channel")?;
-    Ok(Some(Arc::new(HandoffPhaseGate::new(
-        HandoffCrashBoundary::from_str(boundary)?,
-        writer,
-    ))))
-}
-
+mod handoff_gates;
 #[cfg(feature = "handoff-test-support")]
-fn build_scoped_reserved_attempt_gate(
-    cli: &Cli,
-) -> Result<Option<Arc<ryeos_app::scoped_producer_start::test_support::ReservedAttemptGate>>> {
-    use ryeos_app::scoped_producer_start::test_support::{
-        RESERVED_ATTEMPT_GATE_FD_ENV, ReservedAttemptGate,
-    };
-
-    let descriptor_configured = std::env::var_os(RESERVED_ATTEMPT_GATE_FD_ENV).is_some();
-    match (cli.scoped_reserved_attempt_gate, descriptor_configured) {
-        (false, false) => return Ok(None),
-        (true, true) => {}
-        _ => anyhow::bail!("scoped reserved-attempt gate and channel must be supplied together"),
-    }
-    // SAFETY: the test parent minted and bound this connected channel through
-    // Lillux; the daemon consumes its child authority exactly once.
-    let channel =
-        unsafe { lillux::take_inherited_duplex_channel_from_env(RESERVED_ATTEMPT_GATE_FD_ENV) }
-            .map_err(anyhow::Error::msg)
-            .context("adopt inherited scoped reserved-attempt gate channel")?;
-    Ok(Some(Arc::new(ReservedAttemptGate::new(channel))))
-}
+use handoff_gates::{build_handoff_phase_gate, build_scoped_reserved_attempt_gate};
 
 async fn run(
     cli: Cli,
@@ -7779,31 +7744,7 @@ fn latched_attached_snapshot(state: &AppState) -> (Vec<DrainAttached>, bool) {
 /// which the snapshot, after listing, waits for one listed thread to be
 /// settled by its launch owner. An unparseable value stops startup.
 #[cfg(feature = "crash-qualification-test-support")]
-mod snapshot_hold {
-    use anyhow::{Context as _, Result};
-    use std::sync::OnceLock;
-    use std::time::Duration;
-
-    const VARIABLE: &str = "RYEOSD_TEST_ATTACHED_SNAPSHOT_HOLD_MS";
-    static BOUND: OnceLock<Option<Duration>> = OnceLock::new();
-
-    pub(super) fn initialize_from_env() -> Result<()> {
-        let bound = match std::env::var(VARIABLE) {
-            Ok(value) => Some(Duration::from_millis(value.parse::<u64>().with_context(
-                || format!("{VARIABLE} must be a whole number of milliseconds"),
-            )?)),
-            Err(std::env::VarError::NotPresent) => None,
-            Err(error) => return Err(error).context(VARIABLE),
-        };
-        BOUND
-            .set(bound)
-            .map_err(|_| anyhow::anyhow!("{VARIABLE} was initialized twice"))
-    }
-
-    pub(super) fn bound() -> Option<Duration> {
-        BOUND.get().copied().flatten()
-    }
-}
+mod snapshot_hold;
 
 /// One attached thread as the normal snapshot reads its durable row.
 struct AttachedRow {

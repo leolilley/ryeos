@@ -1,26 +1,87 @@
 use std::collections::BTreeMap;
 
 use ryeos_directive_definition::{
-    DirectiveDiagnosticScalar, DirectiveLaunchPreparationInput, DirectivePreparationError,
-    DirectivePreparationErrorClass, EXECUTION_INPUT, MODEL_BINDING, MODEL_PROVIDERS_INPUT,
-    MODEL_ROUTING_INPUT, PROVIDER_CONFIG_PREFIX, PROVIDER_SNAPSHOT_KEY, ProviderConfigSource,
-    SnapshotItemSpace, SnapshotTrustClass, VerifiedConfigItem, prepare_directive_launch,
+    CAPABILITY_RISK_FLOOR_INPUT, CAPABILITY_RISK_FLOOR_KEY, CAPABILITY_RISK_INPUT,
+    CAPABILITY_RISK_KEY, CONTINUATION_CEILING_INPUT, CONTINUATION_INPUT, DirectiveDiagnosticScalar,
+    DirectiveLaunchPreparationInput, DirectivePreparationError, DirectivePreparationErrorClass,
+    EFFECTIVE_CONTINUATION_KEY, EFFECTIVE_EXECUTION_KEY, EXECUTION_CEILING_INPUT, EXECUTION_INPUT,
+    MODEL_BINDING, MODEL_PROVIDERS_INPUT, MODEL_ROUTING_INPUT, PROVIDER_CONFIG_PREFIX,
+    PROVIDER_SNAPSHOT_KEY, ProviderConfigSource, SnapshotItemSpace, SnapshotTrustClass,
+    VerifiedConfigItem, prepare_directive_launch,
 };
 use ryeos_handler_protocol::{
     ConfigMergeModeWire, ContinuationRebindWire, ExternalEffectAuthorityDeclWire,
     ExternalEffectAuthorityResultWire, FinancialAuthorityDeclWire, FinancialAuthorityResultWire,
     HandlerResponse, ItemSpaceWire, LaunchConfigContributorWire, LaunchConfigInputDeclWire,
-    LaunchConfigSnapshotWire, LaunchDiagnosticScalarWire, LaunchExecutionDependencyRequestWire,
-    LaunchPrepareError, LaunchPrepareErrorClass, LaunchPrepareRequest, LaunchPrepareResponse,
-    LaunchPrepareSuccess, LaunchSecretOriginWire, LaunchSecretRequirement, RefBindingDeclWire,
-    RefBindingSourceWire, RuntimeFactKindWire, TrustClassWire, ValidateLaunchPreparerConfigRequest,
-    ValidateLaunchPreparerConfigResponse, ValidateLaunchPreparerConfigSuccess,
+    LaunchConfigOtherSpacesWire, LaunchConfigSnapshotWire, LaunchDiagnosticScalarWire,
+    LaunchExecutionDependencyRequestWire, LaunchPrepareError, LaunchPrepareErrorClass,
+    LaunchPrepareRequest, LaunchPrepareResponse, LaunchPrepareSuccess, LaunchSecretOriginWire,
+    LaunchSecretRequirement, RefBindingDeclWire, RefBindingSourceWire, RuntimeFactKindWire,
+    TrustClassWire, ValidateLaunchPreparerConfigRequest, ValidateLaunchPreparerConfigResponse,
+    ValidateLaunchPreparerConfigSuccess,
 };
 
 // A 64-byte lowercase SHA-256 hex string occupies 66 bytes as canonical JSON:
 // one byte for each surrounding quote plus the 64-byte value.
 const SHA256_HEX_CANONICAL_JSON_BYTES: u32 = 66;
 const PROVIDER_TRANSPORT_DEPENDENCY: &str = "provider_transport";
+
+/// Every config input the directive launch contract declares.
+const CONFIG_INPUTS: [&str; 8] = [
+    MODEL_ROUTING_INPUT,
+    MODEL_PROVIDERS_INPUT,
+    EXECUTION_INPUT,
+    EXECUTION_CEILING_INPUT,
+    CONTINUATION_INPUT,
+    CONTINUATION_CEILING_INPUT,
+    CAPABILITY_RISK_INPUT,
+    CAPABILITY_RISK_FLOOR_INPUT,
+];
+
+/// Every runtime data key the directive launch contract requires.
+const RUNTIME_DATA_KEYS: [&str; 5] = [
+    PROVIDER_SNAPSHOT_KEY,
+    EFFECTIVE_EXECUTION_KEY,
+    EFFECTIVE_CONTINUATION_KEY,
+    CAPABILITY_RISK_KEY,
+    CAPABILITY_RISK_FLOOR_KEY,
+];
+
+const PROJECT_MERGED_SPACES: &[ItemSpaceWire] = &[
+    ItemSpaceWire::Bundle,
+    ItemSpaceWire::Project,
+    ItemSpaceWire::Node,
+];
+const PROJECT_MERGED_TRUST: &[TrustClassWire] = &[
+    TrustClassWire::TrustedBundle,
+    TrustClassWire::TrustedProject,
+    TrustClassWire::TrustedNode,
+];
+const NODE_OR_BUNDLE_SPACES: &[ItemSpaceWire] = &[ItemSpaceWire::Bundle, ItemSpaceWire::Node];
+const NODE_OR_BUNDLE_TRUST: &[TrustClassWire] =
+    &[TrustClassWire::TrustedBundle, TrustClassWire::TrustedNode];
+
+/// The config item ids behind the item inputs, with the spaces each may come
+/// from. A project-merged input and its ceiling or floor name the same item;
+/// the ceiling or floor never reads project space, and skips a project
+/// contributor of the item, which its project-merged sibling admits.
+const ITEM_INPUTS: [(&str, &str, bool); 7] = [
+    (MODEL_ROUTING_INPUT, "ryeos-runtime/model_routing", true),
+    (EXECUTION_INPUT, "ryeos-runtime/execution", true),
+    (EXECUTION_CEILING_INPUT, "ryeos-runtime/execution", false),
+    (CONTINUATION_INPUT, "ryeos-runtime/continuation", true),
+    (
+        CONTINUATION_CEILING_INPUT,
+        "ryeos-runtime/continuation",
+        false,
+    ),
+    (CAPABILITY_RISK_INPUT, "ryeos-runtime/capability_risk", true),
+    (
+        CAPABILITY_RISK_FLOOR_INPUT,
+        "ryeos-runtime/capability_risk",
+        false,
+    ),
+];
 
 pub fn prepare(request: LaunchPrepareRequest) -> HandlerResponse {
     HandlerResponse::LaunchPrepare {
@@ -77,15 +138,17 @@ fn prepare_inner(
             Some(MODEL_BINDING),
         ));
     }
-    if request.config_inputs.len() != 3
-        || !request.config_inputs.contains_key(MODEL_ROUTING_INPUT)
-        || !request.config_inputs.contains_key(MODEL_PROVIDERS_INPUT)
-        || !request.config_inputs.contains_key(EXECUTION_INPUT)
+    if request.config_inputs.len() != CONFIG_INPUTS.len()
+        || !CONFIG_INPUTS
+            .iter()
+            .all(|name| request.config_inputs.contains_key(*name))
     {
         return Err(wire_error(
             "directive_config_inputs_invalid",
-            "directive launch preparation requires exactly model_routing, model_providers, \
-             and execution",
+            format!(
+                "directive launch preparation requires exactly the config inputs {}",
+                CONFIG_INPUTS.join(", ")
+            ),
             LaunchPrepareErrorClass::Internal,
             None,
         ));
@@ -106,13 +169,7 @@ fn prepare_inner(
         .ref_bindings
         .get(MODEL_BINDING)
         .expect("binding key checked");
-    let routing = item_snapshot(
-        request
-            .config_inputs
-            .get(MODEL_ROUTING_INPUT)
-            .expect("config key checked"),
-        MODEL_ROUTING_INPUT,
-    )?;
+    let routing = input_item(&request.config_inputs, MODEL_ROUTING_INPUT)?;
     let providers = catalog_snapshot(
         request
             .config_inputs
@@ -120,13 +177,7 @@ fn prepare_inner(
             .expect("config key checked"),
         MODEL_PROVIDERS_INPUT,
     )?;
-    let execution = item_snapshot(
-        request
-            .config_inputs
-            .get(EXECUTION_INPUT)
-            .expect("config key checked"),
-        EXECUTION_INPUT,
-    )?;
+    let sealed = sealed_runtime_config(&request.config_inputs)?;
 
     let prepared = prepare_directive_launch(DirectiveLaunchPreparationInput {
         primary_ref: &request.primary.canonical_ref,
@@ -135,12 +186,12 @@ fn prepare_inner(
         model_composed: &model_item.composed.composed,
         model_routing: routing.as_ref(),
         provider_catalog: &providers,
-        execution: execution.as_ref(),
+        execution: Some(&sealed.execution),
     })
     .map_err(domain_error)?;
 
     let unknown_outcome_policy =
-        ryeos_directive_definition::resolve_unknown_outcome_policy(execution.as_ref())
+        ryeos_directive_definition::resolve_unknown_outcome_policy(Some(&sealed.execution))
             .map_err(domain_error)?;
     let external_effect_authority = ryeos_directive_definition::resolve_external_effect_authority(
         &directive,
@@ -171,6 +222,13 @@ fn prepare_inner(
     })?;
     let mut runtime_data = BTreeMap::new();
     runtime_data.insert(PROVIDER_SNAPSHOT_KEY.to_string(), snapshot);
+    runtime_data.insert(EFFECTIVE_EXECUTION_KEY.to_string(), sealed.execution);
+    runtime_data.insert(EFFECTIVE_CONTINUATION_KEY.to_string(), sealed.continuation);
+    runtime_data.insert(CAPABILITY_RISK_KEY.to_string(), sealed.capability_risk);
+    runtime_data.insert(
+        CAPABILITY_RISK_FLOOR_KEY.to_string(),
+        sealed.capability_risk_floor,
+    );
 
     let execution_dependencies = prepared
         .snapshot
@@ -228,6 +286,58 @@ fn prepare_inner(
             })?,
         },
     })
+}
+
+/// The runtime config a launch seals into its runtime data. Execution and
+/// continuation are the project-merged values with each ceiling field clamped
+/// under the bundle-and-node ceiling; the two risk policies pass through whole
+/// (`null` when absent) and the runtime takes the stricter assessment.
+#[derive(Debug)]
+struct SealedRuntimeConfig {
+    execution: serde_json::Value,
+    continuation: serde_json::Value,
+    capability_risk: serde_json::Value,
+    capability_risk_floor: serde_json::Value,
+}
+
+fn sealed_runtime_config(
+    inputs: &BTreeMap<String, LaunchConfigSnapshotWire>,
+) -> Result<SealedRuntimeConfig, LaunchPrepareError> {
+    let value = |name: &str| -> Result<Option<serde_json::Value>, LaunchPrepareError> {
+        Ok(input_item(inputs, name)?.map(|item| item.value))
+    };
+    let execution = ryeos_directive_definition::effective_execution(
+        value(EXECUTION_INPUT)?.as_ref(),
+        value(EXECUTION_CEILING_INPUT)?.as_ref(),
+    )
+    .map_err(domain_error)?;
+    let continuation = ryeos_directive_definition::effective_continuation(
+        value(CONTINUATION_INPUT)?.as_ref(),
+        value(CONTINUATION_CEILING_INPUT)?.as_ref(),
+    )
+    .map_err(domain_error)?;
+    Ok(SealedRuntimeConfig {
+        execution,
+        continuation,
+        capability_risk: value(CAPABILITY_RISK_INPUT)?.unwrap_or(serde_json::Value::Null),
+        capability_risk_floor: value(CAPABILITY_RISK_FLOOR_INPUT)?
+            .unwrap_or(serde_json::Value::Null),
+    })
+}
+
+fn input_item(
+    inputs: &BTreeMap<String, LaunchConfigSnapshotWire>,
+    name: &str,
+) -> Result<Option<VerifiedConfigItem>, LaunchPrepareError> {
+    let snapshot = inputs.get(name).ok_or_else(|| {
+        wire_error(
+            "directive_config_inputs_invalid",
+            format!("config input {name} is missing"),
+            LaunchPrepareErrorClass::Internal,
+            None,
+        )
+    })?;
+    item_snapshot(snapshot, name)
 }
 
 fn item_snapshot(
@@ -430,104 +540,7 @@ fn validate_contract(request: &ValidateLaunchPreparerConfigRequest) -> Result<()
         .ok_or_else(|| "ref_bindings.model is required".to_string())?;
     validate_model_binding(model)?;
 
-    if request.config_inputs.len() != 3 {
-        return Err(
-            "config_inputs must declare exactly model_routing, model_providers, and execution"
-                .into(),
-        );
-    }
-    match request.config_inputs.get(MODEL_ROUTING_INPUT) {
-        Some(LaunchConfigInputDeclWire::Item {
-            id,
-            required,
-            merge,
-            allowed_spaces,
-            allowed_trust,
-        }) if id == "ryeos-runtime/model_routing"
-            && !required
-            && *merge == ConfigMergeModeWire::DeepMerge =>
-        {
-            exact_values(
-                "model_routing.allowed_spaces",
-                allowed_spaces,
-                &[
-                    ItemSpaceWire::Bundle,
-                    ItemSpaceWire::Project,
-                    ItemSpaceWire::Node,
-                ],
-            )?;
-            exact_trust_values(
-                "model_routing.allowed_trust",
-                allowed_trust,
-                &[
-                    TrustClassWire::TrustedBundle,
-                    TrustClassWire::TrustedProject,
-                    TrustClassWire::TrustedNode,
-                ],
-            )?;
-        }
-        _ => return Err("model_routing must be the optional deep-merged routing item".into()),
-    }
-    match request.config_inputs.get(MODEL_PROVIDERS_INPUT) {
-        Some(LaunchConfigInputDeclWire::Catalog {
-            prefix,
-            required,
-            entry_merge,
-            allowed_spaces,
-            allowed_trust,
-        }) if prefix == PROVIDER_CONFIG_PREFIX
-            && *required
-            && *entry_merge == ConfigMergeModeWire::DeepMerge =>
-        {
-            exact_values(
-                "model_providers.allowed_spaces",
-                allowed_spaces,
-                &[ItemSpaceWire::Bundle, ItemSpaceWire::Node],
-            )?;
-            exact_trust_values(
-                "model_providers.allowed_trust",
-                allowed_trust,
-                &[TrustClassWire::TrustedBundle, TrustClassWire::TrustedNode],
-            )?;
-        }
-        _ => {
-            return Err(
-                "model_providers must be the trusted node-or-bundle provider catalog".into(),
-            );
-        }
-    }
-    match request.config_inputs.get(EXECUTION_INPUT) {
-        Some(LaunchConfigInputDeclWire::Item {
-            id,
-            required,
-            merge,
-            allowed_spaces,
-            allowed_trust,
-        }) if id == "ryeos-runtime/execution"
-            && !required
-            && *merge == ConfigMergeModeWire::DeepMerge =>
-        {
-            exact_values(
-                "execution.allowed_spaces",
-                allowed_spaces,
-                &[
-                    ItemSpaceWire::Bundle,
-                    ItemSpaceWire::Project,
-                    ItemSpaceWire::Node,
-                ],
-            )?;
-            exact_trust_values(
-                "execution.allowed_trust",
-                allowed_trust,
-                &[
-                    TrustClassWire::TrustedBundle,
-                    TrustClassWire::TrustedProject,
-                    TrustClassWire::TrustedNode,
-                ],
-            )?;
-        }
-        _ => return Err("execution must be the optional deep-merged execution item".into()),
-    }
+    validate_config_inputs(&request.config_inputs)?;
     if request.financial_authority != FinancialAuthorityDeclWire::Accounting {
         return Err("financial_authority must declare accounting".into());
     }
@@ -588,7 +601,7 @@ fn validate_contract(request: &ValidateLaunchPreparerConfigRequest) -> Result<()
     exact_strings(
         "required_runtime_data",
         &request.required_runtime_data,
-        &[PROVIDER_SNAPSHOT_KEY],
+        &RUNTIME_DATA_KEYS,
     )?;
 
     if request.runtime_facts.len() != 12 {
@@ -666,6 +679,86 @@ fn validate_contract(request: &ValidateLaunchPreparerConfigRequest) -> Result<()
         RuntimeFactKindWire::String,
         32,
     )?;
+    Ok(())
+}
+
+/// The config inputs of the directive launch contract: the optional
+/// deep-merged items, each project-merged input beside a bundle-and-node-only
+/// ceiling or floor of the same item, and the trusted provider catalog.
+fn validate_config_inputs(
+    inputs: &BTreeMap<String, LaunchConfigInputDeclWire>,
+) -> Result<(), String> {
+    if inputs.len() != CONFIG_INPUTS.len() {
+        return Err(format!(
+            "config_inputs must declare exactly {}",
+            CONFIG_INPUTS.join(", ")
+        ));
+    }
+    for (name, expected_id, project) in ITEM_INPUTS {
+        let (spaces, trust, expected_other_spaces) = if project {
+            (
+                PROJECT_MERGED_SPACES,
+                PROJECT_MERGED_TRUST,
+                LaunchConfigOtherSpacesWire::Refuse,
+            )
+        } else {
+            (
+                NODE_OR_BUNDLE_SPACES,
+                NODE_OR_BUNDLE_TRUST,
+                LaunchConfigOtherSpacesWire::Skip,
+            )
+        };
+        match inputs.get(name) {
+            Some(LaunchConfigInputDeclWire::Item {
+                id,
+                required,
+                merge,
+                allowed_spaces,
+                allowed_trust,
+                other_spaces,
+            }) if id == expected_id
+                && !required
+                && *merge == ConfigMergeModeWire::DeepMerge
+                && *other_spaces == expected_other_spaces =>
+            {
+                exact_values(&format!("{name}.allowed_spaces"), allowed_spaces, spaces)?;
+                exact_trust_values(&format!("{name}.allowed_trust"), allowed_trust, trust)?;
+            }
+            _ => {
+                return Err(format!(
+                    "{name} must be the optional deep-merged {expected_id} item with other_spaces {expected_other_spaces:?}"
+                ));
+            }
+        }
+    }
+    match inputs.get(MODEL_PROVIDERS_INPUT) {
+        Some(LaunchConfigInputDeclWire::Catalog {
+            prefix,
+            required,
+            entry_merge,
+            allowed_spaces,
+            allowed_trust,
+        }) if prefix == PROVIDER_CONFIG_PREFIX
+            && *required
+            && *entry_merge == ConfigMergeModeWire::DeepMerge =>
+        {
+            exact_values(
+                "model_providers.allowed_spaces",
+                allowed_spaces,
+                &[ItemSpaceWire::Bundle, ItemSpaceWire::Node],
+            )?;
+            exact_trust_values(
+                "model_providers.allowed_trust",
+                allowed_trust,
+                &[TrustClassWire::TrustedBundle, TrustClassWire::TrustedNode],
+            )?;
+        }
+        _ => {
+            return Err(
+                "model_providers must be the trusted node-or-bundle provider catalog".into(),
+            );
+        }
+    }
     Ok(())
 }
 
@@ -943,6 +1036,396 @@ mod tests {
             resolved
                 .validate(&format!(" deepseek profile {model}"))
                 .unwrap_or_else(|error| panic!("validate {model}: {error:#}"));
+        }
+    }
+
+    #[test]
+    fn bundled_directive_runtime_declares_the_config_input_contract() {
+        let runtime: serde_yaml::Value = serde_yaml::from_str(
+            &std::fs::read_to_string(
+                repository_root().join("bundles/directive/.ryeos/runtimes/directive-runtime.yaml"),
+            )
+            .expect("read directive runtime descriptor"),
+        )
+        .expect("parse directive runtime descriptor");
+        let inputs: std::collections::BTreeMap<String, super::LaunchConfigInputDeclWire> =
+            serde_yaml::from_value(runtime["launch_contract"]["config_inputs"].clone())
+                .expect("decode directive runtime config inputs");
+        super::validate_config_inputs(&inputs).expect("the bundled config inputs");
+
+        let runtime_data: Vec<String> =
+            serde_yaml::from_value(runtime["launch_contract"]["required_runtime_data"].clone())
+                .expect("decode required runtime data");
+        super::exact_strings(
+            "required_runtime_data",
+            &runtime_data,
+            &super::RUNTIME_DATA_KEYS,
+        )
+        .expect("the bundled runtime data keys");
+
+        // A ceiling or floor that admits project space would let a project
+        // author its own ceiling.
+        for name in [
+            super::EXECUTION_CEILING_INPUT,
+            super::CONTINUATION_CEILING_INPUT,
+            super::CAPABILITY_RISK_FLOOR_INPUT,
+        ] {
+            let mut widened = inputs.clone();
+            if let Some(super::LaunchConfigInputDeclWire::Item {
+                allowed_spaces,
+                allowed_trust,
+                ..
+            }) = widened.get_mut(name)
+            {
+                allowed_spaces.push(super::ItemSpaceWire::Project);
+                allowed_trust.push(super::TrustClassWire::TrustedProject);
+            }
+            let error = super::validate_config_inputs(&widened).unwrap_err();
+            assert!(error.contains(name), "{error}");
+
+            // A ceiling or floor that refuses other spaces would refuse every
+            // launch of a project that sets its own value of the item.
+            let mut refusing = inputs.clone();
+            if let Some(super::LaunchConfigInputDeclWire::Item { other_spaces, .. }) =
+                refusing.get_mut(name)
+            {
+                *other_spaces = super::LaunchConfigOtherSpacesWire::Refuse;
+            }
+            let error = super::validate_config_inputs(&refusing).unwrap_err();
+            assert!(error.contains(name), "{error}");
+        }
+
+        // A project-merged input never skips: it is the one that admits the
+        // project contributor.
+        for name in [
+            super::EXECUTION_INPUT,
+            super::CONTINUATION_INPUT,
+            super::CAPABILITY_RISK_INPUT,
+            super::MODEL_ROUTING_INPUT,
+        ] {
+            let mut skipping = inputs.clone();
+            if let Some(super::LaunchConfigInputDeclWire::Item { other_spaces, .. }) =
+                skipping.get_mut(name)
+            {
+                *other_spaces = super::LaunchConfigOtherSpacesWire::Skip;
+            }
+            let error = super::validate_config_inputs(&skipping).unwrap_err();
+            assert!(error.contains(name), "{error}");
+        }
+
+        let mut missing = inputs.clone();
+        missing.remove(super::CONTINUATION_CEILING_INPUT);
+        assert!(super::validate_config_inputs(&missing).is_err());
+    }
+
+    mod sealed_config {
+        use std::collections::BTreeMap;
+
+        use ryeos_directive_definition::{
+            CONTINUATION_CEILING_FIELDS, CeilingField, EXECUTION_CEILING_FIELDS, ZeroMeans,
+        };
+        use ryeos_handler_protocol::{LaunchConfigSnapshotWire, LaunchDiagnosticScalarWire};
+        use serde_json::{Value, json};
+
+        use super::super::{
+            CAPABILITY_RISK_FLOOR_INPUT, CAPABILITY_RISK_INPUT, CONTINUATION_CEILING_INPUT,
+            CONTINUATION_INPUT, EXECUTION_CEILING_INPUT, EXECUTION_INPUT, LaunchPrepareError,
+            SealedRuntimeConfig, sealed_runtime_config,
+        };
+
+        const N: u64 = 7;
+
+        fn item(value: Option<Value>) -> LaunchConfigSnapshotWire {
+            match value {
+                None => LaunchConfigSnapshotWire::Item {
+                    present: false,
+                    value: None,
+                    value_digest: None,
+                    contributors: Vec::new(),
+                },
+                Some(value) => LaunchConfigSnapshotWire::Item {
+                    present: true,
+                    value: Some(value),
+                    value_digest: Some("0".repeat(64)),
+                    contributors: Vec::new(),
+                },
+            }
+        }
+
+        #[derive(Default)]
+        struct Inputs {
+            execution: Option<Value>,
+            execution_ceiling: Option<Value>,
+            continuation: Option<Value>,
+            continuation_ceiling: Option<Value>,
+            capability_risk: Option<Value>,
+            capability_risk_floor: Option<Value>,
+        }
+
+        fn seal(inputs: Inputs) -> Result<SealedRuntimeConfig, LaunchPrepareError> {
+            let map = BTreeMap::from([
+                (EXECUTION_INPUT.to_string(), item(inputs.execution)),
+                (
+                    EXECUTION_CEILING_INPUT.to_string(),
+                    item(inputs.execution_ceiling),
+                ),
+                (CONTINUATION_INPUT.to_string(), item(inputs.continuation)),
+                (
+                    CONTINUATION_CEILING_INPUT.to_string(),
+                    item(inputs.continuation_ceiling),
+                ),
+                (
+                    CAPABILITY_RISK_INPUT.to_string(),
+                    item(inputs.capability_risk),
+                ),
+                (
+                    CAPABILITY_RISK_FLOOR_INPUT.to_string(),
+                    item(inputs.capability_risk_floor),
+                ),
+            ]);
+            sealed_runtime_config(&map)
+        }
+
+        /// A mapping holding `value` at the field's path.
+        fn at(field: &CeilingField, value: Value) -> Value {
+            field.path.iter().rev().fold(value, |inner, segment| {
+                Value::Object(serde_json::Map::from_iter([(segment.to_string(), inner)]))
+            })
+        }
+
+        fn read<'a>(value: &'a Value, field: &CeilingField) -> Option<&'a Value> {
+            field
+                .path
+                .iter()
+                .try_fold(value, |inner, segment| inner.get(*segment))
+        }
+
+        /// Seal one config under a ceiling of `N` at `field`, with the project
+        /// value given (`None` omits the key), and read the sealed field.
+        fn sealed_field(
+            config: &'static str,
+            field: &CeilingField,
+            project: Option<Value>,
+        ) -> Option<Value> {
+            let project = Some(project.map_or_else(|| json!({}), |value| at(field, value)));
+            let ceiling = Some(at(field, json!(N)));
+            let sealed = if config == EXECUTION_INPUT {
+                seal(Inputs {
+                    execution: project,
+                    execution_ceiling: ceiling,
+                    ..Inputs::default()
+                })
+                .expect("seal execution")
+                .execution
+            } else {
+                seal(Inputs {
+                    continuation: project,
+                    continuation_ceiling: ceiling,
+                    ..Inputs::default()
+                })
+                .expect("seal continuation")
+                .continuation
+            };
+            read(&sealed, field).cloned()
+        }
+
+        fn assert_ceiling_holds(config: &'static str, fields: &[CeilingField]) {
+            for field in fields {
+                let name = field.path.join(".");
+                assert_eq!(
+                    sealed_field(config, field, Some(json!(N + 1))),
+                    Some(json!(N)),
+                    "{config}.{name}: a higher project value takes the ceiling"
+                );
+                let zero = if field.zero == ZeroMeans::Unlimited {
+                    N
+                } else {
+                    0
+                };
+                assert_eq!(
+                    sealed_field(config, field, Some(json!(0))),
+                    Some(json!(zero)),
+                    "{config}.{name}: a zero project value"
+                );
+                assert_eq!(
+                    sealed_field(config, field, None),
+                    Some(json!(N)),
+                    "{config}.{name}: an omitted project value takes the ceiling"
+                );
+                assert_eq!(
+                    sealed_field(config, field, Some(json!(N - 1))),
+                    Some(json!(N - 1)),
+                    "{config}.{name}: a lower project value takes effect"
+                );
+            }
+        }
+
+        #[test]
+        fn a_project_execution_value_cannot_raise_a_node_ceiling() {
+            assert_ceiling_holds(EXECUTION_INPUT, EXECUTION_CEILING_FIELDS);
+        }
+
+        #[test]
+        fn a_project_continuation_value_cannot_raise_a_node_ceiling() {
+            assert_ceiling_holds(CONTINUATION_INPUT, CONTINUATION_CEILING_FIELDS);
+        }
+
+        #[test]
+        fn the_unlimited_fields_read_zero_as_unlimited() {
+            let unlimited: Vec<String> = EXECUTION_CEILING_FIELDS
+                .iter()
+                .chain(CONTINUATION_CEILING_FIELDS)
+                .filter(|field| field.zero == ZeroMeans::Unlimited)
+                .map(|field| field.path.join("."))
+                .collect();
+            assert_eq!(
+                unlimited,
+                [
+                    "max_provider_output_tokens_per_turn",
+                    "max_stream_output_bytes_per_turn",
+                    "max_provider_stream_frame_bytes",
+                ]
+            );
+        }
+
+        fn assert_refused(error: LaunchPrepareError, input: &str, field: &CeilingField) {
+            assert_eq!(error.code, "launch_config_value_invalid");
+            assert!(
+                error.message.contains(input) && error.message.contains(&field.path.join(".")),
+                "{}",
+                error.message
+            );
+            assert!(matches!(
+                error.details.get("config_input"),
+                Some(LaunchDiagnosticScalarWire::String(name)) if name == input
+            ));
+        }
+
+        fn refuse(config: &'static str, project: Value, ceiling: Value) -> LaunchPrepareError {
+            let inputs = if config == EXECUTION_INPUT {
+                Inputs {
+                    execution: Some(project),
+                    execution_ceiling: Some(ceiling),
+                    ..Inputs::default()
+                }
+            } else {
+                Inputs {
+                    continuation: Some(project),
+                    continuation_ceiling: Some(ceiling),
+                    ..Inputs::default()
+                }
+            };
+            seal(inputs).expect_err("the value must be refused")
+        }
+
+        fn each_field(mut check: impl FnMut(&'static str, &'static str, &CeilingField)) {
+            for field in EXECUTION_CEILING_FIELDS {
+                check(EXECUTION_INPUT, EXECUTION_CEILING_INPUT, field);
+            }
+            for field in CONTINUATION_CEILING_FIELDS {
+                check(CONTINUATION_INPUT, CONTINUATION_CEILING_INPUT, field);
+            }
+        }
+
+        #[test]
+        fn a_null_value_is_refused_naming_the_input() {
+            each_field(|config, ceiling_input, field| {
+                let error = refuse(config, at(field, Value::Null), at(field, json!(N)));
+                assert_refused(error, config, field);
+                let error = refuse(config, at(field, json!(N)), at(field, Value::Null));
+                assert_refused(error, ceiling_input, field);
+            });
+        }
+
+        #[test]
+        fn a_wrong_typed_value_is_refused_naming_the_input() {
+            each_field(|config, _, field| {
+                for wrong in [json!("7"), json!(-1), json!(1.5), json!(true), json!([7])] {
+                    let error = refuse(config, at(field, wrong), at(field, json!(N)));
+                    assert_refused(error, config, field);
+                }
+                if field.width == ryeos_directive_definition::FieldWidth::U32 {
+                    let wide = json!(u64::from(u32::MAX) + 1);
+                    let error = refuse(config, at(field, wide), at(field, json!(N)));
+                    assert_refused(error, config, field);
+                }
+            });
+        }
+
+        #[test]
+        fn a_non_mapping_parent_is_refused_naming_the_input() {
+            let error = seal(Inputs {
+                continuation: Some(json!({"compaction": 5})),
+                ..Inputs::default()
+            })
+            .expect_err("compaction must be a mapping");
+            assert_eq!(error.code, "launch_config_value_invalid");
+            assert!(
+                error.message.contains(CONTINUATION_INPUT),
+                "{}",
+                error.message
+            );
+        }
+
+        #[test]
+        fn a_node_execution_value_takes_effect() {
+            let sealed = seal(Inputs {
+                execution_ceiling: Some(json!({
+                    "max_provider_output_tokens_per_turn": 1000,
+                    "retries": 1,
+                    "loop_guards": {"enabled": false},
+                })),
+                ..Inputs::default()
+            })
+            .expect("seal");
+            // The ceiling contributes its ceiling fields only.
+            assert_eq!(
+                sealed.execution,
+                json!({"max_provider_output_tokens_per_turn": 1000, "retries": 1})
+            );
+            assert_eq!(sealed.continuation, json!({}));
+        }
+
+        #[test]
+        fn an_unbounded_ceiling_leaves_the_project_value_alone() {
+            let project = json!({
+                "max_provider_output_tokens_per_turn": 0,
+                "max_stream_output_bytes_per_turn": 9000,
+                "retries": 9,
+                "retry_status_codes": [429],
+            });
+            let sealed = seal(Inputs {
+                execution: Some(project.clone()),
+                execution_ceiling: Some(json!({
+                    "max_provider_output_tokens_per_turn": 0,
+                    "max_stream_output_bytes_per_turn": 0,
+                })),
+                ..Inputs::default()
+            })
+            .expect("seal");
+            assert_eq!(sealed.execution, project);
+        }
+
+        #[test]
+        fn the_risk_policies_pass_through_whole() {
+            let floor = json!({"policies": [
+                {"pattern": "directive:*", "level": "high", "requires_ack": true}
+            ]});
+            let project = json!({"policies": [
+                {"pattern": "directive:auth/*", "level": "low", "requires_ack": false}
+            ]});
+            let sealed = seal(Inputs {
+                capability_risk: Some(project.clone()),
+                capability_risk_floor: Some(floor.clone()),
+                ..Inputs::default()
+            })
+            .expect("seal");
+            assert_eq!(sealed.capability_risk, project);
+            assert_eq!(sealed.capability_risk_floor, floor);
+
+            let sealed = seal(Inputs::default()).expect("seal");
+            assert_eq!(sealed.capability_risk, Value::Null);
+            assert_eq!(sealed.capability_risk_floor, Value::Null);
         }
     }
 }

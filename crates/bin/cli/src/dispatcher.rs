@@ -2950,6 +2950,35 @@ mod tests {
         assert!(installed.parameters.get("project_path").is_none());
         assert!(installed.parameters.get("project_snapshot_hash").is_none());
 
+        let identity = format!("pid:v1:{}/fixture", "c".repeat(64));
+        let project_product = resolve_command_for_daemon_with_commands(
+            &s(&[
+                "external-content",
+                "bind",
+                "stage",
+                "request",
+                "manifest",
+                "project_product",
+                "--project-identity",
+                identity.as_str(),
+                "--no-project",
+            ]),
+            std::slice::from_ref(&command),
+            &ryeos_runtime::CommandRegistrationPolicy::default(),
+            Some(tmp.path()),
+        )
+        .unwrap();
+        assert_eq!(
+            project_product.parameters["consumer_kind"],
+            "project_product"
+        );
+        assert_eq!(
+            project_product.parameters["project_identity"],
+            identity.as_str()
+        );
+        assert!(project_product.parameters.get("consumer_ref").is_none());
+        assert!(project_product.parameters.get("project_path").is_none());
+
         let selections = serde_json::json!([{
             "declaration_id":"runtime",
             "witness_hash":"a".repeat(64),

@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-24T20:26:04Z:f24d849d87f8a62b54d225c69f95ec6f44a84bddaaeddc28f8d841c69703ddb2:y42+VnwASA42z6mPnhd1uclYZJb+s11vt83w0zFGgfaKg/Q4NjHqYyw/30Ju/4pqI/esH15T12wI41an22tRDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:10Z:74682b730f7d6d946361d758c7bf3f62d20656b7c572f9e6edc6d45ac42b0581:RkO8xUM+zZfhVoimBqDjRNhhNC3mbfiMUuOKQ0qmFGuZLH9qnHO6cFOt6F+A0MBpb3C5gGX6tJPy4YhG49WCAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: bundle-catalog.inspect
+class: node_public
+issues_authority: false
 required_caps: ["ryeos.execute.service.bundle-catalog/inspect"]
 result_retention: digest_only
 schema:

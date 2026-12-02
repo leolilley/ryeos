@@ -255,6 +255,10 @@ impl From<&crate::dispatch_error::DispatchError> for StructuredErrorPayload {
                 binding: binding.clone(),
                 ..Self::generic(code, public_error.to_string())
             },
+            DispatchError::LaunchContentBindingRefused { binding, .. } => Self {
+                binding: binding.clone(),
+                ..Self::generic(public_error.code(), public_error.to_string())
+            },
             DispatchError::ProcessCreationBusy { .. } => Self {
                 retry_after_ms: Some(crate::dispatch_error::PROCESS_CREATION_BUSY_RETRY_AFTER_MS),
                 ..Self::generic(public_error.code(), public_error.to_string())
