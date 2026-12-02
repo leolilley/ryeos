@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-01T04:07:01Z:efaf5ca3d02f4e0f122d0e5d098b0511a41eafe4d8b96d7af8dc414822f30d80:Ma3wEf9+izJApXsxWzTqvij6TD0CfmH/w4f1YLFm+0EV8nDEMsqaxPH/QlfxCzD82zlLspyNHJdW6zga+kIIDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-02T09:46:45Z:db0eb58c2ecd229638c121cf0a9d4e24be68247fced762f7207f875bad1ebad7:ZJxekjy/yImMZadecf5Q01KYA0NsNus94KfrhbQu2GLWMpihZ/44Wjrogoewvfh8SddEmaH2i2ZkogT90O3UDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI runner helper in the development bundle; lib/ is
 # excluded from Tool resolution, so this is signed source, not an admitted
 # Tool. It grants no RyeOS authority.
@@ -64,7 +64,7 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-SCHEMA = "bundle-bin-v1"
+SCHEMA = "bundle-bin-v2"
 ARTIFACT_PREFIX = "bundle-bins-"
 REFRESH_JOB = "Bundle refresh for tests"
 CI_WORKFLOW = ".github/workflows/ci.yml"
@@ -290,6 +290,31 @@ def command_text(*args: str) -> str:
         return "unavailable"
 
 
+# What a runner image can put into a linked binary. The image's own version is
+# not recorded: GitHub rolls new images out over days, so runners on one run
+# differ by it while nothing a build reads has changed. Instead the context
+# names the C toolchain (the compiler that builds the vendored C sources and
+# links, the binutils linker and assembler, clang when present), glibc, the
+# versions of the system packages a build script can find through pkg-config
+# (the CI jobs' apt-install list), and the environment a build script reads.
+LINK_PACKAGES = (
+    "libcap-dev", "libxkbcommon-dev", "libssl-dev", "pkg-config", "binutils", "libc6-dev",
+)
+BUILD_SCRIPT_ENV = ("CC", "CXX", "AR", "CFLAGS", "CXXFLAGS", "LDFLAGS", "PKG_CONFIG_PATH", "CARGO_BUILD_TARGET")
+
+
+def first_line(text: str) -> str:
+    return text.splitlines()[0] if text else ""
+
+
+def package_versions(packages: tuple[str, ...]) -> list[str]:
+    out = []
+    for name in packages:
+        version = command_text("dpkg-query", "-W", "-f", "${Version}", name)
+        out.append(f"{name}={version or 'absent'}")
+    return out
+
+
 def base_context(bundle_set: str, profile: str, triple: str, environ: dict[str, str]) -> dict:
     return {
         "schema": SCHEMA,
@@ -301,8 +326,12 @@ def base_context(bundle_set: str, profile: str, triple: str, environ: dict[str, 
         "rustflags": environ.get("RUSTFLAGS", ""),
         "encoded_rustflags": environ.get("CARGO_ENCODED_RUSTFLAGS", ""),
         "image_os": environ.get("ImageOS", ""),
-        "image_version": environ.get("ImageVersion", ""),
-        "libc": command_text("ldd", "--version").splitlines()[0],
+        "libc": first_line(command_text("ldd", "--version")),
+        "cc": first_line(command_text("cc", "--version")),
+        "ld": first_line(command_text("ld", "--version")),
+        "clang": first_line(command_text("clang", "--version")),
+        "link_packages": package_versions(LINK_PACKAGES),
+        "build_script_env": {name: environ.get(name, "") for name in BUILD_SCRIPT_ENV},
     }
 
 

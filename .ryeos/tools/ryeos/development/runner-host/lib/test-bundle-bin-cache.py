@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-01T04:07:01Z:453932a82481db38dfd73b06ab11c11a2a03b0084ff3bf58cd907a20bc2b3be0:y4EUdxhi+dzJfJWAZlcuYJM/l293TU3C0FYrGSX3NqrIDWW8Y5dLqbJYkdiB7kkHj19a27ZEB8MsWoOXjDAzCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-02T09:47:11Z:b52959a9f4b5c74a3e85609c273eec7ffaae7d959287b8ff1abc78e681b66904:mq7KtcFwDUg8K44MV9Z9Sdid9cNoMnr87iN65I+mG2qv40Zdxh6gwqzIyaD7eoTOX4e6qunDkHov9DnZusVsCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI runner helper test in the development bundle; lib/ is
 # excluded from Tool resolution, so this is signed source, not an admitted
 # Tool. It grants no RyeOS authority.
@@ -56,6 +56,8 @@ class Fixture:
         self.context = {
             "schema": bbc.SCHEMA, "package": "a", "build_class": "release", "group": ["a"],
             "binaries": [["core", "a-bin"]], "rustc": "rustc 1.95.0", "profile": "test",
+            "cc": "cc (Ubuntu 15.2.0-4ubuntu4) 15.2.0", "ld": "GNU ld (GNU Binutils for Ubuntu) 2.45",
+            "link_packages": ["libcap-dev=1:2.75-4", "libssl-dev=3.5.3-1ubuntu1"],
         }
         self.binary = tmp / "a-bin"
         self.binary.write_bytes(b"\x7fELF built bytes")
@@ -90,7 +92,7 @@ class EntryVerification(unittest.TestCase):
 
     def test_unchanged_entry_is_used(self):
         key = self.fx.verify()
-        self.assertTrue(key.startswith("bundle-bin-v1-a-"))
+        self.assertTrue(key.startswith(f"{bbc.SCHEMA}-a-"))
 
     def test_records_dep_info_build_script_and_env_inputs(self):
         lines = self.fx.inputs.splitlines()
@@ -122,6 +124,24 @@ class EntryVerification(unittest.TestCase):
         other = dict(self.fx.context, rustc="rustc 1.96.0")
         with self.assertRaisesRegex(bbc.Refused, "build context differs: rustc"):
             self.fx.verify(context=other)
+
+    def test_other_c_compiler_is_refused(self):
+        other = dict(self.fx.context, cc="cc (Ubuntu 15.2.0-5ubuntu1) 15.2.0")
+        with self.assertRaisesRegex(bbc.Refused, "build context differs: cc"):
+            self.fx.verify(context=other)
+
+    def test_other_system_library_version_is_refused(self):
+        other = dict(self.fx.context, link_packages=["libcap-dev=1:2.75-4", "libssl-dev=3.5.3-1ubuntu2"])
+        with self.assertRaisesRegex(bbc.Refused, "build context differs: link_packages"):
+            self.fx.verify(context=other)
+
+    def test_the_image_version_is_not_in_the_context(self):
+        base = bbc.base_context("development", "test", "x86_64-unknown-linux-gnu", {"ImageVersion": "20261122.9.1", "CC": "gcc"})
+        self.assertNotIn("image_version", base)
+        self.assertEqual(base, bbc.base_context("development", "test", "x86_64-unknown-linux-gnu", {"ImageVersion": "20261129.15.1", "CC": "gcc"}))
+        self.assertEqual(base["build_script_env"]["CC"], "gcc")
+        self.assertNotEqual(base, bbc.base_context("development", "test", "x86_64-unknown-linux-gnu", {"CC": "clang"}))
+        self.assertEqual(len(base["link_packages"]), len(bbc.LINK_PACKAGES))
 
     def test_changed_build_time_environment_is_refused(self):
         with self.assertRaisesRegex(bbc.Refused, "input env RYEOS_FIXTURE_VAR changed"):
