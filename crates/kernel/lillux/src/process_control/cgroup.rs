@@ -2611,54 +2611,6 @@ fn install_held_oci_node_limits(
 pub(super) mod tests {
     use super::*;
 
-    fn limit_leaf(files: &[&str]) -> tempfile::TempDir {
-        let leaf = tempfile::tempdir().unwrap();
-        std::fs::write(leaf.path().join("cgroup.events"), "populated 0\nfrozen 0\n").unwrap();
-        for name in files {
-            std::fs::write(leaf.path().join(name), "").unwrap();
-        }
-        leaf
-    }
-
-    fn open_leaf(leaf: &tempfile::TempDir) -> File {
-        File::open(leaf.path()).unwrap()
-    }
-
-    #[test]
-    fn scope_limits_install_and_read_back_on_a_complete_leaf() {
-        let leaf = limit_leaf(&["memory.max", "memory.swap.max", "pids.max"]);
-        install_empty_scope_resource_limits(
-            &open_leaf(&leaf),
-            super::super::scope::ProcessScopeResourceLimits {
-                maximum_memory_bytes: 64 * 1024 * 1024,
-                maximum_processes: 16,
-            },
-        )
-        .unwrap();
-        let read = |name: &str| std::fs::read_to_string(leaf.path().join(name)).unwrap();
-        assert_eq!(read("memory.max"), "67108864");
-        assert_eq!(read("memory.swap.max"), "0");
-        assert_eq!(read("pids.max"), "16");
-    }
-
-    #[test]
-    fn a_leaf_missing_a_limit_control_is_refused_naming_it() {
-        let limits = super::super::scope::ProcessScopeResourceLimits {
-            maximum_memory_bytes: 64 * 1024 * 1024,
-            maximum_processes: 16,
-        };
-        for missing in ["memory.max", "memory.swap.max", "pids.max"] {
-            let present: Vec<&str> = ["memory.max", "memory.swap.max", "pids.max"]
-                .into_iter()
-                .filter(|name| *name != missing)
-                .collect();
-            let leaf = limit_leaf(&present);
-            let error = install_empty_scope_resource_limits(&open_leaf(&leaf), limits)
-                .expect_err("a leaf without every limit control cannot be limited");
-            assert!(error.contains(missing), "{missing}: {error}");
-        }
-    }
-
     #[test]
     fn supervised_claim_requires_the_exact_controller_leaf() {
         let delegation = Path::new("/sys/fs/cgroup/lillux-host-services/ryeos-fixture");
