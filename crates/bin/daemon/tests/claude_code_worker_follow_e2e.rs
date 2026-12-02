@@ -1262,8 +1262,9 @@ async fn a_lost_conversation_settles_the_continuation_as_a_worker_failure() -> R
 /// records its contacting fact, the daemon gets a real SIGKILL and a restart,
 /// so the start's recovery decides the command. What this shows is the
 /// recovery path's verdict after a real daemon kill with a stub worker, not a
-/// real model turn: the recovered session settles as `outcome_unknown` with
-/// no fence and no candidate, an evaluation of it is refused, and the contact
+/// real model turn: the session is closed without process scopes and held
+/// open under enforced isolation, in both cases as an unknown outcome with no
+/// fence and no candidate; an evaluation of it is refused, and the contact
 /// fact the killed daemon wrote is still readable.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_daemon_killed_mid_turn_recovers_the_turn_as_not_completed() -> Result<()> {
@@ -1415,7 +1416,9 @@ async fn a_daemon_killed_mid_turn_recovers_the_turn_as_not_completed() -> Result
     // Two verdicts, both unknown and neither completed. Without process
     // scopes, recovery closes the session: terminal, outcome `outcome_unknown`.
     // Under enforced isolation it cannot prove the scoped worker is gone, so
-    // the session stays `outcome_unknown` and open, with no outcome recorded.
+    // the session stays `outcome_unknown` and open, with no outcome recorded;
+    // the node keeps its credential lock and refuses an unattached settlement
+    // while cleanup is unproved.
     let closed = seen.last().map(String::as_str) == Some("terminal")
         && result
             .pointer("/bounded_outcome/kind")
@@ -1425,10 +1428,22 @@ async fn a_daemon_killed_mid_turn_recovers_the_turn_as_not_completed() -> Result
         && result["send_boundary"] == json!("outcome_unknown")
         && result["bounded_outcome"].is_null()
         && result["terminal_reason"].is_null();
-    anyhow::ensure!(
-        closed || held,
-        "a killed turn must recover as a closed unknown outcome or an open one, never completed: {seen:?} {result:#}"
-    );
+    // The verdict is fixed by the lane: the real-isolation job (its switch is
+    // `common::process_scopes::required()`) must hold the session open, and
+    // any other run must close it. A regression that left the ordinary lane
+    // open, or closed the isolated one without proof the worker is gone,
+    // fails here.
+    if common::process_scopes::required() {
+        anyhow::ensure!(
+            held && !closed,
+            "under enforced isolation a killed turn must stay open as an unknown outcome, never closed: {seen:?} {result:#}"
+        );
+    } else {
+        anyhow::ensure!(
+            closed && !held,
+            "without process scopes a killed turn must close as an unknown outcome: {seen:?} {result:#}"
+        );
+    }
     anyhow::ensure!(
         result["completion_fence"].is_null()
             && result["candidate_snapshot_hash"].is_null()
