@@ -292,6 +292,13 @@ pub(crate) async fn stage_entries<S: BlobSource>(
     let (files_staged, total_bytes, tree_digest) =
         materialise_verified_tree(source, entries, bundle_name, &tree).await?;
 
+    // A publication's signers are judged before anything else reads the tree:
+    // the manifest and every item, each by its own content hash.
+    if origin.source.kind == staging::SOURCE_PUBLICATION {
+        super::bundle_pull::check_tree_standing(&tree, &state.engine.node_trust_store)
+            .map_err(|refusal| anyhow::Error::new(refusal.into_handler_error()))?;
+    }
+
     // The signed manifest inside the verified tree states what the bundle
     // declares. A bundle that cannot state it could never be installed.
     let verified_manifest = ryeos_bundle::manifest::load_verified_manifest(

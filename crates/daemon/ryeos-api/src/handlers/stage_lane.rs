@@ -17,8 +17,8 @@ use serde_json::{Value, json};
 
 use super::bundle_install::{InstallAuthority, LaneInstall};
 use super::bundle_pull::{
-    Pins, PublicKeyDoc, check_publisher_pinned, export_response, lane_receipt,
-    publisher_fingerprint, verify_publication_at,
+    Pins, PublicKeyDoc, check_manifest_standing, check_publisher_pinned, export_response,
+    lane_receipt, publisher_fingerprint, verify_publication_at,
 };
 
 /// The evidence files a publication stage carries. Apply reads only the bytes
@@ -250,6 +250,8 @@ pub(crate) fn prepare_apply_lane(
             "the publisher is not a signer this node trusts now: {error}"
         ))
     })?;
+    check_manifest_standing(authority.node_trust_store, &verified.manifest)
+        .map_err(|error| evidence_invalid(format!("the publisher has no standing now: {error}")))?;
 
     // The policy as it is now, through the loader that verifies it. A missing
     // or unreadable section turns the lane off for this apply.
