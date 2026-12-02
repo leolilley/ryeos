@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-02T09:53:48Z:0a31bddcfea2ba2e45642f0b9f736ff443732c16d6b7b1e4ec056c0b8e7555d9:zFzPpuQJMuX8v2zZbMOob9Zx96YK6Bu0JIKbbXA/YcT89j64295X6Pj1hG4liEiDyn9KtPxk5fgAlGxqRNwHCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-02T17:03:39Z:208b41562c9dcae3db6dc5c0d904d0ae94e89302bdd650021b81eca01ca60274:05SM35T/55n0zWzBc02ddgHK6V7t8kYxmoOYjh2s1vxziCLZUUfj4iXPoyBMERmZHYjKEO9obc1sETtyiRRVAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI runner helper in the development bundle; lib/ is
 # excluded from Tool resolution, so this is signed source, not an admitted
 # Tool. It grants no RyeOS authority.
@@ -10,7 +10,14 @@
 # or leave an index missing so the install says "Unable to locate package";
 # either way the next attempt refreshes the lists and installs again.
 #
-# Usage: .ryeos/tools/ryeos/development/runner-host/lib/apt-install.sh PACKAGE...
+# Usage: .ryeos/tools/ryeos/development/runner-host/lib/apt-install.sh [--runtime-only] PACKAGE...
+#        .ryeos/tools/ryeos/development/runner-host/lib/apt-install.sh --check-runtime-only PACKAGE...
+#
+# --runtime-only installs packages that no build reads (tools a test runs, such
+# as tini) without recording them, so they do not enter the bundle binary
+# cache's key. A package that is plainly a build input (a -dev package or the
+# toolchain) is refused (exit 4); --check-runtime-only applies that refusal
+# alone, for the static check that lists every use.
 #
 # After a successful install the package names are appended, one per line, to
 # $APT_INSTALL_RECORD (default $RUNNER_TEMP/apt-install-packages on a runner):
@@ -28,7 +35,37 @@ set -euo pipefail
 
 record=${APT_INSTALL_RECORD:-${RUNNER_TEMP:+$RUNNER_TEMP/apt-install-packages}}
 
-[[ $# -gt 0 ]] || { echo "usage: apt-install.sh PACKAGE..." >&2; exit 2; }
+build_inputs=(gcc g++ cpp clang lld mold binutils pkg-config pkgconf libc6-dev make cmake)
+refuse_build_inputs() {
+    local name bad=()
+    for name in "$@"; do
+        if [[ "$name" == *-dev || " ${build_inputs[*]} " == *" $name "* ]]; then
+            bad+=("$name")
+        fi
+    done
+    if [[ ${#bad[@]} -gt 0 ]]; then
+        echo "apt-install.sh: refused: --runtime-only for a build input: ${bad[*]} (install it plainly so the cache records it)" >&2
+        return 4
+    fi
+}
+
+runtime_only=false
+case "${1:-}" in
+    --check-runtime-only)
+        shift
+        refuse_build_inputs "$@" || exit $?
+        exit 0
+        ;;
+    --runtime-only)
+        runtime_only=true
+        shift
+        ;;
+esac
+
+[[ $# -gt 0 ]] || { echo "usage: apt-install.sh [--runtime-only] PACKAGE..." >&2; exit 2; }
+if $runtime_only; then
+    refuse_build_inputs "$@" || exit $?
+fi
 if [[ -n "$record" && -e "$record.taken" ]]; then
     echo "apt-install.sh: refused: the bundle binary cache already read this job's package record; install before the cache step" >&2
     exit 3
@@ -46,7 +83,7 @@ fi
 attempts=4
 for attempt in $(seq 1 "$attempts"); do
     if "$update" && "${sudo[@]}" "$apt_get" install -y --no-install-recommends "$@"; then
-        if [[ -n "$record" ]]; then
+        if [[ -n "$record" ]] && ! $runtime_only; then
             printf '%s\n' "$@" >> "$record"
         fi
         exit 0
