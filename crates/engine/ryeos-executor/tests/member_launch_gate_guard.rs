@@ -7,7 +7,10 @@
 //! counts with the table below, where each site is classified with the gated
 //! entry it sits behind or why no member request can reach it. A new site, or
 //! one more call at an existing site, fails until it is classified here. The
-//! gate calls themselves are asserted present at each gated entry.
+//! gate calls themselves are asserted present at each gated entry, each built
+//! through the one shared inputs function, and in each entry the gate comes
+//! before any reservation, row write, materialization, staging, token or
+//! process spawn.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -117,7 +120,7 @@ fn expected() -> BTreeMap<(&'static str, &'static str), (usize, &'static str)> {
             ),
             (
                 1,
-                "node-internal: a signed kind schema's context helper during composition, never a member's job",
+                "a signed kind schema's context helper during composition: reached only from managed launch preparation, after its early member gate",
             ),
         ),
         (
@@ -149,7 +152,27 @@ const GATE_CALLS: &[(&str, &str, usize)] = &[
     (
         "crates/engine/ryeos-executor/src/execution/launch.rs",
         "admit_member_launch_gate(",
+        3,
+    ),
+    (
+        "crates/engine/ryeos-executor/src/execution/launch.rs",
+        "MemberLaunchInputs::for_launch(",
         2,
+    ),
+    (
+        "crates/engine/ryeos-executor/src/dispatch.rs",
+        "MemberLaunchInputs::for_launch(",
+        1,
+    ),
+    (
+        "crates/engine/ryeos-executor/src/execution/runner.rs",
+        "MemberLaunchInputs::for_launch(",
+        1,
+    ),
+    (
+        "crates/daemon/ryeos-app/src/membership_judgement.rs",
+        "MemberLaunchInputs::for_launch(",
+        1,
     ),
     (
         "crates/engine/ryeos-executor/src/dispatch.rs",
@@ -173,10 +196,127 @@ const GATE_CALLS: &[(&str, &str, usize)] = &[
     ),
     (
         "crates/daemon/ryeos-app/src/scheduled_execution_authority.rs",
-        "admit_member_launch(",
+        "admit_member_launch_inputs(",
+        1,
+    ),
+    (
+        "crates/daemon/ryeos-app/src/scheduled_execution_authority.rs",
+        "MemberLaunchInputs::for_launch(",
         1,
     ),
 ];
+
+/// In each gated entry (file, function header, gate call), none of the
+/// listed side effects may appear before the first gate call. A recovery
+/// entry holds its row's launch claim before the gate by design (it must own
+/// the row to end it with the gate's code), so the claim is not listed there.
+const GATE_ORDER: &[(&str, &str, &str, &[&str])] = &[
+    (
+        "crates/engine/ryeos-executor/src/execution/launch.rs",
+        "async fn prepare_managed_launch_authority_in_mode(",
+        "admit_member_launch_gate(",
+        &[
+            "ensure_read_only_runtime_state",
+            "materialize_native_executor",
+            "run_augmentations",
+            "prepare_or_verify_evidence_attachments",
+            "admit_or_verify_prepared_sessions",
+            "ThreadLaunchClaim::",
+            "spawn_blocking",
+        ],
+    ),
+    (
+        "crates/engine/ryeos-executor/src/execution/runner.rs",
+        "pub async fn run_and_wait(",
+        "admit_direct_member_launch(",
+        &[
+            "ThreadLaunchClaim::",
+            "prepare_cas_context",
+            "read_admitted_direct_secrets",
+            "spawn_item",
+        ],
+    ),
+    (
+        "crates/engine/ryeos-executor/src/execution/runner.rs",
+        "pub async fn run_detached(",
+        "admit_direct_member_launch(",
+        &[
+            "ThreadLaunchClaim::",
+            "prepare_cas_context",
+            "read_admitted_direct_secrets",
+            "spawn_item",
+        ],
+    ),
+    (
+        "crates/engine/ryeos-executor/src/execution/runner.rs",
+        "async fn run_existing_recovered_thread(",
+        "admit_direct_member_launch(",
+        &[
+            "prepare_cas_context",
+            "read_admitted_direct_secrets",
+            "spawn_item",
+        ],
+    ),
+    (
+        "crates/engine/ryeos-executor/src/dispatch.rs",
+        "pub(crate) async fn dispatch_method(",
+        "admit_member_launch_gate(",
+        &[
+            "ThreadLaunchClaim::",
+            "create_thread",
+            "run_lillux_attached",
+            "callback_tokens",
+        ],
+    ),
+    (
+        "crates/bin/daemon/src/uds/server/dedicated_sessions.rs",
+        "pub(super) async fn start(",
+        "admit_member_callback_start(",
+        &["spawn", "create_thread", "callback_tokens", "credential"],
+    ),
+    (
+        "crates/bin/daemon/src/uds/server/accounting.rs",
+        "pub(super) fn handle_provider_attempt_local_stream_start(",
+        "admit_member_callback_start(",
+        &["spawn", "credential", "reserve"],
+    ),
+];
+
+/// The body of the function whose header is `header`: from its first `{` to
+/// the matching `}`.
+fn function_body<'a>(source: &'a str, header: &str) -> Option<&'a str> {
+    let start = source.find(header)?;
+    let open = start + source[start..].find('{')?;
+    let mut depth = 0usize;
+    for (offset, byte) in source[open..].bytes().enumerate() {
+        match byte {
+            b'{' => depth += 1,
+            b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(&source[open..=open + offset]);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Every side effect that appears before the gate in `header`'s body.
+fn effects_before_gate(source: &str, header: &str, gate: &str, effects: &[&str]) -> Vec<String> {
+    let Some(body) = function_body(source, header) else {
+        return vec![format!("`{header}` not found")];
+    };
+    let Some(gate_at) = body.find(gate) else {
+        return vec![format!("`{header}` no longer calls `{gate}`")];
+    };
+    effects
+        .iter()
+        .filter(|effect| body.find(**effect).is_some_and(|at| at < gate_at))
+        .map(|effect| format!("`{header}`: `{effect}` comes before `{gate}`"))
+        .collect()
+}
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -373,6 +513,47 @@ fn every_gated_entry_still_calls_the_gate() {
         let count = production_source(&source).matches(call).count();
         assert_eq!(count, *want, "{file}: `{call}`");
     }
+}
+
+#[test]
+fn in_every_gated_entry_the_gate_comes_first() {
+    let root = repo_root();
+    let mut problems = Vec::new();
+    for (file, header, gate, effects) in GATE_ORDER {
+        let source = std::fs::read_to_string(root.join(file)).expect("read a gated file");
+        problems.extend(
+            effects_before_gate(&production_source(&source), header, gate, effects)
+                .into_iter()
+                .map(|problem| format!("{file}: {problem}")),
+        );
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+#[test]
+fn a_gate_planted_after_a_reservation_fails_the_order_check() {
+    let planted = "pub async fn run_and_wait(state: AppState, params: ExecutionParams) {\n    \
+                   let claim = ThreadLaunchClaim::acquire_fresh(&state, &id)?;\n    \
+                   admit_direct_member_launch(&state, &params)?;\n}\n";
+    let problems = effects_before_gate(
+        planted,
+        "pub async fn run_and_wait(",
+        "admit_direct_member_launch(",
+        &["ThreadLaunchClaim::"],
+    );
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    let in_order = "pub async fn run_and_wait(state: AppState, params: ExecutionParams) {\n    \
+                    admit_direct_member_launch(&state, &params)?;\n    \
+                    let claim = ThreadLaunchClaim::acquire_fresh(&state, &id)?;\n}\n";
+    assert!(
+        effects_before_gate(
+            in_order,
+            "pub async fn run_and_wait(",
+            "admit_direct_member_launch(",
+            &["ThreadLaunchClaim::"],
+        )
+        .is_empty()
+    );
 }
 
 #[test]

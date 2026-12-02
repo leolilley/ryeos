@@ -90,11 +90,14 @@ pub fn revalidate_scheduled_execution(
     // detail, as a revoked or narrowed grant does, and only an explicit
     // re-enable resumes it.
     if let ScheduleExecutionAuthority::Authenticated { .. } = &execution.authority {
-        crate::membership_judgement::admit_member_launch(
+        crate::membership_judgement::admit_member_launch_inputs(
             state,
-            execution.principal_id(),
-            None,
-            &execution.capabilities,
+            &crate::membership_judgement::MemberLaunchInputs::for_launch(
+                execution.principal_id(),
+                None,
+                None,
+                &execution.capabilities,
+            ),
         )
         .map_err(|error| match error {
             crate::membership_judgement::MembershipJudgementError::Refused(refusal) => {

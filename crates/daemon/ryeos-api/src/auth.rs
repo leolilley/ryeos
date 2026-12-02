@@ -2524,29 +2524,7 @@ mod tests {
         fp
     }
 
-    /// Write the claimed token record a claim retains, with `extra` lines
-    /// after the format version and hash. Returns the `granted_by` it names.
-    fn retain_claimed_token(
-        state: &ryeos_app::state::AppState,
-        token: &str,
-        version: u32,
-        stored_hash: Option<&str>,
-        extra: &str,
-    ) -> String {
-        let hash = lillux::cas::sha256_hex(token.as_bytes());
-        let dir = state.config.app_root.join(".ryeos/node/admission/tokens");
-        std::fs::create_dir_all(&dir).unwrap();
-        let body = format!(
-            "version = {version}\ntoken_hash = \"{}\"\nscopes = [\"ryeos.fetch.item.read\"]\nexpires_at_unix = 4102444800\nclass = \"local_client\"\n{extra}",
-            stored_hash.unwrap_or(&hash)
-        );
-        std::fs::write(
-            dir.join(format!("{hash}.claimed")),
-            ryeos_node_runtime::identity::sign_node_toml(&body, &state.identity),
-        )
-        .unwrap();
-        format!("admission:{}", &hash[..12])
-    }
+    use ryeos_app::membership_test_support::retain_claimed_token;
 
     fn token_format_version() -> u32 {
         ryeos_core_tools::actions::authorize::ADMISSION_TOKEN_FORMAT_VERSION
@@ -2945,42 +2923,7 @@ mod tests {
         );
     }
 
-    /// A key whose grant file was issued by a claimed admission token of
-    /// class `class`, with `scopes`.
-    fn member_key(
-        state: &ryeos_app::state::AppState,
-        seed: u8,
-        class: &str,
-        scopes: &[String],
-    ) -> String {
-        let key = SigningKey::from_bytes(&[seed; 32]);
-        let vk = key.verifying_key();
-        let fp = lillux::signature::compute_fingerprint(&vk);
-        let granted_by = retain_claimed_token(
-            state,
-            &format!("token-{seed}"),
-            token_format_version(),
-            None,
-            &format!("membership_class = \"{class}\"\n"),
-        );
-        ryeos_node_runtime::identity::reconcile_authorized_key_toml_scopes(
-            &state.config.authorized_keys_dir,
-            &fp,
-            &base64::engine::general_purpose::STANDARD.encode(vk.as_bytes()),
-            scopes,
-            "test-member",
-            &granted_by,
-            "2026-01-01T00:00:00Z",
-            &ryeos_node_runtime::identity::GrantTerms::for_tests(),
-            &state.identity,
-            ryeos_node_runtime::identity::WildcardPolicy::AllowBootstrap,
-            false,
-            None,
-            false,
-        )
-        .unwrap();
-        fp
-    }
+    use ryeos_app::membership_test_support::register_member_key as member_key;
 
     fn gate_code(
         result: Result<

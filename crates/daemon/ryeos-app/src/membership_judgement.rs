@@ -305,6 +305,59 @@ pub fn delegated_capabilities(capabilities: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// What the launch gate judges for one launch: the key the launch acts for,
+/// the member class a sealed launch recorded, and the capabilities judged
+/// again. Every launch path builds these through [`MemberLaunchInputs::for_launch`]
+/// from its own state, so no path assembles them its own way. The sealed
+/// class can only demand the judgement (a launch sealed for a member whose
+/// grant is gone is refused); it never admits, and the class judged is always
+/// the one the live grant's retained admission names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemberLaunchInputs {
+    pub acting_fingerprint: String,
+    pub sealed_member_class: Option<String>,
+    pub capabilities: Vec<String>,
+}
+
+impl MemberLaunchInputs {
+    /// The inputs for a launch acting for `acting_principal`: the delegated
+    /// part of `capabilities` and, when an item is launched, that item's own
+    /// execute capability.
+    pub fn for_launch(
+        acting_principal: &str,
+        handler_context: Option<&crate::handler_context::HandlerContext>,
+        launched: Option<&ryeos_engine::canonical_ref::CanonicalRef>,
+        capabilities: &[String],
+    ) -> Self {
+        let mut judged = delegated_capabilities(capabilities);
+        if let Some(launched) = launched {
+            judged.push(ryeos_runtime::authorizer::canonical_cap(
+                &launched.kind,
+                &launched.bare_id,
+                "execute",
+            ));
+        }
+        Self {
+            acting_fingerprint: acting_principal.to_owned(),
+            sealed_member_class: handler_context.and_then(|context| context.member_class.clone()),
+            capabilities: judged,
+        }
+    }
+}
+
+/// [`admit_member_launch`] over the inputs a launch path built.
+pub fn admit_member_launch_inputs(
+    state: &AppState,
+    inputs: &MemberLaunchInputs,
+) -> Result<Option<MemberLaunch>, MembershipJudgementError> {
+    admit_member_launch(
+        state,
+        &inputs.acting_fingerprint,
+        inputs.sealed_member_class.as_deref(),
+        &inputs.capabilities,
+    )
+}
+
 /// Admit, through the launch gate, a process a running job starts through
 /// its callback capability (a dedicated session worker, a local model
 /// worker stream). The key judged is the one the job acts for, read from the
@@ -327,7 +380,10 @@ pub fn admit_member_callback_start(
     let Some(acting) = thread.requested_by.as_deref() else {
         return Ok(None);
     };
-    admit_member_launch(state, acting, None, &delegated_capabilities(capabilities))
+    admit_member_launch_inputs(
+        state,
+        &MemberLaunchInputs::for_launch(acting, None, None, capabilities),
+    )
 }
 
 #[cfg(test)]

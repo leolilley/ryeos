@@ -6288,6 +6288,8 @@ pub async fn run_and_wait(
     mut params: ExecutionParams,
     launch_handoff: Option<&super::launch::LaunchHandoff>,
 ) -> Result<WaitOutcome> {
+    // A member's launch is judged before anything is reserved or written.
+    admit_direct_member_launch(&state, &params)?;
     let mut guard = ExecutionGuard::new(state.clone());
 
     // Pre-mint and reserve the launch ID before its row is published. An SSE
@@ -6302,7 +6304,6 @@ pub async fn run_and_wait(
     guard.track_launch_owner(wait_launch_owner.clone());
 
     verify_fresh_root_admission(&params).context("revalidate exact admitted waiting root")?;
-    admit_direct_member_launch(&state, &params)?;
     // Prepare only the project facts selected at admission. Live authority
     // remains direct; pinned authority binds its admitted CAS generation.
     let PreparedCasContext {
@@ -7503,6 +7504,8 @@ pub async fn run_detached(
     mut params: ExecutionParams,
     launch_handoff: Option<&super::launch::LaunchHandoff>,
 ) -> Result<DetachedResult> {
+    // A member's launch is judged before anything is reserved or written.
+    admit_direct_member_launch(&state, &params)?;
     let mut guard = ExecutionGuard::new(state.clone());
 
     // See `run_and_wait` for the pre-publish launch reservation contract.
@@ -7515,7 +7518,6 @@ pub async fn run_detached(
     guard.track_launch_owner(detached_launch_owner.clone());
 
     verify_fresh_root_admission(&params).context("revalidate exact admitted detached root")?;
-    admit_direct_member_launch(&state, &params)?;
     let PreparedCasContext {
         mut effective_path,
         pre_tree_hash,
@@ -10874,10 +10876,12 @@ pub(crate) fn candidate_evaluation_provenance_from_resume_context(
 fn admit_direct_member_launch(state: &AppState, params: &ExecutionParams) -> Result<()> {
     super::launch::admit_member_launch_gate(
         state,
-        &params.acting_principal,
-        params.handler_context.as_ref(),
-        &params.resolved.resolved_item.canonical_ref,
-        &params.effective_caps,
+        &ryeos_app::membership_judgement::MemberLaunchInputs::for_launch(
+            &params.acting_principal,
+            params.handler_context.as_ref(),
+            Some(&params.resolved.resolved_item.canonical_ref),
+            &params.effective_caps,
+        ),
         &params.resolved.item_ref,
     )
     .map(|_| ())

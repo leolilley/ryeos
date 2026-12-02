@@ -74,6 +74,10 @@ pub mod live_project_path;
 pub mod managed_external_content;
 pub mod managed_external_content_operation;
 pub mod membership_judgement;
+#[cfg(test)]
+mod membership_launch_table_tests;
+#[cfg(any(test, feature = "test-support"))]
+pub mod membership_test_support;
 pub mod native_headroom;
 pub mod node_config;
 pub mod node_requirement_admission;

@@ -2241,10 +2241,12 @@ pub(crate) async fn dispatch_method(
     // so the gate judges the method target's own execute capability.
     crate::execution::launch::admit_member_launch_gate(
         state,
-        &request.acting_principal.to_string(),
-        handler_context.as_ref(),
-        canonical_ref,
-        &[],
+        &ryeos_app::membership_judgement::MemberLaunchInputs::for_launch(
+            &request.acting_principal.to_string(),
+            handler_context.as_ref(),
+            Some(canonical_ref),
+            &[],
+        ),
         &canonical_ref.to_string(),
     )
     .map_err(|error| match error {
