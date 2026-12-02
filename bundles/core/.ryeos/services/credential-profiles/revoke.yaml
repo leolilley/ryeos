@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-24T20:26:05Z:4ec2e1de3842f3e154a5d04143bcc2e3051446acceed971264a7e9779798a72e:glFdvXo/VSbVm28NniVE21QIh+W2MR/nCOblCh3+e8taLtokqjJPNKBIIG2YeCUfDurN5gC7vTbutHd5xJqMBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:10Z:b0da7d17b0a91aecdf6e62c54555d3e134409c167bdc0111378d32dff7f9e54b:kpGBXSqfPubnYfZlqsV5UVV2MFxH24O9RC3CdlPpHVEDNhPh7HSSJlpsZ2HKG7gyXQ06MJcfCgMBzFVERC7vCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: credential-profiles.revoke
+class: operator_only
+issues_authority: false
 required_caps: ["ryeos.execute.service.credential-profiles/revoke"]
 schema:
   profile_id: string
