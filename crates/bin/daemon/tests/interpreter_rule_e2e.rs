@@ -166,6 +166,73 @@ async fn a_python_tool_on_the_system_interpreter_validates() {
     );
 }
 
+/// Under the shipped profile every core Python runtime slot states the host
+/// line, so a Python tool runs on the interpreter the node's own environment
+/// gives it, exactly as before the slot existed.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_python_tool_launches_on_the_host_arm_under_the_shipped_profile() {
+    let (h, fixture) = DaemonHarness::start_fast_with(|_, _, _| Ok(()), |_| {})
+        .await
+        .expect("start daemon");
+    let project = project(&h, "interp-host-arm-project");
+    plant(&project, "py", "py", PYTHON_TOOL, &fixture.user);
+
+    let (status, body) = launch(&h, "tool:interpcheck/py", &project).await;
+    assert!(
+        status.is_success(),
+        "a tool on the host arm must run: {status}: {body:#}"
+    );
+    assert!(
+        body.to_string().contains("ran"),
+        "the tool must have printed its line: {body:#}"
+    );
+}
+
+/// A profile that states no source for a core runtime's slot refuses the
+/// runtime at launch with the slot's own code; it never falls back to the
+/// host interpreter.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_profile_stating_no_source_for_the_core_python_runtime_refuses_it_typed() {
+    let (h, fixture) = DaemonHarness::start_fast_with(
+        |state, _, fixture| {
+            let policy =
+                ryeos_node_runtime::node_policy::sections::runtime_products::RuntimeProductsPolicy::admitting_nothing();
+            let path = state.join(".ryeos/node/policies/runtime_products.yaml");
+            std::fs::write(
+                path,
+                lillux::signature::sign_content_at(
+                    &serde_yaml::to_string(&policy)?,
+                    &fixture.node,
+                    "#",
+                    None,
+                    common::fast_fixture::FAST_FIXTURE_TIME,
+                ),
+            )?;
+            Ok(())
+        },
+        |_| {},
+    )
+    .await
+    .expect("start daemon with a profile that states no runtime source");
+    let project = project(&h, "interp-unstated-project");
+    plant(&project, "py", "py", PYTHON_TOOL, &fixture.user);
+
+    let (status, body) = launch(&h, "tool:interpcheck/py", &project).await;
+    assert!(
+        !status.is_success(),
+        "an unstated slot must refuse the runtime: {status}: {body:#}"
+    );
+    assert_eq!(
+        body.get("code").and_then(Value::as_str),
+        Some("runtime_slot_source_unstated"),
+        "the refusal must carry the slot's own code: {body:#}"
+    );
+    assert!(
+        !body.to_string().contains("subprocess_run_failed"),
+        "the refusal must not flatten to the generic failure: {body:#}"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_project_venv_link_to_an_outside_interpreter_is_refused_typed() {
     let outside = tempfile::tempdir().expect("outside dir");
