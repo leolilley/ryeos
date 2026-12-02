@@ -6301,7 +6301,7 @@ async fn command(
         json!({"route_id":req.route_id,"payload":req.payload}),
     )
     .await
-    .map_err(|error| HandlerError::BadRequest(format!("{error:#}")))?;
+    .map_err(command_refusal)?;
     let object = result
         .as_object_mut()
         .ok_or_else(|| internal("worker command result is not an object"))?;
@@ -7639,6 +7639,39 @@ fn authorize_candidate_operation_refs(
 }
 
 const BOUNDED_CANDIDATE_NOT_COMPLETED: &str = "bounded_candidate_not_completed";
+
+/// The structured refusal of a bounded candidate whose root records a command
+/// past its completion fence that may have contacted the provider.
+fn contact_after_bounded_terminal(command_sequence: u64, contact: &str) -> HandlerError {
+    HandlerError::Structured {
+        code: CONTACT_AFTER_BOUNDED_TERMINAL.to_owned(),
+        status: 409,
+        body: json!({
+            "code": CONTACT_AFTER_BOUNDED_TERMINAL,
+            "error": "a command past the bounded turn's completion fence may have contacted the provider; the candidate is kept for review and is never evaluated, integrated or qualified",
+            "command_sequence": command_sequence,
+            "contact": contact,
+        }),
+    }
+}
+
+/// Map a command's refusal: a new bounded route on a session that is not idle
+/// is a structured refusal carrying its stable code and the session's state;
+/// any other failure keeps its text.
+fn command_refusal(error: anyhow::Error) -> HandlerError {
+    match error.downcast_ref::<ryeos_app::dedicated_session_service::BoundedRouteSessionNotIdle>() {
+        Some(refusal) => HandlerError::Structured {
+            code: ryeos_app::dedicated_session_service::BOUNDED_ROUTE_SESSION_NOT_IDLE.to_owned(),
+            status: 409,
+            body: json!({
+                "code": ryeos_app::dedicated_session_service::BOUNDED_ROUTE_SESSION_NOT_IDLE,
+                "error": "a bounded worker route needs an approval-free idle session, and no provider contact was claimed",
+                "session_state": refusal.session_state,
+            }),
+        },
+        None => HandlerError::BadRequest(format!("{error:#}")),
+    }
+}
 const CONTACT_AFTER_BOUNDED_TERMINAL: &str = "contact_after_bounded_terminal";
 
 /// Refuse, with a stable code, a bounded worker's candidate whose turn did not
@@ -7662,10 +7695,7 @@ fn refuse_bounded_candidate_unqualifiable(
         ryeos_app::dedicated_session_service::bounded_contact_after_completion_fence(state, session)
             .map_err(internal)?
     {
-        return Err(HandlerError::BadRequest(format!(
-            "{CONTACT_AFTER_BOUNDED_TERMINAL}: command {command_sequence} is `{contact}` after the bounded turn's completion fence; \
-             its candidate is kept for review and is never evaluated, integrated or qualified"
-        )));
+        return Err(contact_after_bounded_terminal(command_sequence, contact));
     }
     Ok(())
 }
@@ -7686,11 +7716,16 @@ fn refuse_bounded_candidate_not_completed(
         .and_then(|outcome| serde_json::to_value(outcome.kind).ok())
         .and_then(|kind| kind.as_str().map(str::to_owned))
         .unwrap_or_else(|| "none".to_owned());
-    Err(HandlerError::BadRequest(format!(
-        "{BOUNDED_CANDIDATE_NOT_COMPLETED}: the bounded turn ended `{}` with outcome `{outcome}`; \
-         its candidate is kept for review and is never evaluated, integrated or qualified",
-        session.terminal_reason.as_deref().unwrap_or("none"),
-    )))
+    Err(HandlerError::Structured {
+        code: BOUNDED_CANDIDATE_NOT_COMPLETED.to_owned(),
+        status: 409,
+        body: json!({
+            "code": BOUNDED_CANDIDATE_NOT_COMPLETED,
+            "error": "the bounded turn did not complete; its candidate is kept for review and is never evaluated, integrated or qualified",
+            "terminal_reason": session.terminal_reason,
+            "bounded_outcome": outcome,
+        }),
+    })
 }
 
 fn candidate_evaluation_source_ready(
@@ -13785,17 +13820,14 @@ mod tests {
         let unknown =
             bounded_session_for_refusal(RetainedForReview, "failed", Some(OutcomeUnknown));
         let error = refuse_bounded_candidate_not_completed(&unknown).unwrap_err();
-        let HandlerError::BadRequest(message) = error else {
-            panic!("expected a bad request, got {error:?}");
+        let HandlerError::Structured { code, status, body } = error else {
+            panic!("expected a structured refusal, got {error:?}");
         };
-        assert!(
-            message.starts_with(&format!("{BOUNDED_CANDIDATE_NOT_COMPLETED}: ")),
-            "{message}"
-        );
-        assert!(
-            message.contains("`failed`") && message.contains("`outcome_unknown`"),
-            "{message}"
-        );
+        assert_eq!(code, BOUNDED_CANDIDATE_NOT_COMPLETED);
+        assert_eq!(status, 409);
+        assert_eq!(body["code"], BOUNDED_CANDIDATE_NOT_COMPLETED);
+        assert_eq!(body["terminal_reason"], "failed");
+        assert_eq!(body["bounded_outcome"], "outcome_unknown");
 
         // `completed` without its completion fence is not a completed turn.
         let unfenced = bounded_session_for_refusal(RetainedForReview, "completed", None);
@@ -14065,5 +14097,45 @@ mod integration_admission_tests {
             assert_eq!(code, CANDIDATE_INTEGRATION_EVALUATOR_DIFFERS);
             assert_eq!(status, 409);
         }
+    }
+
+    #[test]
+    fn a_contact_past_the_fence_is_a_structured_refusal_with_its_fields() {
+        let HandlerError::Structured { code, status, body } =
+            contact_after_bounded_terminal(4, "outcome_unknown")
+        else {
+            panic!("expected a structured refusal");
+        };
+        assert_eq!(code, CONTACT_AFTER_BOUNDED_TERMINAL);
+        assert_eq!(status, 409);
+        assert_eq!(body["code"], CONTACT_AFTER_BOUNDED_TERMINAL);
+        assert_eq!(body["command_sequence"], 4);
+        assert_eq!(body["contact"], "outcome_unknown");
+    }
+
+    #[test]
+    fn a_busy_session_refusal_maps_to_its_code_and_other_failures_keep_their_text() {
+        let typed = anyhow::Error::new(
+            ryeos_app::dedicated_session_service::BoundedRouteSessionNotIdle {
+                session_state: "turn_running".to_owned(),
+            },
+        )
+        .context("command refused");
+        let HandlerError::Structured { code, status, body } = command_refusal(typed) else {
+            panic!("expected a structured refusal");
+        };
+        assert_eq!(
+            code,
+            ryeos_app::dedicated_session_service::BOUNDED_ROUTE_SESSION_NOT_IDLE
+        );
+        assert_eq!(status, 409);
+        assert_eq!(body["code"], code);
+        assert_eq!(body["session_state"], "turn_running");
+
+        let HandlerError::BadRequest(message) = command_refusal(anyhow::anyhow!("something else"))
+        else {
+            panic!("an untyped failure keeps its text");
+        };
+        assert_eq!(message, "something else");
     }
 }

@@ -3285,6 +3285,17 @@ fn project_worker_events(
 /// claim is made.
 pub const BOUNDED_ROUTE_SESSION_NOT_IDLE: &str = "bounded_route_session_not_idle";
 
+/// The typed refusal of a new bounded route on a session that is not idle,
+/// carried as an error so the route can map it to a structured refusal with
+/// this code and the session's state as fields.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "bounded_route_session_not_idle: bounded worker route requires an approval-free idle session; the session is `{session_state}`, and no provider contact is claimed"
+)]
+pub struct BoundedRouteSessionNotIdle {
+    pub session_state: String,
+}
+
 pub async fn execute_command(
     state: &AppState,
     placement_thread_id: &str,
@@ -3352,10 +3363,9 @@ pub async fn execute_command(
         // A new bounded route is legal only from the approval-free idle
         // boundary; approval resolution uses its separate owner-authorized
         // service and cannot be smuggled through a generic route command.
-        bail!(
-            "{BOUNDED_ROUTE_SESSION_NOT_IDLE}: bounded worker route requires an approval-free idle session; the session is `{}`, and no provider contact is claimed",
-            session.state
-        );
+        return Err(anyhow::Error::new(BoundedRouteSessionNotIdle {
+            session_state: session.state.clone(),
+        }));
     }
     let session_deadline_at_ms = ensure_hosted_contact_deadline(state, &session)?;
     validate_bounded_command_admission(
@@ -8114,6 +8124,20 @@ mod tests {
 
         let mut gap = vec![(2, bounded_command(2, 2, "completed"), "contacted_settled")];
         assert!(canonical_bounded_attempts(&mut gap).is_err());
+    }
+
+    #[test]
+    fn the_not_idle_error_reads_with_its_code_and_names_the_state() {
+        let error = BoundedRouteSessionNotIdle {
+            session_state: "turn_running".to_owned(),
+        };
+        assert!(
+            error
+                .to_string()
+                .starts_with(&format!("{BOUNDED_ROUTE_SESSION_NOT_IDLE}: ")),
+            "{error}"
+        );
+        assert!(error.to_string().contains("`turn_running`"), "{error}");
     }
 
     #[test]

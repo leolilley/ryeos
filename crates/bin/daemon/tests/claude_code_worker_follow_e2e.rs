@@ -1539,7 +1539,10 @@ async fn a_session_past_its_completed_turn_refuses_a_new_contacting_command() ->
     // comes before the bounded-route not-idle refusal (which covers a busy
     // session whose root is still appendable).
     anyhow::ensure!(
-        refusal.to_string().contains("not durably appendable"),
+        refusal["code"] == json!("method_invalid_arg")
+            && refusal["error"]
+                .as_str()
+                .is_some_and(|text| text.contains("not durably appendable")),
         "the refusal that fires for a finished session changed: {status} {refusal:#}"
     );
     let contacting_after = daemon
