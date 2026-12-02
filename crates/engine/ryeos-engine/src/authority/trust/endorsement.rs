@@ -654,7 +654,7 @@ impl EndorsementLedger {
     /// ledger that cannot be trusted must not let an endorsement apply.
     pub fn load(app_root: &Path, node_key: &VerifyingKey) -> Result<Self, TrustError> {
         let root = endorsements_dir(app_root);
-        super::recover_interrupted_replacements(&root, &[REVOKED_DIR])?;
+        super::recover_interrupted_replacements(&root)?;
         let refusal = |path: &Path, reason: String| TrustError::EndorsementRecordInvalid {
             path: path.to_path_buf(),
             reason,

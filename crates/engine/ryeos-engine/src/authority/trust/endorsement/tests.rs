@@ -1162,12 +1162,16 @@ fn a_replacement_a_crash_interrupted_is_recovered_at_load_and_a_stray_file_is_st
             node.items_body(&node.operator, PROJECT, vec![item_for("view", &item.2)]),
         )
         .unwrap();
-        let dir = endorsements_dir(node.path());
-        let name = std::fs::read_dir(&dir)
+        // An endorsement lives in its project's directory under the store.
+        let dir = std::fs::read_dir(endorsements_dir(node.path()))
             .unwrap()
             .map(|entry| entry.unwrap())
-            .filter(|entry| entry.file_type().unwrap().is_file())
-            .map(|entry| entry.file_name())
+            .find(|entry| entry.file_type().unwrap().is_dir() && entry.file_name() != REVOKED_DIR)
+            .expect("the project's endorsement directory")
+            .path();
+        let name = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
             .find(|name| name.to_string_lossy().ends_with(".json"))
             .expect("the recorded endorsement");
         let bytes = std::fs::read(dir.join(&name)).unwrap();

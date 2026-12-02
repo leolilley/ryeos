@@ -333,7 +333,7 @@ impl KeyLinkLedger {
     /// ledger that cannot be trusted must not let a link apply.
     pub fn load(app_root: &Path, node_key: &VerifyingKey) -> Result<Self, TrustError> {
         let root = key_links_dir(app_root);
-        super::recover_interrupted_replacements(&root, &[KEY_LINK_REVOKED_DIR])?;
+        super::recover_interrupted_replacements(&root)?;
         let refusal = |path: &Path, reason: String| TrustError::KeyLinkRecordInvalid {
             path: path.to_path_buf(),
             reason,

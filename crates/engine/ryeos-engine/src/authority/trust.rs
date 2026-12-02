@@ -51,13 +51,11 @@ use crate::error::EngineError;
 // ── Publisher trust document (PUBLISHER_TRUST.toml) ─────────────────
 
 /// Recover any conditional replacement a crash left unfinished in a store
-/// directory and in each of its named child directories, before the store
-/// classifies their entries, so the store never refuses itself over its own
-/// recovery marker. A missing directory has nothing to recover.
-pub(crate) fn recover_interrupted_replacements(
-    root: &Path,
-    children: &[&str],
-) -> Result<(), TrustError> {
+/// directory and in each of its immediate child directories (the depth the
+/// stores read), before the store classifies their entries, so the store
+/// never refuses itself over its own recovery marker. A missing directory has
+/// nothing to recover.
+pub(crate) fn recover_interrupted_replacements(root: &Path) -> Result<(), TrustError> {
     let unreadable = |path: &Path, error: &dyn std::fmt::Display| TrustError::Unreadable {
         path: path.to_path_buf(),
         reason: format!("recovering an interrupted write: {error:#}"),
@@ -70,10 +68,16 @@ pub(crate) fn recover_interrupted_replacements(
     directory
         .recover_conditional_byte_replacements_atomic()
         .map_err(|error| unreadable(root, &error))?;
-    for child in children {
-        let path = root.join(child);
+    let entries = directory
+        .entries_no_follow()
+        .map_err(|error| unreadable(root, &error))?;
+    for entry in entries {
+        if entry.entry_type != lillux::PinnedEntryType::Directory {
+            continue;
+        }
+        let path = root.join(&entry.name);
         if let Some(child) = directory
-            .open_child_directory(std::ffi::OsStr::new(child))
+            .open_child_directory(&entry.name)
             .map_err(|error| unreadable(&path, &error))?
         {
             child
