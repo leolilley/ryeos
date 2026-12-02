@@ -650,6 +650,16 @@ const CLASSIFIED: &[(&str, &str, Class, &str, &str)] = &[
 /// host or of another principal.
 const NO_HOST_RESOURCE: &[(&str, &str, &str)] = &[
     (
+        "threads/list",
+        "facet_key",
+        "the name of a facet stamped on a thread, filtering rows the caller's reader already reads; it names no key, path or principal",
+    ),
+    (
+        "threads/list",
+        "project",
+        "a pid:v1 project identity, never a path (a path is refused thread_list_project_not_identity); it only narrows the candidate walk to the checkouts the node's registry holds for that identity, and every row is still judged against its signed subject by the caller's reader",
+    ),
+    (
         "admission/claim",
         "public_key",
         "the claiming key's own public key, admitted only under a one-time token and the claim signature",

@@ -669,9 +669,6 @@ const INTERIM_FREE_TEXT: &[(&str, &str, &str)] = &[
         "/threads/*/follow/cohort/expected",
         "per-chain publication",
     ),
-    ("ui/ryeos-ui/threads/list", "/threads/*/project/name", "m4"),
-    ("ui/ryeos-ui/threads/list", "/threads/*/project/path", "m4"),
-    ("ui/ryeos-ui/threads/list", "/threads/*/requested_by", "m4"),
     (
         "ui/ryeos-ui/timeline/raw",
         "/events/*/payload",

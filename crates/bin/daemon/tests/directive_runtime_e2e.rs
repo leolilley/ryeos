@@ -1294,7 +1294,8 @@ async fn e2e_threads_input_stamps_a_title_with_the_thread() {
         }),
         "the title must be a thread_facet_set event: {events:#?}"
     );
-    // The list row carries it as `facets.title`.
+    // A thread's facets are free text, so the list row of a reader that is not
+    // the node's operator leaves them out; `threads/get` above carries the title.
     let (_, listed) = h
         .post_execute(
             "service:threads/list",
@@ -1304,11 +1305,14 @@ async fn e2e_threads_input_stamps_a_title_with_the_thread() {
         .await
         .expect("threads/list");
     let row = listed
-        .pointer("/result/threads")
+        .pointer("/result/rows")
         .and_then(|v| v.as_array())
         .and_then(|rows| rows.iter().find(|row| row["thread_id"] == first.as_str()))
         .unwrap_or_else(|| panic!("first thread not listed: {listed:#}"));
-    assert_eq!(row["facets"]["title"], "Plan the trip");
+    assert!(
+        row.get("facets").is_none_or(serde_json::Value::is_null),
+        "a non-operator list row withholds facets: {row:#}"
+    );
     poll_thread(&h, |t| t.thread_id == first, true)
         .await
         .expect("first thread settles");
