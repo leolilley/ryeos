@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-17T17:48:41Z:c600c34f1261d2df9f09e1f628006748108e6120773400bb63ba6c1f850bbad0:CRO/PyeNKkqFiHPhxRgDEJ2s5oI+2x+J1b6uOMRAoyRSZUi14bRSQ0i4akCJ3afPdbm9jITH2fn0kvVetvuaBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-30T22:15:16Z:6f3c269be8a603fdb841769618f674de387db28aee8745007ae00309b1de5b4f:iM5g9u9aGcq+hjsbwUHXVKpil8cuOULT+ifOgknrXnFBXhTMz4T8tymuuJqf8TRscvMmsodn39CY3ThKUvi0DA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "ryeos-runtime/model-providers"
 family: chat_completions
 transport:
@@ -35,6 +35,9 @@ schemas:
         name: "{name}"
         description: "{description}"
         parameters: "{schema}"
+  tool_choice:
+    any: {tool_choice: required}
+    named: {tool_choice: {type: function, function: {name: "{name}"}}}
   streaming:
     mode: delta_merge
     metadata:
@@ -148,6 +151,9 @@ profiles:
           name: "{name}"
           description: "{description}"
           input_schema: "{schema}"
+      tool_choice:
+        any: {tool_choice: {type: any}}
+        named: {tool_choice: {type: tool, name: "{name}"}}
       streaming:
         mode: event_typed
         metadata:
@@ -227,6 +233,9 @@ profiles:
           description: "{description}"
           parameters: "{schema}"
         list_wrap: functionDeclarations
+      tool_choice:
+        any: {toolConfig: {functionCallingConfig: {mode: ANY}}}
+        named: {toolConfig: {functionCallingConfig: {mode: ANY, allowedFunctionNames: ["{name}"]}}}
       streaming:
         mode: complete_chunks
         metadata:
