@@ -1535,6 +1535,13 @@ async fn a_session_past_its_completed_turn_refuses_a_new_contacting_command() ->
         !status.is_success(),
         "a session past its terminal must refuse a new contacting command: {status} {refusal:#}"
     );
+    // A finished session's root no longer takes appends, and that check
+    // comes before the bounded-route not-idle refusal (which covers a busy
+    // session whose root is still appendable).
+    anyhow::ensure!(
+        refusal.to_string().contains("not durably appendable"),
+        "the refusal that fires for a finished session changed: {status} {refusal:#}"
+    );
     let contacting_after = daemon
         .principal_events()
         .await
