@@ -118,9 +118,9 @@ pub use process_control::{
     ControllerAccount, OciHookState, OciLifecycleGeneration, OciLifecycleIntent,
     OciPreparationPhase, OciPreparationProgress, ProcessHostLifetime, ProcessScope,
     ProcessScopeAllocation, ProcessScopeCapability, ProcessScopeConfiguration,
-    ProcessScopeLaunchError, ProcessScopeProvider, ProcessScopeRecovery,
+    ProcessScopeLaunchError, ProcessScopeProvider, ProcessScopeQualification, ProcessScopeRecovery,
     ProcessScopeResourceLimits, QuiescedProcessScope, ResourceLimitedProcessScope,
-    require_administrator,
+    ScopeLimitsQualification, require_administrator,
 };
 pub use process_control::{
     ExactProcessIdentity, ExactProcessRoot, GroupBasis, GroupPresence, ProcessEndError,
