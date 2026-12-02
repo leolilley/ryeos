@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T23:40:12Z:7209ee29511e6911849f0b72c60457bc9d9b4ff13972bd0b2d84e1849f5be3a0:IQqmILBzr1xrUSpI98w7CnSE+0yVUDLn2ZvK5mhKxiEzf5IKCrjFANdBJOV+BPpXV5zP0rtvaIjxDWW5HVSKAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-02T08:07:38Z:b1d326a3ffff3cb11df3c340808c6c32f4def4d9f0f89a3f12a02954407d307a:cXpKthn30dW9fWCy35jrwgGNoCSNfSSBiMTT0GcpOw9OE7T1EAAfo55/dLyRsMNjF2T6miBTx7MPvV/EJK8TAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "threads"
 name: "list"
 kind: service
@@ -11,29 +11,55 @@ record_thread: false
 required_caps: []
 schema:
   limit: integer?
+  cursor: string?
+  if_revision: string?
   sort: string?
-description: "List threads, optionally limited; sort: default (oldest-first) | newest (newest-first) | watch (active-first, then newest)"
+  status: string?
+  kind: string?
+  requested_by: string?
+  active: json?
+  facet_key: string?
+  facet_value: string?
+  exclude_item_prefixes: array?
+  project: string?
+  include_exact_id_only: boolean?
+description: "List the threads the caller may read, on the shared read envelope: each row judged against its signed subject, candidates narrowed by the caller's reader, a project named by identity; sort: default (oldest-first) | newest (newest-first) | watch (active-first, then newest)"
 disclosure:
   principal:
-    - "/next_cursor"
-    - "/threads/*/thread_id"
-    - "/threads/*/chain_root_id"
-    - "/threads/*/kind"
-    - "/threads/*/status"
-    - "/threads/*/item_ref"
-    - "/threads/*/launch_mode"
-    - "/threads/*/current_site_id"
-    - "/threads/*/origin_site_id"
-    - "/threads/*/upstream_thread_id"
-    - "/threads/*/successor_thread_id"
-    - "/threads/*/created_at"
-    - "/threads/*/updated_at"
-    - "/threads/*/execution"
-    - "/threads/*/follow"
-    - "/threads/*/pending"
-    - "/threads/*/facets"
-    - "/threads/*/current_node"
+    - "/rows/*/thread_id"
+    - "/rows/*/chain_root_id"
+    - "/rows/*/kind"
+    - "/rows/*/status"
+    - "/rows/*/item_ref"
+    - "/rows/*/launch_mode"
+    - "/rows/*/current_site_id"
+    - "/rows/*/origin_site_id"
+    - "/rows/*/upstream_thread_id"
+    - "/rows/*/successor_thread_id"
+    - "/rows/*/requested_by"
+    - "/rows/*/created_at"
+    - "/rows/*/updated_at"
+    - "/rows/*/execution"
+    - "/rows/*/pending"
+    - "/rows/*/current_node"
+    - "/schema"
+    - "/as_of"
+    - "/revision"
+    - "/coverage/state"
+    - "/coverage/reason"
+    - "/signers/*/status"
+    - "/not_modified"
+    - "/page/next_cursor"
+    - "/page/total"
+    - "/page/total_basis"
   free_text:
-    - "/threads/*/error"
+    - "/rows/*/title"
+    - "/rows/*/facets"
+    - "/rows/*/follow"
+    - "/rows/*/error"
+    - "/rows/*/project/identity"
+    - "/rows/*/project/name"
+    - "/signers/*/label"
+    - "/signers/*/role"
   max_items: 2048
   max_result_bytes: 4194304
