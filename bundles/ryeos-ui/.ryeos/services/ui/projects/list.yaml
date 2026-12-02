@@ -1,9 +1,11 @@
-# ryeos:signed:2026-11-24T13:50:08Z:41048023259c4289f6ffe3e8ef7d26da560fb26d0c2999fc329aa8be5a973b2e:ojT/ohzpnUd/OCGi8rmDMjPi92xQEGG3YQ4kfb9NPe/bcBB9NkammU7gGY97UX/7Exa6JT9NtPJN7ANsFx+pBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:13Z:f0893ec77fe164a00f3e1e10e0bf042ac79638c6dbd929335ed840c437fb90fe:P86RsPjjLMJurFrvyQPbH3CKqk6zgHxGFmhrtL8l6bBFVUDESzYa9isCo+IW+0fx9+qMTdLHB+pEUQPy3stRBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: projects/list
 version: "1.0.0"
 description: List registered project roots for the current UI operator.
 endpoint: ui.projects.list
+class: owner_filtered
+issues_authority: false
 availability: daemon_only
 disclosure:
   principal:

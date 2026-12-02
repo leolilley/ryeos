@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-24T20:26:05Z:f83505d3fd2ef9c366f2d2119c32474c8a36304364a30e76b1fcf3742a815fd2:TSju1O1OGb0/2sTMlDaM9g+uhSmbFWuGj9Y3kbBeoVgv9GQNPAn0vk2ZJVdMjKu5/SBWno4ftBomBDyIHVAfCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:10Z:1463b862e7aee80aa6359e3c7f9b892f9a7d5bf071ee73ebc14dbabecdc74897:V+XXtyu4PuvDLk826ZNSNUs4v5+LZX3T3SxsJyokey4rLZUKKVfpddyVsQkqf5xRyDvpNqYrieGX3AdZeF9dCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: credential-profiles.create
+class: operator_only
+issues_authority: false
 required_caps: ["ryeos.execute.service.credential-profiles/create"]
 schema:
   profile_id: string

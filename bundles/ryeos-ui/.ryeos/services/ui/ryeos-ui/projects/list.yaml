@@ -1,9 +1,11 @@
-# ryeos:signed:2026-11-24T11:23:42Z:a9e1b087f30c85f92e30b22f5414541f068202838eefae7ecbd0f3b5c10ee914:tRoOWzC/580iUew8CyXI7ygYdDpkv/bj2+kTMLZMew3fqK2mmwDXmf7vbxd3Nb0bmPReHj0gwzeF9d2vr1M+CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:13Z:a5b696571bae7eca173db64d215cc2ac3735c37178f0c285e8656097f4090c4c:sLaoc9WwuISzr0LYHEWGgilo1EOQkTWniI+whPPajjZ24fQgNG6ezyj5oN9sbHUHg9FjaLB9ZBJdOghyCF4PBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: ryeos-ui/projects/list
 version: "1.0.0"
 description: List the local per-principal RyeOS UI project registry.
 endpoint: ui.ryeos.projects.list
+class: owner_filtered
+issues_authority: false
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false
