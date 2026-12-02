@@ -548,8 +548,9 @@ async fn bind_through_managed_activation_owner(
             staging_id,
             request_digest,
             manifest_hash: manifest_hash.clone(),
-            consumer_ref: "tool:test/source".to_owned(),
+            consumer_ref: Some("tool:test/source".to_owned()),
             consumer_kind: ryeos_app::operator_external_content::BindConsumerKind::InstalledBundle,
+            project_identity: None,
             project_snapshot_hash: None,
             project_path: None,
             product_selections: None,
@@ -613,12 +614,16 @@ async fn managed_bundle_binding_survives_pinned_preview_but_cannot_substitute_pr
     let generation = SubjectResolutionAuthority::PinnedGeneration {
         snapshot_hash: "d".repeat(64),
     };
+    let project: ryeos_state::project_identity::ProjectIdentity =
+        format!("pid:v1:{}/alpha", "9".repeat(64)).parse().unwrap();
+    let stated = ryeos_engine::contracts::LogicalProject::Stated(project.clone());
 
     // Managed activation publishes this exact InstalledBundle authority. An
     // outer pinned execution does not reclassify an unchanged bundle-owned
     // declaration, so preview and launch admission must select that head.
     let preview =
-        preview_portable_content_dependency(&state, &fixed_bundle, &policy, &generation).unwrap();
+        preview_portable_content_dependency(&state, &fixed_bundle, &policy, &generation, &stated)
+            .unwrap();
     assert!(preview.ready_for_admission);
     assert_eq!(
         preview.declarations[0].binding_digest.as_deref(),
@@ -631,13 +636,14 @@ async fn managed_bundle_binding_survives_pinned_preview_but_cannot_substitute_pr
         &mut admitted_fixed,
         &policy,
         &generation,
+        &stated,
         None,
         &mut fixed_publication,
     )
     .unwrap();
     assert!(fixed_publication.is_some());
 
-    // The same bundle root becomes generation-owned once its effective
+    // The same bundle root binds to the project identity once its effective
     // definition includes a project contributor. The installed binding is an
     // incompatible authority, not a fallback candidate.
     let mut composed = fixed_bundle;
@@ -651,7 +657,8 @@ async fn managed_bundle_binding_survives_pinned_preview_but_cannot_substitute_pr
     composed.ancestors.push(project_contributor);
 
     let missing =
-        preview_portable_content_dependency(&state, &composed, &policy, &generation).unwrap();
+        preview_portable_content_dependency(&state, &composed, &policy, &generation, &stated)
+            .unwrap();
     assert!(!missing.ready_for_admission);
     assert_eq!(missing.declarations[0].status, "missing_binding");
     assert!(missing.declarations[0].binding_digest.is_none());
@@ -660,6 +667,7 @@ async fn managed_bundle_binding_survives_pinned_preview_but_cannot_substitute_pr
         &mut composed.clone(),
         &policy,
         &generation,
+        &stated,
         None,
         &mut None,
     )
@@ -667,23 +675,18 @@ async fn managed_bundle_binding_survives_pinned_preview_but_cannot_substitute_pr
     .expect("installed binding must not substitute for project-composed authority");
     assert!(error.downcast_ref::<ryeos_app::external_content_admission::ExternalContentBindingUnavailable>().is_some());
 
-    let project_consumer = ExternalContentConsumerAuthority::pinned_project(
-        composed.root.resolved_ref.clone(),
-        composed.root.signer_fingerprint.clone().unwrap(),
-        generation.operational_generation().unwrap().to_owned(),
-        ryeos_engine::external_content::pre_external_realization_consumer_digest(&composed)
-            .unwrap(),
-        None,
-    )
-    .unwrap();
-    let pinned_binding_hash =
-        publish_binding_for_consumer(&state, &installed_binding_hash, project_consumer);
+    let project_binding_hash = publish_binding_for_consumer(
+        &state,
+        &installed_binding_hash,
+        ExternalContentConsumerAuthority::project_product(project),
+    );
     let ready =
-        preview_portable_content_dependency(&state, &composed, &policy, &generation).unwrap();
+        preview_portable_content_dependency(&state, &composed, &policy, &generation, &stated)
+            .unwrap();
     assert!(ready.ready_for_admission);
     assert_eq!(
         ready.declarations[0].binding_digest.as_deref(),
-        Some(pinned_binding_hash.as_str())
+        Some(project_binding_hash.as_str())
     );
     let mut admitted_composed = composed;
     let mut composed_publication = None;
@@ -692,6 +695,7 @@ async fn managed_bundle_binding_survives_pinned_preview_but_cannot_substitute_pr
         &mut admitted_composed,
         &policy,
         &generation,
+        &stated,
         None,
         &mut composed_publication,
     )
@@ -700,102 +704,44 @@ async fn managed_bundle_binding_survives_pinned_preview_but_cannot_substitute_pr
 }
 
 #[test]
-fn portable_content_uses_the_admitted_project_generation_for_preview_and_launch() {
+fn portable_content_binds_to_the_admitted_project_identity_for_preview_and_launch() {
     use ryeos_app::external_content_admission::{
+        ExternalContentBindingUnavailable, ExternalContentProjectIdentityAbsent,
         admit_portable_content_dependency_in_publication, preview_portable_content_dependency,
     };
-    use ryeos_engine::contracts::{ItemSourceRoot, ItemSpace, SubjectResolutionAuthority};
-    use ryeos_engine::resolution::{
-        KindComposedView, ResolutionOutput, ResolutionStepName, ResolvedAncestor, TrustClass,
+    use ryeos_engine::contracts::{
+        LogicalProject, LogicalProjectAbsence, SubjectResolutionAuthority,
     };
 
     let (_tmp, _store_owner, state, _context, source_binding_hash, manifest_hash) = fixture(false);
-    let resolution = ResolutionOutput {
-        root: ResolvedAncestor {
-            requested_id: "test/environment".into(),
-            resolved_ref: "config:test/environment".into(),
-            source_path: "/fixture/.ryeos/config/test/environment.yaml".into(),
-            source_space: ItemSpace::Project,
-            source_root: ItemSourceRoot::Project,
-            trust_class: TrustClass::TrustedProject,
-            signer_fingerprint: Some("a".repeat(64)),
-            alias_resolution: None,
-            added_by: ResolutionStepName::PipelineInit,
-            raw_content: String::new(),
-            source_content_digest: "b".repeat(64),
-            raw_content_digest: "c".repeat(64),
-        },
-        ancestors: Vec::new(),
-        references_edges: Vec::new(),
-        referenced_items: Vec::new(),
-        step_outputs: Default::default(),
-        effective_trust_class: TrustClass::TrustedProject,
-        composed: KindComposedView::identity(json!({
-            "external_content": [{
-                "id":"content", "kind":"tree", "mode":"pinned",
-                "digest":manifest_hash, "mount_root":"project", "mount":"content"
-            }]
-        })),
-    };
-    let snapshot_hash = "d".repeat(64);
-    let consumer = ExternalContentConsumerAuthority::pinned_project(
-        resolution.root.resolved_ref.clone(),
-        "a".repeat(64),
-        snapshot_hash.clone(),
-        ryeos_engine::external_content::pre_external_realization_consumer_digest(&resolution)
-            .unwrap(),
-        None,
-    )
-    .unwrap();
-    let authority = state.state_store.pinned_state_authority().unwrap();
-    let guard = authority.acquire_exclusive_guard(true).unwrap();
-    let cas = authority.cas_store().unwrap();
-    let source =
-        ExternalContentBinding::from_value(&cas.get_object(&source_binding_hash).unwrap().unwrap())
-            .unwrap();
-    let binding = ExternalContentBinding::active(
-        manifest_hash,
-        source.manifest_kind,
-        consumer,
-        source.target_node_fingerprint,
-        source.authorized_by,
-        source.authorizer_grant_digest,
-    )
-    .unwrap();
-    let binding_hash = cas.store_object(&binding.to_value().unwrap()).unwrap();
-    let signer = ryeos_app::state_store::NodeIdentitySigner::from_identity(&state.identity);
-    state
-        .state_store
-        .with_state_db(|db| {
-            db.advance_generic_head_ref(
-                ryeos_state::objects::EXTERNAL_CONTENT_BINDING_HEAD_NAMESPACE,
-                &binding.binding_subject_id,
-                &binding_hash,
-                None,
-                &signer,
-                &guard,
-            )
-        })
-        .unwrap();
-    drop(guard);
-    let policy = ryeos_engine::runtime_registry::LaunchContentExternalPolicy {
-        allowed_mount_roots: vec![ryeos_state::objects::ExternalContentMountRoot::Project],
-        max_declarations: 1,
-        large_content_max_total_bytes: None,
-    };
-    // COW uses its current admitted generation, not its original base or a
-    // mutable path. Both preview and launch must select the same exact binding.
+    let resolution = project_consumer(&manifest_hash);
+    let project: ryeos_state::project_identity::ProjectIdentity =
+        format!("pid:v1:{}/alpha", "9".repeat(64)).parse().unwrap();
+    let stated = LogicalProject::Stated(project.clone());
+    let binding_hash = publish_binding_for_consumer(
+        &state,
+        &source_binding_hash,
+        ExternalContentConsumerAuthority::project_product(project),
+    );
+    let policy = portable_policy();
+    // The binding names the project, not a generation: every generation of
+    // the same established project selects the same binding.
     for subject in [
         SubjectResolutionAuthority::PinnedGeneration {
-            snapshot_hash: snapshot_hash.clone(),
+            snapshot_hash: "d".repeat(64),
+        },
+        SubjectResolutionAuthority::PinnedGeneration {
+            snapshot_hash: "f".repeat(64),
         },
         SubjectResolutionAuthority::CowWorkspace {
             base_snapshot_hash: "e".repeat(64),
-            current_operational_generation: snapshot_hash,
+            current_operational_generation: "d".repeat(64),
         },
+        SubjectResolutionAuthority::LiveFs,
     ] {
         let preview =
-            preview_portable_content_dependency(&state, &resolution, &policy, &subject).unwrap();
+            preview_portable_content_dependency(&state, &resolution, &policy, &subject, &stated)
+                .unwrap();
         assert!(preview.ready_for_admission);
         assert_eq!(
             preview.declarations[0].binding_digest.as_deref(),
@@ -808,36 +754,20 @@ fn portable_content_uses_the_admitted_project_generation_for_preview_and_launch(
             &mut admitted,
             &policy,
             &subject,
+            &stated,
             None,
             &mut publication,
         )
         .unwrap();
         assert!(publication.is_some());
     }
-    for subject in [
-        SubjectResolutionAuthority::Projectless,
-        SubjectResolutionAuthority::LiveFs,
-    ] {
-        assert!(
-            preview_portable_content_dependency(&state, &resolution, &policy, &subject).is_err()
-        );
-        assert!(
-            admit_portable_content_dependency_in_publication(
-                &state,
-                &mut resolution.clone(),
-                &policy,
-                &subject,
-                None,
-                &mut None,
-            )
-            .is_err()
-        );
-    }
-    let other = SubjectResolutionAuthority::PinnedGeneration {
-        snapshot_hash: "f".repeat(64),
+    let generation = SubjectResolutionAuthority::PinnedGeneration {
+        snapshot_hash: "d".repeat(64),
     };
+    // Another project does not borrow this project's binding.
+    let other = LogicalProject::Stated(format!("pid:v1:{}/beta", "9".repeat(64)).parse().unwrap());
     assert!(
-        !preview_portable_content_dependency(&state, &resolution, &policy, &other)
+        !preview_portable_content_dependency(&state, &resolution, &policy, &generation, &other)
             .unwrap()
             .ready_for_admission
     );
@@ -845,13 +775,46 @@ fn portable_content_uses_the_admitted_project_generation_for_preview_and_launch(
         &state,
         &mut resolution.clone(),
         &policy,
+        &generation,
         &other,
         None,
         &mut None,
     )
     .err()
-    .expect("another snapshot must not borrow the admitted consumer binding");
-    assert!(error.downcast_ref::<ryeos_app::external_content_admission::ExternalContentBindingUnavailable>().is_some());
+    .expect("another project must not borrow the admitted project binding");
+    assert!(
+        error
+            .downcast_ref::<ExternalContentBindingUnavailable>()
+            .is_some()
+    );
+    // No established identity: a typed refusal, and no binding is looked up.
+    let absent = LogicalProject::Absent(LogicalProjectAbsence::NotStated);
+    let error =
+        preview_portable_content_dependency(&state, &resolution, &policy, &generation, &absent)
+            .unwrap_err();
+    assert!(
+        error
+            .downcast_ref::<ExternalContentProjectIdentityAbsent>()
+            .is_some()
+    );
+    let error = admit_portable_content_dependency_in_publication(
+        &state,
+        &mut resolution.clone(),
+        &policy,
+        &generation,
+        &absent,
+        None,
+        &mut None,
+    )
+    .err()
+    .expect("an absent project identity must be refused");
+    assert_eq!(
+        error
+            .downcast_ref::<ExternalContentProjectIdentityAbsent>()
+            .unwrap()
+            .reason,
+        LogicalProjectAbsence::NotStated
+    );
 }
 
 #[tokio::test]
@@ -1249,36 +1212,19 @@ fn project_consumer(manifest_hash: &str) -> ryeos_engine::resolution::Resolution
     }
 }
 
-fn pinned_binding_at(
-    state: &Arc<AppState>,
-    source_binding_hash: &str,
-    resolution: &ryeos_engine::resolution::ResolutionOutput,
-    snapshot_hash: &str,
-) -> String {
-    let consumer = ExternalContentConsumerAuthority::pinned_project(
-        resolution.root.resolved_ref.clone(),
-        "a".repeat(64),
-        snapshot_hash.to_owned(),
-        ryeos_engine::external_content::pre_external_realization_consumer_digest(resolution)
-            .unwrap(),
-        None,
-    )
-    .unwrap();
-    publish_binding_for_consumer(state, source_binding_hash, consumer)
-}
-
-fn bindings_request(
-    snapshot_hash: &str,
+fn project_bindings_request(
+    project: &ryeos_state::project_identity::ProjectIdentity,
 ) -> ryeos_app::operator_external_content::rebind::BindingsRequest {
     serde_json::from_value(json!({
-        "consumer_ref": "config:test/environment",
-        "consumer_kind": "pinned_project",
-        "project_snapshot_hash": snapshot_hash,
-        "project_path": "/fixture",
+        "consumer_kind": "project_product",
+        "project_identity": project.to_string(),
     }))
     .unwrap()
 }
 
+/// A selected rebind request: rebind exists only for consumers with product
+/// selections. The prior-binding check refuses before any selection is
+/// verified.
 fn rebind_request(
     prior_binding_hash: &str,
     snapshot_hash: &str,
@@ -1287,146 +1233,79 @@ fn rebind_request(
         "prior_binding_hash": prior_binding_hash,
         "project_snapshot_hash": snapshot_hash,
         "project_path": "/fixture",
+        "product_selections": [{
+            "declaration_id": "runtime",
+            "witness_hash": "7".repeat(64),
+            "witness_source": {"kind": "local_capture"},
+            "qualification_hash": null,
+            "remote_testimony": null,
+        }],
+        "product_owner_principal": format!("fp:{}", "8".repeat(64)),
     }))
     .unwrap()
 }
 
 #[test]
-fn bindings_lists_the_earlier_snapshot_binding_as_stale_and_names_it() {
-    use ryeos_app::operator_external_content::rebind::inventory;
+fn project_bindings_list_one_current_binding_per_project() {
+    use ryeos_app::operator_external_content::rebind::project_inventory;
 
     let (_tmp, _store_owner, state, context, source_binding_hash, manifest_hash) =
         fixture_on(false, test_state::build_test_state_with_bundles());
-    let resolution = project_consumer(&manifest_hash);
-    let (first, second) = ("d".repeat(64), "f".repeat(64));
-    let prior = pinned_binding_at(&state, &source_binding_hash, &resolution, &first);
-
-    let at_first = inventory(&state, &context, &bindings_request(&first), &resolution).unwrap();
-    assert!(at_first.ready_for_admission);
-    assert_eq!(at_first.declarations[0].status, "ready");
-    assert_eq!(
-        at_first.declarations[0].binding_hash.as_deref(),
-        Some(prior.as_str())
+    let project: ryeos_state::project_identity::ProjectIdentity =
+        format!("pid:v1:{}/alpha", "9".repeat(64)).parse().unwrap();
+    let bound = publish_binding_for_consumer(
+        &state,
+        &source_binding_hash,
+        ExternalContentConsumerAuthority::project_product(project.clone()),
     );
-    let entry = at_first
-        .bindings
-        .iter()
-        .find(|entry| entry.binding_hash == prior)
-        .unwrap();
+    let listed = project_inventory(&state, &context, &project_bindings_request(&project)).unwrap();
+    assert_eq!(listed.project_identity, project.to_string());
+    assert_eq!(listed.bindings.len(), 1);
+    let entry = &listed.bindings[0];
+    assert_eq!(entry.binding_hash, bound);
+    assert_eq!(entry.manifest_hash, manifest_hash);
     assert_eq!(entry.status, "current");
-
-    // A new snapshot is a new consumer authority: the binding is listed as
-    // stale, naming why, and offered as the prior binding to renew.
-    let at_second = inventory(&state, &context, &bindings_request(&second), &resolution).unwrap();
-    assert!(!at_second.ready_for_admission);
-    assert_eq!(at_second.declarations[0].status, "missing_binding");
+    assert_eq!(entry.consumer.kind, "project_product");
     assert_eq!(
-        at_second.declarations[0].prior_binding_hash.as_deref(),
-        Some(prior.as_str())
+        entry.consumer.project_identity.as_deref(),
+        Some(project.to_string().as_str())
     );
-    let entry = at_second
-        .bindings
-        .iter()
-        .find(|entry| entry.binding_hash == prior)
-        .unwrap();
-    assert_eq!(entry.status, "stale");
-    assert_eq!(entry.stale_reasons, vec!["project_snapshot_changed"]);
-    // Another consumer's binding of the same bytes is not this consumer's.
+    // Another consumer's binding of the same bytes, and another project's
+    // listing, are not this project's.
     assert!(
-        at_second
+        listed
             .bindings
             .iter()
             .all(|entry| entry.binding_hash != source_binding_hash)
     );
-}
-
-#[tokio::test]
-async fn rebind_renews_the_binding_for_a_new_snapshot_once() {
-    use ryeos_app::operator_external_content::rebind::{inventory, prior_binding, rebind};
-
-    let (_tmp, _store_owner, state, context, source_binding_hash, manifest_hash) =
-        fixture_on(false, test_state::build_test_state_with_bundles());
-    let resolution = project_consumer(&manifest_hash);
-    let (first, second) = ("d".repeat(64), "f".repeat(64));
-    let prior = pinned_binding_at(&state, &source_binding_hash, &resolution, &first);
-
-    let request = rebind_request(&prior, &second);
-    let checked = prior_binding(&state, &context, &request).unwrap();
-    let renewed = rebind(
-        Arc::clone(&state),
-        context.clone(),
-        request.clone(),
-        checked,
-        &resolution,
-    )
-    .await
-    .unwrap();
-    assert!(!renewed.idempotent);
-    assert_eq!(renewed.prior_binding_hash, prior);
-    assert_eq!(renewed.manifest_hash, manifest_hash);
-    assert_ne!(renewed.binding_hash, prior);
-
-    let at_second = inventory(&state, &context, &bindings_request(&second), &resolution).unwrap();
-    assert!(at_second.ready_for_admission);
-    assert_eq!(
-        at_second.declarations[0].binding_hash.as_deref(),
-        Some(renewed.binding_hash.as_str())
+    let other: ryeos_state::project_identity::ProjectIdentity =
+        format!("pid:v1:{}/beta", "9".repeat(64)).parse().unwrap();
+    assert!(
+        project_inventory(&state, &context, &project_bindings_request(&other))
+            .unwrap()
+            .bindings
+            .is_empty()
     );
-    // The earlier generation's binding is left exactly as it was.
-    let earlier = at_second
-        .bindings
-        .iter()
-        .find(|entry| entry.binding_hash == prior)
-        .unwrap();
-    assert_eq!(earlier.status, "stale");
-
-    // Repeating the renewal stages and writes nothing.
-    let checked = prior_binding(&state, &context, &request).unwrap();
-    let again = rebind(
-        Arc::clone(&state),
-        context.clone(),
-        request,
-        checked,
-        &resolution,
-    )
-    .await
-    .unwrap();
-    assert!(again.idempotent);
-    assert_eq!(again.binding_hash, renewed.binding_hash);
 }
 
-#[tokio::test]
-async fn rebind_refuses_a_consumer_that_no_longer_declares_the_manifest() {
-    use ryeos_app::operator_external_content::rebind::{
-        RebindRefused, inventory, prior_binding, rebind,
-    };
+#[test]
+fn rebind_refuses_a_project_product_binding_as_not_generation_scoped() {
+    use ryeos_app::operator_external_content::rebind::{RebindRefused, prior_binding};
 
-    let (_tmp, _store_owner, state, context, source_binding_hash, manifest_hash) =
-        fixture_on(false, test_state::build_test_state_with_bundles());
-    let resolution = project_consumer(&manifest_hash);
-    let (first, second) = ("d".repeat(64), "f".repeat(64));
-    let prior = pinned_binding_at(&state, &source_binding_hash, &resolution, &first);
-    let changed = project_consumer(&"9".repeat(64));
-
-    let request = rebind_request(&prior, &second);
-    let checked = prior_binding(&state, &context, &request).unwrap();
-    let error = rebind(
-        Arc::clone(&state),
-        context.clone(),
-        request,
-        checked,
-        &changed,
-    )
-    .await
-    .expect_err("a consumer that dropped the manifest is not the same consumer");
+    let (_tmp, _store_owner, state, context, source_binding_hash, _manifest_hash) = fixture(false);
+    let bound = publish_binding_for_consumer(
+        &state,
+        &source_binding_hash,
+        ExternalContentConsumerAuthority::project_product(
+            format!("pid:v1:{}/alpha", "9".repeat(64)).parse().unwrap(),
+        ),
+    );
+    let error =
+        prior_binding(&state, &context, &rebind_request(&bound, &"f".repeat(64))).unwrap_err();
     assert_eq!(
         error.downcast_ref::<RebindRefused>().unwrap().code,
-        RebindRefused::CONSUMER_CHANGED
+        RebindRefused::NOT_GENERATION_SCOPED
     );
-    // Refused before staging or binding: the original consumer still has no
-    // binding at the new snapshot.
-    let at_second = inventory(&state, &context, &bindings_request(&second), &resolution).unwrap();
-    assert!(!at_second.ready_for_admission);
 }
 
 #[test]
