@@ -12,6 +12,9 @@
 //! P3b.3 — root semantics pin re-asserted vs real spawn (this file).
 //! P3b.4 / P3b.5 — tool-call round-trip + cap-denial (follow-on).
 
+#[path = "common/fanout_budget.rs"]
+mod fanout_budget;
+
 use ryeosd::test_support as common;
 
 use std::path::Path;
@@ -22,6 +25,13 @@ use common::fast_fixture::{
 };
 use common::mock_provider::{MockProvider, MockResponse, MockToolCallSpec};
 use lillux::crypto::SigningKey;
+
+use fanout_budget::{
+    LedgerAccount, LedgerAttempt, fanout_children, fanout_receipt_after_one_resume,
+    is_terminal_status, launch_fanout_at_limit, plant_fanout_child_directive, plant_fanout_graph,
+    plant_hard_budget_mock_provider, plant_model_routing, read_fanout_ledger,
+    wait_for_fanout_children,
+};
 
 /// Plant the `model-providers/mock` config under
 /// `<root>/.ryeos/config/ryeos-runtime/model-providers/mock.yaml`.
@@ -71,21 +81,6 @@ fn register_mock_provider_bundle(
         fixture,
         |bundle_root| plant_mock_provider(bundle_root, mock_base_url, &fixture.publisher),
     )
-}
-
-/// Plant `model_routing` mapping `tier: general` to provider `mock`.
-fn plant_model_routing(root: &Path, signer: &SigningKey) -> anyhow::Result<()> {
-    let dir = root.join(".ryeos/config/ryeos-runtime");
-    std::fs::create_dir_all(&dir)?;
-    let body = r#"tiers:
-  general:
-    provider: mock
-    model: mock-model
-    context_window: 200000
-"#;
-    let signed = lillux::signature::sign_content(body, signer, "#", None);
-    std::fs::write(dir.join("model_routing.yaml"), signed)?;
-    Ok(())
 }
 
 /// Plant a directive at `<root>/.ryeos/directives/<rel>.md`. The body
@@ -333,6 +328,190 @@ async fn e2e_directive_runtime_hello_world_succeeds() {
 // directive-runtime binary so a regression in the RootSubject
 // plumbing — only visible after the runtime actually finalizes the
 // thread — will surface here.
+
+/// Launch one directive with a node execution config and a project execution
+/// config, each setting only `max_provider_output_tokens_per_turn`, and return
+/// the single provider request the launch makes.
+async fn first_request_under_node_and_project_output_tokens(
+    node_tokens: u64,
+    project_tokens: u64,
+) -> serde_json::Value {
+    let mock = MockProvider::start(vec![MockResponse::Text("bounded".into())]).await;
+    let mock_url = mock.base_url.clone();
+
+    let plant = |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
+        register_workflow_bundles(state_path, fixture)?;
+        register_mock_provider_bundle(state_path, &mock_url, fixture)?;
+        let dir = state_path.join(".ryeos/config/ryeos-runtime");
+        std::fs::create_dir_all(&dir)?;
+        let body = format!(
+            "category: \"ryeos-runtime\"\nmax_provider_output_tokens_per_turn: {node_tokens}\n"
+        );
+        let signed = lillux::signature::sign_content(&body, &fixture.user, "#", None);
+        std::fs::write(dir.join("execution.yaml"), signed)?;
+        Ok(())
+    };
+    let (h, fixture) = DaemonHarness::start_fast_with(plant, |_| {})
+        .await
+        .expect("start daemon with a node execution ceiling");
+
+    let project = tempfile::tempdir().expect("project tempdir");
+    plant_model_routing(project.path(), &fixture.publisher).expect("plant routing");
+    plant_execution_config(
+        project.path(),
+        &fixture.publisher,
+        &format!(
+            "category: \"ryeos-runtime\"\nmax_provider_output_tokens_per_turn: {project_tokens}\n"
+        ),
+    )
+    .expect("plant project execution config");
+    plant_directive(
+        project.path(),
+        "test/bounded",
+        "Say hello.",
+        &[],
+        &fixture.publisher,
+    )
+    .expect("plant directive");
+
+    let (status, body) = h
+        .post_execute(
+            "directive:test/bounded",
+            project.path().to_str().unwrap(),
+            serde_json::json!({}),
+        )
+        .await
+        .expect("post /execute");
+    assert_eq!(status, reqwest::StatusCode::OK, "body={body:#}");
+    let mut requests = mock.captured_bodies().await;
+    assert_eq!(requests.len(), 1, "one provider request");
+
+    drop(project);
+    drop(mock);
+    requests.remove(0)
+}
+
+/// The node's execution config is a ceiling over the project's: a node
+/// `max_provider_output_tokens_per_turn` of 1000 holds against a project
+/// value of 0 (unlimited), and the provider request carries 1000. The
+/// project's file is still read: the project-merged input admits it while the
+/// bundle-and-node ceiling of the same item skips it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_output_ceiling_holds_against_a_project_unlimited_value() {
+    let request = first_request_under_node_and_project_output_tokens(1000, 0).await;
+    assert_eq!(
+        request.get("max_tokens"),
+        Some(&serde_json::json!(1000)),
+        "the node ceiling bounds the provider request: {request:#}"
+    );
+}
+
+/// A project that sets its own execution config below the node ceiling
+/// launches with its tighter value.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_project_tightening_its_execution_config_launches_with_its_tighter_value() {
+    let request = first_request_under_node_and_project_output_tokens(1000, 500).await;
+    assert_eq!(
+        request.get("max_tokens"),
+        Some(&serde_json::json!(500)),
+        "the project's tighter value bounds the provider request: {request:#}"
+    );
+}
+
+/// Launch `directive:test/refused` in a project prepared by `plant_project`
+/// under a node with the mock provider, and return the response with the
+/// number of provider requests the launch made.
+async fn launch_with_project_config(
+    plant_project: impl FnOnce(&Path, &FastFixture, &str) -> anyhow::Result<()>,
+) -> (reqwest::StatusCode, serde_json::Value, usize) {
+    let mock = MockProvider::start(vec![MockResponse::Text("not reached".into())]).await;
+    let mock_url = mock.base_url.clone();
+    let plant = |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
+        register_workflow_bundles(state_path, fixture)?;
+        register_mock_provider_bundle(state_path, &mock_url, fixture)
+    };
+    let (h, fixture) = DaemonHarness::start_fast_with(plant, |_| {})
+        .await
+        .expect("start daemon with the mock provider");
+
+    let project = tempfile::tempdir().expect("project tempdir");
+    plant_model_routing(project.path(), &fixture.publisher).expect("plant routing");
+    plant_project(project.path(), &fixture, &mock_url).expect("plant project config");
+    plant_directive(
+        project.path(),
+        "test/refused",
+        "Say hello.",
+        &[],
+        &fixture.publisher,
+    )
+    .expect("plant directive");
+
+    let (status, body) = h
+        .post_execute(
+            "directive:test/refused",
+            project.path().to_str().unwrap(),
+            serde_json::json!({}),
+        )
+        .await
+        .expect("post /execute");
+    let requests = mock.captured_bodies().await.len();
+    drop(project);
+    drop(mock);
+    (status, body, requests)
+}
+
+fn launch_succeeded(status: reqwest::StatusCode, body: &serde_json::Value) -> bool {
+    status == reqwest::StatusCode::OK
+        && body
+            .get("result")
+            .and_then(|result| result.get("success"))
+            .and_then(|success| success.as_bool())
+            == Some(true)
+}
+
+/// The execution ceiling skips a project execution file, but the
+/// project-merged input still verifies it: a file no trusted signer signed
+/// refuses the launch rather than being passed over.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_project_execution_config_that_fails_verification_refuses_the_launch() {
+    let (status, body, requests) = launch_with_project_config(|root, _fixture, _mock_url| {
+        let stranger = SigningKey::from_bytes(&[0x5a; 32]);
+        plant_execution_config(
+            root,
+            &stranger,
+            "category: \"ryeos-runtime\"\nmax_provider_output_tokens_per_turn: 500\n",
+        )
+    })
+    .await;
+    assert!(
+        !launch_succeeded(status, &body),
+        "an unverifiable project execution config must refuse the launch: {status} {body:#}"
+    );
+    assert!(
+        !body.to_string().contains("launch_config_space_not_allowed"),
+        "the refusal must come from verification, not from the ceiling: {body:#}"
+    );
+    assert_eq!(requests, 0, "a refused launch reaches no provider");
+}
+
+/// The provider catalog admits bundle and node space only and does not skip:
+/// a project provider file refuses the launch.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_project_provider_catalog_file_refuses_the_launch() {
+    let (status, body, requests) = launch_with_project_config(|root, fixture, mock_url| {
+        plant_mock_provider(root, mock_url, &fixture.publisher)
+    })
+    .await;
+    assert!(
+        !launch_succeeded(status, &body),
+        "a project provider file must refuse the launch: {status} {body:#}"
+    );
+    assert!(
+        body.to_string().contains("launch_config_space_not_allowed"),
+        "the provider catalog refuses project space: {body:#}"
+    );
+    assert_eq!(requests, 0, "a refused launch reaches no provider");
+}
 
 #[tokio::test(flavor = "multi_thread")]
 async fn e2e_directive_runtime_thread_records_subject_not_runtime() {
@@ -820,6 +999,163 @@ async fn e2e_directive_operator_follow_up_successor_completes() {
     assert!(
         detail.to_string().contains("turn two"),
         "successor result must surface the mock's second-turn text `turn two`: {detail:#}"
+    );
+
+    // Each launch commit attests its thread once: the root's birth and the
+    // same-node continuation's.
+    assert_one_job_attestation(&h, &first.chain_root_id, &first_id).await;
+    assert_one_job_attestation(&h, &first.chain_root_id, &successor_id).await;
+    // Each attestation verifies against the node's pin, the continuation's
+    // included: its record carries the launch driver the attestation signs.
+    let operator = h.user_key.clone().expect("fast fixture operator key");
+    let node = fixture.node.verifying_key();
+    for thread_id in [&first_id, &successor_id] {
+        let (status, served) = attestation_as(&h, &operator, thread_id).await;
+        assert_eq!(status, reqwest::StatusCode::OK, "{served:#}");
+        let report = verify_served_attestation(&served, &node);
+        assert!(report.verified(), "{thread_id}: {report:#?}");
+    }
+
+    drop(project);
+    drop(mock);
+}
+
+/// The thread's own events carry exactly one `job_attested`, naming its
+/// attestation object.
+async fn assert_one_job_attestation(h: &DaemonHarness, chain_root_id: &str, thread_id: &str) {
+    let events = h
+        .chain_events(chain_root_id)
+        .await
+        .expect("events/chain_replay")
+        .expect("the chain is known");
+    let attested: Vec<&serde_json::Value> = events
+        .iter()
+        .filter(|(tid, ty, _)| tid == thread_id && ty == "job_attested")
+        .map(|(_, _, payload)| payload)
+        .collect();
+    assert_eq!(
+        attested.len(),
+        1,
+        "a launched thread carries exactly one job_attested event: {thread_id}: {events:#?}"
+    );
+    assert!(
+        attested[0]
+            .get("attestation_hash")
+            .and_then(|hash| hash.as_str())
+            .is_some_and(|hash| hash.len() == 64),
+        "job_attested names its attestation by hash: {:#}",
+        attested[0]
+    );
+}
+
+/// Runs `ryeos thread verify-attestation` against the harness node and
+/// returns (success, stdout and stderr).
+async fn verify_attestation_cli(
+    h: &DaemonHarness,
+    thread_id: &str,
+    pin: Option<&str>,
+) -> (bool, String) {
+    let mut command = tokio::process::Command::new(common::ryeos_binary());
+    command
+        .args(["thread", "verify-attestation", thread_id])
+        .env("RYEOS_APP_ROOT", &h.state_path)
+        .env("HOME", h.user_space.path())
+        .env("NO_COLOR", "1")
+        .stdin(std::process::Stdio::null());
+    if let Some(pin) = pin {
+        command.args(["--node", pin]);
+    }
+    let out = command
+        .output()
+        .await
+        .expect("run ryeos thread verify-attestation");
+    (
+        out.status.success(),
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        ),
+    )
+}
+
+// ── Job attestation: a launched thread verifies through the CLI ─────────
+
+#[tokio::test(flavor = "multi_thread")]
+async fn e2e_a_launched_directive_verifies_its_job_attestation_against_a_pinned_node() {
+    let mock = MockProvider::start(vec![MockResponse::Text("attested".into())]).await;
+    let mock_url = mock.base_url.clone();
+    let plant = |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
+        register_workflow_bundles(state_path, fixture)?;
+        register_mock_provider_bundle(state_path, &mock_url, fixture)
+    };
+    let (h, fixture) = DaemonHarness::start_fast_with(plant, |_| {})
+        .await
+        .expect("start daemon with mock provider + workflow bundles");
+    let project = tempfile::tempdir().expect("project tempdir");
+    plant_model_routing(project.path(), &fixture.publisher).expect("plant routing");
+    plant_directive(
+        project.path(),
+        "test/attest",
+        "Say ${inputs.name}.",
+        &[],
+        &fixture.publisher,
+    )
+    .expect("plant directive");
+    let (status, body) = h
+        .post_execute(
+            "directive:test/attest",
+            project.path().to_str().unwrap(),
+            serde_json::json!({"name": "attested"}),
+        )
+        .await
+        .expect("post /execute");
+    assert_eq!(
+        status,
+        reqwest::StatusCode::OK,
+        "the directive runs: {body:#}"
+    );
+    let thread = poll_thread(&h, |t| t.item_ref == "directive:test/attest", true)
+        .await
+        .expect("the launched thread settles");
+    assert_eq!(thread.status, "completed", "{thread:#?}");
+    assert_one_job_attestation(&h, &thread.chain_root_id, &thread.thread_id).await;
+
+    let node_pin = format!(
+        "fp:{}",
+        lillux::crypto::fingerprint(&fixture.node.verifying_key())
+    );
+    let (ok, text) = verify_attestation_cli(&h, &thread.thread_id, Some(&node_pin)).await;
+    assert!(
+        ok,
+        "the attestation verifies against the node's own pin: {text}"
+    );
+    assert!(
+        text.contains("\"verified\": true") || text.contains("\"verified\":true"),
+        "a pinned check reports the attestation verified: {text}"
+    );
+    assert!(
+        text.contains("checked against the pinned node fingerprint"),
+        "{text}"
+    );
+
+    let wrong_pin = format!("fp:{}", "0".repeat(64));
+    let (ok, text) = verify_attestation_cli(&h, &thread.thread_id, Some(&wrong_pin)).await;
+    assert!(!ok, "a pin naming another node fails the command: {text}");
+    assert!(
+        !text.contains("\"verified\": true") && !text.contains("\"verified\":true"),
+        "a pin naming another node never reports the attestation verified (exit ok={ok}): {text}"
+    );
+
+    // With no --node, the pin is the served key only if this node's signer
+    // registry already trusts it; otherwise the report says it proved
+    // consistency only.
+    let (ok, text) = verify_attestation_cli(&h, &thread.thread_id, None).await;
+    assert!(ok, "the statement and the record agree: {text}");
+    assert!(
+        text.contains("checked against the pinned node fingerprint")
+            || text.contains("no pin: this proves only that the statement and the record agree"),
+        "an unpinned check says what it proved: {text}"
     );
 
     drop(project);
@@ -1921,55 +2257,6 @@ async fn e2e_directive_rebind_on_a_running_thread_is_not_applied() {
 
 // ── Hard budget: reserve → issue → settle through the daemon ledger ────
 
-/// Mock provider carrying a signed spend authority: a
-/// `DerivedWorstCaseCharge` tariff at $2/$10 per million plus the
-/// output-limit contract the derived certificate requires. Worst case at
-/// context 200_000 and the default output ceiling 32_768:
-/// `0.4 + 0.32768 = $0.72768` reserved per attempt.
-fn plant_hard_budget_mock_provider(
-    root: &Path,
-    mock_base_url: &str,
-    signer: &SigningKey,
-) -> anyhow::Result<()> {
-    let dir = root.join(".ryeos/config/ryeos-runtime/model-providers");
-    std::fs::create_dir_all(&dir)?;
-    let body = format!(
-        r#"family: chat_completions
-transport:
-  kind: remote_http
-  base_url: "{mock_base_url}"
-body_template:
-  model: "{{model}}"
-  messages: "{{messages}}"
-  tools: "{{tools}}"
-  stream: "{{stream}}"
-auth: {{}}
-headers: {{}}
-schemas:
-  streaming:
-    mode: delta_merge
-  output_limit: {{path: max_tokens, semantics: provider_native_output_tokens}}
-pricing:
-  input_per_million: "2"
-  output_per_million: "10"
-spend_authority:
-  billing_principal: e2e-mock
-  credential_authority_generation: gen-1
-  pricing_contract_subject: e2e-mock-2026-07
-  tariff:
-    schema_version: 1
-    currency: usd
-    pricing_generation: e2e-2026-07
-    input_per_million: "2"
-    output_per_million: "10"
-    covered_dimensions: [input_tokens, output_tokens]
-"#
-    );
-    let signed = lillux::signature::sign_content(&body, signer, "#", None);
-    std::fs::write(dir.join("mock.yaml"), signed)?;
-    Ok(())
-}
-
 /// `plant_directive` plus an authored hard spend limit (canonical decimal
 /// string, per the fixed-point cut).
 fn plant_directive_with_spend_limit(
@@ -1977,6 +2264,20 @@ fn plant_directive_with_spend_limit(
     rel_path: &str,
     body_text: &str,
     spend_usd: &str,
+    signer: &SigningKey,
+) -> anyhow::Result<()> {
+    plant_directive_with_spend_limit_on_tier(
+        root, rel_path, body_text, spend_usd, "general", signer,
+    )
+}
+
+/// `plant_directive_with_spend_limit` on the model tier `tier`.
+fn plant_directive_with_spend_limit_on_tier(
+    root: &Path,
+    rel_path: &str,
+    body_text: &str,
+    spend_usd: &str,
+    tier: &str,
     signer: &SigningKey,
 ) -> anyhow::Result<()> {
     let path = root.join(format!(".ryeos/directives/{rel_path}.md"));
@@ -2000,7 +2301,7 @@ inputs:
     type: string
     required: true
 model:
-  tier: general
+  tier: {tier}
 limits:
   spend_usd: "{spend_usd}"
 ---
@@ -2187,153 +2488,6 @@ async fn e2e_hard_budget_reserves_settles_and_denies_via_daemon_ledger() {
 
 // ── Hard budget: a fan-out shares the root's limit ─────────────────────
 
-/// A directive with no limits of its own and no inputs: whatever allowance it
-/// has comes from the run that launched it.
-fn plant_fanout_child_directive(
-    root: &Path,
-    name: &str,
-    signer: &SigningKey,
-) -> anyhow::Result<()> {
-    let dir = root.join(".ryeos/directives");
-    std::fs::create_dir_all(&dir)?;
-    let body = format!(
-        r#"---
-name: {name}
-category: ""
-description: "fan-out budget e2e child"
-model:
-  tier: general
----
-Do the work.
-"#
-    );
-    let signed = lillux::signature::sign_content(&body, signer, "<!--", Some("-->"));
-    std::fs::write(dir.join(format!("{name}.md")), signed)?;
-    Ok(())
-}
-
-/// A graph whose one node follows a directive child per item, all launched
-/// at once, under an authored hard spend limit. The graph runtime does not
-/// pay providers itself; its paid descendants charge the graph run's budget.
-fn plant_fanout_graph(
-    root: &Path,
-    graph: &str,
-    child: &str,
-    spend_usd: &str,
-    signer: &SigningKey,
-) -> anyhow::Result<()> {
-    let dir = root.join(".ryeos/graphs");
-    std::fs::create_dir_all(&dir)?;
-    let body = format!(
-        r#"category: test
-version: "1.0.0"
-requires:
-  capabilities:
-    declared:
-      - ryeos.execute.directive.{child}
-limits:
-  spend_usd: "{spend_usd}"
-config:
-  start: fan
-  max_steps: 100
-  on_error: continue
-  config_schema:
-    type: object
-    required: [items]
-    properties:
-      items: {{type: array}}
-  nodes:
-    fan:
-      node_type: action
-      over: "${{inputs.items}}"
-      as: item
-      parallel: true
-      max_concurrency: 4
-      follow: true
-      action:
-        item_id: "directive:{child}"
-        ref_bindings:
-          model: "directive:{child}"
-        params: {{}}
-      collect: results
-      collect_threads: result_threads
-      next:
-        type: unconditional
-        to: done
-    done:
-      node_type: return
-"#
-    );
-    let signed = lillux::signature::sign_content(&body, signer, "#", None);
-    std::fs::write(dir.join(format!("{graph}.yaml")), signed)?;
-    Ok(())
-}
-
-/// One provider attempt in the accounting ledger.
-/// The fan-out's child threads, as the daemon lists them.
-async fn fanout_children(h: &DaemonHarness) -> Vec<common::ListedThread> {
-    h.list_threads(200)
-        .await
-        .expect("list threads")
-        .into_iter()
-        .filter(|thread| thread.item_ref.contains("fanout_child"))
-        .collect()
-}
-
-#[derive(Debug, Clone)]
-struct LedgerAttempt {
-    thread_id: String,
-    execution_budget_id: String,
-    state: String,
-    reserved_nanos: i64,
-    charge_nanos: Option<i64>,
-}
-
-/// One budget account row: `(account_kind, execution_budget_id, limit, committed, held)`.
-type LedgerAccount = (String, String, Option<i64>, i64, i64);
-
-fn read_fanout_ledger(h: &DaemonHarness) -> (Vec<LedgerAttempt>, Vec<LedgerAccount>) {
-    let db = h
-        .state_path
-        .join(ryeos_engine::AI_DIR)
-        .join("state")
-        .join(ryeos_app::accounting_db::ACCOUNTING_DB_FILENAME);
-    ryeos_app::test_support::read_existing_accounting(&db, |connection| {
-        let mut attempts = connection.prepare(
-            "SELECT thread_id, execution_budget_id, state, reserved_usd_nanos, \
-             budget_charge_usd_nanos FROM provider_attempt_reservation \
-             ORDER BY created_at_ms",
-        )?;
-        let attempts = attempts
-            .query_map([], |row| {
-                Ok(LedgerAttempt {
-                    thread_id: row.get(0)?,
-                    execution_budget_id: row.get(1)?,
-                    state: row.get(2)?,
-                    reserved_nanos: row.get(3)?,
-                    charge_nanos: row.get(4)?,
-                })
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
-        let mut accounts = connection.prepare(
-            "SELECT account_kind, execution_budget_id, limit_usd_nanos, \
-             committed_usd_nanos, held_usd_nanos FROM budget_account",
-        )?;
-        let accounts = accounts
-            .query_map([], |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                ))
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok((attempts, accounts))
-    })
-}
-
 /// A run with a finite hard spend limit fans out four model-thread children.
 /// The children share the root's allowance: together they never reserve or
 /// charge past it, the ones that cannot reserve are refused before any
@@ -2390,7 +2544,9 @@ async fn a_fan_out_shares_the_roots_spend_limit() {
         project.path(),
         "fanout_root",
         "fanout_child",
-        "1",
+        Some("1"),
+        4,
+        &[],
         &fixture.publisher,
     )
     .expect("plant fan-out graph");
@@ -2578,6 +2734,307 @@ async fn a_fan_out_shares_the_roots_spend_limit() {
             .iter()
             .all(|a| child_ids.contains(a.thread_id.as_str())),
         "every ledger attempt belongs to a fan-out child: {attempts:#?}"
+    );
+
+    drop(project);
+    drop(mock);
+}
+
+// ── Hard budget: a cohort at its shared limit stops launching ──────────
+
+/// Six children share a $1 limit that holds one worst-case reservation
+/// ($0.72768), launched through a window of width 2. While the first launched
+/// child holds the only reservation, its launched sibling is refused by the
+/// shared ledger. That refusal halts the cohort: the four members still
+/// waiting for a window slot are never launched — each ends `cancelled` with
+/// outcome `budget_exhausted` and no provider contact — while the running
+/// child is left to finish. The parent graph resumes exactly once, with the
+/// halted members counted in its fan-out receipt.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_fan_out_at_its_limit_stops_launching() {
+    const LIMIT_NANOS: i64 = 1_000_000_000;
+    const CHILDREN: usize = 6;
+    const WIDTH: u32 = 2;
+
+    let (mut h, mock, project) = launch_fanout_at_limit(CHILDREN, WIDTH, |_| {}).await;
+
+    // While the first launched child holds the only reservation, every other
+    // member settles: the refused sibling and the four halted members.
+    wait_for_fanout_children(
+        &mut h,
+        CHILDREN,
+        "the refused sibling never halted the cohort",
+        |listed| {
+            listed
+                .iter()
+                .filter(|t| is_terminal_status(&t.status))
+                .count()
+                >= CHILDREN - 1
+        },
+    )
+    .await;
+    assert_eq!(
+        mock.captured_bodies().await.len(),
+        1,
+        "only the child holding the reservation may contact the provider"
+    );
+
+    mock.release_responses();
+    let listed = wait_for_fanout_children(&mut h, CHILDREN, "children never settled", |listed| {
+        listed.iter().all(|t| is_terminal_status(&t.status))
+    })
+    .await;
+
+    let (attempts, accounts) = read_fanout_ledger(&h);
+    let denied: Vec<&LedgerAttempt> = attempts
+        .iter()
+        .filter(|a| a.state == "reservation_denied")
+        .collect();
+    assert_eq!(
+        denied.len(),
+        1,
+        "exactly one reservation is refused before the cohort halts: {attempts:#?}"
+    );
+    assert_eq!(
+        read_denial_reasons(&h),
+        vec![Some("insufficient_budget".to_string())],
+        "the halting refusal is the shared execution budget's"
+    );
+    let attempted: std::collections::BTreeSet<&str> =
+        attempts.iter().map(|a| a.thread_id.as_str()).collect();
+    assert_eq!(
+        attempted.len(),
+        WIDTH as usize,
+        "only the members launched before the halt reach the ledger: {attempts:#?}"
+    );
+    assert_eq!(
+        mock.captured_bodies().await.len(),
+        1,
+        "no member launched after the refusal contacts the provider"
+    );
+
+    // Settled plus still-reserved spend stays within the shared limit.
+    let charged: i64 = attempts.iter().filter_map(|a| a.charge_nanos).sum();
+    let still_reserved: i64 = attempts
+        .iter()
+        .filter(|a| matches!(a.state.as_str(), "reserved" | "issued"))
+        .map(|a| a.reserved_nanos)
+        .sum();
+    assert!(
+        charged > 0,
+        "the admitted child settled a charge: {attempts:#?}"
+    );
+    assert!(
+        charged + still_reserved <= LIMIT_NANOS,
+        "the cohort spent past the shared limit: {attempts:#?}"
+    );
+    for (kind, _, limit, committed, held) in &accounts {
+        if kind == "execution" {
+            assert_eq!(*limit, Some(LIMIT_NANOS), "{accounts:#?}");
+            assert!(committed + held <= LIMIT_NANOS, "{accounts:#?}");
+        }
+    }
+
+    // The launched pair: one completed, one refused by the shared ledger.
+    assert_eq!(
+        listed.iter().filter(|t| t.status == "completed").count(),
+        1,
+        "{listed:#?}"
+    );
+    assert_eq!(
+        listed.iter().filter(|t| t.status == "failed").count(),
+        1,
+        "{listed:#?}"
+    );
+    assert_eq!(
+        denied[0].thread_id,
+        listed
+            .iter()
+            .find(|t| t.status == "failed")
+            .expect("refused child")
+            .thread_id,
+        "the failed child is the one the ledger refused"
+    );
+
+    // The halted members never launched and say why.
+    let halted: Vec<&common::ListedThread> =
+        listed.iter().filter(|t| t.status == "cancelled").collect();
+    assert_eq!(halted.len(), CHILDREN - WIDTH as usize, "{listed:#?}");
+    for member in halted {
+        assert!(
+            !attempted.contains(member.thread_id.as_str()),
+            "a halted member reached the ledger: {member:#?}; {attempts:#?}"
+        );
+        let record = h
+            .get_thread(&member.thread_id)
+            .await
+            .expect("get_thread")
+            .expect("thread exists");
+        assert_eq!(
+            record.pointer("/result/outcome_code"),
+            Some(&serde_json::json!("budget_exhausted")),
+            "a halted member ends with outcome budget_exhausted: {record:#}"
+        );
+        assert_eq!(
+            record.pointer("/result/error/code"),
+            Some(&serde_json::json!("budget_exhausted")),
+            "a halted member carries the typed budget_exhausted failure: {record:#}"
+        );
+    }
+
+    // The parent graph resumes exactly once, and its fan-out receipt counts
+    // the halted members apart from the other failures.
+    let fan_receipt = fanout_receipt_after_one_resume(&mut h).await;
+    assert_eq!(
+        fan_receipt["budget_exhausted"],
+        serde_json::json!(CHILDREN - WIDTH as usize),
+        "{fan_receipt:#?}"
+    );
+    assert_eq!(
+        fan_receipt["failed"],
+        serde_json::json!(CHILDREN - 1),
+        "{fan_receipt:#?}"
+    );
+
+    drop(project);
+    drop(mock);
+}
+
+/// A fan-out child with its own spend limit, below one worst-case
+/// reservation on the hard-budget mock route ($0.72768), so its directive
+/// budget refuses its first attempt.
+fn plant_own_cap_child_directive(
+    root: &Path,
+    name: &str,
+    spend_usd: &str,
+    signer: &SigningKey,
+) -> anyhow::Result<()> {
+    let dir = root.join(".ryeos/directives");
+    std::fs::create_dir_all(&dir)?;
+    let body = format!(
+        r#"---
+name: {name}
+category: ""
+description: "fan-out own-cap e2e child"
+model:
+  tier: general
+limits:
+  spend_usd: "{spend_usd}"
+---
+Do the work.
+"#
+    );
+    let signed = lillux::signature::sign_content(&body, signer, "<!--", Some("-->"));
+    std::fs::write(dir.join(format!("{name}.md")), signed)?;
+    Ok(())
+}
+
+/// The reason the ledger recorded for each refused reservation, in order.
+fn read_denial_reasons(h: &DaemonHarness) -> Vec<Option<String>> {
+    let db = h
+        .state_path
+        .join(ryeos_engine::AI_DIR)
+        .join("state")
+        .join(ryeos_app::accounting_db::ACCOUNTING_DB_FILENAME);
+    ryeos_app::test_support::read_existing_accounting(&db, |connection| {
+        let mut reasons = connection.prepare(
+            "SELECT reconciliation_reason FROM provider_attempt_reservation \
+             WHERE state = 'reservation_denied' ORDER BY created_at_ms",
+        )?;
+        let reasons = reasons
+            .query_map([], |row| row.get(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(reasons)
+    })
+}
+
+/// Each child's own directive budget ($0.5) is below one worst-case
+/// reservation, while the run's shared budget ($100) has room for all of
+/// them. Every child is refused by its own budget, and the ledger says so;
+/// that is the member's own cap, not the cohort's shared account, so the
+/// window keeps admitting: the queued members still launch, none is
+/// cancelled, and none contacts the provider.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_child_refused_by_its_own_cap_does_not_halt_the_cohort() {
+    const CHILDREN: usize = 4;
+    const WIDTH: u32 = 2;
+
+    let mock = MockProvider::start(
+        (0..CHILDREN + 1)
+            .map(|index| MockResponse::Text(format!("child answer {index}")))
+            .collect(),
+    )
+    .await;
+    let mock_url = mock.base_url.clone();
+    let plant = |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
+        register_workflow_bundles(state_path, fixture)?;
+        register_config_fixture_bundle(
+            state_path,
+            "fixture-fanout-own-cap-model-config",
+            fixture,
+            |bundle_root| {
+                plant_hard_budget_mock_provider(bundle_root, &mock_url, &fixture.publisher)
+            },
+        )
+    };
+    let (mut h, fixture) = DaemonHarness::start_fast_with(plant, |cmd| {
+        cmd.env(
+            "RUST_LOG",
+            std::env::var("RUST_LOG").unwrap_or_else(|_| "info,ryeosd=debug".into()),
+        );
+    })
+    .await
+    .expect("start daemon with hard-budget mock provider");
+
+    let project = tempfile::tempdir().expect("project tempdir");
+    plant_model_routing(project.path(), &fixture.publisher).expect("plant routing");
+    plant_own_cap_child_directive(project.path(), "fanout_child", "0.5", &fixture.publisher)
+        .expect("plant child directive");
+    plant_fanout_graph(
+        project.path(),
+        "fanout_root",
+        "fanout_child",
+        Some("100"),
+        WIDTH,
+        &[],
+        &fixture.publisher,
+    )
+    .expect("plant fan-out graph");
+
+    let items: Vec<String> = (0..CHILDREN).map(|index| format!("item-{index}")).collect();
+    let (status, body) = h
+        .post_execute(
+            "graph:fanout_root",
+            project.path().to_str().unwrap(),
+            serde_json::json!({ "items": items }),
+        )
+        .await
+        .expect("post fan-out graph");
+    assert_eq!(status, reqwest::StatusCode::OK, "body={body:#}");
+
+    let listed = wait_for_fanout_children(&mut h, CHILDREN, "children never settled", |listed| {
+        listed.iter().all(|t| is_terminal_status(&t.status))
+    })
+    .await;
+    assert!(
+        listed.iter().all(|t| t.status == "failed"),
+        "every child ends on its own budget, none is cancelled by a halt: {listed:#?}"
+    );
+    let reasons = read_denial_reasons(&h);
+    assert_eq!(
+        reasons.len(),
+        CHILDREN,
+        "every child launched and reached the ledger: {reasons:#?}"
+    );
+    assert!(
+        reasons
+            .iter()
+            .all(|reason| reason.as_deref() == Some("insufficient_directive_budget")),
+        "each refusal is recorded against the child's own budget: {reasons:#?}"
+    );
+    assert!(
+        mock.captured_bodies().await.is_empty(),
+        "a refused reservation never contacts the provider"
     );
 
     drop(project);
@@ -3055,6 +3512,386 @@ async fn e2e_resolution_cache_transparent_across_hit_and_edit() {
     assert!(
         !bodies[2].to_string().contains("MARKER_ALPHA_ONE"),
         "launch 3 must NOT serve the stale v1 resolution"
+    );
+
+    drop(project);
+    drop(mock);
+}
+
+// ── First-run setup: a finite spend limit on the route setup writes ────
+
+/// The `default_route_spend` row of `ryeos node doctor`, read offline from
+/// the node's verified records.
+fn doctor_default_route_spend(h: &DaemonHarness) -> serde_json::Value {
+    let output = std::process::Command::new(common::ryeos_binary())
+        .args([
+            "node",
+            "doctor",
+            "--no-bundles",
+            "--json",
+            "--app-root",
+            h.state_path.to_str().unwrap(),
+        ])
+        .env("RYEOS_APP_ROOT", &h.state_path)
+        .env("RYEOSD_BIN", common::ryeosd_binary())
+        .env("HOME", h.user_space.path())
+        .env("NO_COLOR", "1")
+        .output()
+        .expect("spawn ryeos");
+    let report: serde_json::Value =
+        serde_json::from_slice(&output.stdout).unwrap_or_else(|error| {
+            panic!(
+                "doctor printed no JSON ({error}): stdout={} stderr={}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            )
+        });
+    report["checks"]
+        .as_array()
+        .expect("doctor checks")
+        .iter()
+        .find(|check| check["name"] == "default_route_spend")
+        .cloned()
+        .unwrap_or_else(|| panic!("doctor has no default_route_spend row: {report}"))
+}
+
+/// Setup writes the node's managed route to a model with a signed tariff for
+/// `general` and `high`. Doctor reads the route the daemon launches with, a
+/// finite `spend_usd` then runs on both tiers, and a tier setup left on the
+/// shipped untariffed default is refused with the route and the way out.
+fn plant_vault_with_zen_key(state_path: &Path) -> anyhow::Result<()> {
+    let pub_path = state_path
+        .join(ryeos_engine::AI_DIR)
+        .join("node")
+        .join("vault")
+        .join("public_key.pem");
+    let pub_key = lillux::vault::read_public_key(&pub_path)?;
+    let store_path = ryeos_app::vault::default_sealed_store_path(state_path);
+    let secrets = std::collections::HashMap::from([(
+        "ZEN_API_KEY".to_string(),
+        "test-zen-api-key-value".to_string(),
+    )]);
+    ryeos_app::vault::write_sealed_secrets(&store_path, &pub_key, &secrets)?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_setup_written_route_runs_a_spend_limit_and_the_untariffed_default_names_the_fix() {
+    let mock = MockProvider::start(vec![
+        MockResponse::Text("general within budget".into()),
+        MockResponse::Text("high within budget".into()),
+    ])
+    .await;
+    let mock_url = mock.base_url.clone();
+
+    let plant = |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
+        register_workflow_bundles(state_path, fixture)?;
+        register_config_fixture_bundle(
+            state_path,
+            "fixture-hard-budget-model-config",
+            fixture,
+            |bundle_root| {
+                plant_hard_budget_mock_provider(bundle_root, &mock_url, &fixture.publisher)
+            },
+        )?;
+        // The operator holds a key for the shipped default, so the only
+        // thing standing between `fast` and its provider is the spend rule.
+        plant_vault_with_zen_key(state_path)
+    };
+    let (mut h, fixture) = DaemonHarness::start_fast_with(plant, |_| {})
+        .await
+        .expect("start daemon with the tariffed mock provider");
+
+    // Before setup the shipped routing is all there is: doctor reports the
+    // default route cannot carry a spend limit.
+    let before = doctor_default_route_spend(&h);
+    assert_ne!(before["status"], "ok", "before setup: {before}");
+
+    // Setup's own writer: the node's signed managed route.
+    let report = ryeos_node::persist_default_model_route(&ryeos_node::PersistModelRouteOptions {
+        app_root: h.state_path.clone(),
+        provider_id: "mock".to_owned(),
+        routes: ["general", "high"]
+            .into_iter()
+            .map(|tier| ryeos_node::ManagedTierRoute {
+                tier: tier.to_owned(),
+                model_name: "mock-model".to_owned(),
+                context_window: 200_000,
+            })
+            .collect(),
+    })
+    .expect("persist the managed route");
+    assert!(report.path.starts_with(&h.state_path), "{report:?}");
+
+    // Doctor now reads the managed route over the shipped one.
+    let after = doctor_default_route_spend(&h);
+    assert_eq!(after["status"], "ok", "after setup: {after}");
+    let detail = after["detail"].to_string();
+    assert!(
+        detail.contains("mock") && detail.contains("mock-model"),
+        "doctor must name the route setup wrote: {after}"
+    );
+
+    // No project routing: the daemon launches on the node's route.
+    let project = tempfile::tempdir().expect("project tempdir");
+    for tier in ["general", "high"] {
+        let rel = format!("test/setup_{tier}");
+        plant_directive_with_spend_limit_on_tier(
+            project.path(),
+            &rel,
+            "Say hello to ${inputs.name}.",
+            "1",
+            tier,
+            &fixture.publisher,
+        )
+        .expect("plant spend-limited directive");
+        let (status, body) = tokio::time::timeout(
+            std::time::Duration::from_secs(60),
+            h.post_execute(
+                &format!("directive:{rel}"),
+                project.path().to_str().unwrap(),
+                serde_json::json!({"name": tier}),
+            ),
+        )
+        .await
+        .unwrap_or_else(|_| panic!("{tier} run timed out"))
+        .unwrap_or_else(|error| panic!("post /execute on {tier} failed: {error}"));
+        if status != reqwest::StatusCode::OK || body["result"]["success"].as_bool() != Some(true) {
+            let stderr = h.drain_stderr_nonblocking().await;
+            panic!(
+                "a $1 limit on the {tier} route setup wrote must run; got {status}\nbody={body:#}\n--- daemon stderr ---\n{stderr}"
+            );
+        }
+    }
+    let provider_requests = mock.captured_headers().await.len();
+    assert_eq!(provider_requests, 2, "one provider call per tier");
+
+    // `fast` stays on the shipped untariffed default: refused, naming the
+    // route and the fix, and the provider is never contacted.
+    plant_directive_with_spend_limit_on_tier(
+        project.path(),
+        "test/setup_fast",
+        "Say hello to ${inputs.name}.",
+        "1",
+        "fast",
+        &fixture.publisher,
+    )
+    .expect("plant untariffed directive");
+    let (status, body) = h
+        .post_execute(
+            "directive:test/setup_fast",
+            project.path().to_str().unwrap(),
+            serde_json::json!({"name": "fast"}),
+        )
+        .await
+        .expect("post untariffed directive");
+    let text = format!("{status} {body:#}");
+    assert!(
+        text.contains("hard_spend_bound_ineligible")
+            && text.contains("has no signed spend tariff")
+            && text.contains("ryeos setup"),
+        "the untariffed default must be refused with the route and the fix; got {text}"
+    );
+    assert_eq!(
+        mock.captured_headers().await.len(),
+        provider_requests,
+        "a refused launch never contacts a provider"
+    );
+
+    drop(project);
+    drop(mock);
+}
+
+/// A signed `/execute` call as `key`, returning the status and JSON body.
+async fn execute_as(
+    h: &DaemonHarness,
+    key: &SigningKey,
+    body: serde_json::Value,
+) -> (reqwest::StatusCode, serde_json::Value) {
+    let bytes = serde_json::to_vec(&body).unwrap();
+    let node_key = h.node_key.as_ref().expect("fast fixture node key");
+    let mut request = reqwest::Client::new()
+        .post(format!("http://{}/execute", h.bind))
+        .header("content-type", "application/json")
+        .body(bytes.clone());
+    for (name, value) in
+        common::build_signed_headers_for_bytes(key, node_key, "POST", "/execute", &bytes)
+    {
+        request = request.header(name, value);
+    }
+    let response = tokio::time::timeout(std::time::Duration::from_secs(60), request.send())
+        .await
+        .expect("/execute timed out")
+        .expect("/execute send failed");
+    let status = response.status();
+    let value = response.json().await.unwrap_or(serde_json::Value::Null);
+    (status, value)
+}
+
+/// `threads/attestation` for `thread_id`, called as `key`.
+async fn attestation_as(
+    h: &DaemonHarness,
+    key: &SigningKey,
+    thread_id: &str,
+) -> (reqwest::StatusCode, serde_json::Value) {
+    execute_as(
+        h,
+        key,
+        serde_json::json!({
+            "item_ref": "service:threads/attestation",
+            "ref_bindings": {},
+            "parameters": {"thread_id": thread_id},
+            "execution_policy": ryeos_app::execution_policy::ExecutionPolicy::projectless(
+                ryeos_app::execution_policy::ExecutionResponse::Wait,
+            ),
+        }),
+    )
+    .await
+}
+
+/// The attestation a `threads/attestation` answer carries, checked against
+/// the record it carries and the node's pinned key.
+fn verify_served_attestation(
+    body: &serde_json::Value,
+    node: &lillux::crypto::VerifyingKey,
+) -> ryeos_state::job_attestation::JobAttestationReport {
+    let answer = body.get("result").unwrap_or(body);
+    assert_eq!(answer["attested"], serde_json::json!(true), "{body:#}");
+    let attestation: ryeos_state::objects::Attestation =
+        serde_json::from_value(answer["attestation"].clone())
+            .unwrap_or_else(|error| panic!("a served attestation parses ({error}): {body:#}"));
+    let record = &answer["record"];
+    let text = |name: &str| record[name].as_str().map(str::to_owned);
+    let facts = ryeos_state::job_attestation::JobRecordFacts {
+        thread_id: text("thread_id").expect("record thread_id"),
+        chain_root_id: text("chain_root_id").expect("record chain_root_id"),
+        item_ref: text("item_ref").expect("record item_ref"),
+        requested_by: text("requested_by"),
+        backend_kind: serde_json::from_value(record["backend_kind"].clone()).ok(),
+        admitted_launch_capsule_hash: text("admitted_launch_capsule_hash"),
+        node_policy_generation_digest: None,
+    };
+    let pin = lillux::crypto::fingerprint(node);
+    ryeos_state::job_attestation::verify_job_attestation(&attestation, node, Some(&pin), &facts)
+}
+
+// ── Job attestation: owner-filtered reads for members ──────────────────
+
+#[tokio::test(flavor = "multi_thread")]
+async fn e2e_a_member_reads_and_verifies_only_its_own_threads_attestation() {
+    let member_a = SigningKey::from_bytes(&[0x3a_u8; 32]);
+    let member_b = SigningKey::from_bytes(&[0x3b_u8; 32]);
+    let (a_for_plant, b_for_plant) = (member_a.clone(), member_b.clone());
+    let mock = MockProvider::start(vec![MockResponse::Text("member run".into())]).await;
+    let mock_url = mock.base_url.clone();
+    let plant =
+        move |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
+            register_workflow_bundles(state_path, fixture)?;
+            register_mock_provider_bundle(state_path, &mock_url, fixture)?;
+            for key in [&a_for_plant, &b_for_plant] {
+                common::fast_fixture::write_authorized_key_with_scopes(
+                    state_path,
+                    key,
+                    &fixture.node,
+                    &[
+                        "ryeos.execute.*",
+                        ryeos_app::execution_policy::LIVE_PROJECT_WRITE_CAPABILITY,
+                    ],
+                )?;
+            }
+            Ok(())
+        };
+    let (h, fixture) = DaemonHarness::start_fast_with(plant, |_| {})
+        .await
+        .expect("start daemon with two member keys");
+    let operator = h.user_key.clone().expect("fast fixture operator key");
+
+    // A launches on a checkout registered to its own owner.
+    let project = tempfile::tempdir().expect("project tempdir");
+    plant_model_routing(project.path(), &fixture.publisher).expect("plant routing");
+    plant_directive(
+        project.path(),
+        "test/member_attest",
+        "Say ${inputs.name}.",
+        &[],
+        &fixture.publisher,
+    )
+    .expect("plant directive");
+    h.register_checkout_for_key(&member_a, project.path(), "member-attest-project")
+        .expect("register A's checkout");
+    let (status, body) = execute_as(
+        &h,
+        &member_a,
+        serde_json::json!({
+            "item_ref": "directive:test/member_attest",
+            "ref_bindings": {},
+            "project_path": project.path().to_str().unwrap(),
+            "parameters": {"name": "member"},
+            // A member holds no operator vault capability, so its launch
+            // leaves the operator vault out of the environment.
+            "execution_policy": ryeos_app::execution_policy::ExecutionPolicy::local_live(
+                ryeos_app::execution_policy::ExecutionResponse::Wait,
+            )
+            .exclude_operator_vault(),
+        }),
+    )
+    .await;
+    assert_eq!(status, reqwest::StatusCode::OK, "A's launch runs: {body:#}");
+    let thread_id = body
+        .pointer("/thread/thread_id")
+        .and_then(|id| id.as_str())
+        .unwrap_or_else(|| panic!("A's launch names its thread: {body:#}"))
+        .to_owned();
+
+    // A reads its own thread's attestation and it verifies against the
+    // node's pin, as launched by A.
+    let node = fixture.node.verifying_key();
+    let (status, own) = attestation_as(&h, &member_a, &thread_id).await;
+    assert_eq!(status, reqwest::StatusCode::OK, "{own:#}");
+    let report = verify_served_attestation(&own, &node);
+    assert!(report.verified(), "A's attestation verifies: {report:#?}");
+    let answer = own.get("result").unwrap_or(&own);
+    assert_eq!(
+        answer["attestation"]["evidence"]["requested_by"],
+        serde_json::json!(format!(
+            "fp:{}",
+            lillux::crypto::fingerprint(&member_a.verifying_key())
+        )),
+        "the attestation names A as the launcher: {own:#}"
+    );
+
+    // B asking for A's thread gets exactly what B gets for a thread that
+    // does not exist.
+    let (foreign_status, foreign) = attestation_as(&h, &member_b, &thread_id).await;
+    let missing_id = format!("T-{}", "0".repeat(32));
+    let (missing_status, missing) = attestation_as(&h, &member_b, &missing_id).await;
+    assert!(!foreign_status.is_success(), "{foreign:#}");
+    assert_eq!(foreign_status, missing_status, "{foreign:#} / {missing:#}");
+    assert_eq!(
+        foreign.to_string().replace(&thread_id, "<id>"),
+        missing.to_string().replace(&missing_id, "<id>"),
+        "a foreign thread answers as a missing one"
+    );
+    assert!(
+        !foreign.to_string().contains("attestation_hash"),
+        "B learns nothing of A's attestation: {foreign:#}"
+    );
+
+    // The operator reads A's thread's attestation, and it verifies.
+    let (status, by_operator) = attestation_as(&h, &operator, &thread_id).await;
+    assert_eq!(status, reqwest::StatusCode::OK, "{by_operator:#}");
+    assert!(
+        verify_served_attestation(&by_operator, &node).verified(),
+        "{by_operator:#}"
+    );
+    // The operator's read skips only the owner filter: a thread that does not
+    // exist is not found for the operator too.
+    let (status, operator_missing) = attestation_as(&h, &operator, &missing_id).await;
+    assert_eq!(status, missing_status, "{operator_missing:#}");
+    assert_eq!(
+        operator_missing.to_string().replace(&missing_id, "<id>"),
+        missing.to_string().replace(&missing_id, "<id>"),
+        "a missing thread answers the operator as it answers a member"
     );
 
     drop(project);

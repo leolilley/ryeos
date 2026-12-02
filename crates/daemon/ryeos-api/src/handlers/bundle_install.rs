@@ -260,6 +260,18 @@ pub struct InstallChecks<'a> {
     /// The lane the bundle is registered in, with what admits it. `None` is a
     /// native install.
     pub lane: Option<LaneInstall>,
+    /// Replace the installed publication-lane bundle of the name with this
+    /// laned install, under the update rules (see [`super::lane_update`]).
+    /// Needs `lane`, and the request's `replace`.
+    pub update: Option<LaneUpdate>,
+}
+
+/// How a laned install replaces an installed publication-lane bundle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LaneUpdate {
+    /// Let the version order below the installed one. It lifts that check
+    /// alone.
+    pub allow_rollback: bool,
 }
 
 /// The replacement guard, read from the registrations without the lane
@@ -286,16 +298,20 @@ fn replacement_guard(
 /// registration's requirements come from its installed verified manifest, and
 /// one whose manifest does not verify requires nothing (it is not running).
 /// A publication-lane bundle must also find each bundle it requires
-/// installed at a satisfying version.
+/// installed at a satisfying version. Its kinds are judged again only for an
+/// update, against `node_kind` (a first install's kinds were judged at the
+/// pull).
 fn lane_requirement_guard(
     app_root: &Path,
     trust_store: &TrustStore,
     name: &str,
     staging: &Path,
     laned: bool,
+    node_kind: Option<&dyn Fn(&str) -> ryeos_bundle::requirements::NodeKind>,
 ) -> Result<()> {
     use ryeos_bundle::requirements::{
-        Installed, Registered, refuse_native_requiring_laned, refuse_unmet_requirements,
+        Installed, Registered, refuse_native_requiring_laned, refuse_unmet_bundle_requirements,
+        refuse_unmet_requirements,
     };
     let staged = ryeos_bundle::manifest::load_verified_manifest(
         &staging.join(ryeos_engine::AI_DIR),
@@ -363,9 +379,14 @@ fn lane_requirement_guard(
     // A publication-lane bundle was pulled only once every bundle it requires
     // was installed or planned before it; at install each must be installed,
     // at a satisfying version. The kinds were judged at the pull against the
-    // running node; an install does not judge them again.
+    // running node; a first install does not judge them again, and an update
+    // does (`node_kind`).
     if laned {
-        refuse_unmet_requirements(&staged, &installed, &|_| true).map_err(|refusal| {
+        match node_kind {
+            Some(node_kind) => refuse_unmet_requirements(&staged, &installed, node_kind),
+            None => refuse_unmet_bundle_requirements(&staged, &installed),
+        }
+        .map_err(|refusal| {
             anyhow::Error::new(ryeos_app::handler_error::typed_refusal(
                 refusal.code(),
                 409,
@@ -405,6 +426,7 @@ impl InstallChecks<'static> {
             converged: &no_check,
             admission_error: &keep_error,
             lane: None,
+            update: None,
         }
     }
 }
@@ -427,6 +449,11 @@ struct InstallEnv<'a> {
     /// bundle requiring a publication-lane one; the flag is whether the
     /// install is laned. Runs under the registry lock.
     refuse_lane_requirement: &'a dyn Fn(&Path, bool) -> Result<()>,
+    /// Judge replacing the installed publication-lane bundle of the named
+    /// bundle with the laned install (the marker it would register), where
+    /// the flag is whether the version order may be lifted. Runs under the
+    /// registry lock, against the marker as it stands then.
+    refuse_update: &'a dyn Fn(&str, &LaneInstall, bool) -> Result<()>,
     /// Reseal the init completion over the changed registration set.
     seal: &'a dyn Fn() -> Result<()>,
 }
@@ -451,6 +478,18 @@ pub fn install_with_checks(
     let refuse_replace = |name: &str, laned: bool| {
         replacement_guard(authority.app_root, authority.node_trust_store, name, laned)
     };
+    let kinds_now = |kind: &str| match authority.kinds.get(kind) {
+        Some(schema) => ryeos_bundle::requirements::NodeKind::Known {
+            version: schema.version.clone(),
+        },
+        None => ryeos_bundle::requirements::NodeKind::Unknown,
+    };
+    let node_kind: Option<&dyn Fn(&str) -> ryeos_bundle::requirements::NodeKind> =
+        if checks.update.is_some() {
+            Some(&kinds_now)
+        } else {
+            None
+        };
     let refuse_lane_requirement = |staging: &Path, laned: bool| {
         lane_requirement_guard(
             authority.app_root,
@@ -458,6 +497,25 @@ pub fn install_with_checks(
             &req.name,
             staging,
             laned,
+            node_kind,
+        )?;
+        if checks.update.is_some() {
+            super::lane_update::refuse_update_target(
+                authority.app_root,
+                authority.node_trust_store,
+                &req.name,
+                staging,
+            )?;
+        }
+        Ok(())
+    };
+    let refuse_update = |name: &str, target: &LaneInstall, allow_rollback: bool| {
+        super::lane_update::judge_lane_update(
+            authority.app_root,
+            authority.node_trust_store,
+            name,
+            target,
+            allow_rollback,
         )
     };
     let admit = |staging: &Path, replace: bool| {
@@ -494,6 +552,7 @@ pub fn install_with_checks(
             admit: &admit,
             refuse_replace: &refuse_replace,
             refuse_lane_requirement: &refuse_lane_requirement,
+            refuse_update: &refuse_update,
             seal: &seal,
         },
         checks,
@@ -564,6 +623,31 @@ fn install_core(req: &Request, env: &InstallEnv<'_>, checks: &InstallChecks<'_>)
         }));
     }
 
+    if checks.update.is_some()
+        && matches!(
+            recovered,
+            Some(ryeos_app::bundle_transaction::BundleOperation::Replace)
+        )
+        && transaction.target().is_dir()
+    {
+        // A replacement an earlier attempt of this update left half done was
+        // just completed, and its registration is sealed. When the installed
+        // tree is the stage the update is done; otherwise it was undone, and
+        // the update runs again below.
+        match (checks.converged)(transaction.target()) {
+            Ok(()) => {
+                return Ok(serde_json::json!({
+                    "name": req.name,
+                    "path": transaction.target(),
+                    "recovered": true,
+                }));
+            }
+            Err(error)
+                if ryeos_node::bundle_staging::apply::ApplyRefusal::find(&error).is_some() => {}
+            Err(error) => return Err(error),
+        }
+    }
+
     let replaced = target.exists();
     if replaced && !req.replace {
         return Err(anyhow::Error::new(BundleAlreadyInstalledError {
@@ -571,9 +655,28 @@ fn install_core(req: &Request, env: &InstallEnv<'_>, checks: &InstallChecks<'_>)
             path: target.clone(),
         }));
     }
+    if checks.update.is_some() && !replaced {
+        return Err(anyhow::Error::new(
+            ryeos_node::bundle_staging::apply::ApplyRefusal::new(
+                ryeos_node::bundle_staging::apply::ApplyRefusalCode::BundleNotInstalled,
+                format!(
+                    "`{}` is not installed, so there is nothing to replace",
+                    req.name
+                ),
+            ),
+        ));
+    }
 
     if replaced {
-        (env.refuse_replace)(&req.name, checks.lane.is_some())?;
+        match (&checks.update, &checks.lane) {
+            (Some(update), Some(lane)) => {
+                (env.refuse_update)(&req.name, lane, update.allow_rollback)?;
+            }
+            (Some(_), None) => {
+                bail!("an update replaces a publication-lane bundle with a laned install")
+            }
+            (None, _) => (env.refuse_replace)(&req.name, checks.lane.is_some())?,
+        }
     }
 
     // Trust comes only from the node's persistent trust store. Admission runs
@@ -675,7 +778,11 @@ fn install_core(req: &Request, env: &InstallEnv<'_>, checks: &InstallChecks<'_>)
 }
 
 /// Install a verified stage under the name and tree digest its signed record
-/// carries, over an installed bundle of that name only when `replace`.
+/// carries. `replace` says what happens when a bundle of that name is
+/// installed: nothing (it is refused), an install over a native bundle, or an
+/// update of a publication-lane bundle by a newer publication of it (see
+/// [`super::lane_update`]). An update rewrites the lane marker from the stage
+/// and keeps the lane; it never drops the marker.
 ///
 /// The bytes come from the stage's `tree/` directory, but nothing about them is
 /// trusted at the moment of copying: the install copies them into its own
@@ -692,10 +799,11 @@ fn install_core(req: &Request, env: &InstallEnv<'_>, checks: &InstallChecks<'_>)
 pub fn install_staged(
     staged: &ryeos_node::bundle_staging::StagedBundle,
     evidence: &std::collections::BTreeMap<String, Vec<u8>>,
-    replace: bool,
+    replace: ryeos_node::offline_operation::StageReplace,
     authority: &InstallAuthority<'_>,
 ) -> Result<Value> {
     use ryeos_node::bundle_staging::apply::{ApplyRefusal, ApplyRefusalCode};
+    use ryeos_node::offline_operation::StageReplace;
 
     let name = staged.record.bundle_name.as_str();
     let expected = staged.record.tree_digest.as_str();
@@ -703,6 +811,20 @@ pub fn install_staged(
     // what the policy admits as it stands now. Everything the lane needs is
     // re-derived from the evidence bytes the verified stage returned.
     let lane = super::stage_lane::prepare_apply_lane(staged, evidence, authority)?;
+    let update = match replace {
+        StageReplace::LaneUpdate { allow_rollback } => {
+            if lane.is_none() {
+                return Err(anyhow::Error::new(ApplyRefusal::new(
+                    ApplyRefusalCode::UpdateRequiresPublicationStage,
+                    format!(
+                        "the stage of `{name}` was not pulled from a publication, so it cannot update a publication-lane bundle"
+                    ),
+                )));
+            }
+            Some(LaneUpdate { allow_rollback })
+        }
+        StageReplace::No | StageReplace::Over => None,
+    };
     let limits = ryeos_node::bundle_staging::TreeLimits {
         max_files: super::bundle_export::MAX_EXPORTED_BUNDLE_FILES,
         max_bytes: super::bundle_export::MAX_EXPORTED_BUNDLE_TOTAL_BYTES,
@@ -746,31 +868,31 @@ pub fn install_staged(
             None => error,
         })
     };
-    let admission_error = |error: anyhow::Error| -> anyhow::Error {
-        if ApplyRefusal::find(&error).is_some() {
-            error
-        } else if super::stage_lane::is_lane_audit_refusal(&error)
-            || is_lane_requirement_refusal(&error)
-        {
-            anyhow::Error::new(ApplyRefusal::new(
-                ApplyRefusalCode::LaneRefused,
-                format!("{error:#}"),
-            ))
-        } else {
-            anyhow::Error::new(ApplyRefusal::new(
-                ApplyRefusalCode::AdmissionRefused,
-                format!("{error:#}"),
-            ))
-        }
+    // A rerun converges over an installed tree equal to the stage. An update
+    // converges only when the installed registration already carries the
+    // stage's own publication record: the same tree under another record is
+    // judged by the update rules like any other.
+    let converges = match (&update, &lane) {
+        (Some(_), Some(lane)) => matches!(
+            super::lane_update::held_registration(
+                authority.app_root,
+                authority.node_trust_store,
+                name
+            )?,
+            super::lane_update::Held::Laned(marker) if marker.record_hash == lane.marker.record_hash
+        ),
+        _ => true,
     };
-    if let Some(report) = converge_on_installed_stage(name, expected, &limits, authority)? {
+    if converges
+        && let Some(report) = converge_on_installed_stage(name, expected, &limits, authority)?
+    {
         return Ok(report);
     }
     let result = install_with_checks(
         &Request {
             name: name.to_owned(),
             source_path: staged.tree(),
-            replace,
+            replace: replace.replaces(),
             preserve_runtime_artifacts: false,
             // A replacement that would strand a binding refuses.
             invalidate_bindings: Vec::new(),
@@ -780,8 +902,9 @@ pub fn install_staged(
             staged: &staged_check,
             activated: &activated_check,
             converged: &converged_check,
-            admission_error: &admission_error,
+            admission_error: &stage_admission_error,
             lane: lane.clone(),
+            update,
         },
     );
     let result = result.map(|mut report| {
@@ -817,6 +940,29 @@ pub fn install_staged(
             },
         },
     )
+}
+
+/// What a refusal of node admission, the lane audit or the lane's rule on
+/// requirements is to an apply: a refusal already typed stays, a lane refusal
+/// is `lane_refused`, and anything else (a stranded binding included, which
+/// names its own code in the detail) is `admission_refused`.
+fn stage_admission_error(error: anyhow::Error) -> anyhow::Error {
+    use ryeos_node::bundle_staging::apply::{ApplyRefusal, ApplyRefusalCode};
+    if ApplyRefusal::find(&error).is_some() {
+        error
+    } else if super::stage_lane::is_lane_audit_refusal(&error)
+        || is_lane_requirement_refusal(&error)
+    {
+        anyhow::Error::new(ApplyRefusal::new(
+            ApplyRefusalCode::LaneRefused,
+            format!("{error:#}"),
+        ))
+    } else {
+        anyhow::Error::new(ApplyRefusal::new(
+            ApplyRefusalCode::AdmissionRefused,
+            format!("{error:#}"),
+        ))
+    }
 }
 
 /// A rerun after the node died past the registration commit: the bundle is
@@ -1030,13 +1176,10 @@ pub fn extract_bundle_archive(archive: &[u8], name: &str, into: &Path) -> Result
             if copied != size {
                 bail!("bundle archive entry `{}` is truncated", relative.display());
             }
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt as _;
-                let mode = entry.header().mode().unwrap_or(0o644);
-                let mode = if mode & 0o111 != 0 { 0o755 } else { 0o644 };
-                fs::set_permissions(&destination, fs::Permissions::from_mode(mode))?;
-            }
+            let mode = entry.header().mode().unwrap_or(0o644);
+            let mode = if mode & 0o111 != 0 { 0o755 } else { 0o644 };
+            lillux::set_open_regular_file_mode(&file, mode)
+                .with_context(|| format!("set the mode of {}", destination.display()))?;
         } else {
             bail!(
                 "bundle archive entry `{}` is a link or special file; a bundle archive holds only directories and regular files",
@@ -1743,14 +1886,7 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<()> {
             copy_dir_recursive(&from, &to)?;
         } else if file_type.is_symlink() {
             let link_target = fs::read_link(&from)?;
-            #[cfg(unix)]
-            std::os::unix::fs::symlink(&link_target, &to)
-                .with_context(|| format!("failed to symlink {}", to.display()))?;
-            #[cfg(not(unix))]
-            {
-                let _ = link_target;
-                bail!("symlinks unsupported on this platform: {}", from.display());
-            }
+            lillux::create_tree_symlink(&link_target, &to)?;
         } else {
             fs::copy(&from, &to).with_context(|| {
                 format!("failed to copy {} -> {}", from.display(), to.display())
@@ -1895,8 +2031,9 @@ mod tests {
         assert_eq!(skipped.len(), 1);
         assert_eq!(skipped[0].name, "pulled");
         assert_eq!(skipped[0].code, "publication_lane_policy_unavailable");
-        // R-35: a skipped laned bundle is not loaded, but its registration
-        // still holds its name and lane in the raw registration set.
+        // A bundle skipped at load because its lane policy is unavailable
+        // keeps its registration: the raw registration set still holds its
+        // name and lane, so a later boot with the policy loads it again.
         let registered = loader.load_registrations().unwrap();
         assert!(
             registered
@@ -2333,17 +2470,15 @@ mod tests {
         fs::remove_file(tree.join("extra.txt")).unwrap();
 
         // A link is refused outright, not hashed.
-        std::os::unix::fs::symlink("a.txt", tree.join("link")).unwrap();
+        lillux::tree_entry::test_support::make_symlink(Path::new("a.txt"), &tree.join("link"))
+            .unwrap();
         let error = check(ApplyRefusalCode::TreeDigestMismatch).unwrap_err();
         assert_eq!(refusal_code(&error), Some(ApplyRefusalCode::TreeInvalid));
         fs::remove_file(tree.join("link")).unwrap();
 
         // A group-writable directory (a daemon umask of 002) is refused until
         // the copy's directory modes are set, which the staged check does.
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            fs::set_permissions(tree.join(".ryeos"), fs::Permissions::from_mode(0o775)).unwrap();
-        }
+        lillux::tree_entry::test_support::set_mode(&tree.join(".ryeos"), 0o775).unwrap();
         let error = check(ApplyRefusalCode::TreeDigestMismatch).unwrap_err();
         assert_eq!(refusal_code(&error), Some(ApplyRefusalCode::TreeInvalid));
         lillux::set_tree_directory_modes(&tree).unwrap();
@@ -2703,6 +2838,7 @@ mod tests {
                 admit: &no_admission,
                 refuse_replace: &|_, _| Ok(()),
                 refuse_lane_requirement: &|_, _| Ok(()),
+                refuse_update: &|_, _, _| Ok(()),
                 seal: &seal,
             },
             &InstallChecks::none(),
@@ -2748,6 +2884,7 @@ mod tests {
                 admit: &no_admission,
                 refuse_replace: &|_, _| Ok(()),
                 refuse_lane_requirement: &|_, _| Ok(()),
+                refuse_update: &|_, _, _| Ok(()),
                 seal: &seal,
             },
             &InstallChecks {
@@ -2823,6 +2960,7 @@ mod tests {
                 admit: &no_admission,
                 refuse_replace: &guard,
                 refuse_lane_requirement: &|_, _| Ok(()),
+                refuse_update: &|_, _, _| Ok(()),
                 seal: &seal,
             },
             &InstallChecks {
@@ -2856,8 +2994,19 @@ mod tests {
         requires: &[&str],
         key: &lillux::crypto::SigningKey,
     ) {
+        write_manifest_version(root, name, "1.0.0", requires, key);
+    }
+
+    /// [`write_manifest`] at `version`.
+    fn write_manifest_version(
+        root: &Path,
+        name: &str,
+        version: &str,
+        requires: &[&str],
+        key: &lillux::crypto::SigningKey,
+    ) {
         let mut body =
-            format!("name: {name}\nversion: 1.0.0\nprovides_kinds: []\nrequires_kinds: []\n");
+            format!("name: {name}\nversion: {version}\nprovides_kinds: []\nrequires_kinds: []\n");
         if !requires.is_empty() {
             body.push_str("requires_bundles:\n");
             for required in requires {
@@ -2920,7 +3069,7 @@ mod tests {
         write_manifest(&src, "demo", requires, identity.signing_key());
         fs::write(src.join("new.txt"), b"new").unwrap();
         let guard = |staging: &Path, laned: bool| {
-            lane_requirement_guard(tmp, trust, "demo", staging, laned)
+            lane_requirement_guard(tmp, trust, "demo", staging, laned, None)
         };
         install_core(
             &Request {
@@ -2934,6 +3083,7 @@ mod tests {
                 admit: &|_, _| Ok(Vec::new()),
                 refuse_replace: &|_, _| Ok(()),
                 refuse_lane_requirement: &guard,
+                refuse_update: &|_, _, _| Ok(()),
                 seal: &|| Ok(()),
             },
             &InstallChecks {
@@ -3194,5 +3344,499 @@ mod tests {
             body["routes"],
             serde_json::json!(["public/data", "public/front"])
         );
+    }
+
+    // ---- updating a publication-lane bundle in place ----
+
+    use ryeos_engine::trust::BundleLane;
+
+    /// A marker for `demo` at `version`, from record `record`, through index
+    /// position `sequence`, under the publisher and node every update test
+    /// shares.
+    fn marker(version: &str, record: char, sequence: Option<u64>) -> BundleLane {
+        let mut marker = BundleLane::publication(
+            "a".repeat(64),
+            record.to_string().repeat(64),
+            "c".repeat(64),
+            version,
+        );
+        marker.index_sequence = sequence;
+        marker
+    }
+
+    /// Register `demo` in the lane with `marker`, its installed manifest at
+    /// the marker's version and its tree holding `old.txt`.
+    fn register_laned_demo(
+        tmp: &Path,
+        identity: &ryeos_node_runtime::identity::NodeIdentity,
+        marker: &BundleLane,
+    ) {
+        let target = tmp.join(".ryeos/bundles/demo");
+        write_manifest_version(
+            &target,
+            "demo",
+            &marker.bundle_version,
+            &[],
+            identity.signing_key(),
+        );
+        fs::write(target.join("old.txt"), b"old").unwrap();
+        let mut registration = serde_json::json!({ "kind": "node", "path": target });
+        registration["lane"] = serde_json::to_value(marker).unwrap();
+        let yaml = serde_yaml::to_string(&registration).unwrap();
+        fs::write(
+            tmp.join(".ryeos/node/bundles/demo.yaml"),
+            lillux::signature::sign_content(&yaml, identity.signing_key(), "#", None),
+        )
+        .unwrap();
+    }
+
+    /// Every file under `root` with its bytes, by relative path.
+    fn tree_bytes(root: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {
+        fn walk(root: &Path, at: &Path, into: &mut std::collections::BTreeMap<String, Vec<u8>>) {
+            for entry in fs::read_dir(at).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    walk(root, &path, into);
+                } else {
+                    let relative = path.strip_prefix(root).unwrap().display().to_string();
+                    into.insert(relative, fs::read(&path).unwrap());
+                }
+            }
+        }
+        let mut files = std::collections::BTreeMap::new();
+        walk(root, root, &mut files);
+        files
+    }
+
+    /// What an update must leave alone when it fails: the installed tree's
+    /// files and the registration file, byte for byte.
+    struct Before {
+        tree: std::collections::BTreeMap<String, Vec<u8>>,
+        registration: Vec<u8>,
+    }
+
+    impl Before {
+        fn of(tmp: &Path) -> Self {
+            Self {
+                tree: tree_bytes(&tmp.join(".ryeos/bundles/demo")),
+                registration: fs::read(tmp.join(".ryeos/node/bundles/demo.yaml")).unwrap(),
+            }
+        }
+
+        fn assert_unchanged(&self, tmp: &Path) {
+            assert_eq!(tree_bytes(&tmp.join(".ryeos/bundles/demo")), self.tree);
+            assert_eq!(
+                fs::read(tmp.join(".ryeos/node/bundles/demo.yaml")).unwrap(),
+                self.registration
+            );
+            assert!(!tmp.join(".ryeos/bundles/.demo.staging").exists());
+        }
+    }
+
+    /// Update `demo` to `target` (whose manifest is at `target_version`)
+    /// through the install's own steps, wired as `install_with_checks` wires
+    /// them: the update rules under the registry lock, and the requirement and
+    /// target checks on the install's copy.
+    fn update_demo(
+        tmp: &Path,
+        identity: &ryeos_node_runtime::identity::NodeIdentity,
+        trust: &TrustStore,
+        target: &BundleLane,
+        allow_rollback: bool,
+        admit: &dyn Fn(&Path, bool) -> Result<Vec<ryeos_app::node_config::coherence::BindingRef>>,
+        activated: &dyn Fn(&Path) -> Result<()>,
+    ) -> Result<Value> {
+        let src = tmp.join("src");
+        write_manifest_version(
+            &src,
+            "demo",
+            &target.bundle_version,
+            &[],
+            identity.signing_key(),
+        );
+        fs::write(src.join("new.txt"), b"new").unwrap();
+        let judge = |name: &str, lane: &LaneInstall, allow: bool| {
+            super::super::lane_update::judge_lane_update(tmp, trust, name, lane, allow)
+        };
+        let requirements = |staging: &Path, laned: bool| {
+            lane_requirement_guard(tmp, trust, "demo", staging, laned, None)?;
+            super::super::lane_update::refuse_update_target(tmp, trust, "demo", staging)
+        };
+        install_core(
+            &Request {
+                replace: true,
+                ..recovery_request(&src)
+            },
+            &InstallEnv {
+                app_root: tmp,
+                node_signing_key: identity.signing_key(),
+                generation_changed: &|_| {},
+                admit,
+                refuse_replace: &|_, _| panic!("an update never takes the replacement guard"),
+                refuse_lane_requirement: &requirements,
+                refuse_update: &judge,
+                seal: &|| Ok(()),
+            },
+            &InstallChecks {
+                activated,
+                admission_error: &stage_admission_error,
+                lane: Some(LaneInstall {
+                    marker: target.clone(),
+                    grants: ryeos_bundle::lane::LaneGrants::invoked_only(),
+                }),
+                update: Some(LaneUpdate { allow_rollback }),
+                ..InstallChecks::none()
+            },
+        )
+    }
+
+    fn admit_all(_: &Path, _: bool) -> Result<Vec<ryeos_app::node_config::coherence::BindingRef>> {
+        Ok(Vec::new())
+    }
+
+    fn activate_all(_: &Path) -> Result<()> {
+        Ok(())
+    }
+
+    /// A node with `demo` registered in the lane at `installed`.
+    fn node_with_laned_demo(
+        tmp: &Path,
+        installed: &BundleLane,
+    ) -> (ryeos_node_runtime::identity::NodeIdentity, TrustStore) {
+        atomic_fixture(tmp);
+        let (identity, trust) = node_registering(tmp, &[]);
+        register_laned_demo(tmp, &identity, installed);
+        (identity, trust)
+    }
+
+    /// The refusal an update returned: its code and detail.
+    fn update_refusal(error: &anyhow::Error) -> (ApplyRefusalCode, String) {
+        let refusal = ryeos_node::bundle_staging::apply::ApplyRefusal::find(error)
+            .unwrap_or_else(|| panic!("no apply refusal in {error:#}"));
+        (refusal.code(), refusal.detail().to_owned())
+    }
+
+    #[test]
+    fn an_update_to_a_higher_version_replaces_the_tree_and_rewrites_the_marker() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (identity, trust) = node_with_laned_demo(tmp.path(), &marker("1.0.0", 'b', Some(3)));
+        let target = marker("1.1.0", 'd', Some(4));
+
+        let report = update_demo(
+            tmp.path(),
+            &identity,
+            &trust,
+            &target,
+            false,
+            &admit_all,
+            &activate_all,
+        )
+        .unwrap();
+
+        assert_eq!(report["replaced"], true);
+        let installed = tmp.path().join(".ryeos/bundles/demo");
+        assert!(!installed.join("old.txt").exists());
+        assert_eq!(fs::read(installed.join("new.txt")).unwrap(), b"new");
+        // The lane stays and its marker is the target's, never dropped.
+        assert_eq!(
+            super::super::lane_update::held_registration(tmp.path(), &trust, "demo").unwrap(),
+            super::super::lane_update::Held::Laned(target.clone())
+        );
+        let registration =
+            fs::read_to_string(tmp.path().join(".ryeos/node/bundles/demo.yaml")).unwrap();
+        assert!(registration.contains("lane:"), "{registration}");
+        assert!(registration.contains(&target.record_hash), "{registration}");
+        assert!(!tmp.path().join(".ryeos/bundles/.demo.staging").exists());
+    }
+
+    #[test]
+    fn a_lower_version_is_refused_without_allow_rollback_and_accepted_with_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (identity, trust) = node_with_laned_demo(tmp.path(), &marker("1.1.0", 'b', Some(3)));
+        let before = Before::of(tmp.path());
+        let older = marker("1.0.0", 'd', Some(3));
+
+        let error = update_demo(
+            tmp.path(),
+            &identity,
+            &trust,
+            &older,
+            false,
+            &admit_all,
+            &activate_all,
+        )
+        .unwrap_err();
+        let (code, detail) = update_refusal(&error);
+        assert_eq!(code, ApplyRefusalCode::UpdateRollbackRefused);
+        assert!(detail.starts_with("update_rollback_refused"), "{detail}");
+        assert!(
+            detail.contains("1.1.0") && detail.contains("1.0.0"),
+            "{detail}"
+        );
+        before.assert_unchanged(tmp.path());
+
+        update_demo(
+            tmp.path(),
+            &identity,
+            &trust,
+            &older,
+            true,
+            &admit_all,
+            &activate_all,
+        )
+        .unwrap();
+        assert_eq!(
+            super::super::lane_update::held_registration(tmp.path(), &trust, "demo").unwrap(),
+            super::super::lane_update::Held::Laned(older)
+        );
+    }
+
+    #[test]
+    fn allow_rollback_lifts_only_the_version_order() {
+        let installed = marker("1.1.0", 'b', Some(3));
+        let mut other_publisher = marker("1.2.0", 'd', Some(3));
+        other_publisher.publisher_fingerprint = "e".repeat(64);
+        let mut other_node = marker("1.2.0", 'd', Some(3));
+        other_node.node_fingerprint = "e".repeat(64);
+        // One refusal per rule `allow_rollback` must not lift.
+        let cases = [
+            (
+                "update_index_rollback_refused",
+                marker("1.2.0", 'd', Some(2)),
+            ),
+            ("update_index_rollback_refused", marker("1.2.0", 'd', None)),
+            ("update_equivocation_refused", marker("1.1.0", 'd', Some(3))),
+            ("publication_publisher_changed", other_publisher),
+            ("publication_node_changed", other_node),
+        ];
+        for (expected, target) in cases {
+            let tmp = tempfile::tempdir().unwrap();
+            let (identity, trust) = node_with_laned_demo(tmp.path(), &installed);
+            let before = Before::of(tmp.path());
+            let error = update_demo(
+                tmp.path(),
+                &identity,
+                &trust,
+                &target,
+                true,
+                &admit_all,
+                &activate_all,
+            )
+            .unwrap_err();
+            let (code, detail) = update_refusal(&error);
+            assert_eq!(code.as_str(), expected, "{detail}");
+            assert!(detail.starts_with(expected), "{expected}: {detail}");
+            before.assert_unchanged(tmp.path());
+        }
+    }
+
+    #[test]
+    fn every_update_rule_has_its_own_apply_refusal_code() {
+        use ryeos_bundle::update::*;
+        for code in [
+            PUBLICATION_PUBLISHER_CHANGED,
+            PUBLICATION_NODE_CHANGED,
+            UPDATE_INDEX_ROLLBACK_REFUSED,
+            UPDATE_EQUIVOCATION_REFUSED,
+            UPDATE_ROLLBACK_REFUSED,
+            UPDATE_VERSION_NOT_COMPARABLE,
+            UPDATE_STRANDS_DEPENDENT,
+        ] {
+            assert_eq!(
+                ApplyRefusalCode::parse(code).map(ApplyRefusalCode::as_str),
+                Some(code)
+            );
+        }
+    }
+
+    #[test]
+    fn the_installed_version_from_the_same_record_is_already_current() {
+        let tmp = tempfile::tempdir().unwrap();
+        let installed = marker("1.1.0", 'b', Some(3));
+        let (identity, trust) = node_with_laned_demo(tmp.path(), &installed);
+        let before = Before::of(tmp.path());
+
+        for allow_rollback in [false, true] {
+            let error = update_demo(
+                tmp.path(),
+                &identity,
+                &trust,
+                &installed,
+                allow_rollback,
+                &admit_all,
+                &activate_all,
+            )
+            .unwrap_err();
+            assert_eq!(
+                update_refusal(&error).0,
+                ApplyRefusalCode::UpdateAlreadyCurrent
+            );
+            before.assert_unchanged(tmp.path());
+        }
+    }
+
+    #[test]
+    fn a_native_bundle_is_never_replaced_by_an_update() {
+        let tmp = tempfile::tempdir().unwrap();
+        atomic_fixture(tmp.path());
+        let (identity, trust) = node_registering(tmp.path(), &[("demo", false, &[])]);
+        let before = Before::of(tmp.path());
+
+        let error = update_demo(
+            tmp.path(),
+            &identity,
+            &trust,
+            &marker("1.1.0", 'd', Some(4)),
+            true,
+            &admit_all,
+            &activate_all,
+        )
+        .unwrap_err();
+
+        assert_eq!(update_refusal(&error).0, ApplyRefusalCode::LaneNameRefused);
+        before.assert_unchanged(tmp.path());
+    }
+
+    #[test]
+    fn an_update_of_a_bundle_that_is_not_installed_is_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        atomic_fixture(tmp.path());
+        let (identity, trust) = node_registering(tmp.path(), &[("other", true, &[])]);
+
+        let error = update_demo(
+            tmp.path(),
+            &identity,
+            &trust,
+            &marker("1.1.0", 'd', Some(4)),
+            false,
+            &admit_all,
+            &activate_all,
+        )
+        .unwrap_err();
+
+        assert_eq!(
+            update_refusal(&error).0,
+            ApplyRefusalCode::BundleNotInstalled
+        );
+        assert!(!tmp.path().join(".ryeos/bundles/demo").exists());
+        assert!(!tmp.path().join(".ryeos/node/bundles/demo.yaml").exists());
+    }
+
+    #[test]
+    fn an_update_that_strands_a_dependent_is_refused_naming_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        atomic_fixture(tmp.path());
+        // `app` requires `demo` ^1 and is installed in the lane.
+        let (identity, trust) = node_registering(tmp.path(), &[("app", true, &["demo"])]);
+        register_laned_demo(tmp.path(), &identity, &marker("1.0.0", 'b', Some(3)));
+        let before = Before::of(tmp.path());
+
+        let error = update_demo(
+            tmp.path(),
+            &identity,
+            &trust,
+            &marker("2.0.0", 'd', Some(4)),
+            false,
+            &admit_all,
+            &activate_all,
+        )
+        .unwrap_err();
+        let (code, detail) = update_refusal(&error);
+        assert_eq!(code, ApplyRefusalCode::UpdateStrandsDependent);
+        assert!(detail.starts_with("update_strands_dependent"), "{detail}");
+        assert!(detail.contains("`app`"), "{detail}");
+        before.assert_unchanged(tmp.path());
+
+        // A version `app` accepts goes through.
+        update_demo(
+            tmp.path(),
+            &identity,
+            &trust,
+            &marker("1.5.0", 'e', Some(4)),
+            false,
+            &admit_all,
+            &activate_all,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn an_update_whose_binding_strand_refusal_reaches_the_receipt_leaves_the_old_bundle_byte_identical()
+     {
+        let tmp = tempfile::tempdir().unwrap();
+        let (identity, trust) = node_with_laned_demo(tmp.path(), &marker("1.0.0", 'b', Some(3)));
+        let before = Before::of(tmp.path());
+        // Admission of the install's own copy refuses: the replacement would
+        // leave an installed binding pinning an artifact it removes.
+        let strands =
+            |_: &Path, _: bool| -> Result<Vec<ryeos_app::node_config::coherence::BindingRef>> {
+                Err(anyhow::Error::new(ryeos_app::handler_error::typed_refusal(
+                    ryeos_app::node_config::coherence::REPLACEMENT_STRANDS_BINDINGS,
+                    409,
+                    "runtime_snapshot_production/render would be left failing",
+                )))
+            };
+
+        let error = update_demo(
+            tmp.path(),
+            &identity,
+            &trust,
+            &marker("1.1.0", 'd', Some(4)),
+            false,
+            &strands,
+            &activate_all,
+        )
+        .unwrap_err();
+
+        // The copy was made and admitted before anything moved; the refusal
+        // is the closed code a receipt carries, naming the binding rule.
+        let (code, detail) = update_refusal(&error);
+        assert_eq!(code, ApplyRefusalCode::AdmissionRefused);
+        assert!(
+            detail.contains(ryeos_app::node_config::coherence::REPLACEMENT_STRANDS_BINDINGS),
+            "{detail}"
+        );
+        before.assert_unchanged(tmp.path());
+    }
+
+    #[test]
+    fn an_update_that_fails_after_the_swap_puts_the_old_bundle_and_marker_back_byte_identical() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (identity, trust) = node_with_laned_demo(tmp.path(), &marker("1.0.0", 'b', Some(3)));
+        let before = Before::of(tmp.path());
+        let seen_in_place = std::cell::Cell::new(false);
+        // The new tree is in place when this runs, and it refuses.
+        let refuse_after_swap = |moved: &Path| -> Result<()> {
+            seen_in_place.set(moved.join("new.txt").is_file());
+            Err(anyhow::Error::new(
+                ryeos_node::bundle_staging::apply::ApplyRefusal::new(
+                    ApplyRefusalCode::TreeChangedDuringInstall,
+                    "the tree changed",
+                ),
+            ))
+        };
+
+        let error = update_demo(
+            tmp.path(),
+            &identity,
+            &trust,
+            &marker("1.1.0", 'd', Some(4)),
+            false,
+            &admit_all,
+            &refuse_after_swap,
+        )
+        .unwrap_err();
+
+        assert!(seen_in_place.get(), "the new tree was swapped in first");
+        assert_eq!(
+            update_refusal(&error).0,
+            ApplyRefusalCode::TreeChangedDuringInstall
+        );
+        before.assert_unchanged(tmp.path());
+        // No journal is left for a restart to finish.
+        let registry_lock =
+            ryeos_node_runtime::registry::BundleRegistryMutationLock::acquire(tmp.path()).unwrap();
+        let transaction = acquire(tmp.path(), &registry_lock);
+        assert_eq!(transaction.reconcile(identity.signing_key()).unwrap(), None);
     }
 }

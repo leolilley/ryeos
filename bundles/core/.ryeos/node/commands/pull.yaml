@@ -1,12 +1,13 @@
-# ryeos:signed:2026-11-30T10:30:36Z:a74ba17be211983467489cf643ebf22aa678445bdf85467a8f014de3f063d4dd:5PiLKh2l4vBsNgB+rgIoO1ZNKg/ub45L6njdyHMS1ZPaYlSM26hixSGmJN25L/MTFxeJq0rpmbKQTM01aU72CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T16:22:17Z:4f82d053aebc0466d5f55d11b21103ec7fa41ac9c131b026c50c9a3525a75bd0:/iGpWRIFYDmCkovsXLClivpBD9o3exy3+dViIzrQLoz+Jo7B0Vp4H/CVPMW4R2d4aIJ69p/2T7HWCsWmYTKxDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 tokens:
 - pull
-description: Fetch, verify and stage a published bundle from a link, checking the node key and record hash you were given, or by name and exact version through a registry this node pins (`ryeos registry add`), whose signed index gives the record hash. The bundle is staged, not installed; it takes effect at the next start by a signed operation. A host that is, or resolves to, a loopback, private, link-local or metadata address is refused, and so is a host an egress proxy would carry (its address cannot be checked from here; list it in NO_PROXY). --allow-internal true accepts both, for a node pulling from inside its own network. The publisher key to pin is the one the pull prints, never a PUBLISHER_TRUST.toml inside the pulled bundle
+description: Fetch, verify and stage a published bundle from a link, checking the node key and record hash you were given, or by name and exact version through a registry this node pins (`ryeos registry add`), whose signed index gives the record hash. The bundle is staged, not installed; it takes effect at the next start by a signed operation. A host that is, or resolves to, a loopback, private, link-local or metadata address is refused, and so is a host an egress proxy would carry (its address cannot be checked from here; list it in NO_PROXY). --allow-internal true accepts both, for a node pulling from inside its own network. --replace true stages a newer publication of a bundle this node already holds from a publication (an update); it is judged against the installed bundle's lane marker before anything is fetched, --allow-rollback true (with --replace) lets a version that does not order above the installed one through, and the update takes effect only through a signed `ryeos node bundle-staging apply-plan` stage with replace at the next start. The publisher key to pin is the one the pull prints, never a PUBLISHER_TRUST.toml inside the pulled bundle
 help:
-  usage: "ryeos pull <https://host/published/id> --node fp:<node key fingerprint> --expect <record hash> [--allow-internal true] | ryeos pull <bundle>@<version> [--from <registry>] [--allow-internal true]"
+  usage: "ryeos pull <https://host/published/id> --node fp:<node key fingerprint> --expect <record hash> [--allow-internal true] | ryeos pull <bundle>@<version> [--from <registry>] [--replace true [--allow-rollback true]] [--allow-internal true]"
   examples:
     - "ryeos pull https://example.com/published/0123456789abcdef0123456789abcdef --node fp:<node key fingerprint> --expect <record hash> [--allow-internal true]"
     - "ryeos pull ryeos-docs@1.0.0 --from pull-pub"
+    - "ryeos pull ryeos-docs@1.1.0 --from pull-pub --replace true"
 forms:
 - slots:
   - field: source
