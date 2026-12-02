@@ -96,7 +96,7 @@ fn admit_import_root(state: &Path, fixture: &FastFixture, input_root: &Path) -> 
 fn write_interpreter_tree(inputs: &Path) -> Result<()> {
     let member = inputs.join(TREE_NAME).join(MEMBER_PATH);
     std::fs::create_dir_all(member.parent().context("member parent")?)?;
-    lillux::cas::materialize_executable(&member, FIXTURE_INTERPRETER.as_ref(), 0o755)?;
+    lillux::cas::materialize_executable(&member, FIXTURE_INTERPRETER.as_bytes(), 0o755)?;
     Ok(())
 }
 
