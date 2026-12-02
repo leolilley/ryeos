@@ -34,6 +34,12 @@
 //! prefix and what is left staged. A rerun after a crash converges: a stage
 //! that is gone counts as applied when the installed bundle of its name has
 //! the plan's tree digest.
+//!
+//! A plan stage may name `replace`, which replaces the installed
+//! publication-lane bundle of that name with the stage, under the update
+//! rules; `allow_rollback` is part of the same signed stage and lifts only
+//! the version order of those rules. Both are required on every stage, so a
+//! request that does not state them is refused.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -46,7 +52,7 @@ use crate::bundle_staging::apply::{ApplyRefusal, ApplyRefusalCode};
 use crate::bundle_staging::{StagingArea, StagingRefusal, VerifiedStage, tree_digest_from_dir};
 
 use super::contract::is_digest;
-use super::host::StagedBundleApply;
+use super::host::{StageReplace, StagedBundleApply};
 use super::table::HandlerContext;
 
 /// Schema tag of the document whose digest `expected_bundle_set` carries.
@@ -102,6 +108,13 @@ pub struct PlanStage {
     /// The publication record hash the stage was pulled from; must equal the
     /// one the stage's record holds.
     pub record_hash: String,
+    /// Replace the installed publication-lane bundle of this name with the
+    /// stage. Without it an installed name is refused.
+    pub replace: bool,
+    /// With `replace`, let the stage's version order below the installed
+    /// one. It lifts that check alone: never the index sequence floor, the
+    /// equivocation rule, or the publisher and node rules.
+    pub allow_rollback: bool,
 }
 
 /// The arguments of `node.bundle.apply-staged-plan`.
@@ -134,6 +147,11 @@ impl BundleApplyStagedPlanArguments {
             ensure!(
                 is_digest(&stage.record_hash),
                 "`record_hash` of `{}` is not a lowercase SHA-256 digest",
+                stage.name
+            );
+            ensure!(
+                stage.replace || !stage.allow_rollback,
+                "`allow_rollback` of `{}` needs `replace`",
                 stage.name
             );
             ensure!(
@@ -413,7 +431,11 @@ fn apply(ctx: &HandlerContext<'_>, arguments: &BundleApplyStagedArguments) -> Re
         node: ctx.node,
         staged: &stage.bundle,
         evidence: &stage.evidence,
-        replace: arguments.replace,
+        replace: if arguments.replace {
+            StageReplace::Over
+        } else {
+            StageReplace::No
+        },
     })?;
 
     // The stage has been applied; failing to remove it is reported, never a
@@ -597,16 +619,30 @@ fn check_plan(
                 ),
             )));
         }
-        // A plan never replaces: a name already installed with another tree
-        // is refused here, before any install. One installed with exactly this
-        // tree is an interrupted earlier run, which the install converges over.
-        if installed.contains(&stage.name)
+        if stage.replace {
+            // A replacement needs an installed bundle of the name. Whether it
+            // is laned, and whether the update rules admit the stage, is read
+            // at apply under the registry lock, from the marker as it stands.
+            if !installed.contains(&stage.name) {
+                return Err(anyhow::Error::new(ApplyRefusal::new(
+                    ApplyRefusalCode::BundleNotInstalled,
+                    format!(
+                        "`{}` is not installed, so there is nothing to replace",
+                        stage.name
+                    ),
+                )));
+            }
+        } else if installed.contains(&stage.name)
             && !installed_tree_matches(ctx.app_root, installed, &stage.name, &stage.staged_digest)?
         {
+            // A stage that does not replace never takes an installed name:
+            // a name already installed with another tree is refused here,
+            // before any install. One installed with exactly this tree is an
+            // interrupted earlier run, which the install converges over.
             return Err(anyhow::Error::new(ApplyRefusal::new(
                 ApplyRefusalCode::BundleAlreadyInstalled,
                 format!(
-                    "`{}` is already installed with another tree; a plan does not replace an installed bundle",
+                    "`{}` is already installed with another tree; a stage that does not replace leaves an installed bundle alone",
                     stage.name
                 ),
             )));
@@ -671,7 +707,13 @@ fn apply_plan(
             node: ctx.node,
             staged: &verified.bundle,
             evidence: &verified.evidence,
-            replace: false,
+            replace: if stage.replace {
+                StageReplace::LaneUpdate {
+                    allow_rollback: stage.allow_rollback,
+                }
+            } else {
+                StageReplace::No
+            },
         }) {
             Ok(report) => report,
             Err(error) => {
@@ -881,11 +923,15 @@ mod tests {
                     name: "base".to_owned(),
                     staged_digest: "a".repeat(64),
                     record_hash: "c".repeat(64),
+                    replace: false,
+                    allow_rollback: false,
                 },
                 PlanStage {
                     name: "site".to_owned(),
                     staged_digest: "b".repeat(64),
                     record_hash: "d".repeat(64),
+                    replace: false,
+                    allow_rollback: false,
                 },
             ],
             expected_bundle_set: "e".repeat(64),
@@ -906,6 +952,8 @@ mod tests {
                 name: format!("bundle-{index}"),
                 staged_digest: "a".repeat(64),
                 record_hash: "c".repeat(64),
+                replace: false,
+                allow_rollback: false,
             })
             .collect();
         assert!(args.validate().is_err());
@@ -946,12 +994,47 @@ mod tests {
             serde_json::from_value::<BundleApplyStagedPlanArguments>(json!({
                 "bundles": [{
                     "name": "site", "staged_digest": "a".repeat(64),
-                    "record_hash": "c".repeat(64), "extra": 1
+                    "record_hash": "c".repeat(64),
+                    "replace": false, "allow_rollback": false, "extra": 1
                 }],
                 "expected_bundle_set": "b".repeat(64)
             }))
             .is_err()
         );
+    }
+
+    #[test]
+    fn a_plan_stage_must_state_replace_and_allow_rollback() {
+        let stage = |fields: Value| {
+            serde_json::from_value::<BundleApplyStagedPlanArguments>(json!({
+                "bundles": [fields],
+                "expected_bundle_set": "b".repeat(64)
+            }))
+        };
+        let full = json!({
+            "name": "site", "staged_digest": "a".repeat(64),
+            "record_hash": "c".repeat(64),
+            "replace": true, "allow_rollback": true,
+        });
+        assert!(stage(full.clone()).is_ok());
+        for missing in ["replace", "allow_rollback"] {
+            let mut partial = full.clone();
+            partial.as_object_mut().unwrap().remove(missing);
+            assert!(stage(partial).is_err(), "{missing} has no default");
+        }
+    }
+
+    #[test]
+    fn allow_rollback_needs_replace() {
+        let mut args = plan_arguments();
+        args.bundles[0].allow_rollback = true;
+        let error = args.validate().unwrap_err();
+        assert!(format!("{error:#}").contains("allow_rollback"), "{error:#}");
+        args.bundles[0].replace = true;
+        args.validate().unwrap();
+        // A replacement without a rollback is the ordinary update.
+        args.bundles[0].allow_rollback = false;
+        args.validate().unwrap();
     }
 
     #[test]
