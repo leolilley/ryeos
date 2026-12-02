@@ -1139,6 +1139,11 @@ async fn dispatch_tool_subprocess(
         let workspace_lifeline = provenance.workspace_lifeline();
         let validation_isolation = state.isolation.clone();
         let validation_lifecycle = request.lifecycle_authority;
+        let validation_slot_sources = state
+            .node_policy
+            .require::<ryeos_node_runtime::node_policy::sections::runtime_products::RuntimeProductsPolicy>()
+            .ok()
+            .cloned();
         let validated = tokio::task::spawn_blocking(move || {
             let _workspace_lifeline = workspace_lifeline;
             ryeos_app::thread_lifecycle::validate_item(
@@ -1146,6 +1151,7 @@ async fn dispatch_tool_subprocess(
                 &resolved_clone,
                 validation_isolation.as_ref(),
                 &validation_lifecycle,
+                validation_slot_sources.as_ref(),
             )
         })
         .await
@@ -1154,7 +1160,9 @@ async fn dispatch_tool_subprocess(
             detail: format!("validate_only join failure: {e}"),
         })?
         .map_err(|error| {
-            typed_interpreter_refusal(&error).unwrap_or(DispatchError::Internal(error))
+            typed_interpreter_refusal(&error)
+                .or_else(|| typed_standing_refusal(&error))
+                .unwrap_or(DispatchError::Internal(error))
         })?;
 
         let source_project_root = resolved

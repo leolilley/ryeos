@@ -8904,23 +8904,69 @@ pub(crate) fn engine_error_in_context(
 fn refuse_interpreter_outside_runtime_surfaces(
     resolved: &ResolvedExecutionRequest,
     plan: &ryeos_engine::contracts::ExecutionPlan,
+    slot_sources: Option<
+        &ryeos_node_runtime::node_policy::sections::runtime_products::RuntimeProductsPolicy,
+    >,
 ) -> Result<()> {
     let Some(ryeos_engine::contracts::PlanNode::DispatchSubprocess { spec, .. }) =
         plan.nodes.first()
     else {
         return Ok(());
     };
-    if spec.verified_command.is_some()
-        || ryeos_engine::external_content::parse_realization_command_ref(&spec.cmd)?.is_some()
-    {
-        return Ok(());
-    }
     let project_root = match &resolved.plan_context.project_context {
         ProjectContext::LocalPath { path } => Some(path.as_path()),
         ProjectContext::None => None,
         ProjectContext::SnapshotHash { .. } | ProjectContext::ProjectRef { .. } => return Ok(()),
     };
-    let command = Path::new(&spec.cmd);
+    // A runtime's slot interpreter keeps both arms in the plan; which one a
+    // launch runs is known only from its standing record. Validation judges
+    // the arm the node's own policy states for the slot: the host arm by the
+    // same rule as any host command, the pinned arm at launch, and a slot the
+    // policy states nothing for is refused here as it is at launch.
+    if let Some(slot) = spec.execution.slot_interpreter.as_ref() {
+        use ryeos_engine::contracts::SlotHostArm;
+        use ryeos_node_runtime::node_policy::sections::runtime_products::SlotSource;
+        let Some(policy) = slot_sources else {
+            return Ok(());
+        };
+        return match policy.slot_source(&slot.runtime_ref, &slot.slot_id) {
+            SlotSource::Entry(_) => Ok(()),
+            SlotSource::Unstated => Err(crate::operator_external_content::product_composition::standing_realization_refused(
+                crate::operator_external_content::product_composition::RUNTIME_SLOT_SOURCE_UNSTATED,
+                format!(
+                    "the node policy states no source for slot `{}` of `{}`: name an entry or a host interpreter for it in the profile",
+                    slot.slot_id, slot.runtime_ref
+                ),
+            )),
+            SlotSource::HostInterpreter => match slot.host.as_ref() {
+                Some(SlotHostArm::Resolved { command, .. }) => {
+                    refuse_command_outside_runtime_surfaces(Path::new(command), project_root)
+                }
+                Some(SlotHostArm::NotFound { binary }) => {
+                    Err(ryeos_engine::error::EngineError::RuntimeBinaryNotFound {
+                        binary: binary.clone(),
+                    }
+                    .into())
+                }
+                None => Ok(()),
+            },
+        };
+    }
+    if spec.verified_command.is_some()
+        || ryeos_engine::external_content::parse_realization_command_ref(&spec.cmd)?.is_some()
+    {
+        return Ok(());
+    }
+    refuse_command_outside_runtime_surfaces(Path::new(&spec.cmd), project_root)
+}
+
+/// Refuse a command the node's isolation would not run from outside the live
+/// project and the system runtime surface. A command that cannot be
+/// canonicalised here is left for capture to report.
+fn refuse_command_outside_runtime_surfaces(
+    command: &Path,
+    project_root: Option<&Path>,
+) -> Result<()> {
     let Ok((canonical, origin)) =
         ryeos_engine::isolation::classify_command_origin(command, project_root)
     else {
@@ -8943,6 +8989,9 @@ pub fn validate_item(
     resolved: &ResolvedExecutionRequest,
     isolation: &ryeos_engine::isolation::IsolationRuntime,
     lifecycle_authority: &ryeos_state::objects::ExecutionLifecycleAuthority,
+    slot_sources: Option<
+        &ryeos_node_runtime::node_policy::sections::runtime_products::RuntimeProductsPolicy,
+    >,
 ) -> Result<ValidatedItem> {
     let verified = verified_execution_subject(engine, resolved)?;
     let plan = build_execution_plan_for_request(
@@ -8956,7 +9005,7 @@ pub fn validate_item(
     if lifecycle_authority.recovery
         == ryeos_state::objects::ExecutionRecoveryAuthority::RestartRecoverable
     {
-        refuse_interpreter_outside_runtime_surfaces(resolved, &plan)?;
+        refuse_interpreter_outside_runtime_surfaces(resolved, &plan, slot_sources)?;
     }
 
     Ok(ValidatedItem {
