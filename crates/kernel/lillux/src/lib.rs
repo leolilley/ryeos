@@ -29,6 +29,8 @@ pub mod network;
 pub mod platform;
 pub mod process_control;
 pub mod progress;
+#[cfg(target_os = "linux")]
+pub mod pty;
 pub mod root_enclosure;
 pub mod sandbox;
 pub mod sealed_secret_descriptor;
