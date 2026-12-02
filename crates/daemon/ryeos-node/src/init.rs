@@ -6775,6 +6775,15 @@ typo_field: oops
         )
         .unwrap();
         materialize_test_manifest(&needy, "needy");
+        // Signed with the development key the node trusts, as a source bundle
+        // is, so init reaches the generation admission this test is about.
+        let manifest = needy.join(".ryeos/manifest.yaml");
+        let body = fs::read_to_string(&manifest).unwrap();
+        fs::write(
+            &manifest,
+            lillux::signature::sign_content(&body, &development_signing_key(), "#", None),
+        )
+        .unwrap();
 
         let opts = InitOptions {
             app_root: state.clone(),
