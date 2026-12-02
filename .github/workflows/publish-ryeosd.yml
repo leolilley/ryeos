@@ -140,6 +140,8 @@ jobs:
     name: Publish release artifacts
     needs: qualify
     if: ${{ !inputs.dry_run }}
+    # A real publish waits for the release environment's required reviewer.
+    environment: release
     runs-on: ubuntu-latest
     permissions:
       contents: write # reads the release's existing assets to plan a retry
@@ -646,6 +648,8 @@ jobs:
     name: Publish the gated release
     needs: [qualify, publish, rollover]
     if: ${{ !inputs.dry_run }}
+    # A real publish waits for the release environment's required reviewer.
+    environment: release
     runs-on: ubuntu-latest
     permissions:
       contents: write # immutable bundle assets on the GitHub release
