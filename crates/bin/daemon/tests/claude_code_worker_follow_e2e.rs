@@ -1375,7 +1375,14 @@ async fn a_daemon_killed_mid_turn_recovers_the_turn_as_not_completed() -> Result
             .to_owned(),
     ];
     let settle_deadline = Instant::now() + Duration::from_secs(150);
-    while seen.last().map(String::as_str) != Some("terminal") && Instant::now() < settle_deadline {
+    let mut state_since = Instant::now();
+    while seen.last().map(String::as_str) != Some("terminal")
+        && Instant::now() < settle_deadline
+        // An unknown outcome that has held for 30 s without moving is the
+        // verdict recovery gives when it cannot prove the worker is gone.
+        && !(seen.last().map(String::as_str) == Some("outcome_unknown")
+            && state_since.elapsed() >= Duration::from_secs(30))
+    {
         tokio::time::sleep(Duration::from_secs(2)).await;
         let (status, next) = daemon
             .post_execute(
@@ -1395,6 +1402,7 @@ async fn a_daemon_killed_mid_turn_recovers_the_turn_as_not_completed() -> Result
         if seen.last() != Some(&state) {
             eprintln!("session state moved to {state}: {next:#}");
             seen.push(state);
+            state_since = Instant::now();
         }
         session = next;
     }
@@ -1404,16 +1412,22 @@ async fn a_daemon_killed_mid_turn_recovers_the_turn_as_not_completed() -> Result
     // completed one: no fence, no captured candidate, so nothing is left
     // that evaluation or qualification could accept.
     let result = session.pointer("/result").context("status has no result")?;
-    anyhow::ensure!(
-        seen.last().map(String::as_str) == Some("terminal"),
-        "recovery never settled the session: {seen:?}"
-    );
-    anyhow::ensure!(
-        result
+    // Two verdicts, both unknown and neither completed. Without process
+    // scopes, recovery closes the session: terminal, outcome `outcome_unknown`.
+    // Under enforced isolation it cannot prove the scoped worker is gone, so
+    // the session stays `outcome_unknown` and open, with no outcome recorded.
+    let closed = seen.last().map(String::as_str) == Some("terminal")
+        && result
             .pointer("/bounded_outcome/kind")
             .and_then(Value::as_str)
-            == Some("outcome_unknown"),
-        "a killed turn must settle as outcome_unknown: {result:#}"
+            == Some("outcome_unknown");
+    let held = seen.last().map(String::as_str) == Some("outcome_unknown")
+        && result["send_boundary"] == json!("outcome_unknown")
+        && result["bounded_outcome"].is_null()
+        && result["terminal_reason"].is_null();
+    anyhow::ensure!(
+        closed || held,
+        "a killed turn must recover as a closed unknown outcome or an open one, never completed: {seen:?} {result:#}"
     );
     anyhow::ensure!(
         result["completion_fence"].is_null()
