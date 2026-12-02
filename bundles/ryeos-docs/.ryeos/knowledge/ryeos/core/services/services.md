@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T05:04:36Z:f0db8341be292f75b38acf544af2dd877dbeebd33109eaaef43d6470546249b7:A4Z2sOIWPQpu069GJmEIni1EQWlzH1rtiIt1b0GBEre52iAg8kyURI2GEn2wbki0Wkp9Qq1Xs5RlCIgxmXiiCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T07:50:50Z:0da5fcfe88e6d293b227ddf7d93bf950c6914cfb3cd16ae4d358ae1c8af857d5:Lw6Ir4dKMjGeNHVcJQbEFc+JqgsgYZDHrvhNuRkpit+2n4NPhNg6p0Yn4+dPrczg3pIXVVHXz7gBMMIpAD/4Cw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 category: ryeos/core
@@ -214,6 +214,32 @@ The core bundle ships `threads/list` and `threads/get`, so every node that serve
 |---|---|---|
 | `threads/list` | `threads.list` | none |
 | `threads/get` | `threads.get` | none |
+
+`threads/list` answers on the shared read envelope:
+
+```json
+{
+  "schema": "ryeos.read.threads.list/v1",
+  "as_of": "...",
+  "revision": "...",
+  "coverage": {"state": "observed", "reason": "projection_locator_not_exhaustive"},
+  "rows": [{"thread_id": "...", "kind": "...", "status": "...", "project": {"identity": "pid:v1:<hex>/<name>", "name": "<name>"}}],
+  "page": {"next_cursor": "<opaque or null>", "total": null, "total_basis": "unknown"},
+  "signers": {}
+}
+```
+
+Rows are only threads the caller may read: a project's threads to the keys of
+its owner, a projectless thread to the key that launched it. A browser seat
+reads only its own project. A row's `project` is `{identity, name}` or null.
+Params: `limit` (1..200, default 50), `cursor`, `if_revision`, `sort`
+(`default` | `newest` | `watch`), `status`, `kind`, `requested_by`, `active`,
+`facet_key` with `facet_value`, `exclude_item_prefixes`, `project` (a
+`pid:v1:` identity; a path is refused `thread_list_project_not_identity`), and
+`include_exact_id_only`. Kinds whose thread profile declares
+`listing: exact_id_only` are left out unless `include_exact_id_only` is set.
+`GET /threads`, `ryeos thread list` and `ryeos remote threads` answer the same
+envelope.
 
 ## Thread/Event/Command and Scheduler Services
 

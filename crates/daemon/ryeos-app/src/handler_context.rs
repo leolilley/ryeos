@@ -247,6 +247,13 @@ pub struct HandlerContext {
     /// is never request input, and it carries no signed key.
     #[serde(skip)]
     minted_session_grant: Option<MintedSessionGrant>,
+    /// The thread reader of the browser seat whose compiled binding made this
+    /// call, set by that dispatch alone. A core thread read judges the seat
+    /// through it instead of its bare key. It is never serialized, never
+    /// carried across a node hop, and never survives narrowing for a nested
+    /// execution: it belongs to the one call the seat made.
+    #[serde(skip)]
+    seat_reader: Option<crate::seat_authority::ThreadReader>,
 }
 
 /// The grant a live browser session was minted with.
@@ -277,6 +284,7 @@ impl HandlerContext {
             original_execution_budget: None,
             task_scope: None,
             minted_session_grant: None,
+            seat_reader: None,
         }
     }
 
@@ -304,6 +312,7 @@ impl HandlerContext {
             original_execution_budget: None,
             task_scope: None,
             minted_session_grant: None,
+            seat_reader: None,
         }
     }
 
@@ -332,6 +341,7 @@ impl HandlerContext {
             original_execution_budget: None,
             task_scope: None,
             minted_session_grant: None,
+            seat_reader: None,
         }
     }
 
@@ -361,6 +371,7 @@ impl HandlerContext {
             original_execution_budget: None,
             task_scope: None,
             minted_session_grant: None,
+            seat_reader: None,
         }
     }
 
@@ -373,6 +384,41 @@ impl HandlerContext {
     /// The live browser session grant behind this call, if any.
     pub fn minted_session_grant(&self) -> Option<&MintedSessionGrant> {
         self.minted_session_grant.as_ref()
+    }
+
+    /// Attach the reader of the browser seat whose compiled binding made this
+    /// call. Only that dispatch calls it, with the reader it builds from the
+    /// sealed attachment.
+    pub fn with_seat_reader(mut self, reader: crate::seat_authority::ThreadReader) -> Self {
+        self.seat_reader = Some(reader);
+        self
+    }
+
+    /// Whether a browser seat's compiled binding made this call.
+    pub fn has_seat_reader(&self) -> bool {
+        self.seat_reader.is_some()
+    }
+
+    /// The reader this caller reads threads as: the seat's reader when a seat
+    /// made the call; otherwise, for a verified caller whose principal is a
+    /// key, that key; otherwise none. A browser session principal, or any
+    /// other principal that is not a key, reads no thread.
+    pub fn thread_reader(&self) -> Option<crate::seat_authority::ThreadReader> {
+        if let Some(reader) = &self.seat_reader {
+            return Some(reader.clone());
+        }
+        if !self.is_present() {
+            return None;
+        }
+        let hex = self
+            .fingerprint
+            .strip_prefix("fp:")
+            .unwrap_or(&self.fingerprint);
+        let is_key = hex.len() == 64
+            && hex
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
+        is_key.then(|| crate::seat_authority::ThreadReader::for_signed_key(hex))
     }
 
     /// Bind the daemon-minted recorded thread of this service call (a chain
@@ -789,6 +835,8 @@ impl HandlerContext {
         // A nested execution receives its own lifecycle root. The parent
         // service's append authority must never cross that boundary.
         narrowed.recorded_service_root_id = None;
+        // A seat reader belongs to the one call its seat made.
+        narrowed.seat_reader = None;
         // A nested execution's own service calls are bound by the executor
         // from that execution's chain, never from this caller's.
         narrowed.invoking_chain_root = None;
@@ -1265,6 +1313,60 @@ pub mod budget_test_support {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn key() -> String {
+        format!("fp:{}", "a".repeat(64))
+    }
+
+    #[test]
+    fn a_key_principal_reads_threads_as_its_key() {
+        let ctx = HandlerContext::new(key(), vec![], true);
+        assert_eq!(
+            ctx.thread_reader(),
+            Some(crate::seat_authority::ThreadReader::for_signed_key(&key()))
+        );
+        let bare = HandlerContext::new("a".repeat(64), vec![], true);
+        assert_eq!(
+            bare.thread_reader(),
+            Some(crate::seat_authority::ThreadReader::for_signed_key(&key()))
+        );
+        assert!(!ctx.has_seat_reader());
+    }
+
+    #[test]
+    fn a_session_or_unverified_principal_reads_no_thread() {
+        for ctx in [
+            HandlerContext::new("session:abc".into(), vec![], true),
+            HandlerContext::new(format!("session:{}", "a".repeat(64)), vec![], true),
+            HandlerContext::new("operator".into(), vec![], true),
+            HandlerContext::new(key(), vec![], false),
+            HandlerContext::anonymous(),
+        ] {
+            assert_eq!(ctx.thread_reader(), None, "{}", ctx.fingerprint);
+        }
+    }
+
+    #[test]
+    fn a_seat_reader_answers_for_the_call_and_never_survives_narrowing() {
+        let seat = crate::seat_authority::ThreadReader::for_sealed_seat(
+            &key(),
+            false,
+            &ryeos_state::project_identity::LogicalProject::Absent(
+                ryeos_state::project_identity::LogicalProjectAbsence::NotStated,
+            ),
+            false,
+        );
+        let ctx =
+            HandlerContext::new(key(), vec!["cap".into()], true).with_seat_reader(seat.clone());
+        assert!(ctx.has_seat_reader());
+        assert_eq!(ctx.thread_reader(), Some(seat));
+        let nested = ctx
+            .narrowed_for_execution(vec!["cap".into()], "site:a", "site:a")
+            .unwrap();
+        assert!(!nested.has_seat_reader());
+        let serialized = serde_json::to_value(&ctx).unwrap();
+        assert!(serialized.get("seat_reader").is_none());
+    }
 
     #[test]
     fn a_request_cannot_supply_the_invoking_chain_root() {
