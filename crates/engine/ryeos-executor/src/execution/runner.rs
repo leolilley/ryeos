@@ -10869,6 +10869,26 @@ pub(crate) fn candidate_evaluation_provenance_from_resume_context(
     ))
 }
 
+/// The membership launch gate for the direct spawn family (fresh waiting and
+/// detached roots, and their recoveries).
+fn admit_direct_member_launch(state: &AppState, params: &ExecutionParams) -> Result<()> {
+    super::launch::admit_member_launch_gate(
+        state,
+        &params.acting_principal,
+        params.handler_context.as_ref(),
+        &params.resolved.resolved_item.canonical_ref,
+        &params.effective_caps,
+        &params.resolved.item_ref,
+    )
+    .map(|_| ())
+    .map_err(|error| match error {
+        super::launch::BuildAndLaunchError::LaunchPreparation(dispatch) => {
+            anyhow::Error::new(*dispatch)
+        }
+        other => anyhow::anyhow!("{other}"),
+    })
+}
+
 /// Re-spawn an existing thread under its original `thread_id` after a
 /// daemon restart. Used by the reconciler's auto-resume path.
 ///
@@ -10894,26 +10914,6 @@ pub(crate) fn candidate_evaluation_provenance_from_resume_context(
         prior_status = %prior_status,
     )
 )]
-/// The membership launch gate for the direct spawn family (fresh waiting and
-/// detached roots, and their recoveries).
-fn admit_direct_member_launch(state: &AppState, params: &ExecutionParams) -> Result<()> {
-    super::launch::admit_member_launch_gate(
-        state,
-        &params.acting_principal,
-        params.handler_context.as_ref(),
-        &params.resolved.resolved_item.canonical_ref,
-        &params.effective_caps,
-        &params.resolved.item_ref,
-    )
-    .map(|_| ())
-    .map_err(|error| match error {
-        super::launch::BuildAndLaunchError::LaunchPreparation(dispatch) => {
-            anyhow::Error::new(*dispatch)
-        }
-        other => anyhow::anyhow!("{other}"),
-    })
-}
-
 pub async fn run_existing_detached(
     state: AppState,
     thread_id: String,
