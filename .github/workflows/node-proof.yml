@@ -38,6 +38,10 @@ on:
         description: Hold the first node's bind with another listener before it comes up (shows the bind refusal)
         type: boolean
         default: false
+      host_class:
+        description: Host class every node is initialised with (the profile must declare it, e.g. member declares only hosted)
+        type: string
+        default: local
       build:
         description: Cargo profile the node binaries are built with (release for proofs of a release build)
         type: choice
@@ -53,6 +57,7 @@ env:
   NODE_PROOF_BIND_HOST: ${{ inputs.bind_host }}
   NODE_PROOF_HOLD_FIRST_BIND: ${{ inputs.hold_first_bind }}
   NODE_PROOF_BUILD: ${{ inputs.build }}
+  NODE_PROOF_HOST_CLASS: ${{ inputs.host_class }}
 
 permissions:
   contents: read
@@ -79,6 +84,7 @@ jobs:
         run: |
           [[ "$PROOF" =~ ^[a-z0-9-]+$ ]] || { echo "::error::proof must match ^[a-z0-9-]+$"; exit 1; }
           [[ "$PROFILE" =~ ^[a-z0-9-]+$ ]] || { echo "::error::profile must match ^[a-z0-9-]+$"; exit 1; }
+          [[ "$NODE_PROOF_HOST_CLASS" =~ ^[a-z0-9_]+$ ]] || { echo "::error::host_class must match ^[a-z0-9_]+$"; exit 1; }
           [[ -f ".ryeos/tools/ryeos/development/node-proof/proofs/$PROOF.sh" ]] || {
             echo "::error::no proof script .ryeos/tools/ryeos/development/node-proof/proofs/$PROOF.sh at this ref"
             exit 1
@@ -160,7 +166,7 @@ jobs:
               --name "node-$n" \
               --bind "$bind" \
               --profile "$PROFILE" \
-              --host-class local \
+              --host-class "$NODE_PROOF_HOST_CLASS" \
               --source "$PWD/bundles" \
               --trust-file "$PWD/bundles/.ryeos/PUBLISHER_TRUST.toml" \
               --ryeos "$PWD/target/$NODE_PROOF_BUILD/ryeos" \
