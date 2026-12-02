@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-02T05:01:25Z:ab73f89b45c3f0a4ae1c7a5d9363cef701eaa4ddf17bf40a15fdfc77984f5fe6:0TH7VKRp2MmYJ5rPFWZ2Z6zHHLN/w7RgsDpZK/T2t9/3xMrnmeUp8GHvJHNvnVzcTQJi7D+PlXuT3qNerDMjCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-02T06:00:11Z:5a521c3c5698a5ec4e5f8739c94eddf7767fb67affe8b1f7e5f976729077fda2:d8n8/dY5PbOXZ9PPB7ImO9GQr87/DpRoTqkVkiWmw2cvc2O0LBYHhsVkH01kbHOc0s4oB+BmggkvYEOOGnyKBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [reference, cli, verbs, aliases, lifecycle]
@@ -12,22 +12,23 @@ description: >
 
 The `ryeos` CLI has two execution paths:
 
-1. Local verbs that run without daemon dispatch:
+1. Verbs the CLI handles itself, not dispatched to the daemon:
    <!-- local-verbs -->`init`, `start`, `stop`, `identity`, `node status`,
    `node doctor`, `node reset ...`, `node offline-operation sign`,
    `node offline-operation facts`, `node offline-operation list`,
-   `node external-execution ...`, `trust pin`, `trust scope`, `trust retire`,
-   `trust revoke`, `trust succeed`<!-- /local-verbs -->.
-   They are built into the CLI, or are bundle commands whose availability is
-   `local` or `stopped_node`. `node offline-operation facts` and `list` read
-   the local node's volume; with `--remote` or `--url` they call a node
-   instead. `node offline-operation submit` always calls a running node.
+   `node offline-operation submit`, `node external-execution ...`,
+   `trust pin`, `trust scope`, `trust retire`, `trust revoke`,
+   `trust succeed`, `publish`<!-- /local-verbs -->.
+   They are built into the CLI, or are bundle commands whose handler runs in
+   the CLI or whose availability is `local` or `stopped_node`. Some of them
+   still need a running node: `publish` calls the node's publication service,
+   `node offline-operation submit` posts to the running node's
+   offline-operations endpoint, and `node offline-operation facts` and `list`
+   do the same with `--remote` or `--url`.
 2. Daemon-backed verbs declared by signed bundle YAML and dispatched over
-   HTTP to a running daemon. `authorize-key`, `publish` and
-   `node offline-operation submit` are among these; for example
-   `authorize-key` with the node stopped refuses "initialized but not
-   running". `ryeos help <verb>` prints
-   each verb's dispatch mode.
+   HTTP to a running daemon, such as `authorize-key` and `commit`. With the
+   node stopped, `authorize-key` refuses "initialized but not running".
+   `ryeos help <verb>` prints each verb's dispatch mode.
 
 A daemon-backed verb takes the node app root only from `RYEOS_APP_ROOT`; a
 trailing `--app-root` is passed to the service as a parameter, not used to

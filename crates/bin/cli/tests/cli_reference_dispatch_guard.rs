@@ -1,7 +1,9 @@
 //! The CLI reference's list of verbs that run without daemon dispatch must
 //! name only verbs that really are local: a built-in local command, or a
-//! bundle command whose availability is `local` or `stopped_node`. The test
-//! reads files only.
+//! bundle command whose handler runs in the CLI (`local_handler`) or whose
+//! availability is `local` or `stopped_node`. The list means "handled by the
+//! CLI, not dispatched to the daemon"; some of those verbs still need a
+//! running node. The test reads files only.
 
 use std::path::{Path, PathBuf};
 
@@ -40,10 +42,12 @@ fn local_verbs() -> Vec<Vec<String>> {
             let doc: serde_yaml::Value = serde_yaml::from_str(&text)
                 .unwrap_or_else(|e| panic!("parse {}: {e}", path.display()));
             let dispatch = &doc["dispatch"];
-            if !matches!(
-                dispatch["availability"].as_str(),
-                Some("local" | "stopped_node")
-            ) {
+            let cli_handled = dispatch["kind"].as_str() == Some("local_handler")
+                || matches!(
+                    dispatch["availability"].as_str(),
+                    Some("local" | "stopped_node")
+                );
+            if !cli_handled {
                 continue;
             }
             let tokens: Vec<String> = doc["tokens"]
@@ -116,7 +120,7 @@ fn checker_rejects_daemon_backed_and_unknown_verbs() {
     let local = local_verbs();
     // Daemon-backed verbs planted into an in-memory copy are rejected by the
     // general rule.
-    for daemon_backed in ["authorize-key", "publish", "node offline-operation submit"] {
+    for daemon_backed in ["authorize-key", "commit", "no-such-verb"] {
         let planted = doc.replace(CLOSE, &format!(", `{daemon_backed}`{CLOSE}"));
         assert_ne!(planted, doc, "marker present");
         let problems = check(&planted, &local);
@@ -125,11 +129,4 @@ fn checker_rejects_daemon_backed_and_unknown_verbs() {
             "{daemon_backed}: {problems:?}"
         );
     }
-
-    let planted = doc.replace(CLOSE, &format!(", `no-such-verb`{CLOSE}"));
-    let problems = check(&planted, &local);
-    assert!(
-        problems.iter().any(|p| p.contains("no-such-verb")),
-        "{problems:?}"
-    );
 }
