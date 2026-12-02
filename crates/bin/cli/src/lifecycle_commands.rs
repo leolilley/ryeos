@@ -6785,6 +6785,35 @@ fn runtime_products_check(
     )
 }
 
+/// Add the profile acceptances to a `runtime_products` row: each is `current`
+/// while the applied generation still names its exact entry, and `lapsed`
+/// (with the generation it was accepted under) once a later generation dropped
+/// or changed it. A lapsed acceptance is inert, so it warns; it never fails
+/// the row. Acceptances that could not be read warn with the reason.
+fn with_profile_acceptances(
+    mut row: ryeos_core_tools::actions::doctor::CheckResult,
+    standings: Result<Vec<ryeos_app::operator_external_content::remote_testimony_inspection::ProfileAcceptanceStanding>>,
+) -> ryeos_core_tools::actions::doctor::CheckResult {
+    use ryeos_core_tools::actions::doctor::{NA, OK, WARN};
+    let warn = match standings {
+        Ok(standings) => {
+            let lapsed = standings.iter().any(|standing| !standing.current);
+            if !standings.is_empty() {
+                row.detail["profile_acceptances"] = serde_json::json!(standings);
+            }
+            lapsed
+        }
+        Err(error) => {
+            row.detail["profile_acceptances_error"] = serde_json::json!(format!("{error:#}"));
+            true
+        }
+    };
+    if warn && (row.status == OK || row.status == NA) {
+        row.status = WARN.to_string();
+    }
+    row
+}
+
 /// The `runtime_products` row read offline from the node's applied policy
 /// generation, the same way the `node_policy` row reads it.
 fn runtime_products_check_for_node(
@@ -6815,9 +6844,16 @@ fn runtime_products_check_for_node(
     };
     match declared_runtime_slots(bundle_roots) {
         Ok(slots) => {
-            runtime_products_check(policy, snapshot.generation_digest(), &slots, &|item| {
-                config_ref_resolves(app_root, bundle_roots, item)
-            })
+            let row =
+                runtime_products_check(policy, snapshot.generation_digest(), &slots, &|item| {
+                    config_ref_resolves(app_root, bundle_roots, item)
+                });
+            // The acceptances come from the same offline reader the
+            // `remote_content_testimonies` row uses.
+            let standings =
+                ryeos_app::operator_external_content::remote_testimony_inspection::inspect_remote_content_testimonies(app_root)
+                    .and_then(|report| report.profile_acceptance_standings(policy));
+            with_profile_acceptances(row, standings)
         }
         Err(error) => check(
             "runtime_products",
@@ -6875,9 +6911,30 @@ fn runtime_products_lines(
                 }
             ),
             Some("host") => format!("host, {UNPINNED_HOST_WORDING}"),
-            _ => "unstated: a launch of this runtime is refused".to_owned(),
+            _ => {
+                "unstated: refused at launch (the policy states no source for this slot)".to_owned()
+            }
         };
         lines.push((label, value));
+    }
+    for acceptance in row.detail["profile_acceptances"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        lines.push((
+            format!(
+                "profile acceptance {}",
+                acceptance["coordinate_id"].as_str().unwrap_or("?")
+            ),
+            acceptance["statement"].as_str().unwrap_or("?").to_owned(),
+        ));
+    }
+    if let Some(error) = row.detail["profile_acceptances_error"].as_str() {
+        lines.push((
+            "profile acceptances".to_owned(),
+            format!("not read: {error}"),
+        ));
     }
     if let Some(note) = row.detail["note"].as_str().or(row.detail["error"].as_str()) {
         lines.push(("runtime products".to_owned(), note.to_owned()));
@@ -8519,6 +8576,75 @@ mod tests {
         assert_eq!(row.status, FAIL);
         assert_eq!(row.detail["slots"][0]["source"], "unstated");
         assert!(row.detail["slots"][0]["fix"].is_string());
+    }
+
+    #[test]
+    fn runtime_products_lines_mark_an_unstated_slot_refused_at_launch() {
+        let policy = runtime_products_policy_for_test(serde_json::json!([]), serde_json::json!([]));
+        let row = runtime_products_check(
+            &policy,
+            "gen-digest-2",
+            &[(PY.to_owned(), "python".to_owned())],
+            &|_| false,
+        );
+        let lines = runtime_products_lines(&row);
+        assert!(
+            lines
+                .iter()
+                .any(|(label, value)| label.contains("python")
+                    && value.contains("refused at launch")),
+            "{lines:?}"
+        );
+    }
+
+    #[test]
+    fn doctor_and_receipt_show_a_lapsed_profile_acceptance_as_lapsed_with_its_generation() {
+        use ryeos_app::operator_external_content::remote_testimony_inspection::ProfileAcceptanceStanding;
+        use ryeos_core_tools::actions::doctor::{OK, WARN};
+        let policy = runtime_products_policy_for_test(
+            serde_json::json!([]),
+            serde_json::json!([{ "runtime_item_ref": PY, "slot_id": "python" }]),
+        );
+        let base = || {
+            runtime_products_check(
+                &policy,
+                "gen-digest-9",
+                &[(PY.to_owned(), "python".to_owned())],
+                &|_| false,
+            )
+        };
+        let standing = |current: bool| ProfileAcceptanceStanding {
+            coordinate_id: "c".repeat(64),
+            acceptance_hash: "a".repeat(64),
+            accepted_generation: "g".repeat(64),
+            attester_principal: "fp:attester".into(),
+            current,
+            statement: if current {
+                "current".into()
+            } else {
+                format!(
+                    "lapsed (accepted under generation {}; the applied generation no longer names it)",
+                    "g".repeat(64)
+                )
+            },
+        };
+        let current = with_profile_acceptances(base(), Ok(vec![standing(true)]));
+        assert_eq!(current.status, OK, "{}", current.detail);
+        assert!(
+            runtime_products_lines(&current)
+                .iter()
+                .any(|(label, value)| label.starts_with("profile acceptance") && value == "current")
+        );
+        let lapsed = with_profile_acceptances(base(), Ok(vec![standing(false)]));
+        assert_eq!(lapsed.status, WARN);
+        assert_eq!(lapsed.detail["profile_acceptances"][0]["current"], false);
+        assert!(runtime_products_lines(&lapsed).iter().any(|(_, value)| {
+            value.starts_with("lapsed (accepted under generation ")
+                && value.contains(&"g".repeat(64))
+                && value.contains("no longer names it")
+        }));
+        let unread = with_profile_acceptances(base(), Err(anyhow::anyhow!("heads unreadable")));
+        assert_eq!(unread.status, WARN);
     }
 
     #[test]

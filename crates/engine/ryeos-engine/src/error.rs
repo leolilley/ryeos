@@ -21,6 +21,9 @@ pub const SLOT_STANDING_RECORD_MISSING_CODE: &str = "slot_standing_record_missin
 /// Wire code of [`EngineError::PinnedSlotRealizationMissing`].
 pub const PINNED_SLOT_REALIZATION_MISSING_CODE: &str = "pinned_slot_realization_missing";
 
+/// Wire code of [`EngineError::RuntimeDeclarerNotSignedBundle`].
+pub const RUNTIME_DECLARER_NOT_SIGNED_BUNDLE_CODE: &str = "runtime_declarer_not_signed_bundle";
+
 /// Wire code of [`EngineError::RuntimeBinaryNotFound`].
 pub const RUNTIME_BINARY_NOT_FOUND_CODE: &str = "runtime_binary_not_found";
 
@@ -441,6 +444,16 @@ pub enum EngineError {
         runtime_ref: String,
         slot_id: String,
     },
+
+    /// An executor runtime that declares external content or product slots is
+    /// not supplied by a signed bundle. Only a bundle runtime has that
+    /// authority; a project or node runtime has none, whatever its kind
+    /// contract allows. Its wire code is
+    /// [`RUNTIME_DECLARER_NOT_SIGNED_BUNDLE_CODE`].
+    #[error(
+        "an executor runtime may declare external content or product slots only from a signed bundle, not from {source_root} in {space} space"
+    )]
+    RuntimeDeclarerNotSignedBundle { source_root: String, space: String },
 
     #[error("runtime config uses reserved env key: {key}")]
     ReservedEnvKey { key: String },

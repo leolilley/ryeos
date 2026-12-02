@@ -265,11 +265,13 @@ fn require_seal_authority(
             let expected = &slot.declaration;
             require_declaration_is_standing_slot(slot, declaration, manifest_hash)?;
             if slot.generation_digest != state.node_policy.generation_digest() {
-                anyhow::bail!(
-                    "standing realization of slot `{}` of `{}` rests on a node policy generation that is no longer applied",
-                    expected.id,
-                    slot.runtime_ref
-                );
+                return Err(crate::operator_external_content::product_composition::standing_realization_refused(
+                    crate::operator_external_content::product_composition::STANDING_REALIZATION_GENERATION_CHANGED,
+                    format!(
+                        "standing realization of slot `{}` of `{}` rests on a node policy generation that is no longer applied",
+                        expected.id, slot.runtime_ref
+                    ),
+                ));
             }
             tracing::info!(
                 runtime = %slot.runtime_ref,
@@ -1066,11 +1068,13 @@ pub fn recover_external_realizations(
         .get(ryeos_engine::external_content::EXTERNAL_REALIZATIONS_DERIVED_KEY)
     else {
         if let Some(slot) = standing.first() {
-            anyhow::bail!(
-                "recovered launch records a standing realization of slot `{}` of `{}` but no realized set",
-                slot.declaration.id,
-                slot.runtime_ref
-            );
+            return Err(crate::operator_external_content::product_composition::standing_realization_refused(
+                crate::operator_external_content::product_composition::STANDING_REALIZATION_SET_MISSING,
+                format!(
+                    "recovered launch records a standing realization of slot `{}` of `{}` but no realized set",
+                    slot.declaration.id, slot.runtime_ref
+                ),
+            ));
         }
         return Ok(None);
     };
@@ -1088,11 +1092,13 @@ pub fn recover_external_realizations(
                 && entry.mount == declaration.mount
         });
         if !present {
-            anyhow::bail!(
-                "recovered realized set lacks the standing realization of slot `{}` of `{}`",
-                declaration.id,
-                slot.runtime_ref
-            );
+            return Err(crate::operator_external_content::product_composition::standing_realization_refused(
+                crate::operator_external_content::product_composition::STANDING_REALIZATION_SET_INCOMPLETE,
+                format!(
+                    "recovered realized set lacks the standing realization of slot `{}` of `{}`",
+                    declaration.id, slot.runtime_ref
+                ),
+            ));
         }
     }
     let store = ExternalRealizationStore::new(
@@ -1586,11 +1592,13 @@ fn admit_declarations_in_publication(
                 &seal_authority,
             )?);
         } else {
-            anyhow::bail!(
-                "standing realization of slot `{}` of `{}` names manifest {digest}, which is not retained",
-                slot.declaration.id,
-                slot.runtime_ref
-            );
+            return Err(crate::operator_external_content::product_composition::standing_realization_refused(
+                crate::operator_external_content::product_composition::STANDING_REALIZATION_MANIFEST_NOT_RETAINED,
+                format!(
+                    "standing realization of slot `{}` of `{}` names manifest {digest}, which is not retained",
+                    slot.declaration.id, slot.runtime_ref
+                ),
+            ));
         }
     }
 
@@ -2743,6 +2751,34 @@ mod standing_seal_tests {
                 .is_empty()
         );
         assert!(standing_slots(&tool_resolution(None)).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_standing_seal_on_a_generation_no_longer_applied_is_a_typed_refusal() {
+        use crate::operator_external_content::product_composition::{
+            STANDING_REALIZATION_GENERATION_CHANGED, StandingRealizationRefused,
+        };
+        let manifest = "a".repeat(64);
+        let slots = standing_slots(&tool_resolution(Some(pinned(&manifest)))).unwrap();
+        let slot = &slots[0];
+        let root = tempfile::tempdir().unwrap();
+        let (_owner, state) = crate::state::test_support::build(root.path()).unwrap();
+        assert_ne!(
+            slot.generation_digest,
+            state.node_policy.generation_digest()
+        );
+        let cas = lillux::CasStore::new(root.path().join("cas"));
+        let error = require_seal_authority(
+            &state,
+            &cas,
+            &slot.declaration,
+            &manifest,
+            &SealAuthority::StandingProfile(slot),
+        )
+        .unwrap_err();
+        let refused = StandingRealizationRefused::find(&error).expect("a typed standing refusal");
+        assert_eq!(refused.code(), STANDING_REALIZATION_GENERATION_CHANGED);
+        assert!(error.to_string().contains("no longer applied"), "{error}");
     }
 
     #[test]

@@ -1064,10 +1064,12 @@ pub fn runtime_declaring_authority(
         (ItemSourceRoot::Bundle { name }, ItemSpace::Bundle) => {
             Ok(DeclaringAuthority::Bundle(name))
         }
-        (identity, space) => anyhow::bail!(
-            "an executor runtime may declare external content or product slots only from a signed bundle, not from {identity:?} in {} space",
-            space.as_str()
-        ),
+        (identity, space) => Err(anyhow::Error::new(
+            crate::error::EngineError::RuntimeDeclarerNotSignedBundle {
+                source_root: format!("{identity:?}"),
+                space: space.as_str().to_owned(),
+            },
+        )),
     }
 }
 

@@ -8881,9 +8881,9 @@ pub fn project_execution_posture(
         .map_err(|error| anyhow!("compile execution posture: {error}"))
 }
 
-/// Wrap an engine error under `label`. The interpreter refusals stay typed in
-/// the error chain so dispatch reports their own codes; every other error
-/// keeps its rendered message.
+/// Wrap an engine error under `label`. The interpreter and slot refusals,
+/// each with its own wire code, stay typed in the error chain so dispatch
+/// reports their codes; every other error keeps its rendered message.
 pub(crate) fn engine_error_in_context(
     label: &str,
     error: ryeos_engine::error::EngineError,
@@ -8891,7 +8891,13 @@ pub(crate) fn engine_error_in_context(
     use ryeos_engine::error::EngineError;
     match error {
         error @ (EngineError::InterpreterNotAdmitted { .. }
-        | EngineError::RuntimeBinaryNotFound { .. }) => {
+        | EngineError::RuntimeBinaryNotFound { .. }
+        | EngineError::RealizationIdDeclaredTwice { .. }
+        | EngineError::SlotInterpreterWithoutDeclaredSlot { .. }
+        | EngineError::DeclaredSlotWithoutSlotInterpreter { .. }
+        | EngineError::SlotStandingRecordMissing { .. }
+        | EngineError::PinnedSlotRealizationMissing { .. }
+        | EngineError::RuntimeDeclarerNotSignedBundle { .. }) => {
             anyhow::Error::new(error).context(label.to_owned())
         }
         other => anyhow!("{label}: {other}"),

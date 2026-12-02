@@ -149,6 +149,28 @@ pub const STANDING_REALIZATION_MISSING: &str = "standing_realization_missing";
 /// A `realization:` command names a runtime slot the profile leaves to the
 /// host interpreter.
 pub const STANDING_REALIZATION_HOST_SLOT: &str = "standing_realization_host_slot";
+/// A launch's standing realization was decided under a node policy generation
+/// that is no longer the applied one, so it is not sealed.
+pub const STANDING_REALIZATION_GENERATION_CHANGED: &str = "standing_realization_generation_changed";
+/// A recovered launch records a standing realization but no realized set to
+/// prove it against.
+pub const STANDING_REALIZATION_SET_MISSING: &str = "standing_realization_set_missing";
+/// A recovered launch's realized set lacks a pinned slot its standing record
+/// names.
+pub const STANDING_REALIZATION_SET_INCOMPLETE: &str = "standing_realization_set_incomplete";
+/// A pinned slot's manifest is not retained, so it cannot be sealed.
+pub const STANDING_REALIZATION_MANIFEST_NOT_RETAINED: &str =
+    "standing_realization_manifest_not_retained";
+/// A pinned slot's recorded kind or mount differs from the slot its runtime
+/// declares.
+pub const STANDING_REALIZATION_SLOT_DISAGREES: &str = "standing_realization_slot_disagrees";
+/// An executor chain declares the same runtime slot twice.
+pub const STANDING_RUNTIME_SLOT_DUPLICATED: &str = "standing_runtime_slot_duplicated";
+/// An executor runtime declares product slots without trusted bundle signing.
+pub const STANDING_RUNTIME_NOT_TRUSTED_BUNDLE: &str = "standing_runtime_not_trusted_bundle";
+/// A `realization:` command in a tool that declares no realization names an
+/// id no owner declares.
+pub const REALIZATION_COMMAND_UNDECLARED: &str = "realization_command_undeclared";
 
 /// A typed refusal about a runtime's standing realization. Its `code` is one of
 /// the constants above; it travels as an `anyhow` cause and keeps its message.
@@ -209,10 +231,13 @@ pub fn standing_slots_of_declarer(
         declarer.source_space,
     )?;
     if declarer.trust_class != ryeos_engine::resolution::TrustClass::TrustedBundle {
-        bail!(
-            "executor runtime `{}` declares product slots without trusted bundle signing",
-            declarer.resolved_ref
-        );
+        return Err(standing_realization_refused(
+            STANDING_RUNTIME_NOT_TRUSTED_BUNDLE,
+            format!(
+                "executor runtime `{}` declares product slots without trusted bundle signing",
+                declarer.resolved_ref
+            ),
+        ));
     }
     let shape = authored_external_content_shape(&declarer.authored, contract, authority)?
         .with_context(|| {
@@ -286,11 +311,13 @@ pub fn decide_standing_runtime_products(
             )
             .is_some()
         {
-            bail!(
-                "slot `{}` of `{}` is declared twice in one executor chain",
-                slot.slot_id,
-                slot.runtime_ref
-            );
+            return Err(standing_realization_refused(
+                STANDING_RUNTIME_SLOT_DUPLICATED,
+                format!(
+                    "slot `{}` of `{}` is declared twice in one executor chain",
+                    slot.slot_id, slot.runtime_ref
+                ),
+            ));
         }
     }
     StandingRuntimeRealizations::new(realizations).map(Some)
@@ -1919,6 +1946,19 @@ mod standing_tests {
         assert_eq!(code(&error), RUNTIME_SLOT_SOURCE_UNSTATED);
         let text = error.to_string();
         assert!(text.contains(FUNCTION) && text.contains("python"), "{text}");
+    }
+
+    #[test]
+    fn a_slot_declared_twice_in_one_chain_refuses_typed() {
+        let policy = policy(vec![], &[(SCRIPT, "python")]);
+        let error = decide_standing_runtime_products(
+            &[slot(SCRIPT, "python"), slot(SCRIPT, "python")],
+            &policy,
+            GENERATION,
+            &mut |_, _| panic!("a host line verifies nothing"),
+        )
+        .unwrap_err();
+        assert_eq!(code(&error), STANDING_RUNTIME_SLOT_DUPLICATED);
     }
 
     #[test]

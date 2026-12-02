@@ -82,10 +82,10 @@ fn every_shipped_profile_states_a_source_for_every_shipped_runtime_slot() {
         &repository_bundles().join(".ryeos/node/init/profiles"),
         &mut profiles,
     );
-    assert!(
-        profiles.len() >= 15,
-        "expected every shipped profile, saw {}",
-        profiles.len()
+    assert_eq!(
+        profiles.len(),
+        16,
+        "expected exactly the 16 shipped profiles (a new profile must be added here), saw {profiles:?}"
     );
     for path in profiles {
         let profile: serde_yaml::Value =

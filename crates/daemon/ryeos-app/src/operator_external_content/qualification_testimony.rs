@@ -892,6 +892,29 @@ fn profile_entry_matches(
         && entry.qualification_policy_ref == evidence.policy_source.canonical_ref
 }
 
+/// Whether the applied `runtime_products` policy still names this profile
+/// acceptance exactly: some entry matches the testimony it carries (attester,
+/// origin site, witness, qualification and policy refs) and also pins the keys
+/// and the acceptance and qualification policy digests the acceptance
+/// recorded. An acceptance the applied generation no longer names (the entry
+/// was dropped, or any of those fields changed) is lapsed: inert, and a launch
+/// that selects it is refused. Pure; reads no state.
+pub fn profile_acceptance_is_current(
+    policy: &RuntimeProductsPolicy,
+    evidence: &RemoteQualificationAcceptanceEvidence,
+) -> anyhow::Result<bool> {
+    let body = RemoteQualificationTestimonyBody::from_value(&evidence.testimony.evidence)?;
+    let product = ProductQualificationEvidence::from_attestation(&body.qualification_attestation)?;
+    let qualification_digest = qualification_policy_digest(&product.policy_source)?;
+    Ok(policy.entries.iter().any(|entry| {
+        profile_entry_matches(entry, &evidence.testimony.issuer, &body, &product)
+            && entry.attester_verifying_key == evidence.attester_verifying_key
+            && entry.origin_node_verifying_key == evidence.origin_node_verifying_key
+            && entry.acceptance_policy_digest == evidence.acceptance_policy_digest
+            && entry.qualification_policy_digest == qualification_digest
+    }))
+}
+
 /// The entry is the one pin of the attester. An acceptance policy that also
 /// lists attesters must list exactly the entry's attester and origin site;
 /// any difference is a typed policy refusal, never a second source of trust.
@@ -3188,6 +3211,73 @@ mod tests {
             verify_acceptance_attestation(&attestation, &f.receiver.verifying_key()).unwrap();
         assert_eq!(loaded.evidence.issuer.kind(), "profile_generation");
         assert_eq!(loaded.verified.testimony, f.testimony);
+    }
+
+    #[test]
+    fn a_profile_acceptance_lapses_when_the_applied_entry_is_dropped_or_changed() {
+        let (f, entry) = profile_fixture();
+        let mut evidence = f.evidence.clone();
+        evidence.attester_verifying_key = entry.attester_verifying_key;
+        evidence.origin_node_verifying_key = entry.origin_node_verifying_key;
+        evidence.acceptance_policy_digest = entry.acceptance_policy_digest.clone();
+        evidence.issuer = RemoteQualificationAcceptanceIssuer::ProfileGeneration {
+            generation_digest: "f".repeat(64),
+            attester_principal: entry.attester.principal.clone(),
+        };
+        // The generation still names the exact entry: current.
+        assert!(
+            profile_acceptance_is_current(&profile_policy(vec![entry.clone()]), &evidence).unwrap()
+        );
+        // A later generation that dropped the entry: lapsed.
+        assert!(!profile_acceptance_is_current(&profile_policy(Vec::new()), &evidence).unwrap());
+        // One changed field of the entry: lapsed.
+        let mutations: Vec<Box<dyn Fn(&mut RuntimeProductEntry)>> = vec![
+            Box::new(|entry| entry.product.qualification_hash = "1".repeat(64)),
+            Box::new(|entry| entry.product.witness_hash = "2".repeat(64)),
+            Box::new(|entry| entry.attester.origin_site_id = "site:other".into()),
+            Box::new(|entry| entry.attester_verifying_key = [3u8; 32]),
+            Box::new(|entry| entry.origin_node_verifying_key = [4u8; 32]),
+            Box::new(|entry| entry.acceptance_policy_digest = "e".repeat(64)),
+            Box::new(|entry| entry.qualification_policy_digest = "e".repeat(64)),
+            Box::new(|entry| entry.acceptance_policy_ref = "config:fixtures/other".into()),
+        ];
+        for (index, mutate) in mutations.iter().enumerate() {
+            let mut changed = entry.clone();
+            mutate(&mut changed);
+            assert!(
+                !profile_acceptance_is_current(&profile_policy(vec![changed]), &evidence).unwrap(),
+                "mutation {index}"
+            );
+        }
+
+        // Doctor's classification states the lapse with its generation.
+        use crate::operator_external_content::remote_testimony_inspection::{
+            ProfileAcceptanceRecord, RemoteContentTestimonyReport,
+        };
+        let report = RemoteContentTestimonyReport {
+            profile_acceptances: vec![ProfileAcceptanceRecord {
+                coordinate_id: "1".repeat(64),
+                acceptance_hash: "2".repeat(64),
+                evidence,
+            }],
+            ..Default::default()
+        };
+        let current = report
+            .profile_acceptance_standings(&profile_policy(vec![entry]))
+            .unwrap();
+        assert!(current[0].current && current[0].statement == "current");
+        let lapsed = report
+            .profile_acceptance_standings(&profile_policy(Vec::new()))
+            .unwrap();
+        assert!(!lapsed[0].current);
+        assert_eq!(lapsed[0].accepted_generation, "f".repeat(64));
+        assert_eq!(
+            lapsed[0].statement,
+            format!(
+                "lapsed (accepted under generation {}; the applied generation no longer names it)",
+                "f".repeat(64)
+            )
+        );
     }
 
     #[test]

@@ -14,10 +14,12 @@ use base64::Engine as _;
 use serde::Serialize;
 use serde_json::Value;
 
+use ryeos_node_runtime::node_policy::sections::runtime_products::RuntimeProductsPolicy;
 use ryeos_state::external_content::products::qualification_testimony::{
     QualificationLane, REMOTE_QUALIFICATION_TESTIMONY_HEAD_NAMESPACE,
     RETIRED_REMOTE_QUALIFICATION_TESTIMONY_HEAD_NAMESPACES, RemoteQualificationAcceptanceEvidence,
-    RemoteQualificationAcceptanceSuperseded, RemoteQualificationTestimonyBody,
+    RemoteQualificationAcceptanceIssuer, RemoteQualificationAcceptanceSuperseded,
+    RemoteQualificationTestimonyBody,
 };
 use ryeos_state::external_content::qualification_evidence::ContentQualificationEvidence;
 use ryeos_state::external_content::qualification_purpose::QualificationSubject;
@@ -56,9 +58,37 @@ pub struct RemoteContentTestimonyFinding {
     pub fix: Option<String>,
 }
 
+/// One acceptance a node policy generation issued (a profile acceptance),
+/// with the evidence it recorded.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProfileAcceptanceRecord {
+    pub coordinate_id: String,
+    pub acceptance_hash: String,
+    pub evidence: RemoteQualificationAcceptanceEvidence,
+}
+
+/// Whether the applied policy generation still names one profile acceptance.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ProfileAcceptanceStanding {
+    pub coordinate_id: String,
+    pub acceptance_hash: String,
+    /// The generation the acceptance was accepted under.
+    pub accepted_generation: String,
+    pub attester_principal: String,
+    /// True while the applied generation names the exact entry; false once a
+    /// later generation dropped or changed it. A lapsed acceptance is inert:
+    /// nothing runs on it and a launch that selects it is refused.
+    pub current: bool,
+    pub statement: String,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct RemoteContentTestimonyReport {
     pub findings: Vec<RemoteContentTestimonyFinding>,
+    /// Every profile acceptance of the product lane, for lapse classification
+    /// against the applied policy ([`Self::profile_acceptance_standings`]).
+    #[serde(skip)]
+    pub profile_acceptances: Vec<ProfileAcceptanceRecord>,
 }
 
 impl RemoteContentTestimonyReport {
@@ -66,6 +96,45 @@ impl RemoteContentTestimonyReport {
     /// used.
     pub fn has_warnings(&self) -> bool {
         self.findings.iter().any(|finding| finding.code != USABLE)
+    }
+
+    /// For each profile acceptance, whether the applied `runtime_products`
+    /// policy still names its exact entry. A lapsed acceptance states the
+    /// generation it was accepted under.
+    pub fn profile_acceptance_standings(
+        &self,
+        applied: &RuntimeProductsPolicy,
+    ) -> Result<Vec<ProfileAcceptanceStanding>> {
+        let mut standings = Vec::new();
+        for record in &self.profile_acceptances {
+            let RemoteQualificationAcceptanceIssuer::ProfileGeneration {
+                generation_digest,
+                attester_principal,
+            } = &record.evidence.issuer
+            else {
+                continue;
+            };
+            let current = super::qualification_testimony::profile_acceptance_is_current(
+                applied,
+                &record.evidence,
+            )?;
+            let statement = if current {
+                "current".to_owned()
+            } else {
+                format!(
+                    "lapsed (accepted under generation {generation_digest}; the applied generation no longer names it)"
+                )
+            };
+            standings.push(ProfileAcceptanceStanding {
+                coordinate_id: record.coordinate_id.clone(),
+                acceptance_hash: record.acceptance_hash.clone(),
+                accepted_generation: generation_digest.clone(),
+                attester_principal: attester_principal.clone(),
+                current,
+                statement,
+            });
+        }
+        Ok(standings)
     }
 }
 
@@ -109,6 +178,7 @@ pub fn inspect_remote_content_testimonies(app_root: &Path) -> Result<RemoteConte
     }
 
     let mut findings = Vec::new();
+    let mut profile_acceptances = Vec::new();
     for head in own_heads(REMOTE_QUALIFICATION_TESTIMONY_HEAD_NAMESPACE)? {
         let attestation = load_acceptance(&head.target_hash)?;
         let evidence =
@@ -129,6 +199,18 @@ pub fn inspect_remote_content_testimonies(app_root: &Path) -> Result<RemoteConte
                     continue;
                 }
             };
+        if matches!(
+            evidence.issuer,
+            RemoteQualificationAcceptanceIssuer::ProfileGeneration { .. }
+        ) && evidence.lane == QualificationLane::Product
+        {
+            profile_acceptances.push(ProfileAcceptanceRecord {
+                coordinate_id: head.name.clone(),
+                acceptance_hash: head.target_hash.clone(),
+                evidence,
+            });
+            continue;
+        }
         if evidence.lane != QualificationLane::Content {
             continue;
         }
@@ -167,7 +249,10 @@ pub fn inspect_remote_content_testimonies(app_root: &Path) -> Result<RemoteConte
             ));
         }
     }
-    Ok(RemoteContentTestimonyReport { findings })
+    Ok(RemoteContentTestimonyReport {
+        findings,
+        profile_acceptances,
+    })
 }
 
 /// Whether this node holds an activation of exactly the content the origin
@@ -417,6 +502,7 @@ mod tests {
         }
         let report = RemoteContentTestimonyReport {
             findings: vec![classify(&[exact])],
+            ..Default::default()
         };
         assert!(!report.has_warnings());
     }

@@ -231,7 +231,12 @@ fn owned_realization_declarations(
     use ryeos_engine::contracts::RealizationCommandOwner;
     match owner {
         RealizationCommandOwner::Root => {
-            root.ok_or_else(|| anyhow!("realization command requires a child-owned declaration"))
+            root.ok_or_else(|| {
+                crate::operator_external_content::product_composition::standing_realization_refused(
+                    crate::operator_external_content::product_composition::REALIZATION_COMMAND_UNDECLARED,
+                    "realization command requires a child-owned declaration",
+                )
+            })
         }
         RealizationCommandOwner::Runtime {
             source_root,
@@ -275,7 +280,8 @@ fn runtime_owned_standing_declaration(
     root: Option<&[ryeos_engine::external_content::ExternalContentDeclaration]>,
 ) -> Result<Option<ryeos_engine::external_content::ExternalContentDeclaration>> {
     use crate::operator_external_content::product_composition::{
-        STANDING_REALIZATION_HOST_SLOT, STANDING_REALIZATION_MISSING, standing_realization_refused,
+        STANDING_REALIZATION_HOST_SLOT, STANDING_REALIZATION_MISSING,
+        STANDING_REALIZATION_SLOT_DISAGREES, standing_realization_refused,
     };
     use ryeos_engine::external_content::StandingRuntimeSource;
     let ryeos_engine::contracts::RealizationCommandOwner::Runtime {
@@ -331,9 +337,12 @@ fn runtime_owned_standing_declaration(
         ));
     };
     if slot.kind != *kind || slot.mount_root != *mount_root || slot.mount != *mount {
-        bail!(
-            "standing realization of slot `{realization_id}` of `{resolved_ref}` disagrees with the slot the runtime declares"
-        );
+        return Err(standing_realization_refused(
+            STANDING_REALIZATION_SLOT_DISAGREES,
+            format!(
+                "standing realization of slot `{realization_id}` of `{resolved_ref}` disagrees with the slot the runtime declares"
+            ),
+        ));
     }
     if root.is_some_and(|root| root.iter().any(|entry| entry.id == realization_id)) {
         return Err(anyhow::Error::new(
