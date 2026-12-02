@@ -190,6 +190,19 @@ fn prepare_inner(
     })
     .map_err(domain_error)?;
 
+    ryeos_directive_definition::validate_tool_choice_support(
+        &directive,
+        &prepared.snapshot.provider,
+    )
+    .map_err(|error| {
+        wire_error(
+            "tool_choice_unsupported",
+            format!("{error:#}"),
+            LaunchPrepareErrorClass::Configuration,
+            Some(MODEL_BINDING),
+        )
+    })?;
+
     let unknown_outcome_policy =
         ryeos_directive_definition::resolve_unknown_outcome_policy(Some(&sealed.execution))
             .map_err(domain_error)?;
