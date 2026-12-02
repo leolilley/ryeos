@@ -3477,8 +3477,8 @@ mod tests {
     }
 
     fn development_signing_key() -> SigningKey {
-        let pem = fs::read_to_string(workspace_root().join(".dev-keys/PUBLISHER_DEV.pem")).unwrap();
-        SigningKey::from_pkcs8_pem(&pem).unwrap()
+        lillux::crypto::load_signing_key(&workspace_root().join(".dev-keys/PUBLISHER_DEV.pem"))
+            .unwrap()
     }
 
     fn pins_with_the_development_key() -> Vec<(VerifyingKey, String)> {

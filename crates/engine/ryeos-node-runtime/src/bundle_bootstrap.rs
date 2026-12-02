@@ -449,11 +449,10 @@ mod tests {
     }
 
     fn development_key() -> lillux::crypto::SigningKey {
-        let pem = std::fs::read_to_string(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.dev-keys/PUBLISHER_DEV.pem"),
+        lillux::crypto::load_signing_key(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.dev-keys/PUBLISHER_DEV.pem"),
         )
-        .unwrap();
-        lillux::crypto::SigningKey::from_pkcs8_pem(&pem).unwrap()
+        .unwrap()
     }
 
     fn sign_manifest(bundle: &Path, key: &lillux::crypto::SigningKey) {

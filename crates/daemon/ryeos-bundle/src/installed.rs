@@ -139,11 +139,10 @@ mod tests {
     }
 
     fn development_key() -> SigningKey {
-        let pem = fs::read_to_string(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.dev-keys/PUBLISHER_DEV.pem"),
+        lillux::crypto::load_signing_key(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.dev-keys/PUBLISHER_DEV.pem"),
         )
-        .unwrap();
-        SigningKey::from_pkcs8_pem(&pem).unwrap()
+        .unwrap()
     }
 
     impl Layout {

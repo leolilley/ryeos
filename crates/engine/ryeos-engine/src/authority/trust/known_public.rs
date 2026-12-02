@@ -135,16 +135,16 @@ mod tests {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
         let trust = std::fs::read_to_string(root.join(".dev-keys/PUBLISHER_DEV_TRUST.toml"))
             .expect("shipped development trust file");
-        let doc = super::PublisherTrustDoc::parse(&trust).expect("trust file parses");
-        let from_public_key =
-            super::compute_fingerprint(&doc.decode_verifying_key().expect("public key decodes"));
+        let doc = crate::trust::PublisherTrustDoc::parse(&trust).expect("trust file parses");
+        let from_public_key = crate::trust::compute_fingerprint(
+            &doc.decode_verifying_key().expect("public key decodes"),
+        );
         assert_eq!(from_public_key, doc.fingerprint);
         assert!(KNOWN_PUBLIC_FINGERPRINTS.contains(&from_public_key.as_str()));
 
-        let pem = std::fs::read_to_string(root.join(".dev-keys/PUBLISHER_DEV.pem"))
+        let signing = lillux::crypto::load_signing_key(&root.join(".dev-keys/PUBLISHER_DEV.pem"))
             .expect("shipped development private key");
-        let signing = lillux::crypto::SigningKey::from_pkcs8_pem(&pem).expect("pem decodes");
-        let from_private_key = super::compute_fingerprint(&signing.verifying_key());
+        let from_private_key = crate::trust::compute_fingerprint(&signing.verifying_key());
         assert_eq!(from_private_key, from_public_key);
         assert_eq!(
             KNOWN_PUBLIC_FINGERPRINTS.len(),
