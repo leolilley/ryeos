@@ -410,19 +410,35 @@ pub(crate) fn verify_source_node_cosignature(
     Ok((forwarding_fingerprint.to_owned(), forwarding_key))
 }
 
-/// The host class whose members never hold a launch capability.
-const HOSTED_HOST_CLASS: &str = "hosted";
+/// Whether the node's running host class enforces what a member's tool
+/// needs, judged from the isolation policy the node booted under.
+fn running_class_enforces_member_tools(
+    inspection: &ryeos_engine::isolation::IsolationInspection,
+) -> bool {
+    ryeos_engine::isolation::member_tool_enforcement_gap(
+        inspection.mode,
+        inspection.backend.selection.is_some(),
+        &inspection.process_scopes,
+        inspection
+            .process_scope_readiness
+            .descendant_containment
+            .trusted_process_group,
+        &inspection.requires_capabilities,
+    )
+    .is_none()
+}
 
-/// Refuse a member's effective scopes that hold a launch capability when the
-/// node's host class is `hosted`. The policy compiler already refuses a class
-/// ceiling that covers one on every host class; this judges the scopes
-/// actually granted, at the intersection.
+/// Refuse a member's effective scopes that hold a launch capability unless
+/// the node's running host class enforces what a member's tool needs. The
+/// policy compiler refuses such a class ceiling on a profile with any
+/// non-enforcing host class; this judges the scopes actually granted, at the
+/// intersection, on the class the node actually runs.
 fn refuse_member_launch_capability(
-    host_class: &str,
+    enforces_member_tools: bool,
     class: &str,
     scopes: &[String],
 ) -> Result<(), MembershipRefusal> {
-    if host_class != HOSTED_HOST_CLASS {
+    if enforces_member_tools {
         return Ok(());
     }
     match scopes.iter().find(|scope| {
@@ -483,7 +499,7 @@ fn judge_membership(
     let effective =
         ryeos_node_runtime::remote_delegation::intersect_scopes(&scopes, &class.scope_ceiling);
     refuse_member_launch_capability(
-        &state.isolation.inspection().host_class,
+        running_class_enforces_member_tools(state.isolation.inspection()),
         &class_id,
         &effective,
     )
@@ -2999,7 +3015,7 @@ mod tests {
     }
 
     #[test]
-    fn a_hosted_member_never_holds_a_launch_capability() {
+    fn a_member_holds_a_launch_capability_only_on_an_enforcing_running_class() {
         let launch = [
             "ryeos.execute.directive.ryeos/core/hello".to_owned(),
             "ryeos.execute.graph.*".to_owned(),
@@ -3008,19 +3024,20 @@ mod tests {
         ];
         for scope in &launch {
             let refusal = refuse_member_launch_capability(
-                "hosted",
+                false,
                 "guest",
                 &["ryeos.fetch.item.read".to_owned(), scope.clone()],
             )
             .expect_err(scope);
             assert_eq!(refusal.code(), "membership_launch_capability_refused");
             assert!(refusal.to_string().contains(scope.as_str()), "{refusal}");
-            // The assertion belongs to the hosted host class.
-            assert!(refuse_member_launch_capability("local", "guest", &launch).is_ok());
         }
+        // On a running class that enforces what a member's tool needs, the
+        // compiled class ceiling is the only bound.
+        assert!(refuse_member_launch_capability(true, "guest", &launch).is_ok());
         assert!(
             refuse_member_launch_capability(
-                "hosted",
+                false,
                 "guest",
                 &[
                     "ryeos.fetch.item.read".to_owned(),
@@ -3029,5 +3046,16 @@ mod tests {
             )
             .is_ok()
         );
+    }
+
+    #[test]
+    fn the_test_runtime_does_not_enforce_member_tools() {
+        // The daemon test state runs without an enforcing backend, so the
+        // request-time judgement refuses a member's launch capability there
+        // whatever its host class is named.
+        let (_tmp, _store_owner, state) = crate::test_support::build_test_state();
+        assert!(!running_class_enforces_member_tools(
+            state.isolation.inspection()
+        ));
     }
 }

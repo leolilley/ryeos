@@ -616,7 +616,7 @@ fn every_shipped_source_has_an_entry_in_every_profile() {
         &root.join("bundles/.ryeos/node/init/profiles"),
         &mut profiles,
     );
-    assert_eq!(profiles.len(), 16);
+    assert_eq!(profiles.len(), 17);
     for path in profiles {
         let profile: serde_json::Value =
             serde_yaml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();

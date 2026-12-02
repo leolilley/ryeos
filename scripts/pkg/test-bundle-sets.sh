@@ -259,9 +259,10 @@ assert_rejected ryeos_bundle_set_node_init_profile release-artifacts
 assert_rejected ryeos_bundle_set_node_init_profile unknown
 
 mapfile -t node_init_profiles < <(ryeos_node_init_profile_names)
-[[ "${node_init_profiles[*]}" == "central-host standard standard-central-auth local-inference hosted-node hosted-workflow bundle-source core core-scheduling core-workflow core-knowledge hosted-controller contained-workflow development release-authority member" ]]
+[[ "${node_init_profiles[*]}" == "central-host standard standard-central-auth local-inference hosted-node hosted-workflow bundle-source core core-scheduling core-workflow core-knowledge hosted-controller contained-workflow development release-authority member member-enforced" ]]
 [[ "$(ryeos_node_init_profile_bundle_set contained-workflow)" == "hosted-workflow" ]]
 [[ "$(ryeos_node_init_profile_bundle_set member)" == "standard" ]]
+[[ "$(ryeos_node_init_profile_bundle_set member-enforced)" == "standard" ]]
 [[ "$(ryeos_node_init_profile_bundle_set hosted-node)" == "core" ]]
 assert_rejected ryeos_bundle_set_names hosted-node
 [[ "$(ryeos_node_init_profile_bundle_set development)" == "development" ]]
@@ -320,7 +321,7 @@ for profile_name in "${node_init_profiles[@]}"; do
       [[ "$declared_host_classes" == "hosted " ]] ;;
     development)
       [[ "$declared_host_classes" == "hosted local local_direct " ]] ;;
-    contained-workflow|release-authority)
+    contained-workflow|release-authority|member-enforced)
       [[ "$declared_host_classes" == "local " ]] ;;
     *)
       [[ "$declared_host_classes" == "local local_unconfined " ]] ;;

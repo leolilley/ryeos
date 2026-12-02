@@ -70,6 +70,24 @@ pub fn host_classes_lacking_required_capability(
         .collect())
 }
 
+/// The declared host classes that do not enforce what a member's tool needs,
+/// each with the first reason, in declaration order.
+pub fn host_classes_not_member_tool_enforcing(
+    body: &Value,
+) -> anyhow::Result<Vec<(String, String)>> {
+    let envelope = IsolationPolicyEnvelope::parse(body)?;
+    Ok(envelope
+        .policy
+        .host_classes
+        .iter()
+        .filter_map(|(name, class)| {
+            class
+                .member_tool_enforcement_gap()
+                .map(|gap| (name.clone(), gap))
+        })
+        .collect())
+}
+
 /// The isolation section body narrowed to the one named host class. A
 /// class the body does not declare is refused.
 pub fn select_host_class(body: &Value, host_class: &str) -> anyhow::Result<Value> {

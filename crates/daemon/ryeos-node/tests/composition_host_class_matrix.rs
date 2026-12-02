@@ -407,7 +407,7 @@ fn every_shipped_profile_declares_the_host_classes_its_composition_runs_on() {
     let hosted_only = ["hosted"];
     let controller = ["hosted", "hosted_enforced", "local"];
     let development = ["hosted", "local", "local_direct"];
-    let expected: [(&str, &[&str]); 16] = [
+    let expected: [(&str, &[&str]); 17] = [
         ("core", &both),
         ("core-scheduling", &both),
         ("core-workflow", &both),
@@ -424,6 +424,7 @@ fn every_shipped_profile_declares_the_host_classes_its_composition_runs_on() {
         ("hosted-workflow", &hosted_only),
         ("hosted-node", &hosted_only),
         ("member", &hosted_only),
+        ("member-enforced", &["local"]),
     ];
     let shipped: BTreeSet<String> = profile_names().into_iter().collect();
     let covered: BTreeSet<String> = expected
@@ -675,7 +676,7 @@ fn member_equals_standard_except_its_intended_differences() {
 /// table.
 #[test]
 fn the_profile_matrix_pins_sign_up_and_forbids_a_member_class_everywhere_today() {
-    let expected: [(&str, bool); 16] = [
+    let expected: [(&str, bool); 17] = [
         ("bundle-source", false),
         ("central-host", false),
         ("contained-workflow", true),
@@ -689,6 +690,7 @@ fn the_profile_matrix_pins_sign_up_and_forbids_a_member_class_everywhere_today()
         ("hosted-workflow", true),
         ("local-inference", false),
         ("member", true),
+        ("member-enforced", true),
         ("release-authority", true),
         ("standard", true),
         ("standard-central-auth", false),
@@ -724,6 +726,36 @@ fn the_profile_matrix_pins_sign_up_and_forbids_a_member_class_everywhere_today()
             "{name}: a profile without ryeos-ui in exact_bundles cannot carry a class"
         );
     }
+}
+
+/// The member-enforced profile is the member profile with only its host
+/// classes changed: one `local` class that enforces what a member's tool
+/// needs, and no hosted class.
+#[test]
+fn member_enforced_equals_member_except_its_host_classes() {
+    let enforced = load_profile("member-enforced");
+    let member = load_profile("member");
+    assert_eq!(enforced["exact_bundles"], member["exact_bundles"]);
+    let mut ours = enforced["policies"].clone();
+    let mut theirs = member["policies"].clone();
+    for value in [&mut ours, &mut theirs] {
+        value["isolation"]["policy"]
+            .as_mapping_mut()
+            .expect("isolation policy")
+            .remove("host_classes");
+    }
+    assert_eq!(
+        ours, theirs,
+        "member-enforced differs from member beyond host classes"
+    );
+    let local = &host_classes(&enforced)["local"];
+    assert_eq!(local["mode"].as_str(), Some("enforce"));
+    assert_eq!(
+        local["trusted_process_group_sessions"].as_bool(),
+        Some(false)
+    );
+    assert_eq!(local["process_scopes"]["mode"].as_str(), Some("required"));
+    assert!(!local["backend"].is_null());
 }
 
 #[test]
@@ -829,6 +861,7 @@ fn the_local_inference_and_scoped_compositions_follow_the_host_class_matrix() {
         // The OCI hook delegates scopes but not user namespaces.
         ("contained-workflow", scoped(Expect::Refuse(NO_NAMESPACES))),
         ("development", scoped(Expect::Refuse(NO_NAMESPACES))),
+        ("member-enforced", scoped(Expect::Refuse(NO_NAMESPACES))),
     ] {
         for (class, host, expect) in &cases {
             check(profile, class, host, expect);

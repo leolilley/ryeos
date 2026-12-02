@@ -242,29 +242,11 @@ impl MembershipClass {
                 self.spend_period_secs
             );
         }
-        // The section cannot see the node's host class when it compiles, so a
-        // ceiling that covers a launch capability is refused on every host
-        // class.
-        for pattern in &self.scope_ceiling {
-            if pattern.is_empty() {
-                bail!("membership class `{id}` has an empty scope_ceiling pattern");
-            }
-            if let Some(namespace) = LAUNCH_CAPABILITY_NAMESPACES
-                .iter()
-                .find(|namespace| pattern.starts_with(*namespace))
-            {
-                bail!(
-                    "membership class `{id}` scope_ceiling `{pattern}` names a launch capability (under `{namespace}`); a member holds no launch capability"
-                );
-            }
-            if let Some(probe) = LAUNCH_CAPABILITY_PROBES
-                .iter()
-                .find(|probe| ryeos_runtime::authorizer::cap_matches(pattern, probe))
-            {
-                bail!(
-                    "membership class `{id}` scope_ceiling `{pattern}` covers a launch capability (it matches `{probe}`); a member holds no launch capability"
-                );
-            }
+        // Whether a launch capability is allowed depends on the node's host
+        // classes, which this section cannot see; `check_generation` judges
+        // it against the isolation section.
+        if self.scope_ceiling.iter().any(String::is_empty) {
+            bail!("membership class `{id}` has an empty scope_ceiling pattern");
         }
         if self.surfaces.is_empty() {
             bail!("membership class `{id}` must name at least one surface");
@@ -285,6 +267,40 @@ impl MembershipClass {
         Ok(())
     }
 }
+
+impl MembershipClass {
+    /// How this class's ceiling reaches a launch capability, if it does: the
+    /// pattern and whether it names one or covers one.
+    fn launch_capability_reach(&self) -> Option<String> {
+        self.scope_ceiling.iter().find_map(|pattern| {
+            if let Some(namespace) = LAUNCH_CAPABILITY_NAMESPACES
+                .iter()
+                .find(|namespace| pattern.starts_with(*namespace))
+            {
+                return Some(format!(
+                    "scope_ceiling `{pattern}` names a launch capability (under `{namespace}`)"
+                ));
+            }
+            LAUNCH_CAPABILITY_PROBES
+                .iter()
+                .find(|probe| ryeos_runtime::authorizer::cap_matches(pattern, probe))
+                .map(|probe| {
+                    format!(
+                        "scope_ceiling `{pattern}` covers a launch capability (it matches `{probe}`)"
+                    )
+                })
+        })
+    }
+}
+
+/// A class whose ceiling reaches a launch capability on a node with a host
+/// class that does not enforce what a member's tool needs.
+pub const MEMBERSHIP_LAUNCH_REQUIRES_ENFORCED_HOST_CLASS: &str =
+    "membership_launch_requires_enforced_host_class";
+
+/// A class whose ceiling reaches a launch capability without the per-member
+/// tool scope quotas.
+pub const MEMBERSHIP_LAUNCH_REQUIRES_TOOL_QUOTAS: &str = "membership_launch_requires_tool_quotas";
 
 impl MembershipPolicy {
     pub fn validate(&self) -> anyhow::Result<()> {
@@ -358,6 +374,32 @@ pub fn check_generation(
                 .join(", "),
             lillux::process_control::STORAGE_DURABLE_ROOT
         );
+    }
+    // A member may hold a launch capability only where every host class the
+    // profile declares enforces what a member's tool needs, and only with
+    // its per-member tool scope quotas.
+    let not_enforcing = super::isolation::host_classes_not_member_tool_enforcing(isolation)?;
+    for (id, class) in &membership.classes {
+        let Some(reach) = class.launch_capability_reach() else {
+            continue;
+        };
+        if let Some((host_class, gap)) = not_enforcing.first() {
+            bail!(
+                "{MEMBERSHIP_LAUNCH_REQUIRES_ENFORCED_HOST_CLASS}: membership class `{id}` {reach}, \
+                 but host class `{host_class}` does not enforce a member's tool: {gap}"
+            );
+        }
+        if class
+            .quotas
+            .tool_memory_bytes
+            .is_none_or(|bytes| bytes == 0)
+            || class.quotas.tool_processes.is_none_or(|count| count == 0)
+        {
+            bail!(
+                "{MEMBERSHIP_LAUNCH_REQUIRES_TOOL_QUOTAS}: membership class `{id}` {reach}, but \
+                 tool_memory_bytes and tool_processes are not both set and positive"
+            );
+        }
     }
     Ok(())
 }
@@ -542,28 +584,150 @@ mod tests {
         assert!(refusal(&body(unknown)).contains("self_service"));
     }
 
+    const LAUNCH_PATTERNS: [&str; 10] = [
+        "ryeos.execute.tool.ryeos/core/fetch",
+        "ryeos.execute.graph.ryeos/bundle-release/submit",
+        "ryeos.execute.directive.ryeos/core/hello",
+        "ryeos.execute.directive.x",
+        "ryeos.execute.directive.*",
+        "ryeos.execute.graph.*",
+        "ryeos.execute.tool.*",
+        "ryeos.execute.*",
+        "ryeos.*",
+        "*",
+    ];
+
+    fn profile_policies(name: &str, class: Value) -> std::collections::BTreeMap<String, Value> {
+        let raw = std::fs::read_to_string(
+            ryeos_engine::test_support::workspace_root()
+                .join(format!("bundles/.ryeos/node/init/profiles/{name}.yaml")),
+        )
+        .unwrap();
+        let profile: crate::node_policy::generation::NodeInitProfile =
+            serde_yaml::from_str(&lillux::signature::strip_signature_lines(&raw)).unwrap();
+        let mut policies = profile.policies().clone();
+        policies.insert(SECTION_NAME.into(), body(class));
+        policies
+    }
+
+    fn tool_class(pattern: &str) -> Value {
+        let mut class = class();
+        class["scope_ceiling"] = serde_json::json!(["ryeos.fetch.item.*", pattern]);
+        class["quotas"]["tool_memory_bytes"] = Value::from(268_435_456_u64);
+        class["quotas"]["tool_processes"] = Value::from(64_u64);
+        class
+    }
+
+    fn generation_refusal(policies: &std::collections::BTreeMap<String, Value>) -> String {
+        format!("{:#}", check_generation(policies).unwrap_err())
+    }
+
     #[test]
-    fn a_launch_capability_ceiling_is_refused() {
-        for pattern in [
-            "ryeos.execute.tool.ryeos/core/fetch",
-            "ryeos.execute.graph.ryeos/bundle-release/submit",
-            "ryeos.execute.directive.ryeos/core/hello",
-            "ryeos.execute.directive.x",
-            "ryeos.execute.directive.*",
-            "ryeos.execute.graph.*",
-            "ryeos.execute.tool.*",
-            "ryeos.execute.*",
-            "ryeos.*",
-            "*",
-        ] {
-            let mut class = class();
-            class["scope_ceiling"] = serde_json::json!(["ryeos.fetch.item.*", pattern]);
-            let message = refusal(&body(class));
+    fn a_launch_capability_ceiling_is_refused_on_a_non_enforcing_profile() {
+        // `member` declares only `hosted`, which runs jobs without a sandbox.
+        for pattern in LAUNCH_PATTERNS {
+            let message = generation_refusal(&profile_policies("member", tool_class(pattern)));
             assert!(
-                message.contains("launch capability"),
+                message.contains(MEMBERSHIP_LAUNCH_REQUIRES_ENFORCED_HOST_CLASS)
+                    && message.contains("launch capability")
+                    && message.contains("`hosted`"),
                 "{pattern}: {message}"
             );
         }
+    }
+
+    #[test]
+    fn a_launch_capability_ceiling_compiles_where_every_host_class_enforces() {
+        // `contained-workflow` declares one fully enforcing `local` class.
+        for pattern in LAUNCH_PATTERNS {
+            check_generation(&profile_policies("contained-workflow", tool_class(pattern)))
+                .unwrap_or_else(|error| panic!("{pattern}: {error:#}"));
+        }
+    }
+
+    #[test]
+    fn each_missing_enforcement_condition_refuses_a_launch_capability() {
+        let local = "/policy/host_classes/local";
+        let mut cases: Vec<(String, Box<dyn Fn(&mut Value)>)> = vec![
+            (
+                "mode".into(),
+                Box::new(|class: &mut Value| class["mode"] = Value::from("disabled")),
+            ),
+            (
+                "backend".into(),
+                Box::new(|class: &mut Value| class["backend"] = Value::Null),
+            ),
+            (
+                "process scopes".into(),
+                Box::new(|class: &mut Value| {
+                    class["process_scopes"] = serde_json::json!({"mode": "unconfigured"})
+                }),
+            ),
+            (
+                "trusted process-group sessions".into(),
+                Box::new(|class: &mut Value| {
+                    class["trusted_process_group_sessions"] = Value::Bool(true)
+                }),
+            ),
+        ];
+        for entry in ryeos_engine::isolation::MEMBER_TOOL_FLOOR {
+            cases.push((
+                format!("`{entry}`"),
+                Box::new(move |class: &mut Value| {
+                    class["requires_capabilities"]
+                        .as_array_mut()
+                        .unwrap()
+                        .retain(|item| item != entry)
+                }),
+            ));
+        }
+        for (condition, mutate) in cases {
+            let mut policies =
+                profile_policies("contained-workflow", tool_class("ryeos.execute.tool.*"));
+            mutate(
+                policies
+                    .get_mut("isolation")
+                    .unwrap()
+                    .pointer_mut(local)
+                    .unwrap(),
+            );
+            // A class that no longer validates as an isolation class is
+            // refused too; either way the launch-capable class does not compile.
+            let error = match check_generation(&policies) {
+                Ok(()) => panic!("{condition}: compiled"),
+                Err(error) => format!("{error:#}"),
+            };
+            assert!(
+                error.contains(MEMBERSHIP_LAUNCH_REQUIRES_ENFORCED_HOST_CLASS)
+                    || error.contains("validate node isolation policy"),
+                "{condition}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_launch_capability_needs_both_tool_quotas() {
+        for (memory, processes) in [
+            (Value::Null, Value::from(64_u64)),
+            (Value::from(268_435_456_u64), Value::Null),
+            (Value::from(0_u64), Value::from(64_u64)),
+            (Value::from(268_435_456_u64), Value::from(0_u64)),
+        ] {
+            let mut class = tool_class("ryeos.execute.tool.*");
+            class["quotas"]["tool_memory_bytes"] = memory.clone();
+            class["quotas"]["tool_processes"] = processes.clone();
+            let message = generation_refusal(&profile_policies("contained-workflow", class));
+            assert!(
+                message.contains(MEMBERSHIP_LAUNCH_REQUIRES_TOOL_QUOTAS),
+                "{memory} {processes}: {message}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_class_without_a_launch_capability_needs_no_tool_quotas() {
+        check_generation(&profile_policies("contained-workflow", class())).unwrap();
+        check_generation(&profile_policies("member", class())).unwrap();
     }
 
     #[test]
