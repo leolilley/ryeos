@@ -5797,13 +5797,24 @@ impl IsolationRuntime {
         } else {
             Vec::new()
         };
-        let (process_scope_provider, process_scope_capabilities) =
+        let not_probed = |reason: &str| lillux::ScopeLimitsQualification::Refused {
+            reason: reason.to_owned(),
+        };
+        let (process_scope_provider, process_scope_capabilities, process_scope_resource_limits) =
             match (&policy.process_scopes, scope_admission) {
-                (_, ProcessScopeAdmission::DefinitionValidation)
-                | (
+                (_, ProcessScopeAdmission::DefinitionValidation) => (
+                    None,
+                    BTreeSet::new(),
+                    not_probed("not probed: this runtime validates definitions only"),
+                ),
+                (
                     IsolationProcessScopePolicy::Unconfigured {},
                     ProcessScopeAdmission::Execution,
-                ) => (None, BTreeSet::new()),
+                ) => (
+                    None,
+                    BTreeSet::new(),
+                    not_probed("not probed: node policy configures no process scopes"),
+                ),
                 (
                     IsolationProcessScopePolicy::Required { control_timeout_ms },
                     ProcessScopeAdmission::Execution,
@@ -5814,10 +5825,18 @@ impl IsolationRuntime {
                         // floor asks of it; a freeze the floor does not name
                         // is neither exercised nor reported.
                         let wanted = policy.required_process_scope_capabilities();
-                        let capabilities = provider.qualify(timeout, &wanted).map_err(refused)?;
-                        (Some(provider), capabilities)
+                        let qualification = provider.qualify(timeout, &wanted).map_err(refused)?;
+                        (
+                            Some(provider),
+                            qualification.capabilities,
+                            qualification.resource_limits,
+                        )
                     }
-                    None => (None, BTreeSet::new()),
+                    None => (
+                        None,
+                        BTreeSet::new(),
+                        not_probed("not probed: no process-scope provider was delegated"),
+                    ),
                 },
             };
         let process_scope_readiness = ProcessScopeReadiness::classify(
@@ -5852,6 +5871,7 @@ impl IsolationRuntime {
                 host_lifetime_bound: policy.host_lifetime_bound,
                 host_direct: policy.host_direct,
                 process_scope_capabilities,
+                process_scope_resource_limits,
                 process_scope_readiness,
                 backend: IsolationBackendInspection {
                     selection: policy.backend,
