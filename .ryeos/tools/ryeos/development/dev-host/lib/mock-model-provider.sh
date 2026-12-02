@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-02T13:39:51Z:5fe31733a54bdff24c9636ec3c22b3fd01c7fce2bb4347747e2e91622459b1b5:fy5LgeVJgVp8OchL8KoWpqWEOReANwCzNBv+C5jeUWdUZwkRrD1D7PBHntY5ro174yKx6GubE8Nv1YoQBZqBBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-02T16:13:41Z:d4b0b4fe2011c4604098dbfe7090c4501a447139ca8e9169cd855b4301ba040f:ZT6JOdMb3v9yqMHWAklfKY8gE/TzIJQPtabb+ED7PTzH5+gDJyi4WiplKW60OYdV5Kislbg6DL7hLkyH72amBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -16,6 +16,9 @@
 #     --name ID         the provider id and bundle name (default mock-tariff)
 #     --model NAME      the one model it serves (default mock-model)
 #     --port N          bind this loopback port (default: a free one, never 8000)
+#     --core-tools PATH ryeos-core-tools (default: the one in the track's /opt install);
+#                       it generates the signed bundle manifest
+#     --down            stop the stub this helper started for the track (pid in state.json)
 #     --bundle-only     write and sign the provider bundle and the state file, and
 #                       start nothing and touch no node
 #
@@ -27,6 +30,14 @@
 # `ryeos setup` writes the node's route. It refuses unless the track's node
 # table row says yes in its Throwaway cell, so it never writes a provider into
 # a node that is not a throwaway.
+#
+# Without --bundle-only it then, against the track's node installed by rm-node-up:
+# generates the signed manifest (ryeos-core-tools manifest-sign, signing key =
+# the dev publisher key in a scratch app root), stops the node if it runs,
+# installs the bundle with the node's own `bundle install` (--replace when it is
+# already installed), starts ryeos-chat-stub from the track's bin/ on the picked
+# port with --script and --record, starts the node again, and prints the state
+# file path. Run `ryeos setup` afterwards: the provider is then a setup tier.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -36,7 +47,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 usage() { sed -n '/^#   mock-model-provider.sh/,/^# a node that is not a throwaway/p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 [[ $# -ge 1 ]] || usage
 track=$1; shift
-node_root= node_table= script= record= name=mock-tariff model=mock-model port= bundle_only=0
+node_root= node_table= script= record= name=mock-tariff model=mock-model port= bundle_only=0 core_tools= down=0
 while [[ $# -gt 0 ]]; do
     case $1 in
         --node-root) node_root=${2:?}; shift 2 ;;
@@ -46,6 +57,8 @@ while [[ $# -gt 0 ]]; do
         --name) name=${2:?}; shift 2 ;;
         --model) model=${2:?}; shift 2 ;;
         --port) port=${2:?}; shift 2 ;;
+        --core-tools) core_tools=${2:?}; shift 2 ;;
+        --down) down=1; shift ;;
         --bundle-only) bundle_only=1; shift ;;
         *) usage ;;
     esac
@@ -56,12 +69,24 @@ fail() { echo "mock-model-provider: $1" >&2; exit "${2:-2}"; }
 [[ $model =~ ^[A-Za-z0-9._-]{1,64}$ ]] || fail "bad model name: $model"
 [[ -n $node_root ]] || fail "--node-root DIR is required"
 [[ -n $node_table ]] || fail "--node-table PATH is required: the node table that records each track"
-[[ -n $script && -n $record ]] || fail "--script FILE and --record FILE are required"
+[[ $down == 1 || ( -n $script && -n $record ) ]] || fail "--script FILE and --record FILE are required"
 private_file "mock-model-provider: --node-table" "$node_table" || exit 2
 throwaway="$(node_table_cell "$node_table" "$track" "Throwaway")" || fail "refusing: track $track has no usable row in the node table" 3
 [[ $throwaway == yes ]] || fail "refusing: the node table row for $track does not say yes in its Throwaway cell" 3
 track_dir="$node_root/$track"
 [[ -d $track_dir ]] || fail "no folder for track $track under $node_root" 3
+if [[ $down == 1 ]]; then
+    state_file="$track_dir/mock-provider/state.json"
+    [[ -f $state_file ]] || fail "no state file for $track: $state_file" 3
+    pid="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("stub_pid", ""))' "$state_file")"
+    if [[ -n $pid ]] && kill -0 "$pid" 2>/dev/null && grep -q ryeos-chat-stub "/proc/$pid/cmdline" 2>/dev/null; then
+        kill "$pid"
+        echo "mock-model-provider[$track]: stopped the stub (pid $pid)"
+    else
+        echo "mock-model-provider[$track]: no running stub recorded"
+    fi
+    exit 0
+fi
 [[ -f $script ]] || fail "no script file: $script"
 
 if [[ -z $port ]]; then
@@ -150,6 +175,63 @@ import json, sys
 path, port, bundle, name, model = sys.argv[1:6]
 json.dump({"port": int(port), "base_url": f"http://127.0.0.1:{port}/v1", "bundle_dir": bundle, "name": name, "model": model}, open(path, "w"))
 PY
+if [[ $bundle_only == 1 && -z $core_tools ]]; then echo "$state_dir/state.json"; exit 0; fi
+
+install_dir="/opt/ryeos-rm-$track"
+ryeos="$install_dir/bin/ryeos"
+app_root="$track_dir/app"
+log="$track_dir/lifecycle.log"
+[[ -f $log && -x $ryeos ]] || fail "$track is not a node installed by rm-node-up" 2
+mark() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$1" >> "$log"; echo "mock-model-provider[$track]: $1"; }
+if [[ -z $core_tools ]]; then
+    core_tools="$(find "$install_dir" -name ryeos-core-tools -type f -perm -u+x 2>/dev/null | head -n1)"
+fi
+[[ -n $core_tools && -x $core_tools ]] || fail "no ryeos-core-tools found under $install_dir (pass --core-tools PATH)" 2
+
+# The manifest is signed with the dev publisher key, which the node's trust
+# registry holds for a development-set node: a scratch app root carries it as
+# the signing key, as populate-bundles does.
+scratch="$(mktemp -d)"; trap 'rm -rf "$scratch"' EXIT
+mkdir -p "$scratch/.ryeos/node/operator/signing"
+cp "$repo/.dev-keys/PUBLISHER_DEV.pem" "$scratch/.ryeos/node/operator/signing/private_key.pem"
+chmod 0600 "$scratch/.ryeos/node/operator/signing/private_key.pem"
+RYEOS_APP_ROOT="$scratch" "$core_tools" manifest-sign "$bundle_dir" >/dev/null
+mark "mock bundle manifest signed ($name)"
+if [[ $bundle_only == 1 ]]; then echo "$state_dir/state.json"; exit 0; fi
+
+export RYEOS_APP_ROOT="$app_root"
+unset RYEOS_CLIENT_KEY || true
+status="$("$ryeos" node status --app-root "$app_root" 2>&1)" || true
+if head -n1 <<<"$status" | grep -q '^running'; then
+    "$ryeos" stop --app-root "$app_root"
+    mark "node stopped for the bundle install"
+fi
+if "$ryeos" bundle list --app-root "$app_root" 2>/dev/null | grep -q "\b$name\b"; then
+    "$ryeos" bundle install "$name" "$bundle_dir" --replace --app-root "$app_root"
+else
+    "$ryeos" bundle install "$name" "$bundle_dir" --app-root "$app_root"
+fi
+mark "mock bundle installed ($name)"
+
+stub="$install_dir/bin/ryeos-chat-stub"
+[[ -x $stub ]] || fail "the build has no $stub (dispatch the node build with extra_bins=ryeos-chat-stub)" 2
+setsid "$stub" "$script" --port "$port" --record "$record" >"$state_dir/stub.log" 2>&1 &
+stub_pid=$!
+for _ in $(seq 1 50); do
+    python3 -I -c 'import socket,sys; s=socket.socket(); s.settimeout(0.2); sys.exit(0 if s.connect_ex(("127.0.0.1", int(sys.argv[1]))) == 0 else 1)' "$port" && break
+    sleep 0.1
+done
+kill -0 "$stub_pid" 2>/dev/null || fail "the stub did not stay up: $(tail -n 3 "$state_dir/stub.log")" 1
+python3 -I - "$state_dir/state.json" "$stub_pid" <<'PY'
+import json, sys
+path, pid = sys.argv[1:3]
+state = json.load(open(path))
+state["stub_pid"] = int(pid)
+json.dump(state, open(path, "w"))
+PY
+mark "stub listening on 127.0.0.1:$port (pid $stub_pid)"
+
+"$ryeos" node allow-restart --app-root "$app_root" || true
+"$ryeos" start --app-root "$app_root"
+mark "node started with the mock provider"
 echo "$state_dir/state.json"
-if [[ $bundle_only == 1 ]]; then exit 0; fi
-fail "the node steps (manifest, stub, install) are not built yet: pass --bundle-only" 2
