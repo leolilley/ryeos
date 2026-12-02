@@ -744,7 +744,7 @@ pub fn select_slot_interpreter_arm(
     spec: &mut crate::contracts::PlanSubprocessSpec,
     resolution: &crate::resolution::ResolutionOutput,
 ) -> Result<Option<crate::contracts::SlotArm>, crate::error::EngineError> {
-    use crate::contracts::{RuntimeEnvSource, SlotArm, SlotHostArm};
+    use crate::contracts::SlotArm;
     use crate::error::EngineError;
     let Some(slot) = spec.execution.slot_interpreter.as_ref() else {
         return Ok(None);
