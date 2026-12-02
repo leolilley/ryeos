@@ -419,7 +419,7 @@ fn install_thread_list_fixture(state: &AppState) {
     test_state::write_fixture_bundle_item(
         state,
         "views/test/seat-read-policy.yaml",
-        "name: seat-read-policy\nversion: \"1.0.0\"\ndescription: Fixture view binding the core thread list with client-supplied parameters\n\nwidget: rows\nsources:\n  default:\n    ref: service:threads/list\n    params:\n      sort: \"@facet:selection.sort\"\n    collection: threads\nprojections:\n  primary: item_ref\n",
+        "name: seat-read-policy\nversion: \"1.0.0\"\ndescription: Fixture view binding the core thread list with client-supplied parameters\n\nwidget: rows\nsources:\n  default:\n    ref: service:threads/list\n    params:\n      sort: \"@facet:selection.sort\"\n    collection: rows\nprojections:\n  primary: item_ref\n",
     );
     test_state::write_fixture_bundle_item(
         state,
@@ -430,7 +430,7 @@ fn install_thread_list_fixture(state: &AppState) {
 
 fn thread_list_entry(extra: Value) -> Value {
     let mut base = entry("service:threads/list", extra);
-    base["keep"] = json!(["/next_cursor", "/threads/*/thread_id"]);
+    base["keep"] = json!(["/page/next_cursor", "/rows/*/thread_id"]);
     base
 }
 
@@ -469,7 +469,7 @@ async fn a_pin_replaces_the_clients_parameter_before_the_condition_is_judged() {
     )
     .await
     .unwrap_or_else(|error| panic!("pinned read: {}", refusal_text(&error)));
-    assert!(ok["result"]["result"]["threads"].is_array());
+    assert!(ok["result"]["result"]["rows"].is_array());
 }
 
 #[tokio::test]
@@ -544,7 +544,7 @@ async fn a_condition_the_call_does_not_meet_is_refused() {
     )
     .await
     .unwrap_or_else(|error| panic!("matching read: {}", refusal_text(&error)));
-    assert!(ok["result"]["result"]["threads"].is_array());
+    assert!(ok["result"]["result"]["rows"].is_array());
 }
 
 /// Every service a shipped view or Surface binds as a source is either a UI

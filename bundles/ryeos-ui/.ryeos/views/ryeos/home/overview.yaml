@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-17T06:37:39Z:937600ef21475101ee8e1dd60459f1c0bf912bbccafd7e9306bfeafeb710a90b:YrlJ0+JPI25AC9OBRlgFVxaDgu659jKZeqGCOoxhmhJlEpzSc+N8IYZ+qTi0LK1UnPrJitq5GjQ8KhyH+s5pAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T07:50:50Z:f4081ec42377b63a14c30a4a786909d32cf19503322b97377ac7d5a911a5411c:KjZoOe1N3owLDQwLDUc6ETT1WIblxPqwwsAGmsTUZoAhrJsz/csxSUShHMtUwp3Ypa6QGcqx4Akf4PC9AALgDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 name: assistant-home
 title: Home
 version: "1.0.0"
@@ -7,9 +7,9 @@ description: Current node activity and projects from existing authoritative read
 widget: sections
 sources:
   active:
-    ref: service:ui/ryeos-ui/threads/list
+    ref: service:threads/list
     params: { active: true, limit: 20, sort: watch }
-    collection: threads
+    collection: rows
   movement:
     ref: service:ui/ryeos-ui/node/activity
     params:
@@ -58,7 +58,7 @@ sections:
     activate: open-attention
   - title: Active executions
     source_channel: active
-    collection: threads
+    collection: rows
     projection:
       primary: item_ref
       meta: status
