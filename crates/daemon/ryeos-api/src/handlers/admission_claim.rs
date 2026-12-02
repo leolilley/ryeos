@@ -32,7 +32,7 @@ const ADMISSION_CLAIM_PROTOCOL_VERSION: u32 = 3;
 const ADMISSION_TOKEN_FORMAT_VERSION: u32 =
     ryeos_core_tools::actions::authorize::ADMISSION_TOKEN_FORMAT_VERSION;
 
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Request {
     /// Exact admission claim protocol. Version 3 binds the grant class and
@@ -793,6 +793,101 @@ pub fn claim_string(
         signed_at,
         nonce,
     )
+}
+
+/// What the operator hands a person to be admitted: the fields of a minted
+/// admission token (`identity/mint-admission-token`'s result) that a claim
+/// carries. Other fields of the minted result are not read.
+#[derive(Debug, serde::Deserialize)]
+pub struct MintedToken {
+    pub token: String,
+    pub class: AuthorizedKeyPrincipalClass,
+    pub scopes: Vec<String>,
+    #[serde(default)]
+    pub label: Option<String>,
+}
+
+/// Why a claim could not be built from a minted token.
+#[derive(Debug, PartialEq, Eq)]
+pub enum LocalClaimRefusal {
+    /// The token admits a remote class, which needs the origin site and (for
+    /// `remote_principal`) a node co-signature: those are claimed with
+    /// `ryeos remote admit`.
+    ClassNotLocal(AuthorizedKeyPrincipalClass),
+    /// The token names no scope.
+    NoScopes,
+}
+
+impl LocalClaimRefusal {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::ClassNotLocal(_) => "admission_claim_class_not_local",
+            Self::NoScopes => "admission_claim_token_without_scopes",
+        }
+    }
+}
+
+impl std::fmt::Display for LocalClaimRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::ClassNotLocal(class) => write!(
+                f,
+                "{}: the token admits a `{}` grant; claim a remote class with `ryeos remote admit`",
+                self.code(),
+                class.as_str()
+            ),
+            Self::NoScopes => write!(f, "{}: the token names no scope", self.code()),
+        }
+    }
+}
+
+/// The signed `local_client` claim of `minted` for the key `public_key`
+/// (`ed25519:<base64>`), addressed to the node whose principal id is
+/// `audience`. `sign` signs bytes with that key and returns base64. The claim
+/// carries exactly the token's class, scopes and label: a claimant asks for
+/// nothing the token does not already name, and the node's verifier decides.
+pub fn signed_local_claim(
+    audience: &str,
+    minted: &MintedToken,
+    public_key: &str,
+    sign: impl FnOnce(&[u8]) -> String,
+    signed_at: u64,
+    nonce: &str,
+) -> Result<Request, LocalClaimRefusal> {
+    if minted.class != AuthorizedKeyPrincipalClass::LocalClient {
+        return Err(LocalClaimRefusal::ClassNotLocal(minted.class));
+    }
+    let mut scopes = minted.scopes.clone();
+    scopes.sort();
+    scopes.dedup();
+    if scopes.is_empty() {
+        return Err(LocalClaimRefusal::NoScopes);
+    }
+    let claim = claim_string(
+        audience,
+        &token_hash(&minted.token),
+        minted.class,
+        public_key,
+        None,
+        &scopes,
+        signed_at,
+        nonce,
+    );
+    let signature = sign(lillux::cas::sha256_hex(claim.as_bytes()).as_bytes());
+    Ok(Request {
+        protocol_version: ADMISSION_CLAIM_PROTOCOL_VERSION,
+        token: minted.token.clone(),
+        public_key: public_key.to_owned(),
+        principal_class: minted.class,
+        origin_site_id: None,
+        forwarding_key_id: None,
+        forwarding_signature: None,
+        label: minted.label.clone(),
+        scopes,
+        signed_at,
+        nonce: nonce.to_owned(),
+        signature,
+    })
 }
 
 fn token_hash(token: &str) -> String {
