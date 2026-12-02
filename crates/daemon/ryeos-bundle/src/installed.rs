@@ -183,9 +183,9 @@ mod tests {
         let layout = Layout::new();
         let trust = layout.trusting_the_development_key();
         let core = layout.write_bundle_signed_by("core", &layout.key);
-        let error = plan_inputs_from_registrations(std::slice::from_ref(&core), &trust)
-            .err()
-            .expect("a mixed node is refused");
+        let Err(error) = plan_inputs_from_registrations(std::slice::from_ref(&core), &trust) else {
+            panic!("a mixed node is refused");
+        };
         assert!(
             format!("{error:#}").contains("known_public_trust_in_mixed_node"),
             "{error:#}"
