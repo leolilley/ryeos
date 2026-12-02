@@ -452,7 +452,7 @@ print("" if pid is None else pid)' <<<"$STATUS_JSON")"
     exit 1
   }
   WORKLOADS="$(workload_identities "$DELEGATION" "$DAEMON_PID")"
-  echo "--- daemon pid $DAEMON_PID; controller cgroup.procs: $(sudo -n tr '\n' ' ' <"$DELEGATION/controller/cgroup.procs"); workloads: $(tr '\n' ' ' <<<"$WORKLOADS")" >&2
+  echo "--- daemon pid $DAEMON_PID; controller cgroup.procs: $(sudo -n cat "$DELEGATION/controller/cgroup.procs" | tr '\n' ' '); workloads: $(tr '\n' ' ' <<<"$WORKLOADS")" >&2
   [[ -n "$WORKLOADS" ]] || {
     ryeos_term_fail "no workload process beside the daemon in $DELEGATION/controller before the stop"
     exit 1
