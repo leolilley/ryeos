@@ -8,7 +8,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use ryeos_client_base::ui::{RyeOsCore, RyeOsEvent};
+use ryeos_client_base::ui::{RyeosCore, RyeosEvent};
 use ryeos_client_runtime::ClientRuntime;
 use ryeos_client_runtime::documents::{DocumentOffer, DocumentState, document_path};
 use ryeos_client_runtime::inbox::WakeFn;
@@ -387,8 +387,8 @@ fn install(
     wake: WakeFn,
     platform: Rc<Host>,
     runtime: ClientRuntime<Host>,
-    core: RyeOsCore,
-    effects: Vec<ryeos_client_base::ui::RyeOsEffect>,
+    core: RyeosCore,
+    effects: Vec<ryeos_client_base::ui::RyeosEffect>,
 ) -> Result<Running, (Running, String)> {
     let producer = runtime.producer();
     let mut running = Running::new(platform, runtime, core, effects);
@@ -451,7 +451,7 @@ struct Routes {
 pub struct Running {
     platform: Rc<Host>,
     runtime: ClientRuntime<Host>,
-    core: RyeOsCore,
+    core: RyeosCore,
     last_tick_ms: u64,
     documents_generation: u64,
     #[cfg(target_arch = "wasm32")]
@@ -466,8 +466,8 @@ impl Running {
     fn new(
         platform: Rc<Host>,
         mut runtime: ClientRuntime<Host>,
-        core: RyeOsCore,
-        effects: Vec<ryeos_client_base::ui::RyeOsEffect>,
+        core: RyeosCore,
+        effects: Vec<ryeos_client_base::ui::RyeosEffect>,
     ) -> Running {
         runtime.submit(effects);
         runtime.after_mutation(&core);
@@ -484,7 +484,7 @@ impl Running {
         }
     }
 
-    pub fn core(&self) -> &RyeOsCore {
+    pub fn core(&self) -> &RyeosCore {
         &self.core
     }
 
@@ -567,7 +567,7 @@ impl Running {
         }
     }
 
-    pub fn dispatch(&mut self, event: RyeOsEvent) {
+    pub fn dispatch(&mut self, event: RyeosEvent) {
         let effects = self.core.dispatch(event);
         self.runtime.submit(effects);
         self.runtime.after_mutation(&self.core);
@@ -575,10 +575,10 @@ impl Running {
 
     /// Run a key through the core's keymap. False when the core leaves the
     /// key alone, so Rune may use it.
-    pub fn apply_key(&mut self, event: ryeos_client_base::ui::RyeOsKeyEvent) -> bool {
-        use ryeos_client_base::ui::{RyeOsKeyCommand, ryeos_key_command};
+    pub fn apply_key(&mut self, event: ryeos_client_base::ui::RyeosKeyEvent) -> bool {
+        use ryeos_client_base::ui::{RyeosKeyCommand, ryeos_key_command};
         let command = ryeos_key_command(event, self.core.key_context());
-        if matches!(command, RyeOsKeyCommand::Ignore | RyeOsKeyCommand::Quit) {
+        if matches!(command, RyeosKeyCommand::Ignore | RyeosKeyCommand::Quit) {
             return false;
         }
         let effects = self.core.apply_key_command(command);
@@ -618,7 +618,7 @@ impl Running {
                 .map(|routes| routes.queue.borrow_mut().drain(..).collect())
                 .unwrap_or_default();
             for route in routes {
-                self.dispatch(RyeOsEvent::RouteChanged { route });
+                self.dispatch(RyeosEvent::RouteChanged { route });
                 changed = true;
             }
         }
@@ -626,10 +626,10 @@ impl Running {
         if now_ms.saturating_sub(self.last_tick_ms) >= super::TICK.as_millis() as u64 {
             self.last_tick_ms = now_ms;
             let before = self.core.generation;
-            self.dispatch(RyeOsEvent::Tick { now_ms });
+            self.dispatch(RyeosEvent::Tick { now_ms });
             for message in self.runtime.take_layout_errors() {
                 self.core
-                    .notice(message, ryeos_client_base::ui::view_model::RyeOsTone::Warn);
+                    .notice(message, ryeos_client_base::ui::view_model::RyeosTone::Warn);
             }
             changed |= self.core.generation != before;
         }

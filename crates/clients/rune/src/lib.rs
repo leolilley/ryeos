@@ -24,10 +24,10 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use rune::{AppSpec, Cx, El, KeyEvent, TextEdit, Tx};
-use ryeos_client_base::ids::RyeOsViewInstanceKey;
-use ryeos_client_base::ui::model::RyeOsInputAddress;
-use ryeos_client_base::ui::view_model::{RyeOsInputVm, RyeOsLayoutNodeVm, RyeOsViewModel};
-use ryeos_client_base::ui::{RyeOsEvent, RyeOsUiEvent};
+use ryeos_client_base::ids::RyeosViewInstanceKey;
+use ryeos_client_base::ui::model::RyeosInputAddress;
+use ryeos_client_base::ui::view_model::{RyeosInputVm, RyeosLayoutNodeVm, RyeosViewModel};
+use ryeos_client_base::ui::{RyeosEvent, RyeosUiEvent};
 use ryeos_client_runtime::documents::DocumentOffer;
 
 pub use boot::Boot;
@@ -44,7 +44,7 @@ pub struct App {
     /// The view model of the core as it is now, built on first use after
     /// anything that can change the core, and shared by every reader until
     /// the next such change.
-    model: std::cell::RefCell<Option<std::rc::Rc<RyeOsViewModel>>>,
+    model: std::cell::RefCell<Option<std::rc::Rc<RyeosViewModel>>>,
     /// A fixture's finishing touch on each model it draws: counts, marks and
     /// flags the in-memory core has no producer for. Leaves the model alone
     /// outside fixtures.
@@ -52,7 +52,7 @@ pub struct App {
 }
 
 /// A change a fixture makes to each view model before it is drawn.
-pub type Dress = fn(&mut RyeOsViewModel);
+pub type Dress = fn(&mut RyeosViewModel);
 
 /// State only this renderer keeps: the text fields, and which tile's
 /// actions menu is open. None of it is presentation state.
@@ -113,7 +113,7 @@ impl Local {
     /// Forget an open menu or an unfinished rename whose subject the core no
     /// longer shows: a menu whose tile lost its actions, a view-set rename
     /// once that tab is not active, a Surface rename once it cannot be renamed.
-    fn drop_stale(&mut self, vm: &RyeOsViewModel) {
+    fn drop_stale(&mut self, vm: &RyeosViewModel) {
         if let Some(key) = &self.menu {
             let root = vm.view_set.as_ref().and_then(|set| set.root.as_ref());
             if root
@@ -132,7 +132,7 @@ impl Local {
                 .tabs
                 .iter()
                 .any(|tab| tab.active && tab.view_set_id == *id),
-            Some(RenameTarget::Surface(ryeos_client_base::ui::RyeOsUiIntent::RenameSurface {
+            Some(RenameTarget::Surface(ryeos_client_base::ui::RyeosUiIntent::RenameSurface {
                 surface_instance_id,
                 ..
             })) => vm.session.surfaces.iter().any(|surface| {
@@ -147,7 +147,7 @@ impl Local {
     }
 
     /// Match every mounted field's search buffer to the core's query.
-    fn sync_field_queries(&mut self, vm: &RyeOsViewModel) {
+    fn sync_field_queries(&mut self, vm: &RyeosViewModel) {
         let mut mounted = Vec::new();
         collect_fields(vm, &mut mounted);
         let keys: Vec<String> = mounted
@@ -172,7 +172,7 @@ impl Local {
 pub(crate) enum RenameTarget {
     ViewSet(ryeos_client_base::ids::ViewSetId),
     /// The Surface's projected rename intent; its title is replaced.
-    Surface(ryeos_client_base::ui::RyeOsUiIntent),
+    Surface(ryeos_client_base::ui::RyeosUiIntent),
 }
 
 pub(crate) struct Rename {
@@ -196,7 +196,7 @@ impl Edits {
 
     /// Match every mounted input's field to the core, dropping fields whose
     /// input is gone.
-    fn sync(&mut self, vm: &RyeOsViewModel) {
+    fn sync(&mut self, vm: &RyeosViewModel) {
         let mut mounted = Vec::new();
         collect_inputs(vm, &mut mounted);
         let keys: Vec<String> = mounted
@@ -228,8 +228,8 @@ impl Edits {
 
 /// The mounted view an event acts on; dialogs are not frames and focus
 /// nothing.
-fn addressed_instance(event: &RyeOsUiEvent) -> Option<&RyeOsViewInstanceKey> {
-    use RyeOsUiEvent as E;
+fn addressed_instance(event: &RyeosUiEvent) -> Option<&RyeosViewInstanceKey> {
+    use RyeosUiEvent as E;
     match event {
         E::SetFieldSelection { instance_key, .. }
         | E::MoveFieldSelection { instance_key, .. }
@@ -255,48 +255,48 @@ fn addressed_instance(event: &RyeOsUiEvent) -> Option<&RyeOsViewInstanceKey> {
 }
 
 /// The stable key of an input address.
-pub(crate) fn input_key(address: &RyeOsInputAddress) -> String {
+pub(crate) fn input_key(address: &RyeosInputAddress) -> String {
     serde_json::to_string(address).unwrap_or_default()
 }
 
-fn collect_inputs<'a>(vm: &'a RyeOsViewModel, out: &mut Vec<&'a RyeOsInputVm>) {
+fn collect_inputs<'a>(vm: &'a RyeosViewModel, out: &mut Vec<&'a RyeosInputVm>) {
     out.extend(vm.dialogs.iter().filter_map(|dialog| dialog.input.as_ref()));
     if let Some(root) = vm.view_set.as_ref().and_then(|set| set.root.as_ref()) {
         collect_tile_inputs(root, out);
     }
 }
 
-fn collect_tile_inputs<'a>(node: &'a RyeOsLayoutNodeVm, out: &mut Vec<&'a RyeOsInputVm>) {
+fn collect_tile_inputs<'a>(node: &'a RyeosLayoutNodeVm, out: &mut Vec<&'a RyeosInputVm>) {
     match node {
-        RyeOsLayoutNodeVm::Split { first, second, .. } => {
+        RyeosLayoutNodeVm::Split { first, second, .. } => {
             collect_tile_inputs(first, out);
             collect_tile_inputs(second, out);
         }
-        RyeOsLayoutNodeVm::Tile { input, .. } => out.extend(input.as_ref()),
+        RyeosLayoutNodeVm::Tile { input, .. } => out.extend(input.as_ref()),
     }
 }
 
 /// Every view the presentation mounts: dialogs and the tiles of the
 /// active view set, each with its instance key.
 fn mounted_views(
-    vm: &RyeOsViewModel,
+    vm: &RyeosViewModel,
 ) -> Vec<(
-    &ryeos_client_base::ids::RyeOsViewInstanceKey,
-    &ryeos_client_base::ui::view_model::RyeOsViewVm,
+    &ryeos_client_base::ids::RyeosViewInstanceKey,
+    &ryeos_client_base::ui::view_model::RyeosViewVm,
 )> {
     fn walk<'a>(
-        node: &'a RyeOsLayoutNodeVm,
+        node: &'a RyeosLayoutNodeVm,
         out: &mut Vec<(
-            &'a ryeos_client_base::ids::RyeOsViewInstanceKey,
-            &'a ryeos_client_base::ui::view_model::RyeOsViewVm,
+            &'a ryeos_client_base::ids::RyeosViewInstanceKey,
+            &'a ryeos_client_base::ui::view_model::RyeosViewVm,
         )>,
     ) {
         match node {
-            RyeOsLayoutNodeVm::Split { first, second, .. } => {
+            RyeosLayoutNodeVm::Split { first, second, .. } => {
                 walk(first, out);
                 walk(second, out);
             }
-            RyeOsLayoutNodeVm::Tile {
+            RyeosLayoutNodeVm::Tile {
                 instance_key, view, ..
             } => out.push((instance_key, view)),
         }
@@ -314,12 +314,12 @@ fn mounted_views(
 }
 
 fn collect_fields<'a>(
-    vm: &'a RyeOsViewModel,
-    out: &mut Vec<(&'a ryeos_client_base::ids::RyeOsViewInstanceKey, &'a str)>,
+    vm: &'a RyeosViewModel,
+    out: &mut Vec<(&'a ryeos_client_base::ids::RyeosViewInstanceKey, &'a str)>,
 ) {
-    use ryeos_client_base::ui::view_model::RyeOsViewVm;
+    use ryeos_client_base::ui::view_model::RyeosViewVm;
     for (key, view) in mounted_views(vm) {
-        if let RyeOsViewVm::Field { field } = view {
+        if let RyeosViewVm::Field { field } = view {
             out.push((key, field.search.query.as_str()));
         }
     }
@@ -327,22 +327,22 @@ fn collect_fields<'a>(
 
 /// The element keys of every selected row, entry and section header, as the
 /// views key them.
-fn selected_keys(vm: &RyeOsViewModel) -> std::collections::BTreeSet<String> {
-    use ryeos_client_base::ui::view_model::RyeOsViewVm;
+fn selected_keys(vm: &RyeosViewModel) -> std::collections::BTreeSet<String> {
+    use ryeos_client_base::ui::view_model::RyeosViewVm;
     let mut keys = std::collections::BTreeSet::new();
     for (instance, view) in mounted_views(vm) {
         match view {
-            RyeOsViewVm::Rows { rows, .. } => keys.extend(
+            RyeosViewVm::Rows { rows, .. } => keys.extend(
                 rows.iter()
                     .filter(|row| row.selected)
                     .map(|row| format!("item:{instance:?}:{}", row.id)),
             ),
-            RyeOsViewVm::Table { rows, .. } => keys.extend(
+            RyeosViewVm::Table { rows, .. } => keys.extend(
                 rows.iter()
                     .filter(|row| row.selected)
                     .map(|row| format!("item:{instance:?}:{}", row.id)),
             ),
-            RyeOsViewVm::Sections { sections, .. } => {
+            RyeosViewVm::Sections { sections, .. } => {
                 for section in sections {
                     if section.header_selected {
                         keys.insert(format!("section:{instance:?}:{}", section.id));
@@ -356,7 +356,7 @@ fn selected_keys(vm: &RyeOsViewModel) -> std::collections::BTreeSet<String> {
                     );
                 }
             }
-            RyeOsViewVm::Timeline {
+            RyeosViewVm::Timeline {
                 selected: Some(index),
                 entry_ids,
                 ..
@@ -406,7 +406,7 @@ enum Phase {
     Failed(String),
     /// A native drawing check over an in-memory core: no node, effects dropped.
     #[cfg(not(target_arch = "wasm32"))]
-    Fixture(Box<ryeos_client_base::ui::RyeOsCore>),
+    Fixture(Box<ryeos_client_base::ui::RyeosCore>),
 }
 
 impl App {
@@ -421,7 +421,7 @@ impl App {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    fn fixture(core: Result<ryeos_client_base::ui::RyeOsCore, String>, dress: Dress) -> App {
+    fn fixture(core: Result<ryeos_client_base::ui::RyeosCore, String>, dress: Dress) -> App {
         let mut app = App {
             boot: Boot::default(),
             phase: match core {
@@ -441,8 +441,8 @@ impl App {
     /// Apply `f` to the view a mounted instance shows in the current model.
     pub(crate) fn with_view<R>(
         &self,
-        instance: &ryeos_client_base::ids::RyeOsViewInstanceKey,
-        f: impl FnOnce(&ryeos_client_base::ui::view_model::RyeOsViewVm) -> R,
+        instance: &ryeos_client_base::ids::RyeosViewInstanceKey,
+        f: impl FnOnce(&ryeos_client_base::ui::view_model::RyeosViewVm) -> R,
     ) -> Option<R> {
         let vm = self.view_model()?;
         mounted_views(&vm)
@@ -452,7 +452,7 @@ impl App {
     }
 
     /// The view model being drawn, once there is a core.
-    pub fn view_model(&self) -> Option<std::rc::Rc<RyeOsViewModel>> {
+    pub fn view_model(&self) -> Option<std::rc::Rc<RyeosViewModel>> {
         if let Some(model) = &*self.model.borrow() {
             return Some(model.clone());
         }
@@ -469,7 +469,7 @@ impl App {
     }
 
     /// The core being drawn, once there is one.
-    fn core(&self) -> Option<&ryeos_client_base::ui::RyeOsCore> {
+    fn core(&self) -> Option<&ryeos_client_base::ui::RyeosCore> {
         match &self.phase {
             Phase::Running(running) => Some(running.core()),
             #[cfg(not(target_arch = "wasm32"))]
@@ -499,7 +499,7 @@ impl App {
     }
 
     /// Fold a core event and hand its effects to the runtime.
-    pub(crate) fn dispatch(&mut self, event: RyeOsEvent) {
+    pub(crate) fn dispatch(&mut self, event: RyeosEvent) {
         match &mut self.phase {
             Phase::Running(running) => running.dispatch(event),
             #[cfg(not(target_arch = "wasm32"))]
@@ -525,22 +525,22 @@ impl App {
 
     /// A command asked for a rename: open the field on the name it names, and
     /// tell the core the request is taken.
-    fn take_rename_request(&mut self, request: ryeos_client_base::ui::view_model::RyeOsRenameVm) {
-        use ryeos_client_base::ui::{RyeOsRenameTarget, RyeOsUiIntent};
+    fn take_rename_request(&mut self, request: ryeos_client_base::ui::view_model::RyeosRenameVm) {
+        use ryeos_client_base::ui::{RyeosRenameTarget, RyeosUiIntent};
         let target = match request.target {
-            RyeOsRenameTarget::ViewSet { view_set_id } => RenameTarget::ViewSet(view_set_id),
-            RyeOsRenameTarget::Surface {
+            RyeosRenameTarget::ViewSet { view_set_id } => RenameTarget::ViewSet(view_set_id),
+            RyeosRenameTarget::Surface {
                 surface_instance_id,
                 binding,
-            } => RenameTarget::Surface(RyeOsUiIntent::RenameSurface {
+            } => RenameTarget::Surface(RyeosUiIntent::RenameSurface {
                 surface_instance_id,
                 binding,
                 title: request.title.clone(),
             }),
         };
         self.begin_rename(target, &request.title);
-        self.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::ResolveRename { title: None },
+        self.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::ResolveRename { title: None },
         });
     }
 
@@ -568,9 +568,9 @@ impl App {
         else {
             return false;
         };
-        self.ui(RyeOsUiEvent::InputAt {
+        self.ui(RyeosUiEvent::InputAt {
             address,
-            action: ryeos_client_base::ui::event::RyeOsInputAction::Focus,
+            action: ryeos_client_base::ui::event::RyeosInputAction::Focus,
         });
         true
     }
@@ -595,25 +595,25 @@ impl App {
     /// Send a UI event. An event addressed to a mounted view first focuses its
     /// tile, as a pointer press anywhere inside a frame does in the
     /// browser shell; Rune does not pass a press on a child to its frame.
-    pub(crate) fn ui(&mut self, event: RyeOsUiEvent) {
+    pub(crate) fn ui(&mut self, event: RyeosUiEvent) {
         if let Some(focus) = addressed_instance(&event).and_then(|key| self.focus_for(key)) {
-            self.dispatch(RyeOsEvent::Ui { event: focus });
+            self.dispatch(RyeosEvent::Ui { event: focus });
         }
-        self.dispatch(RyeOsEvent::Ui { event });
+        self.dispatch(RyeosEvent::Ui { event });
     }
 
     /// The event that focuses `instance`'s tile, when it is not focused.
-    fn focus_for(&self, instance: &RyeOsViewInstanceKey) -> Option<RyeOsUiEvent> {
+    fn focus_for(&self, instance: &RyeosViewInstanceKey) -> Option<RyeosUiEvent> {
         let vm = self.view_model()?;
         fn tile(
-            node: &RyeOsLayoutNodeVm,
-            instance: &RyeOsViewInstanceKey,
+            node: &RyeosLayoutNodeVm,
+            instance: &RyeosViewInstanceKey,
         ) -> Option<(String, bool)> {
             match node {
-                RyeOsLayoutNodeVm::Split { first, second, .. } => {
+                RyeosLayoutNodeVm::Split { first, second, .. } => {
                     tile(first, instance).or_else(|| tile(second, instance))
                 }
-                RyeOsLayoutNodeVm::Tile {
+                RyeosLayoutNodeVm::Tile {
                     instance_key,
                     tile_id,
                     focused,
@@ -623,7 +623,7 @@ impl App {
         }
         let root = vm.view_set.as_ref()?.root.as_ref()?;
         let (tile_id, focused) = tile(root, instance)?;
-        (!focused).then_some(RyeOsUiEvent::FocusChanged {
+        (!focused).then_some(RyeosUiEvent::FocusChanged {
             target: Some(tile_id),
         })
     }
@@ -671,23 +671,23 @@ impl App {
         if title.is_empty() {
             return;
         }
-        use ryeos_client_base::ui::RyeOsUiIntent;
+        use ryeos_client_base::ui::RyeosUiIntent;
         let intent = match rename.target {
             RenameTarget::ViewSet(view_set_id) => {
-                RyeOsUiIntent::RenameViewSet { view_set_id, title }
+                RyeosUiIntent::RenameViewSet { view_set_id, title }
             }
-            RenameTarget::Surface(RyeOsUiIntent::RenameSurface {
+            RenameTarget::Surface(RyeosUiIntent::RenameSurface {
                 surface_instance_id,
                 binding,
                 ..
-            }) => RyeOsUiIntent::RenameSurface {
+            }) => RyeosUiIntent::RenameSurface {
                 surface_instance_id,
                 binding,
                 title,
             },
             RenameTarget::Surface(_) => return,
         };
-        self.ui(RyeOsUiEvent::Activate { intent });
+        self.ui(RyeosUiEvent::Activate { intent });
     }
 
     pub(crate) fn field_query_mut(&mut self, key: &str) -> &mut TextEdit {
@@ -746,7 +746,7 @@ impl App {
                 core.runtime.viewport.device_pixel_ratio
             },
         };
-        self.dispatch(RyeOsEvent::Resize { viewport });
+        self.dispatch(RyeosEvent::Resize { viewport });
     }
 
     pub(crate) fn set_split_extent(&mut self, key: String, extent: f32) {
@@ -921,9 +921,9 @@ impl App {
             Phase::Running(running) => running.apply_key(event),
             #[cfg(not(target_arch = "wasm32"))]
             Phase::Fixture(core) => {
-                use ryeos_client_base::ui::{RyeOsKeyCommand, ryeos_key_command};
+                use ryeos_client_base::ui::{RyeosKeyCommand, ryeos_key_command};
                 let command = ryeos_key_command(event, core.key_context());
-                if matches!(command, RyeOsKeyCommand::Ignore | RyeOsKeyCommand::Quit) {
+                if matches!(command, RyeosKeyCommand::Ignore | RyeosKeyCommand::Quit) {
                     return false;
                 }
                 core.apply_key_command(command);
@@ -969,7 +969,7 @@ pub fn spec(fonts: &'static [&'static [u8]]) -> AppSpec<App> {
 /// `fonts` adds font files: native Rune bundles Inter but not the data face.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn start_fixture(
-    core: Result<ryeos_client_base::ui::RyeOsCore, String>,
+    core: Result<ryeos_client_base::ui::RyeosCore, String>,
     dress: Dress,
     fonts: &'static [&'static [u8]],
 ) {
@@ -982,7 +982,7 @@ pub fn start_fixture(
 /// the system has for the data face.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn fixture_runtime(
-    core: Result<ryeos_client_base::ui::RyeOsCore, String>,
+    core: Result<ryeos_client_base::ui::RyeosCore, String>,
     dress: Dress,
     size: (f32, f32),
 ) -> rune::Runtime<App> {
@@ -992,7 +992,7 @@ pub fn fixture_runtime(
 
 #[cfg(not(target_arch = "wasm32"))]
 fn fixture_app(
-    core: Result<ryeos_client_base::ui::RyeOsCore, String>,
+    core: Result<ryeos_client_base::ui::RyeosCore, String>,
     dress: Dress,
     fonts: &'static [&'static [u8]],
     families: (&'static str, &'static str),

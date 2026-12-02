@@ -147,7 +147,7 @@ must not start workers, allocate compute or imply accepted evaluation.
 
 Canonical source owners:
 
-- `RyeOsCore.presentation` owns one `PresentationComposition`. It contains
+- `RyeosCore.presentation` owns one `PresentationComposition`. It contains
   shared mounts and independent `SurfaceComposition` instances; each Surface
   owns its ordered view sets and selected tab. Do not duplicate that mutable
   layout in another vector or browser store.

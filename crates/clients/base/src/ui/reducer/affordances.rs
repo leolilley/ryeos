@@ -1,9 +1,9 @@
-use super::effect::{RyeOsEffect, RyeOsEffectKind};
-use super::model::RyeOsCore;
+use super::effect::{RyeosEffect, RyeosEffectKind};
+use super::model::RyeosCore;
 use crate::view_set::ViewSpec;
 
-impl RyeOsCore {
-    pub(crate) fn effects_for_focused_feeds(&mut self) -> Vec<RyeOsEffect> {
+impl RyeosCore {
+    pub(crate) fn effects_for_focused_feeds(&mut self) -> Vec<RyeosEffect> {
         let Some((key, view_ref)) = self.focused_input_instance() else {
             return Vec::new();
         };
@@ -35,11 +35,11 @@ impl RyeOsCore {
     /// tokens through the one daemon path.
     pub(crate) fn invoke_affordance(
         &mut self,
-        instance_key: &crate::ids::RyeOsViewInstanceKey,
+        instance_key: &crate::ids::RyeosViewInstanceKey,
         view_ref: &str,
         affordance_id: &str,
         record: &serde_json::Value,
-    ) -> Vec<RyeOsEffect> {
+    ) -> Vec<RyeosEffect> {
         if self.move_freeze_restricts_instance(instance_key) {
             return Vec::new();
         }
@@ -58,7 +58,7 @@ impl RyeOsCore {
         if self.instance_has_unresolved_required_subject(instance_key) {
             self.notice(
                 "This view requires a subject before it can act.",
-                super::view_model::RyeOsTone::Warn,
+                super::view_model::RyeosTone::Warn,
             );
             return Vec::new();
         }
@@ -226,7 +226,7 @@ impl RyeOsCore {
                         particular_selection,
                     );
                 }
-                vec![self.emit(RyeOsEffectKind::InvokeBinding {
+                vec![self.emit(RyeosEffectKind::InvokeBinding {
                     request,
                     request_bounds,
                     intent: super::effect::InvokeIntent::Service,
@@ -251,20 +251,20 @@ impl RyeOsCore {
         merge: Option<serde_json::Value>,
         open_view: Option<String>,
         drill: bool,
-    ) -> Vec<RyeOsEffect> {
+    ) -> Vec<RyeosEffect> {
         let origin = self.focused_view_instance_key();
         self.apply_ui_affordance_from(origin.as_ref(), facet, value, merge, open_view, drill)
     }
 
     pub(crate) fn apply_ui_affordance_from(
         &mut self,
-        origin: Option<&crate::ids::RyeOsViewInstanceKey>,
+        origin: Option<&crate::ids::RyeosViewInstanceKey>,
         facet: String,
         value: Option<serde_json::Value>,
         merge: Option<serde_json::Value>,
         open_view: Option<String>,
         drill: bool,
-    ) -> Vec<RyeOsEffect> {
+    ) -> Vec<RyeosEffect> {
         if origin.is_some_and(|instance| self.move_freeze_restricts_instance(instance)) {
             return Vec::new();
         }
@@ -455,7 +455,7 @@ impl RyeOsCore {
         if open_view.is_some() && opening_binding.is_none() {
             self.notice(
                 "The originating view's admitted binding is unavailable.",
-                super::view_model::RyeOsTone::Warn,
+                super::view_model::RyeosTone::Warn,
             );
             return Vec::new();
         }
@@ -471,13 +471,13 @@ impl RyeOsCore {
                         .map(|set| set.id)
                 }
                 Some(crate::ui::attachment::SelectionAttachment::Pinned { .. }) => {
-                    self.notice("This view's selection is pinned. Follow a view set before changing its selection.", super::view_model::RyeOsTone::Warn);
+                    self.notice("This view's selection is pinned. Follow a view set before changing its selection.", super::view_model::RyeosTone::Warn);
                     return Vec::new();
                 }
                 Some(crate::ui::attachment::SelectionAttachment::RequiredSubject { .. }) => {
                     self.notice(
                         "This view requires a subject before its selection can change.",
-                        super::view_model::RyeOsTone::Warn,
+                        super::view_model::RyeosTone::Warn,
                     );
                     return Vec::new();
                 }
@@ -497,7 +497,7 @@ impl RyeOsCore {
         if route_subject && route_instance.is_none() {
             self.notice(
                 "The route destination is not mounted.",
-                super::view_model::RyeOsTone::Warn,
+                super::view_model::RyeosTone::Warn,
             );
             return effects;
         }
@@ -621,7 +621,7 @@ impl RyeOsCore {
     /// Facet write arrived: refetch every bound tile or open dialog whose binding
     /// declares `refresh.on_facet: <key>` or whose source params
     /// reference the facet explicitly.
-    pub fn effects_for_facet(&mut self, facet: &str) -> Vec<RyeOsEffect> {
+    pub fn effects_for_facet(&mut self, facet: &str) -> Vec<RyeosEffect> {
         let selection = facet == super::seat::KEY_SELECTION || facet.starts_with("selection.");
         if selection {
             let Some(owner) = self.active_view_set().map(|set| set.id) else {
@@ -636,7 +636,7 @@ impl RyeOsCore {
         &mut self,
         facet: &str,
         view_set_id: crate::ids::ViewSetId,
-    ) -> Vec<RyeOsEffect> {
+    ) -> Vec<RyeosEffect> {
         if self.view_set(view_set_id).is_none() {
             return Vec::new();
         }
@@ -647,7 +647,7 @@ impl RyeOsCore {
         &mut self,
         facet: &str,
         owner: Option<crate::ids::ViewSetId>,
-    ) -> Vec<RyeOsEffect> {
+    ) -> Vec<RyeosEffect> {
         let subscribed_channels = |binding: &super::content::ViewBinding| {
             let cursor_scope_depends_on_facet = binding.field_state.as_ref().is_some_and(|state| {
                 state.cursor_scope.subject.iter().any(|subject| {
@@ -731,8 +731,8 @@ impl RyeOsCore {
     /// sibling views.
     pub(crate) fn effects_for_view_instance(
         &mut self,
-        instance: &crate::ids::RyeOsViewInstanceKey,
-    ) -> Vec<RyeOsEffect> {
+        instance: &crate::ids::RyeosViewInstanceKey,
+    ) -> Vec<RyeosEffect> {
         let target = self
             .presentation
             .as_ref()
@@ -780,7 +780,7 @@ mod tests {
     use crate::ui::reducer::test_support::core as test_support_core;
     use crate::ui::reducer::test_support::*;
 
-    fn transcript_lens_core() -> RyeOsCore {
+    fn transcript_lens_core() -> RyeosCore {
         let mut core = test_support_core(session_with_surface(
             serde_json::json!({"name":"transcript-lens","tiling":{"mode":"single_lens"},"tiles":["view:ryeos/thread/transcript"],"views":{"view:ryeos/thread/transcript":{"widget":"timeline","input":{"id":"line","submit":"route"},"sources":{"default":{"ref":"service:events/chain_replay","params":{"chain_root_id":"@facet:input.route.chain_root"},"collection":"events"}}}}}),
         ));
@@ -788,7 +788,7 @@ mod tests {
         settle_pending_prefix(&mut core, &producer);
         core
     }
-    fn authored_affordance_core(views: &[(&str, serde_json::Value)]) -> RyeOsCore {
+    fn authored_affordance_core(views: &[(&str, serde_json::Value)]) -> RyeosCore {
         let declared = views
             .iter()
             .map(|(reference, value)| (reference.to_string(), value.clone()))
@@ -804,7 +804,7 @@ mod tests {
         settle_pending_prefix(&mut core, &producer);
         core
     }
-    fn settle_lens(core: &mut RyeOsCore) -> Vec<RyeOsEffect> {
+    fn settle_lens(core: &mut RyeosCore) -> Vec<RyeosEffect> {
         let producer = core
             .presentation_operations
             .producer
@@ -812,14 +812,14 @@ mod tests {
             .expect("lens fixture claimed");
         settle_pending_prefix(core, &producer)
     }
-    fn lens_depth(core: &RyeOsCore) -> usize {
+    fn lens_depth(core: &RyeosCore) -> usize {
         core.focused_view_instance_key()
             .and_then(|key| core.retained_lens_frames.get(&key))
             .map_or(0, Vec::len)
     }
 
-    fn source_request(effect: &RyeOsEffect) -> Option<(&str, &str, &str, &serde_json::Value)> {
-        let RyeOsEffectKind::FetchSource {
+    fn source_request(effect: &RyeosEffect) -> Option<(&str, &str, &str, &serde_json::Value)> {
+        let RyeosEffectKind::FetchSource {
             tile_id, request, ..
         } = &effect.kind
         else {
@@ -849,9 +849,9 @@ mod tests {
     /// that same boundary instead of borrowing whichever fixture tile happens
     /// to be focused.
     fn mount_affordance_view(
-        core: &mut RyeOsCore,
+        core: &mut RyeosCore,
         view_ref: &str,
-    ) -> crate::ids::RyeOsViewInstanceKey {
+    ) -> crate::ids::RyeosViewInstanceKey {
         if let Some(instance_key) = core
             .active_view_set()
             .unwrap()
@@ -960,10 +960,10 @@ mod tests {
     }
 
     fn cross_set_follower_fixture() -> (
-        RyeOsCore,
+        RyeosCore,
         crate::ids::ViewSetId,
         crate::ids::ViewSetId,
-        crate::ids::RyeOsViewInstanceKey,
+        crate::ids::RyeosViewInstanceKey,
         String,
     ) {
         let mut session = session_with_surface(serde_json::json!({
@@ -1001,7 +1001,7 @@ mod tests {
             .instance_key
             .clone();
         let source_key =
-            crate::ui::source_key::RyeOsSourceInstanceKey::named(follower.clone(), "default")
+            crate::ui::source_key::RyeosSourceInstanceKey::named(follower.clone(), "default")
                 .encode();
         core.prepare_subject_operation(
             follower.clone(),
@@ -1379,12 +1379,12 @@ mod tests {
 
         let inspector = mount_affordance_view(&mut core, "view:test/inspector");
         let source_key =
-            crate::ui::source_key::RyeOsSourceInstanceKey::named(inspector, "default").encode();
+            crate::ui::source_key::RyeosSourceInstanceKey::named(inspector, "default").encode();
 
         let source_instance = mount_affordance_view(&mut core, "view:test/list");
-        let effects = core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::Activate {
-                intent: RyeOsUiIntent::InvokeAffordance {
+        let effects = core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::Activate {
+                intent: RyeosUiIntent::InvokeAffordance {
                     instance_key: source_instance,
                     view_ref: "view:test/list".to_string(),
                     affordance_id: "select-item".to_string(),
@@ -1425,11 +1425,11 @@ mod tests {
         )]);
         let timeline = mount_affordance_view(&mut core, "view:test/timeline");
         let source_key =
-            crate::ui::source_key::RyeOsSourceInstanceKey::named(timeline.clone(), "default")
+            crate::ui::source_key::RyeosSourceInstanceKey::named(timeline.clone(), "default")
                 .encode();
-        let effects = core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::Activate {
-                intent: RyeOsUiIntent::InvokeAffordance {
+        let effects = core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::Activate {
+                intent: RyeosUiIntent::InvokeAffordance {
                     instance_key: timeline,
                     view_ref: "view:test/timeline".to_string(),
                     affordance_id: "older".to_string(),
@@ -1444,7 +1444,7 @@ mod tests {
         ));
     }
 
-    fn dock_key_core() -> (RyeOsCore, crate::ids::RyeOsViewInstanceKey) {
+    fn dock_key_core() -> (RyeosCore, crate::ids::RyeosViewInstanceKey) {
         let answer = |id: &str, label: &str, decision: &str| {
             serde_json::json!({
                 "id": id, "label": label,
@@ -1488,7 +1488,7 @@ mod tests {
             })
         };
         let source_key =
-            crate::ui::source_key::RyeOsSourceInstanceKey::named(timeline.clone(), "default")
+            crate::ui::source_key::RyeosSourceInstanceKey::named(timeline.clone(), "default")
                 .encode();
         core.data.sources.insert(
             source_key,
@@ -1497,10 +1497,10 @@ mod tests {
         (core, timeline)
     }
 
-    fn press_dock_key(core: &mut RyeOsCore, ch: char) -> Vec<RyeOsEffect> {
-        let event = crate::ui::RyeOsKeyEvent {
-            key: crate::ui::RyeOsKey::Char(ch),
-            modifiers: crate::ui::RyeOsKeyModifiers::default(),
+    fn press_dock_key(core: &mut RyeosCore, ch: char) -> Vec<RyeosEffect> {
+        let event = crate::ui::RyeosKeyEvent {
+            key: crate::ui::RyeosKey::Char(ch),
+            modifiers: crate::ui::RyeosKeyModifiers::default(),
         };
         let command = crate::ui::ryeos_key_command(event, core.key_context());
         core.apply_key_command(command)
@@ -1509,13 +1509,13 @@ mod tests {
     #[test]
     fn dock_keys_answer_the_first_pending_ask_only() {
         let (mut core, timeline) = dock_key_core();
-        let Some(crate::ui::view_model::RyeOsViewVm::Timeline { dock, .. }) =
+        let Some(crate::ui::view_model::RyeosViewVm::Timeline { dock, .. }) =
             crate::ui::view_model::view_vm_for_instance(&core, &timeline)
         else {
             panic!("expected a timeline");
         };
         assert_eq!(dock.len(), 2);
-        let keys = |ask: &crate::ui::timeline::RyeOsTimelineDockVm| {
+        let keys = |ask: &crate::ui::timeline::RyeosTimelineDockVm| {
             ask.actions
                 .iter()
                 .map(|action| action.key.clone())
@@ -1538,7 +1538,7 @@ mod tests {
     fn dock_keys_do_nothing_without_a_pending_ask() {
         let (mut core, timeline) = dock_key_core();
         let source_key =
-            crate::ui::source_key::RyeOsSourceInstanceKey::named(timeline, "default").encode();
+            crate::ui::source_key::RyeosSourceInstanceKey::named(timeline, "default").encode();
         core.data.sources.insert(
             source_key,
             serde_json::json!({"chain_root_id": "R-1", "items": []}),
@@ -1571,9 +1571,9 @@ mod tests {
         settle_lens(&mut core);
         let active_view_set_id = core.active_view_set().unwrap().id;
 
-        let effects = core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::Activate {
-                intent: RyeOsUiIntent::InvokeAffordance {
+        let effects = core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::Activate {
+                intent: RyeosUiIntent::InvokeAffordance {
                     instance_key: origin,
                     view_ref: "view:test/list".to_string(),
                     affordance_id: "select-item".to_string(),
@@ -1629,9 +1629,9 @@ mod tests {
         ]);
 
         let source_instance = mount_affordance_view(&mut core, "view:ryeos/threads/list");
-        let effects = core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::Activate {
-                intent: RyeOsUiIntent::InvokeAffordance {
+        let effects = core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::Activate {
+                intent: RyeosUiIntent::InvokeAffordance {
                     instance_key: source_instance,
                     view_ref: "view:ryeos/threads/list".to_string(),
                     affordance_id: "watch".to_string(),
@@ -1690,9 +1690,9 @@ mod tests {
         )]);
 
         let source_instance = mount_affordance_view(&mut core, "view:ryeos/threads/list");
-        let effects = core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::Activate {
-                intent: RyeOsUiIntent::InvokeAffordance {
+        let effects = core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::Activate {
+                intent: RyeosUiIntent::InvokeAffordance {
                     instance_key: source_instance,
                     view_ref: "view:ryeos/threads/list".to_string(),
                     affordance_id: "cancel".to_string(),
@@ -1703,7 +1703,7 @@ mod tests {
 
         assert!(
             matches!(effects.first().map(|e| &e.kind),
-                Some(RyeOsEffectKind::InvokeBinding {
+                Some(RyeosEffectKind::InvokeBinding {
                     request: crate::ui::binding::UiBindingRequest {
                         coordinate: crate::ui::binding::UiBindingCoordinate::Affordance { view_ref, affordance_id },
                         payload: crate::ui::binding::UiBindingPayload::Selection { record },
@@ -1740,9 +1740,9 @@ mod tests {
         )]);
 
         let source_instance = mount_affordance_view(&mut core, "view:test/projects");
-        let effects = core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::Activate {
-                intent: RyeOsUiIntent::InvokeAffordance {
+        let effects = core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::Activate {
+                intent: RyeosUiIntent::InvokeAffordance {
                     instance_key: source_instance,
                     view_ref: "view:test/projects".to_string(),
                     affordance_id: "open".to_string(),
@@ -1753,8 +1753,8 @@ mod tests {
 
         assert!(matches!(
             effects.as_slice(),
-            [RyeOsEffect {
-                kind: RyeOsEffectKind::InvokeBinding {
+            [RyeosEffect {
+                kind: RyeosEffectKind::InvokeBinding {
                     request: crate::ui::binding::UiBindingRequest {
                         coordinate: crate::ui::binding::UiBindingCoordinate::Affordance { view_ref, affordance_id },
                         payload: crate::ui::binding::UiBindingPayload::Selection { record },
@@ -1847,9 +1847,9 @@ mod tests {
         mount_affordance_view(&mut core, "view:ryeos/runs/comparison");
 
         let source_instance = mount_affordance_view(&mut core, "view:ryeos/threads/history");
-        let left_effects = core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::Activate {
-                intent: RyeOsUiIntent::InvokeAffordance {
+        let left_effects = core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::Activate {
+                intent: RyeosUiIntent::InvokeAffordance {
                     instance_key: source_instance.clone(),
                     view_ref: "view:ryeos/threads/history".to_string(),
                     affordance_id: "compare-left".to_string(),
@@ -1870,9 +1870,9 @@ mod tests {
             "a missing right operand must suppress comparison fetch"
         );
 
-        let right_effects = core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::Activate {
-                intent: RyeOsUiIntent::InvokeAffordance {
+        let right_effects = core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::Activate {
+                intent: RyeosUiIntent::InvokeAffordance {
                     instance_key: source_instance.clone(),
                     view_ref: "view:ryeos/threads/history".to_string(),
                     affordance_id: "compare-right".to_string(),
@@ -2019,8 +2019,8 @@ mod tests {
 
         // Return: PopLens restores chain_root A and refetches that braid.
         assert!(
-            core.dispatch(RyeOsEvent::Ui {
-                event: RyeOsUiEvent::PopLens,
+            core.dispatch(RyeosEvent::Ui {
+                event: RyeosUiEvent::PopLens,
             })
             .is_empty()
         );
@@ -2046,8 +2046,8 @@ mod tests {
     fn pop_lens_at_top_of_tree_is_a_noop() {
         // No return frame → PopLens does nothing (no panic, no effects).
         let mut core = transcript_lens_core();
-        let effects = core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::PopLens,
+        let effects = core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::PopLens,
         });
         assert_eq!(lens_depth(&core), 0);
         assert!(effects.is_empty());
@@ -2066,9 +2066,9 @@ mod tests {
 
         // Step into child C (a fresh root: both coords = C).
         assert!(
-            core.dispatch(RyeOsEvent::Ui {
-                event: RyeOsUiEvent::Activate {
-                    intent: RyeOsUiIntent::DrillThread {
+            core.dispatch(RyeosEvent::Ui {
+                event: RyeosUiEvent::Activate {
+                    intent: RyeosUiIntent::DrillThread {
                         thread_id: "C".to_string(),
                         chain_root_id: "C".to_string(),
                         label: Some("study".to_string()),
@@ -2102,8 +2102,8 @@ mod tests {
         );
 
         // Return to the parent braid.
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::PopLens,
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::PopLens,
         });
         settle_lens(&mut core);
         assert_eq!(lens_depth(&core), 0);
@@ -2146,9 +2146,9 @@ mod tests {
         )]);
 
         let source_instance = mount_affordance_view(&mut core, "view:test/threads");
-        let effects = core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::Activate {
-                intent: RyeOsUiIntent::InvokeAffordance {
+        let effects = core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::Activate {
+                intent: RyeosUiIntent::InvokeAffordance {
                     instance_key: source_instance,
                     view_ref: "view:test/threads".to_string(),
                     affordance_id: "cancel".to_string(),
@@ -2159,7 +2159,7 @@ mod tests {
 
         assert!(matches!(
             effects.first().map(|effect| &effect.kind),
-            Some(RyeOsEffectKind::InvokeBinding {
+            Some(RyeosEffectKind::InvokeBinding {
                 request: crate::ui::binding::UiBindingRequest {
                     coordinate: crate::ui::binding::UiBindingCoordinate::Affordance { view_ref, affordance_id },
                     payload: crate::ui::binding::UiBindingPayload::Selection { record },
@@ -2199,9 +2199,9 @@ mod tests {
         );
 
         let source_instance = mount_affordance_view(&mut core, "view:test/threads");
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::Activate {
-                intent: RyeOsUiIntent::InvokeAffordance {
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::Activate {
+                intent: RyeosUiIntent::InvokeAffordance {
                     instance_key: source_instance,
                     view_ref: "view:test/threads".to_string(),
                     affordance_id: "aim-input".to_string(),
@@ -2237,9 +2237,9 @@ mod tests {
         set_focused_route_value(&mut core, serde_json::json!({"thread":"T-composer"}));
         settle_lens(&mut core);
         let source_instance = core.focused_view_instance_key().unwrap();
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::Activate {
-                intent: RyeOsUiIntent::InvokeAffordance {
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::Activate {
+                intent: RyeosUiIntent::InvokeAffordance {
                     instance_key: source_instance,
                     view_ref: "view:test/work".to_string(),
                     affordance_id: "inspect".to_string(),
@@ -2277,7 +2277,7 @@ mod tests {
             }),
         );
         core.data.sources.insert(
-            crate::ui::source_key::RyeOsSourceInstanceKey::named(
+            crate::ui::source_key::RyeosSourceInstanceKey::named(
                 core.presentation.as_ref().unwrap().dialogs()["launcher"]
                     .view()
                     .instance_key()
@@ -2299,7 +2299,7 @@ mod tests {
         let dialog = vm.dialogs.into_iter().next().expect("open dialog");
         assert!(dialog.input.is_none(), "a rows view declares no input");
         match dialog.view {
-            crate::ui::view_model::RyeOsViewVm::Rows { rows, .. } => {
+            crate::ui::view_model::RyeosViewVm::Rows { rows, .. } => {
                 assert_eq!(rows.len(), 1);
                 assert_eq!(rows[0].primary, "T-running");
                 assert_eq!(rows[0].meta.as_deref(), Some("directive:demo/chat"));
@@ -2404,7 +2404,7 @@ mod tests {
             .instance_key()
             .clone();
         core.data.sources.insert(
-            crate::ui::source_key::RyeOsSourceInstanceKey::named(instance_key.clone(), "threads")
+            crate::ui::source_key::RyeosSourceInstanceKey::named(instance_key.clone(), "threads")
                 .encode(),
             serde_json::json!({ "schema": "ryeos.read.threads.list/v1", "coverage": { "state": "observed", "reason": "projection_locator_not_exhaustive" }, "rows": [
                 { "thread_id": "T-ab", "status": "running" },
@@ -2412,14 +2412,14 @@ mod tests {
             ]}),
         );
         core.data.sources.insert(
-            crate::ui::source_key::RyeOsSourceInstanceKey::named(instance_key, "bundles").encode(),
+            crate::ui::source_key::RyeosSourceInstanceKey::named(instance_key, "bundles").encode(),
             serde_json::json!({ "rows": [ { "name": "ryeos", "version": "v1.0.0" } ]}),
         );
 
         let vm = build_view_model(&core);
         let dialog = vm.dialogs.into_iter().next().expect("open dialog");
         match dialog.view {
-            crate::ui::view_model::RyeOsViewVm::Sections { sections, .. } => {
+            crate::ui::view_model::RyeosViewVm::Sections { sections, .. } => {
                 assert_eq!(sections.len(), 2);
                 assert_eq!(sections[0].title, "Threads");
                 assert_eq!(sections[0].count, 2);
@@ -2465,7 +2465,7 @@ mod tests {
         // placeholder: the surface is up, the data just hasn't arrived.
         let vm = build_view_model(&core);
         match vm.dialogs.into_iter().next().expect("open dialog").view {
-            crate::ui::view_model::RyeOsViewVm::Sections { sections, .. } => {
+            crate::ui::view_model::RyeosViewVm::Sections { sections, .. } => {
                 assert_eq!(sections.len(), 1);
                 assert_eq!(sections[0].count, 0);
                 assert!(sections[0].rows.is_empty());

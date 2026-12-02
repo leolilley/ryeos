@@ -11,15 +11,15 @@ use ryeos_client_base::layout_table::LAYOUT;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use rune::{Color, El, Key, KeyEvent, LineCap, Shape, canvas, col, el, row, text, text_input};
-use ryeos_client_base::ids::RyeOsViewInstanceKey;
+use ryeos_client_base::ids::RyeosViewInstanceKey;
 use ryeos_client_base::ui::event::FieldStepDirection;
 use ryeos_client_base::ui::field::{
-    FieldEmphasis, FieldFill, FieldShape, FieldStroke, RyeOsArtifactPreviewVm, RyeOsFieldEntityVm,
-    RyeOsFieldExpansionVm, RyeOsFieldRelationVm, RyeOsFieldVm, RyeOsIndexedGridVm,
-    RyeOsSourcePhase,
+    FieldEmphasis, FieldFill, FieldShape, FieldStroke, RyeosArtifactPreviewVm, RyeosFieldEntityVm,
+    RyeosFieldExpansionVm, RyeosFieldRelationVm, RyeosFieldVm, RyeosIndexedGridVm,
+    RyeosSourcePhase,
 };
-use ryeos_client_base::ui::view_model::RyeOsTone;
-use ryeos_client_base::ui::{RyeOsUiEvent, RyeOsUiIntent};
+use ryeos_client_base::ui::view_model::RyeosTone;
+use ryeos_client_base::ui::{RyeosUiEvent, RyeosUiIntent};
 use ryeos_client_base::view_set::{FieldCursorState, FieldEventRefState};
 
 use crate::theme::{self, Palette};
@@ -34,7 +34,7 @@ const GROUP_HEADER_HEIGHT: f32 = LAYOUT.px.field.group_header_height;
 
 /// One placed entity, centred on `x`, `y`.
 struct Node<'a> {
-    entity: &'a RyeOsFieldEntityVm,
+    entity: &'a RyeosFieldEntityVm,
     x: f32,
     y: f32,
     width: f32,
@@ -55,7 +55,7 @@ struct GroupBox<'a> {
 
 struct Layout<'a> {
     nodes: Vec<Node<'a>>,
-    edges: Vec<(&'a RyeOsFieldRelationVm, Vec<[f32; 2]>)>,
+    edges: Vec<(&'a RyeosFieldRelationVm, Vec<[f32; 2]>)>,
     groups: Vec<GroupBox<'a>>,
     width: f32,
     height: f32,
@@ -63,7 +63,7 @@ struct Layout<'a> {
 
 /// Entities a hidden layer or a collapsed group removes, unless selected:
 /// selection reveals, so a search match is always reachable.
-fn visible(field: &RyeOsFieldVm) -> Vec<&RyeOsFieldEntityVm> {
+fn visible(field: &RyeosFieldVm) -> Vec<&RyeosFieldEntityVm> {
     let hidden: BTreeSet<&str> = field
         .layers
         .iter()
@@ -101,7 +101,7 @@ fn visible(field: &RyeOsFieldVm) -> Vec<&RyeOsFieldEntityVm> {
 
 /// Tarjan's components over the visible graph, visiting ids and targets in
 /// sorted order so the result is deterministic.
-fn components(ids: &[&str], relations: &[&RyeOsFieldRelationVm]) -> Vec<Vec<String>> {
+fn components(ids: &[&str], relations: &[&RyeosFieldRelationVm]) -> Vec<Vec<String>> {
     let mut graph: BTreeMap<&str, Vec<&str>> = ids.iter().map(|id| (*id, Vec::new())).collect();
     for relation in relations {
         if let Some(targets) = graph.get_mut(relation.source_id.as_str()) {
@@ -176,8 +176,8 @@ fn components(ids: &[&str], relations: &[&RyeOsFieldRelationVm]) -> Vec<Vec<Stri
 fn rank_components(
     components: &[Vec<String>],
     component_of: &HashMap<&str, usize>,
-    relations: &[&RyeOsFieldRelationVm],
-    entities: &[&RyeOsFieldEntityVm],
+    relations: &[&RyeosFieldRelationVm],
+    entities: &[&RyeosFieldEntityVm],
 ) -> HashMap<usize, i64> {
     let authored: HashMap<usize, i64> = entities
         .iter()
@@ -233,11 +233,11 @@ fn route(source: &Node, target: &Node) -> Vec<[f32; 2]> {
     ]
 }
 
-fn layout(field: &RyeOsFieldVm) -> Layout<'_> {
+fn layout(field: &RyeosFieldVm) -> Layout<'_> {
     let shown = visible(field);
     let ids: Vec<&str> = shown.iter().map(|entity| entity.id.as_str()).collect();
     let id_set: BTreeSet<&str> = ids.iter().copied().collect();
-    let relations: Vec<&RyeOsFieldRelationVm> = field
+    let relations: Vec<&RyeosFieldRelationVm> = field
         .relations
         .iter()
         .filter(|relation| {
@@ -273,7 +273,7 @@ fn layout(field: &RyeOsFieldVm) -> Layout<'_> {
         .collect();
 
     // (group, rank, lane) buckets, iterated in key order.
-    let mut buckets: BTreeMap<(usize, i64, usize), Vec<&RyeOsFieldEntityVm>> = BTreeMap::new();
+    let mut buckets: BTreeMap<(usize, i64, usize), Vec<&RyeosFieldEntityVm>> = BTreeMap::new();
     for entity in &shown {
         let group = entity
             .group_id
@@ -435,7 +435,7 @@ fn layout(field: &RyeOsFieldVm) -> Layout<'_> {
 
 // --- drawing -------------------------------------------------------------
 
-fn tone(p: &Palette, tone: RyeOsTone) -> Color {
+fn tone(p: &Palette, tone: RyeosTone) -> Color {
     p.tone(tone, p.muted)
 }
 
@@ -554,12 +554,12 @@ fn clip_label(value: &str, length: usize) -> String {
     }
 }
 
-fn ui(event: RyeOsUiEvent) -> impl Fn(&mut App) + 'static {
+fn ui(event: RyeosUiEvent) -> impl Fn(&mut App) + 'static {
     move |app: &mut App| app.ui(event.clone())
 }
 
 /// A field control: small, muted and ruled, as the browser shell draws them.
-fn button(label: impl Into<String>, enabled: bool, event: Option<RyeOsUiEvent>) -> El {
+fn button(label: impl Into<String>, enabled: bool, event: Option<RyeosUiEvent>) -> El {
     control(None, label.into(), enabled, event, false)
 }
 
@@ -568,7 +568,7 @@ fn icon_button(
     icon: &'static rune::Icon,
     label: impl Into<String>,
     enabled: bool,
-    event: Option<RyeOsUiEvent>,
+    event: Option<RyeosUiEvent>,
 ) -> El {
     control(Some(icon), label.into(), enabled, event, false)
 }
@@ -578,7 +578,7 @@ fn toggle(
     icon: Option<&'static rune::Icon>,
     label: impl Into<String>,
     pressed: bool,
-    event: RyeOsUiEvent,
+    event: RyeosUiEvent,
 ) -> El {
     control(icon, label.into(), true, Some(event), pressed).focus_selected(pressed)
 }
@@ -587,7 +587,7 @@ fn control(
     lead: Option<&'static rune::Icon>,
     label: String,
     enabled: bool,
-    event: Option<RyeOsUiEvent>,
+    event: Option<RyeosUiEvent>,
     pressed: bool,
 ) -> El {
     let p = Palette::get();
@@ -613,18 +613,18 @@ fn control(
     b
 }
 
-fn activate(intent: &Option<RyeOsUiIntent>) -> Option<RyeOsUiEvent> {
+fn activate(intent: &Option<RyeosUiIntent>) -> Option<RyeosUiEvent> {
     intent
         .clone()
-        .map(|intent| RyeOsUiEvent::Activate { intent })
+        .map(|intent| RyeosUiEvent::Activate { intent })
 }
 
 /// The key a mounted field's search text is kept under.
-pub(crate) fn query_key(instance: &RyeOsViewInstanceKey) -> String {
+pub(crate) fn query_key(instance: &RyeosViewInstanceKey) -> String {
     format!("field-query:{instance:?}")
 }
 
-pub fn view(field: &RyeOsFieldVm, instance: &RyeOsViewInstanceKey, local: &Local) -> El {
+pub fn view(field: &RyeosFieldVm, instance: &RyeosViewInstanceKey, local: &Local) -> El {
     let selected = field
         .selected
         .as_deref()
@@ -676,16 +676,16 @@ pub fn view(field: &RyeOsFieldVm, instance: &RyeOsViewInstanceKey, local: &Local
 }
 
 fn toolbar(
-    field: &RyeOsFieldVm,
-    instance: &RyeOsViewInstanceKey,
-    selected: Option<&RyeOsFieldEntityVm>,
-    expansion: Option<&RyeOsFieldExpansionVm>,
+    field: &RyeosFieldVm,
+    instance: &RyeosViewInstanceKey,
+    selected: Option<&RyeosFieldEntityVm>,
+    expansion: Option<&RyeosFieldExpansionVm>,
     local: &Local,
 ) -> El {
     let p = Palette::get();
     let key = instance.clone();
     let replay = &field.replay;
-    let step = |direction| RyeOsUiEvent::StepFieldCursor {
+    let step = |direction| RyeosUiEvent::StepFieldCursor {
         instance_key: key.clone(),
         direction,
     };
@@ -703,7 +703,7 @@ fn toolbar(
         .child(button(
             if replay.playing { "Pause" } else { "Play" },
             replay.playing || replay.next.is_some(),
-            Some(RyeOsUiEvent::SetFieldPlayback {
+            Some(RyeosUiEvent::SetFieldPlayback {
                 instance_key: key.clone(),
                 playing: !replay.playing,
             }),
@@ -732,7 +732,7 @@ fn toolbar(
                 },
                 group.label.clone(),
                 true,
-                Some(RyeOsUiEvent::SetFieldGroupCollapsed {
+                Some(RyeosUiEvent::SetFieldGroupCollapsed {
                     instance_key: key.clone(),
                     group_id: group.id.clone(),
                     collapsed: !group.collapsed,
@@ -750,7 +750,7 @@ fn toolbar(
             }),
             layer.label.clone(),
             layer.visible,
-            RyeOsUiEvent::SetFieldLayerVisible {
+            RyeosUiEvent::SetFieldLayerVisible {
                 instance_key: key.clone(),
                 layer_id: layer.id.clone(),
                 visible: !layer.visible,
@@ -771,7 +771,7 @@ fn toolbar(
                 "Compare"
             },
             selected.compare_available,
-            Some(RyeOsUiEvent::ToggleFieldCompare {
+            Some(RyeosUiEvent::ToggleFieldCompare {
                 instance_key: key.clone(),
                 entity_id: selected.id.clone(),
             }),
@@ -781,7 +781,7 @@ fn toolbar(
             Some(expansion) if expansion.can_continue => (
                 "Continue",
                 true,
-                RyeOsUiEvent::ContinueFieldExpansion {
+                RyeosUiEvent::ContinueFieldExpansion {
                     instance_key: key.clone(),
                     source: source.clone(),
                     root_id: root_id.clone(),
@@ -790,7 +790,7 @@ fn toolbar(
             Some(_) => (
                 "Expanded",
                 false,
-                RyeOsUiEvent::RequestFieldExpansion {
+                RyeosUiEvent::RequestFieldExpansion {
                     instance_key: key.clone(),
                     source: source.clone(),
                     root_id: root_id.clone(),
@@ -799,7 +799,7 @@ fn toolbar(
             None => (
                 "Expand",
                 true,
-                RyeOsUiEvent::RequestFieldExpansion {
+                RyeosUiEvent::RequestFieldExpansion {
                     instance_key: key.clone(),
                     source: source.clone(),
                     root_id: root_id.clone(),
@@ -811,7 +811,7 @@ fn toolbar(
             controls = controls.child(button(
                 "Clear",
                 true,
-                Some(RyeOsUiEvent::ClearFieldExpansion {
+                Some(RyeosUiEvent::ClearFieldExpansion {
                     instance_key: key.clone(),
                     source,
                     root_id,
@@ -845,7 +845,7 @@ fn toolbar(
     .on_edit(move |app: &mut App| app.field_query_mut(&edit_key))
     .on_input_change(move |app: &mut App, _| {
         let query = app.field_query_text(&change_key);
-        app.ui(RyeOsUiEvent::SetFieldQuery {
+        app.ui(RyeosUiEvent::SetFieldQuery {
             instance_key: query_instance.clone(),
             query,
         });
@@ -859,7 +859,7 @@ fn toolbar(
             Key::Down => 1,
             _ => return false,
         };
-        app.ui(RyeOsUiEvent::MoveFieldSearchMatch {
+        app.ui(RyeosUiEvent::MoveFieldSearchMatch {
             instance_key: move_instance.clone(),
             delta,
         });
@@ -901,17 +901,17 @@ fn toolbar(
         .child(search)
 }
 
-fn phase_name(phase: RyeOsSourcePhase) -> &'static str {
+fn phase_name(phase: RyeosSourcePhase) -> &'static str {
     match phase {
-        RyeOsSourcePhase::Unresolved => "unresolved",
-        RyeOsSourcePhase::Loading => "loading",
-        RyeOsSourcePhase::Ready => "ready",
-        RyeOsSourcePhase::Refreshing => "refreshing",
-        RyeOsSourcePhase::Error => "error",
+        RyeosSourcePhase::Unresolved => "unresolved",
+        RyeosSourcePhase::Loading => "loading",
+        RyeosSourcePhase::Ready => "ready",
+        RyeosSourcePhase::Refreshing => "refreshing",
+        RyeosSourcePhase::Error => "error",
     }
 }
 
-fn rail(field: &RyeOsFieldVm, instance: &RyeOsViewInstanceKey) -> El {
+fn rail(field: &RyeosFieldVm, instance: &RyeosViewInstanceKey) -> El {
     let mut entries = row().gap(3.0);
     for entry in &field.replay.rail {
         let cursor = FieldCursorState::BraidCut {
@@ -925,7 +925,7 @@ fn rail(field: &RyeOsFieldVm, instance: &RyeOsViewInstanceKey) -> El {
             None,
             entry.label.clone(),
             entry.selected,
-            RyeOsUiEvent::SetFieldCursor {
+            RyeosUiEvent::SetFieldCursor {
                 instance_key: instance.clone(),
                 cursor,
             },
@@ -939,7 +939,7 @@ fn rail(field: &RyeOsFieldVm, instance: &RyeOsViewInstanceKey) -> El {
         .child(entries)
 }
 
-fn stage(field: &RyeOsFieldVm, instance: &RyeOsViewInstanceKey) -> El {
+fn stage(field: &RyeosFieldVm, instance: &RyeosViewInstanceKey) -> El {
     let p = Palette::get();
     let layout = layout(field);
     let changed: BTreeSet<&str> = field
@@ -1031,7 +1031,7 @@ fn stage(field: &RyeOsFieldVm, instance: &RyeOsViewInstanceKey) -> El {
                         .color(p.muted)
                         .truncate(),
                 )
-                .on_press(ui(RyeOsUiEvent::SetFieldGroupCollapsed {
+                .on_press(ui(RyeosUiEvent::SetFieldGroupCollapsed {
                     instance_key: key,
                     group_id: group.id.to_owned(),
                     collapsed: !group.collapsed,
@@ -1073,7 +1073,7 @@ fn stage(field: &RyeOsFieldVm, instance: &RyeOsViewInstanceKey) -> El {
     stage
 }
 
-fn entity(instance: &RyeOsViewInstanceKey, node: &Node, changed: bool) -> El {
+fn entity(instance: &RyeosViewInstanceKey, node: &Node, changed: bool) -> El {
     let p = Palette::get();
     let entity = node.entity;
     let ink = tone(&p, entity.tone);
@@ -1149,7 +1149,7 @@ fn entity(instance: &RyeOsViewInstanceKey, node: &Node, changed: bool) -> El {
     let select_key = instance.clone();
     let select_id = entity.id.clone();
     node_el = node_el.on_press(move |app: &mut App| {
-        app.ui(RyeOsUiEvent::SetFieldSelection {
+        app.ui(RyeosUiEvent::SetFieldSelection {
             instance_key: select_key.clone(),
             entity_id: Some(select_id.clone()),
         });
@@ -1162,8 +1162,8 @@ fn entity(instance: &RyeOsViewInstanceKey, node: &Node, changed: bool) -> El {
 
 /// The stage's keys, as the browser shell's entity tree takes them.
 fn stage_keys(
-    field: &RyeOsFieldVm,
-    instance: &RyeOsViewInstanceKey,
+    field: &RyeosFieldVm,
+    instance: &RyeosViewInstanceKey,
 ) -> impl Fn(&mut App, &KeyEvent, &mut rune::Tx) -> bool + 'static {
     let instance = instance.clone();
     let order: Vec<String> = field.traversal.clone();
@@ -1179,7 +1179,7 @@ fn stage_keys(
             Some((entity.id.clone(), (group.id.clone(), group.collapsed)))
         })
         .collect();
-    let activations: HashMap<String, RyeOsUiIntent> = field
+    let activations: HashMap<String, RyeosUiIntent> = field
         .entities
         .iter()
         .filter_map(|entity| Some((entity.id.clone(), entity.activate_intent.clone()?)))
@@ -1194,7 +1194,7 @@ fn stage_keys(
         let instance_key = instance.clone();
         let current = selected.clone().or_else(|| order.first().cloned());
         let event = match &key.key {
-            Key::Up | Key::Down => RyeOsUiEvent::MoveFieldSelection {
+            Key::Up | Key::Down => RyeosUiEvent::MoveFieldSelection {
                 instance_key,
                 delta: if key.key == Key::Up { -1 } else { 1 },
             },
@@ -1205,7 +1205,7 @@ fn stage_keys(
                     order.last()
                 };
                 let Some(target) = target else { return false };
-                RyeOsUiEvent::SetFieldSelection {
+                RyeosUiEvent::SetFieldSelection {
                     instance_key,
                     entity_id: Some(target.clone()),
                 }
@@ -1219,7 +1219,7 @@ fn stage_keys(
                 if *collapsed == collapse {
                     return false;
                 }
-                RyeOsUiEvent::SetFieldGroupCollapsed {
+                RyeosUiEvent::SetFieldGroupCollapsed {
                     instance_key,
                     group_id: group_id.clone(),
                     collapsed: collapse,
@@ -1229,7 +1229,7 @@ fn stage_keys(
                 let Some(intent) = selected.as_ref().and_then(|id| activations.get(id)) else {
                     return false;
                 };
-                RyeOsUiEvent::Activate {
+                RyeosUiEvent::Activate {
                     intent: intent.clone(),
                 }
             }
@@ -1237,7 +1237,7 @@ fn stage_keys(
                 let Some(id) = selected.as_ref().filter(|id| comparable.contains(*id)) else {
                     return false;
                 };
-                RyeOsUiEvent::ToggleFieldCompare {
+                RyeosUiEvent::ToggleFieldCompare {
                     instance_key,
                     entity_id: id.clone(),
                 }
@@ -1250,23 +1250,23 @@ fn stage_keys(
 }
 
 /// What a zero-entity field says about its sources, never more.
-fn empty_state(field: &RyeOsFieldVm) -> Option<(Color, &'static str, &'static str)> {
+fn empty_state(field: &RyeosFieldVm) -> Option<(Color, &'static str, &'static str)> {
     if !field.entities.is_empty() {
         return None;
     }
     let p = Palette::get();
     let sources = &field.sources;
-    let any = |test: &dyn Fn(&ryeos_client_base::ui::field::RyeOsFieldSourceStatusVm) -> bool| {
+    let any = |test: &dyn Fn(&ryeos_client_base::ui::field::RyeosFieldSourceStatusVm) -> bool| {
         sources.iter().any(test)
     };
     Some(
-        if any(&|s| s.phase == RyeOsSourcePhase::Error || s.error.is_some()) {
+        if any(&|s| s.phase == RyeosSourcePhase::Error || s.error.is_some()) {
             (
                 p.red,
                 "Source evidence failed",
                 "No entities are shown. Inspect Evidence for the source error.",
             )
-        } else if any(&|s| s.phase == RyeOsSourcePhase::Unresolved) {
+        } else if any(&|s| s.phase == RyeosSourcePhase::Unresolved) {
             (
                 p.yellow,
                 "Source unresolved",
@@ -1275,7 +1275,7 @@ fn empty_state(field: &RyeOsFieldVm) -> Option<(Color, &'static str, &'static st
         } else if any(&|s| {
             matches!(
                 s.phase,
-                RyeOsSourcePhase::Loading | RyeOsSourcePhase::Refreshing
+                RyeosSourcePhase::Loading | RyeosSourcePhase::Refreshing
             )
         }) {
             (
@@ -1289,7 +1289,7 @@ fn empty_state(field: &RyeOsFieldVm) -> Option<(Color, &'static str, &'static st
                 "Bounded projection",
                 "No entities are shown in this bounded source response; retained evidence may extend beyond it.",
             )
-        } else if !sources.is_empty() && sources.iter().all(|s| s.phase == RyeOsSourcePhase::Ready)
+        } else if !sources.is_empty() && sources.iter().all(|s| s.phase == RyeosSourcePhase::Ready)
         {
             (
                 p.muted,
@@ -1306,7 +1306,7 @@ fn empty_state(field: &RyeOsFieldVm) -> Option<(Color, &'static str, &'static st
     )
 }
 
-fn has_evidence(field: &RyeOsFieldVm, expansion: Option<&RyeOsFieldExpansionVm>) -> bool {
+fn has_evidence(field: &RyeosFieldVm, expansion: Option<&RyeosFieldExpansionVm>) -> bool {
     !field.sources.is_empty()
         || !field.subjects.is_empty()
         || !field.metrics.is_empty()
@@ -1317,9 +1317,9 @@ fn has_evidence(field: &RyeOsFieldVm, expansion: Option<&RyeOsFieldExpansionVm>)
 }
 
 fn evidence(
-    field: &RyeOsFieldVm,
-    instance: &RyeOsViewInstanceKey,
-    expansion: Option<&RyeOsFieldExpansionVm>,
+    field: &RyeosFieldVm,
+    instance: &RyeosViewInstanceKey,
+    expansion: Option<&RyeosFieldExpansionVm>,
     local: &Local,
 ) -> El {
     let p = Palette::get();
@@ -1545,9 +1545,9 @@ fn evidence(
 }
 
 fn detail(
-    field: &RyeOsFieldVm,
-    instance: &RyeOsViewInstanceKey,
-    selected: Option<&RyeOsFieldEntityVm>,
+    field: &RyeosFieldVm,
+    instance: &RyeosViewInstanceKey,
+    selected: Option<&RyeosFieldEntityVm>,
     local: &Local,
 ) -> El {
     let p = Palette::get();
@@ -1562,7 +1562,7 @@ fn detail(
         .scroll(rune::ScrollSpec {
             stick_bottom: false,
         });
-    let previews_for = |entity: &RyeOsFieldEntityVm| -> Vec<&RyeOsArtifactPreviewVm> {
+    let previews_for = |entity: &RyeosFieldEntityVm| -> Vec<&RyeosArtifactPreviewVm> {
         field
             .previews
             .iter()
@@ -1646,7 +1646,7 @@ fn detail(
             aside = aside.child(grid_preview(preview, local));
         }
     }
-    let compared: Vec<&RyeOsFieldEntityVm> = field
+    let compared: Vec<&RyeosFieldEntityVm> = field
         .compare
         .iter()
         .filter_map(|id| field.entities.iter().find(|entity| &entity.id == id))
@@ -1704,7 +1704,7 @@ fn detail(
 }
 
 /// An indexed grid preview, one filled square per cell.
-fn grid_preview(preview: &RyeOsArtifactPreviewVm, local: &Local) -> El {
+fn grid_preview(preview: &RyeosArtifactPreviewVm, local: &Local) -> El {
     let p = Palette::get();
     let mut figure = col().gap(3.0).child(
         text(preview.label.clone())
@@ -1759,7 +1759,7 @@ fn grid_preview(preview: &RyeOsArtifactPreviewVm, local: &Local) -> El {
 
 /// The grid read cell by cell, a page of rows at a time, so a screen reader
 /// hears every admitted cell rather than one label for the whole board.
-fn transcript(preview: &RyeOsArtifactPreviewVm, grid: &RyeOsIndexedGridVm, local: &Local) -> El {
+fn transcript(preview: &RyeosArtifactPreviewVm, grid: &RyeosIndexedGridVm, local: &Local) -> El {
     let p = Palette::get();
     let key = format!("grid-transcript:{}", preview.id);
     let open = local.grid_transcripts.get(&key).copied();
@@ -1850,7 +1850,7 @@ struct TranscriptPage {
 /// whose cells do not match its declared size. Each cell names its palette
 /// label, else its glyph, else its index, and says when it changed.
 fn transcript_page(
-    grid: &RyeOsIndexedGridVm,
+    grid: &RyeosIndexedGridVm,
     requested_row: u32,
     page_size: u32,
 ) -> Option<TranscriptPage> {
@@ -1909,22 +1909,22 @@ fn transcript_page(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ryeos_client_base::ui::field::RyeOsGridPaletteEntryVm;
+    use ryeos_client_base::ui::field::RyeosGridPaletteEntryVm;
     use serde_json::{Value, json};
 
-    fn board(width: u32, height: u32, cells: Vec<u16>) -> RyeOsIndexedGridVm {
-        RyeOsIndexedGridVm {
+    fn board(width: u32, height: u32, cells: Vec<u16>) -> RyeosIndexedGridVm {
+        RyeosIndexedGridVm {
             width,
             height,
             cells,
             palette: vec![
-                RyeOsGridPaletteEntryVm {
+                RyeosGridPaletteEntryVm {
                     index: 0,
                     color: "#000000".into(),
                     glyph: ".".into(),
                     label: Some("empty".into()),
                 },
-                RyeOsGridPaletteEntryVm {
+                RyeosGridPaletteEntryVm {
                     index: 1,
                     color: "#ffffff".into(),
                     glyph: "#".into(),
@@ -2012,7 +2012,7 @@ mod tests {
 
     /// Groups, lanes, authored rank and order, a two-member cycle, a hidden
     /// layer, and a hidden entity that selection reveals.
-    fn fixture() -> RyeOsFieldVm {
+    fn fixture() -> RyeosFieldVm {
         let n = Value::Null;
         let group = |id: &str, label: &str| json!({ "id": id, "label": label, "parent_id": null, "layout": "flow", "collapsed": false, "aggregate": null });
         serde_json::from_value(json!({
@@ -2171,13 +2171,13 @@ mod tests {
     // ---- Zero-entity states, evidence, previews and the Activate control ----
 
     use crate::probe::{runtime, says, texts, texts_under};
-    use ryeos_client_base::ui::field::RyeOsFieldSourceStatusVm;
+    use ryeos_client_base::ui::field::RyeosFieldSourceStatusVm;
 
-    fn instance() -> RyeOsViewInstanceKey {
+    fn instance() -> RyeosViewInstanceKey {
         let presentation =
             ryeos_client_base::ids::PresentationId::try_new("11111111-1111-4111-8111-111111111111")
                 .unwrap();
-        RyeOsViewInstanceKey::shared_dialog(&presentation, "top").unwrap()
+        RyeosViewInstanceKey::shared_dialog(&presentation, "top").unwrap()
     }
 
     fn source(
@@ -2185,7 +2185,7 @@ mod tests {
         phase: &str,
         truncated: bool,
         error: Option<&str>,
-    ) -> RyeOsFieldSourceStatusVm {
+    ) -> RyeosFieldSourceStatusVm {
         serde_json::from_value(json!({
             "name": name, "source_ref": format!("service:test/{name}"),
             "subject_fingerprint": null, "revision": null, "phase": phase,
@@ -2195,7 +2195,7 @@ mod tests {
     }
 
     /// The fixture with no entities at all, so only the sources speak.
-    fn bare(sources: Vec<RyeOsFieldSourceStatusVm>) -> RyeOsFieldVm {
+    fn bare(sources: Vec<RyeosFieldSourceStatusVm>) -> RyeosFieldVm {
         let mut field = fixture();
         field.entities.clear();
         field.relations.clear();
@@ -2209,11 +2209,11 @@ mod tests {
         format!("{left:?}") == format!("{right:?}")
     }
 
-    fn title_of(field: &RyeOsFieldVm) -> Option<&'static str> {
+    fn title_of(field: &RyeosFieldVm) -> Option<&'static str> {
         empty_state(field).map(|(_, title, _)| title)
     }
 
-    fn drawn(field: RyeOsFieldVm, evidence_open: bool) -> rune::Runtime<App> {
+    fn drawn(field: RyeosFieldVm, evidence_open: bool) -> rune::Runtime<App> {
         let instance = instance();
         let mut local = Local::default();
         if evidence_open {
@@ -2225,7 +2225,7 @@ mod tests {
         runtime((1400.0, 900.0), move || view(&field, &instance, &local))
     }
 
-    fn entity_mut<'a>(field: &'a mut RyeOsFieldVm, id: &str) -> &'a mut RyeOsFieldEntityVm {
+    fn entity_mut<'a>(field: &'a mut RyeosFieldVm, id: &str) -> &'a mut RyeosFieldEntityVm {
         field
             .entities
             .iter_mut()
@@ -2444,8 +2444,8 @@ mod tests {
         assert!(!says(&rt, "Expansion · ready"));
     }
 
-    fn preview(id: &str, entity: Option<&str>, grid: bool) -> RyeOsArtifactPreviewVm {
-        RyeOsArtifactPreviewVm {
+    fn preview(id: &str, entity: Option<&str>, grid: bool) -> RyeosArtifactPreviewVm {
+        RyeosArtifactPreviewVm {
             id: id.into(),
             entity_id: entity.map(str::to_owned),
             kind: "grid".into(),
@@ -2522,7 +2522,7 @@ mod tests {
         let mut field = fixture();
         field.relations.clear();
         entity_mut(&mut field, "h").artifact_ref =
-            Some(ryeos_client_base::ui::field::RyeOsFieldArtifactRefVm {
+            Some(ryeos_client_base::ui::field::RyeosFieldArtifactRefVm {
                 thread_id: "T-build".into(),
                 artifact_id: 7,
                 content_hash: None,
@@ -2569,15 +2569,15 @@ mod tests {
         // No admitted intent on the selection: no control, even when another
         // entity or a relation carries one.
         let mut field = fixture();
-        entity_mut(&mut field, "a").activate_intent = Some(RyeOsUiIntent::Refresh);
+        entity_mut(&mut field, "a").activate_intent = Some(RyeosUiIntent::Refresh);
         for relation in &mut field.relations {
-            relation.activate_intent = Some(RyeOsUiIntent::Refresh);
+            relation.activate_intent = Some(RyeosUiIntent::Refresh);
         }
         let rt = drawn(field.clone(), false);
         assert!(!says(&rt, "Activate"));
         assert_eq!(activate_button(&rt), None);
         // The selection's own intent admits the control, and it is usable.
-        entity_mut(&mut field, "h").activate_intent = Some(RyeOsUiIntent::Refresh);
+        entity_mut(&mut field, "h").activate_intent = Some(RyeosUiIntent::Refresh);
         let rt = drawn(field.clone(), false);
         assert!(says(&rt, "Activate"));
         assert_eq!(activate_button(&rt), Some(true));

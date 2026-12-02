@@ -3,14 +3,14 @@
 //! row is selected; this only draws it.
 
 use ryeos_client_base::text_surface::{Style, TextSurface};
-use ryeos_client_base::ui::view_model::{RyeOsOverlayRowVm, RyeOsViewModel};
+use ryeos_client_base::ui::view_model::{RyeosOverlayRowVm, RyeosViewModel};
 
 use super::primitives::fill_line;
 use super::text::{display_width, truncate};
 use super::theme::{ACCENT, BG, FG, style_muted, style_selected, tone_style};
 
 /// Draw the overlay over the whole surface.
-pub fn draw_overlay(surface: &mut TextSurface, vm: &RyeOsViewModel) {
+pub fn draw_overlay(surface: &mut TextSurface, vm: &RyeosViewModel) {
     let overlay = &vm.overlay;
     let now_ms = i64::try_from(vm.now_ms).unwrap_or(i64::MAX);
     let width = surface.width;
@@ -119,7 +119,7 @@ fn label(surface: &mut TextSurface, y: usize, title: &str, count: Option<usize>)
 fn draw_row(
     surface: &mut TextSurface,
     y: usize,
-    row: &RyeOsOverlayRowVm,
+    row: &RyeosOverlayRowVm,
     selected: bool,
     now_ms: i64,
 ) {

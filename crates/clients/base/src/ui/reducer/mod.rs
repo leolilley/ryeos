@@ -1,10 +1,10 @@
-//! RyeOs reducer: the single dispatch over `RyeOsCore`.
+//! RyeOs reducer: the single dispatch over `RyeosCore`.
 //!
-//! `RyeOsCore::dispatch` is the one public entry; it fans out to the UI and
+//! `RyeosCore::dispatch` is the one public entry; it fans out to the UI and
 //! intent routers here, then to the concern-cluster modules. State is genuinely
 //! shared across clusters (`open_view` touches view_set + seat + data), so the
 //! dispatch is not sliced — the split is by concern, not by state ownership, and
-//! `RyeOsCore`'s public API is unchanged.
+//! `RyeosCore`'s public API is unchanged.
 //!
 //! Clusters:
 //! - `input` — input buffers, routing, targeting, submit.
@@ -35,21 +35,21 @@ mod tiles;
 mod transfer_freeze;
 mod view_tab;
 
-use super::effect::{RyeOsEffect, RyeOsEffectKind};
-use super::event::{RyeOsEvent, RyeOsStackMoveDirection, RyeOsUiEvent, RyeOsUiIntent};
-use super::model::RyeOsCore;
-use super::view_model::{RyeOsTone, intent_for_focused_row};
+use super::effect::{RyeosEffect, RyeosEffectKind};
+use super::event::{RyeosEvent, RyeosStackMoveDirection, RyeosUiEvent, RyeosUiIntent};
+use super::model::RyeosCore;
+use super::view_model::{RyeosTone, intent_for_focused_row};
 pub(crate) use super::{content, dto, effect, event, model, seat, tokenize, view_model};
 use crate::view_set::ViewSpec;
 use serde::Deserialize;
 
-impl RyeOsCore {
+impl RyeosCore {
     /// Finalize a private append-only cold prefix once. Staging has already
     /// updated the acknowledged operation index; only derived presentation
     /// and facet/navigation work remains. Publish only effects still pending
     /// at the completed fence: later subject changes may invalidate an effect
     /// emitted earlier in this same finalization.
-    pub(crate) fn finalize_cold_seat_replay(&mut self) -> Result<Vec<RyeOsEffect>, String> {
+    pub(crate) fn finalize_cold_seat_replay(&mut self) -> Result<Vec<RyeosEffect>, String> {
         if !self.pending_effects.is_empty() {
             return Err("cold seat candidate already has pending platform effects".into());
         }
@@ -73,7 +73,7 @@ impl RyeOsCore {
         Ok(self
             .pending_effects
             .range((first_effect_id + 1)..)
-            .map(|(&id, kind)| RyeOsEffect {
+            .map(|(&id, kind)| RyeosEffect {
                 id,
                 kind: kind.clone(),
             })
@@ -86,8 +86,8 @@ impl RyeOsCore {
     /// their emitted order and identity.
     pub fn initial_effects_after_cold_replay(
         &mut self,
-        replay_effects: Vec<RyeOsEffect>,
-    ) -> Vec<RyeOsEffect> {
+        replay_effects: Vec<RyeosEffect>,
+    ) -> Vec<RyeosEffect> {
         let initial = self.initial_effects();
         let mut all = replay_effects;
         all.extend(initial);
@@ -96,7 +96,7 @@ impl RyeOsCore {
             .iter()
             .filter(|effect| self.pending_effects.contains_key(&effect.id))
         {
-            if let RyeOsEffectKind::FetchSource { tile_id, .. } = &effect.kind {
+            if let RyeosEffectKind::FetchSource { tile_id, .. } = &effect.kind {
                 latest_fetch.insert(tile_id.clone(), effect.id);
             }
         }
@@ -105,7 +105,7 @@ impl RyeOsCore {
                 return false;
             }
             match &effect.kind {
-                RyeOsEffectKind::FetchSource { tile_id, .. } => {
+                RyeosEffectKind::FetchSource { tile_id, .. } => {
                     let keep = latest_fetch.get(tile_id) == Some(&effect.id);
                     if !keep {
                         self.pending_effects.remove(&effect.id);
@@ -120,7 +120,7 @@ impl RyeOsCore {
 
     /// Insert one platform paste into the exact live focused input. Pasted
     /// newlines are text, never key commands or implicit submission.
-    pub fn insert_focused_input_text(&mut self, text: &str) -> Vec<RyeOsEffect> {
+    pub fn insert_focused_input_text(&mut self, text: &str) -> Vec<RyeosEffect> {
         if self.presentation_operations.replay_blocked || text.is_empty() {
             return Vec::new();
         }
@@ -145,7 +145,7 @@ impl RyeOsCore {
         self.feeds_effects_unless_live_filter(live_filter)
     }
 
-    pub fn dispatch(&mut self, event: RyeOsEvent) -> Vec<RyeOsEffect> {
+    pub fn dispatch(&mut self, event: RyeosEvent) -> Vec<RyeosEffect> {
         if self.presentation_operations.replay_blocked {
             return Vec::new();
         }
@@ -154,29 +154,29 @@ impl RyeOsCore {
         effects
     }
 
-    fn dispatch_event(&mut self, event: RyeOsEvent) -> Vec<RyeOsEffect> {
+    fn dispatch_event(&mut self, event: RyeosEvent) -> Vec<RyeosEffect> {
         self.ui.motion.clear();
         match event {
-            RyeOsEvent::Start {
+            RyeosEvent::Start {
                 session,
                 presentation_id,
                 viewport,
                 now_ms,
             } => {
                 let supports_independent_documents = self.supports_independent_documents;
-                *self = RyeOsCore::new(session, &presentation_id, viewport, now_ms);
+                *self = RyeosCore::new(session, &presentation_id, viewport, now_ms);
                 self.supports_independent_documents = supports_independent_documents;
                 self.bump_generation();
                 self.initial_effects()
             }
-            RyeOsEvent::Ui { event } => self.dispatch_ui(event),
-            RyeOsEvent::EffectResult { result } => self.apply_effect_result(result),
-            RyeOsEvent::PresentationProducerReady {
+            RyeosEvent::Ui { event } => self.dispatch_ui(event),
+            RyeosEvent::EffectResult { result } => self.apply_effect_result(result),
+            RyeosEvent::PresentationProducerReady {
                 producer,
                 next_engine_seq,
             } => self.presentation_producer_ready(producer, next_engine_seq),
-            RyeOsEvent::DaemonEvent { payload } => self.apply_daemon_event(payload),
-            RyeOsEvent::HintReceived { kind, payload } => {
+            RyeosEvent::DaemonEvent { payload } => self.apply_daemon_event(payload),
+            RyeosEvent::HintReceived { kind, payload } => {
                 if kind == item_revision::ITEM_HINT_KIND {
                     self.note_item_hint(&payload);
                 } else {
@@ -184,19 +184,19 @@ impl RyeOsCore {
                 }
                 Vec::new()
             }
-            RyeOsEvent::HintFlushBatch { kinds } => self.effects_for_hints(&kinds),
-            RyeOsEvent::TransportStateChanged {
+            RyeosEvent::HintFlushBatch { kinds } => self.effects_for_hints(&kinds),
+            RyeosEvent::TransportStateChanged {
                 channel,
                 freshness,
                 observed_at_ms,
                 error,
             } => self.apply_transport_state(channel, freshness, observed_at_ms, error),
-            RyeOsEvent::ThreadTail {
+            RyeosEvent::ThreadTail {
                 thread_id,
                 event_type: _,
                 payload,
             } => self.apply_thread_tail(&thread_id, &payload),
-            RyeOsEvent::Tick { now_ms } => {
+            RyeosEvent::Tick { now_ms } => {
                 let dt_ms = now_ms.saturating_sub(self.runtime.last_tick_ms);
                 self.runtime.last_tick_ms = now_ms;
                 self.runtime.now_ms = now_ms;
@@ -211,12 +211,12 @@ impl RyeOsCore {
                 self.bump_generation();
                 effects
             }
-            RyeOsEvent::Resize { viewport } => {
+            RyeosEvent::Resize { viewport } => {
                 self.runtime.viewport = viewport;
                 self.bump_generation();
                 Vec::new()
             }
-            RyeOsEvent::RouteChanged { route } => {
+            RyeosEvent::RouteChanged { route } => {
                 self.ui.route = Some(route.clone());
                 if let Some(view) = view_from_route(&route) {
                     return self.open_view(view);
@@ -229,16 +229,16 @@ impl RyeOsCore {
 
     fn apply_transport_state(
         &mut self,
-        channel: super::event::RyeOsTransportChannel,
-        freshness: super::event::RyeOsTransportFreshness,
+        channel: super::event::RyeosTransportChannel,
+        freshness: super::event::RyeosTransportFreshness,
         observed_at_ms: Option<u64>,
-        error: Option<super::effect::RyeOsUiError>,
-    ) -> Vec<RyeOsEffect> {
+        error: Option<super::effect::RyeosUiError>,
+    ) -> Vec<RyeosEffect> {
         let previous = self.runtime.transport.channels.get(&channel).cloned();
         let entering_gap = freshness
-            == super::event::RyeOsTransportFreshness::GapResnapshotRequired
+            == super::event::RyeosTransportFreshness::GapResnapshotRequired
             && previous.as_ref().map(|state| state.freshness) != Some(freshness);
-        let state = super::model::RyeOsTransportChannelState {
+        let state = super::model::RyeosTransportChannelState {
             freshness,
             last_observed_at_ms: observed_at_ms.or_else(|| {
                 previous
@@ -246,12 +246,12 @@ impl RyeOsCore {
                     .and_then(|state| state.last_observed_at_ms)
             }),
             error: match freshness {
-                super::event::RyeOsTransportFreshness::Current => None,
-                super::event::RyeOsTransportFreshness::ExpiredOrRevoked => {
-                    error.map(super::effect::RyeOsUiError::normalized)
+                super::event::RyeosTransportFreshness::Current => None,
+                super::event::RyeosTransportFreshness::ExpiredOrRevoked => {
+                    error.map(super::effect::RyeosUiError::normalized)
                 }
                 _ => error
-                    .map(super::effect::RyeOsUiError::normalized)
+                    .map(super::effect::RyeosUiError::normalized)
                     .or_else(|| previous.as_ref().and_then(|state| state.error.clone())),
             },
         };
@@ -264,10 +264,10 @@ impl RyeOsCore {
                 .and_then(|previous| previous.error.as_ref())
                 == Some(error);
             (!already_visible).then(|| {
-                let tone = if error.outcome == super::effect::RyeOsEffectOutcome::Unknown {
-                    RyeOsTone::Warn
+                let tone = if error.outcome == super::effect::RyeosEffectOutcome::Unknown {
+                    RyeosTone::Warn
                 } else {
-                    RyeOsTone::Danger
+                    RyeosTone::Danger
                 };
                 (error.message.clone(), tone)
             })
@@ -276,10 +276,10 @@ impl RyeOsCore {
         if let Some((message, tone)) = newly_visible_error {
             self.notice_deduped(message, tone);
         }
-        if freshness == super::event::RyeOsTransportFreshness::ExpiredOrRevoked {
+        if freshness == super::event::RyeosTransportFreshness::ExpiredOrRevoked {
             self.notice_deduped(
                 "This UI session expired or was revoked. Relaunch it to continue.",
-                RyeOsTone::Warn,
+                RyeosTone::Warn,
             );
         }
         self.bump_generation();
@@ -292,7 +292,7 @@ impl RyeOsCore {
         }
     }
 
-    fn apply_daemon_event(&mut self, payload: serde_json::Value) -> Vec<RyeOsEffect> {
+    fn apply_daemon_event(&mut self, payload: serde_json::Value) -> Vec<RyeosEffect> {
         match decode_ui_intent_applied(payload) {
             UiIntentDecode::Known(intent) => self.apply_ui_intent_applied(intent),
             // A real `ui_intent.applied` this build cannot decode means
@@ -304,43 +304,43 @@ impl RyeOsCore {
         }
     }
 
-    fn apply_ui_intent_applied(&mut self, intent: AppliedUiIntent) -> Vec<RyeOsEffect> {
+    fn apply_ui_intent_applied(&mut self, intent: AppliedUiIntent) -> Vec<RyeosEffect> {
         match intent {
             AppliedUiIntent::OpenView { view } => self.open_view(view),
-            AppliedUiIntent::FocusInput => self.dispatch_ui(RyeOsUiEvent::FocusInput),
+            AppliedUiIntent::FocusInput => self.dispatch_ui(RyeosUiEvent::FocusInput),
             AppliedUiIntent::FocusView { tile_id } => {
-                self.dispatch_ui(RyeOsUiEvent::FocusChanged {
+                self.dispatch_ui(RyeosUiEvent::FocusChanged {
                     target: Some(tile_id),
                 })
             }
         }
     }
 
-    pub(crate) fn dispatch_ui(&mut self, event: RyeOsUiEvent) -> Vec<RyeOsEffect> {
+    pub(crate) fn dispatch_ui(&mut self, event: RyeosUiEvent) -> Vec<RyeosEffect> {
         match event {
-            RyeOsUiEvent::InputAt { address, action } => {
+            RyeosUiEvent::InputAt { address, action } => {
                 self.dispatch_addressed_input(address, action)
             }
-            RyeOsUiEvent::Activate { intent } => self.dispatch_intent(intent),
-            RyeOsUiEvent::SetFilter {
+            RyeosUiEvent::Activate { intent } => self.dispatch_intent(intent),
+            RyeosUiEvent::SetFilter {
                 tile_id,
                 field,
                 value,
             } => self.set_tile_filter(tile_id, field, value),
-            event @ (RyeOsUiEvent::SetFieldSelection { .. }
-            | RyeOsUiEvent::MoveFieldSelection { .. }
-            | RyeOsUiEvent::SetFieldGroupCollapsed { .. }
-            | RyeOsUiEvent::SetFieldLayerVisible { .. }
-            | RyeOsUiEvent::SetFieldCursor { .. }
-            | RyeOsUiEvent::StepFieldCursor { .. }
-            | RyeOsUiEvent::SetFieldPlayback { .. }
-            | RyeOsUiEvent::SetFieldQuery { .. }
-            | RyeOsUiEvent::MoveFieldSearchMatch { .. }
-            | RyeOsUiEvent::ToggleFieldCompare { .. }
-            | RyeOsUiEvent::RequestFieldExpansion { .. }
-            | RyeOsUiEvent::ContinueFieldExpansion { .. }
-            | RyeOsUiEvent::ClearFieldExpansion { .. }) => self.dispatch_field_event(event),
-            RyeOsUiEvent::FocusChanged { target } => {
+            event @ (RyeosUiEvent::SetFieldSelection { .. }
+            | RyeosUiEvent::MoveFieldSelection { .. }
+            | RyeosUiEvent::SetFieldGroupCollapsed { .. }
+            | RyeosUiEvent::SetFieldLayerVisible { .. }
+            | RyeosUiEvent::SetFieldCursor { .. }
+            | RyeosUiEvent::StepFieldCursor { .. }
+            | RyeosUiEvent::SetFieldPlayback { .. }
+            | RyeosUiEvent::SetFieldQuery { .. }
+            | RyeosUiEvent::MoveFieldSearchMatch { .. }
+            | RyeosUiEvent::ToggleFieldCompare { .. }
+            | RyeosUiEvent::RequestFieldExpansion { .. }
+            | RyeosUiEvent::ContinueFieldExpansion { .. }
+            | RyeosUiEvent::ClearFieldExpansion { .. }) => self.dispatch_field_event(event),
+            RyeosUiEvent::FocusChanged { target } => {
                 let Some(tile) = target.and_then(|target| parse_tile_id(&target)) else {
                     return Vec::new();
                 };
@@ -355,7 +355,7 @@ impl RyeOsCore {
                     crate::ui::composition_operation::CompositionMutation::FocusView { mount },
                 )
             }
-            RyeOsUiEvent::FocusDirection { direction } => {
+            RyeosUiEvent::FocusDirection { direction } => {
                 let Some(mut preview) = self.active_view_set().cloned() else {
                     return Vec::new();
                 };
@@ -371,7 +371,7 @@ impl RyeOsCore {
                     },
                 )
             }
-            RyeOsUiEvent::OpenLauncher => {
+            RyeosUiEvent::OpenLauncher => {
                 let Some(id) = self.presentation.as_ref().and_then(|p| {
                     p.dialogs()
                         .get(p.launcher())
@@ -379,16 +379,16 @@ impl RyeOsCore {
                 }) else {
                     return Vec::new();
                 };
-                self.dispatch_ui(RyeOsUiEvent::OpenDialog { dialog_id: id })
+                self.dispatch_ui(RyeosUiEvent::OpenDialog { dialog_id: id })
             }
-            RyeOsUiEvent::ToggleOverlay => {
+            RyeosUiEvent::ToggleOverlay => {
                 let overlay = &mut self.ui.overlay;
                 overlay.open = !overlay.open;
                 overlay.selected = (overlay.open && overlay.row_count() > 0).then_some(0);
                 self.bump_generation();
                 Vec::new()
             }
-            RyeOsUiEvent::MoveOverlay { delta } => {
+            RyeosUiEvent::MoveOverlay { delta } => {
                 let overlay = &mut self.ui.overlay;
                 let count = overlay.row_count();
                 if overlay.open && count > 0 {
@@ -401,38 +401,38 @@ impl RyeOsCore {
                 }
                 Vec::new()
             }
-            RyeOsUiEvent::ActivateOverlay => {
+            RyeosUiEvent::ActivateOverlay => {
                 let intent = self.selected_overlay_action(|_| true);
                 self.activate_overlay_intent(intent)
             }
-            RyeOsUiEvent::ActivateOverlayKey { ch } => {
+            RyeosUiEvent::ActivateOverlayKey { ch } => {
                 let keys = ch.to_string();
                 let intent = self.selected_overlay_action(|action| action.keys == keys);
                 self.activate_overlay_intent(intent)
             }
-            RyeOsUiEvent::OpenDialog { dialog_id } => self.open_dialog(&dialog_id),
-            RyeOsUiEvent::CloseDialog { instance_key } => self.close_dialog(&instance_key),
-            RyeOsUiEvent::DismissDialog { instance_key } => {
+            RyeosUiEvent::OpenDialog { dialog_id } => self.open_dialog(&dialog_id),
+            RyeosUiEvent::CloseDialog { instance_key } => self.close_dialog(&instance_key),
+            RyeosUiEvent::DismissDialog { instance_key } => {
                 if self.leave_launcher_stage(&instance_key) {
                     Vec::new()
                 } else {
                     self.close_dialog(&instance_key)
                 }
             }
-            RyeOsUiEvent::FocusInput => {
+            RyeosUiEvent::FocusInput => {
                 if self.focus_default_input() {
                     self.bump_generation();
                 }
                 Vec::new()
             }
-            RyeOsUiEvent::BlurInput => {
+            RyeosUiEvent::BlurInput => {
                 if self.focused_input.take().is_some() {
                     self.field_query_editing = None;
                     self.bump_generation();
                 }
                 Vec::new()
             }
-            RyeOsUiEvent::InsertInputChar { ch } => {
+            RyeosUiEvent::InsertInputChar { ch } => {
                 let live_filter = self.focused_input_is_live_filter();
                 let bytes = self
                     .focused_input_buffer()
@@ -449,7 +449,7 @@ impl RyeOsCore {
                 self.bump_generation();
                 self.feeds_effects_unless_live_filter(live_filter)
             }
-            RyeOsUiEvent::DeleteInputChar => {
+            RyeosUiEvent::DeleteInputChar => {
                 let live_filter = self.focused_input_is_live_filter();
                 let Some(buffer) = self.focused_input_buffer_mut() else {
                     return Vec::new();
@@ -458,14 +458,14 @@ impl RyeOsCore {
                 self.bump_generation();
                 self.feeds_effects_unless_live_filter(live_filter)
             }
-            RyeOsUiEvent::SetInputText { text, cursor } => {
+            RyeosUiEvent::SetInputText { text, cursor } => {
                 if !self.set_focused_input_text_bounded(text, cursor) {
                     return Vec::new();
                 }
                 self.bump_generation();
                 self.effects_for_focused_feeds()
             }
-            RyeOsUiEvent::CompleteInput => {
+            RyeosUiEvent::CompleteInput => {
                 let Some((key, view_ref)) = self.focused_input_instance() else {
                     return Vec::new();
                 };
@@ -486,7 +486,7 @@ impl RyeOsCore {
                         .and_then(|input| input.mentions.as_ref())
                         .and_then(|mentions| {
                             let response = self.data.sources.get(
-                                &super::source_key::RyeOsSourceInstanceKey::mention(
+                                &super::source_key::RyeosSourceInstanceKey::mention(
                                     key.view_instance_key.clone(),
                                     &key.input_id,
                                 )
@@ -506,7 +506,7 @@ impl RyeOsCore {
                         .and_then(|input| input.completion.as_ref())
                         .and_then(|completion| {
                             let response = self.data.sources.get(
-                                &super::source_key::RyeOsSourceInstanceKey::completion(
+                                &super::source_key::RyeosSourceInstanceKey::completion(
                                     key.view_instance_key.clone(),
                                     &key.input_id,
                                 )
@@ -527,16 +527,16 @@ impl RyeOsCore {
                 }
                 Vec::new()
             }
-            RyeOsUiEvent::CycleInputTarget { forward } => self.cycle_input_target(forward),
-            RyeOsUiEvent::CycleFilterField { forward } => self.cycle_filter_field(forward),
-            RyeOsUiEvent::InterruptHead => {
+            RyeosUiEvent::CycleInputTarget { forward } => self.cycle_input_target(forward),
+            RyeosUiEvent::CycleFilterField { forward } => self.cycle_filter_field(forward),
+            RyeosUiEvent::InterruptHead => {
                 let Some((origin, _)) = self.focused_input_instance() else {
                     return Vec::new();
                 };
                 if self.instance_has_unresolved_required_subject(&origin.view_instance_key) {
                     self.notice(
                         "This view requires a subject before controlling work.",
-                        RyeOsTone::Warn,
+                        RyeosTone::Warn,
                     );
                     return Vec::new();
                 }
@@ -556,14 +556,14 @@ impl RyeOsCore {
                 if self.has_pending_cancel(&head) {
                     self.notice(
                         format!("Cancel {head} is already pending."),
-                        RyeOsTone::Warn,
+                        RyeosTone::Warn,
                     );
                     return Vec::new();
                 }
                 let Some(coordinate) = self.thread_control_coordinate() else {
                     self.notice(
                         "The effective UI declares no unambiguous thread-control affordance.",
-                        RyeOsTone::Warn,
+                        RyeosTone::Warn,
                     );
                     return Vec::new();
                 };
@@ -579,7 +579,7 @@ impl RyeOsCore {
                 ) else {
                     return Vec::new();
                 };
-                vec![self.emit(RyeOsEffectKind::InvokeBinding {
+                vec![self.emit(RyeosEffectKind::InvokeBinding {
                     request,
                     request_bounds,
                     intent: super::effect::InvokeIntent::Service,
@@ -590,9 +590,9 @@ impl RyeOsCore {
                     ratchet_on_thread_id: false,
                 })]
             }
-            RyeOsUiEvent::SubmitInput => self.submit_focused_input(false),
-            RyeOsUiEvent::SubmitInputInterrupt => self.submit_focused_input(true),
-            RyeOsUiEvent::SetTileCursor { tile_id, index } => {
+            RyeosUiEvent::SubmitInput => self.submit_focused_input(false),
+            RyeosUiEvent::SubmitInputInterrupt => self.submit_focused_input(true),
+            RyeosUiEvent::SetTileCursor { tile_id, index } => {
                 let Some(tile_id) = parse_tile_id(&tile_id) else {
                     return Vec::new();
                 };
@@ -601,7 +601,7 @@ impl RyeOsCore {
                 }
                 Vec::new()
             }
-            RyeOsUiEvent::SetViewCursor {
+            RyeosUiEvent::SetViewCursor {
                 instance_key,
                 index,
             } => {
@@ -610,7 +610,7 @@ impl RyeOsCore {
                 }
                 Vec::new()
             }
-            RyeOsUiEvent::ChooseViewItem {
+            RyeosUiEvent::ChooseViewItem {
                 instance_key,
                 item_id,
                 activate,
@@ -628,7 +628,7 @@ impl RyeOsCore {
                 }
                 Vec::new()
             }
-            RyeOsUiEvent::ToggleViewItemExpansion {
+            RyeosUiEvent::ToggleViewItemExpansion {
                 instance_key,
                 item_id,
                 expand,
@@ -646,7 +646,7 @@ impl RyeOsCore {
                 }
                 Vec::new()
             }
-            RyeOsUiEvent::DismissNotice { id } => {
+            RyeosUiEvent::DismissNotice { id } => {
                 let before = self.ui.notices.len();
                 self.ui.notices.retain(|notice| notice.id != id);
                 if self.ui.notices.len() != before {
@@ -654,7 +654,7 @@ impl RyeOsCore {
                 }
                 Vec::new()
             }
-            RyeOsUiEvent::SetViewTreeItemCollapsed {
+            RyeosUiEvent::SetViewTreeItemCollapsed {
                 instance_key,
                 item_id,
                 collapsed,
@@ -672,7 +672,7 @@ impl RyeOsCore {
                 }
                 Vec::new()
             }
-            RyeOsUiEvent::ToggleViewSection {
+            RyeosUiEvent::ToggleViewSection {
                 instance_key,
                 section_id,
             } => {
@@ -688,7 +688,7 @@ impl RyeOsCore {
                 }
                 Vec::new()
             }
-            RyeOsUiEvent::SetViewFold {
+            RyeosUiEvent::SetViewFold {
                 instance_key,
                 section,
                 collapsed,
@@ -698,36 +698,36 @@ impl RyeOsCore {
                 }
                 Vec::new()
             }
-            RyeOsUiEvent::ExpandSelectedRow { expand } => {
+            RyeosUiEvent::ExpandSelectedRow { expand } => {
                 if self.set_focused_row_expanded(expand) {
                     self.bump_generation();
                 }
                 Vec::new()
             }
-            RyeOsUiEvent::SetTreeRowCollapsed { collapsed } => {
+            RyeosUiEvent::SetTreeRowCollapsed { collapsed } => {
                 if self.set_focused_tree_row_collapsed(collapsed) {
                     self.bump_generation();
                 }
                 Vec::new()
             }
-            RyeOsUiEvent::ActivateFocused => intent_for_focused_row(self)
+            RyeosUiEvent::ActivateFocused => intent_for_focused_row(self)
                 .map_or_else(Vec::new, |intent| self.dispatch_intent(intent)),
-            RyeOsUiEvent::ChooseLauncherPlace { key } => self.choose_launcher_place(key),
-            RyeOsUiEvent::RenameActive { surface } => self.begin_rename_active(surface),
-            RyeOsUiEvent::ResolveRename { title } => self.resolve_rename(title),
-            RyeOsUiEvent::RenameInsert { ch } => self.edit_rename(Some(ch)),
-            RyeOsUiEvent::RenameBackspace => self.edit_rename(None),
-            RyeOsUiEvent::CommitRename => {
+            RyeosUiEvent::ChooseLauncherPlace { key } => self.choose_launcher_place(key),
+            RyeosUiEvent::RenameActive { surface } => self.begin_rename_active(surface),
+            RyeosUiEvent::ResolveRename { title } => self.resolve_rename(title),
+            RyeosUiEvent::RenameInsert { ch } => self.edit_rename(Some(ch)),
+            RyeosUiEvent::RenameBackspace => self.edit_rename(None),
+            RyeosUiEvent::CommitRename => {
                 let title = self
                     .rename_request
                     .as_ref()
                     .map(|request| request.title.clone());
                 self.resolve_rename(title)
             }
-            RyeOsUiEvent::TimelineEntry { action } => self.timeline_entry_action(action),
-            RyeOsUiEvent::ToggleTimelineFold => self.toggle_timeline_fold(),
-            RyeOsUiEvent::AnswerDockAsk { ch } => self.answer_dock_ask(ch),
-            RyeOsUiEvent::PopLens => self.pop_view(),
+            RyeosUiEvent::TimelineEntry { action } => self.timeline_entry_action(action),
+            RyeosUiEvent::ToggleTimelineFold => self.toggle_timeline_fold(),
+            RyeosUiEvent::AnswerDockAsk { ch } => self.answer_dock_ask(ch),
+            RyeosUiEvent::PopLens => self.pop_view(),
         }
     }
 
@@ -735,8 +735,8 @@ impl RyeOsCore {
     /// overlay row; None when the overlay is closed or nothing is selected.
     fn selected_overlay_action(
         &self,
-        accept: impl Fn(&super::view_model::RyeOsOverlayActionVm) -> bool,
-    ) -> Option<RyeOsUiIntent> {
+        accept: impl Fn(&super::view_model::RyeosOverlayActionVm) -> bool,
+    ) -> Option<RyeosUiIntent> {
         let overlay = &self.ui.overlay;
         if !overlay.open {
             return None;
@@ -749,7 +749,7 @@ impl RyeOsCore {
             .map(|action| action.intent.clone())
     }
 
-    fn activate_overlay_intent(&mut self, intent: Option<RyeOsUiIntent>) -> Vec<RyeOsEffect> {
+    fn activate_overlay_intent(&mut self, intent: Option<RyeosUiIntent>) -> Vec<RyeosEffect> {
         match intent {
             Some(intent) => self.dispatch_intent(intent),
             None => Vec::new(),
@@ -759,10 +759,10 @@ impl RyeOsCore {
     /// Whether `intent` is one the open overlay offers: a Surface card's
     /// selection or an action on one of its rows. Dispatching it closes the
     /// overlay, so a client never sends a second event for that.
-    fn overlay_offers_intent(&self, intent: &RyeOsUiIntent) -> bool {
+    fn overlay_offers_intent(&self, intent: &RyeosUiIntent) -> bool {
         let overlay = &self.ui.overlay;
         overlay.open
-            && (matches!(intent, RyeOsUiIntent::SelectSurface { .. })
+            && (matches!(intent, RyeosUiIntent::SelectSurface { .. })
                 || overlay
                     .needs_you
                     .iter()
@@ -774,7 +774,7 @@ impl RyeOsCore {
     /// Bring forward the open view set whose selected work is `chain_root_id`,
     /// switching Surface first when it sits in another one. Work that is open
     /// nowhere in this session is said so; opening it is the Review view's job.
-    fn open_attention_item(&mut self, chain_root_id: &str) -> Vec<RyeOsEffect> {
+    fn open_attention_item(&mut self, chain_root_id: &str) -> Vec<RyeosEffect> {
         let Some(presentation) = self.presentation.as_ref() else {
             return Vec::new();
         };
@@ -785,7 +785,7 @@ impl RyeOsCore {
         let Some((surface_id, view_set_id)) = holder else {
             self.notice(
                 "That work is not open in this session; open it from Work or Review.",
-                RyeOsTone::Warn,
+                RyeosTone::Warn,
             );
             return Vec::new();
         };
@@ -804,14 +804,14 @@ impl RyeOsCore {
             };
             effects.extend(self.select_surface_instance(&surface_id, &binding));
         }
-        effects.extend(self.dispatch_intent(RyeOsUiIntent::SelectViewSet { view_set_id }));
+        effects.extend(self.dispatch_intent(RyeosUiIntent::SelectViewSet { view_set_id }));
         effects
     }
 
     /// Acknowledge an attention item by invoking the `acknowledge` affordance
     /// of a mounted view that declares one; with none mounted there is no
     /// bound way to do it, and that is said.
-    fn acknowledge_attention_item(&mut self, item_id: &str) -> Vec<RyeOsEffect> {
+    fn acknowledge_attention_item(&mut self, item_id: &str) -> Vec<RyeosEffect> {
         let holder = self.mounted_instances().find_map(|instance| {
             let view_ref = self.mounted_view_ref(&instance)?.to_owned();
             let binding = self.binding_for_instance(&instance, &view_ref)?;
@@ -824,7 +824,7 @@ impl RyeOsCore {
         let Some((instance, view_ref)) = holder else {
             self.notice(
                 "Open the Attention panel to acknowledge this.",
-                RyeOsTone::Warn,
+                RyeosTone::Warn,
             );
             return Vec::new();
         };
@@ -836,22 +836,22 @@ impl RyeOsCore {
         )
     }
 
-    pub(crate) fn dispatch_intent(&mut self, intent: RyeOsUiIntent) -> Vec<RyeOsEffect> {
+    pub(crate) fn dispatch_intent(&mut self, intent: RyeosUiIntent) -> Vec<RyeosEffect> {
         if self.overlay_offers_intent(&intent) {
             self.ui.overlay.open = false;
             self.ui.overlay.selected = None;
             self.bump_generation();
         }
         match intent {
-            RyeOsUiIntent::Refresh => self.initial_effects(),
-            RyeOsUiIntent::OpenAttentionItem { chain_root_id } => {
+            RyeosUiIntent::Refresh => self.initial_effects(),
+            RyeosUiIntent::OpenAttentionItem { chain_root_id } => {
                 self.open_attention_item(&chain_root_id)
             }
-            RyeOsUiIntent::AcknowledgeAttentionItem { item_id } => {
+            RyeosUiIntent::AcknowledgeAttentionItem { item_id } => {
                 self.acknowledge_attention_item(&item_id)
             }
-            RyeOsUiIntent::OpenNewPresentationDocument => self.open_new_presentation_document(),
-            RyeOsUiIntent::OpenSurfaceInNewPresentation {
+            RyeosUiIntent::OpenNewPresentationDocument => self.open_new_presentation_document(),
+            RyeosUiIntent::OpenSurfaceInNewPresentation {
                 surface_instance_id,
                 binding,
                 dialog_id,
@@ -862,18 +862,18 @@ impl RyeOsCore {
                 dialog_id,
                 dialog_binding,
             ),
-            RyeOsUiIntent::BeginTransfer {
+            RyeosUiIntent::BeginTransfer {
                 mode,
                 source,
                 destination_presentation_id,
             } => self.begin_transfer(mode, source, destination_presentation_id),
-            RyeOsUiIntent::PrepareTransfer { transfer, export } => {
+            RyeosUiIntent::PrepareTransfer { transfer, export } => {
                 self.prepare_transfer(transfer, export)
             }
-            RyeOsUiIntent::ContactTransfer { transfer, action } => {
+            RyeosUiIntent::ContactTransfer { transfer, action } => {
                 self.contact_transfer(transfer, action)
             }
-            RyeOsUiIntent::ActivateLocalProjection {
+            RyeosUiIntent::ActivateLocalProjection {
                 instance_key,
                 record_id,
                 projection_guard,
@@ -885,7 +885,7 @@ impl RyeOsCore {
                     &projection_guard,
                 ) {
                     Some(intent) => {
-                        if !matches!(intent, RyeOsUiIntent::StageLauncherView { .. }) {
+                        if !matches!(intent, RyeosUiIntent::StageLauncherView { .. }) {
                             self.launcher_stage = None;
                         }
                         self.dispatch_intent(intent)
@@ -893,23 +893,23 @@ impl RyeOsCore {
                     None => Vec::new(),
                 }
             }
-            RyeOsUiIntent::StageLauncherView {
+            RyeosUiIntent::StageLauncherView {
                 instance_key,
                 view_ref,
             } => self.stage_launcher_view(instance_key, view_ref),
-            RyeOsUiIntent::BeginRename { target } => self.begin_rename(target),
-            RyeOsUiIntent::InvokeAffordance {
+            RyeosUiIntent::BeginRename { target } => self.begin_rename(target),
+            RyeosUiIntent::InvokeAffordance {
                 instance_key,
                 view_ref,
                 affordance_id,
                 record,
             } => self.invoke_affordance(&instance_key, &view_ref, &affordance_id, &record),
-            RyeOsUiIntent::OpenLauncher => self.dispatch_ui(RyeOsUiEvent::OpenLauncher),
-            RyeOsUiIntent::SelectSurface {
+            RyeosUiIntent::OpenLauncher => self.dispatch_ui(RyeosUiEvent::OpenLauncher),
+            RyeosUiIntent::SelectSurface {
                 surface_instance_id,
                 binding,
             } => self.select_surface_instance(&surface_instance_id, &binding),
-            RyeOsUiIntent::RenameSurface {
+            RyeosUiIntent::RenameSurface {
                 surface_instance_id,
                 binding,
                 title,
@@ -930,7 +930,7 @@ impl RyeOsCore {
                     },
                 )
             }
-            RyeOsUiIntent::CloseSurface {
+            RyeosUiIntent::CloseSurface {
                 surface_instance_id,
                 binding,
             } => {
@@ -944,24 +944,24 @@ impl RyeOsCore {
                 }
                 self.request_surface_close(&surface_instance_id)
             }
-            RyeOsUiIntent::OpenDialog { dialog_id } => self.open_dialog(&dialog_id),
-            RyeOsUiIntent::CloseDialog { instance_key } => self.close_dialog(&instance_key),
-            RyeOsUiIntent::OpenView { view } => {
+            RyeosUiIntent::OpenDialog { dialog_id } => self.open_dialog(&dialog_id),
+            RyeosUiIntent::CloseDialog { instance_key } => self.close_dialog(&instance_key),
+            RyeosUiIntent::OpenView { view } => {
                 let mut effects = self.open_view(view.clone());
                 if let Some(hash) = route_for_view(&view) {
-                    effects.push(self.emit(RyeOsEffectKind::SetLocationHash {
+                    effects.push(self.emit(RyeosEffectKind::SetLocationHash {
                         hash: hash.to_string(),
                     }));
                 }
                 effects
             }
-            RyeOsUiIntent::OpenViewInNewTab {
+            RyeosUiIntent::OpenViewInNewTab {
                 surface_instance_id,
                 view_set_id,
                 binding,
                 view_ref,
             } => self.open_view_in_new_tab(surface_instance_id, view_set_id, binding, view_ref),
-            RyeOsUiIntent::OpenCompositionInNewSurface {
+            RyeosUiIntent::OpenCompositionInNewSurface {
                 surface_instance_id,
                 view_set_id,
                 binding,
@@ -976,19 +976,19 @@ impl RyeOsCore {
                 dialog_id,
                 dialog_binding,
             ),
-            RyeOsUiIntent::CloseFocused => {
+            RyeosUiIntent::CloseFocused => {
                 if let Some(tile) = self.active_view_set().map(|set| set.focused_tile) {
                     self.close_tile_or_empty(tile);
                 }
                 Vec::new()
             }
-            RyeOsUiIntent::CloseTile { tile_id } => {
+            RyeosUiIntent::CloseTile { tile_id } => {
                 if let Some(tile) = parse_tile_id(&tile_id) {
                     self.close_tile_or_empty(tile);
                 }
                 Vec::new()
             }
-            RyeOsUiIntent::ToggleTileMaximized { tile_id } => {
+            RyeosUiIntent::ToggleTileMaximized { tile_id } => {
                 let Some(tile) = parse_tile_id(&tile_id) else {
                     return Vec::new();
                 };
@@ -1006,7 +1006,7 @@ impl RyeOsCore {
                     },
                 )
             }
-            RyeOsUiIntent::ToggleFocusedMaster => {
+            RyeosUiIntent::ToggleFocusedMaster => {
                 let Some(set) = self.active_view_set() else {
                     return Vec::new();
                 };
@@ -1017,7 +1017,7 @@ impl RyeOsCore {
                     },
                 )
             }
-            RyeOsUiIntent::PromoteTileToMaster {
+            RyeosUiIntent::PromoteTileToMaster {
                 layout_guard,
                 tile_id,
             } => {
@@ -1037,14 +1037,14 @@ impl RyeOsCore {
                     },
                 )
             }
-            RyeOsUiIntent::MoveFocusedTile { .. } => {
+            RyeosUiIntent::MoveFocusedTile { .. } => {
                 self.notice(
                     "Stack reorder requires an explicit retained placement.",
-                    super::view_model::RyeOsTone::Warn,
+                    super::view_model::RyeosTone::Warn,
                 );
                 Vec::new()
             }
-            RyeOsUiIntent::MoveTileBeside {
+            RyeosUiIntent::MoveTileBeside {
                 layout_guard,
                 tile_id,
                 target_tile_id,
@@ -1099,12 +1099,12 @@ impl RyeOsCore {
                     },
                 )
             }
-            RyeOsUiIntent::CycleTab { direction } => self.cycle_view_set_tab(direction),
-            RyeOsUiIntent::CycleViewTab { direction } => {
+            RyeosUiIntent::CycleTab { direction } => self.cycle_view_set_tab(direction),
+            RyeosUiIntent::CycleViewTab { direction } => {
                 let Some(mut preview) = self.active_view_set().cloned() else {
                     return Vec::new();
                 };
-                if !preview.cycle_view_tab(matches!(direction, RyeOsStackMoveDirection::Down)) {
+                if !preview.cycle_view_tab(matches!(direction, RyeosStackMoveDirection::Down)) {
                     return Vec::new();
                 }
                 let Some(tile) = preview.tiles.get(&preview.focused_tile) else {
@@ -1116,7 +1116,7 @@ impl RyeOsCore {
                     },
                 )
             }
-            RyeOsUiIntent::MoveTileToGroup {
+            RyeosUiIntent::MoveTileToGroup {
                 layout_guard,
                 tile_id,
                 target_tile_id,
@@ -1185,9 +1185,9 @@ impl RyeOsCore {
                     },
                 )
             }
-            RyeOsUiIntent::SwitchTab { index } => self.switch_view_set_tab(index),
-            RyeOsUiIntent::NewViewSet => self.new_view_set(),
-            RyeOsUiIntent::SelectViewSet { view_set_id } => {
+            RyeosUiIntent::SwitchTab { index } => self.switch_view_set_tab(index),
+            RyeosUiIntent::NewViewSet => self.new_view_set(),
+            RyeosUiIntent::SelectViewSet { view_set_id } => {
                 let index = self
                     .active_surface_view_sets()
                     .and_then(|sets| sets.iter().position(|set| set.id == view_set_id));
@@ -1195,13 +1195,13 @@ impl RyeOsCore {
                     .map(|index| self.switch_view_set_tab(index))
                     .unwrap_or_default()
             }
-            RyeOsUiIntent::RenameViewSet { view_set_id, title } => {
+            RyeosUiIntent::RenameViewSet { view_set_id, title } => {
                 self.rename_view_set(view_set_id, &title);
                 Vec::new()
             }
-            RyeOsUiIntent::DuplicateViewSet { view_set_id } => self.duplicate_view_set(view_set_id),
-            RyeOsUiIntent::CloseViewSet { view_set_id } => self.close_view_set(view_set_id),
-            RyeOsUiIntent::MoveTileToViewSet {
+            RyeosUiIntent::DuplicateViewSet { view_set_id } => self.duplicate_view_set(view_set_id),
+            RyeosUiIntent::CloseViewSet { view_set_id } => self.close_view_set(view_set_id),
+            RyeosUiIntent::MoveTileToViewSet {
                 layout_guard,
                 tile_id,
                 view_set_id,
@@ -1269,7 +1269,7 @@ impl RyeOsCore {
                     },
                 )
             }
-            RyeOsUiIntent::MoveTileToSurfaceViewSet {
+            RyeosUiIntent::MoveTileToSurfaceViewSet {
                 layout_guard,
                 tile_id,
                 surface_instance_id,
@@ -1346,21 +1346,21 @@ impl RyeOsCore {
                     };
                 self.prepare_composition_mutation(mutation)
             }
-            RyeOsUiIntent::PinViewSelection { instance_key } => {
+            RyeosUiIntent::PinViewSelection { instance_key } => {
                 self.pin_view_selection(instance_key)
             }
-            RyeOsUiIntent::OpenPinnedViewAlongside { instance_key } => {
+            RyeosUiIntent::OpenPinnedViewAlongside { instance_key } => {
                 self.open_pinned_view_alongside(instance_key)
             }
-            RyeOsUiIntent::FollowViewSetSelection {
+            RyeosUiIntent::FollowViewSetSelection {
                 instance_key,
                 view_set_id,
             } => self.follow_view_set_selection(instance_key, view_set_id),
-            RyeOsUiIntent::SupplyRequiredSubject {
+            RyeosUiIntent::SupplyRequiredSubject {
                 instance_key,
                 source_view_set_id,
             } => self.supply_required_subject(instance_key, source_view_set_id),
-            RyeOsUiIntent::ResizeSplit {
+            RyeosUiIntent::ResizeSplit {
                 layout_guard,
                 path,
                 ratio,
@@ -1380,12 +1380,12 @@ impl RyeOsCore {
                     },
                 )
             }
-            RyeOsUiIntent::ToggleTopStatusBar => {
+            RyeosUiIntent::ToggleTopStatusBar => {
                 self.ui.top_status_visible = !self.ui.top_status_visible;
                 self.bump_generation();
                 Vec::new()
             }
-            RyeOsUiIntent::ToggleBottomStatusBar => {
+            RyeosUiIntent::ToggleBottomStatusBar => {
                 self.ui.bottom_status_visible = !self.ui.bottom_status_visible;
                 self.bump_generation();
                 Vec::new()
@@ -1395,14 +1395,14 @@ impl RyeOsCore {
             // The engine never opens or names the inspector — it's a view that
             // reads `@facet:selection.*` and refreshes `on_facet: selection`,
             // shown in a tile or a lens like any other facet-bound view.
-            RyeOsUiIntent::InspectItem { canonical_ref } => self.apply_ui_affordance(
+            RyeosUiIntent::InspectItem { canonical_ref } => self.apply_ui_affordance(
                 super::seat::KEY_SELECTION.to_string(),
                 Some(serde_json::json!({ "item": canonical_ref })),
                 None,
                 None,
                 false,
             ),
-            RyeOsUiIntent::InspectThread { thread_id } => self.apply_ui_affordance(
+            RyeosUiIntent::InspectThread { thread_id } => self.apply_ui_affordance(
                 super::seat::KEY_SELECTION.to_string(),
                 Some(serde_json::json!({ "thread_id": thread_id })),
                 None,
@@ -1413,7 +1413,7 @@ impl RyeOsCore {
             // push a return frame (drill = true), so Backspace walks back to the
             // parent braid. No `open_view` — the braid lens re-projects onto the
             // child via the route facet, keeping view refs out of code.
-            RyeOsUiIntent::DrillThread {
+            RyeosUiIntent::DrillThread {
                 thread_id,
                 chain_root_id,
                 label,
@@ -1441,7 +1441,7 @@ impl RyeOsCore {
                     true,
                 )
             }
-            RyeOsUiIntent::PrefillRetryTurn {
+            RyeosUiIntent::PrefillRetryTurn {
                 thread_id,
                 chain_root_id,
                 input,
@@ -1452,7 +1452,7 @@ impl RyeOsCore {
                 if self.instance_has_unresolved_required_subject(&origin.view_instance_key) {
                     self.notice(
                         "This view requires a subject before controlling work.",
-                        RyeOsTone::Warn,
+                        RyeosTone::Warn,
                     );
                     return Vec::new();
                 }
@@ -1481,16 +1481,16 @@ impl RyeOsCore {
                 self.bump_generation();
                 effects
             }
-            RyeOsUiIntent::InspectSummary { title, detail } => self.apply_ui_affordance(
+            RyeosUiIntent::InspectSummary { title, detail } => self.apply_ui_affordance(
                 super::seat::KEY_SELECTION.to_string(),
                 Some(serde_json::json!({ "summary": { "title": title, "detail": detail } })),
                 None,
                 None,
                 false,
             ),
-            RyeOsUiIntent::ReadFile { root, path } => {
+            RyeosUiIntent::ReadFile { root, path } => {
                 if !self.has_project_bound() && file_root_requires_project(&root) {
-                    self.notice("No project is bound to this session.", RyeOsTone::Warn);
+                    self.notice("No project is bound to this session.", RyeosTone::Warn);
                     return Vec::new();
                 }
                 self.seat.append_facet(
@@ -1508,7 +1508,7 @@ impl RyeOsCore {
                 .into_iter()
                 .collect()
             }
-            RyeOsUiIntent::ReleaseBindingAttachment {
+            RyeosUiIntent::ReleaseBindingAttachment {
                 binding_attachment_id,
                 binding_generation,
                 binding_digest,
@@ -1517,7 +1517,7 @@ impl RyeOsCore {
                 binding_generation,
                 binding_digest,
             ),
-            RyeOsUiIntent::SubmitThreadCommand { command } => {
+            RyeosUiIntent::SubmitThreadCommand { command } => {
                 let Some((origin, _)) = self.focused_input_instance() else {
                     return Vec::new();
                 };
@@ -1530,7 +1530,7 @@ impl RyeOsCore {
                     let Some(coordinate) = self.thread_control_coordinate() else {
                         self.notice(
                             "The effective UI declares no unambiguous thread-control affordance.",
-                            RyeOsTone::Warn,
+                            RyeosTone::Warn,
                         );
                         return Vec::new();
                     };
@@ -1544,7 +1544,7 @@ impl RyeOsCore {
                     {
                         self.notice(
                             format!("Cancel {thread_id} is already pending."),
-                            RyeOsTone::Warn,
+                            RyeosTone::Warn,
                         );
                         return Vec::new();
                     }
@@ -1560,7 +1560,7 @@ impl RyeOsCore {
                     ) else {
                         return Vec::new();
                     };
-                    vec![self.emit(RyeOsEffectKind::InvokeBinding {
+                    vec![self.emit(RyeosEffectKind::InvokeBinding {
                         request,
                         request_bounds,
                         intent: super::effect::InvokeIntent::Service,
@@ -1573,7 +1573,7 @@ impl RyeOsCore {
                 } else {
                     self.notice(
                         format!("No active thread to {}.", command.as_str()),
-                        RyeOsTone::Warn,
+                        RyeosTone::Warn,
                     );
                     Vec::new()
                 }
@@ -1581,11 +1581,11 @@ impl RyeOsCore {
         }
     }
 
-    fn open_new_presentation_document(&mut self) -> Vec<RyeOsEffect> {
+    fn open_new_presentation_document(&mut self) -> Vec<RyeosEffect> {
         if !self.supports_independent_documents {
             self.notice(
                 "This host does not support independent presentation documents.",
-                RyeOsTone::Warn,
+                RyeosTone::Warn,
             );
             return Vec::new();
         }
@@ -1616,7 +1616,7 @@ impl RyeOsCore {
         }
         let expected_session_id = session.session_id.clone();
         let root_binding = root_binding.clone();
-        vec![self.emit(RyeOsEffectKind::OpenNewPresentationDocument {
+        vec![self.emit(RyeosEffectKind::OpenNewPresentationDocument {
             expected_session_id,
             root_binding,
         })]
@@ -1628,7 +1628,7 @@ impl RyeOsCore {
     pub fn replay_authenticated_seat_events(
         &mut self,
         events: Vec<super::seat::RetainedSeatEvent>,
-    ) -> Result<Vec<RyeOsEffect>, String> {
+    ) -> Result<Vec<RyeosEffect>, String> {
         let (thread_id, chain_root_id) = self.exact_retained_seat_coordinate()?;
         let mut candidate = self.clone();
         let effects = candidate.replay_seat_events(events.iter().map(|row| row.event.clone()));
@@ -1675,7 +1675,7 @@ impl RyeOsCore {
     pub fn replay_seat_events(
         &mut self,
         events: impl IntoIterator<Item = super::seat::SeatEvent>,
-    ) -> Vec<RyeOsEffect> {
+    ) -> Vec<RyeosEffect> {
         let events = events.into_iter().collect::<Vec<_>>();
         let acknowledged =
             &self.seat.events()[..self.presentation_operations.acknowledged_prefix_len];
@@ -1707,7 +1707,7 @@ impl RyeOsCore {
             self.refused_transfer_contacts.clear();
             self.notice(
                 "New retained seat history requires authenticated presentation rebootstrap.",
-                super::view_model::RyeOsTone::Danger,
+                super::view_model::RyeosTone::Danger,
             );
             return Vec::new();
         }
@@ -1716,7 +1716,7 @@ impl RyeOsCore {
             self.presentation_operations.producer = None;
             self.notice(
                 format!("Presentation initialization replay refused: {error}"),
-                super::view_model::RyeOsTone::Danger,
+                super::view_model::RyeosTone::Danger,
             );
             return Vec::new();
         }
@@ -1738,7 +1738,7 @@ impl RyeOsCore {
             {
                 self.presentation_operations.replay_blocked = true;
                 self.presentation_operations.producer = None;
-                self.notice("An acknowledged structural record changed during replay; reload the authenticated presentation.", super::view_model::RyeOsTone::Danger);
+                self.notice("An acknowledged structural record changed during replay; reload the authenticated presentation.", super::view_model::RyeosTone::Danger);
                 return Vec::new();
             }
             let changed_operation_ids = self
@@ -1803,7 +1803,7 @@ impl RyeOsCore {
                         self.presentation_operations.producer = None;
                         self.notice(
                             format!("Causal composition replay refused: {reason}"),
-                            super::view_model::RyeOsTone::Danger,
+                            super::view_model::RyeosTone::Danger,
                         );
                         return Vec::new();
                     }
@@ -1814,7 +1814,7 @@ impl RyeOsCore {
                 _ => {
                     // A durable page cannot certify earlier provisional local
                     // writes. Bootstrap must replay before creating mutations.
-                    self.notice("Seat replay is not an exact authoritative prefix; presentation admission remains blocked.", super::view_model::RyeOsTone::Danger);
+                    self.notice("Seat replay is not an exact authoritative prefix; presentation admission remains blocked.", super::view_model::RyeosTone::Danger);
                 }
             }
         }
@@ -1825,7 +1825,7 @@ impl RyeOsCore {
                 self.presentation_operations.producer = None;
                 self.notice(
                     format!("Causal composition replay refused: {reason}"),
-                    super::view_model::RyeOsTone::Danger,
+                    super::view_model::RyeosTone::Danger,
                 );
                 return Vec::new();
             }
@@ -1869,7 +1869,7 @@ impl RyeOsCore {
 
     fn has_pending_thread_command(
         &self,
-        instance: &crate::ids::RyeOsViewInstanceKey,
+        instance: &crate::ids::RyeosViewInstanceKey,
         thread_id: &str,
         command: crate::ui::dto::ThreadControlCommand,
         coordinate: &crate::ui::binding::UiBindingCoordinate,
@@ -1880,7 +1880,7 @@ impl RyeOsCore {
         self.pending_effects.values().any(|kind| {
             matches!(
                 kind,
-                RyeOsEffectKind::InvokeBinding {
+                RyeosEffectKind::InvokeBinding {
                     request: crate::ui::binding::UiBindingRequest {
                         binding_attachment_id,
                         binding_generation,
@@ -1902,7 +1902,7 @@ impl RyeOsCore {
 
     pub(crate) fn mutation_block_reason(
         &self,
-        instance: &crate::ids::RyeOsViewInstanceKey,
+        instance: &crate::ids::RyeosViewInstanceKey,
     ) -> Option<&'static str> {
         if self.move_freeze_restricts_instance(instance) {
             return Some("This view is frozen while its MOVE transfer is reconciled.");
@@ -1917,15 +1917,15 @@ impl RyeOsCore {
             return Some("This view's admitted binding is observation-only.");
         }
         match self.runtime.transport.overall_freshness() {
-            super::event::RyeOsTransportFreshness::Current => None,
-            super::event::RyeOsTransportFreshness::ExpiredOrRevoked => {
+            super::event::RyeosTransportFreshness::Current => None,
+            super::event::RyeosTransportFreshness::ExpiredOrRevoked => {
                 Some("This UI session expired or was revoked. Relaunch it to continue.")
             }
-            super::event::RyeOsTransportFreshness::GapResnapshotRequired => {
+            super::event::RyeosTransportFreshness::GapResnapshotRequired => {
                 Some("RyeOS state is stale while the UI resnapshots.")
             }
-            super::event::RyeOsTransportFreshness::Connecting
-            | super::event::RyeOsTransportFreshness::Reconnecting => {
+            super::event::RyeosTransportFreshness::Connecting
+            | super::event::RyeosTransportFreshness::Reconnecting => {
                 Some("RyeOS is reconnecting; wait for current state before acting.")
             }
         }
@@ -1933,12 +1933,12 @@ impl RyeOsCore {
 
     pub(crate) fn refuse_blocked_mutation_for_instance(
         &mut self,
-        instance: &crate::ids::RyeOsViewInstanceKey,
+        instance: &crate::ids::RyeosViewInstanceKey,
     ) -> bool {
         let Some(reason) = self.mutation_block_reason(instance) else {
             return false;
         };
-        self.notice_deduped(reason, RyeOsTone::Warn);
+        self.notice_deduped(reason, RyeosTone::Warn);
         true
     }
 }
@@ -2046,7 +2046,7 @@ mod tests {
     use crate::ui::reducer::test_support::core as test_support_core;
     use crate::ui::reducer::test_support::*;
 
-    fn seed_input_view(core: &mut RyeOsCore) {
+    fn seed_input_view(core: &mut RyeosCore) {
         crate::ui::reducer::test_support::seed_input_view(core);
         core.focused_input = crate::ui::reducer::test_support::fixture_input(core);
         assert!(core.focused_input_instance().is_some());
@@ -2061,9 +2061,9 @@ mod tests {
         let producer = claim_fixture_producer(&mut core);
         settle_pending_prefix(&mut core, &producer);
         let guard = core.layout_guard();
-        let resize = |guard| RyeOsEvent::Ui {
-            event: RyeOsUiEvent::Activate {
-                intent: RyeOsUiIntent::ResizeSplit {
+        let resize = |guard| RyeosEvent::Ui {
+            event: RyeosUiEvent::Activate {
+                intent: RyeosUiIntent::ResizeSplit {
                     layout_guard: guard,
                     path: vec![],
                     ratio: 0.7,
@@ -2087,7 +2087,7 @@ mod tests {
 
     #[test]
     fn layout_edits_keep_input_focus_on_the_selected_view() {
-        use crate::ui::model::RyeOsFocusTarget;
+        use crate::ui::model::RyeosFocusTarget;
         let mut core = test_support_core(session_with_surface(serde_json::json!({
             "name":"Geometry","tiles":["view:test/first","view:test/second"],
             "views":{"view:test/first":{"widget":"rows"},"view:test/second":{"widget":"rows"}}
@@ -2114,9 +2114,9 @@ mod tests {
             .to_owned();
         let bottom = crate::ui::reducer::test_support::fixture_input(&mut core).unwrap();
         core.focused_input = Some(bottom);
-        let effects = core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::Activate {
-                intent: RyeOsUiIntent::MoveTileToGroup {
+        let effects = core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::Activate {
+                intent: RyeosUiIntent::MoveTileToGroup {
                     layout_guard: core.layout_guard(),
                     tile_id: second.0.to_string(),
                     target_tile_id: first.0.to_string(),
@@ -2131,14 +2131,14 @@ mod tests {
         settle_pending_prefix(&mut core, &producer);
         assert_eq!(
             core.active_view_set().unwrap().focus_target,
-            Some(RyeOsFocusTarget::ViewSetTile {
+            Some(RyeosFocusTarget::ViewSetTile {
                 tile_id: second.0.to_string()
             })
         );
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::Activate {
-                intent: RyeOsUiIntent::CycleViewTab {
-                    direction: crate::ui::event::RyeOsStackMoveDirection::Down,
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::Activate {
+                intent: RyeosUiIntent::CycleViewTab {
+                    direction: crate::ui::event::RyeosStackMoveDirection::Down,
                 },
             },
         });
@@ -2146,7 +2146,7 @@ mod tests {
         assert_eq!(core.active_view_set().unwrap().focused_tile, first);
         assert_eq!(
             core.active_view_set().unwrap().focus_target,
-            Some(RyeOsFocusTarget::ViewSetTile {
+            Some(RyeosFocusTarget::ViewSetTile {
                 tile_id: first.0.to_string()
             })
         );
@@ -2188,7 +2188,7 @@ mod tests {
         })));
         let producer = claim_fixture_producer(&mut core);
         settle_pending_prefix(&mut core, &producer);
-        let effects = core.dispatch(RyeOsEvent::RouteChanged {
+        let effects = core.dispatch(RyeosEvent::RouteChanged {
             route: "view:ryeos/items/space".to_string(),
         });
         assert!(
@@ -2205,7 +2205,7 @@ mod tests {
         );
         assert!(matches!(
             effects.first().map(|effect| &effect.kind),
-            Some(RyeOsEffectKind::FetchSource { .. })
+            Some(RyeosEffectKind::FetchSource { .. })
         ));
     }
 
@@ -2261,8 +2261,8 @@ mod tests {
         );
         set_focused_input(&mut core, "/thr");
 
-        let effects = core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::CompleteInput,
+        let effects = core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::CompleteInput,
         });
 
         assert!(effects.is_empty());
@@ -2298,8 +2298,8 @@ mod tests {
             .max_input_bytes = 4;
         let before = core.focused_input_buffer().unwrap().clone();
         assert!(core.key_context().input_can_accept_completion);
-        let effects = core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::CompleteInput,
+        let effects = core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::CompleteInput,
         });
         assert!(effects.is_empty());
         assert_eq!(core.focused_input_buffer(), Some(&before));
@@ -2330,7 +2330,7 @@ mod tests {
         // The refs land under the mention source key via the generic fetch.
         let input = crate::ui::reducer::test_support::fixture_input(&mut core).unwrap();
         core.data.sources.insert(
-            crate::ui::source_key::RyeOsSourceInstanceKey::mention(input, "line").encode(),
+            crate::ui::source_key::RyeosSourceInstanceKey::mention(input, "line").encode(),
             serde_json::json!({ "schema": "ryeos.read.threads.list/v1", "coverage": { "state": "observed", "reason": "projection_locator_not_exhaustive" }, "rows": [
                 { "thread_id": "T-ab", "item_ref": "directive:ops/base" },
                 { "thread_id": "T-cd", "item_ref": "directive:demo/chat" }
@@ -2341,8 +2341,8 @@ mod tests {
         // Cursor sits in an @-mention with a match → Tab can accept it.
         assert!(core.key_context().input_can_accept_completion);
 
-        let effects = core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::CompleteInput,
+        let effects = core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::CompleteInput,
         });
         assert!(effects.is_empty());
         assert_eq!(focused_input_text(&core), "look @T-ab ");
@@ -2351,10 +2351,10 @@ mod tests {
     #[test]
     fn cancel_thread_effect_form_is_rejected() {
         // The `cancel_thread` effect variant is gone: its wire tag no longer
-        // deserializes into a RyeOsEffectKind. The one cancel path is
+        // deserializes into a RyeosEffectKind. The one cancel path is
         // `submit_thread_command { command_type: "cancel" }`.
         assert!(
-            serde_json::from_value::<RyeOsEffectKind>(serde_json::json!({
+            serde_json::from_value::<RyeosEffectKind>(serde_json::json!({
                 "type": "cancel_thread",
                 "thread_id": "T-x"
             }))
@@ -2362,7 +2362,7 @@ mod tests {
         );
         // And its result tag is likewise gone.
         assert!(
-            serde_json::from_value::<crate::ui::effect::RyeOsEffectResultKind>(serde_json::json!(
+            serde_json::from_value::<crate::ui::effect::RyeosEffectResultKind>(serde_json::json!(
                 "thread_cancelled"
             ))
             .is_err()
@@ -2373,11 +2373,11 @@ mod tests {
     fn interrupt_head_is_noop_when_head_settled() {
         let mut core = test_support_core(writable_session());
         set_focused_route_value(&mut core, serde_json::json!({ "thread": "T-done" }));
-        core.data.threads = Some(RyeOsThreadsDto {
+        core.data.threads = Some(RyeosThreadsDto {
             threads: vec![serde_json::json!({ "thread_id": "T-done", "status": "completed" })],
         });
-        let effects = core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::InterruptHead,
+        let effects = core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::InterruptHead,
         });
         assert!(effects.is_empty(), "settled head → no interrupt");
     }
@@ -2406,12 +2406,12 @@ mod tests {
         let tile = core.active_view_set().unwrap().focused_tile;
         focus_tile(&mut core, tile);
         set_focused_route_value(&mut core, serde_json::json!({ "thread": "T-run" }));
-        core.data.threads = Some(RyeOsThreadsDto {
+        core.data.threads = Some(RyeosThreadsDto {
             threads: vec![serde_json::json!({ "thread_id": "T-run", "status": "running" })],
         });
-        let first = core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::Activate {
-                intent: RyeOsUiIntent::SubmitThreadCommand {
+        let first = core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::Activate {
+                intent: RyeosUiIntent::SubmitThreadCommand {
                     command: crate::ui::dto::ThreadControlCommand::Cancel,
                 },
             },
@@ -2419,8 +2419,8 @@ mod tests {
         assert_eq!(first.len(), 1);
         assert!(core.has_pending_cancel("T-run"));
 
-        let duplicate = core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::InterruptHead,
+        let duplicate = core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::InterruptHead,
         });
 
         assert!(duplicate.is_empty());
@@ -2475,9 +2475,9 @@ mod tests {
         })));
 
         // Start on a list lens.
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::Activate {
-                intent: RyeOsUiIntent::OpenView {
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::Activate {
+                intent: RyeosUiIntent::OpenView {
                     view: ViewSpec {
                         view_ref: "view:ryeos/items/space".to_string(),
                     },
@@ -2486,9 +2486,9 @@ mod tests {
         });
         assert_eq!(core.active_view_set().unwrap().tile_ids().len(), 1);
 
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::Activate {
-                intent: RyeOsUiIntent::InspectItem {
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::Activate {
+                intent: RyeosUiIntent::InspectItem {
                     canonical_ref: "tool:ryeos/x".to_string(),
                 },
             },
@@ -2510,11 +2510,11 @@ mod tests {
     #[test]
     fn transport_outcome_error_is_projected_as_a_visible_notice_once() {
         let mut core = test_support_core(session());
-        let event = RyeOsEvent::TransportStateChanged {
-            channel: crate::ui::event::RyeOsTransportChannel::Session,
-            freshness: crate::ui::event::RyeOsTransportFreshness::Reconnecting,
+        let event = RyeosEvent::TransportStateChanged {
+            channel: crate::ui::event::RyeosTransportChannel::Session,
+            freshness: crate::ui::event::RyeosTransportFreshness::Reconnecting,
             observed_at_ms: Some(12),
-            error: Some(crate::ui::effect::RyeOsUiError::outcome_unknown(
+            error: Some(crate::ui::effect::RyeosUiError::outcome_unknown(
                 "seat_append_outcome_unknown",
                 "Seat history is not confirmed durable.",
             )),
@@ -2528,7 +2528,7 @@ mod tests {
             .filter(|notice| notice.message == "Seat history is not confirmed durable.")
             .collect::<Vec<_>>();
         assert_eq!(matching.len(), 1);
-        assert_eq!(matching[0].tone, crate::ui::view_model::RyeOsTone::Warn);
+        assert_eq!(matching[0].tone, crate::ui::view_model::RyeosTone::Warn);
     }
 
     /// Two derived launcher groups (`alpha`, `beta`) with the views
@@ -2607,9 +2607,9 @@ mod tests {
         })));
         let producer = claim_fixture_producer(&mut core);
         settle_pending_prefix(&mut core, &producer);
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::Activate {
-                intent: RyeOsUiIntent::OpenView {
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::Activate {
+                intent: RyeosUiIntent::OpenView {
                     view: ViewSpec {
                         view_ref: "view:test/services".to_string(),
                     },
@@ -2625,8 +2625,8 @@ mod tests {
         let stacked = core.active_view_set().unwrap().focused_tile;
         assert_ne!(master, stacked);
 
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::FocusDirection {
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::FocusDirection {
                 direction: FocusDirection::Left,
             },
         });
@@ -2660,9 +2660,9 @@ mod tests {
 
         // Enter on a failed feed line → InspectSummary (title = the visible line,
         // detail = the full raw event).
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::Activate {
-                intent: RyeOsUiIntent::InspectSummary {
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::Activate {
+                intent: RyeosUiIntent::InspectSummary {
                     title: "failed — boom".to_string(),
                     detail: serde_json::json!({
                         "event_type": "thread_failed",
@@ -2681,7 +2681,7 @@ mod tests {
         // the explicitly Surface-owned inspector instead.
         let view = crate::ui::view_model::view_vm_for_instance(&core, &instance).unwrap();
         let rows = match view {
-            crate::ui::view_model::RyeOsViewVm::Rows { rows, .. } => rows,
+            crate::ui::view_model::RyeosViewVm::Rows { rows, .. } => rows,
             other => panic!("expected the key_value inspector to render rows, got {other:?}"),
         };
         assert!(
@@ -2715,9 +2715,9 @@ mod tests {
             .descriptor
             .binding_digest
             .clear();
-        let effects = core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::Activate {
-                intent: RyeOsUiIntent::PrefillRetryTurn {
+        let effects = core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::Activate {
+                intent: RyeosUiIntent::PrefillRetryTurn {
                     thread_id: "T-failed".to_string(),
                     chain_root_id: "R-1".to_string(),
                     input: "run".to_string(),
@@ -2766,7 +2766,7 @@ mod tests {
             .instance_key
             .clone();
         let source_key =
-            crate::ui::source_key::RyeOsSourceInstanceKey::named(instance_key.clone(), "default")
+            crate::ui::source_key::RyeosSourceInstanceKey::named(instance_key.clone(), "default")
                 .encode();
         core.data.sources.insert(
             source_key.clone(),
@@ -2775,7 +2775,7 @@ mod tests {
         let b_id = match crate::ui::view_model::view_vm_for_instance(&core, &instance_key)
             .expect("mounted rows view")
         {
-            crate::ui::view_model::RyeOsViewVm::Rows { rows, .. } => rows[1].id.clone(),
+            crate::ui::view_model::RyeosViewVm::Rows { rows, .. } => rows[1].id.clone(),
             other => panic!("expected rows, got {other:?}"),
         };
 
@@ -2786,8 +2786,8 @@ mod tests {
             source_key.clone(),
             serde_json::json!({ "rows": [{"id": "b", "detail": "B"}, {"id": "a", "detail": "A"}] }),
         );
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::ChooseViewItem {
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::ChooseViewItem {
                 instance_key: instance_key.clone(),
                 item_id: b_id,
                 activate: true,
@@ -2801,8 +2801,8 @@ mod tests {
         assert_eq!(*cursor, 0, "selection follows B, not its stale index");
         assert_eq!(core.seat.fold().get("active.thread").unwrap(), "b");
 
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::ToggleViewItemExpansion {
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::ToggleViewItemExpansion {
                 instance_key: instance_key.clone(),
                 item_id: "view:test/exact#id:b".to_string(),
                 expand: true,
@@ -2811,7 +2811,7 @@ mod tests {
         let rows = match crate::ui::view_model::view_vm_for_instance(&core, &instance_key)
             .expect("mounted rows view")
         {
-            crate::ui::view_model::RyeOsViewVm::Rows { rows, .. } => rows,
+            crate::ui::view_model::RyeosViewVm::Rows { rows, .. } => rows,
             other => panic!("expected rows, got {other:?}"),
         };
         assert!(rows[0].expanded);
@@ -2825,8 +2825,8 @@ mod tests {
             serde_json::json!({ "rows": [{"id": "b", "detail": "B"}] }),
         );
         let generation = core.generation;
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::ChooseViewItem {
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::ChooseViewItem {
                 instance_key,
                 item_id: a_id,
                 activate: true,
@@ -2874,7 +2874,7 @@ mod tests {
                 .unwrap();
             core.active_view_set_mut().unwrap().focused_tile = idle;
             let source =
-                crate::ui::source_key::RyeOsSourceInstanceKey::named(instance.clone(), "default")
+                crate::ui::source_key::RyeosSourceInstanceKey::named(instance.clone(), "default")
                     .encode();
             core.data.sources.insert(
                 source.clone(),
@@ -2896,8 +2896,8 @@ mod tests {
                 ]}),
             );
             assert!(
-                core.dispatch(RyeOsEvent::Ui {
-                    event: RyeOsUiEvent::SetViewTreeItemCollapsed {
+                core.dispatch(RyeosEvent::Ui {
+                    event: RyeosUiEvent::SetViewTreeItemCollapsed {
                         instance_key: instance.clone(),
                         item_id: branch_id.into(),
                         collapsed: true,
@@ -2914,21 +2914,21 @@ mod tests {
                 panic!("table state");
             };
             assert!(collapsed_tree_rows.contains("parent#one"));
-            let crate::ui::view_model::RyeOsViewVm::Table { rows, .. } =
+            let crate::ui::view_model::RyeosViewVm::Table { rows, .. } =
                 crate::ui::view_model::view_vm_for_instance(&core, &instance).unwrap()
             else {
                 panic!("table");
             };
             assert_eq!(rows.len(), 2);
             assert!(rows.iter().all(|row| row.id != "view:test/tree#child"));
-            core.dispatch(RyeOsEvent::Ui {
-                event: RyeOsUiEvent::SetViewTreeItemCollapsed {
+            core.dispatch(RyeosEvent::Ui {
+                event: RyeosUiEvent::SetViewTreeItemCollapsed {
                     instance_key: instance.clone(),
                     item_id: branch_id.into(),
                     collapsed: false,
                 },
             });
-            let crate::ui::view_model::RyeOsViewVm::Table { rows, .. } =
+            let crate::ui::view_model::RyeosViewVm::Table { rows, .. } =
                 crate::ui::view_model::view_vm_for_instance(&core, &instance).unwrap()
             else {
                 panic!("table");
@@ -2937,8 +2937,8 @@ mod tests {
             // Leaf and missing identities are no-ops, including cursor state.
             for item_id in ["view:test/tree#child", "view:test/tree#removed"] {
                 let generation = core.generation;
-                core.dispatch(RyeOsEvent::Ui {
-                    event: RyeOsUiEvent::SetViewTreeItemCollapsed {
+                core.dispatch(RyeosEvent::Ui {
+                    event: RyeosUiEvent::SetViewTreeItemCollapsed {
                         instance_key: instance.clone(),
                         item_id: item_id.into(),
                         collapsed: true,
@@ -3030,7 +3030,7 @@ mod tests {
             .unwrap()
             .clone();
         let source =
-            crate::ui::source_key::RyeOsSourceInstanceKey::named(instance.clone(), "default")
+            crate::ui::source_key::RyeosSourceInstanceKey::named(instance.clone(), "default")
                 .encode();
         core.data.sources.insert(
             source,
@@ -3068,8 +3068,8 @@ mod tests {
             let before = core.mounted_local_state(&instance).unwrap().clone();
             let generation = core.generation;
             assert!(
-                core.dispatch(RyeOsEvent::Ui {
-                    event: RyeOsUiEvent::SetViewTreeItemCollapsed {
+                core.dispatch(RyeosEvent::Ui {
+                    event: RyeosUiEvent::SetViewTreeItemCollapsed {
                         instance_key: instance.clone(),
                         item_id: "view:test/tree#parent".into(),
                         collapsed: true,
@@ -3093,15 +3093,15 @@ mod tests {
                 "projections":{"hierarchy":{"id":"id","parent":"parent"},"columns":[{"label":"Node","field":"id"}]}
             }));
         let mut core = test_support_core(browser);
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::OpenLauncher,
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::OpenLauncher,
         });
         let instance = core.presentation.as_ref().unwrap().dialogs()["launcher"]
             .view()
             .instance_key()
             .clone();
         let source =
-            crate::ui::source_key::RyeOsSourceInstanceKey::named(instance.clone(), "default")
+            crate::ui::source_key::RyeosSourceInstanceKey::named(instance.clone(), "default")
                 .encode();
         core.data.sources.insert(
             source,
@@ -3109,8 +3109,8 @@ mod tests {
                 {"id":"parent"},{"id":"child","parent":"parent"}
             ]}),
         );
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::SetViewTreeItemCollapsed {
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::SetViewTreeItemCollapsed {
                 instance_key: instance.clone(),
                 item_id: "view:ryeos/launcher#parent".into(),
                 collapsed: true,
@@ -3124,15 +3124,15 @@ mod tests {
             panic!("dialog table state")
         };
         assert!(collapsed_tree_rows.contains("parent"));
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::CloseDialog {
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::CloseDialog {
                 instance_key: instance.clone(),
             },
         });
         let before = core.mounted_local_state(&instance).unwrap().clone();
         let generation = core.generation;
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::SetViewTreeItemCollapsed {
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::SetViewTreeItemCollapsed {
                 instance_key: instance.clone(),
                 item_id: "view:ryeos/launcher#parent".into(),
                 collapsed: false,
@@ -3140,8 +3140,8 @@ mod tests {
         });
         assert_eq!(core.mounted_local_state(&instance), Some(&before));
         assert_eq!(core.generation, generation);
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::OpenLauncher,
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::OpenLauncher,
         });
         assert_eq!(core.mounted_local_state(&instance), Some(&before));
     }
@@ -3173,7 +3173,7 @@ mod tests {
             .instance_key
             .clone();
         let source_key =
-            crate::ui::source_key::RyeOsSourceInstanceKey::named(instance_key.clone(), "default")
+            crate::ui::source_key::RyeosSourceInstanceKey::named(instance_key.clone(), "default")
                 .encode();
         core.data.sources.insert(
             source_key,
@@ -3182,12 +3182,12 @@ mod tests {
         let item_id = match crate::ui::view_model::view_vm_for_instance(&core, &instance_key)
             .expect("mounted rows")
         {
-            crate::ui::view_model::RyeOsViewVm::Rows { rows, .. } => rows[0].id.clone(),
+            crate::ui::view_model::RyeosViewVm::Rows { rows, .. } => rows[0].id.clone(),
             other => panic!("expected rows, got {other:?}"),
         };
 
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::ToggleViewItemExpansion {
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::ToggleViewItemExpansion {
                 instance_key: instance_key.clone(),
                 item_id,
                 expand: true,
@@ -3197,7 +3197,7 @@ mod tests {
         let rows = match crate::ui::view_model::view_vm_for_instance(&core, &instance_key)
             .expect("mounted rows")
         {
-            crate::ui::view_model::RyeOsViewVm::Rows { rows, .. } => rows,
+            crate::ui::view_model::RyeosViewVm::Rows { rows, .. } => rows,
             other => panic!("expected rows, got {other:?}"),
         };
         assert!(rows[0].expanded);
@@ -3245,7 +3245,7 @@ mod tests {
             .instance_key
             .clone();
         let source_key =
-            crate::ui::source_key::RyeOsSourceInstanceKey::named(b_instance.clone(), "default")
+            crate::ui::source_key::RyeosSourceInstanceKey::named(b_instance.clone(), "default")
                 .encode();
         core.data
             .sources
@@ -3253,7 +3253,7 @@ mod tests {
         let item_id = match crate::ui::view_model::view_vm_for_instance(&core, &b_instance)
             .expect("active B tab projects")
         {
-            crate::ui::view_model::RyeOsViewVm::Rows { rows, .. } => rows[0].id.clone(),
+            crate::ui::view_model::RyeosViewVm::Rows { rows, .. } => rows[0].id.clone(),
             other => panic!("expected rows, got {other:?}"),
         };
 
@@ -3267,8 +3267,8 @@ mod tests {
         );
         core.active_view_set_mut().unwrap().focused_tile = a;
         let generation = core.generation;
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::ChooseViewItem {
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::ChooseViewItem {
                 instance_key: b_instance,
                 item_id,
                 activate: true,
@@ -3305,7 +3305,7 @@ mod tests {
         let section_id = match crate::ui::view_model::view_vm_for_instance(&core, &instance_key)
             .expect("sections view projects")
         {
-            crate::ui::view_model::RyeOsViewVm::Sections { sections, .. } => sections[0].id.clone(),
+            crate::ui::view_model::RyeosViewVm::Sections { sections, .. } => sections[0].id.clone(),
             other => panic!("expected sections, got {other:?}"),
         };
         core.binding_attachments
@@ -3317,8 +3317,8 @@ mod tests {
             .sections
             .swap(0, 1);
 
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::ToggleViewSection {
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::ToggleViewSection {
                 instance_key,
                 section_id,
             },
@@ -3334,29 +3334,29 @@ mod tests {
     #[test]
     fn dismiss_notice_is_exact_and_idempotent() {
         let mut core = test_support_core(session());
-        core.notice("first", crate::ui::view_model::RyeOsTone::Neutral);
-        core.notice("second", crate::ui::view_model::RyeOsTone::Warn);
+        core.notice("first", crate::ui::view_model::RyeosTone::Neutral);
+        core.notice("second", crate::ui::view_model::RyeosTone::Warn);
         let first_id = core.ui.notices[0].id.clone();
         let second_id = core.ui.notices[1].id.clone();
 
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::DismissNotice {
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::DismissNotice {
                 id: first_id.clone(),
             },
         });
         assert_eq!(core.ui.notices.len(), 1);
         assert_eq!(core.ui.notices[0].id, second_id);
         let generation = core.generation;
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::DismissNotice { id: first_id },
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::DismissNotice { id: first_id },
         });
         assert_eq!(core.generation, generation, "repeat dismiss is a no-op");
     }
     #[test]
     fn launcher_opens_the_admitted_shared_view_and_closes_only_its_exact_mount() {
         let mut core = core(session());
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::OpenLauncher,
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::OpenLauncher,
         });
         let key = core.presentation.as_ref().unwrap().dialogs()["launcher"]
             .view()
@@ -3370,8 +3370,8 @@ mod tests {
                 .insertion()
                 .is_some()
         );
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::CloseDialog { instance_key: key },
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::CloseDialog { instance_key: key },
         });
         assert!(build_view_model(&core).dialogs.is_empty());
     }
@@ -3379,8 +3379,8 @@ mod tests {
     #[test]
     fn undeclared_dialog_does_not_manufacture_a_builtin_launcher() {
         let mut core = core(session());
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::OpenDialog {
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::OpenDialog {
                 dialog_id: "commands".into(),
             },
         });

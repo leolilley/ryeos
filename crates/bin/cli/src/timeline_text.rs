@@ -12,20 +12,20 @@ use std::collections::HashMap;
 use ryeos_client_base::ui::timeline::{
     TimelineText, TimelineTextLine, merge_timeline_window, timeline_text,
 };
-use ryeos_client_base::ui::view_model::RyeOsTone;
+use ryeos_client_base::ui::view_model::RyeosTone;
 use serde_json::Value;
 
 use crate::tty::{Tone, style};
 
 const INDENT: &str = "  ";
 
-fn tone(tone: RyeOsTone) -> Tone {
+fn tone(tone: RyeosTone) -> Tone {
     match tone {
-        RyeOsTone::Good => Tone::Success,
-        RyeOsTone::Warn => Tone::Warning,
-        RyeOsTone::Danger => Tone::Failure,
-        RyeOsTone::Accent => Tone::Active,
-        RyeOsTone::Neutral => Tone::Neutral,
+        RyeosTone::Good => Tone::Success,
+        RyeosTone::Warn => Tone::Warning,
+        RyeosTone::Danger => Tone::Failure,
+        RyeosTone::Accent => Tone::Active,
+        RyeosTone::Neutral => Tone::Neutral,
     }
 }
 

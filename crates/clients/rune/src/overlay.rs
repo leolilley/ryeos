@@ -4,8 +4,8 @@
 
 use rune::{El, col, el, row, text};
 use ryeos_client_base::layout_table::LAYOUT;
-use ryeos_client_base::ui::RyeOsUiEvent;
-use ryeos_client_base::ui::view_model::{RyeOsOverlayRowVm, RyeOsSurfaceChoiceVm, RyeOsViewModel};
+use ryeos_client_base::ui::RyeosUiEvent;
+use ryeos_client_base::ui::view_model::{RyeosOverlayRowVm, RyeosSurfaceChoiceVm, RyeosViewModel};
 
 use crate::App;
 use crate::Local;
@@ -33,7 +33,7 @@ const TIGHT_WIDTH: f32 = LAYOUT.px.overlay.tight_width;
 const FIND_PROMPT: &str = "Find a view, a bundle, a thread, a command";
 
 /// The overlay's layer: the scrim and the sheet. Pressing the scrim closes it.
-pub(crate) fn layer(vm: &RyeOsViewModel, local: &Local) -> El {
+pub(crate) fn layer(vm: &RyeosViewModel, local: &Local) -> El {
     let t = Tokens::get();
     let overlay = &vm.overlay;
     let now_ms = i64::try_from(vm.now_ms).unwrap_or(i64::MAX);
@@ -98,7 +98,7 @@ pub(crate) fn layer(vm: &RyeOsViewModel, local: &Local) -> El {
         .px(16.0)
         .pb(18.0)
         .fill(t.bg_at(0.62))
-        .modal(true, |app: &mut App| app.ui(RyeOsUiEvent::ToggleOverlay))
+        .modal(true, |app: &mut App| app.ui(RyeosUiEvent::ToggleOverlay))
         .child(sheet)
 }
 
@@ -139,7 +139,7 @@ fn section_label(label: &str, count: Option<usize>) -> El {
 
 /// The open Surfaces as cards in a row; the current one has the strong edge.
 /// In a tight window the row wraps so no card is cut at the sheet's edge.
-fn surfaces_section(surfaces: &[RyeOsSurfaceChoiceVm], tight: bool) -> El {
+fn surfaces_section(surfaces: &[RyeosSurfaceChoiceVm], tight: bool) -> El {
     let t = Tokens::get();
     let mut cards = row().w_full().gap(12.0);
     cards = if tight {
@@ -154,14 +154,14 @@ fn surfaces_section(surfaces: &[RyeOsSurfaceChoiceVm], tight: bool) -> El {
             (1.0, t.ink_at(0.10), t.ink_at(0.78), t.ink_at(0.60))
         };
         let mark = match surface.chip.mark {
-            ryeos_client_base::ui::view_model::RyeOsChipMarkVm::Grid => marks::grid_mark(mark_ink),
-            ryeos_client_base::ui::view_model::RyeOsChipMarkVm::Key => {
+            ryeos_client_base::ui::view_model::RyeosChipMarkVm::Grid => marks::grid_mark(mark_ink),
+            ryeos_client_base::ui::view_model::RyeosChipMarkVm::Key => {
                 match surface.chip.fingerprint.as_deref() {
                     Some(fingerprint) => marks::key_mark(fingerprint, 20.0, mark_ink),
                     None => marks::initial_mark(&surface.title, mark_ink),
                 }
             }
-            ryeos_client_base::ui::view_model::RyeOsChipMarkVm::Initial => {
+            ryeos_client_base::ui::view_model::RyeosChipMarkVm::Initial => {
                 marks::initial_mark(&surface.title, mark_ink)
             }
         };
@@ -198,7 +198,7 @@ fn surfaces_section(surfaces: &[RyeOsSurfaceChoiceVm], tight: bool) -> El {
         }
         let select = surface.select_intent.clone();
         card = card.on_press(move |app: &mut App| {
-            app.ui(RyeOsUiEvent::Activate {
+            app.ui(RyeosUiEvent::Activate {
                 intent: select.clone(),
             });
         });
@@ -218,7 +218,7 @@ fn surfaces_section(surfaces: &[RyeOsSurfaceChoiceVm], tight: bool) -> El {
 fn work_column(
     label: &str,
     key: &str,
-    rows: &[RyeOsOverlayRowVm],
+    rows: &[RyeosOverlayRowVm],
     count: Option<usize>,
     selected: Option<usize>,
     now_ms: i64,
@@ -274,7 +274,7 @@ fn work_column(
 
 /// One row: tone dot, title over where, then the action keys (or, with none,
 /// how long it has been).
-fn work_row(item: &RyeOsOverlayRowVm, selected: bool, now_ms: i64, key: String) -> El {
+fn work_row(item: &RyeosOverlayRowVm, selected: bool, now_ms: i64, key: String) -> El {
     let t = Tokens::get();
     let mut line = row()
         .key(key)
@@ -330,7 +330,7 @@ fn work_row(item: &RyeOsOverlayRowVm, selected: bool, now_ms: i64, key: String) 
                         marks::HINT_WORD_SHEET,
                     ))
                     .on_press(move |app: &mut App| {
-                        app.ui(RyeOsUiEvent::Activate {
+                        app.ui(RyeosUiEvent::Activate {
                             intent: intent.clone(),
                         });
                     }),
@@ -341,7 +341,7 @@ fn work_row(item: &RyeOsOverlayRowVm, selected: bool, now_ms: i64, key: String) 
 }
 
 /// The sheet's footer: its key hints over a rule, the last one at the right.
-fn footer(hints: &[ryeos_client_base::ui::view_model::RyeOsKeyHintVm]) -> El {
+fn footer(hints: &[ryeos_client_base::ui::view_model::RyeosKeyHintVm]) -> El {
     let t = Tokens::get();
     let mut line = row()
         .w_full()

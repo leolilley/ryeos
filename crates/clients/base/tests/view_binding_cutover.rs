@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use ryeos_client_base::ui::content::views_from_surface;
-use ryeos_client_base::ui::model::{BrowserSession, BrowserViewport, RyeOsCore};
+use ryeos_client_base::ui::model::{BrowserSession, BrowserViewport, RyeosCore};
 use ryeos_client_base::ui::view_model::build_view_model;
 use ryeos_client_base::ui::{UiBindingAttachment, UiBindingRequestBounds};
 use ryeos_engine::canonical_ref::CanonicalRef;
@@ -200,7 +200,7 @@ fn json_files_below(root: &Path) -> Vec<PathBuf> {
 // Exercises the client-side retained initialization contract. The authored
 // View is resolved through signed assets below; these deterministic admission
 // descriptors are a fixture, not proof of daemon signature/admission checks.
-fn initialized_view_core(attachment: UiBindingAttachment) -> RyeOsCore {
+fn initialized_view_core(attachment: UiBindingAttachment) -> RyeosCore {
     use ryeos_client_base::ids::{PresentationId, SurfaceInstanceId};
     use ryeos_client_base::ui::binding::{
         UiBindingAttachmentCoordinate, UiPresentationMembership, UiSurfaceMembership,
@@ -291,17 +291,17 @@ fn initialized_view_core(attachment: UiBindingAttachment) -> RyeOsCore {
         }],
         ..Default::default()
     };
-    let mut core = RyeOsCore::new(session, PRESENTATION, BrowserViewport::default(), 0);
+    let mut core = RyeosCore::new(session, PRESENTATION, BrowserViewport::default(), 0);
     // The signed row bound arrives with the coverage wording; rows are drawn
     // only once it has.
-    core.data.coverage_wording = Some(ryeos_client_base::ui::dto::RyeOsCoverageWordingDto {
-        fallback: ryeos_client_base::ui::dto::RyeOsWordingEntry {
+    core.data.coverage_wording = Some(ryeos_client_base::ui::dto::RyeosCoverageWordingDto {
+        fallback: ryeos_client_base::ui::dto::RyeosWordingEntry {
             label: "This page's coverage is not known.".into(),
             tone: "none".into(),
         },
         states: Default::default(),
         reasons: Default::default(),
-        limits: ryeos_client_base::ui::dto::RyeOsCoverageLimitsDto {
+        limits: ryeos_client_base::ui::dto::RyeosCoverageLimitsDto {
             source_rows: Some(500),
         },
     });
