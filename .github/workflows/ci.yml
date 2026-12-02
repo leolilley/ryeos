@@ -419,6 +419,9 @@ jobs:
       - name: Check build-support input rebuild planning
         run: python3 -B tests/e2e/authoring-environment/test_rebuild_build_support_inputs.py
 
+      - name: Check the handoff acceptance matrix sharding
+        run: python3 -I -B .ryeos/tools/ryeos/development/runner-host/lib/test-handoff-matrix-shards.py
+
       - name: Check the bundle payload binary cache
         run: |
           python3 -I -B .ryeos/tools/ryeos/development/runner-host/lib/test-bundle-bin-cache.py
@@ -970,7 +973,7 @@ jobs:
       - name: Prepare the runner
         # The gate links one large debug test binary per crate; the hosted
         # image's preinstalled SDKs take the space those binaries need.
-        run: ./scripts/ci/prepare-runner.sh --no-scratch
+        run: ./scripts/ci/prepare-runner.sh --no-scratch --free-more
 
       - name: Build the workspace test archives, one per shard
         # Compiles every test binary once, exactly as the single-runner gate
@@ -983,6 +986,15 @@ jobs:
           mkdir -p "$RUNNER_TEMP/test-archive"
           ./scripts/gate.sh --nextest-archive-shards "$RUNNER_TEMP/test-archive" --archive-shards 8
           du -sh "$RUNNER_TEMP"/test-archive/shard-*/workspace.tar.zst
+
+      - name: Disk left after building the archives
+        # Pass or fail: the build target and the per-shard archives on /, for
+        # sizing the job's headroom.
+        if: ${{ always() }}
+        run: |
+          df -h /
+          du -sh "${CARGO_TARGET_DIR:-target}" "$RUNNER_TEMP/test-archive" 2>/dev/null || true
+          { echo "### Disk after the workspace test archives"; echo '```'; df -h /; du -sh "${CARGO_TARGET_DIR:-target}" "$RUNNER_TEMP/test-archive" 2>/dev/null || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Name the shard each consumer group's binaries are on
         id: groups
@@ -2578,13 +2590,21 @@ jobs:
 
 
   process-scope-e2e:
-    name: Process-scope e2e (real isolation)
+    name: Process-scope e2e (real isolation) ${{ matrix.shard }}/${{ strategy.job-total }}
     needs: [reuse, bundles, classify]
     runs-on: ubuntu-24.04
     environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
-    # The handoff acceptance matrix alone runs 55 to 90 minutes depending on
-    # the runner, and the claude follow suite runs after it.
-    timeout-minutes: 180
+    # Shard 1 runs the session-secret suite and every handoff test except the
+    # acceptance matrix (or, in a merge gate that selected only them, the
+    # authority smoke tests). The other five shards split the matrix's cases by
+    # measured time (handoff-matrix-shards.py); shard 2 also runs the Claude
+    # Code follow suite, which keeps shard 1 well under the job's 30-minute
+    # aim. The report job below checks that every case ran exactly once.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON((inputs.merge_gates && needs.classify.outputs.process_scope == 'false') && '[1]' || '[1, 2, 3, 4, 5, 6]') }}
+    timeout-minutes: 60
     # A merge gate runs this job for a branch that touches operator authority or the trust store
     # (classify's process_scope_suites: then only the named smoke test), or that changes a source
     # the process-scope suites declare themselves (classify's process_scope, [full_ci] in the
@@ -2772,7 +2792,7 @@ jobs:
       - name: Build the e2e test binaries
         env:
           # A merge gate builds only the suites its smoke tests name.
-          SUITES: ${{ env.PS_FULL != 'true' && join(fromJSON(needs.classify.outputs.process_scope_suites).*.suite, ' ') || 'session_secret_delivery_e2e handoff_crash_recovery_e2e claude_code_worker_follow_e2e' }}
+          SUITES: ${{ env.PS_FULL != 'true' && join(fromJSON(needs.classify.outputs.process_scope_suites).*.suite, ' ') || (matrix.shard == 1 && 'session_secret_delivery_e2e handoff_crash_recovery_e2e' || (matrix.shard == 2 && 'handoff_crash_recovery_e2e claude_code_worker_follow_e2e' || 'handoff_crash_recovery_e2e')) }}
         run: |
           set -euo pipefail
           for suite in $SUITES; do
@@ -2803,7 +2823,7 @@ jobs:
           # none failed and exactly IGNORED are ignored. The mode turns every
           # unqualified-host skip into a failure.
           set -euo pipefail
-          suite="$1"; passed_expected="$2"; ignored_expected="$3"; only="${4:-}"
+          suite="$1"; passed_expected="$2"; ignored_expected="$3"; only="${4:-}"; skip="${5:-}"
           exe="$(sed -n "s/^$suite=//p" "$RUNNER_TEMP/e2e-executables")"
           log="$RUNNER_TEMP/$suite.log"
           set +e
@@ -2814,7 +2834,9 @@ jobs:
             "RYEOS_TEST_REQUIRE_PROCESS_SCOPES=1" \
             "RYEOS_TEST_SCOPE_ACCOUNT=$(id -u):$(id -g)" \
             ${RYEOS_TEST_HANDLER_BIN_DIR:+"RYEOS_TEST_HANDLER_BIN_DIR=$RYEOS_TEST_HANDLER_BIN_DIR"} \
-            "$exe" ${only:+"$only" --exact} --test-threads=1 2>&1 | tee "$log"
+            ${RYEOS_HANDOFF_QUALIFICATION_CASE:+"RYEOS_HANDOFF_QUALIFICATION_CASE=$RYEOS_HANDOFF_QUALIFICATION_CASE"} \
+            "$exe" ${only:+"$only" --exact} ${skip:+--skip "$skip" --exact} \
+            ${RYEOS_HANDOFF_QUALIFICATION_CASE:+--nocapture} --test-threads=1 2>&1 | tee "$log"
           status="${PIPESTATUS[0]}"
           set -e
           result="$(grep -E '^test result: ' "$log" | tail -n 1)"
@@ -2845,17 +2867,52 @@ jobs:
           done
 
       - name: Session secret delivery (real isolation)
-        if: ${{ env.PS_FULL == 'true' && (!inputs.process_scope_suite || inputs.process_scope_suite == 'session_secret_delivery_e2e') }}
+        if: ${{ matrix.shard == 1 && env.PS_FULL == 'true' && (!inputs.process_scope_suite || inputs.process_scope_suite == 'session_secret_delivery_e2e') }}
         run: |
           "$RUNNER_TEMP/run-suite" session_secret_delivery_e2e 7 0
 
-      - name: Handoff crash recovery (real isolation)
-        if: ${{ !cancelled() && env.PS_FULL == 'true' && (!inputs.process_scope_suite || inputs.process_scope_suite == 'handoff_crash_recovery_e2e') }}
+      - name: Handoff crash recovery, all but the acceptance matrix (real isolation)
+        if: ${{ !cancelled() && matrix.shard == 1 && env.PS_FULL == 'true' && (!inputs.process_scope_suite || inputs.process_scope_suite == 'handoff_crash_recovery_e2e') }}
         run: |
-          "$RUNNER_TEMP/run-suite" handoff_crash_recovery_e2e 17 0
+          "$RUNNER_TEMP/run-suite" handoff_crash_recovery_e2e 16 0 "" explicit_handoff_acceptance_matrix_emits_retained_report
+
+      # Each case runs alone in a fresh test process and prints its own report
+      # line; the report job merges the lines and refuses a missing or repeated case.
+      - name: Handoff acceptance matrix cases of this shard (real isolation)
+        if: ${{ !cancelled() && matrix.shard != 1 && env.PS_FULL == 'true' && (!inputs.process_scope_suite || inputs.process_scope_suite == 'handoff_crash_recovery_e2e') }}
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ strategy.job-total }}
+        run: |
+          set -euo pipefail
+          helper=.ryeos/tools/ryeos/development/runner-host/lib/handoff-matrix-shards.py
+          mkdir -p "$RUNNER_TEMP/handoff-cases"
+          python3 -I -B "$helper" plan --shards "$((SHARDS - 1))" --index "$((SHARD - 1))" > "$RUNNER_TEMP/handoff-cases/plan"
+          echo "shard $SHARD runs: $(tr '\n' ' ' < "$RUNNER_TEMP/handoff-cases/plan")"
+          while IFS= read -r case_id; do
+            [[ -n "$case_id" ]] || continue
+            start=$(date +%s)
+            RYEOS_HANDOFF_QUALIFICATION_CASE="$case_id" "$RUNNER_TEMP/run-suite" handoff_crash_recovery_e2e 1 0 \
+              explicit_handoff_acceptance_matrix_emits_retained_report
+            cp "$RUNNER_TEMP/handoff_crash_recovery_e2e.log" "$RUNNER_TEMP/handoff-cases/$case_id.log"
+            echo "$case_id $(( $(date +%s) - start ))" >> "$RUNNER_TEMP/handoff-cases/seconds"
+          done < "$RUNNER_TEMP/handoff-cases/plan"
+
+      - name: Upload this shard's matrix case reports
+        if: ${{ always() && matrix.shard != 1 && env.PS_FULL == 'true' }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          # One name per shard across attempts: a rerun of a failed shard
+          # replaces that shard's cases, and the passed shards' cases from the
+          # earlier attempt stay for the report job to merge.
+          name: handoff-matrix-cases-${{ matrix.shard }}
+          overwrite: true
+          path: ${{ runner.temp }}/handoff-cases
+          retention-days: 3
+          if-no-files-found: warn
 
       - name: Claude Code worker follow (real isolation)
-        if: ${{ !cancelled() && env.PS_FULL == 'true' && (!inputs.process_scope_suite || inputs.process_scope_suite == 'claude_code_worker_follow_e2e') }}
+        if: ${{ !cancelled() && matrix.shard == 2 && env.PS_FULL == 'true' && (!inputs.process_scope_suite || inputs.process_scope_suite == 'claude_code_worker_follow_e2e') }}
         # The suite's development-hosted nodes start as the only child of tini,
         # pid 1 of their own user, pid, mount and cgroup namespace (the
         # enclosure placement, the shipped image's shape).
@@ -2891,7 +2948,7 @@ jobs:
         if: ${{ always() }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: process-scope-e2e-evidence-${{ github.run_attempt }}
+          name: process-scope-e2e-evidence-${{ matrix.shard }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/e2e-evidence
           retention-days: 3
           if-no-files-found: warn
@@ -2905,6 +2962,45 @@ jobs:
             sed 's/\x1b\[[0-9;]*m//g' "$log" | grep -v 'resolved project execution context\|cache metric\|admitted kind schemas\|CAS chain\|kind profiles' \
               | cut -c1-600 | tail -n 30
           done
+
+  # One result for the sharded real-isolation job: every shard succeeded and,
+  # when the full matrix ran, every acceptance-matrix case reported exactly
+  # once, merged into the report the unsharded test would print.
+  process-scope-e2e-report:
+    name: Process-scope e2e (real isolation)
+    needs: [reuse, classify, process-scope-e2e]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: ${{ always() && needs.reuse.outputs.skip != 'true' && needs.process-scope-e2e.result != 'skipped' }}
+    env:
+      PS_FULL: ${{ !inputs.merge_gates || needs.classify.outputs.process_scope != 'false' }}
+      MATRIX_RAN: ${{ !inputs.process_scope_suite || inputs.process_scope_suite == 'handoff_crash_recovery_e2e' }}
+    steps:
+      - name: Every shard succeeded
+        env:
+          RESULT: ${{ needs.process-scope-e2e.result }}
+        run: |
+          [[ "$RESULT" == success ]] || { echo "FAIL: the real-isolation shards ended $RESULT" >&2; exit 1; }
+
+      - name: Check out repository
+        if: ${{ env.PS_FULL == 'true' && env.MATRIX_RAN == 'true' }}
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Download the matrix case reports
+        if: ${{ env.PS_FULL == 'true' && env.MATRIX_RAN == 'true' }}
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: handoff-matrix-cases-*
+          path: ${{ runner.temp }}/handoff-cases
+
+      - name: Every acceptance-matrix case ran exactly once
+        if: ${{ env.PS_FULL == 'true' && env.MATRIX_RAN == 'true' }}
+        run: |
+          set -euo pipefail
+          cat "$RUNNER_TEMP"/handoff-cases/*/seconds > "$RUNNER_TEMP/case-seconds" || true
+          python3 -I -B .ryeos/tools/ryeos/development/runner-host/lib/handoff-matrix-shards.py merge \
+            --out "$RUNNER_TEMP/explicit-worker-handoff.json" --timings "$RUNNER_TEMP/case-seconds" \
+            "$RUNNER_TEMP"/handoff-cases/*/*.log
 
   bundle-refresh:
     name: Bundle refresh
