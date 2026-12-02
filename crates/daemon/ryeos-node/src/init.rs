@@ -2703,9 +2703,7 @@ fn refuse_known_public_trust_in_mixed_set(
     };
     let mut verifying = Vec::new();
     if let Some(name) = opts.node_profile.as_deref() {
-        let profile = source_node_init_dir(&opts.source_dir)
-            .join("profiles")
-            .join(format!("{name}.yaml"));
+        let profile = source_init_profiles_dir(&opts.source_dir).join(format!("{name}.yaml"));
         verifying.push(signer_fingerprint_of_signed_file(&profile, "#").map_err(unjudgeable)?);
     }
     for (_, bundle_path) in discover_bundles(&opts.source_dir)? {
