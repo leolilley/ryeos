@@ -88,16 +88,26 @@ dump_cgroups() {
   sudo -n sh -c 'for p in /proc/[0-9]*; do c=$(cat "$p/cgroup" 2>/dev/null); case "$c" in *ryeos-*) printf "%s %s :: %s\n" "$p" "$(tr "\0" " " <"$p/cmdline" | cut -c1-90)" "$c";; esac; done' >&2 || true
 }
 
-# Workload cgroups below the delegation that hold a process (not the daemon's
-# own controller leaf).
-populated_workloads() {
-  local delegation="$1" child
-  for child in "$delegation"/*/; do
-    child="${child%/}"
-    [[ "$(basename "$child")" == controller ]] && continue
-    grep -qx 'populated 1' "$child/cgroup.events" 2>/dev/null && basename "$child"
-  done
-  return 0
+# A process's identity is its pid and its start time (field 22 of
+# /proc/<pid>/stat, the 20th after the closing parenthesis of the name), so a
+# reused pid is never taken for the original. A zombie counts as gone.
+proc_identity() {
+  local stat
+  stat="$(sed 's/^.*) //' "/proc/$1/stat" 2>/dev/null)" || return 1
+  [[ -n "$stat" ]] || return 1
+  [[ "$(awk '{print $1}' <<<"$stat")" == Z ]] && return 1
+  printf '%s:%s\n' "$1" "$(awk '{print $20}' <<<"$stat")"
+}
+
+# The workloads the daemon supervises: every process in the node's controller
+# cgroup other than the daemon itself, as pid:start-time identities. Under
+# both service managers the job runs there, beside the daemon.
+workload_identities() {
+  local delegation="$1" daemon="$2" pid
+  while read -r pid; do
+    [[ -n "$pid" && "$pid" != "$daemon" ]] || continue
+    proc_identity "$pid" || true
+  done < <(sudo -n cat "$delegation/controller/cgroup.procs")
 }
 
 # Under systemd: the account runs exactly start, stop and kill on its own unit
@@ -414,9 +424,14 @@ WORKLOADS=""
 if [[ "$HOST_SERVICE" == "1" ]]; then
   DELEGATION="$(node_delegation)"
   dump_cgroups "$DELEGATION"
-  WORKLOADS="$(populated_workloads "$DELEGATION")"
+  DAEMON_PID="$(bounded ryeos status | sed -n 's/^pid: *//p' | head -1)"
+  [[ -n "$DAEMON_PID" ]] || {
+    ryeos_term_fail "ryeos status named no daemon pid"
+    exit 1
+  }
+  WORKLOADS="$(workload_identities "$DELEGATION" "$DAEMON_PID")"
   [[ -n "$WORKLOADS" ]] || {
-    ryeos_term_fail "no populated workload cgroup below $DELEGATION before the stop"
+    ryeos_term_fail "no workload process beside the daemon in $DELEGATION/controller before the stop"
     exit 1
   }
 fi
@@ -425,7 +440,7 @@ if [[ "$HOST_SERVICE" == "1" ]]; then
   # Stopping signals the daemon only: the running job outlives it until the
   # next start's recovery ends it, under either service manager.
   for workload in $WORKLOADS; do
-    grep -qx 'populated 1' "$DELEGATION/$workload/cgroup.events" || {
+    [[ "$(proc_identity "${workload%%:*}")" == "$workload" ]] || {
       ryeos_term_fail "workload $workload did not outlive the daemon stop"
       exit 1
     }
@@ -456,11 +471,19 @@ if ! grep -Fq "$THREAD_ID" <<<"$PROOF_JSON" || ! grep -Fq "$CHAIN_ROOT" <<<"$PRO
 fi
 
 if [[ "$HOST_SERVICE" == "1" ]]; then
-  for workload in $WORKLOADS; do
-    if grep -qx 'populated 1' "$DELEGATION/$workload/cgroup.events" 2>/dev/null; then
-      ryeos_term_fail "workload $workload from before the stop still runs after the next start"
+  # The next start's reconcile ends what the stopped daemon left running.
+  deadline=$((SECONDS + 60))
+  while :; do
+    remaining=""
+    for workload in $WORKLOADS; do
+      [[ "$(proc_identity "${workload%%:*}")" == "$workload" ]] && remaining="$remaining $workload"
+    done
+    [[ -z "$remaining" ]] && break
+    if ((SECONDS > deadline)); then
+      ryeos_term_fail "workloads from before the stop still run after the next start:$remaining"
       exit 1
     fi
+    sleep 1
   done
 fi
 systemd_control_checks
