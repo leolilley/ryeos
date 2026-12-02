@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-24T20:26:05Z:533db02f661dd6a52883d08802821dad31225469dc85fced1168ac76461e171c:bSBDQQJI0BL+9ArRS5BZAWJJbxJkbYibG0kFualX/wrIci3OdWrVvygnJiL8T6A11XViuzgF+pJF8VlQi9ZpBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:11Z:69b326476703ec84f90b14fadcf335bf0a24f7139ac5dbd18310601fb0858688:6s2eg7u0cOVH8jWkhHxKkKwHDFPCjEKxOVaJhmmt6Z5YqFwMxcV9gIY+mKkhNBnZQuKInlnA5m7YE+x8YCPnBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.receive-product
+class: operator_only
+issues_authority: false
 required_caps: ["ryeos.execute.service.external-content/receive-product"]
 schema:
   remote: string

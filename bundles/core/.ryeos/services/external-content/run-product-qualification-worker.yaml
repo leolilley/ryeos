@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-24T20:26:05Z:96f9680fc7e4bb6c424bf5688a2baee03a09bda4c80a0ab42a760a81a8b4cc9b:iJ0aQzFqY/UepW0blccHnfWXN47r2u/SVAjqStTIFTLv5CMX5SaKWFST9bv1n8yrMxqnYm0XN8i3STuGBKvSDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:11Z:db15fea0bf6ced4a4e7311cf3dbc2ffbc884216f9ef69831efde38438d994cda:4I4kf64O2He1QKGJfPbTjPNo24FSvODAsTmXRZ+nI8p+Ge86sgzGNnSmm9vI9i82Fr7rwVUmTF4v7Yxd7j+7Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.run-product-qualification-worker
+class: operator_only
+issues_authority: false
 required_caps: ["ryeos.execute.service.external-content/run-product-qualification-worker"]
 schema:
   qualification_operation_id: string
