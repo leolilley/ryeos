@@ -499,3 +499,34 @@ fn a_sealed_class_never_admits_what_the_live_grant_refuses() {
         );
     }
 }
+
+#[test]
+fn a_principal_that_names_no_key_is_never_judged_as_a_member() {
+    // A route's or a webhook's principal holds no grant: the gate admits it
+    // unjudged (its authority is the route's own), and a launch sealed for a
+    // member must act for a key.
+    let node = node(Grant::Covered);
+    for principal in [
+        "route:test-bundle/anonymous-covered",
+        "webhook:hmac:test-bundle/hmac-covered",
+        "route:anonymous",
+    ] {
+        assert_eq!(
+            outcome(admit_member_launch_inputs(
+                &node.state,
+                &MemberLaunchInputs::for_launch(principal, None, Some(&launched()), &sealed_caps()),
+            )),
+            Outcome::Other("not judged as a member".into()),
+            "{principal}"
+        );
+        let context = member_context(&node.member, "guest");
+        assert_eq!(
+            outcome(admit_member_launch_inputs(
+                &node.state,
+                &MemberLaunchInputs::for_launch(principal, Some(&context), None, &sealed_caps()),
+            )),
+            Outcome::NotLive,
+            "{principal}"
+        );
+    }
+}

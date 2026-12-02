@@ -223,6 +223,17 @@ pub fn admit_member_launch(
     let not_live = |reason: String| {
         MembershipJudgementError::Refused(MembershipRefusal::GrantNotLive { reason })
     };
+    // Only a key's fingerprint can name a grant. A principal that names no
+    // key (a route's or a webhook's) holds no grant, so membership has nothing
+    // to judge; a launch sealed for a member must still act for a key.
+    if !lillux::valid_hash(fingerprint) {
+        return match sealed_member_class {
+            None => Ok(None),
+            Some(_) => Err(not_live(
+                "the launch was admitted for a member, and its principal names no key".into(),
+            )),
+        };
+    }
     let grant = match ryeos_node_runtime::identity::load_verified_authorized_key(
         fingerprint,
         &state.config.authorized_keys_dir,
