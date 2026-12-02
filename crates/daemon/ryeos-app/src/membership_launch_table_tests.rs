@@ -446,39 +446,56 @@ fn a_schedule_fire_is_judged_by_the_live_grant_and_class() {
 fn a_sealed_class_never_admits_what_the_live_grant_refuses() {
     // The launch was sealed as class `wide`, whose ceiling covers both read
     // capabilities; the key's live grant is a narrowed `guest`'s. The class
-    // judged is the live one, and the launch is refused.
-    let narrowed = node(Grant::Narrowed);
-    let context = member_context(&narrowed.member, "wide");
-    let inputs =
-        MemberLaunchInputs::for_launch(&narrowed.member, Some(&context), None, &sealed_caps());
-    assert_eq!(inputs.sealed_member_class.as_deref(), Some("wide"));
-    assert_eq!(
-        outcome(admit_member_launch_inputs(&narrowed.state, &inputs)),
-        Outcome::NotCovered {
-            capability: READ_THREAD.to_owned()
-        }
-    );
+    // judged is the live one, and the launch is refused. Each node is closed
+    // before the next opens: one test Store is live at a time.
+    {
+        let narrowed = node(Grant::Narrowed);
+        let context = member_context(&narrowed.member, "wide");
+        let inputs =
+            MemberLaunchInputs::for_launch(&narrowed.member, Some(&context), None, &sealed_caps());
+        assert_eq!(inputs.sealed_member_class.as_deref(), Some("wide"));
+        assert_eq!(
+            outcome(admit_member_launch_inputs(&narrowed.state, &inputs)),
+            Outcome::NotCovered {
+                capability: READ_THREAD.to_owned()
+            }
+        );
+    }
     // With a covered grant the same sealed class still yields the live
     // class, never the sealed one.
-    let covered = node(Grant::Covered);
-    let context = member_context(&covered.member, "wide");
-    assert_eq!(
-        outcome(admit_member_launch_inputs(
-            &covered.state,
-            &MemberLaunchInputs::for_launch(&covered.member, Some(&context), None, &sealed_caps()),
-        )),
-        Outcome::Admitted {
-            class: "guest".to_owned()
-        }
-    );
+    {
+        let covered = node(Grant::Covered);
+        let context = member_context(&covered.member, "wide");
+        assert_eq!(
+            outcome(admit_member_launch_inputs(
+                &covered.state,
+                &MemberLaunchInputs::for_launch(
+                    &covered.member,
+                    Some(&context),
+                    None,
+                    &sealed_caps()
+                ),
+            )),
+            Outcome::Admitted {
+                class: "guest".to_owned()
+            }
+        );
+    }
     // A revoked grant is refused whatever class the launch was sealed with.
-    let revoked = node(Grant::Revoked);
-    let context = member_context(&revoked.member, "wide");
-    assert_eq!(
-        outcome(admit_member_launch_inputs(
-            &revoked.state,
-            &MemberLaunchInputs::for_launch(&revoked.member, Some(&context), None, &sealed_caps()),
-        )),
-        Outcome::NotLive
-    );
+    {
+        let revoked = node(Grant::Revoked);
+        let context = member_context(&revoked.member, "wide");
+        assert_eq!(
+            outcome(admit_member_launch_inputs(
+                &revoked.state,
+                &MemberLaunchInputs::for_launch(
+                    &revoked.member,
+                    Some(&context),
+                    None,
+                    &sealed_caps()
+                ),
+            )),
+            Outcome::NotLive
+        );
+    }
 }
