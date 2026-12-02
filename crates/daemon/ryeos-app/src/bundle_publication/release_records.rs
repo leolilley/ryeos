@@ -621,8 +621,8 @@ impl ReleaseRecordStore {
     /// Record a release run launched for `catalog` by a request with
     /// `request_digest`. A genesis run (`bootstrap`) is refused, before any
     /// record is written, when the catalog already holds an open or completed
-    /// genesis or submission run; one that failed or was cancelled does not
-    /// count.
+    /// genesis or submission run (one that failed or was cancelled does not
+    /// count), or when any record cannot be read.
     pub fn begin_catalog_run(
         &self,
         operation: &str,
@@ -637,13 +637,21 @@ impl ReleaseRecordStore {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if operation == BOOTSTRAP_RELEASE_OPERATION {
-            let readable = self
-                .load_each()?
+            // A record that cannot be read could be this catalog's genesis, so
+            // it refuses the launch rather than being skipped.
+            let records = self
+                .load_all()
+                .map_err(|refusal| {
+                    anyhow::Error::new(crate::handler_error::typed_refusal(
+                        RELEASE_RECORD_UNREADABLE_CODE,
+                        409,
+                        refusal.to_string(),
+                    ))
+                })?
                 .into_iter()
-                .filter_map(Result::ok)
                 .map(|loaded| loaded.record)
                 .collect::<Vec<_>>();
-            require_no_genesis(&readable, &catalog)?;
+            require_no_genesis(&records, &catalog)?;
         }
         let mut record = ReleaseOperationRecord::new(uuid::Uuid::new_v4().to_string(), operation);
         record.root_thread_id = Some(root_thread_id.to_owned());
@@ -1538,6 +1546,29 @@ mod tests {
         // The retry on the original catalog is now the open one.
         begin(&store, "bootstrap", catalog("r", "official"), "T-e").unwrap();
         assert_genesis_exists(begin(&store, "bootstrap", catalog("r", "official"), "T-f"));
+    }
+
+    #[test]
+    fn an_unreadable_record_refuses_a_genesis_and_writes_nothing() {
+        let (root, store) = store();
+        let operations = root.path().join(OPERATIONS_RELATIVE);
+        begin(&store, "submit", catalog("r", "other"), "T-a").unwrap();
+        let written = std::fs::read_dir(&operations)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        std::fs::write(&written, b"not a record").unwrap();
+        let error = begin(&store, "bootstrap", catalog("r", "official"), "T-b").unwrap_err();
+        let typed = error
+            .downcast_ref::<crate::handler_error::HandlerError>()
+            .expect("a typed refusal");
+        assert!(
+            format!("{typed:?}").contains(RELEASE_RECORD_UNREADABLE_CODE),
+            "{typed:?}"
+        );
+        assert_eq!(std::fs::read_dir(&operations).unwrap().count(), 1);
     }
 
     #[test]
