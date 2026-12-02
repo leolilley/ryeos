@@ -462,8 +462,10 @@ impl StateStore {
             &reservation.owner.dedicated_session()?.workspace_id,
             &reservation.base_snapshot_hash,
             project_root
+                .parent()
+                .context("composed workspace project has no root")?
                 .to_str()
-                .context("composed workspace project path is not UTF-8")?,
+                .context("composed workspace path is not UTF-8")?,
         )?;
         self.transition_execution_workspace(
             &reservation.owner.dedicated_session()?.workspace_id,
