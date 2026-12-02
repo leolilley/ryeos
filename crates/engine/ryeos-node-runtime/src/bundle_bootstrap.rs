@@ -14,12 +14,23 @@ pub const BUNDLE_REGISTRATIONS_EMPTY: &str = "bundle_registrations_empty";
 pub const BUNDLE_REGISTRATION_NOT_NODE_SIGNED: &str = "bundle_registration_not_node_signed";
 pub const BUNDLE_REGISTRATION_ENTRY_REFUSED: &str = "bundle_registration_entry_refused";
 pub const BUNDLE_REGISTRATION_COLLISION: &str = "bundle_registration_collision";
+/// A bundle left out of the load because a signer in its tree has no
+/// standing for what it signed: the registry revoked the key, or a pinned
+/// principal record revoked it without vouching for that exact content.
+pub const BUNDLE_SIGNER_REVOKED: &str = "bundle_signer_revoked";
 
 /// A refusal of the node's bundle registrations, carrying a stable code.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BundleRegistrationRefusal {
     pub code: &'static str,
     pub message: String,
+}
+
+/// The signer behind a [`BUNDLE_SIGNER_REVOKED`] skip.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkippedSigner {
+    pub fingerprint: String,
+    pub standing_code: &'static str,
 }
 
 impl BundleRegistrationRefusal {
@@ -139,14 +150,20 @@ pub fn parse_bundle(ctx: &NodeItemContext, body: &Value) -> Result<BundleRecord>
     })
 }
 
-/// A laned bundle the loader left out because it no longer passes what this
-/// node admits from the publication lane.
+/// A bundle the loader left out: a laned one that no longer passes what this
+/// node admits from the publication lane, or any bundle with a signer that has
+/// lost standing ([`BUNDLE_SIGNER_REVOKED`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkippedLaneBundle {
     pub name: String,
     /// The stable refusal code.
     pub code: &'static str,
     pub message: String,
+    /// For a bundle left out over a signer without standing: that signer's
+    /// fingerprint and the standing refusal's code (`signer_revoked` when the
+    /// registry revoked the key, `principal_key_revoked` when a principal
+    /// record did). `None` for any other reason.
+    pub signer: Option<SkippedSigner>,
 }
 
 impl<'a> BundleBootstrapLoader<'a> {
@@ -159,16 +176,19 @@ impl<'a> BundleBootstrapLoader<'a> {
             .map(|(records, _)| records)
     }
 
-    /// As [`Self::load_bundle_section`], and also the laned bundles that were
-    /// left out. A laned bundle is checked against the node's kind registry
-    /// (built from the native bundles) and its `publication_lane` policy; one
-    /// that fails is not loaded, is logged at error level and is reported
-    /// here. It never stops the node from loading the others.
+    /// As [`Self::load_bundle_section`], and also the bundles that were left
+    /// out. A bundle whose manifest or any item is signed by a key without
+    /// standing for that exact content is not loaded, whether native or
+    /// laned. A laned bundle is also checked against the node's kind registry
+    /// (built from the remaining native bundles) and its `publication_lane`
+    /// policy. A bundle left out is logged at error level and reported here;
+    /// it contributes nothing to the node and never stops the node from
+    /// loading the others.
     pub fn load_bundle_section_reporting_skipped(
         &self,
     ) -> Result<(Vec<BundleRecord>, Vec<SkippedLaneBundle>)> {
         let records = self.load_registrations()?;
-        let (records, skipped) = self.audit_laned_bundles(records);
+        let (records, skipped) = self.audit_installed_bundles(records);
         if records.is_empty() {
             return Err(BundleRegistrationRefusal::error(
                 BUNDLE_REGISTRATIONS_EMPTY,
@@ -282,13 +302,41 @@ impl<'a> BundleBootstrapLoader<'a> {
         Ok(records)
     }
 
-    /// Check every laned record; leave out the ones that fail.
-    fn audit_laned_bundles(
+    /// Leave out every bundle with a signer that has lost standing, then
+    /// check the laned ones that remain; report what was left out.
+    fn audit_installed_bundles(
         &self,
         records: Vec<BundleRecord>,
     ) -> (Vec<BundleRecord>, Vec<SkippedLaneBundle>) {
+        let mut skipped = Vec::new();
+        let mut standing = Vec::with_capacity(records.len());
+        for record in records {
+            match ryeos_bundle::signer_standing::audit_tree_signers(&record.path, self.trust_store)
+            {
+                Ok(()) => standing.push(record),
+                Err(refusal) => {
+                    let message = refusal.to_string();
+                    tracing::error!(
+                        bundle = %record.name,
+                        code = BUNDLE_SIGNER_REVOKED,
+                        error = %message,
+                        "a signer of this bundle has lost standing; the bundle is not loaded"
+                    );
+                    skipped.push(SkippedLaneBundle {
+                        name: record.name.clone(),
+                        code: BUNDLE_SIGNER_REVOKED,
+                        message,
+                        signer: Some(SkippedSigner {
+                            fingerprint: refusal.fingerprint.clone(),
+                            standing_code: refusal.code(),
+                        }),
+                    });
+                }
+            }
+        }
+        let records = standing;
         if records.iter().all(|record| record.lane.is_none()) {
-            return (records, Vec::new());
+            return (records, skipped);
         }
         let schema_roots: Vec<_> = records
             .iter()
@@ -318,7 +366,6 @@ impl<'a> BundleBootstrapLoader<'a> {
                 .map_err(|error| format!("the publication_lane policy is unavailable: {error:#}"))
         });
         let mut kept = Vec::with_capacity(records.len());
-        let mut skipped = Vec::new();
         for record in records {
             if record.lane.is_none() {
                 kept.push(record);
@@ -351,6 +398,7 @@ impl<'a> BundleBootstrapLoader<'a> {
                 name: record.name.clone(),
                 code,
                 message,
+                signer: None,
             });
         }
         (kept, skipped)
@@ -673,5 +721,271 @@ mod tests {
         )
         .unwrap_err();
         assert!(format!("{error:#}").contains("record_hash"), "{error:#}");
+    }
+
+    // ── Signer standing at load ─────────────────────────────────────
+
+    use ryeos_engine::trust::{
+        PrincipalEventKind, PrincipalPinEntry, SignerRecord, SignerRole, SignerScope, SignerStatus,
+        principal_record_vouching_for_tests,
+    };
+
+    fn publisher_fingerprint(node: &Node) -> String {
+        lillux::crypto::fingerprint(&node.publisher.verifying_key())
+    }
+
+    fn publisher_record(node: &Node, status: SignerStatus) -> SignerRecord {
+        SignerRecord::new(
+            &node.publisher.verifying_key(),
+            "demo-publisher",
+            SignerRole::Publisher,
+            SignerScope::publisher_default(),
+            status,
+        )
+    }
+
+    /// The node key plus a publisher the registry holds with `status`.
+    fn registry_store(node: &Node, status: SignerStatus) -> TrustStore {
+        TrustStore::from_registry(
+            node.identity.signing_key().verifying_key(),
+            vec![publisher_record(node, status)],
+        )
+        .unwrap()
+    }
+
+    /// An active registry publisher whose key a pinned principal record
+    /// revoked, the record vouching for `vouched` (sorted, unique).
+    fn record_revoked_store(node: &Node, vouched: &[String]) -> TrustStore {
+        let root = lillux::crypto::SigningKey::from_bytes(&[31; 32]);
+        let mut events = vec![
+            (PrincipalEventKind::AddKey, &root, &node.publisher),
+            (PrincipalEventKind::RevokeKey, &root, &node.publisher),
+        ];
+        if !vouched.is_empty() {
+            events.push((PrincipalEventKind::Vouch, &root, &node.publisher));
+        }
+        let record = principal_record_vouching_for_tests(&root, &events, vouched)
+            .verify()
+            .unwrap();
+        let pin = PrincipalPinEntry {
+            principal: record.principal().clone(),
+            pin_id: "pin".into(),
+            record,
+        };
+        registry_store(node, SignerStatus::Active)
+            .with_succession_chain(&[])
+            .with_principal_records(vec![pin])
+    }
+
+    /// A bundle tree whose manifest and one tool each state a signature by
+    /// the publisher over the given hashes. The signatures are not real: the
+    /// loader judges standing, not the signature.
+    fn publisher_bundle(node: &Node, name: &str, manifest_hash: &str, item_hash: &str) -> PathBuf {
+        let dir = node.bundle_dir(name);
+        let fingerprint = publisher_fingerprint(node);
+        for (rel, hash) in [
+            (".ryeos/manifest.yaml", manifest_hash),
+            (".ryeos/tools/item.py", item_hash),
+        ] {
+            let path = dir.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(
+                path,
+                format!("# ryeos:signed:2026-01-01T00:00:00Z:{hash}:c2ln:{fingerprint}\nbody\n"),
+            )
+            .unwrap();
+        }
+        std::fs::create_dir_all(dir.join(".ryeos/node/routes")).unwrap();
+        std::fs::write(dir.join(".ryeos/node/routes/demo.yaml"), "path: /demo\n").unwrap();
+        dir
+    }
+
+    fn register_laned(node: &Node, name: &str, bundle: &Path) {
+        std::fs::create_dir_all(node.registrations()).unwrap();
+        let body = serde_json::json!({ "kind": "node", "path": bundle, "lane": lane_value() });
+        let yaml = serde_yaml::to_string(&body).unwrap();
+        std::fs::write(
+            node.registrations().join(format!("{name}.yaml")),
+            lillux::signature::sign_content(&yaml, node.identity.signing_key(), "#", None),
+        )
+        .unwrap();
+    }
+
+    fn loader_for<'a>(node: &'a Node, store: &'a TrustStore) -> BundleBootstrapLoader<'a> {
+        BundleBootstrapLoader {
+            app_root: node.root.path(),
+            trust_store: store,
+        }
+    }
+
+    #[test]
+    fn a_registry_revoked_native_bundle_is_skipped_and_reported_while_the_rest_loads() {
+        let node = Node::new();
+        node.register("core");
+        let demo = publisher_bundle(&node, "demo", &"a".repeat(64), &"b".repeat(64));
+        node.register_signed_by("demo", &demo, node.identity.signing_key());
+        let store = registry_store(&node, SignerStatus::Revoked);
+
+        let (loaded, skipped) = loader_for(&node, &store)
+            .load_bundle_section_reporting_skipped()
+            .unwrap();
+        assert_eq!(
+            loaded.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(),
+            ["core"]
+        );
+        assert_eq!(skipped.len(), 1);
+        assert_eq!(skipped[0].name, "demo");
+        assert_eq!(skipped[0].code, BUNDLE_SIGNER_REVOKED);
+        assert_eq!(
+            skipped[0].signer,
+            Some(SkippedSigner {
+                fingerprint: publisher_fingerprint(&node),
+                standing_code: "signer_revoked",
+            })
+        );
+        assert!(
+            skipped[0].message.contains("signer_revoked"),
+            "{}",
+            skipped[0].message
+        );
+
+        // It contributes nothing: neither its tool nor its route lies under
+        // any root the node loads, so neither resolves.
+        let tool = demo.join(".ryeos/tools/item.py");
+        let route = demo.join(".ryeos/node/routes/demo.yaml");
+        assert!(tool.is_file() && route.is_file());
+        for record in &loaded {
+            assert!(!tool.starts_with(&record.path));
+            assert!(!route.starts_with(&record.path));
+        }
+    }
+
+    #[test]
+    fn a_record_revoked_laned_bundle_is_skipped_and_reported() {
+        let node = Node::new();
+        node.register("core");
+        let pulled = publisher_bundle(&node, "pulled", &"a".repeat(64), &"b".repeat(64));
+        register_laned(&node, "pulled", &pulled);
+        let store = record_revoked_store(&node, &[]);
+
+        let (loaded, skipped) = loader_for(&node, &store)
+            .load_bundle_section_reporting_skipped()
+            .unwrap();
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].name, "core");
+        assert_eq!(skipped.len(), 1);
+        assert_eq!(skipped[0].name, "pulled");
+        assert_eq!(skipped[0].code, BUNDLE_SIGNER_REVOKED);
+        assert_eq!(
+            skipped[0]
+                .signer
+                .as_ref()
+                .map(|signer| signer.standing_code),
+            Some("principal_key_revoked")
+        );
+        assert!(
+            skipped[0].message.contains("principal_key_revoked"),
+            "{}",
+            skipped[0].message
+        );
+        // Still registered, so it still holds its name.
+        let registered = loader_for(&node, &store).load_registrations().unwrap();
+        assert!(
+            registered
+                .iter()
+                .any(|r| r.name == "pulled" && r.lane.is_some())
+        );
+    }
+
+    #[test]
+    fn a_record_revoked_bundle_loads_only_when_the_manifest_and_every_item_are_vouched() {
+        let node = Node::new();
+        node.register("core");
+        let manifest_hash = "a".repeat(64);
+        let item_hash = "b".repeat(64);
+        let demo = publisher_bundle(&node, "demo", &manifest_hash, &item_hash);
+        node.register_signed_by("demo", &demo, node.identity.signing_key());
+
+        // The manifest is vouched and the item is not: left out.
+        let store = record_revoked_store(&node, std::slice::from_ref(&manifest_hash));
+        let (loaded, skipped) = loader_for(&node, &store)
+            .load_bundle_section_reporting_skipped()
+            .unwrap();
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(skipped.len(), 1);
+        assert_eq!(skipped[0].code, BUNDLE_SIGNER_REVOKED);
+
+        // Every digest vouched: loaded.
+        let mut vouched = vec![manifest_hash, item_hash];
+        vouched.sort();
+        let store = record_revoked_store(&node, &vouched);
+        let (loaded, skipped) = loader_for(&node, &store)
+            .load_bundle_section_reporting_skipped()
+            .unwrap();
+        assert!(skipped.is_empty());
+        assert_eq!(loaded.len(), 2);
+    }
+
+    #[test]
+    fn an_unsigned_data_file_is_never_judged_and_the_bundle_loads() {
+        let node = Node::new();
+        node.register("core");
+        let demo = publisher_bundle(&node, "demo", &"a".repeat(64), &"b".repeat(64));
+        // A data file with no signature line, and one whose first line only
+        // mentions the signing prefix without stating a signature.
+        std::fs::create_dir_all(demo.join("data")).unwrap();
+        std::fs::write(demo.join("data/table.csv"), "a,b\n1,2\n").unwrap();
+        std::fs::write(
+            demo.join("data/notes.txt"),
+            "see ryeos:signed: for details\n",
+        )
+        .unwrap();
+        node.register_signed_by("demo", &demo, node.identity.signing_key());
+        let store = registry_store(&node, SignerStatus::Active);
+
+        ryeos_bundle::signer_standing::audit_tree_signers(&demo, &store).unwrap();
+        let (loaded, skipped) = loader_for(&node, &store)
+            .load_bundle_section_reporting_skipped()
+            .unwrap();
+        assert!(skipped.is_empty(), "{skipped:?}");
+        assert_eq!(loaded.len(), 2);
+        assert!(loaded.iter().any(|r| r.name == "demo"));
+
+        // Under a revoked signer the refusal names a signed file, never one
+        // of the unsigned data files.
+        let store = registry_store(&node, SignerStatus::Revoked);
+        let refusal = ryeos_bundle::signer_standing::audit_tree_signers(&demo, &store).unwrap_err();
+        assert!(refusal.path.starts_with(".ryeos/"), "{refusal}");
+    }
+
+    #[test]
+    fn a_native_bundle_with_a_bad_signature_is_not_skipped_and_stays_fatal() {
+        let node = Node::new();
+        node.register("core");
+        let demo = node.bundle_dir("demo");
+        std::fs::create_dir_all(demo.join(".ryeos")).unwrap();
+        let signed = lillux::signature::sign_content("name: demo\n", &node.publisher, "#", None);
+        std::fs::write(
+            demo.join(".ryeos/manifest.yaml"),
+            signed.replace("name: demo", "name: tampered"),
+        )
+        .unwrap();
+        node.register_signed_by("demo", &demo, node.identity.signing_key());
+        let store = registry_store(&node, SignerStatus::Active);
+
+        // Standing is not what is wrong with it: it is loaded, not skipped...
+        let (loaded, skipped) = loader_for(&node, &store)
+            .load_bundle_section_reporting_skipped()
+            .unwrap();
+        assert!(skipped.is_empty());
+        assert_eq!(loaded.len(), 2);
+        // ...and the manifest check that follows still refuses it.
+        let error =
+            ryeos_bundle::manifest::load_verified_manifest(&demo.join(".ryeos"), "demo", &store)
+                .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("signature verification failed"),
+            "{error:#}"
+        );
     }
 }
