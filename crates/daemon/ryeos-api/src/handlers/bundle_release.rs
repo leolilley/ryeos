@@ -4712,6 +4712,62 @@ mod tests {
         }
     }
 
+    /// A non-operator calling bootstrap for a catalog that already has a
+    /// genesis gets the operator refusal, never the genesis answer, so the
+    /// caller learns nothing about which catalogs exist; and nothing is
+    /// written.
+    #[tokio::test]
+    async fn a_non_operator_bootstrap_of_an_existing_catalog_is_refused_as_non_operator_and_writes_nothing()
+     {
+        let (_node, _state_owner, state) = crate::test_support::build_test_state_with_bundles();
+        let records =
+            ryeos_app::bundle_publication::release_records::ReleaseRecordStore::for_app_root(
+                &state.config.app_root,
+            );
+        records
+            .begin_catalog_run(
+                "bootstrap",
+                ryeos_app::bundle_publication::release_records::ReleaseCatalog {
+                    catalog_remote: "bundle-source".to_owned(),
+                    catalog_namespace: "official".to_owned(),
+                },
+                "c".repeat(64),
+                "T-existing-genesis",
+                None,
+            )
+            .unwrap();
+        let state = Arc::new(state);
+        let member = HandlerContext::new_with_authority(
+            format!("fp:{}", "cd".repeat(32)),
+            vec!["*".to_owned()],
+            true,
+            Some(ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::LocalClient),
+            None,
+        );
+        let request = json!({
+            "project_path": "/source",
+            "catalog_remote": "bundle-source",
+            "source_snapshot_hash": "a".repeat(64),
+            "target": {},
+            "catalog_namespace": "official",
+            "channel": "stable",
+            "set_name": "first",
+        });
+        let refused = (BOOTSTRAP.handler)(request, member, Arc::clone(&state))
+            .await
+            .expect_err("a non-operator key must be refused");
+        let text = format!("{refused:#}");
+        assert!(
+            text.contains("local action requires the configured local operator"),
+            "refused for the wrong reason: {text}"
+        );
+        assert!(
+            !text.contains(ryeos_app::bundle_publication::release_records::GENESIS_EXISTS_CODE),
+            "the genesis answer must not reach a non-operator: {text}"
+        );
+        assert_eq!(records.load_all().unwrap().len(), 1, "nothing written");
+    }
+
     /// A graph's service callback acts for the principal that launched it:
     /// the launch retains the launcher's verified context, and each callback
     /// narrows only its scopes. Walk that same retain-then-narrow path.
