@@ -1,0 +1,232 @@
+//! End to end: `service:bundle-release/bootstrap` over the daemon's HTTP
+//! surface, on a node that publishes a catalog namespace.
+//!
+//! The node registers the bundle-release bundle and names its own key as the
+//! publisher of the `official` namespace. These tests judge what the call does
+//! before the release graph starts to run: the launch record it writes, the
+//! genesis refusal, the operator check and request validation. The graph's own
+//! outcome is not asserted; a test node may fail it later.
+
+use ryeosd::test_support as common;
+
+use common::DaemonHarness;
+use common::bundle_release_fixture::enable_bundle_release;
+use common::fast_fixture::{
+    FastFixture, register_workflow_bundles, write_authorized_key_with_scopes,
+};
+use lillux::crypto::SigningKey;
+use ryeos_app::bundle_publication::release_records::{
+    GENESIS_EXISTS_CODE, ReleaseCatalog, ReleaseRecordStore,
+};
+use serde_json::{Value, json};
+
+const SERVICE: &str = "service:bundle-release/bootstrap";
+const NAMESPACE: &str = "official";
+const REMOTE: &str = "bundle-source";
+
+fn client_key() -> SigningKey {
+    SigningKey::from_bytes(&[0x71; 32])
+}
+
+/// A node that publishes the `official` namespace and serves the
+/// bundle-release services, plus the scratch directory holding its bundle
+/// copy (kept alive for the node's lifetime).
+async fn start() -> (DaemonHarness, FastFixture, tempfile::TempDir) {
+    let scratch = tempfile::tempdir().expect("scratch directory");
+    let scratch_path = scratch.path().to_owned();
+    let (harness, fixture) = DaemonHarness::start_fast_with(
+        |state_path, _, fixture| {
+            register_workflow_bundles(state_path, fixture)?;
+            enable_bundle_release(state_path, fixture, &scratch_path, NAMESPACE)
+        },
+        |_| {},
+    )
+    .await
+    .expect("start a node that serves bundle-release");
+    (harness, fixture, scratch)
+}
+
+/// One service call signed by `key` (the harness itself signs only as the
+/// node's operator).
+async fn execute_as(
+    h: &DaemonHarness,
+    key: &SigningKey,
+    service: &str,
+    params: Value,
+) -> (u16, Value) {
+    let node_key = h.node_key.as_ref().expect("fast fixture node key");
+    let body = json!({
+        "item_ref": service,
+        "ref_bindings": {},
+        "project_path": null,
+        "parameters": params,
+        "execution_policy": ryeos_app::execution_policy::ExecutionPolicy::projectless(
+            ryeos_app::execution_policy::ExecutionResponse::Wait,
+        ),
+    });
+    let bytes = serde_json::to_vec(&body).unwrap();
+    let mut request = reqwest::Client::new()
+        .post(format!("http://{}/execute", h.bind))
+        .header("content-type", "application/json")
+        .body(bytes.clone());
+    for (name, value) in
+        common::build_signed_headers_for_bytes(key, node_key, "POST", "/execute", &bytes)
+    {
+        request = request.header(name, value);
+    }
+    let response = request.send().await.expect("post /execute");
+    let status = response.status().as_u16();
+    (status, response.json().await.unwrap_or_else(|_| json!({})))
+}
+
+/// A complete bootstrap request for the `official` catalog.
+fn request(h: &DaemonHarness) -> Value {
+    json!({
+        "project_path": h.user_space.path().to_string_lossy(),
+        "catalog_remote": REMOTE,
+        "source_snapshot_hash": "a".repeat(64),
+        "target": {},
+        "catalog_namespace": NAMESPACE,
+        "channel": "stable",
+        "set_name": "first",
+    })
+}
+
+fn records(h: &DaemonHarness) -> ReleaseRecordStore {
+    ReleaseRecordStore::for_app_root(&h.state_path)
+}
+
+/// A principal the node authorizes for every capability that is not the
+/// node's operator.
+fn authorize_non_operator(h: &DaemonHarness, fixture: &FastFixture) -> SigningKey {
+    let key = client_key();
+    write_authorized_key_with_scopes(&h.state_path, &key, &fixture.node, &["*"])
+        .expect("authorize a local client that is not the operator");
+    key
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_operators_bootstrap_of_a_fresh_catalog_writes_a_launch_record() {
+    let (h, _fixture, _scratch) = start().await;
+    let operator = h.user_key.clone().expect("fast fixture operator key");
+
+    let (status, reply) = execute_as(&h, &operator, SERVICE, request(&h)).await;
+    assert_eq!(status, 200, "{reply:#}");
+    let result = &reply["result"];
+    assert_eq!(
+        result["schema"], "ryeos.bundle_release_submission.v1",
+        "{reply:#}"
+    );
+    let operation_id = result["operation_id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no operation_id: {reply:#}"))
+        .to_owned();
+
+    let loaded = records(&h).load_all().expect("load release records");
+    let run = loaded
+        .iter()
+        .map(|loaded| &loaded.record)
+        .find(|record| record.operation_id == operation_id)
+        .unwrap_or_else(|| panic!("no record for {operation_id}"));
+    assert_eq!(run.operation.as_deref(), Some("bootstrap"));
+    assert!(run.is_run(), "the record is a run record");
+    assert_eq!(
+        run.catalog,
+        Some(ReleaseCatalog {
+            catalog_remote: REMOTE.to_owned(),
+            catalog_namespace: NAMESPACE.to_owned(),
+        })
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_operators_bootstrap_of_a_catalog_with_an_open_genesis_is_refused() {
+    let (h, _fixture, _scratch) = start().await;
+    let operator = h.user_key.clone().expect("fast fixture operator key");
+
+    // An open genesis for the catalog, written as a first bootstrap would.
+    records(&h)
+        .begin_catalog_run(
+            "bootstrap",
+            ReleaseCatalog {
+                catalog_remote: REMOTE.to_owned(),
+                catalog_namespace: NAMESPACE.to_owned(),
+            },
+            "c".repeat(64),
+            "T-planted-genesis",
+            None,
+        )
+        .expect("plant an open genesis record");
+    let before = records(&h).load_all().expect("load").len();
+    assert_eq!(before, 1);
+
+    let (status, reply) = execute_as(&h, &operator, SERVICE, request(&h)).await;
+    assert_eq!(status, 409, "{reply:#}");
+    assert!(reply.to_string().contains(GENESIS_EXISTS_CODE), "{reply:#}");
+    assert_eq!(
+        records(&h).load_all().expect("load").len(),
+        before,
+        "a refused bootstrap wrote a record"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_non_operator_bootstrap_of_an_existing_catalog_is_refused_as_non_operator() {
+    let (h, fixture, _scratch) = start().await;
+    let intruder = authorize_non_operator(&h, &fixture);
+    records(&h)
+        .begin_catalog_run(
+            "bootstrap",
+            ReleaseCatalog {
+                catalog_remote: REMOTE.to_owned(),
+                catalog_namespace: NAMESPACE.to_owned(),
+            },
+            "c".repeat(64),
+            "T-planted-genesis",
+            None,
+        )
+        .expect("plant an open genesis record");
+    let before = records(&h).load_all().expect("load").len();
+
+    let (status, reply) = execute_as(&h, &intruder, SERVICE, request(&h)).await;
+    assert_ne!(status, 200, "{reply:#}");
+    assert_ne!(
+        status, 409,
+        "the genesis answer reached a non-operator: {reply:#}"
+    );
+    assert!(
+        !reply.to_string().contains(GENESIS_EXISTS_CODE),
+        "the genesis answer reached a non-operator: {reply:#}"
+    );
+    assert_eq!(
+        records(&h).load_all().expect("load").len(),
+        before,
+        "a refused bootstrap wrote a record"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_malformed_bootstrap_request_is_refused_and_writes_no_record() {
+    let (h, _fixture, _scratch) = start().await;
+    let operator = h.user_key.clone().expect("fast fixture operator key");
+
+    let mut unknown = request(&h);
+    unknown["bundle_name"] = json!("core");
+    let mut missing = request(&h);
+    missing.as_object_mut().unwrap().remove("set_name");
+    for params in [unknown, missing] {
+        let (status, reply) = execute_as(&h, &operator, SERVICE, params).await;
+        assert!(
+            (400..500).contains(&status),
+            "a malformed request was answered {status}: {reply:#}"
+        );
+        assert!(
+            !reply.to_string().contains(GENESIS_EXISTS_CODE),
+            "{reply:#}"
+        );
+        assert!(
+            records(&h).load_all().expect("load").is_empty(),
+            "a refused request wrote a record"
+        );
+    }
+}
