@@ -2845,3 +2845,278 @@ fn keyless_surface_is_the_reviewed_set() {
          publications only)"
     );
 }
+
+/// Every place the production code builds an HTTP router, with what answers
+/// there and who may call it. A `Router::new(` in production text that is not
+/// listed here, or a listed one that is gone, fails the guard.
+const CODE_ROUTERS: &[(&str, &str)] = &[
+    (
+        "crates/bin/daemon/src/startup.rs",
+        "the node's outer router: two lifecycle routes with no key, then every other path to the application dispatcher, which serves the `/published` table and the bundle-driven route table",
+    ),
+    (
+        "crates/daemon/ryeos-api/src/lib.rs",
+        "the in-process application router: its fallback is the bundle-driven route table, each route keyed or listed in the bundle pin",
+    ),
+    (
+        "crates/daemon/ryeos-api/src/publisher_server.rs",
+        "the external publisher's own server, a separate binary on loopback or behind a terminator; every route needs the publisher bearer",
+    ),
+    (
+        "crates/support/ryeos-chat-stub/src/server.rs",
+        "the scripted chat stub for tests; it is not part of any node surface",
+    ),
+];
+
+/// Every route registered with a path literal in production code: (file, path,
+/// who may call it, why).
+const CODE_ROUTES: &[(&str, &str, &str, &str)] = &[
+    (
+        "crates/bin/daemon/src/startup.rs",
+        "/_ryeos/health",
+        "none",
+        "node liveness: the lifecycle phase only, no content",
+    ),
+    (
+        "crates/bin/daemon/src/startup.rs",
+        "/_ryeos/ready",
+        "none",
+        "node readiness: the lifecycle phase only, no content",
+    ),
+    (
+        "crates/daemon/ryeos-api/src/publisher_server.rs",
+        "/v1/bundle-recipe/authorize-build",
+        "publisher_bearer",
+        "typed publisher operation",
+    ),
+    (
+        "crates/daemon/ryeos-api/src/publisher_server.rs",
+        "/v1/bundle-recipe/authorize-capture",
+        "publisher_bearer",
+        "typed publisher operation",
+    ),
+    (
+        "crates/daemon/ryeos-api/src/publisher_server.rs",
+        "/v1/bundle-tree/sign",
+        "publisher_bearer",
+        "typed publisher operation",
+    ),
+    (
+        "crates/daemon/ryeos-api/src/publisher_server.rs",
+        "/v1/bundle-generation/authorize",
+        "publisher_bearer",
+        "typed publisher operation",
+    ),
+    (
+        "crates/daemon/ryeos-api/src/publisher_server.rs",
+        "/v1/bundle-catalog/authorize-successor",
+        "publisher_bearer",
+        "typed publisher operation",
+    ),
+    (
+        "crates/daemon/ryeos-api/src/publisher_server.rs",
+        "/v1/substrate-release/authorize",
+        "publisher_bearer",
+        "typed publisher operation",
+    ),
+    (
+        "crates/daemon/ryeos-api/src/publisher_server.rs",
+        "/v1/substrate-core/authorize-recipe",
+        "publisher_bearer",
+        "typed publisher operation",
+    ),
+    (
+        "crates/daemon/ryeos-api/src/publisher_server.rs",
+        "/v1/substrate-build/authorize-recipe",
+        "publisher_bearer",
+        "typed publisher operation",
+    ),
+    (
+        "crates/support/ryeos-chat-stub/src/server.rs",
+        "/chat/completions",
+        "none",
+        "test stub only",
+    ),
+    (
+        "crates/support/ryeos-chat-stub/src/server.rs",
+        "/v1/chat/completions",
+        "none",
+        "test stub only",
+    ),
+    (
+        "crates/support/ryeos-chat-stub/src/server.rs",
+        "/_stub/requests",
+        "none",
+        "test stub only",
+    ),
+    (
+        "crates/support/ryeos-chat-stub/src/server.rs",
+        "/_stub/health",
+        "none",
+        "test stub only",
+    ),
+];
+
+/// The routes the publication table serves without a key, every one a GET.
+const PUBLISHED_TABLE: &[&str] = &[
+    "/published",
+    "/published/index",
+    "/published/{id}",
+    "/published/{id}/blob/{hash}",
+];
+
+fn production_rust_files() -> Vec<(String, String)> {
+    fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if path.is_dir() {
+                if name != "tests" && name != "target" && name != "test_support" {
+                    walk(&path, out);
+                }
+            } else if path.extension().is_some_and(|ext| ext == "rs")
+                && name != "tests.rs"
+                && !name.contains("test_support")
+            {
+                out.push(path);
+            }
+        }
+    }
+    let root = repo().join("crates");
+    let mut files = Vec::new();
+    walk(&root, &mut files);
+    files.sort();
+    files
+        .into_iter()
+        .map(|file| {
+            let label = file
+                .strip_prefix(repo())
+                .unwrap()
+                .components()
+                .skip(1)
+                .collect::<PathBuf>();
+            let label = label.to_string_lossy().replace('\\', "/");
+            let source = std::fs::read_to_string(&file).unwrap();
+            let text = rust_source_text::production_text(&label, &source);
+            (label, text)
+        })
+        .collect()
+}
+
+/// The first string literal after `.route(`, when the argument is one.
+fn route_literals(text: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut rest = text;
+    while let Some(at) = rest.find(".route(") {
+        rest = &rest[at + ".route(".len()..];
+        let trimmed = rest.trim_start();
+        if let Some(body) = trimmed.strip_prefix('"')
+            && let Some(end) = body.find('"')
+        {
+            found.push(body[..end].to_owned());
+        }
+    }
+    found
+}
+
+/// A route the daemon builds in code is in a reviewed list with who may call
+/// it, as the bundle routes are in `keyless_surface_is_the_reviewed_set`. A
+/// new router, a new `.route(` path, or a second place that serves the
+/// publication table fails here until a Review ruling admits it.
+#[test]
+fn code_built_routes_are_the_reviewed_set() {
+    let files = production_rust_files();
+
+    let mut routers = BTreeSet::new();
+    let mut routes = BTreeSet::new();
+    let mut published_sites = Vec::new();
+    for (label, text) in &files {
+        let label = format!("crates/{label}");
+        if text.contains("Router::new(") {
+            routers.insert(label.clone());
+        }
+        for path in route_literals(text) {
+            routes.insert((label.clone(), path));
+        }
+        for (at, _) in text.match_indices("is_published_path(") {
+            let before = &text[..at];
+            if !before.trim_end().ends_with("fn") {
+                published_sites.push(label.clone());
+            }
+        }
+    }
+
+    let expected_routers: BTreeSet<String> = CODE_ROUTERS
+        .iter()
+        .map(|(file, reason)| {
+            assert!(!reason.trim().is_empty(), "{file} needs a reason");
+            (*file).to_owned()
+        })
+        .collect();
+    assert_eq!(
+        routers, expected_routers,
+        "a new router built in production code needs its own Review ruling"
+    );
+
+    let expected_routes: BTreeSet<(String, String)> = CODE_ROUTES
+        .iter()
+        .map(|(file, path, caller, reason)| {
+            assert!(!reason.trim().is_empty(), "{path} needs a reason");
+            assert!(
+                ["none", "publisher_bearer"].contains(caller),
+                "{path}: `{caller}` is not a known way a code route is keyed"
+            );
+            ((*file).to_owned(), (*path).to_owned())
+        })
+        .collect();
+    assert_eq!(
+        routes, expected_routes,
+        "a new route registered in production code needs its own Review ruling"
+    );
+
+    assert_eq!(
+        published_sites,
+        ["crates/bin/daemon/src/startup.rs"],
+        "the publication table is served from exactly one place: the application dispatcher"
+    );
+    let table: Vec<&str> = ryeos_api::published::PUBLISHED_ROUTES
+        .iter()
+        .map(|(_, path)| *path)
+        .collect();
+    assert_eq!(
+        table, PUBLISHED_TABLE,
+        "a new publication route needs its own Review ruling (the keyless exemption is for \
+         publications only)"
+    );
+}
+
+/// The guard fails on a route that is not listed: a planted source with one
+/// extra `.route(` literal is found by the same scan.
+#[test]
+fn the_code_route_scan_finds_a_planted_route() {
+    let planted = r#"
+        pub fn router() -> Router {
+            Router::new()
+                .route("/_ryeos/health", get(health))
+                .route(
+                    "/_ryeos/extra",
+                    get(extra),
+                )
+        }
+    "#;
+    assert_eq!(route_literals(planted), ["/_ryeos/health", "/_ryeos/extra"]);
+    let text = rust_source_text::production_text("planted.rs", planted);
+    assert!(text.contains("/_ryeos/extra"));
+    let hidden = format!(
+        "{planted}\n#[cfg(test)]\nmod tests {{ fn t() {{ x.route(\"/only/test\", y); }} }}\n"
+    );
+    let text = rust_source_text::production_text("planted.rs", &hidden);
+    assert!(
+        !route_literals(&text)
+            .iter()
+            .any(|path| path == "/only/test")
+    );
+}
