@@ -62,17 +62,26 @@ fn reach_card(child: &mut TerminalChild) {
     child.forget_screen();
     child.send(b"\r").unwrap();
     // The next screen is the provider list in a build with provider setup,
-    // else the card itself.
-    let provider = child.read_until("Connect a model provider", Duration::from_secs(10));
-    if provider.unwrap_or(false) {
-        child.forget_screen();
-        child.send(b"\x1b").unwrap();
+    // else the card itself. Stop polling the moment either shows: the stray
+    // keys below must reach the card as it draws, not seconds later.
+    let deadline = std::time::Instant::now() + STEP;
+    let mut skipped_provider = false;
+    loop {
+        let _ = child.read_until("\u{0}never", Duration::from_millis(20));
+        let screen = child.screen_text();
+        if screen.contains(CARD) {
+            break;
+        }
+        if !skipped_provider && screen.contains("Connect a model provider") {
+            skipped_provider = true;
+            child.forget_screen();
+            child.send(b"\x1b").unwrap();
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "no completion card:\n{screen}"
+        );
     }
-    assert!(
-        child.read_until(CARD, STEP).unwrap(),
-        "no completion card:\n{}",
-        child.screen_text()
-    );
 }
 
 fn assert_card_holds_then_ends(child: &mut TerminalChild, attempt: &str) {
