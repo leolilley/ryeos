@@ -8610,10 +8610,25 @@ mod imp {
 
         #[test]
         fn sealed_mount_descriptors_do_not_scale_with_mount_count() {
+            sealed_mount_descriptors_case(0);
+        }
+
+        /// The process the test forks from holds descriptors of its own (the
+        /// other tests run in threads beside this one): the child must not be
+        /// charged for them.
+        #[test]
+        fn sealed_mount_descriptors_ignore_descriptors_the_process_already_holds() {
+            sealed_mount_descriptors_case(200);
+        }
+
+        fn sealed_mount_descriptors_case(inherited: usize) {
             // At two descriptors per mount (retained pin plus inherited
             // source) this many mounts cannot fit under the limit below.
             const MOUNTS: usize = 100;
             const LIMIT: libc::rlim_t = 190;
+            let held = (0..inherited)
+                .map(|_| std::fs::File::open("/dev/null").unwrap())
+                .collect::<Vec<_>>();
             // Namespace creation needs a single-threaded process and the
             // limit must not leak into the harness, so the work runs in a
             // forked child that reports through its exit status.
@@ -8626,6 +8641,7 @@ mod imp {
                     libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0,
                     "forked preparation child failed: status {status}"
                 );
+                drop(held);
                 return;
             }
             let outcome = std::panic::catch_unwind(|| {
