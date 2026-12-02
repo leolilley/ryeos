@@ -3289,7 +3289,7 @@ mod tests {
         let (f, entry) = profile_fixture();
         // The fixture's acceptance ref names no config in the node's bundles.
         let root = tempfile::tempdir().unwrap();
-        let state = profile_state(root.path(), vec![entry.clone()]);
+        let (_owner, state) = profile_state(root.path(), vec![entry.clone()]);
         let verified = verify_remote_qualification_testimony(
             &f.testimony,
             &entry.attester_key().unwrap(),
@@ -3481,8 +3481,11 @@ mod tests {
 
     /// A node whose policy names the closure bounds the acceptance lookup
     /// needs and the given profile entries.
-    fn profile_state(root: &std::path::Path, entries: Vec<RuntimeProductEntry>) -> AppState {
-        let (_owner, mut state) = crate::state::test_support::build(root).unwrap();
+    fn profile_state(
+        root: &std::path::Path,
+        entries: Vec<RuntimeProductEntry>,
+    ) -> (impl Sized, AppState) {
+        let (owner, mut state) = crate::state::test_support::build(root).unwrap();
         state.node_policy = Arc::new(
             ryeos_node_runtime::node_policy::NodePolicySnapshot::from_test_records(vec![
                 Arc::new(NodeObjectClosurePolicy {
@@ -3501,7 +3504,7 @@ mod tests {
                 Arc::new(profile_policy(entries)),
             ]),
         );
-        state
+        (owner, state)
     }
 
     /// The acceptance evidence a profile generation records for `entry`.
@@ -3589,7 +3592,7 @@ mod tests {
     fn an_operator_acceptance_is_not_a_profile_acceptance_for_an_entry() {
         let (f, entry) = profile_fixture();
         let root = tempfile::tempdir().unwrap();
-        let state = profile_state(root.path(), vec![entry.clone()]);
+        let (_owner, state) = profile_state(root.path(), vec![entry.clone()]);
         let authority = state.state_store.pinned_state_authority().unwrap();
         let limits = closure_limits(&state).unwrap();
         // An operator's acceptance of the same testimony is not the profile's.
@@ -3613,7 +3616,7 @@ mod tests {
             .unwrap_err()
         };
         let root = tempfile::tempdir().unwrap();
-        let state = profile_state(root.path(), vec![entry.clone()]);
+        let (_owner, state) = profile_state(root.path(), vec![entry.clone()]);
         let error = verify(&state, &entry);
         assert_eq!(typed_code(&error), RUNTIME_PRODUCT_ACCEPTANCE_MISSING);
 
@@ -3737,7 +3740,7 @@ mod tests {
         };
         let (f, entry) = profile_fixture();
         let root = tempfile::tempdir().unwrap();
-        let state = profile_state(root.path(), vec![entry.clone()]);
+        let (_owner, state) = profile_state(root.path(), vec![entry.clone()]);
         let policy = fixture_acceptance_policy(&f, &entry);
         let digest = policy.digest().unwrap();
         let verified = f.evidence.verify().unwrap();
