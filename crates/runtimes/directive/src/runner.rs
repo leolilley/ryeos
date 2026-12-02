@@ -5182,6 +5182,10 @@ impl Runner {
                                     }
                                 }
                                 detail
+                            } else if let Some(unavailable) = e.downcast_ref::<
+                                crate::provider_adapter::RequiredToolUnavailable,
+                            >() {
+                                required_tool_unavailable_detail(unavailable)
                             } else if let Some(rejection) = &rejection {
                                 format!("{}: {e:#}", rejection.code)
                             } else {
@@ -8530,6 +8534,17 @@ pub(crate) async fn refuse_launch(
     })
 }
 
+/// The failure detail of a turn whose required named tool is not offered: its
+/// stable code first, so it is the run's terminal failure code.
+fn required_tool_unavailable_detail(
+    unavailable: &crate::provider_adapter::RequiredToolUnavailable,
+) -> String {
+    format!(
+        "{}: {unavailable}",
+        crate::provider_adapter::RequiredToolUnavailable::CODE
+    )
+}
+
 fn runtime_failure_payload(
     error: &str,
     thread_id: &str,
@@ -10176,6 +10191,18 @@ mod tests {
             detail: "context length".to_string(),
         });
         assert_eq!(request_rejection(&provider, &timeout), None);
+    }
+
+    #[test]
+    fn an_unavailable_required_tool_is_the_failure_code() {
+        let unavailable = crate::provider_adapter::RequiredToolUnavailable {
+            name: "absent".to_string(),
+        };
+        let detail = required_tool_unavailable_detail(&unavailable);
+        let failure: ryeos_runtime::RuntimeFailure =
+            serde_json::from_value(runtime_failure_payload(&detail, "T-child", 2, None)).unwrap();
+        assert_eq!(failure.code, "tool_choice_tool_unavailable");
+        assert!(failure.summary.contains("`absent`"), "{}", failure.summary);
     }
 
     #[test]

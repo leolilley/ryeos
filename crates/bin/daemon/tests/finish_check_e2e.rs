@@ -415,6 +415,47 @@ async fn a_required_call_the_provider_cannot_express_is_refused_at_admission() {
     }
 }
 
+/// The code of the run's recorded runtime failure.
+async fn failure_code(rig: &stub_rig::Rig, thread_id: &str) -> String {
+    fn find(value: &Value) -> Option<String> {
+        match value {
+            Value::Object(map) => (map.get("kind").and_then(Value::as_str)
+                == Some("runtime_failure"))
+            .then(|| map.get("code").and_then(Value::as_str).map(str::to_owned))
+            .flatten()
+            .or_else(|| map.values().find_map(find)),
+            Value::Array(items) => items.iter().find_map(find),
+            _ => None,
+        }
+    }
+    let record = rig
+        .h
+        .get_thread(thread_id)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    find(&record).unwrap_or_else(|| format!("no runtime failure in {record}"))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_named_tool_the_turn_does_not_offer_ends_the_run_with_its_own_code() {
+    let (rig, id, status) = run(
+        DONE_CALL_DONE,
+        forced_options("tool_choice: not_an_offered_tool\n"),
+    )
+    .await;
+    assert_eq!(status, "failed", "never a success");
+    assert_eq!(
+        failure_code(&rig, &id).await,
+        "tool_choice_tool_unavailable"
+    );
+    assert!(
+        rig.stub.requests().await.is_empty(),
+        "nothing reached the provider"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn the_forced_turn_after_a_rejection_survives_a_mid_call_restart() {
     let script = "steps:\n  - text: done\n  - delay_ms: 600000\n    text: \"never delivered\"\n  - tool_calls:\n      - name: noop\n        arguments: {}\n  - text: done\n";

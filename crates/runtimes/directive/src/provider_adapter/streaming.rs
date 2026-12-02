@@ -3297,6 +3297,29 @@ pub fn build_request_body(
 /// for a form it asks for, so a missing one here is an internal defect. A
 /// named tool the turn does not offer is refused, typed; nothing falls back
 /// to asking for the call in prose.
+/// A directive requires a call of one named tool and the turn does not offer
+/// it. The run ends with [`RequiredToolUnavailable::CODE`] as its failure code.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RequiredToolUnavailable {
+    pub name: String,
+}
+
+impl RequiredToolUnavailable {
+    pub const CODE: &'static str = "tool_choice_tool_unavailable";
+}
+
+impl std::fmt::Display for RequiredToolUnavailable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "the directive requires a call of `{}` and this turn does not offer that tool",
+            self.name
+        )
+    }
+}
+
+impl std::error::Error for RequiredToolUnavailable {}
+
 pub(crate) fn apply_required_tool_call(
     body: &mut Value,
     provider: &ProviderConfig,
@@ -3324,9 +3347,7 @@ pub(crate) fn apply_required_tool_call(
     let mut ctx: HashMap<String, Value> = HashMap::new();
     if let RequiredToolCall::Named(name) = required {
         if !tools.iter().any(|tool| tool.name == *name) {
-            bail!(
-                "tool_choice_tool_unavailable: the directive requires a call of `{name}` and this turn does not offer that tool"
-            );
+            return Err(RequiredToolUnavailable { name: name.clone() }.into());
         }
         ctx.insert("name".to_string(), Value::String(name.clone()));
     }
@@ -6909,7 +6930,7 @@ data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","
 
 #[cfg(test)]
 mod required_tool_call_tests {
-    use super::{apply_required_tool_call, build_request_body};
+    use super::{RequiredToolUnavailable, apply_required_tool_call, build_request_body};
     use crate::directive::ToolSchema;
     use ryeos_directive_definition::{ProviderConfig, RequiredToolCall};
     use serde_json::{Value, json};
@@ -7023,10 +7044,11 @@ mod required_tool_call_tests {
             Some(&RequiredToolCall::Named("absent".into())),
         )
         .unwrap_err();
-        assert!(
-            error
-                .to_string()
-                .starts_with("tool_choice_tool_unavailable:"),
+        assert_eq!(
+            error.downcast_ref::<RequiredToolUnavailable>(),
+            Some(&RequiredToolUnavailable {
+                name: "absent".into()
+            }),
             "{error:#}"
         );
         assert_eq!(body, json!({}), "a refused requirement writes nothing");
