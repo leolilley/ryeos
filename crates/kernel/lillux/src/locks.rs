@@ -1436,7 +1436,7 @@ mod tests {
         fn child_descriptor_targets() -> Vec<String> {
             let output = std::process::Command::new("/bin/sh")
                 .arg("-c")
-                .arg("for f in /proc/self/fd/*; do readlink \"$f\"; done")
+                .arg("for f in /proc/self/fd/*; do readlink \"$f\"; done; exit 0")
                 .output()
                 .unwrap();
             assert!(output.status.success());
