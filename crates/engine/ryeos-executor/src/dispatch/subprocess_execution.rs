@@ -1228,6 +1228,7 @@ async fn dispatch_tool_subprocess(
     )
     .map_err(|error| {
         crate::execution::external_content::classify_quarantined_large_object(&error)
+            .or_else(|| typed_standing_refusal(&error))
             .unwrap_or(DispatchError::Internal(error))
     })?;
 
@@ -1459,6 +1460,28 @@ fn validate_direct_source_closure(
         source_policy.as_ref(),
     )
     .map_err(DispatchError::Internal)
+}
+
+/// A runtime whose interpreter slot the node cannot fill is a policy
+/// refusal with its own code, not an internal failure: the node's policy
+/// states no source for the slot, its standing realization is absent or
+/// changed, or the profile's accepted product is missing, ambiguous or
+/// rekeyed. The message names the cure.
+fn typed_standing_refusal(error: &anyhow::Error) -> Option<DispatchError> {
+    use ryeos_app::operator_external_content::product_composition::StandingRealizationRefused;
+    use ryeos_app::operator_external_content::qualification_testimony::ProfileAcceptanceRefused;
+    if let Some(refused) = StandingRealizationRefused::find(error) {
+        return Some(DispatchError::LaunchPolicyForbidden {
+            code: refused.code().to_owned(),
+            message: refused.to_string(),
+            binding: None,
+        });
+    }
+    ProfileAcceptanceRefused::find(error).map(|refused| DispatchError::LaunchPolicyForbidden {
+        code: refused.code().to_owned(),
+        message: refused.to_string(),
+        binding: None,
+    })
 }
 
 /// The node's interpreter refusals keep their own codes: an interpreter the
@@ -1709,6 +1732,26 @@ mod runner_error_tests {
         assert_eq!(code, "interpreter_not_admitted");
         assert!(message.contains("/opt/venv/bin/python"), "{message}");
         assert!(message.contains("/usr, /bin, /lib, /lib64"), "{message}");
+    }
+
+    #[test]
+    fn a_standing_refusal_is_a_policy_refusal_with_its_own_code() {
+        use ryeos_app::operator_external_content::product_composition::{
+            RUNTIME_SLOT_SOURCE_UNSTATED, standing_realization_refused,
+        };
+        let error = standing_realization_refused(
+            RUNTIME_SLOT_SOURCE_UNSTATED,
+            "the node policy states no source for slot `python` of `tool:x/y`",
+        )
+        .context("finalize direct program");
+        match typed_standing_refusal(&error) {
+            Some(DispatchError::LaunchPolicyForbidden { code, message, .. }) => {
+                assert_eq!(code, "runtime_slot_source_unstated");
+                assert!(message.contains("python"), "{message}");
+            }
+            other => panic!("unexpected classification: {other:?}"),
+        }
+        assert!(typed_standing_refusal(&anyhow::anyhow!("other")).is_none());
     }
 
     #[test]
