@@ -482,3 +482,35 @@ fn a_manifest_records_only_the_two_normalised_modes_in_format_version_2() {
     old.schema = PUBLICATION_MANIFEST_SCHEMA_V1_REFUSED.to_owned();
     assert!(old.validate_shape().is_err());
 }
+
+#[test]
+fn a_replacement_a_crash_interrupted_is_recovered_at_load_and_a_stray_file_is_still_refused() {
+    for committed in [false, true] {
+        let node = Node::new();
+        let stored = node.publish(node.record('7', NOW + DAY)).unwrap();
+        let dir = publications_dir(node.root.path());
+        let name = format!("{}.json", stored.record.id);
+        let bytes = std::fs::read(dir.join(&name)).unwrap();
+        lillux::PinnedDirectory::open(&dir)
+            .unwrap()
+            .unwrap()
+            .plant_interrupted_conditional_replacement(
+                std::ffi::OsStr::new(&name),
+                &bytes,
+                committed,
+            )
+            .unwrap();
+
+        let ledger = PublicationLedger::load(node.root.path(), &node.node.verifying_key()).unwrap();
+        assert_eq!(ledger.publications.len(), 1, "committed {committed}");
+        let left: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|entry| entry.starts_with('.'))
+            .collect();
+        assert!(left.is_empty(), "committed {committed}: {left:?}");
+
+        std::fs::write(dir.join("stray.json"), b"not a publication").unwrap();
+        assert!(PublicationLedger::load(node.root.path(), &node.node.verifying_key()).is_err());
+    }
+}

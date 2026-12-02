@@ -216,6 +216,11 @@ pub fn claim_use(
         .expect("creating open returns a directory");
     let _lock = directory.lock_exclusive()?;
     directory.ensure_path_binding()?;
+    // A use a crash left mid-write is finished or rolled back before the
+    // records are read, so the ledger never refuses its own recovery marker.
+    directory
+        .recover_conditional_byte_replacements_held()
+        .map_err(anyhow::Error::new)?;
     if read_record(&directory, request_digest, grant_digest, node)?.is_some() {
         return Ok(Claim::Resumed);
     }
@@ -254,6 +259,11 @@ pub fn complete_use(
     };
     let _lock = directory.lock_exclusive()?;
     directory.ensure_path_binding()?;
+    // A use a crash left mid-write is finished or rolled back before the
+    // records are read, so the ledger never refuses its own recovery marker.
+    directory
+        .recover_conditional_byte_replacements_held()
+        .map_err(anyhow::Error::new)?;
     let Some(mut record) = read_record(&directory, request_digest, grant_digest, node)? else {
         bail!("no claimed use of grant {grant_digest} for request {request_digest}");
     };
@@ -272,6 +282,9 @@ pub fn uses_spent(ledger_root: &Path, grant_digest: &str, node: &NodeIdentity) -
     let Some(directory) = grant_directory(ledger_root, grant_digest, false)? else {
         return Ok(0);
     };
+    directory
+        .recover_conditional_byte_replacements_atomic()
+        .map_err(anyhow::Error::new)?;
     count_verified(&directory, grant_digest, node)
 }
 
@@ -445,5 +458,37 @@ mod tests {
             file_mode(&root.join(&grant).join(format!("{}.toml", d('1')))),
             0o600
         );
+    }
+
+    #[test]
+    fn a_record_write_a_crash_interrupted_is_recovered_before_counting() {
+        for committed in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            let node = node(tmp.path(), "node.pem");
+            let root = tmp.path().join("grant-uses");
+            let grant = d('a');
+            claim_use(&root, &grant, &d('1'), "s", 2, &node).unwrap();
+            let directory = root.join(&grant);
+            let name = format!("{}.toml", d('1'));
+            let bytes = std::fs::read(directory.join(&name)).unwrap();
+            lillux::PinnedDirectory::open(&directory)
+                .unwrap()
+                .unwrap()
+                .plant_interrupted_conditional_replacement(OsStr::new(&name), &bytes, committed)
+                .unwrap();
+
+            assert_eq!(
+                uses_spent(&root, &grant, &node).unwrap(),
+                1,
+                "committed {committed}"
+            );
+            assert_eq!(
+                claim_use(&root, &grant, &d('2'), "s", 2, &node).unwrap(),
+                Claim::Claimed
+            );
+            assert_eq!(uses_spent(&root, &grant, &node).unwrap(), 2);
+            std::fs::write(directory.join("stray"), b"x").unwrap();
+            assert!(uses_spent(&root, &grant, &node).is_err());
+        }
     }
 }
