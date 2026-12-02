@@ -321,6 +321,11 @@ pub fn preflight_verify_bundle_in_context(
     app_root: &Path,
     isolation: Arc<ryeos_engine::isolation::IsolationRuntime>,
 ) -> Result<()> {
+    refuse_retired_manifest_signer(
+        &source_path.join(ryeos_engine::AI_DIR),
+        app_root,
+        ManifestCheck::NewRegistration,
+    )?;
     refuse_retired_signers(preflight_verify_bundle_in_context_inner(
         source_path,
         dependency_bundle_roots,
@@ -345,6 +350,11 @@ pub fn preflight_verify_named_bundle_in_context(
     app_root: &Path,
     isolation: Arc<ryeos_engine::isolation::IsolationRuntime>,
 ) -> Result<()> {
+    refuse_retired_manifest_signer(
+        &source_path.join(ryeos_engine::AI_DIR),
+        app_root,
+        ManifestCheck::NewRegistration,
+    )?;
     refuse_retired_signers(preflight_verify_bundle_in_context_inner(
         source_path,
         dependency_bundle_roots,
@@ -367,6 +377,11 @@ pub fn preflight_verify_named_bundle_report_in_context(
     app_root: &Path,
     isolation: Arc<ryeos_engine::isolation::IsolationRuntime>,
 ) -> Result<PreflightReport> {
+    refuse_retired_manifest_signer(
+        &source_path.join(ryeos_engine::AI_DIR),
+        app_root,
+        ManifestCheck::Report,
+    )?;
     fail_retired_unheld(preflight_verify_bundle_in_context_inner(
         source_path,
         dependency_bundle_roots,
@@ -389,6 +404,11 @@ pub fn preflight_verify_bundle_staging_in_context(
     app_root: &Path,
     isolation: Arc<ryeos_engine::isolation::IsolationRuntime>,
 ) -> Result<()> {
+    refuse_retired_manifest_signer(
+        &staging_path.join(ryeos_engine::AI_DIR),
+        app_root,
+        ManifestCheck::NewRegistration,
+    )?;
     refuse_retired_signers(preflight_verify_bundle_in_context_inner(
         staging_path,
         dependency_bundle_roots,
@@ -413,6 +433,11 @@ pub fn preflight_verify_bundle_in_context_with_parse_results(
     isolation: Arc<ryeos_engine::isolation::IsolationRuntime>,
     parse_results: &Arc<ParseResultCache>,
 ) -> Result<()> {
+    refuse_retired_manifest_signer(
+        &source_path.join(ryeos_engine::AI_DIR),
+        app_root,
+        ManifestCheck::NewRegistration,
+    )?;
     refuse_retired_signers(preflight_verify_bundle_in_context_inner(
         source_path,
         dependency_bundle_roots,
@@ -434,6 +459,11 @@ pub fn preflight_verify_bundle_staging_in_context_with_parse_results(
     isolation: Arc<ryeos_engine::isolation::IsolationRuntime>,
     parse_results: &Arc<ParseResultCache>,
 ) -> Result<()> {
+    refuse_retired_manifest_signer(
+        &staging_path.join(ryeos_engine::AI_DIR),
+        app_root,
+        ManifestCheck::NewRegistration,
+    )?;
     refuse_retired_signers(preflight_verify_bundle_in_context_inner(
         staging_path,
         dependency_bundle_roots,
@@ -461,6 +491,11 @@ pub fn preflight_verify_bundle_report_in_context(
     // The core logic below populates `failures` (blocking) and
     // `warnings` (non-blocking). We lift the loop into this function
     // so both public APIs share a single implementation.
+    refuse_retired_manifest_signer(
+        &source_path.join(ryeos_engine::AI_DIR),
+        app_root,
+        ManifestCheck::Report,
+    )?;
     fail_retired_unheld(preflight_verify_bundle_in_context_inner(
         source_path,
         dependency_bundle_roots,
@@ -469,6 +504,51 @@ pub fn preflight_verify_bundle_report_in_context(
         isolation,
         None,
     )?)
+}
+
+/// What a preflight entry point asks of a retired manifest signer.
+#[derive(Clone, Copy)]
+enum ManifestCheck {
+    /// An install or stage is a new registration, which a retired signer
+    /// never makes.
+    NewRegistration,
+    /// A report verifies what is there: a retired signer's manifest passes
+    /// only when the node held it at retirement.
+    Report,
+}
+
+/// When the candidate's manifest is signed by a key this node has retired,
+/// refuse it before any part of the bundle is read or verified: as a new
+/// registration, or for a report as content the node did not hold. A
+/// manifest that is missing or unsigned is left for the verification below.
+fn refuse_retired_manifest_signer(
+    ai_dir: &Path,
+    app_root: &Path,
+    check: ManifestCheck,
+) -> Result<()> {
+    let Ok(raw) = fs::read_to_string(ai_dir.join("manifest.yaml")) else {
+        return Ok(());
+    };
+    let envelope = SignatureEnvelope {
+        prefix: "#".to_string(),
+        suffix: None,
+        after_shebang: false,
+    };
+    let Some(header) = parse_signature_header(&raw, &envelope) else {
+        return Ok(());
+    };
+    let trust_store =
+        TrustStore::load_node_registry(app_root).context("preflight: load node trust store")?;
+    match check {
+        ManifestCheck::NewRegistration => trust_store
+            .refuse_retired_for_new_registration(&header.signer_fingerprint, MANIFEST_ITEM_PATH)?,
+        ManifestCheck::Report => trust_store.refuse_retired_unheld(
+            &header.signer_fingerprint,
+            &lillux::sha256_hex(raw.as_bytes()),
+            MANIFEST_ITEM_PATH,
+        )?,
+    }
+    Ok(())
 }
 
 /// Core preflight logic shared by both public entry points.
@@ -931,11 +1011,7 @@ pub fn verify_manifest_signature(
     source_path: &Path,
     trust_store: &TrustStore,
 ) -> Result<()> {
-    // The inner verifier leaves a retired signer's unheld manifest for the
-    // preflight entry points to refuse; a bare verification refuses it here.
-    let (signer, digest) = verify_manifest_signature_inner(ai_dir, source_path, None, trust_store)?;
-    trust_store.refuse_retired_unheld(&signer, &digest, MANIFEST_ITEM_PATH)?;
-    Ok(())
+    verify_manifest_signature_inner(ai_dir, source_path, None, trust_store).map(|_| ())
 }
 
 fn verify_manifest_signature_for_bundle_name(
@@ -1021,22 +1097,14 @@ fn verify_manifest_signature_inner(
         }
     }
 
-    match ryeos_engine::trust::verify_item_signature(
+    ryeos_engine::trust::verify_item_signature(
         &raw,
         &sig_header,
         &envelope,
         trust_store,
         &ryeos_engine::trust::SignerContext::bundle("bundle_manifest"),
-    ) {
-        Ok(_) => {}
-        // A retired signer's manifest the node did not hold: the caller
-        // reports it as the retired-signer issues, and the preflight entry
-        // points refuse it as a new registration by a retired signer.
-        Err(ryeos_engine::error::EngineError::Trust(
-            ryeos_engine::trust::TrustError::SignerRetiredUnheld { .. },
-        )) => {}
-        Err(e) => bail!("manifest.yaml signature verification failed: {e}"),
-    }
+    )
+    .map_err(|e| anyhow::anyhow!("manifest.yaml signature verification failed: {e}"))?;
 
     let body = lillux::signature::strip_signature_lines(&raw);
     let manifest = parse_current_manifest_body(&body, &manifest_path)?;
