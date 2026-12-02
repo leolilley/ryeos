@@ -83,7 +83,35 @@ pub fn revalidate_scheduled_execution(
     state: &AppState,
     execution: &ScheduleExecution,
 ) -> anyhow::Result<HandlerContext> {
-    revalidate_scheduled_execution_with(&ScheduleAuthorityParts::from_state(state), execution)
+    let context =
+        revalidate_scheduled_execution_with(&ScheduleAuthorityParts::from_state(state), execution)?;
+    // A member's schedule is judged by the membership launch gate before the
+    // fire plans anything: a refusal pauses the schedule with its code in the
+    // detail, as a revoked or narrowed grant does, and only an explicit
+    // re-enable resumes it.
+    if let ScheduleExecutionAuthority::Authenticated { .. } = &execution.authority {
+        crate::membership_judgement::admit_member_launch(
+            state,
+            execution.principal_id(),
+            None,
+            &execution.capabilities,
+        )
+        .map_err(|error| match error {
+            crate::membership_judgement::MembershipJudgementError::Refused(refusal) => {
+                let kind = match refusal {
+                    crate::membership_judgement::MembershipRefusal::GrantNotLive { .. } => {
+                        ScheduledAuthorityRefusalKind::GrantRevoked
+                    }
+                    _ => ScheduledAuthorityRefusalKind::CapabilityNoLongerCovered,
+                };
+                refused(kind, format!("{}: {refusal}", refusal.code()))
+            }
+            crate::membership_judgement::MembershipJudgementError::Unavailable(reason) => {
+                anyhow::anyhow!("membership judgement unavailable: {reason}")
+            }
+        })?;
+    }
+    Ok(context)
 }
 
 /// [`revalidate_scheduled_execution`] over [`ScheduleAuthorityParts`].
