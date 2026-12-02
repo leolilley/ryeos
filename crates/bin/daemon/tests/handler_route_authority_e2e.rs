@@ -234,7 +234,7 @@ fn route_handler_fixed_scope_executes_handler_end_to_end() {
 
     let resolved = engine.resolve(&ctx, &item).expect("resolve handler tool");
     let verified = engine.verify(&ctx, resolved).expect("verify handler tool");
-    let plan = engine
+    let mut plan = engine
         .build_plan(
             &ctx,
             &verified,
@@ -302,6 +302,9 @@ fn route_handler_fixed_scope_executes_handler_end_to_end() {
         launch_mode: LaunchMode::Wait,
         secret_env: None,
     };
+
+    ryeos_engine::external_content::select_host_slot_arms_for_test(&mut plan)
+        .expect("take the host arm a launch takes under the shipped host line");
 
     let completion = engine
         .execute_plan(&engine_ctx, plan)

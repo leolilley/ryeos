@@ -803,31 +803,82 @@ pub fn select_slot_interpreter_arm(
             slot.host = None;
             slot.selected = Some(SlotArm::Pinned);
         }
-        SlotArm::Host => {
-            let (command, var) = match slot.host.as_ref() {
-                Some(SlotHostArm::Resolved { command, var }) => (command.clone(), var.clone()),
-                Some(SlotHostArm::NotFound { binary }) => {
-                    return Err(EngineError::RuntimeBinaryNotFound {
-                        binary: binary.clone(),
-                    });
-                }
-                None => {
-                    return Err(EngineError::Internal(
-                        "slot interpreter has no host arm to select".to_owned(),
-                    ));
-                }
-            };
-            slot.selected = Some(SlotArm::Host);
-            spec.cmd = command.clone();
-            spec.execution.realization_command_owner = None;
-            if let Some(var) = var {
-                spec.env.insert(var.clone(), command);
-                spec.env_sources
-                    .insert(var, RuntimeEnvSource::RuntimeInterpreter);
-            }
-        }
+        SlotArm::Host => apply_host_slot_arm(spec)?,
     }
     Ok(Some(arm))
+}
+
+/// Run a slot interpreter's host arm: its resolved command becomes the
+/// command and the host variable is exported as the `local_binary`
+/// interpreter did. Only the launch's standing record chooses this arm.
+fn apply_host_slot_arm(
+    spec: &mut crate::contracts::PlanSubprocessSpec,
+) -> Result<(), crate::error::EngineError> {
+    use crate::contracts::{RuntimeEnvSource, SlotArm, SlotHostArm};
+    use crate::error::EngineError;
+    let Some(slot) = spec.execution.slot_interpreter.as_mut() else {
+        return Ok(());
+    };
+    let (command, var) = match slot.host.as_ref() {
+        Some(SlotHostArm::Resolved { command, var }) => (command.clone(), var.clone()),
+        Some(SlotHostArm::NotFound { binary }) => {
+            return Err(EngineError::RuntimeBinaryNotFound {
+                binary: binary.clone(),
+            });
+        }
+        None => {
+            return Err(EngineError::Internal(
+                "slot interpreter has no host arm to select".to_owned(),
+            ));
+        }
+    };
+    slot.selected = Some(SlotArm::Host);
+    spec.cmd = command.clone();
+    spec.execution.realization_command_owner = None;
+    if let Some(var) = var {
+        spec.env.insert(var.clone(), command);
+        spec.env_sources
+            .insert(var, RuntimeEnvSource::RuntimeInterpreter);
+    }
+    Ok(())
+}
+
+/// The first slot interpreter of `plan` that no launch has chosen an arm for,
+/// as (runtime ref, slot id). A plan that still has one holds only the pinned
+/// arm's symbolic command and must not be spawned.
+pub fn unselected_slot_interpreter(
+    plan: &crate::contracts::ExecutionPlan,
+) -> Option<(String, String)> {
+    plan.nodes.iter().find_map(|node| match node {
+        crate::contracts::PlanNode::DispatchSubprocess { spec, .. } => spec
+            .execution
+            .slot_interpreter
+            .as_ref()
+            .filter(|slot| slot.selected.is_none())
+            .map(|slot| (slot.runtime_ref.clone(), slot.slot_id.clone())),
+        _ => None,
+    })
+}
+
+/// Take the host arm of every unselected slot interpreter in `plan`, as a
+/// launch does under a profile's host line. For tests that run a plan with no
+/// launch record; the daemon's launch path never calls it.
+#[cfg(any(test, feature = "test-support"))]
+pub fn select_host_slot_arms_for_test(
+    plan: &mut crate::contracts::ExecutionPlan,
+) -> Result<(), crate::error::EngineError> {
+    for node in &mut plan.nodes {
+        if let crate::contracts::PlanNode::DispatchSubprocess { spec, .. } = node
+            && spec
+                .execution
+                .slot_interpreter
+                .as_ref()
+                .is_some_and(|slot| slot.selected.is_none())
+        {
+            apply_host_slot_arm(spec)?;
+        }
+    }
+    Ok(())
 }
 
 /// Install the standing record before the effective definition digest is

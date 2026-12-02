@@ -264,7 +264,7 @@ fn daemon_executes_python_hello_world_end_to_end() {
         .verify(&plan_ctx, resolved)
         .expect("verify hello.py (unsigned is allowed)");
 
-    let plan = engine
+    let mut plan = engine
         .build_plan(
             &plan_ctx,
             &verified,
@@ -344,6 +344,9 @@ fn daemon_executes_python_hello_world_end_to_end() {
         secret_env: None,
     };
 
+    ryeos_engine::external_content::select_host_slot_arms_for_test(&mut plan)
+        .expect("take the host arm a launch takes under the shipped host line");
+
     let completion = engine
         .execute_plan(&engine_ctx, plan)
         .expect("dispatch.execute_plan runs the subprocess");
@@ -408,7 +411,7 @@ fn python_script_runtime_supports_bundle_local_imports_without_pythonpath() {
     let verified = engine
         .verify(&plan_ctx, resolved)
         .expect("verify health.py (unsigned is allowed)");
-    let plan = engine
+    let mut plan = engine
         .build_plan(
             &plan_ctx,
             &verified,
@@ -489,6 +492,9 @@ fn python_script_runtime_supports_bundle_local_imports_without_pythonpath() {
         launch_mode: LaunchMode::Wait,
         secret_env: None,
     };
+
+    ryeos_engine::external_content::select_host_slot_arms_for_test(&mut plan)
+        .expect("take the host arm a launch takes under the shipped host line");
 
     let completion = engine
         .execute_plan(&engine_ctx, plan)
@@ -544,7 +550,7 @@ fn python_function_runtime_supports_bundle_local_imports_without_pythonpath() {
     let verified = engine
         .verify(&plan_ctx, resolved)
         .expect("verify health.py (unsigned is allowed)");
-    let plan = engine
+    let mut plan = engine
         .build_plan(
             &plan_ctx,
             &verified,
@@ -625,6 +631,9 @@ fn python_function_runtime_supports_bundle_local_imports_without_pythonpath() {
         launch_mode: LaunchMode::Wait,
         secret_env: None,
     };
+
+    ryeos_engine::external_content::select_host_slot_arms_for_test(&mut plan)
+        .expect("take the host arm a launch takes under the shipped host line");
 
     let completion = engine
         .execute_plan(&engine_ctx, plan)

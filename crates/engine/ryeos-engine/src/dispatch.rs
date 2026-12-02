@@ -22,6 +22,15 @@ pub fn execute_plan(
     ctx: &EngineContext,
 ) -> Result<ExecutionCompletion, EngineError> {
     validate_plan_target_without_selection(plan)?;
+    // A plan whose slot interpreter has no chosen arm holds only the pinned
+    // arm's symbolic command; refuse it rather than spawn it.
+    if let Some((runtime_ref, slot_id)) = crate::external_content::unselected_slot_interpreter(plan)
+    {
+        return Err(EngineError::SlotStandingRecordMissing {
+            runtime_ref,
+            slot_id,
+        });
+    }
     let effective_ctx = context_with_plan_limits(plan, ctx)?;
     let ctx = &effective_ctx;
     let mut result: Option<ExecutionCompletion> = None;

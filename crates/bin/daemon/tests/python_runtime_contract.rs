@@ -154,7 +154,7 @@ fn run_tool_with_hints(
     let verified = engine
         .verify(&plan_ctx, resolved)
         .expect("verify tool (unsigned allowed)");
-    let plan = engine
+    let mut plan = engine
         .build_plan(
             &plan_ctx,
             &verified,
@@ -222,6 +222,9 @@ fn run_tool_with_hints(
         launch_mode: LaunchMode::Wait,
         secret_env: None,
     };
+
+    ryeos_engine::external_content::select_host_slot_arms_for_test(&mut plan)
+        .expect("take the host arm a launch takes under the shipped host line");
 
     engine
         .execute_plan(&engine_ctx, plan)
