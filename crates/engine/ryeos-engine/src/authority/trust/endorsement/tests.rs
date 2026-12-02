@@ -1198,3 +1198,73 @@ fn a_replacement_a_crash_interrupted_is_recovered_at_load_and_a_stray_file_is_st
         assert!(EndorsementLedger::load(node.path(), &node.node.verifying_key()).is_err());
     }
 }
+
+/// A store for `node` whose operator is named by a principal record rooted at
+/// `root`: the record adds the operator, then applies `later` to it, and its
+/// `vouch` events carry `vouched`.
+fn operator_in_record(
+    node: &Node,
+    root: &SigningKey,
+    later: &[crate::authority::trust::PrincipalEventKind],
+    vouched: &[String],
+) -> TrustStore {
+    use crate::authority::trust::{
+        PrincipalEventKind, PrincipalPinEntry, principal_record_vouching_for_tests,
+    };
+    let mut events = vec![(PrincipalEventKind::AddKey, root, &node.operator)];
+    events.extend(later.iter().map(|kind| (*kind, root, &node.operator)));
+    let record = principal_record_vouching_for_tests(root, &events, vouched)
+        .verify()
+        .unwrap();
+    let pin = PrincipalPinEntry {
+        principal: record.principal().clone(),
+        pin_id: "pin".into(),
+        record,
+    };
+    node.trust().with_principal_records(vec![pin])
+}
+
+#[test]
+fn an_endorser_its_principal_revoked_is_left_out_unless_the_record_vouches_for_the_endorsement() {
+    use crate::authority::trust::PrincipalEventKind;
+    let node = Node::new();
+    let root = key(8);
+    let project = identity(&root, PROJECT);
+    let item = signed_item(&node.authoring, "name: view\n");
+
+    // While the record holds the operator active, it endorses its
+    // principal's project.
+    let active = operator_in_record(&node, &root, &[], &[]);
+    let body = EndorsementBody::for_items(
+        &project,
+        &principal(&node.operator),
+        vec![item_for("view", &item.2)],
+        &lillux::time::iso8601_from_unix_secs(NOW),
+        &nonce(),
+        &node.head(),
+    );
+    let recorded = node.record(&active, &node.operator, body).unwrap();
+    assert_eq!(
+        class(&node.indexed(&active), &item, "view", &project),
+        TrustClass::Trusted
+    );
+
+    // A record that has since revoked the operator leaves the endorsement out.
+    let revoked = operator_in_record(&node, &root, &[PrincipalEventKind::RevokeKey], &[]);
+    assert_eq!(
+        class(&node.indexed(&revoked), &item, "view", &project),
+        TrustClass::Untrusted
+    );
+
+    // Vouching for that endorsement's digest brings it back.
+    let vouched = operator_in_record(
+        &node,
+        &root,
+        &[PrincipalEventKind::RevokeKey, PrincipalEventKind::Vouch],
+        std::slice::from_ref(&recorded.digest),
+    );
+    assert_eq!(
+        class(&node.indexed(&vouched), &item, "view", &project),
+        TrustClass::Trusted
+    );
+}

@@ -413,6 +413,187 @@ fn an_untrusted_publisher_is_refused_with_the_pin_command() {
     assert!(check_publisher_pinned(&publisher, &manifest).is_ok());
 }
 
+// ── Signer standing ─────────────────────────────────────────────────
+
+fn publisher_key() -> SigningKey {
+    SigningKey::from_bytes(&[21; 32])
+}
+
+fn publisher_fp() -> String {
+    compute_fingerprint(&publisher_key().verifying_key())
+}
+
+fn publisher_record(
+    status: ryeos_engine::trust::SignerStatus,
+) -> ryeos_engine::trust::SignerRecord {
+    ryeos_engine::trust::SignerRecord::new(
+        &publisher_key().verifying_key(),
+        "demo-publisher",
+        ryeos_engine::trust::SignerRole::Publisher,
+        ryeos_engine::trust::SignerScope::publisher_default(),
+        status,
+    )
+}
+
+/// A store pinning the publisher with `status`, where the publisher's key is
+/// revoked in a pinned principal record that vouches for `vouched`.
+fn record_revoked_store(
+    status: ryeos_engine::trust::SignerStatus,
+    vouched: &[String],
+) -> TrustStore {
+    use ryeos_engine::trust::{
+        PrincipalEventKind, PrincipalPinEntry, principal_record_vouching_for_tests,
+    };
+    let root = SigningKey::from_bytes(&[22; 32]);
+    let key = publisher_key();
+    let mut events = vec![
+        (PrincipalEventKind::AddKey, &root, &key),
+        (PrincipalEventKind::RevokeKey, &root, &key),
+    ];
+    if !vouched.is_empty() {
+        events.push((PrincipalEventKind::Vouch, &root, &key));
+    }
+    let record = principal_record_vouching_for_tests(&root, &events, vouched)
+        .verify()
+        .unwrap();
+    let pin = PrincipalPinEntry {
+        principal: record.principal().clone(),
+        pin_id: "pin".into(),
+        record,
+    };
+    TrustStore::from_registry(node_key().verifying_key(), vec![publisher_record(status)])
+        .unwrap()
+        .with_succession_chain(&[])
+        .with_principal_records(vec![pin])
+}
+
+fn publisher_manifest(digest: &str) -> PublicationManifest {
+    let mut manifest = manifest_for("demo", BODY);
+    manifest.publisher_fingerprint = format!("fp:{}", publisher_fp());
+    manifest.bundle_manifest_digest = digest.to_owned();
+    manifest
+}
+
+/// A tree whose `files` each state a signature by the publisher over the
+/// given content hash.
+fn signed_tree(files: &[(&str, &str)]) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    for (path, hash) in files {
+        let full = dir.path().join(path);
+        std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+        std::fs::write(
+            full,
+            format!(
+                "# ryeos:signed:2026-01-01T00:00:00Z:{hash}:c2ln:{}\nbody\n",
+                publisher_fp()
+            ),
+        )
+        .unwrap();
+    }
+    dir
+}
+
+#[test]
+fn a_registry_revoked_publisher_is_refused_as_revoked_and_no_pin_command_is_named() {
+    let trust = TrustStore::from_registry(
+        node_key().verifying_key(),
+        vec![publisher_record(ryeos_engine::trust::SignerStatus::Revoked)],
+    )
+    .unwrap();
+    let refusal = check_publisher_pinned(&trust, &publisher_manifest(&"b".repeat(64))).unwrap_err();
+    assert_eq!(refusal.code(), "publication_publisher_revoked");
+    let text = refusal.to_string();
+    assert!(text.contains(&publisher_fp()), "{text}");
+    assert!(text.contains("revoked"), "{text}");
+    assert!(!text.contains("trust pin"), "{text}");
+    assert!(!text.contains("PUBLISHER_TRUST"), "{text}");
+}
+
+#[test]
+fn a_record_revoked_manifest_is_refused_unless_its_digest_is_vouched() {
+    let digest = "b".repeat(64);
+    let active = ryeos_engine::trust::SignerStatus::Active;
+    let manifest = publisher_manifest(&digest);
+
+    let unvouched = record_revoked_store(active, &[]);
+    check_publisher_pinned(&unvouched, &manifest).unwrap();
+    let refusal = check_manifest_standing(&unvouched, &manifest).unwrap_err();
+    assert_eq!(refusal.code(), "principal_key_revoked");
+
+    let vouched = record_revoked_store(active, std::slice::from_ref(&digest));
+    check_manifest_standing(&vouched, &manifest).unwrap();
+
+    let elsewhere = record_revoked_store(active, &["d".repeat(64)]);
+    assert_eq!(
+        check_manifest_standing(&elsewhere, &manifest)
+            .unwrap_err()
+            .code(),
+        "principal_key_revoked"
+    );
+}
+
+#[test]
+fn a_vouched_manifest_does_not_cover_an_item_that_is_not_vouched() {
+    let manifest_digest = "b".repeat(64);
+    let item_digest = "e".repeat(64);
+    let active = ryeos_engine::trust::SignerStatus::Active;
+    let store = record_revoked_store(active, std::slice::from_ref(&manifest_digest));
+    check_manifest_standing(&store, &publisher_manifest(&manifest_digest)).unwrap();
+
+    let tree = signed_tree(&[
+        (".ryeos/manifest.yaml", &manifest_digest),
+        (".ryeos/tools/item.py", &item_digest),
+    ]);
+    let refusal = check_tree_standing(tree.path(), &store).unwrap_err();
+    assert_eq!(refusal.code(), "principal_key_revoked");
+    let text = refusal.to_string();
+    assert!(text.contains(".ryeos/tools/item.py"), "{text}");
+    assert!(text.contains(&item_digest), "{text}");
+
+    let mut vouched = vec![manifest_digest, item_digest];
+    vouched.sort();
+    let both = record_revoked_store(active, &vouched);
+    check_tree_standing(tree.path(), &both).unwrap();
+}
+
+#[test]
+fn a_publisher_revoked_after_the_stage_is_refused_at_apply() {
+    let digest = "b".repeat(64);
+    let manifest = publisher_manifest(&digest);
+    let tree = signed_tree(&[(".ryeos/manifest.yaml", &digest)]);
+    let pinned = |status| {
+        TrustStore::from_registry(node_key().verifying_key(), vec![publisher_record(status)])
+            .unwrap()
+    };
+
+    // At stage the publisher stands.
+    let at_stage = pinned(ryeos_engine::trust::SignerStatus::Active);
+    check_publisher_pinned(&at_stage, &manifest).unwrap();
+    check_manifest_standing(&at_stage, &manifest).unwrap();
+    check_tree_standing(tree.path(), &at_stage).unwrap();
+
+    // After the revocation, the same checks apply refuses on.
+    let at_apply = pinned(ryeos_engine::trust::SignerStatus::Revoked);
+    assert_eq!(
+        check_publisher_pinned(&at_apply, &manifest)
+            .unwrap_err()
+            .code(),
+        "publication_publisher_revoked"
+    );
+    assert_eq!(
+        check_manifest_standing(&at_apply, &manifest)
+            .unwrap_err()
+            .code(),
+        "signer_revoked"
+    );
+    assert_eq!(
+        check_tree_standing(tree.path(), &at_apply)
+            .unwrap_err()
+            .code(),
+        "signer_revoked"
+    );
+}
+
 // ── The blob source seam ────────────────────────────────────────────
 
 /// A blob source that returns fixed bytes for every hash.

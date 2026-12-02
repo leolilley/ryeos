@@ -336,13 +336,18 @@ impl ExecutionGuard {
     /// Call only before scheduling a spawn: once handed to a blocking task,
     /// cancellation or a generic error cannot prove absence of process contact.
     fn fail_before_spawn(&mut self, error: anyhow::Error) -> anyhow::Error {
+        let code = super::launch_refusal::LaunchPreparationRefusal::retained_code(&error);
+        self.fail_before_spawn_as(code, error)
+    }
+
+    /// [`Self::fail_before_spawn`] for an error already projected into the
+    /// launch response, whose retained `code` was chosen from the original
+    /// error chain before projection.
+    fn fail_before_spawn_as(&mut self, code: &'static str, error: anyhow::Error) -> anyhow::Error {
         let cleanup = match (&self.thread_id, &self.launch_owner) {
-            (Some(thread_id), Some(owner)) => fail_settled_unattached_thread(
-                &self.state,
-                thread_id,
-                "launch_preparation_failed",
-                owner,
-            ),
+            (Some(thread_id), Some(owner)) => {
+                fail_settled_unattached_thread(&self.state, thread_id, code, owner)
+            }
             _ => Err(anyhow::anyhow!(
                 "preparation cleanup lacks exact launch ownership"
             )),
@@ -6623,7 +6628,10 @@ pub async fn run_and_wait(
             wait_launch_isolation.as_ref(),
         ),
     )
-    .map_err(|error| guard.fail_before_spawn(classify_prepared_input_error(error)))?;
+    .map_err(|error| {
+        let code = super::launch_refusal::LaunchPreparationRefusal::retained_code(&error);
+        guard.fail_before_spawn_as(code, classify_prepared_input_error(error))
+    })?;
     let wait_bound_external = wait_bound_external.map(Arc::new);
     let wait_bound_source = wait_bound_source.map(Arc::new);
     effective_path = process_path;
@@ -7732,7 +7740,10 @@ pub async fn run_detached(
             bg_launch_isolation.as_ref(),
         ),
     )
-    .map_err(|error| guard.fail_before_spawn(classify_prepared_input_error(error)))?;
+    .map_err(|error| {
+        let code = super::launch_refusal::LaunchPreparationRefusal::retained_code(&error);
+        guard.fail_before_spawn_as(code, classify_prepared_input_error(error))
+    })?;
     effective_path = process_path;
     if let Some(lifeline) = process_input_lifeline {
         guard.track_process_input_dir(lifeline);
@@ -11218,7 +11229,9 @@ async fn run_existing_recovered_thread(
         recovered_private_view_realizations,
     )
     .map_err(|error| {
-        guard.fail_before_spawn(
+        let code = super::launch_refusal::LaunchPreparationRefusal::retained_code(&error);
+        guard.fail_before_spawn_as(
+            code,
             classify_prepared_input_error(error).context("recovery_input_materialization_failed"),
         )
     })?;

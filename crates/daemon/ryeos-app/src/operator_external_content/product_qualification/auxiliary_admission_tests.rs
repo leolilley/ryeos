@@ -928,6 +928,9 @@ product_qualification_policy:
     let consumer = crate::external_content_admission::consumer_authority(
         &resolution,
         &SubjectResolutionAuthority::Projectless,
+        &ryeos_engine::contracts::LogicalProject::Absent(
+            ryeos_engine::contracts::LogicalProjectAbsence::Projectless,
+        ),
     )?;
     let grant = crate::operator_authority::admitted_operator_authority_digest(
         &state,
@@ -1550,7 +1553,10 @@ fn bind_selected_inputs(
     subject: &SubjectResolutionAuthority,
     retained: &ResolvedExternalProductSelections,
 ) -> Result<()> {
-    let consumer = crate::external_content_admission::consumer_authority(resolution, subject)?;
+    // Selected inputs keep their consumer generation-scoped.
+    let consumer = crate::external_content_admission::generation_scoped_consumer_authority(
+        resolution, subject,
+    )?;
     let operator =
         crate::operator_authority::require_admitted_operator(&fixture.state, &fixture.context)
             .context("authenticate selected-input binding operator")?;
