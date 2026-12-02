@@ -3563,16 +3563,7 @@ pub(crate) fn admit_member_launch_gate(
     effective_caps: &[String],
     item_ref: &str,
 ) -> Result<Option<ryeos_app::membership_judgement::MemberLaunch>, BuildAndLaunchError> {
-    let mut judged: Vec<String> = effective_caps
-        .iter()
-        .filter(|cap| {
-            ryeos_bundle::runtime_authority::reject_disallowed_composed_grants(
-                std::slice::from_ref(*cap),
-            )
-            .is_ok()
-        })
-        .cloned()
-        .collect();
+    let mut judged = ryeos_app::membership_judgement::delegated_capabilities(effective_caps);
     judged.push(ryeos_runtime::authorizer::canonical_cap(
         &launched.kind,
         &launched.bare_id,

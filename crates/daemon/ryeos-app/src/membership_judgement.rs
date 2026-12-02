@@ -289,6 +289,47 @@ pub fn admit_member_launch(
     Ok(Some(MemberLaunch { class }))
 }
 
+/// The delegated part of a launch's capabilities: every capability except the
+/// runtime authority a signed manifest mints, which no caller lends and a
+/// composed item can never declare.
+pub fn delegated_capabilities(capabilities: &[String]) -> Vec<String> {
+    capabilities
+        .iter()
+        .filter(|capability| {
+            ryeos_bundle::runtime_authority::reject_disallowed_composed_grants(
+                std::slice::from_ref(*capability),
+            )
+            .is_ok()
+        })
+        .cloned()
+        .collect()
+}
+
+/// Admit, through the launch gate, a process a running job starts through
+/// its callback capability (a dedicated session worker, a local model
+/// worker stream). The key judged is the one the job acts for, read from the
+/// job's own thread row, never another key of its owner's and never the
+/// operator's; the capabilities judged are the job's delegated ones.
+pub fn admit_member_callback_start(
+    state: &AppState,
+    thread_id: &str,
+    capabilities: &[String],
+) -> Result<Option<MemberLaunch>, MembershipJudgementError> {
+    let thread = state
+        .state_store
+        .get_thread(thread_id)
+        .map_err(|error| {
+            MembershipJudgementError::Unavailable(format!("read thread {thread_id}: {error:#}"))
+        })?
+        .ok_or_else(|| {
+            MembershipJudgementError::Unavailable(format!("thread {thread_id} is not recorded"))
+        })?;
+    let Some(acting) = thread.requested_by.as_deref() else {
+        return Ok(None);
+    };
+    admit_member_launch(state, acting, None, &delegated_capabilities(capabilities))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
