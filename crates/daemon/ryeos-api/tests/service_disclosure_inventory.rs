@@ -2472,9 +2472,9 @@ fn evaluate_table() -> TableOutcome {
             match authority_verdict(declared, &handler_text) {
                 AuthorityVerdict::Holds => {}
                 AuthorityVerdict::DeclaredFalseButReaches(reached) => {
-                    failures.insert((
-                        name.clone(),
-                        format!("issues_authority_false_but_reaches:{}", reached.join(",")),
+                    fail(format!(
+                        "issues_authority_false_but_reaches:{}",
+                        reached.join(",")
                     ));
                 }
                 AuthorityVerdict::DeclaredTrueReachingNone => {
