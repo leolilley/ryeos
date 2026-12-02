@@ -357,6 +357,10 @@ paths = ["crates/daemon/ryeos-app/src/scheduled_execution_authority.rs"]
 covers = ["lillux", "ryeos-external-candidate-supervisor", "ryeos-external-execution", "ryeos-external-execution-contract", "ryeos-node-runtime", "ryeos-state"]
 paths = ["crates/daemon/ryeos-app/src/dedicated_session_service.rs", "crates/daemon/ryeos-app/src/external_*.rs", "crates/daemon/ryeos-app/src/leased_session_rig.rs", "crates/daemon/ryeos-app/src/persistent_session*"]
 
+[tests.node_start_failure_e2e]
+covers = ["ryeos-node"]
+paths = ["crates/daemon/ryeos-node/src/start.rs", "crates/daemon/ryeos-node/src/status.rs", "crates/daemon/ryeos-node/src/lifecycle_marker.rs"]
+
 [tests.snapshot_launch_identity_e2e]
 covers = ["ryeos-executor"]
 paths = ["crates/daemon/ryeos-api/src/routes/response_modes/execute_mode.rs"]
