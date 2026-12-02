@@ -1,9 +1,11 @@
-# ryeos:signed:2026-11-24T20:26:04Z:1f6ffe8e2d85f64fc3dc44fde2027bf2c55a3d3e32a564594adc58980cceb0bf:H9jWX4xj7fIMKDkLFcTHPawPm1QOccTOd/zh81yju/BhvAtVXVu/TWk87uA5Pbo4yAOWaHRIXP2oMy45bu1nDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:10Z:fba2a1215ce7170b94c85de017848219600c168cc3dcae4c2602ab944e29671c:v7mj4R0RNxFGLr0pTLP30f25O6i8ZFmSrzZfbSqvwdSHqqvbWc2xxlYIIPMm/4XXGW638ier3G8QG6XbBYzRDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: set-compose
 version: "1.0.0"
 description: Replace one entry in an exact predecessor set and verify the complete prospective composition.
 endpoint: bundle-release.set-compose
+class: operator_only
+issues_authority: false
 availability: daemon_only
 required_caps: ["ryeos.execute.service.bundle-release/set-compose"]
 schema:

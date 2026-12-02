@@ -1,8 +1,10 @@
-# ryeos:signed:2026-11-24T21:42:46Z:3278275129637cf7fd6b98dd013926f57ccd93285897ad1cf3a1907abeaed6c0:R8Z7+lbWqSsMbza4xi2QR9fM+A0Wk8u+QQ/f5tfvWSC0STS3Obff9Tj07iMsqQ6LE/Cx5DcmiGYjCOUG7xe6DA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:13Z:f189ec883ec7aa2ed7b366dfe5461c713d2c0edc471fceb424b77b1e11b5d92e:k3lFLwvOG/4g6LpmDP9o69RYIeCTYJnliBj+k4wLkW68RLVyMx0E607SNGPchWWJrumnMct2VYuq5W/5SiW/DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "scheduler"
 name: "explain"
 kind: service
 endpoint: scheduler.explain
+class: owner_filtered
+issues_authority: false
 required_caps: []
 description: "Explain a schedule's current planning state"
 disclosure:
