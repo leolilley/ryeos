@@ -3190,7 +3190,10 @@ jobs:
         run: |
           set -euo pipefail
           export PATH="$RYEOS_SMOKE_PREFIX/bin:$PATH"
-          export RYEOS_APP_ROOT="$RUNNER_TEMP/ryeos-node"
+          # The standard profile needs a durable root that is not the virtual
+          # machine's root disk: the scratch volume the runner step mounts.
+          export RYEOS_APP_ROOT="$TMPDIR/ryeos-node"
+          mkdir -p "$RYEOS_APP_ROOT"
           digest="$(sha256sum -- "$(command -v ryeos)")"
           timeout 120 ryeos init --non-interactive --source "$SOURCE" --node-profile standard \
             --host-class local --trust-file "$TRUST_FILE" \
