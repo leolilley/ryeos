@@ -643,7 +643,7 @@ fn deliver_session_secrets(
         &state.secret_sources(),
         ryeos_app::vault::SecretRecipient {
             principal: owner,
-            lineage: ryeos_app::vault::RecipientLineage::Root,
+            lineage: ryeos_app::vault::RecipientLineage::ServiceCall,
         },
         &names,
         cap.provenance.project_authority(),

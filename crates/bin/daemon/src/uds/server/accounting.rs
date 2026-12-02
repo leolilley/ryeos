@@ -2219,7 +2219,7 @@ mod tests {
                 &sources,
                 ryeos_app::vault::SecretRecipient {
                     principal: WORKFLOW_PRINCIPAL,
-                    lineage: ryeos_app::vault::RecipientLineage::Root,
+                    lineage: ryeos_app::vault::RecipientLineage::RootExecution,
                 },
                 &names,
                 authority,

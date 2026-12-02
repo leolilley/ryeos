@@ -5060,7 +5060,7 @@ fn require_prepared_launch_secret_availability(
         &state.secret_sources(),
         ryeos_app::vault::SecretRecipient {
             principal: &ctx.principal_fingerprint,
-            lineage: ryeos_app::vault::RecipientLineage::Root,
+            lineage: ryeos_app::vault::RecipientLineage::RootExecution,
         },
         &names,
         project_authority,

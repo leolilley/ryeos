@@ -203,7 +203,7 @@ impl crate::vault::NodeSecretRecipients for AppState {
             &self.config.app_root,
             &self.engine.trust_store,
             recipient.principal,
-        ) || (recipient.lineage == crate::vault::RecipientLineage::Root
+        ) || (recipient.lineage == crate::vault::RecipientLineage::RootExecution
             && self.route_handlers.is_registered(recipient.principal))
     }
 }

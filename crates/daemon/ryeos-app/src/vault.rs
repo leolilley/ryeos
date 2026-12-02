@@ -101,10 +101,15 @@ pub struct SecretRecipient<'a> {
 /// Where in a lineage a delivery is made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RecipientLineage {
-    /// A root execution: a request's own dispatch, a session, a preview.
-    Root,
+    /// A root execution: a request's own dispatched launch, read at its
+    /// admission preflight or its launch.
+    RootExecution,
     /// An execution launched under another one.
     Child,
+    /// A service answering its caller directly (a session start, a
+    /// preflight or preview for a caller, a validation): never an execution a
+    /// route dispatched, so a route principal never receives here.
+    ServiceCall,
 }
 
 /// Which recipients may receive any of the node's own secrets: the sealed
@@ -1704,7 +1709,7 @@ mod tests {
 
     const OP: SecretRecipient<'static> = SecretRecipient {
         principal: "op",
-        lineage: RecipientLineage::Root,
+        lineage: RecipientLineage::RootExecution,
     };
 
     #[test]
@@ -1900,7 +1905,7 @@ mod tests {
                 &sources,
                 SecretRecipient {
                     principal,
-                    lineage: RecipientLineage::Root,
+                    lineage: RecipientLineage::RootExecution,
                 },
                 &names(&[name]),
                 &sealed_vault_authority(
@@ -2236,7 +2241,7 @@ mod tests {
             &sources,
             SecretRecipient {
                 principal: "fp:child",
-                lineage: RecipientLineage::Root,
+                lineage: RecipientLineage::RootExecution,
             },
             &names(&["OPENAI_API_KEY"]),
             &inherited,
@@ -2256,7 +2261,7 @@ mod tests {
             &sources,
             SecretRecipient {
                 principal: "fp:child",
-                lineage: RecipientLineage::Root,
+                lineage: RecipientLineage::RootExecution,
             },
             &names(&["OPENAI_API_KEY"]),
             &inherited,
@@ -2319,7 +2324,7 @@ mod tests {
                 &sources,
                 SecretRecipient {
                     principal,
-                    lineage: RecipientLineage::Root,
+                    lineage: RecipientLineage::RootExecution,
                 },
                 &names(&["API_KEY"]),
                 authority,
@@ -2387,7 +2392,7 @@ mod tests {
             &sources,
             SecretRecipient {
                 principal: "fp:c",
-                lineage: RecipientLineage::Root,
+                lineage: RecipientLineage::RootExecution,
             },
             &names(&["API_KEY"]),
             &authority,
@@ -2398,7 +2403,7 @@ mod tests {
             &sources,
             SecretRecipient {
                 principal: "fp:d",
-                lineage: RecipientLineage::Root,
+                lineage: RecipientLineage::RootExecution,
             },
             &names(&["API_KEY"]),
             &authority,

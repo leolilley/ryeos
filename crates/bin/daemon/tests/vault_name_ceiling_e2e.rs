@@ -207,6 +207,28 @@ async fn launch_as(
     .await
 }
 
+/// The same launch as [`launch_as`], previewed only: nothing runs, and the
+/// preview reports whether each declared secret would be delivered.
+async fn preview_as(
+    h: &DaemonHarness,
+    key: &SigningKey,
+    project: &Path,
+) -> (reqwest::StatusCode, Value) {
+    execute_as(
+        h,
+        key,
+        json!({
+            "item_ref": ITEM_REF,
+            "ref_bindings": {"model": ITEM_REF},
+            "project_path": project.to_str().unwrap(),
+            "parameters": {"name": "World"},
+            "validate_only": true,
+            "execution_policy": ExecutionPolicy::local_live(ExecutionResponse::Wait),
+        }),
+    )
+    .await
+}
+
 fn listed_names(body: &Value) -> Vec<String> {
     let secrets = body
         .pointer("/result/secrets")
@@ -351,6 +373,12 @@ async fn a_second_principal_is_bounded_by_the_name_ceilings() {
     assert_eq!(
         body["error_code"], "principal_vault_unavailable",
         "a key that is not an operator signer receives none of the node's secrets: {body:#}"
+    );
+    // The presence preview refuses B the same way, before anything runs.
+    let (status, body) = preview_as(&h, &principal_b, project.path()).await;
+    assert!(
+        body.to_string().contains("principal_vault_unavailable"),
+        "the preview names the refusal: {status} {body:#}"
     );
     // The operator signer C is held to the name's ceiling, which lists only
     // the operator.

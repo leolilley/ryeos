@@ -187,10 +187,18 @@ fn a_registered_handler_route_receives_node_secrets_only_in_its_own_root_dispatc
     let principal = route.principal_id();
 
     // Unregistered: no route receives anything by its name alone.
-    assert!(!delivery_judged(&state, &principal, RecipientLineage::Root));
+    assert!(!delivery_judged(
+        &state,
+        &principal,
+        RecipientLineage::RootExecution
+    ));
 
     state.route_handlers.replace(vec![route]).unwrap();
-    assert!(delivery_judged(&state, &principal, RecipientLineage::Root));
+    assert!(delivery_judged(
+        &state,
+        &principal,
+        RecipientLineage::RootExecution
+    ));
     // A thread launched under the route's principal is refused.
     assert!(!delivery_judged(
         &state,
@@ -202,24 +210,68 @@ fn a_registered_handler_route_receives_node_secrets_only_in_its_own_root_dispatc
     assert!(!delivery_judged(
         &state,
         "route-handler:mail:mail.other",
-        RecipientLineage::Root
+        RecipientLineage::RootExecution
     ));
     assert!(!delivery_judged(
         &state,
         "route-handler:other:mail.track",
-        RecipientLineage::Root
+        RecipientLineage::RootExecution
     ));
 
     // Once the route is gone from the table, delivery refuses at once.
     state.route_handlers.replace(Vec::new()).unwrap();
-    assert!(!delivery_judged(&state, &principal, RecipientLineage::Root));
+    assert!(!delivery_judged(
+        &state,
+        &principal,
+        RecipientLineage::RootExecution
+    ));
+}
+
+#[test]
+fn a_registered_routes_principal_named_outside_its_own_dispatch_is_refused() {
+    let (_tmp, _owner, state) = test_state::build_test_state();
+    let route = RouteHandlerPrincipal::for_installed_route("mail", "mail.track");
+    let principal = route.principal_id();
+    state.route_handlers.replace(vec![route]).unwrap();
+    assert!(delivery_judged(
+        &state,
+        &principal,
+        RecipientLineage::RootExecution
+    ));
+    // A service answering a caller whose principal string is the route's id
+    // (a callback, a validation, a session) is not the route's own dispatch.
+    assert!(!delivery_judged(
+        &state,
+        &principal,
+        RecipientLineage::ServiceCall
+    ));
+    assert!(!delivery_judged(
+        &state,
+        &principal,
+        RecipientLineage::Child
+    ));
+    let refused = ryeos_app::vault::read_node_secret_for(
+        &state.secret_sources(),
+        SecretRecipient {
+            principal: &principal,
+            lineage: RecipientLineage::ServiceCall,
+        },
+        "OPENAI_API_KEY",
+    )
+    .unwrap_err();
+    assert!(
+        refused
+            .to_string()
+            .starts_with(ryeos_app::vault::PRINCIPAL_VAULT_UNAVAILABLE),
+        "{refused}"
+    );
 }
 
 #[test]
 fn a_member_key_is_refused_whatever_its_lineage() {
     let (_tmp, _owner, state) = test_state::build_test_state();
     let member = format!("fp:{}", "d".repeat(64));
-    for lineage in [RecipientLineage::Root, RecipientLineage::Child] {
+    for lineage in [RecipientLineage::RootExecution, RecipientLineage::Child] {
         assert!(!delivery_judged(&state, &member, lineage), "{lineage:?}");
     }
 }

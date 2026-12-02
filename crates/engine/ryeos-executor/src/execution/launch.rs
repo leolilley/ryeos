@@ -6298,7 +6298,7 @@ fn read_launch_secret_env(
         ryeos_app::vault::SecretRecipient {
             principal: params.acting_principal,
             lineage: if params.parent_execution_context.is_none() {
-                ryeos_app::vault::RecipientLineage::Root
+                ryeos_app::vault::RecipientLineage::RootExecution
             } else {
                 ryeos_app::vault::RecipientLineage::Child
             },

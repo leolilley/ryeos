@@ -1271,6 +1271,40 @@ mod tests {
     }
 
     #[test]
+    fn only_a_route_declaring_the_operator_vault_is_registered_to_receive_node_secrets() {
+        let registry = ryeos_app::route_handler_principal::RouteHandlerRegistry::default();
+        for undeclared in [
+            Value::Null,
+            json!({"authority": {}}),
+            json!({"authority": {"operator_vault": false}}),
+        ] {
+            let compiled = HandlerMode.compile(&raw_handler_route(undeclared)).unwrap();
+            assert!(compiled.operator_vault_route_handler().is_none());
+            registry
+                .replace(
+                    compiled
+                        .operator_vault_route_handler()
+                        .into_iter()
+                        .collect(),
+                )
+                .unwrap();
+            assert!(!registry.is_registered("route-handler:ryeos-email:ryeos-email.track_click"));
+        }
+        let compiled = HandlerMode
+            .compile(&raw_handler_route(
+                json!({"authority": {"operator_vault": true}}),
+            ))
+            .unwrap();
+        let route = compiled.operator_vault_route_handler().unwrap();
+        assert_eq!(
+            route.principal_id(),
+            "route-handler:ryeos-email:ryeos-email.track_click"
+        );
+        registry.replace(vec![route]).unwrap();
+        assert!(registry.is_registered("route-handler:ryeos-email:ryeos-email.track_click"));
+    }
+
+    #[test]
     fn handler_route_environment_requires_route_declaration_and_manifest_bound() {
         use ryeos_app::execution_policy::{LocalLiveEnvironment, OperatorVaultCapabilityRequired};
         let typed = |result: anyhow::Result<LocalLiveEnvironment>| {
