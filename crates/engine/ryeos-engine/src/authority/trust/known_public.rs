@@ -1,11 +1,14 @@
-//! Keys whose private half is published, and the refusal of a mixed node.
+//! Keys whose private half is published, the official publisher keys, and the
+//! refusal of a mixed node.
 //!
 //! The repository's development publisher key is public by design: anyone can
-//! sign with it. A node that is signed and installed entirely under it (a
-//! rehearsal) is honest about that. A node whose profile or installed bundles
-//! verify under some other key, and which still trusts a known-public key, is
-//! mixed: anything signed with the public key would load beside the official
-//! set. That combination is refused, in one place, wherever trust is read.
+//! sign with it. A node that trusts it beside a profile or an installed bundle
+//! verifying under an official publisher key is mixed: anything signed with
+//! the public key would load beside the official set. That combination is
+//! refused, in one place, wherever trust is read. A development node whose
+//! other bundles are signed by third-party or the developer's own keys is not
+//! mixed in this sense; doctor tells its operator that anything signed with
+//! the public key loads beside them.
 
 use super::registry::SignerStatus;
 
@@ -13,6 +16,12 @@ use super::registry::SignerStatus;
 /// development publisher key (`.dev-keys/PUBLISHER_DEV.pem`).
 pub const KNOWN_PUBLIC_FINGERPRINTS: &[&str] =
     &["741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea"];
+
+/// Fingerprints of the official publisher keys, current and retired. `ryeos
+/// init` pins the current one; a rotation adds the new key here and keeps the
+/// old one, so a bundle signed before the rotation still counts as official.
+pub const OFFICIAL_PUBLISHER_FINGERPRINTS: &[&str] =
+    &["c9d7301fba468b669d91a6000e9b6a4158c0e615dea4fe1f99906b8c9214bc28"];
 
 /// Whether a retired known-public key may stay in a mixed node, so that the
 /// in-place move off the development key can finish by revoking it. That is
@@ -29,16 +38,61 @@ pub fn is_known_public(fingerprint: &str) -> bool {
     KNOWN_PUBLIC_FINGERPRINTS.contains(&fingerprint)
 }
 
+/// Whether the key with this fingerprint is an official publisher key.
+pub fn is_official(fingerprint: &str) -> bool {
+    OFFICIAL_PUBLISHER_FINGERPRINTS.contains(&fingerprint) || test_official::contains(fingerprint)
+}
+
+/// Tests cannot sign with an official key, so a test may mark one of its own
+/// keys as official on the current thread. This only adds official keys: it can
+/// make the judgment refuse more, never less.
+#[cfg(any(test, feature = "test-support"))]
+mod test_official {
+    use std::cell::RefCell;
+
+    thread_local! {
+        static ADDED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    }
+
+    pub(super) fn contains(fingerprint: &str) -> bool {
+        ADDED.with(|added| added.borrow().iter().any(|f| f == fingerprint))
+    }
+
+    /// Keeps `fingerprint` official on this thread until dropped.
+    pub struct TreatedAsOfficial(String);
+
+    impl Drop for TreatedAsOfficial {
+        fn drop(&mut self) {
+            ADDED.with(|added| added.borrow_mut().retain(|f| f != &self.0));
+        }
+    }
+
+    pub fn treat_as_official(fingerprint: &str) -> TreatedAsOfficial {
+        ADDED.with(|added| added.borrow_mut().push(fingerprint.to_owned()));
+        TreatedAsOfficial(fingerprint.to_owned())
+    }
+}
+
+#[cfg(not(any(test, feature = "test-support")))]
+mod test_official {
+    pub(super) fn contains(_fingerprint: &str) -> bool {
+        false
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub use test_official::{TreatedAsOfficial, treat_as_official};
+
 /// A known-public key the node trusts, beside a profile or bundle that
-/// verifies under a key that is not known-public.
+/// verifies under an official publisher key.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KnownPublicTrustRefused {
     /// The known-public key still trusted.
     pub fingerprint: String,
     /// Its standing in the node's registry (`active` at init).
     pub status: SignerStatus,
-    /// A signer, not known-public, that verifies the profile or a bundle.
-    pub other_signer: String,
+    /// The official key that verifies the profile or a bundle.
+    pub official_signer: String,
 }
 
 impl KnownPublicTrustRefused {
@@ -52,13 +106,14 @@ impl std::fmt::Display for KnownPublicTrustRefused {
         write!(
             f,
             "{}: this node trusts the known-public key {} ({}) while its profile or an installed \
-             bundle verifies under {}; anything signed with the public key would load beside \
-             the official set. Initialise without the development trust file, or \
-             retire and revoke the key on a node that holds only official-signed bundles",
+             bundle verifies under the official publisher key {}; anything signed with the \
+             public key would load beside the official set. Initialise without the development \
+             trust file, or retire and revoke the key on a node that holds only official-signed \
+             bundles",
             self.code(),
             self.fingerprint,
             self.status.as_str(),
-            self.other_signer
+            self.official_signer
         )
     }
 }
@@ -67,9 +122,9 @@ impl std::error::Error for KnownPublicTrustRefused {}
 
 /// Judge one node. `held` is every signer the node trusts, with its standing;
 /// `verifying` is the fingerprints that verify the node profile and each
-/// installed bundle. A node whose verifying keys are all known-public (or
-/// that has none) is a rehearsal and passes. Revoked keys verify nothing and
-/// pass.
+/// installed bundle. A node none of whose verifying keys is official passes:
+/// a rehearsal, or a development node with third-party bundles. Revoked keys
+/// verify nothing and pass.
 pub fn judge_mixed_node<'a>(
     held: impl IntoIterator<Item = (&'a str, SignerStatus)>,
     verifying: impl IntoIterator<Item = &'a str>,
@@ -84,9 +139,9 @@ pub fn judge_mixed_node_with<'a>(
     held: impl IntoIterator<Item = (&'a str, SignerStatus)>,
     verifying: impl IntoIterator<Item = &'a str>,
 ) -> Result<(), KnownPublicTrustRefused> {
-    let Some(other_signer) = verifying
+    let Some(official_signer) = verifying
         .into_iter()
-        .find(|fingerprint| !is_known_public(fingerprint))
+        .find(|fingerprint| is_official(fingerprint))
     else {
         return Ok(());
     };
@@ -103,11 +158,28 @@ pub fn judge_mixed_node_with<'a>(
             return Err(KnownPublicTrustRefused {
                 fingerprint: fingerprint.to_owned(),
                 status,
-                other_signer: other_signer.to_owned(),
+                official_signer: official_signer.to_owned(),
             });
         }
     }
     Ok(())
+}
+
+/// The first known-public key the node holds active and the first verifying
+/// signer that is neither known-public nor official: on a development node
+/// this means anything signed with the public key loads beside that signer's
+/// bundles. Doctor warns of it; it is not refused.
+pub fn known_public_beside_third_party<'a>(
+    held: impl IntoIterator<Item = (&'a str, SignerStatus)>,
+    verifying: impl IntoIterator<Item = &'a str>,
+) -> Option<(&'a str, &'a str)> {
+    let third_party = verifying
+        .into_iter()
+        .find(|fingerprint| !is_known_public(fingerprint) && !is_official(fingerprint))?;
+    let known_public = held.into_iter().find(|(fingerprint, status)| {
+        is_known_public(fingerprint) && *status == SignerStatus::Active
+    })?;
+    Some((known_public.0, third_party))
 }
 
 /// Known-public keys a node still holds as retired, for doctor's warning
@@ -128,7 +200,8 @@ mod tests {
     use super::*;
 
     const DEV: &str = "741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea";
-    const OFFICIAL: &str = "c9d7301f00000000000000000000000000000000000000000000000000000000";
+    const OFFICIAL: &str = "c9d7301fba468b669d91a6000e9b6a4158c0e615dea4fe1f99906b8c9214bc28";
+    const THIRD_PARTY: &str = "b600306c00000000000000000000000000000000000000000000000000000000";
 
     #[test]
     fn the_constant_is_each_shipped_development_key_fingerprint() {
@@ -159,11 +232,58 @@ mod tests {
     }
 
     #[test]
+    fn the_official_list_holds_distinct_canonical_fingerprints_none_known_public() {
+        assert!(OFFICIAL_PUBLISHER_FINGERPRINTS.contains(&OFFICIAL));
+        let mut seen = std::collections::BTreeSet::new();
+        for fingerprint in OFFICIAL_PUBLISHER_FINGERPRINTS {
+            assert_eq!(fingerprint.len(), 64);
+            assert!(
+                fingerprint
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+            );
+            assert!(!is_known_public(fingerprint));
+            assert!(seen.insert(*fingerprint), "listed twice: {fingerprint}");
+        }
+    }
+
+    #[test]
     fn a_pure_development_node_passes_active_or_retired() {
         for status in [SignerStatus::Active, SignerStatus::Retired] {
             assert!(judge_mixed_node_with(false, [(DEV, status)], [DEV]).is_ok());
         }
         assert!(judge_mixed_node_with(false, [(DEV, SignerStatus::Active)], []).is_ok());
+    }
+
+    #[test]
+    fn the_official_key_held_but_verifying_nothing_does_not_make_a_development_node_mixed() {
+        // Every node pins the official key at init; only an official signer of
+        // the profile or a bundle makes the node mixed.
+        let held = [
+            (OFFICIAL, SignerStatus::Active),
+            (DEV, SignerStatus::Active),
+        ];
+        assert!(judge_mixed_node_with(false, held, [DEV]).is_ok());
+    }
+
+    #[test]
+    fn a_development_node_with_a_third_party_bundle_passes_and_is_reported() {
+        let held = [
+            (OFFICIAL, SignerStatus::Active),
+            (DEV, SignerStatus::Active),
+            (THIRD_PARTY, SignerStatus::Active),
+        ];
+        assert!(judge_mixed_node_with(false, held, [DEV, THIRD_PARTY]).is_ok());
+        assert_eq!(
+            known_public_beside_third_party(held, [DEV, THIRD_PARTY]),
+            Some((DEV, THIRD_PARTY))
+        );
+        assert_eq!(known_public_beside_third_party(held, [DEV]), None);
+        assert_eq!(
+            known_public_beside_third_party([(OFFICIAL, SignerStatus::Active)], [THIRD_PARTY]),
+            None,
+            "no known-public key held, nothing to report"
+        );
     }
 
     #[test]
@@ -179,12 +299,23 @@ mod tests {
         .unwrap_err();
         assert_eq!(refused.code(), KNOWN_PUBLIC_TRUST_REFUSED_CODE);
         assert_eq!(refused.fingerprint, DEV);
-        assert_eq!(refused.other_signer, OFFICIAL);
+        assert_eq!(refused.official_signer, OFFICIAL);
         assert!(
             refused
                 .to_string()
                 .contains(KNOWN_PUBLIC_TRUST_REFUSED_CODE)
         );
+    }
+
+    #[test]
+    fn a_bundle_verifying_under_a_retired_official_key_beside_active_development_trust_is_refused()
+    {
+        let held = [
+            (OFFICIAL, SignerStatus::Retired),
+            (DEV, SignerStatus::Active),
+        ];
+        let refused = judge_mixed_node_with(false, held, [DEV, OFFICIAL]).unwrap_err();
+        assert_eq!(refused.official_signer, OFFICIAL);
     }
 
     #[test]
@@ -219,6 +350,19 @@ mod tests {
             )
             .is_ok()
         );
+    }
+
+    #[test]
+    fn a_key_treated_as_official_in_a_test_only_adds_refusals_and_ends_with_its_guard() {
+        assert!(!is_official(THIRD_PARTY));
+        {
+            let _official = treat_as_official(THIRD_PARTY);
+            assert!(is_official(THIRD_PARTY));
+            assert!(
+                judge_mixed_node_with(false, [(DEV, SignerStatus::Active)], [THIRD_PARTY]).is_err()
+            );
+        }
+        assert!(!is_official(THIRD_PARTY));
     }
 
     #[test]

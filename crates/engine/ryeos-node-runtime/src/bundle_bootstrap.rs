@@ -553,6 +553,7 @@ mod tests {
     #[test]
     fn pinning_the_development_key_beside_an_official_signed_bundle_is_refused() {
         let node = Node::new();
+        let _official = ryeos_engine::trust::treat_as_official(&fingerprint_of(&node.publisher));
         sign_manifest(&node.bundle_dir("core"), &node.publisher);
         node.register("core");
         let refused = judge_installed_node(
@@ -562,7 +563,7 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(refused.code(), "known_public_trust_in_mixed_node");
-        assert_eq!(refused.other_signer, fingerprint_of(&node.publisher));
+        assert_eq!(refused.official_signer, fingerprint_of(&node.publisher));
         assert!(
             judge_installed_node(node.root.path(), &node.trust, None).is_ok(),
             "without the development key held there is nothing to refuse"
@@ -572,6 +573,7 @@ mod tests {
     #[test]
     fn one_development_bundle_among_official_ones_still_makes_the_node_mixed() {
         let node = Node::new();
+        let _official = ryeos_engine::trust::treat_as_official(&fingerprint_of(&node.publisher));
         sign_manifest(&node.bundle_dir("core"), &node.publisher);
         node.register("core");
         sign_manifest(&node.bundle_dir("web"), &development_key());
@@ -583,6 +585,23 @@ mod tests {
                 Some(&fingerprint_of(&development_key()))
             )
             .is_err()
+        );
+    }
+
+    #[test]
+    fn pinning_the_development_key_beside_a_third_party_bundle_passes() {
+        let node = Node::new();
+        sign_manifest(&node.bundle_dir("core"), &development_key());
+        node.register("core");
+        sign_manifest(&node.bundle_dir("own"), &node.publisher);
+        node.register("own");
+        assert!(
+            judge_installed_node(
+                node.root.path(),
+                &node.trust,
+                Some(&fingerprint_of(&development_key()))
+            )
+            .is_ok()
         );
     }
 

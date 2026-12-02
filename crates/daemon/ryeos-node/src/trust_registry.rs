@@ -758,10 +758,13 @@ mod tests {
     }
 
     #[test]
-    fn pinning_the_development_key_beside_another_publishers_bundle_is_refused_on_both_paths() {
+    fn pinning_the_development_key_beside_an_official_bundle_is_refused_on_both_paths() {
         let (root, node) = node_setup();
         let l = lock(root.path());
         let official = SigningKey::from_bytes(&[11u8; 32]);
+        let _official = ryeos_engine::trust::treat_as_official(
+            &ryeos_engine::trust::compute_fingerprint(&official.verifying_key()),
+        );
         install_bundle_signed_by(root.path(), &node, "core", &official);
         let change = pin_publisher(development_key().verifying_key());
 
@@ -785,6 +788,26 @@ mod tests {
         assert!(!store.is_trusted(&ryeos_engine::trust::compute_fingerprint(
             &development_key().verifying_key()
         )));
+    }
+
+    #[test]
+    fn pinning_the_development_key_beside_a_third_party_bundle_is_allowed() {
+        let (root, node) = node_setup();
+        let l = lock(root.path());
+        install_bundle_signed_by(
+            root.path(),
+            &node,
+            "own",
+            &SigningKey::from_bytes(&[12u8; 32]),
+        );
+        let out = apply_change(
+            root.path(),
+            &l,
+            &actor(&node, "r1"),
+            &pin_publisher(development_key().verifying_key()),
+        )
+        .unwrap();
+        assert_eq!(out.events_written, 1);
     }
 
     #[test]

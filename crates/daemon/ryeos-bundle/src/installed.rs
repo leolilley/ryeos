@@ -181,9 +181,14 @@ mod tests {
         }
     }
 
+    fn official(key: &SigningKey) -> ryeos_engine::trust::TreatedAsOfficial {
+        ryeos_engine::trust::treat_as_official(&lillux::crypto::fingerprint(&key.verifying_key()))
+    }
+
     #[test]
-    fn a_node_signed_by_another_key_that_trusts_the_development_key_is_refused() {
+    fn a_node_signed_by_an_official_key_that_trusts_the_development_key_is_refused() {
         let layout = Layout::new();
+        let _official = official(&layout.key);
         let trust = layout.trusting_the_development_key();
         let core = layout.write_bundle_signed_by("core", &layout.key);
         let Err(error) = plan_inputs_from_registrations(std::slice::from_ref(&core), &trust) else {
@@ -198,10 +203,21 @@ mod tests {
     #[test]
     fn one_development_bundle_among_official_ones_is_still_a_mixed_node() {
         let layout = Layout::new();
+        let _official = official(&layout.key);
         let trust = layout.trusting_the_development_key();
         let core = layout.write_bundle_signed_by("core", &layout.key);
         let web = layout.write_bundle_signed_by("web", &development_key());
         assert!(plan_inputs_from_registrations(&[core, web], &trust).is_err());
+    }
+
+    #[test]
+    fn a_development_node_with_a_third_party_bundle_loads() {
+        let layout = Layout::new();
+        let trust = layout.trusting_the_development_key();
+        let core = layout.write_bundle_signed_by("core", &development_key());
+        let own = layout.write_bundle_signed_by("own", &layout.key);
+        let inputs = plan_inputs_from_registrations(&[core, own], &trust).unwrap();
+        assert_eq!(inputs.len(), 2);
     }
 
     #[test]

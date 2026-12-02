@@ -5768,9 +5768,12 @@ fn bundle_publisher_service_check(
 /// operator and the authoring key, and endorsements whose project this node
 /// neither has a registration for nor holds a head of.
 /// The `known_public_trust` row: a known-public key (the development
-/// publisher key) trusted beside a profile or bundle signed by another key is
-/// a mixed node and fails, with the same code start and trust-add refuse with.
-/// A retired known-public key a build admits is a warning until it is revoked.
+/// publisher key) trusted beside a profile or bundle signed by an official
+/// publisher key is a mixed node and fails, with the same code start and
+/// trust-add refuse with. A development node whose other bundles are signed by
+/// third-party keys is a warning: anything signed with the public key loads
+/// beside them. A retired known-public key a build admits is a warning until it
+/// is revoked.
 fn known_public_trust_check(
     app_root: &Path,
     records: &[ryeos_engine::trust::SignerRecord],
@@ -5796,8 +5799,33 @@ fn known_public_trust_check(
                 "code": refused.code(),
                 "fingerprint": refused.fingerprint,
                 "status": refused.status.as_str(),
-                "other_signer": refused.other_signer,
-                "fix": "this node trusts a key whose private half is public beside bundles signed by another key. Reinstall from an official-signed set without the development trust file; on a node that keeps state, replace its dev-signed bundles with official-signed ones, then retire and revoke the development key",
+                "official_signer": refused.official_signer,
+                "fix": "this node trusts a key whose private half is public beside bundles signed by the official publisher key. Reinstall from an official-signed set without the development trust file; on a node that keeps state, replace its dev-signed bundles with official-signed ones, then retire and revoke the development key",
+            }),
+        );
+    }
+    let verifying = ryeos_node_runtime::bundle_bootstrap::installed_bundle_signer_fingerprints(
+        app_root, &store,
+    );
+    if let Some((known_public, third_party)) = ryeos_engine::trust::known_public_beside_third_party(
+        records
+            .iter()
+            .map(|record| (record.fingerprint.as_str(), record.status)),
+        verifying.iter().map(String::as_str),
+    ) {
+        let label = records
+            .iter()
+            .find(|record| record.fingerprint == known_public)
+            .map(|record| record.label.as_str())
+            .unwrap_or("");
+        return check(
+            "known_public_trust",
+            WARN,
+            serde_json::json!({
+                "known_public": known_public,
+                "label": label,
+                "third_party_signer": third_party,
+                "note": format!("this node trusts the known-public key {known_public} ({label}): anything signed with it loads beside the bundles signed by {third_party}. That is fine for development; a node that serves anyone is initialised without the development trust file"),
             }),
         );
     }
@@ -7436,6 +7464,9 @@ mod tests {
     #[test]
     fn doctor_names_the_development_key_trusted_beside_an_official_signed_bundle() {
         let official = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
+        let _official = ryeos_engine::trust::treat_as_official(&lillux::crypto::fingerprint(
+            &official.verifying_key(),
+        ));
         let root = node_with_bundle_signed_by(&official);
         let row = known_public_row(root.path());
         assert_eq!(row.name, "known_public_trust");
@@ -7444,6 +7475,27 @@ mod tests {
         assert_eq!(
             row.detail["fingerprint"],
             "741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea"
+        );
+    }
+
+    #[test]
+    fn doctor_warns_with_the_development_label_beside_a_third_party_bundle() {
+        let third_party = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
+        let root = node_with_bundle_signed_by(&third_party);
+        let row = known_public_row(root.path());
+        assert_eq!(
+            row.status,
+            ryeos_core_tools::actions::doctor::WARN,
+            "{row:?}"
+        );
+        assert_eq!(
+            row.detail["known_public"],
+            "741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea"
+        );
+        assert!(!row.detail["label"].as_str().unwrap().is_empty(), "{row:?}");
+        assert_eq!(
+            row.detail["third_party_signer"],
+            lillux::crypto::fingerprint(&third_party.verifying_key())
         );
     }
 

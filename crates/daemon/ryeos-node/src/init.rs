@@ -2677,9 +2677,10 @@ fn require_profile_storage(
 }
 
 /// A node that pins a known-public key while its profile or any bundle it will
-/// install is signed by another key is mixed: refuse before any key or
-/// identity exists. An all-development set (a rehearsal) is untouched. The
-/// same judgment runs at every start and by doctor.
+/// install is signed by an official publisher key is mixed: refuse before any
+/// key or identity exists. An all-development set (a rehearsal), or one with
+/// third-party bundles, is untouched. The same judgment runs at every start and
+/// by doctor.
 fn refuse_known_public_trust_in_mixed_set(
     opts: &InitOptions,
     publisher_pins: &[(VerifyingKey, String)],
@@ -3492,8 +3493,21 @@ mod tests {
     }
 
     #[test]
+    fn the_pinned_official_fingerprint_is_on_the_shared_official_list() {
+        assert!(
+            ryeos_engine::trust::OFFICIAL_PUBLISHER_FINGERPRINTS.contains(&OFFICIAL_PUBLISHER_FP)
+        );
+        assert_eq!(
+            compute_fingerprint(&decode_official_publisher_pubkey().unwrap()),
+            OFFICIAL_PUBLISHER_FP
+        );
+    }
+
+    #[test]
     fn init_refuses_the_development_trust_file_beside_an_official_signed_bundle() {
         let official = SigningKey::generate(&mut OsRng);
+        let _official =
+            ryeos_engine::trust::treat_as_official(&compute_fingerprint(&official.verifying_key()));
         let source = source_with_bundle_signed_by(&official);
         let state = tempfile::tempdir().unwrap();
         let mut opts = make_opts(state.path(), state.path());
@@ -3507,6 +3521,17 @@ mod tests {
                 .contains("known_public_trust_in_mixed_node"),
             "{error:#}"
         );
+    }
+
+    #[test]
+    fn init_accepts_the_development_trust_file_beside_a_third_party_signed_bundle() {
+        let third_party = SigningKey::generate(&mut OsRng);
+        let source = source_with_bundle_signed_by(&third_party);
+        let state = tempfile::tempdir().unwrap();
+        let mut opts = make_opts(state.path(), state.path());
+        opts.source_dir = source.path().to_path_buf();
+        opts.node_profile = None;
+        refuse_known_public_trust_in_mixed_set(&opts, &pins_with_the_development_key()).unwrap();
     }
 
     #[test]
