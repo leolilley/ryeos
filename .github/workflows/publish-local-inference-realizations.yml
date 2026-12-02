@@ -100,9 +100,9 @@ jobs:
     name: Publish exact immutable prerelease
     needs: build-realizations
     if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-24.04
     # A real publish waits for the release environment's required reviewer.
     environment: release
-    runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
       contents: write
@@ -214,9 +214,9 @@ jobs:
       - build-realizations
       - publish-prerelease
     if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-24.04
     # A real publish waits for the release environment's required reviewer.
     environment: release
-    runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: write

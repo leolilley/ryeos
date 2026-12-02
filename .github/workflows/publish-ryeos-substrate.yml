@@ -38,9 +38,9 @@ jobs:
   # names the official publisher key (decision 42).
   publish:
     if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-latest
     # A real publish waits for the release environment's required reviewer.
     environment: release
-    runs-on: ubuntu-latest
     steps:
       # A dispatch publishes nothing: a real release comes only from the tag
       # push, which carries no inputs. This is the first step, before anything
