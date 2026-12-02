@@ -4712,6 +4712,101 @@ mod tests {
         }
     }
 
+    /// A release-authority adapter that records external launches in the node's
+    /// release record store, as the persistent adapter does once a request has
+    /// passed its policy, and runs no step.
+    struct RecordingAdapter(ryeos_app::bundle_publication::release_records::ReleaseRecordStore);
+
+    impl ryeos_app::bundle_publication::producer::BundleReleaseAuthorityAdapter for RecordingAdapter {
+        fn execute<'a>(
+            &'a self,
+            _operation: BundleReleaseOperation,
+            _invoking_chain_root: Option<String>,
+        ) -> ryeos_app::bundle_publication::producer::ProducerFuture<'a> {
+            Box::pin(async { anyhow::bail!("no release step runs in this test") })
+        }
+
+        fn begin_external(
+            &self,
+            operation: &BundleReleaseOperation,
+            root_thread_id: &str,
+            invoking_chain_root: Option<&str>,
+        ) -> anyhow::Result<String> {
+            let BundleReleaseOperation::Bootstrap(request) = operation else {
+                anyhow::bail!("only bootstrap is launched in this test");
+            };
+            self.0.begin_catalog_run(
+                operation.name(),
+                ryeos_app::bundle_publication::release_records::ReleaseCatalog {
+                    catalog_remote: request.catalog_remote.clone(),
+                    catalog_namespace: request.catalog_namespace.clone(),
+                },
+                "c".repeat(64),
+                root_thread_id,
+                invoking_chain_root,
+            )
+        }
+    }
+
+    /// The operator's second bootstrap of a catalog is refused through the
+    /// handler with the genesis refusal, before anything is written or any
+    /// graph starts.
+    #[tokio::test]
+    async fn the_operators_second_bootstrap_of_a_catalog_is_refused_through_the_handler() {
+        let (_node, _state_owner, state) = crate::test_support::build_test_state_with_bundles();
+        let operator = ryeos_node_runtime::operator_identity::test_support::load_operator(
+            &state.config.app_root,
+        )
+        .unwrap();
+        let records =
+            ryeos_app::bundle_publication::release_records::ReleaseRecordStore::for_app_root(
+                &state.config.app_root,
+            );
+        records
+            .begin_catalog_run(
+                "bootstrap",
+                ryeos_app::bundle_publication::release_records::ReleaseCatalog {
+                    catalog_remote: "bundle-source".to_owned(),
+                    catalog_namespace: "official".to_owned(),
+                },
+                "c".repeat(64),
+                "T-first-genesis",
+                None,
+            )
+            .unwrap();
+        state
+            .extensions
+            .insert(Arc::new(BundleReleaseAuthorities::new(Arc::new(
+                RecordingAdapter(records.clone()),
+            ))));
+        let state = Arc::new(state);
+        let context = HandlerContext::new_with_authority(
+            operator.principal_id().to_string(),
+            vec!["*".to_owned()],
+            true,
+            Some(ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::LocalClient),
+            None,
+        );
+        let request = json!({
+            "project_path": "/source",
+            "catalog_remote": "bundle-source",
+            "source_snapshot_hash": "a".repeat(64),
+            "target": {},
+            "catalog_namespace": "official",
+            "channel": "stable",
+            "set_name": "first",
+        });
+        let refused = (BOOTSTRAP.handler)(request, context, Arc::clone(&state))
+            .await
+            .expect_err("a second genesis must be refused");
+        let text = format!("{refused:#}");
+        assert!(
+            text.contains(ryeos_app::bundle_publication::release_records::GENESIS_EXISTS_CODE),
+            "{text}"
+        );
+        assert_eq!(records.load_all().unwrap().len(), 1, "nothing written");
+    }
+
     /// A non-operator calling bootstrap for a catalog that already has a
     /// genesis gets the operator refusal, never the genesis answer, so the
     /// caller learns nothing about which catalogs exist; and nothing is
