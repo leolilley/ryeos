@@ -3857,6 +3857,7 @@ mod tests {
             "hosted-workflow",
             "hosted-controller",
             "member",
+            "member-enforced",
         ] {
             let profile = authored_profile(name);
             let scopes = profile.policies["ui_browser_sessions"]["session_scopes"]

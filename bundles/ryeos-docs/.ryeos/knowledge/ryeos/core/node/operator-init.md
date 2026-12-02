@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T05:03:32Z:8ed246d08140bb70c2eaf0efdb90fd6abb647fc66166c45a48a2ee1d6c800c56:7wfzwnjruc1FVfY47C5OeM9+C0MeVmijfiDSEdKtNRLeLXL37g5l778o9WkrxaZLkxfGFMoRefKOMVjCCrYkAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-02T05:31:22Z:f58815a2bd2d9badba4563ad4d212eb741d123a1447b6353c11bf5f532c7f8b1:EKEQI03eppZbYYlA0h6jHM8Ft7ig0KV5Zn+wOhZ8xQ2dlObyov5y6FIQgUr+6rosq6mhcD/EepOJCn3jKGJOAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [node, init, setup, bundles, trust, publisher, ryeos-node]
@@ -261,6 +261,22 @@ created (`ryeos init --node-profile member --host-class hosted`). Sign-up is
 enabled, and no member class ships yet. A profile whose `membership` section
 declares a class is refused at policy compile unless every host class it
 declares requires durable storage (`membership_requires_durable_storage`).
+
+The `member-enforced` profile is the same bundles and policy as `member` on a
+host that enforces what a member's tool needs: its only host class is `local`,
+in enforce mode with an isolation backend, required per-job process scopes, no
+trusted process-group lane, and a floor that requires `accounting`,
+`isolation:namespaces`, `limits:scope`, `quiescence:scope`, `recovery:scope`,
+`termination:scope` and `storage:durable_root`
+(`ryeos init --node-profile member-enforced --host-class local`). It declares no
+hosted class. A membership class whose scope ceiling reaches a directive, graph
+or tool launch is refused at policy compile unless every host class the profile
+declares enforces all of that (`membership_launch_requires_enforced_host_class`)
+and the class sets `tool_memory_bytes` and `tool_processes`
+(`membership_launch_requires_tool_quotas`); at request time a member's launch
+capability is refused on any node whose running class does not
+(`membership_launch_capability_refused`). No class ships with a launch
+capability yet.
 
 The `hosted-node`, `hosted-workflow` and `hosted-controller` profiles are
 single-operator nodes, and their `ui_browser_sessions.session_scopes` give a

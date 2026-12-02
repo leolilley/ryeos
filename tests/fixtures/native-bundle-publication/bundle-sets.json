@@ -115,6 +115,7 @@
     "hosted-workflow": "hosted-workflow",
     "local-inference": "local-inference",
     "member": "standard",
+    "member-enforced": "standard",
     "release-authority": "release-authority",
     "standard": "standard",
     "standard-central-auth": "standard-central-auth"

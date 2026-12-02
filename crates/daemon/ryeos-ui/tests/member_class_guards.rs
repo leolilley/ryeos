@@ -26,9 +26,10 @@ const FORBIDDEN_FOR_NON_OPERATOR_CLASSES: &[&str] = &[
 
 /// The profiles of nodes with a single operator: they never admit another
 /// key, so their sessions are the operator's own. A profile not named here
-/// is held to the rule above. `member` is listed because it declares no
-/// class yet: its seat scopes are the operator's own, and the day it gains a
-/// class the class ceiling, not this list, bounds what a member may reach.
+/// is held to the rule above. `member` and `member-enforced` are listed
+/// because they declare no class yet: their seat scopes are the operator's
+/// own, and the day one gains a class the class ceiling, not this list,
+/// bounds what a member may reach.
 const SINGLE_OPERATOR_PROFILES: &[&str] = &[
     "bundle-source",
     "central-host",
@@ -43,6 +44,7 @@ const SINGLE_OPERATOR_PROFILES: &[&str] = &[
     "hosted-workflow",
     "local-inference",
     "member",
+    "member-enforced",
     "release-authority",
     "standard-central-auth",
     "standard",

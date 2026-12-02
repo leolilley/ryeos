@@ -227,7 +227,7 @@ mod tests {
                 | "bundle-source" => &[],
                 "contained-workflow" | "core" | "core-knowledge" | "core-scheduling"
                 | "core-workflow" | "development" | "hosted-node" | "local-inference"
-                | "member" | "standard" => &[],
+                | "member" | "member-enforced" | "standard" => &[],
                 _ => panic!("add an explicit provider-environment expectation for {profile_name}"),
             };
             assert_eq!(provider.declared_names(), expected, "{profile_name}");
