@@ -219,10 +219,17 @@ async fn self_enrolment_enrols_a_linked_key_and_ends_its_grant_when_the_link_is_
     };
     assert!(expires >= before + LIFETIME_SECS && expires <= before + LIFETIME_SECS + 120);
 
-    // The enrolled key cannot enrol another key, and cannot authorize one.
+    // The enrolled key cannot enrol another key: the entry admits only a
+    // request whose named key is its own signer, so it is refused before
+    // eligibility is judged, and no grant is written for the other key.
     let (status, json) = body_of(enrol(&laptop, &stranger).send().await.unwrap()).await;
-    assert_eq!(status, reqwest::StatusCode::FORBIDDEN, "{json}");
-    assert_eq!(json["error_code"], NOT_ELIGIBLE, "{json}");
+    assert_eq!(status, reqwest::StatusCode::UNAUTHORIZED, "{json}");
+    assert!(
+        !authorized_keys_dir(&harness.state_path)
+            .join(format!("{}.toml", fingerprint(&stranger)))
+            .exists()
+    );
+    // Nor can it authorize one.
     let (status, json) = body_of(
         signed_post(
             &harness,
