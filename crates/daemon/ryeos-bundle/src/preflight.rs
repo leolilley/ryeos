@@ -931,7 +931,11 @@ pub fn verify_manifest_signature(
     source_path: &Path,
     trust_store: &TrustStore,
 ) -> Result<()> {
-    verify_manifest_signature_inner(ai_dir, source_path, None, trust_store).map(|_| ())
+    // The inner verifier leaves a retired signer's unheld manifest for the
+    // preflight entry points to refuse; a bare verification refuses it here.
+    let (signer, digest) = verify_manifest_signature_inner(ai_dir, source_path, None, trust_store)?;
+    trust_store.refuse_retired_unheld(&signer, &digest, MANIFEST_ITEM_PATH)?;
+    Ok(())
 }
 
 fn verify_manifest_signature_for_bundle_name(
@@ -1017,14 +1021,22 @@ fn verify_manifest_signature_inner(
         }
     }
 
-    ryeos_engine::trust::verify_item_signature(
+    match ryeos_engine::trust::verify_item_signature(
         &raw,
         &sig_header,
         &envelope,
         trust_store,
         &ryeos_engine::trust::SignerContext::bundle("bundle_manifest"),
-    )
-    .map_err(|e| anyhow::anyhow!("manifest.yaml signature verification failed: {e}"))?;
+    ) {
+        Ok(_) => {}
+        // A retired signer's manifest the node did not hold: the caller
+        // reports it as the retired-signer issues, and the preflight entry
+        // points refuse it as a new registration by a retired signer.
+        Err(ryeos_engine::error::EngineError::Trust(
+            ryeos_engine::trust::TrustError::SignerRetiredUnheld { .. },
+        )) => {}
+        Err(e) => bail!("manifest.yaml signature verification failed: {e}"),
+    }
 
     let body = lillux::signature::strip_signature_lines(&raw);
     let manifest = parse_current_manifest_body(&body, &manifest_path)?;
