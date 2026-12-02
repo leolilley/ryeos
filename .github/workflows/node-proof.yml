@@ -38,6 +38,11 @@ on:
         description: Hold the first node's bind with another listener before it comes up (shows the bind refusal)
         type: boolean
         default: false
+      build:
+        description: Cargo profile the node binaries are built with (release for proofs of a release build)
+        type: choice
+        options: [debug, release]
+        default: debug
 
 # The inputs, read in one place: every step uses these.
 env:
@@ -47,6 +52,7 @@ env:
   NODE_PROOF_PROFILE: ${{ inputs.profile }}
   NODE_PROOF_BIND_HOST: ${{ inputs.bind_host }}
   NODE_PROOF_HOLD_FIRST_BIND: ${{ inputs.hold_first_bind }}
+  NODE_PROOF_BUILD: ${{ inputs.build }}
 
 permissions:
   contents: read
@@ -114,9 +120,14 @@ jobs:
         # with package-qualified features compiles ryeosd with none of them
         # (scripts/pkg/composition-features.sh).
         run: |
-          cargo build --locked --no-default-features -p ryeosd --bin ryeosd \
+          case "$NODE_PROOF_BUILD" in
+            debug) profile_args=() ;;
+            release) profile_args=(--release) ;;
+            *) echo "::error::build must be debug or release"; exit 1 ;;
+          esac
+          cargo build --locked "${profile_args[@]}" --no-default-features -p ryeosd --bin ryeosd \
             --features model-provider-setup,scheduling
-          cargo build --locked --no-default-features -p ryeos-cli --bin ryeos \
+          cargo build --locked "${profile_args[@]}" --no-default-features -p ryeos-cli --bin ryeos \
             --features model-provider-setup,scheduling
 
       - name: Bring the nodes up
@@ -132,7 +143,10 @@ jobs:
           install -d -m 0700 "$root"
           install -d -m 0755 "$RUNNER_TEMP/node-proof-logs"
           echo "NODE_PROOF_NODES=$NODES" >> "$GITHUB_ENV"
-          echo "NODE_PROOF_RYEOS=$PWD/target/debug/ryeos" >> "$GITHUB_ENV"
+          echo "NODE_PROOF_RYEOS=$PWD/target/$NODE_PROOF_BUILD/ryeos" >> "$GITHUB_ENV"
+          # A proof writes its transcript files here; the directory is the
+          # uploaded logs artifact, so nothing else of the node leaves the job.
+          echo "NODE_PROOF_LOGS=$RUNNER_TEMP/node-proof-logs" >> "$GITHUB_ENV"
           if [[ "$HOLD_FIRST_BIND" == true ]]; then
             # Another listener on the first node's port before it comes up:
             # node-up must stop with the bind refusal, not start a node.
@@ -149,8 +163,8 @@ jobs:
               --host-class local \
               --source "$PWD/bundles" \
               --trust-file "$PWD/bundles/.ryeos/PUBLISHER_TRUST.toml" \
-              --ryeos "$PWD/target/debug/ryeos" \
-              --ryeosd "$PWD/target/debug/ryeosd" \
+              --ryeos "$PWD/target/$NODE_PROOF_BUILD/ryeos" \
+              --ryeosd "$PWD/target/$NODE_PROOF_BUILD/ryeosd" \
               --work "$root/$n")"
             read -r tag up_name up_bind up_app_root <<<"$line"
             [[ "$tag" == NODE-UP && "$up_name" == "node-$n" && "$up_bind" == "$bind" ]] || {
