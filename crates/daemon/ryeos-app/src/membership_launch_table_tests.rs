@@ -502,14 +502,15 @@ fn a_sealed_class_never_admits_what_the_live_grant_refuses() {
 
 #[test]
 fn a_principal_that_names_no_key_is_never_judged_as_a_member() {
-    // A route's or a webhook's principal holds no grant: the gate admits it
-    // unjudged (its authority is the route's own), and a launch sealed for a
-    // member must act for a key.
+    // A route invoker's principal (a route's, a webhook's, a handler
+    // route's) holds no grant: the gate admits it unjudged (its authority is
+    // the route's own), and a launch sealed for a member must act for a key.
     let node = node(Grant::Covered);
     for principal in [
         "route:test-bundle/anonymous-covered",
         "webhook:hmac:test-bundle/hmac-covered",
         "route:anonymous",
+        "route-handler:handler-fixture:probe/signed",
     ] {
         assert_eq!(
             outcome(admit_member_launch_inputs(
@@ -527,6 +528,54 @@ fn a_principal_that_names_no_key_is_never_judged_as_a_member() {
             )),
             Outcome::NotLive,
             "{principal}"
+        );
+    }
+}
+
+#[test]
+fn a_principal_neither_a_key_nor_a_route_form_is_refused_unrecognised() {
+    // The route invokers' forms are a closed list. A principal id, an owner,
+    // a bare route prefix or any other form is refused with its own code,
+    // whether or not the launch was sealed for a member.
+    let node = node(Grant::Covered);
+    let context = member_context(&node.member, "guest");
+    let unrecognised = |result: Result<Option<MemberLaunch>, MembershipJudgementError>| {
+        matches!(
+            result,
+            Err(MembershipJudgementError::Refused(
+                MembershipRefusal::PrincipalUnrecognised { .. }
+            ))
+        )
+    };
+    for principal in [
+        format!("pid:v1:{}", "a".repeat(64)),
+        "owner:someone".to_owned(),
+        "fp:alice".to_owned(),
+        "alice".to_owned(),
+        "route:".to_owned(),
+        "webhook:hmac:".to_owned(),
+        "route-handler:".to_owned(),
+        "webhook:other:r1".to_owned(),
+        "external-occurrence:occurrence-one".to_owned(),
+        String::new(),
+    ] {
+        let unsealed = admit_member_launch_inputs(
+            &node.state,
+            &MemberLaunchInputs::for_launch(&principal, None, Some(&launched()), &sealed_caps()),
+        );
+        assert!(unrecognised(unsealed), "{principal}");
+        let sealed = admit_member_launch_inputs(
+            &node.state,
+            &MemberLaunchInputs::for_launch(&principal, Some(&context), None, &sealed_caps()),
+        );
+        let Err(error) = sealed else {
+            panic!("{principal}: admitted");
+        };
+        assert!(
+            error
+                .to_string()
+                .starts_with("membership_principal_unrecognised"),
+            "{principal}: {error}"
         );
     }
 }

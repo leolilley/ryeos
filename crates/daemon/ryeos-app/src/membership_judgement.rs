@@ -30,6 +30,9 @@ pub enum MembershipRefusal {
     /// A launch whose sealed capability the member's current class ceiling
     /// and grant no longer cover.
     SealedCapabilityNotCovered { class: String, capability: String },
+    /// A launch whose acting principal is neither a key's fingerprint nor one
+    /// of the route invokers' principal forms ([`ROUTE_INVOKER_PRINCIPAL_FORMS`]).
+    PrincipalUnrecognised { principal: String },
 }
 
 impl MembershipRefusal {
@@ -39,6 +42,7 @@ impl MembershipRefusal {
             Self::LaunchCapabilityRefused { .. } => "membership_launch_capability_refused",
             Self::GrantNotLive { .. } => "member_grant_not_live",
             Self::SealedCapabilityNotCovered { .. } => "member_sealed_capability_not_covered",
+            Self::PrincipalUnrecognised { .. } => "membership_principal_unrecognised",
         }
     }
 }
@@ -61,6 +65,10 @@ impl std::fmt::Display for MembershipRefusal {
             Self::SealedCapabilityNotCovered { class, capability } => write!(
                 formatter,
                 "this launch was admitted with `{capability}`, which membership class `{class}` and this key's grant no longer cover"
+            ),
+            Self::PrincipalUnrecognised { principal } => write!(
+                formatter,
+                "this launch acts for `{principal}`, which is neither a key's fingerprint nor a route invoker's principal, so the launch gate cannot judge it"
             ),
         }
     }
@@ -196,6 +204,45 @@ pub fn judge_membership(
     Ok((Some(class), effective))
 }
 
+/// The principal forms a route invoker gives a launch it makes as the route
+/// itself, each with its producer. Such a principal names no key and holds no
+/// grant: its authority is the route's own signed `authority.capabilities`,
+/// bounded by its bundle's manifest and judged at the route, so membership has
+/// nothing to judge. The list is closed: any other principal that is not a
+/// key's fingerprint is refused, never passed unjudged.
+pub const ROUTE_INVOKER_PRINCIPAL_FORMS: &[(&str, &[&str])] = &[
+    // `auth: none` launch and handler routes (`route:<route id>`) and the
+    // anonymous service route (`route:anonymous`).
+    (
+        "route:",
+        &[
+            "ryeos-api/src/routes/invokers/none_invocation.rs",
+            "ryeos-api/src/routes/invokers/service_invocation.rs",
+        ],
+    ),
+    // `auth: hmac` webhook routes (`webhook:hmac:<route id>`).
+    (
+        "webhook:hmac:",
+        &["ryeos-api/src/routes/invokers/hmac_invocation.rs"],
+    ),
+    // Handler routes, which run their handler as the route's own fixed
+    // principal (`route-handler:<bundle>:<route id>`).
+    (
+        "route-handler:",
+        &["ryeos-api/src/routes/response_modes/handler_mode.rs"],
+    ),
+];
+
+/// Whether `principal` is one of [`ROUTE_INVOKER_PRINCIPAL_FORMS`] with a
+/// non-empty route id.
+fn is_route_invoker_principal(principal: &str) -> bool {
+    ROUTE_INVOKER_PRINCIPAL_FORMS.iter().any(|(prefix, _)| {
+        principal
+            .strip_prefix(prefix)
+            .is_some_and(|id| !id.is_empty())
+    })
+}
+
 /// A member launch the gate admitted: its current class.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MemberLaunch {
@@ -223,10 +270,17 @@ pub fn admit_member_launch(
     let not_live = |reason: String| {
         MembershipJudgementError::Refused(MembershipRefusal::GrantNotLive { reason })
     };
-    // Only a key's fingerprint can name a grant. A principal that names no
-    // key (a route's or a webhook's) holds no grant, so membership has nothing
-    // to judge; a launch sealed for a member must still act for a key.
+    // Only a key's fingerprint can name a grant. A route invoker's principal
+    // holds no grant, so membership has nothing to judge, but a launch sealed
+    // for a member must still act for a key. Any other principal is refused.
     if !lillux::valid_hash(fingerprint) {
+        if !is_route_invoker_principal(acting_fingerprint) {
+            return Err(MembershipJudgementError::Refused(
+                MembershipRefusal::PrincipalUnrecognised {
+                    principal: acting_fingerprint.to_owned(),
+                },
+            ));
+        }
         return match sealed_member_class {
             None => Ok(None),
             Some(_) => Err(not_live(
@@ -430,10 +484,29 @@ mod tests {
                 class: "c".into(),
                 capability: "k".into(),
             },
+            MembershipRefusal::PrincipalUnrecognised {
+                principal: "p".into(),
+            },
         ]
         .iter()
         .map(MembershipRefusal::code)
         .collect();
-        assert_eq!(codes.len(), 4);
+        assert_eq!(codes.len(), 5);
+    }
+
+    #[test]
+    fn every_route_invoker_form_is_still_made_by_its_producer() {
+        // A form whose producer no longer makes it must leave the list, so the
+        // gate never passes a principal nothing produces.
+        let daemon = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        for (prefix, producers) in ROUTE_INVOKER_PRINCIPAL_FORMS {
+            for producer in *producers {
+                let source = std::fs::read_to_string(daemon.join(producer)).unwrap();
+                assert!(
+                    source.contains(&format!("\"{prefix}")),
+                    "{producer} no longer makes a `{prefix}` principal"
+                );
+            }
+        }
     }
 }
