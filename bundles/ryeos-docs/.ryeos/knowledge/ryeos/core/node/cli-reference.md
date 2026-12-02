@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T16:22:17Z:10995619b4c463ff75deafa899d30bab58743e12b707a304abccb7ab76095fb2:s5v/MXlucxTfntEWX+Wds0nA+Wy08vs5i38z8B4HGZ9oUbUgIvkQcDJsC6xqr2KjRkGLOnt7tRvjKbm14+pjAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-02T01:51:57Z:4d3a4097c2acf80d526314fcbe51fcc92667f830047bdb4cd12190d564235140:yi8dz+EQZDz4S8N59maqIT9vLq5ZQGFarpt9u5lYZ4Vb0ofwHDMh6rZA/alOl7BAqJyuuJhu8PQ5JbG6rJOGCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [reference, cli, verbs, aliases, lifecycle]
@@ -1110,6 +1110,10 @@ by stopping the node, or by `ryeos node offline-operation submit --stop`
 separate from queueing; the node's local operator needs no grant for it).
 Each change appends a node-signed, hash-chained key event under
 `<app_root>/.ryeos/node/trust/events/`.
+
+### The development key on a node that holds other keys' bundles
+
+The repository's development publisher key (`741a8bc6…`) has a published private half, so anyone can sign with it. A node that is signed and installed entirely under it is a rehearsal and is left alone. A node whose profile or installed bundle verifies under any other key is mixed: if it also trusts a known-public key, anything signed with the public key would load beside the official set. That is refused with `known_public_trust_in_mixed_node` at `ryeos init` (a `--trust-file` naming the key beside an official-signed profile or bundle), at every start, by a `ryeos trust pin` of the key on such a node, and by `ryeos node doctor`, whose `known_public_trust` row fails and names the key. A retired known-public key is refused the same way until a build refuses every new registration under a retired signer; doctor then warns instead, until the key is revoked. Initialise an official-signed set without the development trust file; on a node that keeps state, replace its dev-signed bundles with official-signed ones, then retire and revoke the key.
 
 ### Project registrations
 

@@ -44,6 +44,55 @@ impl std::fmt::Display for BundleRegistrationRefusal {
 
 impl std::error::Error for BundleRegistrationRefusal {}
 
+/// The fingerprints that signed each installed bundle's manifest, read from
+/// the signature headers of the registered bundles. A node with no readable
+/// registrations has no installed signers: it is not an official node yet.
+pub fn installed_bundle_signer_fingerprints(
+    app_root: &Path,
+    trust_store: &TrustStore,
+) -> Vec<String> {
+    let Ok((records, _skipped)) = (BundleBootstrapLoader {
+        app_root,
+        trust_store,
+    })
+    .load_bundle_section_reporting_skipped() else {
+        return Vec::new();
+    };
+    let envelope = ryeos_engine::contracts::SignatureEnvelope {
+        prefix: "#".into(),
+        suffix: None,
+        after_shebang: false,
+    };
+    records
+        .iter()
+        .filter_map(|record| {
+            let manifest = record.path.join(ryeos_engine::AI_DIR).join("manifest.yaml");
+            let raw = std::fs::read_to_string(manifest).ok()?;
+            ryeos_engine::item_resolution::parse_signature_header(&raw, &envelope)
+                .map(|header| header.signer_fingerprint)
+        })
+        .collect()
+}
+
+/// Judge a node's trust store against the signers of its installed bundles:
+/// a known-public key still trusted beside a bundle signed by another key is
+/// a mixed node (`known_public_trust_in_mixed_node`). `also_held` adds a key
+/// about to be pinned, as active.
+pub fn judge_installed_node(
+    app_root: &Path,
+    trust_store: &TrustStore,
+    also_held: Option<&str>,
+) -> std::result::Result<(), ryeos_engine::trust::KnownPublicTrustRefused> {
+    let verifying = installed_bundle_signer_fingerprints(app_root, trust_store);
+    let held = trust_store
+        .records()
+        .map(|record| (record.fingerprint.as_str(), record.status))
+        .chain(
+            also_held.map(|fingerprint| (fingerprint, ryeos_engine::trust::SignerStatus::Active)),
+        );
+    ryeos_engine::trust::judge_mixed_node(held, verifying.iter().map(String::as_str))
+}
+
 pub struct BundleBootstrapLoader<'a> {
     pub app_root: &'a Path,
     pub trust_store: &'a TrustStore,
@@ -397,6 +446,111 @@ mod tests {
                     .code
             })
         }
+    }
+
+    fn development_key() -> lillux::crypto::SigningKey {
+        let pem = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.dev-keys/PUBLISHER_DEV.pem"),
+        )
+        .unwrap();
+        lillux::crypto::SigningKey::from_pkcs8_pem(&pem).unwrap()
+    }
+
+    fn sign_manifest(bundle: &Path, key: &lillux::crypto::SigningKey) {
+        std::fs::create_dir_all(bundle.join(".ryeos")).unwrap();
+        std::fs::write(
+            bundle.join(".ryeos/manifest.yaml"),
+            lillux::signature::sign_content("name: x\n", key, "#", None),
+        )
+        .unwrap();
+    }
+
+    fn fingerprint_of(key: &lillux::crypto::SigningKey) -> String {
+        lillux::crypto::fingerprint(&key.verifying_key())
+    }
+
+    #[test]
+    fn installed_signers_are_read_from_the_manifest_headers() {
+        let node = Node::new();
+        sign_manifest(&node.bundle_dir("core"), &node.publisher);
+        node.register("core");
+        sign_manifest(&node.bundle_dir("web"), &development_key());
+        node.register("web");
+        let mut signers = installed_bundle_signer_fingerprints(node.root.path(), &node.trust);
+        signers.sort();
+        let mut expected = vec![
+            fingerprint_of(&node.publisher),
+            fingerprint_of(&development_key()),
+        ];
+        expected.sort();
+        assert_eq!(signers, expected);
+    }
+
+    #[test]
+    fn a_node_with_no_readable_registrations_has_no_installed_signers() {
+        let node = Node::new();
+        assert!(installed_bundle_signer_fingerprints(node.root.path(), &node.trust).is_empty());
+        assert!(
+            judge_installed_node(
+                node.root.path(),
+                &node.trust,
+                Some(&fingerprint_of(&development_key()))
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn pinning_the_development_key_beside_an_official_signed_bundle_is_refused() {
+        let node = Node::new();
+        sign_manifest(&node.bundle_dir("core"), &node.publisher);
+        node.register("core");
+        let refused = judge_installed_node(
+            node.root.path(),
+            &node.trust,
+            Some(&fingerprint_of(&development_key())),
+        )
+        .unwrap_err();
+        assert_eq!(refused.code(), "known_public_trust_in_mixed_node");
+        assert_eq!(refused.other_signer, fingerprint_of(&node.publisher));
+        assert!(
+            judge_installed_node(node.root.path(), &node.trust, None).is_ok(),
+            "without the development key held there is nothing to refuse"
+        );
+    }
+
+    #[test]
+    fn one_development_bundle_among_official_ones_still_makes_the_node_mixed() {
+        let node = Node::new();
+        sign_manifest(&node.bundle_dir("core"), &node.publisher);
+        node.register("core");
+        sign_manifest(&node.bundle_dir("web"), &development_key());
+        node.register("web");
+        assert!(
+            judge_installed_node(
+                node.root.path(),
+                &node.trust,
+                Some(&fingerprint_of(&development_key()))
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn pinning_the_development_key_on_an_all_development_node_passes() {
+        let node = Node::new();
+        sign_manifest(&node.bundle_dir("core"), &development_key());
+        node.register("core");
+        sign_manifest(&node.bundle_dir("web"), &development_key());
+        node.register("web");
+        assert!(
+            judge_installed_node(
+                node.root.path(),
+                &node.trust,
+                Some(&fingerprint_of(&development_key()))
+            )
+            .is_ok()
+        );
     }
 
     #[test]

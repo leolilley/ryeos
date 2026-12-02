@@ -445,6 +445,26 @@ pub fn apply_change(
 /// valid and before any record or event is written. A refused change runs
 /// nothing; a change that writes nothing (already in force) still runs it,
 /// so an effect that `before_write` completes converges on rerun.
+/// Pinning a known-public key (the development publisher key) on a node whose
+/// installed bundles are signed by another key would make it a mixed node:
+/// refused with the same code the start and doctor judgments use.
+fn refuse_known_public_pin_on_mixed_node(app_root: &Path, change: &Change) -> Result<()> {
+    let Change::Pin { key, .. } = change else {
+        return Ok(());
+    };
+    let fingerprint = ryeos_engine::trust::compute_fingerprint(key);
+    if !ryeos_engine::trust::is_known_public(&fingerprint) {
+        return Ok(());
+    }
+    let store = ryeos_engine::trust::TrustStore::load_node_registry(app_root)?;
+    ryeos_node_runtime::bundle_bootstrap::judge_installed_node(
+        app_root,
+        &store,
+        Some(&fingerprint),
+    )?;
+    Ok(())
+}
+
 pub fn apply_change_with<T>(
     app_root: &Path,
     _lock: &StateLock,
@@ -455,6 +475,7 @@ pub fn apply_change_with<T>(
     let view = load_view(app_root)?;
     let node_key = load_node_verifying_key(app_root)?;
     let node_fingerprint = ryeos_engine::trust::compute_fingerprint(&node_key);
+    refuse_known_public_pin_on_mixed_node(app_root, change)?;
     let steps = plan(change, &view.records, &node_fingerprint)?;
     let effect = before_write()?;
     Ok((write_steps(app_root, actor, view, steps)?, effect))
