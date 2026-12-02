@@ -3068,6 +3068,59 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     #[ignore = "requires explicitly delegated disposable host scope; no node or installed-state mutation"]
+    fn scope_native_probe_without_a_pids_controller_refuses_limits_naming_pids_max() {
+        if super::super::cgroup::tests::run_in_disposable_delegation(
+            "process_control::scope::tests::scope_native_probe_without_a_pids_controller_refuses_limits_naming_pids_max",
+        ) {
+            return;
+        }
+        let root = std::env::var_os("LILLUX_TEST_CGROUP_PARENT")
+            .expect("set explicit disposable delegation");
+        // A parent below the delegation that hands its children memory but
+        // not pids: a probe leaf under it has memory.max and memory.swap.max
+        // and no pids.max file.
+        let parent =
+            std::path::Path::new(&root).join(format!("no-pids-{:032x}", rand::random::<u128>()));
+        std::fs::create_dir(&parent).unwrap();
+        std::fs::write(parent.join("cgroup.subtree_control"), "+memory").unwrap();
+        let enabled = std::fs::read_to_string(parent.join("cgroup.subtree_control")).unwrap();
+        assert!(
+            enabled.contains("memory") && !enabled.contains("pids"),
+            "{enabled}"
+        );
+        let configuration: ProcessScopeConfiguration = serde_json::from_value(serde_json::json!({
+            "version": SCOPE_CONFIGURATION_VERSION,
+            "backend": {"implementation": "linux_cgroup_v2", "parent": parent}
+        }))
+        .unwrap();
+        let provider = ProcessScopeProvider::open(&configuration).unwrap();
+        let termination_only: BTreeSet<ProcessScopeCapability> =
+            [ProcessScopeCapability::Termination].into();
+        let qualified = provider
+            .qualify(Duration::from_secs(5), &termination_only)
+            .unwrap();
+        // The scope still places and kills; only its limits are refused, and
+        // the refusal names the control file the probe leaf lacked.
+        assert!(
+            qualified
+                .capabilities
+                .contains(&ProcessScopeCapability::Termination)
+        );
+        match &qualified.resource_limits {
+            ScopeLimitsQualification::Refused { reason } => {
+                assert!(reason.contains("pids.max"), "{reason}");
+            }
+            ScopeLimitsQualification::Qualified => {
+                panic!("a probe leaf without pids.max qualified its limits")
+            }
+        }
+        drop(provider);
+        std::fs::remove_dir(&parent).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires explicitly delegated disposable host scope; no node or installed-state mutation"]
     fn scope_native_held_launch_cleanup_and_failed_launch_retain_exact_evidence() {
         if super::super::cgroup::tests::run_in_disposable_delegation(
             "process_control::scope::tests::scope_native_held_launch_cleanup_and_failed_launch_retain_exact_evidence",
