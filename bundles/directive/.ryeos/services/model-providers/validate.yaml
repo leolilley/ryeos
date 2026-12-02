@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-24T20:26:07Z:0d77dc77e1c00eaae0806b77e172841b687f4a06a5c5b797437445abcf27e7e0:8wxXzKuuhQOYYZBZ8csvTV7oSpxc/V38KQh8EvY/jIB/O5GTYSpZ71ZBS5sXeEioLmBtcgoIsHQjeQRnJp/MBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:12Z:15aa96e23c19ceab5888c3d6173a5e3fe651a41d0c73f6b98ba072be26b50676:AnBQ4MESjv/G3aIwjfNAzAA/F/G/Q2aYvAejt6Z+/4PyhdOeCZ4KJlyusL4Q1zxFSjaSbJqLhcMHDaKLlUb2AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: model-providers.validate
+class: owner_filtered
+issues_authority: false
 required_caps: ["ryeos.execute.service.model-providers/validate"]
 schema:
   provider_id: string

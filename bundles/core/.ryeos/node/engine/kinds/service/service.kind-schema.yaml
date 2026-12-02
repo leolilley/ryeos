@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-24T11:27:27Z:31708def4a8b218550b3dc379d7c63d786e238f83c441a7d75a985c0e4af77d7:RetclD2kLp9z42pU9S57l4VFEXyAgiYzirDOF7rBcvzSkNGDmDKws7O+djZQKHxdKv3lfKUBI480njX5lFXXAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:43:21Z:aa8b3889697af977b1244944e0f50b884f0b1e35a62654413544be288b664e47:RTKObC3wMpq7ye3YHtGOHNeezxF6pl3NIJryubWzj5oMrH0OMbxd/wnO539yEQqtvLyW7iues7MolL0fc6orAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "engine/kinds/service"
 inventory_policy:
   admission:
@@ -61,6 +61,18 @@ composed_value_contract:
       elements: { type: single, prim: string }
     description: { type: single, prim: string }
     record_thread: { type: single, prim: boolean }
+    # Both are required of every service item. They are declared optional here
+    # only so a missing or unrecognised value reaches the typed refusal
+    # (`service_class_missing`, `service_class_unknown`,
+    # `service_issues_authority_missing`, `service_issues_authority_invalid`)
+    # that service admission and the startup catalog check raise; no default
+    # exists anywhere. `class` is operator_only | owner_filtered | node_public;
+    # `issues_authority` says whether the handler can write authority.
+    # The loader requires `class`: "optional" here is not a default. A missing
+    # value is refused and nothing is assumed in its place.
+    class: { type: single, prim: string }
+    # The loader requires `issues_authority` too and has no default for it.
+    issues_authority: { type: single, prim: boolean }
     result_retention:
       type: single
       prim: string
@@ -148,6 +160,12 @@ metadata:
     record_thread:
       from: path_value
       key: record_thread
+    class:
+      from: path
+      key: class
+    issues_authority:
+      from: path_value
+      key: issues_authority
     state_access:
       from: path
       key: state_access
