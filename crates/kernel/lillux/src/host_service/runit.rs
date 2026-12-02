@@ -3,6 +3,7 @@
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
@@ -121,12 +122,40 @@ impl RunitService {
     }
 
     fn control(&self, operation: &str) -> Result<()> {
-        self.control_with(&[operation], 5.0)
+        self.control_with(&[operation], 5.0).map(drop)
+    }
+
+    /// The service line `sv status` prints.
+    fn status_line(&self) -> Result<String> {
+        self.control_with(&["status"], 5.0)
+    }
+
+    /// Queue one command byte on runsv's control fifo, as `sv` would, but
+    /// unconditionally. `sv up` does not write when the status it reads
+    /// already says "want up". After a service exits, runsv pauses about a
+    /// second without reading its fifo while that status is still the old
+    /// one, so an `sv up` in that window writes nothing and a `down` queued
+    /// just before is then applied alone (observed in a trace of `sv` and
+    /// the sampled service state, not read from runsv's source; the other
+    /// verbs were not shown to skip and still go through `sv`). Written
+    /// directly, the byte queues behind that `down` and runsv applies both
+    /// in order, as runsv(8)'s one-byte-per-command protocol has it.
+    fn queue_control_byte(&self, byte: u8) -> Result<()> {
+        self.directory.ensure_path_binding()?;
+        if self.directory.write_fifo_nonblocking(
+            OsStr::new(SUPERVISE_DIRECTORY),
+            OsStr::new(CONTROL),
+            &[byte],
+        )? {
+            Ok(())
+        } else {
+            Err(SupervisorNotRunning.into())
+        }
     }
 
     /// Run `sv` with `options` ahead of the service directory, bounded by
     /// `timeout` seconds.
-    fn control_with(&self, options: &[&str], timeout: f64) -> Result<()> {
+    fn control_with(&self, options: &[&str], timeout: f64) -> Result<String> {
         let operation = options.join(" ");
         self.directory.ensure_path_binding()?;
         // The selected account receives traversal, not read/list access, to
@@ -168,7 +197,97 @@ impl RunitService {
                 result.stderr.trim()
             );
         }
-        Ok(())
+        Ok(result.stdout)
+    }
+}
+
+/// No process holds the service's control fifo open for reading: runsv is
+/// not running for it.
+#[derive(Debug)]
+pub struct SupervisorNotRunning;
+
+impl std::fmt::Display for SupervisorNotRunning {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("the runit supervisor is not running for this service")
+    }
+}
+
+impl std::error::Error for SupervisorNotRunning {}
+
+/// How `sv status` describes the service, as far as an `up` request cares.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ServiceState {
+    /// Its process is running.
+    Running,
+    /// Down, with the up request pending in the supervisor, or in the finish
+    /// stage between a run and the next.
+    Pending,
+    /// Down and nothing pending.
+    Idle,
+}
+
+fn classify_status(line: &str) -> Result<ServiceState> {
+    let line = line.trim();
+    if line.starts_with("run:") {
+        Ok(ServiceState::Running)
+    } else if line.starts_with("finish:") {
+        Ok(ServiceState::Pending)
+    } else if line.starts_with("down:") {
+        // The service's own half precedes the logger's `; run: log: ...`.
+        let service = line.split_once("; ").map_or(line, |(service, _)| service);
+        if service.ends_with(", want up") {
+            Ok(ServiceState::Pending)
+        } else {
+            Ok(ServiceState::Idle)
+        }
+    } else {
+        bail!("unrecognised runit service status: {line}")
+    }
+}
+
+/// An `up` that the supervisor shows no sign of having taken within the
+/// bounded window: the service stayed down with nothing pending.
+#[derive(Debug)]
+pub struct UpNotTaken {
+    pub last_status: String,
+}
+
+impl std::fmt::Display for UpNotTaken {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "the runit supervisor shows no sign of taking the up request; last status: {}",
+            self.last_status
+        )
+    }
+}
+
+impl std::error::Error for UpNotTaken {}
+
+const UP_CONFIRMATION_DEADLINE: Duration = Duration::from_secs(5);
+const UP_CONFIRMATION_POLL: Duration = Duration::from_millis(50);
+
+/// After the up byte is queued, watch the status until it shows the service
+/// running or the up pending, else report `UpNotTaken` at the deadline, so a
+/// regression is loud and never a silent wait.
+fn confirm_up(
+    deadline: Duration,
+    poll: Duration,
+    mut status: impl FnMut() -> Result<String>,
+) -> Result<()> {
+    let begin = Instant::now();
+    loop {
+        let last = status()?;
+        if classify_status(&last)? != ServiceState::Idle {
+            return Ok(());
+        }
+        if begin.elapsed() >= deadline {
+            return Err(UpNotTaken {
+                last_status: last.trim().to_owned(),
+            }
+            .into());
+        }
+        std::thread::sleep(poll);
     }
 }
 
@@ -177,7 +296,10 @@ impl HostServiceController for RunitService {
         self.control("status")
     }
     fn request_up(&self) -> Result<()> {
-        self.control("up")
+        self.queue_control_byte(b'u')?;
+        confirm_up(UP_CONFIRMATION_DEADLINE, UP_CONFIRMATION_POLL, || {
+            self.status_line()
+        })
     }
     fn request_down(&self) -> Result<()> {
         self.control("down")
@@ -199,6 +321,7 @@ impl HostServiceController for RunitService {
         // reports the service down; on timeout it exits non-zero.
         let seconds = timeout.as_secs().max(1);
         self.control_with(&["-w", &seconds.to_string(), "down"], seconds as f64 + 5.0)
+            .map(drop)
     }
     fn capture_upgrade_state(&self) -> Result<serde_json::Value> {
         Ok(serde_json::to_value(RunitUpgradeState {
@@ -961,6 +1084,114 @@ mod tests {
             }
         }))
         .unwrap()
+    }
+
+    const DOWN_PENDING: &str = "down: /etc/runit/sv/x: 0s, want up; run: log: (pid 9) 10s";
+    const DOWN_IDLE: &str = "down: /etc/runit/sv/x: 9s; run: log: (pid 9) 12s";
+    const RUNNING: &str = "run: /etc/runit/sv/x: (pid 7) 0s; run: log: (pid 9) 12s";
+
+    fn confirm(deadline_ms: u64, script: &[&str]) -> Result<()> {
+        let reads = std::cell::Cell::new(0usize);
+        confirm_up(
+            Duration::from_millis(deadline_ms),
+            Duration::from_millis(1),
+            || {
+                let index = reads.get().min(script.len() - 1);
+                reads.set(reads.get() + 1);
+                Ok(script[index].to_owned())
+            },
+        )
+    }
+
+    #[test]
+    fn an_up_is_confirmed_by_a_running_or_a_pending_service() {
+        confirm(1000, &[RUNNING]).unwrap();
+        confirm(1000, &[DOWN_PENDING]).unwrap();
+        confirm(1000, &[DOWN_IDLE, DOWN_IDLE, DOWN_PENDING]).unwrap();
+    }
+
+    #[test]
+    fn an_up_that_shows_no_sign_of_being_taken_is_the_typed_error() {
+        let error = confirm(20, &[DOWN_IDLE]).unwrap_err();
+        let not_taken = error.downcast_ref::<UpNotTaken>().expect("typed error");
+        assert!(not_taken.last_status.starts_with("down:"));
+    }
+
+    #[test]
+    fn the_status_line_is_read_for_the_service_not_its_logger() {
+        assert_eq!(
+            classify_status(DOWN_PENDING).unwrap(),
+            ServiceState::Pending
+        );
+        assert_eq!(classify_status(DOWN_IDLE).unwrap(), ServiceState::Idle);
+        assert_eq!(classify_status(RUNNING).unwrap(), ServiceState::Running);
+        assert_eq!(
+            classify_status("down: /etc/runit/sv/x: 2s; run: log: (pid 9) 12s, want up").unwrap(),
+            ServiceState::Idle
+        );
+        assert!(
+            classify_status("fail: /etc/runit/sv/x: unable to change to service directory")
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn the_up_byte_is_queued_behind_an_unread_down_whatever_the_status_says() {
+        use std::io::Read as _;
+        use std::os::unix::fs::OpenOptionsExt as _;
+        let fixture = Fixture::new();
+        fixture.associate("ryeos-up", &launch(serde_json::json!({})));
+        let service = fixture.service("ryeos-up");
+        let directory = PinnedDirectory::open(&service).unwrap().unwrap();
+        // Stand in for runsv: the control fifo is held open for reading.
+        let mut control = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(service.join(SUPERVISE_DIRECTORY).join(CONTROL))
+            .unwrap();
+        let write = |byte: &[u8]| {
+            directory
+                .write_fifo_nonblocking(OsStr::new(SUPERVISE_DIRECTORY), OsStr::new(CONTROL), byte)
+                .unwrap()
+        };
+        assert!(write(b"d"));
+        assert!(write(b"u"));
+        let mut queued = Vec::new();
+        let mut byte = [0u8; 1];
+        while control.read(&mut byte).unwrap_or(0) == 1 {
+            queued.push(byte[0]);
+        }
+        assert_eq!(queued, b"du");
+    }
+
+    #[test]
+    fn a_symlinked_supervise_directory_is_refused_not_followed() {
+        let fixture = Fixture::new();
+        fixture.associate("ryeos-link", &launch(serde_json::json!({})));
+        let service = fixture.service("ryeos-link");
+        let real = service.join("elsewhere");
+        std::fs::rename(service.join(SUPERVISE_DIRECTORY), &real).unwrap();
+        std::os::unix::fs::symlink(&real, service.join(SUPERVISE_DIRECTORY)).unwrap();
+        let directory = PinnedDirectory::open(&service).unwrap().unwrap();
+        assert!(
+            directory
+                .write_fifo_nonblocking(OsStr::new(SUPERVISE_DIRECTORY), OsStr::new(CONTROL), b"u")
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn writing_to_a_control_fifo_nobody_reads_reports_no_supervisor() {
+        let fixture = Fixture::new();
+        fixture.associate("ryeos-noup", &launch(serde_json::json!({})));
+        let directory = PinnedDirectory::open(&fixture.service("ryeos-noup"))
+            .unwrap()
+            .unwrap();
+        assert!(
+            !directory
+                .write_fifo_nonblocking(OsStr::new(SUPERVISE_DIRECTORY), OsStr::new(CONTROL), b"u")
+                .unwrap()
+        );
     }
 
     #[test]

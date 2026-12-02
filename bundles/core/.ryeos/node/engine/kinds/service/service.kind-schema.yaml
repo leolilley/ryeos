@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T23:43:21Z:aa8b3889697af977b1244944e0f50b884f0b1e35a62654413544be288b664e47:RTKObC3wMpq7ye3YHtGOHNeezxF6pl3NIJryubWzj5oMrH0OMbxd/wnO539yEQqtvLyW7iues7MolL0fc6orAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-02T08:07:40Z:2837d2af7935bd8d29272c87842a8390948c82bf9825b62b62de2432156dcc1f:saeSR9dET/XIBcjZty/gHfz0g4PGDxIBTl1vdafHsdFPQZIKjJxplGG7WPXJb2A02BikqSYnI5mm/lT7xNX3BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "engine/kinds/service"
 inventory_policy:
   admission:
@@ -137,6 +137,10 @@ composed_value_contract:
       prim: string
       enum: [surface_opening, resume_particular_view_set, resume_particular_surface]
     schema: { type: single, prim: mapping }
+    # Bounds the item declares for its own handler: each a name and a positive
+    # integer. They are part of the signed definition, so no request raises
+    # them; the executor hands them to the handler with its context.
+    limits: { type: single, prim: mapping }
 metadata:
   rules:
     name:
@@ -184,3 +188,6 @@ metadata:
     schema:
       from: path_value
       key: schema
+    limits:
+      from: path_value
+      key: limits
