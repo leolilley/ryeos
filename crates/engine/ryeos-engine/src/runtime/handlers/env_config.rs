@@ -72,6 +72,77 @@ pub enum InterpreterConfig {
         realization_id: String,
         relative_path: String,
     },
+    /// A runtime interpreter with two arms. Which one a launch runs is chosen
+    /// only from that launch's standing realization record for the slot, never
+    /// from the request, the environment, the project or a grant.
+    Slot {
+        /// A slot of the same runtime's authored `external_product_slots`.
+        slot_id: String,
+        /// Run when the standing record pins the slot.
+        pinned: SlotPinnedArm,
+        /// Run when the standing record leaves the slot to the host.
+        host: SlotHostConfig,
+    },
+}
+
+/// The pinned arm of a [`InterpreterConfig::Slot`]: exactly a
+/// `realization_member` interpreter, and its realization is the slot's own.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SlotPinnedArm {
+    RealizationMember {
+        realization_id: String,
+        relative_path: String,
+    },
+}
+
+/// The host arm of a [`InterpreterConfig::Slot`]: exactly a `local_binary`
+/// interpreter.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SlotHostConfig {
+    LocalBinary {
+        binary: String,
+        #[serde(default)]
+        candidates: Vec<String>,
+        #[serde(default)]
+        search_paths: Vec<String>,
+        var: Option<String>,
+        #[serde(default)]
+        path_candidates: Vec<String>,
+    },
+}
+
+impl SlotPinnedArm {
+    fn as_interpreter(&self) -> InterpreterConfig {
+        let Self::RealizationMember {
+            realization_id,
+            relative_path,
+        } = self;
+        InterpreterConfig::RealizationMember {
+            realization_id: realization_id.clone(),
+            relative_path: relative_path.clone(),
+        }
+    }
+}
+
+impl SlotHostConfig {
+    fn as_interpreter(&self) -> InterpreterConfig {
+        let Self::LocalBinary {
+            binary,
+            candidates,
+            search_paths,
+            var,
+            path_candidates,
+        } = self;
+        InterpreterConfig::LocalBinary {
+            binary: binary.clone(),
+            candidates: candidates.clone(),
+            search_paths: search_paths.clone(),
+            var: var.clone(),
+            path_candidates: path_candidates.clone(),
+        }
+    }
 }
 
 pub fn resolve_interpreter(
@@ -87,6 +158,10 @@ fn resolve_interpreter_with_env(
     mut read_env: impl FnMut(&str) -> Option<String>,
 ) -> Result<String, EngineError> {
     match config {
+        InterpreterConfig::Slot { .. } => Err(EngineError::InvalidRuntimeConfig {
+            path: "env_config.interpreter".to_owned(),
+            reason: "a slot interpreter has two arms and resolves only through its slot".to_owned(),
+        }),
         InterpreterConfig::RealizationMember {
             realization_id,
             relative_path,
@@ -233,7 +308,14 @@ impl RuntimeHandler for EnvConfigHandler {
         // defaults. Decode and validate every block, but never resolve a losing
         // local default (including its host env/PATH reads and var injection).
         // Other env/env_paths entries retain their normal layering below.
-        if let Some(ic) = env_config.interpreter.as_ref() {
+        if let Some(InterpreterConfig::Slot {
+            slot_id,
+            pinned,
+            host,
+        }) = env_config.interpreter.as_ref()
+        {
+            apply_slot_interpreter(ctx, slot_id, pinned, host)?;
+        } else if let Some(ic) = env_config.interpreter.as_ref() {
             if let InterpreterConfig::LocalBinary { var: Some(v), .. } = ic
                 && is_reserved_env_name(v)
                 && v != "RYEOS_PYTHON"
@@ -287,6 +369,125 @@ impl RuntimeHandler for EnvConfigHandler {
 
         Ok(())
     }
+}
+
+/// The slot ids a chain element authored in `external_product_slots`.
+fn authored_slot_ids(parsed: &Value) -> Vec<&str> {
+    parsed
+        .get("external_product_slots")
+        .and_then(Value::as_array)
+        .map(|slots| {
+            slots
+                .iter()
+                .filter_map(|slot| slot.get("id").and_then(Value::as_str))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// A non-root chain element that authors product slots must interpret them
+/// through a `slot` interpreter: nothing else can choose between a pinned and
+/// a host interpreter for those slots. Runs over the whole chain, so an
+/// element with no `env_config` block at all is refused too.
+pub fn check_runtime_slot_declarations(
+    chain: &[crate::runtime::ChainIntermediate],
+) -> Result<(), EngineError> {
+    for element in chain.iter().skip(1) {
+        let declares = element
+            .parsed
+            .get("external_product_slots")
+            .and_then(Value::as_array)
+            .is_some_and(|slots| !slots.is_empty());
+        if !declares {
+            continue;
+        }
+        let is_slot = element
+            .parsed
+            .get(KEY)
+            .and_then(|block| block.get("interpreter"))
+            .and_then(|interpreter| interpreter.get("type"))
+            .and_then(Value::as_str)
+            == Some("slot");
+        if !is_slot {
+            return Err(EngineError::DeclaredSlotWithoutSlotInterpreter {
+                runtime_ref: element.resolved_ref.clone(),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Validate both arms of a slot interpreter exactly as the standalone types
+/// are validated, check the slot against this element's authored slots, and,
+/// when this element supplies the winning interpreter, record both resolved
+/// arms. The host arm is resolved here only to be carried; whether it runs is
+/// decided later from the launch's standing record.
+fn apply_slot_interpreter(
+    ctx: &mut CompileContext<'_>,
+    slot_id: &str,
+    pinned: &SlotPinnedArm,
+    host: &SlotHostConfig,
+) -> Result<(), EngineError> {
+    let invalid = |reason: String| EngineError::InvalidRuntimeConfig {
+        path: "env_config.interpreter".to_owned(),
+        reason,
+    };
+    let element = &ctx.chain[ctx.current_index];
+    if ctx.current_index == 0 {
+        return Err(invalid(
+            "a slot interpreter belongs to a runtime, not to the launched item".to_owned(),
+        ));
+    }
+    if !authored_slot_ids(&element.parsed).contains(&slot_id) {
+        return Err(EngineError::SlotInterpreterWithoutDeclaredSlot {
+            runtime_ref: element.resolved_ref.clone(),
+            slot_id: slot_id.to_owned(),
+        });
+    }
+    let runtime_ref = element.resolved_ref.clone();
+    let SlotPinnedArm::RealizationMember { realization_id, .. } = pinned;
+    if realization_id != slot_id {
+        return Err(invalid(format!(
+            "the pinned arm must select realization `{slot_id}`, the slot's own, not `{realization_id}`"
+        )));
+    }
+    let host_config = host.as_interpreter();
+    if let InterpreterConfig::LocalBinary { var: Some(v), .. } = &host_config
+        && is_reserved_env_name(v)
+        && v != "RYEOS_PYTHON"
+    {
+        return Err(EngineError::ReservedEnvKey { key: v.clone() });
+    }
+    // Pure coordinate validation, as for a standalone realization member.
+    let pinned_command = resolve_interpreter(&pinned.as_interpreter(), ctx.project_root)?;
+    if ctx.template_ctx.interpreter.is_some() {
+        // A nearer element already supplies the interpreter. The host arm is
+        // never resolved for a losing declaration.
+        return Ok(());
+    }
+    let InterpreterConfig::LocalBinary { var, .. } = &host_config else {
+        unreachable!("the host arm is a local_binary")
+    };
+    let host_arm = match resolve_interpreter(&host_config, ctx.project_root) {
+        Ok(command) => crate::contracts::SlotHostArm::Resolved {
+            command,
+            var: var.clone(),
+        },
+        Err(EngineError::RuntimeBinaryNotFound { binary }) => {
+            crate::contracts::SlotHostArm::NotFound { binary }
+        }
+        Err(other) => return Err(other),
+    };
+    ctx.template_ctx.interpreter = Some(pinned_command.clone());
+    ctx.spec_overrides.interpreter_owner_index = Some(ctx.current_index);
+    ctx.spec_overrides.execution.slot_interpreter = Some(crate::contracts::SlotInterpreterPlan {
+        slot_id: slot_id.to_owned(),
+        runtime_ref,
+        pinned_command,
+        host: Some(host_arm),
+        selected: None,
+    });
+    Ok(())
 }
 
 /// Apply `env_paths` mutations: prepend/append templated values to
@@ -402,8 +603,10 @@ mod interpreter_resolution_tests {
             "env_config": descriptor[KEY],
             "config": descriptor["config"],
         });
-        if let Some(content) = descriptor.get("external_content") {
-            python["external_content"] = content.clone();
+        for key in ["external_content", "external_product_slots"] {
+            if let Some(value) = descriptor.get(key) {
+                python[key] = value.clone();
+            }
         }
         chain.push(item("python", python));
         let chain_ids: Vec<_> = chain.iter().map(|item| item.executor_id.clone()).collect();
@@ -418,7 +621,10 @@ mod interpreter_resolution_tests {
             &chain[0].source_path,
             &chain_ids,
             // The kind owns `external_content`; it is not a runtime-handler block.
-            &["external_content".to_owned()],
+            &[
+                "external_content".to_owned(),
+                "external_product_slots".to_owned(),
+            ],
             &RuntimeHandlerRegistry::with_builtins(),
             &serde_json::json!({"value": 7}),
             &HashMap::new(),
@@ -817,6 +1023,283 @@ mod interpreter_resolution_tests {
                 runtime.args.get(prefix.len() + 1),
                 Some(RuntimeArgument::Literal(_)),
             ));
+        }
+    }
+
+    fn slot_descriptor(slot_id: &str, host: Value) -> Value {
+        serde_json::json!({
+            "external_product_slots": [{
+                "id": "python",
+                "relationship_ref": "config:test/runtime-products",
+                "relationship": "runtime_to_qualified_runtime",
+                "kind": "tree",
+                "mount_root": "execution_runtime",
+                "mount": "python",
+            }],
+            "env_config": {"interpreter": {
+                "type": "slot",
+                "slot_id": slot_id,
+                "pinned": {
+                    "type": "realization_member",
+                    "realization_id": "python",
+                    "relative_path": "python/bin/python3.14",
+                },
+                "host": host,
+            }},
+            "config": {"command": "${interpreter}", "args": ["-c", "pass"]},
+        })
+    }
+
+    fn host_arm(var: &str) -> Value {
+        serde_json::json!({
+            "type": "local_binary",
+            "binary": "python",
+            "candidates": ["python3"],
+            "var": var,
+            "path_candidates": ["sh"],
+        })
+    }
+
+    #[test]
+    fn a_slot_interpreter_carries_both_arms_and_defaults_to_the_pinned_command() {
+        // `PATH` is set in the test process, so the host arm resolves by
+        // reading the environment; the pinned arm must not.
+        let spec =
+            compile_python_chain(None, None, slot_descriptor("python", host_arm("PATH"))).unwrap();
+        let slot = spec.execution.slot_interpreter.as_ref().unwrap();
+        assert_eq!(slot.slot_id, "python");
+        assert_eq!(slot.runtime_ref, "tool:test/python");
+        assert_eq!(
+            slot.pinned_command,
+            "realization:python/python/bin/python3.14"
+        );
+        assert_eq!(slot.selected, None);
+        // Until an arm is chosen the command is the pinned one, so a plan
+        // that is never selected cannot run the host interpreter.
+        assert_eq!(spec.cmd, slot.pinned_command);
+        assert!(spec.env.is_empty(), "no host variable is exported yet");
+        assert!(matches!(
+            spec.execution.realization_command_owner,
+            Some(crate::contracts::RealizationCommandOwner::Runtime { chain_index: 1, .. })
+        ));
+        // The host arm is exactly what the standalone local_binary resolves
+        // for the same environment.
+        let standalone = InterpreterConfig::LocalBinary {
+            binary: "python".to_owned(),
+            candidates: vec!["python3".to_owned()],
+            search_paths: Vec::new(),
+            var: Some("PATH".to_owned()),
+            path_candidates: vec!["sh".to_owned()],
+        };
+        let expected = resolve_interpreter(&standalone, Some(Path::new("/sealed"))).unwrap();
+        assert_eq!(
+            slot.host,
+            Some(crate::contracts::SlotHostArm::Resolved {
+                command: expected,
+                var: Some("PATH".to_owned()),
+            })
+        );
+    }
+
+    #[test]
+    fn an_unresolvable_host_arm_does_not_stop_the_plan_from_compiling() {
+        let mut host = host_arm("RYE_TEST_NO_SUCH_PYTHON_VAR");
+        host["binary"] = serde_json::json!("python");
+        host["path_candidates"] = serde_json::json!(["ryeos-test-no-such-interpreter"]);
+        let spec = compile_python_chain(None, None, slot_descriptor("python", host)).unwrap();
+        assert_eq!(
+            spec.execution.slot_interpreter.unwrap().host,
+            Some(crate::contracts::SlotHostArm::NotFound {
+                binary: "python".to_owned()
+            })
+        );
+    }
+
+    #[test]
+    fn a_slot_interpreter_with_no_declared_slot_is_refused() {
+        let mut descriptor = slot_descriptor("python", host_arm("RYE_PYTHON"));
+        descriptor["external_product_slots"] = serde_json::json!([]);
+        assert!(matches!(
+            compile_python_chain(None, None, descriptor).unwrap_err(),
+            EngineError::SlotInterpreterWithoutDeclaredSlot { .. }
+        ));
+        let mut elsewhere = slot_descriptor("python", host_arm("RYE_PYTHON"));
+        elsewhere["env_config"]["interpreter"]["slot_id"] = serde_json::json!("native");
+        assert!(matches!(
+            compile_python_chain(None, None, elsewhere).unwrap_err(),
+            EngineError::SlotInterpreterWithoutDeclaredSlot { slot_id, .. } if slot_id == "native"
+        ));
+    }
+
+    #[test]
+    fn a_declared_slot_without_a_slot_interpreter_is_refused() {
+        for interpreter in [
+            serde_json::json!({
+                "type": "local_binary", "binary": "python", "var": "RYE_PYTHON",
+                "path_candidates": ["python3"],
+            }),
+            serde_json::json!({
+                "type": "realization_member", "realization_id": "python",
+                "relative_path": "python/bin/python3.14",
+            }),
+        ] {
+            let mut descriptor = slot_descriptor("python", host_arm("RYE_PYTHON"));
+            descriptor["env_config"]["interpreter"] = interpreter;
+            assert!(matches!(
+                compile_python_chain(None, None, descriptor).unwrap_err(),
+                EngineError::DeclaredSlotWithoutSlotInterpreter { runtime_ref }
+                    if runtime_ref == "tool:test/python"
+            ));
+        }
+        // No interpreter at all is refused too.
+        let mut none = slot_descriptor("python", host_arm("RYE_PYTHON"));
+        none["env_config"] = serde_json::json!({"env": {"A": "1"}});
+        assert!(matches!(
+            compile_python_chain(None, None, none).unwrap_err(),
+            EngineError::DeclaredSlotWithoutSlotInterpreter { .. }
+        ));
+    }
+
+    #[test]
+    fn both_arms_are_validated_as_their_standalone_types_are() {
+        let broken = |edit: &dyn Fn(&mut Value)| {
+            let mut descriptor = slot_descriptor("python", host_arm("RYE_PYTHON"));
+            edit(&mut descriptor["env_config"]["interpreter"]);
+            compile_python_chain(None, None, descriptor).unwrap_err()
+        };
+        // Pinned arm: non-canonical coordinates, a foreign realization id,
+        // the wrong type and unknown fields.
+        assert!(matches!(
+            broken(&|i| i["pinned"]["relative_path"] = serde_json::json!("../python3")),
+            EngineError::InvalidRuntimeConfig { .. }
+        ));
+        assert!(matches!(
+            broken(&|i| i["pinned"]["realization_id"] = serde_json::json!("other")),
+            EngineError::InvalidRuntimeConfig { .. }
+        ));
+        assert!(matches!(
+            broken(&|i| i["pinned"] = host_arm("RYE_PYTHON")),
+            EngineError::InvalidRuntimeConfig { .. }
+        ));
+        assert!(matches!(
+            broken(&|i| i["pinned"]["args"] = serde_json::json!(["--x"])),
+            EngineError::InvalidRuntimeConfig { .. }
+        ));
+        // Host arm: reserved variable, the wrong type and unknown fields.
+        assert!(matches!(
+            broken(&|i| i["host"]["var"] = serde_json::json!("RYEOS_SECRET")),
+            EngineError::ReservedEnvKey { .. }
+        ));
+        assert!(matches!(
+            broken(&|i| i["host"] = serde_json::json!({
+                "type": "realization_member", "realization_id": "python",
+                "relative_path": "python/bin/python3.14",
+            })),
+            EngineError::InvalidRuntimeConfig { .. }
+        ));
+        assert!(matches!(
+            broken(&|i| i["host"]["args"] = serde_json::json!(["--x"])),
+            EngineError::InvalidRuntimeConfig { .. }
+        ));
+        // The slot interpreter itself is closed, and neither arm may be absent.
+        assert!(matches!(
+            broken(&|i| i["fallback"] = serde_json::json!("host")),
+            EngineError::InvalidRuntimeConfig { .. }
+        ));
+        assert!(matches!(
+            broken(&|i| {
+                i.as_object_mut().unwrap().remove("host");
+            }),
+            EngineError::InvalidRuntimeConfig { .. }
+        ));
+        assert!(matches!(
+            broken(&|i| {
+                i.as_object_mut().unwrap().remove("pinned");
+            }),
+            EngineError::InvalidRuntimeConfig { .. }
+        ));
+    }
+
+    #[test]
+    fn a_nearer_interpreter_still_wins_over_a_runtime_slot_interpreter() {
+        let spec = compile_python_chain(
+            Some(realization_env("invoked")),
+            None,
+            slot_descriptor("python", host_arm("PATH")),
+        )
+        .unwrap();
+        assert_eq!(spec.cmd, "realization:invoked/python/bin/python3.14");
+        assert!(spec.execution.slot_interpreter.is_none());
+        assert!(matches!(
+            spec.execution.realization_command_owner,
+            Some(crate::contracts::RealizationCommandOwner::Root)
+        ));
+        // The losing slot interpreter is still validated.
+        let mut bad = slot_descriptor("python", host_arm("PATH"));
+        bad["external_product_slots"] = serde_json::json!([]);
+        assert!(compile_python_chain(Some(realization_env("invoked")), None, bad).is_err());
+    }
+
+    #[test]
+    fn a_slot_interpreter_must_be_the_whole_command() {
+        let mut inline = slot_descriptor("python", host_arm("PATH"));
+        inline["config"]["args"] = serde_json::json!(["${interpreter}", "-c", "pass"]);
+        assert!(matches!(
+            compile_python_chain(None, None, inline).unwrap_err(),
+            EngineError::InvalidRuntimeConfig { .. }
+        ));
+        let mut prefixed = slot_descriptor("python", host_arm("PATH"));
+        prefixed["config"]["command"] = serde_json::json!("${interpreter}x");
+        assert!(compile_python_chain(None, None, prefixed).is_err());
+    }
+
+    /// The two shipped Python runtimes state one slot and one slot
+    /// interpreter, and the two agree: the interpreter's slot is declared, its
+    /// pinned arm selects that slot's realization, and its host arm is the
+    /// `RYE_PYTHON` local interpreter. Either both runtimes still use a plain
+    /// interpreter and declare no slot, or both use the slot form.
+    #[test]
+    fn the_shipped_python_runtimes_declare_their_slot_and_interpret_it() {
+        let [script, function] = shared_python_descriptors();
+        let shape = |descriptor: &Value| -> Option<(Value, Value)> {
+            let slots = descriptor
+                .get("external_product_slots")
+                .and_then(Value::as_array)
+                .filter(|slots| !slots.is_empty());
+            let interpreter = &descriptor[KEY]["interpreter"];
+            let is_slot = interpreter["type"] == "slot";
+            assert_eq!(
+                slots.is_some(),
+                is_slot,
+                "slot and slot interpreter go together"
+            );
+            let slots = slots?;
+            assert_eq!(slots.len(), 1);
+            let slot = &slots[0];
+            assert_eq!(slot["id"], "python");
+            assert_eq!(slot["mount_root"], "execution_runtime");
+            assert_eq!(slot["relationship"], "runtime_to_qualified_runtime");
+            assert_eq!(interpreter["slot_id"], slot["id"]);
+            assert_eq!(interpreter["pinned"]["type"], "realization_member");
+            assert_eq!(interpreter["pinned"]["realization_id"], slot["id"]);
+            assert_eq!(
+                interpreter["pinned"]["relative_path"],
+                "python/bin/python3.14"
+            );
+            assert_eq!(interpreter["host"]["type"], "local_binary");
+            assert_eq!(interpreter["host"]["var"], "RYE_PYTHON");
+            serde_json::from_value::<InterpreterConfig>(interpreter.clone()).unwrap();
+            Some((slot.clone(), interpreter.clone()))
+        };
+        let (script_shape, function_shape) = (shape(&script), shape(&function));
+        assert_eq!(script_shape.is_some(), function_shape.is_some());
+        if let (
+            Some((script_slot, script_interpreter)),
+            Some((function_slot, function_interpreter)),
+        ) = (script_shape, function_shape)
+        {
+            assert_eq!(script_slot, function_slot);
+            assert_eq!(script_interpreter, function_interpreter);
         }
     }
 }

@@ -7,6 +7,20 @@ pub const INTERPRETER_NOT_ADMITTED_CODE: &str = "interpreter_not_admitted";
 /// Wire code of [`EngineError::RealizationIdDeclaredTwice`].
 pub const REALIZATION_ID_DECLARED_TWICE_CODE: &str = "realization_id_declared_twice";
 
+/// Wire code of [`EngineError::SlotInterpreterWithoutDeclaredSlot`].
+pub const SLOT_INTERPRETER_WITHOUT_DECLARED_SLOT_CODE: &str =
+    "slot_interpreter_without_declared_slot";
+
+/// Wire code of [`EngineError::DeclaredSlotWithoutSlotInterpreter`].
+pub const DECLARED_SLOT_WITHOUT_SLOT_INTERPRETER_CODE: &str =
+    "declared_slot_without_slot_interpreter";
+
+/// Wire code of [`EngineError::SlotStandingRecordMissing`].
+pub const SLOT_STANDING_RECORD_MISSING_CODE: &str = "slot_standing_record_missing";
+
+/// Wire code of [`EngineError::PinnedSlotRealizationMissing`].
+pub const PINNED_SLOT_REALIZATION_MISSING_CODE: &str = "pinned_slot_realization_missing";
+
 /// Wire code of [`EngineError::RuntimeBinaryNotFound`].
 pub const RUNTIME_BINARY_NOT_FOUND_CODE: &str = "runtime_binary_not_found";
 
@@ -384,6 +398,49 @@ pub enum EngineError {
          a realization command resolves in exactly one owner's declarations"
     )]
     RealizationIdDeclaredTwice { id: String },
+
+    /// A runtime's `slot` interpreter names a slot id the same runtime does not
+    /// declare in its `external_product_slots`. Its wire code is
+    /// [`SLOT_INTERPRETER_WITHOUT_DECLARED_SLOT_CODE`].
+    #[error(
+        "slot interpreter of `{runtime_ref}` names slot `{slot_id}`, which the runtime does not declare"
+    )]
+    SlotInterpreterWithoutDeclaredSlot {
+        runtime_ref: String,
+        slot_id: String,
+    },
+
+    /// A runtime declares product slots but its interpreter is not a `slot`
+    /// interpreter, so nothing could choose between a pinned and a host
+    /// interpreter for them. Its wire code is
+    /// [`DECLARED_SLOT_WITHOUT_SLOT_INTERPRETER_CODE`].
+    #[error(
+        "runtime `{runtime_ref}` declares product slots but its interpreter is not a slot interpreter"
+    )]
+    DeclaredSlotWithoutSlotInterpreter { runtime_ref: String },
+
+    /// The launch carries no standing realization record for a runtime's slot
+    /// interpreter, so neither arm may be chosen. Its wire code is
+    /// [`SLOT_STANDING_RECORD_MISSING_CODE`].
+    #[error(
+        "no standing realization is recorded for slot `{slot_id}` of `{runtime_ref}`; its interpreter arm cannot be chosen"
+    )]
+    SlotStandingRecordMissing {
+        runtime_ref: String,
+        slot_id: String,
+    },
+
+    /// A pinned standing record names slot `{slot_id}` but this launch's
+    /// admitted realizations hold no matching realization for it. The host
+    /// interpreter is never used instead. Its wire code is
+    /// [`PINNED_SLOT_REALIZATION_MISSING_CODE`].
+    #[error(
+        "slot `{slot_id}` of `{runtime_ref}` is pinned but this launch admitted no matching realization for it"
+    )]
+    PinnedSlotRealizationMissing {
+        runtime_ref: String,
+        slot_id: String,
+    },
 
     #[error("runtime config uses reserved env key: {key}")]
     ReservedEnvKey { key: String },

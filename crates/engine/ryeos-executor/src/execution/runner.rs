@@ -6251,7 +6251,19 @@ fn capture_direct_command(
     engine: &ryeos_engine::engine::Engine,
     resolution: &ryeos_engine::resolution::ResolutionOutput,
     prepared: &mut thread_lifecycle::PreparedItemPlan,
+    lifecycle_authority: ryeos_state::objects::ExecutionLifecycleAuthority,
+    resolved: &ResolvedExecutionRequest,
+    live_access: Option<&ryeos_engine::isolation::IsolationLiveAccessAuthority>,
 ) -> Result<()> {
+    // The slot interpreter's arm comes from this launch's standing record
+    // before any command is bound or captured.
+    prepared.select_slot_interpreter(resolution)?;
+    prepared.capture_selected_host_interpreter(
+        isolation,
+        lifecycle_authority,
+        resolved,
+        live_access,
+    )?;
     match prepared.execution_plan().endpoint_requirement {
         ryeos_engine::contracts::ExecutionEndpointRequirement::Local {} => {
             prepared.bind_realization_command(state, engine, resolution, isolation)?;
@@ -6375,6 +6387,9 @@ pub async fn run_and_wait(
         &engine,
         finalized_direct.program.resolution(),
         &mut prepared_plan,
+        params.lifecycle_authority,
+        &params.resolved,
+        admission_isolation_live_access_authority.as_ref(),
     )?;
     if params.provenance.project_source()
         == ryeos_app::execution_provenance::ProjectSourceKind::LiveFs
@@ -7587,6 +7602,9 @@ pub async fn run_detached(
         &engine,
         finalized_direct.program.resolution(),
         &mut prepared_plan,
+        params.lifecycle_authority,
+        &params.resolved,
+        admission_isolation_live_access_authority.as_ref(),
     )?;
     if params.provenance.project_source()
         == ryeos_app::execution_provenance::ProjectSourceKind::LiveFs

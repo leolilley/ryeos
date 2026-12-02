@@ -937,6 +937,62 @@ impl PreparedItemPlan {
     /// Resolve a signed `realization:<id>/<member>` command from this direct
     /// execution's own finalized external-realization set.
     ///
+    /// Choose the arm of a runtime's slot interpreter from this launch's
+    /// standing record, and only from it. A plan without a slot interpreter is
+    /// untouched. Idempotent: a second call re-checks the record and must
+    /// reach the arm already taken. Every path that binds or captures the
+    /// command calls this first.
+    pub fn select_slot_interpreter(
+        &mut self,
+        resolution: &ryeos_engine::resolution::ResolutionOutput,
+    ) -> Result<Option<ryeos_engine::contracts::SlotArm>> {
+        let spec = first_subprocess_spec_mut(&mut self.plan)?;
+        Ok(ryeos_engine::external_content::select_slot_interpreter_arm(
+            spec, resolution,
+        )?)
+    }
+
+    /// Capture the host interpreter's verified content identity for a
+    /// restart-recoverable launch whose slot took the host arm. Plan
+    /// preparation could not do it: until the arm is chosen the command is the
+    /// pinned arm's symbolic command. A no-op for any other plan.
+    pub fn capture_selected_host_interpreter(
+        &mut self,
+        isolation: &ryeos_engine::isolation::IsolationRuntime,
+        lifecycle_authority: ryeos_state::objects::ExecutionLifecycleAuthority,
+        resolved: &ResolvedExecutionRequest,
+        live_access: Option<&ryeos_engine::isolation::IsolationLiveAccessAuthority>,
+    ) -> Result<()> {
+        if lifecycle_authority.recovery
+            != ryeos_state::objects::ExecutionRecoveryAuthority::RestartRecoverable
+        {
+            return Ok(());
+        }
+        let spec = first_subprocess_spec_mut(&mut self.plan)?;
+        let took_host = spec
+            .execution
+            .slot_interpreter
+            .as_ref()
+            .is_some_and(|slot| slot.selected == Some(ryeos_engine::contracts::SlotArm::Host));
+        if !took_host || spec.verified_command.is_some() {
+            return Ok(());
+        }
+        let project_root = match &resolved.plan_context.project_context {
+            ProjectContext::LocalPath { path } => Some(path.as_path()),
+            ProjectContext::None
+            | ProjectContext::SnapshotHash { .. }
+            | ProjectContext::ProjectRef { .. } => None,
+        };
+        let captured = isolation
+            .capture_verified_command(Path::new(&spec.cmd), project_root, live_access)
+            .map_err(|error| {
+                super::engine_error_in_context("capture direct executable identity", error)
+            })?;
+        spec.verified_command =
+            Some(ryeos_engine::contracts::PlanVerifiedCommand::CapturedContent { code: captured });
+        Ok(())
+    }
+
     /// This deliberately happens at child admission, not in a parent launch
     /// preparer. The selector supplies no path or bytes: the finalized program
     /// supplies the exact manifest, the manifest supplies the executable blob
@@ -969,6 +1025,7 @@ impl PreparedItemPlan {
         isolation: &ryeos_engine::isolation::IsolationRuntime,
     ) -> Result<bool> {
         authority.ensure_guard(guard)?;
+        self.select_slot_interpreter(resolution)?;
         let Some((selector, owner)) = self.realization_command_selector()? else {
             return Ok(false);
         };
@@ -1014,6 +1071,7 @@ impl PreparedItemPlan {
         if self.admitted_command.is_some() || self.realization_command.is_some() {
             bail!("external member capture cannot replace existing command authority");
         }
+        self.select_slot_interpreter(resolution)?;
         if maximum_command_file_bytes == 0 {
             bail!("external member capture requires a positive verified-command policy bound");
         }
@@ -1045,6 +1103,14 @@ impl PreparedItemPlan {
             Some(ryeos_engine::contracts::PlanNode::DispatchSubprocess { spec, .. }) => {
                 if spec.verified_command.is_some() {
                     return Ok(None);
+                }
+                if spec
+                    .execution
+                    .slot_interpreter
+                    .as_ref()
+                    .is_some_and(|slot| slot.selected.is_none())
+                {
+                    bail!("a slot interpreter's arm must be chosen before its command is bound");
                 }
                 let Some(selector) =
                     ryeos_engine::external_content::parse_realization_command_ref(&spec.cmd)?
@@ -1293,6 +1359,7 @@ impl PreparedItemPlan {
     ) -> Result<(ryeos_state::objects::AdmittedLaunchArtifactIdentity, String)> {
         authority.ensure_guard(guard)?;
         self.bind_execution_endpoint_from_bindings(endpoint_bindings, engine, resolution)?;
+        self.select_slot_interpreter(resolution)?;
         if let Some((selector, owner)) = self.realization_command_selector()? {
             self.realization_command = Some(Self::resolve_realization_command_identity_guarded(
                 authority,

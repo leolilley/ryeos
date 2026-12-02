@@ -1461,8 +1461,9 @@ fn validate_direct_source_closure(
 /// Neither is a subprocess failure.
 fn typed_interpreter_refusal(error: &anyhow::Error) -> Option<DispatchError> {
     use ryeos_engine::error::{
-        EngineError, INTERPRETER_NOT_ADMITTED_CODE, REALIZATION_ID_DECLARED_TWICE_CODE,
-        RUNTIME_BINARY_NOT_FOUND_CODE,
+        EngineError, INTERPRETER_NOT_ADMITTED_CODE, PINNED_SLOT_REALIZATION_MISSING_CODE,
+        REALIZATION_ID_DECLARED_TWICE_CODE, RUNTIME_BINARY_NOT_FOUND_CODE,
+        SLOT_STANDING_RECORD_MISSING_CODE,
     };
     error
         .chain()
@@ -1477,6 +1478,20 @@ fn typed_interpreter_refusal(error: &anyhow::Error) -> Option<DispatchError> {
             refusal @ EngineError::RealizationIdDeclaredTwice { .. } => {
                 Some(DispatchError::LaunchPolicyForbidden {
                     code: REALIZATION_ID_DECLARED_TWICE_CODE.to_owned(),
+                    message: refusal.to_string(),
+                    binding: None,
+                })
+            }
+            refusal @ EngineError::SlotStandingRecordMissing { .. } => {
+                Some(DispatchError::LaunchPolicyForbidden {
+                    code: SLOT_STANDING_RECORD_MISSING_CODE.to_owned(),
+                    message: refusal.to_string(),
+                    binding: None,
+                })
+            }
+            refusal @ EngineError::PinnedSlotRealizationMissing { .. } => {
+                Some(DispatchError::LaunchPolicyForbidden {
+                    code: PINNED_SLOT_REALIZATION_MISSING_CODE.to_owned(),
                     message: refusal.to_string(),
                     binding: None,
                 })

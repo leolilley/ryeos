@@ -31,6 +31,54 @@ pub struct ExecutionDecorations {
     /// the one owner whose declarations the daemon may resolve it in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub realization_command_owner: Option<RealizationCommandOwner>,
+    /// Present when the compiled interpreter is a runtime's `slot`
+    /// interpreter. Until the launch's standing record picks an arm the
+    /// command is the pinned arm's symbolic realization command, so a plan that
+    /// is never selected can only fail closed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slot_interpreter: Option<SlotInterpreterPlan>,
+}
+
+/// Which arm of a `slot` interpreter a launch runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SlotArm {
+    /// The slot's pinned realization member.
+    Pinned,
+    /// The host `local_binary` interpreter.
+    Host,
+}
+
+/// The host arm of a slot interpreter, resolved when the plan was compiled.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "resolution", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SlotHostArm {
+    Resolved {
+        command: String,
+        /// The environment variable the resolved interpreter is exported
+        /// under, when the arm declares one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        var: Option<String>,
+    },
+    /// No host interpreter was found. Only refused if the host arm is chosen.
+    NotFound { binary: String },
+}
+
+/// Both resolved arms of a runtime's `slot` interpreter and the slot they
+/// serve. The arm is chosen later, only from the launch's standing record for
+/// (`runtime_ref`, `slot_id`); `selected` is empty until then. Choosing the
+/// pinned arm drops the host arm so nothing derived from the host environment
+/// stays in the plan.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SlotInterpreterPlan {
+    pub slot_id: String,
+    pub runtime_ref: String,
+    pub pinned_command: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<SlotHostArm>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected: Option<SlotArm>,
 }
 
 /// The declaring owner of a `realization:<id>/<path>` command.

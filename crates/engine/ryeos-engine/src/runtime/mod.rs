@@ -672,6 +672,7 @@ pub(crate) fn compile_with_handlers_and_execution_root(
             "verified chain authority count differs from runtime chain".to_owned(),
         ));
     }
+    handlers::env_config::check_runtime_slot_declarations(chain)?;
     let mut ctx = CompileContext {
         template_ctx: TemplateContext::new(root_source_path.to_path_buf()),
         env: plan_env.clone(),
@@ -1011,6 +1012,22 @@ pub(crate) fn compile_with_handlers_and_execution_root(
             expanded_env_sources.insert(k.clone(), source);
         }
         expanded_env.insert(k, expanded);
+    }
+
+    // A slot interpreter's arm is chosen later by swapping the command (and
+    // the host arm's exported variable), so the interpreter must be the
+    // command and appear nowhere else in the plan.
+    if let Some(slot) = spec_overrides.execution.slot_interpreter.as_ref() {
+        let elsewhere = serde_json::to_string(&(&args, &expanded_env, &stdin))
+            .map_err(|error| EngineError::Internal(error.to_string()))?
+            .contains(&slot.pinned_command);
+        if cmd != slot.pinned_command || elsewhere {
+            return Err(EngineError::InvalidRuntimeConfig {
+                path: "config.command".to_owned(),
+                reason: "a slot interpreter must be the whole command and appear nowhere else"
+                    .to_owned(),
+            });
+        }
     }
 
     Ok(PlanSubprocessSpec {

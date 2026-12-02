@@ -729,6 +729,107 @@ pub fn realized_entry_is_standing_slot(
     })
 }
 
+/// Choose the arm of a runtime's slot interpreter for this launch.
+///
+/// The one input is the launch's standing record for (runtime ref, slot id):
+/// a pinned record takes the pinned arm and requires the realization admitted
+/// for that same slot in this launch; a host record takes the host arm; no
+/// record is refused. Nothing from the request, the environment, the project
+/// or a grant is read here. The pinned arm leaves the plan's symbolic
+/// realization command in place and drops the host arm; the host arm becomes
+/// the command, with the host variable exported as the host `local_binary`
+/// did. A plan with no slot interpreter returns `None`. Selecting again
+/// re-checks the record and must reach the same arm.
+pub fn select_slot_interpreter_arm(
+    spec: &mut crate::contracts::PlanSubprocessSpec,
+    resolution: &crate::resolution::ResolutionOutput,
+) -> Result<Option<crate::contracts::SlotArm>, crate::error::EngineError> {
+    use crate::contracts::{RuntimeEnvSource, SlotArm, SlotHostArm};
+    use crate::error::EngineError;
+    let Some(slot) = spec.execution.slot_interpreter.as_ref() else {
+        return Ok(None);
+    };
+    let (runtime_ref, slot_id) = (slot.runtime_ref.clone(), slot.slot_id.clone());
+    let internal = |error: anyhow::Error| EngineError::InvalidRuntimeConfig {
+        path: "standing realization".to_owned(),
+        reason: format!("{error:#}"),
+    };
+    let no_record = || EngineError::SlotStandingRecordMissing {
+        runtime_ref: runtime_ref.clone(),
+        slot_id: slot_id.clone(),
+    };
+    let standing = standing_runtime_realizations(resolution)
+        .map_err(internal)?
+        .ok_or_else(no_record)?;
+    let record = standing.get(&runtime_ref, &slot_id).ok_or_else(no_record)?;
+    let arm = match &record.source {
+        StandingRuntimeSource::Host => SlotArm::Host,
+        StandingRuntimeSource::Pinned { .. } => {
+            let missing = || EngineError::PinnedSlotRealizationMissing {
+                runtime_ref: runtime_ref.clone(),
+                slot_id: slot_id.clone(),
+            };
+            let realized = resolution
+                .composed
+                .derived
+                .get(EXTERNAL_REALIZATIONS_DERIVED_KEY)
+                .ok_or_else(missing)
+                .and_then(|value| {
+                    crate::external_realization::RealizedExternalContentSet::from_value(value)
+                        .map_err(internal)
+                })?;
+            if !realized.iter().any(|entry| {
+                entry.id == slot_id && realized_entry_is_standing_slot(&standing, entry)
+            }) {
+                return Err(missing());
+            }
+            SlotArm::Pinned
+        }
+    };
+    let Some(slot) = spec.execution.slot_interpreter.as_mut() else {
+        return Ok(None);
+    };
+    if let Some(selected) = slot.selected {
+        if selected != arm {
+            return Err(EngineError::InvalidRuntimeConfig {
+                path: "env_config.interpreter".to_owned(),
+                reason: "the standing record no longer selects the arm this plan took".to_owned(),
+            });
+        }
+        return Ok(Some(arm));
+    }
+    match arm {
+        SlotArm::Pinned => {
+            slot.host = None;
+            slot.selected = Some(SlotArm::Pinned);
+        }
+        SlotArm::Host => {
+            let (command, var) = match slot.host.as_ref() {
+                Some(SlotHostArm::Resolved { command, var }) => (command.clone(), var.clone()),
+                Some(SlotHostArm::NotFound { binary }) => {
+                    return Err(EngineError::RuntimeBinaryNotFound {
+                        binary: binary.clone(),
+                    });
+                }
+                None => {
+                    return Err(EngineError::Internal(
+                        "slot interpreter has no host arm to select".to_owned(),
+                    ));
+                }
+            };
+            slot.selected = Some(SlotArm::Host);
+            spec.cmd = command.clone();
+            spec.execution.realization_command_owner = None;
+            if let Some(var) = var {
+                spec.env.insert(var.clone(), command);
+                spec.env_sources
+                    .insert(var, RuntimeEnvSource::RuntimeInterpreter);
+            }
+        }
+    }
+    Ok(Some(arm))
+}
+
 /// Install the standing record before the effective definition digest is
 /// taken, so the digest commits to it. A second install is refused: the key
 /// is written once per admission.
@@ -2316,5 +2417,186 @@ mod tests {
         .unwrap();
         assert_eq!(draft.len(), 1);
         assert_eq!(draft[0].digest, None);
+    }
+
+    const SLOT_RUNTIME: &str = "tool:test/runtime";
+    const PINNED_COMMAND: &str = "realization:python/python/bin/python3.14";
+
+    fn slot_spec(host: crate::contracts::SlotHostArm) -> crate::contracts::PlanSubprocessSpec {
+        crate::contracts::PlanSubprocessSpec {
+            cmd: PINNED_COMMAND.to_owned(),
+            verified_command: None,
+            args: Vec::new(),
+            cwd: None,
+            env: Default::default(),
+            env_sources: Default::default(),
+            stdin: None,
+            timeout_secs: 5,
+            execution: crate::contracts::ExecutionDecorations {
+                realization_command_owner: None,
+                slot_interpreter: Some(crate::contracts::SlotInterpreterPlan {
+                    slot_id: "python".to_owned(),
+                    runtime_ref: SLOT_RUNTIME.to_owned(),
+                    pinned_command: PINNED_COMMAND.to_owned(),
+                    host: Some(host),
+                    selected: None,
+                }),
+                ..Default::default()
+            },
+        }
+    }
+
+    fn host_arm() -> crate::contracts::SlotHostArm {
+        crate::contracts::SlotHostArm::Resolved {
+            command: "/usr/bin/python3".to_owned(),
+            var: Some("RYE_PYTHON".to_owned()),
+        }
+    }
+
+    fn host_record() -> StandingRuntimeRealizations {
+        StandingRuntimeRealizations::new(BTreeMap::from([(
+            standing_realization_key(SLOT_RUNTIME, "python"),
+            StandingRuntimeRealization {
+                source: StandingRuntimeSource::Host,
+            },
+        )]))
+        .unwrap()
+    }
+
+    fn with_record(
+        record: Option<StandingRuntimeRealizations>,
+        realized: Option<serde_json::Value>,
+    ) -> crate::resolution::ResolutionOutput {
+        let mut resolution = product_resolution();
+        if let Some(record) = record {
+            insert_standing_runtime_realizations(&mut resolution, record).unwrap();
+        }
+        if let Some(realized) = realized {
+            resolution
+                .composed
+                .derived
+                .insert(EXTERNAL_REALIZATIONS_DERIVED_KEY.to_owned(), realized);
+        }
+        resolution
+    }
+
+    #[test]
+    fn a_pinned_record_takes_the_pinned_arm_and_keeps_nothing_from_the_host() {
+        let manifest = "a".repeat(64);
+        let resolution = with_record(
+            Some(standing_pinned(&manifest)),
+            Some(serde_json::json!([standing_entry(&manifest)])),
+        );
+        let mut spec = slot_spec(host_arm());
+        let arm = select_slot_interpreter_arm(&mut spec, &resolution).unwrap();
+        assert_eq!(arm, Some(crate::contracts::SlotArm::Pinned));
+        assert_eq!(spec.cmd, PINNED_COMMAND);
+        assert!(spec.env.is_empty() && spec.env_sources.is_empty());
+        let slot = spec.execution.slot_interpreter.as_ref().unwrap();
+        assert_eq!(slot.selected, Some(crate::contracts::SlotArm::Pinned));
+        assert!(slot.host.is_none());
+        // Selecting again re-checks the record and reaches the same arm.
+        assert_eq!(
+            select_slot_interpreter_arm(&mut spec, &resolution).unwrap(),
+            Some(crate::contracts::SlotArm::Pinned)
+        );
+        // A record that no longer says pinned refuses the already-selected plan.
+        let flipped = with_record(Some(host_record()), None);
+        assert!(select_slot_interpreter_arm(&mut spec, &flipped).is_err());
+    }
+
+    #[test]
+    fn a_pinned_record_without_its_admitted_realization_is_refused_never_host() {
+        let manifest = "a".repeat(64);
+        let refused = |resolution: &crate::resolution::ResolutionOutput| {
+            let mut spec = slot_spec(host_arm());
+            let error = select_slot_interpreter_arm(&mut spec, resolution).unwrap_err();
+            assert!(
+                spec.execution
+                    .slot_interpreter
+                    .as_ref()
+                    .unwrap()
+                    .selected
+                    .is_none()
+            );
+            assert_eq!(spec.cmd, PINNED_COMMAND, "the host command is never taken");
+            error
+        };
+        // No realization set at all.
+        let none = with_record(Some(standing_pinned(&manifest)), None);
+        assert!(matches!(
+            refused(&none),
+            crate::error::EngineError::PinnedSlotRealizationMissing { .. }
+        ));
+        // A realization for a different manifest.
+        let other = with_record(
+            Some(standing_pinned(&manifest)),
+            Some(serde_json::json!([standing_entry(&"b".repeat(64))])),
+        );
+        assert!(matches!(
+            refused(&other),
+            crate::error::EngineError::PinnedSlotRealizationMissing { .. }
+        ));
+        // A realization under another id.
+        let mut renamed = standing_entry(&manifest);
+        renamed["id"] = serde_json::json!("other");
+        let other_id = with_record(
+            Some(standing_pinned(&manifest)),
+            Some(serde_json::json!([renamed])),
+        );
+        assert!(matches!(
+            refused(&other_id),
+            crate::error::EngineError::PinnedSlotRealizationMissing { .. }
+        ));
+    }
+
+    #[test]
+    fn a_host_record_takes_the_host_arm_as_local_binary_resolved_it() {
+        let resolution = with_record(Some(host_record()), None);
+        let mut spec = slot_spec(host_arm());
+        let arm = select_slot_interpreter_arm(&mut spec, &resolution).unwrap();
+        assert_eq!(arm, Some(crate::contracts::SlotArm::Host));
+        assert_eq!(spec.cmd, "/usr/bin/python3");
+        assert_eq!(spec.env["RYE_PYTHON"], "/usr/bin/python3");
+        assert_eq!(
+            spec.env_sources["RYE_PYTHON"],
+            crate::contracts::RuntimeEnvSource::RuntimeInterpreter
+        );
+        assert!(spec.execution.realization_command_owner.is_none());
+
+        // A host arm that found no binary refuses with the same typed error
+        // `local_binary` gives, and only because the host arm was chosen.
+        let mut missing = slot_spec(crate::contracts::SlotHostArm::NotFound {
+            binary: "python".to_owned(),
+        });
+        assert!(matches!(
+            select_slot_interpreter_arm(&mut missing, &resolution).unwrap_err(),
+            crate::error::EngineError::RuntimeBinaryNotFound { .. }
+        ));
+    }
+
+    #[test]
+    fn an_absent_record_or_an_unrecorded_slot_is_refused() {
+        let mut spec = slot_spec(host_arm());
+        let absent = with_record(None, None);
+        assert!(matches!(
+            select_slot_interpreter_arm(&mut spec, &absent).unwrap_err(),
+            crate::error::EngineError::SlotStandingRecordMissing { .. }
+        ));
+        // A record for another slot of the same runtime does not stand in.
+        let other_slot = StandingRuntimeRealizations::new(BTreeMap::from([(
+            standing_realization_key(SLOT_RUNTIME, "native"),
+            StandingRuntimeRealization {
+                source: StandingRuntimeSource::Host,
+            },
+        )]))
+        .unwrap();
+        let resolution = with_record(Some(other_slot), None);
+        assert!(matches!(
+            select_slot_interpreter_arm(&mut spec, &resolution).unwrap_err(),
+            crate::error::EngineError::SlotStandingRecordMissing { .. }
+        ));
+        assert_eq!(spec.cmd, PINNED_COMMAND);
+        assert!(spec.execution.slot_interpreter.unwrap().selected.is_none());
     }
 }
