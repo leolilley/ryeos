@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T05:05:42Z:5ec86de72e6efbc5e6240c3c5bebeee0460240af9e37638da7dfe1f69865e79c:tG9HYOsSTdcrrhVvWkwacBdxP+TtmEzqYpjhZuZK3HQ8z9BrP7GAN1gwqfKotE2KYzFXQeEBmdg33mDgGMXABQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-02T02:40:32Z:e76451c65b0aef7e546ed3f09799d5e4b4e8fab54d3ba0822de7f3b00fbd85f2:tdEx8oWa5tg0Qe00B+PiDCESwuhRd1Kge/LPXmPaM9+PvyurP4qzwFAa2NMWj2N2B/ZD3Xf88m4EcxYGFssZCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Thread timeline definition: how a chain's events fold into timeline items.
 # Declarative data read by the timeline service; the fold engine names no event type itself.
 category: ryeos/ui/timeline
@@ -530,7 +530,7 @@ events:
     - emit:
         - type: ask
           key: [payload.approval_id]
-          state: {from: payload.decision, map: {approve: approved, approved: approved, deny: denied, denied: denied}, default: decided}
+          state: {from: payload.decision, map: {accept: accepted, decline: declined}, default: decided}
           tone: [{default: accent}]
           project: {decision: payload.decision}
   hosted_approval.delivery_contacting:
