@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-01T18:25:19Z:ad9862218e6f3767c48ee8e02b0b55d69d5bc7f0b75d9c523b3b3fc24eb30b1a:0my+to9H6kTyPE1CZreieXK39Jki4qVUREzbRl0cnWNz5OnuwjZk+1+GIG534X0RR8I8kdoI+P82RG7YrKg2DA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-02T09:52:12Z:3dd2e87dbdb23245bfc00a181761af9b5eabfd82113c0090ed8b217b84b38d1c:mAbXpPu1wmPGKqEoLDJaXHcB+7PymuhUbn5VUenwFyPWUvmm58gsu/2vRtolgInCFZSAi05e+jW2hswolyPfCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI runner helper in the development bundle; lib/ is
 # excluded from Tool resolution, so this is signed source, not an admitted
 # Tool. It grants no RyeOS authority.
@@ -31,6 +31,7 @@ run() {
     : > "$work/log"
     STUB_LOG="$work/log" STUB_FAILS="$1" APT_INSTALL_UPDATE="$work/update" \
         APT_INSTALL_APT_GET="$work/apt-get" APT_INSTALL_RETRY_SECONDS=0 APT_INSTALL_SUDO="" \
+        APT_INSTALL_RECORD="$work/record" \
         "$here/apt-install.sh" libcap-dev libxkbcommon-dev >/dev/null 2>&1
 }
 
@@ -43,9 +44,13 @@ check "fails twice then succeeds: exit 0" "[[ $status == 0 ]]"
 check "fails twice then succeeds: three refreshes, three installs" "[[ \$(grep -c '^update' $work/log) == 3 && \$(grep -c '^install' $work/log) == 3 ]]"
 check "the packages reach apt-get unchanged" "grep -q '^install install -y --no-install-recommends libcap-dev libxkbcommon-dev$' $work/log"
 
+check "a successful install records its packages" "[[ \$(cat $work/record) == \$'libcap-dev\\nlibxkbcommon-dev' ]]"
+
+rm -f "$work/record"
 run 9 && status=0 || status=$?
 check "always fails: exit 1" "[[ $status == 1 ]]"
 check "always fails: four attempts" "[[ \$(grep -c '^install' $work/log) == 4 ]]"
+check "a failed install records nothing" "[[ ! -e $work/record ]]"
 
 "$here/apt-install.sh" >/dev/null 2>&1 && status=0 || status=$?
 check "no packages: usage, exit 2" "[[ $status == 2 ]]"

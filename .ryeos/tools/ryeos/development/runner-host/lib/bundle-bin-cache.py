@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-02T09:46:45Z:db0eb58c2ecd229638c121cf0a9d4e24be68247fced762f7207f875bad1ebad7:ZJxekjy/yImMZadecf5Q01KYA0NsNus94KfrhbQu2GLWMpihZ/44Wjrogoewvfh8SddEmaH2i2ZkogT90O3UDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-02T09:52:12Z:c421e5252fe6a5efe422f47e3a26f45bed8e4b60566b7b6e575841c96fcfd921:zUsbf1LJQPNS4LwWgVhqh1Uyl07bt08r179Zxez0FIqt/8pyzjnz0LgEb9roSC9kOsB3oc2XHJTiEm9+kl66Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI runner helper in the development bundle; lib/ is
 # excluded from Tool resolution, so this is signed source, not an admitted
 # Tool. It grants no RyeOS authority.
@@ -295,11 +295,10 @@ def command_text(*args: str) -> str:
 # differ by it while nothing a build reads has changed. Instead the context
 # names the C toolchain (the compiler that builds the vendored C sources and
 # links, the binutils linker and assembler, clang when present), glibc, the
-# versions of the system packages a build script can find through pkg-config
-# (the CI jobs' apt-install list), and the environment a build script reads.
-LINK_PACKAGES = (
-    "libcap-dev", "libxkbcommon-dev", "libssl-dev", "pkg-config", "binutils", "libc6-dev",
-)
+# versions of the system packages this job installed (the record apt-install.sh
+# leaves, so a build script's pkg-config finds nothing unnamed), and the
+# environment a build script reads.
+APT_RECORD = "apt-install-packages"
 BUILD_SCRIPT_ENV = ("CC", "CXX", "AR", "CFLAGS", "CXXFLAGS", "LDFLAGS", "PKG_CONFIG_PATH", "CARGO_BUILD_TARGET")
 
 
@@ -307,7 +306,19 @@ def first_line(text: str) -> str:
     return text.splitlines()[0] if text else ""
 
 
-def package_versions(packages: tuple[str, ...]) -> list[str]:
+def installed_packages(environ: dict[str, str]) -> list[str]:
+    """The packages apt-install.sh installed in this job, from its record."""
+    temp = environ.get("RUNNER_TEMP", "")
+    if not temp:
+        return []
+    try:
+        lines = (Path(temp) / APT_RECORD).read_text().split()
+    except FileNotFoundError:
+        return []
+    return sorted(set(lines))
+
+
+def package_versions(packages: list[str]) -> list[str]:
     out = []
     for name in packages:
         version = command_text("dpkg-query", "-W", "-f", "${Version}", name)
@@ -330,7 +341,7 @@ def base_context(bundle_set: str, profile: str, triple: str, environ: dict[str, 
         "cc": first_line(command_text("cc", "--version")),
         "ld": first_line(command_text("ld", "--version")),
         "clang": first_line(command_text("clang", "--version")),
-        "link_packages": package_versions(LINK_PACKAGES),
+        "link_packages": package_versions(installed_packages(environ)),
         "build_script_env": {name: environ.get(name, "") for name in BUILD_SCRIPT_ENV},
     }
 

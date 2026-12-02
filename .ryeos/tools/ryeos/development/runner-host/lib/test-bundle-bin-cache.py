@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-02T09:47:11Z:b52959a9f4b5c74a3e85609c273eec7ffaae7d959287b8ff1abc78e681b66904:mq7KtcFwDUg8K44MV9Z9Sdid9cNoMnr87iN65I+mG2qv40Zdxh6gwqzIyaD7eoTOX4e6qunDkHov9DnZusVsCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-02T09:52:12Z:1ff9a53871e864ce5bbb838b10e9674dad3048cfdc7e369c3e3c737a74cea45e:d9NZbywTq+IpB+f2K1VgycmAuNMqzDnoAY8osZ8weW89Mg/575OhHvKl1TwuP0DkK+2kIqXU+4XxBYI1idPjDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI runner helper test in the development bundle; lib/ is
 # excluded from Tool resolution, so this is signed source, not an admitted
 # Tool. It grants no RyeOS authority.
@@ -141,7 +141,19 @@ class EntryVerification(unittest.TestCase):
         self.assertEqual(base, bbc.base_context("development", "test", "x86_64-unknown-linux-gnu", {"ImageVersion": "20261129.15.1", "CC": "gcc"}))
         self.assertEqual(base["build_script_env"]["CC"], "gcc")
         self.assertNotEqual(base, bbc.base_context("development", "test", "x86_64-unknown-linux-gnu", {"CC": "clang"}))
-        self.assertEqual(len(base["link_packages"]), len(bbc.LINK_PACKAGES))
+
+    def test_link_packages_come_from_the_jobs_apt_record(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            environ = {"RUNNER_TEMP": tmp}
+            self.assertEqual(bbc.installed_packages(environ), [])
+            (Path(tmp) / bbc.APT_RECORD).write_text("libssl-dev\nlibcap-dev\nlibssl-dev\n")
+            self.assertEqual(bbc.installed_packages(environ), ["libcap-dev", "libssl-dev"])
+            before = bbc.base_context("development", "test", "x86_64-unknown-linux-gnu", environ)
+            self.assertEqual([p.split("=")[0] for p in before["link_packages"]], ["libcap-dev", "libssl-dev"])
+            with (Path(tmp) / bbc.APT_RECORD).open("a") as record:
+                record.write("libfoo-dev\n")
+            after = bbc.base_context("development", "test", "x86_64-unknown-linux-gnu", environ)
+            self.assertNotEqual(before["link_packages"], after["link_packages"], "a package one job installs and another does not refuses")
 
     def test_changed_build_time_environment_is_refused(self):
         with self.assertRaisesRegex(bbc.Refused, "input env RYEOS_FIXTURE_VAR changed"):
