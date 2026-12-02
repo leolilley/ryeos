@@ -6814,18 +6814,17 @@ pub async fn terminate_session_with_bounded_outcome(
     // reservation, the external termination and the worker row stay as they
     // were, and the fence compare-and-swap (which only matches a live row) is
     // never attempted on a row that is already fenced.
-    if let Some(row) = state.state_store.worker_process(worker_instance_id)? {
-        if row.state == WorkerProcessState::Dead
-            && row.cleanup_state == "unproved"
-            && execution_group_liveness(&row.process_identity) == IdentityLiveness::Unavailable
-        {
-            return Err(anyhow::Error::new(WorkerCleanupUnproved {
-                session_state: session.state.clone(),
-                worker_instance_id: worker_instance_id.to_owned(),
-                missing_proof: "its process identity cannot be read from this host's pid namespace"
-                    .to_owned(),
-            }));
-        }
+    if let Some(row) = state.state_store.worker_process(worker_instance_id)?
+        && row.state == WorkerProcessState::Dead
+        && row.cleanup_state == "unproved"
+        && execution_group_liveness(&row.process_identity) == IdentityLiveness::Unavailable
+    {
+        return Err(anyhow::Error::new(WorkerCleanupUnproved {
+            session_state: session.state.clone(),
+            worker_instance_id: worker_instance_id.to_owned(),
+            missing_proof: "its process identity cannot be read from this host's pid namespace"
+                .to_owned(),
+        }));
     }
     if let Some(fence) = completion_fence {
         validate_hosted_command_completion_fence(state, &session, fence)?;
