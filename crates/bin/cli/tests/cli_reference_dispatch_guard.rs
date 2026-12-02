@@ -1,7 +1,7 @@
 //! The CLI reference's list of verbs that run without daemon dispatch must
 //! name only verbs that really are local: a built-in local command, or a
-//! bundle command whose availability is `local` or `stopped_node` or whose
-//! handler runs in the CLI. The test reads files only.
+//! bundle command whose availability is `local` or `stopped_node`. The test
+//! reads files only.
 
 use std::path::{Path, PathBuf};
 
@@ -40,11 +40,10 @@ fn local_verbs() -> Vec<Vec<String>> {
             let doc: serde_yaml::Value = serde_yaml::from_str(&text)
                 .unwrap_or_else(|e| panic!("parse {}: {e}", path.display()));
             let dispatch = &doc["dispatch"];
-            let local = matches!(
+            if !matches!(
                 dispatch["availability"].as_str(),
                 Some("local" | "stopped_node")
-            ) || dispatch["kind"].as_str() == Some("local_handler");
-            if !local {
+            ) {
                 continue;
             }
             let tokens: Vec<String> = doc["tokens"]
@@ -81,10 +80,6 @@ fn check(doc: &str, local: &[Vec<String>]) -> Vec<String> {
         problems.push("the local-verb list names no verbs".to_string());
     }
     for verb in named {
-        if verb == ["authorize-key"] {
-            problems.push("`authorize-key` is daemon-dispatched, not local".to_string());
-            continue;
-        }
         let (family, tokens) = match verb.split_last() {
             Some((last, rest)) if last == "..." => (true, rest),
             _ => (false, verb.as_slice()),
@@ -116,16 +111,20 @@ fn cli_reference_local_verbs_are_local() {
 }
 
 #[test]
-fn checker_rejects_authorize_key_and_unknown_verbs() {
+fn checker_rejects_daemon_backed_and_unknown_verbs() {
     let doc = reference();
     let local = local_verbs();
-    let planted = doc.replace(CLOSE, &format!(", `authorize-key`{CLOSE}"));
-    assert_ne!(planted, doc, "marker present");
-    let problems = check(&planted, &local);
-    assert!(
-        problems.iter().any(|p| p.contains("authorize-key")),
-        "{problems:?}"
-    );
+    // Daemon-backed verbs planted into an in-memory copy are rejected by the
+    // general rule.
+    for daemon_backed in ["authorize-key", "publish", "node offline-operation submit"] {
+        let planted = doc.replace(CLOSE, &format!(", `{daemon_backed}`{CLOSE}"));
+        assert_ne!(planted, doc, "marker present");
+        let problems = check(&planted, &local);
+        assert!(
+            problems.iter().any(|p| p.contains(daemon_backed)),
+            "{daemon_backed}: {problems:?}"
+        );
+    }
 
     let planted = doc.replace(CLOSE, &format!(", `no-such-verb`{CLOSE}"));
     let problems = check(&planted, &local);
