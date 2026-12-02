@@ -2320,7 +2320,7 @@ mod tests {
                     "submit": "route",
                     "mentions": {
                         "ref": "service:threads/list",
-                        "collection": "threads",
+                        "collection": "rows",
                         "reference": "thread_id",
                         "label": "item_ref"
                     }
@@ -2331,7 +2331,7 @@ mod tests {
         let input = crate::ui::reducer::test_support::fixture_input(&mut core).unwrap();
         core.data.sources.insert(
             crate::ui::source_key::RyeOsSourceInstanceKey::mention(input, "line").encode(),
-            serde_json::json!({ "threads": [
+            serde_json::json!({ "schema": "ryeos.read.threads.list/v1", "coverage": { "state": "observed", "reason": "projection_locator_not_exhaustive" }, "rows": [
                 { "thread_id": "T-ab", "item_ref": "directive:ops/base" },
                 { "thread_id": "T-cd", "item_ref": "directive:demo/chat" }
             ]}),

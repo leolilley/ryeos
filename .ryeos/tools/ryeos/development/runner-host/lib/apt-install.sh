@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-01T18:25:19Z:f21be4bc1ea191164175ff4b3706eb4e4fe06d6d60bc402178f685676362a206:t/jMXv5gDLCzdqGPYw/mnbmzSATdDAWlVQgAf+ie0FIv4Gc22Y4ZEXTkSppV87J5ebS96PFZ94iOBLu1vnJcBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-02T09:53:48Z:0a31bddcfea2ba2e45642f0b9f736ff443732c16d6b7b1e4ec056c0b8e7555d9:zFzPpuQJMuX8v2zZbMOob9Zx96YK6Bu0JIKbbXA/YcT89j64295X6Pj1hG4liEiDyn9KtPxk5fgAlGxqRNwHCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI runner helper in the development bundle; lib/ is
 # excluded from Tool resolution, so this is signed source, not an admitted
 # Tool. It grants no RyeOS authority.
@@ -12,6 +12,13 @@
 #
 # Usage: .ryeos/tools/ryeos/development/runner-host/lib/apt-install.sh PACKAGE...
 #
+# After a successful install the package names are appended, one per line, to
+# $APT_INSTALL_RECORD (default $RUNNER_TEMP/apt-install-packages on a runner):
+# bundle-bin-cache.py reads that record to name the versions of the system
+# packages a build in this job could link, so the two never keep separate lists.
+# Once the cache has read the record it leaves "<record>.taken"; an install
+# after that would make the recorded key short, so it is refused (exit 3).
+#
 # Overrides, used only by test-apt-install.sh:
 #   APT_INSTALL_UPDATE         the refresh command, default apt-update.sh beside this file
 #   APT_INSTALL_APT_GET        default apt-get
@@ -19,7 +26,13 @@
 #   APT_INSTALL_SUDO           privilege prefix when not root, default "sudo -n"; empty for none
 set -euo pipefail
 
+record=${APT_INSTALL_RECORD:-${RUNNER_TEMP:+$RUNNER_TEMP/apt-install-packages}}
+
 [[ $# -gt 0 ]] || { echo "usage: apt-install.sh PACKAGE..." >&2; exit 2; }
+if [[ -n "$record" && -e "$record.taken" ]]; then
+    echo "apt-install.sh: refused: the bundle binary cache already read this job's package record; install before the cache step" >&2
+    exit 3
+fi
 here="$(cd "$(dirname "$0")" && pwd)"
 update=${APT_INSTALL_UPDATE:-$here/apt-update.sh}
 apt_get=${APT_INSTALL_APT_GET:-apt-get}
@@ -33,6 +46,9 @@ fi
 attempts=4
 for attempt in $(seq 1 "$attempts"); do
     if "$update" && "${sudo[@]}" "$apt_get" install -y --no-install-recommends "$@"; then
+        if [[ -n "$record" ]]; then
+            printf '%s\n' "$@" >> "$record"
+        fi
         exit 0
     fi
     if [[ "$attempt" -lt "$attempts" ]]; then
