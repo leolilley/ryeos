@@ -2957,6 +2957,22 @@ const CODE_ROUTES: &[(&str, &str, &str, &str)] = &[
     ),
 ];
 
+/// Every other call that shapes a router: a `.route(` whose path is not a
+/// string literal, `.route_service(`, `.nest(`, `.nest_service(`, `.merge(` and
+/// the fallbacks, as (file, call with its first argument, why).
+const CODE_OTHER_SITES: &[(&str, &str, &str)] = &[
+    (
+        "crates/bin/daemon/src/startup.rs",
+        ".fallback(application_dispatch)",
+        "every path the two lifecycle routes do not match goes to the application dispatcher, which serves the publication table keyless and every bundle route under its own `auth`",
+    ),
+    (
+        "crates/daemon/ryeos-api/src/lib.rs",
+        ".fallback(routes::dispatcher::route_dispatcher)",
+        "the in-process application router sends every path to the bundle-driven route dispatcher, each route keyed or listed in the bundle pin",
+    ),
+];
+
 /// The routes the publication table serves without a key, every one a GET.
 const PUBLISHED_TABLE: &[&str] = &[
     "/published",
@@ -3006,20 +3022,177 @@ fn production_rust_files() -> Vec<(String, String)> {
         .collect()
 }
 
-/// The first string literal after `.route(`, when the argument is one.
-fn route_literals(text: &str) -> Vec<String> {
+/// The calls that add paths to a router, or take over the paths it does not
+/// match. They count only in a file that names `Router` or `axum`, since the
+/// words are common elsewhere. A router handed in by a function that names
+/// neither is the limit of this scan.
+const ROUTER_METHODS: &[&str] = &[
+    ".route(",
+    ".route_service(",
+    ".nest(",
+    ".nest_service(",
+    ".merge(",
+    ".fallback(",
+    ".fallback_service(",
+];
+
+/// The first argument of the call whose `(` ends at `rest`'s start: up to the
+/// first top-level comma or the closing parenthesis, whitespace collapsed.
+fn first_argument(rest: &str) -> String {
+    let mut depth = 0usize;
+    let mut in_string = false;
+    let mut out = String::new();
+    for ch in rest.chars() {
+        if in_string {
+            out.push(ch);
+            if ch == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' => {
+                in_string = true;
+                out.push(ch);
+            }
+            '(' | '[' | '{' => {
+                depth += 1;
+                out.push(ch);
+            }
+            ')' | ']' | '}' if depth == 0 => break,
+            ')' | ']' | '}' => {
+                depth -= 1;
+                out.push(ch);
+            }
+            ',' if depth == 0 => break,
+            _ => out.push(ch),
+        }
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Every router-shaping call in `text`: (method, first argument as written).
+fn router_sites(text: &str) -> Vec<(String, String)> {
     let mut found = Vec::new();
-    let mut rest = text;
-    while let Some(at) = rest.find(".route(") {
-        rest = &rest[at + ".route(".len()..];
-        let trimmed = rest.trim_start();
-        if let Some(body) = trimmed.strip_prefix('"')
-            && let Some(end) = body.find('"')
-        {
-            found.push(body[..end].to_owned());
+    if !text.contains("Router") && !text.contains("axum") {
+        return found;
+    }
+    for method in ROUTER_METHODS {
+        let mut rest = text;
+        while let Some(at) = rest.find(method) {
+            rest = &rest[at + method.len()..];
+            let argument = first_argument(rest);
+            if !argument.is_empty() {
+                found.push(((*method).to_owned(), argument));
+            }
         }
     }
     found
+}
+
+/// A `.route(` with a string-literal path: the path. Every other site is
+/// listed by method and expression.
+fn split_sites(sites: Vec<(String, String)>) -> (Vec<String>, Vec<String>) {
+    let mut paths = Vec::new();
+    let mut others = Vec::new();
+    for (method, argument) in sites {
+        if method == ".route("
+            && let Some(path) = argument
+                .strip_prefix('"')
+                .and_then(|body| body.strip_suffix('"'))
+        {
+            paths.push(path.to_owned());
+        } else {
+            others.push(format!("{method}{argument})"));
+        }
+    }
+    (paths, others)
+}
+
+/// Every router build: `Router::new(` and `Router::<S>::new(`.
+fn builds_a_router(text: &str) -> bool {
+    text.contains("Router::new(")
+        || text.match_indices("Router::<").any(|(at, _)| {
+            text[at..]
+                .split_once(">::")
+                .is_some_and(|(_, tail)| tail.starts_with("new("))
+        })
+}
+
+/// Whether the one bearer layer is added after the last route, so it wraps
+/// every route of the router. Layers added to a router apply only to routes
+/// registered before them.
+fn bearer_layer_wraps_every_route(text: &str) -> bool {
+    let Some(last_route) = text.rfind(".route(") else {
+        return false;
+    };
+    text.rfind("require_publisher_bearer,")
+        .is_some_and(|layer| layer > last_route)
+        && text
+            .matches(".layer(middleware::from_fn_with_state(")
+            .count()
+            == 1
+}
+
+/// Whether a module file named like `*tests.rs` is declared only under a test
+/// cfg by the file that declares it: `declarer` is that file's text.
+fn declares_under_test_cfg(declarer: &str, stem: &str) -> bool {
+    let lines: Vec<&str> = declarer
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    for (at, line) in lines.iter().enumerate() {
+        let Some(name) = line
+            .strip_suffix(';')
+            .and_then(|head| head.rsplit_once("mod "))
+            .map(|(_, name)| name.trim())
+        else {
+            continue;
+        };
+        let mut attrs = Vec::new();
+        let mut back = at;
+        while back > 0 && lines[back - 1].starts_with("#[") {
+            back -= 1;
+            attrs.push(lines[back]);
+        }
+        let names_the_file = name == stem
+            || attrs
+                .iter()
+                .any(|attr| attr.contains(&format!("{stem}.rs\"")));
+        if names_the_file
+            && attrs
+                .iter()
+                .any(|attr| attr.contains("cfg(test)") || attr.contains("cfg(all(test"))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Files the production walk leaves out because they are named `*tests.rs`.
+fn excluded_test_module_files() -> Vec<PathBuf> {
+    fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if path.is_dir() {
+                if name != "tests" && name != "target" && name != "test_support" {
+                    walk(&path, out);
+                }
+            } else if name.ends_with("tests.rs") && !name.contains("test_support") {
+                out.push(path);
+            }
+        }
+    }
+    let mut files = Vec::new();
+    walk(&repo().join("crates"), &mut files);
+    files.sort();
+    files
 }
 
 /// A route the daemon builds in code is in a reviewed list with who may call
@@ -3032,14 +3205,19 @@ fn code_built_routes_are_the_reviewed_set() {
 
     let mut routers = BTreeSet::new();
     let mut routes = BTreeSet::new();
+    let mut other_sites = BTreeSet::new();
     let mut published_sites = Vec::new();
     for (label, text) in &files {
         let label = format!("crates/{label}");
-        if text.contains("Router::new(") {
+        if builds_a_router(text) {
             routers.insert(label.clone());
         }
-        for path in route_literals(text) {
+        let (paths, others) = split_sites(router_sites(text));
+        for path in paths {
             routes.insert((label.clone(), path));
+        }
+        for site in others {
+            other_sites.insert((label.clone(), site));
         }
         for (at, _) in text.match_indices("is_published_path(") {
             let before = &text[..at];
@@ -3077,6 +3255,19 @@ fn code_built_routes_are_the_reviewed_set() {
         "a new route registered in production code needs its own Review ruling"
     );
 
+    let expected_other: BTreeSet<(String, String)> = CODE_OTHER_SITES
+        .iter()
+        .map(|(file, site, reason)| {
+            assert!(!reason.trim().is_empty(), "{site} needs a reason");
+            ((*file).to_owned(), (*site).to_owned())
+        })
+        .collect();
+    assert_eq!(
+        other_sites, expected_other,
+        "a route with a non-literal path, a nested or merged router, a route service or a \
+         fallback in production code needs its own Review ruling"
+    );
+
     assert_eq!(
         published_sites,
         ["crates/bin/daemon/src/startup.rs"],
@@ -3093,8 +3284,9 @@ fn code_built_routes_are_the_reviewed_set() {
     );
 }
 
-/// The guard fails on a route that is not listed: a planted source with one
-/// extra `.route(` literal is found by the same scan.
+/// The guard fails on a route that is not listed: planted sources with an
+/// extra literal route, a route by constant, a nested router, a merged one and
+/// a second fallback are all found by the same scan.
 #[test]
 fn the_code_route_scan_finds_a_planted_route() {
     let planted = r#"
@@ -3107,16 +3299,217 @@ fn the_code_route_scan_finds_a_planted_route() {
                 )
         }
     "#;
-    assert_eq!(route_literals(planted), ["/_ryeos/health", "/_ryeos/extra"]);
-    let text = rust_source_text::production_text("planted.rs", planted);
-    assert!(text.contains("/_ryeos/extra"));
+    let (paths, others) = split_sites(router_sites(planted));
+    assert_eq!(paths, ["/_ryeos/health", "/_ryeos/extra"]);
+    assert!(others.is_empty());
+
     let hidden = format!(
         "{planted}\n#[cfg(test)]\nmod tests {{ fn t() {{ x.route(\"/only/test\", y); }} }}\n"
     );
     let text = rust_source_text::production_text("planted.rs", &hidden);
+    let (paths, _) = split_sites(router_sites(&text));
+    assert!(!paths.iter().any(|path| path == "/only/test"));
+
+    let shaped = r#"
+        fn router() -> Router {
+            Router::<State>::new()
+                .route(PROBE_PATH, get(probe))
+                .route(&format!("/x/{}", id), get(x))
+                .nest("/inner", inner())
+                .nest_service("/files", files)
+                .route_service("/svc", svc)
+                .merge(other_router(a, b))
+                .fallback(first)
+                .fallback_service(second)
+        }
+    "#;
+    assert!(builds_a_router(shaped));
+    let (paths, others) = split_sites(router_sites(shaped));
+    assert!(paths.is_empty());
+    for expected in [
+        ".route(PROBE_PATH)",
+        ".route(&format!(\"/x/{}\", id))",
+        ".nest(\"/inner\")",
+        ".nest_service(\"/files\")",
+        ".route_service(\"/svc\")",
+        ".merge(other_router(a, b))",
+        ".fallback(first)",
+        ".fallback_service(second)",
+    ] {
+        assert!(
+            others.iter().any(|site| site == expected),
+            "{expected}: {others:?}"
+        );
+    }
+    assert!(!builds_a_router("let r = Other::new();"));
+}
+
+/// Every route of the publisher router sits under its bearer layer, and a
+/// layer added before the last route would leave that route open.
+#[test]
+fn the_publisher_bearer_layer_wraps_every_route() {
+    let source = include_str!("../src/publisher_server.rs");
+    let text = rust_source_text::production_text("publisher_server.rs", source);
     assert!(
-        !route_literals(&text)
-            .iter()
-            .any(|path| path == "/only/test")
+        bearer_layer_wraps_every_route(&text),
+        "the publisher router must add its one bearer layer after its last route"
     );
+    let open_route = r#"
+        Router::new()
+            .route("/a", post(a))
+            .layer(middleware::from_fn_with_state(
+                state.clone(),
+                require_publisher_bearer,
+            ))
+            .route("/b", post(b))
+    "#;
+    assert!(!bearer_layer_wraps_every_route(open_route));
+    let no_layer = r#"Router::new().route("/a", post(a)).with_state(state)"#;
+    assert!(!bearer_layer_wraps_every_route(no_layer));
+}
+
+/// A `*tests.rs` file is left out of the production walk, so each must be a
+/// module its declarer includes only under a test cfg.
+#[test]
+fn excluded_test_module_files_are_declared_under_a_test_cfg() {
+    let mut undeclared = Vec::new();
+    for file in excluded_test_module_files() {
+        let stem = file.file_stem().unwrap().to_string_lossy().into_owned();
+        let dir = file.parent().unwrap();
+        let mut candidates = vec![dir.to_path_buf()];
+        if let Some(parent) = dir.parent() {
+            candidates.push(parent.to_path_buf());
+        }
+        let declared = candidates.iter().any(|candidate| {
+            std::fs::read_dir(candidate)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|path| path.extension().is_some_and(|ext| ext == "rs"))
+                .any(|path| {
+                    std::fs::read_to_string(&path)
+                        .is_ok_and(|text| declares_under_test_cfg(&text, &stem))
+                })
+        });
+        if !declared {
+            undeclared.push(file.display().to_string());
+        }
+    }
+    assert!(
+        undeclared.is_empty(),
+        "these `*tests.rs` files are skipped by the production scan but not declared under a \
+         test cfg: {undeclared:?}"
+    );
+
+    assert!(declares_under_test_cfg(
+        "#[cfg(test)]\nmod a_tests;\n",
+        "a_tests"
+    ));
+    assert!(declares_under_test_cfg(
+        "#[cfg(test)]\n#[path = \"x/a_tests.rs\"]\nmod renamed;\n",
+        "a_tests"
+    ));
+    assert!(declares_under_test_cfg(
+        "#[cfg(all(test, target_os = \"linux\"))]\nmod a_tests;\n",
+        "a_tests"
+    ));
+    assert!(!declares_under_test_cfg("mod a_tests;\n", "a_tests"));
+    assert!(!declares_under_test_cfg(
+        "#[cfg(feature = \"x\")]\nmod a_tests;\n",
+        "a_tests"
+    ));
+}
+
+struct NoAuthority;
+
+macro_rules! never_called {
+    ($($name:ident: $request:ty),* $(,)?) => {
+        $(
+            fn $name<'a>(
+                &'a self,
+                _request: $request,
+            ) -> ryeos_app::bundle_publication::producer::ProducerFuture<'a> {
+                unreachable!("the publisher authority must not be reached without the bearer")
+            }
+        )*
+    };
+}
+
+impl ryeos_app::bundle_publication::producer::BundlePublisherAuthority for NoAuthority {
+    never_called! {
+        authorize_core_seed_recipe: ryeos_app::bundle_publication::core_seed::CoreSeedRecipeRequest,
+        authorize_build_recipe: ryeos_app::bundle_publication::recipe::AuthorizeBuildRecipeRequest,
+        authorize_capture_recipe: ryeos_app::bundle_publication::recipe::AuthorizeCaptureRecipeRequest,
+        authorize_substrate_build_recipe: ryeos_app::bundle_publication::recipe::AuthorizeSubstrateBuildRecipeRequest,
+        sign_tree: ryeos_app::bundle_publication::producer::RequestTreeSigningRequest,
+        authorize_generation: ryeos_app::bundle_publication::producer::RequestAuthorizationRequest,
+        authorize_substrate_release: ryeos_app::bundle_publication::producer::SubstrateReleaseAuthorizationRequest,
+        authorize_catalog_successor: ryeos_app::bundle_publication::producer::CatalogRequestPublicationRequest,
+    }
+}
+
+/// The real publisher router, served on loopback: every path the list marks
+/// `publisher_bearer` refuses a request with no bearer, a wrong one and a
+/// malformed one with the same typed 401, before it reads the body. The same
+/// request with the right bearer gets past the check, so the refusals are the
+/// bearer's and not a missing route.
+#[tokio::test]
+async fn every_publisher_bearer_route_refuses_a_missing_or_wrong_bearer() {
+    let bearer = "publisher-bearer-for-the-guard".to_owned();
+    let state = ryeos_api::publisher_server::PublisherServerState::new(
+        std::sync::Arc::new(NoAuthority),
+        bearer.clone(),
+    )
+    .unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, ryeos_api::publisher_server::router(state))
+            .await
+            .unwrap();
+    });
+    let client = reqwest::Client::new();
+
+    let paths: Vec<&str> = CODE_ROUTES
+        .iter()
+        .filter(|(_, _, caller, _)| *caller == "publisher_bearer")
+        .map(|(_, path, _, _)| *path)
+        .collect();
+    assert!(!paths.is_empty());
+    for path in paths {
+        let url = format!("http://{address}{path}");
+        for authorization in [
+            None,
+            Some("Bearer not-the-bearer".to_owned()),
+            Some(format!("Basic {bearer}")),
+            Some(bearer.clone()),
+            Some("Bearer ".to_owned()),
+        ] {
+            let mut request = client.post(&url).json(&serde_json::json!({}));
+            if let Some(value) = &authorization {
+                request = request.header("authorization", value);
+            }
+            let response = request.send().await.unwrap();
+            assert_eq!(
+                response.status().as_u16(),
+                401,
+                "{path} with authorization {authorization:?}"
+            );
+            let body: serde_json::Value = response.json().await.unwrap();
+            assert_eq!(body["error"], "publisher authentication failed", "{path}");
+        }
+        let response = client
+            .post(&url)
+            .header("authorization", format!("Bearer {bearer}"))
+            .json(&serde_json::json!({}))
+            .send()
+            .await
+            .unwrap();
+        assert_ne!(
+            response.status().as_u16(),
+            401,
+            "{path} refused the right bearer"
+        );
+    }
 }
