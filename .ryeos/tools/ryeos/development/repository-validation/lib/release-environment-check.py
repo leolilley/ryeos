@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-02T05:34:14Z:73c57eb9ac0aec8168dc7760a76d3376dad3479f74ca17230b09cacce12bb169:qzHTyb7VzXyB1HHHVqag/RpKV7VZv5bdsZt1+g8RsZ3TgNbUU4ml+3QqFVJrhJvXPxjDjwgQpBc3omkXpsf5Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-02T05:34:55Z:05a25f34ce6380cd80e9d748f5b955bf7a2611a9832b248e82b35abe336197fa:NVMcS55IyBZSCr4RUiag64MWaecNfdFwDqHO30e7Z4Wk9zUFv6nqd0MUK+0ZXTfwJxOC3+2HXBsuVZ86nPZPAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -42,6 +42,10 @@ NON_PUBLISHING_SECRETS = {
     "SCCACHE_R2_": "compile-cache credentials; where they may be read is held by runner-host/lib/sccache-scope.py",
 }
 SECRET = re.compile(r"secrets\.([A-Za-z0-9_]+)")
+# A compile cache can be poisoned by any of its writers, so nothing released is
+# built through it: a gated or exempt job must not read its credentials, use its
+# action or set its wrapper.
+COMPILE_CACHE = re.compile(r"secrets\.SCCACHE_|sccache-or-plain|RUSTC_WRAPPER:\s*[\"']?sccache", re.IGNORECASE)
 
 
 def guarded(condition) -> bool:
@@ -87,6 +91,9 @@ def faults(workflows: Path) -> tuple[list[str], list[str]]:
             why = publishing(job, workflow_perms)
             where = f"{path.name} job {name}"
             key = (path.name, name)
+            uses_cache = bool(COMPILE_CACHE.search(yaml.safe_dump(job, sort_keys=False)))
+            if uses_cache and (env_name == ENVIRONMENT or key in EXEMPT):
+                found.append(f"{where} is a release job (gated or exempt) but uses the compile cache")
             if why and key in EXEMPT:
                 seen_exempt.add(key)
                 notes.append(f"{where} publishes ({', '.join(why)}) without the environment: {EXEMPT[key]}")
@@ -137,6 +144,11 @@ def self_test(root: Path) -> int:
             job.format(env="").replace("name: p", "name: q"), "does not name environment"),
         "a guard widened with || always()": (
             job.replace("if: ${{ !inputs.dry_run }}", "if: ${{ !inputs.dry_run || always() }}").format(env="    environment: release\n"), "not a conjunction"),
+        "a release job using the compile cache": (
+            job.format(env="    environment: release\n").replace(
+                "      - run: echo\n",
+                "      - uses: ./.github/actions/sccache-or-plain\n        with:\n          r2-bucket: ${{ vars.SCCACHE_R2_BUCKET }}\n      - run: echo\n"),
+            "uses the compile cache"),
         "a dry-run job naming the environment": (
             "name: p\non: workflow_dispatch\njobs:\n  rehearse:\n    if: ${{ inputs.dry_run }}\n    environment: release\n"
             "    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n", "runs on a dry run"),
