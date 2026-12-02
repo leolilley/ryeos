@@ -4003,3 +4003,59 @@ fn every_stop_reason_has_a_typed_log_line() {
         "offline-operations: stopped: handler failed: node.x request abc: boom"
     );
 }
+
+// ── The credential backup ────────────────────────────────────────────────
+
+fn backup_request(
+    fx: &Fixture,
+    recipient: &lillux::vault::VaultSecretKey,
+    output: &Path,
+) -> SignedRequest {
+    fx.sign(fx.body(
+        "node.credentials.backup",
+        json!({
+            "recipient": lillux::vault::encode_public_key(&recipient.public_key()),
+            "output": output.to_str().unwrap(),
+        }),
+    ))
+}
+
+#[test]
+fn a_credential_backup_is_written_once_and_verifies_against_the_node() {
+    let fx = fixture();
+    let outside = tempfile::tempdir().unwrap();
+    let output = outside.path().join("credentials.backup");
+    let recovery = lillux::vault::VaultSecretKey::generate();
+    fx.drop_request(&backup_request(&fx, &recovery, &output));
+    let report = fx.run();
+    assert_eq!(report.applied.len(), 1, "{:?}", report.stopped);
+    let bytes = std::fs::read(&output).unwrap();
+    let staging = tempfile::tempdir().unwrap();
+    let verified = ryeos_app::credential_backup::verify_backup(
+        &bytes,
+        Some(fx.node.fingerprint()),
+        Some(&recovery),
+        staging.path(),
+    )
+    .unwrap();
+    assert!(verified.sealed_files_opened);
+    assert!(verified.absent_keys.contains(&"authoring".to_owned()));
+    assert!(!verified.absent_keys.contains(&"operator".to_owned()));
+}
+
+#[test]
+fn a_credential_backup_inside_the_app_root_or_over_a_file_is_refused() {
+    let fx = fixture();
+    let recovery = lillux::vault::VaultSecretKey::generate();
+    let inside = fx.path().join("credentials.backup");
+    fx.drop_request(&backup_request(&fx, &recovery, &inside));
+    assert!(fx.run().applied.is_empty());
+    assert!(!inside.exists());
+
+    let outside = tempfile::tempdir().unwrap();
+    let occupied = outside.path().join("occupied.backup");
+    std::fs::write(&occupied, b"not a backup").unwrap();
+    fx.drop_request(&backup_request(&fx, &recovery, &occupied));
+    assert!(fx.run().applied.is_empty());
+    assert_eq!(std::fs::read(&occupied).unwrap(), b"not a backup");
+}

@@ -1153,6 +1153,34 @@ static OPERATIONS: &[OperationSpec] = &[
         },
     },
     OperationSpec {
+        id: "node.credentials.backup",
+        authority_bearing: true,
+        local_signer_only: true,
+        requires_grant_constraint: false,
+        bindable_arguments: NO_BINDABLE_ARGUMENTS,
+        signer_bound_argument: None,
+        single_use_grant: false,
+        operator_issued_grant: false,
+        alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
+        inputs: NO_INPUTS,
+        preconditions: &[],
+        expected_result: &[],
+        required_expected_result: &[],
+        validate_request: |request| {
+            let arguments: handlers::CredentialBackupArguments =
+                serde_json::from_value(request.arguments.clone())?;
+            arguments.validate()
+        },
+        handler: Handler::EffectThenReceipt(handlers::credential_backup),
+        recovery: Recovery {
+            record: "the backup at the output path, which the operation creates exclusively",
+            rerun: Rerun::ConvergesOverEffect,
+            why: "a rerun that finds a backup at the output path signed by this node and sealed to the same recovery recipient reports it instead of writing again; the node's credentials are only read",
+        },
+    },
+    OperationSpec {
         id: "node.trust.pin",
         authority_bearing: true,
         local_signer_only: true,
@@ -1847,6 +1875,7 @@ mod tests {
             "node.bundle-state.remove",
             "node.reset.authorization",
             "node.authorization.revoke",
+            "node.credentials.backup",
             "node.trust.pin",
             "node.trust.scope",
             "node.trust.retire",
@@ -1864,7 +1893,7 @@ mod tests {
         ] {
             assert!(lookup(id).is_some(), "{id}");
         }
-        assert_eq!(operations().len(), 43);
+        assert_eq!(operations().len(), 44);
     }
 
     #[test]
@@ -1917,6 +1946,7 @@ mod tests {
                 "node.bundle-state.remove",
                 "node.reset.authorization",
                 "node.authorization.revoke",
+                "node.credentials.backup",
                 "node.trust.pin",
                 "node.trust.scope",
                 "node.trust.retire",

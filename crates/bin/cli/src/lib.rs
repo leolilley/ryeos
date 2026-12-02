@@ -21,6 +21,7 @@ pub mod help;
 mod lifecycle_bundle_staging;
 mod lifecycle_bundle_state;
 pub mod lifecycle_commands;
+mod lifecycle_credential_backup;
 mod lifecycle_external_compose;
 mod lifecycle_external_credential;
 mod lifecycle_external_qualification_compose;

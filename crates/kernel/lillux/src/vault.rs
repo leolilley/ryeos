@@ -212,6 +212,31 @@ pub fn write_secret_key(path: &Path, sk: &VaultSecretKey) -> Result<()> {
         .with_context(|| format!("write private key {}", path.display()))
 }
 
+/// Create a new vault secret key file: exclusive create, mode 0600, synced.
+/// An existing file or link at `path` is refused, so a key is never replaced,
+/// and the parent directory must already exist.
+pub fn create_secret_key_file(path: &Path, sk: &VaultSecretKey) -> Result<()> {
+    let parent = path
+        .parent()
+        .with_context(|| format!("vault key path {} has no parent", path.display()))?;
+    let name = path
+        .file_name()
+        .with_context(|| format!("vault key path {} names no file", path.display()))?;
+    let directory = crate::PinnedDirectory::open(parent)?
+        .with_context(|| format!("directory {} does not exist", parent.display()))?;
+    let mut body = encode_secret_key(sk);
+    body.push('\n');
+    let mut file = directory
+        .open_regular_create(name, true, true, 0o600)
+        .with_context(|| format!("create {}; it must not already exist", path.display()))?;
+    std::io::Write::write_all(&mut file, body.as_bytes())
+        .with_context(|| format!("write {}", path.display()))?;
+    file.sync_all()
+        .with_context(|| format!("sync {}", path.display()))?;
+    directory.sync()?;
+    Ok(())
+}
+
 /// Atomically write a vault public key.
 pub fn write_public_key(path: &Path, pk: &VaultPublicKey) -> Result<()> {
     let body = encode_public_key(pk) + "\n";
@@ -576,5 +601,33 @@ mod tests {
         // We refuse rather than blindly trying to decrypt.
         let err = open(&sk1, &env).unwrap_err();
         assert!(format!("{err:#}").contains("fingerprint"), "got: {err}");
+    }
+
+    #[test]
+    fn a_created_secret_key_file_is_owner_only_and_reads_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("recovery.key");
+        let sk = VaultSecretKey::generate();
+        create_secret_key_file(&path, &sk).unwrap();
+        let metadata = std::fs::symlink_metadata(&path).unwrap();
+        assert_eq!(
+            crate::normalized_portable_regular_mode(&metadata).unwrap() & 0o777,
+            0o600
+        );
+        assert_eq!(read_secret_key(&path).unwrap().to_bytes(), sk.to_bytes());
+    }
+
+    #[test]
+    fn creating_a_secret_key_file_never_replaces_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("recovery.key");
+        let first = VaultSecretKey::generate();
+        create_secret_key_file(&path, &first).unwrap();
+        let error = create_secret_key_file(&path, &VaultSecretKey::generate()).unwrap_err();
+        assert!(
+            format!("{error:#}").contains("must not already exist"),
+            "{error:#}"
+        );
+        assert_eq!(read_secret_key(&path).unwrap().to_bytes(), first.to_bytes());
     }
 }

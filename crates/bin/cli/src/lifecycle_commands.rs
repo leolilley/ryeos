@@ -216,6 +216,26 @@ const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
         category: "maintenance",
     },
     LocalCommandDescriptor {
+        tokens: &["node", "authorization", "export-revocations"],
+        summary: "Write a node-signed export of every revocation the node holds; runs on a live node",
+        category: "maintenance",
+    },
+    LocalCommandDescriptor {
+        tokens: &["node", "backup", "recovery-key", "create"],
+        summary: "Create the operator-held key a credential backup is sealed to, outside the app root",
+        category: "maintenance",
+    },
+    LocalCommandDescriptor {
+        tokens: &["node", "backup", "create"],
+        summary: "Write a signed backup of a stopped node's credentials, its private keys sealed to a recovery key",
+        category: "maintenance",
+    },
+    LocalCommandDescriptor {
+        tokens: &["node", "backup", "verify"],
+        summary: "Verify a credential backup or revocation export offline, against a pinned node",
+        category: "meta",
+    },
+    LocalCommandDescriptor {
         tokens: &["node", "reset", "replay-indexes"],
         summary: "Discard predecessor graph/provider replay indexes",
         category: "maintenance",
@@ -641,6 +661,31 @@ pub async fn try_dispatch(
         }
         ("project", Some(verb @ ("register" | "unregister"))) => {
             crate::lifecycle_project::run(verb, &argv[2..], console).map_err(map_local_err)?;
+            Ok(true)
+        }
+        ("node", Some("backup"))
+            if argv.get(2).map(String::as_str) == Some("recovery-key")
+                && argv.get(3).map(String::as_str) == Some("create") =>
+        {
+            crate::lifecycle_credential_backup::run_recovery_key(&argv[4..], console)
+                .map_err(map_local_err)?;
+            Ok(true)
+        }
+        ("node", Some("backup")) if argv.get(2).map(String::as_str) == Some("create") => {
+            crate::lifecycle_credential_backup::run_create(&argv[3..], console)
+                .map_err(map_local_err)?;
+            Ok(true)
+        }
+        ("node", Some("backup")) if argv.get(2).map(String::as_str) == Some("verify") => {
+            crate::lifecycle_credential_backup::run_verify(&argv[3..], console)
+                .map_err(map_local_err)?;
+            Ok(true)
+        }
+        ("node", Some("authorization"))
+            if argv.get(2).map(String::as_str) == Some("export-revocations") =>
+        {
+            crate::lifecycle_credential_backup::run_export_revocations(&argv[3..], console)
+                .map_err(map_local_err)?;
             Ok(true)
         }
         ("node", Some("operator")) if argv.get(2).map(String::as_str) == Some("rotate") => {
