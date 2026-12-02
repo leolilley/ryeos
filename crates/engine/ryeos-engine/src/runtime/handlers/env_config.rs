@@ -417,7 +417,8 @@ mod interpreter_resolution_tests {
             &chain,
             &chain[0].source_path,
             &chain_ids,
-            &[],
+            // The kind owns `external_content`; it is not a runtime-handler block.
+            &["external_content".to_owned()],
             &RuntimeHandlerRegistry::with_builtins(),
             &serde_json::json!({"value": 7}),
             &HashMap::new(),
