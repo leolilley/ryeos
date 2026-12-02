@@ -4028,7 +4028,7 @@ const LISTENER_SITES: &[(&str, &str, usize, &str, &str)] = &[
         "crates/support/ryeos-chat-stub/src/server.rs",
         "TcpListener::bind(",
         1,
-        "whoever can reach the address the test passes; the scripted stub is a dev-dependency of tests and is never part of a node",
+        "whoever can reach the address its operator passes (default 127.0.0.1); a test and probe binary, built only on request beside a dev node build, never in Dockerfile.release or a bundle",
         "the scripted chat stub",
     ),
     (
