@@ -1,9 +1,11 @@
-# ryeos:signed:2026-11-24T13:50:08Z:acd1ed7a49297e3ee7bc5f83f701a69a0912528d48f9bba622b749fb37516841:DUACxjzvA74RqDipEXXN31vwKDr/C97xHpdyF5uEoUmfkfODCN2pdnQB3i9/VM7ODz6G2tO39vyuM+m3xK2/BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:13Z:6b94a7bbf5a3ca2241e9e487de0b4936efcb0f7313a6e84602b6c9057ea15ee0:UPCS221ttKQKE7SxaHOaZ724brwxNSHmf0zpUtLssdqg3Di3iCkDPKZF4TYC1kNXzLN5C/lQgd45+pmzTk54Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: seat-replay
 version: "1.0.0"
 description: Resolve one exact retained seat-append receipt for idempotent retry; fixed-anchor cold history uses the authenticated seat stream
 endpoint: ui.seat.replay
+class: owner_filtered
+issues_authority: false
 ui_read_only: true
 # Lifecycle routes preserve the authenticated browser context directly.
 # session_local is reserved for invocation through a compiled UI binding.
