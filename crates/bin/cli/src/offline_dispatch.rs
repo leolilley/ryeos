@@ -921,7 +921,7 @@ fn exec_tool(
         })?;
 
     if inherit_stdio {
-        // Terminal streams are not retained by RyeOS, so captured-output byte
+        // Terminal streams are not retained by ryeos, so captured-output byte
         // limits are inapplicable. Lillux rejects them on inherited-stdio
         // requests unless this composition root explicitly removes them;
         // timeout, RLIMIT_NOFILE, target identity, and group cleanup remain.

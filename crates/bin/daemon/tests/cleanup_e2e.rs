@@ -115,7 +115,7 @@ async fn cli_initialized_but_stopped_suggests_start() {
     assert!(!out.status.success(), "daemon-down CLI should fail");
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stderr.contains("RyeOS is initialized but not running. Run: ryeos start"),
+        stderr.contains("ryeos is initialized but not running. Run: ryeos start"),
         "expected lifecycle stopped guidance, got: {stderr}"
     );
     drop(user_space);

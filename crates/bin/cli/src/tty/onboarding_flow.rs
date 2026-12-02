@@ -22,8 +22,8 @@ use super::interaction::{
 #[cfg(feature = "model-provider-setup")]
 use super::interaction::{ListItem, ListState};
 use super::onboarding_journal::{Journal, Phase};
-use super::onboarding_spec::{self, ArtVariant, PageSpec};
-use super::{Console, Row, StatusBanner, Tone};
+use super::onboarding_spec::{self, ArtVariant, PageSpec, TitleStyle};
+use super::{Console, Row, StatusBanner, TerminalCapabilities, Tone, brand, theme};
 
 const EVENT_TICK: Duration = Duration::from_millis(100);
 const MINIMUM_WIDTH: u16 = 40;
@@ -167,7 +167,7 @@ pub(crate) async fn run_setup(console: &Console, app_root: PathBuf) -> Result<()
     journal.reconcile(&app_root)?;
     if !journal.contains(Phase::CoreInitialized) {
         bail!(
-            "RyeOS initialization has no valid signed completion record\nRun: ryeos init --non-interactive"
+            "ryeos initialization has no valid signed completion record\nRun: ryeos init --non-interactive"
         );
     }
     journal.save(&app_root)?;
@@ -305,7 +305,7 @@ async fn run_core_initialization(
     let mut terminated = false;
     loop {
         ui.progress(
-            "Initialize RyeOS",
+            "Initialize ryeos",
             &current,
             detail.as_deref(),
             cancelled.load(Ordering::Acquire),
@@ -700,12 +700,13 @@ struct FlowUi {
     guard: TerminalGuard,
     frame: Frame<std::io::Stdout>,
     events: EventReader,
+    capabilities: TerminalCapabilities,
     width: u16,
     height: u16,
 }
 
 impl FlowUi {
-    fn enter(_console: &Console) -> Result<Self> {
+    fn enter(console: &Console) -> Result<Self> {
         let (width, height) = crossterm::terminal::size().unwrap_or((80, 24));
         let events = EventReader::new(EVENT_TICK)?;
         let guard = TerminalGuard::enter()?;
@@ -713,6 +714,7 @@ impl FlowUi {
             guard,
             frame: Frame::stdout(),
             events,
+            capabilities: console.capabilities(),
             width,
             height,
         })
@@ -757,7 +759,7 @@ impl FlowUi {
         diagnostics: &[String],
     ) -> Result<bool> {
         loop {
-            let mut lines = self.header(&page.title, page.art);
+            let mut lines = self.page_header(page);
             lines.extend(wrap_indented(
                 &page.body,
                 usize::from(self.width).saturating_sub(6),
@@ -765,11 +767,13 @@ impl FlowUi {
             if let Some(init) = init {
                 lines.push(String::new());
                 lines.push(format!(
-                    "  app root      {}",
+                    "  {}      {}",
+                    self.muted("app root"),
                     super::sanitize_terminal_inline(&init.app_root.display().to_string())
                 ));
                 lines.push(format!(
-                    "  bundle source {}",
+                    "  {} {}",
+                    self.muted("bundle source"),
                     super::sanitize_terminal_inline(&init.source_dir.display().to_string())
                 ));
             }
@@ -780,7 +784,7 @@ impl FlowUi {
                 ));
             }
             lines.push(String::new());
-            lines.push("  enter continue  ·  esc cancel".to_string());
+            lines.push(format!("  {}", self.muted("enter continue  ·  esc cancel")));
             self.frame.render(&lines)?;
             match self.events.next().await? {
                 Event::Key(key) if key.key == Key::Enter => return Ok(true),
@@ -797,7 +801,7 @@ impl FlowUi {
     async fn text_field(&mut self, title: &str, help: &str, max: usize) -> Result<Option<String>> {
         let mut input = TextInput::new(max);
         loop {
-            let mut lines = self.header(title, None);
+            let mut lines = self.header(title);
             lines.extend(wrap_indented(
                 help,
                 usize::from(self.width).saturating_sub(6),
@@ -833,7 +837,7 @@ impl FlowUi {
     ) -> Result<Option<SecretInput>> {
         let mut input = SecretInput::new(max);
         loop {
-            let mut lines = self.header(title, None);
+            let mut lines = self.header(title);
             lines.extend(wrap_indented(
                 help,
                 usize::from(self.width).saturating_sub(6),
@@ -868,7 +872,7 @@ impl FlowUi {
 
     async fn confirm(&mut self, title: &str, body: &str) -> Result<bool> {
         loop {
-            let mut lines = self.header(title, None);
+            let mut lines = self.header(title);
             lines.extend(wrap_indented(
                 body,
                 usize::from(self.width).saturating_sub(6),
@@ -894,7 +898,7 @@ impl FlowUi {
 
     async fn identity_reveal(&mut self, journal: &Journal) -> Result<bool> {
         loop {
-            let mut lines = self.header("Identity reveal", Some(ArtVariant::PrismCompact));
+            let mut lines = self.header("Identity reveal");
             push_wrapped_value(
                 &mut lines,
                 "operator",
@@ -978,7 +982,7 @@ impl FlowUi {
         ));
         let mut list = ListState::new(items, usize::from(self.height).saturating_sub(8).max(1));
         loop {
-            let mut lines = self.header("Connect a model provider", None);
+            let mut lines = self.header("Connect a model provider");
             lines.push("  Options come from the verified installed provider catalog.".to_string());
             lines.push(String::new());
             for (visible, item) in list.visible_window() {
@@ -1063,7 +1067,7 @@ impl FlowUi {
         items.push(ListItem::new("skip", "skip no model", usize::MAX));
         let mut list = ListState::new(items, usize::from(self.height).saturating_sub(8).max(1));
         loop {
-            let mut lines = self.header(&format!("Choose a {} model", provider.display_name), None);
+            let mut lines = self.header(&format!("Choose a {} model", provider.display_name));
             lines.push(String::new());
             for (visible, item) in list.visible_window() {
                 let selected = Some(visible) == list.selected_visible_index();
@@ -1144,7 +1148,7 @@ impl FlowUi {
             usize::from(self.height).saturating_sub(8).max(1),
         );
         loop {
-            let mut lines = self.header("Provider validation failed", None);
+            let mut lines = self.header("Provider validation failed");
             lines.extend(
                 pager
                     .visible_lines()
@@ -1194,7 +1198,7 @@ impl FlowUi {
         #[cfg(feature = "model-provider-setup")] setup: Option<&SetupOutcome>,
     ) -> Result<bool> {
         loop {
-            let mut lines = self.header("RyeOS initialized", Some(ArtVariant::PrismCompact));
+            let mut lines = self.header("ryeos initialized");
             push_wrapped_value(
                 &mut lines,
                 "operator",
@@ -1232,7 +1236,7 @@ impl FlowUi {
                     .unwrap_or("not selected")
             ));
             lines.push(String::new());
-            lines.push("  t open RyeOS TUI  ·  enter return to shell".to_string());
+            lines.push("  t open the ryeos TUI  ·  enter return to shell".to_string());
             self.frame.render(&lines)?;
             match self.events.next().await? {
                 Event::Key(key) if key.key == Key::Char('t') => return Ok(true),
@@ -1251,7 +1255,7 @@ impl FlowUi {
     #[cfg(feature = "model-provider-setup")]
     async fn message(&mut self, title: &str, body: &str) -> Result<()> {
         loop {
-            let mut lines = self.header(title, None);
+            let mut lines = self.header(title);
             lines.extend(wrap_indented(
                 body,
                 usize::from(self.width).saturating_sub(6),
@@ -1279,7 +1283,7 @@ impl FlowUi {
         detail: Option<&str>,
         cancelling: bool,
     ) -> Result<()> {
-        let mut lines = self.header(title, None);
+        let mut lines = self.header(title);
         let tone = if cancelling { Tone::Warn } else { Tone::Good };
         lines.push(format!("  {} {status}", super::theme::glyph(tone, true)));
         if let Some(detail) = detail {
@@ -1298,20 +1302,72 @@ impl FlowUi {
         Ok(())
     }
 
-    fn header(&self, title: &str, art: Option<ArtVariant>) -> Vec<String> {
-        let mut lines = Vec::new();
-        if let Some(art) = art {
-            let source = if self.width < 60 || art == ArtVariant::PrismCompact {
-                onboarding_spec::PRISM_COMPACT
-            } else {
-                onboarding_spec::PRISM_WIDE
-            };
-            lines.extend(source.lines().map(|line| format!("  {line}")));
+    /// The capabilities at the terminal's current size.
+    fn sized(&self) -> TerminalCapabilities {
+        TerminalCapabilities {
+            width: usize::from(self.width),
+            ..self.capabilities
         }
-        lines.push(format!("  RYEOS  {title}"));
-        lines.push(String::new());
+    }
+
+    fn muted(&self, value: &str) -> String {
+        theme::style(value, Tone::Muted, self.capabilities.color)
+    }
+
+    /// A screen title: the brand mark, then the title in bold.
+    fn header(&self, title: &str) -> Vec<String> {
+        let color = self.capabilities.color;
+        let mark = theme::style(brand::mark(self.capabilities.unicode), Tone::Accent, color);
+        vec![
+            format!("  {mark} {}", theme::strong(title, color)),
+            String::new(),
+        ]
+    }
+
+    /// A page's own title, under its art when it has some.
+    fn page_header(&self, page: &PageSpec) -> Vec<String> {
+        let mut lines = Vec::new();
+        if let Some(ArtVariant::Wordmark) = page.art {
+            lines.extend(brand::wordmark(self.sized()));
+            lines.push(String::new());
+        }
+        match page.title_style {
+            TitleStyle::Plain if page.art.is_some() => {
+                lines.push(format!(
+                    "  {}",
+                    theme::strong(&page.title, self.capabilities.color)
+                ));
+                lines.push(String::new());
+            }
+            TitleStyle::Plain => lines.extend(self.header(&page.title)),
+            TitleStyle::Acronym => {
+                lines.push(format!(
+                    "  {}",
+                    acronym(&page.title, self.capabilities.color)
+                ));
+                lines.push(String::new());
+            }
+        }
         lines
     }
+}
+
+/// A title whose words each start in the accent, so the initials read as a
+/// word of their own; the rest is bold.
+fn acronym(title: &str, color: bool) -> String {
+    title
+        .split_whitespace()
+        .map(|word| {
+            let split = word.chars().next().map_or(0, char::len_utf8);
+            let (initial, rest) = word.split_at(split);
+            format!(
+                "{}{}",
+                theme::style(&theme::strong(initial, color), Tone::Accent, color),
+                theme::strong(rest, color)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 impl Drop for FlowUi {
@@ -1377,7 +1433,7 @@ fn render_completion(
         ),
     ];
     console.success(&status)?;
-    console.text("ryeos tui          open the RyeOS workspace\nryeos help         browse commands\nryeos node doctor  verify node health")?;
+    console.text("ryeos tui          open the ryeos workspace\nryeos help         browse commands\nryeos node doctor  verify node health")?;
     Ok(())
 }
 
@@ -1425,4 +1481,27 @@ fn wrap_indented(value: &str, width: usize) -> Vec<String> {
 
 fn terminal_terminated() -> anyhow::Error {
     anyhow!("interactive onboarding terminated by signal")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_acronym_title_prints_plain_without_colour() {
+        assert_eq!(
+            acronym("Ryeos Your Execution Operating System", false),
+            "Ryeos Your Execution Operating System"
+        );
+    }
+
+    #[test]
+    fn an_acronym_title_inks_each_initial_in_the_accent() {
+        let inked = acronym("Ryeos Your", true);
+        assert_eq!(
+            inked,
+            "\x1b[93m\x1b[1mR\x1b[0m\x1b[0m\x1b[1myeos\x1b[0m \
+             \x1b[93m\x1b[1mY\x1b[0m\x1b[0m\x1b[1mour\x1b[0m"
+        );
+    }
 }

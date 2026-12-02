@@ -18,6 +18,7 @@ use crate::exec_stream::StreamOutcome;
 use crate::transport::http::SseEvent;
 use crate::transport::signing::Signer;
 
+mod brand;
 mod capabilities;
 mod diagnostic;
 mod document;

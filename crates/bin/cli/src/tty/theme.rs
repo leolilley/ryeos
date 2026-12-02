@@ -60,6 +60,14 @@ pub(super) fn spinner(frame: usize, unicode: bool) -> &'static str {
     frames[frame % frames.len()]
 }
 
+/// Bold in the terminal's own ink, for titles.
+pub fn strong(value: &str, color: bool) -> String {
+    if !color || value.is_empty() {
+        return value.to_string();
+    }
+    format!("\x1b[1m{value}\x1b[0m")
+}
+
 /// SGR foreground for a named terminal colour: 0-7 are 30-37, 8-15 are 90-97.
 fn foreground(index: u8) -> u8 {
     if index < 8 {

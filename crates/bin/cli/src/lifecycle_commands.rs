@@ -83,7 +83,7 @@ const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
     },
     LocalCommandDescriptor {
         tokens: &["init"],
-        summary: "Initialize RyeOS with an interactive first-contact ceremony",
+        summary: "Initialize ryeos with an interactive first-contact ceremony",
         category: "lifecycle",
     },
     #[cfg(feature = "model-provider-setup")]
@@ -902,7 +902,7 @@ fn installed_daemon() -> Result<PathBuf> {
 #[command(
     name = "ryeos node host retire",
     about = "Retire an administrator-owned host service",
-    long_about = "Removes the native host service that `ryeos node host setup` provisioned: the service is brought down, deactivated, and its service definition and logs are removed. With --app-root (or the default node), the node must be stopped; nothing is written in its app root, and the node can still run unsupervised. With --orphaned, every RyeOS node service whose recorded app root no longer exists is listed and retired; a service whose app root exists is never touched by the sweep. Runs the installed ryeosd as administrator, like host setup.",
+    long_about = "Removes the native host service that `ryeos node host setup` provisioned: the service is brought down, deactivated, and its service definition and logs are removed. With --app-root (or the default node), the node must be stopped; nothing is written in its app root, and the node can still run unsupervised. With --orphaned, every ryeos node service whose recorded app root no longer exists is listed and retired; a service whose app root exists is never touched by the sweep. Runs the installed ryeosd as administrator, like host setup.",
     no_binary_name = true
 )]
 struct NodeHostRetireArgs {
@@ -910,7 +910,7 @@ struct NodeHostRetireArgs {
     #[arg(long, conflicts_with = "orphaned")]
     app_root: Option<PathBuf>,
 
-    /// Retire every RyeOS node service whose recorded app root no longer exists.
+    /// Retire every ryeos node service whose recorded app root no longer exists.
     #[arg(long)]
     orphaned: bool,
 
@@ -3053,7 +3053,7 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
             serde_json::json!({
                 "current": ryeos_engine::AI_DIR,
                 "superseded": ryeos_engine::control_directory::SUPERSEDED_CONTROL_DIR,
-                "note": "both are present; the node reads only the current one and ignores the superseded one, which RyeOS never renames or removes",
+                "note": "both are present; the node reads only the current one and ignores the superseded one, which ryeos never renames or removes",
             }),
         ));
     }
@@ -5595,7 +5595,7 @@ fn vault_ceiling_row(
 
 /// Build a check row in core-tools doctor vocabulary (its constructor is
 /// module-private; the fields are the contract).
-/// The `host_services` row: WARN when a RyeOS node service records an app
+/// The `host_services` row: WARN when a ryeos node service records an app
 /// root that no longer exists; NA when this host has no native service
 /// directory readable without root.
 fn host_services_check(
