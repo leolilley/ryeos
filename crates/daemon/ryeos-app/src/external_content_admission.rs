@@ -33,20 +33,65 @@ use ryeos_node_runtime::node_policy::sections::object_closure::NodeObjectClosure
 #[error("external-content consumer has no active operator binding")]
 pub struct ExternalContentBindingUnavailable {
     pub manifest_hash: String,
+    /// The consumer the missing binding names: its item ref, or the project
+    /// identity of a project-product binding.
     pub consumer_ref: String,
+    /// Present when the missing binding is a project-product binding.
+    pub project: Option<ryeos_state::project_identity::ProjectIdentity>,
 }
 
-/// A consumer resolved at an exact generation has declarations with no
-/// current operator binding.
+impl ExternalContentBindingUnavailable {
+    /// The exact operator command that creates the missing binding, or that
+    /// lists the consumer's bindings when it is not a project-product binding.
+    pub fn fix(&self) -> String {
+        match &self.project {
+            Some(project) => format!(
+                "stage the content, then run `ryeos --no-project external-content bind <staging-id> <request-digest> {} project_product --project-identity {project}` once to bind this product for every revision of the project",
+                self.manifest_hash
+            ),
+            None => format!(
+                "run `ryeos external-content bindings {} <installed_bundle|pinned_project> [project-snapshot-hash]` to list its bindings, and `ryeos external-content rebind` to renew a selected-product binding made at an earlier generation",
+                self.consumer_ref
+            ),
+        }
+    }
+}
+
+/// A consumer that would bind to its project identity has none: admission
+/// established no owner and name for the project this launch runs in. No
+/// binding is looked up; the snapshot is never used in its place.
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "external-content consumer {consumer_ref} has no established project identity ({reason}); a project-product binding cannot authorize it"
+)]
+pub struct ExternalContentProjectIdentityAbsent {
+    pub consumer_ref: String,
+    pub reason: ryeos_state::project_identity::LogicalProjectAbsence,
+}
+
+impl ExternalContentProjectIdentityAbsent {
+    pub const CODE: &'static str = "external_content_project_identity_absent";
+
+    pub fn code(&self) -> &'static str {
+        Self::CODE
+    }
+}
+
+/// A resolved consumer has declarations with no current operator binding.
 ///
-/// Pinned-project bindings are deliberately generation-scoped: a new project
-/// snapshot or a re-signed consumer changes the consumer authority, so every
-/// earlier binding stops authorizing it. That is correct, but the operator
-/// must learn which declarations failed and how to renew them, not read an
-/// untyped launch failure. The node never renews a binding on its own.
+/// A project-product binding covers every revision of its project, so its
+/// fix is one bind per missing manifest. Selected-product bindings are
+/// deliberately generation-scoped: a new project snapshot or a re-signed
+/// consumer changes the consumer authority, so every earlier binding stops
+/// authorizing it. Either way the operator must learn which declarations
+/// failed and how to bind them, not read an untyped launch failure. The node
+/// never creates or renews a binding on its own.
 #[derive(Debug, Clone)]
 pub struct ContentBindingMissing {
+    /// The consumer's item ref, or the project identity of a
+    /// project-product binding.
     pub consumer_ref: String,
+    pub project_identity: Option<String>,
     pub project_snapshot_hash: Option<String>,
     pub effective_consumer_digest: Option<String>,
     /// Every declaration the preview observed, with its status. Only those
@@ -70,7 +115,8 @@ impl ContentBindingMissing {
         preview: &ExternalContentValidationPreview,
     ) -> Self {
         let (project_snapshot_hash, effective_consumer_digest) = match consumer {
-            ryeos_state::objects::ExternalContentConsumerAuthority::InstalledBundle { .. } => {
+            ryeos_state::objects::ExternalContentConsumerAuthority::InstalledBundle { .. }
+            | ryeos_state::objects::ExternalContentConsumerAuthority::ProjectProduct { .. } => {
                 (None, None)
             }
             ryeos_state::objects::ExternalContentConsumerAuthority::PinnedProject {
@@ -83,7 +129,8 @@ impl ContentBindingMissing {
             ),
         };
         Self {
-            consumer_ref: consumer.consumer_ref().to_owned(),
+            consumer_ref: consumer_label(consumer),
+            project_identity: consumer.project().map(ToString::to_string),
             project_snapshot_hash,
             effective_consumer_digest,
             declarations: preview.declarations.clone(),
@@ -94,8 +141,26 @@ impl ContentBindingMissing {
         Self::CODE
     }
 
-    /// The exact operator commands that inspect and renew the binding.
+    /// The exact operator commands that inspect and create or renew the
+    /// binding.
     pub fn fix(&self) -> String {
+        if let Some(project) = &self.project_identity {
+            let manifests = self
+                .declarations
+                .iter()
+                .filter(|declaration| declaration.status != "ready")
+                .filter_map(|declaration| {
+                    declaration
+                        .expected_digest
+                        .as_deref()
+                        .or(declaration.observed_digest.as_deref())
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            return format!(
+                "stage each missing manifest ({manifests}), then run `ryeos --no-project external-content bind <staging-id> <request-digest> <manifest> project_product --project-identity {project}` once for each"
+            );
+        }
         match &self.project_snapshot_hash {
             Some(snapshot) => format!(
                 "run `ryeos external-content bindings {consumer} pinned_project {snapshot}` to see each declaration and its prior binding, then `ryeos external-content rebind <prior-binding-hash> {snapshot}` for each missing one",
@@ -131,6 +196,7 @@ impl ContentBindingMissing {
                 "code": Self::CODE,
                 "error": self.message(),
                 "consumer_ref": self.consumer_ref,
+                "project_identity": self.project_identity,
                 "project_snapshot_hash": self.project_snapshot_hash,
                 "effective_consumer_digest": self.effective_consumer_digest,
                 "declarations": self.declarations,
@@ -154,7 +220,8 @@ fn require_admission_binding(
             {
                 return ExternalContentBindingUnavailable {
                     manifest_hash: manifest_hash.to_owned(),
-                    consumer_ref: consumer.consumer_ref().to_owned(),
+                    consumer_ref: consumer_label(consumer),
+                    project: consumer.project().cloned(),
                 }
                 .into();
             }
@@ -162,10 +229,90 @@ fn require_admission_binding(
         })
 }
 
+/// The consumer named in refusals: its item ref, or the project identity of a
+/// project-product binding.
+fn consumer_label(consumer: &ryeos_state::objects::ExternalContentConsumerAuthority) -> String {
+    match (consumer.consumer_ref(), consumer.project()) {
+        (Some(consumer_ref), _) => consumer_ref.to_owned(),
+        (None, Some(project)) => project.to_string(),
+        (None, None) => unreachable!("every consumer authority names an item or a project"),
+    }
+}
+
 /// Called after the existing source-admission pass, by both binding and launch.
 /// Declarative programs can have no executable source closure; do not invent
 /// one or infer source-loading authority from the external-content declaration.
+///
+/// A project-dependent consumer without product selections binds to its
+/// project identity. That identity is `logical_project`: the one admission
+/// established for this resolution (its roots' signer project), the same one
+/// item signature verification judged the signer against. It is never read
+/// from the project tree, a path, a manifest or a seat. An absent identity is
+/// a typed refusal; the snapshot is not used in its place.
 pub(crate) fn consumer_authority(
+    resolution: &ryeos_engine::resolution::ResolutionOutput,
+    subject_resolution_authority: &ryeos_engine::contracts::SubjectResolutionAuthority,
+    logical_project: &ryeos_engine::contracts::LogicalProject,
+) -> anyhow::Result<ryeos_state::objects::ExternalContentConsumerAuthority> {
+    if !consumer_binds_to_project_identity(resolution)? {
+        return generation_scoped_consumer_authority(resolution, subject_resolution_authority);
+    }
+    match logical_project {
+        ryeos_engine::contracts::LogicalProject::Stated(project) => Ok(
+            ryeos_state::objects::ExternalContentConsumerAuthority::project_product(
+                project.clone(),
+            ),
+        ),
+        ryeos_engine::contracts::LogicalProject::Absent(reason) => {
+            Err(ExternalContentProjectIdentityAbsent {
+                consumer_ref: resolution.root.resolved_ref.clone(),
+                reason: *reason,
+            }
+            .into())
+        }
+    }
+}
+
+/// Whether the consumer binds to its project identity: it depends on a
+/// project (a project-space root, or a bundle root whose effective definition
+/// depends on a project) and carries no product selections. The coherence
+/// and signer checks are the same ones the generation-scoped derivation runs.
+fn consumer_binds_to_project_identity(
+    resolution: &ryeos_engine::resolution::ResolutionOutput,
+) -> anyhow::Result<bool> {
+    if resolution.root.signer_fingerprint.is_none() {
+        anyhow::bail!(
+            "locator-free external-content consumer has no verified publisher fingerprint"
+        );
+    }
+    if resolution
+        .composed
+        .derived
+        .contains_key(ryeos_engine::external_content::EXTERNAL_PRODUCT_SELECTIONS_DERIVED_KEY)
+    {
+        return Ok(false);
+    }
+    match (resolution.root.source_space, &resolution.root.source_root) {
+        (
+            ryeos_engine::contracts::ItemSpace::Bundle,
+            ryeos_engine::contracts::ItemSourceRoot::Bundle { .. },
+        ) => Ok(bundle_consumer_depends_on_project(resolution)),
+        (
+            ryeos_engine::contracts::ItemSpace::Project,
+            ryeos_engine::contracts::ItemSourceRoot::Project,
+        ) => Ok(true),
+        _ => anyhow::bail!(
+            "external-content consumer has incoherent or unsupported source authority"
+        ),
+    }
+}
+
+/// The installed-bundle or generation-scoped authority of a consumer. A
+/// project-dependent consumer gets the pinned-project authority at the exact
+/// generation. Product selection uses this for consumers whose product
+/// selections are, or are about to be, part of their identity; every other
+/// caller goes through [`consumer_authority`].
+pub(crate) fn generation_scoped_consumer_authority(
     resolution: &ryeos_engine::resolution::ResolutionOutput,
     subject_resolution_authority: &ryeos_engine::contracts::SubjectResolutionAuthority,
 ) -> anyhow::Result<ryeos_state::objects::ExternalContentConsumerAuthority> {
@@ -221,8 +368,20 @@ pub(crate) fn consumer_authority(
 pub fn derive_consumer_authority_for_test(
     resolution: &ryeos_engine::resolution::ResolutionOutput,
     subject_resolution_authority: &ryeos_engine::contracts::SubjectResolutionAuthority,
+    logical_project: &ryeos_engine::contracts::LogicalProject,
 ) -> anyhow::Result<ryeos_state::objects::ExternalContentConsumerAuthority> {
-    consumer_authority(resolution, subject_resolution_authority)
+    consumer_authority(resolution, subject_resolution_authority, logical_project)
+}
+
+/// Expose the generation-scoped derivation that product selection uses for a
+/// product-slot consumer before its selections are inserted, only to
+/// composed admission fixtures.
+#[cfg(feature = "test-support")]
+pub fn derive_generation_scoped_consumer_authority_for_test(
+    resolution: &ryeos_engine::resolution::ResolutionOutput,
+    subject_resolution_authority: &ryeos_engine::contracts::SubjectResolutionAuthority,
+) -> anyhow::Result<ryeos_state::objects::ExternalContentConsumerAuthority> {
+    generation_scoped_consumer_authority(resolution, subject_resolution_authority)
 }
 
 /// The one predicate for project dependence of a resolution: its root, an
@@ -272,34 +431,6 @@ pub(crate) fn bundle_consumer_depends_on_project(
                         .any(|(_, selection)| selection.relationship_project_dependent)
                 })
             })
-}
-
-/// A pinned-project binding may name either an executable rooted in the
-/// project snapshot, or a trusted bundle executable whose admitted effective
-/// definition actually incorporates that exact project generation. The
-/// latter is required for bundle-owned Tools whose product selections are
-/// resolved from project-owned relationship Configs.
-pub(crate) fn is_pinned_project_consumer_resolution(
-    resolution: &ryeos_engine::resolution::ResolutionOutput,
-) -> bool {
-    use ryeos_engine::contracts::{ItemSourceRoot, ItemSpace};
-    use ryeos_engine::resolution::TrustClass;
-
-    match (resolution.root.source_space, &resolution.root.source_root) {
-        (ItemSpace::Project, ItemSourceRoot::Project) => matches!(
-            resolution.effective_trust_class,
-            TrustClass::TrustedProject | TrustClass::UntrustedProject
-        ),
-        (ItemSpace::Bundle, ItemSourceRoot::Bundle { .. }) => {
-            resolution.root.trust_class == TrustClass::TrustedBundle
-                && matches!(
-                    resolution.effective_trust_class,
-                    TrustClass::TrustedBundle | TrustClass::TrustedProject
-                )
-                && bundle_consumer_depends_on_project(resolution)
-        }
-        _ => false,
-    }
 }
 
 fn pinned_project_consumer_authority(
@@ -465,6 +596,7 @@ pub(crate) fn preview_external_content_declarations(
                     contract,
                     resolution,
                     subject_resolution_authority,
+                    roots.signer_project(),
                     declaration,
                 )?,
             }
@@ -489,17 +621,23 @@ pub(crate) fn preview_external_content_declarations(
 /// retained-manifest and exact-binding checks used by ordinary declarations.
 /// Prepared content dependencies are deliberately locator-free, so this path
 /// never opens an ambient named root and never stages a publication.
+///
+/// `logical_project` is the project identity admission established for the
+/// outer launch (its resolution roots' signer project); a project-dependent
+/// dependency binds to it, as it keeps the outer launch's generation.
 pub fn preview_portable_content_dependency(
     state: &AppState,
     resolution: &ryeos_engine::resolution::ResolutionOutput,
     policy: &ryeos_engine::runtime_registry::LaunchContentExternalPolicy,
     subject_resolution_authority: &ryeos_engine::contracts::SubjectResolutionAuthority,
+    logical_project: &ryeos_engine::contracts::LogicalProject,
 ) -> anyhow::Result<ExternalContentValidationPreview> {
     Ok(preview_portable_content_dependency_with_realizations(
         state,
         resolution,
         policy,
         subject_resolution_authority,
+        logical_project,
     )?
     .validation)
 }
@@ -509,6 +647,7 @@ pub fn preview_portable_content_dependency_with_realizations(
     resolution: &ryeos_engine::resolution::ResolutionOutput,
     policy: &ryeos_engine::runtime_registry::LaunchContentExternalPolicy,
     subject_resolution_authority: &ryeos_engine::contracts::SubjectResolutionAuthority,
+    logical_project: &ryeos_engine::contracts::LogicalProject,
 ) -> anyhow::Result<PortableContentDependencyPreview> {
     let contract = policy.declaration_contract();
     let declarer = ryeos_engine::external_content::declaring_authority(resolution)?;
@@ -535,6 +674,7 @@ pub fn preview_portable_content_dependency_with_realizations(
             Some(&contract),
             resolution,
             subject_resolution_authority,
+            logical_project,
             declaration,
         )?;
         ready_for_admission &= ready;
@@ -692,6 +832,7 @@ fn preview_retained_external_content(
     contract: Option<&ryeos_engine::kind_registry::KindExternalContentDecl>,
     resolution: &ryeos_engine::resolution::ResolutionOutput,
     subject_resolution_authority: &ryeos_engine::contracts::SubjectResolutionAuthority,
+    logical_project: &ryeos_engine::contracts::LogicalProject,
     declaration: &ExternalContentDeclaration,
 ) -> anyhow::Result<(Option<String>, Option<String>, &'static str, bool)> {
     if declaration.mode != ryeos_engine::external_content::ExternalContentMode::Pinned {
@@ -706,7 +847,7 @@ fn preview_retained_external_content(
             declaration.id
         )
     })?;
-    let consumer = consumer_authority(resolution, subject_resolution_authority)?;
+    let consumer = consumer_authority(resolution, subject_resolution_authority, logical_project)?;
     let authority = pinned_state_authority(state)?;
     let guard = authority.acquire_shared_guard()?;
     authority.ensure_guard(&guard)?;
@@ -885,6 +1026,7 @@ pub fn admit_external_realizations_in_publication(
         contract,
         declarations,
         subject_resolution_authority,
+        roots.signer_project(),
         inherited,
         publication,
         kind,
@@ -948,6 +1090,7 @@ pub(crate) fn admit_pending_consumer_literal_realizations_in_publication(
         Some(contract),
         declarations.clone(),
         &ryeos_engine::contracts::SubjectResolutionAuthority::Projectless,
+        roots.signer_project(),
         None,
         publication,
         kind,
@@ -964,12 +1107,14 @@ pub(crate) fn admit_pending_consumer_literal_realizations_in_publication(
 /// Portable does not mean projectless: a bound project item keeps the exact
 /// subject generation already admitted by its outer launch. Pass that authority
 /// through preview and admission; never infer it from a path, current HEAD, or
-/// the installed execution dependency receiving the content.
+/// the installed execution dependency receiving the content. The same holds
+/// for `logical_project`: the outer launch's established project identity.
 pub fn admit_portable_content_dependency_in_publication(
     state: &AppState,
     resolution: &mut ryeos_engine::resolution::ResolutionOutput,
     policy: &ryeos_engine::runtime_registry::LaunchContentExternalPolicy,
     subject_resolution_authority: &ryeos_engine::contracts::SubjectResolutionAuthority,
+    logical_project: &ryeos_engine::contracts::LogicalProject,
     inherited: Option<&RealizedExternalContentSet>,
     publication: &mut Option<PendingCasPublication>,
 ) -> anyhow::Result<AdmittedExternalRealizations> {
@@ -1001,6 +1146,7 @@ pub fn admit_portable_content_dependency_in_publication(
         Some(&contract),
         declarations,
         subject_resolution_authority,
+        logical_project,
         inherited,
         publication,
         "content-dependency",
@@ -1016,6 +1162,7 @@ fn admit_declarations_in_publication(
     contract: Option<&ryeos_engine::kind_registry::KindExternalContentDecl>,
     declarations: Vec<ExternalContentDeclaration>,
     subject_resolution_authority: &ryeos_engine::contracts::SubjectResolutionAuthority,
+    logical_project: &ryeos_engine::contracts::LogicalProject,
     inherited: Option<&RealizedExternalContentSet>,
     publication: &mut Option<PendingCasPublication>,
     diagnostic_kind: &str,
@@ -1063,7 +1210,7 @@ fn admit_declarations_in_publication(
     let retained_consumer = declarations
         .iter()
         .any(|declaration| declaration.locator.is_none() && declaration.bundle_binary.is_none())
-        .then(|| consumer_authority(resolution, subject_resolution_authority))
+        .then(|| consumer_authority(resolution, subject_resolution_authority, logical_project))
         .transpose()?;
     for declaration in &declarations {
         if declaration.mode == ryeos_engine::external_content::ExternalContentMode::Pinned
@@ -1753,10 +1900,43 @@ mod consumer_authority_tests {
         let generation = SubjectResolutionAuthority::PinnedGeneration {
             snapshot_hash: "d".repeat(64),
         };
-        let declarative = consumer_authority(&resolution, &generation).unwrap();
-        assert!(is_pinned_project_consumer_resolution(&resolution));
+        let project: ryeos_state::project_identity::ProjectIdentity =
+            format!("pid:v1:{}/alpha", "9".repeat(64)).parse().unwrap();
+        let stated = ryeos_engine::contracts::LogicalProject::Stated(project.clone());
+        let absent = ryeos_engine::contracts::LogicalProject::Absent(
+            ryeos_engine::contracts::LogicalProjectAbsence::NotStated,
+        );
+        let project_product =
+            ryeos_state::objects::ExternalContentConsumerAuthority::project_product(
+                project.clone(),
+            );
+        // An unselected project consumer binds to the established project
+        // identity, whatever its generation; an absent identity is a typed
+        // refusal and never falls back to the snapshot.
+        assert_eq!(
+            consumer_authority(&resolution, &generation, &stated).unwrap(),
+            project_product
+        );
+        assert_eq!(
+            consumer_authority(&resolution, &SubjectResolutionAuthority::LiveFs, &stated).unwrap(),
+            project_product
+        );
+        let refused = consumer_authority(&resolution, &generation, &absent).unwrap_err();
+        let refused = refused
+            .downcast_ref::<ExternalContentProjectIdentityAbsent>()
+            .unwrap();
+        assert_eq!(refused.consumer_ref, "tool:project/build");
+        assert_eq!(
+            refused.reason,
+            ryeos_engine::contracts::LogicalProjectAbsence::NotStated
+        );
+        assert_eq!(refused.code(), "external_content_project_identity_absent");
+        let declarative = generation_scoped_consumer_authority(&resolution, &generation).unwrap();
         assert!(declarative.source_closure().is_none());
-        assert!(consumer_authority(&resolution, &SubjectResolutionAuthority::LiveFs).is_err());
+        assert!(
+            generation_scoped_consumer_authority(&resolution, &SubjectResolutionAuthority::LiveFs)
+                .is_err()
+        );
         let source = ryeos_state::objects::EffectiveSourceClosureProjection {
             schema: ryeos_state::objects::EFFECTIVE_SOURCE_BINDING_SCHEMA,
             binding_hash: "e".repeat(64),
@@ -1769,22 +1949,27 @@ mod consumer_authority_tests {
             ryeos_state::objects::SOURCE_CLOSURE_DERIVED_KEY.to_owned(),
             serde_json::to_value(&source).unwrap(),
         );
-        let source_owning = consumer_authority(&resolution, &generation).unwrap();
+        let source_owning = generation_scoped_consumer_authority(&resolution, &generation).unwrap();
         assert_eq!(source_owning.source_closure(), Some(&source));
         assert_ne!(source_owning, declarative);
+        // A new source closure keeps the project-product authority.
+        assert_eq!(
+            consumer_authority(&resolution, &generation, &stated).unwrap(),
+            project_product
+        );
 
         resolution.root.source_space = ItemSpace::Bundle;
         resolution.root.source_root = ItemSourceRoot::Bundle {
             name: "knowledge".into(),
         };
         resolution.root.trust_class = TrustClass::TrustedBundle;
-        assert!(!is_pinned_project_consumer_resolution(&resolution));
         // The outer execution generation can be pinned while this declaration-
         // bearing consumer remains bundle-owned. Project relationship/product
         // evidence is retained by the separate selection/binding contract; it
         // must not rename literal bundle pins into a generation-specific
         // consumer that managed bundle activation can never satisfy.
-        let bundle_under_pinned_context = consumer_authority(&resolution, &generation).unwrap();
+        let bundle_under_pinned_context =
+            consumer_authority(&resolution, &generation, &stated).unwrap();
         assert!(matches!(
             bundle_under_pinned_context,
             ryeos_state::objects::ExternalContentConsumerAuthority::InstalledBundle { .. }
@@ -1794,7 +1979,12 @@ mod consumer_authority_tests {
             "bundle source closure is authorized by installed bundle identity, not copied into project authority"
         );
         assert!(matches!(
-            consumer_authority(&resolution, &SubjectResolutionAuthority::Projectless).unwrap(),
+            consumer_authority(
+                &resolution,
+                &SubjectResolutionAuthority::Projectless,
+                &absent
+            )
+            .unwrap(),
             ryeos_state::objects::ExternalContentConsumerAuthority::InstalledBundle { .. }
         ));
 
@@ -1809,13 +1999,29 @@ mod consumer_authority_tests {
         project_contributor.trust_class = TrustClass::TrustedProject;
         project_contributor.resolved_ref = "config:project/relationship".into();
         resolution.ancestors.push(project_contributor);
-        assert!(is_pinned_project_consumer_resolution(&resolution));
-        let project_composed_bundle = consumer_authority(&resolution, &generation).unwrap();
+        assert_eq!(
+            consumer_authority(&resolution, &generation, &stated).unwrap(),
+            project_product
+        );
+        assert!(
+            consumer_authority(&resolution, &generation, &absent)
+                .unwrap_err()
+                .downcast_ref::<ExternalContentProjectIdentityAbsent>()
+                .is_some()
+        );
+        let project_composed_bundle =
+            generation_scoped_consumer_authority(&resolution, &generation).unwrap();
         assert!(matches!(
             project_composed_bundle,
             ryeos_state::objects::ExternalContentConsumerAuthority::PinnedProject { .. }
         ));
-        assert!(consumer_authority(&resolution, &SubjectResolutionAuthority::Projectless).is_err());
+        assert!(
+            generation_scoped_consumer_authority(
+                &resolution,
+                &SubjectResolutionAuthority::Projectless
+            )
+            .is_err()
+        );
         resolution.ancestors.clear();
 
         // A completed product projection whose relationship resolved from
@@ -1896,12 +2102,22 @@ mod consumer_authority_tests {
             selections,
         );
         resolution.ancestors.clear();
-        assert!(is_pinned_project_consumer_resolution(&resolution));
-        assert!(matches!(
-            consumer_authority(&resolution, &generation).unwrap(),
-            ryeos_state::objects::ExternalContentConsumerAuthority::PinnedProject { .. }
-        ));
-        assert!(consumer_authority(&resolution, &SubjectResolutionAuthority::Projectless).is_err());
+        // A selected-product consumer stays generation-scoped whatever the
+        // established project identity is.
+        for logical_project in [&stated, &absent] {
+            assert!(matches!(
+                consumer_authority(&resolution, &generation, logical_project).unwrap(),
+                ryeos_state::objects::ExternalContentConsumerAuthority::PinnedProject { .. }
+            ));
+        }
+        assert!(
+            consumer_authority(
+                &resolution,
+                &SubjectResolutionAuthority::Projectless,
+                &stated
+            )
+            .is_err()
+        );
         // The same selection with a bundle-owned relationship does not make
         // the consumer project-dependent: installed-bundle authority under a
         // pinned generation and projectless alike, so a binding made
@@ -1917,10 +2133,13 @@ mod consumer_authority_tests {
             ryeos_engine::external_content::EXTERNAL_PRODUCT_SELECTIONS_DERIVED_KEY.to_owned(),
             bundle_owned,
         );
-        assert!(!is_pinned_project_consumer_resolution(&resolution));
-        let pinned_launch = consumer_authority(&resolution, &generation).unwrap();
-        let projectless =
-            consumer_authority(&resolution, &SubjectResolutionAuthority::Projectless).unwrap();
+        let pinned_launch = consumer_authority(&resolution, &generation, &stated).unwrap();
+        let projectless = consumer_authority(
+            &resolution,
+            &SubjectResolutionAuthority::Projectless,
+            &absent,
+        )
+        .unwrap();
         assert!(matches!(
             pinned_launch,
             ryeos_state::objects::ExternalContentConsumerAuthority::InstalledBundle { .. }
@@ -1938,7 +2157,7 @@ mod consumer_authority_tests {
             ryeos_state::objects::SOURCE_CLOSURE_DERIVED_KEY.to_owned(),
             Value::Null,
         );
-        assert!(consumer_authority(&resolution, &generation).is_err());
+        assert!(generation_scoped_consumer_authority(&resolution, &generation).is_err());
     }
 
     #[test]
@@ -2159,6 +2378,40 @@ mod content_binding_missing_tests {
         assert_eq!(status, 409);
         assert_eq!(body["declarations"].as_array().unwrap().len(), 3);
         assert_eq!(body["project_snapshot_hash"], "b".repeat(64));
+    }
+
+    #[test]
+    fn project_product_refusal_names_one_bind_per_missing_manifest() {
+        let project: ryeos_state::project_identity::ProjectIdentity =
+            format!("pid:v1:{}/alpha", "9".repeat(64)).parse().unwrap();
+        let consumer = ryeos_state::objects::ExternalContentConsumerAuthority::project_product(
+            project.clone(),
+        );
+        let missing = ContentBindingMissing::from_preview(&consumer, &preview());
+        assert_eq!(missing.consumer_ref, project.to_string());
+        assert_eq!(
+            missing.project_identity.as_deref(),
+            Some(project.to_string().as_str())
+        );
+        assert!(missing.project_snapshot_hash.is_none());
+        assert!(missing.effective_consumer_digest.is_none());
+        let fix = missing.fix();
+        assert!(fix.contains(&format!("project_product --project-identity {project}")));
+        assert!(fix.contains(&"e".repeat(64)));
+        assert!(!fix.contains("rebind"));
+
+        let unavailable = ExternalContentBindingUnavailable {
+            manifest_hash: "e".repeat(64),
+            consumer_ref: project.to_string(),
+            project: Some(project.clone()),
+        };
+        assert_eq!(
+            unavailable.fix(),
+            format!(
+                "stage the content, then run `ryeos --no-project external-content bind <staging-id> <request-digest> {} project_product --project-identity {project}` once to bind this product for every revision of the project",
+                "e".repeat(64)
+            )
+        );
     }
 
     #[test]

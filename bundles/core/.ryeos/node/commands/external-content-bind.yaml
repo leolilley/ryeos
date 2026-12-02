@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-13T11:09:28Z:f54521e9680c2bfcaed8b9232589e96352a05823c900ed0de303f70fc101fd3b:OCdwoFasf3Acw+5mmTID+aEntU5hXJfOq4N8kqKhTqvsZUf8Ck9qCK6s8F/C7c4pJoqmDzm5MS7QQFx93TZWBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T05:06:13Z:05e2c186ef0b3f23a3a729f3d963b3ea8f21dddb5780e21fe9dd9038dd3dd730:bLoGyPTkWj9yZRDVIcrD+OFKrFKBe5evVmJqccPZa48paxC3NEzGMc31Y87Yi7+1HZYCUb9e4sNt3NcBUvq8BA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 tokens: [external-content, bind]
 description: Bind a staged external-content manifest to one exact consumer authority
 arguments:
@@ -14,6 +14,12 @@ arguments:
     required: false
     arity: optional
     description: Exact currently admitted operator principal owning every selected product
+  - name: project_identity
+    kind: string
+    positional: 9
+    required: false
+    arity: optional
+    description: Owner and name of the project (pid:v1:<owner>/<name>) a project_product binding admits the manifest for, for every revision
 forms:
   - slots:
       - field: staging_id
@@ -28,14 +34,20 @@ forms:
       - field: manifest_hash
       - field: consumer_ref
       - field: consumer_kind
+  - slots:
+      - field: staging_id
+      - field: request_digest
+      - field: manifest_hash
+      - field: consumer_kind
 project:
   resolution: optional
   bind_parameter: project_path
   no_project_flag: true
 help:
-  usage: ryeos external-content bind <staging-id> <request-digest> <manifest-hash> <consumer-ref> <consumer-kind> [project-snapshot-hash] [--product-selections <json>] [--product-owner-principal <fp:hash>] --project <project-root>
+  usage: ryeos external-content bind <staging-id> <request-digest> <manifest-hash> <consumer-ref> <consumer-kind> [project-snapshot-hash] [--product-selections <json>] [--product-owner-principal <fp:hash>] [--project-identity <pid>] --project <project-root>
   examples:
-    - ryeos --project /absolute/project external-content bind <stage> <request> <manifest> tool:project/build pinned_project <snapshot>
+    - ryeos --project /absolute/project external-content bind <stage> <request> <manifest> tool:project/build pinned_project <snapshot> --product-selections <json> --product-owner-principal <fp:hash>
+    - ryeos --no-project external-content bind <stage> <request> <manifest> project_product --project-identity pid:v1:<owner>/<name>
     - ryeos --no-project external-content bind <stage> <request> <manifest> worker:provider/hosted installed_bundle
 dispatch:
   kind: execute_ref

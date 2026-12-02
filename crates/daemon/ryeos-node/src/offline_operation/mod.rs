@@ -41,5 +41,5 @@ pub use apply::{
 pub use envelope::{WildcardGrant, authorized_keys_dir, local_operator};
 pub use host::{
     BareHost, BundleReplace, ImageSeed, OfflineHost, RegistryPinWrite, RegistryUnpin, RemotePin,
-    StagedBundleApply, TypedReport,
+    StageReplace, StagedBundleApply, TypedReport,
 };

@@ -1219,6 +1219,8 @@ admission_enabled: {admission_enabled}
     directory_listed_by_default: false
     self_enrolment:
       enabled: false
+    owner_head_statements: not_required
+    record_self_extension: not_allowed
 "#;
         let classes = if ids.is_empty() {
             " {}\n".to_owned()
@@ -1227,7 +1229,7 @@ admission_enabled: {admission_enabled}
                 .map(|id| format!("\n  {id}:{class}"))
                 .collect::<String>()
         };
-        let body = format!("schema: 1\nclasses:{classes}");
+        let body = format!("schema: 2\nclasses:{classes}");
         let path = app_root.join(".ryeos/node/policies/membership.yaml");
         std::fs::write(path, lillux::signature::sign_content(&body, key, "#", None)).unwrap();
     }

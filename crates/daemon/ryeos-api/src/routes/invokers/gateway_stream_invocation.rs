@@ -1217,6 +1217,7 @@ mod tests {
                         "message": "exact authored conflict",
                         "mismatches": ["project_authority"],
                     }),
+                    refusal: None,
                 },
             ))
             .unwrap();
