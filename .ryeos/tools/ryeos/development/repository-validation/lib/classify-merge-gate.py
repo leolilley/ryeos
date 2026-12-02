@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-02T06:02:07Z:759d77f5e843dbdaaf516ccfdf2d786839ab29963404a58c06e0e3e7059633a4:0aeYlneDegJQx5Jm29JpEf7guf3v1KglTHRHH7nL32T6T4pHXb+C9LRmR8vDnUhPcvRo7VkMKOO89NzktpT7BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-02T09:49:11Z:a4dc57d4954a00084a9ad3a2abcd4fe8e582d2c8ff8b1f913b7cb6f390c63aa7:T8TrEQwuokPoyj/7s/XMdfhhoQiV5Xy46exWyysxwUItHsqvLB5ENu1nqpwxg02+6M+AKqcLuHcwW6vKGACkCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -915,8 +915,9 @@ def check_e2e_coverage(root: str) -> tuple[list[str], list[str]]:
         for pattern in entry["paths"]:
             if not any(glob_regex(pattern).match(f) for f in files):
                 faults.append(f"[[readers.data]] path glob {pattern!r} matches no tracked file")
-        if not marker_readers(top, entry["markers"], packages):
-            faults.append(f"[[readers.data]] markers {entry['markers']!r} name no reader in any workspace package")
+        for marker in entry["markers"]:
+            if not marker_readers(top, [marker], packages):
+                faults.append(f"[[readers.data]] marker {marker!r} names no reader in any workspace package")
     covered = {p for entry in coverage.values() for p in entry["covers"]} | by_path
     gaps = sorted(set(packages) - covered - {E2E_PACKAGE})
     return faults, gaps
