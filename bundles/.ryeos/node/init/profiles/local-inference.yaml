@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T21:10:52Z:929be9c2655b0b09948a65c03bcd794c86244e0faf7643820260366f18ca0432:AFw0D7Q3AnCzdi6M47DXn9aIcmKvc+C8bPMHUlA0IKdxfZBWX++zGI97d6WldFS1TAMGoqQ5TCXnrUvuFuixBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-02T02:33:13Z:51358f845e9344321f43ec63759b929abff0a5359f9013ae2688a8819224d47c:F2+dT+o+/EYEhOvBCIFDroBy3+M9AsOqsfz3PGwJVrDqyO4dlSOQtoWUhvUkMKIpGuGevwkXNS3G3VV0d+wQCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - core
@@ -685,7 +685,6 @@ policies:
       - target: service:ui/ryeos-ui/schedules/list
       - target: service:ui/ryeos-ui/thread/inspect
       - target: service:ui/ryeos-ui/thread/tree
-      - target: service:ui/ryeos-ui/threads/list
       - target: service:ui/ryeos-ui/timeline/raw
       - target: service:ui/ryeos-ui/timeline/thread
       - target: service:ui/ryeos-ui/work/approval-history
