@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-02T17:47:50Z:8c2a7553167889793e7c03f1f6d7c700d28e3a5da0540ecb4e365c98bbe24a25:0ifxFsiV2VSlF88pB5VqMUEWz3eemKhEmpsFmk7GYsS+lixS8m35W5Av4I8LDcB//+Twcbjz0maVQw11aaSyDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-02T20:33:09Z:594636d2430b243ffade9a7ad6978fe44557a1a99089e1460a551bdc2b4b87b0:D1wtGTtxLYbko03dEVFNoMB74TzgM/vNZZqny5eu3RlyA956E2e7p05t1rqRvE9f0YLEDWTwTrok9ayzLOFcCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -89,9 +89,18 @@ if [[ $down == 1 ]]; then
 fi
 [[ -f $script ]] || fail "no script file: $script"
 
+previous_port=
+if [[ -f $track_dir/mock-provider/state.json ]]; then
+    previous_port="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("port", ""))' "$track_dir/mock-provider/state.json" 2>/dev/null || true)"
+fi
 if [[ -z $port ]]; then
-    port="$(python3 -I -c 'import socket
+    # A second run never reuses the port the first one recorded.
+    for _ in $(seq 1 20); do
+        port="$(python3 -I -c 'import socket
 s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
+        [[ $port != "$previous_port" ]] && break
+    done
+    [[ $port != "$previous_port" ]] || fail "could not pick a free port other than the previous run's: $port"
 fi
 [[ $port =~ ^[0-9]+$ ]] && (( port >= 1024 && port <= 65535 && port != 8000 )) || fail "the port must be 1024-65535 and not 8000: $port"
 
