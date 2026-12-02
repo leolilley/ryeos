@@ -1171,7 +1171,7 @@ mod tests {
     fn registered_sections_stay_within_half_of_the_policy_file_bound() {
         let registered = NodePolicyTable::new().sections().count();
         assert!(
-            registered + 1 <= MAX_POLICY_FILES / 2,
+            registered < MAX_POLICY_FILES / 2,
             "{registered} registered node-policy sections plus the operator-sections record \
              exceed half of the {MAX_POLICY_FILES}-file generation bound; raise the bound before \
              a node's policy directory reaches it"
