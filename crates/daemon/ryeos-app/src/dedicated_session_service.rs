@@ -3296,6 +3296,23 @@ pub struct BoundedRouteSessionNotIdle {
     pub session_state: String,
 }
 
+/// The stable code of a termination refused because the session's worker is
+/// not proved gone, so its credential lock and workspace cannot be released.
+pub const WORKER_CLEANUP_UNPROVED: &str = "worker_cleanup_unproved";
+
+/// The typed refusal of terminating a session whose worker cannot be proved
+/// gone. It names the session, the worker and the proof the host could not
+/// make, and a refusal of this kind has written nothing.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "worker_cleanup_unproved: the worker `{worker_instance_id}` of this `{session_state}` session is not proved gone ({missing_proof}); its credential profile and workspace stay held"
+)]
+pub struct WorkerCleanupUnproved {
+    pub session_state: String,
+    pub worker_instance_id: String,
+    pub missing_proof: String,
+}
+
 pub async fn execute_command(
     state: &AppState,
     placement_thread_id: &str,
@@ -6791,6 +6808,25 @@ pub async fn terminate_session_with_bounded_outcome(
         )
         .await;
     }
+    // A worker an earlier boot already fenced `dead` with its cleanup
+    // `unproved` is settled only by a proof the host can make now. When it
+    // still cannot be made, refuse before anything is written: the outcome
+    // reservation, the external termination and the worker row stay as they
+    // were, and the fence compare-and-swap (which only matches a live row) is
+    // never attempted on a row that is already fenced.
+    if let Some(row) = state.state_store.worker_process(worker_instance_id)? {
+        if row.state == WorkerProcessState::Dead
+            && row.cleanup_state == "unproved"
+            && execution_group_liveness(&row.process_identity) == IdentityLiveness::Unavailable
+        {
+            return Err(anyhow::Error::new(WorkerCleanupUnproved {
+                session_state: session.state.clone(),
+                worker_instance_id: worker_instance_id.to_owned(),
+                missing_proof: "its process identity cannot be read from this host's pid namespace"
+                    .to_owned(),
+            }));
+        }
+    }
     if let Some(fence) = completion_fence {
         validate_hosted_command_completion_fence(state, &session, fence)?;
     }
@@ -6854,7 +6890,11 @@ pub async fn terminate_session_with_bounded_outcome(
                 worker_boot_epoch,
                 cleanup_state,
             )?;
-            bail!("dedicated worker cleanup remains unproved");
+            return Err(anyhow::Error::new(WorkerCleanupUnproved {
+                session_state: session.state.clone(),
+                worker_instance_id: worker_instance_id.to_owned(),
+                missing_proof: "the live worker could not be stopped and proved gone".to_owned(),
+            }));
         }
     }
     settle_external_candidate_termination(state, &session, external_deadline).await?;

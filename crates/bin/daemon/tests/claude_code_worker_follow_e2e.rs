@@ -1444,6 +1444,7 @@ async fn a_daemon_killed_mid_turn_recovers_the_turn_as_not_completed() -> Result
             "without process scopes a killed turn must close as an unknown outcome: {seen:?} {result:#}"
         );
     }
+
     anyhow::ensure!(
         result["completion_fence"].is_null()
             && result["candidate_snapshot_hash"].is_null()
@@ -1490,6 +1491,72 @@ async fn a_daemon_killed_mid_turn_recovers_the_turn_as_not_completed() -> Result
                 && payload == &contacting),
         "the recovered chain lost its contacting fact"
     );
+    // Under enforced isolation the held session cannot be settled by the
+    // operator either: terminate refuses with the typed code, naming the
+    // proof it lacks, and writes nothing (the session, its bounded outcome,
+    // the worker row's fence and the credential lock are as they were).
+    let terminate_refusal = if common::process_scopes::required() {
+        let before = worker_session_status(&mut daemon, &project, &worker_chain).await?;
+        let (http, refusal) = daemon
+            .post_execute(
+                "service:worker-executions/terminate",
+                project.to_str().context("project path is not UTF-8")?,
+                json!({ "chain_root_id": worker_chain, "reason": "cancelled" }),
+            )
+            .await?;
+        anyhow::ensure!(
+            http == reqwest::StatusCode::CONFLICT
+                && refusal["code"] == json!("worker_cleanup_unproved"),
+            "a held session's terminate must refuse with `worker_cleanup_unproved`: {http} {refusal:#}"
+        );
+        anyhow::ensure!(
+            refusal["worker_instance_id"].is_string() && refusal["missing_proof"].is_string(),
+            "the refusal must name the worker and the proof it lacks: {refusal:#}"
+        );
+        let after = worker_session_status(&mut daemon, &project, &worker_chain).await?;
+        for field in [
+            "state",
+            "bounded_outcome",
+            "terminal_reason",
+            "send_boundary",
+        ] {
+            anyhow::ensure!(
+                before[field] == after[field],
+                "a refused terminate changed `{field}`: {} -> {}",
+                before[field],
+                after[field]
+            );
+        }
+        Some((
+            before["worker_instance_id"].as_str().map(str::to_owned),
+            before["credential_profile_id"].as_str().map(str::to_owned),
+        ))
+    } else {
+        None
+    };
+    if let Some((Some(worker), Some(profile))) = terminate_refusal {
+        // The worker row stays fenced `dead` with its cleanup `unproved`, and
+        // the credential profile's lock stays with that worker.
+        daemon.kill_daemon().await?;
+        let store = open_daemon_state(&daemon.state_path)?;
+        let row = store
+            .worker_process(&worker)?
+            .context("the held session's worker row disappeared")?;
+        anyhow::ensure!(
+            format!("{:?}", row.state) == "Dead" && row.cleanup_state == "unproved",
+            "a refused terminate changed the worker row: {:?} {}",
+            row.state,
+            row.cleanup_state
+        );
+        let lock = store
+            .credential_profile(&profile)?
+            .context("the credential profile disappeared")?
+            .lock_owner;
+        anyhow::ensure!(
+            lock.as_deref() == Some(worker.as_str()),
+            "a refused terminate changed the credential lock: {lock:?}"
+        );
+    }
     Ok(())
 }
 
@@ -1585,4 +1652,20 @@ async fn a_session_past_its_completed_turn_refuses_a_new_contacting_command() ->
         "the refused command wrote a contacting fact ({contacting_before} -> {contacting_after})"
     );
     Ok(())
+}
+
+/// The owner's status projection of one worker session.
+async fn worker_session_status(
+    daemon: &mut DaemonHarness,
+    project: &Path,
+    chain_root_id: &str,
+) -> Result<Value> {
+    let (_, body) = daemon
+        .post_execute(
+            "service:worker-executions/status",
+            project.to_str().context("project path is not UTF-8")?,
+            json!({ "chain_root_id": chain_root_id }),
+        )
+        .await?;
+    Ok(body["result"].clone())
 }
