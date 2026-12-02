@@ -1,0 +1,163 @@
+# Subjects of the full-CI-only suites that the merge gate's [full_ci.<suite>]
+# selection in e2e-coverage.toml must cover. Read by FullCiSubjects in
+# tests/development/ci_gate_scripts.py, which derives each suite's subjects
+# (its test files and every Rust file naming its test-only feature) and fails
+# when one is neither selected nor pinned here. This file is selected by both
+# suites, so changing a pin selects them. A pin is a guard entry: changing one
+# needs Review's word on the site.
+
+[suite.crash]
+feature = "crash-qualification-test-support"
+
+[suite.process_scope]
+feature = "handoff-test-support"
+
+[[pin]]
+suite = "crash"
+file = "crates/bin/daemon/src/main.rs"
+site = '''#[cfg(feature = "crash-qualification-test-support")] ryeos_app::dedicated_session_service::test_support::initialize_from_env() .context("initialize exact command-settlement crash gate")?;'''
+reason = "calls into a selected seam module"
+
+[[pin]]
+suite = "crash"
+file = "crates/bin/daemon/src/main.rs"
+site = '''#[cfg(feature = "crash-qualification-test-support")] snapshot_hold::initialize_from_env().context("initialize the held attached snapshot")?;'''
+reason = "calls into a selected seam module"
+
+[[pin]]
+suite = "crash"
+file = "crates/bin/daemon/src/main.rs"
+site = '''#[cfg(feature = "crash-qualification-test-support")] mod snapshot_hold;'''
+reason = "declares a seam module whose body is its own selected file"
+
+[[pin]]
+suite = "crash"
+file = "crates/bin/daemon/src/main.rs"
+site = '''#[cfg(feature = "crash-qualification-test-support")] if let Some(bound) = snapshot_hold::bound() { // The wait runs on a runtime worker; block_in_place hands the // worker's other tasks (the launch owners being waited for) to // another thread so the hold cannot starve them. tokio::task::block_in_place(|| { let deadline = Instant::now() + bound; while self.state_store.list_attached_thread_ids()?.len() >= listed.len() { if Instant::now() >= deadline { anyhow::bail!( "no listed thread was settled within {bound:?} of the held snapshot" ); } std::thread::sleep(Duration::from_millis(5)); } Ok::<(), anyhow::Error>(()) })?; }'''
+reason = "the held-snapshot wait inside the shutdown snapshot; uses its locals (self.state_store, listed), so it stays in place pinned whole"
+
+[[pin]]
+suite = "crash"
+file = "crates/bin/daemon/src/bootstrap.rs"
+site = '''"crash-qualification-test-support",'''
+reason = "the build's feature report: names the feature, gates nothing"
+
+[[pin]]
+suite = "crash"
+file = "crates/bin/daemon/src/bootstrap.rs"
+site = '''cfg!(feature = "crash-qualification-test-support"),'''
+reason = "the build's feature report: names the feature, gates nothing"
+
+[[pin]]
+suite = "crash"
+file = "crates/bin/daemon/src/test_support/mod.rs"
+site = '''#[cfg(all(unix, feature = "crash-qualification-test-support"))] pub mod dedicated_command_cut;'''
+reason = "declares a seam module whose body is its own selected file"
+
+[[pin]]
+suite = "crash"
+file = "crates/bin/daemon/src/test_support/mod.rs"
+site = '''#[cfg(all(unix, feature = "crash-qualification-test-support"))] pub mod runtime_phase_cut;'''
+reason = "declares a seam module whose body is its own selected file"
+
+[[pin]]
+suite = "crash"
+file = "crates/bin/daemon/src/uds/server.rs"
+site = '''#[cfg(feature = "crash-qualification-test-support")] mod runtime_phase_cut;'''
+reason = "declares a seam module whose body is its own selected file"
+
+[[pin]]
+suite = "crash"
+file = "crates/bin/daemon/src/uds/server.rs"
+site = '''#[cfg(feature = "crash-qualification-test-support")] if surface == SocketSurface::Operator { runtime_phase_cut::initialize_from_env()?; }'''
+reason = "starts the runtime phase cut on the operator socket only; uses the local surface"
+
+[[pin]]
+suite = "crash"
+file = "crates/bin/daemon/src/uds/server.rs"
+site = '''#[cfg(feature = "crash-qualification-test-support")] "runtime.test_phase_cut" => runtime_phase_cut::reach(&clean_params).await,'''
+reason = "calls into a selected seam module"
+
+[[pin]]
+suite = "crash"
+file = "crates/bin/daemon/src/uds/server.rs"
+site = '''#[cfg(feature = "crash-qualification-test-support")] if method == "runtime.test_phase_cut" { return true; }'''
+reason = "counts the test phase-cut method as a running runtime mutation; uses the local method"
+
+[[pin]]
+suite = "crash"
+file = "crates/bin/daemon/src/uds/server.rs"
+site = '''#[cfg(feature = "crash-qualification-test-support")] if runtime_phase_cut::selects(runtime_phase_cut::SUCCESSOR_LAUNCH_PHASE) { drop(prepared); let _state = &st; let ended = runtime_phase_cut::reach_in_daemon( runtime_phase_cut::SUCCESSOR_LAUNCH_PHASE, &st.state_tasks, ) .await; tracing::info!( successor_id = %successor_id, outcome = ?ended.map_err(|error| error.to_string()), "machine continuation: successor launch ended by daemon shutdown before it began" ); return; }'''
+reason = "the successor-launch cut point: drops the local prepared launch and parks in the selected runtime_phase_cut module"
+
+[[pin]]
+suite = "process_scope"
+file = "crates/bin/daemon/src/main.rs"
+site = '''#[cfg(feature = "handoff-test-support")] mod handoff_gates;'''
+reason = "declares a seam module whose body is its own selected file"
+
+[[pin]]
+suite = "process_scope"
+file = "crates/bin/daemon/src/main.rs"
+site = '''#[cfg(feature = "handoff-test-support")] use handoff_gates::{build_handoff_phase_gate, build_scoped_reserved_attempt_gate};'''
+reason = "re-exports the gate types from the selected test_support/handoff_gate.rs at their old path"
+
+[[pin]]
+suite = "process_scope"
+file = "crates/bin/daemon/src/main.rs"
+site = '''#[cfg(feature = "handoff-test-support")] let handoff_phase_gate = build_handoff_phase_gate(&cli)?;'''
+reason = "calls into a selected seam module"
+
+[[pin]]
+suite = "process_scope"
+file = "crates/bin/daemon/src/main.rs"
+site = '''#[cfg(feature = "handoff-test-support")] let scoped_reserved_attempt_gate = build_scoped_reserved_attempt_gate(&cli)?;'''
+reason = "calls into a selected seam module"
+
+[[pin]]
+suite = "process_scope"
+file = "crates/bin/daemon/src/main.rs"
+site = '''#[cfg(feature = "handoff-test-support")] if let Some(gate) = handoff_phase_gate.clone() { ext.insert(gate); }'''
+reason = "puts the handoff phase gate into the request extensions; uses the local ext"
+
+[[pin]]
+suite = "process_scope"
+file = "crates/bin/daemon/src/main.rs"
+site = '''#[cfg(feature = "handoff-test-support")] if let Some(gate) = scoped_reserved_attempt_gate.clone() { ext.insert(gate); }'''
+reason = "puts the scoped reserved-attempt gate into the request extensions; uses the local ext"
+
+[[pin]]
+suite = "process_scope"
+file = "crates/bin/daemon/src/bootstrap.rs"
+site = '''"handoff-test-support",'''
+reason = "the build's feature report: names the feature, gates nothing"
+
+[[pin]]
+suite = "process_scope"
+file = "crates/bin/daemon/src/bootstrap.rs"
+site = '''cfg!(feature = "handoff-test-support"),'''
+reason = "the build's feature report: names the feature, gates nothing"
+
+[[pin]]
+suite = "process_scope"
+file = "crates/bin/daemon/src/test_support/mod.rs"
+site = '''#[cfg(all(unix, feature = "handoff-test-support"))] mod handoff_gate;'''
+reason = "declares a seam module whose body is its own selected file"
+
+[[pin]]
+suite = "process_scope"
+file = "crates/bin/daemon/src/test_support/mod.rs"
+site = '''#[cfg(all(unix, feature = "handoff-test-support"))] pub use handoff_gate::{HandoffCrashGate, ScopedReservedAttemptGate};'''
+reason = "re-exports the gate types from the selected test_support/handoff_gate.rs at their old path"
+
+[[pin]]
+suite = "process_scope"
+file = "crates/bin/daemon/src/config.rs"
+site = '''#[cfg(feature = "handoff-test-support")] #[arg(long, hide = true)] pub handoff_phase_cut_boundary: Option<String>,'''
+reason = "a hidden CLI flag the test parent sets; the gate it configures lives in the selected handoff_gates.rs"
+
+[[pin]]
+suite = "process_scope"
+file = "crates/bin/daemon/src/config.rs"
+site = '''#[cfg(feature = "handoff-test-support")] #[arg(long, hide = true)] pub scoped_reserved_attempt_gate: bool,'''
+reason = "a hidden CLI flag the test parent sets; the gate it configures lives in the selected handoff_gates.rs"

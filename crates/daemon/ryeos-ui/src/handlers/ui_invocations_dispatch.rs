@@ -329,11 +329,14 @@ pub async fn handle(input: Value, ctx: HandlerContext, state: Arc<AppState>) -> 
     };
 
     let invocation_id = uuid::Uuid::new_v4().to_string();
+    // The one place a seat's reader is attached to a call: a core thread read
+    // then judges this seat, not its bare key.
     let trusted_handler_context = select_trusted_handler_context(
         dispatch_mode(bound.target.dispatch_class),
         &ctx,
         &invocation_ctx,
-    );
+    )
+    .with_seat_reader(crate::seat_auth::seat_thread_reader(&attachment)?);
 
     let source_safe = bound.target.source_safe;
     let ingress =

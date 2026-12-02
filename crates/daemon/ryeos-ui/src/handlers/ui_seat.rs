@@ -342,6 +342,9 @@ pub(crate) fn seat_kind(state: &AppState) -> Result<String, HandlerError> {
                 .map_err(|error| HandlerError::Internal(error.to_string()))?,
         )
         .map_err(|error| HandlerError::Internal(error.to_string()))?;
+    policy
+        .require_exact_id_only_seat_kind(&state.threads.kind_profiles().exact_id_only_kinds())
+        .map_err(|error| HandlerError::Internal(error.to_string()))?;
     Ok(policy.seat.kind.clone())
 }
 
@@ -3412,8 +3415,15 @@ mod predecessor_shape_tests {
             .expect("the seat kind has a profile");
         assert!(!profile.root_executable);
         assert!(profile.retirement_fence);
+        assert_eq!(
+            profile.listing,
+            ryeos_engine::kind_registry::ThreadListing::ExactIdOnly
+        );
         policy
             .require_fenced_seat_kind(profiles.fenced_chain_kinds().unwrap())
             .expect("the node policy's seat kind is fenced");
+        policy
+            .require_exact_id_only_seat_kind(&profiles.exact_id_only_kinds())
+            .expect("the node policy's seat kind is listed by exact id only");
     }
 }

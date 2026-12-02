@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-26T01:30:21Z:483b1d66ae4e15573bcd5de169681a0ef5d638309095544927c3bc5ce1db88b1:3z9w4e47n7AN+uFg5q40TAsyVqyLDDubCOPIv/uSvc83zIWSM3KdhQYDwwcF9By4pSRW7kxXVGclWUimz/huDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T07:50:50Z:68b611f50dfeee89b8207e412c1c1988eba10f7196744664911e5c1c4dde9419:KFCdd+3FUEzoAIqlgb54JLgCukf25pDtEw4RIuEfyp7FZ4ZDrWOuQWrHSalMbiaXHgM+nrbKTD/6CQlOxa2iBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "engine/kinds/surface"
 version: "3.0.0"
 # A project file may not take the ref of a surface an installed bundle
@@ -18,6 +18,9 @@ thread_profile:
   supports_continuation: false
   supports_operator_followup: false
   retirement_fence: true
+  # A seat is read by its exact id, never listed beside the threads it
+  # presents.
+  listing: exact_id_only
 
 formats:
   - extensions: [".yaml", ".yml"]

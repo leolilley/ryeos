@@ -1072,6 +1072,18 @@ class UnsignedItems(unittest.TestCase):
         ITEM_ROOT + "/tools/ryeos/development/runner-host/lib/sccache-scope.yaml":
             "data under the tool kind's excluded lib/; its only reader, sccache-scope.py beside it, "
             "loads it with yaml.safe_load and verifies no signature",
+        ITEM_ROOT + "/tools/ryeos/development/runner-host/lib/bundle-bin-cache-scope.yaml":
+            "data under the tool kind's excluded lib/; its only reader, bundle-bin-cache.py beside it, "
+            "loads it with yaml.safe_load and verifies no signature",
+        ITEM_ROOT + "/tools/ryeos/development/runner-host/lib/workspace-archive-groups.yaml":
+            "data under the tool kind's excluded lib/; its only reader, test-archive-shards.py beside it, "
+            "loads it with yaml.safe_load and verifies no signature",
+        ITEM_ROOT + "/tools/ryeos/development/runner-host/lib/workspace-test-binary-seconds.yaml":
+            "data under the tool kind's excluded lib/; its only reader, test-archive-shards.py beside it, "
+            "loads it with yaml.safe_load and verifies no signature",
+        ITEM_ROOT + "/tools/ryeos/development/runner-host/lib/handoff-matrix-case-seconds.yaml":
+            "data under the tool kind's excluded lib/; its only reader, handoff-matrix-shards.py beside it, "
+            "reads its case lines without a YAML library and verifies no signature",
     }
 
     # path -> owner (and the row that decides it).
@@ -1313,6 +1325,282 @@ class UnsignedItems(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         found = self.problems(Path(tmp.name), tracked)
         self.assertTrue(any("gnu-python-private-products.yaml is pinned as unsigned (Registry (R-70))" in line for line in found), found)
+
+
+class FullCiSubjects(unittest.TestCase):
+    """The merge gate's full-CI selection covers what those suites test.
+
+    Each `[full_ci.<suite>]` path list in the e2e coverage map is hand-kept, so
+    a file the suite depends on can be missed (X-76: reconcile.rs and
+    recovery_tests.rs were). This derives each suite's subjects and fails when
+    one is outside the selection: the suite's own test files, read from the
+    scripts that run them (the crash phases in scripts/gate.sh, the
+    process-scope suites in ci.yml), and every Rust file that names the suite's
+    test-only feature (SUBJECTS_FILE). A file that only wires such code in is
+    not selected; each of its feature sites is pinned by content in
+    SUBJECTS_FILE with its reason. A pinned site is one line (a mod, a use, a
+    call, a field), or a whole cfg-gated statement inside a function through
+    its closing brace, so an edit to its body changes the pin. A gated item
+    with a body (a mod, fn, impl or struct block) is never pinned: it lives in
+    its own selected file. SUBJECTS_FILE itself is selected by both suites, so
+    changing a pin selects them."""
+
+    COVERAGE = "crates/bin/daemon/tests/e2e-coverage.toml"
+    SUBJECTS_FILE = "crates/bin/daemon/tests/full-ci-subjects.toml"
+    ITEM_KEYWORDS = (
+        "mod ", "pub mod ", "pub(crate) mod ", "fn ", "pub fn ", "pub(crate) fn ", "pub(super) fn ",
+        "async fn ", "pub async fn ", "pub(crate) async fn ", "impl ", "impl<", "unsafe impl ",
+        "struct ", "pub struct ", "pub(crate) struct ", "enum ", "pub enum ", "trait ", "pub trait ",
+    )
+
+    @staticmethod
+    def normalise(text: str) -> str:
+        return " ".join(text.split())
+
+    @staticmethod
+    def item_end(lines: list[str], start: int) -> tuple[int, bool]:
+        """(last line of the item starting at `start`, whether it opens a block)."""
+        head = lines[start].strip()
+        if head.startswith(("use ", "pub use ", "pub(crate) use ")):
+            k = start
+            while not lines[k].rstrip().endswith(";"):
+                k += 1
+            return k, False
+        depth, block = 0, False
+        for k in range(start, len(lines)):
+            text = lines[k]
+            code = "" if text.lstrip().startswith("//") else text.split(" //")[0]
+            for ch in code:
+                if ch in "([":
+                    depth += 1
+                elif ch in ")]":
+                    depth -= 1
+                elif ch == "{":
+                    block = block or depth == 0
+                    depth += 1
+                elif ch == "}":
+                    depth -= 1
+                    if block and depth == 0:
+                        return k, True
+                elif ch in ";," and depth == 0 and not block:
+                    return k, False
+        raise AssertionError(f"unterminated item at line {start + 1}")
+
+    @classmethod
+    def sites(cls, text: str, feature: str) -> list[tuple[str, str]]:
+        """Each site naming `feature`: (normalised text, kind), kind in line, statement, item."""
+        lines = text.split("\n")
+        out, k = [], 0
+        while k < len(lines):
+            stripped = lines[k].strip()
+            if feature not in lines[k] or stripped.startswith("//"):
+                k += 1
+                continue
+            if not stripped.startswith("#["):
+                out.append((cls.normalise(lines[k]), "line"))
+                k += 1
+                continue
+            j = k + 1
+            while lines[j].strip().startswith("#["):
+                j += 1
+            end, block = cls.item_end(lines, j)
+            kind = "line"
+            if block:
+                kind = "item" if lines[j].strip().startswith(cls.ITEM_KEYWORDS) else "statement"
+            out.append((cls.normalise("\n".join(lines[k:end + 1])), kind))
+            k = end + 1
+        return out
+
+    @staticmethod
+    def crash_phase_tests(gate_sh: str) -> list[str]:
+        body = re.search(r"^crash_phase_test\(\) \{\n(.*?)^\}", gate_sh, re.S | re.M)
+        if body is None:
+            raise AssertionError("scripts/gate.sh has no crash_phase_test()")
+        tests = re.findall(r"\)\s+echo\s+([a-z0-9_]+)\s*;;", body.group(1))
+        if not tests:
+            raise AssertionError("crash_phase_test() names no test")
+        return tests
+
+    @staticmethod
+    def process_scope_tests(ci: str) -> list[str]:
+        suites = re.search(r"SUITES: [^\n]*\|\| '([a-z0-9_ ]+)'", ci)
+        native = re.search(r"\n  process-scope-native:\n(.*?)\n  [a-z0-9-]+:\n", ci, re.S)
+        if suites is None or native is None:
+            raise AssertionError("ci.yml: the process-scope suites or the native job are not found")
+        return sorted(set(suites.group(1).split()) | set(re.findall(r"--test ([a-z0-9_]+)", native.group(1))))
+
+    @staticmethod
+    def files_of_test(tracked: list[str], name: str) -> list[str]:
+        found = [p for p in tracked if re.search(rf"/tests/{re.escape(name)}(\.rs|/main\.rs)$", p)]
+        if not found:
+            raise AssertionError(f"no test file for `{name}`")
+        return found
+
+    def read(self, root: Path, tracked: list[str]):
+        import tomllib
+
+        data = tomllib.loads((root / self.SUBJECTS_FILE).read_text())
+        coverage = classify_mod.load_full_ci(root)
+        features = {name: entry["feature"] for name, entry in data["suite"].items()}
+        self.assertEqual(set(features), set(coverage), "a feature for each full-CI suite")
+        tests = {
+            "crash": self.crash_phase_tests((root / "scripts/gate.sh").read_text()),
+            "process_scope": self.process_scope_tests((root / ".github/workflows/ci.yml").read_text()),
+        }
+        pins: dict[tuple[str, str], dict[str, str]] = {}
+        for pin in data.get("pin", []):
+            pins.setdefault((pin["suite"], pin["file"]), {})[self.normalise(pin["site"])] = pin["reason"]
+        return coverage, features, tests, pins
+
+    def subjects(self, root: Path, tracked: list[str], suite: str, feature: str, tests: list[str]) -> dict[str, str]:
+        """{path: why} for one suite."""
+        out = {}
+        for name in tests:
+            for path in self.files_of_test(tracked, name):
+                out[path] = f"runs as {name}"
+        for path in tracked:
+            if not (path.startswith("crates/") and path.endswith(".rs")):
+                continue
+            support = path.startswith("crates/bin/daemon/tests/common/")
+            if "/tests/" in path and not support:
+                continue
+            if feature in (root / path).read_text():
+                out.setdefault(path, f"names {feature}")
+        return out
+
+    def problems(self, root: Path, tracked: list[str]) -> list[str]:
+        coverage, features, tests, pins = self.read(root, tracked)
+        found = []
+        for suite in sorted(coverage):
+            globs = [classify_mod.glob_regex(g) for g in coverage[suite]["paths"]]
+            if not any(g.match(self.SUBJECTS_FILE) for g in globs):
+                found.append(f"[full_ci.{suite}] does not select {self.SUBJECTS_FILE}")
+            for path, why in sorted(self.subjects(root, tracked, suite, features[suite], tests[suite]).items()):
+                if any(g.match(path) for g in globs):
+                    continue
+                pinned = pins.get((suite, path))
+                if pinned is None:
+                    found.append(f"{path} ({why}) is not selected by [full_ci.{suite}]: add it, or pin its sites")
+                    continue
+                seen = set()
+                for site, kind in self.sites((root / path).read_text(), features[suite]):
+                    if kind == "item":
+                        found.append(f"{path}: a gated item with a body is never pinned; move it to its own selected file: {site}")
+                    elif site not in pinned:
+                        found.append(f"{path}: unpinned {kind} site for [full_ci.{suite}]: {site}")
+                    seen.add(site)
+                for site in pinned:
+                    if site not in seen:
+                        found.append(f"{path}: pinned site is gone (stale pin): {site}")
+        for (suite, path) in pins:
+            if suite not in coverage:
+                found.append(f"{self.SUBJECTS_FILE}: pin for unknown suite {suite}")
+        return found
+
+    def tracked_files(self) -> list[str]:
+        out = subprocess.run(["git", "ls-files", "-z"], cwd=TOP, check=True, capture_output=True).stdout
+        return [p for p in out.decode().split("\0") if p]
+
+    def test_the_selection_covers_every_subject(self):
+        self.assertEqual(self.problems(TOP, self.tracked_files()), [])
+
+    def test_the_crash_and_process_scope_tests_are_read_from_their_scripts(self):
+        _, _, tests, _ = self.read(TOP, self.tracked_files())
+        self.assertIn("handoff_crash_recovery_e2e", tests["crash"])
+        self.assertIn("root_overlay_native", tests["process_scope"])
+
+    def test_reconcile_and_recovery_tests_stay_selected_by_listing(self):
+        tracked = self.tracked_files()
+        coverage, features, tests, _ = self.read(TOP, tracked)
+        for suite in ("crash", "process_scope"):
+            derived = self.subjects(TOP, tracked, suite, features[suite], tests[suite])
+            globs = [classify_mod.glob_regex(g) for g in coverage[suite]["paths"]]
+            for path in ("crates/bin/daemon/src/reconcile.rs", "crates/bin/daemon/src/recovery_tests.rs"):
+                self.assertTrue(any(g.match(path) for g in globs), f"{path} left [full_ci.{suite}]")
+                self.assertNotIn(path, derived, f"{path} is now derived for {suite}: say so in the map")
+
+    def test_without_the_six_process_scope_additions_the_check_fails(self):
+        six = [
+            "crates/bin/daemon/src/uds/server/scoped_child.rs",
+            "crates/daemon/ryeos-api/src/handlers/dedicated_sessions.rs",
+            "crates/daemon/ryeos-api/src/handlers/worker_placements.rs",
+            "crates/engine/ryeos-external-execution/tests/guest_occurrence_owner_native.rs",
+            "crates/kernel/lillux/tests/private_source_owner.rs",
+            "crates/kernel/lillux/tests/root_overlay_native.rs",
+        ]
+        root = self.copy_tree(self.tracked_files())
+        text = (root / self.COVERAGE).read_text()
+        for path in six:
+            self.assertIn(f'    "{path}",\n', text)
+            text = text.replace(f'    "{path}",\n', "", 1)
+        (root / self.COVERAGE).write_text(text)
+        found = self.problems(root, self.tracked_files())
+        for path in six:
+            self.assertTrue(any(line.startswith(path) for line in found), (path, found))
+
+    def copy_tree(self, tracked: list[str]) -> Path:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        for path in tracked:
+            if path.endswith(".rs") or path in (self.COVERAGE, self.SUBJECTS_FILE, "scripts/gate.sh", ".github/workflows/ci.yml"):
+                source = TOP / path
+                if source.is_file() and not source.is_symlink():
+                    target = root / path
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(source.read_bytes())
+        return root
+
+    def planted(self, path: str, edit) -> list[str]:
+        tracked = self.tracked_files()
+        root = self.copy_tree(tracked)
+        target = root / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(edit(target.read_text() if target.exists() else ""))
+        return self.problems(root, sorted(set(tracked) | {path}))
+
+    def test_a_planted_subject_outside_the_selection_fails(self):
+        path = "crates/daemon/ryeos-app/src/planted_cut.rs"
+        found = self.planted(path, lambda _: '#[cfg(feature = "crash-qualification-test-support")]\npub fn cut() {}\n')
+        self.assertTrue(any(line.startswith(path) and "not selected" in line for line in found), found)
+
+    def test_an_unpinned_site_in_a_pinned_file_fails(self):
+        path = "crates/bin/daemon/src/bootstrap.rs"
+        found = self.planted(path, lambda t: t + '\n#[cfg(feature = "crash-qualification-test-support")]\nconst PLANTED: u8 = 0;\n')
+        self.assertTrue(any("unpinned line site" in line and "PLANTED" in line for line in found), found)
+
+    def test_a_same_count_swap_of_a_pinned_site_fails(self):
+        path = "crates/bin/daemon/src/test_support/mod.rs"
+        found = self.planted(path, lambda t: t.replace("pub mod runtime_phase_cut;", "pub mod planted_cut;", 1))
+        self.assertTrue(any("unpinned line site" in line and "planted_cut" in line for line in found), found)
+        self.assertTrue(any("stale pin" in line and "runtime_phase_cut" in line for line in found), found)
+
+    def test_an_inline_module_in_a_pinned_file_is_refused(self):
+        path = "crates/bin/daemon/src/main.rs"
+        found = self.planted(path, lambda t: t + '\n#[cfg(feature = "crash-qualification-test-support")]\nmod planted {\n    pub fn cut() {}\n}\n')
+        self.assertTrue(any("never pinned" in line and "mod planted" in line for line in found), found)
+
+    def test_an_edit_inside_a_pinned_statement_fails(self):
+        path = "crates/bin/daemon/src/uds/server.rs"
+        found = self.planted(path, lambda t: t.replace('if method == "runtime.test_phase_cut" {\n        return true;', 'if method == "runtime.test_phase_cut" {\n        let _planted = 1;\n        return true;', 1))
+        self.assertTrue(any("unpinned statement site" in line and "_planted" in line for line in found), found)
+        self.assertTrue(any("stale pin" in line for line in found), found)
+
+    def test_a_removed_pinned_site_fails_as_stale(self):
+        path = "crates/bin/daemon/src/config.rs"
+        found = self.planted(path, lambda t: t.replace("pub scoped_reserved_attempt_gate: bool,", "", 1))
+        self.assertTrue(any(line.startswith(path) and "stale pin" in line for line in found), found)
+
+    def test_a_fifth_crash_phase_must_be_selected(self):
+        tracked = self.tracked_files()
+        root = self.copy_tree(tracked)
+        gate = (root / "scripts/gate.sh").read_text()
+        gate = gate.replace("        *) return 1 ;;", "        planted) echo planted_crash_e2e ;;\n        *) return 1 ;;", 1)
+        (root / "scripts/gate.sh").write_text(gate)
+        planted = "crates/bin/daemon/tests/planted_crash_e2e.rs"
+        write(root, planted, "// planted\n")
+        found = self.problems(root, sorted(set(tracked) | {planted}))
+        self.assertTrue(any(line.startswith(planted) and "runs as planted_crash_e2e" in line for line in found), found)
 
 
 class NodeHelpers(unittest.TestCase):
