@@ -2945,6 +2945,217 @@ mod tests {
         );
     }
 
+    /// A key whose grant file was issued by a claimed admission token of
+    /// class `class`, with `scopes`.
+    fn member_key(
+        state: &ryeos_app::state::AppState,
+        seed: u8,
+        class: &str,
+        scopes: &[String],
+    ) -> String {
+        let key = SigningKey::from_bytes(&[seed; 32]);
+        let vk = key.verifying_key();
+        let fp = lillux::signature::compute_fingerprint(&vk);
+        let granted_by = retain_claimed_token(
+            state,
+            &format!("token-{seed}"),
+            token_format_version(),
+            None,
+            &format!("membership_class = \"{class}\"\n"),
+        );
+        ryeos_node_runtime::identity::reconcile_authorized_key_toml_scopes(
+            &state.config.authorized_keys_dir,
+            &fp,
+            &base64::engine::general_purpose::STANDARD.encode(vk.as_bytes()),
+            scopes,
+            "test-member",
+            &granted_by,
+            "2026-01-01T00:00:00Z",
+            &ryeos_node_runtime::identity::GrantTerms::for_tests(),
+            &state.identity,
+            ryeos_node_runtime::identity::WildcardPolicy::AllowBootstrap,
+            false,
+            None,
+            false,
+        )
+        .unwrap();
+        fp
+    }
+
+    fn gate_code(
+        result: Result<
+            Option<ryeos_app::membership_judgement::MemberLaunch>,
+            ryeos_app::membership_judgement::MembershipJudgementError,
+        >,
+    ) -> Option<&'static str> {
+        match result {
+            Err(ryeos_app::membership_judgement::MembershipJudgementError::Refused(refusal)) => {
+                Some(refusal.code())
+            }
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn the_launch_gate_admits_a_member_whose_sealed_caps_the_class_still_covers() {
+        let (_tmp, _store_owner, mut state) = crate::test_support::build_test_state();
+        crate::test_support::set_membership_classes(
+            &mut state,
+            &[("guest", &["ryeos.fetch.item.*", "ryeos.read.thread.*"])],
+        );
+        let scopes = [
+            "ryeos.fetch.item.*".to_owned(),
+            "ryeos.read.thread.*".to_owned(),
+        ];
+        let fp = member_key(&state, 41, "guest", &scopes);
+        let launch = ryeos_app::membership_judgement::admit_member_launch(
+            &state,
+            &fp,
+            Some("guest"),
+            &["ryeos.fetch.item.read".to_owned()],
+        )
+        .unwrap()
+        .expect("a member launch");
+        assert_eq!(launch.class, "guest");
+    }
+
+    #[test]
+    fn the_launch_gate_refuses_a_sealed_cap_outside_a_narrowed_ceiling() {
+        // The class keeps one capability and loses the one the launch was
+        // sealed with: having some capability left is not enough.
+        let (_tmp, _store_owner, mut state) = crate::test_support::build_test_state();
+        crate::test_support::set_membership_classes(
+            &mut state,
+            &[("guest", &["ryeos.fetch.item.*"])],
+        );
+        let scopes = [
+            "ryeos.fetch.item.*".to_owned(),
+            "ryeos.read.thread.*".to_owned(),
+        ];
+        let fp = member_key(&state, 42, "guest", &scopes);
+        let refused = ryeos_app::membership_judgement::admit_member_launch(
+            &state,
+            &fp,
+            Some("guest"),
+            &[
+                "ryeos.fetch.item.read".to_owned(),
+                "ryeos.read.thread.get".to_owned(),
+            ],
+        );
+        assert_eq!(
+            gate_code(refused),
+            Some("member_sealed_capability_not_covered")
+        );
+    }
+
+    #[test]
+    fn the_launch_gate_refuses_a_member_whose_grant_is_gone_or_revoked() {
+        let (_tmp, _store_owner, mut state) = crate::test_support::build_test_state();
+        crate::test_support::set_membership_classes(
+            &mut state,
+            &[("guest", &["ryeos.fetch.item.*"])],
+        );
+        let scopes = ["ryeos.fetch.item.*".to_owned()];
+        // Revoked: a node-signed tombstone names the grant's digest.
+        let revoked = member_key(&state, 43, "guest", &scopes);
+        let grant = ryeos_node_runtime::identity::load_verified_authorized_key(
+            &revoked,
+            &state.config.authorized_keys_dir,
+            &state.identity,
+        )
+        .unwrap()
+        .unwrap();
+        ryeos_node_runtime::grant_revocation::write_tombstone(
+            &ryeos_node_runtime::grant_revocation::revocations_dir(
+                &state.config.authorized_keys_dir,
+            ),
+            &revoked,
+            &grant.source_file_hash,
+            "fp:operator",
+            "test",
+            &state.identity,
+        )
+        .unwrap();
+        for sealed in [Some("guest"), None] {
+            assert_eq!(
+                gate_code(ryeos_app::membership_judgement::admit_member_launch(
+                    &state,
+                    &revoked,
+                    sealed,
+                    &[]
+                )),
+                Some("member_grant_not_live"),
+                "{sealed:?}"
+            );
+        }
+        // Gone: a launch sealed for a member whose grant file was removed.
+        let gone = member_key(&state, 44, "guest", &scopes);
+        for entry in std::fs::read_dir(&state.config.authorized_keys_dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.contains(&gone))
+            {
+                std::fs::remove_file(path).unwrap();
+            }
+        }
+        assert_eq!(
+            gate_code(ryeos_app::membership_judgement::admit_member_launch(
+                &state,
+                &gone,
+                Some("guest"),
+                &[]
+            )),
+            Some("member_grant_not_live")
+        );
+    }
+
+    #[test]
+    fn the_launch_gate_refuses_a_launch_capability_on_a_non_enforcing_node() {
+        let (_tmp, _store_owner, mut state) = crate::test_support::build_test_state();
+        crate::test_support::set_membership_classes(
+            &mut state,
+            &[("guest", &["ryeos.fetch.item.*", "ryeos.execute.tool.*"])],
+        );
+        let scopes = [
+            "ryeos.fetch.item.*".to_owned(),
+            "ryeos.execute.tool.*".to_owned(),
+        ];
+        let fp = member_key(&state, 45, "guest", &scopes);
+        assert_eq!(
+            gate_code(ryeos_app::membership_judgement::admit_member_launch(
+                &state,
+                &fp,
+                Some("guest"),
+                &["ryeos.execute.tool.x".to_owned()],
+            )),
+            Some("membership_launch_capability_refused")
+        );
+    }
+
+    #[test]
+    fn the_launch_gate_leaves_a_key_membership_does_not_judge() {
+        let (_tmp, _store_owner, state) = crate::test_support::build_test_state();
+        let key = SigningKey::from_bytes(&[46; 32]);
+        let fp = register_remote_principal_key(&state, &key, "site:peer");
+        assert_eq!(
+            ryeos_app::membership_judgement::admit_member_launch(&state, &fp, None, &[]).unwrap(),
+            None
+        );
+        // A sealed member class can demand the judgement but not stand in for
+        // it: a key whose grant is no longer a member's is refused.
+        assert_eq!(
+            gate_code(ryeos_app::membership_judgement::admit_member_launch(
+                &state,
+                &fp,
+                Some("guest"),
+                &[]
+            )),
+            Some("member_grant_not_live")
+        );
+    }
+
     #[test]
     fn the_test_runtime_does_not_enforce_member_tools() {
         // The daemon test state runs without an enforcing backend, so the
