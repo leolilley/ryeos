@@ -2242,7 +2242,7 @@ pub(crate) async fn dispatch_method(
     crate::execution::launch::admit_member_launch_gate(
         state,
         &ryeos_app::membership_judgement::MemberLaunchInputs::for_launch(
-            &request.acting_principal.to_string(),
+            request.acting_principal,
             handler_context.as_ref(),
             Some(canonical_ref),
             &[],

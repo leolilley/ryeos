@@ -62,12 +62,14 @@ fn outcome(result: Result<Option<MemberLaunch>, MembershipJudgementError>) -> Ou
 
 /// A node with class `guest`, one member key in it holding both read scopes,
 /// another key of the same class, and the grant state applied.
+// Field order is drop order: the state's Store aliases go before the test
+// Store closes, and the Store closes before its directory is removed.
 struct Node {
-    _root: tempfile::TempDir,
-    _store: crate::test_support::TestStateStore,
     state: AppState,
     member: String,
     other_member: String,
+    _store: crate::test_support::TestStateStore,
+    _root: tempfile::TempDir,
 }
 
 fn node(grant: Grant) -> Node {
