@@ -670,9 +670,6 @@ const INTERIM_FREE_TEXT: &[(&str, &str, &str)] = &[
         "/threads/*/follow/cohort/expected",
         "per-chain publication",
     ),
-    ("ui/ryeos-ui/threads/list", "/threads/*/project/name", "m4"),
-    ("ui/ryeos-ui/threads/list", "/threads/*/project/path", "m4"),
-    ("ui/ryeos-ui/threads/list", "/threads/*/requested_by", "m4"),
     (
         "ui/ryeos-ui/timeline/raw",
         "/events/*/payload",
@@ -1178,8 +1175,9 @@ fn the_publication_services_disclose_nothing_to_a_non_operator() {
 // The three-way service table.
 //
 // Every service is operator-only, owner-filtered or node-public, and the class
-// is data in `service_classes.toml`, not a field of the service item. The
-// guard reads the handler's own production text, so a `disclosure: {}` block
+// is a required field of the service item (`class`), as is `issues_authority`.
+// `service_classes.toml` holds only how to find each handler and what it must
+// show; a `class` key there is refused. The guard reads the handler's own production text, so a `disclosure: {}` block
 // alone (which refuses the answer only after the handler has run) never
 // counts as an operator check.
 // ---------------------------------------------------------------------------
@@ -1193,7 +1191,6 @@ const OPERATOR_CHECKS: &[&str] = &[
     "require_local_operator_seat(",
     "operator_caller(",
     "require_operator(",
-    "require_operator_call(",
 ];
 
 /// The only services allowed a public (keyless) tier. Each answers a caller
@@ -1212,9 +1209,9 @@ const HANDLER_DIRS: &[&str] = &[
     "crates/daemon/ryeos-ui/src/handlers",
 ];
 
-/// The keys an entry of `service_classes.toml` may carry.
+/// The keys an entry of `service_classes.toml` may carry. The class is not one
+/// of them: it is authored on the service item.
 const ENTRY_KEYS: &[&str] = &[
-    "class",
     "handler_fns",
     "gate_in",
     "filter",
@@ -2212,6 +2209,18 @@ fn inline_closure(registration: &str) -> bool {
     !delegates
 }
 
+/// Each service's class as its item declares it.
+fn declared_classes() -> BTreeMap<String, String> {
+    services()
+        .into_iter()
+        .filter_map(|(name, body)| {
+            body.get("class")
+                .and_then(Value::as_str)
+                .map(|class| (name, class.to_owned()))
+        })
+        .collect()
+}
+
 fn strings_of(entry: &toml::Value, key: &str) -> Vec<String> {
     entry
         .get(key)
@@ -2226,12 +2235,194 @@ fn strings_of(entry: &toml::Value, key: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// Functions and methods that write authority. A service whose handler chain
+/// reaches any of them must declare `issues_authority: true`. This is the only
+/// place the list is named.
+///
+/// An entry is a bare name, or `qualifier::name` where the name is not unique
+/// in the workspace. `a|b::name` accepts either module spelling (a module and
+/// the alias a handler imports it as). A qualified entry counts a path call
+/// whose last segment is one of the qualifiers; a method call counts only when
+/// the qualifier is a type (capitalised) that the text names, directly or
+/// through one of `TYPE_WITNESSES`. A path call under any other module does
+/// not count.
+const AUTHORITY_WRITES: &[&str] = &[
+    // Authorized-key grants: issue.
+    "create_authorized_key_toml",
+    "create_authorized_key_toml_for_subject",
+    "write_authorized_key_toml",
+    "write_authorized_remote_node_key_toml",
+    "run_authorize_client_with_authority",
+    // Authorized-key grants: extend.
+    "renew_authorized_key_toml",
+    // Authorized-key grants: revoke.
+    "revoke_authorized_key",
+    "revoke_authorized_key_cascade",
+    // The same three asked of another node through the remote client.
+    "RemoteClient::authorize_key",
+    "RemoteClient::revoke_key",
+    // Principal-pin and trust-record writes.
+    "write_remote_pin",
+    "config::pin_remote",
+    "write_registry_pin",
+    "apply_registry_pin",
+    "apply_registry_unpin",
+    "remove_registry_pin",
+    "write_key_link",
+    // Delegations: write and revoke.
+    "remote_delegation|delegation_lib::store_delegation",
+    "remote_delegation|delegation_lib::write_tombstone",
+    "RemoteClient::revoke_delegation",
+    // Standing-authority re-arm: re-pins a schedule to the owner's current
+    // grant generation.
+    "rewrite_schedule_authority",
+    // Node-policy apply.
+    "publish_policy_update",
+    "apply_pending_offline_operations",
+    "offline_operation::apply_with_options",
+    "offline_operation::apply_local",
+    // Enrolment: minting an admission token and claiming one.
+    "mint_admission_token_with_policy",
+    "RemoteClient::admission_claim",
+    // Endorsement.
+    "record_endorsement",
+    "revoke_endorsement",
+];
+
+/// Names that stand for a type in handler text without the type being spelled:
+/// the helpers that hand back a `RemoteClient`.
+const TYPE_WITNESSES: &[(&str, &[&str])] =
+    &[("RemoteClient", &["named_remote_client", "delegated_client"])];
+
+/// The identifier segment that ends `head`, if any.
+fn trailing_identifier(head: &str) -> &str {
+    let head = head.trim_end();
+    let start = head
+        .rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .map_or(0, |at| at + 1);
+    &head[start..]
+}
+
+/// Whether `text` names `identifier` as a whole word.
+fn names_identifier(text: &str, identifier: &str) -> bool {
+    let bytes = text.as_bytes();
+    let mut from = 0;
+    while let Some(found) = text[from..].find(identifier) {
+        let at = from + found;
+        let end = at + identifier.len();
+        from = at + 1;
+        if (at == 0 || !identifier_byte(bytes[at - 1]))
+            && (end >= bytes.len() || !identifier_byte(bytes[end]))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether `text` (code with comments and literals blanked) makes the call an
+/// `AUTHORITY_WRITES` entry names, by the matching rule documented there.
+fn names_call(text: &str, entry: &str) -> bool {
+    let (qualifiers, name) = match entry.rsplit_once("::") {
+        Some((qualifiers, name)) => (qualifiers.split('|').collect::<Vec<_>>(), name),
+        None => (Vec::new(), entry),
+    };
+    let bytes = text.as_bytes();
+    let mut from = 0;
+    while let Some(found) = text[from..].find(name) {
+        let at = from + found;
+        let end = at + name.len();
+        from = at + 1;
+        if at > 0 && identifier_byte(bytes[at - 1]) {
+            continue;
+        }
+        if end < bytes.len() && identifier_byte(bytes[end]) {
+            continue;
+        }
+        let after = text[end..].trim_start();
+        if !(after.starts_with('(') || after.starts_with("::<")) {
+            continue;
+        }
+        if qualifiers.is_empty() {
+            return true;
+        }
+        let before = text[..at].trim_end();
+        if before.ends_with('.') {
+            let named = qualifiers.iter().any(|qualifier| {
+                qualifier.starts_with(|c: char| c.is_ascii_uppercase())
+                    && (names_identifier(text, qualifier)
+                        || TYPE_WITNESSES
+                            .iter()
+                            .filter(|(witnessed, _)| witnessed == qualifier)
+                            .flat_map(|(_, witnesses)| witnesses.iter())
+                            .any(|witness| names_identifier(text, witness)))
+            });
+            if named {
+                return true;
+            }
+        } else if let Some(path) = before.strip_suffix("::") {
+            if qualifiers.contains(&trailing_identifier(path)) {
+                return true;
+            }
+        } else {
+            // A call imported by name: the module is not in the text.
+            return true;
+        }
+    }
+    false
+}
+
+fn authority_writes_reached(handler_text: &str) -> Vec<&'static str> {
+    AUTHORITY_WRITES
+        .iter()
+        .copied()
+        .filter(|entry| names_call(handler_text, entry))
+        .collect()
+}
+
+/// What a handler chain says about `issues_authority`.
+#[derive(Debug, PartialEq, Eq)]
+enum AuthorityVerdict {
+    Holds,
+    /// Declared `false` but the chain reaches these writes.
+    DeclaredFalseButReaches(Vec<&'static str>),
+    /// Declared `true` and the chain reaches no listed write: allowed, listed.
+    DeclaredTrueReachingNone,
+}
+
+fn authority_verdict(declared: bool, handler_text: &str) -> AuthorityVerdict {
+    let reached = authority_writes_reached(handler_text);
+    match (declared, reached.is_empty()) {
+        (false, false) => AuthorityVerdict::DeclaredFalseButReaches(reached),
+        (true, true) => AuthorityVerdict::DeclaredTrueReachingNone,
+        _ => AuthorityVerdict::Holds,
+    }
+}
+
+/// What is wrong with one `service_classes.toml` entry on its own.
+fn entry_problems(name: &str, entry: &toml::Value) -> Vec<String> {
+    let mut problems = Vec::new();
+    for key in entry.as_table().map(|t| t.keys()).into_iter().flatten() {
+        if key == "class" {
+            problems.push(format!(
+                "{name}: `class` is authored on the service item, not in this table"
+            ));
+        } else if !ENTRY_KEYS.contains(&key.as_str()) {
+            problems.push(format!("{name}: unknown key `{key}`"));
+        }
+    }
+    problems
+}
+
 /// What the table says that does not hold: structural errors (a malformed
 /// entry or a chain that does not link, never a gap) and failed checks, each
 /// as (service, check).
 struct TableOutcome {
     structure: Vec<String>,
     failures: BTreeSet<(String, String)>,
+    /// Services declared `issues_authority: true` whose handler chain reaches
+    /// no listed write. Allowed; reported.
+    authority_declared_unreached: Vec<String>,
 }
 
 fn evaluate_table() -> TableOutcome {
@@ -2246,6 +2437,7 @@ fn evaluate_table() -> TableOutcome {
         .expect("service_classes.toml has a `services` table");
     let mut structure = Vec::new();
     let mut failures = BTreeSet::new();
+    let mut authority_declared_unreached = Vec::new();
     let sources = handler_sources();
     let handler_code: BTreeMap<String, String> = sources
         .iter()
@@ -2259,18 +2451,19 @@ fn evaluate_table() -> TableOutcome {
             structure.push(format!("{name}: no entry in service_classes.toml"));
             continue;
         };
-        let class = entry
-            .get("class")
-            .and_then(toml::Value::as_str)
-            .unwrap_or("");
-        for key in entry.as_table().map(|t| t.keys()).into_iter().flatten() {
-            if !ENTRY_KEYS.contains(&key.as_str()) {
-                structure.push(format!("{name}: unknown key `{key}`"));
-            }
-        }
+        let class = body.get("class").and_then(Value::as_str).unwrap_or("");
+        structure.extend(entry_problems(&name, entry));
         if !matches!(class, "operator_only" | "owner_filtered" | "node_public") {
-            structure.push(format!("{name}: class `{class}` is not one of the three"));
+            structure.push(format!(
+                "{name}: the service item's class `{class}` is not one of the three"
+            ));
             continue;
+        }
+        let issues_authority = body.get("issues_authority").and_then(Value::as_bool);
+        if issues_authority.is_none() {
+            structure.push(format!(
+                "{name}: the service item declares no boolean `issues_authority`"
+            ));
         }
         let mut fail = |check: String| {
             failures.insert((name.clone(), check));
@@ -2411,6 +2604,20 @@ fn evaluate_table() -> TableOutcome {
             .map(|(_, item)| item.as_str())
             .collect::<Vec<_>>()
             .join("\n");
+        if let Some(declared) = issues_authority {
+            match authority_verdict(declared, &handler_text) {
+                AuthorityVerdict::Holds => {}
+                AuthorityVerdict::DeclaredFalseButReaches(reached) => {
+                    fail(format!(
+                        "issues_authority_false_but_reaches:{}",
+                        reached.join(",")
+                    ));
+                }
+                AuthorityVerdict::DeclaredTrueReachingNone => {
+                    authority_declared_unreached.push(name.clone());
+                }
+            }
+        }
 
         match class {
             "operator_only" => {
@@ -2461,6 +2668,7 @@ fn evaluate_table() -> TableOutcome {
     TableOutcome {
         structure,
         failures,
+        authority_declared_unreached,
     }
 }
 
@@ -2497,6 +2705,11 @@ fn the_three_way_table_holds_except_the_dated_gaps() {
         "service_classes.toml is malformed or does not link to the handlers: {:#?}",
         outcome.structure
     );
+    for name in &outcome.authority_declared_unreached {
+        println!(
+            "{name}: issues_authority is true but its handler chain reaches no listed authority write"
+        );
+    }
     let mut listed: BTreeSet<(String, String)> = BTreeSet::new();
     for (service, check, why, fixed_by, date) in EXPECTED_GAPS {
         assert!(
@@ -2607,6 +2820,188 @@ fn the_table_scan_helpers_read_code_not_prose() {
 }
 
 #[test]
+fn every_service_item_declares_a_known_class_and_a_boolean_issues_authority() {
+    for (name, body) in services() {
+        let class = body.get("class").and_then(Value::as_str);
+        assert!(
+            matches!(
+                class,
+                Some("operator_only" | "owner_filtered" | "node_public")
+            ),
+            "{name}: class {class:?} is not one of the three"
+        );
+        assert!(
+            body.get("issues_authority")
+                .and_then(Value::as_bool)
+                .is_some(),
+            "{name}: issues_authority must be a boolean"
+        );
+    }
+}
+
+/// Whether a service has no daemon handler.
+fn is_handlerless(body: &Value) -> bool {
+    matches!(
+        body.get("availability").and_then(Value::as_str),
+        Some("local" | "stopped_node")
+    )
+}
+
+/// Handlerless services that are not declared `operator_only`.
+fn handlerless_not_operator_only(items: &[(String, Value)]) -> Vec<String> {
+    items
+        .iter()
+        .filter(|(_, body)| {
+            is_handlerless(body)
+                && body.get("class").and_then(Value::as_str) != Some("operator_only")
+        })
+        .map(|(name, _)| name.clone())
+        .collect()
+}
+
+#[test]
+fn every_handlerless_service_is_operator_only() {
+    let offenders = handlerless_not_operator_only(&services());
+    assert!(
+        offenders.is_empty(),
+        "services with no daemon handler must be operator_only: {offenders:?}"
+    );
+}
+
+#[test]
+fn a_planted_handlerless_service_that_is_not_operator_only_is_caught() {
+    let planted = vec![
+        (
+            "planted/local".to_owned(),
+            serde_json::json!({"availability": "local", "class": "owner_filtered"}),
+        ),
+        (
+            "planted/stopped".to_owned(),
+            serde_json::json!({"availability": "stopped_node"}),
+        ),
+        (
+            "planted/ok".to_owned(),
+            serde_json::json!({"availability": "local", "class": "operator_only"}),
+        ),
+        (
+            "planted/served".to_owned(),
+            serde_json::json!({"class": "owner_filtered"}),
+        ),
+    ];
+    assert_eq!(
+        handlerless_not_operator_only(&planted),
+        vec!["planted/local".to_owned(), "planted/stopped".to_owned()]
+    );
+}
+
+#[test]
+fn a_class_key_left_in_the_fixture_is_refused() {
+    let planted: toml::Value = "class = \"operator_only\"\nhandler_fns = [\"handle\"]\n"
+        .parse()
+        .expect("planted entry parses");
+    let problems = entry_problems("planted/service", &planted);
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(problems[0].contains("`class`"), "{problems:?}");
+    let clean: toml::Value = "handler_fns = [\"handle\"]\n".parse().expect("parses");
+    assert!(entry_problems("planted/service", &clean).is_empty());
+}
+
+#[test]
+fn a_handler_reaching_an_authority_write_must_declare_issues_authority() {
+    let grant = code_only("async fn handle() { let _ = create_authorized_key_toml(&dir, &key); }");
+    assert_eq!(
+        authority_verdict(false, &grant),
+        AuthorityVerdict::DeclaredFalseButReaches(vec!["create_authorized_key_toml"])
+    );
+    assert_eq!(authority_verdict(true, &grant), AuthorityVerdict::Holds);
+
+    let through_a_method = code_only(
+        "async fn handle() { let client = named_remote_client(); client.revoke_key(&fp).await?; }",
+    );
+    assert_eq!(
+        authority_verdict(false, &through_a_method),
+        AuthorityVerdict::DeclaredFalseButReaches(vec!["RemoteClient::revoke_key"])
+    );
+
+    // The same method name on a client the text never ties to RemoteClient, and
+    // a same-named function in an unrelated module, are not the listed writes.
+    let unrelated_method = code_only("async fn handle() { other.revoke_key(&fp); }");
+    assert_eq!(
+        authority_verdict(false, &unrelated_method),
+        AuthorityVerdict::Holds
+    );
+    let unrelated_module =
+        code_only("fn handle() { grant_revocation::write_tombstone(&d); config::pin_remote(1); }");
+    assert_eq!(
+        authority_verdict(false, &unrelated_module),
+        AuthorityVerdict::DeclaredFalseButReaches(vec!["config::pin_remote"])
+    );
+    let wrong_module = code_only("fn handle() { grant_revocation::write_tombstone(&d); }");
+    assert_eq!(
+        authority_verdict(false, &wrong_module),
+        AuthorityVerdict::Holds
+    );
+    let delegation = code_only("fn handle() { delegation_lib::write_tombstone(&d); }");
+    assert!(matches!(
+        authority_verdict(false, &delegation),
+        AuthorityVerdict::DeclaredFalseButReaches(_)
+    ));
+
+    let endorsement = code_only("fn go() { revoke_endorsement(&a, &b); }");
+    assert!(matches!(
+        authority_verdict(false, &endorsement),
+        AuthorityVerdict::DeclaredFalseButReaches(_)
+    ));
+
+    let read_only = code_only("async fn handle() { list_authorized_keys(&dir); }");
+    assert_eq!(
+        authority_verdict(false, &read_only),
+        AuthorityVerdict::Holds
+    );
+    assert_eq!(
+        authority_verdict(true, &read_only),
+        AuthorityVerdict::DeclaredTrueReachingNone
+    );
+
+    // A name in a comment, a string or a longer identifier is not a call.
+    let prose = code_only(
+        "// create_authorized_key_toml(x)\nfn a() { let s = \"write_remote_pin(\"; my_apply_local(1); }",
+    );
+    assert_eq!(authority_verdict(false, &prose), AuthorityVerdict::Holds);
+}
+
+#[test]
+fn every_listed_authority_write_names_a_function_in_the_source() {
+    fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                rust_files(&path, out);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                out.push(path);
+            }
+        }
+    }
+    let mut files = Vec::new();
+    rust_files(&repo().join("crates"), &mut files);
+    let text: String = files
+        .iter()
+        .filter_map(|file| std::fs::read_to_string(file).ok())
+        .collect::<Vec<_>>()
+        .join("\n");
+    for entry in AUTHORITY_WRITES {
+        let name = entry.rsplit_once("::").map_or(*entry, |(_, name)| name);
+        assert!(
+            text.contains(&format!("fn {name}")),
+            "AUTHORITY_WRITES names `{entry}`, which no source file defines"
+        );
+    }
+}
+
+#[test]
 fn the_weaker_owner_proofs_are_exactly_the_listed_services() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/service_classes.toml");
     let text = std::fs::read_to_string(&path).unwrap();
@@ -2615,9 +3010,10 @@ fn the_weaker_owner_proofs_are_exactly_the_listed_services() {
         .get("services")
         .and_then(toml::Value::as_table)
         .expect("a `services` table");
+    let classes = declared_classes();
     let mut weaker = BTreeSet::new();
     for (name, entry) in entries {
-        let class = entry.get("class").and_then(toml::Value::as_str);
+        let class = classes.get(name).map(String::as_str);
         let filters = strings_of(entry, "filter");
         if class == Some("owner_filtered")
             && !filters.is_empty()
@@ -2629,10 +3025,7 @@ fn the_weaker_owner_proofs_are_exactly_the_listed_services() {
         }
     }
     for name in WEAKER_OWNER_PROOF {
-        let class = entries
-            .get(*name)
-            .and_then(|entry| entry.get("class"))
-            .and_then(toml::Value::as_str);
+        let class = classes.get(*name).map(String::as_str);
         assert_eq!(
             class,
             Some("owner_filtered"),

@@ -1,9 +1,11 @@
-# ryeos:signed:2026-11-24T13:50:08Z:ac9f272537f6e130cdcfbaa49cc0d25dc8aabc42cf75a8589f61ea03031f4e14:/gs6Zpd5ep5PiPbMl46MN3Z5oDI/9LyJNPUGLa0kZcf+n2YYCXi/0TJOsWNj1OyuPTAxDyvpMZbpBvzFhUp9Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:13Z:ec5f2f06a7a731dd302b89e816392c356d45993803f180ae5910dd89cd4da078:op53cL+NvSnDSWBoRyhCeB30GDq/MypAuulNKSywJmdzcjzacwE823TiVsnQoPYzemy6ub+ZuLGj6hJTsautDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: launch
 version: "1.0.0"
 description: Consumes a launch token, establishes a browser session, sets a session cookie.
 endpoint: ui.launch
+class: node_public
+issues_authority: false
 availability: both
 disclosure:
   principal:
