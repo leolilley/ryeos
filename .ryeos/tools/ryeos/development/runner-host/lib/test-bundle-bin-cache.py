@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-02T09:52:12Z:1ff9a53871e864ce5bbb838b10e9674dad3048cfdc7e369c3e3c737a74cea45e:d9NZbywTq+IpB+f2K1VgycmAuNMqzDnoAY8osZ8weW89Mg/575OhHvKl1TwuP0DkK+2kIqXU+4XxBYI1idPjDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-02T09:53:48Z:7ac310b31818be5cc9aba63b66895a02edbaebb9c310f0eb3a48270462f74aaf:dWQ3dAzv8Zfiy9vhMgCBiZmb9dhKRmGtp0v80bf/wi8HZPNlE9F8ZOwuNtGrR53wQlY2ZWms02jbPqMEhYlCCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI runner helper test in the development bundle; lib/ is
 # excluded from Tool resolution, so this is signed source, not an admitted
 # Tool. It grants no RyeOS authority.
@@ -154,6 +154,17 @@ class EntryVerification(unittest.TestCase):
                 record.write("libfoo-dev\n")
             after = bbc.base_context("development", "test", "x86_64-unknown-linux-gnu", environ)
             self.assertNotEqual(before["link_packages"], after["link_packages"], "a package one job installs and another does not refuses")
+            self.assertTrue((Path(tmp) / f"{bbc.APT_RECORD}.taken").exists(), "taking the context marks the record read")
+
+    def test_an_install_after_the_context_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            record = Path(tmp) / bbc.APT_RECORD
+            bbc.base_context("development", "test", "x86_64-unknown-linux-gnu", {"RUNNER_TEMP": tmp})
+            env = dict(os.environ, APT_INSTALL_RECORD=str(record), APT_INSTALL_UPDATE="true", APT_INSTALL_APT_GET="true", APT_INSTALL_SUDO="")
+            result = subprocess.run([str(HERE / "apt-install.sh"), "libfoo-dev"], env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 3, result.stderr)
+            self.assertIn("already read this job's package record", result.stderr)
+            self.assertFalse(record.exists())
 
     def test_changed_build_time_environment_is_refused(self):
         with self.assertRaisesRegex(bbc.Refused, "input env RYEOS_FIXTURE_VAR changed"):

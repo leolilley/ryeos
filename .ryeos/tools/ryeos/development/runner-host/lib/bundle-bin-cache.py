@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-02T09:52:12Z:c421e5252fe6a5efe422f47e3a26f45bed8e4b60566b7b6e575841c96fcfd921:zUsbf1LJQPNS4LwWgVhqh1Uyl07bt08r179Zxez0FIqt/8pyzjnz0LgEb9roSC9kOsB3oc2XHJTiEm9+kl66Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-02T09:53:48Z:a1bd8808500ad233227e8169e1e1c03cf48a11352dbd7538e80ca0558c4ceffb:7gFDFiIvSjDVrN+lDDdMTQkYpJr9cnzxbHMwmOidZScwMXoKIMl5M1+KKEDukkw9uI8NwpYkFNJ13U1QuiNzCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI runner helper in the development bundle; lib/ is
 # excluded from Tool resolution, so this is signed source, not an admitted
 # Tool. It grants no RyeOS authority.
@@ -311,8 +311,12 @@ def installed_packages(environ: dict[str, str]) -> list[str]:
     temp = environ.get("RUNNER_TEMP", "")
     if not temp:
         return []
+    record = Path(temp) / APT_RECORD
+    # Mark the record read: apt-install.sh refuses any later install in this
+    # job, which would otherwise leave the recorded key short.
+    (Path(temp) / f"{APT_RECORD}.taken").touch()
     try:
-        lines = (Path(temp) / APT_RECORD).read_text().split()
+        lines = record.read_text().split()
     except FileNotFoundError:
         return []
     return sorted(set(lines))

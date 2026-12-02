@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-02T09:52:12Z:3dd2e87dbdb23245bfc00a181761af9b5eabfd82113c0090ed8b217b84b38d1c:mAbXpPu1wmPGKqEoLDJaXHcB+7PymuhUbn5VUenwFyPWUvmm58gsu/2vRtolgInCFZSAi05e+jW2hswolyPfCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-02T09:53:48Z:efead41fb2cf4d8f6997be49651cdc9b62a6a071165d239aaf7d264a02c12bd3:ViO/Tw5JZcfmkbhRAU6mhZtgwTxm5Sl6UjcmO37jxzrlMvfjxrTnQq1veiNwWystAHINz28XUnt3eEeDj1srDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI runner helper in the development bundle; lib/ is
 # excluded from Tool resolution, so this is signed source, not an admitted
 # Tool. It grants no RyeOS authority.
@@ -54,6 +54,11 @@ check "a failed install records nothing" "[[ ! -e $work/record ]]"
 
 "$here/apt-install.sh" >/dev/null 2>&1 && status=0 || status=$?
 check "no packages: usage, exit 2" "[[ $status == 2 ]]"
+
+: > "$work/record.taken"
+run 0 && status=0 || status=$?
+check "an install after the cache read the record: refused, exit 3" "[[ $status == 3 ]]"
+check "an install after the cache read the record: apt-get never runs" "[[ ! -s $work/log ]]"
 
 if [[ "$fails" -ne 0 ]]; then echo "apt-install self-test: $fails failure(s)"; exit 1; fi
 echo "apt-install self-test passed"

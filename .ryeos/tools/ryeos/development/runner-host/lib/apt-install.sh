@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-02T09:52:12Z:0098ed079d5997938cce74c259ff997a26c5e31fa9ea119240cbfedace24ad92:eTUTks2LF+/qLdWKuehU5tZWniQHP+8Yrm0rqmBbn+F6ksbN7Gl9TOaRpfIVfuhgOHIF8rjtYqTAQsuFdFhJBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-02T09:53:48Z:0a31bddcfea2ba2e45642f0b9f736ff443732c16d6b7b1e4ec056c0b8e7555d9:zFzPpuQJMuX8v2zZbMOob9Zx96YK6Bu0JIKbbXA/YcT89j64295X6Pj1hG4liEiDyn9KtPxk5fgAlGxqRNwHCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI runner helper in the development bundle; lib/ is
 # excluded from Tool resolution, so this is signed source, not an admitted
 # Tool. It grants no RyeOS authority.
@@ -16,6 +16,8 @@
 # $APT_INSTALL_RECORD (default $RUNNER_TEMP/apt-install-packages on a runner):
 # bundle-bin-cache.py reads that record to name the versions of the system
 # packages a build in this job could link, so the two never keep separate lists.
+# Once the cache has read the record it leaves "<record>.taken"; an install
+# after that would make the recorded key short, so it is refused (exit 3).
 #
 # Overrides, used only by test-apt-install.sh:
 #   APT_INSTALL_UPDATE         the refresh command, default apt-update.sh beside this file
@@ -27,6 +29,10 @@ set -euo pipefail
 record=${APT_INSTALL_RECORD:-${RUNNER_TEMP:+$RUNNER_TEMP/apt-install-packages}}
 
 [[ $# -gt 0 ]] || { echo "usage: apt-install.sh PACKAGE..." >&2; exit 2; }
+if [[ -n "$record" && -e "$record.taken" ]]; then
+    echo "apt-install.sh: refused: the bundle binary cache already read this job's package record; install before the cache step" >&2
+    exit 3
+fi
 here="$(cd "$(dirname "$0")" && pwd)"
 update=${APT_INSTALL_UPDATE:-$here/apt-update.sh}
 apt_get=${APT_INSTALL_APT_GET:-apt-get}
