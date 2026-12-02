@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-24T20:26:05Z:8b1cdfb5b67c73bb68950b1f0f7f84a67a8db5c6581260eab444a17cf3f07de3:hM0Fgl+/N/QYHKvpG+qDnU81IwhgP/dYGfIVo3K0hc8+W/uxqCKHsIPgp+y/26yLaFAKxGXxH0ZGQCjlmRI2Ag==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:10Z:1ba9945625bcc3630feb6f330290ccb54de6bda887ffebc9b331b00501d7dd2f:fKrvTf86mqPUTjY6JvZwz/QTicb7BOtC0/syY9Lvvsvgsz8tHLhwYRF+/6HD+o+QIzM8AxOlngp/PyPp0FhWAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: bundle.verify
+class: operator_only
+issues_authority: false
 availability: both
 state_access: read_only_existing
 record_thread: false

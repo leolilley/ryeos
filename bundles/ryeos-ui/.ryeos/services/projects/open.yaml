@@ -1,10 +1,12 @@
-# ryeos:signed:2026-11-25T12:26:26Z:da62c0d9bc1fdbaa26a10bac225336dd87235025f5ed999e73673e22484a708b:ux8CAQ/N4OsLVIo0ugE29zoaM+dMdHDvHvGk8VXnSg6KB05p8eS6G8Rur/cdacNMBPUP6qVLnkCwHIEJxJFbCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:13Z:b05419e7f5c29a42a17b4b841c6c514f8695b51bfacd392145e3ae934b938078:Jm3adKWnp0TrtZmsQ44ztVZC1y2epd0IEVDsBas4bRFwSTfCEVhZg8a7dLwECGxRG5C8QGh9/GbjAezUVnbEAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 required_caps: ["ryeos.execute.service.projects/open"]
 name: projects/open
 version: "1.0.0"
 description: Open an explicitly selected Surface for a registered project in the current presentation.
 endpoint: projects.open
+class: owner_filtered
+issues_authority: false
 availability: daemon_only
 record_thread: false
 ui_dispatch: session_local

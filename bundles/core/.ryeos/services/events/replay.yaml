@@ -1,8 +1,10 @@
-# ryeos:signed:2026-11-24T11:27:27Z:4a023f3688065751f31104c695d5d9ee0c24939b7a73d76f344087f30b270881:IUeotQIB3OTCwJerU971H/oR76FRu+cutMJwnxih1gS2jOhLDPkeB6ABYcXEV1oVrEybM+V86bEClfJiBBQmCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:10Z:8f1f7ef1ec95c7e273a256c33e2eb977b7938cec07e667cae93a15d6b3edab56:Geykj7+wlmho7SUmxGVxB/HkRYOVXD+hBI4/8Ai1/WGcHn0y5GT75zxtyfYBtUzKnoNRSjVr4DV3Hy0V1KZCBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "events"
 name: "replay"
 kind: service
 endpoint: events.replay
+class: owner_filtered
+issues_authority: false
 record_thread: false
 required_caps: []
 schema:

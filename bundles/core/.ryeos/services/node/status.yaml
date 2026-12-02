@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-24T11:27:27Z:13c0ca0de8a6c81d84b9dc59f4f76d79fdfbb497e2ecd99430f1f33bd65ae238:peVd2ICCyceg16lsL5+zmoZG2K5SzXb0G3UJKlHtUZbnAhCV3fxmpRuBz/GiucEviV1ou+19wv8l+eEg0EN5CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:11Z:603c8dfeaa8cd9d86f3a1d885db547ab6302eb76a2970660e5a5e01b10177132:IksMC+sJ9HXp4Wx2zq/xbrwSrq5rUUdKd0W1w+iQt1XfkvoSSvoERXtnE3dBwqJAJLad/oy1SLgPXf9hrH3vAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: node.status
+class: node_public
+issues_authority: false
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false

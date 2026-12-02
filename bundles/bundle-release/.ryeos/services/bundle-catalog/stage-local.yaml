@@ -1,9 +1,11 @@
-# ryeos:signed:2026-11-24T20:26:04Z:08f6062296254e5e337bfcf853d2eed93fed4ab0dbf78914eb70161ad43112bc:vun9rSwKuR3ydOSYlyPbyb5vFxU5LPI2pN/vEnR2N1y2GtkSAcLmwoPqgdhsbHVs9SU5NfHc3sDULYCI3v0vAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:10Z:b8157ffa0066ceec9f05a35dd7d3582129e651930e4fd416a96246860fa56efe:GxYpV0aYD38cD0xScA5vPTpsl1j2r/IPCMEWOtZxXqQp53wXjVYj26896GB8q2H8BDeDRCRGB0TP3S3FYskgDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: stage-local
 version: "1.0.0"
 description: Optional combined-node optimization that protects a complete publisher-authored catalog closure already present in a deliberately shared local CAS.
 endpoint: bundle-catalog.stage-local
+class: owner_filtered
+issues_authority: false
 availability: daemon_only
 required_caps: ["ryeos.execute.service.bundle-catalog/stage-local"]
 schema:
