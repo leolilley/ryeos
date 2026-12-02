@@ -3906,3 +3906,201 @@ async fn every_publisher_bearer_route_refuses_a_missing_or_wrong_bearer() {
         );
     }
 }
+
+/// The words that create or serve a listener outside an axum router: a TCP,
+/// Unix or UDP bind, the Lillux owner-private helpers that bind for the daemon,
+/// the adoption of a bound std listener, and `axum::serve`.
+const LISTENER_TOKENS: &[&str] = &[
+    "TcpListener::bind(",
+    "UnixListener::bind(",
+    "UdpSocket::bind(",
+    "VsockListener",
+    "OwnerPrivateLocalDuplexListener::bind(",
+    "bind_owner_private_unix_listener(",
+    "UnixListener::from_std(",
+    "TcpListener::from_std(",
+    "http1::Builder",
+    "serve_connection(",
+    "axum::serve",
+];
+
+/// Every place production code binds or serves a listener: (file, call, how
+/// many times, who may connect, why it exists). A second site, a new call or
+/// a file that is not listed fails the guard until a Review ruling admits it.
+const LISTENER_SITES: &[(&str, &str, usize, &str, &str)] = &[
+    (
+        "crates/bin/daemon/src/main.rs",
+        "TcpListener::bind(",
+        1,
+        "whoever can reach the configured bind address; the outer router answers the two lifecycle routes without a key and hands every other path to the application dispatcher, where each bundle route carries its own `auth`",
+        "the node's HTTP listener",
+    ),
+    (
+        "crates/bin/daemon/src/main.rs",
+        "axum::serve",
+        1,
+        "the same TCP listener as above; this is the import that serves it, so a second serve call in the file is a second count",
+        "serves the node's HTTP listener",
+    ),
+    (
+        "crates/bin/daemon/src/main.rs",
+        "bind_owner_private_unix_listener(",
+        1,
+        "the node's owner only: the socket inode is created owner-only, then every connection is judged by peer credentials and bearer; the callback-only socket admits `runtime.*` methods alone",
+        "the helper that binds both the control and the callback sockets",
+    ),
+    (
+        "crates/bin/daemon/src/main.rs",
+        "UnixListener::from_std(",
+        1,
+        "binds nothing: it adopts a listener the owner-private helper already bound",
+        "hands the two Unix listeners to the async runtime",
+    ),
+    (
+        "crates/bin/daemon/src/bin/ryeos-bundle-publisher.rs",
+        "TcpListener::bind(",
+        1,
+        "whoever can reach the configured bind address; every route needs the publisher bearer, by one layer over the whole router, and the base URL is required to be loopback",
+        "the external publisher's own server",
+    ),
+    (
+        "crates/bin/daemon/src/bin/ryeos-bundle-publisher.rs",
+        "axum::serve",
+        1,
+        "the publisher listener above, serving only the publisher router",
+        "serves the publisher's own listener",
+    ),
+    (
+        "crates/bin/cli/src/lifecycle_commands.rs",
+        "TcpListener::bind(",
+        1,
+        "nobody: the doctor binds the configured address to see whether it is free and drops the listener at once; it never accepts",
+        "the doctor's port probe",
+    ),
+    (
+        "crates/bin/cli/src/lifecycle_commands.rs",
+        "UnixListener::bind(",
+        2,
+        "nobody: the doctor binds the control and callback socket paths to see whether they are free and drops the listener at once; it never accepts",
+        "the doctor's socket probes",
+    ),
+    (
+        "crates/kernel/lillux/src/local_ipc.rs",
+        "UnixListener::bind(",
+        2,
+        "the process's owner only: one bind is under a narrowed creation mask so the inode is owner-only from creation; the other creates a fresh randomly named socket inside a caller-held owner-only directory and refuses to replace an entry",
+        "Lillux's two Unix bind mechanics, the only places the daemon binds a Unix socket",
+    ),
+    (
+        "crates/kernel/lillux/src/local_ipc.rs",
+        "bind_owner_private_unix_listener(",
+        1,
+        "the definition of the owner-private bind used for the daemon's control and callback sockets",
+        "the helper itself",
+    ),
+    (
+        "crates/daemon/ryeos-app/src/external_connector.rs",
+        "OwnerPrivateLocalDuplexListener::bind(",
+        1,
+        "one external connector process: a socket with a random name in a fresh owner-only directory, and a connection is admitted only after the peer's kernel-authenticated identity matches the launched process or its group",
+        "the broker socket of an external connector launch",
+    ),
+    (
+        "crates/kernel/lillux/src/loopback.rs",
+        "TcpListener::bind(",
+        1,
+        "loopback only, and one exact nonzero address: `bind_exact` refuses a non-loopback address or port zero, and checks the bound address equals the one asked for",
+        "the admitted provider endpoint a launched worker is handed",
+    ),
+    (
+        "crates/tools/guest-wire-verifier/src/loopback_tls.rs",
+        "TcpListener::bind(",
+        1,
+        "loopback only, an ephemeral port, and a certificate that exists for this process; a verifier tool, not a node surface",
+        "the guest wire verifier's in-process TLS server",
+    ),
+    (
+        "crates/support/ryeos-chat-stub/src/server.rs",
+        "TcpListener::bind(",
+        1,
+        "whoever can reach the address the test passes; the scripted stub is a dev-dependency of tests and is never part of a node",
+        "the scripted chat stub",
+    ),
+    (
+        "crates/support/ryeos-chat-stub/src/server.rs",
+        "axum::serve",
+        1,
+        "the stub's listener above",
+        "serves the scripted chat stub",
+    ),
+];
+
+/// How many times each listener word appears in `text`.
+fn listener_words(text: &str) -> BTreeMap<&'static str, usize> {
+    let mut found = BTreeMap::new();
+    for token in LISTENER_TOKENS {
+        let count = text.matches(token).count();
+        if count > 0 {
+            found.insert(*token, count);
+        }
+    }
+    found
+}
+
+/// A listener is bound or served only at a reviewed site. Servers outside
+/// axum answer without passing through any route list, so the bind sites are
+/// the surface: each lists who may connect. A listener bound through a path
+/// built at run time, or through a crate this scan does not walk, is the limit.
+#[test]
+fn listener_bind_sites_are_the_reviewed_set() {
+    let mut found: BTreeSet<(String, String, usize)> = BTreeSet::new();
+    for (label, text) in production_rust_files() {
+        for (token, count) in listener_words(&text) {
+            found.insert((format!("crates/{label}"), token.to_owned(), count));
+        }
+    }
+    let expected: BTreeSet<(String, String, usize)> = LISTENER_SITES
+        .iter()
+        .map(|(file, token, count, who, why)| {
+            assert!(
+                !who.trim().is_empty(),
+                "{file} {token} needs who may connect"
+            );
+            assert!(!why.trim().is_empty(), "{file} {token} needs a reason");
+            assert!(
+                LISTENER_TOKENS.contains(token),
+                "{token} is not a scanned word"
+            );
+            ((*file).to_owned(), (*token).to_owned(), *count)
+        })
+        .collect();
+    assert_eq!(
+        found, expected,
+        "a new listener bind or serve site in production code needs its own Review ruling"
+    );
+}
+
+/// The scan finds a planted unlisted listener, and ignores a bind that only a
+/// test module makes.
+#[test]
+fn the_listener_scan_finds_a_planted_listener() {
+    let planted = r#"
+        async fn serve_extra() {
+            let listener = tokio::net::TcpListener::bind("0.0.0.0:9").await.unwrap();
+            let sock = tokio::net::UdpSocket::bind("0.0.0.0:9").await.unwrap();
+            let unix = UnixListener::bind(path).unwrap();
+            axum::serve(listener, app).await.unwrap();
+        }
+        #[cfg(test)]
+        mod tests {
+            fn t() { let _ = std::net::TcpListener::bind("127.0.0.1:0"); }
+        }
+    "#;
+    let text = rust_source_text::production_text("planted.rs", planted);
+    let words = listener_words(&text);
+    assert_eq!(words.get("TcpListener::bind("), Some(&1));
+    assert_eq!(words.get("UdpSocket::bind("), Some(&1));
+    assert_eq!(words.get("UnixListener::bind("), Some(&1));
+    assert_eq!(words.get("axum::serve"), Some(&1));
+    assert!(listener_words("let x = 1;").is_empty());
+}
