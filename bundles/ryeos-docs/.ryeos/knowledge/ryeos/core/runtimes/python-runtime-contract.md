@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T19:46:20Z:1c3ad1bbe45ea7dc01a9b3dd5dd1a0abbfa9391ebbab2fdeab86be7be8b2e59c:cYZP/0wx5GLpbSc3SSgJy1nWfcg2+n3QMcs8pVzGpUOqDNoPPtaXqd+Q7i7IGacjNdTXz61wjYYBxEHwyOJXBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-02T03:51:09Z:e7b110f09bedb467031c19495c1fda02ba2461b1e4728c1a5d61fbd353fb4e3f:c5UiLDBwkcidlvzCL/mdEpAMdtcSt0FAsYAKXYCkfo4F5VQU5rRrAG+gwuBUo0onXhn1M0SGJh8Sr9vRHRJCAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/runtimes
 tags: [runtime, python, contract, tools]
@@ -28,6 +28,17 @@ resolved in this order (first match wins):
    set, its value is used verbatim as the interpreter.
 2. **PATH fallback** — bare `python3`, resolved to an absolute executable by
    the engine before admission.
+
+The node reads `RYE_PYTHON` from the daemon's own environment. An installed
+service therefore uses the interpreter its service definition gives it, which
+is the system one unless the host's administrator sets `RYE_PYTHON` in that
+definition; there is no non-root way to change it. An interpreter outside the
+live project and the system runtime surface (a virtual environment elsewhere)
+is refused `interpreter_not_admitted`, naming the path and the rule, at
+`ryeos validate` and at launch. Choosing an interpreter grants no authority; it
+only picks what runs under the caller's existing grants. A non-system
+interpreter for a profile that leaves a runtime slot to the host comes from that
+profile's signed `host_interpreters` line, never from other node configuration.
 
 That local runtime exports its resolved interpreter as `RYE_PYTHON`.
 The ordinary runtime never selects a live-project `.venv`: interpreter and
