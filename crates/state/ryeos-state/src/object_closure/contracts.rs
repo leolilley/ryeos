@@ -1437,6 +1437,23 @@ fn links_thread_event(value: &Value) -> Result<ContractLinks, String> {
             &mut links.object_edges,
         )?;
     }
+    if value.get("event_type").and_then(Value::as_str) == Some(crate::event_types::JOB_ATTESTED) {
+        // The node's signed statement about a launched thread; it is not an
+        // attachment, so it is named outside `attachment_refs`.
+        let hash = value
+            .pointer(&format!(
+                "/payload/{}",
+                crate::job_attestation::ATTESTATION_HASH_PAYLOAD_KEY
+            ))
+            .and_then(Value::as_str)
+            .ok_or_else(|| "job_attested event names no attestation".to_string())?;
+        super::push_typed_hash(
+            hash,
+            ExpectedObject::Kind("attestation"),
+            None,
+            &mut links.object_edges,
+        )?;
+    }
     if value.get("event_type").and_then(Value::as_str) == Some("thread_continued")
         && value.pointer("/payload/remote_adoption").is_some()
     {

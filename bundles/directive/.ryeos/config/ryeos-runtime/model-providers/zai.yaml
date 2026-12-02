@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-17T17:48:41Z:3055a187bfcacd27e21d22efa500913b8c5eb3d1f485b93aab01f535fa1c1dd2:p4C971HiRTIecGHRi8h7gMHkE8Q75n8pxG+XIV70XalSPvH4UurEBmFu6EFZBq8i1FRTAE4lAUfpwqMvdFCICQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T05:06:26Z:c2b3cbc958c2851f6bcf1426b60c74cec767e9faa9747709947b256c1a453dba:Tj6StOQotjVEQyCsdTbCgOfJPxlIR9JyxnjBHDzAeu6oo6Cp/OFG92lxuj9IVbGZGcbas6KDXwPSVwpn5WqdBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "ryeos-runtime/model-providers"
 family: chat_completions
 transport:
@@ -113,6 +113,11 @@ pricing:
     glm-4.7:        {input_per_million: "0.6", output_per_million: "2.2"}
     glm-4.6:        {input_per_million: "0.6", output_per_million: "2.2"}
     glm-4.7-flash:  {input_per_million: "0", output_per_million: "0"}
+# Tiers first-run setup routes to this provider beside the model the person
+# picks for `general`; each model has a signed spend tariff above.
+setup_tiers:
+  general: glm-5.2
+  high: glm-5.2
 extra:
   stream_url: "/chat/completions"
   setup:

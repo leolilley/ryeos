@@ -1233,6 +1233,164 @@ fn local_error(error: impl std::fmt::Display) -> CliError {
     local(error.to_string())
 }
 
+/// `ryeos thread verify-attestation <thread_id> [--node fp:<hex>]`: fetch a
+/// thread's attestation and verify it against a pinned node fingerprint. The
+/// pin is `--node`, or the served node key when the caller's node registry
+/// already trusts it; the key the node serves is matched against the pin and
+/// never trusted in its place. Without a pin the report proves only that the
+/// statement and the record agree. A statement that fails a check is an
+/// error, with the report in its detail.
+pub(crate) async fn thread_verify_attestation(
+    app_root: &Path,
+    parameters: &Value,
+) -> Result<Value, CliError> {
+    let object = parameters
+        .as_object()
+        .ok_or_else(|| local("thread verify-attestation parameters must be an object"))?;
+    if let Some(unknown) = object
+        .keys()
+        .find(|key| !matches!(key.as_str(), "thread_id" | "node"))
+    {
+        return Err(local(format!(
+            "thread verify-attestation does not take --{}",
+            unknown.replace('_', "-")
+        )));
+    }
+    let thread_id = object
+        .get("thread_id")
+        .and_then(Value::as_str)
+        .ok_or_else(|| local("thread verify-attestation requires a thread_id"))?;
+    let flag_pin = match object.get("node") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(node)) => {
+            let raw = node.strip_prefix("fp:").unwrap_or(node);
+            if raw.len() != 64 || !raw.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                return Err(local("--node takes a node fingerprint, fp:<64 hex>"));
+            }
+            Some(raw.to_ascii_lowercase())
+        }
+        Some(_) => return Err(local("--node takes a node fingerprint, fp:<64 hex>")),
+    };
+
+    crate::daemon_preflight::lifecycle_preflight(app_root).await?;
+    let signer = crate::transport::signing::Signer::resolve(app_root)?;
+    let service = |item_ref: &str, parameters: Value| {
+        json!({
+            "item_ref": item_ref,
+            "ref_bindings": {},
+            "product_selections": [],
+            "parameters": parameters,
+        })
+    };
+    let answer = execute_service(
+        app_root,
+        &signer,
+        service(
+            "service:threads/attestation",
+            json!({ "thread_id": thread_id }),
+        ),
+    )
+    .await?;
+    if answer.get("attested").and_then(Value::as_bool) != Some(true) {
+        return Ok(json!({
+            "thread_id": thread_id,
+            "attested": false,
+            "verified": false,
+            "note": "the thread was born without a launch and carries no attestation",
+        }));
+    }
+    let attestation: ryeos_state::objects::Attestation = serde_json::from_value(
+        answer
+            .get("attestation")
+            .cloned()
+            .ok_or_else(|| local("the node returned no attestation"))?,
+    )
+    .map_err(|error| {
+        local(format!(
+            "the node returned a malformed attestation: {error}"
+        ))
+    })?;
+    let record = answer
+        .get("record")
+        .ok_or_else(|| local("the node returned no thread record"))?;
+    let text = |name: &str| record.get(name).and_then(Value::as_str).map(str::to_owned);
+    let facts = ryeos_state::job_attestation::JobRecordFacts {
+        thread_id: text("thread_id").unwrap_or_default(),
+        chain_root_id: text("chain_root_id").unwrap_or_default(),
+        item_ref: text("item_ref").unwrap_or_default(),
+        requested_by: text("requested_by"),
+        backend_kind: record
+            .get("backend_kind")
+            .cloned()
+            .and_then(|value| serde_json::from_value(value).ok()),
+        admitted_launch_capsule_hash: text("admitted_launch_capsule_hash"),
+        node_policy_generation_digest: None,
+    };
+
+    let identity = execute_service(
+        app_root,
+        &signer,
+        service("service:identity/public_key", json!({})),
+    )
+    .await?;
+    let served_key = identity
+        .get("signing_key")
+        .and_then(Value::as_str)
+        .ok_or_else(|| local("the node returned no signing key"))?;
+    let key = decode_ed25519_key(served_key)?;
+    let served_fingerprint = lillux::crypto::fingerprint(&key);
+    let pin = match flag_pin {
+        Some(pin) => Some(pin),
+        None => {
+            let trust = ryeos_engine::trust::TrustStore::load_node_registry(app_root)
+                .map_err(|error| local(format!("load the node signer registry: {error}")))?;
+            trust
+                .signer_entries()
+                .iter()
+                .any(|entry| entry.fingerprint == served_fingerprint)
+                .then(|| served_fingerprint.clone())
+        }
+    };
+    let report = ryeos_state::job_attestation::verify_job_attestation(
+        &attestation,
+        &key,
+        pin.as_deref(),
+        &facts,
+    );
+    let note = if pin.is_some() {
+        "checked against the pinned node fingerprint"
+    } else {
+        "no pin: this proves only that the statement and the record agree, not which node signed it"
+    };
+    let rendered = json!({
+        "thread_id": thread_id,
+        "attested": true,
+        "verified": report.verified(),
+        "consistent": report.consistent(),
+        "report": report,
+        "note": note,
+    });
+    if !report.consistent() {
+        return Err(local(format!(
+            "the attestation does not verify: {rendered}"
+        )));
+    }
+    Ok(rendered)
+}
+
+fn decode_ed25519_key(text: &str) -> Result<lillux::crypto::VerifyingKey, CliError> {
+    let encoded = text
+        .strip_prefix("ed25519:")
+        .ok_or_else(|| local("the node's signing key is not ed25519:<base64>"))?;
+    let bytes: [u8; 32] = base64::engine::general_purpose::STANDARD
+        .decode(encoded)
+        .map_err(|error| local(format!("the node's signing key is not base64: {error}")))?
+        .try_into()
+        .map_err(|_| local("the node's signing key is not 32 bytes"))?;
+    lillux::crypto::VerifyingKey::from_bytes(&bytes)
+        .map_err(|error| local(format!("the node's signing key is invalid: {error}")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

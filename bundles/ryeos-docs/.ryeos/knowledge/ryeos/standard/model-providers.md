@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T09:22:30Z:b9ecb0a416b096c0d67a9c7eea164d01b76fbb9462f72734b10a71381d19d0a1:hSfYUiet+fyydwzAxV8jtY5sC8r4v/n3xMUF0dqHj9Sf+2D9F486gsydNW69gQZR1xbbTP5vbbEmcQTjYf/DAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T05:06:26Z:c761f1719227af5502c22838e2f50375706d2e69bbd6dd362ba0fb8eff1f1bcb:W5M/nUnzqqB9lJVg9JwRNKvB6nil1G40a0y7Nnkbc/dOK34PiDNd4tV0C14RK7/gt9aTWd/KBczVQLgXeTVLDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 category: ryeos/standard
@@ -495,6 +495,30 @@ while the signed spend tariff covers the exact billable dimensions used for
 authoritative settlement. Missing or contradictory provider cache metadata
 fails closed for a tariff that requires it. Request equality alone is never
 evidence of a provider-side hit.
+
+## First-run setup tiers
+
+A provider record may name the routing tiers `ryeos setup` writes to it beside
+the `general` tier the person picks:
+
+```yaml
+setup_tiers:
+  general: claude-haiku-4-5-20251001
+  high: claude-sonnet-4-5-20250929
+  max: claude-opus-4-1-20250805
+```
+
+Setup routes `general` to the chosen model and each other named tier to its
+model, in one signed setup-managed node route. Every model named must match a
+`profiles:` entry (by the same `match` rule a route resolves its profile with)
+whose `spend_authority` bounds a finite spend: a tariff with a non-zero rate or
+a provider-enforced charge cap. A record that names any other model is refused
+when it loads, naming the provider, tier and model. Each model named must also
+appear in `extra.setup.models` with a `context_window`, which the route
+carries. Absent `setup_tiers`, setup writes only `general`.
+
+The shipped `anthropic`, `deepseek`, `openrouter` and `zai` records name setup
+tiers on their tariffed models. Records without a tariff name none.
 
 ## Active configs
 

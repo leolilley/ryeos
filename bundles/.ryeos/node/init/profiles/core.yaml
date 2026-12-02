@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-30T09:22:29Z:ca5abfc7e6fbd369c8bcf07f45dd13bff51ffbc6e0df2144561818e06cdb2e28:Ltp/7nbmOEXfH/GdLhSX9KGBuDd1sfUTYYr60lL+6J+M989OyO+jP/+iMCSh4iquaMiCeFI0o8D++LZMflQBCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T08:21:50Z:2ca358be043df13ecd6417b34d65fcc8411668bcdd3dc466b0356d5d96ca682b:vPHfvs6xYOeZPlkOnlY2DfgVPC9V9gqtSzwOoxvwir43DPONPB8/5nZn1s8HtR+e23+a8dJ7MSCZOs4jiouKDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core profile: the substrate alone.
 schema: 1
 exact_bundles:
@@ -167,6 +167,13 @@ policies:
     # `refuse` is final. A class not listed is refused, so no class is accepted
     # until it is listed `allow` here.
     classes: {}
+  candidate_integration:
+    schema: 1
+    # The capabilities an integration wrapper item may hold at most on this
+    # node. Narrow-only: a wrapper holding any capability not listed here is
+    # not admitted, so with none listed no wrapper holding a capability is
+    # admitted.
+    wrapper_ceiling: []
   public_routes:
     schema: 1
     # The keyless routes of the public page this node serves, by route id,
@@ -429,7 +436,7 @@ policies:
       - "node_modules/"
       - "target/"
   external_content:
-    schema: 2
+    schema: 3
     roots: {}
     limits:
       max_depth: 8
@@ -455,6 +462,7 @@ policies:
         store_budget_bytes: 1073741824
         minimum_free_bytes: 1073741824
         max_attempts: 3
+        offline_only_activation_refs: []
   persistent_sessions:
     schema: 1
     enabled: true

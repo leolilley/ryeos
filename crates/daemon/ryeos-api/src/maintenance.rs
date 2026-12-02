@@ -500,6 +500,8 @@ struct GcRunInput<'a> {
     state_store: &'a ryeos_app::state_store::StateStore,
     /// The object and blob roots of live publications' closures.
     publication_roots: crate::published::PublicationRoots,
+    /// Reader of this node's bundle-release operation records.
+    release_records: ryeos_app::bundle_publication::release_records::ReleaseRecordStore,
     accounting: Option<&'a ryeos_app::accounting_db::AccountingDb>,
     scheduler: Option<&'a mut dyn SchedulerRetentionGuard>,
     fire_retention: Option<gc::retention::FireRetentionPolicy>,
@@ -657,6 +659,34 @@ pub async fn run_maintenance_gc(state: &AppState, params: &GcParams) -> Result<G
         crate::handlers::bundle_pull::staged_channel_roots(&state.config.app_root)
             .context("read the staged channel roots before CAS sweep")?,
     );
+    let release_records =
+        ryeos_app::bundle_publication::release_records::ReleaseRecordStore::for_app_root(
+            &state.config.app_root,
+        );
+    // A run whose chain continued closes when the chain's head ends, which
+    // the launch that began it does not see. Close those first so their step
+    // outputs stop being held. A failure here only keeps more roots. A root
+    // thread that does not exist yet is a launch in flight (its record is
+    // written before the pre-minted thread is created), so only boot, when no
+    // launch can be in flight, closes a run whose root is absent.
+    if let Err(error) = release_records.reconcile_runs(|root_thread_id| {
+        Ok(
+            match ryeos_app::bundle_publication::release_records::release_run_root_thread(
+                &state.threads,
+                root_thread_id,
+            )? {
+                ryeos_app::bundle_publication::release_records::RunRootThread::Absent => {
+                    ryeos_app::bundle_publication::release_records::RunRootThread::Unfinished
+                }
+                thread => thread,
+            },
+        )
+    }) {
+        tracing::warn!(
+            error = %format!("{error:#}"),
+            "bundle release run records could not be reconciled before GC"
+        );
+    }
     let (guard_ready_tx, guard_ready_rx) =
         tokio::sync::oneshot::channel::<std::result::Result<(), String>>();
     let (command_tx, command_rx) = std::sync::mpsc::sync_channel(1);
@@ -707,6 +737,7 @@ pub async fn run_maintenance_gc(state: &AppState, params: &GcParams) -> Result<G
                     external_content_limits,
                     state_store: &state_store,
                     publication_roots,
+                    release_records,
                     accounting: accounting.as_deref(),
                     scheduler: match scheduler_guard.as_mut() {
                         Some(guard) => Some(guard.as_mut()),
@@ -809,6 +840,7 @@ fn run_gc_and_log(input: GcRunInput<'_>) -> Result<GcResult> {
         external_content_limits,
         state_store,
         publication_roots,
+        release_records,
         accounting,
         mut scheduler,
         fire_retention,
@@ -902,6 +934,20 @@ fn run_gc_and_log(input: GcRunInput<'_>) -> Result<GcResult> {
                 .context("read durable provider evidence roots before sweep")?,
         );
     }
+    // Every output an unfinished bundle-release run or step names stays
+    // reachable until its record is terminal or abandoned. The writers hold
+    // the write permit or the CAS guard until their record is durable, so
+    // this read under the quiesced barrier and the exclusive guard sees every
+    // output written so far. A record that cannot be read refuses the pass.
+    let release_roots = release_records.gc_roots().map_err(|refusal| {
+        anyhow::Error::new(ryeos_app::handler_error::typed_refusal(
+            ryeos_app::bundle_publication::release_records::RELEASE_RECORD_UNREADABLE_CODE,
+            409,
+            refusal.to_string(),
+        ))
+    })?;
+    operational_object_roots.extend(release_roots.object_hashes);
+    operational_blob_roots.extend(release_roots.blob_hashes);
     let operational_roots = gc::AdditionalCasRoots {
         object_hashes: operational_object_roots.into_iter().collect(),
         blob_hashes: operational_blob_roots.into_iter().collect(),
@@ -1127,6 +1173,35 @@ mod tests {
         // Verify the default timeout is reasonable for production use
         assert!(DEFAULT_QUIESCE_TIMEOUT >= Duration::from_secs(10));
         assert!(DEFAULT_QUIESCE_TIMEOUT <= Duration::from_secs(120));
+    }
+
+    #[test]
+    fn quiesce_gives_up_before_a_publisher_request_can_finish() {
+        // A release step holds its write permit for up to one publisher
+        // request. GC's quiesce must time out first, so GC loses its pass
+        // instead of sweeping between a publisher write and its record.
+        assert!(
+            DEFAULT_QUIESCE_TIMEOUT
+                < ryeos_app::bundle_publication::producer::PUBLISHER_REQUEST_TIMEOUT
+        );
+    }
+
+    #[tokio::test]
+    async fn a_held_release_permit_times_out_the_gc_quiesce() {
+        // The same race at a short scale: a step holding its permit across a
+        // slow publisher request makes the quiesce fail, never wait it out.
+        let barrier = ryeos_app::write_barrier::WriteBarrier::new();
+        let permit = barrier
+            .acquire_with_timeout(ryeos_app::write_barrier::ONLINE_WRITE_PERMIT_TIMEOUT)
+            .unwrap();
+        let error = barrier
+            .quiesce(Duration::from_millis(200))
+            .await
+            .expect_err("a held step permit must keep GC from quiescing");
+        assert!(format!("{error:#}").to_lowercase().contains("tim"));
+        drop(permit);
+        // The aborted quiesce restored normal admission.
+        assert!(barrier.try_acquire().is_ok());
     }
 
     struct FakeReleaser {

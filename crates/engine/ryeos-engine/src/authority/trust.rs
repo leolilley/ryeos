@@ -807,6 +807,19 @@ impl TrustStore {
         self.signers.values()
     }
 
+    /// Whether a bundle-space document of `kind` signed by `fingerprint`
+    /// would verify as trusted, judged as verification judges it: the key is
+    /// trusted, not revoked, and its scope admits bundle space and the kind.
+    /// No endorsement reaches bundle space, so the answer does not depend on
+    /// the content; a puller asks it before it has fetched the document.
+    pub fn admits_bundle_signer(&self, fingerprint: &str, kind: &str) -> bool {
+        self.get(fingerprint).is_some()
+            && matches!(
+                self.scope_decision(fingerprint, &SignerContext::bundle(kind), ""),
+                ScopeDecision::Admitted
+            )
+    }
+
     /// Number of keys that can verify signatures.
     pub fn len(&self) -> usize {
         self.signers.len()
@@ -1774,6 +1787,42 @@ mod tests {
         let (project_class, _) =
             verify_item_signature(&content, &header, &envelope, &store, &ctx).unwrap();
         assert_eq!(project_class, TrustClass::Untrusted);
+    }
+
+    #[test]
+    fn only_a_signer_whose_scope_admits_bundle_space_is_admitted_as_a_bundle_signer() {
+        let (_, publisher_vk, publisher_fp) = gen_key();
+        let (_, node_vk, _) = gen_key2();
+        let (_, operator_vk, operator_fp) = gen_key3();
+        let operator = record_for(
+            &operator_vk,
+            SignerRole::Operator,
+            vec![SignerSpace::Project, SignerSpace::Node],
+            &["*"],
+            &[],
+            SignerStatus::Active,
+        );
+        let store = TrustStore::from_registry(
+            node_vk,
+            vec![
+                publisher_record(&publisher_vk, SignerStatus::Active),
+                operator,
+            ],
+        )
+        .unwrap();
+        assert!(store.admits_bundle_signer(&publisher_fp, "bundle_manifest"));
+        // Trusted, but not for bundle space: verification would refuse what
+        // it signed, so it is not admitted.
+        assert!(store.is_trusted(&operator_fp));
+        assert!(!store.admits_bundle_signer(&operator_fp, "bundle_manifest"));
+        assert!(!store.admits_bundle_signer(&"0".repeat(64), "bundle_manifest"));
+
+        let revoked = TrustStore::from_registry(
+            gen_key2().1,
+            vec![publisher_record(&publisher_vk, SignerStatus::Revoked)],
+        )
+        .unwrap();
+        assert!(!revoked.admits_bundle_signer(&publisher_fp, "bundle_manifest"));
     }
 
     #[test]

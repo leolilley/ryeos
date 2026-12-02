@@ -178,6 +178,32 @@ fn x_forwarded_for_addresses(header: &str) -> Option<Vec<IpAddr>> {
         .collect()
 }
 
+/// Why a request through a trusted proxy has no client address. The request
+/// is refused with [`ClientAddressUnresolved::CODE`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClientAddressUnresolved {
+    /// The trusted proxy sent no forwarding header.
+    HeaderAbsent,
+    /// The header could not be read, or named no address.
+    HeaderMalformed,
+    /// Every address in the header is itself a trusted proxy.
+    OnlyTrustedHops,
+}
+
+impl ClientAddressUnresolved {
+    /// The stable refusal code.
+    pub const CODE: &'static str = "client_address_unresolved";
+
+    /// The reason, for the log line.
+    pub fn reason(self) -> &'static str {
+        match self {
+            Self::HeaderAbsent => "the trusted proxy sent no forwarding header",
+            Self::HeaderMalformed => "the forwarding header names no readable address",
+            Self::OnlyTrustedHops => "the forwarding header names only trusted proxies",
+        }
+    }
+}
+
 impl ClientAddressPolicy {
     fn is_trusted(&self, ip: IpAddr) -> bool {
         self.trusted_proxies
@@ -186,28 +212,36 @@ impl ClientAddressPolicy {
     }
 
     /// The address a request came from. `peer` is the TCP socket peer.
-    /// `header_value` is
-    /// the configured header's value (multiple header lines joined with a
-    /// comma). The header is read only when the peer is a trusted proxy; the
-    /// answer is then the right-most address in it that is not itself a
-    /// trusted proxy. An absent or malformed header, or one naming only
-    /// trusted proxies, yields the peer.
-    pub fn resolve_source(&self, peer: SocketAddr, header_value: Option<&str>) -> SourceAddress {
+    /// `header_value` is the configured header's value (multiple header lines
+    /// joined with a comma). The header is read only when the peer is a
+    /// trusted proxy; the answer is then the right-most address in it that is
+    /// not itself a trusted proxy. A trusted proxy that sends no usable header
+    /// (absent, malformed or naming no address, or naming only trusted
+    /// proxies) is refused: the proxy's own address is never taken as the
+    /// client's.
+    pub fn resolve_source(
+        &self,
+        peer: SocketAddr,
+        header_value: Option<&str>,
+    ) -> Result<SourceAddress, ClientAddressUnresolved> {
         let peer = peer.ip().to_canonical();
         if !self.is_trusted(peer) {
-            return SourceAddress::Network(peer);
+            return Ok(SourceAddress::Network(peer));
         }
-        let chain = header_value.and_then(|value| match self.header {
+        let value = header_value.ok_or(ClientAddressUnresolved::HeaderAbsent)?;
+        let chain = match self.header {
             ClientAddressHeader::Forwarded => forwarded_addresses(value),
             ClientAddressHeader::XForwardedFor => x_forwarded_for_addresses(value),
-        });
-        let client = chain
+        }
+        .filter(|chain| !chain.is_empty())
+        .ok_or(ClientAddressUnresolved::HeaderMalformed)?;
+        chain
             .into_iter()
-            .flatten()
             .rev()
             .map(|ip| ip.to_canonical())
-            .find(|ip| !self.is_trusted(*ip));
-        SourceAddress::Network(client.unwrap_or(peer))
+            .find(|ip| !self.is_trusted(*ip))
+            .map(SourceAddress::Network)
+            .ok_or(ClientAddressUnresolved::OnlyTrustedHops)
     }
 
     /// Name of the HTTP header that carries the chain, lower case.
@@ -351,8 +385,9 @@ mod tests {
         format!("{text}:443").parse().unwrap()
     }
 
-    fn net(text: &str) -> SourceAddress {
-        SourceAddress::Network(text.parse().unwrap())
+    /// The resolved answer naming `text`.
+    fn net(text: &str) -> Result<SourceAddress, ClientAddressUnresolved> {
+        Ok(SourceAddress::Network(text.parse().unwrap()))
     }
 
     #[test]
@@ -388,17 +423,32 @@ mod tests {
     }
 
     #[test]
-    fn trusted_peer_with_bad_or_missing_header_gives_peer() {
+    fn a_trusted_peer_with_no_usable_header_is_refused_never_given_its_own_address() {
         let xff = policy(&["10.0.0.0/8"], ClientAddressHeader::XForwardedFor);
-        assert_eq!(xff.resolve_source(peer("10.0.0.1"), None), net("10.0.0.1"));
+        assert_eq!(
+            xff.resolve_source(peer("10.0.0.1"), None),
+            Err(ClientAddressUnresolved::HeaderAbsent)
+        );
         assert_eq!(
             xff.resolve_source(peer("10.0.0.1"), Some("198.51.100.7, garbage")),
-            net("10.0.0.1")
+            Err(ClientAddressUnresolved::HeaderMalformed)
+        );
+        assert_eq!(
+            xff.resolve_source(peer("10.0.0.1"), Some("")),
+            Err(ClientAddressUnresolved::HeaderMalformed)
+        );
+        assert_eq!(
+            xff.resolve_source(peer("10.0.0.1"), Some("10.0.0.2, 10.9.9.9")),
+            Err(ClientAddressUnresolved::OnlyTrustedHops)
         );
         let fwd = policy(&["10.0.0.0/8"], ClientAddressHeader::Forwarded);
         assert_eq!(
             fwd.resolve_source(peer("10.0.0.1"), Some("for=\"not-an-address")),
-            net("10.0.0.1")
+            Err(ClientAddressUnresolved::HeaderMalformed)
+        );
+        assert_eq!(
+            fwd.resolve_source(peer("10.0.0.1"), Some("for=unknown")),
+            Err(ClientAddressUnresolved::HeaderMalformed)
         );
     }
 }

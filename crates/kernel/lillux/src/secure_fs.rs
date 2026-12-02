@@ -3199,7 +3199,15 @@ impl Drop for PreparedAtomicCreate {
 
 impl Drop for PinnedDirectoryLockInner {
     fn drop(&mut self) {
+        // The explicit unlock acts on the shared open file description, so it
+        // also releases the lock for any copy a forked child still holds
+        // before its exec. That is why this descriptor needs no fork-barrier
+        // registration: no child copy can keep a dropped lock held. It covers
+        // this drop only. A descriptor handed out by
+        // `try_into_owned_close_descriptor` skips this unlock, so a plain
+        // close of it does not release while a forked copy exists.
         #[cfg(unix)]
+        // SAFETY: flock on the descriptor this lock owns.
         unsafe {
             libc::flock(self.file.as_raw_fd(), libc::LOCK_UN);
         }
@@ -13322,5 +13330,94 @@ mod unlink_regular_if_same_tests {
             serde_json::from_str(r#"{"boot_id":null,"dev":1,"ino":2}"#).unwrap();
         assert_eq!(with_null.boot_id, None);
         assert!(serde_json::from_str::<DirectoryIdentity>(r#"{"dev":1,"ino":2}"#).is_err());
+    }
+}
+
+#[cfg(all(test, unix))]
+mod directory_lock_drop_tests {
+    use super::*;
+
+    const RAW_SPAWN_CHILD: &str = "LILLUX_DIRECTORY_LOCK_DROP_RAW_CHILD";
+
+    /// Dropping a directory lock releases it even while a raw `Command` child,
+    /// held before exec, has a copy of its description: the same-process
+    /// re-take succeeds at once. It runs in a fresh copy of this test binary,
+    /// because the held raw child would also copy other tests' descriptors.
+    #[test]
+    fn a_dropped_directory_lock_releases_even_while_a_raw_child_holds_a_copy() {
+        if std::env::var_os(RAW_SPAWN_CHILD).is_none() {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "secure_fs::directory_lock_drop_tests::a_dropped_directory_lock_releases_even_while_a_raw_child_holds_a_copy",
+                    "--test-threads",
+                    "1",
+                    "--nocapture",
+                ])
+                .env(RAW_SPAWN_CHILD, "1")
+                .output()
+                .expect("run the raw-spawn child");
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                output.status.success(),
+                "the raw-spawn child failed: {stdout}{stderr}"
+            );
+            assert!(
+                stdout.contains("1 passed"),
+                "the raw-spawn child ran no test: {stdout}"
+            );
+            return;
+        }
+        use std::os::unix::process::CommandExt as _;
+        let temp = tempfile::tempdir().expect("tempdir");
+        let directory = PinnedDirectory::open(temp.path())
+            .unwrap()
+            .expect("pinned directory");
+        let lock = directory.try_lock_exclusive().unwrap().expect("lock");
+        let mut reached = [0; 2];
+        let mut release = [0; 2];
+        // SAFETY: pipe2 fills two descriptors on success.
+        unsafe {
+            assert_eq!(libc::pipe2(reached.as_mut_ptr(), libc::O_CLOEXEC), 0);
+            assert_eq!(libc::pipe2(release.as_mut_ptr(), libc::O_CLOEXEC), 0);
+        }
+        // SAFETY: each descriptor was just created and is owned once here.
+        let mut reached_reader = unsafe { File::from_raw_fd(reached[0]) };
+        let mut release_writer = unsafe { File::from_raw_fd(release[1]) };
+        let (child_reached, child_release) = (reached[1], release[0]);
+        let spawner = std::thread::spawn(move || {
+            let mut command = std::process::Command::new("true");
+            command
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null());
+            // SAFETY: the hook makes only async-signal-safe calls (write, read)
+            // on descriptors open in the child.
+            unsafe {
+                command.pre_exec(move || {
+                    let byte = 1u8;
+                    let mut buffer = 0u8;
+                    libc::write(child_reached, (&byte as *const u8).cast(), 1);
+                    libc::read(child_release, (&mut buffer as *mut u8).cast(), 1);
+                    Ok(())
+                });
+            }
+            command.spawn()
+        });
+        let mut byte = [0u8; 1];
+        reached_reader
+            .read_exact(&mut byte)
+            .expect("the child reached the hold");
+        drop(lock);
+        let retaken = directory.try_lock_exclusive().unwrap();
+        release_writer
+            .write_all(&[1])
+            .expect("release the held child");
+        spawner.join().unwrap().expect("raw spawn").wait().unwrap();
+        assert!(
+            retaken.is_some(),
+            "a dropped directory lock stayed held by a raw child's copy"
+        );
     }
 }

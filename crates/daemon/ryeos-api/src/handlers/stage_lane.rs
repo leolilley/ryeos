@@ -117,6 +117,26 @@ fn evidence<'a>(files: &'a BTreeMap<String, Vec<u8>>, name: &str) -> Result<&'a 
         .ok_or_else(|| evidence_invalid(format!("the stage carries no `{name}` evidence")))
 }
 
+/// A publication is offered until its signed `not_after`. A stage applied at
+/// or after that instant is refused: the request is consumed and the bundle is
+/// pulled again.
+fn refuse_expired_offer(
+    name: &str,
+    not_after: &str,
+    not_after_secs: u64,
+    now_secs: u64,
+) -> Result<()> {
+    if not_after_secs <= now_secs {
+        return Err(refusal(
+            ApplyRefusalCode::PublicationOfferExpired,
+            format!(
+                "the publication of `{name}` was offered until {not_after}, which has passed; pull it again"
+            ),
+        ));
+    }
+    Ok(())
+}
+
 fn parse_json(bytes: &[u8], what: &str) -> Result<Value> {
     serde_json::from_slice(bytes).map_err(|error| evidence_invalid(format!("{what}: {error}")))
 }
@@ -128,8 +148,8 @@ fn parse_json(bytes: &[u8], what: &str) -> Result<Value> {
 /// this order, and refuses with a closed code at the first that fails: the
 /// source is one this build knows; the name may be taken by a publication;
 /// the publication's record, its countersignature and its manifest verify
-/// again (the offer window is not checked: it governs serving and pulling, and
-/// the bytes were verified inside it); the record's closure equals the stage's
+/// again; the record's signed offer window is still open; the record's closure
+/// equals the stage's
 /// tree digest; the publisher is a signer this node trusts now; the lane
 /// policy loads as it is now. The lane marker is built from those, never from
 /// the stage record's say-so alone.
@@ -190,6 +210,12 @@ pub(crate) fn prepare_apply_lane(
     let verified = verify_publication_at(&body, &node_key, &pins, None)
         .map_err(|error| evidence_invalid(format!("the publication evidence: {error}")))?;
 
+    refuse_expired_offer(
+        name,
+        &verified.served.record.not_after,
+        verified.served.record.not_after_secs(),
+        lillux::time::unix_secs_now(),
+    )?;
     let record_manifest_hash = verified
         .served
         .record
@@ -367,9 +393,24 @@ mod tests {
             ApplyRefusalCode::LaneEvidenceInvalid,
             ApplyRefusalCode::LanePolicyUnavailable,
             ApplyRefusalCode::LaneNameRefused,
+            ApplyRefusalCode::PublicationOfferExpired,
         ] {
             assert_eq!(ApplyRefusalCode::parse(code.as_str()), Some(code));
         }
-        assert_eq!(ApplyRefusalCode::ALL.len(), 15);
+        assert_eq!(ApplyRefusalCode::ALL.len(), 26);
+    }
+
+    #[test]
+    fn an_offer_whose_not_after_has_passed_is_refused_naming_the_bundle_and_the_instant() {
+        let not_after = "2026-12-01T00:00:00Z";
+        let secs = lillux::time::unix_secs_from_iso8601(not_after).unwrap();
+        refuse_expired_offer("site", not_after, secs, secs - 1).unwrap();
+        for now in [secs, secs + 1] {
+            let error = refuse_expired_offer("site", not_after, secs, now).unwrap_err();
+            let refused = ApplyRefusal::find(&error).expect("a typed refusal");
+            assert_eq!(refused.code(), ApplyRefusalCode::PublicationOfferExpired);
+            assert!(refused.detail().contains("`site`"), "{error:#}");
+            assert!(refused.detail().contains(not_after), "{error:#}");
+        }
     }
 }

@@ -994,6 +994,11 @@ handler_fns = ["handle"]
 class = "operator_only"
 handler_fns = ["handle"]
 
+[services."threads/attestation"]
+class = "owner_filtered"
+handler_fns = ["handle"]
+filter = ["require_owner("]
+
 [services."threads/cancel"]
 class = "owner_filtered"
 handler_fns = ["handle"]

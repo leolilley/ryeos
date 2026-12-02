@@ -44,7 +44,7 @@ use ryeos_app::state::AppState;
 use ryeos_engine::trust::{
     ChannelPointerCoordinate, IndexEntry, MAX_CATALOG_CHANNEL_POINTER_BYTES, PublicationRecord,
     PublicationRoot, PublicationRootKind, ServedPublication, SignedCatalogChannelPointer,
-    TrustStore,
+    SignerStatus, TrustStore,
 };
 use serde_json::{Value, json};
 
@@ -153,7 +153,8 @@ pub(super) fn check_entry_against_pointer_record(
 /// the pointer's namespace, and the pointer verifies under that publisher's
 /// key from the trust store. `catalog_publisher` answers the fingerprint the
 /// applied policy names for a namespace, or `None` when it names none. Every
-/// failure is `None`; the caller does not tell them apart.
+/// failure is `None`; the caller does not tell them apart. The signer must
+/// also be admitted for bundle publication on this node and not retired.
 pub(super) fn admit_pointer(
     bytes: &[u8],
     record: &PublicationRecord,
@@ -164,6 +165,16 @@ pub(super) fn admit_pointer(
     let unverified = SignedCatalogChannelPointer::parse_unverified(bytes).ok()?;
     let named = catalog_publisher(&unverified.body.catalog_namespace)?;
     if unverified.publisher != named {
+        return None;
+    }
+    // The catalog publisher must also be a key this node admits for bundle
+    // publication, and not one that has been retired: a retired key still
+    // verifies old signatures but is no longer acting.
+    if !super::publisher_admitted(trust, &named)
+        || trust
+            .signer(&named)
+            .is_some_and(|record| record.status == SignerStatus::Retired)
+    {
         return None;
     }
     let signer = trust.get(&named)?;

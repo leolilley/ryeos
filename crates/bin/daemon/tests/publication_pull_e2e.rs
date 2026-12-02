@@ -604,7 +604,19 @@ async fn a_pull_by_name_and_version_through_a_pinned_registry_stages_the_bundle(
 
     let (status, staged) = pull_by_name(&b, &publication.version).await;
     assert_eq!(status, 200, "{staged:#}");
-    let result = &staged["result"];
+    // A bundle that requires nothing is a plan of one.
+    let answer = &staged["result"];
+    assert_eq!(answer["registry"], REGISTRY, "{staged:#}");
+    let plan = answer["plan"].as_array().expect("the plan");
+    assert_eq!(plan.len(), 1, "{staged:#}");
+    assert_eq!(plan[0]["name"], BUNDLE, "{staged:#}");
+    assert_eq!(
+        plan[0]["record_hash"], publication.record_hash,
+        "{staged:#}"
+    );
+    let stages = answer["stages"].as_array().expect("the stages");
+    assert_eq!(stages.len(), 1, "{staged:#}");
+    let result = &stages[0];
     assert_eq!(result["status"], "staged", "{staged:#}");
     assert_eq!(result["installed"], false, "{staged:#}");
     assert_eq!(result["registry"], REGISTRY, "{staged:#}");
