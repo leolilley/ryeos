@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-02T07:17:29Z:3ffb59edfe882de8497d3afcf3f89c9155c12434ebee8ca89c04233f289b3caa:F7SWNI5mYhj7mQRrXLbyCch/oKFsTDcvxCUnee3BPdxgywfl/FZ5XOzYUALc55kXocpMYwLx/RdZSRQZwxV+BA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-02T11:59:31Z:798d4868065329faec22529df80857fe135d5fd4ad617e1d37ce169d674fac68:ZBDUbfPL5UvsBc8kE0cxMfA/ZsqwaNhBfitUt7/4eVeUtbFgNhVIVURntN37nfZfMpdoHXirtfw6+TFf/ZeBBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core plus the knowledge bundle.
 schema: 1
 exact_bundles:
@@ -643,7 +643,6 @@ policies:
       - target: service:ui/ryeos-ui/schedules/list
       - target: service:ui/ryeos-ui/thread/inspect
       - target: service:ui/ryeos-ui/thread/tree
-      - target: service:ui/ryeos-ui/threads/list
       - target: service:ui/ryeos-ui/timeline/raw
       - target: service:ui/ryeos-ui/timeline/thread
       - target: service:ui/ryeos-ui/work/approval-history

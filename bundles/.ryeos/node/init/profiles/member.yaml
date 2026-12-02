@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-02T07:17:29Z:7f21cce56683bed51ce962651de3508f78a7581df617b7cf08d23e0dc4b2e61a:ZNcNEtyuwmTKTxbcZgfUsy3xexXWzb5ViT0buWFMjVP+5K7PpnKS72noxT81vi5wQpRVVp8Ygrvkoe3tXHg6AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-02T11:59:31Z:83e7da460f034d65a0b6454414fee40bc87eb7df54237dd72ca03bdbd237acb0:omi647UilQXhNYPv4KX+WmzHcwcYi1Zn1S1LtBCxExCCyeP/+bACBUunVSpcmv66rf/CQKcvmBepblylwZXaBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # The durable node that hosts members: standard's bundles and policy on a
 # hosted container whose floor requires a durable root, with sign-up on. No
 # member class is declared yet, so no key is admitted into one.
@@ -685,7 +685,6 @@ policies:
       - target: service:ui/ryeos-ui/schedules/list
       - target: service:ui/ryeos-ui/thread/inspect
       - target: service:ui/ryeos-ui/thread/tree
-      - target: service:ui/ryeos-ui/threads/list
       - target: service:ui/ryeos-ui/timeline/raw
       - target: service:ui/ryeos-ui/timeline/thread
       - target: service:ui/ryeos-ui/work/approval-history

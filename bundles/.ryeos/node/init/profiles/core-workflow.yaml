@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-02T07:17:29Z:d9ba2f1a2be08d70adc96b7110e4ca8eea2b85faf578b8ee9c11d59403df2e7b:gYKkE/F85URxc4W3OCR/m4WbjzSefW87LBq4SX4BwyRHkq61swptMagSS+CL4CtiZ0S+dNI3cGC5fAUDcyTTDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-02T11:59:31Z:494fa2a60732ccb49f2f22117d235d7748fd0447d45238fa75e8570ae2e79c70:0Dj6BeSmgtjyxPwkaDnBLPZOxbW0mvuivVIQD0PsHyrFNdrBo3+rRZu/1hvJaMuHdJn25Ni54csn1mybzSEVDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core plus the graph workflow bundles.
 schema: 1
 exact_bundles:
@@ -644,7 +644,6 @@ policies:
       - target: service:ui/ryeos-ui/schedules/list
       - target: service:ui/ryeos-ui/thread/inspect
       - target: service:ui/ryeos-ui/thread/tree
-      - target: service:ui/ryeos-ui/threads/list
       - target: service:ui/ryeos-ui/timeline/raw
       - target: service:ui/ryeos-ui/timeline/thread
       - target: service:ui/ryeos-ui/work/approval-history

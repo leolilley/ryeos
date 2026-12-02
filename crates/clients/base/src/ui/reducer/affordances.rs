@@ -1603,7 +1603,7 @@ mod tests {
                 "view:ryeos/threads/list",
                 serde_json::json!({
                     "widget": "table",
-                    "sources": { "default": { "ref": "service:ui/ryeos-ui/threads/list", "params": {}, "collection": "threads" } },
+                    "sources": { "default": { "ref": "service:threads/list", "params": {}, "collection": "rows" } },
                     "affordances": [{
                         "id": "watch",
                         "invoke": {
@@ -1677,7 +1677,7 @@ mod tests {
             "view:ryeos/threads/list",
             serde_json::json!({
                 "widget": "table",
-                "sources": { "default": { "ref": "service:ui/ryeos-ui/threads/list", "params": {}, "collection": "threads" } },
+                "sources": { "default": { "ref": "service:threads/list", "params": {}, "collection": "rows" } },
                 "affordances": [{
                     "id": "cancel",
                     "invoke": {
@@ -2272,7 +2272,7 @@ mod tests {
             "view:ryeos/launcher",
             serde_json::json!({
                 "widget": "rows",
-                "sources": { "default": { "ref": "service:ui/ryeos-ui/threads/list", "params": {}, "collection": "rows" } },
+                "sources": { "default": { "ref": "service:threads/list", "params": {}, "collection": "rows" } },
                 "projections": { "primary": "thread_id", "meta": "item_ref" }
             }),
         );
@@ -2286,6 +2286,7 @@ mod tests {
             )
             .encode(),
             serde_json::json!({
+                "schema": "ryeos.read.threads.list/v1", "coverage": { "state": "observed", "reason": "projection_locator_not_exhaustive" },
                 "rows": [{
                     "thread_id": "T-running",
                     "item_ref": "directive:demo/chat",
@@ -2378,7 +2379,7 @@ mod tests {
             serde_json::json!({
                 "widget": "sections",
                 "sources": {
-                    "threads": { "ref": "service:ui/ryeos-ui/threads/list" },
+                    "threads": { "ref": "service:threads/list" },
                     "bundles": { "ref": "service:ui/ryeos-ui/items/list" }
                 },
                 "sections": [
@@ -2405,7 +2406,7 @@ mod tests {
         core.data.sources.insert(
             crate::ui::source_key::RyeOsSourceInstanceKey::named(instance_key.clone(), "threads")
                 .encode(),
-            serde_json::json!({ "rows": [
+            serde_json::json!({ "schema": "ryeos.read.threads.list/v1", "coverage": { "state": "observed", "reason": "projection_locator_not_exhaustive" }, "rows": [
                 { "thread_id": "T-ab", "status": "running" },
                 { "thread_id": "T-cd", "status": "done" }
             ]}),
@@ -2448,7 +2449,7 @@ mod tests {
                 "widget": "sections",
                 "sources": {
                     "threads": {
-                        "ref": "service:ui/ryeos-ui/threads/list",
+                        "ref": "service:threads/list",
                         "collection": "rows"
                     }
                 },

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-02T07:17:29Z:03f7bfd5681806461a1e030fe001aaf142437d633ef5bd63d29610e4a543f552:khyotiXrc835YlpT7z3z2EIf7Kdko8FcFo+06okmzjDP4E2AEBtSKClB+QPN5bYIhTgmTCrGPdYeQgIoGvK5CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-02T11:59:31Z:9e9468b88a49781f4c35dbaa2ec4df16d4280eac87ab6b8de49257ce793d8cc7:AwDLcFmPY+MIPPlLU88WDs/wOC8IbxcAUVVjUGq+Csqt0a7Q1L+FQuG1Fc6KcKdnwGLMqQ0ei48AU/3040JDAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Optional application authentication above the standard set.
 schema: 1
 exact_bundles:
@@ -666,7 +666,6 @@ policies:
       - target: service:ui/ryeos-ui/schedules/list
       - target: service:ui/ryeos-ui/thread/inspect
       - target: service:ui/ryeos-ui/thread/tree
-      - target: service:ui/ryeos-ui/threads/list
       - target: service:ui/ryeos-ui/timeline/raw
       - target: service:ui/ryeos-ui/timeline/thread
       - target: service:ui/ryeos-ui/work/approval-history
