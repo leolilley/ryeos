@@ -5687,7 +5687,7 @@ mod tests {
         let digest = "a".repeat(64);
         let slots = json!({"external_product_slots": [{
             "id":"runtime", "kind":"tree", "mount_root":"execution_runtime",
-            "mount":"runtime", "relationship":"product", "relationship_ref":"tool:test/rel"
+            "mount":"runtime", "relationship":"product", "relationship_ref":"config:test/rel"
         }]});
         for (root, space) in [
             (ItemSourceRoot::Project, ItemSpace::Project),
