@@ -709,25 +709,39 @@ fn preflight_verify_bundle_in_context_inner(
                         ));
                         continue;
                     }
-                    if let Err(e) = ryeos_engine::trust::verify_item_signature(
+                    let retired = || {
+                        retired_signer_issues(
+                            &trust_store,
+                            &header.signer_fingerprint,
+                            &lillux::sha256_hex(content.as_bytes()),
+                            &rel.to_string_lossy(),
+                        )
+                    };
+                    match ryeos_engine::trust::verify_item_signature(
                         &content,
                         &header,
                         &source_format.signature,
                         &trust_store,
                         &ryeos_engine::trust::SignerContext::bundle(kind_name),
                     ) {
-                        failures.push(format!(
-                            "{}: signature verification failed: {e}",
-                            rel.display()
-                        ));
-                        continue;
+                        Ok(_) => warnings.extend(retired()),
+                        // A retired signer's content the node did not hold:
+                        // reported as the retired-signer issues, so the
+                        // new-registration refusal names it.
+                        Err(ryeos_engine::error::EngineError::Trust(
+                            ryeos_engine::trust::TrustError::SignerRetiredUnheld { .. },
+                        )) => {
+                            warnings.extend(retired());
+                            continue;
+                        }
+                        Err(e) => {
+                            failures.push(format!(
+                                "{}: signature verification failed: {e}",
+                                rel.display()
+                            ));
+                            continue;
+                        }
                     }
-                    warnings.extend(retired_signer_issues(
-                        &trust_store,
-                        &header.signer_fingerprint,
-                        &lillux::sha256_hex(content.as_bytes()),
-                        &rel.to_string_lossy(),
-                    ));
                 }
                 None => {
                     failures.push(format!(
