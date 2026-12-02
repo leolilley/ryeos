@@ -981,6 +981,12 @@ mod tests {
             refusal.code(),
             ryeos_node_runtime::node_policy::sections::self_enrolment::SELF_ENROLMENT_SCOPE_BEYOND_HOST_FLOOR
         );
-        assert!(node_with(&["ryeos.execute.tool.example"], false).is_ok());
+        assert_eq!(
+            node_with(&["ryeos.execute.tool.example"], false)
+                .err()
+                .expect("a launch-family scope names no service or offline operation")
+                .code(),
+            ryeos_node_runtime::node_policy::sections::self_enrolment::SELF_ENROLMENT_SCOPE_UNKNOWN
+        );
     }
 }

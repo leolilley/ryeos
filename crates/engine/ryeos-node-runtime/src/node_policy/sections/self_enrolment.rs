@@ -209,7 +209,8 @@ pub enum ScopeSubject {
     OfflineOperation { authority_bearing: bool },
     /// In the service or offline-operation namespace, but names no item.
     Unresolved,
-    /// Any other capability family (fetch, launch, and so on).
+    /// Any other capability family (fetch, launch, and so on). Never
+    /// enrollable: it names no service item and no offline operation.
     Other,
 }
 
@@ -331,6 +332,14 @@ fn check_scopes(
                 scope: scope.clone(),
             });
         }
+        if facts.host_class == HOSTED_HOST_CLASS
+            && super::membership::names_launch_capability(scope)
+        {
+            return Err(SelfEnrolmentRefusal::ScopeBeyondHostFloor {
+                scope: scope.clone(),
+                host_class: facts.host_class.to_owned(),
+            });
+        }
         let not_enrollable = |reason| SelfEnrolmentRefusal::ScopeNotEnrollable {
             scope: scope.clone(),
             reason,
@@ -351,22 +360,12 @@ fn check_scopes(
             ScopeSubject::OfflineOperation {
                 authority_bearing: true,
             } => return Err(not_enrollable(NotEnrollable::AuthorityBearingOperation)),
-            ScopeSubject::Unresolved => {
+            ScopeSubject::Unresolved | ScopeSubject::Other => {
                 return Err(SelfEnrolmentRefusal::ScopeUnknown {
                     scope: scope.clone(),
                 });
             }
-            ScopeSubject::Service { .. }
-            | ScopeSubject::OfflineOperation { .. }
-            | ScopeSubject::Other => {}
-        }
-        if facts.host_class == HOSTED_HOST_CLASS
-            && super::membership::names_launch_capability(scope)
-        {
-            return Err(SelfEnrolmentRefusal::ScopeBeyondHostFloor {
-                scope: scope.clone(),
-                host_class: facts.host_class.to_owned(),
-            });
+            ScopeSubject::Service { .. } | ScopeSubject::OfflineOperation { .. } => {}
         }
         let covered = authorizer
             .authorize(
@@ -706,13 +705,16 @@ mod tests {
             ScopeSubject::Other
         });
         assert_eq!(refused.code(), SELF_ENROLMENT_SCOPE_BEYOND_HOST_FLOOR);
-        assert!(
-            record
-                .admit(&facts(&scopes, "local"), &|_| ScopeSubject::Other)
-                .unwrap()
-                .is_some(),
-            "the same scope is enrollable on a node that is not hosted"
-        );
+    }
+
+    #[test]
+    fn a_launch_family_scope_is_unknown_at_load() {
+        let mut body = body();
+        body["scopes"] = json!(["ryeos.execute.directive.example"]);
+        let record = parsed(&body).unwrap();
+        let scopes = operator_scopes();
+        let refused = refusal(&record, &facts(&scopes, "local"), &|_| ScopeSubject::Other);
+        assert_eq!(refused.code(), SELF_ENROLMENT_SCOPE_UNKNOWN);
     }
 
     #[test]
