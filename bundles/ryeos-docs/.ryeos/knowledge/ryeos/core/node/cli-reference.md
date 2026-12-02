@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T16:22:17Z:10995619b4c463ff75deafa899d30bab58743e12b707a304abccb7ab76095fb2:s5v/MXlucxTfntEWX+Wds0nA+Wy08vs5i38z8B4HGZ9oUbUgIvkQcDJsC6xqr2KjRkGLOnt7tRvjKbm14+pjAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-02T04:04:52Z:bf4cfa0d2a39d70123c99506646918e299e3de6a14c9a8df0219835807cd77a9:ZRDTkVTZOalXpW5bn3YhIs58fzaWti1xbJOFq5vqy9GN2ygaGuySY8/GUO4brWbXzZZaGliu6xsqciEUds4pDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [reference, cli, verbs, aliases, lifecycle]
@@ -12,11 +12,21 @@ description: >
 
 The `ryeos` CLI has two execution paths:
 
-1. Local verbs that run without daemon dispatch: `init`, `start`, `stop`,
-   `node status`, `node doctor`, the `node reset ...` family, the `trust ...` verbs,
-   `authorize-key`, `publish`, and local vault maintenance verbs.
+1. Local verbs that run without daemon dispatch:
+   <!-- local-verbs -->`init`, `start`, `stop`, `identity`, `node status`,
+   `node doctor`, `node reset ...`, `node offline-operation ...`,
+   `node external-execution ...`, `trust pin`, `trust scope`, `trust retire`,
+   `trust revoke`, `trust succeed`, `publish`<!-- /local-verbs -->.
+   They are built into the CLI, or are bundle commands whose handler runs in
+   the CLI.
 2. Daemon-backed verbs declared by signed bundle YAML and dispatched over
-   HTTP to a running daemon.
+   HTTP to a running daemon. `authorize-key` is one of these: with the node
+   stopped it refuses "initialized but not running". `ryeos help <verb>` prints
+   each verb's dispatch mode.
+
+A daemon-backed verb takes the node app root only from `RYEOS_APP_ROOT`; a
+trailing `--app-root` is passed to the service as a parameter, not used to
+locate the node.
 
 Daemon-backed dispatch is preflighted with local lifecycle status unless
 `RYEOSD_URL` is set. Lifecycle verbs ignore `RYEOSD_URL`.
@@ -1056,10 +1066,10 @@ verify against a sandbox the provider is still creating no longer spends it.
 operator-named `source_occurrence_id` instead of a `bootstrap_operation_id`
 until the external snapshot driver is retired.
 
-## Other local operator verbs
+## Other operator verbs
 
 - `ryeos trust ...` — manage the node's signer registry (table below).
-- `ryeos authorize-key --public-key <ed25519:...> --label <label> --scopes <scope,...>` — authorize a caller locally.
+- `ryeos authorize-key --public-key <ed25519:...> --label <label> --scopes <scope,...>` — authorize a caller. Daemon-backed: the node must be running.
 - `ryeos remote-descriptor --name <name> --url <url>` — ask the running daemon for this node's signed remote descriptor (a trust pin signed by the node key inside the daemon). The reply carries the descriptor and its signed `yaml`.
 - `ryeos admission-token --class <local_client|remote_node|remote_principal> --membership-class <class id> --scopes <scope,...> [--origin-site-id <site:id>] [--label <label>] [--ttl-secs <seconds>] [--grant-lifetime-secs <seconds>]` — mint a one-time local admission token file that admits one grant class into one membership class. `--membership-class` is required and must name a class of the node's membership policy, or the mint is refused `membership_class_unknown`. `--origin-site-id` is required for `remote_principal` and refused otherwise.
 - `ryeos bundle publish <source>` — the full bundle release pipeline (sign, manifest, trust doc).
@@ -1093,13 +1103,13 @@ The signer registry lives in `<app_root>/.ryeos/node/trust/`. See
 
 | Verb | Effect |
 |---|---|
-| `ryeos trust pin --from <PUBLISHER_TRUST.toml> --role publisher\|project_author\|authoring [--project pid:v1:<owner>/<name>\|own:<name>]... [--space <space>] [--kind <kind>]` | Pin a signer with the given role and scope; project entries are owner+name identities, never paths |
+| `ryeos trust pin --from <PUBLISHER_TRUST.toml> --role publisher\|operator\|project_author\|authoring [--project pid:v1:<owner>/<name>\|own:<name>]... [--space <space>] [--kind <kind>]` | Pin a signer with the given role and scope; project entries are owner+name identities, never paths |
 | `ryeos trust scope <fp> [--space <space>] [--kind <kind>] [--project pid:v1:<owner>/<name>\|own:<name>]... [--any-project]` | Replace a signer's scope. Adding the project space needs `--project` or `--any-project`; leaving it drops the projects. For an authoring key it takes no flags and restores the authoring scope; endorsements, not scope, trust what it signs |
 | `ryeos trust retire <fp>` | Retire a signer; it still verifies existing items |
 | `ryeos trust revoke <fp>` | Revoke a signer; it verifies nothing and cannot be pinned again |
-| `ryeos trust succeed --from <succession.toml>` | Apply a signed succession statement |
+| `ryeos trust succeed --from <succession.toml> --old <fp>` | Apply a signed succession statement; the new key takes over the old record's role and scope and the old record is retired |
 | `ryeos trust list` | List signer records (read-only) |
-| `ryeos trust show <fp>` | Show one signer record and its key events (read-only) |
+| `ryeos trust show --fingerprint <hex>` | Show one signer record and its key events (read-only) |
 
 `list` and `show` work on a running or stopped node. The five mutating
 verbs are signed offline operations (`node.trust.pin`, `node.trust.scope`,
