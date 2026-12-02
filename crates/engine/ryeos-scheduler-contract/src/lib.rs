@@ -8,6 +8,7 @@ mod authority;
 mod cron;
 mod execution;
 mod expression;
+mod launch_refusal;
 mod maintenance;
 mod native_handoff;
 mod pause;
@@ -23,6 +24,7 @@ pub use execution::{
     validate_schedule_bounds, validate_schedule_execution, validate_schedule_ref_bindings,
 };
 pub use expression::{parse_iso_ts, validate_expression, validate_schedule_id, validate_timezone};
+pub use launch_refusal::ScheduledLaunchRefusal;
 pub use maintenance::{
     NodeMaintenancePolicy, NodeMaintenanceSchedulePolicy, OFFLINE_RESET_SOURCE_ROLES,
     OfflineNativeQuota, OfflineResetQuota, SECTION_NAME, validate_offline_native_class,

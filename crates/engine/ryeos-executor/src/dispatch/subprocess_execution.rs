@@ -1226,7 +1226,10 @@ async fn dispatch_tool_subprocess(
         parent_thread_id.as_deref(),
         handler_context.as_ref(),
     )
-    .map_err(DispatchError::Internal)?;
+    .map_err(|error| {
+        crate::execution::external_content::classify_quarantined_large_object(&error)
+            .unwrap_or(DispatchError::Internal(error))
+    })?;
 
     let item_ref_for_error = resolved.item_ref.clone();
 
