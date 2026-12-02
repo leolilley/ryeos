@@ -73,6 +73,7 @@ pub mod live_input_queue;
 pub mod live_project_path;
 pub mod managed_external_content;
 pub mod managed_external_content_operation;
+pub mod membership_judgement;
 pub mod native_headroom;
 pub mod node_config;
 pub mod node_requirement_admission;

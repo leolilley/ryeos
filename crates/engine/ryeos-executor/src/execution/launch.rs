@@ -3549,6 +3549,58 @@ fn caller_capability_not_covered_error(
     }
 }
 
+/// The membership launch gate shared by both spawn families. The capabilities
+/// re-judged are the launch's delegated ones (its effective caps without the
+/// runtime authority a signed manifest mints, which no caller lends) and the
+/// launched item's own execute capability. A refusal is a typed launch-policy
+/// refusal, so the thread ends with the gate's code before any process
+/// contact.
+pub(crate) fn admit_member_launch_gate(
+    state: &AppState,
+    acting_principal: &str,
+    handler_context: Option<&ryeos_app::handler_context::HandlerContext>,
+    launched: &ryeos_engine::canonical_ref::CanonicalRef,
+    effective_caps: &[String],
+    item_ref: &str,
+) -> Result<Option<ryeos_app::membership_judgement::MemberLaunch>, BuildAndLaunchError> {
+    let mut judged: Vec<String> = effective_caps
+        .iter()
+        .filter(|cap| {
+            ryeos_bundle::runtime_authority::reject_disallowed_composed_grants(
+                std::slice::from_ref(*cap),
+            )
+            .is_ok()
+        })
+        .cloned()
+        .collect();
+    judged.push(ryeos_runtime::authorizer::canonical_cap(
+        &launched.kind,
+        &launched.bare_id,
+        "execute",
+    ));
+    let sealed_member_class = handler_context.and_then(|context| context.member_class.as_deref());
+    ryeos_app::membership_judgement::admit_member_launch(
+        state,
+        acting_principal,
+        sealed_member_class,
+        &judged,
+    )
+    .map_err(|error| match error {
+        ryeos_app::membership_judgement::MembershipJudgementError::Refused(refusal) => {
+            BuildAndLaunchError::LaunchPreparation(Box::new(DispatchError::LaunchPolicyForbidden {
+                code: refusal.code().to_owned(),
+                message: format!("launch of `{item_ref}` refused: {refusal}"),
+                binding: None,
+            }))
+        }
+        ryeos_app::membership_judgement::MembershipJudgementError::Unavailable(reason) => {
+            BuildAndLaunchError::Internal(anyhow::anyhow!(
+                "membership launch judgement unavailable: {reason}"
+            ))
+        }
+    })
+}
+
 fn caller_capability_not_covered(
     item_ref: &str,
     caller_principal: &str,
@@ -5623,6 +5675,18 @@ async fn prepare_managed_launch_authority_in_mode(
             &child_execute_cap,
         )?
     };
+    // A member's launch is judged again here, on every path that reaches a
+    // managed launch (a request, a schedule fire, a resume, a continuation, a
+    // callback child), against the current grant, membership policy and
+    // running isolation class.
+    admit_member_launch_gate(
+        params.state,
+        params.acting_principal,
+        params.handler_context,
+        &params.resolved.resolved_item.canonical_ref,
+        &effective_caps,
+        &params.resolved.item_ref,
+    )?;
 
     if params
         .provenance

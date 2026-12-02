@@ -137,41 +137,13 @@ pub(crate) enum RequestAuthError {
     Membership(MembershipRefusal),
 }
 
-/// Why the membership policy refuses a token-admitted key.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum MembershipRefusal {
-    /// The grant names no class the node's membership policy holds: the
-    /// retained admission token record is missing, altered or classless, or
-    /// its class is not in the policy.
-    ClassUnknown { reason: String },
-    /// The member's effective scopes hold a launch capability on a hosted
-    /// node.
-    LaunchCapabilityRefused { class: String, scope: String },
-}
-
-impl MembershipRefusal {
-    pub(crate) fn code(&self) -> &'static str {
-        match self {
-            Self::ClassUnknown { .. } => "membership_class_unknown",
-            Self::LaunchCapabilityRefused { .. } => "membership_launch_capability_refused",
-        }
-    }
-}
-
-impl std::fmt::Display for MembershipRefusal {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::ClassUnknown { reason } => write!(
-                formatter,
-                "this key was admitted through an admission token whose membership class this node does not hold: {reason}; ask the operator to mint a new admission token with a membership class the node's membership policy names"
-            ),
-            Self::LaunchCapabilityRefused { class, scope } => write!(
-                formatter,
-                "membership class `{class}` would give this key the launch capability `{scope}`, which a member of a hosted node never holds; ask the operator to remove it from the class scope ceiling"
-            ),
-        }
-    }
-}
+// The membership judgement lives in `ryeos_app::membership_judgement`, shared
+// with every launch path.
+pub(crate) use ryeos_app::membership_judgement::MembershipRefusal;
+#[cfg(test)]
+use ryeos_app::membership_judgement::{
+    refuse_member_launch_capability, running_class_enforces_member_tools,
+};
 
 impl std::fmt::Display for RequestAuthError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -410,101 +382,26 @@ pub(crate) fn verify_source_node_cosignature(
     Ok((forwarding_fingerprint.to_owned(), forwarding_key))
 }
 
-/// Whether the node's running host class enforces what a member's tool
-/// needs, judged from the isolation policy the node booted under.
-fn running_class_enforces_member_tools(
-    inspection: &ryeos_engine::isolation::IsolationInspection,
-) -> bool {
-    ryeos_engine::isolation::member_tool_enforcement_gap(
-        inspection.mode,
-        inspection.backend.selection.is_some(),
-        &inspection.process_scopes,
-        inspection
-            .process_scope_readiness
-            .descendant_containment
-            .trusted_process_group,
-        &inspection.requires_capabilities,
-    )
-    .is_none()
-}
-
-/// Refuse a member's effective scopes that hold a launch capability unless
-/// the node's running host class enforces what a member's tool needs. The
-/// policy compiler refuses such a class ceiling on a profile with any
-/// non-enforcing host class; this judges the scopes actually granted, at the
-/// intersection, on the class the node actually runs.
-fn refuse_member_launch_capability(
-    enforces_member_tools: bool,
-    class: &str,
-    scopes: &[String],
-) -> Result<(), MembershipRefusal> {
-    if enforces_member_tools {
-        return Ok(());
-    }
-    match scopes.iter().find(|scope| {
-        ryeos_node_runtime::node_policy::sections::membership::names_launch_capability(scope)
-    }) {
-        Some(scope) => Err(MembershipRefusal::LaunchCapabilityRefused {
-            class: class.to_owned(),
-            scope: scope.clone(),
-        }),
-        None => Ok(()),
-    }
-}
-
-/// Judge a grant issued by an admission token against the node's membership
-/// policy. Returns the member class and the effective scopes: the grant
-/// narrowed by the class scope ceiling. A grant not issued by an admission
-/// token, and a key that is the operator by key, are never judged by
-/// membership and keep their scopes exactly.
+/// Judge a grant against the node's membership policy at request
+/// authentication: the member class and the effective scopes (the grant
+/// narrowed by the class scope ceiling). Keys membership does not judge keep
+/// their scopes exactly.
 fn judge_membership(
     state: &AppState,
     grant: &ryeos_node_runtime::identity::VerifiedAuthorizedKeyGrant,
     fingerprint: &str,
     scopes: Vec<String>,
 ) -> Result<(Option<String>, Vec<String>), RequestAuthError> {
-    if !grant.granted_by.starts_with("admission:") {
-        return Ok((None, scopes));
-    }
-    // A peer node admitted by token keeps its explicit scopes: membership
-    // judges only the keys of people.
-    if grant.principal_class == AuthorizedKeyPrincipalClass::RemoteNode {
-        return Ok((None, scopes));
-    }
-    if ryeos_app::operator_authority::is_admitted_operator_key(
-        &state.config.app_root,
-        &state.engine.trust_store,
-        fingerprint,
-        lillux::time::unix_secs_now(),
-    ) {
-        return Ok((None, scopes));
-    }
-    let policy = state
-        .node_policy
-        .require::<ryeos_node_runtime::node_policy::sections::membership::MembershipPolicy>()
-        .map_err(|error| format!("load membership policy: {error:#}"))?;
-    let unknown =
-        |reason: String| RequestAuthError::Membership(MembershipRefusal::ClassUnknown { reason });
-    let class_id = crate::handlers::admission_claim::retained_membership_class(
-        &state.config.app_root,
-        &grant.granted_by,
-        &state.identity,
+    ryeos_app::membership_judgement::judge_membership(state, grant, fingerprint, scopes).map_err(
+        |error| match error {
+            ryeos_app::membership_judgement::MembershipJudgementError::Refused(refusal) => {
+                RequestAuthError::Membership(refusal)
+            }
+            ryeos_app::membership_judgement::MembershipJudgementError::Unavailable(reason) => {
+                RequestAuthError::Refused(reason)
+            }
+        },
     )
-    .map_err(unknown)?;
-    let class = policy.classes.get(&class_id).ok_or_else(|| {
-        unknown(format!(
-            "class `{class_id}` is not a class of the membership policy"
-        ))
-    })?;
-    let effective =
-        ryeos_node_runtime::remote_delegation::intersect_scopes(&scopes, &class.scope_ceiling);
-    refuse_member_launch_capability(
-        running_class_enforces_member_tools(state.isolation.inspection()),
-        &class_id,
-        &effective,
-    )
-    .map_err(RequestAuthError::Membership)?;
-    Ok((Some(class_id), effective))
 }
 
 /// The membership class of the key `key` (a fingerprint, with or without
