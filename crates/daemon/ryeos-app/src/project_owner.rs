@@ -154,6 +154,9 @@ pub fn head_advancer_in(
             // A linked key advanced the head for the principal it was joined to;
             // the link id is evidence, not a root key.
             ryeos_engine::trust::OwnerVia::Linked { .. } => None,
+            // The record head is evidence of the principal's pinned history,
+            // not a root key the head advance descends from.
+            ryeos_engine::trust::OwnerVia::Record { .. } => None,
         },
     })
 }
