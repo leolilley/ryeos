@@ -546,6 +546,8 @@ jobs:
         run: |
           python3 -I .ryeos/tools/ryeos/development/repository-validation/release-dry-run-default.py --check --project-path "$PWD"
           python3 -I .ryeos/tools/ryeos/development/repository-validation/release-dry-run-default.py --self-test --project-path "$PWD"
+          python3 -I -B .ryeos/tools/ryeos/development/repository-validation/lib/release-environment-check.py self-test
+          python3 -I -B .ryeos/tools/ryeos/development/repository-validation/lib/release-environment-check.py check
 
   dockerfile-apt-retry:
     name: Dockerfile apt-get update retries
