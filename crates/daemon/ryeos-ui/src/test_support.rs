@@ -726,6 +726,7 @@ pub fn build_test_state() -> (tempfile::TempDir, TestStateStore, AppState) {
                 supports_continuation: false,
                 supports_operator_followup: false,
                 retirement_fence: true,
+                listing: ryeos_engine::kind_registry::ThreadListing::ExactIdOnly,
             },
         ),
     );

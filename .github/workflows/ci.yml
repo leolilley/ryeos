@@ -17,7 +17,7 @@ on:
         default: true
         type: boolean
       merge_gates:
-        description: "Branch pre-merge mode: run the gate jobs only. Always: classify, static policy, rust-policy, browser-policy, secrets, ui-assets and dockerfile-apt-retry. By what the branch changes: ui-gate (a UI-only branch), or touched-tests (the changed crates' tests) and e2e-archive with e2e-shard (the daemon e2e binaries crates/bin/daemon/tests/e2e-coverage.toml selects), and, when a changed path matches a [full_ci.<suite>] list in that map, the process-scope jobs (bundles, process-scope-native, process-scope-e2e) or the crash qualification chain (bundles, crash-archive, crash-phase), which take hours. Skipped: bundle refresh, the workspace test archive and shards, the scheduler compositions. Full tests run on next after merge."
+        description: "Branch pre-merge mode: run the gate jobs only. Always: classify, static policy, rust-policy, browser-policy, secrets, ui-assets and dockerfile-apt-retry. By what the branch changes: ui-gate (a UI-only branch), or touched-tests (the changed crates' tests) with touched-ui-ignored (ryeos-ui's ignored tests, when ryeos-ui is selected) and e2e-archive with e2e-shard (the daemon e2e binaries crates/bin/daemon/tests/e2e-coverage.toml selects), and, when a changed path matches a [full_ci.<suite>] list in that map, the process-scope jobs (bundles, process-scope-native, process-scope-e2e) or the crash qualification chain (bundles, crash-archive, crash-phase), which take hours. Skipped: bundle refresh, the workspace test archive and shards, the scheduler compositions. Full tests run on next after merge."
         required: true
         default: false
         type: boolean
@@ -546,6 +546,8 @@ jobs:
         run: |
           python3 -I .ryeos/tools/ryeos/development/repository-validation/release-dry-run-default.py --check --project-path "$PWD"
           python3 -I .ryeos/tools/ryeos/development/repository-validation/release-dry-run-default.py --self-test --project-path "$PWD"
+          python3 -I -B .ryeos/tools/ryeos/development/repository-validation/lib/release-environment-check.py self-test
+          python3 -I -B .ryeos/tools/ryeos/development/repository-validation/lib/release-environment-check.py check
 
   dockerfile-apt-retry:
     name: Dockerfile apt-get update retries
@@ -1607,6 +1609,7 @@ jobs:
         with:
           bundles-changed: ${{ needs.classify.outputs.bundles_changed }}
           github-token: ${{ github.token }}
+          bin-cache: "true"
 
       - name: Test the client crates and the UI crate
         env:
@@ -1685,6 +1688,7 @@ jobs:
         with:
           bundles-changed: ${{ needs.classify.outputs.bundles_changed }}
           github-token: ${{ github.token }}
+          bin-cache: "true"
 
       # The synthetic lifecycle adapter's remote-lease test runs real guests in an enclosure with
       # no host libraries, so it needs the statically linked guest executables the workspace
@@ -1729,12 +1733,69 @@ jobs:
           done < <(printf '%s\n' "$PACKAGES" | jq -r '.[] | select(.manifest != null) | .manifest' | sort -u)
           exit "$failed"
 
+  # The ryeos-ui tests marked #[ignore] for a merge_gates run that touches ryeos-ui, in their own
+  # job so they run beside the changed crates' tests instead of after them.
+  touched-ui-ignored:
+    name: Ignored ryeos-ui tests (merge gate)
+    needs: [reuse, classify]
+    runs-on: ubuntu-latest
+    environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
+    timeout-minutes: 120
+    if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name == 'workflow_dispatch' && inputs.merge_gates && contains(needs.classify.outputs.test_packages, '"ryeos-ui"')) }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Install system dependencies
+        run: |
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-install.sh libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@fa04a1451ff1842e2626ccb99004d0195b455a88 # master, pinned
+        with:
+          toolchain: 1.95.0
+
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@e658debeddbabf20b2b866d9235eb08a2375b1ad # nextest
+
+      - name: Set up sccache (plain rustc if it is down)
+        uses: ./.github/actions/sccache-or-plain
+        with:
+          off: ${{ vars.SCCACHE_OFF == 'true' }}
+          r2-endpoint: ${{ vars.SCCACHE_R2_ENDPOINT }}
+          r2-bucket: ${{ vars.SCCACHE_R2_BUCKET }}
+          r2-read-access-key-id: ${{ secrets.SCCACHE_R2_READ_ACCESS_KEY_ID }}
+          r2-read-secret-access-key: ${{ secrets.SCCACHE_R2_READ_SECRET_ACCESS_KEY }}
+          r2-write-access-key-id: ${{ secrets.SCCACHE_R2_WRITE_ACCESS_KEY_ID }}
+          r2-write-secret-access-key: ${{ secrets.SCCACHE_R2_WRITE_SECRET_ACCESS_KEY }}
+
+      # Read the crate cache the other jobs save; never save from here.
+      - name: Restore cargo artifacts
+        uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+        with:
+          key: workspace-crates-v1
+          cache-workspace-crates: false
+          save-if: false
+
+      - name: Prepare the runner
+        run: ./scripts/ci/prepare-runner.sh
+
+      # A branch that changes bundle sources tests against its own refresh. Otherwise next's
+      # bundle state is restored (it refuses when it would hide a branch change); if no usable
+      # state exists the branch refresh runs instead.
+      - name: Restore or refresh the bundle state
+        uses: ./.github/actions/restore-bundle-state
+        with:
+          bundles-changed: ${{ needs.classify.outputs.bundles_changed }}
+          github-token: ${{ github.token }}
+          bin-cache: "true"
+
       # The ryeos-ui tests marked #[ignore] need populated handler binaries, which this job
-      # has from the bundle state. They run when the change touches ryeos-ui, so a branch
+      # restores or refreshes. They run when the change touches ryeos-ui, in their own job beside
+      # the changed crates' tests (after them, a whole-repository change ran past the limit), so a branch
       # cannot merge a broken seat read, dispatch or authority test that only the next full CI
       # would catch. The count is exact, as in the full CI's ui-ignored-tests job.
       - name: Run the ignored ryeos-ui tests and require the exact count
-        if: ${{ contains(needs.classify.outputs.test_packages, '"ryeos-ui"') }}
         env:
           RUST_MIN_STACK: 8388608
           EXPECTED: "15"
@@ -1912,6 +1973,7 @@ jobs:
         with:
           bundles-changed: ${{ needs.classify.outputs.bundles_changed }}
           github-token: ${{ github.token }}
+          bin-cache: "true"
 
       - name: Download the daemon e2e archive
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
@@ -1994,6 +2056,7 @@ jobs:
         with:
           bundles-changed: "false"
           github-token: ${{ github.token }}
+          bin-cache: "true"
 
       - name: Run the 21 rollovers
         env:
@@ -2500,8 +2563,9 @@ jobs:
 
       - name: Group 3 - delegated cgroup
         run: |
-          sudo -n -E env "PATH=$PATH" "HOME=$HOME" "$RUNNER_TEMP/in-delegation" "$RUNNER_TEMP/run-ignored" 3 \
+          sudo -n -E env "PATH=$PATH" "HOME=$HOME" "$RUNNER_TEMP/in-delegation" "$RUNNER_TEMP/run-ignored" 4 \
             process_control::cgroup::tests::native_scope_resource_limits_install_and_read_back \
+            process_control::scope::tests::scope_native_probe_without_a_pids_controller_refuses_limits_naming_pids_max \
             process_control::cgroup::tests::cgroup_native_freeze_covers_detached_nested_writers_and_recovery \
             process_control::scope::tests::scope_native_held_launch_cleanup_and_failed_launch_retain_exact_evidence
 
@@ -2670,7 +2734,7 @@ jobs:
       # The enclosure's pid 1 is tini, the init the shipped image runs.
       - name: Install the enclosure init
         run: |
-          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-install.sh tini
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-install.sh --runtime-only tini
           test -x /usr/bin/tini
 
       - name: Probe the cgroup host
@@ -2700,6 +2764,7 @@ jobs:
         with:
           bundles-changed: ${{ needs.classify.outputs.bundles_changed }}
           github-token: ${{ github.token }}
+          bin-cache: "true"
 
       - name: Download the refreshed bundle state
         if: ${{ needs.bundles.result == 'success' && env.PS_FULL == 'true' }}
@@ -2917,7 +2982,7 @@ jobs:
         # pid 1 of their own user, pid, mount and cgroup namespace (the
         # enclosure placement, the shipped image's shape).
         run: |
-          "$RUNNER_TEMP/run-suite" claude_code_worker_follow_e2e 6 0
+          "$RUNNER_TEMP/run-suite" claude_code_worker_follow_e2e 8 0
 
       - name: No suite skips on its own
         run: |
