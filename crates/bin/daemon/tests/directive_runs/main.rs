@@ -4,6 +4,11 @@
 //! tests are named `<module>::<test>`. A new test file here must be declared
 //! below; `classify-merge-gate.py --check-e2e-coverage` refuses one that is not.
 
+#[path = "../common/fanout_budget.rs"]
+mod fanout_budget;
+#[path = "../common/stub_rig.rs"]
+mod stub_rig;
+
 mod delegate_e2e;
 mod directive_observing_hooks_e2e;
 mod directive_runtime_e2e;

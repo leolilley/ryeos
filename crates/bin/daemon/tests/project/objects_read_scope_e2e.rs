@@ -17,9 +17,8 @@
 //!   and the objects of a head that does not exist yet are answered absent
 //!   until the head is published.
 
+use crate::project_push;
 use ryeosd::test_support as common;
-#[path = "../common/project_push.rs"]
-mod project_push;
 
 use std::path::Path;
 

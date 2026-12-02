@@ -12,8 +12,7 @@
 //! P3b.3 — root semantics pin re-asserted vs real spawn (this file).
 //! P3b.4 / P3b.5 — tool-call round-trip + cap-denial (follow-on).
 
-#[path = "../common/fanout_budget.rs"]
-mod fanout_budget;
+use crate::fanout_budget;
 
 use ryeosd::test_support as common;
 

@@ -6,8 +6,7 @@
 //! after one, what the record holds, and how a refused-as-too-long request is
 //! answered. They need populated bundles (`-f bundles=branch`).
 
-#[path = "../common/stub_rig.rs"]
-mod stub_rig;
+use crate::stub_rig;
 use stub_rig::*;
 
 use std::time::Duration;

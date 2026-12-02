@@ -6,8 +6,7 @@
 //! request, and a successor keeps the pinned prefix whatever the carried tail.
 //! They need populated bundles (`-f bundles=branch`).
 
-#[path = "../common/stub_rig.rs"]
-mod stub_rig;
+use crate::stub_rig;
 use stub_rig::*;
 
 use std::path::Path;

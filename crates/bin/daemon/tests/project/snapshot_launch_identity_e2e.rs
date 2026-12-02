@@ -5,9 +5,8 @@
 //! refused for that. A schedule pinned to the head snapshot seals that
 //! identity at registration and fires under it after the head has moved.
 
+use crate::project_push;
 use ryeosd::test_support as common;
-#[path = "../common/project_push.rs"]
-mod project_push;
 
 use std::path::Path;
 use std::time::Duration;

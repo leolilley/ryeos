@@ -14,11 +14,9 @@
 //!    and find the binding; every refusal below is judged before or instead of
 //!    the binding, and keeps its own code.
 
+use crate::project_apply;
+use crate::project_push;
 use ryeosd::test_support as common;
-#[path = "../common/project_apply.rs"]
-mod project_apply;
-#[path = "../common/project_push.rs"]
-mod project_push;
 
 use std::path::Path;
 use std::time::Duration;

@@ -13,9 +13,8 @@
 //! the durable row and exact execution request; later failures finalize that
 //! row, so accepted launch never returns a phantom or leaves `created` stuck.
 
+use crate::project_push;
 use ryeosd::test_support as common;
-#[path = "../common/project_push.rs"]
-mod project_push;
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};

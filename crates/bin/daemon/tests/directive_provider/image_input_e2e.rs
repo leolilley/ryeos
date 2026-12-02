@@ -7,8 +7,7 @@
 //! These need the bundle bins, so run them with a bundle state that matches
 //! the branch.
 
-#[path = "../common/stub_rig.rs"]
-mod stub_rig;
+use crate::stub_rig;
 
 use std::time::{Duration, Instant};
 

@@ -19,8 +19,7 @@
 
 use ryeosd::test_support as common;
 
-#[path = "../common/stub_rig.rs"]
-mod stub_rig;
+use crate::stub_rig;
 use stub_rig::*;
 
 use std::time::{Duration, Instant};

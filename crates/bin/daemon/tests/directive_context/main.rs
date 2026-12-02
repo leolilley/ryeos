@@ -4,6 +4,9 @@
 //! tests are named `<module>::<test>`. A new test file here must be declared
 //! below; `classify-merge-gate.py --check-e2e-coverage` refuses one that is not.
 
+#[path = "../common/stub_rig.rs"]
+mod stub_rig;
+
 mod directive_compaction_e2e;
 mod directive_context_rendering_e2e;
 mod directive_reads_e2e;
