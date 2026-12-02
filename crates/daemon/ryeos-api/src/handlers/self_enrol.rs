@@ -537,12 +537,14 @@ mod tests {
 
     /// A test node whose configured operator holds a wildcard grant, whose
     /// owner principal the policy lists, and whose policy is admitted.
+    // Fields drop in declaration order: the state lets go of the store before
+    // the store is released, and the directory goes last.
     struct Node {
-        _tmp: tempfile::TempDir,
-        _store: ryeos_app::test_support::TestStateStore,
         state: Arc<AppState>,
         operator: ryeos_node_runtime::identity::NodeIdentity,
         owner: String,
+        _store: ryeos_app::test_support::TestStateStore,
+        _tmp: tempfile::TempDir,
     }
 
     fn node_with(
