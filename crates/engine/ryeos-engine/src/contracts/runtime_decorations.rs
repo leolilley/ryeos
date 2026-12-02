@@ -244,6 +244,28 @@ mod tests {
         );
     }
 
+    /// A plan recorded before the realization-owner and slot-interpreter
+    /// fields existed has neither key, deserializes unchanged, and encodes back
+    /// to the same bytes, so its plan hash does not move.
+    #[test]
+    fn an_old_shape_decoration_round_trips_to_the_same_bytes() {
+        let old = ExecutionDecorations {
+            cancellation_mode: Some(CancellationMode::Graceful { grace_secs: 7 }),
+            ..ExecutionDecorations::default()
+        };
+        let encoded = serde_json::to_value(&old).unwrap();
+        let object = encoded.as_object().unwrap();
+        assert!(!object.contains_key("realization_command_owner"));
+        assert!(!object.contains_key("slot_interpreter"));
+        let decoded: ExecutionDecorations = serde_json::from_value(encoded.clone()).unwrap();
+        assert!(decoded.realization_command_owner.is_none());
+        assert!(decoded.slot_interpreter.is_none());
+        assert_eq!(
+            serde_json::to_vec(&serde_json::to_value(&decoded).unwrap()).unwrap(),
+            serde_json::to_vec(&encoded).unwrap()
+        );
+    }
+
     #[test]
     fn native_resume_declaration_error_semantics_are_stable() {
         assert_eq!(
