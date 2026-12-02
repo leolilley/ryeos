@@ -1,9 +1,11 @@
-# ryeos:signed:2026-11-24T13:50:08Z:eb82d34c3aa02196aa5588b29d472ae866b3912f1db59ce802c3a9e0dcdbd119:lLEAaaS+dDCm74YsJHNi1oxaHggY0mLWa6scRDLN7OThAGB8WdJhNfCeshIQNOnYo1lKI/FYen9zoojqtzgZDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:13Z:7d093ef1739aef5f8715c21d3db7f006c0d7b6556b1ee246bd64ad1d70207b33:rvZbTAjH4+MJSQ++f8NTAp1+P6CKl+B0Toy4nwMUsVoQ0Eqs5+2V1lbu5/6jTu04TX6tzjuTkVBnbS1FVxTnAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: sessions-revoke
 version: "1.0.0"
 description: Revokes one live browser session for the configured local operator. The session's next request answers 401 browser_session_revoked.
 endpoint: ui.sessions.revoke
+class: operator_only
+issues_authority: false
 availability: daemon_only
 required_caps:
   - ryeos.execute.service.ui/sessions/revoke
