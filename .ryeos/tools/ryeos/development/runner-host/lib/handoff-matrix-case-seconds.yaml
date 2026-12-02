@@ -1,0 +1,45 @@
+# ryeos:signed:2026-12-01T08:42:23Z:d4ce6411d72051f3e7c4bf0eadba5cdbadae8bc0dfe3e3668422ef08eae98081:ZYWDLYTu+F5B6C9w5AJVBPbdyZg42a2cnqO2RePnK89Y6O7JHE1b5eUOTDJwk9D64u4xXcsEgAFBseTW3o7tCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# Measured seconds of each handoff acceptance matrix case on a real-isolation
+# runner, read by handoff-matrix-shards.py plan to balance the shards: the mean
+# of two runs' report-job timings, ci.yml 46537921312 (456847d15) and
+# 46589167816 (973abce3d). One case's time varies up to about twofold between
+# runners, so the shard count leaves margin rather than trusting one run.
+# Refresh from later report jobs when the matrix or its cases change.
+seconds:
+  source_before_export: 104
+  source_export_published: 146
+  source_before_prepared_projection: 90
+  source_prepared_projected: 124
+  source_before_writer_cut: 124
+  source_allowance_exported: 90
+  source_writer_cut_published: 100
+  source_commit_projected: 126
+  source_abort_before_no_target: 120
+  source_abort_before_with_target: 134
+  source_abort_published_no_target: 130
+  source_abort_published_with_target: 96
+  source_abort_projected_no_target: 103
+  source_abort_projected_with_target: 134
+  source_before_completion: 90
+  source_completed_before_response: 126
+  target_before_preparation_publication: 120
+  target_preparation_published: 112
+  target_before_abort_stage: 114
+  target_abort_staged: 170
+  target_abort_verified: 136
+  target_abort_reservation_released: 114
+  target_abort_receipt_published: 137
+  target_abort_completed: 102
+  target_before_source_commit_stage: 100
+  target_source_commit_staged: 116
+  target_source_commit_verified: 114
+  target_before_adoption_publication: 97
+  target_adoption_published: 142
+  target_adoption_projected: 86
+  target_before_state_install: 97
+  target_state_installed: 114
+  target_state_install_projected: 86
+  target_attachment_observed: 98
+  target_attachment_projected: 114
+  target_before_completion: 88
+  target_completed_before_response: 100
