@@ -8645,6 +8645,13 @@ mod imp {
                 return;
             }
             let outcome = std::panic::catch_unwind(|| {
+                // Every descriptor the parallel tests of this process held at the
+                // fork came along. The limit below counts them, so they would
+                // decide whether preparation fits; the child needs none of them.
+                assert_eq!(
+                    unsafe { libc::syscall(libc::SYS_close_range, 3_u32, u32::MAX, 0_u32) },
+                    0
+                );
                 let sources = ["/bin", "/usr", "/lib", "/lib64"]
                     .into_iter()
                     .filter(|path| Path::new(path).exists())
@@ -8712,6 +8719,16 @@ mod imp {
                 let observed = observed.expect("mount preparation receipt");
                 assert!(observed.matches_commitments(&expected), "{cleanup:?}");
             });
+            if let Err(payload) = &outcome {
+                // The panic text dies with this child, so write it out raw.
+                let text = payload
+                    .downcast_ref::<String>()
+                    .map(String::as_str)
+                    .or_else(|| payload.downcast_ref::<&str>().copied())
+                    .unwrap_or("non-string panic");
+                let message = format!("sealed-mount preparation child panicked: {text}\n");
+                unsafe { libc::write(2, message.as_ptr().cast(), message.len()) };
+            }
             unsafe { libc::_exit(i32::from(outcome.is_err())) };
         }
 
