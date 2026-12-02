@@ -125,9 +125,32 @@ impl RunitService {
         self.control_with(&[operation], 5.0).map(drop)
     }
 
-    /// The service line `sv status` prints, for the up confirmation below.
+    /// The service line `sv status` prints.
     fn status_line(&self) -> Result<String> {
         self.control_with(&["status"], 5.0)
+    }
+
+    /// Queue one command byte on runsv's control fifo, as `sv` would, but
+    /// unconditionally. `sv up` does not write when the status it reads
+    /// already says "want up". After a service exits, runsv pauses about a
+    /// second without reading its fifo while that status is still the old
+    /// one, so an `sv up` in that window writes nothing and a `down` queued
+    /// just before is then applied alone (observed in a trace of `sv` and
+    /// the sampled service state, not read from runsv's source; the other
+    /// verbs were not shown to skip and still go through `sv`). Written
+    /// directly, the byte queues behind that `down` and runsv applies both
+    /// in order, as runsv(8)'s one-byte-per-command protocol has it.
+    fn queue_control_byte(&self, byte: u8) -> Result<()> {
+        self.directory.ensure_path_binding()?;
+        if self.directory.write_fifo_nonblocking(
+            OsStr::new(SUPERVISE_DIRECTORY),
+            OsStr::new(CONTROL),
+            &[byte],
+        )? {
+            Ok(())
+        } else {
+            Err(SupervisorNotRunning.into())
+        }
     }
 
     /// Run `sv` with `options` ahead of the service directory, bounded by
@@ -178,13 +201,26 @@ impl RunitService {
     }
 }
 
+/// No process holds the service's control fifo open for reading: runsv is
+/// not running for it.
+#[derive(Debug)]
+pub struct SupervisorNotRunning;
+
+impl std::fmt::Display for SupervisorNotRunning {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("the runit supervisor is not running for this service")
+    }
+}
+
+impl std::error::Error for SupervisorNotRunning {}
+
 /// How `sv status` describes the service, as far as an `up` request cares.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ServiceState {
     /// Its process is running.
     Running,
-    /// Down, with the up request still pending in the supervisor, or in the
-    /// finish stage between a run and the next.
+    /// Down, with the up request pending in the supervisor, or in the finish
+    /// stage between a run and the next.
     Pending,
     /// Down and nothing pending.
     Idle,
@@ -209,11 +245,10 @@ fn classify_status(line: &str) -> Result<ServiceState> {
     }
 }
 
-/// An `up` the supervisor did not act on: the service stayed down with
-/// nothing pending, through every attempt in the bounded window.
+/// An `up` that the supervisor shows no sign of having taken within the
+/// bounded window: the service stayed down with nothing pending.
 #[derive(Debug)]
 pub struct UpNotTaken {
-    pub attempts: u32,
     pub last_status: String,
 }
 
@@ -221,81 +256,38 @@ impl std::fmt::Display for UpNotTaken {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             formatter,
-            "the runit supervisor did not take the up request after {} attempts; last status: {}",
-            self.attempts, self.last_status
+            "the runit supervisor shows no sign of taking the up request; last status: {}",
+            self.last_status
         )
     }
 }
 
 impl std::error::Error for UpNotTaken {}
 
-struct UpConfirmation {
-    /// The overall bound on confirming one up.
-    deadline: Duration,
-    /// Between two status reads.
-    poll: Duration,
-    /// How long the service must stay down with nothing pending before the
-    /// up is issued again.
-    settle: Duration,
-    /// Re-issues after the first up.
-    retries: u32,
-}
+const UP_CONFIRMATION_DEADLINE: Duration = Duration::from_secs(5);
+const UP_CONFIRMATION_POLL: Duration = Duration::from_millis(50);
 
-const UP_CONFIRMATION: UpConfirmation = UpConfirmation {
-    deadline: Duration::from_secs(10),
-    poll: Duration::from_millis(50),
-    settle: Duration::from_millis(300),
-    retries: 3,
-};
-
-/// Issue `up`, then decide from the observed state whether the supervisor
-/// took it. Observed behaviour, not a read of runsv's source: an `sv up`
-/// that reaches a service which exited a moment before is shown as pending
-/// ("want up") for about a second and then dropped, leaving the service down
-/// and never started. So a service seen running, or still pending when the
-/// bound ends, took it; one that returns to down with nothing pending gets
-/// the up again, a few times, and then the typed `UpNotTaken`.
+/// After the up byte is queued, watch the status until it shows the service
+/// running or the up pending, else report `UpNotTaken` at the deadline, so a
+/// regression is loud and never a silent wait.
 fn confirm_up(
-    window: &UpConfirmation,
-    mut up: impl FnMut() -> Result<()>,
+    deadline: Duration,
+    poll: Duration,
     mut status: impl FnMut() -> Result<String>,
 ) -> Result<()> {
-    up()?;
-    let mut attempts = 1;
     let begin = Instant::now();
-    let mut idle_since: Option<Instant> = None;
     loop {
         let last = status()?;
-        match classify_status(&last)? {
-            ServiceState::Running => return Ok(()),
-            ServiceState::Pending => idle_since = None,
-            ServiceState::Idle => {
-                let since = *idle_since.get_or_insert_with(Instant::now);
-                if since.elapsed() >= window.settle {
-                    if attempts > window.retries {
-                        return Err(UpNotTaken {
-                            attempts,
-                            last_status: last.trim().to_owned(),
-                        }
-                        .into());
-                    }
-                    up()?;
-                    attempts += 1;
-                    idle_since = None;
-                }
+        if classify_status(&last)? != ServiceState::Idle {
+            return Ok(());
+        }
+        if begin.elapsed() >= deadline {
+            return Err(UpNotTaken {
+                last_status: last.trim().to_owned(),
             }
+            .into());
         }
-        if begin.elapsed() >= window.deadline {
-            return match classify_status(&last)? {
-                ServiceState::Pending => Ok(()),
-                _ => Err(UpNotTaken {
-                    attempts,
-                    last_status: last.trim().to_owned(),
-                }
-                .into()),
-            };
-        }
-        std::thread::sleep(window.poll);
+        std::thread::sleep(poll);
     }
 }
 
@@ -304,11 +296,10 @@ impl HostServiceController for RunitService {
         self.control("status")
     }
     fn request_up(&self) -> Result<()> {
-        confirm_up(
-            &UP_CONFIRMATION,
-            || self.control("up"),
-            || self.status_line(),
-        )
+        self.queue_control_byte(b'u')?;
+        confirm_up(UP_CONFIRMATION_DEADLINE, UP_CONFIRMATION_POLL, || {
+            self.status_line()
+        })
     }
     fn request_down(&self) -> Result<()> {
         self.control("down")
@@ -1095,91 +1086,34 @@ mod tests {
         .unwrap()
     }
 
-    const FAST: UpConfirmation = UpConfirmation {
-        deadline: Duration::from_secs(5),
-        poll: Duration::from_millis(1),
-        settle: Duration::from_millis(5),
-        retries: 3,
-    };
-
     const DOWN_PENDING: &str = "down: /etc/runit/sv/x: 0s, want up; run: log: (pid 9) 10s";
-    const DOWN_IDLE: &str = "down: /etc/runit/sv/x: 2s; run: log: (pid 9) 12s";
+    const DOWN_IDLE: &str = "down: /etc/runit/sv/x: 9s; run: log: (pid 9) 12s";
     const RUNNING: &str = "run: /etc/runit/sv/x: (pid 7) 0s; run: log: (pid 9) 12s";
 
-    /// A stub supervisor: `sv status` answers from a script, one per read
-    /// (the last repeats), and each `sv up` is counted.
-    fn confirm_with(script: &[&str], window: &UpConfirmation) -> (Result<()>, u32) {
-        let ups = std::cell::Cell::new(0u32);
+    fn confirm(deadline_ms: u64, script: &[&str]) -> Result<()> {
         let reads = std::cell::Cell::new(0usize);
-        let outcome = confirm_up(
-            window,
-            || {
-                ups.set(ups.get() + 1);
-                Ok(())
-            },
+        confirm_up(
+            Duration::from_millis(deadline_ms),
+            Duration::from_millis(1),
             || {
                 let index = reads.get().min(script.len() - 1);
                 reads.set(reads.get() + 1);
                 Ok(script[index].to_owned())
             },
-        );
-        (outcome, ups.get())
-    }
-
-    #[test]
-    fn an_up_the_supervisor_drops_is_issued_again_until_it_is_taken() {
-        // The first up is shown pending, then dropped (down, nothing
-        // pending, and it stays so); the second up is taken.
-        let ups = std::cell::Cell::new(0u32);
-        let reads_after_first_up = std::cell::Cell::new(0u32);
-        confirm_up(
-            &FAST,
-            || {
-                ups.set(ups.get() + 1);
-                Ok(())
-            },
-            || {
-                if ups.get() >= 2 {
-                    return Ok(RUNNING.to_owned());
-                }
-                reads_after_first_up.set(reads_after_first_up.get() + 1);
-                Ok(if reads_after_first_up.get() == 1 {
-                    DOWN_PENDING
-                } else {
-                    DOWN_IDLE
-                }
-                .to_owned())
-            },
         )
-        .unwrap();
-        assert_eq!(ups.get(), 2);
     }
 
     #[test]
-    fn an_up_taken_at_once_is_issued_once() {
-        let (outcome, ups) = confirm_with(&[RUNNING], &FAST);
-        outcome.unwrap();
-        assert_eq!(ups, 1);
+    fn an_up_is_confirmed_by_a_running_or_a_pending_service() {
+        confirm(1000, &[RUNNING]).unwrap();
+        confirm(1000, &[DOWN_PENDING]).unwrap();
+        confirm(1000, &[DOWN_IDLE, DOWN_IDLE, DOWN_PENDING]).unwrap();
     }
 
     #[test]
-    fn an_up_still_pending_at_the_bound_is_accepted() {
-        let window = UpConfirmation {
-            deadline: Duration::from_millis(20),
-            ..FAST
-        };
-        let (outcome, ups) = confirm_with(&[DOWN_PENDING], &window);
-        outcome.unwrap();
-        assert_eq!(ups, 1);
-    }
-
-    #[test]
-    fn an_up_that_is_never_taken_is_the_typed_error_after_bounded_retries() {
-        let (outcome, ups) = confirm_with(&[DOWN_IDLE], &FAST);
-        let error = outcome.unwrap_err();
+    fn an_up_that_shows_no_sign_of_being_taken_is_the_typed_error() {
+        let error = confirm(20, &[DOWN_IDLE]).unwrap_err();
         let not_taken = error.downcast_ref::<UpNotTaken>().expect("typed error");
-        assert_eq!(not_taken.attempts, 4);
-        assert_eq!(ups, 4);
         assert!(not_taken.last_status.starts_with("down:"));
     }
 
@@ -1198,6 +1132,49 @@ mod tests {
         assert!(
             classify_status("fail: /etc/runit/sv/x: unable to change to service directory")
                 .is_err()
+        );
+    }
+
+    #[test]
+    fn the_up_byte_is_queued_behind_an_unread_down_whatever_the_status_says() {
+        use std::io::Read as _;
+        use std::os::unix::fs::OpenOptionsExt as _;
+        let fixture = Fixture::new();
+        fixture.associate("ryeos-up", &launch(serde_json::json!({})));
+        let service = fixture.service("ryeos-up");
+        let directory = PinnedDirectory::open(&service).unwrap().unwrap();
+        // Stand in for runsv: the control fifo is held open for reading.
+        let mut control = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(service.join(SUPERVISE_DIRECTORY).join(CONTROL))
+            .unwrap();
+        let write = |byte: &[u8]| {
+            directory
+                .write_fifo_nonblocking(OsStr::new(SUPERVISE_DIRECTORY), OsStr::new(CONTROL), byte)
+                .unwrap()
+        };
+        assert!(write(b"d"));
+        assert!(write(b"u"));
+        let mut queued = Vec::new();
+        let mut byte = [0u8; 1];
+        while control.read(&mut byte).unwrap_or(0) == 1 {
+            queued.push(byte[0]);
+        }
+        assert_eq!(queued, b"du");
+    }
+
+    #[test]
+    fn writing_to_a_control_fifo_nobody_reads_reports_no_supervisor() {
+        let fixture = Fixture::new();
+        fixture.associate("ryeos-noup", &launch(serde_json::json!({})));
+        let directory = PinnedDirectory::open(&fixture.service("ryeos-noup"))
+            .unwrap()
+            .unwrap();
+        assert!(
+            !directory
+                .write_fifo_nonblocking(OsStr::new(SUPERVISE_DIRECTORY), OsStr::new(CONTROL), b"u")
+                .unwrap()
         );
     }
 
