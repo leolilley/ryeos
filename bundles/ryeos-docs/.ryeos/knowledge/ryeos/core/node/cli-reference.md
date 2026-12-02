@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-02T05:00:48Z:c22d91c0bef7996c451f5b0726feff2b31c5b54e6158b7cf342d227c1954e6e8:Ojc/kL0BCCYlTPnuUlnLICk8zDH2310fzKQ7Zv9bSQQy6Rqs6z1fQ/FEbHb8O6ouGOTEd2W5xY+Kw2aNYbdAAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-02T05:01:25Z:ab73f89b45c3f0a4ae1c7a5d9363cef701eaa4ddf17bf40a15fdfc77984f5fe6:0TH7VKRp2MmYJ5rPFWZ2Z6zHHLN/w7RgsDpZK/T2t9/3xMrnmeUp8GHvJHNvnVzcTQJi7D+PlXuT3qNerDMjCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [reference, cli, verbs, aliases, lifecycle]
@@ -24,8 +24,9 @@ The `ryeos` CLI has two execution paths:
    instead. `node offline-operation submit` always calls a running node.
 2. Daemon-backed verbs declared by signed bundle YAML and dispatched over
    HTTP to a running daemon. `authorize-key`, `publish` and
-   `node offline-operation submit` are among these: with the node
-   stopped it refuses "initialized but not running". `ryeos help <verb>` prints
+   `node offline-operation submit` are among these; for example
+   `authorize-key` with the node stopped refuses "initialized but not
+   running". `ryeos help <verb>` prints
    each verb's dispatch mode.
 
 A daemon-backed verb takes the node app root only from `RYEOS_APP_ROOT`; a
