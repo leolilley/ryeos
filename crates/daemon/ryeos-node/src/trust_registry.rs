@@ -276,11 +276,21 @@ fn require_authoring_scope(
 
 /// Derive the steps a change needs from the current records. An empty list is
 /// an idempotent no-op.
+///
+/// `principal_pins` are the principal records the node pinned: a key one of
+/// them retired is not registered anew, whatever the registry holds.
 fn plan(
     change: &Change,
     records: &[SignerRecord],
     node_fingerprint: &str,
+    principal_pins: &[ryeos_engine::trust::PrincipalPinEntry],
 ) -> Result<Vec<Step>, anyhow::Error> {
+    let retired_in_record = |fingerprint: &str| {
+        let named = format!("fp:{fingerprint}");
+        principal_pins.iter().any(|entry| {
+            entry.record.key_state(&named) == Some(ryeos_engine::trust::PrincipalKeyState::Retired)
+        })
+    };
     let revoked = |r: &SignerRecord| {
         anyhow!(ryeos_engine::trust::TrustError::SignerRevoked {
             fingerprint: r.fingerprint.clone(),
@@ -305,6 +315,12 @@ fn plan(
                 .into());
             }
             match find(records, &candidate.fingerprint) {
+                None if retired_in_record(&candidate.fingerprint) => {
+                    Err(TrustChangeError::Retired {
+                        fingerprint: candidate.fingerprint.clone(),
+                    }
+                    .into())
+                }
                 None => Ok(vec![Step {
                     predecessor: None,
                     kind: TrustEventKind::Pinned,
@@ -437,7 +453,8 @@ pub fn apply_change(
     let view = load_view(app_root)?;
     let node_key = load_node_verifying_key(app_root)?;
     let node_fingerprint = ryeos_engine::trust::compute_fingerprint(&node_key);
-    let steps = plan(change, &view.records, &node_fingerprint)?;
+    let pins = ryeos_engine::trust::load_principal_pins(app_root, &node_key)?;
+    let steps = plan(change, &view.records, &node_fingerprint, &pins)?;
     write_steps(app_root, actor, view, steps)
 }
 
@@ -455,7 +472,8 @@ pub fn apply_change_with<T>(
     let view = load_view(app_root)?;
     let node_key = load_node_verifying_key(app_root)?;
     let node_fingerprint = ryeos_engine::trust::compute_fingerprint(&node_key);
-    let steps = plan(change, &view.records, &node_fingerprint)?;
+    let pins = ryeos_engine::trust::load_principal_pins(app_root, &node_key)?;
+    let steps = plan(change, &view.records, &node_fingerprint, &pins)?;
     let effect = before_write()?;
     Ok((write_steps(app_root, actor, view, steps)?, effect))
 }
@@ -497,6 +515,7 @@ pub fn record_init_signers(
             },
             &view.records,
             &node_fingerprint,
+            &ryeos_engine::trust::load_principal_pins(app_root, &node_key)?,
         )?;
         let _ = lock;
         let outcome = write_steps(app_root, actor_for_init(actor), view, steps)?;
@@ -629,6 +648,42 @@ mod tests {
             kinds: vec!["*".into()],
             projects: vec![p.parse().unwrap()],
         }
+    }
+
+    #[test]
+    fn a_key_its_principal_retired_is_not_pinned_anew() {
+        use ryeos_engine::trust::{
+            PrincipalEventKind, PrincipalPinEntry, principal_record_for_tests,
+        };
+        let root_key = SigningKey::from_bytes(&[5u8; 32]);
+        let vk = SigningKey::from_bytes(&[9u8; 32]);
+        let entry_for = |later: &[PrincipalEventKind]| {
+            let mut events = vec![(PrincipalEventKind::AddKey, &root_key, &vk)];
+            events.extend(later.iter().map(|kind| (*kind, &root_key, &vk)));
+            let record = principal_record_for_tests(&root_key, &events)
+                .verify()
+                .unwrap();
+            PrincipalPinEntry {
+                principal: record.principal().clone(),
+                pin_id: "pin".into(),
+                record,
+            }
+        };
+        let change = pin(vk.verifying_key(), project_scope("own:p"));
+        let Err(refused) = plan(
+            &change,
+            &[],
+            "x",
+            &[entry_for(&[PrincipalEventKind::RetireKey])],
+        ) else {
+            panic!("a key its pinned record retired must not be pinned anew");
+        };
+        assert!(
+            refused.to_string().contains("trust_signer_retired"),
+            "{refused}"
+        );
+        // A key its record holds active is pinned as before.
+        assert_eq!(plan(&change, &[], "x", &[entry_for(&[])]).unwrap().len(), 1);
     }
 
     #[test]
@@ -831,6 +886,7 @@ mod tests {
             },
             &view.records,
             "x",
+            &[],
         )
         .unwrap();
         let step = &steps[0];

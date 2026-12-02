@@ -837,6 +837,16 @@ pub fn install_staged(
         // only directories no group or other can write.
         lillux::set_tree_directory_modes(copy).context("set the install copy's directory modes")?;
         verify_copy(copy, ApplyRefusalCode::TreeDigestMismatch)?;
+        // Signer standing is judged on the copy as the trust store stands
+        // now: a key revoked since the stage refuses the manifest and every
+        // item, each by its own content hash.
+        ryeos_bundle::signer_standing::audit_tree_signers(copy, authority.node_trust_store)
+            .map_err(|refusal| {
+                anyhow::Error::new(ApplyRefusal::new(
+                    ApplyRefusalCode::AdmissionRefused,
+                    refusal.to_string(),
+                ))
+            })?;
         // The publication-lane audit runs on this same copy as the first step
         // of admission, after the digest check above: the tree that is
         // audited is the tree that is activated. It takes its inputs from

@@ -843,10 +843,17 @@ impl EndorsementIndex {
             // An endorser endorses only its own principal's projects. The
             // registry cannot change while the node runs (trust changes are
             // offline operations on a stopped node), so judging this when
-            // the index is built is judging it at every use.
+            // the index is built is judging it at every use. An endorser its
+            // principal's pinned record revoked speaks for the principal only
+            // when the record vouches for this endorsement's digest.
             let owned = trust
                 .succession()
-                .and_then(|graph| graph.signing_principal_of(endorser).ok().flatten())
+                .and_then(|graph| {
+                    graph
+                        .signing_principal_of(endorser, Some(&stored.digest))
+                        .ok()
+                        .flatten()
+                })
                 .is_some_and(|principal| &principal == body.project.owner());
             if !owned {
                 continue;
