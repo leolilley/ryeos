@@ -2563,8 +2563,9 @@ jobs:
 
       - name: Group 3 - delegated cgroup
         run: |
-          sudo -n -E env "PATH=$PATH" "HOME=$HOME" "$RUNNER_TEMP/in-delegation" "$RUNNER_TEMP/run-ignored" 3 \
+          sudo -n -E env "PATH=$PATH" "HOME=$HOME" "$RUNNER_TEMP/in-delegation" "$RUNNER_TEMP/run-ignored" 4 \
             process_control::cgroup::tests::native_scope_resource_limits_install_and_read_back \
+            process_control::scope::tests::scope_native_probe_without_a_pids_controller_refuses_limits_naming_pids_max \
             process_control::cgroup::tests::cgroup_native_freeze_covers_detached_nested_writers_and_recovery \
             process_control::scope::tests::scope_native_held_launch_cleanup_and_failed_launch_retain_exact_evidence
 
@@ -2733,7 +2734,7 @@ jobs:
       # The enclosure's pid 1 is tini, the init the shipped image runs.
       - name: Install the enclosure init
         run: |
-          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-install.sh tini
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-install.sh --runtime-only tini
           test -x /usr/bin/tini
 
       - name: Probe the cgroup host
@@ -2981,7 +2982,7 @@ jobs:
         # pid 1 of their own user, pid, mount and cgroup namespace (the
         # enclosure placement, the shipped image's shape).
         run: |
-          "$RUNNER_TEMP/run-suite" claude_code_worker_follow_e2e 6 0
+          "$RUNNER_TEMP/run-suite" claude_code_worker_follow_e2e 8 0
 
       - name: No suite skips on its own
         run: |

@@ -1,7 +1,7 @@
 {
   "schema_version": "ryeos.ui.asset-manifest.v1",
   "ui_binding_revision": "ryeos.ui.binding.v18",
-  "source_digest": "347f6623112bfe3516421aa3c80b0ea42bca73b4d856fead53b3409e716bd454",
+  "source_digest": "01aedd54236409a2175315f370ceb40aa241754af38ec551557d2a2cf35927fd",
   "assets": [
     {
       "route": "/ui",
@@ -30,7 +30,7 @@
       "filename": "ryeos_rune.js",
       "mime": "application/javascript; charset=utf-8",
       "cache": "no-cache",
-      "sha256": "6570bc6a7c366d07fc7fd5d7d9cc4cfebe602c0c8f2cff6c663d0eeb30cb298d",
+      "sha256": "aa75489da4f7c8f510a230e28ddc50cedcc09f516cc8a57c678ac61c406a1e2a",
       "imports": [
         "/ui/assets/rune_bridge.js",
         "/ui/assets/rune_health.js",
@@ -124,7 +124,7 @@
       "filename": "ryeos_rune_bg.wasm.gz",
       "mime": "application/wasm",
       "cache": "no-cache",
-      "sha256": "197d8368e1bb00e6cb97b2e8e8b288384e9806c61505da5022432e1dbe27bdba",
+      "sha256": "601ef50ffbc0c7df954a410171888a4b407c0ba8471c05c931fc43a47944d9c4",
       "imports": [],
       "encoding": "gzip"
     },
