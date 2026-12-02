@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-02T05:32:54Z:1eff4dddfe6a316d1effff2cc76f822fc8f2d6da223e4e4c6ebf7b88cb8dc970:hlr5xXlDzsms5gG7rkU07ggP6Il86xrX3/TRSk6eRMo5dCjV14xou/CUHzd+OMqooEe7AVdArBHfr9lVDBfaDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-02T05:34:14Z:73c57eb9ac0aec8168dc7760a76d3376dad3479f74ca17230b09cacce12bb169:qzHTyb7VzXyB1HHHVqag/RpKV7VZv5bdsZt1+g8RsZ3TgNbUU4ml+3QqFVJrhJvXPxjDjwgQpBc3omkXpsf5Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -33,7 +33,7 @@ ENVIRONMENT = "release"
 EXEMPT: dict[tuple[str, str], str] = {
     ("qualify-composition-images.yml", "build"): "pending Leo's decision (decision 89): composition images signed with the publisher key; recommended to take the environment",
     ("qualify-contained-workflow-image.yml", "build"): "pending Leo's decision (decision 89): contained-workflow image signed with the publisher key; recommended to take the environment",
-    ("build-controller-from-release.yml", "build"): "pending the Coordinator: pushes the controller image built from a published release (packages: write, no publisher key)",
+    ("build-controller-from-release.yml", "build"): "no publisher key; builds only from a release that already passed the release approval (the Coordinator, 2 Dec)",
 }
 WRITE = {"contents", "packages", "id-token", "attestations"}
 # Secret name prefixes that confer no publishing authority, with why. A job
