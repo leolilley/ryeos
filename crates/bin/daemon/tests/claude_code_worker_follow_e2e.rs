@@ -1613,6 +1613,13 @@ fn copy_bundle_tree(from: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
+fn candidate_facts(events: &[(String, String, Value)]) -> usize {
+    events
+        .iter()
+        .filter(|(_, kind, _)| kind.contains("candidate"))
+        .count()
+}
+
 fn contacting_facts(events: &[(String, String, Value)]) -> usize {
     events
         .iter()
@@ -1667,7 +1674,9 @@ async fn a_changed_executable_is_refused_typed(sidecar: bool, continuation: bool
         );
         first_child = first.probe["child_thread_id"].as_str().map(str::to_owned);
     }
-    let contacting_before = contacting_facts(&daemon.principal_events().await);
+    let events_before = daemon.principal_events().await;
+    let contacting_before = contacting_facts(&events_before);
+    let candidates_before = candidate_facts(&events_before);
     anyhow::ensure!(
         contacting_before == if continuation { 2 } else { 0 },
         "unexpected contacting facts before the change: {contacting_before}"
@@ -1755,8 +1764,10 @@ async fn a_changed_executable_is_refused_typed(sidecar: bool, continuation: bool
         contacting_facts(&events) == contacting_before,
         "the refused turn wrote a contacting fact"
     );
+    // A completed first turn legitimately captured its own candidate; the
+    // refused turn adds none.
     anyhow::ensure!(
-        !events.iter().any(|(_, kind, _)| kind.contains("candidate")),
+        candidate_facts(&events) == candidates_before,
         "the refused turn left candidate facts: {:?}",
         events
             .iter()
