@@ -2259,7 +2259,11 @@ const AUTHORITY_WRITES: &[&str] = &[
     // Authorized-key grants: revoke.
     "revoke_authorized_key",
     "revoke_authorized_key_cascade",
-    // A remote qualification acceptance released: ends an admission source.
+    // A remote qualification testimony accepted, by the operator or on a
+    // signed profile's word, or an acceptance released: each begins or ends an
+    // admission source.
+    "accept_testimony_for_owner",
+    "accept_testimony_under_profile",
     "release_acceptance",
     // The same three asked of another node through the remote client.
     "RemoteClient::authorize_key",
@@ -2949,6 +2953,24 @@ fn a_handler_reaching_an_authority_write_must_declare_issues_authority() {
         authority_verdict(false, &delegation),
         AuthorityVerdict::DeclaredFalseButReaches(_)
     ));
+
+    // An acceptance write is an authority write: a handler that reaches one and
+    // declares `false` fails, and one that declares `true` holds.
+    for write in [
+        "accept_testimony_for_owner",
+        "accept_testimony_under_profile",
+        "release_acceptance",
+    ] {
+        let planted = code_only(&format!("async fn handle() {{ {write}(&state, x); }}"));
+        assert!(
+            matches!(
+                authority_verdict(false, &planted),
+                AuthorityVerdict::DeclaredFalseButReaches(ref reached) if reached == &vec![write]
+            ),
+            "{write} must count as an authority write"
+        );
+        assert_eq!(authority_verdict(true, &planted), AuthorityVerdict::Holds);
+    }
 
     let endorsement = code_only("fn go() { revoke_endorsement(&a, &b); }");
     assert!(matches!(
