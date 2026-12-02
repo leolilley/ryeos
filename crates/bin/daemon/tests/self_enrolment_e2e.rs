@@ -343,8 +343,12 @@ async fn self_enrolment_policy_naming_an_operator_only_scope_refuses_the_nodes_s
         |_| {},
     )
     .await;
+    let Err(error) = started else {
+        panic!("a node whose self_enrolment policy names an operator-only scope must not start");
+    };
+    // Refused for that reason, not for some other start failure.
     assert!(
-        started.is_err(),
-        "a node whose self_enrolment policy names an operator-only scope must not start"
+        format!("{error:#}").contains("self_enrolment_scope_not_enrollable"),
+        "{error:#}"
     );
 }
