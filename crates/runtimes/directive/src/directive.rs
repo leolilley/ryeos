@@ -924,6 +924,8 @@ pub struct BootstrapConfig {
     #[serde(default)]
     pub delegates: Option<ryeos_directive_definition::DelegateSpec>,
     #[serde(default)]
+    pub tool_requirement: ryeos_directive_definition::ToolRequirement,
+    #[serde(default)]
     pub continuation: ContinuationConfig,
     #[serde(default)]
     pub continuation_runtime: ContinuationRuntimeConfig,
