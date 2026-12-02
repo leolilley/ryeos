@@ -101,6 +101,8 @@ jobs:
     needs: build-realizations
     if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-24.04
+    # A real publish waits for the release environment's required reviewer.
+    environment: release
     timeout-minutes: 20
     permissions:
       contents: write
@@ -213,6 +215,8 @@ jobs:
       - publish-prerelease
     if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-24.04
+    # A real publish waits for the release environment's required reviewer.
+    environment: release
     timeout-minutes: 10
     permissions:
       contents: write
