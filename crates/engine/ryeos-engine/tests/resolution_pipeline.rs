@@ -675,11 +675,12 @@ fn retired_publisher_resolves_only_held_content() {
         vec![],
         LogicalProject::Absent(ryeos_engine::contracts::LogicalProjectAbsence::NotRegistered),
     );
-    let parsers = ParserDispatcher::new(
-        ParserRegistry::from_entries(vec![]),
-        Arc::new(HandlerRegistry::empty()),
-    );
-    let composers = ComposerRegistry::new();
+    // Held content resolves all the way, so it needs the real parser and
+    // composer the node uses.
+    let parsers = dispatcher_for_yaml_and_markdown_directive();
+    let handlers = load_live_handler_registry();
+    let composers =
+        ComposerRegistry::from_kinds(&kinds, &handlers).expect("from_kinds must bind node kind");
 
     let held_ref = CanonicalRef::parse("node:held").unwrap();
     run_resolution_pipeline(&held_ref, &kinds, &parsers, &roots, &trust, &composers)
