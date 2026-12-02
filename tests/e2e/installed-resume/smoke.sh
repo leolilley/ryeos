@@ -181,7 +181,12 @@ time.sleep(600)
       echo "-- file locks (inode holders)" >&2
       cat /proc/locks >&2 || true
       echo "-- service state" >&2
-      sudo -n sh -c 'for d in /etc/runit/sv/ryeos-*; do echo "$d"; sv status "$d" 2>&1; done' >&2 2>&1 || true
+      sudo -n sh -c 'for d in /etc/runit/sv/ryeos-*; do echo "$d"; ls -la --time-style=full-iso "$d" "$d/supervise" 2>&1; sv status "$d" 2>&1; done' >&2 2>&1 || true
+      echo "-- service log (full, since this step began)" >&2
+      sudo -n sh -c 'for f in /var/log/lillux-host-service/*/current; do tail -n 400 "$f" | grep -v "ryeos.metrics" | cut -c1-220; done' >&2 2>&1 || true
+      echo "-- diagnostic: ask the supervisor up directly, then look again" >&2
+      sudo -n sh -c 'for d in /etc/runit/sv/ryeos-*; do sv up "$d" 2>&1; sleep 3; sv status "$d" 2>&1; done' >&2 2>&1 || true
+      date -u +%T.%N >&2
     fi
     wait "$start_pid"
     status=$?
