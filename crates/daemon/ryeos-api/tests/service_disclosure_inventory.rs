@@ -2240,7 +2240,15 @@ fn strings_of(entry: &toml::Value, key: &str) -> Vec<String> {
 
 /// Functions and methods that write authority. A service whose handler chain
 /// reaches any of them must declare `issues_authority: true`. This is the only
-/// place the list is named; a name is matched as a call, free or method.
+/// place the list is named.
+///
+/// An entry is a bare name, or `qualifier::name` where the name is not unique
+/// in the workspace. `a|b::name` accepts either module spelling (a module and
+/// the alias a handler imports it as). A qualified entry counts a path call
+/// whose last segment is one of the qualifiers; a method call counts only when
+/// the qualifier is a type (capitalised) that the text names, directly or
+/// through one of `TYPE_WITNESSES`. A path call under any other module does
+/// not count.
 const AUTHORITY_WRITES: &[&str] = &[
     // Authorized-key grants: issue.
     "create_authorized_key_toml",
@@ -2254,39 +2262,74 @@ const AUTHORITY_WRITES: &[&str] = &[
     "revoke_authorized_key",
     "revoke_authorized_key_cascade",
     // The same three asked of another node through the remote client.
-    "authorize_key",
-    "revoke_key",
+    "RemoteClient::authorize_key",
+    "RemoteClient::revoke_key",
     // Principal-pin and trust-record writes.
     "write_remote_pin",
-    "pin_remote",
+    "config::pin_remote",
     "write_registry_pin",
     "apply_registry_pin",
     "apply_registry_unpin",
     "remove_registry_pin",
     "write_key_link",
     // Delegations: write and revoke.
-    "store_delegation",
-    "write_tombstone",
-    "revoke_delegation",
+    "remote_delegation|delegation_lib::store_delegation",
+    "remote_delegation|delegation_lib::write_tombstone",
+    "RemoteClient::revoke_delegation",
     // Standing-authority re-arm: re-pins a schedule to the owner's current
     // grant generation.
     "rewrite_schedule_authority",
     // Node-policy apply.
     "publish_policy_update",
     "apply_pending_offline_operations",
-    "apply_with_options",
-    "apply_local",
+    "offline_operation::apply_with_options",
+    "offline_operation::apply_local",
     // Enrolment: minting an admission token and claiming one.
     "mint_admission_token_with_policy",
-    "admission_claim",
+    "RemoteClient::admission_claim",
     // Endorsement.
     "record_endorsement",
     "revoke_endorsement",
 ];
 
-/// Whether `text` (code with comments and literals blanked) calls `name`,
-/// as a free function, a path call or a method.
-fn names_call(text: &str, name: &str) -> bool {
+/// Names that stand for a type in handler text without the type being spelled:
+/// the helpers that hand back a `RemoteClient`.
+const TYPE_WITNESSES: &[(&str, &[&str])] =
+    &[("RemoteClient", &["named_remote_client", "delegated_client"])];
+
+/// The identifier segment that ends `head`, if any.
+fn trailing_identifier(head: &str) -> &str {
+    let head = head.trim_end();
+    let start = head
+        .rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .map_or(0, |at| at + 1);
+    &head[start..]
+}
+
+/// Whether `text` names `identifier` as a whole word.
+fn names_identifier(text: &str, identifier: &str) -> bool {
+    let bytes = text.as_bytes();
+    let mut from = 0;
+    while let Some(found) = text[from..].find(identifier) {
+        let at = from + found;
+        let end = at + identifier.len();
+        from = at + 1;
+        if (at == 0 || !identifier_byte(bytes[at - 1]))
+            && (end >= bytes.len() || !identifier_byte(bytes[end]))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether `text` (code with comments and literals blanked) makes the call an
+/// `AUTHORITY_WRITES` entry names, by the matching rule documented there.
+fn names_call(text: &str, entry: &str) -> bool {
+    let (qualifiers, name) = match entry.rsplit_once("::") {
+        Some((qualifiers, name)) => (qualifiers.split('|').collect::<Vec<_>>(), name),
+        None => (Vec::new(), entry),
+    };
     let bytes = text.as_bytes();
     let mut from = 0;
     while let Some(found) = text[from..].find(name) {
@@ -2300,7 +2343,32 @@ fn names_call(text: &str, name: &str) -> bool {
             continue;
         }
         let after = text[end..].trim_start();
-        if after.starts_with('(') || after.starts_with("::<") {
+        if !(after.starts_with('(') || after.starts_with("::<")) {
+            continue;
+        }
+        if qualifiers.is_empty() {
+            return true;
+        }
+        let before = text[..at].trim_end();
+        if before.ends_with('.') {
+            let named = qualifiers.iter().any(|qualifier| {
+                qualifier.starts_with(|c: char| c.is_ascii_uppercase())
+                    && (names_identifier(text, qualifier)
+                        || TYPE_WITNESSES
+                            .iter()
+                            .filter(|(witnessed, _)| witnessed == qualifier)
+                            .flat_map(|(_, witnesses)| witnesses.iter())
+                            .any(|witness| names_identifier(text, witness)))
+            });
+            if named {
+                return true;
+            }
+        } else if let Some(path) = before.strip_suffix("::") {
+            if qualifiers.contains(&trailing_identifier(path)) {
+                return true;
+            }
+        } else {
+            // A call imported by name: the module is not in the text.
             return true;
         }
     }
@@ -2311,7 +2379,7 @@ fn authority_writes_reached(handler_text: &str) -> Vec<&'static str> {
     AUTHORITY_WRITES
         .iter()
         .copied()
-        .filter(|name| names_call(handler_text, name))
+        .filter(|entry| names_call(handler_text, entry))
         .collect()
 }
 
@@ -2850,11 +2918,37 @@ fn a_handler_reaching_an_authority_write_must_declare_issues_authority() {
     );
     assert_eq!(authority_verdict(true, &grant), AuthorityVerdict::Holds);
 
-    let through_a_method = code_only("async fn handle() { client.revoke_key(&fp).await?; }");
+    let through_a_method = code_only(
+        "async fn handle() { let client = named_remote_client(); client.revoke_key(&fp).await?; }",
+    );
     assert_eq!(
         authority_verdict(false, &through_a_method),
-        AuthorityVerdict::DeclaredFalseButReaches(vec!["revoke_key"])
+        AuthorityVerdict::DeclaredFalseButReaches(vec!["RemoteClient::revoke_key"])
     );
+
+    // The same method name on a client the text never ties to RemoteClient, and
+    // a same-named function in an unrelated module, are not the listed writes.
+    let unrelated_method = code_only("async fn handle() { other.revoke_key(&fp); }");
+    assert_eq!(
+        authority_verdict(false, &unrelated_method),
+        AuthorityVerdict::Holds
+    );
+    let unrelated_module =
+        code_only("fn handle() { grant_revocation::write_tombstone(&d); config::pin_remote(1); }");
+    assert_eq!(
+        authority_verdict(false, &unrelated_module),
+        AuthorityVerdict::DeclaredFalseButReaches(vec!["config::pin_remote"])
+    );
+    let wrong_module = code_only("fn handle() { grant_revocation::write_tombstone(&d); }");
+    assert_eq!(
+        authority_verdict(false, &wrong_module),
+        AuthorityVerdict::Holds
+    );
+    let delegation = code_only("fn handle() { delegation_lib::write_tombstone(&d); }");
+    assert!(matches!(
+        authority_verdict(false, &delegation),
+        AuthorityVerdict::DeclaredFalseButReaches(_)
+    ));
 
     let endorsement = code_only("fn go() { revoke_endorsement(&a, &b); }");
     assert!(matches!(
@@ -2901,10 +2995,11 @@ fn every_listed_authority_write_names_a_function_in_the_source() {
         .filter_map(|file| std::fs::read_to_string(file).ok())
         .collect::<Vec<_>>()
         .join("\n");
-    for name in AUTHORITY_WRITES {
+    for entry in AUTHORITY_WRITES {
+        let name = entry.rsplit_once("::").map_or(*entry, |(_, name)| name);
         assert!(
             text.contains(&format!("fn {name}")),
-            "AUTHORITY_WRITES names `{name}`, which no source file defines"
+            "AUTHORITY_WRITES names `{entry}`, which no source file defines"
         );
     }
 }
