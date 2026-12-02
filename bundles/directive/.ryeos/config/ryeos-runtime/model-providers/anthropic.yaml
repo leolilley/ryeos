@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T05:06:25Z:6a12467da6bb97d7ac5c43570cea614021705e82257a3abe35e4f4aef7f32f6e:z0H/jkjOdXyLGKmRtHZz2rGttm7Hd2BpGl8NCxykNj0SYANhxGKDZTsHAbdgmskojLOefOtEB5gEtVh4v/nCBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T14:32:31Z:c53fcc02f7c5bda84750259ead5f1d981b760a154f3f9023a94490cfad400a42:VN5h86HEkTpztlvXh6P5zNhBreDZyhBCfzMlmR6CGHZL0tB+6hwM5+KFOgBq8gjPPdnU0nHQtoc13Qpv6jDPCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "ryeos-runtime/model-providers"
 family: anthropic_messages
 transport:
@@ -39,6 +39,9 @@ schemas:
       name: "{name}"
       description: "{description}"
       input_schema: "{schema}"
+  tool_choice:
+    any: {tool_choice: {type: any}}
+    named: {tool_choice: {type: tool, name: "{name}"}}
   streaming:
     mode: event_typed
     metadata:
