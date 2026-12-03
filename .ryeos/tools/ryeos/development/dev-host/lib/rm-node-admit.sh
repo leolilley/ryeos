@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-03T16:34:32Z:2130aba201d3a82541ecfa27ad5272f59646dd5001688803c6923b5af3e6d7ac:pSm91ylJ5RGdSf2+4s+ZtXbwLd9YdEmKLcVVwThgNERS/Llk/OJV+qU17cR2yYM3B+qXKY1yyslGfQFFlXiVAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T17:47:03Z:0cbdeaf367e7d6828e84e98848bcd1b49fd12980a6a67fcbbf73cdce1cf53863:EJP0t9i2KSfuU/4mdthayZgGamoe1BZky7EXn0sTR8aFwuTX7owG6e/2EYZDMau5HWRfr0gXkR840OtqTQm3Cw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority: the node's operator mints the token and the node
@@ -55,7 +55,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 . "$here/rm-node-members.sh"
 private_file "rm-node-admit: --registry" "$registry" || exit 2
 # Refused before anything is minted: the key could not be recorded afterwards.
-known="$(registry_fingerprints "$registry")" || fail 4 "the key registry $registry is unusable"
+registry_fingerprints "$registry" >/dev/null || fail 4 "the key registry $registry is unusable"
 app_root="${node_root%/}/$track/app"
 auth="$app_root/.ryeos/node/auth/authorized_keys"
 [[ -d $auth ]] || fail 3 "$track has no initialised node at $app_root"
@@ -87,8 +87,9 @@ sys.exit(1)
 ' "$auth" "$fingerprint"
 }
 
+# One row per key and admitting node.
 record() {
-    grep -qxF -- "$fingerprint" <<<"$known" && return 0
+    grep -qxF -- "| $role | $fingerprint | $track |" "$registry" && return 0
     python3 -I -c '
 import os, sys, tempfile
 path, role, fingerprint, track = sys.argv[1:5]

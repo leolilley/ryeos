@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-03T16:34:32Z:1508b65ed1b7287dcae5e532cb0cada0d8205744625b033a560b054eabad8472:XGJ6HA7ycxzJk/2TZ+wgX9cnm6Sp6cHX2G4tZrRv0MpzvCca44SSVC/PVTUWdhLuK1Jg+NYf/8Xlr1+rILAuCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T17:47:03Z:29f1bd6448cfe3fe1d2dd817a1315959db803942cb75b909f063911241c2402c:UjGuEnjwICWb04dZYtWlRXHd0cvvnz68RS4JNa/StgwFtSYEzq0c7NCKNKnt9AC/KSpNvD3dWYVVCWcuaUrQCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Offline cases for rm-node-admit.sh against a stand-in ryeos. The stand-in
 # only shows what the helper calls and when it records; the claim itself is
 # proven on a real node.
@@ -58,6 +58,11 @@ check "second run changes nothing" "$(cmp -s "$reg" "$work/before" && echo same)
 
 check "stranger admits to its own row" "$(run test-stranger)" 0
 check "two registry rows" "$(rows)" 2
+mkdir -p "$work/nodes/beta/app/.ryeos/node/auth/authorized_keys"
+bash "$here/rm-node-admit.sh" beta test-person --node-root "$work/nodes" --keys-dir "$keys" --registry "$reg" --membership-class member --scopes a,b >/dev/null 2>"$work/err"
+check "the same key on a second node is admitted" "$?" 0
+check "and has its own row there" "$(grep -c '| beta |$' "$reg")" 1
+check "three registry rows" "$(rows)" 3
 check "operator role is not token-admitted" "$(run roadmap-operator)" 2
 check "bad registry refused before minting" "$(: >"$CALLS"; printf 'no table\n' >"$reg"; run test-person)" 4
 check "nothing called for a bad registry" "$(wc -l <"$CALLS")" 0
