@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-03T19:29:12Z:228c87d5d165f19aded9bc928394e6753dd7a177bed37fbdbde69c1a4207ad90:qMyywrhyuAOVNdAk5pocYeDxhN2pUagZSXbr6ezWy8MuUKnzG5h71VAhimhv2y/4RiWB/kAQ9P/dErkkVCNEBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-03T20:59:56Z:2a756a2c5225c15d3adac742fb40f9e6225ab1265d05e3ad24a5441a8b5a81c9:VJ679EWZHFvaXxYoZb4aApBsKNyvHJFzIhPScwfHt76SEVMYAS1XWtL2TjTdQ4dM710+egFyVaCQNIeglE7HCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [reference, cli, verbs, aliases, lifecycle]
@@ -92,7 +92,9 @@ Signed command aliases still use their declared selector-to-service mappings.
 ryeos init [--node-profile <name> --host-class <class>] [--source <dir>] [--app-root <dir>] [--trust-file <file>]... [--invalidate-binding <section>/<id>]...
 ```
 
-Packaged installs use `/usr/share/ryeos` by default. The standard package selects
+Without `--source`, init reads the bundle tree beside the running binary
+(`<prefix>/share/ryeos` for `<prefix>/bin/ryeos`; `/usr/share/ryeos` for the
+package) and refuses, naming the path, when it is absent. The standard package selects
 its exact complete seed explicitly:
 
 ```bash
@@ -167,8 +169,11 @@ repaired before authenticated shutdown can proceed.
 ### `ryeos node host setup`
 
 ```bash
-ryeos node host setup --confirm [--app-root <dir>] [--bind <addr>] [--uds-path <path>]
+ryeos node host setup --confirm --node-memory-bytes <size> --node-processes <count> [--app-root <dir>] [--bind <addr>] [--uds-path <path>]
 ```
+
+Both ceilings are required. `--node-memory-bytes` takes bytes or a whole
+number with a unit (`8GiB`, `512 MiB`, `2GB`).
 
 One-time administrator-maintenance setup for an existing initialized node that
 will host dedicated workers requiring an OS delegation. It records an exact
