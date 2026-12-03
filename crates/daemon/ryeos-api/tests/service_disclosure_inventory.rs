@@ -2288,6 +2288,9 @@ const AUTHORITY_WRITES: &[&str] = &[
     // Endorsement.
     "record_endorsement",
     "revoke_endorsement",
+    // Acceptance of a remote qualification: an admission source that lets a
+    // product run here, so writing or releasing one is a trust record.
+    "accept_testimony_for_owner",
 ];
 
 /// Names that stand for a type in handler text without the type being spelled:
@@ -2947,6 +2950,17 @@ fn a_handler_reaching_an_authority_write_must_declare_issues_authority() {
         authority_verdict(false, &delegation),
         AuthorityVerdict::DeclaredFalseButReaches(_)
     ));
+
+    let acceptance =
+        code_only("async fn handle() { let accepted = accept_testimony_for_owner(&s, &o)?; }");
+    assert_eq!(
+        authority_verdict(false, &acceptance),
+        AuthorityVerdict::DeclaredFalseButReaches(vec!["accept_testimony_for_owner"])
+    );
+    assert_eq!(
+        authority_verdict(true, &acceptance),
+        AuthorityVerdict::Holds
+    );
 
     let endorsement = code_only("fn go() { revoke_endorsement(&a, &b); }");
     assert!(matches!(
