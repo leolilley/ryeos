@@ -341,7 +341,7 @@ fn translate_result(result: lillux::SubprocessResult) -> ExecutionCompletion {
     if let Some(not_executed) = result.target_not_executed {
         let reason = match not_executed {
             Ok(statement) => format!(
-                "the isolation adapter reports the target was not executed: stage={} errno={} {}",
+                "the target was not executed: stage={} errno={} {}",
                 statement.stage.as_str(),
                 statement.errno,
                 statement.diagnostic
@@ -2531,8 +2531,8 @@ mod tests {
             .launch_failure_diagnostic
             .expect("spawn failure records the operator's reason");
         assert!(
-            reason.contains("/nonexistent/binary"),
-            "the reason names the program: {reason}"
+            reason.contains("stage=exec errno=2"),
+            "the reason states the failed step: {reason}"
         );
 
         let ctx = test_engine_context();

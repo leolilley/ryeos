@@ -187,9 +187,11 @@ async fn a_target_never_executed_is_engine_error_spawn_with_its_reason_only_for_
     let record = diagnostics(&h, &waited).await;
     assert_eq!(record["step"], "spawn", "{record}");
     let reason = record["reason"].as_str().expect("a recorded reason");
+    // The record is the thread's own, so the item is already known. The
+    // reason states what failed; the program Lillux ran is a descriptor path.
     assert!(
-        reason.contains("x62-interpreter") || reason.contains("missing-interpreter"),
-        "the operator's reason names what was not executed: {reason}"
+        reason.contains("stage=exec errno=2"),
+        "the operator's reason states the failed step: {reason}"
     );
 
     // Detached: the thread settles the same way and keeps its record.
