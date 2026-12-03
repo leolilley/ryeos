@@ -8,6 +8,8 @@
 //! backup is written from the stopped node; it verifies against the pinned
 //! node with and without the recovery key, says so when no node is pinned,
 //! and refuses a pin of another node. The node starts again afterwards.
+//! A restore and a credential rotation each refuse a running node, finish on
+//! the stopped node, and leave a node that starts.
 
 use ryeosd::test_support as common;
 
@@ -303,4 +305,57 @@ async fn a_restore_needs_a_stopped_node_and_the_node_starts_on_what_it_restored(
     h.respawn_with(|_| {})
         .await
         .expect("the node starts on the restored credentials");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_credential_rotation_needs_a_stopped_node_and_the_node_starts_on_the_new_keys() {
+    let (mut h, _fixture) = DaemonHarness::start_fast().await.expect("start the node");
+    let running = ryeos(&h, &["node", "credentials", "rotate"]);
+    assert!(
+        !running.status.success() && printed(&running).contains("node_running_trust_change"),
+        "{}",
+        printed(&running)
+    );
+
+    h.stop_gracefully().await.expect("stop the node");
+    let rotated = succeeded(
+        &ryeos(&h, &["node", "credentials", "rotate"]),
+        "the rotation of the stopped node",
+    );
+    let steps = rotated["receipt"]["body"]["steps"]
+        .as_array()
+        .expect("the receipt lists its steps");
+    let names: Vec<_> = steps.iter().map(|step| step["step"].clone()).collect();
+    assert_eq!(names, ["vault", "operator", "authoring"], "{rotated}");
+    for step in steps {
+        if step["skipped"].is_null() {
+            assert_ne!(
+                step["old_fingerprint"], step["new_fingerprint"],
+                "{rotated}"
+            );
+        }
+    }
+    assert!(
+        steps
+            .iter()
+            .any(|step| step["step"] == "operator" && step["skipped"].is_null()),
+        "the operator key is rotated: {rotated}"
+    );
+    assert!(
+        h.state_path
+            .join(ryeos_engine::AI_DIR)
+            .join("node/rotate/receipt.json")
+            .is_file(),
+        "{rotated}"
+    );
+    assert!(
+        !h.state_path
+            .join(ryeos_engine::AI_DIR)
+            .join("node/rotate/journal.json")
+            .exists(),
+        "a finished rotation leaves no journal"
+    );
+    h.respawn_with(|_| {})
+        .await
+        .expect("the node starts on the rotated keys");
 }

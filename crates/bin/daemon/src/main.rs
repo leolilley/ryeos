@@ -4103,6 +4103,7 @@ async fn run(
     // holds a mix of restored and earlier credentials, so nothing starts on
     // it, not even offline operations, until the restore is run again.
     ryeos_node::credential_restore::require_no_unfinished_restore(&selected_app_root)?;
+    ryeos_node::credential_rotate::require_no_unfinished_rotate(&selected_app_root)?;
     // Signed offline operations come first, before every check that could
     // refuse this start: several of them repair exactly what those checks
     // refuse (a restart inhibition, a broken init completion, a capacity

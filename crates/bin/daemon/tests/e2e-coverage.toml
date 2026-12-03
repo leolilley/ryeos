@@ -79,6 +79,7 @@ paths = [
     "crates/daemon/ryeos-app/src/project_registry.rs",
     "crates/daemon/ryeos-node/src/credential_backup.rs",
     "crates/daemon/ryeos-node/src/credential_restore.rs",
+    "crates/daemon/ryeos-node/src/credential_rotate.rs",
     "crates/daemon/ryeos-node/src/key_link.rs",
     "crates/daemon/ryeos-node/src/offline_operation/**",
     "crates/engine/ryeos-engine/src/authority/trust/**",

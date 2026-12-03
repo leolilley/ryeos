@@ -286,6 +286,11 @@ const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
         category: "maintenance",
     },
     LocalCommandDescriptor {
+        tokens: &["node", "credentials", "rotate"],
+        summary: "Rotate a stopped node's vault keypair, operator key and authoring key under one resumable journal",
+        category: "maintenance",
+    },
+    LocalCommandDescriptor {
         tokens: &["node", "authoring", "rotate"],
         summary: "Rotate the authoring key on a stopped node: the new key keeps the old key's scope",
         category: "maintenance",
@@ -700,6 +705,11 @@ pub async fn try_dispatch(
         }
         ("node", Some("operator")) if argv.get(2).map(String::as_str) == Some("rotate") => {
             crate::lifecycle_key_rotation::run_operator(&argv[3..], console)
+                .map_err(map_local_err)?;
+            Ok(true)
+        }
+        ("node", Some("credentials")) if argv.get(2).map(String::as_str) == Some("rotate") => {
+            crate::lifecycle_credential_rotate::run_rotate(&argv[3..], console)
                 .map_err(map_local_err)?;
             Ok(true)
         }

@@ -68,22 +68,32 @@ fn rotate(
     rotate_at(key, &app_root, json, console)
 }
 
-fn rotate_at(
-    key: RotatedKey,
-    app_root: &std::path::Path,
-    json: bool,
-    console: &crate::tty::Console,
-) -> Result<()> {
+/// What one key rotation did.
+pub(crate) struct KeyRotated {
+    /// `None` when the rotation was already applied and only the operator's
+    /// key install was left.
+    pub old_fingerprint: Option<String>,
+    pub new_fingerprint: String,
+    pub result: Option<serde_json::Value>,
+}
+
+/// Rotate `key` on the stopped node at `app_root`. A rotation the node applied
+/// before an earlier command could install the new operator key (it stopped in
+/// between) is finished here: the node records the new operator, and the
+/// private key is installed in this process.
+pub(crate) fn rotate_key(key: RotatedKey, app_root: &std::path::Path) -> Result<KeyRotated> {
     ryeos_node::trust_registry::refuse_while_running(app_root).map_err(anyhow::Error::new)?;
-    // A rotation the node applied before this command could install the new
-    // key (it stopped in between) is finished here: the node records the new
-    // operator, and the private key is installed in this process.
     if key == RotatedKey::Operator
         && ryeos_node::key_rotation::staged_key_is_the_applied_operator(app_root)?
     {
         ryeos_node::key_rotation::install_staged_key(app_root, key)?;
-        console.text("the operator rotation was already applied; the new key is installed\n")?;
-        return Ok(());
+        let new_fingerprint = ryeos_node::key_rotation::current_fingerprint(app_root, key)?
+            .ok_or_else(|| anyhow::anyhow!("the installed operator key is not readable"))?;
+        return Ok(KeyRotated {
+            old_fingerprint: None,
+            new_fingerprint,
+            result: None,
+        });
     }
     let prepared = prepare_rotation(app_root, key)?;
     let host = crate::offline_apply::CliHost::new();
@@ -104,19 +114,38 @@ fn rotate_at(
     if key == RotatedKey::Operator {
         ryeos_node::key_rotation::install_staged_key(app_root, key)?;
     }
+    Ok(KeyRotated {
+        old_fingerprint: Some(prepared.old_fingerprint),
+        new_fingerprint: prepared.new_fingerprint,
+        result: Some(applied.result),
+    })
+}
+
+fn rotate_at(
+    key: RotatedKey,
+    app_root: &std::path::Path,
+    json: bool,
+    console: &crate::tty::Console,
+) -> Result<()> {
+    let rotated = rotate_key(key, app_root)?;
+    let Some(old_fingerprint) = rotated.old_fingerprint else {
+        console.text("the operator rotation was already applied; the new key is installed\n")?;
+        return Ok(());
+    };
+    let result = rotated.result.unwrap_or_default();
     if json {
         return crate::tty::write_json(
-            &json!({ "status": "applied", "key": key.name(), "result": applied.result }),
+            &json!({ "status": "applied", "key": key.name(), "result": result }),
         )
         .map_err(Into::into);
     }
     console.text(&format!(
         "{} key rotated: {} -> {}\n",
         key.name(),
-        prepared.old_fingerprint,
-        prepared.new_fingerprint
+        old_fingerprint,
+        rotated.new_fingerprint
     ))?;
-    if let Some(digest) = applied.result["registry_digest"].as_str() {
+    if let Some(digest) = result["registry_digest"].as_str() {
         console.text(&format!("registry digest {digest}\n"))?;
     }
     if key == RotatedKey::Operator {

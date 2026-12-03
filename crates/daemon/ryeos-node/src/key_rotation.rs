@@ -271,6 +271,23 @@ fn load_current(key: RotatedKey, root: &RuntimeRoot) -> Result<SigningKey> {
     lillux::crypto::load_signing_key(&path)
 }
 
+/// The fingerprint of the key the node holds for `key`, or `None` when it
+/// holds none.
+pub fn current_fingerprint(app_root: &Path, key: RotatedKey) -> Result<Option<String>> {
+    let root = RuntimeRoot::new(app_root.to_path_buf());
+    let path = key.key_path(&root);
+    if lillux::read_optional_regular_file_bounded_no_follow(&path, 64 * 1024)
+        .with_context(|| format!("inspect the {} key {}", key.name(), path.display()))?
+        .is_none()
+    {
+        return Ok(None);
+    }
+    let current = lillux::crypto::load_signing_key(&path)?;
+    Ok(Some(ryeos_engine::trust::compute_fingerprint(
+        &current.verifying_key(),
+    )))
+}
+
 /// Generate (or reuse) the staged new key and sign the succession statement
 /// with the current key. Writes only the staged key. The caller holds the
 /// stopped node.

@@ -103,6 +103,7 @@ pub async fn start_with_endpoint_configuration(
     require_start_not_inhibited(&original_config.app_root)?;
     // An unfinished credential restore refuses here too, before any launch.
     crate::credential_restore::require_no_unfinished_restore(&original_config.app_root)?;
+    crate::credential_rotate::require_no_unfinished_rotate(&original_config.app_root)?;
 
     // Resolve launch ownership only after acquiring the same lifecycle lock
     // retained by host association publication. Otherwise a start that first
