@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-03T22:10:13Z:363869e04efdf1f273a0bbf3d13d9f0e0cddb1cbac22217c05ae8e0cc1b4c676:Wdpsrbos83zZTdcSI350ixD1UdHBwFEGovepH2IvJwLO2KPKHSrMKhoa2uamPP/HSwEOyHQ9G5cqCJ5OQcxjAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T22:28:33Z:e25f5b976a93e7f6c3868ad6cf0c8c3571765322b976db5acae9f644fae9d445:xybrDn/R0JRhtSleUV1DLop/gDAc7+9kySpzYZYHeQw5ci37LQ8STMu+3R6xJU1oSBQVZc9CxC1gb4EXFmleDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -61,6 +61,7 @@ note "node: $bind ($app_root)"
 scopes="ryeos.execute.service.project/owner,ryeos.execute.service.project/status"
 member_policy "$scopes" >"$work/membership.json"
 "$here/../lib/policy-restart.sh" --ryeos "$ryeos" --app-root "$app_root" \
+    --work "${NODE_PROOF_1_WORK:-$(cd "$app_root/.." && pwd)}" \
     --section membership --source "$work/membership.json" >"$work/apply.json"
 note "1. membership applied: $(cat "$work/apply.json")"
 

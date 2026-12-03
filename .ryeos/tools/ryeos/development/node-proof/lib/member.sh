@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-03T22:10:13Z:949c7ebc1a7b8a7b2b5eb977ef6943982ff21221377ca1a534fd169de6931384:ArFwcuhXeFOcDGU+iOBuDyn9nLzUXogO7nObPxoktA9bpCVr0m7f7pof7RJq5eDNI0Jz2C6XniwFQTIcuvAkAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T22:28:33Z:94b2638a5f9b384e1bbbc47e609733cdfcc05025d537c519d3eb17c2be0da1b8:w7cZ0a9iDgV55XQZBtqW9tjuXHmbTpSJitNw6I9gjYvVsu3KrGwj8MtTQ28IMrkDfOpPXC7WIZncesRrHJNSAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof helper in the development bundle; lib/ beside
 # proofs/ is sourced by proofs, not an admitted Tool. It grants no RyeOS
 # authority.
@@ -89,7 +89,7 @@ PY
 # start it again and wait for ready.
 stopped() {
     local node_work
-    node_work="$(cd "$app_root/.." && pwd)"
+    node_work="${NODE_PROOF_1_WORK:-$(cd "$app_root/.." && pwd)}"
     "$here/../lib/node-stop.sh" --work "$node_work" >&2 || { note "FAIL the node did not stop"; return 1; }
     "$@"
     local rc=$?

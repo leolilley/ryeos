@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-03T21:34:18Z:a1d0e2b00d64235648f1731baac5ae9d7560941672748e81ad4f40b6a6379b4e:LPwKctuNaPriI7MFe1Ap3Wp9+EDAj+xzZX6AFYjtndYLIZDnk5VGX+YgVNnfO5BScfNhV8UqMkcg2t+M4im9AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T22:28:33Z:c20f1716f2b81ac3e98ffaa64a0f5ade3524e8d9721f3a0327a0d9c13f26f2b5:FrKlGhvRuvCYZruBF6SHbIIMcbQpvjlHWGd/XgTa4xFYOiDlhzYPIv0imUt12L6Irz9z01GEwVjMG8mua16FAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -140,6 +140,7 @@ print(json.dumps({"schema": 2, "classes": {"member": {
 PY
 note "(d) membership policy: $(cat "$work/membership.json")"
 "$here/../lib/policy-restart.sh" --ryeos "$ryeos" --app-root "$app_root" \
+    --work "${NODE_PROOF_1_WORK:-$(cd "$app_root/.." && pwd)}" \
     --section membership --source "$work/membership.json" >"$work/apply.json"
 note "(d) applied: $(cat "$work/apply.json")"
 note "(d) receipt $(python3 -I -c 'import json,sys; d=json.load(sys.stdin); print(d["receipt"], "signer", d["signer_fingerprint"])' <"$work/apply.json")"
