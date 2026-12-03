@@ -1,13 +1,34 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-01T17:18:54Z:ea972034e7b4fb6d2e8472793accf673f503f9d6688a4654c745ec23f909a744:VLVBTstaUFfvr6E3kidKlgSZYX4il4Yh/JOe0Tw0h9SM7GO8Y/tJLdEobkPJUNrqU/2yZLs+HEe7OlcqPKflAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T16:07:30Z:7b35024186e5b35b2660fc076cf3e1b1f635c3ff412d671b2a139fa60aca7c3c:y5d7cR78RAPXXxvDfVyUz3j687IHY4CoSXdxQnF72nJi1KFZTu+fhWvdJqoxVk0p4/ZPWiyhs2hlc6/vJS50CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI helper in the development bundle; lib/ is excluded from
 # Tool resolution, so this is signed source, not an admitted Tool. It grants no
 # RyeOS authority.
 #
-# Bring up one throwaway RyeOS node on a disposable GitHub runner, as a native
-# host service supervised by runit, and leave it running and healthy. The
-# runner is prepared first by release-rollover/lib/prepare-runner.sh (runit,
-# a loop volume for the app root, user namespaces).
+# Bring up one throwaway RyeOS node on a disposable GitHub runner and leave it
+# running and healthy. The runner is prepared first by
+# release-rollover/lib/prepare-runner.sh (runit, a loop volume for the app
+# root, user namespaces).
+#
+# Two modes, by --host-class:
+#   local (and any class but hosted): a native host service supervised by
+#     runit, as below.
+#   hosted: the node's floor needs an enclosure whose init exits with it (its
+#     jobs die with it), which a host service in the runner's own pid
+#     namespace cannot give. The node runs as the only child of tini, pid 1 of
+#     a private user, pid, mount and cgroup namespace with an identity map (the
+#     shape of the shipped image), inside a cgroup of its own with finite
+#     memory.max and pids.max; there is no host setup. As in the image, the
+#     node is root, so every ryeos call for it runs as root: through the shim
+#     <install-root>/bin/ryeos-as-node, recorded in the state file as `cli`.
+#     The identity map gives no privilege separation: root inside the
+#     namespace is root outside. This reproduces the hosted container's shape
+#     for a proof; it is not an isolation claim. Every call into the node, and
+#     the node itself, gets a cleared environment (env -i) with only PATH, HOME
+#     (the node's own, <work>/home) and RYEOS_APP_ROOT, never the runner's
+#     (no GITHUB_TOKEN or anything else).
+#
+# The release path (release-rollover/lib/rollover-check.sh) uses local mode
+# only and never passes --host-class hosted.
 #
 # Steps, in order: refuse a non-loopback bind; install the binaries under test
 # root-owned in a directory of their own directly under / (host setup pins
@@ -137,6 +158,17 @@ bin_dir="$install_root/bin"
 ryeos_bin="$bin_dir/ryeos"
 ryeosd_bin="$bin_dir/ryeosd"
 state_file="$work/node-up.state"
+mode=local
+[[ "$host_class" != hosted ]] || mode=hosted
+# Proof only (the red twin): a hosted node brought up as a host service in the
+# runner's own pid namespace, which its floor must refuse.
+[[ "${NODE_UP_PLANT_NO_ENCLOSURE:-}" != 1 ]] || mode=local
+# The cleared environment's PATH and HOME for a hosted node.
+NODE_PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+node_home="$work/home"
+cli="$ryeos_bin"
+cgroup=""
+wrapper_pid=""
 associated=0
 service_log_dir=""
 identity_sha256=""
@@ -156,6 +188,10 @@ save_state() {
         printf 'service_log_dir=%q\n' "$service_log_dir"
         printf 'identity_sha256=%q\n' "$identity_sha256"
         printf 'start_unix=%q\n' "$start_unix"
+        printf 'mode=%q\n' "$mode"
+        printf 'cli=%q\n' "$cli"
+        printf 'cgroup=%q\n' "$cgroup"
+        printf 'wrapper_pid=%q\n' "$wrapper_pid"
     } >"$state_file.new"
     chmod 0600 "$state_file.new"
     mv -f "$state_file.new" "$state_file"
@@ -171,8 +207,17 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# A ryeos call for this node: as root in hosted mode (the node is root there).
+ryeos_run() {
+    if [[ "$mode" == hosted ]]; then
+        sudo -n env -i "PATH=$NODE_PATH" "HOME=$node_home" "RYEOS_APP_ROOT=$app_root" "$ryeos_bin" "$@"
+    else
+        "$ryeos_bin" "$@"
+    fi
+}
+
 status_json() {
-    timeout 30 "$ryeos_bin" node status --json --app-root "$app_root" 2>/dev/null || true
+    timeout 30 ryeos_run node status --json --app-root "$app_root" 2>/dev/null || true
 }
 
 # The value at a key path of the status document's single variant, or empty.
@@ -199,6 +244,12 @@ print(value if not isinstance(value, (dict, list)) else json.dumps(value))
 }
 
 show_service_log() {
+    if [[ "$mode" == hosted ]]; then
+        [[ -f "$work/node.log" ]] || { printf 'node-up: no node log for %s\n' "$name" >&2; return 0; }
+        sed -n '/Error: /,/Stack backtrace:/p' "$work/node.log" | head -n 60 >&2 || true
+        tail -n 80 "$work/node.log" >&2 || true
+        return 0
+    fi
     local log="$service_log_dir/current"
     [[ -n "$service_log_dir" && -f "$log" ]] || { printf 'node-up: no service log for %s\n' "$name" >&2; return 0; }
     sed -n '/Error: /,/Stack backtrace:/p' "$log" | head -n 60 >&2 || true
@@ -248,13 +299,60 @@ init_args=(init --non-interactive --app-root "$app_root" --source "$source_dir"
     --substrate-protocol 1 --node-profile "$profile" --host-class "$host_class"
     --bind "$bind")
 [[ -z "$trust_file" ]] || init_args+=(--trust-file "$trust_file")
-timeout 600 "$ryeos_bin" "${init_args[@]}" >"$work/init.log" 2>&1 || {
+timeout 600 ryeos_run "${init_args[@]}" >"$work/init.log" 2>&1 || {
     sed 's/^/    /' "$work/init.log" >&2
     fail "init of the $profile profile failed"
 }
-identity_sha256="$(sha256sum -- "$app_root/.ryeos/node/identity/public-identity.json" | awk '{print $1}')"
+identity_sha256="$(sudo -n sha256sum -- "$app_root/.ryeos/node/identity/public-identity.json" | awk '{print $1}')"
 save_state
 
+if [[ "$mode" == hosted ]]; then
+    # The node's administrator needs an identity id map for the namespace, and
+    # tini is the enclosure's init (the image's own).
+    for file in /etc/subuid /etc/subgid; do
+        sudo -n grep -qx 'root:0:65536' "$file" 2>/dev/null \
+            || echo 'root:0:65536' | sudo -n tee -a "$file" >/dev/null
+    done
+    command -v tini >/dev/null \
+        || "$(dirname "$0")/../../runner-host/lib/apt-install.sh" --runtime-only tini >&2
+    tini_bin="$(command -v tini)" || fail "tini is not installed"
+
+    sudo -n install -d -o root -g root -m 0700 "$node_home"
+
+    # The enclosing cgroup: finite memory and processes, the limits the floor's
+    # limits:enclosure asks for, with the numbers host setup would give.
+    cgroup="/sys/fs/cgroup/ryeos-node-$name-$$"
+    save_state
+    controllers="$(cat /sys/fs/cgroup/cgroup.controllers)"
+    for controller in memory pids; do
+        [[ " $controllers " == *" $controller "* ]] || fail "the root cgroup has no $controller controller"
+    done
+    echo '+memory +pids' | sudo -n tee /sys/fs/cgroup/cgroup.subtree_control >/dev/null
+    sudo -n mkdir "$cgroup"
+    echo "$node_memory_bytes" | sudo -n tee "$cgroup/memory.max" >/dev/null
+    echo "$node_processes" | sudo -n tee "$cgroup/pids.max" >/dev/null
+    [[ "$(cat "$cgroup/memory.max")" == "$node_memory_bytes" && "$(cat "$cgroup/pids.max")" == "$node_processes" ]] \
+        || fail "the cgroup $cgroup did not take its limits (memory.max $(cat "$cgroup/memory.max"), pids.max $(cat "$cgroup/pids.max"))"
+    printf 'node-up: cgroup %s: memory.max %s, pids.max %s\n' "$cgroup" "$(cat "$cgroup/memory.max")" "$(cat "$cgroup/pids.max")" >&2
+
+    # The shim every later ryeos call for this node uses.
+    sudo -n tee "$bin_dir/ryeos-as-node" >/dev/null <<SHIM
+#!/bin/sh
+exec sudo -n env -i "PATH=$NODE_PATH" "HOME=$node_home" "RYEOS_APP_ROOT=\${RYEOS_APP_ROOT:-$app_root}" "$ryeos_bin" "\$@"
+SHIM
+    sudo -n chmod 0755 "$bin_dir/ryeos-as-node"
+    cli="$bin_dir/ryeos-as-node"
+    save_state
+
+    printf 'node-up: starting %s as the only child of tini in its own enclosure\n' "$name" >&2
+    start_unix="$(date +%s)"
+    "$(dirname "$0")/node-start.sh" --work "$work" --no-wait >&2 || fail "the node did not start"
+    # node-start recorded the wrapper pid in the state file.
+    # shellcheck disable=SC1090
+    source "$state_file"
+    grep -qx "$wrapper_pid" "$cgroup/cgroup.procs" \
+        || fail "the enclosure wrapper (pid $wrapper_pid) is not in $cgroup"
+else
 printf 'node-up: associating %s with a native host service\n' "$name" >&2
 logs_before="$(service_log_dirs)"
 associated=1
@@ -276,6 +374,7 @@ timeout 300 "$ryeos_bin" start >"$work/start.log" 2>&1 || {
     show_service_log
     fail "the service did not start"
 }
+fi
 
 deadline=$((SECONDS + ready_seconds))
 while :; do
@@ -290,10 +389,18 @@ while :; do
     sleep 2
 done
 
-timeout 120 "$ryeos_bin" node doctor --app-root "$app_root" >"$work/doctor.log" 2>&1 || {
+timeout 120 ryeos_run node doctor --app-root "$app_root" >"$work/doctor.log" 2>&1 || {
     sed 's/^/    /' "$work/doctor.log" >&2
     fail "node doctor failed on the started node"
 }
+if [[ "$mode" == hosted ]]; then
+    # The hosted floor's enclosure names, as the node itself reports them.
+    for needed in limits:enclosure recovery:enclosure_trusted_init termination:enclosure_trusted_init; do
+        line="$(grep -m1 -F -- "$needed" "$work/doctor.log" || true)"
+        [[ -n "$line" ]] || fail "node doctor does not report $needed"
+        printf 'node-up: doctor: %s\n' "$line" >&2
+    done
+fi
 
 ok=1
 printf 'NODE-UP %s %s %s\n' "$name" "$bind" "$app_root"

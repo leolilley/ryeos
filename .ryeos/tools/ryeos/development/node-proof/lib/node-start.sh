@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# ryeos:signed:2026-12-03T16:07:30Z:9f9422e5e48c41b4b55b0b262ff620d61194b84622e9803ec235a4630b52a1e4:YX4aS+95bz5u/Jt/lGvfTI2IOiNWiH/BolTeWf1Z2d5WVnpbN/JAis8GuisjxbA4qC5PNW1GM1Fx8sXQcvtfDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# Externally invoked CI helper in the development bundle; lib/ is excluded from
+# Tool resolution, so this is signed source, not an admitted Tool. It grants no
+# RyeOS authority.
+#
+# Start again a node that node-up.sh brought up (and node-stop.sh stopped), on
+# the same app root, and wait until it is Running with ready_at. The mode comes
+# from <work>/node-up.state, never from a flag: local starts the host service
+# with `ryeos start`; hosted launches the enclosure (tini as pid 1 of a private
+# user, pid, mount and cgroup namespace with an identity map, inside the node's
+# own cgroup) with a cleared environment and records the wrapper's pid in the
+# state file. node-up.sh calls it with --no-wait for the first start.
+#
+# Usage: node-start.sh --work DIR [--no-wait]
+
+set -euo pipefail
+export LC_ALL=C
+
+work=""
+wait_ready=1
+ready_seconds=300
+while (($#)); do
+    case "$1" in
+        --work) work="${2:-}"; shift 2 ;;
+        --no-wait) wait_ready=0; shift ;;
+        *) printf 'unknown argument: %s\n' "$1" >&2; exit 2 ;;
+    esac
+done
+[[ -d "$work" && -f "$work/node-up.state" ]] || {
+    printf 'node-start: refused: %s holds no node that node-up.sh brought up\n' "${work:-<no --work>}" >&2
+    exit 2
+}
+# shellcheck disable=SC1090
+source "$work/node-up.state"
+NODE_PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+node_home="$work/home"
+
+if [[ "$mode" == hosted ]]; then
+    [[ -z "$wrapper_pid" ]] || ! sudo -n kill -0 "$wrapper_pid" 2>/dev/null || {
+        printf 'node-start: refused: the enclosure of %s is still running (pid %s)\n' "$name" "$wrapper_pid" >&2
+        exit 1
+    }
+    [[ -n "$cgroup" && -d "$cgroup" ]] || { printf 'node-start: refused: no cgroup for %s\n' "$name" >&2; exit 1; }
+    tini_bin="$(command -v tini)" || { printf 'node-start: tini is not installed\n' >&2; exit 1; }
+    pid_file="$work/enclosure.pid"
+    rm -f -- "$pid_file"
+    # The shell joins the node's cgroup, records its pid, then becomes the
+    # wrapper; --kill-child ends the enclosure if the wrapper dies.
+    sudo -n env -i "PATH=$NODE_PATH" "HOME=$node_home" sh -c '
+        umask 022
+        echo $$ > "$1/cgroup.procs"
+        echo $$ > "$2"
+        exec unshare --user --map-users=0:0:65536 --map-groups=0:0:65536 \
+            --pid --fork --kill-child --cgroup --mount-proc "$3" -- "$4" --app-root "$5"
+    ' sh "$cgroup" "$pid_file" "$tini_bin" "$ryeosd_bin" "$app_root" >>"$work/node.log" 2>&1 &
+    for _ in $(seq 50); do [[ -s "$pid_file" ]] && break; sleep 0.2; done
+    [[ -s "$pid_file" ]] || { printf 'node-start: the enclosure of %s did not start\n' "$name" >&2; tail -n 40 "$work/node.log" >&2 || true; exit 1; }
+    wrapper_pid="$(cat "$pid_file")"
+    sed -i "s/^wrapper_pid=.*/wrapper_pid=$wrapper_pid/" "$work/node-up.state"
+    printf 'node-start: %s enclosure wrapper pid %s in %s\n' "$name" "$wrapper_pid" "$cgroup" >&2
+else
+    RYEOS_APP_ROOT="$app_root" timeout 300 "$ryeos_bin" start >>"$work/start.log" 2>&1 || {
+        tail -n 40 "$work/start.log" >&2 || true
+        printf 'node-start: ryeos start failed for %s\n' "$name" >&2
+        exit 1
+    }
+fi
+
+((wait_ready)) || exit 0
+deadline=$((SECONDS + ready_seconds))
+while :; do
+    doc="$(RYEOS_APP_ROOT="$app_root" timeout 30 "$cli" node status --json --app-root "$app_root" 2>/dev/null || true)"
+    if python3 -I -c '
+import json, sys
+try:
+    doc = json.loads(sys.stdin.read())
+except Exception:
+    sys.exit(1)
+variant, body = next(iter(doc.items())) if isinstance(doc, dict) and len(doc) == 1 else ("", {})
+sys.exit(0 if variant == "Running" and isinstance(body, dict) and body.get("ready_at") else 1)
+' <<<"$doc"; then
+        printf 'node-start: %s is Running and ready\n' "$name" >&2
+        exit 0
+    fi
+    ((SECONDS < deadline)) || { printf 'node-start: %s did not become ready within %ss\n' "$name" "$ready_seconds" >&2; exit 1; }
+    sleep 2
+done
