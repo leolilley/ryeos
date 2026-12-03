@@ -333,4 +333,66 @@ mod tests {
         let refused = format!("{:#}", select_host_class(&profile, "edge").unwrap_err());
         assert!(refused.contains("`edge` is not declared"), "{refused}");
     }
+
+    /// The image build proves `/usr/bin/tini` against the digest written in
+    /// `Dockerfile.release`; this holds that digest equal to the one every
+    /// shipped profile trusts.
+    #[test]
+    fn every_shipped_profile_trusts_the_tini_the_release_image_checks() {
+        let workspace = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let dockerfile = std::fs::read_to_string(workspace.join("Dockerfile.release"))
+            .expect("release Dockerfile");
+        let checked: Vec<&str> = dockerfile
+            .lines()
+            .filter_map(|line| {
+                line.strip_prefix("RUN echo \"")?
+                    .strip_suffix("  /usr/bin/tini\" | sha256sum -c -")
+            })
+            .collect();
+        let installs = dockerfile
+            .lines()
+            .filter(|line| line.contains("ca-certificates") && line.contains(" tini"))
+            .count();
+        assert_eq!(
+            checked.len(),
+            installs,
+            "every stage that installs tini checks its digest"
+        );
+        let mut digests = checked.clone();
+        digests.sort_unstable();
+        digests.dedup();
+        assert!(
+            !digests.is_empty(),
+            "the release image checks a tini digest"
+        );
+
+        let mut profiles = 0;
+        for entry in std::fs::read_dir(workspace.join("bundles/.ryeos/node/init/profiles"))
+            .expect("init profiles directory")
+        {
+            let path = entry.expect("profile entry").path();
+            if path.extension().and_then(|extension| extension.to_str()) != Some("yaml") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).expect("profile text");
+            let profile: serde_json::Value = serde_yaml::from_str(&text).expect("profile YAML");
+            let inits: Vec<(&str, &str)> = profile
+                .pointer("/policies/isolation/policy/enclosure_inits")
+                .and_then(serde_json::Value::as_array)
+                .unwrap_or_else(|| panic!("{}: no enclosure_inits", path.display()))
+                .iter()
+                .map(|init| {
+                    (
+                        init["name"].as_str().expect("init name"),
+                        init["sha256"].as_str().expect("init digest"),
+                    )
+                })
+                .collect();
+            let expected: Vec<(&str, &str)> =
+                digests.iter().map(|digest| ("tini", *digest)).collect();
+            assert_eq!(inits, expected, "{}", path.display());
+            profiles += 1;
+        }
+        assert!(profiles > 0, "no shipped init profile was read");
+    }
 }
