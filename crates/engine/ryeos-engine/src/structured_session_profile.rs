@@ -181,6 +181,72 @@ fn validate_match_exclude_pointer(pointer: &str) -> Result<()> {
     Ok(())
 }
 
+/// The request members that decide what an accept of this rule grants, as
+/// pointers into the request message: what its grant pointers name in the
+/// parameters, every member its reply templates read, and its permission delta
+/// and required review fields. A match must cover all of them.
+fn grant_deciding_fields(rule: &serde_json::Map<String, Value>) -> Vec<String> {
+    fn strings<'a>(rule: &'a serde_json::Map<String, Value>, key: &str) -> Vec<&'a str> {
+        rule.get(key)
+            .and_then(Value::as_array)
+            .map(|values| values.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default()
+    }
+    fn template_reads<'a>(template: &'a Value, reads: &mut Vec<&'a str>) {
+        match template {
+            Value::Object(fields) => {
+                // A literal's value is data, never a read.
+                if fields.get("op").and_then(Value::as_str) == Some("literal") {
+                    return;
+                }
+                reads.extend(fields.get("pointer").and_then(Value::as_str));
+                for value in fields.values() {
+                    template_reads(value, reads);
+                }
+            }
+            Value::Array(values) => {
+                for value in values {
+                    template_reads(value, reads);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut message_reads = strings(rule, "permission_delta_fields");
+    message_reads.extend(strings(rule, "required_review_fields"));
+    for response in rule
+        .get("responses")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flat_map(|responses| responses.values())
+    {
+        if let Some(reply) = response.get("reply") {
+            template_reads(reply, &mut message_reads);
+        }
+    }
+    let mut fields: Vec<String> = message_reads
+        .into_iter()
+        .filter_map(|pointer| pointer.strip_prefix("/message"))
+        .map(str::to_owned)
+        .collect();
+    for grant in strings(rule, "grant_pointers") {
+        fields.push(grant.to_owned());
+        fields.push(format!("/params{grant}"));
+    }
+    fields
+}
+
+/// Whether one JSON pointer names the other, a member under it, or an ancestor
+/// of it.
+fn pointers_overlap(left: &str, right: &str) -> bool {
+    let under = |inner: &str, outer: &str| {
+        inner
+            .strip_prefix(outer)
+            .is_some_and(|rest| rest.starts_with('/'))
+    };
+    left == right || under(left, right) || under(right, left)
+}
+
 /// Validate a rule's expiry action. With `pause` the rule declares a bounded
 /// `pause_lifetime_seconds` and may list the transport fields its re-request
 /// match excludes; a deny-only rule cannot pause, since nothing could ever
@@ -236,6 +302,15 @@ fn validate_expiry_action(rule: &serde_json::Map<String, Value>) -> Result<()> {
                 anyhow!("structured-session match exclude pointers must be strings")
             })?;
             validate_match_exclude_pointer(pointer)?;
+            if let Some(field) = grant_deciding_fields(rule)
+                .iter()
+                .find(|field| pointers_overlap(pointer, field))
+            {
+                bail!(
+                    "structured-session match exclude pointer `{pointer}` overlaps `{field}`, \
+                     which decides what an accept grants"
+                );
+            }
             if !seen.insert(pointer) {
                 bail!("structured-session match exclude pointer `{pointer}` is duplicated");
             }
@@ -4145,6 +4220,54 @@ mod tests {
                     .collect::<Vec<_>>()
             )
         }));
+        // No exclusion may be, contain or sit under anything that decides
+        // what the accept grants.
+        for (field, value, exclusion) in [
+            (
+                "permission_delta_fields",
+                json!(["/message/params/permissions"]),
+                "/params/permissions",
+            ),
+            (
+                "permission_delta_fields",
+                json!(["/message/params/permissions"]),
+                "/params/permissions/network",
+            ),
+            (
+                "permission_delta_fields",
+                json!(["/message/params/permissions/network"]),
+                "/params/permissions",
+            ),
+            (
+                "required_review_fields",
+                json!(["/message/params/command"]),
+                "/params/command",
+            ),
+            (
+                "grant_pointers",
+                json!(["/permissions"]),
+                "/params/permissions",
+            ),
+        ] {
+            let mut control = pausing.clone();
+            control["server_requests"][0][field] = value;
+            compiles(&control).unwrap();
+            control["server_requests"][0]["match_exclude_pointers"] = json!([exclusion]);
+            let error = compiles(&control).err().expect(exclusion).to_string();
+            assert!(error.contains("decides what an accept grants"), "{error}");
+        }
+        let mut reading = pausing.clone();
+        reading["server_requests"][0]["responses"]["accept"]["reply"] =
+            json!({"op":"pointer","pointer":"/message/params/command","max_string_bytes":64});
+        compiles(&reading).unwrap();
+        reading["server_requests"][0]["match_exclude_pointers"] = json!(["/params/command"]);
+        assert!(compiles(&reading).is_err());
+        // A neighbouring member that only shares a prefix is not an overlap.
+        let mut sibling = pausing.clone();
+        sibling["server_requests"][0]["permission_delta_fields"] =
+            json!(["/message/params/permissions"]);
+        sibling["server_requests"][0]["match_exclude_pointers"] = json!(["/params/permissionsAt"]);
+        compiles(&sibling).unwrap();
         // Without `pause` neither pause field is admitted.
         for field in ["pause_lifetime_seconds", "match_exclude_pointers"] {
             let mut stray = profile.clone();

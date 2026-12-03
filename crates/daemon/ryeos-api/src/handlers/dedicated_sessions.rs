@@ -6303,7 +6303,7 @@ async fn command(
             &session.credential_profile_id,
         )
         .await
-        .map_err(|error| HandlerError::BadRequest(format!("{error:#}")))?;
+        .map_err(|error| HandlerError::Internal(format!("{error:#}")))?;
     }
     let mut result = ryeos_app::dedicated_session_service::execute_command(
         &state,
