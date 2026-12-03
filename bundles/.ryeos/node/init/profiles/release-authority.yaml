@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-03T00:44:36Z:c7f23368c15cc3f068a95c95f3e817b5d7bdb48216dbeeabfddd0aa7c0b76c5e:nGBq9pX3kooxmMUGY4c+jpYgbsuKjlqa+tOR8kxyo7NFpQ8m1MT+8wtbiPGcGhmN7uUqMIISS3/goTDZzqfhAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T14:42:29Z:caa139130fcdb06439ca429e73e143a02a66fe4f08dec43a526b8c08db7f3362:YkK09pmCgSAiXY3s7uOX74FWo4Cx1Hhu36lwm/C/FGBEuhR828iNtjNA0HgE6UxFgFoc98TGzBrijw5WL703BA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - bundle-release
@@ -636,6 +636,7 @@ policies:
       - target: service:projects/list
       - target: service:commands/list
       - target: service:threads/list
+      - target: service:threads/tree
       - target: service:scheduler/list
       - target: service:items/effective
         deny_params:
@@ -712,7 +713,6 @@ policies:
       - target: service:ui/ryeos-ui/remotes/list
       - target: service:ui/ryeos-ui/schedules/list
       - target: service:ui/ryeos-ui/thread/inspect
-      - target: service:ui/ryeos-ui/thread/tree
       - target: service:ui/ryeos-ui/timeline/raw
       - target: service:ui/ryeos-ui/timeline/thread
       - target: service:ui/ryeos-ui/work/approval-history

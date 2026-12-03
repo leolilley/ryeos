@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-03T00:44:36Z:6952d876f85948902688ee617c2fdfbeec14d8fbd7d463b013ee5d8e6a96b126:uPjnMa2YMCevy5rC9tXN0QcxO6c7VY6SPvKzSg4HkzKuGlNNBeZHkL28L+G+q6o/jZzTGUdlRZxqYr6tymFDBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T14:42:29Z:6acc6bd85504e2bffc65cc004b1ce41b83320f530297bb3716b39bd4fecd60b0:gWjjgM21nIXzeHIOY410H3aMk/o5rq34tE0w3r5qyIejAkJSteK6mR+02PEuiQYk1GURb35ZTLxAAaaStJpVCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Controller of remote Codex authoring leases: runs the Codex app server
 # and the render-sandbox lease adapter, and runs no schedules.
 schema: 1
@@ -651,6 +651,7 @@ policies:
       - target: service:projects/list
       - target: service:commands/list
       - target: service:threads/list
+      - target: service:threads/tree
       - target: service:scheduler/list
       - target: service:items/effective
         deny_params:
@@ -727,7 +728,6 @@ policies:
       - target: service:ui/ryeos-ui/remotes/list
       - target: service:ui/ryeos-ui/schedules/list
       - target: service:ui/ryeos-ui/thread/inspect
-      - target: service:ui/ryeos-ui/thread/tree
       - target: service:ui/ryeos-ui/timeline/raw
       - target: service:ui/ryeos-ui/timeline/thread
       - target: service:ui/ryeos-ui/work/approval-history

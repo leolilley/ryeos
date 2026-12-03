@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-03T00:44:36Z:ed1805591231071143ec3cf70d09f8386faf93dec734ed52e2e643bf40666375:Q/OVDwKwFmuli1IN1tZM/Ds3djkR8l4td+zbwIyg1PgpZ0sFHahMGywX6PdZNc1RcXAoQ/AYEzlJrFwvnkloAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T14:42:29Z:b3b2580479e4d7670aa5815b507019a9209c3ad7d1186a0b5011852ca2dc2436:LD+MBWWYKjs1DvgqJxMz+P+GF3CNd9+KcstXNKgqPDQ3s/BxUO/j59qEE4noL3L5H/RyqfV37hF+O8Xl1pLeCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core plus the graph workflow bundles.
 schema: 1
 exact_bundles:
@@ -565,6 +565,7 @@ policies:
       - target: service:projects/list
       - target: service:commands/list
       - target: service:threads/list
+      - target: service:threads/tree
       - target: service:scheduler/list
       - target: service:items/effective
         deny_params:
@@ -641,7 +642,6 @@ policies:
       - target: service:ui/ryeos-ui/remotes/list
       - target: service:ui/ryeos-ui/schedules/list
       - target: service:ui/ryeos-ui/thread/inspect
-      - target: service:ui/ryeos-ui/thread/tree
       - target: service:ui/ryeos-ui/timeline/raw
       - target: service:ui/ryeos-ui/timeline/thread
       - target: service:ui/ryeos-ui/work/approval-history

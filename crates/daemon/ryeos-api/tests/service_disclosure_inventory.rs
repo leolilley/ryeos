@@ -618,59 +618,6 @@ const INTERIM_FREE_TEXT: &[(&str, &str, &str)] = &[
         "/launch_facts/*/properties/isolation_backend_inspection_digest",
         "per-chain publication",
     ),
-    ("ui/ryeos-ui/thread/tree", "/threads/*/project/name", "m4"),
-    ("ui/ryeos-ui/thread/tree", "/threads/*/project/path", "m4"),
-    ("ui/ryeos-ui/thread/tree", "/threads/*/requested_by", "m4"),
-    (
-        "ui/ryeos-ui/thread/tree",
-        "/threads/*/follow/role",
-        "per-chain publication",
-    ),
-    (
-        "ui/ryeos-ui/thread/tree",
-        "/threads/*/follow/display_state",
-        "per-chain publication",
-    ),
-    (
-        "ui/ryeos-ui/thread/tree",
-        "/threads/*/follow/phase",
-        "per-chain publication",
-    ),
-    (
-        "ui/ryeos-ui/thread/tree",
-        "/threads/*/follow/follow_node",
-        "per-chain publication",
-    ),
-    (
-        "ui/ryeos-ui/thread/tree",
-        "/threads/*/follow/child_thread_id",
-        "per-chain publication",
-    ),
-    (
-        "ui/ryeos-ui/thread/tree",
-        "/threads/*/follow/child_chain_root_id",
-        "per-chain publication",
-    ),
-    (
-        "ui/ryeos-ui/thread/tree",
-        "/threads/*/follow/child_terminal_status",
-        "per-chain publication",
-    ),
-    (
-        "ui/ryeos-ui/thread/tree",
-        "/threads/*/follow/parent_successor_thread_id",
-        "per-chain publication",
-    ),
-    (
-        "ui/ryeos-ui/thread/tree",
-        "/threads/*/follow/cohort/done",
-        "per-chain publication",
-    ),
-    (
-        "ui/ryeos-ui/thread/tree",
-        "/threads/*/follow/cohort/expected",
-        "per-chain publication",
-    ),
     (
         "ui/ryeos-ui/timeline/raw",
         "/events/*/payload",
@@ -2288,6 +2235,9 @@ const AUTHORITY_WRITES: &[&str] = &[
     // Endorsement.
     "record_endorsement",
     "revoke_endorsement",
+    // Acceptance of a remote qualification: an admission source that lets a
+    // product run here, so writing or releasing one is a trust record.
+    "accept_testimony_for_owner",
 ];
 
 /// Names that stand for a type in handler text without the type being spelled:
@@ -2947,6 +2897,17 @@ fn a_handler_reaching_an_authority_write_must_declare_issues_authority() {
         authority_verdict(false, &delegation),
         AuthorityVerdict::DeclaredFalseButReaches(_)
     ));
+
+    let acceptance =
+        code_only("async fn handle() { let accepted = accept_testimony_for_owner(&s, &o)?; }");
+    assert_eq!(
+        authority_verdict(false, &acceptance),
+        AuthorityVerdict::DeclaredFalseButReaches(vec!["accept_testimony_for_owner"])
+    );
+    assert_eq!(
+        authority_verdict(true, &acceptance),
+        AuthorityVerdict::Holds
+    );
 
     let endorsement = code_only("fn go() { revoke_endorsement(&a, &b); }");
     assert!(matches!(

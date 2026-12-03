@@ -7969,7 +7969,7 @@ async fn terminate(
         req.completion.as_ref(),
     )
     .await
-    .map_err(|error| HandlerError::BadRequest(format!("{error:#}")))
+    .map_err(command_refusal)
 }
 
 #[derive(Debug, Deserialize)]
@@ -8144,6 +8144,21 @@ fn contact_after_bounded_terminal(command_sequence: u64, contact: &str) -> Handl
 /// is a structured refusal carrying its stable code and the session's state;
 /// any other failure keeps its text.
 fn command_refusal(error: anyhow::Error) -> HandlerError {
+    if let Some(refusal) =
+        error.downcast_ref::<ryeos_app::dedicated_session_service::WorkerCleanupUnproved>()
+    {
+        return HandlerError::Structured {
+            code: ryeos_app::dedicated_session_service::WORKER_CLEANUP_UNPROVED.to_owned(),
+            status: 409,
+            body: json!({
+                "code": ryeos_app::dedicated_session_service::WORKER_CLEANUP_UNPROVED,
+                "error": refusal.to_string(),
+                "session_state": refusal.session_state,
+                "worker_instance_id": refusal.worker_instance_id,
+                "missing_proof": refusal.missing_proof,
+            }),
+        };
+    }
     match error.downcast_ref::<ryeos_app::dedicated_session_service::BoundedRouteSessionNotIdle>() {
         Some(refusal) => HandlerError::Structured {
             code: ryeos_app::dedicated_session_service::BOUNDED_ROUTE_SESSION_NOT_IDLE.to_owned(),
@@ -14623,5 +14638,29 @@ mod integration_admission_tests {
             panic!("an untyped failure keeps its text");
         };
         assert_eq!(message, "something else");
+    }
+
+    #[test]
+    fn an_unproved_worker_refusal_maps_to_its_code_with_the_proof_it_lacks() {
+        let typed = anyhow::Error::new(
+            ryeos_app::dedicated_session_service::WorkerCleanupUnproved {
+                session_state: "outcome_unknown".to_owned(),
+                worker_instance_id: "T-worker".to_owned(),
+                missing_proof: "its process identity cannot be read".to_owned(),
+            },
+        )
+        .context("terminate refused");
+        let HandlerError::Structured { code, status, body } = command_refusal(typed) else {
+            panic!("expected a structured refusal");
+        };
+        assert_eq!(
+            code,
+            ryeos_app::dedicated_session_service::WORKER_CLEANUP_UNPROVED
+        );
+        assert_eq!(status, 409);
+        assert_eq!(body["code"], code);
+        assert_eq!(body["session_state"], "outcome_unknown");
+        assert_eq!(body["worker_instance_id"], "T-worker");
+        assert_eq!(body["missing_proof"], "its process identity cannot be read");
     }
 }

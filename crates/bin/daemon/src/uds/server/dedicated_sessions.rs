@@ -1143,6 +1143,14 @@ pub(super) async fn start(
     credentials: Option<ryeos_app::DedicatedWorkerCredentialTransport>,
 ) -> Result<Value> {
     require_start_authority(state, cap)?;
+    // A member's session worker passes the membership launch gate, judged
+    // on the key the starting job acts for.
+    ryeos_app::membership_judgement::admit_member_callback_start(
+        state,
+        &cap.thread_id,
+        &cap.effective_caps,
+    )
+    .map_err(|error| anyhow!("{error}"))?;
     if cap
         .provenance
         .project_authority()

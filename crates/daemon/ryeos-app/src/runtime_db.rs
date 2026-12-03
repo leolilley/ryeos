@@ -3009,15 +3009,18 @@ const RUNTIME_OPERATOR_SCHEMA_EPOCH_MASK: u32 = 0x0000_00ff;
 // worker event shape: every turn id is minted by the structured-session bridge
 // and the worker's own id, where it has one, rides beside it as
 // `upstream_turn_id`, so a stored turn keyed by a worker's id is not carried.
-// The same epoch carries launch metadata schema 43: a run's recorded
-// isolation provenance names the host class it ran under, which the worker
-// approval accept check reads for that run. The same epoch carries the paused
-// and expired_paused approval states (with the decided_paused_accept and
-// decided_paused_decline states of a late decision, the paused_accept_armed,
-// paused_accept_delivered and paused_accept_lapsed states of its delivery,
-// and the match_digest, review_digest and pause_expires_at_ms columns they
-// need).
-const RUNTIME_OPERATOR_SCHEMA_EPOCH: u32 = 152;
+//
+// Epoch 153: launch metadata schema 43. A run's recorded isolation
+// provenance names the host class it ran under, which the worker approval
+// accept check reads for that run. An epoch-152 store holds launch metadata
+// without it, so it is a predecessor and is reset without decoding:
+// `--schema-cut-from 152 --schema-cut-to 153`. The same cut gives
+// `dedicated_session_approval` the paused and expired_paused states (with
+// the decided_paused_accept and decided_paused_decline states of a late
+// decision, the paused_accept_armed, paused_accept_delivered and
+// paused_accept_lapsed states of its delivery, and the match_digest,
+// review_digest and pause_expires_at_ms columns they need).
+const RUNTIME_OPERATOR_SCHEMA_EPOCH: u32 = 153;
 
 /// Most steps up the child links a launch-lineage walk takes before it refuses
 /// to answer. Real ancestry is a handful of chains deep; a longer walk is a
