@@ -82,6 +82,44 @@ fn admit_import_root(state: &Path, fixture: &FastFixture, input_root: &Path) -> 
     Ok(())
 }
 
+/// Register a bundle holding one Tool, signed by the publisher, that declares
+/// `manifest_hash` as pinned external content.
+fn install_declaring_bundle(
+    state: &Path,
+    user: &Path,
+    fixture: &FastFixture,
+    manifest_hash: &str,
+) -> Result<()> {
+    let root = user.join("declaring-bundle");
+    let tools = root.join(".ryeos/tools/stranded-declarer");
+    std::fs::create_dir_all(&tools)?;
+    let body = format!(
+        r#"#!/usr/bin/env python3
+# ryeos-tool:
+#   category: "stranded-declarer"
+#   version: "1.0.0"
+#   executor_id: "tool:ryeos/core/runtimes/python/script"
+#   execution_protocol: "protocol:ryeos/core/opaque"
+#   description: "An installed Tool that declares external content"
+#   external_content:
+#     - id: product
+#       kind: file
+#       mode: pinned
+#       digest: "{manifest_hash}"
+#       mount_root: project
+#       mount: data/product.bin
+
+print("{{}}")
+"#
+    );
+    std::fs::write(
+        tools.join("reads.py"),
+        lillux::signature::sign_content(&body, &fixture.publisher, "#", None),
+    )?;
+    common::fast_fixture::set_fixture_bundle_modes(&root)?;
+    common::fast_fixture::register_fixture_bundle(state, "stranded-declarer", &root, fixture)
+}
+
 /// One revision of the consumer Tool: it mounts the retained file named by
 /// `manifest_hash` and reports the SHA-256 of the bytes it sees. `revision`
 /// changes the Tool's signed bytes without changing what it declares.
@@ -262,13 +300,24 @@ struct Scenario {
 impl Scenario {
     /// `narrow` is a second key the node authorizes with exactly `scopes`.
     async fn start(narrow: Option<(SigningKey, &'static [&'static str])>) -> Result<Self> {
+        Self::start_with(narrow, None).await
+    }
+
+    /// `bundle_declares` installs a bundle whose Tool declares that content.
+    async fn start_with(
+        narrow: Option<(SigningKey, &'static [&'static str])>,
+        bundle_declares: Option<String>,
+    ) -> Result<Self> {
         let inputs = tempfile::tempdir()?;
         std::fs::write(inputs.path().join(PRODUCT_NAME), PRODUCT_BYTES)?;
         std::fs::write(inputs.path().join(OTHER_PRODUCT_NAME), OTHER_PRODUCT_BYTES)?;
         let input_root = inputs.path().to_path_buf();
         let (h, fixture) = DaemonHarness::start_fast_with(
-            move |state, _user, fixture| {
+            move |state, user, fixture| {
                 admit_import_root(state, fixture, &input_root)?;
+                if let Some(digest) = &bundle_declares {
+                    install_declaring_bundle(state, user, fixture, digest)?;
+                }
                 if let Some((key, scopes)) = &narrow {
                     write_authorized_key_with_scopes(state, key, &fixture.node, scopes)?;
                 }
@@ -883,5 +932,38 @@ async fn a_key_that_is_not_the_operator_gets_no_listing_and_no_count() -> Result
             && !text.contains("examined"),
         "the refusal discloses the listing: {body}"
     );
+    Ok(())
+}
+
+/// An installed bundle's Tool can use a project's binding, so one that declares
+/// the content keeps the binding listed as in use even when the project's own
+/// head no longer declares it; a bundle declaring something else does not.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_installed_bundle_that_declares_the_content_withholds_the_release() -> Result<()> {
+    // The retained content's hash follows from its bytes, so one node's
+    // import names it for the next.
+    let bound_hash = Scenario::start(None).await?.manifest_hash;
+    for (declares, listed) in [(bound_hash.clone(), false), ("e".repeat(64), true)] {
+        let scenario = Scenario::start_with(None, Some(declares)).await?;
+        ensure!(
+            scenario.manifest_hash == bound_hash,
+            "the same bytes retain as the same content"
+        );
+        scenario.push_without_declaration(&scenario.head1).await?;
+        let report = scenario.stranded().await?;
+        ensure!(report["examined"] == 1, "one binding is examined: {report}");
+        if listed {
+            let binding = &report["bindings"][0];
+            ensure!(
+                binding["class"] == "undeclared_at_head" && binding["release"].is_string(),
+                "content nothing declares is offered for release: {report}"
+            );
+        } else {
+            ensure!(
+                report["bindings"] == json!([]),
+                "an installed declarer keeps the binding in use: {report}"
+            );
+        }
+    }
     Ok(())
 }
