@@ -754,13 +754,18 @@ impl TrustStore {
     pub fn runtime_signer_entries(&self) -> Vec<TrustedSignerEntry> {
         let mut entries = self.signer_entries();
         for entry in &mut entries {
-            let Some(record) = self.records.get(&entry.fingerprint) else {
-                continue;
+            // A store rebuilt from an envelope has no records; its retirements
+            // came with the envelope and leave with any list it builds.
+            let binds_holdings = match self.records.get(&entry.fingerprint) {
+                Some(record) if record.status == SignerStatus::Retired => {
+                    record.retirement_binds_holdings()
+                }
+                Some(_) => continue,
+                None => match self.envelope_retired.get(&entry.fingerprint) {
+                    Some(binds) => *binds,
+                    None => continue,
+                },
             };
-            if record.status != SignerStatus::Retired {
-                continue;
-            }
-            let binds_holdings = record.retirement_binds_holdings();
             let holdings = if binds_holdings {
                 self.retired_holdings
                     .get(&entry.fingerprint)
@@ -2803,6 +2808,19 @@ mod tests {
                 binds_holdings: true,
                 holdings: BTreeSet::new(),
             })
+        );
+    }
+
+    #[test]
+    fn a_store_rebuilt_from_a_runtime_list_lists_its_retirements_again() {
+        let (store, ..) = store_with_retired_signers(["a".repeat(64)].into());
+        let entries = store.runtime_signer_entries();
+        assert!(entries.iter().any(|entry| entry.retired.is_some()));
+        let rebuilt = TrustStore::from_signer_entries(&entries).unwrap();
+        assert_eq!(rebuilt.runtime_signer_entries(), entries);
+        assert_eq!(
+            trusted_signers_digest(&rebuilt.runtime_signer_entries()),
+            trusted_signers_digest(&entries)
         );
     }
 
