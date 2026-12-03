@@ -24,7 +24,17 @@
 //!   pin, and a record file with a malformed name are all refused;
 //! * a well-named record file that no pin in force names (left by an
 //!   interrupted re-pin, or by a head since replaced) is ignored by load and
-//!   removed, best effort, by the next successful pin of its principal.
+//!   removed, best effort, by the next successful pin of its principal;
+//! * a self-extension ([`extend_principal_pin`]) is the node's own pin of an
+//!   extension of a record it already pins. It needs the submitting key to be
+//!   active in the pinned record, the extension to extend the pinned head,
+//!   and the extended record to stay within the key quota the caller names.
+//!   It never pins a principal the node does not pin and never moves a pin
+//!   to another chain. Each one is first written to the principal's
+//!   extension journal, which lists the events added since the head an
+//!   operator last pinned, with the key that submitted each. An operator
+//!   pin ([`write_principal_pin`]) is the person-confirmed head, so it
+//!   clears the journal.
 //!
 //! Layout below `<app_root>/.ryeos/node/trust/principals/`:
 //!
@@ -34,6 +44,8 @@
 //!                           (not node-signed)
 //! <pid hex>.pin.json        node-signed pin of the head the node accepted
 //! revoked/<pin id>.json     node-signed tombstone of one pin
+//! extensions/<pid hex>.json node-signed journal of the self-extensions
+//!                           pinned since an operator last pinned the principal
 //! ```
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -62,6 +74,8 @@ const STORE_SCHEMA_VERSION: u32 = 1;
 pub const PRINCIPAL_PINS_DIR: &str = "principals";
 /// Directory of tombstones inside it.
 pub const PRINCIPAL_PIN_REVOKED_DIR: &str = "revoked";
+/// Directory of extension journals inside it.
+pub const PRINCIPAL_EXTENSIONS_DIR: &str = "extensions";
 /// Longest unpin reason, in bytes.
 pub const MAX_PIN_REVOCATION_REASON_BYTES: usize = 1024;
 
@@ -110,6 +124,23 @@ pub enum PrincipalPinRefusal {
     Invalid { path: String, reason: String },
     #[error("principal_pin_store: {0}")]
     Store(String),
+    #[error(
+        "principal_extend_not_speaking: key {key} is not a key of the pinned record, so it does \
+         not speak for the principal"
+    )]
+    ExtendNotSpeaking { key: String },
+    #[error(
+        "principal_extend_key_not_active: key {key} is {state} in the pinned record and cannot \
+         submit an extension"
+    )]
+    ExtendKeyNotActive { key: String, state: &'static str },
+    #[error("principal_extend_nothing_new: the submitted record adds no event to the pinned one")]
+    ExtendNothingNew,
+    #[error(
+        "principal_extend_over_quota: the extended record has {active} active keys, over the \
+         class quota of {quota}"
+    )]
+    ExtendOverQuota { active: u64, quota: u64 },
 }
 
 impl PrincipalPinRefusal {
@@ -124,6 +155,10 @@ impl PrincipalPinRefusal {
             Self::Revoked { .. } => "principal_pin_revoked",
             Self::Invalid { .. } => "principal_pin_invalid",
             Self::Store(_) => "principal_pin_store",
+            Self::ExtendNotSpeaking { .. } => "principal_extend_not_speaking",
+            Self::ExtendKeyNotActive { .. } => "principal_extend_key_not_active",
+            Self::ExtendNothingNew => "principal_extend_nothing_new",
+            Self::ExtendOverQuota { .. } => "principal_extend_over_quota",
         }
     }
 }
@@ -175,6 +210,41 @@ pub struct PrincipalPinTombstone {
     pub request_digest: String,
 }
 
+/// One event a self-extension added.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PrincipalExtensionEvent {
+    pub seq: u64,
+    pub kind: PrincipalEventKind,
+    /// `fp:<hex>`.
+    pub subject: String,
+}
+
+/// One self-extension: the head it moved the pin to, the key that submitted
+/// it and the events it added.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PrincipalExtensionEntry {
+    pub head_seq: u64,
+    pub head_digest: String,
+    /// `fp:<hex>` of the key that submitted the extension.
+    pub submitted_by: String,
+    /// Digest of the request that carried the extension.
+    pub request_digest: String,
+    pub events: Vec<PrincipalExtensionEvent>,
+}
+
+/// The signed journal of one principal's self-extensions since an operator
+/// last pinned it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PrincipalExtensionJournal {
+    pub schema_version: u32,
+    /// `pid:v1:<hex>`.
+    pub principal: String,
+    pub entries: Vec<PrincipalExtensionEntry>,
+}
+
 /// One pin in force, with its record verified against it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrincipalPinEntry {
@@ -202,6 +272,8 @@ struct RawStore {
     /// Keyed by (principal hex, head digest named by the file).
     records: BTreeMap<(String, String), (PathBuf, PrincipalRecord)>,
     tombstoned: BTreeSet<String>,
+    /// Extension journals, keyed by principal hex.
+    journals: BTreeMap<String, PrincipalExtensionJournal>,
 }
 
 fn read_raw(app_root: &Path, node_key: &VerifyingKey) -> Result<RawStore, PrincipalPinRefusal> {
@@ -242,6 +314,7 @@ fn read_raw(app_root: &Path, node_key: &VerifyingKey) -> Result<RawStore, Princi
         pins: Vec::new(),
         records: BTreeMap::new(),
         tombstoned: BTreeSet::new(),
+        journals: BTreeMap::new(),
     };
     for (path, bytes) in files {
         let name = path
@@ -272,6 +345,24 @@ fn read_raw(app_root: &Path, node_key: &VerifyingKey) -> Result<RawStore, Princi
                 ));
             }
             raw.tombstoned.insert(tombstone.pin_id);
+        } else if parent == PRINCIPAL_EXTENSIONS_DIR {
+            let Some(hex) = name.strip_suffix(".json").filter(|hex| is_digest(hex)) else {
+                return Err(invalid(
+                    &path,
+                    "is not a `<pid>.json` extension journal".into(),
+                ));
+            };
+            let journal: PrincipalExtensionJournal = serde_json::from_str(&signed_body(&path)?)
+                .map_err(|e| invalid(&path, format!("is not an extension journal: {e}")))?;
+            if journal.schema_version != STORE_SCHEMA_VERSION
+                || hex_of_principal(&journal.principal) != Some(hex)
+            {
+                return Err(invalid(
+                    &path,
+                    "names a different principal or an unknown schema".into(),
+                ));
+            }
+            raw.journals.insert(hex.to_owned(), journal);
         } else if parent != PRINCIPAL_PINS_DIR {
             return Err(invalid(&path, "is filed in an unknown directory".into()));
         } else if let Some((hex, head)) = record_file_name(&name) {
@@ -410,7 +501,8 @@ fn write_node_signed(
 /// principal, then write the record file and the node-signed pin, in that
 /// order, then remove the principal's record files the new pin does not name.
 /// A pinned record may be extended or repeated, never replaced by an older one
-/// or a different history.
+/// or a different history. An operator pin is the head the person confirmed,
+/// so it clears the principal's extension journal.
 pub fn write_principal_pin(
     app_root: &Path,
     node_key: &SigningKey,
@@ -418,11 +510,6 @@ pub fn write_principal_pin(
     request_digest: &str,
 ) -> Result<PrincipalPinEntry, PrincipalPinRefusal> {
     let verified = record.verify().map_err(PrincipalPinRefusal::Record)?;
-    if !is_digest(request_digest) {
-        return Err(PrincipalPinRefusal::Malformed(
-            "request_digest is not a lowercase SHA-256 digest".into(),
-        ));
-    }
     let principal = verified.principal().to_string();
     let hex = hex_of_principal(&principal)
         .ok_or_else(|| PrincipalPinRefusal::Malformed("principal is not a `pid:v1:` id".into()))?
@@ -446,7 +533,46 @@ pub fn write_principal_pin(
             }
         }
     }
+    let entry = commit_pin(app_root, node_key, record, verified, &raw, request_digest)?;
+    if raw.journals.contains_key(&hex) {
+        let pins = lillux::PinnedDirectory::open_or_create(&principal_pins_dir(app_root))
+            .map_err(store_error)?;
+        let journals = pins
+            .open_or_create_child(OsStr::new(PRINCIPAL_EXTENSIONS_DIR), 0o700)
+            .map_err(store_error)?;
+        let name = format!("{hex}.json");
+        if let Some(stale) = journals
+            .open_pinned_regular(OsStr::new(&name), false)
+            .map_err(store_error)?
+        {
+            journals
+                .remove_pinned_regular_if_same(&stale)
+                .map_err(store_error)?;
+        }
+    }
+    Ok(entry)
+}
 
+/// Write the record file and the node-signed pin of an already compared
+/// record, then remove the principal's record files the new pin does not
+/// name.
+fn commit_pin(
+    app_root: &Path,
+    node_key: &SigningKey,
+    record: &PrincipalRecord,
+    verified: VerifiedPrincipalRecord,
+    raw: &RawStore,
+    request_digest: &str,
+) -> Result<PrincipalPinEntry, PrincipalPinRefusal> {
+    if !is_digest(request_digest) {
+        return Err(PrincipalPinRefusal::Malformed(
+            "request_digest is not a lowercase SHA-256 digest".into(),
+        ));
+    }
+    let principal = verified.principal().to_string();
+    let hex = hex_of_principal(&principal)
+        .ok_or_else(|| PrincipalPinRefusal::Malformed("principal is not a `pid:v1:` id".into()))?
+        .to_owned();
     let body = PrincipalPinBody {
         schema: PRINCIPAL_PIN_SCHEMA.to_owned(),
         principal,
@@ -490,6 +616,235 @@ pub fn write_principal_pin(
         pin_id,
         record: verified,
     })
+}
+
+/// Refuse unless `key` (`fp:<hex>` or bare hex) is an active key of `record`,
+/// so that it speaks for the record's principal: a key the record never names
+/// is `principal_extend_not_speaking`, a retired or revoked one
+/// `principal_extend_key_not_active`.
+pub fn require_active_record_key(
+    record: &VerifiedPrincipalRecord,
+    key: &str,
+) -> Result<(), PrincipalPinRefusal> {
+    let key = match key.strip_prefix("fp:") {
+        Some(_) => key.to_owned(),
+        None => format!("fp:{key}"),
+    };
+    match record.key_state(&key) {
+        Some(PrincipalKeyState::Active) => Ok(()),
+        None => Err(PrincipalPinRefusal::ExtendNotSpeaking { key }),
+        Some(PrincipalKeyState::Retired) => Err(PrincipalPinRefusal::ExtendKeyNotActive {
+            key,
+            state: "retired",
+        }),
+        Some(PrincipalKeyState::Revoked) => Err(PrincipalPinRefusal::ExtendKeyNotActive {
+            key,
+            state: "revoked",
+        }),
+    }
+}
+
+/// Judge a self-extension without writing anything. `pinned` is the record
+/// the node pins, `extended` the verified record submitted, `submitter` the
+/// key that submitted it (`fp:<hex>` or bare hex) and `enrolled_keys` the
+/// class quota on active keys (`None` for no quota).
+///
+/// The submitter must be an active key of the pinned record, so it speaks for
+/// the principal before the extension; the extension must extend the pinned
+/// head and add at least one event; and an extension that adds a key must
+/// leave no more active keys than the quota. A record over the quota can
+/// still shed keys.
+pub fn check_principal_extension(
+    pinned: &VerifiedPrincipalRecord,
+    extended: &VerifiedPrincipalRecord,
+    submitter: &str,
+    enrolled_keys: Option<u64>,
+) -> Result<(), PrincipalPinRefusal> {
+    require_active_record_key(pinned, submitter)?;
+    match compare_principal_heads(pinned, extended) {
+        PrincipalHeadRelation::Extends => {}
+        PrincipalHeadRelation::Same => return Err(PrincipalPinRefusal::ExtendNothingNew),
+        PrincipalHeadRelation::Behind => {
+            return Err(PrincipalPinRefusal::Behind {
+                pinned_seq: pinned.head_seq(),
+                new_seq: extended.head_seq(),
+            });
+        }
+        PrincipalHeadRelation::Fork { seq } => {
+            return Err(PrincipalPinRefusal::RecordFork { seq });
+        }
+    }
+    if let Some(quota) = enrolled_keys {
+        let adds_key = extended
+            .events()
+            .any(|(seq, kind, _)| seq > pinned.head_seq() && kind == PrincipalEventKind::AddKey);
+        let active = extended
+            .keys()
+            .filter(|(_, state)| *state == PrincipalKeyState::Active)
+            .count() as u64;
+        if adds_key && active > quota {
+            return Err(PrincipalPinRefusal::ExtendOverQuota { active, quota });
+        }
+    }
+    Ok(())
+}
+
+/// What a self-extension changed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrincipalExtension {
+    /// The record the node pinned before the extension.
+    pub previous: VerifiedPrincipalRecord,
+    /// The pin now in force.
+    pub pinned: PrincipalPinEntry,
+    /// The events the extension added, revokes first, and the keys after it.
+    pub report: PinReport,
+}
+
+/// Serializes self-extensions inside this process, so two extensions of one
+/// principal cannot both be judged against the same pinned head.
+static EXTENSION_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Pin a member's own extension of the record the node already pins: verify
+/// it from the inception, judge it with [`check_principal_extension`], record
+/// it in the principal's extension journal with `submitter`, then write the
+/// node-signed pin. A principal the node does not pin is
+/// `principal_pin_unknown`; nothing is written for any refusal.
+pub fn extend_principal_pin(
+    app_root: &Path,
+    node_key: &SigningKey,
+    record: &PrincipalRecord,
+    submitter: &str,
+    enrolled_keys: Option<u64>,
+    request_digest: &str,
+) -> Result<PrincipalExtension, PrincipalPinRefusal> {
+    let _guard = EXTENSION_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let verified = record.verify().map_err(PrincipalPinRefusal::Record)?;
+    if !is_digest(request_digest) {
+        return Err(PrincipalPinRefusal::Malformed(
+            "request_digest is not a lowercase SHA-256 digest".into(),
+        ));
+    }
+    let principal = verified.principal().to_string();
+    let hex = hex_of_principal(&principal)
+        .ok_or_else(|| PrincipalPinRefusal::Malformed("principal is not a `pid:v1:` id".into()))?
+        .to_owned();
+    let raw = read_raw(app_root, &node_key.verifying_key())?;
+    let pinned = assemble(&raw)?
+        .into_iter()
+        .find(|entry| entry.principal == *verified.principal())
+        .ok_or_else(|| PrincipalPinRefusal::Unknown {
+            principal: principal.clone(),
+        })?;
+    check_principal_extension(&pinned.record, &verified, submitter, enrolled_keys)?;
+    let report = pin_report(Some(&pinned.record), &verified);
+    let submitted_by = match submitter.strip_prefix("fp:") {
+        Some(_) => submitter.to_owned(),
+        None => format!("fp:{submitter}"),
+    };
+
+    // The journal entry is written before the pin: a stop between the two
+    // leaves an entry for a head that is not pinned, which the report
+    // ignores, and the rerun writes the same entry again.
+    let mut journal =
+        raw.journals
+            .get(&hex)
+            .cloned()
+            .unwrap_or_else(|| PrincipalExtensionJournal {
+                schema_version: STORE_SCHEMA_VERSION,
+                principal: principal.clone(),
+                entries: Vec::new(),
+            });
+    journal
+        .entries
+        .retain(|entry| entry_belongs_to(entry, &pinned.record));
+    let mut events: Vec<PrincipalExtensionEvent> = verified
+        .events()
+        .filter(|(seq, _, _)| *seq > pinned.record.head_seq())
+        .map(|(seq, kind, subject)| PrincipalExtensionEvent {
+            seq,
+            kind,
+            subject: subject.to_owned(),
+        })
+        .collect();
+    events.sort_by_key(|event| event.seq);
+    journal.entries.push(PrincipalExtensionEntry {
+        head_seq: verified.head_seq(),
+        head_digest: verified.head_digest().to_owned(),
+        submitted_by,
+        request_digest: request_digest.to_owned(),
+        events,
+    });
+    let journal_text = serde_json::to_string(&journal).map_err(store_error)?;
+    let pins = lillux::PinnedDirectory::open_or_create(&principal_pins_dir(app_root))
+        .map_err(store_error)?;
+    let journals = pins
+        .open_or_create_child(OsStr::new(PRINCIPAL_EXTENSIONS_DIR), 0o700)
+        .map_err(store_error)?;
+    write_node_signed(&journals, &format!("{hex}.json"), &journal_text, node_key)?;
+
+    let entry = commit_pin(app_root, node_key, record, verified, &raw, request_digest)?;
+    Ok(PrincipalExtension {
+        previous: pinned.record,
+        pinned: entry,
+        report,
+    })
+}
+
+/// Whether a journal entry records a head on `pinned`'s own chain.
+fn entry_belongs_to(entry: &PrincipalExtensionEntry, pinned: &VerifiedPrincipalRecord) -> bool {
+    entry
+        .head_seq
+        .checked_sub(1)
+        .and_then(|index| pinned.event_digests().get(index as usize))
+        .is_some_and(|digest| *digest == entry.head_digest)
+}
+
+/// One event the person has not confirmed, with the key that submitted it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnconfirmedExtensionEvent {
+    pub seq: u64,
+    pub kind: PrincipalEventKind,
+    /// `fp:<hex>` of the key the event is about.
+    pub subject: String,
+    /// `fp:<hex>` of the key that submitted the extension carrying the event.
+    pub submitted_by: String,
+    /// Digest of the request that carried it.
+    pub request_digest: String,
+}
+
+/// The events the node pinned by self-extension since an operator last
+/// pinned `pinned`'s principal, `revoke_key` events first, then by sequence
+/// number. Entries for a head the pinned record does not hold are left out.
+pub fn unconfirmed_extension_events(
+    app_root: &Path,
+    node_key: &VerifyingKey,
+    pinned: &VerifiedPrincipalRecord,
+) -> Result<Vec<UnconfirmedExtensionEvent>, PrincipalPinRefusal> {
+    let raw = read_raw(app_root, node_key)?;
+    let Some(hex) = hex_of_principal(&pinned.principal().to_string()).map(str::to_owned) else {
+        return Ok(Vec::new());
+    };
+    let Some(journal) = raw.journals.get(&hex) else {
+        return Ok(Vec::new());
+    };
+    let mut events: Vec<UnconfirmedExtensionEvent> = journal
+        .entries
+        .iter()
+        .filter(|entry| entry_belongs_to(entry, pinned))
+        .flat_map(|entry| {
+            entry.events.iter().map(|event| UnconfirmedExtensionEvent {
+                seq: event.seq,
+                kind: event.kind,
+                subject: event.subject.clone(),
+                submitted_by: entry.submitted_by.clone(),
+                request_digest: entry.request_digest.clone(),
+            })
+        })
+        .collect();
+    events.sort_by_key(|event| (event.kind != PrincipalEventKind::RevokeKey, event.seq));
+    Ok(events)
 }
 
 /// Withdraw the pin now in force for `principal` (`pid:v1:<hex>`) by writing
@@ -954,5 +1309,266 @@ mod tests {
         assert_eq!(report.keys[2].1, PrincipalKeyState::Retired);
         // Nothing pinned: every event is listed.
         assert_eq!(pin_report(None, &new).added_events.len(), 4);
+    }
+
+    // ── Self-extension ───────────────────────────────────────────────
+
+    fn fp(key: &SigningKey) -> String {
+        format!(
+            "fp:{}",
+            lillux::signature::compute_fingerprint(&key.verifying_key())
+        )
+    }
+
+    /// Every file under the pin store with its bytes, to prove a refusal
+    /// wrote nothing.
+    fn snapshot(app_root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+        fn visit(dir: &Path, out: &mut Vec<(PathBuf, Vec<u8>)>) {
+            let Ok(entries) = std::fs::read_dir(dir) else {
+                return;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    visit(&path, out);
+                } else {
+                    out.push((path.clone(), std::fs::read(&path).unwrap()));
+                }
+            }
+        }
+        let mut out = Vec::new();
+        visit(&principal_pins_dir(app_root), &mut out);
+        out.sort();
+        out
+    }
+
+    /// A node with `pinned` pinned by the operator; returns its root.
+    fn pinned_node(
+        events: &[(PrincipalEventKind, &SigningKey, &SigningKey)],
+    ) -> (tempfile::TempDir, PrincipalRecord) {
+        let app_root = tempfile::TempDir::new().unwrap();
+        let record = root_with(events);
+        write_principal_pin(app_root.path(), &node(), &record, &digest(1)).unwrap();
+        (app_root, record)
+    }
+
+    fn extend(
+        app_root: &Path,
+        record: &PrincipalRecord,
+        submitter: &SigningKey,
+        quota: Option<u64>,
+    ) -> Result<PrincipalExtension, PrincipalPinRefusal> {
+        extend_principal_pin(app_root, &node(), record, &fp(submitter), quota, &digest(2))
+    }
+
+    fn pinned_head(app_root: &Path) -> String {
+        load(app_root).unwrap()[0].record.head_digest().to_owned()
+    }
+
+    #[test]
+    fn principal_record_extend_by_an_active_key_is_pinned_and_journaled() {
+        let (root, k2, k3) = (key(1), key(2), key(3));
+        let (app_root, _) = pinned_node(&[(ADD, &root, &k2)]);
+        let extended = root_with(&[(ADD, &root, &k2), (ADD, &k2, &k3)]);
+        let outcome = extend(app_root.path(), &extended, &k2, Some(3)).unwrap();
+        assert_eq!(outcome.previous.head_seq(), 1);
+        assert_eq!(outcome.pinned.record.head_seq(), 2);
+        assert_eq!(
+            pinned_head(app_root.path()),
+            extended.verify().unwrap().head_digest()
+        );
+        let events = unconfirmed_extension_events(
+            app_root.path(),
+            &node().verifying_key(),
+            &outcome.pinned.record,
+        )
+        .unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].kind, ADD);
+        assert_eq!(events[0].subject, fp(&k3));
+        assert_eq!(events[0].submitted_by, fp(&k2));
+    }
+
+    #[test]
+    fn principal_record_extend_verifies_the_extension_from_the_inception() {
+        let (root, k2, k3) = (key(1), key(2), key(3));
+        let (app_root, _) = pinned_node(&[(ADD, &root, &k2)]);
+        let mut extended = root_with(&[(ADD, &root, &k2), (ADD, &k2, &k3)]);
+        extended.events[1].signature = extended.events[0].signature.clone();
+        let before = snapshot(app_root.path());
+        let refusal = extend(app_root.path(), &extended, &k2, Some(3)).unwrap_err();
+        assert_eq!(refusal.code(), "principal_record_bad_signature");
+        assert_eq!(
+            snapshot(app_root.path()),
+            before,
+            "a refusal writes nothing"
+        );
+    }
+
+    #[test]
+    fn principal_record_extend_refuses_a_fork_and_pins_nothing() {
+        let (root, k2, k3, k4) = (key(1), key(2), key(3), key(4));
+        let (app_root, _) = pinned_node(&[(ADD, &root, &k2)]);
+        // A different first event: the chain diverges from the pinned one.
+        let forked = root_with(&[(ADD, &root, &k3), (ADD, &k3, &k4)]);
+        let before = snapshot(app_root.path());
+        let refusal = extend(app_root.path(), &forked, &k2, Some(5)).unwrap_err();
+        assert_eq!(refusal.code(), "principal_record_fork");
+        assert_eq!(snapshot(app_root.path()), before);
+    }
+
+    #[test]
+    fn principal_record_extend_refuses_an_older_record_and_a_repeat() {
+        let (root, k2, k3) = (key(1), key(2), key(3));
+        let (app_root, _) = pinned_node(&[(ADD, &root, &k2), (ADD, &k2, &k3)]);
+        let older = root_with(&[(ADD, &root, &k2)]);
+        assert_eq!(
+            extend(app_root.path(), &older, &k2, None)
+                .unwrap_err()
+                .code(),
+            "principal_pin_behind"
+        );
+        let same = root_with(&[(ADD, &root, &k2), (ADD, &k2, &k3)]);
+        assert_eq!(
+            extend(app_root.path(), &same, &k2, None)
+                .unwrap_err()
+                .code(),
+            "principal_extend_nothing_new"
+        );
+    }
+
+    #[test]
+    fn principal_record_extend_refuses_a_submitter_not_active_before_the_extension() {
+        let (root, k2, k3, stranger) = (key(1), key(2), key(3), key(50));
+        let (app_root, _) = pinned_node(&[(ADD, &root, &k2)]);
+        let extended = root_with(&[(ADD, &root, &k2), (ADD, &k2, &k3)]);
+        let before = snapshot(app_root.path());
+        // A key the record never names, and a key the extension itself adds,
+        // do not speak for the principal.
+        for submitter in [&stranger, &k3] {
+            let refusal = extend(app_root.path(), &extended, submitter, None).unwrap_err();
+            assert_eq!(refusal.code(), "principal_extend_not_speaking");
+        }
+        assert_eq!(snapshot(app_root.path()), before);
+    }
+
+    #[test]
+    fn principal_record_extend_refuses_a_retired_or_revoked_submitter() {
+        let (root, k2, k3) = (key(1), key(2), key(3));
+        let (revoked_root, _) = pinned_node(&[(ADD, &root, &k2), (REVOKE, &root, &k2)]);
+        let extended = root_with(&[(ADD, &root, &k2), (REVOKE, &root, &k2), (ADD, &root, &k3)]);
+        let refusal = extend(revoked_root.path(), &extended, &k2, None).unwrap_err();
+        assert_eq!(refusal.code(), "principal_extend_key_not_active");
+        let (retired_root, _) = pinned_node(&[
+            (ADD, &root, &k2),
+            (PrincipalEventKind::RetireKey, &root, &k2),
+        ]);
+        let extended = root_with(&[
+            (ADD, &root, &k2),
+            (PrincipalEventKind::RetireKey, &root, &k2),
+            (ADD, &root, &k3),
+        ]);
+        let refusal = extend(retired_root.path(), &extended, &k2, None).unwrap_err();
+        assert_eq!(refusal.code(), "principal_extend_key_not_active");
+    }
+
+    #[test]
+    fn principal_record_extend_stays_within_the_key_quota() {
+        let (root, k2, k3) = (key(1), key(2), key(3));
+        let (app_root, _) = pinned_node(&[(ADD, &root, &k2)]);
+        let extended = root_with(&[(ADD, &root, &k2), (ADD, &k2, &k3)]);
+        let before = snapshot(app_root.path());
+        let refusal = extend(app_root.path(), &extended, &k2, Some(2)).unwrap_err();
+        assert_eq!(refusal.code(), "principal_extend_over_quota");
+        assert_eq!(snapshot(app_root.path()), before);
+        // Exactly at the quota is within it.
+        extend(app_root.path(), &extended, &k2, Some(3)).unwrap();
+    }
+
+    #[test]
+    fn principal_record_extend_over_quota_can_still_shed_a_key() {
+        let (root, k2, k3) = (key(1), key(2), key(3));
+        let (app_root, _) = pinned_node(&[(ADD, &root, &k2), (ADD, &k2, &k3)]);
+        let shed = root_with(&[(ADD, &root, &k2), (ADD, &k2, &k3), (REVOKE, &root, &k3)]);
+        extend(app_root.path(), &shed, &k2, Some(1)).unwrap();
+    }
+
+    #[test]
+    fn principal_record_extend_never_pins_a_principal_the_node_does_not_pin() {
+        let (root, k2) = (key(1), key(2));
+        let app_root = tempfile::TempDir::new().unwrap();
+        let record = root_with(&[(ADD, &root, &k2)]);
+        let refusal = extend(app_root.path(), &record, &k2, None).unwrap_err();
+        assert_eq!(refusal.code(), "principal_pin_unknown");
+        assert!(snapshot(app_root.path()).is_empty());
+        assert!(load(app_root.path()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn principal_record_extend_lists_revokes_first_with_the_submitting_key() {
+        let (root, k2, k3, k4) = (key(1), key(2), key(3), key(4));
+        let (app_root, _) = pinned_node(&[(ADD, &root, &k2), (ADD, &k2, &k3)]);
+        let first = root_with(&[(ADD, &root, &k2), (ADD, &k2, &k3), (ADD, &k3, &k4)]);
+        extend(app_root.path(), &first, &k3, Some(5)).unwrap();
+        let second = root_with(&[
+            (ADD, &root, &k2),
+            (ADD, &k2, &k3),
+            (ADD, &k3, &k4),
+            (REVOKE, &k4, &k3),
+        ]);
+        let outcome = extend(app_root.path(), &second, &k4, Some(5)).unwrap();
+        let events = unconfirmed_extension_events(
+            app_root.path(),
+            &node().verifying_key(),
+            &outcome.pinned.record,
+        )
+        .unwrap();
+        let shown: Vec<(u64, PrincipalEventKind, String, String)> = events
+            .iter()
+            .map(|e| (e.seq, e.kind, e.subject.clone(), e.submitted_by.clone()))
+            .collect();
+        assert_eq!(
+            shown,
+            [(4, REVOKE, fp(&k3), fp(&k4)), (3, ADD, fp(&k4), fp(&k3)),],
+            "the added revoke is first and names the key that submitted it"
+        );
+    }
+
+    #[test]
+    fn principal_record_extend_is_cleared_by_the_operator_pin() {
+        let (root, k2, k3) = (key(1), key(2), key(3));
+        let (app_root, _) = pinned_node(&[(ADD, &root, &k2)]);
+        let extended = root_with(&[(ADD, &root, &k2), (ADD, &k2, &k3)]);
+        let outcome = extend(app_root.path(), &extended, &k2, None).unwrap();
+        let journal = principal_pins_dir(app_root.path())
+            .join(PRINCIPAL_EXTENSIONS_DIR)
+            .join(format!("{}.json", hex_of(&extended)));
+        assert!(journal.exists());
+        // The operator pins the head the person confirmed.
+        write_principal_pin(app_root.path(), &node(), &extended, &digest(3)).unwrap();
+        assert!(!journal.exists());
+        let events = unconfirmed_extension_events(
+            app_root.path(),
+            &node().verifying_key(),
+            &outcome.pinned.record,
+        )
+        .unwrap();
+        assert!(events.is_empty());
+    }
+
+    #[test]
+    fn principal_record_extend_journal_that_is_not_node_signed_is_refused() {
+        let (root, k2, k3) = (key(1), key(2), key(3));
+        let (app_root, _) = pinned_node(&[(ADD, &root, &k2)]);
+        let extended = root_with(&[(ADD, &root, &k2), (ADD, &k2, &k3)]);
+        extend(app_root.path(), &extended, &k2, None).unwrap();
+        let journal = principal_pins_dir(app_root.path())
+            .join(PRINCIPAL_EXTENSIONS_DIR)
+            .join(format!("{}.json", hex_of(&extended)));
+        std::fs::write(&journal, b"{}").unwrap();
+        assert_eq!(
+            load(app_root.path()).unwrap_err().code(),
+            "principal_pin_invalid"
+        );
     }
 }

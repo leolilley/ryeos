@@ -6616,9 +6616,17 @@ fn key_link_row(
     }
 }
 
-/// The detail of the `principals` row: each pinned principal with its head
-/// and its keys grouped by state.
-fn principals_detail(pins: &[ryeos_engine::trust::PrincipalPinEntry]) -> serde_json::Value {
+/// The detail of the `principals` row: each pinned principal with its head,
+/// its keys grouped by state and the events the node pinned on a member's own
+/// request since an operator last pinned the record (`unconfirmed`, keyed by
+/// principal), revokes first, each with the key that submitted it.
+fn principals_detail(
+    pins: &[ryeos_engine::trust::PrincipalPinEntry],
+    unconfirmed: &std::collections::BTreeMap<
+        String,
+        Vec<ryeos_engine::trust::UnconfirmedExtensionEvent>,
+    >,
+) -> serde_json::Value {
     let principals: Vec<serde_json::Value> = pins
         .iter()
         .map(|entry| {
@@ -6631,17 +6639,34 @@ fn principals_detail(pins: &[ryeos_engine::trust::PrincipalPinEntry]) -> serde_j
                 .or_default()
                 .push(fp.to_owned());
             }
+            let self_extensions: Vec<serde_json::Value> = unconfirmed
+                .get(&entry.principal.to_string())
+                .map(|events| {
+                    events
+                        .iter()
+                        .map(|event| {
+                            serde_json::json!({
+                                "seq": event.seq,
+                                "kind": event.kind,
+                                "subject": event.subject,
+                                "submitted_by": event.submitted_by,
+                            })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
             serde_json::json!({
                 "principal": entry.principal.to_string(),
                 "head_seq": entry.record.head_seq(),
                 "head_digest": entry.record.head_digest(),
                 "keys": keys,
+                "self_extensions": self_extensions,
             })
         })
         .collect();
     serde_json::json!({
         "principals": principals,
-        "note": "a pinned record names the keys that act for a principal on this node; pin or extend one with `ryeos trust principal pin` and withdraw one with `ryeos trust principal unpin`",
+        "note": "a pinned record names the keys that act for a principal on this node; pin or extend one with `ryeos trust principal pin` and withdraw one with `ryeos trust principal unpin`. self_extensions lists the events the node pinned on a member's own request since an operator last pinned the record, revokes first, each with the key that submitted it; anyone holding an active key of a record can revoke the others, so confirm these with the person",
     })
 }
 
@@ -6652,14 +6677,21 @@ fn principals_row(
     node_key: &lillux::crypto::VerifyingKey,
 ) -> ryeos_core_tools::actions::doctor::CheckResult {
     use ryeos_core_tools::actions::doctor::{FAIL, OK};
-    match ryeos_engine::trust::load_principal_pins(app_root, node_key) {
-        Ok(pins) => check("principals", OK, principals_detail(&pins)),
-        Err(error) => check(
-            "principals",
-            FAIL,
-            serde_json::json!({ "error": error.to_string() }),
-        ),
+    let failed = |error: String| check("principals", FAIL, serde_json::json!({ "error": error }));
+    let pins = match ryeos_engine::trust::load_principal_pins(app_root, node_key) {
+        Ok(pins) => pins,
+        Err(error) => return failed(error.to_string()),
+    };
+    let mut unconfirmed = std::collections::BTreeMap::new();
+    for entry in &pins {
+        match ryeos_engine::trust::unconfirmed_extension_events(app_root, node_key, &entry.record) {
+            Ok(events) => {
+                unconfirmed.insert(entry.principal.to_string(), events);
+            }
+            Err(error) => return failed(error.to_string()),
+        }
     }
+    check("principals", OK, principals_detail(&pins, &unconfirmed))
 }
 
 /// The doctor row for a loaded bundle that was installed through a
@@ -7569,7 +7601,7 @@ mod tests {
             pin_id: "0".repeat(64),
             record: verified.clone(),
         };
-        let detail = super::principals_detail(&[entry]);
+        let detail = super::principals_detail(&[entry], &Default::default());
         let listed = &detail["principals"][0];
         assert_eq!(listed["principal"], record.principal);
         assert_eq!(listed["head_seq"], 3);
@@ -7584,7 +7616,68 @@ mod tests {
         assert_eq!(listed["keys"]["retired"][0], fp(&k3));
         assert!(listed["keys"].get("revoked").is_none());
         assert_eq!(
-            super::principals_detail(&[])["principals"]
+            super::principals_detail(&[], &Default::default())["principals"]
+                .as_array()
+                .unwrap()
+                .len(),
+            0
+        );
+    }
+
+    #[test]
+    fn the_principals_row_shows_a_self_extension_revoke_first_with_its_submitting_key() {
+        use ryeos_engine::trust::{PrincipalEventKind, principal_record_for_tests};
+        let key = |byte: u8| lillux::crypto::SigningKey::from_bytes(&[byte; 32]);
+        let fp = |key: &lillux::crypto::SigningKey| {
+            format!(
+                "fp:{}",
+                lillux::signature::compute_fingerprint(&key.verifying_key())
+            )
+        };
+        let (root, k2, k3) = (key(1), key(2), key(3));
+        let node = key(9);
+        let app_root = tempfile::TempDir::new().unwrap();
+        let digest = |n: u8| lillux::sha256_hex(&[n]);
+        let pinned = principal_record_for_tests(
+            &root,
+            &[
+                (PrincipalEventKind::AddKey, &root, &k2),
+                (PrincipalEventKind::AddKey, &root, &k3),
+            ],
+        );
+        ryeos_engine::trust::write_principal_pin(app_root.path(), &node, &pinned, &digest(1))
+            .unwrap();
+        // The member's key k2 revokes k3 through the node's self-extension.
+        let extended = principal_record_for_tests(
+            &root,
+            &[
+                (PrincipalEventKind::AddKey, &root, &k2),
+                (PrincipalEventKind::AddKey, &root, &k3),
+                (PrincipalEventKind::RevokeKey, &k2, &k3),
+            ],
+        );
+        ryeos_engine::trust::extend_principal_pin(
+            app_root.path(),
+            &node,
+            &extended,
+            &fp(&k2),
+            None,
+            &digest(2),
+        )
+        .unwrap();
+        let row = super::principals_row(app_root.path(), &node.verifying_key());
+        assert_eq!(row.status, ryeos_core_tools::actions::doctor::OK, "{row:?}");
+        let shown = &row.detail["principals"][0]["self_extensions"];
+        assert_eq!(shown.as_array().unwrap().len(), 1, "{row:?}");
+        assert_eq!(shown[0]["kind"], "revoke_key");
+        assert_eq!(shown[0]["subject"], fp(&k3));
+        assert_eq!(shown[0]["submitted_by"], fp(&k2));
+        // The operator's pin of the head the person confirmed clears them.
+        ryeos_engine::trust::write_principal_pin(app_root.path(), &node, &extended, &digest(3))
+            .unwrap();
+        let row = super::principals_row(app_root.path(), &node.verifying_key());
+        assert_eq!(
+            row.detail["principals"][0]["self_extensions"]
                 .as_array()
                 .unwrap()
                 .len(),

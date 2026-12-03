@@ -12,9 +12,25 @@ pub fn set_membership_classes_with_surfaces(
     state: &mut AppState,
     classes: &[(&str, &[&str], &[&str])],
 ) {
+    set_membership_classes_allowing_record_self_extension(state, classes, &[]);
+}
+
+/// [`set_membership_classes_with_surfaces`] where the classes named in
+/// `allowed` set `record_self_extension: allowed` and every other class
+/// `not_allowed`.
+pub fn set_membership_classes_allowing_record_self_extension(
+    state: &mut AppState,
+    classes: &[(&str, &[&str], &[&str])],
+    allowed: &[&str],
+) {
     let classes = classes
         .iter()
         .map(|(id, ceiling, surfaces)| {
+            let self_extension = if allowed.contains(id) {
+                "allowed"
+            } else {
+                "not_allowed"
+            };
             (
                 (*id).to_owned(),
                 serde_json::json!({
@@ -43,7 +59,7 @@ pub fn set_membership_classes_with_surfaces(
                     "directory_listed_by_default": false,
                     "self_enrolment": {"enabled": false},
                     "owner_head_statements": "not_required",
-                    "record_self_extension": "not_allowed"
+                    "record_self_extension": self_extension
                 }),
             )
         })

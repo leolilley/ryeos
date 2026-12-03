@@ -105,10 +105,6 @@ pub struct MembershipLifetime {
     pub purge_after_retention: bool,
 }
 
-/// The refusal of a class that sets `record_self_extension: allowed` while
-/// nothing reads it.
-pub const RECORD_SELF_EXTENSION_NOT_ENFORCED: &str = "record_self_extension_not_enforced";
-
 /// Whether the node pins, by its own act, an extension of a member's
 /// already-pinned principal record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -203,14 +199,6 @@ impl MembershipClass {
             bail!(
                 "{OWNER_HEAD_STATEMENTS_REQUIRED_NOT_ENFORCED}: membership class `{id}` sets \
                  owner_head_statements: required, which this node does not yet enforce"
-            );
-        }
-        // Likewise, self-extension of a member record is not read yet, so
-        // `allowed` is refused until it is.
-        if self.record_self_extension == RecordSelfExtension::Allowed {
-            bail!(
-                "{RECORD_SELF_EXTENSION_NOT_ENFORCED}: membership class `{id}` sets \
-                 record_self_extension: allowed, which this node does not yet enforce"
             );
         }
         // The section cannot see the node's host class when it compiles, so a
@@ -718,13 +706,14 @@ mod tests {
     }
 
     #[test]
-    fn record_self_extension_allowed_is_refused_until_it_is_read() {
+    fn record_self_extension_allowed_parses() {
         let mut class = class();
         class["record_self_extension"] = Value::String("allowed".into());
-        let message = refusal(&body(class));
-        assert!(
-            message.contains(RECORD_SELF_EXTENSION_NOT_ENFORCED),
-            "{message}"
+        let parsed = MembershipPolicySection.parse(&ctx(), &body(class)).unwrap();
+        let record = parsed.as_any().downcast_ref::<MembershipPolicy>().unwrap();
+        assert_eq!(
+            record.classes["guest"].record_self_extension,
+            RecordSelfExtension::Allowed
         );
     }
 

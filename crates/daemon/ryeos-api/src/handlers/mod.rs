@@ -93,6 +93,7 @@ pub mod objects_has;
 pub mod objects_put;
 pub mod objects_stage_chunk;
 pub mod offline_operations;
+pub mod principal_record_extend;
 pub mod product_qualification_launch;
 pub mod project_apply_published;
 pub mod project_apply_snapshot;
@@ -379,6 +380,7 @@ pub const ALL: &[ServiceDescriptor] = &[
     authorize_key::DESCRIPTOR,
     renew_key::DESCRIPTOR,
     revoke_key::DESCRIPTOR,
+    principal_record_extend::DESCRIPTOR,
     endorsements::RECORD,
     endorsements::REVOKE,
     endorsements::LIST,

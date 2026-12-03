@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-03T03:39:48Z:5feaabc8d9195c92c7b3ea8efc7dc6c9ba2c6e904050add88a2c9ed877f365cf:7JIXzefVN1YagdG/BkBB2IiCrooa5wOKej6UJKaYeOzGUjZ2Tqr5Gqe5n3sqUpfTEu358vjkg4i2Uqr96RDUAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-03T23:17:57Z:d13a2bf44d61357f62a69d2ab2af8d48acb421a5487370dd5dfae18d2e383e3d:DtQhM4CRLf3XZduXipWdlDlT/BPm9QbvZYz54Lr4Te+UssnBtiBG8iaTjT1Xktt9TR3i+cynLAfAVUNispkPDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 category: ryeos/core
@@ -48,12 +48,25 @@ hashes through CAS.
 | `health/status` | `health.status` | none |
 | `identity/public_key` | `identity.public_key` | none |
 | `identity/authorize-key` | `identity.authorize-key` | `ryeos.execute.service.identity/authorize-key` |
+| `identity/principal-record/extend` | `identity.principal-record.extend` | `ryeos.execute.service.identity/principal-record/extend` |
 | `identity/renew-key` | `identity.renew-key` | `ryeos.execute.service.identity/renew-key` |
 | `identity/revoke-key` | `identity.revoke-key` | `ryeos.execute.service.identity/revoke-key` |
 | `identity/revoke-delegation` | `identity.revoke-delegation` | `ryeos.execute.service.identity/revoke-delegation` |
 | `node/status` | `node.status` | none |
 | `system/ingest-ignore` | `system.ingest-ignore` | none |
 | `system/push-head` | `system.push-head` | `ryeos.execute.service.system/push-head` |
+
+`identity/principal-record/extend` lets a member whose membership class says
+`record_self_extension: allowed` extend their own pinned principal record: the
+node pins the extension when it verifies from the inception, extends the pinned
+head, is submitted by a key active in the pinned record, and keeps the active
+keys within the class's `enrolled_keys`. It never pins a principal the node
+does not pin. A retire or revoke in the extension ends that key's grants in the
+same step, and a session bound to the key ends at its next request. Stated
+limit: two keys protect against a key that is lost or destroyed, not against a
+thief who acts first, because whoever holds an active key can revoke the
+others. `ryeos doctor` lists the events pinned this way since an operator last
+pinned the record, revokes first, each with the key that submitted it.
 
 `external-execution/provider-inventory` lists, read only, what the provider
 holds for one binding's owner scope and stores a node-signed receipt (see the

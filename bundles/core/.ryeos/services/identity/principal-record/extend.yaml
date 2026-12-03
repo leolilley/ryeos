@@ -1,0 +1,29 @@
+# ryeos:signed:2026-12-03T23:14:43Z:951f946b28b2f7f50d3b946fbcfec73838cd5fc38015e15aa8ddf7034e87fa7f:3ZvZYrd4/slU1hAEwzP4uU3HKSgYlKhzt7+O2WfK+ld48lIpikZh1XQm3PJUmRmOgS2VbAiwnfj8Gb2t97rOAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: identity.principal-record.extend
+class: owner_filtered
+issues_authority: true
+required_caps: ["ryeos.execute.service.identity/principal-record/extend"]
+schema:
+  principal: string
+  record: object
+description: "Extend a member's own pinned principal record. Where the caller's membership class allows record self-extension, the node pins an extension of the record it already pins when the extension verifies from the inception, extends the pinned head, is submitted by a key that is active in the pinned record, and keeps the active keys within the class quota. A retire or revoke in the extension ends that key's grants in the same step, and a session bound to it ends at its next request. A principal the node does not pin is refused."
+disclosure:
+  principal:
+    - "/principal"
+    - "/head_seq"
+    - "/head_digest"
+    - "/submitted_by"
+    - "/added_events/*/seq"
+    - "/added_events/*/kind"
+    - "/added_events/*/subject"
+    - "/keys/*/fp"
+    - "/keys/*/state"
+    - "/stopped_keys/*/fingerprint"
+    - "/stopped_keys/*/stop"
+    - "/stopped_keys/*/grants_and_sessions"
+    - "/stopped_keys/*/past_signatures"
+    - "/grants_revoked/*/fingerprint"
+    - "/grants_revoked/*/grant_digest"
+    - "/grants_revoked/*/already_revoked"
+    - "/grants_revoked/*/cascaded_from"

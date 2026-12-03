@@ -61,6 +61,7 @@ impl Class {
                 "require_owner(",
                 "key_owns_project(",
                 "caller_authorized_by(",
+                "require_pinned_record_key(",
                 "was_granted_by(",
                 "named_remote_client(",
                 "require_authenticated_source_node(",
@@ -360,6 +361,13 @@ const CLASSIFIED: &[(&str, &str, Class, &str, &str)] = &[
         Class::OwnerFiltered,
         "crates/daemon/ryeos-api/src/handlers/authorize_key.rs",
         "caller_authorized_by(",
+    ),
+    (
+        "identity/principal-record/extend",
+        "principal",
+        Class::OwnerFiltered,
+        "crates/daemon/ryeos-api/src/handlers/principal_record_extend.rs",
+        "require_pinned_record_key(",
     ),
     (
         "identity/renew-key",

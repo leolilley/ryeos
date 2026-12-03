@@ -2210,6 +2210,7 @@ const AUTHORITY_WRITES: &[&str] = &[
     "RemoteClient::authorize_key",
     "RemoteClient::revoke_key",
     // Principal-pin and trust-record writes.
+    "extend_principal_pin",
     "write_remote_pin",
     "config::pin_remote",
     "write_registry_pin",
@@ -2217,6 +2218,8 @@ const AUTHORITY_WRITES: &[&str] = &[
     "apply_registry_unpin",
     "remove_registry_pin",
     "write_key_link",
+    // A key's grants ended because its signer standing stopped.
+    "end_signer_grants",
     // Delegations: write and revoke.
     "remote_delegation|delegation_lib::store_delegation",
     "remote_delegation|delegation_lib::write_tombstone",

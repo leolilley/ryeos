@@ -1,0 +1,15 @@
+# ryeos:signed:2026-12-03T23:14:43Z:300eb25e5c0d9e15f93faeae7aa580e1016920300cb69c1ba8a8b5ab13179e69:k9sUoV9xLv0Zh6PCj/QQ5kfJucrC3FN4cYMiR1dfij1OMYZ3Z3wdnGZhYJ0srvmP/2RXnPn05pj65v46PVDLBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+id: core/principal-record-extend
+path: /principal-record/extend
+methods:
+  - POST
+auth: ryeos_signed
+request:
+  body: json
+limits:
+  body_bytes_max: 1048576
+  timeout_ms: 120000
+  concurrent_max: 10
+response:
+  mode: json
+  source: service:identity/principal-record/extend

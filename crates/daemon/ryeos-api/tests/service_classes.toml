@@ -426,6 +426,10 @@ filter = ["granted_by: ctx.fingerprint"]
 [services."identity/mint-admission-token"]
 handler_fns = ["handle"]
 
+[services."identity/principal-record/extend"]
+handler_fns = ["handle", "require_pinned_record_key"]
+filter = ["require_pinned_record_key("]
+
 [services."identity/public_key"]
 handler_fns = ["handle"]
 reason = "the node's own public identity material, derived from public keys only"
