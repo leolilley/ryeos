@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-03T03:40:15Z:9e7ff980b55570e0081ea9f98d7f7022563b1b47e89757a87a87c54b8407c136:xEQd04gOO9PVctWRb/KrJ3qb5IOhK57uPaRv8Pa3xUVHL8YQ2RhV15RGpBTHZjinP4Hd2C5dIpU2+WPnd2XJBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-03T20:54:52Z:948f20be5aa00cf9b45aeec65a9cd73d38b8efe31aca3293ad047a64115484d3:LJBVUkwGMPyV0intTg/dVIcZ6E5xucNuIfWxkxtyr1xI7wXIneuWEKFQ49rsHvNgSuJzE+XwasnMXIfDRzwkAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 tags: [fundamentals, threads, execution, lifecycle]
 version: "1.0.0"
@@ -67,6 +67,8 @@ Threads can have parent-child relationships:
 - A directive can **fork** sub-threads for parallel work
 - Parent threads can wait for, cancel, or aggregate child results
 - The tree is traversed via `ryeos thread children` and `ryeos thread chain`
+- `service:threads/tree` reads one thread's whole execution tree, bounded by
+  depth and size, and only when the caller may read every member
 
 ## Thread API
 

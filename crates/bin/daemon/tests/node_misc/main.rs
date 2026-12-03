@@ -1,0 +1,30 @@
+//! ryeosd integration tests: node lifecycle, state, records and the remaining daemon checks.
+//!
+//! One test binary for these former test files, each kept as a module so its
+//! tests are named `<module>::<test>`. A new test file here must be declared
+//! below; `classify-merge-gate.py --check-e2e-coverage` refuses one that is not.
+
+mod auth_audience_e2e;
+mod authoring_key_e2e;
+mod callback_probe_e2e;
+mod central_auth_login_e2e;
+mod cleanup_e2e;
+mod cleanup_invariants;
+mod config_schema_validation_e2e;
+mod dispatch_pin;
+mod event_storage_policy_e2e;
+mod external_status_e2e;
+mod f4_reporter_revisions;
+mod fast_fixture_smoke;
+mod init_card_pty_e2e;
+mod item_revisions_e2e;
+mod large_object_quarantine_e2e;
+mod node_journal_e2e;
+mod node_start_failure_e2e;
+mod pinned_advance_head_e2e;
+mod records_read_e2e;
+mod scheduler_e2e;
+mod state_span_tree;
+mod state_store_integration;
+mod thread_projection_authority;
+mod thread_tail_descriptor_e2e;

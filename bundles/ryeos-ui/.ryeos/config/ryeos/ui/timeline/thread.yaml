@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-03T03:40:16Z:9469779bdc41742eca474c2a83164fb8a62621e44f1cad4c1698c1f486488521:kzNv8qhPU+/gcqhfWGfwyCg8tAovSiQ/T/4RzRZg2lBc5zqkgA4f3gL4zmmMMa4tHdxNfp1s2omHDrqQusooAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T20:54:52Z:28aed15a01c61edd8c77c015b112ab6e3b98166993f003da0cd50e03504954c1:+ZNi5hnEyhZNKcHNGUjvACz9nsiD3FU8f+mQ/EhYn1arOc+iC3lDHjBmJki2oipT4oe5In12YMss//H9AVxCAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Thread timeline definition: how a chain's events fold into timeline items.
 # Declarative data read by the timeline service; the fold engine names no event type itself.
 category: ryeos/ui/timeline
@@ -566,6 +566,11 @@ events:
         - type: marker
           tone: [{default: good}]
           project: {headline: {join: [{path: payload.turn_id, prefix: "hosted turn completed "}]}}
+  hosted_session.turn_abandoned:
+    - emit:
+        - type: marker
+          tone: [{default: danger}]
+          project: {headline: {join: [{path: payload.turn_id, prefix: "hosted turn ended without completing "}]}, reason: payload.reason}
   hosted_session.approval_requested:
     - emit:
         - type: ask
@@ -578,6 +583,7 @@ events:
             headline: {join: [{path: payload.observation.operation_class, prefix: "approval requested: "}]}
             approval_id: payload.approval_id
             request_digest: payload.request_digest
+            option_set_digest: payload.option_set_digest
             accept_allowed: payload.observation.accept_allowed
   hosted_session.approval_expired:
     - emit:

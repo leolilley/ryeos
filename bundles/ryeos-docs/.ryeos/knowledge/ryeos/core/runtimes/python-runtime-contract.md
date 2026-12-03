@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T09:22:30Z:17572003535eddd304dcf784af57a343ba9e36bcd6bb31f9c6d3289682659cbe:dvnX9hGK+UrtVa9st8Cr7/uWBrbqW8iZyRr2DnikqO5Q/Hn5II8eiUOzW0kMDC+Y2/lj87gn0VtY1NHiXBV5Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-02T21:40:56Z:501b7eed71201c329e8f72a7ffdf5641d4f19f1418f109b9cf2f1ccc672cb680:sNG1h691REViL5eW2s7MSxipaM8IbrPQhuh0H4OQQNK/C7pMirxuawH1yJ8CUvKFWNvDAp4n/L7kmKeDPCx2Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/runtimes
 tags: [runtime, python, contract, tools]
@@ -199,6 +199,6 @@ The behavior above is locked by tests:
   `ryeos_engine::runtime::handlers::env_config::interpreter_resolution_tests`;
 - cwd, `project_path` delivery, async `execute`, stdin params, and the
   missing-`execute` error —
-  `crates/bin/daemon/tests/python_runtime_contract.rs`;
+  `crates/bin/daemon/tests/bundle_runtime/python_runtime_contract.rs`;
 - `sys.path` isolation and bundle-local imports —
-  `crates/bin/daemon/tests/hello_world_python.rs`.
+  `crates/bin/daemon/tests/bundle_runtime/hello_world_python.rs`.

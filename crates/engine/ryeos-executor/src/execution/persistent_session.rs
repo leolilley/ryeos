@@ -1083,6 +1083,36 @@ pub(crate) fn classify_prepared_session_admission_error(
     // The shared launch classifier also keeps the content binding refusals
     // typed, so a session admission names the same code a launch does.
     super::external_content::classify_quarantined_large_object(error)
+        .or_else(|| classify_executor_identity_refusal(error))
+}
+
+/// The stable code of a launch refused because a worker executable's bytes or
+/// its signed item-source sidecar no longer match what the bundle declared.
+pub(crate) const EXECUTOR_IDENTITY_CHANGED_CODE: &str = "executor_identity_changed";
+
+/// Keep the executor-identity refusals typed across the opaque admission
+/// boundary. The match is on the engine's own typed errors found in the cause
+/// chain, never on message text; the engine's error types are unchanged and
+/// their text stays as the refusal's detail.
+fn classify_executor_identity_refusal(
+    error: &anyhow::Error,
+) -> Option<crate::dispatch_error::DispatchError> {
+    use ryeos_engine::error::EngineError;
+    let identity =
+        error
+            .chain()
+            .find_map(|cause| match cause.downcast_ref::<EngineError>()? {
+                changed @ (EngineError::BinHashMismatch { .. }
+                | EngineError::BinSidecarInvalid { .. }) => Some(changed),
+                _ => None,
+            })?;
+    Some(
+        crate::dispatch_error::DispatchError::LaunchPolicyForbidden {
+            code: EXECUTOR_IDENTITY_CHANGED_CODE.to_owned(),
+            message: identity.to_string(),
+            binding: None,
+        },
+    )
 }
 
 /// Project the preparer-selected dependencies through current read-side
@@ -5747,6 +5777,44 @@ mod tests {
                 ..
             } if binding.as_deref() == Some("worker:fixture/exact")
         ));
+    }
+
+    #[test]
+    fn a_changed_executor_payload_or_sidecar_keeps_its_typed_launch_classification() {
+        use ryeos_engine::error::EngineError;
+        let payload = anyhow::Error::new(EngineError::BinHashMismatch {
+            bin: "worker-adapter".to_owned(),
+            declared: "a".repeat(64),
+            computed: "b".repeat(64),
+        })
+        .context("admit persistent-session dependency `session_worker`")
+        .context("admit persistent-session dependency `session_worker`");
+        let dispatch = classify_prepared_session_admission_error(&payload).unwrap();
+        assert_eq!(dispatch.code(), EXECUTOR_IDENTITY_CHANGED_CODE);
+        assert!(dispatch.to_string().contains("hash mismatch"), "{dispatch}");
+
+        let sidecar = anyhow::Error::new(EngineError::BinSidecarInvalid {
+            bin: "worker-adapter".to_owned(),
+            reason: "signature verification failed".to_owned(),
+        })
+        .context("admit persistent-session dependency `session_worker`");
+        let dispatch = classify_prepared_session_admission_error(&sidecar).unwrap();
+        assert_eq!(dispatch.code(), EXECUTOR_IDENTITY_CHANGED_CODE);
+        assert!(
+            dispatch.to_string().contains("sidecar invalid"),
+            "{dispatch}"
+        );
+
+        // Text that only looks like the engine's message is not classified.
+        let text_only = anyhow::anyhow!(
+            "binary `worker-adapter` hash mismatch: manifest declares x, on-disk computed y"
+        );
+        assert!(classify_prepared_session_admission_error(&text_only).is_none());
+        // Another engine error is left unclassified.
+        let other = anyhow::Error::new(EngineError::BinNotRegularFile {
+            bin: "worker-adapter".to_owned(),
+        });
+        assert!(classify_prepared_session_admission_error(&other).is_none());
     }
 
     #[test]

@@ -913,6 +913,7 @@ fn run_init_under_lock_on_storage(
         }
     }
     let bootstrap_trust = bootstrap_trust_store(existing_registry.as_ref(), &publisher_pins)?;
+    refuse_known_public_trust_in_mixed_set(opts, &publisher_pins)?;
 
     // ── 3. Durable storage the selected profile requires ──
     // Publisher trust is pinned, so the profile verifies now. A node whose
@@ -2676,6 +2677,73 @@ fn require_profile_storage(
     )
 }
 
+/// A node that pins a known-public key while its profile or any bundle it will
+/// install is signed by an official publisher key is mixed: refuse before any
+/// key or identity exists. An all-development set (a rehearsal), or one with
+/// third-party bundles, is untouched. The same judgment runs at every start and
+/// by doctor.
+fn refuse_known_public_trust_in_mixed_set(
+    opts: &InitOptions,
+    publisher_pins: &[(VerifyingKey, String)],
+) -> Result<()> {
+    let held: Vec<String> = publisher_pins
+        .iter()
+        .map(|(key, _)| compute_fingerprint(key))
+        .collect();
+    // Without a known-public key there is nothing that could load beside the
+    // official set, so nothing to judge.
+    if !held
+        .iter()
+        .any(|fingerprint| ryeos_engine::trust::is_known_public(fingerprint))
+    {
+        return Ok(());
+    }
+    let unjudgeable = |reason: String| {
+        anyhow::Error::new(ryeos_engine::trust::KnownPublicTrustUnjudgeable { reason })
+    };
+    let mut verifying = Vec::new();
+    if let Some(name) = opts.node_profile.as_deref() {
+        let profile = source_init_profiles_dir(&opts.source_dir).join(format!("{name}.yaml"));
+        verifying.push(signer_fingerprint_of_signed_file(&profile, "#").map_err(unjudgeable)?);
+    }
+    for (_, bundle_path) in discover_bundles(&opts.source_dir)? {
+        verifying.push(
+            signer_fingerprint_of_signed_file(
+                &bundle_path.join(ryeos_engine::AI_DIR).join("manifest.yaml"),
+                "#",
+            )
+            .map_err(unjudgeable)?,
+        );
+    }
+    ryeos_engine::trust::judge_mixed_node(
+        held.iter().map(|fingerprint| {
+            (
+                fingerprint.as_str(),
+                ryeos_engine::trust::SignerStatus::Active,
+            )
+        }),
+        verifying.iter().map(String::as_str),
+    )?;
+    Ok(())
+}
+
+/// The signer named in a signed file's header, or why it cannot be read.
+fn signer_fingerprint_of_signed_file(
+    path: &Path,
+    prefix: &str,
+) -> std::result::Result<String, String> {
+    let content =
+        fs::read_to_string(path).map_err(|error| format!("read {}: {error}", path.display()))?;
+    let envelope = SignatureEnvelope {
+        prefix: prefix.into(),
+        suffix: None,
+        after_shebang: false,
+    };
+    ryeos_engine::item_resolution::parse_signature_header(&content, &envelope)
+        .map(|header| header.signer_fingerprint)
+        .ok_or_else(|| format!("{} has no signature header", path.display()))
+}
+
 pub fn load_trusted_init_node_profile(
     source_dir: &Path,
     name: &str,
@@ -3409,6 +3477,117 @@ mod tests {
     fn official_publisher_fingerprint_matches_hardcoded_pubkey() {
         let vk = decode_official_publisher_pubkey().expect("decode pubkey");
         assert_eq!(compute_fingerprint(&vk), OFFICIAL_PUBLISHER_FP);
+    }
+
+    /// A source tree with one bundle whose manifest header names `signer`.
+    fn source_with_bundle_signed_by(signer: &SigningKey) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        let bundle = dir.path().join("core/.ryeos");
+        fs::create_dir_all(&bundle).unwrap();
+        fs::write(
+            bundle.join("manifest.yaml"),
+            lillux::signature::sign_content("name: core\n", signer, "#", None),
+        )
+        .unwrap();
+        dir
+    }
+
+    fn development_signing_key() -> SigningKey {
+        lillux::crypto::load_signing_key(&workspace_root().join(".dev-keys/PUBLISHER_DEV.pem"))
+            .unwrap()
+    }
+
+    fn pins_with_the_development_key() -> Vec<(VerifyingKey, String)> {
+        vec![
+            (
+                SigningKey::generate(&mut OsRng).verifying_key(),
+                "official".to_owned(),
+            ),
+            read_trust_file(&dev_trust_file()).unwrap(),
+        ]
+    }
+
+    #[test]
+    fn the_pinned_official_fingerprint_is_on_the_shared_official_list() {
+        assert!(
+            ryeos_engine::trust::OFFICIAL_PUBLISHER_FINGERPRINTS.contains(&OFFICIAL_PUBLISHER_FP)
+        );
+        assert_eq!(
+            compute_fingerprint(&decode_official_publisher_pubkey().unwrap()),
+            OFFICIAL_PUBLISHER_FP
+        );
+    }
+
+    #[test]
+    fn init_refuses_the_development_trust_file_beside_an_official_signed_bundle() {
+        let official = SigningKey::generate(&mut OsRng);
+        let _official =
+            ryeos_engine::trust::treat_as_official(&compute_fingerprint(&official.verifying_key()));
+        let source = source_with_bundle_signed_by(&official);
+        let state = tempfile::tempdir().unwrap();
+        let mut opts = make_opts(state.path(), state.path());
+        opts.source_dir = source.path().to_path_buf();
+        opts.node_profile = None;
+        let error = refuse_known_public_trust_in_mixed_set(&opts, &pins_with_the_development_key())
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("known_public_trust_in_mixed_node"),
+            "{error:#}"
+        );
+    }
+
+    #[test]
+    fn init_refuses_the_development_trust_file_beside_an_unsigned_bundle_manifest() {
+        let source = tempfile::tempdir().unwrap();
+        let bundle = source.path().join("core/.ryeos");
+        fs::create_dir_all(&bundle).unwrap();
+        fs::write(bundle.join("manifest.yaml"), "name: core\n").unwrap();
+        let state = tempfile::tempdir().unwrap();
+        let mut opts = make_opts(state.path(), state.path());
+        opts.source_dir = source.path().to_path_buf();
+        opts.node_profile = None;
+        let error = refuse_known_public_trust_in_mixed_set(&opts, &pins_with_the_development_key())
+            .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("known_public_trust_unjudgeable"),
+            "{error:#}"
+        );
+    }
+
+    #[test]
+    fn init_accepts_the_development_trust_file_beside_a_third_party_signed_bundle() {
+        let third_party = SigningKey::generate(&mut OsRng);
+        let source = source_with_bundle_signed_by(&third_party);
+        let state = tempfile::tempdir().unwrap();
+        let mut opts = make_opts(state.path(), state.path());
+        opts.source_dir = source.path().to_path_buf();
+        opts.node_profile = None;
+        refuse_known_public_trust_in_mixed_set(&opts, &pins_with_the_development_key()).unwrap();
+    }
+
+    #[test]
+    fn init_accepts_the_development_trust_file_on_an_all_development_set() {
+        let source = source_with_bundle_signed_by(&development_signing_key());
+        let state = tempfile::tempdir().unwrap();
+        let mut opts = make_opts(state.path(), state.path());
+        opts.source_dir = source.path().to_path_buf();
+        opts.node_profile = None;
+        refuse_known_public_trust_in_mixed_set(&opts, &pins_with_the_development_key()).unwrap();
+    }
+
+    #[test]
+    fn init_accepts_an_official_signed_set_with_no_development_trust_file() {
+        let official = SigningKey::generate(&mut OsRng);
+        let source = source_with_bundle_signed_by(&official);
+        let state = tempfile::tempdir().unwrap();
+        let mut opts = make_opts(state.path(), state.path());
+        opts.source_dir = source.path().to_path_buf();
+        opts.node_profile = None;
+        opts.trust_files = Vec::new();
+        let pins = vec![(official.verifying_key(), "official".to_owned())];
+        refuse_known_public_trust_in_mixed_set(&opts, &pins).unwrap();
     }
 
     fn dev_trust_file() -> PathBuf {
@@ -6593,6 +6772,15 @@ typo_field: oops
         )
         .unwrap();
         materialize_test_manifest(&needy, "needy");
+        // Signed with the development key the node trusts, as a source bundle
+        // is, so init reaches the generation admission this test is about.
+        let manifest = needy.join(".ryeos/manifest.yaml");
+        let body = fs::read_to_string(&manifest).unwrap();
+        fs::write(
+            &manifest,
+            lillux::signature::sign_content(&body, &development_signing_key(), "#", None),
+        )
+        .unwrap();
 
         let opts = InitOptions {
             app_root: state.clone(),

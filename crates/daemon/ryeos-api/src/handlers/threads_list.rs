@@ -412,7 +412,7 @@ fn registered_checkouts(state: &AppState, identity: &ProjectIdentity) -> Vec<Pat
 
 /// The project a signed subject states, from its project authority, never
 /// from the checkout path.
-fn signed_project(
+pub(crate) fn signed_project(
     signed: &ryeos_app::state_store::AuthoritativeThreadSubject,
 ) -> Option<ProjectIdentity> {
     use ryeos_state::objects::ExecutionProjectAuthority;
@@ -449,7 +449,10 @@ fn decode_position(position: &str) -> HandlerResult<ThreadListCursor> {
 }
 
 /// The signers side table for the launching keys an answer names.
-fn signers_for(keys: &[String], state: &AppState) -> HandlerResult<BTreeMap<String, SignerEntry>> {
+pub(crate) fn signers_for(
+    keys: &[String],
+    state: &AppState,
+) -> HandlerResult<BTreeMap<String, SignerEntry>> {
     let mut valid = keys
         .iter()
         .map(String::as_str)
@@ -479,7 +482,7 @@ fn fresh_row_still_selected(
     status_selected && !(filter.active_only && subject.status.is_terminal())
 }
 
-fn handler_error(error: anyhow::Error) -> HandlerError {
+pub(crate) fn handler_error(error: anyhow::Error) -> HandlerError {
     match error.downcast::<HandlerError>() {
         Ok(error) => error,
         Err(error) => HandlerError::Internal(format!("{error:#}")),
