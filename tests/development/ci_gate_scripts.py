@@ -442,6 +442,63 @@ class E2EFamilySelection(unittest.TestCase):
                       "\n".join(classify_mod.check_e2e_coverage(root)[0]))
 
 
+class E2ERouting(unittest.TestCase):
+    """Tests that need another bundle set or the process-scope job leave the ordinary shards."""
+
+    repo = E2ESelection.repo
+    select = E2ESelection.select
+    MAP = E2ESelection.MAP + (
+        '\n[tests.ra_e2e]\ncovers = ["pkg-b"]\nbundle_set = "release-authority"\nisolation = "process_scope"\n\n'
+        '[tests.bs_e2e]\ncovers = ["pkg-b"]\nbundle_set = "bundle-source"\n\n'
+        '[tests.three_e2e]\ncovers = []\n'
+    )
+    BASE_FILES = {
+        **E2ESelection.BASE_FILES,
+        "crates/bin/daemon/tests/ra_e2e.rs": "// routed\n",
+        "crates/bin/daemon/tests/bs_e2e.rs": "// routed\n",
+        "crates/bin/daemon/tests/fam/main.rs": "mod three_e2e;\n",
+        "crates/bin/daemon/tests/fam/three_e2e.rs": "// module\n",
+        "scripts/pkg/bundle-sets.sh": "ryeos_bundle_set_ids() {\n  printf '%s\\n' development release-authority bundle-source core\n}\n",
+        "crates/bin/daemon/tests/e2e-coverage.toml": MAP,
+    }
+
+    def outputs(self, changed):
+        root, _ = self.repo(changed)
+        done = subprocess.run(["python3", "-I", str(CLASSIFY), "--root", root, "--base-ref", "origin/next"],
+                              capture_output=True, text=True)
+        return dict(l.split("=", 1) for l in done.stdout.splitlines() if "=" in l)
+
+    def test_routed_tests_leave_the_ordinary_selection_and_are_grouped(self):
+        out = self.outputs({"crates/b/src/lib.rs": "pub fn f() { }\n"})
+        self.assertEqual(json.loads(out["e2e_tests"]), [])
+        self.assertEqual(json.loads(out["e2e_routed"]), [
+            {"bundle_set": "bundle-source", "isolation": "none", "tests": ["bs_e2e"]},
+            {"bundle_set": "release-authority", "isolation": "process_scope", "tests": ["ra_e2e"]},
+        ])
+        self.assertEqual(out["e2e_exclude"], "binary(bs_e2e) | binary(ra_e2e)")
+        self.assertEqual(len(json.loads(out["e2e_routed_all"])), 2)
+
+    def test_an_unrouted_change_routes_nothing_but_the_full_list_stays(self):
+        out = self.outputs({"crates/a/src/lib.rs": "pub fn f() { }\n"})
+        self.assertEqual(json.loads(out["e2e_tests"]), ["one_e2e"])
+        self.assertEqual(json.loads(out["e2e_routed"]), [])
+        self.assertEqual(len(json.loads(out["e2e_routed_all"])), 2)
+
+    def test_lint_passes_and_refuses_bad_routing(self):
+        root, _ = self.repo({})
+        self.assertEqual(classify_mod.check_e2e_coverage(root)[0], [])
+        bad = self.MAP.replace('bundle_set = "bundle-source"', 'bundle_set = "nope-set"') + 'bundle_set = "core"\n'
+        root, _ = self.repo({"crates/bin/daemon/tests/e2e-coverage.toml": bad})
+        faults = "\n".join(classify_mod.check_e2e_coverage(root)[0])
+        self.assertIn("[tests.bs_e2e].bundle_set 'nope-set' is not a set", faults)
+        self.assertIn("[tests.three_e2e] names bundle_set or isolation but is a module of family fam", faults)
+
+    def test_an_unknown_isolation_is_an_error(self):
+        root, _ = self.repo({"crates/bin/daemon/tests/e2e-coverage.toml": self.MAP.replace('isolation = "process_scope"', 'isolation = "vm"')})
+        with self.assertRaises(ValueError):
+            classify_mod.load_e2e_coverage(Path(root))
+
+
 class WorkflowWiring(unittest.TestCase):
     """The jobs that only a full CI runs read the classifier's suite outputs."""
 
@@ -472,11 +529,19 @@ class WorkflowWiring(unittest.TestCase):
         self.assertNotIn("!inputs.merge_gates && (!inputs.process_scope_suite", job)
         self.assertIn("SUITES: ${{ env.PS_FULL != 'true' && join(", job)
 
+    def test_routed_tests_have_their_own_job_and_leave_the_workspace_shards(self):
+        text = (TOP / ".github/workflows/ci.yml").read_text()
+        self.assertIn("  e2e-routed:\n", text)
+        self.assertIn("needs.classify.outputs.e2e_routed || needs.classify.outputs.e2e_routed_all", text)
+        self.assertIn('exclude=(-E "not ($E2E_EXCLUDE)" --no-tests=pass)', text)
+        self.assertIn("bundle-set: ${{ matrix.group.bundle_set }}", text)
+        self.assertIn('"RYEOS_TEST_REQUIRE_PROCESS_SCOPES=1"', text)
+
     def test_classify_publishes_both_outputs(self):
         text = (TOP / ".github/workflows/ci.yml").read_text()
         self.assertIn("process_scope: ${{ steps.classify.outputs.process_scope || 'ERROR' }}", text)
         self.assertIn("crash: ${{ steps.classify.outputs.crash || 'ERROR' }}", text)
-        self.assertIn("e2e_shards|e2e_binaries|e2e_filter|process_scope_suites|process_scope|crash)=", text)
+        self.assertIn("e2e_shards|e2e_binaries|e2e_filter|e2e_routed|e2e_routed_all|e2e_exclude|process_scope_suites|process_scope|crash)=", text)
         self.assertIn("e2e_binaries: ${{ steps.classify.outputs.e2e_binaries || 'ERROR' }}", text)
         self.assertIn("e2e_filter: ${{ steps.classify.outputs.e2e_filter || 'ERROR' }}", text)
 
