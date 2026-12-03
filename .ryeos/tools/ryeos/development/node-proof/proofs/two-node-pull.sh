@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-03T03:42:26Z:99e055c4de60cc5ffd21022447ee658c55170e3bfccbc7c99b6f69c540a26d56:ts/XKc6EWnQOEzBVhUIJa/SNWod7GTwFa5KDnXYRjIpjd35aXD0NGpEZTki4Nck/PSYO6lH3MO+ia2ACvCw2Cw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T03:45:59Z:a90fb93237ad046a522381503c04c326b4c24faff3d408c672c974d95e23e3c9:u1gbiLnIWqSotk3p3hFbta3Ve8q1jHz24cx5qyLhVX50e7FP56Lx1WkPqpH77cZsTfgLbOkGXpTjnQtCc3CDCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -235,7 +235,7 @@ node_cli_ok "$claim2" "$root2" registry add "$registry" "http://$bind1" --node "
 # The pin takes effect at the next start.
 restart_node "$claim2" "$root2"
 
-node_cli_ok "$claim2" "$root2" pull "$top@$top_version" --from "$registry" --json
+node_cli_ok "$claim2" "$root2" pull "$top@$top_version" --from "$registry"
 stage_flags=()
 mapfile -t stage_flags < <(python3 -I -c '
 import json, sys
@@ -265,7 +265,7 @@ node_cli_ok "$claim2" "$root2" "${apply_args[@]}" --json
 [[ "$(require_field "$claim2" status)" == queued ]] || fail "$claim2" "apply-plan did not queue"
 restart_node "$claim2" "$root2"
 
-node_cli_ok "$claim2" "$root2" bundle list --json
+node_cli_ok "$claim2" "$root2" bundle list
 python3 -I -c '
 import json, sys
 doc = json.load(open(sys.argv[1]))
@@ -287,7 +287,7 @@ printf 'PASS claim 2: node 2 pulled %s@%s by name through a pinned registry, sta
 # ---------------------------------------------------------------------------
 claim3="claim 3 (unlisted version refused, nothing staged)"
 before="$(staging_listing "$root2")"
-node_cli "$root2" pull "$top@9.9.9" --from "$registry" --json
+node_cli "$root2" pull "$top@9.9.9" --from "$registry"
 ((rc != 0)) || fail "$claim3" "a pull of $top@9.9.9 was not refused"
 grep -q 'index_unknown_version' "$out" "$err" \
     || fail "$claim3" "the refusal does not name index_unknown_version"
