@@ -1962,8 +1962,11 @@ fn a_stopped_ancestor_keeps_the_ancestor_cancel_cause_over_a_refused_sibling() {
         .state_store
         .request_thread_stop(
             "T-stop-parent",
-            ryeos_app::state_store::StopIntent::Cancel,
-            ryeos_app::state_store::StopOrigin::Explicit,
+            &ryeos_app::state_store::StopRequest::new(
+                ryeos_app::state_store::StopIntent::Cancel,
+                ryeos_app::state_store::StopRequestOrigin::Explicit,
+                ryeos_app::state_store::StopRequester::Node("node:test".to_owned()),
+            ),
         )
         .unwrap();
 
