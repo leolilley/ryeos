@@ -234,7 +234,7 @@ class E2ESelection(unittest.TestCase):
         "crates/k/Cargo.toml": '[package]\nname = "pkg-k"\nversion = "0"\n',
         "crates/k/src/lib.rs": "pub fn f() {}\n",
         "crates/k/src/proc/mod.rs": "pub fn p() {}\n",
-        "crates/bin/daemon/Cargo.toml": '[package]\nname = "ryeosd"\nversion = "0"\n',
+        "crates/bin/daemon/Cargo.toml": '[package]\nname = "ryeosd"\nversion = "0"\n\n[[test]]\nname = "one_e2e"\npath = "tests/one_e2e.rs"\n\n[[test]]\nname = "two_e2e"\npath = "tests/two_e2e.rs"\n',
         "crates/bin/daemon/src/main.rs": "fn main() {}\n",
         "crates/bin/daemon/tests/one_e2e.rs": "// e2e\n",
         "crates/bin/daemon/tests/two_e2e.rs": "// e2e\n",
@@ -423,6 +423,12 @@ class E2EFamilySelection(unittest.TestCase):
         root, _ = self.repo({})
         self.assertEqual(classify_mod.check_e2e_coverage(root)[0], [])
 
+    def test_a_standalone_test_without_its_cargo_entry_is_refused(self):
+        manifest = '[package]\nname = "ryeosd"\nversion = "0"\n\n[[test]]\nname = "one_e2e"\npath = "tests/one_e2e.rs"\n'
+        root, _ = self.repo({"crates/bin/daemon/Cargo.toml": manifest})
+        self.assertIn("tests/two_e2e.rs is its own test binary but has no [[test]] entry",
+                      "\n".join(classify_mod.check_e2e_coverage(root)[0]))
+
     def test_a_module_file_missing_from_its_family_is_refused(self):
         root, _ = self.repo({"crates/bin/daemon/tests/fam/main.rs": "mod four_e2e;\n"})
         faults = "\n".join(classify_mod.check_e2e_coverage(root)[0])
@@ -459,6 +465,8 @@ class E2ERouting(unittest.TestCase):
         "crates/bin/daemon/tests/fam/main.rs": "mod three_e2e;\n",
         "crates/bin/daemon/tests/fam/three_e2e.rs": "// module\n",
         "scripts/pkg/bundle-sets.sh": "ryeos_bundle_set_ids() {\n  printf '%s\\n' development release-authority bundle-source core\n}\n",
+        "crates/bin/daemon/Cargo.toml": '[package]\nname = "ryeosd"\nversion = "0"\n' + "".join(
+            f'\n[[test]]\nname = "{n}"\npath = "tests/{n}.rs"\n' for n in ("one_e2e", "two_e2e", "ra_e2e", "bs_e2e")),
         "crates/bin/daemon/tests/e2e-coverage.toml": MAP,
     }
 
@@ -572,7 +580,7 @@ class AuthoritySelection(unittest.TestCase):
         "crates/k/src/lib.rs": "pub fn f() {}\n",
         "crates/k/src/authority/trust.rs": "pub fn t() {}\n",
         "crates/k/src/proc/mod.rs": "pub fn p() {}\n",
-        "crates/bin/daemon/Cargo.toml": '[package]\nname = "ryeosd"\nversion = "0"\n',
+        "crates/bin/daemon/Cargo.toml": '[package]\nname = "ryeosd"\nversion = "0"\n\n[[test]]\nname = "one_e2e"\npath = "tests/one_e2e.rs"\n\n[[test]]\nname = "two_e2e"\npath = "tests/two_e2e.rs"\n',
         "crates/bin/daemon/src/main.rs": "fn main() {}\n",
         "crates/bin/daemon/tests/one_e2e.rs": "#[test]\nfn smoke_one() {}\n",
         "crates/bin/daemon/tests/two_e2e.rs": "// e2e\n",

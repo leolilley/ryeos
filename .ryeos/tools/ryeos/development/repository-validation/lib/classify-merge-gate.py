@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-03T10:02:31Z:fd2afe5c3a5c0207bdb02f73986821d70bd146ba68480713dbdd712402f7ec4a:Vex2xfPbG2f0dc2mfSr7Zex9KG3uyXMPxbXa0fU97zXp7focu/Z1SH2eidClcSztd/4wLa8OPRwoUov5bPQCCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T15:14:55Z:7efa7627923cbf8ad03efdec0ffd1b27bfa73ec46af89963996ef3fdeab4bb33:HoEDOCAJt+KnFIhJV2ZDAEIM43Yh3VnmJIA1GdyMbqwRiZtLaExPIHdHEik8OzszDEeBMx4sWJql5qDBprNHBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -994,6 +994,18 @@ def check_e2e_coverage(root: str) -> tuple[list[str], list[str]]:
         for module in sorted(declared):
             if not (main.parent / f"{module}.rs").is_file():
                 faults.append(f"tests/{family}/main.rs declares `mod {module};` but tests/{family}/{module}.rs does not exist")
+    # A top-level tests/<name>.rs is a binary of its own only for a reason, which
+    # its [[test]] entry in the daemon's Cargo.toml states; any other test file
+    # belongs in a family.
+    manifest = tests_dir.parent / "Cargo.toml"
+    declared_tests = set()
+    if manifest.is_file():
+        for entry in tomllib.loads(manifest.read_text()).get("test", []):
+            if isinstance(entry, dict) and isinstance(entry.get("path"), str):
+                declared_tests.add(entry["path"])
+    for name in sorted(n for n, family in layout.items() if family is None):
+        if f"tests/{name}.rs" not in declared_tests:
+            faults.append(f"tests/{name}.rs is its own test binary but has no [[test]] entry (with its reason) in the daemon's Cargo.toml: put it in a family or declare it")
     for name in sorted(names - set(coverage)):
         faults.append(f"{file_of(name)} has no [tests.{name}] entry in {E2E_COVERAGE}")
     routed = sorted(routed_names(coverage))
