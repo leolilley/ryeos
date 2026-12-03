@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-03T09:35:16Z:4d5767311462a526e7aa571d8154944e47a7b66878dafcc0514edd3eef90e026:agKQS+9k6epzjtbU9L3k/e4X+yIXtdQJ37N9jxGTKjIGUGrf3ZW+TsGsU4F6K7RpN9RNEu4PebK/RkMemnxsDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T12:25:16Z:2124e78ffa70b83f6c9678ddbf3275bff295ea6e30a5d9219a0e6f33d986620d:IQzOo9RJ3E3f5b51m71E9RlT39OAwJzDBMCjJQLMAXuf81QJ5G0T8FLbJFu2I4iSixovPCSOux+LCH2GdqUHCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -231,16 +231,24 @@ do_up() {
     run_in "$rel" up "fingerprint public_key site_id" -- remote-descriptor --name "$rel" --url "http://$bind_rel"
     sput rel-fp "$(jfind fingerprint <<<"$LAST")"; sput rel-pub "$(jfind public_key <<<"$LAST")"; sput rel-site "$(jfind site_id <<<"$LAST")"
     run_in "$src" up "fingerprint" -- remote-descriptor --name "$remote" --url "http://$bind_src"
-    printf '%s' "$LAST" > "$work/state/src-descriptor.json"
+    # `remote-descriptor` answers {descriptor, yaml}; `remote pin` takes the descriptor alone.
+    pyj 'import json,sys; d=json.load(sys.stdin); print(json.dumps(d.get("descriptor", d)))' <<<"$LAST" > "$work/state/src-descriptor.json"
     [[ -n $(sget rel-fp) && -n $(sget rel-pub) ]] || die "could not read the release node's fingerprint and public key from its descriptor"
 }
 
 do_inputs() {
     [[ -n $imports && -d $imports ]] || die "inputs needs --imports DIR (read only)"
     local dest="$node_root/$rel/imports"
-    [[ ! -e $dest ]] || die "$dest exists already"
-    cp -a --no-preserve=ownership -- "$imports" "$dest"     # copy only; $imports is never written
-    logline inputs "cp -a $imports $dest" 0 "imports=$dest"
+    if [[ -e $work/state/imports-copied && -d $dest ]]; then
+        logline inputs "imports already copied by this run" 0 "imports=$dest"
+    else
+        [[ ! -e $dest ]] || die "$dest exists already and this run did not copy it"
+        cp -a --no-preserve=ownership -- "$imports" "$dest"     # copy only; $imports is never written
+        : > "$work/state/imports-copied"
+        logline inputs "cp -a $imports $dest" 0 "imports=$dest"
+    fi
+    # A descriptor saved whole by an earlier run of up is reduced to the descriptor itself.
+    pyj 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d=d.get("descriptor", d); open(p,"w").write(json.dumps(d))' "$work/state/src-descriptor.json"
     # Named remote on the release node and on the consumer; both pin the registry's descriptor (the consumer
     # pins now, while running: Q13).
     local t
