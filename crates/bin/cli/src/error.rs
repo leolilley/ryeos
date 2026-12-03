@@ -55,6 +55,11 @@ pub enum CliError {
     #[error("{detail}")]
     Local { detail: String },
 
+    /// The local node cannot serve a daemon-backed command, and why. The exit
+    /// status carries `state`, so a calling program need not read the text.
+    #[error("{detail}")]
+    NodeState { state: NodeUnready, detail: String },
+
     /// The command already rendered its complete result or diagnostic.
     #[error("{detail}")]
     Reported { detail: String },
@@ -69,6 +74,20 @@ pub enum CliError {
     /// valid recovery choice.
     #[error("project resolution: {0}")]
     ProjectRequired(String),
+}
+
+/// Why the local node cannot serve a daemon-backed command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NodeUnready {
+    /// There is no initialized node at the app root.
+    NotInitialized,
+    /// The node is initialized and no daemon serves it: stopped, stale
+    /// lifecycle metadata, or a failed startup. Start it.
+    NotRunning,
+    /// A daemon is still starting. Wait and retry; do not start another.
+    Starting,
+    /// A daemon is live but did not answer usably. Retry; do not start another.
+    Unresponsive,
 }
 
 impl CliError {

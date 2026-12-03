@@ -52,7 +52,14 @@ page.on('console', (message) => {
   if (phase === 'flat' && message.location().url.includes('/ui/art/')) return;
   failures.push(`console error: ${message.text()}`);
 });
+// Set while the page is being reloaded: leaving a page cancels what it still
+// has open (its event stream, the seat's reads, the seat's give-back).
+let reloading = false;
 page.on('requestfailed', (request) => {
+  if (reloading && request.failure()?.errorText === 'net::ERR_ABORTED') {
+    console.log(`cancelled by the reload: ${new URL(request.url()).pathname}`);
+    return;
+  }
   failures.push(`request failed: ${new URL(request.url()).pathname} ${request.failure()?.errorText}`);
 });
 function findKey(value, key) {
@@ -106,6 +113,70 @@ async function settle(predicate, label, ms = 30000) {
   return false;
 }
 
+// A runner draws in software, where each frame costs seconds of CPU and the
+// frames queue in the GPU process. A navigation issued while it drains them
+// waits for the drain, so the smoke waits for the GPU process to go idle and
+// reports what that cost. A page that never goes idle fails.
+const IDLE_CORES = 0.1;
+const IDLE_WINDOW_MS = 10000;
+const IDLE_BOUND_MS = 90000;
+// Twice the drain after boot first measured on a hosted runner (about 30 s and
+// 95 CPU-seconds): a client whose frames get costlier fails here.
+const BOOT_DRAIN_SECONDS = 60;
+const BOOT_DRAIN_CPU_SECONDS = 190;
+const browserCdp = await browser.newBrowserCDPSession();
+async function gpuCpuSeconds() {
+  const { processInfo } = await browserCdp.send('SystemInfo.getProcessInfo');
+  const gpu = processInfo.filter((entry) => entry.type === 'GPU');
+  if (gpu.length === 0) throw new Error('the browser reports no GPU process');
+  return gpu.reduce((total, entry) => total + entry.cpuTime, 0);
+}
+async function waitForIdleGpu(label) {
+  const started = Date.now();
+  const cpuAtStart = await gpuCpuSeconds();
+  let windowStart = started;
+  let before = cpuAtStart;
+  while (windowStart - started < IDLE_BOUND_MS) {
+    await page.waitForTimeout(IDLE_WINDOW_MS);
+    const now = Date.now();
+    const after = await gpuCpuSeconds();
+    const cores = (after - before) / ((now - windowStart) / 1000);
+    console.log(`${label}: GPU process used ${cores.toFixed(2)} cores over the last ${((now - windowStart) / 1000).toFixed(0)} s`);
+    if (cores < IDLE_CORES) {
+      const drain = { seconds: (windowStart - started) / 1000, cpuSeconds: after - cpuAtStart, total: after };
+      console.log(`${label}: GPU idle after ${drain.seconds.toFixed(0)} s and ${drain.cpuSeconds.toFixed(0)} CPU-s (${drain.total.toFixed(0)} CPU-s since the browser started)`);
+      return drain;
+    }
+    windowStart = now;
+    before = after;
+  }
+  failures.push(`${label}: the GPU process never went idle within ${IDLE_BOUND_MS / 1000} s; the page keeps drawing`);
+  return null;
+}
+
+// Every animation frame the page asks for is counted, so an idle page that
+// keeps drawing is named by a number.
+await page.addInitScript(() => {
+  window.__frames = 0;
+  window.__draws = 0;
+  for (const proto of [globalThis.WebGL2RenderingContext?.prototype, globalThis.WebGLRenderingContext?.prototype].filter(Boolean)) {
+    for (const name of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced', 'drawRangeElements', 'clear']) {
+      const call = proto[name];
+      if (call) proto[name] = function (...args) { window.__draws += 1; return call.apply(this, args); };
+    }
+  }
+  const raf = window.requestAnimationFrame.bind(window);
+  window.requestAnimationFrame = (callback) => raf((time) => {
+    window.__frames += 1;
+    return callback(time);
+  });
+});
+// Long enough to hold at least one renewal of the seat, which must draw
+// nothing.
+const IDLE_FRAME_WINDOW_MS = 90000;
+// A minute boundary may draw in the window; the headroom is for that alone.
+const IDLE_FRAME_LIMIT = 4;
+
 await page.goto(url);
 await settle(async () => api.some((line) => line.startsWith('200 POST /ui/api/session/seat/open')), 'seat open');
 await settle(async () => new URL(page.url()).searchParams.has('presentation_id'), 'resume address');
@@ -115,7 +186,23 @@ await settle(async () => (await page.evaluate(() => document.getElementById('rye
 // granted, and the canvas has had time to decode and draw them.
 await settle(async () => (await Promise.all(pending), catalogue !== null), 'theme catalogue in the config read');
 await settle(async () => art.ground.length > 0, 'a /ui/art picture fetch');
-await page.waitForTimeout(4000);
+{
+  const drain = await waitForIdleGpu('after boot');
+  // The figure counted is all of the GPU process's time so far, which is the
+  // whole cost of the first load's frames.
+  if (drain && (drain.seconds > BOOT_DRAIN_SECONDS || drain.total > BOOT_DRAIN_CPU_SECONDS)) {
+    failures.push(`drawing the first load cost ${drain.seconds.toFixed(0)} s of waiting and ${drain.total.toFixed(0)} CPU-s; the limits are ${BOOT_DRAIN_SECONDS} s and ${BOOT_DRAIN_CPU_SECONDS} CPU-s`);
+  }
+}
+{
+  const counts = () => page.evaluate(() => [window.__frames, window.__draws]);
+  const [frames, draws] = await counts();
+  await page.waitForTimeout(IDLE_FRAME_WINDOW_MS);
+  const [framesAfter, drawsAfter] = await counts();
+  const idle = framesAfter - frames;
+  console.log(`idle page: ${idle} animation frames and ${drawsAfter - draws} draw calls in ${IDLE_FRAME_WINDOW_MS / 1000} s`);
+  if (idle > IDLE_FRAME_LIMIT) failures.push(`the idle page drew ${idle} frames in ${IDLE_FRAME_WINDOW_MS / 1000} s; the limit is ${IDLE_FRAME_LIMIT}`);
+}
 await page.screenshot({ path: join(shots, 'shell.png'), timeout: 90000 });
 
 const groundHashes = new Map();
@@ -184,7 +271,11 @@ await page.screenshot({ path: join(shots, 'launcher.png'), timeout: 90000 });
 // flat; the grounded canvas must differ from it.
 phase = 'flat';
 await page.route('**/ui/art/**', (route) => route.fulfill({ status: 404, body: 'refused' }));
-await page.reload();
+await waitForIdleGpu('before the reload');
+// A reload that does not finish is one more failure, not an end to the report.
+reloading = true;
+await page.reload().catch((error) => failures.push(`the reload did not finish: ${error.message.split('\n')[0]}`));
+reloading = false;
 await settle(async () => (await page.evaluate(() => document.getElementById('ryeos-status')?.textContent || '')) === '', 'boot status cleared after reload');
 await settle(async () => art.flat.length > 0, 'a refused /ui/art fetch after reload');
 await page.waitForTimeout(4000);
