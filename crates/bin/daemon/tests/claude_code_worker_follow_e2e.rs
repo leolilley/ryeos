@@ -1445,8 +1445,8 @@ async fn a_daemon_killed_mid_turn_recovers_the_turn_as_not_completed() -> Result
     // gone by identity and the session closes; when the inode differs the
     // worker's death cannot be read and the session is held. A regression that
     // closed the isolated session across different namespaces, or held it in
-    // the same one, fails here. If the namespaces cannot be read from the test
-    // either verdict is accepted, each with its own evidence below.
+    // the same one, fails here. Namespaces that cannot be read from the test
+    // fail it, with what was read.
     let (want_closed, want_held, cause) = if common::process_scopes::required() {
         match (&old_enclosure, &new_enclosure) {
             (Some(old), Some(new)) if old == new => (
@@ -1459,10 +1459,12 @@ async fn a_daemon_killed_mid_turn_recovers_the_turn_as_not_completed() -> Result
                 true,
                 "the respawned enclosure has another pid namespace",
             ),
-            _ => (
-                true,
-                true,
-                "the enclosure namespaces are not readable from the test",
+            // A pass must mean the cause-based check ran: if the namespaces
+            // cannot be read from the test here, say so and fail, so the
+            // fallback to either verdict is a decision made with that evidence,
+            // never a silent weaker test.
+            _ => anyhow::bail!(
+                "the enclosure pid namespaces are not readable from the test (before the kill {old_enclosure:?}, after the respawn {new_enclosure:?}), so the isolated verdict cannot be asserted for its cause"
             ),
         }
     } else {
