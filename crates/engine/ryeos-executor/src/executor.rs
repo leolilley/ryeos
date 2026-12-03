@@ -1499,48 +1499,8 @@ pub async fn execute_service_verified(
         disclose_node_service_result(state, disclosure_class, disclosure.as_ref(), result)
     };
 
-    let value = dispatch_result.map_err(|e| {
-        // Extract typed HandlerError to preserve HTTP semantics.
-        // Without this, HandlerError::NotFound surfaces as 500 via
-        // the generic Internal(#[from] anyhow::Error) path.
-        //
-        // Walk the whole error chain (not just the root) so a HandlerError
-        // wrapped in `.context(...)` still maps to the right status — this
-        // matches the route path's `extract_handler_error`. A root-only
-        // `downcast_ref` here silently degraded wrapped NotFound/Conflict to
-        // 500, diverging from the route (which returned 404/409 for the same
-        // handler error).
-        use ryeos_app::handler_error::HandlerError;
-        let e = match e.downcast::<crate::dispatch_error::DispatchError>() {
-            Ok(dispatch_error) => return dispatch_error,
-            Err(error) => error,
-        };
-        match ryeos_app::handler_error::extract_handler_error(&e) {
-            Some(HandlerError::NotFound) => crate::dispatch_error::DispatchError::NotFound,
-            Some(HandlerError::Conflict(msg)) => {
-                crate::dispatch_error::DispatchError::Conflict(msg)
-            }
-            // The handler's own refusal, in its own words. The capability
-            // check above already passed, so this is never reported as a
-            // missing capability.
-            Some(HandlerError::Forbidden(reason)) => {
-                crate::dispatch_error::DispatchError::ServiceRefused {
-                    service_ref: service_ref.to_string(),
-                    reason,
-                }
-            }
-            Some(HandlerError::BadRequest(msg)) => {
-                crate::dispatch_error::DispatchError::MethodInvalidArg {
-                    method: endpoint.clone(),
-                    reason: msg,
-                }
-            }
-            Some(HandlerError::Structured { code, status, body }) => {
-                crate::dispatch_error::DispatchError::StructuredService { code, status, body }
-            }
-            _ => crate::dispatch_error::DispatchError::Internal(e),
-        }
-    })?;
+    let value =
+        dispatch_result.map_err(|e| service_handler_dispatch_error(e, service_ref, &endpoint))?;
 
     Ok(ServiceExecutionResult {
         value,
@@ -1552,10 +1512,91 @@ pub async fn execute_service_verified(
     })
 }
 
+/// The dispatch error a service handler's failure becomes: a typed handler
+/// refusal keeps its status, code and body (the route path reads the same
+/// chain with `extract_handler_error`); anything else is internal.
+fn service_handler_dispatch_error(
+    e: anyhow::Error,
+    service_ref: &str,
+    endpoint: &str,
+) -> crate::dispatch_error::DispatchError {
+    // Extract typed HandlerError to preserve HTTP semantics.
+    // Without this, HandlerError::NotFound surfaces as 500 via
+    // the generic Internal(#[from] anyhow::Error) path.
+    //
+    // Walk the whole error chain (not just the root) so a HandlerError
+    // wrapped in `.context(...)` still maps to the right status — this
+    // matches the route path's `extract_handler_error`. A root-only
+    // `downcast_ref` here silently degraded wrapped NotFound/Conflict to
+    // 500, diverging from the route (which returned 404/409 for the same
+    // handler error).
+    use ryeos_app::handler_error::HandlerError;
+    let e = match e.downcast::<crate::dispatch_error::DispatchError>() {
+        Ok(dispatch_error) => return dispatch_error,
+        Err(error) => error,
+    };
+    match ryeos_app::handler_error::extract_handler_error(&e) {
+        Some(HandlerError::NotFound) => crate::dispatch_error::DispatchError::NotFound,
+        Some(HandlerError::Conflict(msg)) => crate::dispatch_error::DispatchError::Conflict(msg),
+        // The handler's own refusal, in its own words. The capability
+        // check above already passed, so this is never reported as a
+        // missing capability.
+        Some(HandlerError::Forbidden(reason)) => {
+            crate::dispatch_error::DispatchError::ServiceRefused {
+                service_ref: service_ref.to_owned(),
+                reason,
+            }
+        }
+        Some(HandlerError::BadRequest(msg)) => {
+            crate::dispatch_error::DispatchError::MethodInvalidArg {
+                method: endpoint.to_owned(),
+                reason: msg,
+            }
+        }
+        Some(HandlerError::Structured { code, status, body }) => {
+            crate::dispatch_error::DispatchError::StructuredService { code, status, body }
+        }
+        _ => crate::dispatch_error::DispatchError::Internal(e),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::collections::HashMap;
+
+    /// The route a service handler's stale-plan refusal takes to the caller:
+    /// the handler's error becomes the dispatch error the response is built
+    /// from, and that body names the differing plan paths and no value.
+    #[test]
+    fn a_service_handlers_stale_plan_refusal_reaches_the_response_body_with_its_paths() {
+        use ryeos_state::external_content::products::qualification::QualificationRefused;
+        let paths = vec![
+            "/nodes/0/spec/cwd".to_owned(),
+            "/nodes/0/spec/env/API_TOKEN".to_owned(),
+        ];
+        let handler_error = QualificationRefused::stale_with_plan_paths(
+            "qualification verifier consistency failed: current.artifact_identity",
+            paths.clone(),
+        )
+        .context("qualify the product");
+        let dispatch = service_handler_dispatch_error(
+            handler_error,
+            "service:external-content/qualify-product",
+            "external-content.qualify-product",
+        );
+        assert_eq!(dispatch.http_status(), axum::http::StatusCode::CONFLICT);
+        let body = crate::structured_error::dispatch_error_value(&dispatch);
+        assert_eq!(body["code"], "qualification_stale");
+        assert_eq!(
+            body["details"],
+            serde_json::json!({ "differing_plan_paths": paths })
+        );
+        let text = body.to_string();
+        for value in ["hunter2", "/work"] {
+            assert!(!text.contains(value), "{text}");
+        }
+    }
 
     fn no_floor() -> ryeos_app::secret_floor::SecretFloor {
         ryeos_app::secret_floor::SecretFloor::from_values(vec![])
