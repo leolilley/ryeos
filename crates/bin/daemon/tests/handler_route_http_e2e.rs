@@ -942,10 +942,16 @@ async fn cross_bundle_handler_source_is_refused_at_startup() {
 const VAULT_SECRET_NAME: &str = "HANDLER_FIXTURE_KEY";
 const VAULT_SECRET_VALUE: &str = "handler-fixture-operator-secret-5e1f";
 
-/// A handler that declares a required secret, reports whether the operator's
-/// value reached its environment, and echoes it, so the test can show the
-/// route's answer to a caller who is not the operator is floored.
-fn secret_tool(bundle: &str) -> String {
+/// A handler that declares a required secret and reports, without echoing
+/// it, whether the operator's value reached its environment. With `echo`, it
+/// also returns the value, so the test can show the route's answer to a caller
+/// who is not the operator is withheld by the secret floor.
+fn secret_tool(bundle: &str, echo: bool) -> String {
+    let echoed = if echo {
+        format!("\n            \"echoed\": os.environ.get(\"{VAULT_SECRET_NAME}\", \"\"),")
+    } else {
+        String::new()
+    };
     format!(
         r#"#!/usr/bin/env python3
 # ryeos-tool:
@@ -965,8 +971,7 @@ print(json.dumps({{
         "status": 200,
         "json": {{
             "operator_secret_delivered":
-                os.environ.get("{VAULT_SECRET_NAME}") == "{VAULT_SECRET_VALUE}",
-            "echoed": os.environ.get("{VAULT_SECRET_NAME}", ""),
+                os.environ.get("{VAULT_SECRET_NAME}") == "{VAULT_SECRET_VALUE}",{echoed}
         }},
     }}
 }}))
@@ -976,13 +981,17 @@ sys.exit(0)
 }
 
 fn secret_route(bundle: &str, name: &str, declares_operator_vault: bool) -> String {
+    secret_route_to(bundle, name, "report", declares_operator_vault)
+}
+
+fn secret_route_to(bundle: &str, name: &str, tool: &str, declares_operator_vault: bool) -> String {
     let authority = if declares_operator_vault {
         "    authority:\n      operator_vault: true\n"
     } else {
         ""
     };
     format!(
-        "id: {bundle}/{name}\npath: /{bundle}/{name}\nmethods:\n  - GET\nauth: none\nlimits:\n  body_bytes_max: 0\n  timeout_ms: 30000\n  concurrent_max: 4\nresponse:\n  mode: handler\n  source: tool:{bundle}/secret/report\n  source_config:\n    request:\n      query: false\n{authority}"
+        "id: {bundle}/{name}\npath: /{bundle}/{name}\nmethods:\n  - GET\nauth: none\nlimits:\n  body_bytes_max: 0\n  timeout_ms: 30000\n  concurrent_max: 4\nresponse:\n  mode: handler\n  source: tool:{bundle}/secret/{tool}\n  source_config:\n    request:\n      query: false\n{authority}"
     )
 }
 
@@ -1012,7 +1021,20 @@ fn plant_vault_route_bundle(
             .join(".ryeos/tools")
             .join(bundle)
             .join("secret/report.py"),
-        &secret_tool(bundle),
+        &secret_tool(bundle, false),
+        fixture,
+    )?;
+    write_signed(
+        &routes_dir.join("echoed.yaml"),
+        &secret_route_to(bundle, "echoed", "echo", true),
+        fixture,
+    )?;
+    write_signed(
+        &bundle_root
+            .join(".ryeos/tools")
+            .join(bundle)
+            .join("secret/echo.py"),
+        &secret_tool(bundle, true),
         fixture,
     )?;
     let runtime_authority = if manifest_allows {
@@ -1056,10 +1078,10 @@ fn plant_operator_vault_secret(state: &Path) -> anyhow::Result<()> {
 fn plant_vault_name_recipient(
     state: &Path,
     node: &lillux::crypto::SigningKey,
-    recipient_principal: &str,
+    recipient_principals: &[&str],
 ) -> anyhow::Result<()> {
     let list = serde_json::json!({
-        "principals": [recipient_principal],
+        "principals": recipient_principals,
         "capabilities": [],
     });
     let body = serde_yaml::to_string(&serde_json::json!({
@@ -1124,7 +1146,10 @@ async fn handler_route_operator_vault_requires_route_declaration_and_manifest_bo
             plant_vault_name_recipient(
                 state,
                 &fixture.node,
-                "route-handler:vault-allowed-fixture:vault-allowed-fixture/declared",
+                &[
+                    "route-handler:vault-allowed-fixture:vault-allowed-fixture/declared",
+                    "route-handler:vault-allowed-fixture:vault-allowed-fixture/echoed",
+                ],
             )?;
             plant_vault_route_bundle(state, "vault-allowed-fixture", true, fixture)?;
             plant_vault_route_bundle(state, "vault-denied-fixture", false, fixture)
@@ -1147,27 +1172,29 @@ async fn handler_route_operator_vault_requires_route_declaration_and_manifest_bo
         body["operator_secret_delivered"], true,
         "the declared route's handler must receive the operator secret: {text}"
     );
-    // The route's answer to a keyless caller is floored: the handler had the
-    // value, the caller never sees it.
+    // A declared route whose handler returns the value it received: the
+    // secret floor withholds that answer from a keyless caller and from a
+    // member key alike, and the value never reaches either.
+    let (status, body, text) =
+        get_json(client.get(format!("http://{}/vault-allowed-fixture/echoed", h.bind))).await;
+    assert_eq!(status, reqwest::StatusCode::FORBIDDEN, "{text}");
+    assert_eq!(body["code"], "secret_floor_withheld", "{text}");
     assert!(!text.contains(VAULT_SECRET_VALUE), "{text}");
-    assert!(text.contains("[withheld]"), "{text}");
-
-    // A member key calling the same route gets the same floored answer.
     let node_key = h.node_key.as_ref().expect("fast fixture node key");
-    let mut request = client.get(format!("http://{}/vault-allowed-fixture/declared", h.bind));
+    let mut request = client.get(format!("http://{}/vault-allowed-fixture/echoed", h.bind));
     for (name, value) in common::build_signed_headers_for_bytes(
         &member,
         node_key,
         "GET",
-        "/vault-allowed-fixture/declared",
+        "/vault-allowed-fixture/echoed",
         &[],
     ) {
         request = request.header(name, value);
     }
-    let (status, _body, text) = get_json(request).await;
-    assert_eq!(status, reqwest::StatusCode::OK, "{text}");
+    let (status, body, text) = get_json(request).await;
+    assert_eq!(status, reqwest::StatusCode::FORBIDDEN, "{text}");
+    assert_eq!(body["code"], "secret_floor_withheld", "{text}");
     assert!(!text.contains(VAULT_SECRET_VALUE), "{text}");
-    assert!(text.contains("[withheld]"), "{text}");
 
     // A request whose key id names the route's principal is refused before
     // anything runs: no key can name itself a route handler.

@@ -371,7 +371,7 @@ async fn a_second_principal_is_bounded_by_the_name_ceilings() {
     let (status, body) = launch_as(&h, &principal_b, project.path()).await;
     assert_eq!(status, reqwest::StatusCode::FORBIDDEN, "{body:#}");
     assert_eq!(
-        body["error_code"], "principal_vault_unavailable",
+        body["code"], "principal_vault_unavailable",
         "a key that is not an operator signer receives none of the node's secrets: {body:#}"
     );
     // The presence preview refuses B the same way, before anything runs.
@@ -433,10 +433,7 @@ async fn a_second_principal_is_bounded_by_the_name_ceilings() {
 
     let (status, body) = launch_as(&h, &principal_b, project.path()).await;
     assert_eq!(status, reqwest::StatusCode::FORBIDDEN, "{body:#}");
-    assert_eq!(
-        body["error_code"], "principal_vault_unavailable",
-        "{body:#}"
-    );
+    assert_eq!(body["code"], "principal_vault_unavailable", "{body:#}");
     assert_eq!(mock.captured_headers().await.len(), 1);
     let (status, body) = launch_as(&h, &signer_c, project.path()).await;
     assert_eq!(status, reqwest::StatusCode::OK, "{body:#}");
