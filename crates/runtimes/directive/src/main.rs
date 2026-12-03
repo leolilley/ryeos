@@ -271,11 +271,6 @@ async fn run_with_envelope(mut envelope: LaunchEnvelope) -> Result<RuntimeResult
     // has already produced
     // `envelope.resolution.composed = KindComposedView::ExtendsChain(...)`
     // — we hand that view straight into bootstrap.
-    let verified_loader = ryeos_runtime::verified_loader::VerifiedLoader::new(
-        envelope.roots.project_root.clone(),
-        envelope.roots.bundle_roots.clone(),
-        &envelope.roots.trusted_signers,
-    )?;
 
     let thread_auth_token = std::env::var("RYEOSD_THREAD_AUTH_TOKEN")
         .expect("RYEOSD_THREAD_AUTH_TOKEN must be set by daemon");
@@ -313,10 +308,14 @@ async fn run_with_envelope(mut envelope: LaunchEnvelope) -> Result<RuntimeResult
         .map_err(|e| {
             anyhow::anyhow!("failed to deserialize {PROVIDER_SNAPSHOT_KEY} runtime data: {e}")
         })?;
+    // Execution, continuation and capability risk are sealed by launch
+    // preparation, already clamped under their bundle-and-node ceilings; the
+    // runtime reads no config of its own.
+    let sealed_runtime_config = bootstrap::take_sealed_runtime_config(&mut runtime_data)?;
     if !runtime_data.is_empty() {
         anyhow::bail!(
-            "launch runtime_data contains undeclared leftovers after consuming \
-             {PROVIDER_SNAPSHOT_KEY}: {:?}",
+            "launch runtime_data contains undeclared leftovers after consuming the sealed \
+             launch values: {:?}",
             runtime_data.keys().collect::<Vec<_>>()
         );
     }
@@ -324,7 +323,7 @@ async fn run_with_envelope(mut envelope: LaunchEnvelope) -> Result<RuntimeResult
     let bootstrap_output = bootstrap::bootstrap(
         &envelope.resolution().composed,
         &envelope.policy.hard_limits,
-        &verified_loader,
+        sealed_runtime_config,
         &envelope.inventory,
         &provider_snapshot,
     )?;
@@ -731,6 +730,7 @@ async fn run_with_envelope(mut envelope: LaunchEnvelope) -> Result<RuntimeResult
                 return_nudge: bootstrap_output.config.return_nudge,
                 plan: bootstrap_output.config.plan,
                 delegates: bootstrap_output.config.delegates.clone(),
+                tool_requirement: bootstrap_output.config.tool_requirement.clone(),
                 continuation: bootstrap_output.config.continuation,
                 context_threshold_ratio: bootstrap_output
                     .config
@@ -787,6 +787,7 @@ async fn run_with_envelope(mut envelope: LaunchEnvelope) -> Result<RuntimeResult
             return_nudge: bootstrap_output.config.return_nudge,
             plan: bootstrap_output.config.plan,
             delegates: bootstrap_output.config.delegates.clone(),
+            tool_requirement: bootstrap_output.config.tool_requirement.clone(),
             continuation: bootstrap_output.config.continuation,
             context_threshold_ratio: bootstrap_output
                 .config

@@ -2984,14 +2984,12 @@ fn concurrent_reader_never_sees_listed_and_identity_out_of_step() {
     }
 }
 
-/// A child's terminal state settles its link when the link has no spend draw;
-/// a link with a draw stays unsettled, because only the release settles it.
-/// Substitution: the links are written through the runtime database directly,
-/// since the store has no draw-writing wrapper.
+/// A child's terminal state settles its link; a live child's link stays
+/// unsettled.
 #[test]
-fn finalizing_a_child_settles_a_no_draw_link_and_leaves_a_draw_link() {
+fn finalizing_a_child_settles_its_link() {
     let store = test_store();
-    for child in ["T-link-bare", "T-link-drawn"] {
+    for child in ["T-link-ended", "T-link-live"] {
         store
             .create_thread_for_test(&thread_record(child, child))
             .unwrap();
@@ -3001,12 +2999,10 @@ fn finalizing_a_child_settles_a_no_draw_link_and_leaves_a_draw_link() {
             .unwrap();
     }
     {
+        // Written through the runtime database directly, as the parent thread
+        // itself is not part of this test.
         let g = store.lock().unwrap();
-        let draw = runtime_db::ChildSpendDraw {
-            usd_nanos: 50,
-            session_key: "session-1".to_owned(),
-        };
-        for (child, spend) in [("T-link-bare", None), ("T-link-drawn", Some(&draw))] {
+        for child in ["T-link-ended", "T-link-live"] {
             g.runtime_db
                 .record_child_link_with_options(
                     "T-link-parent",
@@ -3014,21 +3010,67 @@ fn finalizing_a_child_settles_a_no_draw_link_and_leaves_a_draw_link() {
                     "dispatch",
                     runtime_db::ChildLinkStopPolicy::None,
                     true,
-                    spend,
                 )
                 .unwrap();
         }
     }
     assert_eq!(store.unsettled_child_links("", 10).unwrap().len(), 2);
-    finish_workspace_test_thread(&store, "T-link-bare");
-    finish_workspace_test_thread(&store, "T-link-drawn");
-    let bare = store.child_link_spend("T-link-bare").unwrap().unwrap();
-    assert!(bare.settled_at_ms.is_some());
-    let drawn = store.child_link_spend("T-link-drawn").unwrap().unwrap();
-    assert_eq!(drawn.settled_at_ms, None);
-    assert_eq!(drawn.released_usd_nanos, None);
+    finish_workspace_test_thread(&store, "T-link-ended");
     assert_eq!(
         store.unsettled_child_links("", 10).unwrap(),
-        vec!["T-link-drawn".to_owned()]
+        vec!["T-link-live".to_owned()]
+    );
+}
+
+/// A listing candidate read before its thread moved on no longer matches the
+/// thread's signed subject; the row and subject read together under one lock
+/// do, and carry the new status. An unknown thread reads as `None`.
+#[test]
+fn a_listed_thread_and_its_subject_read_under_one_lock_agree_after_it_moves_on() {
+    use crate::thread_list_read::listed_thread_matches_signed_subject;
+
+    let store = test_store();
+    store
+        .create_thread_for_test(&thread_record("T-listed", "T-listed"))
+        .unwrap();
+    store
+        .claim_thread_launch("T-listed", "claim-1", "daemon:test")
+        .unwrap();
+    let stale = store
+        .list_threads_candidate_page(
+            10,
+            &ryeos_state::queries::ThreadListFilter::default(),
+            ryeos_state::queries::ThreadSort::default(),
+            None,
+        )
+        .unwrap()
+        .into_iter()
+        .find(|item| item.thread_id == "T-listed")
+        .expect("the created thread is a candidate");
+    let (fresh, subject) = store
+        .listed_thread_and_subject("T-listed")
+        .unwrap()
+        .expect("the thread exists");
+    assert!(listed_thread_matches_signed_subject(&fresh, &subject));
+    assert!(listed_thread_matches_signed_subject(&stale, &subject));
+
+    store.mark_thread_running("T-listed", None).unwrap();
+    let (fresh, subject) = store
+        .listed_thread_and_subject("T-listed")
+        .unwrap()
+        .expect("the thread exists");
+    assert!(
+        !listed_thread_matches_signed_subject(&stale, &subject),
+        "the candidate read before the move differs from the subject now"
+    );
+    assert!(listed_thread_matches_signed_subject(&fresh, &subject));
+    assert_eq!(fresh.status, "running");
+    assert_eq!(subject.status.as_str(), "running");
+
+    assert!(
+        store
+            .listed_thread_and_subject("T-absent")
+            .unwrap()
+            .is_none()
     );
 }

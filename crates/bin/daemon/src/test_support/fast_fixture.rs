@@ -113,6 +113,10 @@ pub struct FastFixture {
 /// The workflow bundles layered over Core by the Standard composition.
 const WORKFLOW_BUNDLES: &[&str] = &["knowledge", "directive", "graph", "ryeos-docs"];
 
+/// The node init profiles, under a bundle source's or a node's AI directory.
+/// Named as one literal path so a search for it finds every reader.
+const INIT_PROFILES: &str = "node/init/profiles";
+
 /// The bundles an authored node init profile selects: its `exact_bundles`
 /// list, read from the shipped profile. The profile is the one source of which
 /// bundles a composition carries, so no bundle id is typed here.
@@ -120,9 +124,7 @@ fn authored_exact_bundles(profile: &str) -> Result<Vec<String>> {
     let source = super::workspace_root()
         .join("bundles")
         .join(AI_DIR)
-        .join("node")
-        .join("init")
-        .join("profiles")
+        .join(INIT_PROFILES)
         .join(format!("{profile}.yaml"));
     let raw = fs::read_to_string(&source)
         .with_context(|| format!("read node init profile {}", source.display()))?;
@@ -210,10 +212,15 @@ impl FastFixtureProfile {
 /// [`register_presigned_fixture_bundle`] or [`register_config_fixture_bundle`].
 /// A published bundle the selected profile does not include is refused, so a
 /// test cannot silently run a composition no authored profile selects.
+///
+/// `root_override` names one bundle whose registration is bound to the given
+/// root instead of the workspace's published copy: its record is validated
+/// against that root's own signed record body, not skipped.
 pub fn validate_profile_bundle_records(
     state_path: &Path,
     fixture: &FastFixture,
     profile: FastFixtureProfile,
+    root_override: Option<(&str, &Path)>,
 ) -> Result<()> {
     let expected = profile.exact_bundles()?;
     let records = state_path.join(AI_DIR).join("node/bundles");
@@ -270,6 +277,8 @@ pub fn validate_profile_bundle_records(
     for bundle_name in &expected {
         let root = if bundle_name == "core" {
             state_path.join(AI_DIR).join("bundles/core")
+        } else if let Some((_, root)) = root_override.filter(|(name, _)| name == bundle_name) {
+            root.to_path_buf()
         } else {
             super::workspace_root().join("bundles").join(bundle_name)
         };
@@ -960,6 +969,18 @@ fn register_bundle_record(
     bundle_name: &str,
 ) -> Result<()> {
     let bundle = super::workspace_root().join("bundles").join(bundle_name);
+    register_bundle_record_at(state_path, fixture, bundle_name, &bundle)
+}
+
+/// Register `bundle_name` bound to `bundle`, a bundle root that need not be
+/// the workspace's published copy. Only the fast fixture's explicit bundle
+/// root option calls this with another root.
+pub(super) fn register_bundle_record_at(
+    state_path: &Path,
+    fixture: &FastFixture,
+    bundle_name: &str,
+    bundle: &Path,
+) -> Result<()> {
     if !bundle.is_dir() {
         anyhow::bail!("prepared bundle does not exist at {}", bundle.display());
     }
@@ -1072,9 +1093,7 @@ fn materialize_seed_node_policy_generation(
     let source = super::workspace_root()
         .join("bundles")
         .join(AI_DIR)
-        .join("node")
-        .join("init")
-        .join("profiles")
+        .join(INIT_PROFILES)
         .join(format!("{}.yaml", selected_profile.name()));
     let raw = fs::read_to_string(&source)
         .with_context(|| format!("read node init profile {}", source.display()))?;
@@ -1189,9 +1208,7 @@ fn load_authored_profile(
     let source = super::workspace_root()
         .join("bundles")
         .join(AI_DIR)
-        .join("node")
-        .join("init")
-        .join("profiles")
+        .join(INIT_PROFILES)
         .join(format!("{}.yaml", selected_profile.name()));
     let raw = fs::read_to_string(&source)
         .with_context(|| format!("read node init profile {}", source.display()))?;
@@ -1213,18 +1230,12 @@ pub fn author_direct_host_profile_source(
     profile: &str,
     destination: &Path,
 ) -> Result<()> {
-    let profile_dir = destination
-        .join(AI_DIR)
-        .join("node")
-        .join("init")
-        .join("profiles");
+    let profile_dir = destination.join(AI_DIR).join(INIT_PROFILES);
     fs::create_dir_all(&profile_dir)
         .with_context(|| format!("create {}", profile_dir.display()))?;
     let authored = authored_source
         .join(AI_DIR)
-        .join("node")
-        .join("init")
-        .join("profiles")
+        .join(INIT_PROFILES)
         .join(format!("{profile}.yaml"));
     let raw = fs::read_to_string(&authored)
         .with_context(|| format!("read node init profile {}", authored.display()))?;

@@ -268,7 +268,7 @@
         "title": "Observed Operator Threads",
         "type": "tile",
         "view": {
-          "message": "loading service:ui/ryeos-ui/threads/list …",
+          "message": "loading service:threads/list …",
           "title": "Observed Operator Threads",
           "type": "placeholder"
         }

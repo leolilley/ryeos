@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-16T07:40:34Z:2a88c8b9b58669fb84a02bc7bebd38268ac30a2f4a5bde6a409e2e03a24ce7e7:RWi1PECQ8Fqcs9NQLERNLa9rLyLr62C9I7bM1DLn8JrtGe3TGbbrQnp900xGgbTl12BFEI27lF8tpylN9lKxAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T07:50:50Z:2a357fc606f3de7e356572935979e46ea2efbe8b989890d1f3f029b5efa10b4b:r68Cmg2AdLiYyvYpcY+yaeeFs+aTE5seE3/wuWEcWIKHCsdlLxbnZWA1sFVfmRSMdosX4gSTHOGP1V3rF2VcCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 name: input
 version: "1.0.0"
 description: The ryeos-ui chat box - an input buffer that dispatches through the engine route-fold
@@ -15,7 +15,7 @@ input:
   # the thread handle. One source for now (threads); extensible to items/files.
   mentions:
     ref: service:threads/list
-    collection: threads
+    collection: rows
     reference: thread_id
     label: item_ref
   command_submit: command_dispatch

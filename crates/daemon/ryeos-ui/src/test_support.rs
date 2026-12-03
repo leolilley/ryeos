@@ -157,8 +157,10 @@ pub fn register_operator_checkout(
 /// principal's private registry.
 pub async fn non_operator_registered_roots(state: &AppState) -> Vec<String> {
     let principal = test_member_principal();
-    let resolver =
-        ryeos_app::principal::HostedPrincipalResolver::for_app_root(&state.config.app_root);
+    let resolver = ryeos_app::principal::HostedPrincipalResolver::for_app_root(
+        &state.config.app_root,
+        &state.engine.trust_store,
+    );
     let store = ryeos_app::principal::PrincipalStore::locked_with(&resolver, &principal)
         .await
         .unwrap();
@@ -177,8 +179,10 @@ pub async fn non_operator_registered_roots(state: &AppState) -> Vec<String> {
 pub async fn add_fixture_project(state: &AppState, project_root: &std::path::Path) -> String {
     let principal = test_member_principal();
     let project_root = project_root.canonicalize().unwrap();
-    let resolver =
-        ryeos_app::principal::HostedPrincipalResolver::for_app_root(&state.config.app_root);
+    let resolver = ryeos_app::principal::HostedPrincipalResolver::for_app_root(
+        &state.config.app_root,
+        &state.engine.trust_store,
+    );
     let store = ryeos_app::principal::PrincipalStore::locked_with(&resolver, &principal)
         .await
         .unwrap();
@@ -722,6 +726,7 @@ pub fn build_test_state() -> (tempfile::TempDir, TestStateStore, AppState) {
                 supports_continuation: false,
                 supports_operator_followup: false,
                 retirement_fence: true,
+                listing: ryeos_engine::kind_registry::ThreadListing::ExactIdOnly,
             },
         ),
     );

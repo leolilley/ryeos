@@ -1427,13 +1427,6 @@ fn reconcile_abandoned_detached_intents(state: &AppState) {
                     "retired detached intents that never got a child"
                 );
             }
-            if !report.draw_bearing_links.is_empty() {
-                tracing::warn!(
-                    count = report.draw_bearing_links.len(),
-                    children = ?report.draw_bearing_links,
-                    "abandoned detached children whose links carry an unreleased spend draw"
-                );
-            }
         }
         Err(error) => tracing::warn!(
             error = %format!("{error:#}"),
@@ -1461,19 +1454,14 @@ fn reconcile_flagged_children_of_ended_parents(
 /// What [`reconcile_terminal_child_links`] found.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct ChildLinkReconcileReport {
-    /// No-draw links settled by this pass.
+    /// Links settled by this pass.
     settled: usize,
-    /// Terminal children whose link carries a spend draw and is still
-    /// unsettled. Left untouched: the spend unit's reconcile settles them
-    /// after accounting settlement, by releasing the draw.
-    draw_bearing: Vec<String>,
 }
 
 /// Settle the links of children that reached a terminal state without their
 /// terminal path settling the link (a crash between the terminal commit and
-/// the link write). Only links with no spend draw are settled; a link with a
-/// draw is reported and left for the release that settles it. Pages through
-/// the unsettled links in bounded batches; idempotent.
+/// the link write). Pages through the unsettled links in bounded batches;
+/// idempotent.
 fn reconcile_terminal_child_links(state: &AppState) -> Result<ChildLinkReconcileReport> {
     let mut report = ChildLinkReconcileReport::default();
     let mut after = String::new();
@@ -1493,13 +1481,7 @@ fn reconcile_terminal_child_links(state: &AppState) -> Result<ChildLinkReconcile
             if !ryeos_app::state_store::is_terminal_status(&thread.status) {
                 continue;
             }
-            let has_draw = state
-                .state_store
-                .child_link_spend(child)?
-                .is_some_and(|spend| spend.draw.is_some());
-            if has_draw {
-                report.draw_bearing.push(child.clone());
-            } else if state
+            if state
                 .state_store
                 .settle_child_link(child, lillux::time::timestamp_millis())?
             {
@@ -1642,13 +1624,6 @@ async fn reconcile_active_threads_inner(
             tracing::warn!(
                 settled = child_links.settled,
                 "settled child links left unsettled by terminal children"
-            );
-        }
-        if !child_links.draw_bearing.is_empty() {
-            tracing::warn!(
-                count = child_links.draw_bearing.len(),
-                children = ?child_links.draw_bearing,
-                "terminal children whose links still carry an unreleased spend draw"
             );
         }
     }
@@ -4006,16 +3981,24 @@ fn repair_root_runtime_action_links(state: &AppState) -> Result<()> {
         if inherited_stop.is_some() {
             continue;
         }
-        if child.status == ryeos_state::objects::ThreadStatus::Created.as_str()
+        let unlaunched = child.status == ryeos_state::objects::ThreadStatus::Created.as_str()
             && child.runtime.process_identity.is_none()
             && state
                 .state_store
                 .get_launch_claim(&intent.child_thread_id)?
-                .is_none()
-            && !state
+                .is_none();
+        if unlaunched
+            && state
                 .state_store
                 .launch_window_is_cancelled(&intent.child_thread_id)?
         {
+            // A tombstoned, never-launched child is settled with the cause
+            // the durable facts give, never relaunched and never left
+            // `created`.
+            ryeos_app::cascade::settle_tombstoned_member(state, &intent.child_thread_id)?;
+            continue;
+        }
+        if unlaunched {
             let window = state
                 .state_store
                 .get_launch_metadata(&intent.child_thread_id)?
@@ -4588,6 +4571,7 @@ fn cleanup_dead_execution_workspace(
             base_snapshot: &workspace.base_snapshot,
             project_path: &layout.project,
             mount_identity: workspace.mount_identity.as_deref(),
+            declared_placeholders: &[],
         })
         .map_err(|error| anyhow::anyhow!(error.to_string()))?;
     let pinned = lillux::canonical_json(&serde_json::to_value(&response.pinned_root_identities)?)?;
@@ -4690,7 +4674,8 @@ pub enum FollowReconcileAction {
 ///   native resume instead, so it is left alone.
 /// - `waiting` + child chain already terminal-but-unrecorded: the crash window
 ///   between finalize-persist and `record_follow_child_terminal`. Recovered via
-///   `recover_terminal_follow_child` (degraded envelope) → `ready` → resume.
+///   `recover_terminal_follow_child` (the persisted canonical envelope, degraded
+///   only when the terminal has none) → `ready` → resume.
 /// - `reserved`: a partial spawn (crash between `reserve_follow` and
 ///   `mark_follow_waiting`). Converged by `converge_reserved_follow` — left to the
 ///   parent's own native resume when the parent hasn't continued, converged to
@@ -4804,6 +4789,19 @@ fn waiting_follow_action(
                     .state_store
                     .launch_window_is_cancelled(&slot.child_chain_root_id)?
                 {
+                    // Tombstoned before launch: settle it with the cause the
+                    // durable facts give (a halt of its cohort by the shared
+                    // spend budget, or an ancestor cancel). Settlement skips
+                    // a row with a live launch claim, which its launcher
+                    // finalizes. A settled member may complete its cohort.
+                    if ryeos_app::cascade::settle_tombstoned_member(
+                        state,
+                        &slot.child_chain_root_id,
+                    )?
+                    .is_some()
+                    {
+                        resume = true;
+                    }
                     continue;
                 }
                 if state
@@ -5101,55 +5099,42 @@ mod tests {
     }
 
     #[test]
-    fn terminal_child_links_settle_without_draw_and_report_with_draw() {
+    fn terminal_child_links_settle_and_live_ones_do_not() {
         let root = tempfile::tempdir().expect("tempdir");
         let (_owner, state) = ryeos_app::state::test_support::build(root.path()).expect("compose");
         let store = &state.state_store;
-        for thread in ["T-lp", "T-bare", "T-drawn", "T-live"] {
+        for thread in ["T-lp", "T-ended", "T-live"] {
             store
                 .create_thread_for_test(&lineage_thread(thread))
                 .unwrap();
             store.mark_thread_running(thread, None).unwrap();
         }
-        for child in ["T-bare", "T-drawn", "T-live"] {
+        for child in ["T-ended", "T-live"] {
             store.record_child_link("T-lp", child, "dispatch").unwrap();
         }
-        // Give one link a draw, as the spend unit would have at birth.
         store
-            .with_runtime_sql_for_test(|conn| {
-                Ok(conn.execute(
-                    "UPDATE thread_child_link
-                        SET spend_draw_usd_nanos = 50, session_key = 's'
-                      WHERE child_thread_id = 'T-drawn'",
-                    [],
-                )?)
-            })
+            .finalize_thread(
+                "T-ended",
+                &ryeos_app::state_store::FinalizeThreadRecord {
+                    status: "completed".to_string(),
+                    outcome_code: Some("completed".to_string()),
+                    result_json: None,
+                    error_json: None,
+                    artifacts: Vec::new(),
+                    final_cost: None,
+                    managed_envelope: None,
+                    result_project_snapshot_hash: None,
+                    result_workspace_output_capture_hash: None,
+                },
+            )
             .unwrap();
-        // Children ended without their links settled: undo the terminal path's
+        // The child ended without its link settled: undo the terminal path's
         // own settle to model a crash between the terminal commit and it.
-        for child in ["T-bare", "T-drawn"] {
-            store
-                .finalize_thread(
-                    child,
-                    &ryeos_app::state_store::FinalizeThreadRecord {
-                        status: "completed".to_string(),
-                        outcome_code: Some("completed".to_string()),
-                        result_json: None,
-                        error_json: None,
-                        artifacts: Vec::new(),
-                        final_cost: None,
-                        managed_envelope: None,
-                        result_project_snapshot_hash: None,
-                        result_workspace_output_capture_hash: None,
-                    },
-                )
-                .unwrap();
-        }
         store
             .with_runtime_sql_for_test(|conn| {
                 Ok(conn.execute(
                     "UPDATE thread_child_link SET settled_at_ms = NULL
-                      WHERE child_thread_id = 'T-bare'",
+                      WHERE child_thread_id = 'T-ended'",
                     [],
                 )?)
             })
@@ -5157,30 +5142,14 @@ mod tests {
 
         let report = reconcile_terminal_child_links(&state).unwrap();
         assert_eq!(report.settled, 1);
-        assert_eq!(report.draw_bearing, vec!["T-drawn".to_string()]);
-        assert!(
-            store
-                .child_link_spend("T-bare")
-                .unwrap()
-                .unwrap()
-                .settled_at_ms
-                .is_some()
+        assert_eq!(
+            store.unsettled_child_links("", 10).unwrap(),
+            vec!["T-live".to_string()],
+            "the live child's link stays unsettled"
         );
-        for child in ["T-drawn", "T-live"] {
-            assert_eq!(
-                store
-                    .child_link_spend(child)
-                    .unwrap()
-                    .unwrap()
-                    .settled_at_ms,
-                None,
-                "{child} stays unsettled"
-            );
-        }
-        // Idempotent: nothing more to settle, the draw-bearing link is still reported.
+        // Idempotent: nothing more to settle.
         let again = reconcile_terminal_child_links(&state).unwrap();
         assert_eq!(again.settled, 0);
-        assert_eq!(again.draw_bearing, vec!["T-drawn".to_string()]);
     }
 
     // ── End-of-session stop of flagged detached children ────────────────────
@@ -6367,6 +6336,7 @@ mod tests {
             supports_continuation: false,
             supports_operator_followup: false,
             retirement_fence: false,
+            listing: Default::default(),
         };
         assert!(is_daemon_owned_non_execution_thread(
             &seat,

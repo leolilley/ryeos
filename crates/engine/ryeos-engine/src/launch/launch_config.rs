@@ -22,7 +22,10 @@ use crate::item_resolution::{ResolutionRoot, ResolutionRoots, parse_signature_he
 use crate::kind_registry::{ExtensionSpec, KindRegistry};
 use crate::parsers::dispatcher::ParserDispatcher;
 use crate::resolution::TrustClass;
-use crate::runtime_registry::{ConfigMergeMode, LaunchConfigInputDecl, LaunchItemSpace};
+use crate::runtime_registry::{
+    ConfigMergeMode, LaunchConfigInputDecl, LaunchConfigOtherSpaces, LaunchItemSpace,
+    launch_config_sibling_admits,
+};
 use crate::trust::{TrustStore, content_hash_after_signature, verify_item_signature_with_hash};
 
 const MAX_CATALOG_ENTRIES: usize = 256;
@@ -454,7 +457,9 @@ fn load_launch_config_snapshots_with_proof_from_authority(
                 merge,
                 allowed_spaces,
                 allowed_trust,
+                other_spaces,
             } => {
+                let skip_other_spaces = *other_spaces == LaunchConfigOtherSpaces::Skip;
                 let mut layers = Vec::new();
                 let mut first_match_selected = false;
                 let policy = LayerLoadPolicy {
@@ -479,6 +484,20 @@ fn load_launch_config_snapshots_with_proof_from_authority(
                         item_path(root, id, &config_schema.extensions, project_authority)?
                     {
                         if *merge == ConfigMergeMode::FirstMatch && first_match_selected {
+                            continue;
+                        }
+                        // A skipping input leaves out a contributor from a
+                        // space it does not admit only when a sibling input of
+                        // the same item in this launch admits that space; the
+                        // sibling then admits, verifies and consumes it. Any
+                        // other contributor reaches the space refusal in
+                        // `load_layer`, whatever the descriptor's boot checks
+                        // admitted.
+                        let space = launch_space(root.space);
+                        if skip_other_spaces
+                            && !allowed_spaces.contains(&space)
+                            && launch_config_sibling_admits(declarations, name, id, &[space])
+                        {
                             continue;
                         }
                         let layer =
@@ -1720,6 +1739,7 @@ composer: handler:ryeos/core/identity
                 merge: ConfigMergeMode::DeepMerge,
                 allowed_spaces: vec![LaunchItemSpace::Project],
                 allowed_trust: vec![TrustClass::TrustedProject],
+                other_spaces: LaunchConfigOtherSpaces::Refuse,
             },
         )])
     }
@@ -1780,6 +1800,89 @@ composer: handler:ryeos/core/identity
             &checkout,
             &content,
         )
+    }
+
+    /// A node whose installed bundle sits under its own `.ryeos`, with one
+    /// publisher pinned for `space` only. Returns the engine, the app root and
+    /// the installed bundle's root.
+    fn node_with_installed_bundle(
+        config: &ScopedConfig,
+        space: crate::trust::SignerSpace,
+    ) -> (crate::engine::Engine, tempfile::TempDir, PathBuf) {
+        use crate::trust::{SignerRecord, SignerRole, SignerScope, SignerStatus};
+        let app = tempfile::tempdir().unwrap();
+        let bundle = app.path().join(".ryeos/bundles/sample");
+        let node_key = lillux::crypto::SigningKey::from_bytes(&[134u8; 32]).verifying_key();
+        let mut record = SignerRecord::new(
+            &config.author.verifying_key(),
+            "publisher",
+            SignerRole::Publisher,
+            SignerScope {
+                spaces: vec![space],
+                kinds: vec!["*".to_string()],
+                projects: Vec::new(),
+            },
+            SignerStatus::Active,
+        );
+        record.event = "e".repeat(64);
+        let mut engine = crate::engine::Engine::new(
+            config.kinds.clone(),
+            crate::parsers::test_helpers::dispatcher_with_canonical_bundle_descriptors(),
+            vec![bundle.clone()],
+        )
+        .with_node_config_root(app.path().to_path_buf());
+        engine.trust_store = TrustStore::from_registry(node_key, vec![record]).unwrap();
+        for root in [&bundle, &app.path().to_path_buf()] {
+            std::fs::create_dir_all(root.join(".ryeos/config")).unwrap();
+        }
+        (engine, app, bundle)
+    }
+
+    fn assert_out_of_scope(result: Result<Option<serde_json::Value>, EngineError>) {
+        match result {
+            Err(EngineError::Trust(error)) => assert_eq!(error.code(), "signer_out_of_scope"),
+            Err(other) => panic!("expected signer_out_of_scope, got {other}"),
+            Ok(value) => panic!("an out-of-scope signer must not be admitted: {value:?}"),
+        }
+    }
+
+    #[test]
+    fn an_installed_bundle_s_config_is_judged_as_the_bundle_s_not_the_node_s() {
+        let config = scoped_config();
+        let (engine, _app, bundle) =
+            node_with_installed_bundle(&config, crate::trust::SignerSpace::Bundle);
+        std::fs::write(bundle.join(".ryeos/config/scoped.yaml"), &config.document).unwrap();
+        let loaded = engine
+            .load_trusted_node_over_bundle_config("scoped.yaml")
+            .unwrap()
+            .expect("the bundle's config loads");
+        assert_eq!(loaded["name"], "scoped");
+    }
+
+    #[test]
+    fn a_node_config_signed_by_a_bundle_only_publisher_is_refused() {
+        let config = scoped_config();
+        let (engine, app, _bundle) =
+            node_with_installed_bundle(&config, crate::trust::SignerSpace::Bundle);
+        std::fs::write(
+            app.path().join(".ryeos/config/scoped.yaml"),
+            &config.document,
+        )
+        .unwrap();
+        assert_out_of_scope(engine.load_trusted_node_over_bundle_config("scoped.yaml"));
+    }
+
+    #[test]
+    fn a_bundle_config_signed_outside_the_bundle_scope_is_still_refused() {
+        let config = scoped_config();
+        for space in [
+            crate::trust::SignerSpace::Node,
+            crate::trust::SignerSpace::Project,
+        ] {
+            let (engine, _app, bundle) = node_with_installed_bundle(&config, space);
+            std::fs::write(bundle.join(".ryeos/config/scoped.yaml"), &config.document).unwrap();
+            assert_out_of_scope(engine.load_trusted_node_over_bundle_config("scoped.yaml"));
+        }
     }
 
     fn assert_untrusted(result: Result<LaunchConfigSnapshotSet, EngineError>) {
@@ -1910,5 +2013,283 @@ composer: handler:ryeos/core/identity
             &config,
             &identity("registered-project"),
         )));
+    }
+
+    fn scoped_item(
+        spaces: &[LaunchItemSpace],
+        trust: &[TrustClass],
+        other_spaces: LaunchConfigOtherSpaces,
+    ) -> LaunchConfigInputDecl {
+        LaunchConfigInputDecl::Item {
+            id: "scoped".to_string(),
+            required: false,
+            merge: ConfigMergeMode::DeepMerge,
+            allowed_spaces: spaces.to_vec(),
+            allowed_trust: trust.to_vec(),
+            other_spaces,
+        }
+    }
+
+    /// A project-merged input of `scoped` beside a bundle-and-node ceiling of
+    /// the same item that skips other spaces.
+    fn ceiling_declarations(
+        sibling_spaces: &[LaunchItemSpace],
+    ) -> BTreeMap<String, LaunchConfigInputDecl> {
+        BTreeMap::from([
+            (
+                "scoped".to_string(),
+                scoped_item(
+                    sibling_spaces,
+                    &[TrustClass::TrustedProject],
+                    LaunchConfigOtherSpaces::Refuse,
+                ),
+            ),
+            (
+                "scoped_ceiling".to_string(),
+                scoped_item(
+                    &[LaunchItemSpace::Bundle, LaunchItemSpace::Node],
+                    &[TrustClass::TrustedBundle, TrustClass::TrustedNode],
+                    LaunchConfigOtherSpaces::Skip,
+                ),
+            ),
+        ])
+    }
+
+    /// Load `declarations` against one registered project whose content is
+    /// `content`, with the scoped author trusted for that project.
+    fn project_load(
+        config: &ScopedConfig,
+        declarations: &BTreeMap<String, LaunchConfigInputDecl>,
+        content: &TestProjectContent,
+    ) -> Result<LaunchConfigSnapshotSet, EngineError> {
+        let project = identity("registered-project");
+        let store = scoped_store(config, &project);
+        let checkout = PathBuf::from("/not-opened/generation-7/checkout");
+        let mut roots = project_roots(&checkout);
+        roots.logical_project = LogicalProject::Stated(project);
+        let parsers = crate::parsers::test_helpers::dispatcher_with_canonical_bundle_descriptors();
+        load_launch_config_snapshots_with_proof_under_project_authority(
+            declarations,
+            &roots,
+            &parsers,
+            &parsers,
+            &config.kinds,
+            &store,
+            &store,
+            &checkout,
+            content,
+        )
+    }
+
+    fn assert_space_not_allowed(result: Result<LaunchConfigSnapshotSet, EngineError>) {
+        match result {
+            Err(EngineError::LaunchConfigPolicyDenied { code, .. }) => {
+                assert_eq!(code, "launch_config_space_not_allowed")
+            }
+            Err(other) => panic!("expected a space refusal, got {other}"),
+            Ok(_) => panic!("a contributor no input admits must refuse the launch"),
+        }
+    }
+
+    #[test]
+    fn a_skip_input_leaves_a_project_contributor_to_its_sibling() {
+        let config = scoped_config();
+        let content = TestProjectContent::default()
+            .with_file(".ryeos/config/scoped.yaml", config.document.as_bytes());
+        let set = project_load(
+            &config,
+            &ceiling_declarations(&[
+                LaunchItemSpace::Bundle,
+                LaunchItemSpace::Project,
+                LaunchItemSpace::Node,
+            ]),
+            &content,
+        )
+        .expect("the sibling admits the project contributor and the ceiling skips it");
+
+        match set.snapshots.get("scoped") {
+            Some(LaunchConfigSnapshotWire::Item {
+                present: true,
+                value: Some(value),
+                contributors,
+                ..
+            }) => {
+                assert_eq!(value["name"], "scoped");
+                assert_eq!(contributors.len(), 1);
+            }
+            other => panic!("the sibling must consume the project value: {other:?}"),
+        }
+        match set.snapshots.get("scoped_ceiling") {
+            Some(LaunchConfigSnapshotWire::Item {
+                present: false,
+                contributors,
+                ..
+            }) => assert!(contributors.is_empty()),
+            other => panic!("the ceiling must read only its own spaces: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_first_match_ceiling_with_a_project_file_first_takes_the_node_value() {
+        let config = scoped_config();
+        let content = TestProjectContent::default()
+            .with_file(".ryeos/config/scoped.yaml", config.document.as_bytes());
+
+        // A node layer behind the project layer, signed by a node-trusted key.
+        let node_key = lillux::crypto::SigningKey::from_bytes(&[134u8; 32]);
+        let node_store = TrustStore::from_signers(vec![crate::trust::TrustedSigner {
+            fingerprint: lillux::signature::compute_fingerprint(&node_key.verifying_key()),
+            verifying_key: node_key.verifying_key(),
+            label: None,
+        }]);
+        let node_dir = tempfile::tempdir().unwrap();
+        let node_ai = node_dir.path().join(crate::AI_DIR);
+        std::fs::create_dir_all(node_ai.join("config")).unwrap();
+        std::fs::write(
+            node_ai.join("config/scoped.yaml"),
+            lillux::signature::sign_content("name: node\n", &node_key, "#", None),
+        )
+        .unwrap();
+
+        let project = identity("registered-project");
+        let store = scoped_store(&config, &project);
+        let checkout = PathBuf::from("/not-opened/generation-7/checkout");
+        let mut roots = project_roots(&checkout);
+        roots.logical_project = LogicalProject::Stated(project);
+        roots.ordered.push(ResolutionRoot {
+            space: ItemSpace::Node,
+            identity: crate::contracts::ItemSourceRoot::Node,
+            label: "node-config".to_string(),
+            ai_root: node_ai,
+            content_root: Some(node_dir.path().to_path_buf()),
+        });
+
+        let mut declarations = ceiling_declarations(&[
+            LaunchItemSpace::Bundle,
+            LaunchItemSpace::Project,
+            LaunchItemSpace::Node,
+        ]);
+        if let Some(LaunchConfigInputDecl::Item { merge, .. }) =
+            declarations.get_mut("scoped_ceiling")
+        {
+            *merge = ConfigMergeMode::FirstMatch;
+        }
+        // The sibling refuses other spaces, so it must admit the node layer
+        // it now sees, by space and by trust class.
+        if let Some(LaunchConfigInputDecl::Item { allowed_trust, .. }) =
+            declarations.get_mut("scoped")
+        {
+            allowed_trust.push(TrustClass::TrustedNode);
+        }
+        let parsers = crate::parsers::test_helpers::dispatcher_with_canonical_bundle_descriptors();
+        let set = load_launch_config_snapshots_with_proof_under_project_authority(
+            &declarations,
+            &roots,
+            &parsers,
+            &parsers,
+            &config.kinds,
+            &store,
+            &node_store,
+            &checkout,
+            &content,
+        )
+        .expect("the sibling takes the project file and the ceiling the node file");
+
+        // The project file sorts first, yet the first-match ceiling reads the
+        // node layer and lists only it.
+        match set.snapshots.get("scoped_ceiling") {
+            Some(LaunchConfigSnapshotWire::Item {
+                present: true,
+                value: Some(value),
+                contributors,
+                ..
+            }) => {
+                assert_eq!(value["name"], "node");
+                assert_eq!(contributors.len(), 1);
+                assert_eq!(contributors[0].space, ItemSpaceWire::Node);
+            }
+            other => panic!("the ceiling must take the node value: {other:?}"),
+        }
+        // The sibling read both layers, the project file among them.
+        match set.snapshots.get("scoped") {
+            Some(LaunchConfigSnapshotWire::Item { contributors, .. }) => {
+                let spaces: Vec<_> = contributors.iter().map(|c| c.space).collect();
+                assert_eq!(spaces.len(), 2, "{contributors:?}");
+                assert!(spaces.contains(&ItemSpaceWire::Project));
+                assert!(spaces.contains(&ItemSpaceWire::Node));
+            }
+            other => panic!("the sibling must read the project and node files: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_contributor_no_input_of_the_item_admits_still_refuses() {
+        let config = scoped_config();
+        let content = TestProjectContent::default()
+            .with_file(".ryeos/config/scoped.yaml", config.document.as_bytes());
+
+        // The skip input's sibling does not admit project space either, so
+        // nothing in this launch admits the contributor.
+        assert_space_not_allowed(project_load(
+            &config,
+            &ceiling_declarations(&[LaunchItemSpace::Bundle, LaunchItemSpace::Node]),
+            &content,
+        ));
+
+        // A lone refusing input keeps refusing.
+        let lone = BTreeMap::from([(
+            "scoped_ceiling".to_string(),
+            scoped_item(
+                &[LaunchItemSpace::Bundle, LaunchItemSpace::Node],
+                &[TrustClass::TrustedBundle, TrustClass::TrustedNode],
+                LaunchConfigOtherSpaces::Refuse,
+            ),
+        )]);
+        assert_space_not_allowed(project_load(&config, &lone, &content));
+    }
+
+    #[test]
+    fn a_skipped_project_contributor_that_fails_verification_still_refuses() {
+        let config = scoped_config();
+        let stranger = lillux::crypto::SigningKey::from_bytes(&[134u8; 32]);
+        let unverifiable = lillux::signature::sign_content("name: scoped\n", &stranger, "#", None);
+        let content = TestProjectContent::default()
+            .with_file(".ryeos/config/scoped.yaml", unverifiable.as_bytes());
+        let result = project_load(
+            &config,
+            &ceiling_declarations(&[
+                LaunchItemSpace::Bundle,
+                LaunchItemSpace::Project,
+                LaunchItemSpace::Node,
+            ]),
+            &content,
+        );
+        match result {
+            Err(EngineError::LaunchConfigPolicyDenied { code, .. }) => {
+                assert_ne!(code, "launch_config_space_not_allowed")
+            }
+            Err(_) => {}
+            Ok(_) => panic!("the sibling's verification failure must refuse the launch"),
+        }
+    }
+
+    #[test]
+    fn a_project_catalog_contributor_refuses_a_bundle_and_node_catalog() {
+        let config = scoped_config();
+        let content = TestProjectContent::default().with_file(
+            ".ryeos/config/providers/one.yaml",
+            config.document.as_bytes(),
+        );
+        let catalog = BTreeMap::from([(
+            "providers".to_string(),
+            LaunchConfigInputDecl::Catalog {
+                prefix: "providers".to_string(),
+                required: false,
+                entry_merge: ConfigMergeMode::DeepMerge,
+                allowed_spaces: vec![LaunchItemSpace::Bundle, LaunchItemSpace::Node],
+                allowed_trust: vec![TrustClass::TrustedBundle, TrustClass::TrustedNode],
+            },
+        )]);
+        assert_space_not_allowed(project_load(&config, &catalog, &content));
     }
 }

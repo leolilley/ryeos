@@ -24,13 +24,12 @@ pub(crate) const DELEGATE_TOOL: &str = "delegate";
 /// directive's signed header declares `delegates`.
 pub(crate) const DELEGATE_STATUS_TOOL: &str = "delegate_status";
 
-/// Directive-runtime continuation *behavior* config, loaded by the runtime from
-/// `ryeos-runtime/continuation` (defaults if absent) — the same mechanism as
-/// `ryeos-runtime/execution`. These govern the runtime's continuation boundary
-/// and resume, so they live where the runtime loads its own config, NOT in the
-/// executor's hard-limit resolution (which would force threading them back
-/// through the launch envelope). Defaults are the one canonical place for these
-/// values; `.ryeos/config/ryeos-runtime/continuation` overrides them.
+/// Directive-runtime continuation *behavior* config from
+/// `ryeos-runtime/continuation`, as `ryeos-runtime/execution` is: launch
+/// preparation merges it over bundle, project and node config, clamps its
+/// ceiling fields under the bundle-and-node value, and seals the result into
+/// the launch's runtime data. Absent fields take the defaults below, the one
+/// canonical place for these values.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ContinuationRuntimeConfig {
@@ -928,6 +927,8 @@ pub struct BootstrapConfig {
     pub plan: Option<ryeos_directive_definition::PlanSpec>,
     #[serde(default)]
     pub delegates: Option<ryeos_directive_definition::DelegateSpec>,
+    #[serde(default)]
+    pub tool_requirement: ryeos_directive_definition::ToolRequirement,
     #[serde(default)]
     pub continuation: ContinuationConfig,
     #[serde(default)]

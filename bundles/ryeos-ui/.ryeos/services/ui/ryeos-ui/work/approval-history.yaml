@@ -1,9 +1,11 @@
-# ryeos:signed:2026-11-24T11:23:42Z:8de9d8c945af1649badf763dfeb1d9d38e9a874124903b0f3f5c0ba5b1c88844:wTefA+Deor2EAq1RF+kLLg68Pf/Gp0Kgo4ss3x2JuEy4Nexnia0WHzQoYl0CYK4MCr1dtz/QExVkO7R6uKnQBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T00:43:27Z:ef611ffc067e4f2404bcdd8bc88b3788e7e03582eab2d32b81ae02bdc875c9ab:XIKh9cp+0FGVgFjRhTFYbt8smyfYNLe52QhSnMIx+fdACvtaWLUWzwQ45E81IBKPUEoB9ZM+IJuxIM4eW6pnAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: ryeos-ui/work/approval-history
 version: "1.0.0"
 description: Bounded principal/project history of terminal hosted-worker approval projections.
 endpoint: ui.ryeos.work.approval-history
+class: owner_filtered
+issues_authority: false
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false
@@ -18,6 +20,7 @@ disclosure:
     - /history/*/approval_id
     - /history/*/worker_boot_epoch
     - /history/*/request_digest
+    - /history/*/option_set_digest
     - /history/*/operation_class
     - /history/*/state
     - /history/*/decision

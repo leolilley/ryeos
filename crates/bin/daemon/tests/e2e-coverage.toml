@@ -1,7 +1,11 @@
-# Maps each daemon end-to-end test binary (crates/bin/daemon/tests/*.rs) to the
-# workspace packages whose changes can break it. A merge gate compiles and runs
-# every test whose `covers` list names a changed package, or whose `paths`
-# globs match a changed file, before a branch merges.
+# Maps each daemon end-to-end test file to the workspace packages whose
+# changes can break it. A test file is either its own binary
+# (crates/bin/daemon/tests/<name>.rs) or a module of a family binary
+# (crates/bin/daemon/tests/<family>/<name>.rs, declared `mod <name>;` in that
+# family's main.rs); the table key is the file name either way. A merge gate
+# compiles and runs every test whose `covers` list names a changed package, or
+# whose `paths` globs match a changed file, before a branch merges; for a
+# family module it builds the family binary and runs only that module's tests.
 #
 # covers: cargo package names the test genuinely drives through the daemon it
 #         spawns (endpoints, services, runtimes, adapters, state stores).
@@ -23,6 +27,30 @@
 # break it; widen a list when a break slips through to next.
 #
 # Tables are sorted by test name; lists are sorted.
+
+
+# [readers]: changes whose readers live in other crates. A change to a shared
+# test fixture (`fixture_globs`: a crate's test_support) selects every workspace
+# package that depends on the crate owning it. A change to shipped data
+# (`[[readers.data]] paths`) selects every package with a Rust file naming one
+# of its `markers`; the readers are found by search on each run, so a reader
+# must name a marker path literally (one string, as "node/init/profiles"), never
+# build it from parts, or the search cannot find it. Every marker must name at
+# least one reader today (--check-e2e-coverage).
+[readers]
+fixture_globs = [
+    "crates/**/src/test_support.rs",
+    "crates/**/src/test_support/**",
+]
+
+# The init profiles, and the policy sections every profile is checked against:
+# a change to either selects the profiles' readers.
+[[readers.data]]
+paths = [
+    "bundles/.ryeos/node/init/profiles/**",
+    "crates/engine/ryeos-node-runtime/src/node_policy/sections/**",
+]
+markers = ["node/init/profiles"]
 
 
 # [authority]: the operator-authority and trust-store surface. A change that
@@ -153,6 +181,10 @@ paths = ["crates/daemon/ryeos-app/src/cascade.rs"]
 covers = ["ryeos-cli", "ryeos-client-transport", "ryeos-http-egress"]
 paths = ["crates/daemon/ryeos-api/src/routes/**"]
 
+[tests.compiled_service_handlers_guard]
+covers = []
+paths = ["bundles/*/.ryeos/services/**", "crates/bin/daemon/src/route_composition.rs", "crates/daemon/ryeos-api/src/handlers/mod.rs", "crates/daemon/ryeos-app/src/service_registry.rs", "crates/daemon/ryeos-ui/src/handlers/**"]
+
 [tests.config_schema_validation_e2e]
 covers = ["ryeos-engine", "ryeos-executor"]
 
@@ -200,7 +232,7 @@ paths = ["crates/daemon/ryeos-app/src/reads_projection.rs", "crates/daemon/ryeos
 
 [tests.directive_runtime_e2e]
 covers = ["ryeos-accounting", "ryeos-chat-stub", "ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-expression", "ryeos-http-egress", "ryeos-provider-contract", "ryeos-runtime"]
-paths = ["crates/daemon/ryeos-app/src/recovery_execution_gate.rs", "crates/daemon/ryeos-app/src/recovery_nudge.rs", "crates/daemon/ryeos-app/src/thread_lifecycle/**"]
+paths = ["bundles/directive/.ryeos/runtimes/directive-runtime.yaml", "crates/daemon/ryeos-app/src/recovery_execution_gate.rs", "crates/daemon/ryeos-app/src/recovery_nudge.rs", "crates/daemon/ryeos-app/src/thread_lifecycle/**", "crates/engine/ryeos-engine/src/launch/launch_config.rs", "crates/tools/handler-bins/src/directive_launch.rs"]
 
 [tests.dispatch_pin]
 covers = ["ryeos-engine", "ryeos-executor"]
@@ -234,6 +266,14 @@ paths = ["crates/daemon/ryeos-app/src/execution_history_reset.rs", "crates/daemo
 [tests.external_adapter_restart_e2e]
 covers = ["lillux", "ryeos-codex-external-configuration", "ryeos-codex-runtime-verifier", "ryeos-external-candidate-connector", "ryeos-external-candidate-launcher", "ryeos-external-candidate-supervisor", "ryeos-external-execution", "ryeos-external-execution-contract", "ryeos-graph-runtime", "ryeos-runtime", "ryeos-state", "ryeos-synthetic-external-lifecycle-adapter"]
 paths = ["crates/daemon/ryeos-app/src/external_*.rs", "crates/daemon/ryeos-app/src/operator_external_content/**", "crates/daemon/ryeos-app/src/persistent_session*"]
+
+[tests.admitted_interpreter_e2e]
+covers = ["ryeos-executor"]
+paths = ["crates/daemon/ryeos-app/src/thread_lifecycle/direct_execution.rs", "crates/daemon/ryeos-app/src/external_content_admission.rs", "crates/engine/ryeos-engine/src/runtime/handlers/env_config.rs", "crates/engine/ryeos-engine/src/authority/isolation.rs"]
+
+[tests.external_content_project_binding]
+covers = ["ryeos-executor"]
+paths = ["crates/daemon/ryeos-api/src/handlers/external_content_bind.rs", "crates/daemon/ryeos-api/src/handlers/external_content_rebind.rs", "crates/daemon/ryeos-api/src/routes/response_modes/execute_mode.rs", "crates/daemon/ryeos-app/src/external_content_admission.rs", "crates/daemon/ryeos-app/src/operator_external_content.rs", "crates/daemon/ryeos-app/src/operator_external_content/rebind.rs", "crates/state/ryeos-state/src/objects/external_content_binding.rs"]
 
 [tests.external_status_e2e]
 covers = ["ryeos-core-tools", "ryeos-external-execution", "ryeos-external-execution-contract"]
@@ -353,6 +393,22 @@ paths = ["crates/daemon/ryeos-app/src/scheduled_execution_authority.rs"]
 covers = ["lillux", "ryeos-external-candidate-supervisor", "ryeos-external-execution", "ryeos-external-execution-contract", "ryeos-node-runtime", "ryeos-state"]
 paths = ["crates/daemon/ryeos-app/src/dedicated_session_service.rs", "crates/daemon/ryeos-app/src/external_*.rs", "crates/daemon/ryeos-app/src/leased_session_rig.rs", "crates/daemon/ryeos-app/src/persistent_session*"]
 
+[tests.node_start_failure_e2e]
+covers = ["ryeos-node"]
+paths = ["crates/daemon/ryeos-node/src/start.rs", "crates/daemon/ryeos-node/src/status.rs", "crates/daemon/ryeos-node/src/lifecycle_marker.rs"]
+
+[tests.init_card_pty_e2e]
+covers = ["ryeos-cli"]
+paths = ["crates/bin/cli/src/tty/onboarding_flow.rs", "crates/kernel/lillux/src/pty.rs"]
+
+[tests.snapshot_launch_identity_e2e]
+covers = ["ryeos-executor"]
+paths = ["crates/daemon/ryeos-api/src/routes/response_modes/execute_mode.rs"]
+
+[tests.interpreter_rule_e2e]
+covers = ["ryeos-executor"]
+paths = ["crates/engine/ryeos-engine/src/authority/isolation.rs", "crates/engine/ryeos-engine/src/error.rs", "crates/daemon/ryeos-app/src/thread_lifecycle/direct_execution.rs"]
+
 [tests.live_project_sourced_runtime_e2e]
 covers = ["ryeos-effect-contract", "ryeos-executor", "ryeos-project-capture", "ryeos-scheduler", "ryeos-scheduler-contract", "ryeos-scheduler-service"]
 paths = ["crates/daemon/ryeos-app/src/project_root_guard.rs", "crates/daemon/ryeos-app/src/runtime_project_snapshot_service.rs"]
@@ -448,16 +504,16 @@ covers = ["ryeos-bundle"]
 paths = ["crates/daemon/ryeos-api/src/handlers/bundle_install.rs", "crates/engine/ryeos-engine/src/route_raw.rs", "crates/engine/ryeos-node-runtime/src/node_policy/sections/public_routes.rs"]
 
 [tests.publication_e2e]
-covers = ["ryeos-api", "ryeos-engine", "ryeos-node", "ryeos-node-runtime"]
-paths = ["crates/bin/daemon/src/startup.rs", "crates/daemon/ryeos-api/src/published.rs", "crates/daemon/ryeos-api/src/handlers/publication.rs", "crates/engine/ryeos-engine/src/authority/trust/publication.rs"]
+covers = ["ryeos-api", "ryeos-app", "ryeos-engine", "ryeos-node", "ryeos-node-runtime"]
+paths = ["crates/bin/daemon/src/startup.rs", "crates/daemon/ryeos-api/src/published.rs", "crates/daemon/ryeos-api/src/handlers/publication.rs", "crates/daemon/ryeos-api/src/handlers/bundle_release.rs", "crates/daemon/ryeos-app/src/bundle_publication/producer.rs", "crates/daemon/ryeos-app/src/bundle_publication/release_records.rs", "crates/engine/ryeos-engine/src/authority/trust/publication.rs"]
 
 [tests.publication_pull_e2e]
 covers = ["ryeos-api", "ryeos-engine", "ryeos-http-egress", "ryeos-node"]
 paths = ["crates/daemon/ryeos-api/src/handlers/bundle_pull.rs", "crates/daemon/ryeos-api/src/handlers/bundle_pull/**", "crates/daemon/ryeos-api/src/handlers/remote_bundle_install.rs", "crates/daemon/ryeos-api/src/published.rs"]
 
 [tests.publication_pull_cli_e2e]
-covers = ["ryeos-api", "ryeos-cli", "ryeos-client-transport", "ryeos-engine", "ryeos-http-egress", "ryeos-node"]
-paths = ["crates/bin/cli/src/lifecycle_registry.rs", "crates/daemon/ryeos-api/src/handlers/bundle_pull.rs", "crates/daemon/ryeos-api/src/handlers/bundle_pull/**", "crates/daemon/ryeos-api/src/published.rs", "crates/daemon/ryeos-api/src/registry_pin/**"]
+covers = ["ryeos-api", "ryeos-bundle", "ryeos-cli", "ryeos-client-transport", "ryeos-engine", "ryeos-http-egress", "ryeos-node"]
+paths = ["crates/bin/cli/src/lifecycle_bundle_staging.rs", "crates/bin/cli/src/lifecycle_registry.rs", "crates/daemon/ryeos-bundle/src/dependency_plan.rs", "crates/daemon/ryeos-api/src/handlers/bundle_pull.rs", "crates/daemon/ryeos-api/src/handlers/bundle_pull/**", "crates/daemon/ryeos-api/src/published.rs", "crates/daemon/ryeos-api/src/registry_pin/**"]
 
 [tests.python_runtime_contract]
 covers = ["ryeos-engine", "ryeos-executor", "ryeos-graph-runtime", "ryeos-knowledge-runtime"]
@@ -492,6 +548,14 @@ paths = ["crates/engine/ryeos-engine/src/launch/**"]
 [tests.restart_resume_retry_e2e]
 covers = ["ryeos-accounting", "ryeos-chat-stub", "ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-http-egress", "ryeos-provider-contract", "ryeos-runtime"]
 paths = ["crates/daemon/ryeos-app/src/accounting_anchor.rs", "crates/daemon/ryeos-app/src/accounting_db/**", "crates/daemon/ryeos-app/src/recovery_execution_gate.rs", "crates/daemon/ryeos-app/src/recovery_nudge.rs", "crates/daemon/ryeos-app/src/thread_lifecycle/**"]
+
+[tests.resume_grant_revoked_e2e]
+covers = ["ryeos-accounting", "ryeos-chat-stub", "ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-executor", "ryeos-http-egress", "ryeos-node-runtime", "ryeos-provider-contract", "ryeos-runtime"]
+
+[tests.revoked_bundle_signer_e2e]
+covers = ["ryeos-api", "ryeos-bundle", "ryeos-engine", "ryeos-node", "ryeos-node-runtime"]
+paths = ["crates/daemon/ryeos-api/src/handlers/bundle_pull.rs", "crates/daemon/ryeos-api/src/handlers/stage_lane.rs", "crates/engine/ryeos-node-runtime/src/bundle_bootstrap.rs"]
+authority = true
 
 [tests.root_admission_e2e]
 covers = ["ryeos-executor", "ryeos-expression", "ryeos-graph-definition", "ryeos-graph-runtime", "ryeos-runtime", "ryeos-scheduler", "ryeos-scheduler-contract", "ryeos-scheduler-service"]
@@ -581,6 +645,16 @@ covers = ["ryeos-app", "ryeos-engine", "ryeos-graph-definition", "ryeos-graph-ru
 covers = ["ryeos-api", "ryeos-client-transport", "ryeos-directive-runtime"]
 paths = ["crates/daemon/ryeos-app/src/event_stream.rs"]
 
+[tests.threads_list_read_e2e]
+covers = []
+paths = ["bundles/core/.ryeos/services/threads/list.yaml", "crates/daemon/ryeos-api/src/handlers/threads_list.rs", "crates/daemon/ryeos-api/src/read_envelope.rs", "crates/daemon/ryeos-app/src/handler_context.rs", "crates/daemon/ryeos-app/src/kind_profiles.rs", "crates/daemon/ryeos-app/src/seat_authority.rs", "crates/daemon/ryeos-app/src/thread_list_read.rs", "crates/state/ryeos-state/src/queries.rs"]
+authority = true
+
+[tests.threads_tree_read_e2e]
+covers = []
+paths = ["bundles/core/.ryeos/services/threads/tree.yaml", "crates/daemon/ryeos-api/src/handlers/threads_tree.rs", "crates/daemon/ryeos-api/src/read_envelope.rs", "crates/daemon/ryeos-app/src/handler_context.rs", "crates/daemon/ryeos-app/src/seat_authority.rs", "crates/daemon/ryeos-app/src/thread_tree_read.rs"]
+authority = true
+
 [tests.tool_arguments_schema_e2e]
 covers = ["ryeos-chat-stub", "ryeos-directive-runtime", "ryeos-engine", "ryeos-runtime"]
 paths = ["crates/engine/ryeos-engine/src/runtime/config_schema.rs", "crates/engine/ryeos-engine/src/registry/inventory.rs"]
@@ -614,20 +688,26 @@ reason = "the crash qualification build compiles the crash-qualification cut poi
 paths = [
     "crates/bin/daemon/src/reconcile.rs",
     "crates/bin/daemon/src/recovery_tests.rs",
+    "crates/bin/daemon/src/snapshot_hold.rs",
     "crates/bin/daemon/src/test_support/runtime_phase_cut.rs",
     "crates/bin/daemon/src/uds/server/runtime_phase_cut.rs",
+    "crates/bin/daemon/tests/common/fanout_budget.rs",
     "crates/bin/daemon/tests/common/stub_rig.rs",
     "crates/bin/daemon/tests/directive_compaction_crash_e2e.rs",
     "crates/bin/daemon/tests/directive_crash_recovery_e2e.rs",
     "crates/bin/daemon/tests/execution_history_reset_scheduler_e2e.rs",
+    "crates/bin/daemon/tests/full-ci-subjects.toml",
     "crates/bin/daemon/tests/graph_crash_recovery_e2e.rs",
     "crates/bin/daemon/tests/handoff_crash_recovery_e2e.rs",
     "crates/bin/daemon/tests/project_schedule_deploy_e2e.rs",
     "crates/daemon/ryeos-api/src/handlers/project_apply_snapshot.rs",
+    "crates/daemon/ryeos-app/src/app_state_tasks.rs",
     "crates/daemon/ryeos-app/src/dedicated_session_service.rs",
     "crates/daemon/ryeos-app/src/env_contract.rs",
     "crates/daemon/ryeos-scheduler-service/src/retirement_attempt.rs",
     "crates/daemon/ryeos-scheduler-service/src/retirement_journal.rs",
+    "crates/engine/ryeos-executor/src/execution/launch.rs",
+    "crates/engine/ryeos-executor/src/execution/spawn_detached_child.rs",
     "crates/engine/ryeos-runtime/src/callback.rs",
     "crates/engine/ryeos-runtime/src/callback_client.rs",
     "crates/kernel/lillux/src/secure_fs.rs",
@@ -638,12 +718,18 @@ paths = [
 [full_ci.process_scope]
 reason = "the process-scope native job and the process-scope e2e suites run under real isolation and a root-provisioned host"
 paths = [
+    "crates/bin/daemon/src/handoff_gates.rs",
     "crates/bin/daemon/src/reconcile.rs",
     "crates/bin/daemon/src/recovery_tests.rs",
+    "crates/bin/daemon/src/test_support/handoff_gate.rs",
     "crates/bin/daemon/src/test_support/process_scopes.rs",
+    "crates/bin/daemon/src/uds/server/scoped_child.rs",
     "crates/bin/daemon/tests/claude_code_worker_follow_e2e.rs",
+    "crates/bin/daemon/tests/full-ci-subjects.toml",
     "crates/bin/daemon/tests/handoff_crash_recovery_e2e.rs",
     "crates/bin/daemon/tests/session_secret_delivery_e2e.rs",
+    "crates/daemon/ryeos-api/src/handlers/dedicated_sessions.rs",
+    "crates/daemon/ryeos-api/src/handlers/worker_placements.rs",
     "crates/daemon/ryeos-app/src/dedicated_session_service.rs",
     "crates/daemon/ryeos-app/src/runtime_vault_service.rs",
     "crates/daemon/ryeos-app/src/state_store/worker_handoff.rs",
@@ -651,6 +737,7 @@ paths = [
     "crates/daemon/ryeos-app/src/worker_handoff.rs",
     "crates/engine/ryeos-engine/src/authority/isolation.rs",
     "crates/engine/ryeos-engine/src/authority/isolation/**",
+    "crates/engine/ryeos-external-execution/tests/guest_occurrence_owner_native.rs",
     "crates/engine/ryeos-isolation-protocol/**",
     "crates/engine/ryeos-node-runtime/src/node_policy/sections/isolation.rs",
     "crates/engine/ryeos-runtime/src/scoped_relay_handoff.rs",
@@ -658,5 +745,7 @@ paths = [
     "crates/kernel/lillux/src/process_control.rs",
     "crates/kernel/lillux/src/process_control/**",
     "crates/kernel/lillux/src/root_enclosure.rs",
+    "crates/kernel/lillux/tests/private_source_owner.rs",
+    "crates/kernel/lillux/tests/root_overlay_native.rs",
     "crates/tools/lillux-isolation-adapter/**",
 ]

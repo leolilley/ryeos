@@ -445,11 +445,20 @@ impl DispatchObservation {
 pub struct FanoutReceiptSummary {
     pub statuses: Vec<FanoutItemStatus>,
     pub failed: usize,
+    /// Failed items that never launched because the cohort's shared spend
+    /// budget was exhausted (failure code `budget_exhausted`). Counted inside
+    /// `failed` as well; omitted when zero.
+    #[serde(default, skip_serializing_if = "is_zero_count")]
+    pub budget_exhausted: usize,
     pub expected: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub results: Option<Vec<Value>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dispatches: Vec<ryeos_runtime::callback_contract::RuntimeDispatchEvidence>,
+}
+
+fn is_zero_count(count: &usize) -> bool {
+    *count == 0
 }
 
 #[cfg(test)]
