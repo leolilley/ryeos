@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-03T16:53:17Z:08a788ede3122e25158e88b8e3b76db468ccc02b7661a3633db238e089a09938:WD+evcVh75tBmxZ7JtW97rpjwgfxw6iPkHSFtFjSKOMrnk2T44op6JnsYR7NHlaoL8sAlJ+Um97Zf6Pxgmq5Ag==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T18:01:35Z:771ebfc3a4b0e9008a827eb6e10ebf1f3c9fa6e1c1b8cae3d43958f4bb0cc985:bOzxa2XTP5iEWM+aiL8Gxa/dFe20yGwbgD6tHe/YntDXKimOgdZw2qC0RM3ifpPAbwQw6TqF0I1JcJKS6XSLBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI helper in the development bundle; lib/ is excluded from
 # Tool resolution, so this is signed source, not an admitted Tool. It grants no
 # RyeOS authority.
@@ -395,9 +395,11 @@ timeout 120 "${ryeos_cmd[@]}" node doctor --app-root "$app_root" >"$work/doctor.
 }
 if [[ "$mode" == hosted ]]; then
     # The hosted floor's enclosure names, as the node itself reports them.
+    # Each must be proven, not merely named (doctor names an unproven one on a
+    # "cannot prove" line).
     for needed in limits:enclosure recovery:enclosure_trusted_init termination:enclosure_trusted_init; do
-        line="$(grep -m1 -F -- "$needed" "$work/doctor.log" || true)"
-        [[ -n "$line" ]] || fail "node doctor does not report $needed"
+        line="$(grep -m1 -E -- "^[[:space:]]*proves ${needed} " "$work/doctor.log" || true)"
+        [[ -n "$line" ]] || fail "node doctor does not prove $needed: $(grep -m1 -F -- "$needed" "$work/doctor.log" || echo 'not mentioned')"
         printf 'node-up: doctor: %s\n' "$line" >&2
     done
 fi

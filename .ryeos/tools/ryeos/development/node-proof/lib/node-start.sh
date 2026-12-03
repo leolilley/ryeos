@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-03T16:07:30Z:9f9422e5e48c41b4b55b0b262ff620d61194b84622e9803ec235a4630b52a1e4:YX4aS+95bz5u/Jt/lGvfTI2IOiNWiH/BolTeWf1Z2d5WVnpbN/JAis8GuisjxbA4qC5PNW1GM1Fx8sXQcvtfDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T18:01:35Z:d9f153417e1139ca4930279795509b3369ae9fd7a8b804c6288350359cf5457f:xLwlVnNQgR0Gt4HIkD1lV2sHV2ytee6fuT33yTsXnoKSx3Wk8t6dRW/1OBtZBM8vVzJcHwLgNxGC8nCAM5rcDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI helper in the development bundle; lib/ is excluded from
 # Tool resolution, so this is signed source, not an admitted Tool. It grants no
 # RyeOS authority.
@@ -46,13 +46,17 @@ if [[ "$mode" == hosted ]]; then
     pid_file="$work/enclosure.pid"
     rm -f -- "$pid_file"
     # The shell joins the node's cgroup, records its pid, then becomes the
-    # wrapper; --kill-child ends the enclosure if the wrapper dies.
+    # wrapper; --kill-child ends the enclosure if the wrapper dies. Inside, as
+    # in a container, cgroup2 is mounted at /sys/fs/cgroup from the enclosure's
+    # own cgroup namespace, so the node sees its cgroup's memory.max and
+    # pids.max as enclosing limits; that shell then becomes tini, pid 1.
     sudo -n env -i "PATH=$NODE_PATH" "HOME=$node_home" sh -c '
         umask 022
         echo $$ > "$1/cgroup.procs"
         echo $$ > "$2"
         exec unshare --user --map-users=0:0:65536 --map-groups=0:0:65536 \
-            --pid --fork --kill-child --cgroup --mount-proc "$3" -- "$4" --app-root "$5"
+            --pid --fork --kill-child --cgroup --mount-proc \
+            sh -c "mount -t cgroup2 cgroup2 /sys/fs/cgroup && exec \"\$0\" -- \"\$@\"" "$3" "$4" --app-root "$5"
     ' sh "$cgroup" "$pid_file" "$tini_bin" "$ryeosd_bin" "$app_root" >>"$work/node.log" 2>&1 &
     for _ in $(seq 50); do [[ -s "$pid_file" ]] && break; sleep 0.2; done
     [[ -s "$pid_file" ]] || { printf 'node-start: the enclosure of %s did not start\n' "$name" >&2; tail -n 40 "$work/node.log" >&2 || true; exit 1; }
