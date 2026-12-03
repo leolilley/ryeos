@@ -31,6 +31,17 @@ on:
         required: true
         default: false
         type: boolean
+      host_service_setup:
+        description: "Run node host setup, a standard node start, doctor and host retire on ubuntu-24.04 and ubuntu-26.04"
+        required: true
+        default: false
+        type: boolean
+      host_service_plant:
+        description: "For host_service_setup: plant a wrongly owned log directory first (setup must then refuse it, typed)"
+        required: false
+        default: "none"
+        type: choice
+        options: ["none", "wrong-log-owner"]
       browser_smoke:
         description: "Run the installed browser client smoke in headless Chromium (expensive)"
         required: true
@@ -174,6 +185,8 @@ jobs:
       # crates/bin/daemon/tests/e2e-coverage.toml; ERROR fails the e2e archive job.
       e2e_tests: ${{ steps.classify.outputs.e2e_tests || 'ERROR' }}
       e2e_shards: ${{ steps.classify.outputs.e2e_shards || '[1]' }}
+      e2e_binaries: ${{ steps.classify.outputs.e2e_binaries || 'ERROR' }}
+      e2e_filter: ${{ steps.classify.outputs.e2e_filter || 'ERROR' }}
       # `true` or `false` per full-CI-only suite, from [full_ci.<suite>] in the same map: a gate
       # runs the process-scope jobs or the crash qualification chain only when the branch
       # changes a path the suite declares. Unset or ERROR (a fault) runs the suite; only
@@ -210,7 +223,7 @@ jobs:
             echo "### Gate: full (classifier failed)" | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          grep -E '^(mode|bundles_changed|test_packages|e2e_tests|e2e_shards|process_scope_suites|process_scope|crash)=' "$RUNNER_TEMP/classification" >> "$GITHUB_OUTPUT"
+          grep -E '^(mode|bundles_changed|test_packages|e2e_tests|e2e_shards|e2e_binaries|e2e_filter|process_scope_suites|process_scope|crash)=' "$RUNNER_TEMP/classification" >> "$GITHUB_OUTPUT"
           # A changed package no coverage-map entry names runs no daemon e2e test; say so.
           sed -n 's/^e2e_uncovered=//p' "$RUNNER_TEMP/classification" | jq -r '.[]?' | while IFS= read -r package; do
             echo "::warning title=No daemon e2e coverage::$package changed, but no entry in crates/bin/daemon/tests/e2e-coverage.toml covers it, so no daemon e2e test runs for it."
@@ -264,6 +277,11 @@ jobs:
           python3 -I -B ./.ryeos/tools/ryeos/development/runner-host/lib/sccache-scope.py self-test
           python3 -I -B ./.ryeos/tools/ryeos/development/runner-host/lib/sccache-scope.py check
           ./.ryeos/tools/ryeos/development/runner-host/lib/test-sccache-or-plain.sh
+
+      - name: The node-proof workflow stays dispatch-only, read-only and logs-only
+        run: |
+          python3 -I -B ./.ryeos/tools/ryeos/development/repository-validation/lib/test-node-proof-workflow-check.py
+          python3 -I -B ./.ryeos/tools/ryeos/development/repository-validation/lib/node-proof-workflow-check.py check
 
       - name: Check signed files match their signed content hash
         # Mirrors lillux::signature::content_hash_after_signature
@@ -1875,12 +1893,15 @@ jobs:
       # Same features and profile as the workspace archive. Every workspace binary is built
       # first so the archive's companion carries the CLI and the sibling binaries the tests
       # run from beside ryeosd.
+      # A test in a family binary builds the whole family; the shards run only the
+      # selected tests through the classifier's filterset.
       - name: Build the selected daemon e2e binaries
         env:
-          E2E_TESTS: ${{ needs.classify.outputs.e2e_tests }}
+          E2E_BINARIES: ${{ needs.classify.outputs.e2e_binaries }}
         run: |
           set -euo pipefail
-          mapfile -t selected < <(printf '%s\n' "$E2E_TESTS" | jq -r '.[] | "--test", .')
+          [[ "$E2E_BINARIES" != ERROR ]] || { echo "::error::the classifier could not select the e2e binaries"; exit 1; }
+          mapfile -t selected < <(printf '%s\n' "$E2E_BINARIES" | jq -r '.[] | "--test", .')
           mkdir -p "$RUNNER_TEMP/e2e-archive"
           ./scripts/gate.sh --nextest-archive "$RUNNER_TEMP/e2e-archive/e2e.tar.zst" \
             --with-workspace-bins -p ryeosd "${selected[@]}"
@@ -1991,9 +2012,13 @@ jobs:
           # Each daemon a test starts writes its stderr here, so a failed shard can
           # upload the files the test's own failure message only quotes a tail of.
           RYEOSD_TEST_STDERR_DIR: ${{ runner.temp }}/daemon-stderr
+          # Only the selected tests: a family binary also holds tests the branch cannot reach.
+          E2E_FILTER: ${{ needs.classify.outputs.e2e_filter }}
         run: >-
+          [[ "$E2E_FILTER" != ERROR && -n "$E2E_FILTER" ]] || { echo "::error::no e2e filterset from the classifier"; exit 1; };
           ./scripts/gate.sh
           --nextest-run-archive "$RUNNER_TEMP/e2e-archive/e2e.tar.zst"
+          -E "$E2E_FILTER"
           --partition "hash:${{ matrix.shard }}/$SHARDS"
           --no-tests=pass
 
@@ -2563,8 +2588,9 @@ jobs:
 
       - name: Group 3 - delegated cgroup
         run: |
-          sudo -n -E env "PATH=$PATH" "HOME=$HOME" "$RUNNER_TEMP/in-delegation" "$RUNNER_TEMP/run-ignored" 3 \
+          sudo -n -E env "PATH=$PATH" "HOME=$HOME" "$RUNNER_TEMP/in-delegation" "$RUNNER_TEMP/run-ignored" 4 \
             process_control::cgroup::tests::native_scope_resource_limits_install_and_read_back \
+            process_control::scope::tests::scope_native_probe_without_a_pids_controller_refuses_limits_naming_pids_max \
             process_control::cgroup::tests::cgroup_native_freeze_covers_detached_nested_writers_and_recovery \
             process_control::scope::tests::scope_native_held_launch_cleanup_and_failed_launch_retain_exact_evidence
 
@@ -2733,7 +2759,7 @@ jobs:
       # The enclosure's pid 1 is tini, the init the shipped image runs.
       - name: Install the enclosure init
         run: |
-          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-install.sh tini
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-install.sh --runtime-only tini
           test -x /usr/bin/tini
 
       - name: Probe the cgroup host
@@ -2981,7 +3007,7 @@ jobs:
         # pid 1 of their own user, pid, mount and cgroup namespace (the
         # enclosure placement, the shipped image's shape).
         run: |
-          "$RUNNER_TEMP/run-suite" claude_code_worker_follow_e2e 6 0
+          "$RUNNER_TEMP/run-suite" claude_code_worker_follow_e2e 12 0
 
       - name: No suite skips on its own
         run: |
@@ -3175,6 +3201,111 @@ jobs:
           RYEOS_SMOKE_BUNDLE_SOURCE: ${{ env.RYEOS_SMOKE_PREFIX }}/share/ryeos
         run: |
           PATH="$RYEOS_SMOKE_PREFIX/bin:$PATH" ./tests/e2e/installed-resume/smoke.sh
+
+  host-service-setup:
+    name: Host service setup and retire (${{ matrix.os }})
+    needs: [reuse]
+    # A host-service node provisions and retires on stock Ubuntu: the runit
+    # logger needs no external directory tool (Rust coreutils' multi-call
+    # `install` on 26.04), and retire admits Ubuntu's root:syslog 0775
+    # /var/log. With host_service_plant=wrong-log-owner, setup must refuse
+    # the planted directory with host_service_log_directory_refused.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-26.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name == 'workflow_dispatch' && inputs.host_service_setup) }}
+    env:
+      RYEOS_SMOKE_PREFIX: /ryeos-ci
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Install system dependencies
+        run: |
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
+          sudo -n apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@fa04a1451ff1842e2626ccb99004d0195b455a88 # master, pinned
+        with:
+          toolchain: 1.95.0
+
+      - name: Set up sccache (plain rustc if it is down)
+        uses: ./.github/actions/sccache-or-plain
+        with:
+          off: ${{ vars.SCCACHE_OFF == 'true' }}
+
+      - name: Cache cargo artifacts
+        uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+
+      - name: Build and install standard distribution
+        run: |
+          mkdir -p "$RUNNER_TEMP/ryeos-node"
+          CARGO="$CARGO_HOME/bin/cargo" sudo -n --preserve-env=CARGO ./scripts/pkg/install-local-direct.sh \
+            --prefix "$RYEOS_SMOKE_PREFIX" --app-root "$RUNNER_TEMP/ryeos-node" \
+            --populate --all --bundle-set standard --no-init --no-daemon-restart
+
+      - name: Prepare the runner
+        run: ./scripts/ci/prepare-runner.sh --host-service
+
+      - name: Show the log parent
+        run: stat -c '%n %U:%G %a' /var/log
+
+      - name: Plant a wrongly owned log directory
+        if: ${{ inputs.host_service_plant == 'wrong-log-owner' }}
+        run: |
+          sudo -n mkdir -p /var/log/lillux-host-service
+          sudo -n chown nobody:nogroup /var/log/lillux-host-service
+          stat -c '%n %U:%G %a' /var/log/lillux-host-service
+
+      - name: Set up, start, check and retire a host service
+        env:
+          PLANT: ${{ inputs.host_service_plant }}
+          TRUST_FILE: ${{ env.RYEOS_SMOKE_PREFIX }}/share/ryeos/.ryeos/PUBLISHER_TRUST.toml
+          SOURCE: ${{ env.RYEOS_SMOKE_PREFIX }}/share/ryeos
+        run: |
+          set -euo pipefail
+          export PATH="$RYEOS_SMOKE_PREFIX/bin:$PATH"
+          # The standard profile needs a durable root that is not the virtual
+          # machine's root disk: the scratch volume the runner step mounts.
+          export RYEOS_APP_ROOT="$TMPDIR/ryeos-node"
+          mkdir -p "$RYEOS_APP_ROOT"
+          digest="$(sha256sum -- "$(command -v ryeos)")"
+          timeout 120 ryeos init --non-interactive --source "$SOURCE" --node-profile standard \
+            --host-class local --trust-file "$TRUST_FILE" \
+            --substrate-image-digest "sha256:${digest%% *}" --substrate-protocol 1
+          setup=(ryeos node host setup --confirm --node-memory-bytes 8589934592 --node-processes 8192)
+          if [ "$PLANT" = "wrong-log-owner" ]; then
+            if out="$(timeout 120 "${setup[@]}" 2>&1)"; then
+              echo "$out"; echo "host setup accepted a wrongly owned log directory" >&2; exit 1
+            fi
+            echo "$out"
+            # Exactly the typed refusal of the planted log root, naming it under
+            # /var/log with its owner; any other refusal, or none, fails here.
+            grep -E '^.*host_service_log_directory_refused: /var/log/lillux-host-service: owner [0-9]+:[0-9]+ mode [0-7]+;' <<<"$out"
+            stat -c '%n %U:%G %a' /var/log/lillux-host-service
+            echo "planted directory refused, typed, and left unchanged"
+            exit 0
+          fi
+          timeout 120 "${setup[@]}"
+          stat -c '%n %U:%G %a' /var/log/lillux-host-service /var/log/lillux-host-service/*
+          timeout 60 ryeos start
+          deadline=$((SECONDS + 60))
+          until timeout 5 ryeos node status --json 2>/dev/null | grep -Fq '"Running"'; do
+            (( SECONDS < deadline )) || { echo "node did not become ready" >&2; exit 1; }
+            sleep 1
+          done
+          timeout 60 ryeos node doctor
+          timeout 60 ryeos stop
+          timeout 60 ryeos node host retire --confirm
+          leftover="$(ls -A /var/log/lillux-host-service 2>/dev/null || true)"
+          if [ -n "$leftover" ]; then
+            echo "retire left service log directories: $leftover" >&2; exit 1
+          fi
+          echo "host setup, start, doctor and retire succeeded on ${{ matrix.os }}"
 
   browser-smoke:
     name: Installed browser client smoke

@@ -955,20 +955,40 @@ fn add_scope_capabilities(
             &refusal,
         );
     }
-    if qualified.contains(&lillux::ProcessScopeCapability::Termination) {
-        view.provide(
+    add_scope_limits(
+        view,
+        &isolation.process_scope_resource_limits,
+        &host,
+        provider,
+        absent,
+    );
+}
+
+/// `limits:scope` is a capability of the provider, proven only by the probe
+/// having installed and read back its own limits; placing and killing a
+/// scope proves nothing about limiting one.
+fn add_scope_limits(
+    view: &mut HostCapabilities,
+    limits: &lillux::ScopeLimitsQualification,
+    host: &ryeos_engine::isolation::GuaranteeHost,
+    provider: &str,
+    absent: Option<String>,
+) {
+    if let Some(reason) = absent {
+        view.refuse(SCOPE_LIMITS, reason);
+        return;
+    }
+    match limits {
+        lillux::ScopeLimitsQualification::Qualified => view.provide(
             SCOPE_LIMITS,
             host.mechanism_source(),
             provider,
-            "each job scope carries its own memory.max, memory.swap.max of 0 and pids.max",
-        );
-    } else {
-        view.refuse(
-            SCOPE_LIMITS,
-            absent.unwrap_or_else(|| {
-                "the delegated cgroup provider has not qualified per-scope control".to_owned()
-            }),
-        );
+            "the node can place a job in a scope with its own memory.max, memory.swap.max of 0 \
+             and pids.max (installed and read back by the disposable probe scope)",
+        ),
+        lillux::ScopeLimitsQualification::Refused { reason } => {
+            view.refuse(SCOPE_LIMITS, reason.clone());
+        }
     }
 }
 
@@ -1964,6 +1984,73 @@ mod tests {
             &under_tini,
         );
         assert!(beside.admitted, "{beside:?}");
+    }
+
+    fn delegated_host() -> ryeos_engine::isolation::GuaranteeHost {
+        ryeos_engine::isolation::GuaranteeHost {
+            gvisor: false,
+            scope_provider: "host_service".to_owned(),
+            scope_absent: None,
+        }
+    }
+
+    #[test]
+    fn limits_scope_is_provided_only_when_the_probe_installed_limits() {
+        let mut view = view(&["time"], &[]);
+        add_scope_limits(
+            &mut view,
+            &lillux::ScopeLimitsQualification::Qualified,
+            &delegated_host(),
+            "host_service",
+            None,
+        );
+        let proof = &view.provided[SCOPE_LIMITS];
+        assert_eq!(proof.provider, "host_service");
+        assert!(
+            proof
+                .basis
+                .contains("can place a job in a scope with its own memory.max"),
+            "{}",
+            proof.basis
+        );
+        assert!(match_floor(&floor(&[SCOPE_LIMITS, "time"]), &view).admitted);
+    }
+
+    #[test]
+    fn termination_without_installed_limits_does_not_provide_limits_scope() {
+        // The probe placed and killed its scope (termination and recovery
+        // qualified) but could not limit it: limits:scope stays refused,
+        // naming the control that failed, and a floor that lists it is unmet.
+        let mut view = view(&["termination:scope", "recovery:scope", "time"], &[]);
+        let reason = "the probe scope could not install its own memory.max, memory.swap.max of 0 \
+                      and pids.max: open memory.swap.max: No such file or directory";
+        add_scope_limits(
+            &mut view,
+            &lillux::ScopeLimitsQualification::Refused {
+                reason: reason.to_owned(),
+            },
+            &delegated_host(),
+            "host_service",
+            None,
+        );
+        assert!(!view.provided.contains_key(SCOPE_LIMITS));
+        assert!(view.missing[SCOPE_LIMITS].contains("memory.swap.max"));
+        let refused = match_floor(&floor(&[SCOPE_LIMITS, "termination:scope", "time"]), &view);
+        assert!(!refused.admitted, "{refused:?}");
+    }
+
+    #[test]
+    fn limits_scope_without_a_delegated_provider_is_refused_with_that_reason() {
+        let mut view = view(&["time"], &[]);
+        add_scope_limits(
+            &mut view,
+            &lillux::ScopeLimitsQualification::Qualified,
+            &delegated_host(),
+            "",
+            Some("node policy configures no process scopes, so no per-job cgroup is opened".into()),
+        );
+        assert!(!view.provided.contains_key(SCOPE_LIMITS));
+        assert!(view.missing[SCOPE_LIMITS].contains("configures no process scopes"));
     }
 
     #[test]

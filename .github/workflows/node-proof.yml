@@ -1,0 +1,216 @@
+# Bring up one to three RyeOS nodes of host class `local` on a runner, built
+# from the dispatched ref, and run one checked-in proof script against them.
+#
+# The trust boundary is repository write access, as for ci.yml: only someone who
+# can write to this repository can dispatch this workflow or change the ref it
+# runs, and the proof script is whatever that ref contains. The proof script's
+# dev-key signature is not a boundary: the dev key is public. The workflow has
+# read-only repository permissions, references no secret, and publishes
+# nothing; its only output is the logs artifact.
+name: Node proof
+
+on:
+  workflow_dispatch:
+    inputs:
+      proof:
+        description: Name of a proof script in .ryeos/tools/ryeos/development/node-proof/proofs (without .sh)
+        required: true
+        type: string
+      bundle_set:
+        description: Bundle set the bundles are refreshed with
+        type: choice
+        options: [standard, development, core]
+        default: standard
+      nodes:
+        description: How many nodes to bring up
+        type: choice
+        options: ["1", "2", "3"]
+        default: "1"
+      profile:
+        description: Node profile each node is initialised with
+        type: string
+        default: standard
+      bind_host:
+        description: Host part of every node's bind (node-up refuses any that is not loopback)
+        type: string
+        default: 127.0.0.1
+      hold_first_bind:
+        description: Hold the first node's bind with another listener before it comes up (shows the bind refusal)
+        type: boolean
+        default: false
+      host_class:
+        description: Host class every node is initialised with (the profile must declare it, e.g. member declares only hosted)
+        type: string
+        default: local
+      build:
+        description: Cargo profile the node binaries are built with (release for proofs of a release build)
+        type: choice
+        options: [debug, release]
+        default: debug
+
+# The inputs, read in one place: every step uses these.
+env:
+  NODE_PROOF_PROOF: ${{ inputs.proof }}
+  NODE_PROOF_BUNDLE_SET: ${{ inputs.bundle_set }}
+  NODE_PROOF_COUNT: ${{ inputs.nodes }}
+  NODE_PROOF_PROFILE: ${{ inputs.profile }}
+  NODE_PROOF_BIND_HOST: ${{ inputs.bind_host }}
+  NODE_PROOF_HOLD_FIRST_BIND: ${{ inputs.hold_first_bind }}
+  NODE_PROOF_BUILD: ${{ inputs.build }}
+  NODE_PROOF_HOST_CLASS: ${{ inputs.host_class }}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: node-proof-${{ github.ref }}-${{ inputs.proof }}
+  cancel-in-progress: false
+
+jobs:
+  node-proof:
+    name: Node proof
+    # Pinned like release-rollover: ubuntu-latest's Rust coreutils `install` is
+    # a multi-call link that host setup's root-owned executable check refuses.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Validate the proof name and profile
+        env:
+          PROOF: ${{ env.NODE_PROOF_PROOF }}
+          PROFILE: ${{ env.NODE_PROOF_PROFILE }}
+        run: |
+          [[ "$PROOF" =~ ^[a-z0-9-]+$ ]] || { echo "::error::proof must match ^[a-z0-9-]+$"; exit 1; }
+          [[ "$PROFILE" =~ ^[a-z0-9-]+$ ]] || { echo "::error::profile must match ^[a-z0-9-]+$"; exit 1; }
+          [[ "$NODE_PROOF_HOST_CLASS" =~ ^[a-z0-9_]+$ ]] || { echo "::error::host_class must match ^[a-z0-9_]+$"; exit 1; }
+          [[ -f ".ryeos/tools/ryeos/development/node-proof/proofs/$PROOF.sh" ]] || {
+            echo "::error::no proof script .ryeos/tools/ryeos/development/node-proof/proofs/$PROOF.sh at this ref"
+            exit 1
+          }
+          {
+            echo "## Node proof"
+            echo "- ref: \`$GITHUB_REF\`"
+            echo "- sha: \`$GITHUB_SHA\`"
+            echo "- proof: \`$PROOF\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Install system dependencies
+        run: |
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
+          sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@fa04a1451ff1842e2626ccb99004d0195b455a88 # master, pinned
+        with:
+          toolchain: 1.95.0
+
+      - name: Prepare the runner
+        # Disk, a loop-mounted volume for the nodes' durable roots, user
+        # namespaces and runit: each node runs as a native host service.
+        run: ./.ryeos/tools/ryeos/development/release-rollover/lib/prepare-runner.sh
+
+      - name: Refresh the bundles from this ref
+        # Always a refresh from this ref: another run's bundle state is never
+        # restored.
+        uses: ./.github/actions/restore-bundle-state
+        with:
+          bundles-changed: "true"
+          github-token: ${{ github.token }}
+          bundle-set: ${{ env.NODE_PROOF_BUNDLE_SET }}
+
+      - name: Build the standard distribution's binaries
+        # One cargo invocation per package with its own unqualified features,
+        # as the release's pair stages build them: a single multi-package build
+        # with package-qualified features compiles ryeosd with none of them
+        # (scripts/pkg/composition-features.sh).
+        run: |
+          case "$NODE_PROOF_BUILD" in
+            debug) profile_args=() ;;
+            release) profile_args=(--release) ;;
+            *) echo "::error::build must be debug or release"; exit 1 ;;
+          esac
+          cargo build --locked "${profile_args[@]}" --no-default-features -p ryeosd --bin ryeosd \
+            --features model-provider-setup,scheduling
+          cargo build --locked "${profile_args[@]}" --no-default-features -p ryeos-cli --bin ryeos \
+            --features model-provider-setup,scheduling
+
+      - name: Bring the nodes up
+        env:
+          NODES: ${{ env.NODE_PROOF_COUNT }}
+          PROFILE: ${{ env.NODE_PROOF_PROFILE }}
+          BIND_HOST: ${{ env.NODE_PROOF_BIND_HOST }}
+          HOLD_FIRST_BIND: ${{ env.NODE_PROOF_HOLD_FIRST_BIND }}
+        run: |
+          # App roots live under TMPDIR, the loop volume prepare-runner.sh
+          # mounts: a node refuses an app root on the root disk.
+          root="$TMPDIR/node-proof"
+          install -d -m 0700 "$root"
+          install -d -m 0755 "$RUNNER_TEMP/node-proof-logs"
+          # A proof writes its transcript files to NODE_PROOF_LOGS; the directory
+          # is the uploaded logs artifact, so nothing else of the node leaves the job.
+          {
+            echo "NODE_PROOF_NODES=$NODES"
+            echo "NODE_PROOF_RYEOS=$PWD/target/$NODE_PROOF_BUILD/ryeos"
+            echo "NODE_PROOF_LOGS=$RUNNER_TEMP/node-proof-logs"
+          } >> "$GITHUB_ENV"
+          if [[ "$HOLD_FIRST_BIND" == true ]]; then
+            # Another listener on the first node's port before it comes up:
+            # node-up must stop with the bind refusal, not start a node.
+            python3 -c 'import socket,time; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind((__import__("sys").argv[1], 7471)); s.listen(); time.sleep(3600)' "$BIND_HOST" &
+            sleep 2
+          fi
+          for n in $(seq 1 "$NODES"); do
+            bind="$BIND_HOST:$((7470 + n))"
+            install -d -m 0700 "$root/$n"
+            line="$(./.ryeos/tools/ryeos/development/node-proof/lib/node-up.sh \
+              --name "node-$n" \
+              --bind "$bind" \
+              --profile "$PROFILE" \
+              --host-class "$NODE_PROOF_HOST_CLASS" \
+              --source "$PWD/bundles" \
+              --trust-file "$PWD/bundles/.ryeos/PUBLISHER_TRUST.toml" \
+              --ryeos "$PWD/target/$NODE_PROOF_BUILD/ryeos" \
+              --ryeosd "$PWD/target/$NODE_PROOF_BUILD/ryeosd" \
+              --work "$root/$n")"
+            read -r tag up_name up_bind up_app_root <<<"$line"
+            [[ "$tag" == NODE-UP && "$up_name" == "node-$n" && "$up_bind" == "$bind" ]] || {
+              echo "::error::node-up printed an unexpected line: $line"
+              exit 1
+            }
+            {
+              echo "NODE_PROOF_${n}_BIND=$up_bind"
+              echo "NODE_PROOF_${n}_APP_ROOT=$up_app_root"
+            } >> "$GITHUB_ENV"
+            echo "$line"
+          done
+
+      - name: Run the proof
+        env:
+          PROOF: ${{ env.NODE_PROOF_PROOF }}
+        run: |
+          set -o pipefail
+          ./.ryeos/tools/ryeos/development/node-proof/proofs/"$PROOF".sh 2>&1 \
+            | tee "$RUNNER_TEMP/node-proof-logs/proof.log"
+
+      - name: Tear the nodes down and keep their logs
+        if: always()
+        run: |
+          root="${TMPDIR:-/nonexistent}/node-proof"
+          [[ -d "$root" ]] || exit 0
+          failed=0
+          for work in "$root"/*/; do
+            ./.ryeos/tools/ryeos/development/node-proof/lib/node-down.sh \
+              --work "${work%/}" --logs "$RUNNER_TEMP/node-proof-logs" || failed=1
+          done
+          exit "$failed"
+
+      - name: Upload the logs
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: node-proof-logs
+          path: ${{ runner.temp }}/node-proof-logs
+          if-no-files-found: ignore
+          retention-days: 7

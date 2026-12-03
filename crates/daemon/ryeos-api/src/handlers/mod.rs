@@ -168,9 +168,11 @@ pub mod threads_input;
 pub mod threads_list;
 pub mod threads_receipts;
 pub mod threads_result;
+pub mod threads_run_chains;
 pub mod threads_set_facet;
 pub mod threads_tail;
 pub mod threads_timeline;
+pub mod threads_tree;
 pub mod tool_env_check;
 pub mod trace_branch;
 pub mod trace_inspect;
@@ -225,6 +227,7 @@ pub const ALL: &[ServiceDescriptor] = &[
     launch_cancel::DESCRIPTOR,
     launch_status::DESCRIPTOR,
     threads_list::DESCRIPTOR,
+    threads_tree::DESCRIPTOR,
     threads_get::DESCRIPTOR,
     threads_attestation::DESCRIPTOR,
     threads_result::DESCRIPTOR,
@@ -238,6 +241,7 @@ pub const ALL: &[ServiceDescriptor] = &[
     commands_dispatch::DESCRIPTOR,
     commands_list::DESCRIPTOR,
     threads_chain::DESCRIPTOR,
+    threads_run_chains::DESCRIPTOR,
     threads_input::DESCRIPTOR,
     accounting_summary::DESCRIPTOR,
     usage_summary::DESCRIPTOR,
@@ -362,6 +366,7 @@ pub const ALL: &[ServiceDescriptor] = &[
     bundle_release::CATALOG_REQUEST_PUBLICATION,
     bundle_release::CATALOG_REMOTE_PUBLISH,
     bundle_release::SUBMIT,
+    bundle_release::BOOTSTRAP,
     bundle_release::STATUS,
     bundle_smoke::DESCRIPTOR,
     bundle_verify::DESCRIPTOR,
