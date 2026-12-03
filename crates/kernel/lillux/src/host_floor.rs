@@ -135,10 +135,12 @@ impl InitSystem {
 /// Observe the init system from the directories each one keeps while it runs.
 pub fn init_system() -> InitSystem {
     let present = |path: &str| std::path::Path::new(path).is_dir();
-    if present("/run/systemd/system") {
-        InitSystem::Systemd
-    } else if present("/etc/runit/sv") || present("/run/runit") {
+    // runit can supervise services beside systemd, so its own directories
+    // decide first.
+    if present("/etc/runit/sv") || present("/run/runit") {
         InitSystem::Runit
+    } else if present("/run/systemd/system") {
+        InitSystem::Systemd
     } else {
         InitSystem::None
     }

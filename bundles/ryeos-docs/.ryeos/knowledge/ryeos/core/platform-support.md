@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-03T17:37:08Z:f67bcaa3774aecb322dee0c444a1835ca42a62ba364c860a51e17773186d9078:EmArioee1z7RD39lfFCe4DRoNDBnU3X2A8VHGZJAXe5vXaNYFxiOOkhwgHjYFCyUfRlzN57qgaZY/CbSzuYLCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-03T17:37:53Z:8655b80f1e53d10bfb3f952345d69f14638b5db05e46f00d98c0929d1f53f226:U33PiVgwc7qdFzdxSTxkq3CuivFp2WO5ppkghlnXVCs4YC6uT63Eoyod4mtgvk6npmDgQyk/OPcQaV6EyFv2Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [platform, linux, containers, compatibility, portability, support]
@@ -36,11 +36,8 @@ and the release installer checks it before it fetches anything. A host whose
 glibc is older than the binaries need is stopped by the dynamic loader before
 `ryeos` runs, which is why the installer checks first.
 
-The init system is reported as found (runit, systemd or none). A host class
-whose jobs need process scopes runs under a host service, and only runit has
-an adapter for one today: on a systemd host such a class is refused with
-`host_service_init_unsupported`. Classes without process scopes run on any
-init system.
+The init system is reported as found (runit, systemd or none) in the
+`host_floor` doctor row. Only runit has a host-service adapter today.
 
 The supported Linux node requires kernel 6.9 or newer, including
 `PIDFD_SIGNAL_PROCESS_GROUP` (Linux 6.9) and `SO_PEERPIDFD` (Linux 6.5). Node

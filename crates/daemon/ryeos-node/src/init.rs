@@ -924,7 +924,6 @@ fn run_init_under_lock_on_storage(
         let profile = load_trusted_init_node_profile(&opts.source_dir, name, &bootstrap_trust)?;
         let profile = select_profile_host_class(name, &profile, opts.host_class.as_deref())?;
         require_profile_storage(name, &profile, &opts.app_root, observe_storage)?;
-        require_host_service_adapter(name, &profile, lillux::host_floor::init_system())?;
     }
 
     // ── 4. User key ──
@@ -2639,6 +2638,34 @@ fn enforced_admission_refusal(
 
 /// Refuse, before any key or identity exists, when `profile`'s capability
 /// floor requires durable app-root storage and `app_root` is not on it.
+/// Whether the selected host class can have the host service it needs on a
+/// host with this init system, judged from the options alone, before anything
+/// is written.
+pub fn preflight_host_service_adapter(
+    opts: &InitOptions,
+    init: lillux::host_floor::InitSystem,
+) -> Result<()> {
+    let Some(name) = opts.node_profile.as_deref() else {
+        return Ok(());
+    };
+    require_source_dir(opts)?;
+    let mut publisher_pins = vec![(
+        decode_official_publisher_pubkey()?,
+        "ryeos-official".to_owned(),
+    )];
+    for trust_file in &opts.trust_files {
+        publisher_pins.push(
+            read_trust_file(trust_file)
+                .with_context(|| format!("read trust file {}", trust_file.display()))?,
+        );
+    }
+    let existing_registry = load_existing_registry(&opts.app_root)?;
+    let trust = bootstrap_trust_store(existing_registry.as_ref(), &publisher_pins)?;
+    let profile = load_trusted_init_node_profile(&opts.source_dir, name, &trust)?;
+    let profile = select_profile_host_class(name, &profile, opts.host_class.as_deref())?;
+    require_host_service_adapter(name, &profile, init)
+}
+
 /// A host class whose jobs need process scopes runs under a host service;
 /// where this host's init system has no adapter for one, refuse before
 /// anything is written. A class without scopes needs no host service.
