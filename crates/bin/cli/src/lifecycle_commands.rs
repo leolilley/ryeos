@@ -5661,15 +5661,38 @@ fn host_services_check(
                 .map(|problem| serde_json::json!({ "name": service.name, "problem": problem }))
         })
         .collect();
-    if orphaned.is_empty() {
+    let log_problems: Vec<_> = services
+        .iter()
+        .filter(|service| service.app_root.is_some())
+        .filter_map(|service| {
+            service.log_problem.as_ref().map(
+                |problem| serde_json::json!({ "name": service.name, "log_directory": problem }),
+            )
+        })
+        .collect();
+    if orphaned.is_empty() && !log_problems.is_empty() {
         return check(
             "host_services",
-            OK,
+            WARN,
             serde_json::json!({
                 "services": services.len(),
+                "log_directories": log_problems,
                 "unrecognized": unrecognized,
+                "note": "a host service's log directory is absent or not exactly as host setup creates it, so its logger cannot start",
+                "fix": "with the node stopped, follow each problem's remedy, then run: ryeos node host setup --confirm",
             }),
         );
+    }
+    if orphaned.is_empty() {
+        let mut detail = serde_json::json!({
+            "services": services.len(),
+            "unrecognized": unrecognized,
+        });
+        // Informational only: setup's receipt stated this once.
+        if let Ok(Some(lillux::LogRootAdmission::Found)) = lillux::host_log_root_admission() {
+            detail["log_root"] = "admitted as found at setup (not created by Lillux)".into();
+        }
+        return check("host_services", OK, detail);
     }
     check(
         "host_services",
@@ -5677,6 +5700,7 @@ fn host_services_check(
         serde_json::json!({
             "services": services.len(),
             "orphaned": orphaned,
+            "log_directories": log_problems,
             "unrecognized": unrecognized,
             "note": "these host services belong to nodes whose app root no longer exists",
             "fix": "run: ryeos node host retire --orphaned --confirm",
@@ -8003,7 +8027,28 @@ mod tests {
             name,
             launch: Ok(launch),
             activated: true,
+            log_directory: Ok(()),
         })
+    }
+
+    #[test]
+    fn doctor_host_services_warns_on_a_missing_or_wrong_log_directory() {
+        use ryeos_core_tools::actions::doctor::WARN;
+        let directory = tempfile::tempdir().unwrap();
+        let mut service = host_service_for(directory.path());
+        service.log_problem = Some(
+            "host_service_log_directory_refused: /var/log/lillux-host-service/ryeos-x: owner 0:0 mode 0755; ..."
+                .into(),
+        );
+        let row = host_services_check(Ok(Some(vec![service])));
+        assert_eq!(row.status, WARN);
+        assert_eq!(row.detail["log_directories"].as_array().unwrap().len(), 1);
+        assert!(
+            row.detail["log_directories"][0]["log_directory"]
+                .as_str()
+                .unwrap()
+                .contains("host_service_log_directory_refused")
+        );
     }
 
     #[test]

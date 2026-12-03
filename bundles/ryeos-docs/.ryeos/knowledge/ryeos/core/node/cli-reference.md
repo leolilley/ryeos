@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-02T06:00:11Z:5a521c3c5698a5ec4e5f8739c94eddf7767fb67affe8b1f7e5f976729077fda2:d8n8/dY5PbOXZ9PPB7ImO9GQr87/DpRoTqkVkiWmw2cvc2O0LBYHhsVkH01kbHOc0s4oB+BmggkvYEOOGnyKBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-02T11:59:55Z:6abf4aeb33568084af302a055c5552255a63270320c32e68d80bbf1bdbce463f:zKWiafq0NFNXcBgL/guuPu0ZjSqXACBO4Mcyb+TetIIKgbUMp66FXHquCc5pS0ZEVTz6rCLSfdDNPJFHIkwhDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [reference, cli, verbs, aliases, lifecycle]
@@ -174,6 +174,24 @@ root-owned `ryeosd` beside `ryeos` with the arguments setup passes:
 `host-provision --app-root <root> --controller-account-json <json>
 --node-resources-json <json>`.
 
+Setup also creates the service's log directories itself: the log root
+`/var/log/lillux-host-service` (root, mode 0755) and the service's own
+directory under it (the node's account and group, mode 0750). It works through
+descriptors only, with no external directory tool, so it behaves the same where
+`/usr/bin/install` is a multi-call link (Ubuntu 26.04). `/var/log` must be a
+directory owned by root and not writable by others; a group-writable one, as
+Ubuntu and Debian ship (root:syslog 0775), is accepted. An existing log
+directory is used only if it already has exactly that owner and mode. Anything
+else is refused with `host_service_log_directory_refused`, naming the path,
+what was found and the remedy. Setup never changes an existing directory's
+owner or mode. `ryeos node doctor` reports a missing or wrong log directory in
+its `host_services` row.
+
+A host set up by an earlier release records the previous runit integration
+version. `ryeos start` and `ryeos node host setup` refuse that association. With
+the node stopped, run `ryeos node host retire --confirm`, then
+`ryeos node host setup --confirm`.
+
 Setup intentionally leaves the native service inert across host boot. Running
 the node remains an explicit `ryeos start` decision, rather than an implicit
 host reboot side effect.
@@ -213,8 +231,10 @@ retires only those still missing. A service whose app root exists is never
 touched by the sweep. `ryeos node doctor` reports such services in its
 `host_services` row.
 
-Retirement needs root and a live service manager, so it has no automated
-end-to-end test. A manual check on a runit host: set up a throwaway node with
+Retirement needs root and a live service manager. CI's dispatch-only
+`host_service_setup` job runs setup, a standard node start, doctor and retire
+on ubuntu-24.04 and ubuntu-26.04 runners. A manual check on a runit host: set
+up a throwaway node with
 `ryeos node host setup --confirm --app-root <dir>`, confirm
 `/etc/runit/runsvdir/default/ryeos-<digest>` exists, run
 `ryeos node host retire --confirm --app-root <dir>`, and confirm the link, the
