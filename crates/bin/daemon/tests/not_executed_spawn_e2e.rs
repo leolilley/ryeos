@@ -26,6 +26,7 @@ use ryeos_app::execution_policy::{ExecutionPolicy, ExecutionResponse};
 use serde_json::{Value, json};
 
 const MISSING_INTERPRETER: &str = "tool:x62/missing-interpreter";
+const DETACHED_LAUNCH_ID: &str = "L-62626262626262626262626262626262";
 const FORGES_THE_STATEMENT: &str = "tool:x62/forges-the-statement";
 
 fn write_signed(path: &Path, content: &str, fixture: &FastFixture) {
@@ -195,14 +196,23 @@ async fn a_target_never_executed_is_engine_error_spawn_with_its_reason_only_for_
     );
 
     // Detached: the thread settles the same way and keeps its record.
-    let (status, accepted) = execute(
-        &mut h,
-        project.path(),
-        MISSING_INTERPRETER,
-        ExecutionResponse::Accepted,
-    )
-    .await;
-    assert!(status.is_success(), "{status} {accepted}");
+    // An accepted response is the launch route's, not `/execute`'s.
+    let (status, accepted) = h
+        .post_json(
+            "/execute/launch",
+            json!({
+                "item_ref": MISSING_INTERPRETER,
+                "launch_id": DETACHED_LAUNCH_ID,
+                "ref_bindings": {},
+                "project_path": project.path(),
+                "parameters": {},
+                "execution_policy": ExecutionPolicy::local_live(ExecutionResponse::Accepted),
+            }),
+        )
+        .await
+        .expect("post /execute/launch");
+    assert_eq!(status, reqwest::StatusCode::ACCEPTED, "{accepted}");
+    assert_no_node_text(&accepted);
     let detached = thread_id(&accepted);
     assert!(
         h.wait_for_thread_terminal_event(&detached, Duration::from_secs(60))
