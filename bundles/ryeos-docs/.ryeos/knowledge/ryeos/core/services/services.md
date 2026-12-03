@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-03T23:17:57Z:d13a2bf44d61357f62a69d2ab2af8d48acb421a5487370dd5dfae18d2e383e3d:DtQhM4CRLf3XZduXipWdlDlT/BPm9QbvZYz54Lr4Te+UssnBtiBG8iaTjT1Xktt9TR3i+cynLAfAVUNispkPDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-03T23:28:43Z:222110e85288ce37ab564799af596f201defab0066f014746b486faeb6e96ded:m0Ykd4l82sCOAut4pLtGhFkkj/YVpdYD/0Dgi1Ex+XMRmP5ASYq1N5Ua2NWKdRevsyP7BgQpUZtsWOyattQICw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 category: ryeos/core
@@ -63,9 +63,10 @@ head, is submitted by a key active in the pinned record, and keeps the active
 keys within the class's `enrolled_keys`. It never pins a principal the node
 does not pin. A retire or revoke in the extension ends that key's grants in the
 same step, and a session bound to the key ends at its next request. Stated
-limit: two keys protect against a key that is lost or destroyed, not against a
-thief who acts first, because whoever holds an active key can revoke the
-others. `ryeos doctor` lists the events pinned this way since an operator last
+limit: whoever holds any active key of a record can revoke its other keys. Two
+keys protect against a key that is lost or destroyed, not against a thief who
+acts first. A pinned extension takes effect at once on the running node, with no
+restart, for the keys it adds and the keys it revokes. `ryeos doctor` lists the events pinned this way since an operator last
 pinned the record, revokes first, each with the key that submitted it.
 
 `external-execution/provider-inventory` lists, read only, what the provider

@@ -28,6 +28,8 @@
 //! key.
 
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, RwLock};
 
 use ryeos_state::principal_id::PrincipalId;
 use serde::{Deserialize, Serialize};
@@ -36,6 +38,66 @@ use super::key_link::KeyLinkEntry;
 use super::principal_pin::PrincipalPinEntry;
 use super::principal_record::PrincipalKeyState;
 use super::registry::{SignerRecord, SignerRole, SignerStatus, TrustEvent, TrustEventKind};
+
+/// The principal records a node pins, held so a pin written on a live node
+/// takes effect at once for every store that shares the holder.
+///
+/// Clones share one holder. [`Self::current_pins`] is the one accessor: it
+/// returns the whole current set as one immutable snapshot, so a decision that
+/// takes one snapshot sees the old set or the new set whole, never a mix, and
+/// nothing may keep the snapshot past the decision. [`Self::swap`] replaces the
+/// set; the node's own pin writers call it, under their pin lock, after the pin
+/// is written.
+#[derive(Debug, Clone, Default)]
+pub struct PrincipalPinView {
+    slot: Arc<RwLock<Arc<Vec<PrincipalPinEntry>>>>,
+}
+
+impl PrincipalPinView {
+    /// A holder of its own, holding `pins`.
+    pub fn new(pins: Vec<PrincipalPinEntry>) -> Self {
+        Self {
+            slot: Arc::new(RwLock::new(Arc::new(pins))),
+        }
+    }
+
+    /// The holder every store loaded from `app_root` shares, so one swap
+    /// reaches the engine's stores, the executor's copies and every reader of
+    /// this node's trust.
+    pub fn shared_for(app_root: &Path) -> Self {
+        static SHARED: Mutex<BTreeMap<PathBuf, PrincipalPinView>> = Mutex::new(BTreeMap::new());
+        let mut shared = SHARED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        shared.entry(app_root.to_path_buf()).or_default().clone()
+    }
+
+    /// The one accessor: the current pins as one snapshot.
+    pub fn current_pins(&self) -> Arc<Vec<PrincipalPinEntry>> {
+        let slot = self
+            .slot
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        Arc::clone(&slot)
+    }
+
+    /// Replace the pins. Readers already holding a snapshot keep it.
+    pub fn swap(&self, pins: Vec<PrincipalPinEntry>) {
+        let mut slot = self
+            .slot
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *slot = Arc::new(pins);
+    }
+}
+
+impl PartialEq for PrincipalPinView {
+    fn eq(&self, other: &Self) -> bool {
+        *self.current_pins() == *other.current_pins()
+    }
+}
+
+impl Eq for PrincipalPinView {}
 
 /// One key in the succession graph.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,7 +120,7 @@ pub struct SuccessionGraph {
     /// owner source read after succession ([`Self::with_links`]).
     links: BTreeMap<String, Vec<KeyLinkEntry>>,
     /// Principal records the node pinned ([`Self::with_principal_records`]).
-    pinned: Vec<PrincipalPinEntry>,
+    pinned: PrincipalPinView,
 }
 
 /// How a key's owner was resolved. Callers match on it to decide what the
@@ -205,7 +267,7 @@ impl SuccessionGraph {
             nodes,
             successors,
             links: BTreeMap::new(),
-            pinned: Vec::new(),
+            pinned: PrincipalPinView::default(),
         }
     }
 
@@ -224,13 +286,26 @@ impl SuccessionGraph {
     /// the keys that speak for its principal and their states; how it combines
     /// with lineage and links is decided in [`Self::ownership_of_at`].
     pub fn with_principal_records(mut self, pins: Vec<PrincipalPinEntry>) -> Self {
-        self.pinned = pins;
+        self.pinned = PrincipalPinView::new(pins);
         self
     }
 
-    /// The pinned principal records, for doctor.
-    pub fn principal_records(&self) -> &[PrincipalPinEntry] {
-        &self.pinned
+    /// This graph reading the pins `view` holds, so a swap of the view
+    /// reaches it.
+    pub fn with_pin_view(mut self, view: PrincipalPinView) -> Self {
+        self.pinned = view;
+        self
+    }
+
+    /// The holder of the pinned principal records.
+    pub fn principal_pin_view(&self) -> PrincipalPinView {
+        self.pinned.clone()
+    }
+
+    /// The pinned principal records now, as one snapshot, for doctor and for a
+    /// decision that judges several facts against one set of pins.
+    pub fn current_pins(&self) -> Arc<Vec<PrincipalPinEntry>> {
+        self.pinned.current_pins()
     }
 
     /// The principal and state a pinned record gives `fingerprint` (bare
@@ -238,7 +313,15 @@ impl SuccessionGraph {
     /// principals name it, the first in pin order is returned; the resolver
     /// refuses such a key as a conflict.
     pub fn record_state_of(&self, fingerprint: &str) -> Option<(PrincipalId, PrincipalKeyState)> {
-        self.record_holds(fingerprint)
+        Self::record_state_in(&self.pinned.current_pins(), fingerprint)
+    }
+
+    /// [`Self::record_state_of`] against `pins`, one snapshot a caller took.
+    pub fn record_state_in(
+        pins: &[PrincipalPinEntry],
+        fingerprint: &str,
+    ) -> Option<(PrincipalId, PrincipalKeyState)> {
+        Self::record_holds(pins, fingerprint)
             .into_iter()
             .next()
             .map(|(principal, state, _head)| (principal, state))
@@ -246,10 +329,12 @@ impl SuccessionGraph {
 
     /// Every pinned record that names `fingerprint`: its principal, the key's
     /// state in it and the record's head digest.
-    fn record_holds(&self, fingerprint: &str) -> Vec<(PrincipalId, PrincipalKeyState, String)> {
+    fn record_holds(
+        pins: &[PrincipalPinEntry],
+        fingerprint: &str,
+    ) -> Vec<(PrincipalId, PrincipalKeyState, String)> {
         let named = format!("fp:{fingerprint}");
-        self.pinned
-            .iter()
+        pins.iter()
             .filter_map(|entry| {
                 entry.record.key_state(&named).map(|state| {
                     (
@@ -327,7 +412,8 @@ impl SuccessionGraph {
                 status: node.status,
             });
         }
-        if let Some((principal, state, head)) = self.single_record_hold(fingerprint)? {
+        let pins = self.pinned.current_pins();
+        if let Some((principal, state, head)) = Self::single_record_hold(&pins, fingerprint)? {
             match state {
                 // A key link never brings back a key its principal retired
                 // or revoked.
@@ -376,10 +462,10 @@ impl SuccessionGraph {
     /// names it. Records of two different principals naming the key are a
     /// conflict.
     fn single_record_hold(
-        &self,
+        pins: &[PrincipalPinEntry],
         fingerprint: &str,
     ) -> Result<Option<(PrincipalId, PrincipalKeyState, String)>, OwnerRefusal> {
-        let holds = self.record_holds(fingerprint);
+        let holds = Self::record_holds(pins, fingerprint);
         let Some(first) = holds.first() else {
             return Ok(None);
         };
@@ -480,12 +566,23 @@ impl SuccessionGraph {
         fingerprint: &str,
         statement_digest: Option<&str>,
     ) -> Result<Option<PrincipalId>, OwnerRefusal> {
+        self.signing_principal_in(&self.pinned.current_pins(), fingerprint, statement_digest)
+    }
+
+    /// [`Self::signing_principal_of`] against `pins`, one snapshot a caller
+    /// took.
+    pub fn signing_principal_in(
+        &self,
+        pins: &[PrincipalPinEntry],
+        fingerprint: &str,
+        statement_digest: Option<&str>,
+    ) -> Result<Option<PrincipalId>, OwnerRefusal> {
         if let Some(node) = self.nodes.get(fingerprint)
             && node.status == SignerStatus::Revoked
         {
             return Ok(None);
         }
-        if let Some((principal, state, _)) = self.single_record_hold(fingerprint)? {
+        if let Some((principal, state, _)) = Self::single_record_hold(pins, fingerprint)? {
             self.record_agrees_with_lineage_and_links(
                 fingerprint,
                 &principal,
@@ -496,7 +593,7 @@ impl SuccessionGraph {
                 PrincipalKeyState::Revoked => {
                     let named = format!("fp:{fingerprint}");
                     let vouched = statement_digest.is_some_and(|digest| {
-                        self.pinned.iter().any(|entry| {
+                        pins.iter().any(|entry| {
                             entry.principal == principal && entry.record.is_vouched(&named, digest)
                         })
                     });
@@ -545,7 +642,8 @@ impl SuccessionGraph {
                 })
             })
             .collect();
-        for entry in &self.pinned {
+        let pins = self.pinned.current_pins();
+        for entry in pins.iter() {
             let bare = |fp: &str| fp.strip_prefix("fp:").unwrap_or(fp).to_owned();
             let active: Vec<String> = entry
                 .record
@@ -1187,5 +1285,76 @@ mod tests {
                 .code(),
             "owner_record_conflict"
         );
+    }
+    // ── The live pin holder ────────────────────────────────────────
+
+    #[test]
+    fn a_pin_swap_reaches_every_clone_of_the_graph_at_once() {
+        let (root, k2, k3) = (sk(1), sk(2), sk(3));
+        let graph = SuccessionGraph::build(&[], &[]).with_principal_records(vec![pinned(
+            &root,
+            &[&k2],
+            &[],
+        )]);
+        let clone = graph.clone();
+        let principal = solo_of(&root);
+        assert_eq!(graph.ownership_of(&bare(&k2)).unwrap().principal, principal);
+        assert_eq!(
+            graph.ownership_of(&bare(&k3)).unwrap().principal,
+            solo_of(&k3),
+            "a key no record names is its own principal"
+        );
+        // A key the pinned record revokes stops resolving, and one it adds
+        // starts, through a clone that was made before the swap.
+        graph.principal_pin_view().swap(vec![pinned(
+            &root,
+            &[&k2, &k3],
+            &[(PrincipalEventKind::RevokeKey, &k2)],
+        )]);
+        for reader in [&graph, &clone] {
+            assert_eq!(
+                reader.ownership_of(&bare(&k2)).unwrap_err().code(),
+                "owner_key_not_active"
+            );
+            assert_eq!(
+                reader.ownership_of(&bare(&k3)).unwrap().principal,
+                principal
+            );
+        }
+    }
+
+    #[test]
+    fn a_concurrent_reader_sees_the_old_pins_or_the_new_whole_never_a_mix() {
+        let (root, k2, k3) = (sk(1), sk(2), sk(3));
+        let old = vec![pinned(&root, &[&k2], &[])];
+        let new = vec![pinned(&root, &[&k2, &k3], &[])];
+        let view = PrincipalPinView::new(old.clone());
+        let writer = {
+            let (view, old, new) = (view.clone(), old.clone(), new.clone());
+            std::thread::spawn(move || {
+                for round in 0..2_000 {
+                    view.swap(if round % 2 == 0 {
+                        new.clone()
+                    } else {
+                        old.clone()
+                    });
+                }
+            })
+        };
+        let readers: Vec<_> = (0..4)
+            .map(|_| {
+                let (view, old, new) = (view.clone(), old.clone(), new.clone());
+                std::thread::spawn(move || {
+                    for _ in 0..2_000 {
+                        let seen = view.current_pins();
+                        assert!(*seen == old || *seen == new, "a mix of two pin sets");
+                    }
+                })
+            })
+            .collect();
+        writer.join().unwrap();
+        for reader in readers {
+            reader.join().unwrap();
+        }
     }
 }

@@ -567,10 +567,16 @@ impl TrustStore {
                 reason: error.to_string(),
             }
         })?;
+        // Every store loaded for this root shares one pin holder, so a pin
+        // swapped on the live node reaches all of them. Loading refreshes the
+        // holder from disk: a pin written but not swapped before a stop is
+        // read here at the next start.
+        let pin_view = PrincipalPinView::shared_for(app_root);
+        pin_view.swap(pins);
         let mut store = Self::from_registry(node_key, records)?
             .with_succession_chain(&chain)
             .with_key_links(links)
-            .with_principal_records(pins);
+            .with_pin_view(pin_view);
         let ledger = EndorsementLedger::load(app_root, &node_key)?;
         let index = EndorsementIndex::build(&ledger, &store)?;
         tracing::debug!(
@@ -731,6 +737,24 @@ impl TrustStore {
         self
     }
 
+    /// This store reading the principal pins `view` holds. A store with no
+    /// graph is unchanged.
+    pub fn with_pin_view(mut self, view: PrincipalPinView) -> Self {
+        if let Some(graph) = self.succession.take() {
+            self.succession = Some(std::sync::Arc::new((*graph).clone().with_pin_view(view)));
+        }
+        self
+    }
+
+    /// The holder of this store's pinned principal records, shared by every
+    /// clone of the store, or `None` for a store with no registry graph. A
+    /// pin writer swaps it; nothing keeps what it reads.
+    pub fn principal_pin_view(&self) -> Option<PrincipalPinView> {
+        self.succession
+            .as_deref()
+            .map(|graph| graph.principal_pin_view())
+    }
+
     /// This store with the pinned principal records read into its owner
     /// graph. A store with no graph is unchanged.
     pub fn with_principal_records(mut self, pins: Vec<PrincipalPinEntry>) -> Self {
@@ -813,10 +837,12 @@ impl TrustStore {
         let Some(graph) = self.succession.as_deref() else {
             return Ok(());
         };
-        let Some((principal, state)) = graph.record_state_of(bare) else {
+        // One snapshot of the pins judges both facts.
+        let pins = graph.current_pins();
+        let Some((principal, state)) = SuccessionGraph::record_state_in(&pins, bare) else {
             return Ok(());
         };
-        match graph.signing_principal_of(bare, Some(statement_digest)) {
+        match graph.signing_principal_in(&pins, bare, Some(statement_digest)) {
             Err(refusal @ OwnerRefusal::RecordConflict { .. }) => {
                 Err(SignerStandingRefusal::OwnerRecordConflict {
                     reason: refusal.to_string(),

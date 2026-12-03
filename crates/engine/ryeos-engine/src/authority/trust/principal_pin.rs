@@ -56,6 +56,7 @@ use lillux::crypto::{SigningKey, VerifyingKey};
 use ryeos_state::principal_id::{PRINCIPAL_ID_V1_PREFIX, PrincipalId};
 use serde::{Deserialize, Serialize};
 
+use super::ownership::PrincipalPinView;
 use super::principal_record::{
     PrincipalEventKind, PrincipalHeadRelation, PrincipalKeyState, PrincipalRecord,
     PrincipalRecordRefusal, VerifiedPrincipalRecord, compare_principal_heads,
@@ -553,6 +554,17 @@ pub fn write_principal_pin(
     Ok(entry)
 }
 
+/// The signed body of the pin of `verified`.
+fn pin_body(verified: &VerifiedPrincipalRecord, request_digest: &str) -> PrincipalPinBody {
+    PrincipalPinBody {
+        schema: PRINCIPAL_PIN_SCHEMA.to_owned(),
+        principal: verified.principal().to_string(),
+        head_seq: verified.head_seq(),
+        head_digest: verified.head_digest().to_owned(),
+        request_digest: request_digest.to_owned(),
+    }
+}
+
 /// Write the record file and the node-signed pin of an already compared
 /// record, then remove the principal's record files the new pin does not
 /// name.
@@ -573,13 +585,7 @@ fn commit_pin(
     let hex = hex_of_principal(&principal)
         .ok_or_else(|| PrincipalPinRefusal::Malformed("principal is not a `pid:v1:` id".into()))?
         .to_owned();
-    let body = PrincipalPinBody {
-        schema: PRINCIPAL_PIN_SCHEMA.to_owned(),
-        principal,
-        head_seq: verified.head_seq(),
-        head_digest: verified.head_digest().to_owned(),
-        request_digest: request_digest.to_owned(),
-    };
+    let body = pin_body(&verified, request_digest);
     let pin_id = body.id()?;
     if raw.tombstoned.contains(&pin_id) {
         return Err(PrincipalPinRefusal::Revoked { pin_id });
@@ -717,6 +723,44 @@ pub fn extend_principal_pin(
     enrolled_keys: Option<u64>,
     request_digest: &str,
 ) -> Result<PrincipalExtension, PrincipalPinRefusal> {
+    extend_principal_pin_swapping(
+        app_root,
+        node_key,
+        record,
+        submitter,
+        enrolled_keys,
+        request_digest,
+        None,
+        |_, _| Ok(()),
+    )
+}
+
+/// [`extend_principal_pin`] on a live node: under the pin lock it
+///
+/// 1. verifies the extension, judges it and builds the new set of pins (any
+///    failure refuses and writes nothing);
+/// 2. runs `before_write` with the pinned and the extended record, which ends
+///    the grants of every key the extension stops (a failure refuses and
+///    writes nothing);
+/// 3. writes the journal entry and the node-signed pin;
+/// 4. swaps the new set into `view`, so every store sharing the holder judges
+///    the next decision by the new pins;
+/// 5. releases the lock.
+///
+/// A stop between steps 3 and 4 leaves the pin written and the holder old; the
+/// next start loads the pin store ([`super::TrustStore::load_node_registry`]
+/// reads every pin into the shared holder), so the new pin is in force then.
+#[allow(clippy::too_many_arguments)]
+pub fn extend_principal_pin_swapping(
+    app_root: &Path,
+    node_key: &SigningKey,
+    record: &PrincipalRecord,
+    submitter: &str,
+    enrolled_keys: Option<u64>,
+    request_digest: &str,
+    view: Option<&PrincipalPinView>,
+    before_write: impl FnOnce(&VerifiedPrincipalRecord, &VerifiedPrincipalRecord) -> Result<(), String>,
+) -> Result<PrincipalExtension, PrincipalPinRefusal> {
     let _guard = EXTENSION_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -731,13 +775,31 @@ pub fn extend_principal_pin(
         .ok_or_else(|| PrincipalPinRefusal::Malformed("principal is not a `pid:v1:` id".into()))?
         .to_owned();
     let raw = read_raw(app_root, &node_key.verifying_key())?;
-    let pinned = assemble(&raw)?
-        .into_iter()
+    let pins = assemble(&raw)?;
+    let pinned = pins
+        .iter()
         .find(|entry| entry.principal == *verified.principal())
+        .cloned()
         .ok_or_else(|| PrincipalPinRefusal::Unknown {
             principal: principal.clone(),
         })?;
     check_principal_extension(&pinned.record, &verified, submitter, enrolled_keys)?;
+    // The new set of pins, built before anything is written.
+    let next_id = pin_body(&verified, request_digest).id()?;
+    if raw.tombstoned.contains(&next_id) {
+        return Err(PrincipalPinRefusal::Revoked { pin_id: next_id });
+    }
+    let mut next_pins = pins;
+    for entry in &mut next_pins {
+        if entry.principal == *verified.principal() {
+            *entry = PrincipalPinEntry {
+                principal: verified.principal().clone(),
+                pin_id: next_id.clone(),
+                record: verified.clone(),
+            };
+        }
+    }
+    before_write(&pinned.record, &verified).map_err(PrincipalPinRefusal::Store)?;
     let report = pin_report(Some(&pinned.record), &verified);
     let submitted_by = match submitter.strip_prefix("fp:") {
         Some(_) => submitter.to_owned(),
@@ -785,6 +847,9 @@ pub fn extend_principal_pin(
     write_node_signed(&journals, &format!("{hex}.json"), &journal_text, node_key)?;
 
     let entry = commit_pin(app_root, node_key, record, verified, &raw, request_digest)?;
+    if let Some(view) = view {
+        view.swap(next_pins);
+    }
     Ok(PrincipalExtension {
         previous: pinned.record,
         pinned: entry,

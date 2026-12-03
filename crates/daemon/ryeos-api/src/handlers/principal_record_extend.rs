@@ -38,8 +38,8 @@ use ryeos_app::handler_error::typed_refusal;
 use ryeos_app::state::AppState;
 use ryeos_engine::trust::{
     PrincipalKeyState, PrincipalPinEntry, PrincipalPinRefusal, PrincipalRecord,
-    VerifiedPrincipalRecord, check_principal_extension, extend_principal_pin, load_principal_pins,
-    require_active_record_key,
+    VerifiedPrincipalRecord, check_principal_extension, extend_principal_pin_swapping,
+    load_principal_pins, require_active_record_key,
 };
 use ryeos_executor::executor::ServiceAvailability;
 use ryeos_node::signer_grants::{SignerGrantsEnded, SignerStop, end_signer_grants};
@@ -188,39 +188,45 @@ pub async fn handle(
     check_principal_extension(&pinned, &verified, &ctx.fingerprint, quota).map_err(refuse)?;
     let stopped = newly_stopped(&pinned, &verified);
 
-    // Grants end before the pin is written: a stop between the two leaves a
-    // rerun that finds the record still extendable and ends nothing twice.
+    // The pin lock is held across: judging the new pins, ending the stopped
+    // keys' grants, writing the pin, and swapping it into the live trust view.
+    // A refusal at any step before the write changes nothing; a stop after
+    // the write is covered by the start-time load of the pin store.
     let operator = ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(app_root)
         .map_err(|error| HandlerError::Internal(format!("load configured operator: {error:#}")))?;
     let mut ended = SignerGrantsEnded {
         revoked: Vec::new(),
         operator_grant_ended: false,
     };
-    for (fp, key_state) in &stopped {
-        let stop = match key_state {
-            PrincipalKeyState::Retired => SignerStop::Retired,
-            _ => SignerStop::Revoked,
-        };
-        let result = end_signer_grants(
-            &state.config.authorized_keys_dir,
-            &state.identity,
-            fp.strip_prefix("fp:").unwrap_or(fp),
-            stop,
-            operator.fingerprint(),
-            &request_digest,
-        )
-        .map_err(|error| HandlerError::Internal(format!("end the grants of {fp}: {error:#}")))?;
-        ended.revoked.extend(result.revoked);
-        ended.operator_grant_ended |= result.operator_grant_ended;
-    }
-
-    let outcome = extend_principal_pin(
+    let view = state.engine.trust_store.principal_pin_view();
+    let outcome = extend_principal_pin_swapping(
         app_root,
         node_key,
         &req.record,
         &ctx.fingerprint,
         quota,
         &request_digest,
+        view.as_ref(),
+        |_, _| {
+            for (fp, key_state) in &stopped {
+                let stop = match key_state {
+                    PrincipalKeyState::Retired => SignerStop::Retired,
+                    _ => SignerStop::Revoked,
+                };
+                let result = end_signer_grants(
+                    &state.config.authorized_keys_dir,
+                    &state.identity,
+                    fp.strip_prefix("fp:").unwrap_or(fp),
+                    stop,
+                    operator.fingerprint(),
+                    &request_digest,
+                )
+                .map_err(|error| format!("end the grants of {fp}: {error:#}"))?;
+                ended.revoked.extend(result.revoked);
+                ended.operator_grant_ended |= result.operator_grant_ended;
+            }
+            Ok(())
+        },
     )
     .map_err(refuse)?;
 
@@ -685,5 +691,62 @@ mod tests {
         .unwrap_err();
         assert_eq!(refusal_code(error), "principal_extend_over_quota");
         assert!(!grant_state_is_revoked(&state, &k3_fp));
+    }
+
+    #[tokio::test]
+    async fn principal_record_extend_takes_effect_in_the_live_trust_view_without_a_restart() {
+        let (_guard, state) = fixture(true);
+        let (k2, k3, k4) = (key(2), key(3), key(4));
+        let pinned = record(&[(ADD, &key(1), &k2), (ADD, &key(1), &k3)]);
+        pin(&state, &pinned);
+        // What the start-time load of the pin store does.
+        let view = state.engine.trust_store.principal_pin_view().unwrap();
+        view.swap(
+            load_pins(
+                &state.config.app_root,
+                &state.identity.signing_key().verifying_key(),
+            )
+            .unwrap(),
+        );
+        let owner = |key: &SigningKey| {
+            state
+                .engine
+                .trust_store
+                .owner_for(&format!("fp:{}", fingerprint(key)))
+        };
+        assert_eq!(owner(&k3).unwrap().principal.to_string(), pinned.principal);
+        assert_eq!(
+            owner(&k4).unwrap().via,
+            ryeos_engine::trust::OwnerVia::Solo,
+            "a key no record names is its own principal"
+        );
+
+        // A revoked key stops resolving the moment the extension is pinned.
+        let revoked = record(&[(ADD, &key(1), &k2), (ADD, &key(1), &k3), (REVOKE, &k2, &k3)]);
+        handle(
+            request(&revoked),
+            context(&k2, Some("guest")),
+            state.clone(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(owner(&k3).unwrap_err().code(), "owner_key_not_active");
+
+        // An added key starts to speak for the principal at once.
+        let added = record(&[
+            (ADD, &key(1), &k2),
+            (ADD, &key(1), &k3),
+            (REVOKE, &k2, &k3),
+            (ADD, &k2, &k4),
+        ]);
+        handle(request(&added), context(&k2, Some("guest")), state.clone())
+            .await
+            .unwrap();
+        let resolved = owner(&k4).unwrap();
+        assert_eq!(resolved.principal.to_string(), pinned.principal);
+        assert!(matches!(
+            resolved.via,
+            ryeos_engine::trust::OwnerVia::Record { .. }
+        ));
     }
 }

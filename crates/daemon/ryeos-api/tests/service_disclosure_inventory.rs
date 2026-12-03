@@ -2211,6 +2211,7 @@ const AUTHORITY_WRITES: &[&str] = &[
     "RemoteClient::revoke_key",
     // Principal-pin and trust-record writes.
     "extend_principal_pin",
+    "extend_principal_pin_swapping",
     "write_remote_pin",
     "config::pin_remote",
     "write_registry_pin",
