@@ -366,6 +366,7 @@ pub const ALL: &[ServiceDescriptor] = &[
     bundle_release::CATALOG_REQUEST_PUBLICATION,
     bundle_release::CATALOG_REMOTE_PUBLISH,
     bundle_release::SUBMIT,
+    bundle_release::BOOTSTRAP,
     bundle_release::STATUS,
     bundle_smoke::DESCRIPTOR,
     bundle_verify::DESCRIPTOR,
