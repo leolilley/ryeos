@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T09:22:30Z:035734a549f53230896a5233c7c776929a781da1f0db4e7f8af1b1657b2ae4d7:lZeKNjcd6yXlWmz5mKjQQkU9a4v/oTmQffbRd5Yo3pFrrWXVESzYgvWaWqD7KXtqqSkpxLT02tNMGB/hzvZDDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-03T15:27:38Z:2bee0589be7033721111a554f5b09e2b58971879878d78c8165dd7813c68c902:qvtU2k2j3UHWgxgM6pejVG/bKOXA5gni1c1ysKhM5HH84EqP9JZOii8frjVcIp2lu4P/Pj1ZzXRR0GEHK80SAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [platform, linux, containers, compatibility, portability, support]
@@ -25,6 +25,16 @@ not mean every distribution currently runs on every operating system or CPU.
 | Linux musl | Not yet distributed | Not yet supported as a complete node distribution | Official bundle binaries currently target glibc. |
 | macOS and other Unix systems | Not distributed | Not supported | Some libraries have Unix fallbacks, but the complete distribution depends on Linux-target payloads and Linux-only activation/durability guarantees. The current enforced isolation bundle is Linux-only. |
 | Windows | Not distributed | Not supported | Process isolation and several filesystem guarantees do not have a production backend. |
+
+The host floor is Linux 6.9 or newer and glibc 2.39 or newer. The
+distributions that meet it are Debian 13 or newer, Ubuntu 26.04, Ubuntu 24.04
+with the HWE kernel (its stock 6.8 kernel is below the floor), Fedora, Arch and
+Void. `ryeos init` refuses a host below the floor before it writes anything,
+naming what is missing (`kernel_feature_missing`, `glibc_below_floor` or
+`glibc_missing`); `ryeos node doctor` reports the same in its `host_floor` row;
+and the release installer checks it before it fetches anything. A host whose
+glibc is older than the binaries need is stopped by the dynamic loader before
+`ryeos` runs, which is why the installer checks first.
 
 The supported Linux node requires kernel 6.9 or newer, including
 `PIDFD_SIGNAL_PROCESS_GROUP` (Linux 6.9) and `SO_PEERPIDFD` (Linux 6.5). Node

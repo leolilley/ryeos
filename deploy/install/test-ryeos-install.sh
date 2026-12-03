@@ -27,6 +27,12 @@ glibc="$(sed -n 's/^glibc_floor=//p' "$installer")"
 [[ "$(sed -n '/^pub const GLIBC_FLOOR/,/^};/p' "$floor" | tr -d ' \n')" == *"major:${glibc%.*},minor:${glibc#*.},"* ]] \
     || { echo "the installer's glibc floor is not Lillux's" >&2; exit 1; }
 
+# The platform document and the README name the same floor.
+for doc in "$root/bundles/ryeos-docs/.ryeos/knowledge/ryeos/core/platform-support.md" "$root/README.md"; do
+    grep -Fq "Linux 6.9 or newer" "$doc" && grep -Fq "glibc $glibc" "$doc" \
+        || { echo "$doc does not name the node's floor" >&2; exit 1; }
+done
+
 # Planted host facts, so the cases do not depend on this machine's kernel.
 mkdir -p "$tmp/host"
 cat > "$tmp/host/uname" <<'SHIM'
