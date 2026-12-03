@@ -396,6 +396,21 @@ class WorkflowWiring(unittest.TestCase):
         self.assertNotIn("!inputs.merge_gates && (!inputs.process_scope_suite", job)
         self.assertIn("SUITES: ${{ env.PS_FULL != 'true' && join(", job)
 
+    def test_every_artifact_download_has_a_time_limit(self):
+        # A stalled download otherwise holds its job until the job's own limit
+        # (a daemon e2e shard sat 120 minutes in one); each attempt is bounded and
+        # a failed one is retried by a second step.
+        import yaml
+
+        doc = yaml.safe_load((TOP / ".github/workflows/ci.yml").read_text())
+        unbounded = [
+            f"{job} / {step.get('name')}"
+            for job, spec in doc["jobs"].items()
+            for step in spec.get("steps", [])
+            if "actions/download-artifact@" in str(step.get("uses", "")) and "timeout-minutes" not in step
+        ]
+        self.assertEqual(unbounded, [])
+
     def test_classify_publishes_both_outputs(self):
         text = (TOP / ".github/workflows/ci.yml").read_text()
         self.assertIn("process_scope: ${{ steps.classify.outputs.process_scope || 'ERROR' }}", text)
