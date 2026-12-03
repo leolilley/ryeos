@@ -877,6 +877,10 @@ fn run_node_host_setup_command(argv: &[String], _console: &crate::tty::Console) 
     if !args.confirm {
         anyhow::bail!("host setup requires --confirm");
     }
+    let init = lillux::host_floor::init_system();
+    if !init.has_host_service_adapter() {
+        return Err(host_service_init_unsupported(init));
+    }
     let node_resources = lillux::ProcessScopeResourceLimits {
         maximum_memory_bytes: args.node_memory_bytes,
         maximum_processes: args.node_processes,
@@ -2313,6 +2317,17 @@ async fn run_init_command(argv: &[String], console: &crate::tty::Console) -> Res
         invalidate_bindings: args.invalidate_bindings,
         skip_preflight: false,
     };
+
+    // Init itself needs no host service: a class that will need one where this
+    // init system has no adapter is only told so here.
+    if let Err(error) =
+        ryeos_node::preflight_host_service_adapter(&opts, lillux::host_floor::init_system())
+        && format!("{error:#}").starts_with("host_service_init_unsupported")
+    {
+        console.warning(&crate::tty::Diagnostic::warning(format!(
+            "{error:#}. `ryeos node host setup` and `ryeos start` refuse it with that code"
+        )))?;
+    }
 
     if !args.json
         && !args.non_interactive
@@ -6745,6 +6760,31 @@ struct IsolationPolicyInspection {
 const SUPPORTED_DISTROS: &str = "Debian 13 or newer, Ubuntu 26.04, Ubuntu 24.04 with the HWE \
     kernel, Fedora, Arch and Void";
 
+/// A node whose host class needs process scopes runs under a host service, and
+/// only runit has an adapter: refuse where that service is about to be used.
+fn require_host_service_adapter_for_node(app_root: &std::path::Path) -> Result<()> {
+    let init = lillux::host_floor::init_system();
+    if init.has_host_service_adapter() {
+        return Ok(());
+    }
+    let runtime = ryeos_node_runtime::engine_init::load_locked_registered_isolation(app_root)?;
+    if matches!(
+        runtime.inspection().process_scopes,
+        ryeos_engine::isolation::IsolationProcessScopePolicy::Required { .. }
+    ) {
+        return Err(host_service_init_unsupported(init));
+    }
+    Ok(())
+}
+
+fn host_service_init_unsupported(init: lillux::host_floor::InitSystem) -> anyhow::Error {
+    anyhow::anyhow!(
+        "host_service_init_unsupported: this host's init system ({}) has no host-service adapter; \
+         only runit has one. Use a host class without process scopes, or a runit host",
+        init.name()
+    )
+}
+
 fn require_host_floor() -> Result<()> {
     lillux::host_floor::judge(&lillux::host_floor::observe())
         .map_err(|refused| anyhow::anyhow!("{refused}\nsupported: {SUPPORTED_DISTROS}"))
@@ -6990,6 +7030,7 @@ async fn run_start_command(argv: &[String], console: &crate::tty::Console) -> Re
     };
     apply_offline_operations_before_start(args.app_root.clone(), console);
     let env = LocalLifecycleEnv::load(args.app_root)?;
+    require_host_service_adapter_for_node(&env.config().app_root)?;
     let controller = LifecycleController::from_env(env);
     let endpoints = ryeos_node::StartEndpointConfiguration {
         bind: args.bind,
