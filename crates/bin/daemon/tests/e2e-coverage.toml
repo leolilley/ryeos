@@ -129,6 +129,8 @@ paths = ["crates/daemon/ryeos-bundle/src/installed.rs", "crates/engine/ryeos-nod
 [tests.bundle_release_bootstrap_e2e]
 covers = ["ryeos-api", "ryeos-app"]
 paths = ["crates/daemon/ryeos-api/src/handlers/bundle_release.rs", "crates/daemon/ryeos-app/src/bundle_publication/producer.rs", "crates/daemon/ryeos-app/src/bundle_publication/release_records.rs"]
+bundle_set = "release-authority"
+isolation = "process_scope"
 
 [tests.bundle_staging_apply_e2e]
 covers = ["ryeos-api", "ryeos-engine", "ryeos-http-egress", "ryeos-node", "ryeos-node-runtime"]

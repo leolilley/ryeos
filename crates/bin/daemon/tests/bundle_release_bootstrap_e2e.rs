@@ -97,7 +97,6 @@ fn authorize_non_operator(h: &DaemonHarness, fixture: &FastFixture) -> SigningKe
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs the release-authority bundle set; run with remote-cargo bundles=branch bundle_set=release-authority"]
 async fn the_operators_bootstrap_of_a_fresh_catalog_writes_a_launch_record() {
     let (h, _fixture) = start().await;
     let operator = h.user_key.clone().expect("fast fixture operator key");
@@ -132,7 +131,6 @@ async fn the_operators_bootstrap_of_a_fresh_catalog_writes_a_launch_record() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs the release-authority bundle set; run with remote-cargo bundles=branch bundle_set=release-authority"]
 async fn the_operators_bootstrap_of_a_catalog_with_an_open_genesis_is_refused() {
     let (h, _fixture) = start().await;
     let operator = h.user_key.clone().expect("fast fixture operator key");
@@ -164,7 +162,6 @@ async fn the_operators_bootstrap_of_a_catalog_with_an_open_genesis_is_refused() 
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs the release-authority bundle set; run with remote-cargo bundles=branch bundle_set=release-authority"]
 async fn a_non_operator_bootstrap_of_an_existing_catalog_is_refused_as_non_operator() {
     let (h, fixture) = start().await;
     let intruder = authorize_non_operator(&h, &fixture);
@@ -200,7 +197,6 @@ async fn a_non_operator_bootstrap_of_an_existing_catalog_is_refused_as_non_opera
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs the release-authority bundle set; run with remote-cargo bundles=branch bundle_set=release-authority"]
 async fn a_malformed_bootstrap_request_is_refused_and_writes_no_record() {
     let (h, _fixture) = start().await;
     let operator = h.user_key.clone().expect("fast fixture operator key");
