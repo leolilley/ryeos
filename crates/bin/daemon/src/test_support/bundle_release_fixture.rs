@@ -11,12 +11,9 @@
 //!   own key as the namespace's publisher (a node that publishes catalogs must
 //!   name its own key) and the fixture operator as the only authorized uploader.
 //!
-//! The bundle must be prepared: its `.ryeos/refs` and `.ryeos/objects` (and
-//! any binaries the populate step places) are populate outputs, present when
-//! the suite runs with the branch's bundles populated. When they are absent
-//! this fails with the message from
-//! [`super::require_bundles_prepared`] rather than registering a bundle that
-//! cannot work.
+//! The bundle-release bundle owns no compiled binaries and is not in the
+//! bundle set the test runners populate; its committed, signed manifest and
+//! items are what the node loads, so no populate output is required.
 
 use std::path::Path;
 
@@ -38,10 +35,6 @@ pub fn enable_bundle_release(
     scratch: &Path,
     catalog_namespace: &str,
 ) -> Result<()> {
-    super::require_bundles_prepared(&[BUNDLE]).context(
-        "the bundle-release bundle is not prepared; populate it before running this test",
-    )?;
-
     let source = super::workspace_root().join("bundles").join(BUNDLE);
     let copy = scratch.join(BUNDLE);
     anyhow::ensure!(
