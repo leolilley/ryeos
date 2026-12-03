@@ -515,10 +515,6 @@ impl RyeOsCore {
         self.refresh_source_channel(instance_key, &view_ref, &source)
     }
 
-    pub(crate) fn advance_field_playback(&mut self) -> Vec<RyeOsEffect> {
-        self.step_field_playback().0
-    }
-
     /// Step every playing field one frame; the flag is whether any stepped,
     /// which a tick counts as the view having moved.
     pub(crate) fn step_field_playback(&mut self) -> (Vec<RyeOsEffect>, bool) {
