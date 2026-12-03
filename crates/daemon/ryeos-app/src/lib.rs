@@ -28,6 +28,7 @@ pub mod command_service;
 pub mod dedicated_session_service;
 pub mod detached_birth_refusal_report;
 pub mod effective_program_preparation;
+pub mod enclosure_proof;
 pub mod engine_cache;
 pub mod env_contract;
 pub mod event_store_service;
