@@ -43,6 +43,9 @@ pub enum QualificationRefusalClass {
 pub struct QualificationRefused {
     pub class: QualificationRefusalClass,
     message: String,
+    /// For a verifier whose launch plan differs from its re-derivation: the
+    /// JSON pointers of the plan fields that differ, never their values.
+    differing_plan_paths: Vec<String>,
 }
 
 impl QualificationRefused {
@@ -53,14 +56,37 @@ impl QualificationRefused {
         anyhow::Error::new(Self {
             class: QualificationRefusalClass::PolicyDenied,
             message: message.into(),
+            differing_plan_paths: Vec::new(),
         })
     }
 
     pub fn stale(message: impl Into<String>) -> anyhow::Error {
+        Self::stale_with_plan_paths(message, Vec::new())
+    }
+
+    /// A stale refusal naming the plan fields (JSON pointers, no values) at
+    /// which the verifier's launch plan and its re-derivation differ.
+    pub fn stale_with_plan_paths(
+        message: impl Into<String>,
+        differing_plan_paths: Vec<String>,
+    ) -> anyhow::Error {
         anyhow::Error::new(Self {
             class: QualificationRefusalClass::Stale,
             message: message.into(),
+            differing_plan_paths,
         })
+    }
+
+    /// The plan field paths that differ; empty unless a launch plan was
+    /// compared with its re-derivation.
+    pub fn differing_plan_paths(&self) -> &[String] {
+        &self.differing_plan_paths
+    }
+
+    /// Structured details for a caller-visible error body, when there are any.
+    pub fn details(&self) -> Option<Value> {
+        (!self.differing_plan_paths.is_empty())
+            .then(|| serde_json::json!({ "differing_plan_paths": self.differing_plan_paths }))
     }
 
     pub fn code(&self) -> &'static str {
