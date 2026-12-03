@@ -818,7 +818,6 @@ fn run_build(
     stdin_json: bool,
 ) -> anyhow::Result<()> {
     use ryeos_core_tools::actions::publish::{PublishOptions, run_publish};
-    use ryeos_engine::roots;
 
     let (
         bundle_source,
@@ -909,8 +908,6 @@ fn run_manifest_sign(
     name: Option<String>,
     stdin_json: bool,
 ) -> anyhow::Result<()> {
-    use ryeos_engine::roots;
-
     let (bundle_source, name) = if stdin_json {
         if bundle_source.is_some() {
             anyhow::bail!("--stdin-json is mutually exclusive with positional BUNDLE_SOURCE");
