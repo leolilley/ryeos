@@ -2731,6 +2731,8 @@ CREATE TABLE IF NOT EXISTS dedicated_session_approval (
     request_digest TEXT NOT NULL,
     operation_class TEXT NOT NULL,
     requested_authority_json TEXT NOT NULL,
+    replies_json TEXT NOT NULL,
+    option_set_digest TEXT NOT NULL,
     state TEXT NOT NULL CHECK (state IN ('pending', 'decision_reserved', 'delivery_contacting', 'delivery_settled', 'delivery_unknown', 'expired', 'stale_epoch')),
     decision_principal TEXT,
     decision_json TEXT,
@@ -2986,7 +2988,18 @@ const RUNTIME_OPERATOR_SCHEMA_EPOCH_MASK: u32 = 0x0000_00ff;
 // writer ever stored a draw on a link, so nothing is lost, and no session
 // spend is recorded per link. An epoch-150 store is a predecessor and is reset
 // without decoding: `--schema-cut-from 150 --schema-cut-to 151`.
-const RUNTIME_OPERATOR_SCHEMA_EPOCH: u32 = 151;
+//
+// Epoch 152: approval replies. `dedicated_session_approval` gains the required
+// `replies_json` (the worker's three fixed replies to one approval request,
+// as a reply digest, the worker's own option label and the option's scope per
+// choice, fixed when the request arrived) and `option_set_digest` (the digest over them, which
+// the owner's decision must name). A pre-152 store holds approval rows
+// without them, so it is a predecessor and is reset without decoding:
+// `--schema-cut-from 151 --schema-cut-to 152`. The same cut changes the
+// worker event shape: every turn id is minted by the structured-session bridge
+// and the worker's own id, where it has one, rides beside it as
+// `upstream_turn_id`, so a stored turn keyed by a worker's id is not carried.
+const RUNTIME_OPERATOR_SCHEMA_EPOCH: u32 = 152;
 
 /// Most steps up the child links a launch-lineage walk takes before it refuses
 /// to answer. Real ancestry is a handful of chains deep; a longer walk is a
@@ -6666,6 +6679,18 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
                         not_null: true,
                     },
                     sqlite_schema::ColumnSpec {
+                        name: "replies_json",
+                        col_type: "TEXT",
+                        pk: false,
+                        not_null: true,
+                    },
+                    sqlite_schema::ColumnSpec {
+                        name: "option_set_digest",
+                        col_type: "TEXT",
+                        pk: false,
+                        not_null: true,
+                    },
+                    sqlite_schema::ColumnSpec {
                         name: "state",
                         col_type: "TEXT",
                         pk: false,
@@ -8536,6 +8561,11 @@ pub struct DedicatedObservationBatchRecord {
     pub state: String,
 }
 
+/// An approval row's identity columns, compared when the same approval is
+/// admitted again: request digest, operation class, authority JSON, boot
+/// epoch, worker instance, expiry, replies JSON and option-set digest.
+type ExistingDedicatedSessionApproval = (String, String, String, i64, String, i64, String, String);
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewDedicatedSessionApproval<'a> {
     pub placement_thread_id: &'a str,
@@ -8545,6 +8575,10 @@ pub struct NewDedicatedSessionApproval<'a> {
     pub request_digest: &'a str,
     pub operation_class: &'a str,
     pub requested_authority: &'a serde_json::Value,
+    /// The worker's fixed replies: `{reply_digest, worker_option_label,
+    /// worker_option_scope}` for each of accept, decline and expire.
+    pub replies: &'a serde_json::Value,
+    pub option_set_digest: &'a str,
     pub expires_at_ms: i64,
 }
 
@@ -8580,6 +8614,7 @@ pub struct DedicatedSessionApprovalHistory {
     pub request_digest: String,
     pub operation_class: String,
     pub requested_authority: Value,
+    pub option_set_digest: String,
     pub state: String,
     pub decision: Option<String>,
     pub decision_principal: Option<String>,
@@ -8598,6 +8633,10 @@ pub struct DedicatedSessionApprovalRecord {
     pub request_digest: String,
     pub operation_class: String,
     pub requested_authority: serde_json::Value,
+    /// The worker's fixed replies: `{reply_digest, worker_option_label,
+    /// worker_option_scope}` for each of accept, decline and expire.
+    pub replies: serde_json::Value,
+    pub option_set_digest: String,
     pub state: String,
     pub decision_principal: Option<String>,
     pub decision: Option<serde_json::Value>,
@@ -10735,7 +10774,8 @@ impl RuntimeDb {
             let changed = tx.execute(
                 "UPDATE dedicated_session
                 SET state='admitted', credential_generation=?2, updated_at_ms=?3,
-                    workspace_id=?5, worker_instance_id=?4, worker_boot_epoch=?6
+                    workspace_id=?5, worker_instance_id=?4, worker_boot_epoch=?6,
+                    current_turn_id=NULL
               WHERE placement_thread_id=?1 AND state='recovering'
                 AND worker_instance_id IS NULL AND worker_boot_epoch IS NULL
                 AND worker_scope IS NULL AND worker_trusted_holding IS NULL
@@ -13732,15 +13772,19 @@ impl RuntimeDb {
         self.conn.with_sql(|conn| {
             let authority_json = serde_json::to_string(approval.requested_authority)?;
             validate_bounded_runtime_text("approval authority", &authority_json, 64 * 1024)?;
+            let replies_json = serde_json::to_string(approval.replies)?;
+            validate_bounded_runtime_text("approval replies", &replies_json, 4 * 1024)?;
+            validate_sha256("approval option-set digest", approval.option_set_digest)?;
             let now = lillux::time::timestamp_millis() as i64;
             if approval.expires_at_ms < 0 {
                 bail!("approval expiry must be non-negative");
             }
             let tx = conn.unchecked_transaction()?;
-            let existing: Option<(String, String, String, i64, String, i64)> = tx
+            let existing: Option<ExistingDedicatedSessionApproval> = tx
                 .query_row(
                     "SELECT request_digest, operation_class, requested_authority_json,
-                        worker_boot_epoch, worker_instance_id, expires_at_ms
+                        worker_boot_epoch, worker_instance_id, expires_at_ms,
+                        replies_json, option_set_digest
                    FROM dedicated_session_approval WHERE placement_thread_id=?1 AND approval_id=?2",
                     params![approval.placement_thread_id, approval.approval_id],
                     |row| {
@@ -13751,6 +13795,8 @@ impl RuntimeDb {
                             row.get(3)?,
                             row.get(4)?,
                             row.get(5)?,
+                            row.get(6)?,
+                            row.get(7)?,
                         ))
                     },
                 )
@@ -13762,6 +13808,8 @@ impl RuntimeDb {
                     && existing.3 == i64::try_from(approval.worker_boot_epoch)?
                     && existing.4 == approval.worker_instance_id
                     && existing.5 == approval.expires_at_ms
+                    && existing.6 == replies_json
+                    && existing.7 == approval.option_set_digest
                 {
                     return Ok(());
                 }
@@ -13795,9 +13843,10 @@ impl RuntimeDb {
                 request_digest, operation_class, requested_authority_json, state,
                 decision_principal, decision_json, decision_digest, reservation_token,
                 expires_at_ms, created_at_ms, resolved_at_ms,
-                delivery_contacted_at_ms, delivery_settled_at_ms
+                delivery_contacted_at_ms, delivery_settled_at_ms,
+                replies_json, option_set_digest
              ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
-                       NULL, NULL, NULL, NULL, ?9, ?10, ?11, NULL, NULL)",
+                       NULL, NULL, NULL, NULL, ?9, ?10, ?11, NULL, NULL, ?12, ?13)",
                 params![
                     approval.placement_thread_id,
                     approval.approval_id,
@@ -13810,6 +13859,8 @@ impl RuntimeDb {
                     approval.expires_at_ms,
                     now,
                     resolved_at_ms,
+                    replies_json,
+                    approval.option_set_digest,
                 ],
             )?;
             tx.commit()?;
@@ -13828,7 +13879,8 @@ impl RuntimeDb {
                     request_digest, operation_class, requested_authority_json, state,
                     decision_principal, decision_json, decision_digest, reservation_token,
                     expires_at_ms, created_at_ms, resolved_at_ms,
-                    delivery_contacted_at_ms, delivery_settled_at_ms
+                    delivery_contacted_at_ms, delivery_settled_at_ms,
+                    replies_json, option_set_digest
                FROM dedicated_session_approval
               WHERE placement_thread_id=?1
                 AND state IN ('pending','decision_reserved','delivery_contacting','delivery_unknown')
@@ -13853,6 +13905,8 @@ impl RuntimeDb {
                     row.get::<_, Option<i64>>(14)?,
                     row.get::<_, Option<i64>>(15)?,
                     row.get::<_, Option<i64>>(16)?,
+                    row.get::<_, String>(17)?,
+                    row.get::<_, String>(18)?,
                 ))
             })?;
             rows.map(|row| {
@@ -13865,6 +13919,8 @@ impl RuntimeDb {
                     request_digest: row.4,
                     operation_class: row.5,
                     requested_authority: serde_json::from_str(&row.6)?,
+                    replies: serde_json::from_str(&row.17)?,
+                    option_set_digest: row.18,
                     state: row.7,
                     decision_principal: row.8,
                     decision: row
@@ -13906,7 +13962,8 @@ impl RuntimeDb {
                     a.requested_authority_json, a.state, a.decision_principal,
                     a.decision_json, a.decision_digest, a.reservation_token,
                     a.expires_at_ms, a.created_at_ms, a.resolved_at_ms,
-                    a.delivery_contacted_at_ms, a.delivery_settled_at_ms
+                    a.delivery_contacted_at_ms, a.delivery_settled_at_ms,
+                    a.replies_json, a.option_set_digest
                FROM dedicated_session_approval a
                JOIN dedicated_session s
                  ON s.placement_thread_id = a.placement_thread_id
@@ -13941,6 +13998,8 @@ impl RuntimeDb {
                         row.get::<_, Option<i64>>(15)?,
                         row.get::<_, Option<i64>>(16)?,
                         row.get::<_, Option<i64>>(17)?,
+                        row.get::<_, String>(18)?,
+                        row.get::<_, String>(19)?,
                     ))
                 },
             )?;
@@ -13956,6 +14015,8 @@ impl RuntimeDb {
                         request_digest: row.5,
                         operation_class: row.6,
                         requested_authority: serde_json::from_str(&row.7)?,
+                        replies: serde_json::from_str(&row.18)?,
+                        option_set_digest: row.19,
                         state: row.8,
                         decision_principal: row.9,
                         decision: row
@@ -14044,7 +14105,8 @@ impl RuntimeDb {
                     a.placement_thread_id, a.approval_id, a.worker_boot_epoch,
                     a.request_digest, a.operation_class, a.requested_authority_json,
                     a.state, a.decision_principal, a.decision_json,
-                    a.created_at_ms, a.resolved_at_ms, a.delivery_settled_at_ms
+                    a.created_at_ms, a.resolved_at_ms, a.delivery_settled_at_ms,
+                    a.option_set_digest
                FROM dedicated_session_approval a
                JOIN dedicated_session s
                  ON s.placement_thread_id = a.placement_thread_id
@@ -14072,6 +14134,7 @@ impl RuntimeDb {
                         row.get::<_, i64>(10)?,
                         row.get::<_, Option<i64>>(11)?,
                         row.get::<_, Option<i64>>(12)?,
+                        row.get::<_, String>(13)?,
                     ))
                 },
             )?;
@@ -14095,6 +14158,7 @@ impl RuntimeDb {
                     request_digest: row.4,
                     operation_class: row.5,
                     requested_authority: serde_json::from_str(&row.6)?,
+                    option_set_digest: row.13,
                     state: row.7,
                     decision_principal: row.8,
                     decision,
@@ -14121,7 +14185,8 @@ impl RuntimeDb {
                         request_digest, operation_class, requested_authority_json, state,
                         decision_principal, decision_json, decision_digest, reservation_token,
                         expires_at_ms, created_at_ms, resolved_at_ms,
-                        delivery_contacted_at_ms, delivery_settled_at_ms
+                        delivery_contacted_at_ms, delivery_settled_at_ms,
+                        replies_json, option_set_digest
                    FROM dedicated_session_approval
                   WHERE placement_thread_id=?1 AND approval_id=?2",
                     params![placement_thread_id, approval_id],
@@ -14144,6 +14209,8 @@ impl RuntimeDb {
                             row.get::<_, Option<i64>>(14)?,
                             row.get::<_, Option<i64>>(15)?,
                             row.get::<_, Option<i64>>(16)?,
+                            row.get::<_, String>(17)?,
+                            row.get::<_, String>(18)?,
                         ))
                     },
                 )
@@ -14157,6 +14224,8 @@ impl RuntimeDb {
                     request_digest: row.4,
                     operation_class: row.5,
                     requested_authority: serde_json::from_str(&row.6)?,
+                    replies: serde_json::from_str(&row.17)?,
+                    option_set_digest: row.18,
                     state: row.7,
                     decision_principal: row.8,
                     decision: row
@@ -15815,7 +15884,7 @@ impl RuntimeDb {
                 tx.execute(
                     &format!("UPDATE dedicated_session
                     SET worker_instance_id=NULL, worker_boot_epoch=NULL, worker_scope=NULL, state=?4,
-                        send_boundary=?5, current_turn_id=NULL, updated_at_ms=?6
+                        send_boundary=?5, updated_at_ms=?6
                   WHERE placement_thread_id=?1 AND worker_instance_id=?2 AND worker_boot_epoch=?3
                     AND state IN ({})",
                         crate::dedicated_session_service::worker_fence_moved_states_sql()),
@@ -23772,6 +23841,23 @@ impl RuntimeDb {
         })
     }
 
+    /// Every recorded link from `parent_thread_id` as `(child thread,
+    /// relation)`, in link order, whatever the relation.
+    pub fn child_links_of(&self, parent_thread_id: &str) -> Result<Vec<(String, String)>> {
+        self.conn.with_sql(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT child_thread_id, relation FROM thread_child_link
+                  WHERE parent_thread_id = ?1
+                  ORDER BY created_at_ms ASC, child_thread_id ASC",
+            )?;
+            let rows = stmt.query_map(params![parent_thread_id], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?;
+            rows.collect::<std::result::Result<Vec<_>, _>>()
+                .map_err(Into::into)
+        })
+    }
+
     /// The direct children of `parent_thread_id` whose link is a `dispatch`
     /// link flagged to be cancelled when the parent ends, in spawn order. Any
     /// other relation, and any unflagged dispatch link, is excluded.
@@ -25810,6 +25896,8 @@ mod tests {
             request_digest: &"c".repeat(64),
             operation_class: "fixture",
             requested_authority: &serde_json::json!({}),
+            replies: &serde_json::json!({}),
+            option_set_digest: &"0".repeat(64),
             expires_at_ms: lillux::time::timestamp_millis() + 60_000,
         })
         .unwrap();
@@ -29704,6 +29792,8 @@ mod tests {
             request_digest: &"e".repeat(64),
             operation_class: "fixture",
             requested_authority: &serde_json::json!({}),
+            replies: &serde_json::json!({}),
+            option_set_digest: &"0".repeat(64),
             expires_at_ms: lillux::time::timestamp_millis() as i64 + 60_000,
         })
         .unwrap();
@@ -29758,15 +29848,18 @@ mod tests {
                     request_digest, operation_class, requested_authority_json, state,
                     decision_principal, decision_json, decision_digest, reservation_token,
                     expires_at_ms, created_at_ms, resolved_at_ms,
-                    delivery_contacted_at_ms, delivery_settled_at_ms
+                    delivery_contacted_at_ms, delivery_settled_at_ms,
+                    replies_json, option_set_digest
                  ) VALUES ('T-ledger', 'approval-recovered', 'worker-ledger', 1,
                            ?1, 'fixture', '{}', 'delivery_unknown', 'fp:operator',
-                           ?2, ?3, 'reservation-recovered', ?4, 1, 1, 1, NULL)",
+                           ?2, ?3, 'reservation-recovered', ?4, 1, 1, 1, NULL,
+                           '{}', ?5)",
                     params![
                         "9".repeat(64),
                         serde_json::to_string(&approval_decision).unwrap(),
                         approval_decision_digest,
                         lillux::time::timestamp_millis() as i64 + 60_000,
+                        "0".repeat(64),
                     ],
                 )?)
             })
@@ -29808,6 +29901,8 @@ mod tests {
             request_digest: &"8".repeat(64),
             operation_class: "fixture",
             requested_authority: &serde_json::json!({}),
+            replies: &serde_json::json!({}),
+            option_set_digest: &"0".repeat(64),
             expires_at_ms: lillux::time::timestamp_millis() as i64 + 60_000,
         })
         .unwrap();
@@ -29927,6 +30022,8 @@ mod tests {
             request_digest: &"b".repeat(64),
             operation_class: "fixture",
             requested_authority: &serde_json::json!({}),
+            replies: &serde_json::json!({}),
+            option_set_digest: &"0".repeat(64),
             expires_at_ms: lillux::time::timestamp_millis() as i64 + 60_000,
         })
         .unwrap();
@@ -29945,6 +30042,8 @@ mod tests {
             request_digest: &"d".repeat(64),
             operation_class: "fixture",
             requested_authority: &serde_json::json!({}),
+            replies: &serde_json::json!({}),
+            option_set_digest: &"0".repeat(64),
             expires_at_ms: lillux::time::timestamp_millis() as i64 + 60_000,
         })
         .unwrap();

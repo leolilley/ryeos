@@ -70,6 +70,9 @@ handler_fns = ["authority_calibrate_handler"]
 [services."bundle-release/authority-measure"]
 handler_fns = ["authority_measure_handler"]
 
+[services."bundle-release/bootstrap"]
+handler_fns = ["bootstrap_handler"]
+
 [services."bundle-release/catalog-remote-publish"]
 handler_fns = ["catalog_remote_publish_handler"]
 
@@ -815,6 +818,10 @@ filter = ["require_owner("]
 handler_fns = ["handle"]
 filter = ["require_owner("]
 
+[services."threads/run_chains"]
+handler_fns = ["handle"]
+filter = ["require_owner("]
+
 [services."threads/set_facet"]
 handler_fns = ["handle"]
 filter = ["require_owner("]
@@ -826,6 +833,10 @@ filter = ["require_owner("]
 [services."threads/timeline"]
 handler_fns = ["handle", "authorize_chain_root"]
 filter = ["require_owner("]
+
+[services."threads/tree"]
+handler_fns = ["handle"]
+filter = ["ctx.thread_reader()", "authorize_exact_thread_subjects(", "authorize_execution_tree_subjects("]
 
 [services."threads/usage/summary"]
 handler_fns = ["handle"]
@@ -996,10 +1007,6 @@ filter = ["require_seat_caller("]
 
 [services."ui/ryeos-ui/thread/inspect"]
 handler_fns = ["handle_inspect"]
-filter = ["require_seat_caller("]
-
-[services."ui/ryeos-ui/thread/tree"]
-handler_fns = ["handle"]
 filter = ["require_seat_caller("]
 
 [services."ui/ryeos-ui/timeline/raw"]

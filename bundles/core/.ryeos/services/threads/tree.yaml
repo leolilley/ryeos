@@ -1,0 +1,62 @@
+# ryeos:signed:2026-12-03T03:39:47Z:4c615274c7e60d340593a534a8a2f0c635938734ed5f8ed0f125d3f12ae78ad4:awjL3zozwDLzqne0Jl5NmJuDAG1PJ3rzL+mBrJdwZhdy8QadKb2dwwSN36PQjfwGQVsslUHPDok5IVP0hehdDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: "threads"
+name: "tree"
+kind: service
+endpoint: threads.tree
+class: owner_filtered
+issues_authority: false
+ui_read_only: true
+state_access: read_only_existing
+record_thread: false
+required_caps: []
+schema:
+  thread_id: string?
+  max_depth: integer?
+  max_nodes: integer?
+  if_revision: string?
+description: "Read one thread's bounded execution tree, on the shared read envelope: the selected thread and every member judged against its signed subject by the caller's reader, all or nothing; max_depth 1-64 (default 32), max_nodes 1-1000 (default 500); no cursor"
+disclosure:
+  principal:
+    - "/rows/*/thread_id"
+    - "/rows/*/chain_root_id"
+    - "/rows/*/kind"
+    - "/rows/*/status"
+    - "/rows/*/item_ref"
+    - "/rows/*/launch_mode"
+    - "/rows/*/current_site_id"
+    - "/rows/*/origin_site_id"
+    - "/rows/*/upstream_thread_id"
+    - "/rows/*/successor_thread_id"
+    - "/rows/*/requested_by"
+    - "/rows/*/created_at"
+    - "/rows/*/updated_at"
+    - "/rows/*/execution"
+    - "/rows/*/pending"
+    - "/rows/*/current_node"
+    - "/rows/*/tree/parent_thread_id"
+    - "/rows/*/tree/relation"
+    - "/rows/*/tree/depth"
+    - "/rows/*/tree/has_children"
+    - "/schema"
+    - "/as_of"
+    - "/revision"
+    - "/coverage/state"
+    - "/coverage/reason"
+    - "/coverage/root_thread_id"
+    - "/coverage/truncated"
+    - "/signers/*/status"
+    - "/not_modified"
+    - "/page/next_cursor"
+    - "/page/total"
+    - "/page/total_basis"
+  free_text:
+    - "/rows/*/title"
+    - "/rows/*/facets"
+    - "/rows/*/follow"
+    - "/rows/*/error"
+    - "/rows/*/project/identity"
+    - "/rows/*/project/name"
+    - "/signers/*/label"
+    - "/signers/*/role"
+  max_items: 2048
+  max_result_bytes: 4194304

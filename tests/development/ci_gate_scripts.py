@@ -623,6 +623,58 @@ class BundleBins(unittest.TestCase):
                 self.assertIn("could not decide", why)
 
 
+class Readers(unittest.TestCase):
+    """A merge gate selects the readers of a changed shared fixture or shipped data."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        write(self.root, "Cargo.toml", '[workspace]\nmembers = ["crates/api", "crates/ui", "crates/node", "crates/far", "crates/bin/daemon"]\n')
+        write(self.root, "crates/api/Cargo.toml", '[package]\nname = "api"\n')
+        write(self.root, "crates/api/src/test_support.rs", "pub fn fixture() {}")
+        write(self.root, "crates/ui/Cargo.toml", '[package]\nname = "ui"\n[dev-dependencies]\napi = { path = "../api" }\n')
+        write(self.root, "crates/node/Cargo.toml", '[package]\nname = "node"\n')
+        write(self.root, "crates/node/tests/matrix.rs", 'const P: &str = "bundles/.ryeos/node/init/profiles/standard.yaml";')
+        write(self.root, "crates/far/Cargo.toml", '[package]\nname = "far"\n')
+        write(self.root, "crates/far/src/lib.rs", "fn f() {}")
+        write(self.root, "crates/bin/daemon/Cargo.toml", '[package]\nname = "ryeosd"\n[dependencies]\napi = { path = "../../api" }\n')
+        write(self.root, "bundles/.ryeos/node/init/profiles/standard.yaml", "a: 1")
+        self.map(
+            '[readers]\nfixture_globs = ["crates/**/src/test_support.rs"]\n'
+            '[[readers.data]]\npaths = ["bundles/.ryeos/node/init/profiles/**"]\nmarkers = ["node/init/profiles"]\n'
+        )
+
+    def map(self, readers: str):
+        write(self.root, classify_mod.E2E_COVERAGE, "[tests]\n" + readers)
+
+    def names(self, paths):
+        return [(p["package"], p["args"]) for p in classify_mod.add_reader_packages(str(self.root), paths, [])]
+
+    def test_a_changed_test_support_selects_its_dependents_dev_included(self):
+        self.assertEqual(self.names(["crates/api/src/test_support.rs"]),
+                         [("ryeosd", list(classify_mod.LIB_AND_BIN_ARGS)), ("ui", [])])
+
+    def test_a_changed_profile_selects_every_package_that_reads_it(self):
+        self.assertEqual(self.names(["bundles/.ryeos/node/init/profiles/standard.yaml"]), [("node", [])])
+
+    def test_an_unrelated_change_selects_nothing(self):
+        self.assertEqual(self.names(["crates/far/src/lib.rs"]), [])
+
+    def test_an_already_selected_package_keeps_its_entry(self):
+        packages = [{"package": "ui", "manifest": None, "args": ["--lib"]}]
+        out = classify_mod.add_reader_packages(str(self.root), ["crates/api/src/test_support.rs"], packages)
+        self.assertIn({"package": "ui", "manifest": None, "args": ["--lib"]}, out)
+
+    def test_a_broken_readers_table_is_an_error(self):
+        self.map('[readers]\nfixture_globs = "not a list"\n')
+        with self.assertRaises(ValueError):
+            classify_mod.add_reader_packages(str(self.root), ["crates/api/src/test_support.rs"], [])
+        self.map('[[readers.data]]\npaths = ["x"]\n')
+        with self.assertRaises(ValueError):
+            classify_mod.load_readers(self.root)
+
+
 class SourceGuards(unittest.TestCase):
     """Workspace source guards run on any Rust change under crates/."""
 
@@ -1616,6 +1668,20 @@ class NodeHelpers(unittest.TestCase):
         result = subprocess.run(["bash", str(self.SCRIPT)], capture_output=True, text=True, timeout=120)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("test-rm-node-table: ok", result.stdout)
+
+
+class MockModelProvider(unittest.TestCase):
+    """The mock model provider helper's offline test runs here, so CI runs it:
+    its bundle and state file in --bundle-only mode, and its refusals of a
+    node that is not a throwaway, an unknown track, port 8000 and a bad id.
+    It needs no node and starts no process."""
+
+    SCRIPT = TOP / ".ryeos/tools/ryeos/development/dev-host/lib/test-mock-model-provider.sh"
+
+    def test_mock_model_provider_offline_checks_pass(self) -> None:
+        result = subprocess.run(["bash", str(self.SCRIPT)], capture_output=True, text=True, timeout=120)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("test-mock-model-provider: ok", result.stdout)
 
 
 class ProductionSpawns(unittest.TestCase):

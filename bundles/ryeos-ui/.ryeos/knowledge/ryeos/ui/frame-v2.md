@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T11:58:51Z:c46d558ee8363529e47b29ac98a1b00d97e21276a090177c6fb5d509bda2499e:5vlWLtI4rZ1X+P7ZfLuCU41EGFr6U7pud06+P8DqCc0gE0h6sUUbOiwSJi0q7Qr7eb2Qz+Av96DlCwRgs4kZCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T05:07:05Z:6599675e617392520cc41fb210f0aba173e9483b2acfbc647c5bdaf7238bb2cd:YED32q3jR6p4w6DyNfAjd9DMWjGiuGfDJsJuF1MAVQk4QrvlGA5l35FOfq6yJUXbA2tOQzEq7z4Hwsn7kjhcBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/ryeos-ui"
 name: "frame-v2"
@@ -249,9 +249,9 @@ The renderer receives a `Timeline` view model, not the response. Besides
   `{label, intent?, disabled_reason?}`, with `intent` absent when the
   affordance is not enabled for the ask. The record an action reads holds
   `type`, `state`, `chain_root_id`, and from the ask's slots `approval_id`,
-  `request_digest` and `accept_allowed`; an ask without `approval_id` and
-  `request_digest` has no actions, and a surface that admits no affordance
-  shows the ask without buttons.
+  `request_digest`, `option_set_digest` and `accept_allowed`; an ask without
+  `approval_id`, `request_digest` and `option_set_digest` has no actions, and
+  a surface that admits no affordance shows the ask without buttons.
 
 ## View sets (`view_set:` items)
 
