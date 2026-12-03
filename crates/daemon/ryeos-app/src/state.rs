@@ -135,6 +135,9 @@ pub struct AppState {
     /// Per-name receive and write ceilings of the shared sealed vault, from
     /// the node's signed policy, bound to the configured local operator.
     pub vault_ceilings: Arc<crate::vault::VaultCeilings>,
+    /// The declared handler routes that may receive the node's own secrets,
+    /// replaced as a whole each time the route table is built.
+    pub route_handlers: Arc<crate::route_handler_principal::RouteHandlerRegistry>,
     /// Command registry for token routing. Built once at startup
     /// from node-config command YAMLs.
     pub command_registry: Arc<CommandRegistry>,
@@ -240,6 +243,7 @@ impl AppState {
             vault: self.vault.as_ref(),
             provider_env: self.provider_env.as_ref(),
             ceilings: self.vault_ceilings.as_ref(),
+            node_recipients: self,
         }
     }
 
@@ -605,6 +609,7 @@ pub mod test_support {
             ),
             vault: Arc::new(crate::vault::EmptyVault),
             provider_env: Arc::new(crate::vault::ProviderEnvironment::none()),
+            route_handlers: Default::default(),
             vault_ceilings: Arc::new(crate::vault::VaultCeilings::operator_only(
                 "fp:test-operator",
             )),
