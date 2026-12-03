@@ -1,13 +1,11 @@
-schema: ryeos/onboarding/v1
+schema: ryeos/onboarding/v2
 pages:
   - id: welcome
     kind: introduction
-    art: prism-wide
-    title: Welcome to RyeOS
-    body: >-
-      RyeOS is one operating intelligence expressed through many concurrent
-      threads. It carries verified work between machines without surrendering
-      the operator's authority.
+    art: wordmark
+    title: Ryeos Your Execution Operating System
+    title-style: acronym
+    body: Portable, durable, provable execution.
     action: continue
     next: identity-explainer
   - id: identity-explainer
@@ -15,7 +13,7 @@ pages:
     title: Identities and trust
     body: |-
       operator identity   signs what you author and request
-      node identity       identifies this RyeOS node
+      node identity       identifies this ryeos node
       vault identity      encrypts secrets held by this node
       publisher trust     decides which installed bundles may execute
     action: continue
@@ -32,7 +30,7 @@ pages:
     next: core-initialization
   - id: core-initialization
     kind: progress
-    title: Initialize RyeOS
+    title: Initialize ryeos
     body: Prepare identities, trust, verified bundles, and the local vault.
     action: initialize-core
     next: identity-reveal
@@ -50,6 +48,6 @@ pages:
     next: completion
   - id: completion
     kind: completion
-    title: RyeOS initialized
+    title: ryeos initialized
     body: The node is ready. Provider setup remains optional.
     action: finish

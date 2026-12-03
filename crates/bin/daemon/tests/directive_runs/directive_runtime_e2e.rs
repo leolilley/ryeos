@@ -26,10 +26,11 @@ use common::mock_provider::{MockProvider, MockResponse, MockToolCallSpec};
 use lillux::crypto::SigningKey;
 
 use fanout_budget::{
-    LedgerAccount, LedgerAttempt, fanout_children, fanout_receipt_after_one_resume,
-    is_terminal_status, launch_fanout_at_limit, plant_fanout_child_directive, plant_fanout_graph,
-    plant_hard_budget_mock_provider, plant_model_routing, read_fanout_ledger,
-    wait_for_fanout_children,
+    LedgerAccount, LedgerAttempt, fanout_children, fanout_label_index,
+    fanout_receipt_after_one_resume, is_terminal_status, launch_fanout_at_limit,
+    launch_free_fanout, live_fanout_children, plant_fanout_child_directive, plant_fanout_graph,
+    plant_hard_budget_mock_provider, plant_model_routing, read_fanout_ledger, requests_per_label,
+    wait_for_fanout_children, wait_for_fanout_progress,
 };
 
 /// Plant the `model-providers/mock` config under
@@ -2898,6 +2899,135 @@ async fn a_fan_out_at_its_limit_stops_launching() {
         serde_json::json!(CHILDREN - 1),
         "{fan_receipt:#?}"
     );
+
+    drop(project);
+    drop(mock);
+}
+
+// ── A wide cohort: 32 followed children through a window of 8 ──────────
+
+/// Thirty-two children, each a directive launched with its own item, followed
+/// through a launch window of eight on the free mock route; eight is also the
+/// fast fixture's node-wide live ceiling. Two items are planted to fail: the
+/// provider refuses any request that names them, whatever order the children
+/// arrive in. The metered mock holds every answer until the test grants it, so
+/// the cohort advances one window at a time. At each step exactly eight
+/// children have reached the provider, and after a quiet period no ninth has
+/// launched; only when the test releases those eight do the next eight start.
+/// Every child launches once, the two failures do not stop the others, the
+/// join gathers 32 statuses in item order, and the graph resumes exactly once.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_fan_out_of_32_followed_children_joins_with_partial_results() {
+    const CHILDREN: usize = 32;
+    const WIDTH: usize = 8;
+    const PLANTED_FAILURES: [usize; 2] = [5, 22];
+    // Long enough for a child admitted past the window to be launched and
+    // reach the provider, so its absence means it was never admitted.
+    const QUIET: std::time::Duration = std::time::Duration::from_secs(2);
+
+    let (mut h, mock, project, labels) =
+        launch_free_fanout(CHILDREN, WIDTH as u32, &PLANTED_FAILURES, 0, |_| {}).await;
+
+    for window in 0..CHILDREN / WIDTH {
+        let reached = (window + 1) * WIDTH;
+        let settled = window * WIDTH;
+        wait_for_fanout_progress(
+            &mut h,
+            &mock,
+            CHILDREN,
+            reached,
+            settled,
+            &format!("window {window} never filled"),
+        )
+        .await;
+        tokio::time::sleep(QUIET).await;
+        let listed = fanout_children(&h).await;
+        assert_eq!(
+            mock.captured_bodies().await.len(),
+            reached,
+            "window {window}: a child beyond the window reached the provider while {WIDTH} \
+             were in flight: {listed:#?}"
+        );
+        assert!(
+            live_fanout_children(&listed) <= WIDTH,
+            "window {window}: more than {WIDTH} children live at once: {listed:#?}"
+        );
+        assert_eq!(
+            listed.iter().filter(|t| t.status == "created").count(),
+            CHILDREN - reached,
+            "window {window}: only the released windows and the one in flight have \
+             launched: {listed:#?}"
+        );
+        assert_eq!(
+            listed
+                .iter()
+                .filter(|t| is_terminal_status(&t.status))
+                .count(),
+            settled,
+            "window {window}: {listed:#?}"
+        );
+        mock.release_response_permits(WIDTH);
+    }
+
+    let listed = wait_for_fanout_children(&mut h, CHILDREN, "children never settled", |listed| {
+        listed.iter().all(|t| is_terminal_status(&t.status))
+    })
+    .await;
+    assert_eq!(
+        listed.iter().filter(|t| t.status == "completed").count(),
+        CHILDREN - PLANTED_FAILURES.len(),
+        "{listed:#?}"
+    );
+    assert_eq!(
+        listed.iter().filter(|t| t.status == "failed").count(),
+        PLANTED_FAILURES.len(),
+        "a planted failure fails only its own child: {listed:#?}"
+    );
+
+    // Every child launched and reached the provider exactly once: no retry of
+    // the refused requests, no second launch of any member.
+    let per_label = requests_per_label(&mock.captured_bodies().await, &labels);
+    for (label, requests) in &per_label {
+        assert_eq!(
+            *requests, 1,
+            "item {label} reached the provider {requests} times: {per_label:#?}"
+        );
+    }
+    assert_eq!(mock.answered_bodies().await.len(), CHILDREN);
+
+    // The join: 32 statuses in item order, failed exactly at the planted items.
+    let fan_receipt = fanout_receipt_after_one_resume(&mut h).await;
+    assert_eq!(
+        fan_receipt["expected"],
+        serde_json::json!(CHILDREN),
+        "{fan_receipt:#?}"
+    );
+    assert_eq!(
+        fan_receipt["failed"],
+        serde_json::json!(PLANTED_FAILURES.len()),
+        "{fan_receipt:#?}"
+    );
+    assert!(
+        fan_receipt.get("budget_exhausted").is_none(),
+        "a free cohort halts nothing for budget: {fan_receipt:#?}"
+    );
+    let statuses = fan_receipt["statuses"]
+        .as_array()
+        .unwrap_or_else(|| panic!("fan-out receipt carries statuses: {fan_receipt:#?}"));
+    assert_eq!(statuses.len(), CHILDREN, "{fan_receipt:#?}");
+    for label in &labels {
+        let index = fanout_label_index(label);
+        let expected = if PLANTED_FAILURES.contains(&index) {
+            "failed"
+        } else {
+            "completed"
+        };
+        assert_eq!(
+            statuses[index],
+            serde_json::json!(expected),
+            "item {label} at index {index}: {fan_receipt:#?}"
+        );
+    }
 
     drop(project);
     drop(mock);

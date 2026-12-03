@@ -17,7 +17,7 @@ use common::DaemonHarness;
 use lillux::pty::{Terminal, TerminalChild};
 
 const STEP: Duration = Duration::from_secs(30);
-const CARD: &str = "t open RyeOS TUI";
+const CARD: &str = "open the workspace";
 
 async fn initialised_stopped_node() -> DaemonHarness {
     let (mut harness, _fixture) = DaemonHarness::start_fast_core_only_prepared()

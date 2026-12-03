@@ -12,8 +12,8 @@ impl DiagnosticLevel {
     pub fn tone(self) -> Tone {
         match self {
             Self::Info => Tone::Neutral,
-            Self::Warning => Tone::Warning,
-            Self::Error => Tone::Failure,
+            Self::Warning => Tone::Warn,
+            Self::Error => Tone::Danger,
         }
     }
 }

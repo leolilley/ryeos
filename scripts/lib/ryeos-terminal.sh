@@ -24,13 +24,16 @@ _RYEOS_TERM_PREV_EXIT=""
 _RYEOS_TERM_PREV_INT=""
 _RYEOS_TERM_PREV_TERM=""
 
-# Gruvbox semantic tokens shared with the RyeOS UI.
-_RYEOS_TERM_TONE_ACTIVE='38;2;214;93;14'
-_RYEOS_TERM_TONE_SUCCESS='1;38;2;142;192;124'
-_RYEOS_TERM_TONE_WARNING='1;38;2;250;189;47'
-_RYEOS_TERM_TONE_FAILURE='1;38;2;251;73;52'
-_RYEOS_TERM_TONE_NEUTRAL='38;2;213;196;161'
-_RYEOS_TERM_TONE_SECONDARY='38;2;168;153;132'
+# The terminal's own named colours, mirroring the tone palette in
+# ryeos-client-base (crates/clients/base/src/theme.rs): accent bright yellow,
+# good green, warn yellow, danger red, muted bright black; neutral keeps the
+# terminal's default ink.
+_RYEOS_TERM_TONE_ACTIVE='93'
+_RYEOS_TERM_TONE_SUCCESS='1;32'
+_RYEOS_TERM_TONE_WARNING='1;33'
+_RYEOS_TERM_TONE_FAILURE='1;31'
+_RYEOS_TERM_TONE_NEUTRAL=''
+_RYEOS_TERM_TONE_SECONDARY='90'
 
 _ryeos_term_now() {
     printf '%(%s)T' -1
@@ -215,7 +218,7 @@ ryeos_term_is_tty() {
 
 _ryeos_term_tone() {
     local code="$1" value="$2"
-    if [[ "$_RYEOS_TERM_COLOR" == 1 ]]; then
+    if [[ "$_RYEOS_TERM_COLOR" == 1 && -n "$code" ]]; then
         printf '\033[%sm%s\033[0m' "$code" "$value"
     else
         printf '%s' "$value"
@@ -279,9 +282,9 @@ _ryeos_term_restore_message_state() {
 
 _ryeos_term_glyph() {
     case "$1:$_RYEOS_TERM_UNICODE" in
-        success:1) printf '◆' ;;
-        warning:1) printf '▲' ;;
-        failure:1) printf '✕' ;;
+        success:1) printf '✓' ;;
+        warning:1) printf '!' ;;
+        failure:1) printf '✗' ;;
         active:1) printf '%s' "${2:-⠋}" ;;
         info:1) printf '•' ;;
         success:0) printf 'OK' ;;
@@ -300,11 +303,11 @@ _ryeos_term_render_active() {
     (( _RYEOS_TERM_WIDTH <= 30 )) && message_limit=$(( _RYEOS_TERM_WIDTH - 10 - ${#_RYEOS_TERM_VERB} ))
     message="$(_ryeos_term_clamp "$_RYEOS_TERM_LABEL$suffix" "$message_limit")"
     if [[ "$_RYEOS_TERM_WIDTH" -le 30 ]]; then
-        printf '\r\033[2K%s RYEOS %s %s' \
+        printf '\r\033[2K%s %s %s' \
             "$(_ryeos_term_tone "$_RYEOS_TERM_TONE_ACTIVE" "$(_ryeos_term_glyph active "$frame")")" \
             "$_RYEOS_TERM_VERB" "$message" >&2
     else
-        printf '\r\033[2K%s  RYEOS  %-7s  %s  ·  %s' \
+        printf '\r\033[2K%s %-7s  %s  ·  %s' \
             "$(_ryeos_term_tone "$_RYEOS_TERM_TONE_ACTIVE" "$(_ryeos_term_glyph active "$frame")")" \
             "$_RYEOS_TERM_VERB" "$message" "$elapsed" >&2
     fi
@@ -398,9 +401,9 @@ ryeos_term_end() {
     esac
     glyph="$(_ryeos_term_tone "$tone" "$(_ryeos_term_glyph "$status")")"
     if [[ "$_RYEOS_TERM_WIDTH" -le 30 ]]; then
-        printf '%s RYEOS %s\n' "$glyph" "$message" >&2
+        printf '%s %s\n' "$glyph" "$message" >&2
     else
-        printf '%s  RYEOS  %s  ·  %s\n' "$glyph" "$message" "$elapsed" >&2
+        printf '%s %s  ·  %s\n' "$glyph" "$message" "$elapsed" >&2
     fi
     if (( _RYEOS_TERM_DEPTH > 0 )); then
         parent_index=$(( _RYEOS_TERM_DEPTH - 1 ))
@@ -440,7 +443,7 @@ ryeos_term_info() {
     local message was_active="$_RYEOS_TERM_ACTIVE" was_suspended="$_RYEOS_TERM_SUSPENDED"
     _ryeos_term_clear
     message="$(_ryeos_term_clamp "$1" "$(( _RYEOS_TERM_WIDTH - 14 ))")"
-    printf '%s  RYEOS  %s\n' \
+    printf '%s %s\n' \
         "$(_ryeos_term_tone "$_RYEOS_TERM_TONE_NEUTRAL" "$(_ryeos_term_glyph info)")" \
         "$(_ryeos_term_tone "$_RYEOS_TERM_TONE_NEUTRAL" "$message")" >&2
     _ryeos_term_restore_message_state "$was_active" "$was_suspended"
@@ -453,7 +456,7 @@ ryeos_term_note() {
     if [[ "$_RYEOS_TERM_COLOR" == 1 ]]; then
         message="$(_ryeos_term_tone "$_RYEOS_TERM_TONE_SECONDARY" "$message")"
     fi
-    printf '%s  RYEOS  %s\n' \
+    printf '%s %s\n' \
         "$(_ryeos_term_tone "$_RYEOS_TERM_TONE_NEUTRAL" "$(_ryeos_term_glyph info)")" \
         "$message" >&2
     _ryeos_term_restore_message_state "$was_active" "$was_suspended"
@@ -462,7 +465,7 @@ ryeos_term_note() {
 ryeos_term_warn() {
     local was_active="$_RYEOS_TERM_ACTIVE" was_suspended="$_RYEOS_TERM_SUSPENDED"
     _ryeos_term_clear
-    printf '%s  RYEOS  %s\n' \
+    printf '%s %s\n' \
         "$(_ryeos_term_tone "$_RYEOS_TERM_TONE_WARNING" "$(_ryeos_term_glyph warning)")" \
         "$(_ryeos_term_clamp "$1" "$(( _RYEOS_TERM_WIDTH - 14 ))")" >&2
     _ryeos_term_restore_message_state "$was_active" "$was_suspended"
@@ -471,7 +474,7 @@ ryeos_term_warn() {
 ryeos_term_fail() {
     local was_active="$_RYEOS_TERM_ACTIVE" was_suspended="$_RYEOS_TERM_SUSPENDED"
     _ryeos_term_clear
-    printf '%s  RYEOS  %s\n' \
+    printf '%s %s\n' \
         "$(_ryeos_term_tone "$_RYEOS_TERM_TONE_FAILURE" "$(_ryeos_term_glyph failure)")" \
         "$(_ryeos_term_clamp "$1" "$(( _RYEOS_TERM_WIDTH - 14 ))")" >&2
     _ryeos_term_restore_message_state "$was_active" "$was_suspended"

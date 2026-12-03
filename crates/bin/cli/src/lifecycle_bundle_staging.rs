@@ -106,7 +106,7 @@ pub fn run_apply(argv: &[String], console: &crate::tty::Console) -> Result<()> {
         .map_err(Into::into);
     }
     let mut banner = crate::tty::StatusBanner::new(
-        crate::tty::Tone::Success,
+        crate::tty::Tone::Good,
         if accepted.already_queued {
             "ALREADY QUEUED"
         } else {
@@ -325,7 +325,7 @@ pub fn run_apply_plan(argv: &[String], console: &crate::tty::Console) -> Result<
         .map_err(Into::into);
     }
     let mut banner = crate::tty::StatusBanner::new(
-        crate::tty::Tone::Success,
+        crate::tty::Tone::Good,
         if accepted.already_queued {
             "ALREADY QUEUED"
         } else {

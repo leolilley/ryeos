@@ -2995,7 +2995,10 @@ const RUNTIME_OPERATOR_SCHEMA_EPOCH_MASK: u32 = 0x0000_00ff;
 // choice, fixed when the request arrived) and `option_set_digest` (the digest over them, which
 // the owner's decision must name). A pre-152 store holds approval rows
 // without them, so it is a predecessor and is reset without decoding:
-// `--schema-cut-from 151 --schema-cut-to 152`.
+// `--schema-cut-from 151 --schema-cut-to 152`. The same cut changes the
+// worker event shape: every turn id is minted by the structured-session bridge
+// and the worker's own id, where it has one, rides beside it as
+// `upstream_turn_id`, so a stored turn keyed by a worker's id is not carried.
 const RUNTIME_OPERATOR_SCHEMA_EPOCH: u32 = 152;
 
 /// Most steps up the child links a launch-lineage walk takes before it refuses
@@ -10771,7 +10774,8 @@ impl RuntimeDb {
             let changed = tx.execute(
                 "UPDATE dedicated_session
                 SET state='admitted', credential_generation=?2, updated_at_ms=?3,
-                    workspace_id=?5, worker_instance_id=?4, worker_boot_epoch=?6
+                    workspace_id=?5, worker_instance_id=?4, worker_boot_epoch=?6,
+                    current_turn_id=NULL
               WHERE placement_thread_id=?1 AND state='recovering'
                 AND worker_instance_id IS NULL AND worker_boot_epoch IS NULL
                 AND worker_scope IS NULL AND worker_trusted_holding IS NULL
@@ -15880,7 +15884,7 @@ impl RuntimeDb {
                 tx.execute(
                     &format!("UPDATE dedicated_session
                     SET worker_instance_id=NULL, worker_boot_epoch=NULL, worker_scope=NULL, state=?4,
-                        send_boundary=?5, current_turn_id=NULL, updated_at_ms=?6
+                        send_boundary=?5, updated_at_ms=?6
                   WHERE placement_thread_id=?1 AND worker_instance_id=?2 AND worker_boot_epoch=?3
                     AND state IN ({})",
                         crate::dedicated_session_service::worker_fence_moved_states_sql()),
