@@ -1256,6 +1256,9 @@ mod tests {
     #[test]
     fn succeed_from_a_known_public_key_is_refused() {
         let (root, node) = node_setup();
+        // A node with no bundles registered: pinning the known-public key
+        // there makes no mixed node.
+        std::fs::create_dir_all(root.path().join(".ryeos/node/bundles")).unwrap();
         let l = lock(root.path());
         let public = ryeos_engine::test_support::dev_publisher_verifying_key();
         let public_fp = ryeos_engine::trust::compute_fingerprint(&public);

@@ -227,8 +227,16 @@ mod tests {
         let core = layout.write_bundle_signed_by("core", &layout.key);
         let web = layout.write_bundle_signed_by("web", &development_key());
         let dev_fp = lillux::crypto::fingerprint(&development_key().verifying_key());
-        let held =
-            lillux::sha256_hex(&fs::read(web.bundle_root.join(".ryeos/manifest.yaml")).unwrap());
+        // Recorded as retirement records it: every digest that identifies
+        // the held manifest.
+        let held = ryeos_engine::trust::held_content_digests(
+            &fs::read_to_string(web.bundle_root.join(".ryeos/manifest.yaml")).unwrap(),
+            &ryeos_engine::contracts::SignatureEnvelope {
+                prefix: "#".to_string(),
+                suffix: None,
+                after_shebang: false,
+            },
+        );
         let record = |key: &SigningKey, label: &str, role, status| {
             let mut record = SignerRecord::new(
                 &key.verifying_key(),
@@ -259,7 +267,7 @@ mod tests {
             ],
         )
         .unwrap()
-        .with_retired_holdings(RetiredHoldings::new(&dev_fp, [held].into_iter().collect()));
+        .with_retired_holdings(RetiredHoldings::new(&dev_fp, held));
 
         // The development bundle it held loads beside the official one.
         let inputs = plan_inputs_from_registrations(&[core.clone(), web], &trust).unwrap();
