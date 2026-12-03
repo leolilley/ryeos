@@ -145,6 +145,10 @@ mod tests {
     /// (`requires_compiled_service_handler`, the start-up catalog check's own
     /// rule) has a compiled handler, or a node installing that bundle refuses
     /// to start ("installed operational service has no compiled handler").
+    /// The scheduler and model-provider handlers are compiled in only with
+    /// their features, as a shipped daemon is built, so the check exists only
+    /// in a build that carries them.
+    #[cfg(all(feature = "scheduling", feature = "model-provider-setup"))]
     #[test]
     fn every_operational_service_a_bundle_ships_has_a_compiled_handler() {
         fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
