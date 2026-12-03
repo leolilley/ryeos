@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-03T22:28:33Z:c20f1716f2b81ac3e98ffaa64a0f5ade3524e8d9721f3a0327a0d9c13f26f2b5:FrKlGhvRuvCYZruBF6SHbIIMcbQpvjlHWGd/XgTa4xFYOiDlhzYPIv0imUt12L6Irz9z01GEwVjMG8mua16FAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T22:30:29Z:7c21999063949317dd1e66272fdf8aca6603031e5233ca06f7d746cb244cfc99:iEiIZbrW0Au60iYCArlSiAF/sy000O95EAGMgXNHUECr2KJb0i4oF6Oo46crHdlVC545M1tg+LE7GHTZXcnyCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -75,7 +75,7 @@ note "IH-14 (4) member proof (carries IH-15's node proof)"
 # (f) What ran.
 note "(f) commit: $(git -C "$repo" rev-parse HEAD)"
 note "(f) run: ${GITHUB_RUN_ID:-local}/${GITHUB_RUN_ATTEMPT:-1} ${GITHUB_REPOSITORY:-}"
-for bin in "$ryeos" "$(dirname "$ryeos")/ryeosd"; do
+for bin in "${NODE_PROOF_RYEOS_BIN:-$ryeos}" "${NODE_PROOF_RYEOSD_BIN:-$(dirname "$ryeos")/ryeosd}"; do
     [[ -x "$bin" ]] && note "(f) sha256 $(sha256sum -- "$bin" | awk '{print $1}') $(basename "$bin")"
 done
 note "(f) ryeos: $("$ryeos" --version 2>&1 | head -n 1)"
