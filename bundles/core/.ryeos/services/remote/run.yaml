@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-24T20:26:06Z:3685f943066aff3c5cc26628a006375b042ebcbe6c5bf6c1b23a31eb534b37d8:RhABNKOpQ1FYaWEAWtrtvIVHX6EMh3do9T0+xJVNCsiHIQlaPm7JQkw0md0nSE2KatAxsKNzVP7lLOfjDBlCDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:12Z:82e1d7f0fc84af3415565c6d758f1d27435ed39e0057598d2ef5049c928f46ab:sjNz8Rwvd9sS3YbY8DcwFqlKeiLqqCWbN1Y7gHMOV+Qm8q1q0XcLLRoxA8Tq9DlY/iuE0dKr8hn2Klznkg8wCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: remote.run
+class: owner_filtered
+issues_authority: false
 required_caps: ["ryeos.execute.service.remote/admin"]
 result_retention: digest_only
 schema:

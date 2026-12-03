@@ -12,6 +12,8 @@ pub mod dispatcher;
 mod doctor_durable_replay;
 mod doctor_external_status;
 mod doctor_public_routes;
+#[cfg(feature = "model-provider-setup")]
+mod doctor_spend_route;
 pub mod effective_metadata;
 pub mod error;
 pub mod exec_stream;
@@ -32,6 +34,7 @@ mod lifecycle_key_rotation;
 mod lifecycle_offline_operation;
 mod lifecycle_project;
 mod lifecycle_registry;
+mod lifecycle_release_records;
 mod lifecycle_trust;
 pub mod node_descriptors;
 pub mod offline_apply;

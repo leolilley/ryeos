@@ -1,9 +1,11 @@
-# ryeos:signed:2026-11-24T11:27:27Z:19fa656ec37739329d8b5cc053d42b765e4a1f512643042302eba318015a2779:jM6oSlbjrW24IruZ/U2UNP1vwGac2ELqN4HqBkPwQXVWtTX0uNd7+xOP/ImxnFeyUvBrNMP2aT+Wf5f5R8Z2Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:13Z:3e1dfdcd87178bc562c980d03a874f03c8172d661a76caf57b6eec33d00c78b2:bU/fwUaB+29i3ApgLiX6PWUTUbq+kFKA6cCX3mMMyAER4zummBoOBTXj+7P6D9dKdNLhvUjGw7Qga7yTdi72Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: ryeos-ui/items/list
 version: "1.0.0"
 description: Enumerate real schema-backed RyeOS items across active spaces with filtering by kind, space, and query substring.
 endpoint: ui.ryeos.items.list
+class: owner_filtered
+issues_authority: false
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false

@@ -17,6 +17,9 @@
 //!     started) while its sibling is mid-turn;
 //! (b) a single child mid-turn, with the provider request in flight;
 //! (c) a single child mid-tool, with the tool's helper in the tool's group.
+//!
+//! A last case restarts the daemon after (a) and proves the queued child
+//! keeps its ancestor-cancel outcome.
 
 #![cfg(unix)]
 
@@ -638,4 +641,77 @@ async fn cancel_graph_run_stops_a_live_child_and_a_queued_child() {
     let child_ids: Vec<String> = children.iter().map(|(id, _)| id.clone()).collect();
 
     cancel_and_prove(&run, &graph_id, &child_ids, &[]).await;
+}
+
+/// A cohort member cancelled before launch by a cancel of its graph run keeps
+/// the ancestor-cancel outcome across a restart: recovery's tombstone repair
+/// never reclassifies it, and nothing in its cohort was refused by a spend
+/// budget.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_queued_child_cancelled_with_its_run_keeps_the_ancestor_outcome_across_a_restart() {
+    let mock = MockProvider::start_blocked(vec![MockResponse::Text("never served".into())]).await;
+    let (mut run, fixture) = start_run(mock).await;
+    plant_directive(run.project.path(), "hangchild", &[], &fixture.publisher).unwrap();
+    plant_cohort_follow_graph(
+        run.project.path(),
+        "parent_cohort_restart",
+        "hangchild",
+        &fixture.publisher,
+    )
+    .unwrap();
+
+    let graph_id = launch_suspended_graph(
+        &mut run,
+        "parent_cohort_restart",
+        json!({"items": ["one", "two"]}),
+    )
+    .await;
+
+    wait_for("the first child's provider request", 60, || async {
+        !run.mock.captured_bodies().await.is_empty()
+    })
+    .await;
+    wait_for("both cohort children to be admitted", 30, || async {
+        threads_of(&run.h, "hangchild").await.len() == 2
+    })
+    .await;
+    let children = threads_of(&run.h, "hangchild").await;
+    let queued: Vec<String> = children
+        .iter()
+        .filter(|(_, status)| status == "created")
+        .map(|(id, _)| id.clone())
+        .collect();
+    assert_eq!(queued.len(), 1, "one child queued: {children:?}");
+    let live_pids: Vec<i32> = children
+        .iter()
+        .filter(|(_, status)| status == "running")
+        .flat_map(|(id, _)| processes_of_thread(id))
+        .collect();
+    let _reaper = PidReaper(live_pids);
+    let child_ids: Vec<String> = children.iter().map(|(id, _)| id.clone()).collect();
+
+    cancel_and_prove(&run, &graph_id, &child_ids, &[]).await;
+    run.h.restart().await.expect("restart the daemon");
+
+    let record = run
+        .h
+        .get_thread(&queued[0])
+        .await
+        .expect("get_thread")
+        .expect("queued child exists");
+    assert_eq!(
+        record.pointer("/thread/status"),
+        Some(&json!("cancelled")),
+        "{record:#}"
+    );
+    assert_eq!(
+        record.pointer("/result/outcome_code"),
+        Some(&json!("cancelled")),
+        "the queued child keeps the ancestor-cancel outcome: {record:#}"
+    );
+    assert_eq!(
+        record.pointer("/result/error/reason"),
+        Some(&json!("ancestor_cancelled_before_launch")),
+        "the queued child keeps the ancestor-cancel reason: {record:#}"
+    );
 }

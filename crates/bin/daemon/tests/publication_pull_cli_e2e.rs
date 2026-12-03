@@ -510,6 +510,100 @@ async fn ryeos_pull_of_a_bundle_needing_a_kind_this_node_lacks_is_refused_and_st
     assert_nothing_staged_named(&b, NEEDY);
 }
 
+/// Bytes the publisher has reserved for reads in its served-bytes journal: every
+/// `/published` answer and every blob it serves reserves its size first.
+fn served_bytes(publisher: &DaemonHarness) -> u64 {
+    std::fs::read_to_string(ryeos_engine::trust::served_ledger_path(
+        &publisher.state_path,
+    ))
+    .unwrap_or_default()
+    .lines()
+    .filter_map(|line| line.split(' ').nth(1)?.parse::<u64>().ok())
+    .sum()
+}
+
+/// Plant `name` with `manifest_body` and one signed knowledge item of
+/// `PAYLOAD_BYTES`, so a pull that fetched the payload would show it in the
+/// publisher's served bytes.
+fn plant_bundle_with_payload(
+    state_path: &Path,
+    fixture: &FastFixture,
+    name: &str,
+    manifest_body: &str,
+) -> anyhow::Result<()> {
+    plant_bundle(state_path, fixture, name, manifest_body)?;
+    let item = state_path
+        .join(".ryeos/bundles")
+        .join(name)
+        .join(".ryeos/knowledge")
+        .join(name)
+        .join("payload.md");
+    std::fs::create_dir_all(item.parent().expect("the item has a directory"))?;
+    let body = format!("# Payload\n\n{}\n", "x".repeat(PAYLOAD_BYTES));
+    std::fs::write(
+        &item,
+        lillux::signature::sign_content_at(
+            &body,
+            &fixture.publisher,
+            "<!--",
+            Some("-->"),
+            FAST_FIXTURE_TIME,
+        ),
+    )?;
+    set_fixture_bundle_modes(&state_path.join(".ryeos/bundles").join(name))
+}
+
+const PAYLOAD_BYTES: usize = 64 * 1024;
+
+/// The pulling node has core and knowledge (whose kind schema is 1.0.0). A
+/// bundle needing a kind it lacks, and a bundle needing `knowledge@^99`, are
+/// each refused when the bundle manifest is read: the publisher serves fewer
+/// bytes for the whole pull than the payload alone, so no payload object was
+/// fetched, and nothing is staged.
+#[tokio::test(flavor = "multi_thread")]
+async fn ryeos_pull_of_a_bundle_whose_kind_requirement_this_node_cannot_meet_fetches_no_payload() {
+    const MISSING: &str = "needs-graph-payload";
+    const TOO_NEW: &str = "needs-knowledge-99";
+    let (a, _a_fixture) = start_publisher_with(|state_path, fixture| {
+        plant_bundle_with_payload(
+            state_path,
+            fixture,
+            MISSING,
+            "name: needs-graph-payload\nversion: 1.0.0\nprovides_kinds: []\nrequires_kinds:\n- knowledge\nuses_kinds:\n- graph\n",
+        )?;
+        plant_bundle_with_payload(
+            state_path,
+            fixture,
+            TOO_NEW,
+            "name: needs-knowledge-99\nversion: 1.0.0\nprovides_kinds: []\nrequires_kinds:\n- knowledge@^99\n",
+        )
+    })
+    .await;
+    let (b, _b_fixture) = start_puller().await;
+
+    for (bundle, refusal) in [
+        (MISSING, vec!["missing_kind", "`graph`"]),
+        (
+            TOO_NEW,
+            vec![
+                "kind_version_unsatisfiable",
+                "kind `knowledge` ^99",
+                "version 1.0.0",
+            ],
+        ),
+    ] {
+        let shared = publish_named(&a, bundle, &an_hour_from_now());
+        let before = served_bytes(&a);
+        assert_refused(&pull(&b, &shared.url, &shared), &refusal);
+        let served = served_bytes(&a) - before;
+        assert!(
+            served > 0 && served < PAYLOAD_BYTES as u64,
+            "{bundle}: the publisher served {served} bytes for a refused pull; the payload alone is {PAYLOAD_BYTES}"
+        );
+        assert_nothing_staged_named(&b, bundle);
+    }
+}
+
 /// A bundle requiring a version of an installed bundle that this node does
 /// not have is refused before any other blob, naming the installed version.
 #[tokio::test(flavor = "multi_thread")]
@@ -593,11 +687,745 @@ async fn ryeos_pull_by_name_through_a_registry_stages_the_bundle() {
     assert_nothing_staged(&b);
 
     // `--from` may be left out: this node pins exactly one registry.
-    let staged = succeeded(&ryeos(&b, &["pull", &by_name]), "ryeos pull by name");
-    assert_eq!(field(&staged, "status"), "staged", "{staged:#}");
-    assert_eq!(field(&staged, "installed"), false, "{staged:#}");
-    assert_eq!(field(&staged, "registry"), REGISTRY, "{staged:#}");
-    assert_eq!(field(&staged, "record_hash"), shared.expect.as_str());
-    assert_eq!(field(&staged, "index_entry_id"), shared.id.as_str());
-    assert!(field(&staged, "index_sequence").is_u64(), "{staged:#}");
+    let answer = succeeded(&ryeos(&b, &["pull", &by_name]), "ryeos pull by name");
+    assert_eq!(field(&answer, "registry"), REGISTRY, "{answer:#}");
+    let plan = field(&answer, "plan").as_array().expect("the plan");
+    assert_eq!(plan.len(), 1, "{answer:#}");
+    assert_eq!(plan[0]["name"], BUNDLE, "{answer:#}");
+    let stages = field(&answer, "stages").as_array().expect("the stages");
+    assert_eq!(stages.len(), 1, "{answer:#}");
+    let staged = &stages[0];
+    assert_eq!(field(staged, "status"), "staged", "{staged:#}");
+    assert_eq!(field(staged, "installed"), false, "{staged:#}");
+    assert_eq!(field(staged, "registry"), REGISTRY, "{staged:#}");
+    assert_eq!(field(staged, "record_hash"), shared.expect.as_str());
+    assert_eq!(field(staged, "index_entry_id"), shared.id.as_str());
+    assert!(field(staged, "index_sequence").is_u64(), "{staged:#}");
+}
+
+const CHAIN: [&str; 3] = ["chain-base", "chain-mid", "chain-top"];
+
+/// Three bundles in a chain on the publisher, each requiring the one before,
+/// and a puller pinning it as a registry. `ryeos pull` of the top one by name
+/// plans all three before fetching, dependencies first, and stages each.
+/// Returns the puller (the publisher must outlive it) and one
+/// `<name>:<tree digest>:<record hash>` per stage, in plan order.
+async fn a_chain_pulled_by_name() -> (DaemonHarness, DaemonHarness, Vec<String>) {
+    const REGISTRY: &str = "pull-pub";
+    let (a, _a_fixture) = start_publisher_with(|state_path, fixture| {
+        plant_bundle(
+            state_path,
+            fixture,
+            CHAIN[0],
+            "name: chain-base\nversion: 1.0.0\nprovides_kinds: []\nrequires_kinds: []\n",
+        )?;
+        plant_bundle(
+            state_path,
+            fixture,
+            CHAIN[1],
+            "name: chain-mid\nversion: 1.2.0\nprovides_kinds: []\nrequires_kinds: []\nrequires_bundles:\n- name: chain-base\n  version: ^1\n",
+        )?;
+        plant_bundle(
+            state_path,
+            fixture,
+            CHAIN[2],
+            "name: chain-top\nversion: 2.0.0\nprovides_kinds: []\nrequires_kinds: []\nrequires_bundles:\n- name: chain-mid\n  version: ^1\n",
+        )
+    })
+    .await;
+    let (mut b, _b_fixture) = start_puller().await;
+    let published: Vec<Shared> = CHAIN
+        .iter()
+        .map(|name| publish_named(&a, name, &an_hour_from_now()))
+        .collect();
+
+    succeeded(
+        &ryeos(
+            &b,
+            &[
+                "registry",
+                "add",
+                REGISTRY,
+                &format!("http://{}", a.bind),
+                "--node",
+                &published[0].node,
+            ],
+        ),
+        "ryeos registry add",
+    );
+    b.stop_gracefully().await.expect("stop the pulling node");
+    b.respawn_with(|_| {})
+        .await
+        .expect("the pulling node boots");
+
+    let top = format!("{}@{}", CHAIN[2], published[2].version);
+    let answer = succeeded(&ryeos(&b, &["pull", &top]), "ryeos pull of the chain's top");
+    let plan: Vec<&str> = field(&answer, "plan")
+        .as_array()
+        .expect("the plan")
+        .iter()
+        .map(|entry| entry["name"].as_str().expect("a planned name"))
+        .collect();
+    assert_eq!(plan, CHAIN, "{answer:#}");
+    assert!(
+        field(&answer, "met_by_installed")
+            .as_array()
+            .expect("met_by_installed")
+            .is_empty(),
+        "{answer:#}"
+    );
+    let stages = field(&answer, "stages").as_array().expect("the stages");
+    assert_eq!(stages.len(), CHAIN.len(), "{answer:#}");
+    let mut stage_flags = Vec::new();
+    for (stage, (name, shared)) in stages.iter().zip(CHAIN.iter().zip(&published)) {
+        assert_eq!(stage["bundle_name"], *name, "{answer:#}");
+        assert_eq!(stage["status"], "staged", "{answer:#}");
+        assert_eq!(stage["record_hash"], shared.expect.as_str(), "{answer:#}");
+        let digest = stage["tree_digest"].as_str().expect("a tree digest");
+        stage_flags.push(format!("{name}:{digest}:{}", shared.expect));
+    }
+    for name in CHAIN {
+        assert!(
+            !b.state_path.join(".ryeos/bundles").join(name).exists(),
+            "a staged pull put `{name}` in the bundle root"
+        );
+    }
+    (a, b, stage_flags)
+}
+
+/// `ryeos node bundle-staging apply-plan` queues the signed plan, and the
+/// next start installs the three in that order.
+#[tokio::test(flavor = "multi_thread")]
+async fn ryeos_pull_by_name_stages_a_chain_and_apply_plan_installs_it_in_order() {
+    let (_a, mut b, stage_flags) = a_chain_pulled_by_name().await;
+    let mut args = vec!["node", "bundle-staging", "apply-plan"];
+    for flag in &stage_flags {
+        args.push("--stage");
+        args.push(flag);
+    }
+    let queued = succeeded(&ryeos(&b, &args), "ryeos node bundle-staging apply-plan");
+    assert_eq!(field(&queued, "status"), "queued", "{queued:#}");
+    assert_eq!(
+        field(&queued, "operation"),
+        "node.bundle.apply-staged-plan",
+        "{queued:#}"
+    );
+    b.stop_gracefully().await.expect("stop the pulling node");
+    b.respawn_with(|_| {})
+        .await
+        .expect("the pulling node boots and applies the plan");
+
+    let (status, listed) = b
+        .post_execute("service:bundle/list", ".", json!({}))
+        .await
+        .expect("post /execute");
+    assert_eq!(status.as_u16(), 200, "{listed:#}");
+    let installed = listed["result"]["bundles"].as_array().expect("bundles");
+    let staged = listed["result"]["staged"].as_array().expect("staged");
+    for name in CHAIN {
+        assert!(
+            installed.iter().any(|entry| entry["name"] == name),
+            "`{name}` is not installed: {listed:#}"
+        );
+        assert!(
+            !staged.iter().any(|entry| entry["name"] == name),
+            "`{name}` is still staged: {listed:#}"
+        );
+    }
+}
+
+/// The top stage applied alone, without the stages its plan put before it, is
+/// refused at the start: its required bundle is not installed, and nothing
+/// is installed.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_top_of_a_chain_applied_alone_is_refused_and_installs_nothing() {
+    let (_a, mut b, stage_flags) = a_chain_pulled_by_name().await;
+    let digest = stage_flags[2].split(':').nth(1).expect("the top's digest");
+    let queued = succeeded(
+        &ryeos(
+            &b,
+            &[
+                "node",
+                "bundle-staging",
+                "apply",
+                "--name",
+                CHAIN[2],
+                "--digest",
+                digest,
+            ],
+        ),
+        "ryeos node bundle-staging apply",
+    );
+    let request = field(&queued, "request_digest")
+        .as_str()
+        .expect("the request digest")
+        .to_owned();
+    b.stop_gracefully().await.expect("stop the pulling node");
+    b.respawn_with(|_| {})
+        .await
+        .expect("the pulling node boots without the bundle");
+
+    let status = succeeded(
+        &ryeos(&b, &["node", "offline-operation", "list"]),
+        "ryeos node offline-operation list",
+    );
+    let receipt = field(&status, "receipts")
+        .as_array()
+        .expect("receipts")
+        .iter()
+        .find(|receipt| receipt["request_digest"] == request.as_str())
+        .unwrap_or_else(|| panic!("no receipt for {request}: {status:#}"))
+        .clone();
+    assert_eq!(receipt["outcome"], "refused", "{receipt:#}");
+    assert_eq!(receipt["code"], "lane_refused", "{receipt:#}");
+
+    let (status, listed) = b
+        .post_execute("service:bundle/list", ".", json!({}))
+        .await
+        .expect("post /execute");
+    assert_eq!(status.as_u16(), 200, "{listed:#}");
+    let installed = listed["result"]["bundles"].as_array().expect("bundles");
+    for name in CHAIN {
+        assert!(
+            !installed.iter().any(|entry| entry["name"] == name),
+            "`{name}` was installed: {listed:#}"
+        );
+    }
+    assert!(
+        !b.state_path
+            .join(".ryeos/node/bundles/chain-top.yaml")
+            .exists(),
+        "the refused apply registered the bundle"
+    );
+}
+
+/// A registry in front of a real publishing node, for these tests only. It
+/// forwards every GET to the publisher unchanged, records each path, and
+/// answers `/published/index` with the publisher's index after `alter` has
+/// edited it and the publisher's node key has signed it again, so the edited
+/// index verifies under the key the puller pins.
+struct AlteringRegistry {
+    upstream: String,
+    client: reqwest::Client,
+    node: SigningKey,
+    alter: Box<dyn Fn(&mut ryeos_engine::trust::ServedIndex) + Send + Sync>,
+    requested: std::sync::Mutex<Vec<String>>,
+}
+
+impl AlteringRegistry {
+    /// Start the registry on a loopback port; returns its address and the
+    /// handle that reads the recorded request paths.
+    async fn start<F>(
+        a: &DaemonHarness,
+        node: SigningKey,
+        alter: F,
+    ) -> (std::net::SocketAddr, std::sync::Arc<Self>)
+    where
+        F: Fn(&mut ryeos_engine::trust::ServedIndex) + Send + Sync + 'static,
+    {
+        let registry = std::sync::Arc::new(Self {
+            upstream: format!("http://{}", a.bind),
+            client: reqwest::Client::new(),
+            node,
+            alter: Box::new(alter),
+            requested: std::sync::Mutex::new(Vec::new()),
+        });
+        let app = axum::Router::new()
+            .fallback(Self::forward)
+            .with_state(registry.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind the registry");
+        let addr = listener.local_addr().expect("registry address");
+        tokio::spawn(async move {
+            axum::serve(listener, app)
+                .await
+                .expect("serve the registry");
+        });
+        (addr, registry)
+    }
+
+    async fn forward(
+        axum::extract::State(registry): axum::extract::State<std::sync::Arc<Self>>,
+        uri: axum::http::Uri,
+    ) -> axum::response::Response {
+        use axum::http::{StatusCode, header::CONTENT_TYPE};
+        let path = uri.path().to_owned();
+        registry.requested.lock().unwrap().push(path.clone());
+        let answered = registry
+            .client
+            .get(format!("{}{path}", registry.upstream))
+            .send()
+            .await
+            .expect("forward to the publisher");
+        let status = StatusCode::from_u16(answered.status().as_u16()).expect("a status");
+        let content_type = answered
+            .headers()
+            .get(CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or("application/octet-stream")
+            .to_owned();
+        let mut body = answered
+            .bytes()
+            .await
+            .expect("the publisher's body")
+            .to_vec();
+        if path == "/published/index" && status == StatusCode::OK {
+            let mut index: ryeos_engine::trust::ServedIndex =
+                serde_json::from_slice(&body).expect("the publisher's index parses");
+            (registry.alter)(&mut index);
+            let resigned = ryeos_engine::trust::ServedIndex::sign(index.body, &registry.node)
+                .expect("sign the altered index");
+            body = serde_json::to_vec(&resigned).expect("encode the altered index");
+        }
+        axum::response::Response::builder()
+            .status(status)
+            .header(CONTENT_TYPE, content_type)
+            .body(axum::body::Body::from(body))
+            .expect("build the registry's answer")
+    }
+
+    fn blob_paths(&self) -> Vec<String> {
+        self.requested
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|path| path.contains("/blob/"))
+            .cloned()
+            .collect()
+    }
+}
+
+/// Publish `ryeos-docs`, pin an altering registry in front of the publisher on
+/// a fresh puller, and pull `ryeos-docs@<version>` by name through it. Returns
+/// the puller, the registry handle, the pull's output and the hash of the
+/// bundle manifest's blob in the publication.
+async fn pull_through_altering_registry<F>(
+    alter: F,
+) -> (
+    DaemonHarness,
+    DaemonHarness,
+    std::sync::Arc<AlteringRegistry>,
+    Output,
+    String,
+)
+where
+    F: Fn(&mut ryeos_engine::trust::ServedIndex) + Send + Sync + 'static,
+{
+    const REGISTRY: &str = "altered-pub";
+    let (a, a_fixture) = start_publisher().await;
+    let (mut b, _b_fixture) = start_puller().await;
+    let shared = publish(&a, &an_hour_from_now());
+    let described: Value = reqwest::get(format!("http://{}/published/{}", a.bind, shared.id))
+        .await
+        .expect("GET the publication")
+        .json()
+        .await
+        .expect("the publication answer is JSON");
+    let manifest_blob = described["manifest"]["entries"]
+        .as_array()
+        .expect("the manifest's entries")
+        .iter()
+        .find(|entry| entry["path"] == ".ryeos/manifest.yaml")
+        .and_then(|entry| entry["hash"].as_str())
+        .expect("the publication lists the bundle manifest")
+        .to_owned();
+
+    let (addr, registry) = AlteringRegistry::start(&a, a_fixture.node.clone(), alter).await;
+    succeeded(
+        &ryeos(
+            &b,
+            &[
+                "registry",
+                "add",
+                REGISTRY,
+                &format!("http://{addr}"),
+                "--node",
+                &shared.node,
+            ],
+        ),
+        "ryeos registry add",
+    );
+    b.stop_gracefully().await.expect("stop the pulling node");
+    b.respawn_with(|_| {})
+        .await
+        .expect("the pulling node boots");
+
+    let output = ryeos(
+        &b,
+        &[
+            "pull",
+            &format!("{BUNDLE}@{}", shared.version),
+            "--from",
+            REGISTRY,
+        ],
+    );
+    (a, b, registry, output, manifest_blob)
+}
+
+/// Nothing of the bundle is staged: no stage directory, no listed stage.
+fn assert_no_stage_for_bundle(b: &DaemonHarness) {
+    assert_nothing_staged(b);
+    let listed = succeeded(&ryeos(b, &["bundle", "list"]), "ryeos bundle list");
+    assert!(
+        !field(&listed, "staged")
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|entry| entry["name"] == BUNDLE),
+        "a refused pull left a listed stage: {listed:#}"
+    );
+}
+
+/// The index entry's `not_after` differs from the verified record's, so the
+/// pull is refused when the record is checked, before the manifest blob or
+/// any other blob is requested.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_registry_whose_index_entry_differs_from_the_record_is_refused_before_any_blob() {
+    let (_a, b, registry, output, _manifest_blob) = pull_through_altering_registry(|index| {
+        let entry = index
+            .body
+            .entries
+            .iter_mut()
+            .find(|entry| entry.name == BUNDLE)
+            .expect("the index lists the bundle");
+        let secs =
+            lillux::time::unix_secs_from_iso8601(&entry.not_after).expect("the entry's not_after");
+        entry.not_after = instant(secs - 60);
+    })
+    .await;
+
+    assert_refused(&output, &["index_entry_differs_from_manifest", "not_after"]);
+    assert_no_stage_for_bundle(&b);
+    let blobs = registry.blob_paths();
+    assert!(
+        blobs.is_empty(),
+        "a blob was requested after the index entry differed from the record: {blobs:?}"
+    );
+}
+
+/// The index entry names a requirement the bundle's own manifest does not
+/// carry. The record and publication agree with the entry, so the pull reads
+/// the one manifest blob, finds the difference, and requests no payload blob.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_registry_whose_index_entry_differs_from_the_manifest_is_refused_before_any_payload() {
+    let (_a, b, registry, output, manifest_blob) = pull_through_altering_registry(|index| {
+        let entry = index
+            .body
+            .entries
+            .iter_mut()
+            .find(|entry| entry.name == BUNDLE)
+            .expect("the index lists the bundle");
+        entry.requires = vec![ryeos_engine::bundle_requirement::BundleRequirement {
+            name: "knowledge".to_owned(),
+            version: "^0.5".to_owned(),
+        }];
+    })
+    .await;
+
+    assert_refused(&output, &["index_entry_differs_from_manifest", "requires"]);
+    assert_no_stage_for_bundle(&b);
+    let blobs = registry.blob_paths();
+    assert_eq!(
+        blobs.len(),
+        1,
+        "only the manifest blob may be read: {blobs:?}"
+    );
+    assert!(
+        blobs[0].ends_with(&format!("/blob/{manifest_blob}")),
+        "the one blob read is not the bundle manifest's: {blobs:?}"
+    );
+}
+
+const UPDATED: &str = "upd-demo";
+
+fn updated_manifest(version: &str) -> String {
+    format!("name: {UPDATED}\nversion: {version}\nprovides_kinds: []\nrequires_kinds: []\n")
+}
+
+/// Replace the publisher's installed copy of `UPDATED` with one whose manifest
+/// declares `version`, signed by the fixture publisher, so the next
+/// `ryeos publish` offers that version.
+fn bump_published_bundle(a: &DaemonHarness, fixture: &FastFixture, version: &str) {
+    let root = a.state_path.join(".ryeos/bundles").join(UPDATED);
+    std::fs::write(
+        root.join(".ryeos/manifest.yaml"),
+        lillux::signature::sign_content_at(
+            &updated_manifest(version),
+            &fixture.publisher,
+            "#",
+            None,
+            FAST_FIXTURE_TIME,
+        ),
+    )
+    .expect("rewrite the published bundle's manifest");
+    set_fixture_bundle_modes(&root).expect("set the bundle's modes");
+}
+
+async fn restart(b: &mut DaemonHarness) {
+    b.stop_gracefully().await.expect("stop the pulling node");
+    b.respawn_with(|_| {})
+        .await
+        .expect("the pulling node boots and applies what was queued");
+}
+
+/// Stage names left in the pulling node's staging area.
+fn staged_digests(b: &DaemonHarness) -> Vec<String> {
+    std::fs::read_dir(b.state_path.join(".ryeos/state/bundle-staging"))
+        .map(|read| {
+            read.map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The installed bundle's registration, as the node wrote it, and its tree's
+/// own manifest: what a start applied.
+fn installed_state(b: &DaemonHarness) -> (String, String) {
+    (
+        std::fs::read_to_string(
+            b.state_path
+                .join(".ryeos/node/bundles")
+                .join(format!("{UPDATED}.yaml")),
+        )
+        .expect("the bundle's registration"),
+        std::fs::read_to_string(
+            b.state_path
+                .join(".ryeos/bundles")
+                .join(UPDATED)
+                .join(".ryeos/manifest.yaml"),
+        )
+        .expect("the installed manifest"),
+    )
+}
+
+/// The marker and tree say `version` from the record `expect`.
+fn assert_installed_as(b: &DaemonHarness, version: &str, expect: &str) {
+    let (registration, manifest) = installed_state(b);
+    assert!(
+        registration.contains(expect),
+        "the marker does not hold record {expect}: {registration}"
+    );
+    assert!(
+        registration.contains(&format!("bundle_version: {version}"))
+            || registration.contains(&format!("bundle_version: '{version}'")),
+        "the marker does not say version {version}: {registration}"
+    );
+    assert!(
+        manifest.contains(&format!("version: {version}")),
+        "the installed tree is not {version}: {manifest}"
+    );
+}
+
+/// The `<name>:<tree digest>:<record hash>` stage of a pull's one stage.
+fn stage_of(answer: &Value, expect: &str) -> String {
+    let stages = field(answer, "stages").as_array().expect("the stages");
+    assert_eq!(stages.len(), 1, "{answer:#}");
+    let digest = stages[0]["tree_digest"].as_str().expect("a tree digest");
+    format!("{UPDATED}:{digest}:{expect}")
+}
+
+/// Pull 1.0.0 and 1.1.0 of one bundle by name. An installed name is refused
+/// without `--replace`; with it the 1.1.0 stage is an update, applied by a
+/// signed apply-plan stage with replace at the next start, which rewrites the
+/// marker. A `--replace` pull of 1.0.0 is then refused as a rollback, and
+/// staged and applied only with `--allow-rollback` stated on the stage too.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_update_replaces_a_pulled_bundle_in_place_and_refuses_a_rollback() {
+    const REGISTRY: &str = "pull-pub";
+    let (mut a, a_fixture) = start_publisher_with(|state_path, fixture| {
+        plant_bundle(state_path, fixture, UPDATED, &updated_manifest("1.0.0"))
+    })
+    .await;
+    let (mut b, _b_fixture) = start_puller().await;
+    let first = publish_named(&a, UPDATED, &an_hour_from_now());
+    assert_eq!(first.version, "1.0.0");
+
+    succeeded(
+        &ryeos(
+            &b,
+            &[
+                "registry",
+                "add",
+                REGISTRY,
+                &format!("http://{}", a.bind),
+                "--node",
+                &first.node,
+            ],
+        ),
+        "ryeos registry add",
+    );
+    restart(&mut b).await;
+
+    // Pull 1.0.0 and apply it as a first install.
+    let one = succeeded(
+        &ryeos(&b, &["pull", &format!("{UPDATED}@1.0.0")]),
+        "ryeos pull 1.0.0",
+    );
+    let stage = stage_of(&one, &first.expect);
+    succeeded(
+        &ryeos(
+            &b,
+            &["node", "bundle-staging", "apply-plan", "--stage", &stage],
+        ),
+        "ryeos node bundle-staging apply-plan",
+    );
+    restart(&mut b).await;
+    assert_installed_as(&b, "1.0.0", &first.expect);
+    assert!(
+        staged_digests(&b).is_empty(),
+        "the first apply left a stage"
+    );
+
+    // The publisher offers 1.1.0. A running node's registered bundle never
+    // changes under it, so the publisher's copy is rewritten while it is
+    // stopped and the next start reads it; 1.0.0's publication stays frozen.
+    a.stop_gracefully().await.expect("stop the publishing node");
+    bump_published_bundle(&a, &a_fixture, "1.1.0");
+    a.respawn_with(|_| {})
+        .await
+        .expect("the publishing node boots with 1.1.0");
+    let second = publish_named(&a, UPDATED, &an_hour_from_now());
+    assert_eq!(second.version, "1.1.0");
+
+    // An installed name is still refused without `--replace`.
+    assert_refused(
+        &ryeos(&b, &["pull", &format!("{UPDATED}@1.1.0")]),
+        &["bundle_already_installed"],
+    );
+    assert!(staged_digests(&b).is_empty());
+    // `allow_rollback` is only an update's.
+    assert_refused(
+        &ryeos(
+            &b,
+            &[
+                "pull",
+                &format!("{UPDATED}@1.1.0"),
+                "--allow-rollback",
+                "true",
+            ],
+        ),
+        &["publication_request_form_invalid"],
+    );
+
+    // With `--replace` the pull stages an update and changes nothing installed.
+    let two = succeeded(
+        &ryeos(
+            &b,
+            &["pull", &format!("{UPDATED}@1.1.0"), "--replace", "true"],
+        ),
+        "ryeos pull 1.1.0 --replace",
+    );
+    let staged = &field(&two, "stages").as_array().expect("the stages")[0];
+    assert_eq!(field(staged, "status"), "staged", "{two:#}");
+    assert_eq!(staged["update"]["from_version"], "1.0.0", "{two:#}");
+    assert_eq!(staged["update"]["to_version"], "1.1.0", "{two:#}");
+    let receipt = staged["receipt"].as_str().expect("a receipt");
+    assert!(
+        receipt.contains("from 1.0.0 to 1.1.0")
+            && receipt.contains("signed apply-plan stage with replace"),
+        "{receipt}"
+    );
+    assert_installed_as(&b, "1.0.0", &first.expect);
+    let stage = stage_of(&two, &second.expect);
+
+    // The update takes effect only through a signed stage that states replace.
+    succeeded(
+        &ryeos(
+            &b,
+            &[
+                "node",
+                "bundle-staging",
+                "apply-plan",
+                "--stage",
+                &stage,
+                "--replace",
+                UPDATED,
+            ],
+        ),
+        "ryeos node bundle-staging apply-plan --replace",
+    );
+    restart(&mut b).await;
+    assert_installed_as(&b, "1.1.0", &second.expect);
+    assert!(staged_digests(&b).is_empty(), "the update left a stage");
+
+    // 1.0.0 does not order above 1.1.0: refused before anything is fetched.
+    assert_refused(
+        &ryeos(
+            &b,
+            &["pull", &format!("{UPDATED}@1.0.0"), "--replace", "true"],
+        ),
+        &["update_rollback_refused"],
+    );
+    assert!(staged_digests(&b).is_empty(), "a refused update staged");
+    assert_installed_as(&b, "1.1.0", &second.expect);
+
+    // The installed record again is already current, and stages nothing.
+    let current = succeeded(
+        &ryeos(
+            &b,
+            &["pull", &format!("{UPDATED}@1.1.0"), "--replace", "true"],
+        ),
+        "ryeos pull 1.1.0 --replace again",
+    );
+    assert_eq!(field(&current, "update")["status"], "already_current");
+    assert!(
+        field(&current, "stages")
+            .as_array()
+            .expect("the stages")
+            .is_empty(),
+        "{current:#}"
+    );
+    assert!(staged_digests(&b).is_empty());
+
+    // With `--allow-rollback` the pull stages 1.0.0; the stage must state it too.
+    let back = succeeded(
+        &ryeos(
+            &b,
+            &[
+                "pull",
+                &format!("{UPDATED}@1.0.0"),
+                "--replace",
+                "true",
+                "--allow-rollback",
+                "true",
+            ],
+        ),
+        "ryeos pull 1.0.0 --replace --allow-rollback",
+    );
+    let stage = stage_of(&back, &first.expect);
+    assert_refused(
+        &ryeos(
+            &b,
+            &[
+                "node",
+                "bundle-staging",
+                "apply-plan",
+                "--stage",
+                &stage,
+                "--allow-rollback",
+                UPDATED,
+            ],
+        ),
+        &["--replace"],
+    );
+    succeeded(
+        &ryeos(
+            &b,
+            &[
+                "node",
+                "bundle-staging",
+                "apply-plan",
+                "--stage",
+                &stage,
+                "--replace",
+                UPDATED,
+                "--allow-rollback",
+                UPDATED,
+            ],
+        ),
+        "ryeos node bundle-staging apply-plan --replace --allow-rollback",
+    );
+    restart(&mut b).await;
+    assert_installed_as(&b, "1.0.0", &first.expect);
 }

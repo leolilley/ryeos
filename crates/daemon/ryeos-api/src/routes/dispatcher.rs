@@ -12,7 +12,9 @@ use crate::routes::invocation::{
     InvocationCheck, RouteInvocationContext, RouteInvocationOutput, RouteInvocationResult,
 };
 use crate::routes::limits::RouteLimiter;
-use ryeos_node_runtime::node_policy::sections::client_address::ClientAddressPolicy;
+use ryeos_node_runtime::node_policy::sections::client_address::{
+    ClientAddressPolicy, ClientAddressUnresolved,
+};
 
 /// All values of a header, joined with a comma as the list syntax allows.
 /// `None` when the header is absent or any line is not text.
@@ -269,7 +271,30 @@ pub async fn route_dispatcher_from_ingress(
     let source_address = match app_state.node_policy.require::<ClientAddressPolicy>() {
         Ok(policy) => {
             let header_value = join_header_values(&parts.headers, policy.header_name());
-            socket_peer.map(|peer| policy.resolve_source(peer, header_value.as_deref()))
+            match socket_peer
+                .map(|peer| policy.resolve_source(peer, header_value.as_deref()))
+                .transpose()
+            {
+                Ok(source) => source,
+                // A trusted proxy that sends no usable forwarding header is
+                // refused: its own address is never taken as the client's.
+                Err(unresolved) => {
+                    tracing::warn!(
+                        reason = unresolved.reason(),
+                        "client address unresolved; request refused"
+                    );
+                    return crate::route_error::RouteDispatchError::Structured {
+                        code: ClientAddressUnresolved::CODE.to_owned(),
+                        status: StatusCode::BAD_REQUEST.as_u16(),
+                        body: serde_json::json!({
+                            "code": ClientAddressUnresolved::CODE,
+                            "error": unresolved.reason(),
+                        }),
+                        thread_id: None,
+                    }
+                    .into_response();
+                }
+            }
         }
         Err(error) => {
             tracing::error!(%error, "client address policy unavailable");

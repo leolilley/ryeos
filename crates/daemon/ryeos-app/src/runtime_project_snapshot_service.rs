@@ -56,7 +56,12 @@ struct SnapshotContext<'a> {
     project_path: PathBuf,
     /// Key of the node-level deployed ref for this checkout path.
     project_hash: String,
-    principal_key: String,
+    /// Whose state the snapshot is: the owner principal's storage component,
+    /// resolved from the acting key for this request.
+    owner_component: String,
+    /// Which key acted (`fp:<hex>`). Evidence of the acting key only; the
+    /// snapshot and its head belong to the owner.
+    acting_key: String,
     /// The caller's head under the name the tree declares; `None` when the
     /// tree declares no name, so it has no principal head.
     head_key: Option<ryeos_state::project_identity::ProjectHeadKey>,
@@ -155,14 +160,15 @@ impl RuntimeProjectSnapshotService {
         let canonical = project_path
             .to_str()
             .ok_or_else(|| anyhow!("canonical project_path is not valid UTF-8"))?;
+        let principals = snapshot_principals(state, &thread_auth.acting_principal)?;
         let authority = state.state_store.pinned_state_authority()?;
         let cas = authority.cas_store()?;
         let ctx = SnapshotContext {
             state,
             ignore_matcher: state.ignore_matcher.as_ref(),
             project_hash: ryeos_state::refs::deployed_project_key(canonical),
-            principal_key: ryeos_state::refs::principal_storage_key(&thread_auth.acting_principal)?
-                .to_owned(),
+            owner_component: principals.owner_component,
+            acting_key: principals.acting_key,
             head_key: declared_head_key(state, &thread_auth.acting_principal, &project_path)?,
             authority,
             cas,
@@ -207,13 +213,15 @@ pub fn local_operator_status(
     let canonical = project_path
         .to_str()
         .ok_or_else(|| anyhow!("canonical project_path is not valid UTF-8"))?;
+    let principals = snapshot_principals(state, &caller.fingerprint)?;
     let authority = state.state_store.pinned_state_authority()?;
     let cas = authority.cas_store()?;
     let ctx = SnapshotContext {
         state,
         ignore_matcher: state.ignore_matcher.as_ref(),
         project_hash: ryeos_state::refs::deployed_project_key(canonical),
-        principal_key: ryeos_state::refs::principal_storage_key(&caller.fingerprint)?.to_owned(),
+        owner_component: principals.owner_component,
+        acting_key: principals.acting_key,
         head_key: declared_head_key(state, &caller.fingerprint, &project_path)?,
         project_path,
         authority,
@@ -233,6 +241,23 @@ pub fn local_operator_status(
             snapshot_hash: None,
         },
     )
+}
+
+/// The two principal facts a snapshot records. The owner component names
+/// whose state the snapshot is, from the node registry's answer for `key` at
+/// this call; the acting key records which key acted and is evidence only.
+struct SnapshotPrincipals {
+    owner_component: String,
+    acting_key: String,
+}
+
+fn snapshot_principals(state: &AppState, key: &str) -> Result<SnapshotPrincipals> {
+    let owner = crate::project_owner::owner_principal(state, key)?;
+    let acting = ryeos_state::refs::principal_storage_key(key)?;
+    Ok(SnapshotPrincipals {
+        owner_component: owner.storage_component(),
+        acting_key: format!("fp:{acting}"),
+    })
 }
 
 /// The head of the project the tree at `project_path` declares, in the
@@ -357,7 +382,8 @@ fn status(ctx: &SnapshotContext<'_>, params: &ProjectParams) -> Result<Value> {
         "kind": "snapshot_status",
         "project_path": ctx.project_path,
         "project_hash": ctx.project_hash,
-        "principal_key": ctx.principal_key,
+        "owner_component": ctx.owner_component,
+        "acting_key": ctx.acting_key,
         "baseline": "principal_head",
         "head_snapshot_hash": head_hash,
         "deployed_snapshot_hash": deployed_hash,
@@ -416,7 +442,8 @@ fn log(ctx: &SnapshotContext<'_>, limit: usize) -> Result<Value> {
         "kind": "snapshot_log",
         "project_path": ctx.project_path,
         "project_hash": ctx.project_hash,
-        "principal_key": ctx.principal_key,
+        "owner_component": ctx.owner_component,
+        "acting_key": ctx.acting_key,
         "head_snapshot_hash": head,
         "entries": entries,
     }))
@@ -467,7 +494,8 @@ fn create(ctx: &SnapshotContext<'_>, message: Option<String>, allow_empty: bool)
             "kind": "snapshot_create",
             "project_path": ctx.project_path,
             "project_hash": ctx.project_hash,
-            "principal_key": ctx.principal_key,
+            "owner_component": ctx.owner_component,
+        "acting_key": ctx.acting_key,
             "created": false,
             "reason": "clean",
             "head_snapshot_hash": initial_head,
@@ -500,11 +528,7 @@ fn create(ctx: &SnapshotContext<'_>, message: Option<String>, allow_empty: bool)
     if locked_head != initial_head {
         bail!("project head changed while creating snapshot; rerun snapshot create");
     }
-    let advancer = crate::project_owner::head_advancer(
-        state,
-        &format!("fp:{}", ctx.principal_key),
-        head_key.owner(),
-    )?;
+    let advancer = crate::project_owner::head_advancer(state, &ctx.acting_key, head_key.owner())?;
     match initial_head.as_deref() {
         Some(current) => state.state_store.advance_project_head_ref(
             head_key,
@@ -526,7 +550,8 @@ fn create(ctx: &SnapshotContext<'_>, message: Option<String>, allow_empty: bool)
         "kind": "snapshot_create",
         "project_path": ctx.project_path,
         "project_hash": ctx.project_hash,
-        "principal_key": ctx.principal_key,
+        "owner_component": ctx.owner_component,
+        "acting_key": ctx.acting_key,
         "created": true,
         "snapshot_hash": snapshot_hash,
         "head_snapshot_hash": snapshot_hash,
@@ -790,6 +815,83 @@ mod tests {
     use super::*;
     use std::fs;
     use std::os::unix::fs::symlink;
+
+    #[test]
+    fn a_snapshot_by_a_linked_key_belongs_to_the_person_with_the_acting_key_as_evidence() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_store, mut state) = crate::state::test_support::build(dir.path()).unwrap();
+        // A node loaded from its registry always has a succession graph;
+        // the bare test state does not, so give it the empty one.
+        let mut engine = (*state.engine).clone();
+        engine.trust_store = engine.trust_store.with_succession_chain(&[]);
+        state.engine = std::sync::Arc::new(engine);
+        let operator = ryeos_node_runtime::operator_identity::test_support::load_operator(
+            &state.config.app_root,
+        )
+        .unwrap();
+        let operator_key = operator.principal_id();
+        let operator_owner = state
+            .engine
+            .trust_store
+            .owner_for(&operator_key)
+            .unwrap()
+            .principal;
+        let linked = lillux::crypto::SigningKey::from_bytes(&[0x61; 32]);
+        let linked_key = format!(
+            "fp:{}",
+            lillux::signature::compute_fingerprint(&linked.verifying_key())
+        );
+        let stranger = lillux::crypto::SigningKey::from_bytes(&[0x62; 32]);
+        let stranger_key = format!(
+            "fp:{}",
+            lillux::signature::compute_fingerprint(&stranger.verifying_key())
+        );
+        let link = ryeos_engine::trust::pin_link_for_tests(
+            &state.config.app_root,
+            state.identity.signing_key(),
+            operator.signing_key(),
+            &linked,
+            &operator_owner.to_string(),
+            3600,
+        )
+        .unwrap();
+        let mut engine = (*state.engine).clone();
+        engine.trust_store = engine.trust_store.with_key_links(vec![link]);
+        state.engine = std::sync::Arc::new(engine);
+
+        let by_operator = snapshot_principals(&state, &operator_key).unwrap();
+        let by_linked = snapshot_principals(&state, &linked_key).unwrap();
+        let by_stranger = snapshot_principals(&state, &stranger_key).unwrap();
+
+        // The person's snapshot is the person's whichever key took it.
+        assert_eq!(
+            by_operator.owner_component,
+            operator_owner.storage_component()
+        );
+        assert_eq!(by_linked.owner_component, by_operator.owner_component);
+        // The key that acted is recorded as evidence, and differs.
+        assert_eq!(by_operator.acting_key, operator_key);
+        assert_eq!(by_linked.acting_key, linked_key);
+        assert_ne!(by_linked.acting_key, by_operator.acting_key);
+        // An unlinked key is its own person.
+        assert_ne!(by_stranger.owner_component, by_operator.owner_component);
+        assert!(by_linked.owner_component.starts_with("pid-v1-"));
+    }
+
+    #[test]
+    fn a_key_with_no_owner_has_no_snapshot_principals() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_store, mut state) = crate::state::test_support::build(dir.path()).unwrap();
+        let mut engine = (*state.engine).clone();
+        engine.trust_store = ryeos_engine::trust::TrustStore::empty();
+        state.engine = std::sync::Arc::new(engine);
+        let key = format!("fp:{}", "ab".repeat(32));
+        let refused = snapshot_principals(&state, &key).err().expect("refused");
+        assert!(
+            format!("{refused:#}").contains("owner_resolution_unavailable"),
+            "{refused:#}"
+        );
+    }
 
     #[test]
     fn snapshot_callback_requires_project_and_manifest_runtime_authority() {

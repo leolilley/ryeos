@@ -7,6 +7,9 @@
 
 #![cfg(all(unix, feature = "crash-qualification-test-support"))]
 
+#[path = "common/fanout_budget.rs"]
+mod fanout_budget;
+
 use ryeosd::test_support as common;
 
 use std::path::Path;
@@ -19,6 +22,10 @@ use common::fast_fixture::{
 use common::mock_provider::{MockProvider, MockResponse, MockToolCallSpec};
 use common::runtime_phase_cut::RuntimePhaseCutGate;
 use common::{DaemonHarness, build_signed_headers_for_bytes};
+use fanout_budget::{
+    fanout_children, fanout_receipt_after_one_resume, is_terminal_status, launch_fanout_at_limit,
+    plant_model_routing, read_fanout_ledger, wait_for_fanout_children,
+};
 use lillux::crypto::SigningKey;
 use rusqlite::OptionalExtension as _;
 use serde_json::{Value, json};
@@ -101,20 +108,6 @@ fn register_recorded_mock_provider_bundle(
         fixture,
         |bundle_root| plant_recorded_mock_provider(bundle_root, mock_base_url, &fixture.publisher),
     )
-}
-
-fn plant_model_routing(root: &Path, signer: &SigningKey) -> anyhow::Result<()> {
-    let dir = root.join(".ryeos/config/ryeos-runtime");
-    std::fs::create_dir_all(&dir)?;
-    let body = r#"tiers:
-  general:
-    provider: mock
-    model: mock-model
-    context_window: 200000
-"#;
-    let signed = lillux::signature::sign_content(body, signer, "#", None);
-    std::fs::write(dir.join("model_routing.yaml"), signed)?;
-    Ok(())
 }
 
 fn plant_retry_execution_policy(
@@ -955,6 +948,179 @@ async fn resumes_once_across_every_durable_directive_cut() {
     ] {
         eprintln!("[directive-recovery] exercising {cut:?}");
         run_crash_cut(cut).await;
+    }
+}
+
+/// An execution policy that lets two consecutive turns end at the output limit.
+fn plant_output_limit_execution_policy(root: &Path, signer: &SigningKey) -> anyhow::Result<()> {
+    let dir = root.join(".ryeos/config/ryeos-runtime");
+    std::fs::create_dir_all(&dir)?;
+    let body = r#"category: "ryeos-runtime"
+retries: 3
+backoff_base_ms: 100
+backoff_max_ms: 1000
+on_output_limit:
+  max_consecutive: 2
+  message: "Continue from where it stopped."
+"#;
+    let signed = lillux::signature::sign_content(body, signer, "#", None);
+    std::fs::write(dir.join("execution.yaml"), signed)?;
+    Ok(())
+}
+
+/// A turn cut off at the output limit proposes two marker calls; the daemon is
+/// killed once the proposal is recorded and before any call settles. The
+/// resumed thread runs neither call: each settles as not executed, and the
+/// marker is never written. The next turn's call, from a reply that ended
+/// normally, runs.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_resumed_turn_cut_at_the_output_limit_runs_none_of_its_recorded_calls() {
+    const CUT_CALLS: [&str; 2] = ["cut-marker-call-a", "cut-marker-call-b"];
+    let mock = MockProvider::start(vec![
+        MockResponse::LengthCutToolCalls(
+            CUT_CALLS
+                .iter()
+                .map(|id| MockToolCallSpec {
+                    id: (*id).to_string(),
+                    name: TOOL_NAME.to_string(),
+                    arguments: "{}".to_string(),
+                })
+                .collect(),
+        ),
+        MockResponse::ToolCall {
+            id: "marker-call".to_string(),
+            name: TOOL_NAME.to_string(),
+            arguments: "{}".to_string(),
+        },
+        MockResponse::Text("recovery complete".to_string()),
+    ])
+    .await;
+    let mock_url = mock.base_url.clone();
+    let plant =
+        move |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
+            register_workflow_bundles(state_path, fixture)?;
+            register_recorded_mock_provider_bundle(state_path, &mock_url, fixture)
+        };
+    let stage = "tool_proposal_recorded";
+    let (mut gate, mut child) =
+        RuntimePhaseCutGate::pair(stage).expect("create exact directive phase-cut gate");
+    let (mut harness, fixture) = DaemonHarness::start_fast_with(plant, |command| {
+        child
+            .configure_command(command, stage)
+            .expect("configure exact directive phase-cut channel");
+        command.env("RYEOS_DIRECTIVE_TEST_BLOCK_AT", stage);
+        command.env(
+            "RUST_LOG",
+            std::env::var("RUST_LOG")
+                .unwrap_or_else(|_| "info,ryeos_directive_runtime=debug,ryeosd=debug".into()),
+        );
+    })
+    .await
+    .expect("start directive recovery daemon");
+
+    let project = tempfile::tempdir().expect("project tempdir");
+    let marker_dir = tempfile::tempdir().expect("marker tempdir");
+    let marker_path = marker_dir.path().join("executions.log");
+    plant_model_routing(project.path(), &fixture.publisher).expect("plant routing");
+    plant_output_limit_execution_policy(project.path(), &fixture.publisher)
+        .expect("plant output-limit execution policy");
+    plant_recovery_directive(project.path(), &fixture.publisher, 4, false)
+        .expect("plant directive");
+    plant_marker_tool(
+        project.path(),
+        &marker_path,
+        Duration::ZERO,
+        &fixture.publisher,
+    )
+    .expect("plant marker tool");
+
+    let mut execute_request = start_execute_request(&harness, project.path()).await;
+    let root_thread_id = await_root_thread(&mut harness, &mut execute_request).await;
+    tokio::select! {
+        result = gate.wait_reached() => {
+            if let Err(error) = result {
+                let stderr = harness.drain_stderr_nonblocking().await;
+                panic!("directive did not report the cut turn's proposal: {error:#}\n--- daemon stderr ---\n{stderr}");
+            }
+        }
+        result = &mut execute_request => {
+            let stderr = harness.drain_stderr_nonblocking().await;
+            panic!("execute request settled before the cut turn's proposal: {result:?}\n--- daemon stderr ---\n{stderr}");
+        }
+    }
+    harness.kill_daemon().await.expect("kill daemon at cut");
+    execute_request.abort();
+    assert_eq!(
+        marker_execution_count(&marker_path),
+        0,
+        "no call ran before the cut"
+    );
+    harness
+        .respawn_with(|command| {
+            command.env(
+                "RUST_LOG",
+                std::env::var("RUST_LOG")
+                    .unwrap_or_else(|_| "info,ryeos_directive_runtime=debug,ryeosd=debug".into()),
+            );
+        })
+        .await
+        .expect("respawn daemon without cut hook");
+    await_completed(&mut harness, &root_thread_id).await;
+    let events = match projection_events(&harness, &root_thread_id).await {
+        Ok(events) => events,
+        Err(error) => {
+            let stderr = harness.drain_stderr_nonblocking().await;
+            panic!("read the directive's events: {error:#}\n--- daemon stderr ---\n{stderr}");
+        }
+    };
+    harness
+        .kill_daemon()
+        .await
+        .expect("stop daemon before evidence inspection");
+
+    assert_eq!(
+        event_count(&events, "thread_started"),
+        1,
+        "native resume must not duplicate thread_started; events={events:#?}"
+    );
+    for call_id in CUT_CALLS {
+        let results = events
+            .iter()
+            .filter(|(kind, payload)| {
+                kind == "tool_call_result"
+                    && payload.get("call_id").and_then(Value::as_str) == Some(call_id)
+            })
+            .map(|(_, payload)| payload)
+            .collect::<Vec<_>>();
+        assert_eq!(results.len(), 1, "{call_id}: events={events:#?}");
+        let text = tool_result_text(results[0]);
+        assert!(
+            text.contains("tool_call_not_executed") && text.contains("output_limit"),
+            "{call_id}: {text}"
+        );
+    }
+    // Only the normal turn's call ran.
+    assert_eq!(
+        marker_execution_count(&marker_path),
+        1,
+        "the cut turn's calls must not run on resume; the next turn's call must"
+    );
+
+    // The turn after the cut one was given a not-executed result for each of
+    // its calls, and the cut turn was not asked again.
+    let bodies = mock.captured_bodies().await;
+    assert_eq!(bodies.len(), 3, "bodies={bodies:#?}");
+    let second = bodies[1]["messages"].as_array().expect("second messages");
+    for call_id in CUT_CALLS {
+        let content = second
+            .iter()
+            .find(|message| message["tool_call_id"] == call_id)
+            .and_then(|message| message["content"].as_str())
+            .unwrap_or_else(|| panic!("no result under {call_id}: {second:#?}"));
+        assert!(
+            content.contains("tool_call_not_executed"),
+            "{call_id}: {content}"
+        );
     }
 }
 
@@ -1885,4 +2051,111 @@ async fn orderly_stop_during_a_successor_launch_closes_clean_and_the_successor_r
         .kill_daemon()
         .await
         .expect("stop the recovered daemon before the test ends");
+}
+
+/// The fan-out at its shared limit, with the daemon killed after the refusal
+/// halted the cohort's window but before the halted members were settled. The
+/// halt is durable, so the four tombstoned members are still `created` when the
+/// daemon dies. On restart, recovery reads the cause back — a sibling refused
+/// by the shared execution budget, no stop in the members' lineage — and
+/// settles each as `cancelled` with outcome `budget_exhausted`, never with the
+/// ancestor-cancel outcome. The join completes: the graph resumes exactly once
+/// and its fan-out receipt counts the four halted members.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_fan_out_halted_before_its_members_settle_settles_them_after_a_restart() {
+    const CHILDREN: usize = 6;
+    const WIDTH: u32 = 2;
+    const CUT: &str = "halted_unsettled";
+
+    let (mut h, mock, project) = launch_fanout_at_limit(CHILDREN, WIDTH, |cmd| {
+        cmd.env(
+            ryeos_app::env_contract::LAUNCH_WINDOW_HALT_TEST_CUT_ENV,
+            CUT,
+        );
+    })
+    .await;
+
+    // The refusal halts the window and the daemon parks before settling.
+    let marker = format!(
+        "{}launch_window_halt:{CUT}",
+        ryeos_app::env_contract::TEST_CRASH_CUT_REACHED_PREFIX
+    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    loop {
+        let stderr = h.drain_stderr_nonblocking().await;
+        if stderr.lines().any(|line| line == marker) {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the daemon never reached the launch-window halt cut; stderr:\n{stderr}"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    let before = fanout_children(&h).await;
+    let unsettled: Vec<String> = before
+        .iter()
+        .filter(|t| t.status == "created")
+        .map(|t| t.thread_id.clone())
+        .collect();
+    assert_eq!(
+        unsettled.len(),
+        CHILDREN - WIDTH as usize,
+        "the halted members are tombstoned but not settled at the cut: {before:#?}"
+    );
+
+    h.kill_daemon().await.expect("kill the daemon at the cut");
+    h.respawn_with(|cmd| {
+        cmd.env(
+            "RUST_LOG",
+            std::env::var("RUST_LOG").unwrap_or_else(|_| "info,ryeosd=debug".into()),
+        );
+    })
+    .await
+    .expect("restart the daemon without the cut");
+    mock.release_responses();
+
+    let listed = wait_for_fanout_children(&mut h, CHILDREN, "children never settled", |listed| {
+        listed.iter().all(|t| is_terminal_status(&t.status))
+    })
+    .await;
+    let (attempts, _accounts) = read_fanout_ledger(&h);
+    let attempted: std::collections::BTreeSet<&str> =
+        attempts.iter().map(|a| a.thread_id.as_str()).collect();
+    for thread_id in &unsettled {
+        assert!(
+            !attempted.contains(thread_id.as_str()),
+            "a halted member reached the ledger: {thread_id}; {attempts:#?}"
+        );
+        let member = listed
+            .iter()
+            .find(|t| &t.thread_id == thread_id)
+            .expect("halted member listed");
+        assert_eq!(member.status, "cancelled", "{listed:#?}");
+        let record = h
+            .get_thread(thread_id)
+            .await
+            .expect("get_thread")
+            .expect("thread exists");
+        assert_eq!(
+            record.pointer("/result/outcome_code"),
+            Some(&serde_json::json!("budget_exhausted")),
+            "recovery settles a halted member as budget exhausted: {record:#}"
+        );
+        assert_eq!(
+            record.pointer("/result/error/code"),
+            Some(&serde_json::json!("budget_exhausted")),
+            "recovery records the typed budget_exhausted failure: {record:#}"
+        );
+    }
+
+    let fan_receipt = fanout_receipt_after_one_resume(&mut h).await;
+    assert_eq!(
+        fan_receipt["budget_exhausted"],
+        serde_json::json!(CHILDREN - WIDTH as usize),
+        "{fan_receipt:#?}"
+    );
+
+    drop(project);
+    drop(mock);
 }
