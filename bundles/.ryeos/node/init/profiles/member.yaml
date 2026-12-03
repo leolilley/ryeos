@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-03T03:39:47Z:6896f379f1776ddcbed98d6e3f3b59bfe58fbb4d848fa805f909e838a1d387f0:wbaFJ8lwEmjTWtL6BsDtHzWhehX4CXaBVuiBfsdoPA9omZoAsXGEc/PdlmVJf0/U60s7Em0v3xFG2AGLJt0zCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T08:22:12Z:6896f379f1776ddcbed98d6e3f3b59bfe58fbb4d848fa805f909e838a1d387f0:wbaFJ8lwEmjTWtL6BsDtHzWhehX4CXaBVuiBfsdoPA9omZoAsXGEc/PdlmVJf0/U60s7Em0v3xFG2AGLJt0zCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # The durable node that hosts members: standard's bundles and policy on a
 # hosted container whose floor requires a durable root, with sign-up on. No
 # member class is declared yet, so no key is admitted into one.
