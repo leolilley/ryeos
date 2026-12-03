@@ -130,8 +130,9 @@ fn steps_of(surface: &Value) -> Vec<String> {
 /// project, so no project can add, drop or reorder one.
 fn installed_steps(state: &AppState) -> Result<Vec<String>> {
     use ryeos_engine::contracts::{
-        EffectiveItemRequest, LogicalProject, LogicalProjectAbsence, SubjectResolutionAuthority,
+        LogicalProject, LogicalProjectAbsence, SubjectResolutionAuthority,
     };
+    use ryeos_engine::engine::EffectiveItemRequest;
 
     let unavailable = |detail: String| {
         HandlerError::Internal(format!("{ONBOARDING_SURFACE_REF} is unavailable: {detail}"))
