@@ -894,26 +894,58 @@ fn services_that_list_attachment_leaves_include_the_seat_project() {
     }
 }
 
-/// The three records reads are operator-only: the handler judges the caller
-/// first, and the service item declares no tier, so nothing in an answer is
-/// shaped for a principal. A kind opened to wider readers opens on top of this
-/// by its own ruling.
+/// records/get and records/kinds answer a browser seat through the shared read
+/// envelope, so a principal's
+/// tier names the envelope's own leaves: the answer's schema, instant,
+/// revision, coverage and signer standing, plus the page leaves of a listing.
+/// The free-text leaves of the side table (a signer's label and role) stay
+/// withheld.
 #[test]
-fn the_records_reads_declare_no_tier_beneath_the_operator() {
+fn the_records_reads_tier_the_envelope_leaves() {
     let all = services();
-    for service in ["records/get", "records/list", "records/kinds"] {
-        let item = &all
-            .iter()
+    let tier = |service: &str, section: &str| -> Vec<String> {
+        all.iter()
             .find(|(name, _)| name == service)
             .unwrap_or_else(|| panic!("{service} is not a service"))
-            .1;
-        assert_eq!(item["class"], "operator_only", "{service}");
-        assert_eq!(
-            item["disclosure"],
-            serde_json::json!({}),
-            "{service} declares a tier beneath the operator"
-        );
+            .1["disclosure"][section]
+            .as_array()
+            .unwrap_or_else(|| panic!("{service} has no {section} tier"))
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect()
+    };
+    for service in ["records/get", "records/kinds"] {
+        let principal = tier(service, "principal");
+        let free_text = tier(service, "free_text");
+        for leaf in ryeos_api::read_envelope::ENVELOPE_LEAVES {
+            let free = matches!(*leaf, "/signers/*/label" | "/signers/*/role");
+            let listed = if free { &free_text } else { &principal };
+            let paged = leaf.starts_with("/page/");
+            if paged && service == "records/get" {
+                continue;
+            }
+            assert!(
+                listed.iter().any(|entry| entry == leaf),
+                "{service} does not list {leaf} in the right tier"
+            );
+        }
     }
+}
+
+/// records/list is operator-only: no browser seat holds it, the handler judges
+/// the caller by its key first, and the item declares no tier beneath the
+/// operator.
+#[test]
+fn records_list_declares_no_tier_beneath_the_operator() {
+    let all = services();
+    let item = &all
+        .iter()
+        .find(|(name, _)| name == "records/list")
+        .expect("records/list is a service")
+        .1;
+    assert_eq!(item["class"], "operator_only");
+    assert_eq!(item["disclosure"], serde_json::json!({}));
 }
 
 /// The target of a worker handoff is called by the peer node's key, which is

@@ -1,8 +1,11 @@
-//! records/get, records/list and records/kinds answer only the node's
-//! operator key or an active Operator-role signer. Every other verified key,
-//! whatever scopes it holds and whatever kind or record it names, gets one
-//! typed refusal, the same bytes every time, so it learns nothing about which
-//! kinds or records exist.
+//! records/get, records/list and records/kinds judge a caller by its key
+//! first: only the node's operator key or an active Operator-role signer is
+//! answered. Every other key, whatever scopes it holds and whatever kind or
+//! record it names, gets one typed refusal, the same bytes every time, so it
+//! learns nothing about which kinds or records exist. A browser seat's
+//! compiled binding call to records/get or records/kinds is the one exception:
+//! it is narrowed by the seat read policy instead. records/list has no seat
+//! path.
 
 use ryeos_api::test_support as test_state;
 
@@ -230,6 +233,94 @@ async fn the_operator_key_and_an_active_operator_signer_pass_the_records_check()
                     "{key} was refused {endpoint} {params}"
                 );
             }
+        }
+    }
+}
+
+fn seat_reader(key: &str) -> ryeos_app::seat_authority::ThreadReader {
+    ryeos_app::seat_authority::ThreadReader::for_sealed_seat(
+        key,
+        false,
+        &ryeos_state::project_identity::LogicalProject::Absent(
+            ryeos_state::project_identity::LogicalProjectAbsence::NotStated,
+        ),
+        false,
+    )
+}
+
+#[tokio::test]
+async fn a_seats_compiled_binding_call_passes_to_the_seat_policy_for_get_and_kinds_only() {
+    let (_tmp, _owner, state) = test_state::build_test_state();
+    let state = Arc::new(state);
+    let member = format!("fp:{}", "b".repeat(64));
+    let seat = || {
+        caller(&member, AuthorizedKeyPrincipalClass::LocalClient, None)
+            .with_seat_reader(seat_reader(&member))
+    };
+    for (endpoint, params) in calls() {
+        let result = call(&state, endpoint, seat(), params.clone()).await;
+        if endpoint == "records.list" {
+            refusal_bytes(&result.expect_err(&format!("a seat must be refused {params}")));
+        } else if let Err(HandlerError::Structured { code, .. }) = result {
+            assert_ne!(
+                code, OPERATOR_KEY_OR_SIGNER_REQUIRED,
+                "a seat was refused {endpoint} {params} by the key check"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_caller_with_no_verified_key_that_is_not_a_seat_is_refused_alike() {
+    let (_tmp, _owner, state) = test_state::build_test_state();
+    let state = Arc::new(state);
+    let operator =
+        ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
+            .unwrap()
+            .principal_id();
+    let unverified = [
+        // Claims the operator's key without a verified signature.
+        HandlerContext::new_with_authority(
+            operator,
+            SCOPES.iter().map(|scope| (*scope).to_owned()).collect(),
+            false,
+            Some(AuthorizedKeyPrincipalClass::LocalClient),
+            None,
+        ),
+        // A raw browser session principal, with no compiled binding.
+        HandlerContext::new_with_authority(
+            "session:raw-browser-session".to_owned(),
+            SCOPES.iter().map(|scope| (*scope).to_owned()).collect(),
+            false,
+            None,
+            None,
+        ),
+    ];
+    let reference = refusal_bytes(
+        &call(
+            &state,
+            "records.kinds",
+            caller(
+                &format!("fp:{}", "b".repeat(64)),
+                AuthorizedKeyPrincipalClass::LocalClient,
+                None,
+            ),
+            json!({}),
+        )
+        .await
+        .expect_err("a member key is refused"),
+    );
+    for ctx in unverified {
+        for (endpoint, params) in calls() {
+            let error = call(&state, endpoint, ctx.clone(), params.clone())
+                .await
+                .expect_err(&format!("{} must be refused {endpoint}", ctx.fingerprint));
+            assert_eq!(
+                refusal_bytes(&error),
+                reference,
+                "{} {endpoint} {params}",
+                ctx.fingerprint
+            );
         }
     }
 }

@@ -589,9 +589,11 @@ handler_fns = ["retire"]
 
 [services."records/get"]
 handler_fns = ["get"]
+filter = ["has_seat_reader(", "require_operator_key_or_signer("]
 
 [services."records/kinds"]
 handler_fns = ["kinds"]
+filter = ["has_seat_reader(", "require_operator_key_or_signer("]
 
 [services."records/list"]
 handler_fns = ["list"]

@@ -1,7 +1,7 @@
-# ryeos:signed:2026-12-03T22:18:14Z:3ef8136093e302791584d3829168f32d772033ae9a8678f4783e76899fbdfc46:b7I/wSF2J/Jswb3TqtAJDYSaJLHPYzi5FQTV4S2eA/5FdW02t/7xkiZ8jo3cBjEG6fU4VdEhg9lEqycxEQBRDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T22:21:45Z:500c310f434dda2a97871893ab8f12fa3547053cc5a7214851f5ffa252c14289:eHdZYJoUkelihlGb4UmoG3YKKFfhA8px2e2XoFOmlufYPj04zlfX16mMYRqkpHaXH6E9o1Gl2u7DQ8RpbOU9Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: records.get
-class: operator_only
+class: owner_filtered
 issues_authority: false
 availability: both
 ui_read_only: true
@@ -16,4 +16,48 @@ schema:
   include_unverified: boolean?
   if_revision: string?
 description: "Read one signed record of this node by its declared kind, with what was checked: scheme, signer, freshness. A record that fails verification is withheld"
-disclosure: {}
+disclosure:
+  principal:
+    - "/record/record_kind"
+    - "/record/key"
+    - "/record/hash"
+    - "/record/stored_as"
+    - "/record/bytes"
+    - "/record/truncated"
+    - "/record/verify/status"
+    - "/record/verify/scheme"
+    - "/record/verify/reason"
+    - "/record/verify/fresh"
+    - "/record/verify/signer_status"
+    - "/record/body/schema"
+    - "/record/body/generated_at"
+    - "/record/body/composition/host_class"
+    - "/record/body/floor/admitted"
+    - "/record/body/host/kernel_kind"
+    - "/record/collections/provided/*/name"
+    - "/record/collections/provided/*/source"
+    - "/record/collections/provided/*/provider"
+    - "/record/collections/missing/*/name"
+    - "/record/collections/floor_met/*/label"
+    - "/record/collections/floor_met/*/name"
+    - "/record/collections/floor_met/*/source"
+    - "/record/collections/floor_met/*/provider"
+    - "/record/collections/floor_unmet/*/label"
+    - "/record/collections/capacity/*/name"
+    - "/record/collections_coverage/provided"
+    - "/record/collections_coverage/missing"
+    - "/record/collections_coverage/floor_met"
+    - "/record/collections_coverage/floor_unmet"
+    - "/record/collections_coverage/capacity"
+    - "/schema"
+    - "/as_of"
+    - "/revision"
+    - "/coverage/state"
+    - "/coverage/reason"
+    - "/signers/*/status"
+    - "/not_modified"
+  free_text:
+    - "/record/verify/signer"
+    - "/record/verify/detail"
+    - "/signers/*/label"
+    - "/signers/*/role"

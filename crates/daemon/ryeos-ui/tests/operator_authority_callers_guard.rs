@@ -296,8 +296,8 @@ const CALLERS: &[Caller] = &[
     Caller {
         files: &["crates/daemon/ryeos-api/src/handlers/records.rs"],
         class: "DATA",
-        unlocks: "records/get, records/list and records/kinds read the node's signed records of every declared kind; only the configured operator key or an active Operator-role signer is answered (a key linked into the operator's owner is not), judged first, with one identical typed refusal whatever kind or record is named",
-        test: "records_operator_only.rs (every_records_call_by_a_key_that_is_not_the_operator_gets_one_identical_refusal, the_operator_key_and_an_active_operator_signer_pass_the_records_check)",
+        unlocks: "records/get, records/list and records/kinds read the node's signed records of every declared kind; a signed caller is answered only as the configured operator key or an active Operator-role signer (a key linked into the operator's owner is not), judged first, with one identical typed refusal whatever kind or record is named; a browser seat's compiled binding call to get or kinds is narrowed by the seat read policy instead, and list has no seat path",
+        test: "records_operator_only.rs (every_records_call_by_a_key_that_is_not_the_operator_gets_one_identical_refusal, the_operator_key_and_an_active_operator_signer_pass_the_records_check, a_seats_compiled_binding_call_passes_to_the_seat_policy_for_get_and_kinds_only, a_caller_with_no_verified_key_that_is_not_a_seat_is_refused_alike); records_read_e2e.rs",
     },
 ];
 

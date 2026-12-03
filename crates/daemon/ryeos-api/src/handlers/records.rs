@@ -794,7 +794,11 @@ pub async fn get(
     ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> HandlerResult<Value> {
-    ryeos_app::operator_authority::require_operator_key_or_signer(&state, &ctx)?;
+    // A browser seat's compiled binding call is narrowed by the seat read
+    // policy before it reaches here; every other caller is judged by its key.
+    if !ctx.has_seat_reader() {
+        ryeos_app::operator_authority::require_operator_key_or_signer(&state, &ctx)?;
+    }
     require_unverified_authority(req.include_unverified, holds_unverified_cap(&ctx, &state))?;
     let authorization = authorization_of(&ctx, &state);
     blocking(move || {
@@ -969,7 +973,11 @@ pub async fn kinds(
     ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> HandlerResult<Value> {
-    ryeos_app::operator_authority::require_operator_key_or_signer(&state, &ctx)?;
+    // A browser seat's compiled binding call is narrowed by the seat read
+    // policy before it reaches here; every other caller is judged by its key.
+    if !ctx.has_seat_reader() {
+        ryeos_app::operator_authority::require_operator_key_or_signer(&state, &ctx)?;
+    }
     let authorization = authorization_of(&ctx, &state);
     blocking(move || {
         let kinds = load_kinds(&state.engine)?;
