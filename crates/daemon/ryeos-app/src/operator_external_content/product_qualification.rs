@@ -5138,7 +5138,8 @@ fn resolve_current_bundle_verifier_identity_in_generation(
             &request_engine.trust_store,
             None,
             project_mint,
-        )?;
+        )
+        .map_err(crate::effective_program_preparation::code_config_roots_refusal)?;
     if let Some(admitted) = admitted_resolution
         && resolution
             .composed

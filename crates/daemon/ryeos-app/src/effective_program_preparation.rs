@@ -305,3 +305,44 @@ fn value_at_composed_path<'a>(
     path.iter()
         .try_fold(value, |current, part| current.get(part))
 }
+
+/// Carry a refusal of the launch's config roots as the handler's typed error:
+/// a root of another space at the node-config directory is the operator's to
+/// correct. Every other error is returned as it came.
+pub fn code_config_roots_refusal(error: anyhow::Error) -> anyhow::Error {
+    use ryeos_engine::error::EngineError;
+    match error.downcast_ref::<EngineError>() {
+        Some(refusal @ EngineError::ConfigRootAmbiguous { .. }) => anyhow::Error::new(
+            crate::handler_error::typed_refusal("config_root_ambiguous", 422, refusal.to_string()),
+        ),
+        _ => error,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::code_config_roots_refusal;
+    use crate::handler_error::HandlerError;
+    use ryeos_engine::error::EngineError;
+
+    #[test]
+    fn an_ambiguous_config_root_becomes_a_typed_refusal_and_nothing_else_changes() {
+        let carried =
+            code_config_roots_refusal(anyhow::Error::new(EngineError::ConfigRootAmbiguous {
+                path: "/node/.ryeos".to_owned(),
+                spaces: "node, project".to_owned(),
+            }));
+        assert!(matches!(
+            carried.downcast_ref::<HandlerError>(),
+            Some(HandlerError::Structured { code, status: 422, .. })
+                if code == "config_root_ambiguous"
+        ));
+
+        let untouched =
+            code_config_roots_refusal(anyhow::Error::new(EngineError::Internal("x".to_owned())));
+        assert!(
+            untouched.downcast_ref::<EngineError>().is_some(),
+            "{untouched}"
+        );
+    }
+}

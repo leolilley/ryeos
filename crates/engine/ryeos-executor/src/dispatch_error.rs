@@ -499,6 +499,23 @@ impl DispatchError {
         }
     }
 
+    /// The same refusal where config roots were set up behind an `anyhow`
+    /// boundary: it is carried as the coded dispatch error. Every other error
+    /// is returned as it came.
+    pub(crate) fn code_config_roots_refusal(error: anyhow::Error) -> anyhow::Error {
+        use ryeos_engine::error::EngineError;
+        if !matches!(
+            error.downcast_ref::<EngineError>(),
+            Some(EngineError::ConfigRootAmbiguous { .. })
+        ) {
+            return error;
+        }
+        match error.downcast::<EngineError>() {
+            Ok(refusal) => anyhow::Error::new(Self::from_config_roots(refusal)),
+            Err(error) => error,
+        }
+    }
+
     /// Mark a failure as occurring before authoritative root admission.
     ///
     /// The wrapper is deliberately classification-transparent: callers still
@@ -864,6 +881,24 @@ mod tests {
 
         let other = DispatchError::from_config_roots(EngineError::Internal("x".to_owned()));
         assert!(matches!(other, DispatchError::Internal(_)), "{other}");
+
+        let carried = DispatchError::code_config_roots_refusal(anyhow::Error::new(
+            EngineError::ConfigRootAmbiguous {
+                path: "/node/.ryeos".to_owned(),
+                spaces: "node, project".to_owned(),
+            },
+        ));
+        assert_eq!(
+            carried.downcast_ref::<DispatchError>().map(|e| e.code()),
+            Some("config_root_ambiguous")
+        );
+        let untouched = DispatchError::code_config_roots_refusal(anyhow::Error::new(
+            EngineError::Internal("x".to_owned()),
+        ));
+        assert!(
+            untouched.downcast_ref::<EngineError>().is_some(),
+            "{untouched}"
+        );
     }
 
     #[test]
