@@ -5,7 +5,9 @@
 use rune::{El, col, el, row, text};
 use ryeos_client_base::layout_table::LAYOUT;
 use ryeos_client_base::ui::RyeOsUiEvent;
-use ryeos_client_base::ui::view_model::{RyeOsOverlayRowVm, RyeOsSurfaceChoiceVm, RyeOsViewModel};
+use ryeos_client_base::ui::view_model::{
+    RyeOsOverlayRowVm, RyeOsSurfaceChoiceVm, RyeOsViewModel, elapsed_label as elapsed,
+};
 
 use crate::App;
 use crate::Local;
@@ -361,29 +363,4 @@ fn footer(hints: &[ryeos_client_base::ui::view_model::RyeOsKeyHintVm]) -> El {
         ));
     }
     line
-}
-
-/// How long since, in the largest whole unit: `now`, `5m`, `2h`, `3d`.
-pub(crate) fn elapsed(ms: i64) -> String {
-    let seconds = ms.max(0) / 1000;
-    match seconds {
-        0..60 => "now".to_owned(),
-        60..3600 => format!("{}m", seconds / 60),
-        3600..86400 => format!("{}h", seconds / 3600),
-        _ => format!("{}d", seconds / 86400),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::elapsed;
-
-    #[test]
-    fn elapsed_time_reads_in_its_largest_whole_unit() {
-        assert_eq!(elapsed(-5), "now");
-        assert_eq!(elapsed(59_999), "now");
-        assert_eq!(elapsed(60_000), "1m");
-        assert_eq!(elapsed(3_600_000), "1h");
-        assert_eq!(elapsed(2 * 86_400_000 + 1), "2d");
-    }
 }

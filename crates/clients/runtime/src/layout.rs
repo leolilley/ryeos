@@ -154,6 +154,11 @@ impl LayoutPersistence {
         }
     }
 
+    /// When a pending write falls due.
+    pub fn next_due_ms(&self) -> Option<u64> {
+        self.active.as_ref().and_then(|scope| scope.due_ms)
+    }
+
     /// Write the pending value if its debounce has elapsed.
     pub fn write_due(&mut self, now_ms: u64, store: &impl Store) -> bool {
         let due = self

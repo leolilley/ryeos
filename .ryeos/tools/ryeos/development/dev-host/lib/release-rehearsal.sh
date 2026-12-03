@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-02T20:04:36Z:01547add35ea3b02468fb7fd4689079b7a8a1f3da814620d76d689af470f2cbf:hcl2X+/FgKajNWXuV2MQa5kBIHRLsBM8/0IhR5jhNc/SVGnj4fFvX2a16spv4/JOq583zUZABN35WPTbry+ECw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T14:11:42Z:1be14b15a966aa75efa20c279726b4cba7179e12d8db280ba49199560e2e77fb:xNEwEXKbJud7GcDs5T4ojTB1b4/oq1+/jkkWi0CShw5xO97X6kMJ8trGTJkanLrtYsi3iIS7R+kr7CkPGf4aBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -15,7 +15,11 @@
 #   release-rehearsal.sh <step> --node-root DIR --node-table PATH --work DIR [options]
 #     steps: up inputs calibrate genesis successor consumer down all
 #     --work DIR          run directory: run.jsonl (one JSON line per command), state/, out/, done/
-#     --run N             `Remote node build` CI run id (up)
+#     --run N             `Remote node build` CI run id for every track (up)
+#     --run-rel/--run-src/--run-con N   one track's run id, overriding --run: each
+#                         track installs a build of its own profile's bundle set
+#                         (release-authority, bundle-source, standard), because a
+#                         build stages only its own set's bundles
 #     --scopes yes|no     whether the host class needs process scopes (up)
 #     --throwaway, --bundle-trust   passed through to rm-node-up.sh
 #     --rel/--src/--con T            track names (rr-rel rr-src rr-con)
@@ -75,13 +79,14 @@ blocked() { echo "BLOCKED: $*" >&2; exit 3; }
 [[ $# -ge 1 ]] || usage
 step=$1; shift
 rel=rr-rel src=rr-src con=rr-con bind_rel=127.0.0.1:18781 bind_src=127.0.0.1:18782 bind_con=127.0.0.1:18783
-node_root= node_table= work= run= scopes= imports= envjson= project= snap= members= upd_member= upd_snap= older=
+node_root= node_table= work= run= run_rel= run_src= run_con= scopes= imports= envjson= project= snap= members= upd_member= upd_snap= older=
 ns=official channel=stable set_name=bundle-source remote=bundle-source target='{"kind":"portable"}' protocol=1 epoch=1
 pkey= pbearer= proot= pbind=127.0.0.1:18790 pexe=/usr/bin/ryeos-bundle-publisher timeout=7200 force=0 grant=0 up_flags=()
 while [[ $# -gt 0 ]]; do
     case $1 in
         --node-root) node_root=${2:?}; shift 2 ;; --node-table) node_table=${2:?}; shift 2 ;;
         --work) work=${2:?}; shift 2 ;; --run) run=${2:?}; shift 2 ;; --scopes) scopes=${2:?}; shift 2 ;;
+        --run-rel) run_rel=${2:?}; shift 2 ;; --run-src) run_src=${2:?}; shift 2 ;; --run-con) run_con=${2:?}; shift 2 ;;
         --throwaway|--bundle-trust) up_flags+=("$1"); shift ;;
         --rel) rel=${2:?}; shift 2 ;; --src) src=${2:?}; shift 2 ;; --con) con=${2:?}; shift 2 ;;
         --bind-rel) bind_rel=${2:?}; shift 2 ;; --bind-src) bind_src=${2:?}; shift 2 ;; --bind-con) bind_con=${2:?}; shift 2 ;;
@@ -126,6 +131,16 @@ seq_file="$work/state/.seq"
 
 # ---- plumbing -------------------------------------------------------------
 pyj() { python3 -I -c "$@"; }
+# Write the signed descriptor text of the last `remote-descriptor` answer ($LAST)
+# to state/src-descriptor.yaml; refuse an answer whose text is not signed.
+save_signed_descriptor() {
+    pyj 'import json,sys
+y = json.load(sys.stdin).get("yaml")
+if not isinstance(y, str) or not y.startswith("# ryeos:signed:"):
+    sys.exit("remote-descriptor gave no signed yaml descriptor")
+sys.stdout.write(y)' <<<"$LAST" > "$work/state/src-descriptor.yaml" \
+        || die "the registry node's remote-descriptor answer carries no signed yaml descriptor"
+}
 # Print the first value stored under KEY anywhere in the JSON on stdin ("" when absent).
 jfind() { pyj 'import json,sys
 def f(o,k):
@@ -203,40 +218,57 @@ stop_node() { run_in "$1" "$2" "" -- stop --app-root "$(app "$1")"; sleep 3; }
 
 # ---- steps ----------------------------------------------------------------
 do_up() {
-    [[ $run =~ ^[0-9]+$ && $scopes =~ ^(yes|no)$ ]] || die "up needs --run N and --scopes yes|no"
-    local t p b
-    for spec in "$rel release-authority $bind_rel" "$src bundle-source $bind_src" "$con standard $bind_con"; do
-        read -r t p b <<<"$spec"
-        local cmd=("$here/rm-node-up.sh" "$t" "$p" local "$run" "$b" --node-root "$node_root" --node-table "$node_table" --scopes "$scopes" "${up_flags[@]}")
+    [[ $scopes =~ ^(yes|no)$ ]] || die "up needs --scopes yes|no"
+    local run_of_rel=${run_rel:-$run} run_of_src=${run_src:-$run} run_of_con=${run_con:-$run} r
+    for r in "$run_of_rel" "$run_of_src" "$run_of_con"; do
+        [[ $r =~ ^[0-9]+$ ]] || die "up needs a run id for every track: --run N, or --run-rel/--run-src/--run-con"
+    done
+    for spec in "$rel release-authority $bind_rel $run_of_rel" "$src bundle-source $bind_src $run_of_src" "$con standard $bind_con $run_of_con"; do
+        local t p b
+        read -r t p b r <<<"$spec"
+        local cmd=("$here/rm-node-up.sh" "$t" "$p" local "$r" "$b" --node-root "$node_root" --node-table "$node_table" --scopes "$scopes" "${up_flags[@]}")
         local rc=0; "${cmd[@]}" || rc=$?
-        logline up "${cmd[*]}" "$rc" "track=$t" "profile=$p" "run_id=$run"
+        logline up "${cmd[*]}" "$rc" "track=$t" "profile=$p" "run_id=$r"
         [[ $rc -eq 0 ]] || { echo "release-rehearsal: rm-node-up failed for $t" >&2; exit 1; }
         # This run brought the track up; down removes only tracks listed here.
         echo "$t" >> "$work/state/tracks-up"
         local f
         for f in "/opt/ryeos-rm-$t/bin"/*; do
-            [[ -f $f ]] && logline up "sha256 $f" 0 "track=$t" "run_id=$run" "binary=$(basename "$f")" "sha256=$(sha256sum -- "$f" | cut -d' ' -f1)"
+            [[ -f $f ]] && logline up "sha256 $f" 0 "track=$t" "run_id=$r" "binary=$(basename "$f")" "sha256=$(sha256sum -- "$f" | cut -d' ' -f1)"
         done
     done
     # Identities the later steps pin: the release node into the registry's uploader list and grants.
     run_in "$rel" up "fingerprint public_key site_id" -- remote-descriptor --name "$rel" --url "http://$bind_rel"
     sput rel-fp "$(jfind fingerprint <<<"$LAST")"; sput rel-pub "$(jfind public_key <<<"$LAST")"; sput rel-site "$(jfind site_id <<<"$LAST")"
     run_in "$src" up "fingerprint" -- remote-descriptor --name "$remote" --url "http://$bind_src"
-    printf '%s' "$LAST" > "$work/state/src-descriptor.json"
+    # `remote-descriptor` answers {descriptor, yaml}; `remote pin` takes the signed
+    # `yaml` text (its first line is `# ryeos:signed:`), never the parsed descriptor.
+    save_signed_descriptor
     [[ -n $(sget rel-fp) && -n $(sget rel-pub) ]] || die "could not read the release node's fingerprint and public key from its descriptor"
 }
 
 do_inputs() {
     [[ -n $imports && -d $imports ]] || die "inputs needs --imports DIR (read only)"
     local dest="$node_root/$rel/imports"
-    [[ ! -e $dest ]] || die "$dest exists already"
-    cp -a --no-preserve=ownership -- "$imports" "$dest"     # copy only; $imports is never written
-    logline inputs "cp -a $imports $dest" 0 "imports=$dest"
+    if [[ -e $work/state/imports-copied && -d $dest ]]; then
+        logline inputs "imports already copied by this run" 0 "imports=$dest"
+    else
+        [[ ! -e $dest ]] || die "$dest exists already and this run did not copy it"
+        cp -a --no-preserve=ownership -- "$imports" "$dest"     # copy only; $imports is never written
+        : > "$work/state/imports-copied"
+        logline inputs "cp -a $imports $dest" 0 "imports=$dest"
+    fi
+    # A run whose up saved no signed descriptor exports it again from the registry
+    # node (a read of that node, no change to it).
+    if [[ ! -s $work/state/src-descriptor.yaml ]]; then
+        run_in "$src" inputs "" -- remote-descriptor --name "$remote" --url "http://$bind_src"
+        save_signed_descriptor
+    fi
     # Named remote on the release node and on the consumer; both pin the registry's descriptor (the consumer
     # pins now, while running: Q13).
     local t
     for t in "$rel" "$con"; do
-        run_in "$t" inputs "" -- remote pin "$remote" --descriptor "$work/state/src-descriptor.json"
+        run_in "$t" inputs "" -- remote pin "$remote" --descriptor "$work/state/src-descriptor.yaml"
     done
 }
 
@@ -404,10 +436,13 @@ PY
 }
 
 do_down() {
+    # Only the tracks this run brought up, most recent first; a track name that
+    # is not one of this run's three is refused, never taken down.
     local t rc
-    for t in "$con" "$src" "$rel"; do
-        grep -qxF -- "$t" "$work/state/tracks-up" 2>/dev/null \
-            || die "refused: $t was not brought up by this run (no entry in $work/state/tracks-up)"
+    [[ -s $work/state/tracks-up ]] || die "no track was brought up by this run (no $work/state/tracks-up)"
+    for t in $(tac "$work/state/tracks-up" | awk '!seen[$0]++'); do
+        [[ $t == "$con" || $t == "$src" || $t == "$rel" ]] \
+            || die "refused: $t in $work/state/tracks-up is not one of this run's tracks"
         rc=0; "$here/rm-node-down.sh" "$t" --own-history-only --node-root "$node_root" --node-table "$node_table" ${scopes:+--scopes "$scopes"} || rc=$?
         logline down "rm-node-down.sh $t" "$rc" "track=$t"
         [[ $rc -eq 0 ]] || { echo "release-rehearsal: rm-node-down failed for $t" >&2; exit 1; }

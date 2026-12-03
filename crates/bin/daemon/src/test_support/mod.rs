@@ -1135,6 +1135,63 @@ impl DaemonHarness {
         S: FnOnce(&Path, &Path, &fast_fixture::FastFixture) -> anyhow::Result<()>,
         F: FnOnce(&mut Command),
     {
+        Self::start_fast_with_bundle_root_override(
+            node_key,
+            user_key,
+            bundle_selection,
+            None,
+            plant,
+            tweak,
+        )
+        .await
+    }
+
+    /// [`Self::start_fast_development_hosted_with`] with one named bundle
+    /// registered from `bundle_root` instead of the workspace's published
+    /// copy. The root is normally a private copy of that published bundle, so
+    /// a test can alter the copy's bytes without touching the bundle every
+    /// other suite shares. Profile validation still runs: the bundle's record
+    /// is checked against the override root's own signed record body. The
+    /// bundle must be one the Development profile selects, and the option is
+    /// an argument, never an environment variable or configuration read.
+    pub async fn start_fast_development_hosted_with_bundle_root<S, F>(
+        bundle_name: &str,
+        bundle_root: &Path,
+        plant: S,
+        tweak: F,
+    ) -> anyhow::Result<(Self, fast_fixture::FastFixture)>
+    where
+        S: FnOnce(&Path, &Path, &fast_fixture::FastFixture) -> anyhow::Result<()>,
+        F: FnOnce(&mut Command),
+    {
+        let selected = fast_fixture::FastFixtureProfile::Development.exact_bundles()?;
+        anyhow::ensure!(
+            bundle_name != "core" && selected.iter().any(|name| name == bundle_name),
+            "bundle root override names `{bundle_name}`, which the Development profile does not select (or is core)"
+        );
+        Self::start_fast_with_bundle_root_override(
+            None,
+            None,
+            FastBundleSelection::DevelopmentHosted,
+            Some((bundle_name.to_owned(), bundle_root.to_path_buf())),
+            plant,
+            tweak,
+        )
+        .await
+    }
+
+    async fn start_fast_with_bundle_root_override<S, F>(
+        node_key: Option<SigningKey>,
+        user_key: Option<SigningKey>,
+        bundle_selection: FastBundleSelection,
+        bundle_root_override: Option<(String, PathBuf)>,
+        plant: S,
+        tweak: F,
+    ) -> anyhow::Result<(Self, fast_fixture::FastFixture)>
+    where
+        S: FnOnce(&Path, &Path, &fast_fixture::FastFixture) -> anyhow::Result<()>,
+        F: FnOnce(&mut Command),
+    {
         let state_dir_outer = tempfile::tempdir()?;
         let user_space = tempfile::tempdir()?;
 
@@ -1224,8 +1281,18 @@ impl DaemonHarness {
             }
             FastBundleSelection::CoreOnly | FastBundleSelection::CoreScheduling => {}
         }
+        if let Some((name, root)) = bundle_root_override.as_ref() {
+            fast_fixture::register_bundle_record_at(&state_path, &fixture, name, root)?;
+        }
         plant(&state_path, user_space.path(), &fixture)?;
-        fast_fixture::validate_profile_bundle_records(&state_path, &fixture, selected_profile)?;
+        fast_fixture::validate_profile_bundle_records(
+            &state_path,
+            &fixture,
+            selected_profile,
+            bundle_root_override
+                .as_ref()
+                .map(|(name, root)| (name.as_str(), root.as_path())),
+        )?;
         fast_fixture::seal_initialized_state(&state_path)?;
 
         // Authorize the user key (wildcard scope) so `post_execute` can sign
