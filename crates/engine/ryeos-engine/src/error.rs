@@ -1,6 +1,40 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+/// Wire code of [`EngineError::InterpreterNotAdmitted`].
+pub const INTERPRETER_NOT_ADMITTED_CODE: &str = "interpreter_not_admitted";
+
+/// Wire code of [`EngineError::RuntimeBinaryNotFound`].
+pub const RUNTIME_BINARY_NOT_FOUND_CODE: &str = "runtime_binary_not_found";
+
+/// The node rule an interpreter failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InterpreterRule {
+    /// The interpreter is neither an admitted realization member, inside the
+    /// live project, nor on the node's system runtime surface.
+    OutsideRuntimeSurfaces,
+    /// Private admitted-input execution never runs an interpreter taken from
+    /// the live project.
+    ProjectInterpreterForPrivateInput,
+}
+
+impl std::fmt::Display for InterpreterRule {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::OutsideRuntimeSurfaces => f.write_str(
+                "this node runs an interpreter only as an admitted realization member, \
+                 from inside the live project, or from the system runtime surface \
+                 (/usr, /bin, /lib, /lib64); a virtual environment outside those is not admitted",
+            ),
+            Self::ProjectInterpreterForPrivateInput => f.write_str(
+                "private admitted-input execution never runs an interpreter from the live \
+                 project; declare the interpreter and its dependencies as admitted runtime \
+                 content or use a system interpreter",
+            ),
+        }
+    }
+}
+
 /// Structured engine errors.
 ///
 /// Every resolution failure, trust failure, and planning failure is a
@@ -219,6 +253,11 @@ pub enum EngineError {
         chain: Vec<String>,
     },
 
+    #[error(
+        "config_root_ambiguous: {path} is held by roots of different spaces at one directory ({spaces}), so its signer's scope cannot be judged"
+    )]
+    ConfigRootAmbiguous { path: String, spaces: String },
+
     #[error("invalid runtime config in {path}: {reason}")]
     InvalidRuntimeConfig { path: String, reason: String },
 
@@ -326,6 +365,19 @@ pub enum EngineError {
     #[error("runtime binary not found: {binary}")]
     RuntimeBinaryNotFound { binary: String },
 
+    /// An interpreter the node will not run, with the rule that refused it.
+    /// Its wire code is [`INTERPRETER_NOT_ADMITTED_CODE`].
+    #[error(
+        "interpreter not admitted: `{}` resolves to `{}`; {rule}",
+        command.display(),
+        canonical.display()
+    )]
+    InterpreterNotAdmitted {
+        command: PathBuf,
+        canonical: PathBuf,
+        rule: InterpreterRule,
+    },
+
     #[error("runtime config uses reserved env key: {key}")]
     ReservedEnvKey { key: String },
 
@@ -380,6 +432,9 @@ pub enum EngineError {
     SubprocessSpawnFailed {
         reason: String,
         aborted_before_attachment: Option<lillux::AbortedProcess>,
+        /// The isolation adapter's typed overlay placeholder refusal at
+        /// creation, decoded strictly from its launch refusal.
+        placeholder_refusal: Option<lillux::LinuxOverlayPlaceholderRefusal>,
     },
 
     #[error("budget exhausted for thread `{thread_id}`")]
@@ -397,6 +452,16 @@ pub enum EngineError {
 
     #[error("isolation policy refused execution: {reason}")]
     IsolationPolicyRefused { reason: String },
+
+    /// A mount placeholder was refused, with its closed reason and
+    /// project-relative path: an overlay placeholder decoded strictly from the
+    /// adapter's refusal document, or a mount target the executor would not
+    /// place in an admitted-input root.
+    #[error("mount placeholder {path} refused: {}", reason.as_str())]
+    OverlayPlaceholderRefused {
+        reason: lillux::LinuxOverlayPlaceholderReason,
+        path: String,
+    },
 
     #[error(
         "isolation policy field `{field}` is {value_ms} ms, above the maximum of {maximum_ms} ms"

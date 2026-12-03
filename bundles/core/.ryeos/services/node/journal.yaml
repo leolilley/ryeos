@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-24T20:26:05Z:c97b848879af6b0dec2e940a8921394ad0715f6c1279d55ef99a36bffea19528:gbmRsxMlMW3kw2FTrFQ6HnZLuyK0H4A/t4GQyrFtZBIfBB/mhJW+vijKUo7yq3cgxhUN8NuBUbS/O+y7khCqDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:11Z:8edd623026fb3e461b042921ffe769ee1843324a48f2dac6bf9cc88a8caabe8f:jAvkdA3N3L3w88TEP7Gj/7JJIvN1eRw3CU/tN0YAe4X5iKUdhnB0uNkDiErDxkvtaYybCIss3bzEslDJ7Qo8BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: node.journal
+class: operator_only
+issues_authority: false
 availability: both
 ui_read_only: true
 state_access: read_only_existing

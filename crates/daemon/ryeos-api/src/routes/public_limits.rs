@@ -31,6 +31,13 @@ use crate::published::ByteLedger;
 
 pub const PUBLIC_ROUTE_BUSY: &str = "public_route_busy";
 pub const PUBLIC_ROUTE_QUOTA_EXHAUSTED: &str = "public_route_quota_exhausted";
+/// A public route the limiter was asked about but the policy does not name.
+pub const PUBLIC_ROUTE_UNCONFIGURED: &str = "public_route_unconfigured";
+/// A public route's answer whose body length is not exact, so it cannot be
+/// charged before it is sent.
+pub const PUBLIC_ROUTE_BODY_UNSIZED: &str = "public_route_body_unsized";
+/// The served-bytes ledger could not be written.
+pub const PUBLIC_ROUTE_LEDGER_UNAVAILABLE: &str = "public_route_ledger_unavailable";
 /// Seconds a client is told to wait after the day's cap is spent.
 const RETRY_AFTER_SECONDS: &str = "3600";
 
@@ -51,6 +58,15 @@ pub fn ledger_path(state_dir: &Path, route_id: &str) -> PathBuf {
         "public-route-{}.ledger",
         lillux::cas::sha256_hex(route_id.as_bytes())
     ))
+}
+
+/// The 500 answer for a route the policy does not name, logged.
+fn unconfigured(route_id: &str) -> Response {
+    tracing::error!(
+        route = route_id,
+        "public route limiter asked about a route the policy does not name"
+    );
+    code_only(StatusCode::INTERNAL_SERVER_ERROR, PUBLIC_ROUTE_UNCONFIGURED)
 }
 
 fn code_only(status: StatusCode, code: &'static str) -> Response {
@@ -85,15 +101,13 @@ impl PublicRouteLimiter {
         Self { routes }
     }
 
-    /// Take a permit for a request to `route_id`, or the 503 refusal. A route
-    /// the policy does not name was never compiled, so it is never asked for;
-    /// if it is, it is refused the same way.
+    /// Take a permit for a request to `route_id`, or the 503 busy refusal
+    /// when none is free. A route the policy does not name was never
+    /// compiled, so it is never asked for; if it is, that is a fault, logged
+    /// and answered 500, never "busy".
     pub fn admit(&self, route_id: &str) -> Result<OwnedSemaphorePermit, Response> {
         let Some(route) = self.routes.get(route_id) else {
-            return Err(code_only(
-                StatusCode::SERVICE_UNAVAILABLE,
-                PUBLIC_ROUTE_BUSY,
-            ));
+            return Err(unconfigured(route_id));
         };
         Arc::clone(&route.permits)
             .try_acquire_owned()
@@ -111,7 +125,7 @@ impl PublicRouteLimiter {
         now_ms: i64,
     ) -> Response {
         let Some(route) = self.routes.get(route_id) else {
-            return code_only(StatusCode::SERVICE_UNAVAILABLE, PUBLIC_ROUTE_BUSY);
+            return unconfigured(route_id);
         };
         let (mut parts, body) = response.into_parts();
         let carries_body = *method != Method::HEAD && parts.status != StatusCode::NOT_MODIFIED;
@@ -120,7 +134,11 @@ impl PublicRouteLimiter {
             // A public route is static: its body is in memory and its length
             // exact. Anything else is not charged blind.
             let Some(length) = length else {
-                return code_only(StatusCode::SERVICE_UNAVAILABLE, PUBLIC_ROUTE_BUSY);
+                tracing::error!(
+                    route = route_id,
+                    "public route answered a body of inexact length; refused, not charged blind"
+                );
+                return code_only(StatusCode::INTERNAL_SERVER_ERROR, PUBLIC_ROUTE_BODY_UNSIZED);
             };
             let reserved = route
                 .ledger
@@ -138,7 +156,17 @@ impl PublicRouteLimiter {
                     );
                     return refused;
                 }
-                Err(_) => return code_only(StatusCode::SERVICE_UNAVAILABLE, PUBLIC_ROUTE_BUSY),
+                Err(error) => {
+                    tracing::error!(
+                        route = route_id,
+                        %error,
+                        "public route ledger could not be written; request refused"
+                    );
+                    return code_only(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        PUBLIC_ROUTE_LEDGER_UNAVAILABLE,
+                    );
+                }
             }
         }
         if let Some(length) = length {
@@ -278,9 +306,73 @@ mod tests {
         assert!(limiter.admit("public/front").is_ok());
     }
 
-    #[test]
-    fn a_route_the_policy_does_not_name_is_refused() {
+    #[tokio::test]
+    async fn a_route_the_policy_does_not_name_is_a_logged_fault_not_busy() {
         let limiter = PublicRouteLimiter::empty();
-        assert!(limiter.admit("public/front").is_err());
+        let refused = limiter.admit("public/front").unwrap_err();
+        let (status, body, _) = code_of(refused).await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(
+            body,
+            serde_json::json!({ "code": PUBLIC_ROUTE_UNCONFIGURED })
+        );
+
+        // Charging an unnamed route answers the same.
+        let dir = tempfile::tempdir().unwrap();
+        let named = PublicRouteLimiter::build(dir.path(), &policy(10, 4), 1_000);
+        let permit = named.admit("public/front").unwrap();
+        let (status, body, _) =
+            code_of(limiter.charge("public/front", &Method::GET, page(1), permit, 1_000)).await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(
+            body,
+            serde_json::json!({ "code": PUBLIC_ROUTE_UNCONFIGURED })
+        );
+    }
+
+    #[tokio::test]
+    async fn a_body_of_inexact_length_is_refused_as_a_fault_not_charged() {
+        let dir = tempfile::tempdir().unwrap();
+        let limiter = PublicRouteLimiter::build(dir.path(), &policy(1_000, 4), 1_000);
+        let permit = limiter.admit("public/front").unwrap();
+        let streamed = Response::new(Body::from_stream(tokio_stream::iter(vec![Ok::<
+            _,
+            std::io::Error,
+        >(
+            axum::body::Bytes::from_static(b"x"),
+        )])));
+        let (status, body, _) =
+            code_of(limiter.charge("public/front", &Method::GET, streamed, permit, 1_000)).await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(
+            body,
+            serde_json::json!({ "code": PUBLIC_ROUTE_BODY_UNSIZED })
+        );
+    }
+
+    #[tokio::test]
+    async fn a_ledger_that_cannot_be_written_is_its_own_refusal_not_busy() {
+        let dir = tempfile::tempdir().unwrap();
+        // The ledger's path is a directory, so appending to it fails.
+        std::fs::create_dir_all(ledger_path(dir.path(), "public/front")).unwrap();
+        let limiter = PublicRouteLimiter::build(dir.path(), &policy(1_000, 4), 1_000);
+        let permit = limiter.admit("public/front").unwrap();
+        let (status, body, _) =
+            code_of(limiter.charge("public/front", &Method::GET, page(1), permit, 1_000)).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(
+            body,
+            serde_json::json!({ "code": PUBLIC_ROUTE_LEDGER_UNAVAILABLE })
+        );
+    }
+
+    #[tokio::test]
+    async fn busy_means_only_that_no_permit_is_free() {
+        let dir = tempfile::tempdir().unwrap();
+        let limiter = PublicRouteLimiter::build(dir.path(), &policy(1_000, 1), 1_000);
+        let _held = limiter.admit("public/front").unwrap();
+        let (status, body, _) = code_of(limiter.admit("public/front").unwrap_err()).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(body, serde_json::json!({ "code": PUBLIC_ROUTE_BUSY }));
     }
 }

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-11-30T09:22:29Z:2124bf3fb956e20937d6dffc259c881ad7fcdc6563f85637995b60093bf70b3a:KjPy/eAR3lEQG3ov5Ad3xlN9BVx1lvAOcKyFsRR0DCPQl+gSNbgj1XjIur9wvx74sXaQKpLAxC2xsgM+LMRjCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T00:43:27Z:531b513ddfbf09bad3cd4c4fbbe2e2f8c71e5fa84d4eed6f65f8871dc6a09f20:+lRYS4+q36Ila2QXbuOD2+H6IMFwVjMFMOPWuwUL6LrffT1/eakSAmi4jCLsiUuX1gsGhyJkOk2VbLSB7FjrCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 """Bundle-owned conformance checks for the claude-code provider data.
 
 These checks pin the authored shape the Rust validators judge: the profile
@@ -231,7 +231,7 @@ class ClaudeCodeContractTests(unittest.TestCase):
         turn_start = next(route for route in self.profile["routes"] if route["id"] == "turn.start")
         self.assertEqual(turn_start["progress_notifications"], ["turn/started"])
         self.assertEqual(
-            set(self.profile["ignored_notifications"]), {"turn/progress"},
+            {entry["method"] for entry in self.profile["ignored_notifications"]}, {"turn/progress"},
             "progress is validated and dropped, never retained",
         )
 
@@ -243,7 +243,7 @@ class ClaudeCodeContractTests(unittest.TestCase):
         for route in self.profile["routes"]:
             referenced.update((route["request_schema"], route["response_schema"]))
         referenced.update(rule["schema"] for rule in self.profile["notifications"])
-        referenced.update(self.profile["ignored_notifications"].values())
+        referenced.update(entry["schema"] for entry in self.profile["ignored_notifications"])
         present = {
             path.relative_to(SOURCE).as_posix()
             for path in SOURCE.rglob("*.json")

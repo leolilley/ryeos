@@ -3,14 +3,15 @@
 //!
 //! The record and its resolver live in `ryeos_engine::trust` (`key_link`).
 //! This module is the writer's rules: who may be linked to whom, checked
-//! against the node's own signer registry before the node pins the pair.
+//! against the node's own signer registry and pinned principal records before
+//! the node pins the pair.
 
 use std::path::Path;
 
 use anyhow::{Result, bail, ensure};
 use ryeos_engine::trust::{
-    KeyLinkLedger, OwnerVia, SignedKeyLink, SignerRole, SignerStatus, StoredKeyLink, TrustStore,
-    key_links_dir, revoke_key_link, write_key_link,
+    KeyLinkLedger, OwnerVia, PrincipalKeyState, SignedKeyLink, SignerRole, SignerStatus,
+    StoredKeyLink, TrustStore, key_links_dir, revoke_key_link, write_key_link,
 };
 use ryeos_node_runtime::identity::NodeIdentity;
 use serde::Serialize;
@@ -60,6 +61,9 @@ pub enum UnlinkSelector {
 ///   nothing (`key_link_principal_is_node_key`, `key_link_principal_is_authoring_key`);
 /// * the added key is not the node key or an authoring key
 ///   (`key_link_key_is_node_or_authoring`);
+/// * the added key is in no pinned principal record, in any state, because a
+///   link must never outlive a record's retire or revoke
+///   (`key_link_key_in_principal_record`);
 /// * the added key has no succession lineage and is not already joined to
 ///   another principal (`key_link_key_has_lineage`, `key_link_key_has_owner`);
 /// * the link starts now and ends in the future (`key_link_not_current`).
@@ -82,8 +86,8 @@ pub fn link_key(
     })?;
     ensure!(
         owner.principal == principal && !matches!(owner.via, OwnerVia::Linked { .. }),
-        "key_link_linker_not_owner: {} does not act for {principal} through its own record, so it \
-         cannot vouch for another key",
+        "key_link_linker_not_owner: {} does not act for {principal} on its own standing (its own \
+         key, a succession lineage or a principal record), so it cannot vouch for another key",
         body.linked_by
     );
 
@@ -103,7 +107,7 @@ pub fn link_key(
         .filter_map(|record| {
             trust.succession().and_then(|graph| {
                 graph
-                    .signing_principal_of(&record.fingerprint)
+                    .signing_principal_of(&record.fingerprint, None)
                     .ok()
                     .flatten()
             })
@@ -126,6 +130,23 @@ pub fn link_key(
          cannot be joined to a principal",
         body.key
     );
+
+    // The added key is in no pinned principal record: the record decides what
+    // that key may do, and a link must never outlive a retire or revoke in it.
+    if let Some(graph) = trust.succession()
+        && let Some((record_principal, state)) = graph.record_state_of(&key)
+    {
+        bail!(
+            "key_link_key_in_principal_record: {} is {} in the pinned record of \
+             {record_principal}, and a key in a principal record takes no link",
+            body.key,
+            match state {
+                PrincipalKeyState::Active => "active",
+                PrincipalKeyState::Retired => "retired",
+                PrincipalKeyState::Revoked => "revoked",
+            }
+        );
+    }
 
     // The added key: no lineage, and no other owner.
     if let Some(graph) = trust.succession()
@@ -210,7 +231,8 @@ pub fn ensure_issued_by_operator_owner(
         || matches!(issuer_owner.via, OwnerVia::Linked { .. })
     {
         return Err(format!(
-            "{CODE}: {issuer} does not act for the operator's principal through its own record"
+            "{CODE}: {issuer} does not act for the operator's principal on its own standing \
+             (its own key, a succession lineage or a principal record)"
         ));
     }
     Ok(())
@@ -274,8 +296,8 @@ mod tests {
     use base64::Engine as _;
     use lillux::crypto::SigningKey;
     use ryeos_engine::trust::{
-        KeyLinkBody, SignerRecord, SignerRole, SignerScope, SignerStatus, TrustEvent,
-        TrustEventKind,
+        KeyLinkBody, PrincipalEventKind, PrincipalRecord, SignerRecord, SignerRole, SignerScope,
+        SignerStatus, TrustEvent, TrustEventKind, load_principal_pins, write_principal_pin,
     };
 
     const NOW: u64 = 1_800_000_000;
@@ -400,6 +422,92 @@ mod tests {
         )
         .unwrap();
         assert!(!again.newly_linked);
+    }
+
+    /// A record rooted at `root` with events `(kind, signer, subject)`.
+    fn principal_record(
+        root: &SigningKey,
+        events: &[(PrincipalEventKind, &SigningKey, &SigningKey)],
+    ) -> PrincipalRecord {
+        ryeos_engine::trust::principal_record_for_tests(root, events)
+    }
+
+    fn store_with_record(rig: &Rig, operator: &SigningKey, record: &PrincipalRecord) -> TrustStore {
+        write_principal_pin(
+            rig.app_root.path(),
+            rig.node.signing_key(),
+            record,
+            &"aa".repeat(32),
+        )
+        .unwrap();
+        let pins = load_principal_pins(rig.app_root.path(), rig.node.verifying_key()).unwrap();
+        store(
+            rig,
+            vec![operator_record(operator, SignerStatus::Active)],
+            &[],
+        )
+        .with_principal_records(pins)
+    }
+
+    #[test]
+    fn a_key_acting_through_a_principal_record_may_vouch_and_issue_but_a_key_in_a_record_takes_no_link()
+     {
+        let rig = rig();
+        let (operator, desk, laptop) = (key(1), key(4), key(2));
+        let record = principal_record(&operator, &[(PrincipalEventKind::AddKey, &operator, &desk)]);
+        let trust = store_with_record(&rig, &operator, &record);
+        let desk_owner = trust.owner_for(&fp(&desk)).unwrap();
+        assert!(matches!(desk_owner.via, OwnerVia::Record { .. }));
+        assert_eq!(
+            desk_owner.principal,
+            trust.owner_for(&fp(&operator)).unwrap().principal
+        );
+
+        // The record key vouches for a link, and a grant it issued counts as
+        // the operator's own.
+        link_key(
+            rig.app_root.path(),
+            &rig.node,
+            &trust,
+            signed(&trust, &desk, &laptop, 86_400, 1),
+            NOW,
+        )
+        .unwrap();
+        ensure_issued_by_operator_owner(&trust, &fp(&operator), &fp(&desk)).unwrap();
+
+        // A key that is in the record takes no link, active or retired.
+        let error = link_key(
+            rig.app_root.path(),
+            &rig.node,
+            &trust,
+            signed(&trust, &operator, &desk, 86_400, 2),
+            NOW,
+        )
+        .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("key_link_key_in_principal_record"),
+            "{error:#}"
+        );
+        let retired = principal_record(
+            &operator,
+            &[
+                (PrincipalEventKind::AddKey, &operator, &desk),
+                (PrincipalEventKind::RetireKey, &operator, &desk),
+            ],
+        );
+        let trust = store_with_record(&rig, &operator, &retired);
+        let error = link_key(
+            rig.app_root.path(),
+            &rig.node,
+            &trust,
+            signed(&trust, &operator, &desk, 86_400, 3),
+            NOW,
+        )
+        .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("key_link_key_in_principal_record"),
+            "{error:#}"
+        );
     }
 
     #[test]

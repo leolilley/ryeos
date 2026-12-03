@@ -707,6 +707,22 @@ fn failure_code_outcome(
     }))
 }
 
+/// Failure code the daemon gives a cohort member it cancelled before launch
+/// because the cohort's shared spend budget was exhausted.
+const BUDGET_EXHAUSTED_FAILURE_CODE: &str = "budget_exhausted";
+
+/// Whether a failed follow item is a member cancelled before launch because
+/// the cohort's shared spend budget was exhausted, read from the structured
+/// outcome the item's typed runtime failure produced.
+pub(crate) fn failure_is_budget_exhausted(failure: &ActionFailure) -> bool {
+    failure
+        .outcome
+        .as_ref()
+        .and_then(|outcome| outcome.get("failure_code"))
+        .and_then(Value::as_str)
+        == Some(BUDGET_EXHAUSTED_FAILURE_CODE)
+}
+
 /// Exact cohort wrapper written by the daemon's follow join. Every field is
 /// required and unknown fields are rejected before graph execution resumes.
 #[derive(Debug, Deserialize)]

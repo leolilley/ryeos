@@ -28,6 +28,7 @@ pub mod command_service;
 pub mod dedicated_session_service;
 pub mod detached_birth_refusal_report;
 pub mod effective_program_preparation;
+pub mod enclosure_proof;
 pub mod engine_cache;
 pub mod env_contract;
 pub mod event_store_service;
@@ -73,6 +74,11 @@ pub mod live_input_queue;
 pub mod live_project_path;
 pub mod managed_external_content;
 pub mod managed_external_content_operation;
+pub mod membership_judgement;
+#[cfg(test)]
+mod membership_launch_table_tests;
+#[cfg(any(test, feature = "test-support"))]
+pub mod membership_test_support;
 pub mod native_headroom;
 pub mod node_config;
 pub mod node_requirement_admission;
@@ -139,6 +145,8 @@ pub mod stream_envelope;
 pub mod sync_apply_quarantine_report;
 pub mod temp_dir_guard;
 pub mod thread_lifecycle;
+pub mod thread_list_read;
+pub mod thread_tree_read;
 pub mod vault;
 pub mod worker_handoff;
 pub mod write_barrier;

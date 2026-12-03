@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-29T21:47:18Z:0de4fbc6fa75f9681c4094a5470b9b8860b0786025f99b4380d5915c66a3f8e8:DDUj9xGdNhg8CEmxqaJKQNzRV+Bgs7AT7WHdQohnWj7j1jln9hUefHRSIjB5HbXtDN8S5o2BiJFw4k7QfvezAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T18:22:50Z:25a3fd910f314a2aad271bbf7cdc6d30877d0d722241b434f8dfe45d6b8f6d90:2DTt4brTIFvNu4ITr24hvolIKKO1x5+JkhxK2uA8y57x5aVTPokuxDEAfE9JkjK4LktHPvyvsVZPl0QPTWQ6DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 name: ryeos-ui-lens
 title: Lens
 version: "1.1.0"
@@ -15,6 +15,8 @@ capabilities:
     - ryeos.execute.service.node/status
     - ryeos.execute.service.projects/list
     - ryeos.execute.service.scheduler/list
+    - ryeos.execute.service.threads/list
+    - ryeos.execute.service.threads/tree
     - ryeos.execute.service.worker-executions/approvals
     - ryeos.execute.service.ui/ryeos-ui/config/get
     - ryeos.execute.service.ui/ryeos-ui/coverage/wording
@@ -30,8 +32,6 @@ capabilities:
     - ryeos.execute.service.ui/ryeos-ui/node/usage
     - ryeos.execute.service.ui/ryeos-ui/remotes/list
     - ryeos.execute.service.ui/ryeos-ui/thread/inspect
-    - ryeos.execute.service.ui/ryeos-ui/thread/tree
-    - ryeos.execute.service.ui/ryeos-ui/threads/list
     - ryeos.execute.service.ui/ryeos-ui/timeline/raw
     - ryeos.execute.service.ui/ryeos-ui/timeline/thread
     - ryeos.execute.service.ui/ryeos-ui/work/approval-history

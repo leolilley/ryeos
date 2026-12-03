@@ -1075,6 +1075,15 @@ impl CheckedEngineGeneration<'_> {
         self.engine.load_trusted_bundle_config(relative_path)
     }
 
+    /// See [`Engine::load_trusted_node_over_bundle_config`].
+    pub fn load_trusted_node_over_bundle_config(
+        &self,
+        relative_path: &str,
+    ) -> Result<Option<Value>, EngineError> {
+        self.engine
+            .load_trusted_node_over_bundle_config(relative_path)
+    }
+
     pub fn request_engine_generation_identity(&self) -> &str {
         &self.request_engine_generation_identity
     }
@@ -1628,6 +1637,50 @@ impl Engine {
         };
         crate::config_loading::load_and_verify_trusted_config_file(&layer.path, &load_context)
             .map(Some)
+    }
+
+    /// Load one config the way a projectless launch sees it: every installed
+    /// bundle's layer, then the node's own layer over them, deep-merged in
+    /// that order, each verified as trusted. A project file of the same path
+    /// is never a candidate. `Ok(None)` means no layer carries the file.
+    pub fn load_trusted_node_over_bundle_config(
+        &self,
+        relative_path: &str,
+    ) -> Result<Option<Value>, EngineError> {
+        use crate::config_loading::ConfigLoadContext;
+
+        let roots = self.launch_config_roots(&self.resolution_roots(
+            None,
+            LogicalProject::Absent(LogicalProjectAbsence::Projectless),
+        ));
+        let load_context = ConfigLoadContext {
+            roots: &roots,
+            parsers: &self.parser_dispatcher,
+            kinds: &self.kinds,
+            trust_store: &self.trust_store,
+            project_authority: None,
+        };
+        let mut merged: Option<Value> = None;
+        for root in roots.ordered.iter().rev().filter(|root| {
+            matches!(
+                root.space,
+                crate::contracts::ItemSpace::Bundle | crate::contracts::ItemSpace::Node
+            )
+        }) {
+            let candidate = root.ai_root.join("config").join(relative_path);
+            if !candidate.exists() {
+                continue;
+            }
+            let layer = crate::config_loading::load_and_verify_trusted_config_file(
+                &candidate,
+                &load_context,
+            )?;
+            merged = Some(match merged {
+                Some(base) => crate::config_loading::deep_merge(base, layer),
+                None => layer,
+            });
+        }
+        Ok(merged)
     }
 
     /// The ids of the Configs that installed bundles ship under `prefix`

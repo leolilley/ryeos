@@ -291,6 +291,7 @@ pub(super) fn probe() -> Result<(), String> {
                 template: template.clone(),
                 destination: PathBuf::from("/project"),
                 writable_descendant_mounts: Vec::new(),
+                declared_placeholders: Vec::new(),
             })?;
             require_probe_bytes("/tmp/project/seed", b"lower")?;
             std::fs::write("/tmp/project/seed", b"borrower one")
@@ -315,6 +316,7 @@ pub(super) fn probe() -> Result<(), String> {
                 template: template.clone(),
                 destination: PathBuf::from("/project"),
                 writable_descendant_mounts: Vec::new(),
+                declared_placeholders: Vec::new(),
             })?;
             require_probe_bytes("/tmp/project/seed", b"borrower one")?;
             if std::path::Path::new("/tmp/project/private/secret").exists() {
@@ -577,6 +579,7 @@ mod tests {
             template: template.clone(),
             destination,
             writable_descendant_mounts: Vec::new(),
+            declared_placeholders: Vec::new(),
         })
     }
 

@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T09:22:30Z:e6fb27b5b491b8e618f80363f6271356f9aa09779ce0c19d8408e01f1e062a2a:QnyKua1ib/kKnT2rH2j31RErFFlEVFJZKDS2c1MqCEptk7voVdlSs7MmQ35nnC7JvQtK8wW9HXV2TTFuPIWACQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T07:50:50Z:c4fbbfa227213e7f989e62cf7578c594291b32976fcc61c1a2b9d9bc5b795aad:4FaC9hQNbuLL7hQYVFT4RWqBOLuRDnbTY+XL0w1yuTx6FFkh1mE5+IzKYHCKSI4TZVa+N+oAF2g+yzFJoEV5Cw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/remote
 tags: [remote, cli, reference, manpage, capabilities]
@@ -722,11 +722,16 @@ skipped and makes no authenticated contact.
 
 ## `ryeos remote threads`
 
-List threads on a remote node.
+List the threads on a remote node that the signing key may read.
 
 ```bash
 ryeos remote threads --remote prod --limit 50
 ```
+
+The answer is the `GET /threads` read envelope (`schema`
+`ryeos.read.threads.list/v1`, `rows`, `page`, `coverage`, `signers`): a
+project's threads list to the keys of its owner, a projectless thread to the
+key that launched it.
 
 Remote thread list/get services are authenticated, but v1 thread query
 services do not require a dedicated service capability beyond signed
