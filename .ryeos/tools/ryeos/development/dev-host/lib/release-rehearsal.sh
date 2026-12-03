@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-02T20:04:36Z:01547add35ea3b02468fb7fd4689079b7a8a1f3da814620d76d689af470f2cbf:hcl2X+/FgKajNWXuV2MQa5kBIHRLsBM8/0IhR5jhNc/SVGnj4fFvX2a16spv4/JOq583zUZABN35WPTbry+ECw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T09:33:26Z:87fd2d98ed1a8d0ab87f6c2a46e5815799a95d3541993f0ce22211251dfa122d:fRJzgCtmNXuZVVszFw6XsYE23PIiFQg7Fu+yDDhH7P4rewScjruCQhGE6PfM5HiskP/WEJws2oalJ9RimaHzBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -15,7 +15,11 @@
 #   release-rehearsal.sh <step> --node-root DIR --node-table PATH --work DIR [options]
 #     steps: up inputs calibrate genesis successor consumer down all
 #     --work DIR          run directory: run.jsonl (one JSON line per command), state/, out/, done/
-#     --run N             `Remote node build` CI run id (up)
+#     --run N             `Remote node build` CI run id for every track (up)
+#     --run-rel/--run-src/--run-con N   one track's run id, overriding --run: each
+#                         track installs a build of its own profile's bundle set
+#                         (release-authority, bundle-source, standard), because a
+#                         build stages only its own set's bundles
 #     --scopes yes|no     whether the host class needs process scopes (up)
 #     --throwaway, --bundle-trust   passed through to rm-node-up.sh
 #     --rel/--src/--con T            track names (rr-rel rr-src rr-con)
@@ -75,13 +79,14 @@ blocked() { echo "BLOCKED: $*" >&2; exit 3; }
 [[ $# -ge 1 ]] || usage
 step=$1; shift
 rel=rr-rel src=rr-src con=rr-con bind_rel=127.0.0.1:18781 bind_src=127.0.0.1:18782 bind_con=127.0.0.1:18783
-node_root= node_table= work= run= scopes= imports= envjson= project= snap= members= upd_member= upd_snap= older=
+node_root= node_table= work= run= run_rel= run_src= run_con= scopes= imports= envjson= project= snap= members= upd_member= upd_snap= older=
 ns=official channel=stable set_name=bundle-source remote=bundle-source target='{"kind":"portable"}' protocol=1 epoch=1
 pkey= pbearer= proot= pbind=127.0.0.1:18790 pexe=/usr/bin/ryeos-bundle-publisher timeout=7200 force=0 grant=0 up_flags=()
 while [[ $# -gt 0 ]]; do
     case $1 in
         --node-root) node_root=${2:?}; shift 2 ;; --node-table) node_table=${2:?}; shift 2 ;;
         --work) work=${2:?}; shift 2 ;; --run) run=${2:?}; shift 2 ;; --scopes) scopes=${2:?}; shift 2 ;;
+        --run-rel) run_rel=${2:?}; shift 2 ;; --run-src) run_src=${2:?}; shift 2 ;; --run-con) run_con=${2:?}; shift 2 ;;
         --throwaway|--bundle-trust) up_flags+=("$1"); shift ;;
         --rel) rel=${2:?}; shift 2 ;; --src) src=${2:?}; shift 2 ;; --con) con=${2:?}; shift 2 ;;
         --bind-rel) bind_rel=${2:?}; shift 2 ;; --bind-src) bind_src=${2:?}; shift 2 ;; --bind-con) bind_con=${2:?}; shift 2 ;;
@@ -203,19 +208,23 @@ stop_node() { run_in "$1" "$2" "" -- stop --app-root "$(app "$1")"; sleep 3; }
 
 # ---- steps ----------------------------------------------------------------
 do_up() {
-    [[ $run =~ ^[0-9]+$ && $scopes =~ ^(yes|no)$ ]] || die "up needs --run N and --scopes yes|no"
-    local t p b
-    for spec in "$rel release-authority $bind_rel" "$src bundle-source $bind_src" "$con standard $bind_con"; do
-        read -r t p b <<<"$spec"
-        local cmd=("$here/rm-node-up.sh" "$t" "$p" local "$run" "$b" --node-root "$node_root" --node-table "$node_table" --scopes "$scopes" "${up_flags[@]}")
+    [[ $scopes =~ ^(yes|no)$ ]] || die "up needs --scopes yes|no"
+    local run_of_rel=${run_rel:-$run} run_of_src=${run_src:-$run} run_of_con=${run_con:-$run} r
+    for r in "$run_of_rel" "$run_of_src" "$run_of_con"; do
+        [[ $r =~ ^[0-9]+$ ]] || die "up needs a run id for every track: --run N, or --run-rel/--run-src/--run-con"
+    done
+    for spec in "$rel release-authority $bind_rel $run_of_rel" "$src bundle-source $bind_src $run_of_src" "$con standard $bind_con $run_of_con"; do
+        local t p b
+        read -r t p b r <<<"$spec"
+        local cmd=("$here/rm-node-up.sh" "$t" "$p" local "$r" "$b" --node-root "$node_root" --node-table "$node_table" --scopes "$scopes" "${up_flags[@]}")
         local rc=0; "${cmd[@]}" || rc=$?
-        logline up "${cmd[*]}" "$rc" "track=$t" "profile=$p" "run_id=$run"
+        logline up "${cmd[*]}" "$rc" "track=$t" "profile=$p" "run_id=$r"
         [[ $rc -eq 0 ]] || { echo "release-rehearsal: rm-node-up failed for $t" >&2; exit 1; }
         # This run brought the track up; down removes only tracks listed here.
         echo "$t" >> "$work/state/tracks-up"
         local f
         for f in "/opt/ryeos-rm-$t/bin"/*; do
-            [[ -f $f ]] && logline up "sha256 $f" 0 "track=$t" "run_id=$run" "binary=$(basename "$f")" "sha256=$(sha256sum -- "$f" | cut -d' ' -f1)"
+            [[ -f $f ]] && logline up "sha256 $f" 0 "track=$t" "run_id=$r" "binary=$(basename "$f")" "sha256=$(sha256sum -- "$f" | cut -d' ' -f1)"
         done
     done
     # Identities the later steps pin: the release node into the registry's uploader list and grants.
