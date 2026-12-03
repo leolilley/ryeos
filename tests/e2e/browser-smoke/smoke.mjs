@@ -133,7 +133,9 @@ async function waitForIdleGpu(label) {
     await page.waitForTimeout(IDLE_WINDOW_MS);
     const now = Date.now();
     const after = await gpuCpuSeconds();
-    if ((after - before) / ((now - windowStart) / 1000) < IDLE_CORES) {
+    const cores = (after - before) / ((now - windowStart) / 1000);
+    console.log(`${label}: GPU process used ${cores.toFixed(2)} cores over the last ${((now - windowStart) / 1000).toFixed(0)} s`);
+    if (cores < IDLE_CORES) {
       const drain = { seconds: (windowStart - started) / 1000, cpuSeconds: after - cpuAtStart, total: after };
       console.log(`${label}: GPU idle after ${drain.seconds.toFixed(0)} s and ${drain.cpuSeconds.toFixed(0)} CPU-s (${drain.total.toFixed(0)} CPU-s since the browser started)`);
       return drain;
@@ -231,7 +233,8 @@ await page.screenshot({ path: join(shots, 'launcher.png'), timeout: 90000 });
 phase = 'flat';
 await page.route('**/ui/art/**', (route) => route.fulfill({ status: 404, body: 'refused' }));
 await waitForIdleGpu('before the reload');
-await page.reload();
+// A reload that does not finish is one more failure, not an end to the report.
+await page.reload().catch((error) => failures.push(`the reload did not finish: ${error.message.split('\n')[0]}`));
 await settle(async () => (await page.evaluate(() => document.getElementById('ryeos-status')?.textContent || '')) === '', 'boot status cleared after reload');
 await settle(async () => art.flat.length > 0, 'a refused /ui/art fetch after reload');
 await page.waitForTimeout(4000);
