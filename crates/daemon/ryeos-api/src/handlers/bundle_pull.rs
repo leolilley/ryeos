@@ -150,6 +150,13 @@ pub enum PullRefusal {
     )]
     PublisherUnpinned { fingerprint: String },
     #[error(
+        "trust_signer_retired: the bundle is signed by publisher fp:{fingerprint}, which this \
+         node has retired. A retired signer still verifies what this node already holds but \
+         admits nothing new. Ask the publisher for a publication signed by its active key, or \
+         pin that key with `ryeos trust pin --role publisher`"
+    )]
+    PublisherRetired { fingerprint: String },
+    #[error(
         "publication_publisher_revoked: the bundle is signed by publisher fp:{fingerprint}, \
          which this node revoked. A revoked key verifies nothing, so nothing it signed is \
          pulled. Nothing was staged"
@@ -183,6 +190,7 @@ impl PullRefusal {
             Self::FormatUnsupported { .. } => "publication_format_unsupported",
             Self::BlobMismatch(_) => "publication_blob_mismatch",
             Self::PublisherUnpinned { .. } => "publication_publisher_unpinned",
+            Self::PublisherRetired { .. } => "trust_signer_retired",
             Self::PublisherRevoked { .. } => "publication_publisher_revoked",
             Self::SignerStanding { refusal, .. } => refusal.code(),
         }
@@ -563,8 +571,9 @@ pub(crate) fn verify_publication_at(
     Ok(VerifiedPublication { served, manifest })
 }
 
-/// Step 4: the manifest's publisher is a signer this node already trusts.
-/// Scope and the rest of admission are left to the install's own preflight.
+/// Step 4: the manifest's publisher is a signer this node already trusts and
+/// has not retired. Scope and the rest of admission are left to the install's
+/// own preflight.
 /// The publisher's fingerprint as 64 hex digits, without any `fp:` prefix.
 pub(crate) fn publisher_fingerprint(manifest: &PublicationManifest) -> &str {
     manifest
@@ -1064,11 +1073,13 @@ fn precheck_pull_name(
     Ok(())
 }
 
-/// Whether this node would trust a bundle manifest `fingerprint` signed: the
-/// predicate the manifest's verification at apply uses, so neither the plan
-/// nor the pull picks a bundle that verification then refuses.
+/// Whether this node would admit a bundle manifest `fingerprint` signed as a
+/// new registration: a signer the node trusts for bundle manifests, and not a
+/// retired one, whose key verifies only what the node already held. The plan,
+/// the pull and an update's apply all ask this, so none of them picks a
+/// bundle that a new registration then refuses.
 pub(crate) fn publisher_admitted(trust: &TrustStore, fingerprint: &str) -> bool {
-    trust.admits_bundle_signer(fingerprint, "bundle_manifest")
+    !trust.is_retired(fingerprint) && trust.admits_bundle_signer(fingerprint, "bundle_manifest")
 }
 
 /// The publisher's key is one this node pins and has not revoked. A key the
@@ -1085,6 +1096,13 @@ pub(crate) fn check_publisher_pinned(
         .is_some_and(|record| record.status == ryeos_engine::trust::SignerStatus::Revoked)
     {
         return Err(PullRefusal::PublisherRevoked {
+            fingerprint: fingerprint.to_owned(),
+        });
+    }
+    // A pull is a new registration: a retired publisher verifies what the
+    // node already holds, but nothing it signs is admitted afresh.
+    if trust.is_retired(fingerprint) {
+        return Err(PullRefusal::PublisherRetired {
             fingerprint: fingerprint.to_owned(),
         });
     }
