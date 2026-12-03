@@ -4253,7 +4253,10 @@ mod tests {
             control["server_requests"][0][field] = value;
             compiles(&control).unwrap();
             control["server_requests"][0]["match_exclude_pointers"] = json!([exclusion]);
-            let error = compiles(&control).err().expect(exclusion).to_string();
+            let error = compiles(&control)
+                .map(|_| ())
+                .expect_err(exclusion)
+                .to_string();
             assert!(error.contains("decides what an accept grants"), "{error}");
         }
         let mut reading = pausing.clone();
