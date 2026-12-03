@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-02T21:40:21Z:14f61dcfc14f058ea7b17cadd54a13460db64119fc560cb603350214c7124adc:B6APR7yYsruvBNyKNUr1/N1nXj8Rv7EOET/NAl/0P8phy0WzFAugvD3gdYMRdz3S1Igan/9CpW7bbINNCJVLDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T06:14:09Z:b6df4fd8b855e527f1cb3eeca25c7a46bceb87af9e51723968d486fdf63e8c18:9IwY15nI34CIPBufuDtTNnnLzdq2ulFgqH0Rd08pBR3zWtKjzMiSavqIvbM+ooRdFPViH3+9ZeE1lL82ebW+CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Measured test seconds per workspace test binary, summed over its tests.
 # The archive job balances its shards on these; each shard's summary prints a
 # fresh table to refresh this file from.
@@ -242,28 +242,28 @@ seconds:
   ryeos-ui::ui_view_sets: 51.6
   ryeos-vault: 0.3
   ryeos-web-tools: 0.3
-  ryeosd: 426.6
-  ryeosd::authority: 2947.3
-  ryeosd::bin/ryeos-bundle-publisher: 0.1
-  ryeosd::bin/ryeosd: 204.8
-  ryeosd::bundle_runtime: 1410.0
-  ryeosd::capacity_rollover_e2e: 39.1
-  ryeosd::claude_code_worker_follow_e2e: 575.1
-  ryeosd::directive_context: 2642.8
-  ryeosd::directive_provider: 2875.3
-  ryeosd::directive_runs: 3114.9
-  ryeosd::execution_history_reset_scheduler_e2e: 286.0
-  ryeosd::external_adapter_restart_e2e: 13.7
-  ryeosd::graph: 1330.9
-  ryeosd::graph_crash_recovery_e2e: 328.9
-  ryeosd::launch: 1483.8
-  ryeosd::launch_trust_scheduler_e2e: 87.4
-  ryeosd::leased_session_startup_e2e: 113.9
-  ryeosd::node_misc: 2200.5
-  ryeosd::project: 511.5
-  ryeosd::project_schedule_deploy_e2e: 85.9
-  ryeosd::publication: 2222.6
-  ryeosd::scheduler_authority_e2e: 148.8
-  ryeosd::session_secret_delivery_e2e: 113.0
-  ryeosd::streams: 768.4
+  ryeosd: 174.4
+  ryeosd::authority: 3939.7
+  ryeosd::bin/ryeos-bundle-publisher: 0.0
+  ryeosd::bin/ryeosd: 94.8
+  ryeosd::bundle_runtime: 1630.0
+  ryeosd::capacity_rollover_e2e: 46.6
+  ryeosd::claude_code_worker_follow_e2e: 417.5
+  ryeosd::directive_context: 1873.2
+  ryeosd::directive_provider: 1998.3
+  ryeosd::directive_runs: 2602.8
+  ryeosd::execution_history_reset_scheduler_e2e: 237.6
+  ryeosd::external_adapter_restart_e2e: 4.9
+  ryeosd::graph: 1719.6
+  ryeosd::graph_crash_recovery_e2e: 298.9
+  ryeosd::launch: 1626.2
+  ryeosd::launch_trust_scheduler_e2e: 71.6
+  ryeosd::leased_session_startup_e2e: 61.9
+  ryeosd::node_misc: 3029.1
+  ryeosd::project: 1175.5
+  ryeosd::project_schedule_deploy_e2e: 121.5
+  ryeosd::publication: 3428.7
+  ryeosd::scheduler_authority_e2e: 205.6
+  ryeosd::session_secret_delivery_e2e: 201.7
+  ryeosd::streams: 528.2
 source: next suite 46494309167 (4314627e7), shards 1,2,4-8; shard 3 cancelled
