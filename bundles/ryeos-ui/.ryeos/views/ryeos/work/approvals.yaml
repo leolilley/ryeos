@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-15T01:11:43Z:16a0b4f0ec161dfca400dc65484d8f483db09778077ed55241588cee4baf626a:tRP4eN37aTpOgYMdjTdwio4tCel49teBR9NL7C31sW1EsyiVJw18kIWbHpCtuZZ4ofzM2tpI8QRHkwBifPjIDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T05:04:00Z:adb55872dc27b587eea949d7a522d270279195d8575ba293beb1f1532a487969:Oj6XxXR36O9y8L/kdWqPBYqcg3xYTSnWIJhbTyaswSWg+qZ9zrsvzx7K7NSHvC9QQbXQdIfMZ8dcWodMralCCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 name: assistant-work-approvals
 title: Approvals
 version: "1.0.0"
@@ -24,6 +24,7 @@ projections:
       - placement_thread_id
       - worker_boot_epoch
       - request_digest
+      - option_set_digest
       - operation_class
       - requested_authority
       - state
@@ -48,6 +49,7 @@ affordances:
         chain_root_id: "{record.chain_root_id}"
         approval_id: "{record.approval_id}"
         request_digest: "{record.request_digest}"
+        option_set_digest: "{record.option_set_digest}"
         accept: true
       notice: Approval accepted
   - id: decline
@@ -61,6 +63,7 @@ affordances:
         chain_root_id: "{record.chain_root_id}"
         approval_id: "{record.approval_id}"
         request_digest: "{record.request_digest}"
+        option_set_digest: "{record.option_set_digest}"
         accept: false
       notice: Approval declined
 
