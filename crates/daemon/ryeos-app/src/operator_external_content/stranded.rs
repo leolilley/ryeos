@@ -302,7 +302,7 @@ mod tests {
         ProjectBinding {
             binding_subject_id: "b".repeat(64),
             manifest_hash: MANIFEST.to_owned(),
-            project: format!("pid:v1:fp:{}/app", "c".repeat(64))
+            project: format!("pid:v1:{}/app", "c".repeat(64))
                 .parse()
                 .expect("project identity"),
             other_node: false,
