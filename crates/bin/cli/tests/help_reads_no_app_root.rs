@@ -98,11 +98,20 @@ fn help_without_an_install_lists_built_ins_and_a_note() {
 #[test]
 fn help_with_no_node_selected_leaves_home_empty() {
     let sandbox = sandbox();
-    for args in [&["help"][..], &["help", "authorize-key"][..]] {
-        let output = run_help(&ryeos_binary(), &sandbox.home, None, args);
-        assert_clean(&sandbox, &output);
-        assert!(text(&output.stdout).contains("RYEOS"), "{args:?}");
-    }
+    let output = run_help(&ryeos_binary(), &sandbox.home, None, &["help"]);
+    assert_clean(&sandbox, &output);
+    assert!(text(&output.stdout).contains("RYEOS"));
+
+    // `authorize-key` is a bundle command: with no install and no node it
+    // cannot be described, and help says why.
+    let output = run_help(
+        &ryeos_binary(),
+        &sandbox.home,
+        None,
+        &["help", "authorize-key"],
+    );
+    assert_clean(&sandbox, &output);
+    assert!(text(&output.stdout).contains(ryeos_cli::help_source::NO_INSTALL_NOTE));
 }
 
 const COMMAND_BODY: &str = "tokens:\n- authorize-key\ndescription: Authorize a key for the node\ndispatch:\n  kind: execute_ref\n  execute: service:identity/authorize-key\n";

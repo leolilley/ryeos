@@ -92,10 +92,11 @@ pub fn without_app_root_flag(args: &[String]) -> Vec<String> {
 }
 
 /// The share directory of the install a binary at `executable` belongs to:
-/// `<dir of executable>/../share/ryeos`.
+/// `<dir of executable>/../share/ryeos`, written without a `..` component
+/// because the secure directory walk refuses one.
 pub fn share_dir_for_executable(executable: &Path) -> Option<PathBuf> {
-    let bin_dir = executable.parent()?;
-    Some(bin_dir.join("..").join("share").join("ryeos"))
+    let prefix = executable.parent()?.parent()?;
+    Some(prefix.join("share").join("ryeos"))
 }
 
 /// Help's command list for the running binary.
@@ -112,6 +113,8 @@ pub fn load_help_commands() -> HelpCommands {
 /// Help's command list from an explicit share directory. Production passes
 /// the directory beside the executable; tests pass fixtures.
 pub fn load_help_commands_from_share(share: &Path) -> HelpCommands {
+    // The secure walk below follows no symlink, so resolve the path first.
+    let share = &std::fs::canonicalize(share).unwrap_or_else(|_| share.to_path_buf());
     let Some(trust) = install_trust(share) else {
         return HelpCommands::builtin_only();
     };
@@ -134,12 +137,21 @@ pub fn load_help_commands_from_share(share: &Path) -> HelpCommands {
             .join(ryeos_engine::AI_DIR)
             .join("node")
             .join("commands");
-        let Ok(files) = scan_yaml_files_recursive(&section_dir) else {
-            continue;
+        let files = match scan_yaml_files_recursive(&section_dir) {
+            Ok(files) => files,
+            Err(error) => {
+                tracing::debug!(dir = %section_dir.display(), error = %format!("{error:#}"), "help: cannot scan installed commands");
+                continue;
+            }
         };
         for file in files {
-            if let Some(command) = verified_command(&file, &section_dir, &trust) {
-                commands.push(command);
+            match verified_command(&file, &section_dir, &trust) {
+                Ok(command) => commands.push(command),
+                Err(error) => tracing::debug!(
+                    file = %file.path().display(),
+                    error = %format!("{error:#}"),
+                    "help: skipped an installed command that did not verify"
+                ),
             }
         }
     }
@@ -197,22 +209,21 @@ fn verified_command(
     file: &lillux::PinnedRegularFile,
     section_dir: &Path,
     trust: &ryeos_engine::trust::TrustStore,
-) -> Option<CommandDef> {
+) -> anyhow::Result<CommandDef> {
     let verified = verify_and_parse_in_space(
         file,
         section_dir,
         "commands",
         trust,
         ryeos_engine::trust::SignerSpace::Bundle,
-    )
-    .ok()?;
+    )?;
     if verified.body().get("name").is_some() {
-        return None;
+        anyhow::bail!("command declares a path-owned `name` field");
     }
-    let mut command: CommandDef = serde_json::from_value(verified.body().clone()).ok()?;
+    let mut command: CommandDef = serde_json::from_value(verified.body().clone())?;
     command.name = verified.context().id.clone();
     command.source_file = verified.path().to_path_buf();
-    Some(command)
+    Ok(command)
 }
 
 #[cfg(test)]
@@ -263,11 +274,11 @@ mod tests {
     fn share_dir_is_beside_the_executable_prefix() {
         assert_eq!(
             share_dir_for_executable(Path::new("/usr/bin/ryeos")),
-            Some(PathBuf::from("/usr/bin/../share/ryeos"))
+            Some(PathBuf::from("/usr/share/ryeos"))
         );
         assert_eq!(
             share_dir_for_executable(Path::new("/opt/p/bin/ryeos")),
-            Some(PathBuf::from("/opt/p/bin/../share/ryeos"))
+            Some(PathBuf::from("/opt/p/share/ryeos"))
         );
     }
 
@@ -318,9 +329,44 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         fixture(dir.path(), &key(), &key());
         let help = load_help_commands_from_share(dir.path());
-        assert_eq!(help.source, HelpSource::Installed(dir.path().to_path_buf()));
+        assert_eq!(
+            help.source,
+            HelpSource::Installed(std::fs::canonicalize(dir.path()).unwrap())
+        );
         assert_eq!(help.commands.len(), 1);
         assert_eq!(help.commands[0].tokens, ["demo", "run"]);
+    }
+
+    #[test]
+    fn install_shape_beside_a_binary_lists_authorize_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let share = dir.path().join("share").join("ryeos");
+        write(
+            &share.join(".ryeos").join("PUBLISHER_TRUST.toml"),
+            &trust_text(&key()),
+        );
+        write(
+            &share.join("core/.ryeos/node/commands/authorize-key.yaml"),
+            &lillux::signature::sign_content(
+                &COMMAND_BODY.replace("- demo\n- run", "- authorize-key"),
+                &key(),
+                "#",
+                None,
+            ),
+        );
+        let executable = dir.path().join("bin").join("ryeos");
+        let found = share_dir_for_executable(&executable).unwrap();
+        let help = load_help_commands_from_share(&found);
+        assert_eq!(help.commands.len(), 1);
+        assert_eq!(help.commands[0].tokens, ["authorize-key"]);
+        // A path with a `..` component still loads.
+        let climbing = dir
+            .path()
+            .join("bin")
+            .join("..")
+            .join("share")
+            .join("ryeos");
+        assert_eq!(load_help_commands_from_share(&climbing).commands.len(), 1);
     }
 
     #[test]
