@@ -241,7 +241,10 @@ fn read_tree(
         depth <= TREE_BUDGET.max_depth,
         "{prefix} nests too deeply for a credential backup"
     );
-    let mut entries = directory.entries_no_follow()?;
+    // A live export reads while revocations are written: a rename temporary
+    // that is renamed into place between listing and inspection is gone, not
+    // an error (temporaries are skipped below either way).
+    let mut entries = directory.entries_no_follow_present()?;
     entries.sort_by(|a, b| a.name.cmp(&b.name));
     for entry in entries {
         let name = entry
