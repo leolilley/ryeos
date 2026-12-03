@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-03T04:27:52Z:3afb4cc04a915d5cb60e0857717e17beb62eec5e0c19c609ef80700eccd11cb5:6LSYNj1r4oRbEdyUE/4SUNJltaqxxXmuN5Z434IALELK7cCUagk1+miudusq4uy2O/5Krea+it7KIaH4UWf2AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-03T09:20:52Z:aed4c8718050396163074043a1386d0a9cec25d6616d924e396673562894b045:+2wuSRfXTStYsYBbl5GoI0zmGVszXiJeSma+aJ4KcgFr8tyUSNeY6TniP8t40rbJ6FZEwZVli69Opu6pIuwYCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [reference, cli, verbs, aliases, lifecycle]
@@ -408,6 +408,10 @@ cure; see [`retire`](#ryeos-node-external-execution-retire).
 Operator note for the session spend cut, epoch 151.
 
 Every node runs `ryeos node reset execution-history --confirm --schema-cut-from 150 --schema-cut-to 151` on its next upgrade. A detached child's link no longer records any spend: the unused draw, release and session-key columns are gone, and the link keeps only its settlement time. No node policy changes in this cut.
+
+Operator note for the approval replies cut, epoch 152.
+
+Every node runs `ryeos node reset execution-history --confirm --schema-cut-from 151 --schema-cut-to 152` on its next upgrade. Each pending worker approval now records, when the request arrives, the worker's three fixed replies (accept, decline and expire) as a reply digest and the worker's own name for each option, and the digest over all three. An owner's decision must name that option-set digest, and the worker is sent only the reply recorded for the chosen option; a decision naming another option set is refused with `approval_option_set_mismatch`. Stored pending worker approvals are a clean cut: approval rows from epoch 151 carry no recorded replies, so they are discarded with the execution history and are not migrated.
 
 Operator note for the live root identity cut, epoch 149.
 

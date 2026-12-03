@@ -889,7 +889,11 @@ pub fn compile(
                 "permission_delta_fields",
                 "display",
             ],
-            &["required_review_fields", "reply_http_path"],
+            &[
+                "required_review_fields",
+                "reply_http_path",
+                "grant_pointers",
+            ],
         )?;
         match (http_transport, item.get("reply_http_path")) {
             (true, Some(reply)) => validate_http_path(
@@ -947,8 +951,54 @@ pub fn compile(
         {
             bail!("structured-session server-request responses are incomplete");
         }
+        let grant_pointers = match item.get("grant_pointers") {
+            None => Vec::new(),
+            Some(_) => {
+                let pointers = bounded_array(item, "grant_pointers", 0, 16)?
+                    .iter()
+                    .map(|pointer| {
+                        pointer
+                            .as_str()
+                            .filter(|pointer| pointer.starts_with('/') && pointer.len() <= 512)
+                            .ok_or_else(|| {
+                                anyhow!("structured-session grant pointers must be bounded JSON pointers")
+                            })
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                for pointer in &pointers {
+                    validate_pointer(pointer)?;
+                }
+                pointers
+            }
+        };
+        let mut reaches_turn = false;
         for response in responses.values() {
-            validate_template(Some(response), 0, &mut 0)?;
+            // Each reply carries the worker's own name for the option and how
+            // far the option reaches: this one request, or the current turn.
+            let response = response.as_object().ok_or_else(|| {
+                anyhow!("structured-session server-request response must be an object")
+            })?;
+            require_keys(
+                response,
+                &["reply", "worker_option_label", "worker_option_scope"],
+                &[],
+            )?;
+            validate_template(response.get("reply"), 0, &mut 0)?;
+            let label = value_string(response, "worker_option_label")?;
+            if label.is_empty() || label.len() > 128 || label.chars().any(char::is_control) {
+                bail!(
+                    "structured-session worker option label must be non-empty, bounded and free \
+                     of control characters"
+                );
+            }
+            match value_string(response, "worker_option_scope")? {
+                "once" => {}
+                "turn" => reaches_turn = true,
+                _ => bail!("structured-session worker option scope must be `once` or `turn`"),
+            }
+        }
+        if reaches_turn {
+            validate_turn_scope(item, responses, &grant_pointers)?;
         }
         schema_ids.insert(value_string(item, "schema")?.to_owned());
     }
@@ -1667,6 +1717,51 @@ fn requirement_list(path: &str, value: &Value) -> Result<Vec<Requirement>> {
         bail!("structured-session `{path}` entries must be sorted and unique by label: {reason}");
     }
     Ok(entries)
+}
+
+/// Whether a reply value grants nothing at one place: absent, null, an empty
+/// string, array or object, or an object whose every member grants nothing.
+fn grants_nothing(value: Option<&Value>) -> bool {
+    match value {
+        None | Some(Value::Null) => true,
+        Some(Value::String(text)) => text.is_empty(),
+        Some(Value::Array(items)) => items.is_empty(),
+        Some(Value::Object(members)) => members.values().all(|member| grants_nothing(Some(member))),
+        Some(Value::Bool(_) | Value::Number(_)) => false,
+    }
+}
+
+/// A rule may declare an option that reaches the turn only when no reply of it
+/// can grant anything: the rule is deny-only, declares where grants live, and
+/// each of its replies is a literal that is empty at every grant pointer.
+fn validate_turn_scope(
+    rule: &serde_json::Map<String, Value>,
+    responses: &serde_json::Map<String, Value>,
+    grant_pointers: &[&str],
+) -> Result<()> {
+    if rule.get("deny_only").and_then(Value::as_bool) != Some(true) {
+        bail!("a worker option may reach the turn only on a deny-only rule");
+    }
+    if grant_pointers.is_empty() {
+        bail!("a worker option may reach the turn only on a rule that declares its grant pointers");
+    }
+    for response in responses.values() {
+        let reply = &response["reply"];
+        if reply.get("op").and_then(Value::as_str) != Some("literal") {
+            bail!("a worker option may reach the turn only where every reply is a literal");
+        }
+        let value = reply.get("value").unwrap_or(&Value::Null);
+        if grant_pointers
+            .iter()
+            .any(|pointer| !grants_nothing(value.pointer(pointer)))
+        {
+            bail!(
+                "a worker option may reach the turn only where no reply grants anything at the \
+                 rule's grant pointers"
+            );
+        }
+    }
+    Ok(())
 }
 
 fn require_keys(
@@ -3498,9 +3593,21 @@ mod tests {
                 "operation_pointer":"/message/params/permissionID"
             },
             "responses":{
-                "accept":{"op":"literal","value":{"response":"once"}},
-                "decline":{"op":"literal","value":{"response":"deny"}},
-                "expire":{"op":"literal","value":{"response":"deny"}}
+                "accept":{
+                    "reply":{"op":"literal","value":{"response":"once"}},
+                    "worker_option_label":"once",
+                    "worker_option_scope":"once"
+                },
+                "decline":{
+                    "reply":{"op":"literal","value":{"response":"deny"}},
+                    "worker_option_label":"deny",
+                    "worker_option_scope":"once"
+                },
+                "expire":{
+                    "reply":{"op":"literal","value":{"response":"deny"}},
+                    "worker_option_label":"deny",
+                    "worker_option_scope":"once"
+                }
             },
             "deny_only":true,
             "permission_delta_fields":[],
@@ -3524,5 +3631,78 @@ mod tests {
         let mut stdio = profile.clone();
         stdio["transport"] = json!("stdio_jsonrpc");
         assert!(compile(&serde_json::to_vec(&stdio).unwrap(), &schemas()).is_err());
+
+        for (field, value) in [
+            ("worker_option_scope", json!("always")),
+            ("worker_option_scope", json!("session")),
+            ("worker_option_label", json!("")),
+            ("worker_option_label", json!("x".repeat(129))),
+        ] {
+            let mut refused = profile.clone();
+            refused["server_requests"][0]["responses"]["accept"][field] = value;
+            assert!(compile(&serde_json::to_vec(&refused).unwrap(), &schemas()).is_err());
+        }
+    }
+
+    #[test]
+    fn turn_scope_is_admitted_only_where_no_reply_can_grant() {
+        let mut profile: Value =
+            serde_json::from_slice(&fixture_profile("session.start", "session/start")).unwrap();
+        configure_http_profile(&mut profile);
+        let reply = json!({"op":"literal","value":{
+            "permissions":{"fileSystem":null,"network":null},"scope":"turn"
+        }});
+        let response = json!({
+            "reply":reply,
+            "worker_option_label":"turn",
+            "worker_option_scope":"turn"
+        });
+        profile["server_requests"] = json!([{
+            "method":"permission.asked",
+            "schema":"schema/request.json",
+            "operation_class":"permissions",
+            "correlation":{
+                "upstream_session_pointer":"/message/params/sessionID",
+                "operation_pointer":"/message/params/permissionID"
+            },
+            "responses":{"accept":response,"decline":response,"expire":response},
+            "deny_only":true,
+            "grant_pointers":["/permissions"],
+            "permission_delta_fields":[],
+            "reply_http_path":"/permissions/{request_id}",
+            "display":{"op":"object","fields":{}}
+        }]);
+        compile(&serde_json::to_vec(&profile).unwrap(), &schemas())
+            .expect("a turn option whose replies grant nothing is admitted");
+
+        let refused = |edit: &dyn Fn(&mut Value)| {
+            let mut refused = profile.clone();
+            edit(&mut refused["server_requests"][0]);
+            let error = compile(&serde_json::to_vec(&refused).unwrap(), &schemas()).unwrap_err();
+            format!("{error:#}")
+        };
+        assert!(refused(&|rule| rule["deny_only"] = json!(false)).contains("deny-only"));
+        assert!(
+            refused(&|rule| {
+                rule.as_object_mut().unwrap().remove("grant_pointers");
+            })
+            .contains("grant pointers")
+        );
+        assert!(
+            refused(&|rule| rule["responses"]["decline"]["reply"] =
+                json!({"op":"pointer","pointer":"/message/params"}))
+            .contains("literal")
+        );
+        assert!(
+            refused(
+                &|rule| rule["responses"]["accept"]["reply"]["value"]["permissions"]["network"] =
+                    json!({"enabled":true})
+            )
+            .contains("grants anything")
+        );
+        assert!(
+            refused(&|rule| rule["grant_pointers"] = json!(["permissions"]))
+                .contains("JSON pointers")
+        );
     }
 }
