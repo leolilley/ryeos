@@ -134,6 +134,7 @@ impl Walker {
                     .iter()
                     .filter(|status| **status != GraphToolCallStatus::Ok)
                     .count(),
+                budget_exhausted: 0,
                 expected: *total_items,
                 results: None,
                 dispatches: observations

@@ -776,6 +776,9 @@ fn resolve_activation_with_policy(
     if canonical.to_string() != activation_ref || canonical.kind != "config" {
         bail!("managed activation requires one canonical config ref");
     }
+    if acquisition_mode == AcquisitionMode::Online {
+        policy.refuse_online_activation(activation_ref)?;
+    }
     // The activation and its consumer are one signed relationship. Resolving
     // them in separate generation operations permits a Bundle replacement
     // between reads to assemble a source program that never existed.
@@ -1235,6 +1238,7 @@ mod tests {
             store_budget_bytes: 32768,
             minimum_free_bytes: 4096,
             max_attempts: 3,
+            offline_only_activation_refs: Vec::new(),
         }
     }
 

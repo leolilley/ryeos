@@ -473,12 +473,10 @@
   {
    "view": "view:ryeos/threads/history",
    "channel": "default",
-   "service": "service:ui/ryeos-ui/threads/list",
+   "service": "service:threads/list",
    "params": {
     "active": "",
     "limit": 200,
-    "project": "current",
-    "project_path": "@session:project_root",
     "sort": "watch"
    },
    "response": {
@@ -486,7 +484,8 @@
      "reason": "projection_locator_not_exhaustive",
      "state": "observed"
     },
-    "threads": [
+    "schema": "ryeos.read.threads.list/v1",
+    "rows": [
      {
       "created_at": "2026-11-12T09:12:00Z",
       "item_ref": "directive:ryeos/ops/base",

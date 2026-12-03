@@ -610,6 +610,7 @@ mod tests {
                 limits: None,
                 max_fires: None,
                 expires_at: None,
+                sealed_project: None,
             },
             managed_by: None,
             paused_reason: None,

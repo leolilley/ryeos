@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-11-30T09:22:29Z:2124bf3fb956e20937d6dffc259c881ad7fcdc6563f85637995b60093bf70b3a:KjPy/eAR3lEQG3ov5Ad3xlN9BVx1lvAOcKyFsRR0DCPQl+gSNbgj1XjIur9wvx74sXaQKpLAxC2xsgM+LMRjCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T00:43:27Z:531b513ddfbf09bad3cd4c4fbbe2e2f8c71e5fa84d4eed6f65f8871dc6a09f20:+lRYS4+q36Ila2QXbuOD2+H6IMFwVjMFMOPWuwUL6LrffT1/eakSAmi4jCLsiUuX1gsGhyJkOk2VbLSB7FjrCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 """Bundle-owned conformance checks for the claude-code provider data.
 
 These checks pin the authored shape the Rust validators judge: the profile

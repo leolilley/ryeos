@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-30T09:22:29Z:ad8ea1c40a1b43dc8437416fb217a419c1b065cc8ea469cd58334ba6aa86cb83:EZukugRfITZhtCSCYS6d3dRIxtnPdHzNfMlyPhJymArzNMopRo+sDT7vzid13sS0bn2v34HYy2bC+loEO1qzAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-02T11:27:30Z:e53ebbb7682314466b0abd9096fffa78e2b735a171ab5cbfe2c9072dbc3aa083:s+zjTOjZ0TX+Lq7rGobS5Dl5YJVpGOBeiJEeDIyMtmwvmgpHPURr6VHQoH9b1Z+NuW6NDjHeVFIaunAgRXBGDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Optional application authentication above the standard set.
 schema: 1
 exact_bundles:
@@ -181,6 +181,13 @@ policies:
     # `refuse` is final. A class not listed is refused, so no class is accepted
     # until it is listed `allow` here.
     classes: {}
+  candidate_integration:
+    schema: 1
+    # The capabilities an integration wrapper item may hold at most on this
+    # node. Narrow-only: a wrapper holding any capability not listed here is
+    # not admitted, so with none listed no wrapper holding a capability is
+    # admitted.
+    wrapper_ceiling: []
   public_routes:
     schema: 1
     # The keyless routes of the public page this node serves, by route id,
@@ -314,7 +321,7 @@ policies:
     admission_token_ttl_secs: null
     allow_loopback_http: true
   membership:
-    schema: 1
+    schema: 2
     classes: {}
   client_address:
     schema: 1
@@ -464,7 +471,7 @@ policies:
       - "node_modules/"
       - "target/"
   external_content:
-    schema: 2
+    schema: 3
     roots: {}
     limits:
       max_depth: 8
@@ -490,6 +497,7 @@ policies:
         store_budget_bytes: 1073741824
         minimum_free_bytes: 1073741824
         max_attempts: 3
+        offline_only_activation_refs: []
   persistent_sessions:
     schema: 1
     enabled: false
@@ -650,7 +658,6 @@ policies:
       - target: service:ui/ryeos-ui/schedules/list
       - target: service:ui/ryeos-ui/thread/inspect
       - target: service:ui/ryeos-ui/thread/tree
-      - target: service:ui/ryeos-ui/threads/list
       - target: service:ui/ryeos-ui/timeline/raw
       - target: service:ui/ryeos-ui/timeline/thread
       - target: service:ui/ryeos-ui/work/approval-history

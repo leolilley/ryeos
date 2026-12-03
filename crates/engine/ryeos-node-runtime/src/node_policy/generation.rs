@@ -19,7 +19,12 @@ use crate::identity::NodeIdentity;
 
 pub const POLICIES_DIRECTORY: &str = "policies";
 const POLICY_STAGING_DIRECTORY: &str = ".policies.staging";
-const MAX_POLICY_FILES: usize = 32;
+/// The most files the loader reads from a policy generation directory: one
+/// file per section plus the operator-sections record. It bounds the traversal,
+/// not what a node may configure; the test below keeps the registered sections
+/// at no more than half of it, so a release that nears the bound fails at build
+/// time instead of a node refusing to start.
+const MAX_POLICY_FILES: usize = 128;
 const MAX_POLICY_DEPTH: usize = 1;
 /// The generation's signed record of which sections an operator applied. The
 /// leading underscore is outside the canonical section-name grammar, so no
@@ -1163,6 +1168,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn registered_sections_stay_within_half_of_the_policy_file_bound() {
+        let registered = NodePolicyTable::new().sections().count();
+        assert!(
+            registered < MAX_POLICY_FILES / 2,
+            "{registered} registered node-policy sections plus the operator-sections record \
+             exceed half of the {MAX_POLICY_FILES}-file generation bound; raise the bound before \
+             a node's policy directory reaches it"
+        );
+    }
+
+    #[test]
     fn every_authored_init_profile_compiles_as_one_complete_generation() {
         let profile_directory =
             ryeos_engine::test_support::workspace_root().join("bundles/.ryeos/node/init/profiles");
@@ -1331,7 +1347,7 @@ mod tests {
         let app_root = tempfile::tempdir().unwrap();
         let mut profile = authored_profile("core").for_host_class("local").unwrap();
         let mut body = serde_json::json!({
-            "schema": 2,
+            "schema": 3,
             "roots": {},
             "declared_roots": {"inline": {"path": "{app_root}/imports/inline"}},
             "limits": {

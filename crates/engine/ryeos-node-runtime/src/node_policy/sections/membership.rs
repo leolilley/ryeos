@@ -105,6 +105,42 @@ pub struct MembershipLifetime {
     pub purge_after_retention: bool,
 }
 
+/// The refusal of a class that sets `record_self_extension: allowed` while
+/// nothing reads it.
+pub const RECORD_SELF_EXTENSION_NOT_ENFORCED: &str = "record_self_extension_not_enforced";
+
+/// Whether the node pins, by its own act, an extension of a member's
+/// already-pinned principal record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RecordSelfExtension {
+    /// The node pins an extension of an already-pinned member record that
+    /// verifies from inception, extends the pinned head, is submitted by an
+    /// active key of that principal, and stays within `enrolled_keys`.
+    Allowed,
+    /// Only the operator's pins change the record.
+    NotAllowed,
+}
+
+/// The refusal of a class that sets `owner_head_statements: required` while
+/// nothing enforces it.
+pub const OWNER_HEAD_STATEMENTS_REQUIRED_NOT_ENFORCED: &str =
+    "owner_head_statements_required_not_enforced";
+
+/// Whether a head advance by a key of a class must carry an owner head
+/// statement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OwnerHeadStatements {
+    /// A head advance by a key of this class needs a valid owner head
+    /// statement.
+    Required,
+    /// A head advance by a key of this class goes through without one, and
+    /// the head is shown as attested by the node only. A statement that is
+    /// present is still checked.
+    NotRequired,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MembershipSelfEnrolment {
@@ -127,6 +163,12 @@ pub struct MembershipClass {
     pub lifetime: MembershipLifetime,
     pub directory_listed_by_default: bool,
     pub self_enrolment: MembershipSelfEnrolment,
+    /// Whether this class's head advances need an owner head statement.
+    /// Required in every class, with no default.
+    pub owner_head_statements: OwnerHeadStatements,
+    /// Whether a member of this class may have the node extend their
+    /// pinned principal record. Required in every class, with no default.
+    pub record_self_extension: RecordSelfExtension,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -153,6 +195,23 @@ impl MembershipClass {
     fn validate(&self, id: &str) -> anyhow::Result<()> {
         if self.admitted_through.is_empty() {
             bail!("membership class `{id}` must name at least one admitted_through");
+        }
+        // No class may claim a protection nothing enforces yet: owner head
+        // statements are not checked on a head advance, so `required` is
+        // refused until that check exists.
+        if self.owner_head_statements == OwnerHeadStatements::Required {
+            bail!(
+                "{OWNER_HEAD_STATEMENTS_REQUIRED_NOT_ENFORCED}: membership class `{id}` sets \
+                 owner_head_statements: required, which this node does not yet enforce"
+            );
+        }
+        // Likewise, self-extension of a member record is not read yet, so
+        // `allowed` is refused until it is.
+        if self.record_self_extension == RecordSelfExtension::Allowed {
+            bail!(
+                "{RECORD_SELF_EXTENSION_NOT_ENFORCED}: membership class `{id}` sets \
+                 record_self_extension: allowed, which this node does not yet enforce"
+            );
         }
         // The section cannot see the node's host class when it compiles, so a
         // ceiling that covers a launch capability is refused on every host
@@ -200,7 +259,7 @@ impl MembershipClass {
 
 impl MembershipPolicy {
     pub fn validate(&self) -> anyhow::Result<()> {
-        if self.schema != 1 {
+        if self.schema != 2 {
             bail!("membership policy schema is not current");
         }
         for (id, class) in &self.classes {
@@ -323,12 +382,14 @@ mod tests {
                 "purge_after_retention": true
             },
             "directory_listed_by_default": false,
-            "self_enrolment": {"enabled": false}
+            "self_enrolment": {"enabled": false},
+            "owner_head_statements": "not_required",
+            "record_self_extension": "not_allowed"
         })
     }
 
     fn body(class: Value) -> Value {
-        serde_json::json!({"schema": 1, "classes": {"guest": class}})
+        serde_json::json!({"schema": 2, "classes": {"guest": class}})
     }
 
     fn refusal(body: &Value) -> String {
@@ -340,7 +401,7 @@ mod tests {
 
     #[test]
     fn empty_classes_compile() {
-        let body = serde_json::json!({"schema": 1, "classes": {}});
+        let body = serde_json::json!({"schema": 2, "classes": {}});
         assert!(MembershipPolicySection.parse(&ctx(), &body).is_ok());
     }
 
@@ -407,6 +468,8 @@ mod tests {
             "lifetime",
             "directory_listed_by_default",
             "self_enrolment",
+            "owner_head_statements",
+            "record_self_extension",
             "quotas",
         ] {
             let mut class = class();
@@ -529,7 +592,7 @@ mod tests {
         for bad in ["", "Guest", "a_b", "a.b", long.as_str()] {
             let mut classes = serde_json::Map::new();
             classes.insert(bad.to_string(), class());
-            let body = serde_json::json!({"schema": 1, "classes": classes});
+            let body = serde_json::json!({"schema": 2, "classes": classes});
             assert!(
                 MembershipPolicySection.parse(&ctx(), &body).is_err(),
                 "{bad:?}"
@@ -538,14 +601,14 @@ mod tests {
         let mut classes = serde_json::Map::new();
         classes.insert("a-1".into(), class());
         classes.insert("a".repeat(64), class());
-        let ok = serde_json::json!({"schema": 1, "classes": classes});
+        let ok = serde_json::json!({"schema": 2, "classes": classes});
         assert!(MembershipPolicySection.parse(&ctx(), &ok).is_ok());
     }
 
     #[test]
     fn unknown_schema_is_refused() {
         let mut body = body(class());
-        body["schema"] = Value::from(2);
+        body["schema"] = Value::from(3);
         assert!(MembershipPolicySection.parse(&ctx(), &body).is_err());
     }
 
@@ -615,8 +678,61 @@ mod tests {
         hosted_floor(&mut policies).retain(|entry| entry != "storage:durable_root");
         policies.insert(
             SECTION_NAME.into(),
-            serde_json::json!({"schema": 1, "classes": {}}),
+            serde_json::json!({"schema": 2, "classes": {}}),
         );
         check_generation(&policies).unwrap();
+    }
+
+    #[test]
+    fn owner_head_statements_not_required_parses_and_validates() {
+        assert!(
+            MembershipPolicySection
+                .parse(&ctx(), &body(class()))
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn owner_head_statements_required_is_refused_until_it_is_enforced() {
+        let mut class = class();
+        class["owner_head_statements"] = Value::String("required".into());
+        let message = refusal(&body(class));
+        assert!(
+            message.contains(OWNER_HEAD_STATEMENTS_REQUIRED_NOT_ENFORCED),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn an_unknown_owner_head_statements_value_is_refused() {
+        let mut class = class();
+        class["owner_head_statements"] = Value::String("sometimes".into());
+        let message = refusal(&body(class));
+        assert!(message.contains("sometimes"), "{message}");
+    }
+
+    #[test]
+    fn a_schema_1_membership_section_is_refused_as_stale() {
+        let body = serde_json::json!({"schema": 1, "classes": {}});
+        assert!(refusal(&body).contains("schema is not current"));
+    }
+
+    #[test]
+    fn record_self_extension_allowed_is_refused_until_it_is_read() {
+        let mut class = class();
+        class["record_self_extension"] = Value::String("allowed".into());
+        let message = refusal(&body(class));
+        assert!(
+            message.contains(RECORD_SELF_EXTENSION_NOT_ENFORCED),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn an_unknown_record_self_extension_value_is_refused() {
+        let mut class = class();
+        class["record_self_extension"] = Value::String("sometimes".into());
+        let message = refusal(&body(class));
+        assert!(message.contains("sometimes"), "{message}");
     }
 }

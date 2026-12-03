@@ -378,8 +378,10 @@ pub mod test_support {
         if let Some(publication) = captured_source.into_publication() {
             publication.publish()?;
         }
+        // A product-slot consumer before selection: the generation-scoped
+        // derivation product selection itself uses.
         let pre_selection_consumer =
-            ryeos_app::external_content_admission::derive_consumer_authority_for_test(
+            ryeos_app::external_content_admission::derive_generation_scoped_consumer_authority_for_test(
                 &binding_resolution,
                 &context.plan_ctx.subject_resolution_authority,
             )?;
@@ -403,6 +405,9 @@ pub mod test_support {
                 project_snapshot_hash: project_snapshot_hash.clone(),
                 source_closure: source_closure.clone(),
             },
+            ryeos_state::objects::ExternalContentConsumerAuthority::ProjectProduct { .. } => {
+                anyhow::bail!("a product-slot consumer has no project-product authority")
+            }
         };
         let pre_selection_digest =
             ryeos_engine::external_content::pre_product_selection_consumer_digest(
@@ -498,6 +503,7 @@ pub mod test_support {
         let consumer = ryeos_app::external_content_admission::derive_consumer_authority_for_test(
             &binding_resolution,
             &context.plan_ctx.subject_resolution_authority,
+            roots.signer_project(),
         )?;
         let runtime_manifest_hash = selected_products
             .get(&external_candidate_requirement.runtime_product_declaration_id)
@@ -548,6 +554,7 @@ pub mod test_support {
                 state,
                 &prepared,
                 &context.plan_ctx.subject_resolution_authority,
+                roots.signer_project(),
                 environment_manifest_hash,
             )?;
         }
@@ -582,10 +589,13 @@ pub mod test_support {
     /// content dependency returned by ordinary launch preparation. This does
     /// not select products or admit a session; public-dispatch fixtures can
     /// share the same prerequisite without bypassing those production owners.
+    /// `logical_project` is the project identity the launch's admission roots
+    /// state, which a project-dependent environment binds to.
     pub fn bind_prepared_worker_environment(
         state: &ryeos_app::state::AppState,
         prepared: &crate::execution::launch_preparation::PreparedRuntimeLaunch,
         subject: &ryeos_engine::contracts::SubjectResolutionAuthority,
+        logical_project: &ryeos_engine::contracts::LogicalProject,
         environment_manifest_hash: &str,
     ) -> Result<()> {
         let dependency = prepared
@@ -596,6 +606,7 @@ pub mod test_support {
             ryeos_app::external_content_admission::derive_consumer_authority_for_test(
                 &dependency.resolution.restore(),
                 subject,
+                logical_project,
             )?;
         let operator = ryeos_node_runtime::operator_identity::test_support::load_operator(
             &state.config.app_root,

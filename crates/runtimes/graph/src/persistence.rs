@@ -302,6 +302,7 @@ mod tests {
             fanout: Some(crate::model::FanoutReceiptSummary {
                 statuses: vec![crate::model::FanoutItemStatus::Completed],
                 failed: 0,
+                budget_exhausted: 0,
                 expected: 1,
                 results: None,
                 dispatches: vec![fanout.clone()],
