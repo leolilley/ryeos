@@ -1984,9 +1984,8 @@ else:
             )
         };
 
-        let refused = build(&fixture.system)
-            .err()
-            .expect("a project at the node-config directory must refuse");
+        let refused =
+            build(&fixture.system).expect_err("a project at the node-config directory must refuse");
         assert!(
             matches!(
                 refused.downcast_ref::<ryeos_engine::error::EngineError>(),
