@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-03T03:42:12Z:1dd26738bf248a8976c941bea8b75d819633df0312a11e61c7b73f729f831604:bWp7UQckmG1A5XScvz1X53zgO6CHK7uBnzwWZ4W1ZuTuSf70+/HFxz0he5yqpUafyatyP8iqmHpmnIk61fJQCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-03T05:40:19Z:a6458e1c2bc8550d9f6ee08917f9a4baf839b7b8f433d63c4683d634daf7cebc:B3MCo5CUFfgjCcFZWvWJ0WqMl1Oi3c3vFwvrTCq1ElR3GLcMwecqW6aSqZInuEsZS6fbZWszP58nDbSMqniZBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [reference, cli, verbs, aliases, lifecycle]
@@ -1166,6 +1166,10 @@ by stopping the node, or by `ryeos node offline-operation submit --stop`
 separate from queueing; the node's local operator needs no grant for it).
 Each change appends a node-signed, hash-chained key event under
 `<app_root>/.ryeos/node/trust/events/`.
+
+### The development key on a node that holds official bundles
+
+The repository's development publisher key (`741a8bc6…`) has a published private half, so anyone can sign with it. A node whose profile or an installed bundle verifies under an official publisher key (current or retired) is mixed if it also trusts a known-public key: anything signed with the public key would load beside the official set. That is refused with `known_public_trust_in_mixed_node` at `ryeos init` (a `--trust-file` naming the key beside an official-signed profile or bundle), at every start, by a `ryeos trust pin` of the key on such a node, and by `ryeos node doctor`, whose `known_public_trust` row fails and names the key. A development node, signed under the development key, with bundles of your own or of a third party beside it, is not refused; doctor's `known_public_trust` row warns, with the key's label, that anything signed with the public key loads beside those bundles. A retired known-public key is refused the same way until a build refuses every new registration under a retired signer; doctor then warns instead, until the key is revoked. Initialise an official-signed set without the development trust file; on a node that keeps state, replace its dev-signed bundles with official-signed ones, then retire and revoke the key.
 
 ### Project registrations
 

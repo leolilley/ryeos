@@ -19,7 +19,7 @@ use std::path::PathBuf;
 use anyhow::Context as _;
 use ryeos_engine::contracts::{
     CancellationMode, EffectivePrincipal, ExecutionHints, NativeResumeSpec, PlanSubprocessSpec,
-    Principal, ProjectContext,
+    ProjectContext,
 };
 use serde::{Deserialize, Serialize};
 
@@ -650,10 +650,7 @@ impl ResumeContext {
     /// row authority. The captured `EffectivePrincipal` is exhaustive, so a
     /// resume never needs to invent a fallback identity.
     pub fn principal_identifier(&self) -> &str {
-        match &self.requested_by {
-            EffectivePrincipal::Local(Principal { fingerprint, .. }) => fingerprint,
-            EffectivePrincipal::Delegated(delegated) => &delegated.caller_fingerprint,
-        }
+        self.requested_by.acting_fingerprint()
     }
 
     /// Snapshot that can reconstruct this project as a fresh, non-lineage
@@ -1735,7 +1732,9 @@ impl RuntimeLaunchMetadata {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ryeos_engine::contracts::{ExecutionDecorations, NativeAsyncSpec, NativeResumeSpec};
+    use ryeos_engine::contracts::{
+        ExecutionDecorations, NativeAsyncSpec, NativeResumeSpec, Principal,
+    };
     use std::collections::HashMap;
 
     #[test]

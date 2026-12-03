@@ -1080,6 +1080,10 @@ pub fn validate_installed_bundle_plan(
     let installed =
         ryeos_bundle::installed::plan_inputs_from_registrations(&registrations, node_trust_store)
             .context("load signed installed bundle manifests")?;
+    // The loaded bundles were judged above; bundles the audit skipped are not
+    // loaded now but can be loaded again later, so their signers count too.
+    crate::bundle_bootstrap::judge_installed_node(app_root, node_trust_store, None)
+        .context("judge every registered bundle's signer against known-public trust")?;
     if installed.len() != bundle_records.len() {
         anyhow::bail!(
             "installed bundle registry views disagree: node config loaded {} record(s), manifest planner loaded {}",
