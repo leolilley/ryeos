@@ -25,10 +25,11 @@ pub struct RegisteredBundle {
 /// Planner inputs for validated registrations.
 ///
 /// For each, the bundle's `.ryeos/manifest.yaml` must be a regular, signed,
-/// trusted file whose `provides_kinds` equals the kinds the tree provides.
-/// A node that trusts a known-public key while any of those manifests verifies
-/// under an official publisher key is mixed and is refused
-/// (`known_public_trust_in_mixed_node`).
+/// trusted file whose `provides_kinds` equals the kinds the tree provides. A
+/// manifest signed by a retired signer loads only when it is content the node
+/// held when that signer was retired. A node that trusts a known-public key
+/// while any of those manifests verifies under an official publisher key is
+/// mixed and is refused (`known_public_trust_in_mixed_node`).
 pub fn plan_inputs_from_registrations(
     registrations: &[RegisteredBundle],
     trust_store: &TrustStore,
@@ -69,6 +70,11 @@ fn verify_installed_manifest(
 ) -> Result<String> {
     let ai_dir = bundle_root.join(ryeos_engine::AI_DIR);
     let verified = load_verified_manifest(&ai_dir, name, trust_store)?;
+    trust_store.refuse_retired_unheld(
+        &verified.signer_fingerprint,
+        &verified.raw_digest,
+        &ai_dir.join("manifest.yaml").display().to_string(),
+    )?;
     let signer = verified.signer_fingerprint.clone();
     let manifest = verified.manifest;
     let mut expected_provides = derive_provides_kinds(&ai_dir)?;
@@ -209,6 +215,71 @@ mod tests {
         let core = layout.write_bundle_signed_by("core", &layout.key);
         let web = layout.write_bundle_signed_by("web", &development_key());
         assert!(plan_inputs_from_registrations(&[core, web], &trust).is_err());
+    }
+
+    #[test]
+    fn a_retired_development_key_in_a_mixed_node_loads_its_bundles_and_refuses_a_new_one() {
+        use ryeos_engine::trust::{
+            RetiredHoldings, SignerRecord, SignerRole, SignerScope, SignerStatus,
+        };
+        let layout = Layout::new();
+        let _official = official(&layout.key);
+        let core = layout.write_bundle_signed_by("core", &layout.key);
+        let web = layout.write_bundle_signed_by("web", &development_key());
+        let dev_fp = lillux::crypto::fingerprint(&development_key().verifying_key());
+        // Recorded as retirement records it: every digest that identifies
+        // the held manifest.
+        let held = ryeos_engine::trust::held_content_digests(
+            &fs::read_to_string(web.bundle_root.join(".ryeos/manifest.yaml")).unwrap(),
+            &ryeos_engine::contracts::SignatureEnvelope {
+                prefix: "#".to_string(),
+                suffix: None,
+                after_shebang: false,
+            },
+        );
+        let record = |key: &SigningKey, label: &str, role, status| {
+            let mut record = SignerRecord::new(
+                &key.verifying_key(),
+                label,
+                role,
+                SignerScope::everywhere(),
+                status,
+            );
+            record.event = "e".repeat(64);
+            record
+        };
+        let node = SigningKey::generate(&mut OsRng);
+        let trust = TrustStore::from_registry(
+            node.verifying_key(),
+            vec![
+                record(
+                    &layout.key,
+                    "official",
+                    SignerRole::Publisher,
+                    SignerStatus::Active,
+                ),
+                record(
+                    &development_key(),
+                    "development",
+                    SignerRole::Publisher,
+                    SignerStatus::Retired,
+                ),
+            ],
+        )
+        .unwrap()
+        .with_retired_holdings(RetiredHoldings::new(&dev_fp, held));
+
+        // The development bundle it held loads beside the official one.
+        let inputs = plan_inputs_from_registrations(&[core.clone(), web], &trust).unwrap();
+        assert_eq!(inputs.len(), 2);
+
+        // A development-signed bundle it never held is refused.
+        let fresh = layout.write_bundle_signed_by("fresh", &development_key());
+        let error = plan_inputs_from_registrations(&[core, fresh], &trust).unwrap_err();
+        assert!(
+            format!("{error:#}").contains("trust_signer_retired_unheld"),
+            "{error:#}"
+        );
     }
 
     #[test]
