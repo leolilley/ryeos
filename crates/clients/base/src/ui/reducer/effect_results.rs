@@ -958,6 +958,18 @@ impl RyeOsCore {
             return Vec::new();
         };
         let attachment_id = self.root_attachment_id.clone();
+        let bound = self
+            .binding_attachments
+            .get(&attachment_id)
+            .is_some_and(|context| context.views.contains_key(&step));
+        if !bound {
+            // Nothing stands in for a step this Surface cannot show.
+            let message = format!(
+                "onboarding_step_unavailable: this Surface does not hold the step `{step}`"
+            );
+            self.notice_deduped(message, RyeOsTone::Danger);
+            return Vec::new();
+        }
         self.open_view_under_binding(crate::view_set::ViewSpec::bound(&step), &attachment_id)
     }
 
@@ -2053,6 +2065,56 @@ mod tests {
             serde_json::json!({"onboarding": {"step": "view:b", "completed_at": "now"}}),
         ] {
             assert_eq!(show(&quiet, Some("view:a")), None, "{quiet}");
+        }
+    }
+
+    #[test]
+    fn a_marker_naming_a_view_outside_the_binding_is_refused_on_the_root() {
+        for (role, refused) in [("onboarding_step", true), ("theme_preference", false)] {
+            let mut session = writable_session();
+            let crate::presentation::UiCompositionDefinition::Surface { surface } =
+                &mut session.binding_attachments[0].presentation.definition
+            else {
+                panic!("Surface fixture required")
+            };
+            surface.sources = serde_json::from_value(serde_json::json!({
+                "marker": {"ref": "service:ui/ryeos-ui/config/get", "role": role}
+            }))
+            .unwrap();
+            let mut core = core(session);
+            let id = core
+                .initial_effects()
+                .iter()
+                .find(|effect| {
+                    matches!(
+                        &effect.kind,
+                        RyeOsEffectKind::FetchSource { request, .. }
+                            if matches!(
+                                &request.coordinate,
+                                crate::ui::binding::UiBindingCoordinate::Source { channel, .. }
+                                    if channel == "marker"
+                            )
+                    )
+                })
+                .map(|effect| effect.id)
+                .expect("opening reads the marker");
+            core.dispatch(RyeOsEvent::EffectResult {
+                result: RyeOsEffectResult {
+                    id,
+                    ok: true,
+                    kind: RyeOsEffectResultKind::SourceData,
+                    data: Some(serde_json::json!({"onboarding": {"step": "view:test/absent"}})),
+                    error: None,
+                },
+            });
+            assert_eq!(
+                core.ui
+                    .notices
+                    .iter()
+                    .any(|notice| notice.message.starts_with("onboarding_step_unavailable")),
+                refused,
+                "{role}"
+            );
         }
     }
 

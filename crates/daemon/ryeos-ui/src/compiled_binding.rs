@@ -244,6 +244,13 @@ pub const REFUSAL_PROJECT_SOURCE_OUTSIDE_CEILING: &str = "project_authored_sourc
 pub const REFUSAL_PROJECT_EXECUTING_AFFORDANCE: &str = "project_authored_executing_affordance";
 /// Name of the refusal for an input route on a project-authored surface.
 pub const REFUSAL_PROJECT_SURFACE_ROUTE: &str = "project_authored_surface_route";
+/// Name of the refusal for the onboarding-step source role on an item the
+/// node did not author.
+pub const REFUSAL_ONBOARDING_ROLE: &str = "project_authored_onboarding_role";
+/// Name of the refusal for an onboarding step action that also navigates.
+pub const REFUSAL_ONBOARDING_NAVIGATION: &str = "onboarding_action_navigates";
+const ONBOARDING_STEP_ROLE: &str = "onboarding_step";
+const ONBOARDING_ADVANCE_REF: &str = "service:ui/ryeos-ui/onboarding/advance";
 /// Name of the refusal for a target outside the composing surface's lane.
 pub const REFUSAL_TARGET_OUTSIDE_SURFACE_CEILING: &str = "target_outside_surface_ceiling";
 
@@ -947,6 +954,18 @@ fn compile_sources(
         {
             bail!("UI item {owner_ref} repeats presentation source role `{role}`");
         }
+        // The role that steers what a Surface shows is a node item's alone.
+        if authored.role.as_deref() == Some(ONBOARDING_STEP_ROLE)
+            && grant.authority != Authority::Node
+        {
+            attenuated.push(AttenuatedUiBinding {
+                coordinate,
+                reason: format!(
+                    "{REFUSAL_ONBOARDING_ROLE}: only a node-authored Surface may follow the onboarding step"
+                ),
+            });
+            continue;
+        }
         let item_ref = authored.item_ref.as_str();
         let mut dynamic_parameters = BTreeSet::new();
         for name in &authored.dynamic_parameters {
@@ -1265,6 +1284,22 @@ fn compile_affordances(
                     coordinate,
                     reason: format!(
                         "{REFUSAL_PROJECT_EXECUTING_AFFORDANCE}: a project-authored item may bind UI-plane affordances only"
+                    ),
+                });
+            }
+            // A step action only advances. What is shown next follows the
+            // node's marker, so an action that also navigates could show a
+            // step the node does not hold.
+            Some("rye")
+                if invoke.get("ref").and_then(Value::as_str) == Some(ONBOARDING_ADVANCE_REF)
+                    && ["open_view", "drill", "facet"]
+                        .iter()
+                        .any(|field| invoke.get(*field).is_some()) =>
+            {
+                attenuated.push(AttenuatedUiBinding {
+                    coordinate,
+                    reason: format!(
+                        "{REFUSAL_ONBOARDING_NAVIGATION}: an onboarding step action may not navigate"
                     ),
                 });
             }
@@ -1989,6 +2024,68 @@ mod tests {
                 "invoke": {"plane": "ui", "facet": "selection"}
             }));
         authored
+    }
+
+    #[test]
+    fn only_a_node_authored_source_may_carry_the_onboarding_step_role() {
+        let mut authored = surface_with_listed_source_and_selection();
+        authored["sources"]["marker"] =
+            serde_json::json!({"ref": FIELD_PROJECT, "params": {}, "role": "onboarding_step"});
+        for (trust, kept) in [
+            (TrustClass::TrustedBundle, true),
+            (TrustClass::TrustedProject, false),
+        ] {
+            let compiled = compile_authored_by(
+                trust,
+                TrustClass::TrustedBundle,
+                &["*"],
+                &ceiling(&[FIELD_PROJECT]),
+                &authored,
+                bundle_service_target,
+            );
+            let coordinate = "source:surface:test/root:marker";
+            if kept {
+                assert!(compiled.binding.sources[SURFACE_REF].contains_key("marker"));
+            } else {
+                refused_as(&compiled, coordinate, REFUSAL_ONBOARDING_ROLE);
+            }
+        }
+    }
+
+    #[test]
+    fn an_onboarding_step_action_that_navigates_is_refused() {
+        for (extra, refused) in [
+            (serde_json::json!({}), false),
+            (serde_json::json!({"open_view": "view:test/input"}), true),
+            (serde_json::json!({"drill": true}), true),
+            (serde_json::json!({"facet": "selection"}), true),
+        ] {
+            let mut invoke = serde_json::json!({"plane": "rye", "ref": ONBOARDING_ADVANCE_REF});
+            invoke
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            let mut authored = surface_with_listed_source_and_selection();
+            authored["views"][VIEW_REF]["affordances"]
+                .as_array_mut()
+                .unwrap()
+                .push(serde_json::json!({"id": "step", "invoke": invoke}));
+            let compiled = compile_authored_by(
+                TrustClass::TrustedBundle,
+                TrustClass::TrustedBundle,
+                &["*"],
+                &ceiling(&[FIELD_PROJECT]),
+                &authored,
+                bundle_service_target,
+            );
+            let coordinate = format!("affordance:{VIEW_REF}:step");
+            assert_eq!(
+                attenuation(&compiled, &coordinate)
+                    .is_some_and(|reason| reason.starts_with(REFUSAL_ONBOARDING_NAVIGATION)),
+                refused,
+                "{extra}"
+            );
+        }
     }
 
     /// A view from project space under a pinned signer, bound by a bundle
