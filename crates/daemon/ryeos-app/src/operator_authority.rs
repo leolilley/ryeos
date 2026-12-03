@@ -193,6 +193,38 @@ pub fn may_receive_node_secrets(
     })
 }
 
+/// The stable code of [`require_operator_key_or_signer`]'s refusal.
+pub const OPERATOR_KEY_OR_SIGNER_REQUIRED: &str = "operator_key_or_signer_required";
+
+/// Require that the verified caller's key is the configured operator key or an
+/// active `Operator`-role signer of this node, judged by
+/// [`may_receive_node_secrets`]. A key that reaches the operator's owner only
+/// by a key link or a pinned record is refused: a link carries ownership, not
+/// authority. Every refusal is the same typed 403, so a caller learns nothing
+/// from it about what it asked for.
+pub fn require_operator_key_or_signer(
+    state: &AppState,
+    context: &HandlerContext,
+) -> Result<(), crate::handler_error::HandlerError> {
+    let refused = || {
+        crate::handler_error::typed_refusal(
+            OPERATOR_KEY_OR_SIGNER_REQUIRED,
+            403,
+            "this service answers only the node's operator key or an active operator signer",
+        )
+    };
+    context.require_verified().map_err(|_| refused())?;
+    if may_receive_node_secrets(
+        &state.config.app_root,
+        &state.engine.trust_store,
+        &context.fingerprint,
+    ) {
+        Ok(())
+    } else {
+        Err(refused())
+    }
+}
+
 impl crate::vault::NodeSecretRecipients for AppState {
     /// A key passes [`may_receive_node_secrets`]. A declared handler route's
     /// principal passes only in its own root dispatch, and only while the

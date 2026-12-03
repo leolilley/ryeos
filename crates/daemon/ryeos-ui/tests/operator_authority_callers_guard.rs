@@ -25,6 +25,7 @@ const EXPECTED: &[(&str, usize)] = &[
     ("admitted_binding_owner_authority_for_principal(", 1),
     ("retained_admitted_operator_authority(", 5),
     ("retained_admitted_operator_authority_digest(", 1),
+    ("require_operator_key_or_signer(", 3),
 ];
 
 /// What operator class unlocks at a caller, and the test that shows a key
@@ -291,6 +292,12 @@ const CALLERS: &[Caller] = &[
         class: "ACT",
         unlocks: "remote/pull creates and writes a host output directory, so it is the operator's alone, judged before the request is read",
         test: "remote_pull_is_the_operators_alone_and_touches_no_path_for_anyone_else (path_services_admission.rs)",
+    },
+    Caller {
+        files: &["crates/daemon/ryeos-api/src/handlers/records.rs"],
+        class: "DATA",
+        unlocks: "records/get, records/list and records/kinds read the node's signed records of every declared kind; only the configured operator key or an active Operator-role signer is answered (a key linked into the operator's owner is not), judged first, with one identical typed refusal whatever kind or record is named",
+        test: "records_operator_only.rs (every_records_call_by_a_key_that_is_not_the_operator_gets_one_identical_refusal, the_operator_key_and_an_active_operator_signer_pass_the_records_check)",
     },
 ];
 

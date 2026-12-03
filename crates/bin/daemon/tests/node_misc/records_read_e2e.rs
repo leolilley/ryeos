@@ -2,8 +2,9 @@
 //!
 //! The operator (the harness principal) lists the installed record kinds and
 //! reads the node's capability report with its verification and signer. A
-//! second principal holds the records execute capabilities but not the
-//! capability to inspect unverified records, and is refused when it asks.
+//! second key holds every records execute capability but is not the
+//! operator: every records call it makes is refused with one typed answer,
+//! the same bytes whatever kind or record it names, so it learns nothing.
 
 use ryeosd::test_support as common;
 
@@ -192,36 +193,53 @@ async fn the_capability_report_is_listed_read_and_summarised() -> Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn asking_for_unverified_records_needs_the_capability() -> Result<()> {
+async fn a_key_that_is_not_the_operator_is_refused_every_records_call_alike() -> Result<()> {
     let (harness, _fixture) = DaemonHarness::start_fast_with(plant_viewer, |_| {}).await?;
 
-    // The viewer reads the verified report without the extra capability.
-    let (status, body) = execute_as_viewer(
-        &harness,
-        "service:records/get",
-        json!({"record_kind": "capability_report"}),
-    )
-    .await?;
-    assert!(status.is_success(), "{status} {body}");
-    assert_eq!(
-        body["result"]["record"]["verify"]["status"], "verified",
-        "{body}"
-    );
+    let calls = [
+        ("service:records/kinds", json!({})),
+        (
+            "service:records/list",
+            json!({"record_kind": "capability_report"}),
+        ),
+        (
+            "service:records/list",
+            json!({"record_kind": "no_such_kind_anywhere"}),
+        ),
+        (
+            "service:records/get",
+            json!({"record_kind": "capability_report"}),
+        ),
+        (
+            "service:records/get",
+            json!({"record_kind": "capability_report", "include_unverified": true}),
+        ),
+        (
+            "service:records/get",
+            json!({"record_kind": "no_such_kind_anywhere", "key": "no-such-record"}),
+        ),
+    ];
+    let mut answers = Vec::new();
+    for (item_ref, params) in &calls {
+        let (status, body) = execute_as_viewer(&harness, item_ref, params.clone()).await?;
+        assert_eq!(
+            status,
+            reqwest::StatusCode::FORBIDDEN,
+            "{item_ref} {params}: {body}"
+        );
+        assert_eq!(
+            body["code"], "operator_key_or_signer_required",
+            "{item_ref} {params}: {body}"
+        );
+        answers.push((format!("{item_ref} {params}"), body.to_string()));
+    }
+    for (label, body) in &answers {
+        assert_eq!(body, &answers[0].1, "{label} answered differently");
+        assert!(!body.contains("capability_report"), "{label}: {body}");
+        assert!(!body.contains("no_such_kind"), "{label}: {body}");
+    }
 
-    let (status, body) = execute_as_viewer(
-        &harness,
-        "service:records/get",
-        json!({"record_kind": "capability_report", "include_unverified": true}),
-    )
-    .await?;
-    assert_eq!(status, reqwest::StatusCode::FORBIDDEN, "{body}");
-    assert!(
-        body.to_string()
-            .contains("records_unverified_requires_capability"),
-        "{body}"
-    );
-
-    // The operator holds every capability and may ask.
+    // The operator is answered, the unverified body included.
     let answer = operator(
         &harness,
         "service:records/get",

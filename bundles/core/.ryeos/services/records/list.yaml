@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T23:40:11Z:a25b4945ee5ac15e4132e8d8a3d2cfe24373f64fd50efb772054b328be04bcc2:OgqP8F0BZh9JVJau1FsyU3kKiu5S4SgaKMzponjq7U1H6NotWvRLa2VL4bm1bEy+seDZPEu1a68/Fmm+akRMAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T22:18:14Z:167c1565796a5fa69408f801e5866723b4dd61d77769a95a6c412892c0e94435:MZiLRCOPkPAxjwqzz5EF+7U4vc8ISag8uHlaKDoaac3qKGr0vHFgu+B7zNnkkLPS/lXrIsBYQhTsob9rtIXzCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: records.list
 class: operator_only
@@ -15,28 +15,4 @@ schema:
   cursor: string?
   if_revision: string?
 description: "List the signed records of one declared kind, each with its key, hash, declared summary and verification"
-disclosure:
-  principal:
-    - "/rows/*/record_kind"
-    - "/rows/*/key"
-    - "/rows/*/hash"
-    - "/rows/*/verify/status"
-    - "/rows/*/verify/scheme"
-    - "/rows/*/verify/fresh"
-    - "/schema"
-    - "/as_of"
-    - "/revision"
-    - "/coverage/state"
-    - "/coverage/reason"
-    - "/signers/*/status"
-    - "/not_modified"
-    - "/page/next_cursor"
-    - "/page/total"
-    - "/page/total_basis"
-  free_text:
-    - "/rows/*/summary"
-    - "/rows/*/verify/signer"
-    - "/rows/*/verify/reason"
-    - "/rows/*/verify/detail"
-    - "/signers/*/label"
-    - "/signers/*/role"
+disclosure: {}

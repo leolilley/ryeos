@@ -794,7 +794,7 @@ pub async fn get(
     ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> HandlerResult<Value> {
-    ctx.require_verified()?;
+    ryeos_app::operator_authority::require_operator_key_or_signer(&state, &ctx)?;
     require_unverified_authority(req.include_unverified, holds_unverified_cap(&ctx, &state))?;
     let authorization = authorization_of(&ctx, &state);
     blocking(move || {
@@ -864,7 +864,7 @@ pub async fn list(
     ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> HandlerResult<Value> {
-    ctx.require_verified()?;
+    ryeos_app::operator_authority::require_operator_key_or_signer(&state, &ctx)?;
     let limit = req.limit.unwrap_or(DEFAULT_LIST_LIMIT);
     if limit == 0 || limit > MAX_LIST_LIMIT {
         return Err(HandlerError::BadRequest(format!(
@@ -969,7 +969,7 @@ pub async fn kinds(
     ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> HandlerResult<Value> {
-    ctx.require_verified()?;
+    ryeos_app::operator_authority::require_operator_key_or_signer(&state, &ctx)?;
     let authorization = authorization_of(&ctx, &state);
     blocking(move || {
         let kinds = load_kinds(&state.engine)?;

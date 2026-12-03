@@ -894,41 +894,25 @@ fn services_that_list_attachment_leaves_include_the_seat_project() {
     }
 }
 
-/// The three records reads return the shared read envelope, so a principal's
-/// tier names the envelope's own leaves: the answer's schema, instant,
-/// revision, coverage and signer standing, plus the page leaves of a listing.
-/// The free-text leaves of the side table (a signer's label and role) stay
-/// withheld.
+/// The three records reads are operator-only: the handler judges the caller
+/// first, and the service item declares no tier, so nothing in an answer is
+/// shaped for a principal. A kind opened to wider readers opens on top of this
+/// by its own ruling.
 #[test]
-fn the_records_reads_tier_the_envelope_leaves() {
+fn the_records_reads_declare_no_tier_beneath_the_operator() {
     let all = services();
-    let tier = |service: &str, section: &str| -> Vec<String> {
-        all.iter()
+    for service in ["records/get", "records/list", "records/kinds"] {
+        let item = &all
+            .iter()
             .find(|(name, _)| name == service)
             .unwrap_or_else(|| panic!("{service} is not a service"))
-            .1["disclosure"][section]
-            .as_array()
-            .unwrap_or_else(|| panic!("{service} has no {section} tier"))
-            .iter()
-            .filter_map(Value::as_str)
-            .map(str::to_owned)
-            .collect()
-    };
-    for service in ["records/get", "records/list", "records/kinds"] {
-        let principal = tier(service, "principal");
-        let free_text = tier(service, "free_text");
-        for leaf in ryeos_api::read_envelope::ENVELOPE_LEAVES {
-            let free = matches!(*leaf, "/signers/*/label" | "/signers/*/role");
-            let listed = if free { &free_text } else { &principal };
-            let paged = leaf.starts_with("/page/");
-            if paged && service == "records/get" {
-                continue;
-            }
-            assert!(
-                listed.iter().any(|entry| entry == leaf),
-                "{service} does not list {leaf} in the right tier"
-            );
-        }
+            .1;
+        assert_eq!(item["class"], "operator_only", "{service}");
+        assert_eq!(
+            item["disclosure"],
+            serde_json::json!({}),
+            "{service} declares a tier beneath the operator"
+        );
     }
 }
 
@@ -1139,6 +1123,7 @@ const OPERATOR_CHECKS: &[&str] = &[
     "require_local_operator_seat(",
     "operator_caller(",
     "require_operator(",
+    "require_operator_key_or_signer(",
 ];
 
 /// The only services allowed a public (keyless) tier. Each answers a caller
@@ -1362,48 +1347,6 @@ const EXPECTED_GAPS: &[(&str, &str, &str, &str, &str)] = &[
     ),
     (
         "offline-operations/status",
-        "no_operator_check",
-        "the ruled class is operator-only but the handler text has no operator check and the service still serves a principal tier; owed: operator check first in the handler",
-        "none",
-        "2026-11-29",
-    ),
-    (
-        "records/get",
-        "disclosure_not_operator_only",
-        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
-        "none",
-        "2026-11-29",
-    ),
-    (
-        "records/get",
-        "no_operator_check",
-        "the ruled class is operator-only but the handler text has no operator check and the service still serves a principal tier; owed: operator check first in the handler",
-        "none",
-        "2026-11-29",
-    ),
-    (
-        "records/kinds",
-        "disclosure_not_operator_only",
-        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
-        "none",
-        "2026-11-29",
-    ),
-    (
-        "records/kinds",
-        "no_operator_check",
-        "the ruled class is operator-only but the handler text has no operator check and the service still serves a principal tier; owed: operator check first in the handler",
-        "none",
-        "2026-11-29",
-    ),
-    (
-        "records/list",
-        "disclosure_not_operator_only",
-        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
-        "none",
-        "2026-11-29",
-    ),
-    (
-        "records/list",
         "no_operator_check",
         "the ruled class is operator-only but the handler text has no operator check and the service still serves a principal tier; owed: operator check first in the handler",
         "none",
