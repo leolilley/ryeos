@@ -14,7 +14,8 @@
     "worker-executions/approvals": "operator_only: owned_session requires an admitted operator",
     "ui/ryeos-ui/remotes/list": "operator_only, and a recorded gap: its handler has no operator check yet",
     "ui/ryeos-ui/thread/inspect": "a BUILT: ui_two_principal_reads.rs another_principals_seat_on_the_same_checkout_reads_none_of_its_threads",
-    "threads/list": "owner_filtered; a BUILT: threads_list_read_e2e.rs a_project_thread_is_listed_to_every_key_of_its_owner_and_a_projectless_one_only_to_its_launcher (another principal lists none of P's threads), the cursor test (another principal's cursor refused) and the project-narrowed test; re-keyed from ui/ryeos-ui/threads/list when the core read replaced that wrapper (Hosting restated, 1 Dec 2026)"
+    "threads/list": "owner_filtered; a BUILT: threads_list_read_e2e.rs a_project_thread_is_listed_to_every_key_of_its_owner_and_a_projectless_one_only_to_its_launcher (another principal lists none of P's threads), the cursor test (another principal's cursor refused) and the project-narrowed test; re-keyed from ui/ryeos-ui/threads/list when the core read replaced that wrapper (Hosting restated, 1 Dec 2026)",
+    "threads/tree": "owner_filtered; a BUILT: the tree is read all or nothing under the caller's ThreadReader (each member against its signed subject, each edge against its signed proof), so one member the reader may not read makes the whole tree absent; threads_tree_read_e2e.rs every_key_of_the_owner_reads_the_whole_tree_and_another_principal_reads_none (another principal, selecting any member, gets the tree absent and no member named), and ui_two_principal_reads.rs another_principals_seat_reads_none_of_its_thread_tree on the core tree; re-keyed from ui/ryeos-ui/thread/tree when the core read replaced that wrapper (Hosting restated, 2 Dec 2026)"
   },
   "services": {
     "bundle/list": {
@@ -94,10 +95,8 @@
     "ui/ryeos-ui/thread/inspect": {
       "outstanding": []
     },
-    "ui/ryeos-ui/thread/tree": {
-      "outstanding": [
-        "a"
-      ]
+    "threads/tree": {
+      "outstanding": []
     },
     "threads/list": {
       "outstanding": []
