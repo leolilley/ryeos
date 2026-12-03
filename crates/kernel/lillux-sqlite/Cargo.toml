@@ -19,6 +19,8 @@ test-support = []
 
 [dev-dependencies]
 tempfile = { workspace = true }
+# Test builds only: the native release-window hook for this crate's tests.
+libsqlite3-sys = { version = "0.28.0", features = ["ryeos-bound-vfs", "ryeos-test-hooks"] }
 
 [lints]
 workspace = true

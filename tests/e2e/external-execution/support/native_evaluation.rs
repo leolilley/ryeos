@@ -16,7 +16,6 @@ use serde_json::{Value, json};
 use crate::common::fast_fixture::{self, FastFixture};
 use crate::retained_runtime_producer;
 
-pub const TOOL_REF: &str = "tool:fixtures/native-evaluation/check";
 pub const RUNTIME_REF: &str = "tool:fixtures/native-evaluation/runtime";
 pub const RUNTIME_ROOT: &str = "/ryeos/realizations/native-evaluator";
 const MAX_MEMBER: u64 = 8 * 1024 * 1024;

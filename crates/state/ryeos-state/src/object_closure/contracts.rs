@@ -1437,6 +1437,23 @@ fn links_thread_event(value: &Value) -> Result<ContractLinks, String> {
             &mut links.object_edges,
         )?;
     }
+    if value.get("event_type").and_then(Value::as_str) == Some(crate::event_types::JOB_ATTESTED) {
+        // The node's signed statement about a launched thread; it is not an
+        // attachment, so it is named outside `attachment_refs`.
+        let hash = value
+            .pointer(&format!(
+                "/payload/{}",
+                crate::job_attestation::ATTESTATION_HASH_PAYLOAD_KEY
+            ))
+            .and_then(Value::as_str)
+            .ok_or_else(|| "job_attested event names no attestation".to_string())?;
+        super::push_typed_hash(
+            hash,
+            ExpectedObject::Kind("attestation"),
+            None,
+            &mut links.object_edges,
+        )?;
+    }
     if value.get("event_type").and_then(Value::as_str) == Some("thread_continued")
         && value.pointer("/payload/remote_adoption").is_some()
     {
@@ -2339,15 +2356,10 @@ mod tests {
     }
 
     #[test]
-    fn declarative_project_external_binding_roots_only_its_external_manifest() {
-        let consumer = crate::objects::ExternalContentConsumerAuthority::pinned_project(
-            "tool:project/build".to_owned(),
-            "b".repeat(64),
-            "c".repeat(64),
-            "d".repeat(64),
-            None,
-        )
-        .unwrap();
+    fn project_product_binding_roots_only_its_external_manifest() {
+        let consumer = crate::objects::ExternalContentConsumerAuthority::project_product(
+            format!("pid:v1:{}/alpha", "9".repeat(64)).parse().unwrap(),
+        );
         let binding = crate::objects::ExternalContentBinding::active(
             "a".repeat(64),
             crate::objects::EXTERNAL_CONTENT_MANIFEST_KIND.to_owned(),

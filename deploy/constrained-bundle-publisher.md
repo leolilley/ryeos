@@ -14,19 +14,71 @@ authorities. There is deliberately no generic signing route.
 
 - Read the publisher signing key from an explicit secret-mounted path. Do not
   generate a key at startup and do not fall back to the node or operator key.
+  The key file is owned by the node's account with mode exactly 0600.
 - Read a high-entropy bearer from an explicit secret-mounted file and pass its
-  contents to `PublisherServerState::new`. Do not put it in a URL.
+  contents to `PublisherServerState::new`. Do not put it in a URL. The bearer
+  file is owned by the node's account with mode exactly 0600.
 - Bind plain HTTP only to a loopback address. For a remote release-authority,
   terminate HTTPS with authenticated infrastructure in front of the loopback
   listener and expose no other route from this process.
-- Give the process access only to the publication CAS and proof inputs needed
-  by `LocalConstrainedPublisherAuthority`. The release-authority must either
-  share that CAS or explicitly import the referenced immutable objects before
-  requesting authorization.
-- Configure the release-authority daemon with a base URL ending in `/` through
-  `RYEOS_BUNDLE_PUBLISHER_URL` and the matching bearer through
-  `RYEOS_BUNDLE_PUBLISHER_BEARER`. Its node policy pins the expected publisher
-  fingerprint independently.
+- Install the publisher executable in an administrator-owned directory
+  hierarchy: the file and every directory above it owned by root and not
+  writable by group or others, so the node's account cannot replace the
+  measured bytes.
+- The publisher's `--cas-root` is always the node's own
+  `<app_root>/.ryeos/state/objects`. The publisher and the daemon share that one
+  CAS; it is never a separately chosen directory.
+
+### Declaring the publisher to host setup
+
+On a supervised node the publisher runs as a second host service beside the
+node. Declare it to `ryeos node host setup --confirm` with all five publisher
+flags, or with none of them. The publisher program itself is never declared:
+it is always the `ryeos-bundle-publisher` installed beside the node's own
+binaries, in their administrator-owned directory, and each binary that checks
+or launches it looks beside itself.
+
+```sh
+ryeos node host setup --confirm \
+  --node-memory-bytes <BYTES> --node-processes <COUNT> \
+  --publisher-key /secure/publisher/key.pem \
+  --publisher-bearer-file /secure/publisher/bearer \
+  --publisher-policy /secure/publisher/policy.json \
+  --publisher-bundle-release-root /secure/publisher/bundle-release \
+  --publisher-bind 127.0.0.1:7411
+```
+
+Before it elevates, host setup checks, as the node's account, that every
+declared path lies outside every registered project checkout; that the key and
+bearer are node-owned 0600 files; that the publisher beside its binaries sits
+in an administrator-owned hierarchy; that the applied `bundle_publication` section's
+`official` catalog names the key's fingerprint and the executable's measured
+bytes; and that the prepared policy file is exactly the one derived from that
+catalog. The administrator half re-checks the paths (absolute, normalized, no
+control characters or quotes), the loopback bind and the publisher beside its
+own daemon image, records the declaration in the administrator-owned host
+association, and installs the node service and the publisher service both or
+neither. `ryeos node host retire` removes both.
+
+The publisher service starts and stops with the node: `ryeos start` brings it
+up before the daemon, `ryeos stop` brings it down after the daemon, and a
+supervisor relaunch of the daemon leaves it running. It runs the declared
+executable from its administrator-owned hierarchy under the node's account
+with an empty environment.
+
+The daemon receives exactly two publisher launch arguments from host setup,
+`--bundle-publisher-bind` and `--bundle-publisher-bearer-file`, and derives
+the publisher's base URL from the loopback bind. Nothing about the publisher
+is read from the daemon's environment or its app root. Its node policy pins
+the expected publisher fingerprint independently, and at each start the
+daemon repeats the catalog and prepared-policy checks against its loaded node
+policy and refuses to start on a mismatch.
+
+The publisher runs under the node's account only while it holds the
+development key. The daemon shares that account and can read the key file, so
+the publisher is then a process boundary, not a key boundary. Before any other
+key is placed in a publisher, it must run under a separate account whose key
+file the daemon cannot read.
 
 The only accepted paths are:
 
@@ -57,8 +109,9 @@ ownership and product admission checks remain mandatory.
 
 The publisher HTTP API is a closed authorization/signing boundary; it does not
 execute release work. The authenticated
-`service:bundle-release/submit` call asynchronously starts the outer canonical
-publish Graph under normal RyeOS project admission and returns an operation
+`service:bundle-release/submit` call (or, for a catalog's first release,
+`service:bundle-release/bootstrap`) asynchronously starts the outer canonical
+publish (or bootstrap) Graph under normal RyeOS project admission and returns an operation
 coordinate. Downstream build and capture stages resolve the caller's exact
 pushed source snapshot, materialize that immutable generation into a private
 temporary workspace, and overlay only the publisher-authorized signed recipe
@@ -150,7 +203,7 @@ production publisher or copy its private key into any node.
 
 Prepare an operator-owned YAML section containing `schema: 2` and the exact
 catalog entries defined by `BundleCatalogPolicy` in
-`crates/daemon/ryeos-app/src/node_policy/sections/bundle_publication.rs`.
+`crates/engine/ryeos-node-runtime/src/node_policy/sections/bundle_publication.rs`.
 Obtain qualification policy source, verifier definition and launch-artifact
 identities from the admitted release environment, not from source-file hashes.
 Pin the actual qualification signer public key/fingerprint, publisher fingerprint,
@@ -165,7 +218,7 @@ retained testimony while directly observing the installed publisher tool:
 ryeos execute service:bundle-release/authority-measure --no-stream '{
   "calibration_run_attestation_hash":"<NODE_SIGNED_CALIBRATION_RUN>",
   "project_path":"/absolute/path/to/clean/ryeos/source",
-  "catalog_namespace":"ryeos-official",
+  "catalog_namespace":"official",
   "publisher_fingerprint":"<PINNED_PUBLISHER_FINGERPRINT>",
   "authorized_uploaders":["<RELEASE_NODE_FINGERPRINT>"],
   "trust_epoch":1,
@@ -238,7 +291,7 @@ the actual evidence against every pin. Test a complete release in the admitted
 environment before enabling production consumers. Rotate measured authority
 through explicit stopped-node policy changes and an updated publisher policy.
 
-For development, run the publisher on a dedicated loopback port under the
-same operator account as its CAS, with the key and bearer mounted read-only.
-Production deployment should put key custody in a dedicated service account
+For development, declare the publisher to host setup as above: it runs on a
+loopback port under the node's account and shares the node's CAS. Production
+deployment should put key custody in a dedicated service account
 or hardware-backed signer while keeping this exact typed API.

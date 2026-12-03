@@ -2069,7 +2069,8 @@ mod tests {
         assert_eq!(skipped.len(), 1);
         assert_eq!(skipped[0].name, "pulled");
         assert_eq!(skipped[0].code, "publication_lane_policy_unavailable");
-        // R-35: boot skipping it must not erase its registration or lane.
+        // Skipping a bundle at boot because its lane policy is unavailable
+        // must not erase its registration or its lane.
         let registered = loader.load_registrations().unwrap();
         assert!(
             registered

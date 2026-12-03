@@ -445,45 +445,62 @@ impl StateStore {
         thread_ids
             .iter()
             .map(|thread_id| {
-                let Some(row) = g.state_db.get_thread(thread_id)? else {
-                    return Ok(None);
-                };
-                let Some(snapshot) = g
-                    .state_db
-                    .read_authoritative_thread_snapshot(&row.chain_root_id, thread_id)?
-                else {
-                    bail!("thread {thread_id} is missing its authoritative signed snapshot");
-                };
-                if snapshot.thread_id.as_str() != *thread_id
-                    || snapshot.chain_root_id != row.chain_root_id
-                {
-                    bail!("thread {thread_id} authoritative subject identity is inconsistent");
-                }
-                Ok(Some(AuthoritativeThreadSubject {
-                    thread_id: snapshot.thread_id,
-                    chain_root_id: snapshot.chain_root_id,
-                    kind: snapshot.kind_name,
-                    item_ref: snapshot.item_ref,
-                    executor_ref: snapshot.executor_ref,
-                    launch_mode: snapshot.launch_mode,
-                    current_site_id: snapshot.current_site_id,
-                    origin_site_id: snapshot.origin_site_id,
-                    upstream_thread_id: snapshot.upstream_thread_id,
-                    project_root: snapshot.project_root,
-                    created_at: snapshot.created_at,
-                    updated_at: snapshot.updated_at,
-                    started_at: snapshot.started_at,
-                    finished_at: snapshot.finished_at,
-                    status: snapshot.status,
-                    requested_by: snapshot.requested_by,
-                    project_authority: snapshot.project_authority,
-                    admitted_launch_capsule_hash: snapshot.admitted_launch_capsule_hash,
-                    result_project_snapshot_hash: snapshot.result_project_snapshot_hash,
-                    result_workspace_output_capture_hash: snapshot
-                        .result_workspace_output_capture_hash,
-                }))
+                Ok(Self::authoritative_row_and_subject(&g, thread_id)?.map(|(_, subject)| subject))
             })
             .collect()
+    }
+
+    /// One thread's projection row, as a listing candidate, and its signed
+    /// subject, both read under one state-store lock so they describe the
+    /// same moment. `None` when the thread does not exist.
+    pub fn listed_thread_and_subject(
+        &self,
+        thread_id: &str,
+    ) -> Result<Option<(ThreadListItem, AuthoritativeThreadSubject)>> {
+        let g = self.lock()?;
+        Ok(Self::authoritative_row_and_subject(&g, thread_id)?
+            .map(|(row, subject)| (Self::candidate_list_item(row), subject)))
+    }
+
+    fn authoritative_row_and_subject(
+        g: &StateStoreGuard<'_>,
+        thread_id: &str,
+    ) -> Result<Option<(ryeos_state::queries::ThreadRow, AuthoritativeThreadSubject)>> {
+        let Some(row) = g.state_db.get_thread(thread_id)? else {
+            return Ok(None);
+        };
+        let Some(snapshot) = g
+            .state_db
+            .read_authoritative_thread_snapshot(&row.chain_root_id, thread_id)?
+        else {
+            bail!("thread {thread_id} is missing its authoritative signed snapshot");
+        };
+        if snapshot.thread_id.as_str() != thread_id || snapshot.chain_root_id != row.chain_root_id {
+            bail!("thread {thread_id} authoritative subject identity is inconsistent");
+        }
+        let subject = AuthoritativeThreadSubject {
+            thread_id: snapshot.thread_id,
+            chain_root_id: snapshot.chain_root_id,
+            kind: snapshot.kind_name,
+            item_ref: snapshot.item_ref,
+            executor_ref: snapshot.executor_ref,
+            launch_mode: snapshot.launch_mode,
+            current_site_id: snapshot.current_site_id,
+            origin_site_id: snapshot.origin_site_id,
+            upstream_thread_id: snapshot.upstream_thread_id,
+            project_root: snapshot.project_root,
+            created_at: snapshot.created_at,
+            updated_at: snapshot.updated_at,
+            started_at: snapshot.started_at,
+            finished_at: snapshot.finished_at,
+            status: snapshot.status,
+            requested_by: snapshot.requested_by,
+            project_authority: snapshot.project_authority,
+            admitted_launch_capsule_hash: snapshot.admitted_launch_capsule_hash,
+            result_project_snapshot_hash: snapshot.result_project_snapshot_hash,
+            result_workspace_output_capture_hash: snapshot.result_workspace_output_capture_hash,
+        };
+        Ok(Some((row, subject)))
     }
 
     /// Seed a thread's launch identity (resume context / continuation spec) at

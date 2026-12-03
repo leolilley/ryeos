@@ -6043,12 +6043,13 @@ impl ThreadLifecycleService {
     }
 
     /// Recover a `waiting` follow waiter whose child chain already reached a
-    /// non-continued terminal but was never recorded — the crash window between
-    /// persisting the child's terminal and `record_follow_child_terminal`.
+    /// non-continued terminal but was never recorded: the window between
+    /// persisting the child's terminal and `record_follow_child_terminal`, open
+    /// after a crash and, under load, to the periodic follow reconcile.
     /// `reconcile` proper cannot catch it (it skips terminal threads), so without
-    /// this the parent hangs forever. Synthesizes a DEGRADED FAILURE envelope from
-    /// the persisted terminal record (canonical outputs/warnings are gone after a
-    /// restart) and flips the waiter to `ready`. Returns the `follow_key` if it
+    /// this the parent hangs forever. Stores the canonical envelope persisted
+    /// with the terminal, or a DEGRADED FAILURE envelope when the terminal was
+    /// persisted without one, and flips the waiter to `ready`. Returns the `follow_key` if it
     /// flipped, so the caller can drive the parent resume; `None` if the chain is not
     /// yet terminal or no `waiting` waiter awaits it.
     pub fn recover_terminal_follow_child(
@@ -6096,17 +6097,28 @@ impl ThreadLifecycleService {
             // still own it; nothing to recover here.
             None => return Ok(None),
         };
-        let (result, error) = self
-            .get_thread_result(&terminal.thread_id)?
-            .map(|r| (r.result, r.error))
-            .unwrap_or((None, None));
-        let envelope = degraded_follow_envelope(
-            &terminal.thread_id,
-            &terminal.status,
-            result.as_ref(),
-            error.as_ref(),
-            None,
-        );
+        // The canonical envelope is persisted with the terminal itself, so the
+        // recovery hands the parent the same envelope the finalize callback
+        // would have, whichever of the two reaches the waiter first. Only a
+        // terminal persisted without one is degraded.
+        let authority = self
+            .state_store
+            .get_thread_terminal_authority(&terminal.thread_id)?
+            .ok_or_else(|| {
+                anyhow!(
+                    "follow recovery lost the terminal authority of {}",
+                    terminal.thread_id
+                )
+            })?;
+        let envelope = authority.managed_envelope.unwrap_or_else(|| {
+            degraded_follow_envelope(
+                &terminal.thread_id,
+                &terminal.status,
+                authority.result.as_ref(),
+                authority.error.as_ref(),
+                authority.final_cost.as_ref(),
+            )
+        });
         let flipped = self.state_store.mark_follow_child_terminal(
             child_chain_root_id,
             &terminal.thread_id,
@@ -6445,8 +6457,11 @@ impl ThreadLifecycleService {
         if filter.exclude_kinds.contains(&item.kind) {
             return false;
         }
-        if let Some(project_root) = &filter.project_root
-            && item.project_root.as_deref().map(Path::new) != Some(project_root.as_path())
+        if let Some(project_roots) = &filter.project_roots
+            && !item
+                .project_root
+                .as_deref()
+                .is_some_and(|root| project_roots.iter().any(|scope| Path::new(root) == scope))
         {
             return false;
         }
@@ -6996,7 +7011,7 @@ impl ThreadLifecycleService {
         sort: ryeos_state::queries::ThreadSort,
     ) -> Result<Vec<ThreadListView>> {
         let mut items = self.state_store.list_threads_query(limit, filter, sort)?;
-        if filter.active_only || filter.project_root.is_some() {
+        if filter.active_only || filter.project_roots.is_some() {
             let crate::state_store::FollowParentListSnapshot { waiters, parents } =
                 self.state_store.follow_parent_list_snapshot()?;
             let mut enrichment_ids = items
@@ -8690,7 +8705,7 @@ pub(super) fn build_execution_plan_for_request_with_logical_context(
                 selected,
                 logical_project_root,
             )
-            .map_err(|e| anyhow!("current Bundle plan build failed: {e}"))?
+            .map_err(|e| engine_error_in_context("current Bundle plan build failed", e))?
     } else {
         match resolved
             .root_admission
@@ -8726,7 +8741,7 @@ pub(super) fn build_execution_plan_for_request_with_logical_context(
                         filesystem_ceiling,
                         selected,
                     )
-                    .map_err(|e| anyhow!("plan build failed: {e}"))
+                    .map_err(|e| engine_error_in_context("plan build failed", e))
             }
             None if resolved
                 .plan_context
@@ -8748,7 +8763,7 @@ pub(super) fn build_execution_plan_for_request_with_logical_context(
                     filesystem_ceiling,
                     selected,
                 )
-                .map_err(|e| anyhow!("plan build failed: {e}")),
+                .map_err(|e| engine_error_in_context("plan build failed", e)),
         }?
     };
     plan.network_authority_ceiling = project_execution_network_authority_ceiling(engine, resolved)?;
@@ -8866,11 +8881,71 @@ pub fn project_execution_posture(
         .map_err(|error| anyhow!("compile execution posture: {error}"))
 }
 
+/// Wrap an engine error under `label`. The interpreter refusals stay typed in
+/// the error chain so dispatch reports their own codes; every other error
+/// keeps its rendered message.
+pub(crate) fn engine_error_in_context(
+    label: &str,
+    error: ryeos_engine::error::EngineError,
+) -> anyhow::Error {
+    use ryeos_engine::error::EngineError;
+    match error {
+        error @ (EngineError::InterpreterNotAdmitted { .. }
+        | EngineError::RuntimeBinaryNotFound { .. }) => {
+            anyhow::Error::new(error).context(label.to_owned())
+        }
+        other => anyhow!("{label}: {other}"),
+    }
+}
+
+/// Judge a validated plan's command by the node's interpreter rule, as a
+/// restart-recoverable launch's command capture would, so validate refuses
+/// what launch refuses. Only the live and projectless cases are judged, with
+/// the project root capture is given; a content-addressed project is judged
+/// by capture against its materialised workspace. A command that cannot be
+/// canonicalised here is left for capture to report.
+fn refuse_interpreter_outside_runtime_surfaces(
+    resolved: &ResolvedExecutionRequest,
+    plan: &ryeos_engine::contracts::ExecutionPlan,
+) -> Result<()> {
+    let Some(ryeos_engine::contracts::PlanNode::DispatchSubprocess { spec, .. }) =
+        plan.nodes.first()
+    else {
+        return Ok(());
+    };
+    if spec.verified_command.is_some()
+        || ryeos_engine::external_content::parse_realization_command_ref(&spec.cmd)?.is_some()
+    {
+        return Ok(());
+    }
+    let project_root = match &resolved.plan_context.project_context {
+        ProjectContext::LocalPath { path } => Some(path.as_path()),
+        ProjectContext::None => None,
+        ProjectContext::SnapshotHash { .. } | ProjectContext::ProjectRef { .. } => return Ok(()),
+    };
+    let command = Path::new(&spec.cmd);
+    let Ok((canonical, origin)) =
+        ryeos_engine::isolation::classify_command_origin(command, project_root)
+    else {
+        return Ok(());
+    };
+    if origin == ryeos_engine::isolation::CommandOrigin::NotAdmitted {
+        return Err(ryeos_engine::error::EngineError::InterpreterNotAdmitted {
+            command: command.to_path_buf(),
+            canonical,
+            rule: ryeos_engine::error::InterpreterRule::OutsideRuntimeSurfaces,
+        }
+        .into());
+    }
+    Ok(())
+}
+
 /// Run verify → trust → build_plan without spawning.
 pub fn validate_item(
     engine: &Engine,
     resolved: &ResolvedExecutionRequest,
     isolation: &ryeos_engine::isolation::IsolationRuntime,
+    lifecycle_authority: &ryeos_state::objects::ExecutionLifecycleAuthority,
 ) -> Result<ValidatedItem> {
     let verified = verified_execution_subject(engine, resolved)?;
     let plan = build_execution_plan_for_request(
@@ -8881,6 +8956,11 @@ pub fn validate_item(
         None,
         ryeos_engine::isolation::IsolationFilesystemAuthorityCeiling::NodePolicy,
     )?;
+    if lifecycle_authority.recovery
+        == ryeos_state::objects::ExecutionRecoveryAuthority::RestartRecoverable
+    {
+        refuse_interpreter_outside_runtime_surfaces(resolved, &plan)?;
+    }
 
     Ok(ValidatedItem {
         trust_class: verified.trust_class,

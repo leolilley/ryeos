@@ -1,9 +1,11 @@
-# ryeos:signed:2026-11-24T20:26:04Z:2467113b5544178f688daeb60c338df7d31790dd9191ecfb94369e9e7b9425de:doGh9AYeqWR7vYoFuDZ+Carq2IIi89a+BtN3pEo8qcS28hWneVASpcnKG0C+nDpiB0RRypWf7oPoToDQS3y+CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:10Z:99d7db158ecf4ed5a01b2e40f7ae86f6715c91e05ec947df416d97e988248b3d:b+UU5XGZKbRj8+swgLUGCra1HhG/B3saM49Z+B0LZw8Oxe0qB1LTPt9oYmd4hQF2BTxdotflE8+r3dcfRRSLBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: generation-qualify
 version: "1.1.0"
 description: Qualify one exact captured signed tree and emit only evidence for checks actually run.
 endpoint: bundle-release.generation-qualify
+class: operator_only
+issues_authority: false
 availability: daemon_only
 record_thread: true
 required_caps:

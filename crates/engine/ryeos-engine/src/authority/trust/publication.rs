@@ -239,8 +239,8 @@ pub struct PublicationRecord {
     pub bundle_name: String,
     /// The bundle's own version, read from its signed manifest at freeze and
     /// never typed: publish refuses a record whose version is not the frozen
-    /// manifest's. A label only: nothing orders bundles by it or calls one
-    /// newer or fresher.
+    /// manifest's. Ordered only by requirements and by an update's rollback
+    /// floor; nothing else calls one version newer or fresher.
     pub version: String,
     /// RFC 3339 UTC instant after which the node stops serving.
     pub not_after: String,
@@ -251,9 +251,9 @@ pub struct PublicationRecord {
 
 /// A bundle version: 1 to 64 bytes of the semver set `[0-9A-Za-z.+_-]`. The
 /// record and the manifest both check it with this one function. The value
-/// reaches public listings, so it is an identifier, never free text. It is a
-/// label: nothing orders two bundles by it or calls one newer or fresher. A
-/// numeric version is written in all three parts, so a version has one
+/// reaches public listings, so it is an identifier, never free text. It is
+/// ordered only by requirements and by an update's rollback floor; nothing
+/// else calls one version newer or fresher. A numeric version is written in all three parts, so a version has one
 /// written form and an index never lists one bundle twice under `1.0` and
 /// `1.0.0`.
 fn is_bundle_version(version: &str) -> bool {
@@ -508,8 +508,8 @@ pub struct PublicationManifest {
     pub kind: String,
     pub schema: String,
     pub bundle_name: String,
-    /// The version in the bundle's signed manifest. A label only: nothing
-    /// orders bundles by it or calls one newer or fresher.
+    /// The version in the bundle's signed manifest. Ordered only by
+    /// requirements and by an update's rollback floor.
     pub bundle_version: String,
     pub bundle_manifest_digest: String,
     pub publisher_fingerprint: String,
@@ -782,6 +782,8 @@ pub struct PublicationLedger {
 impl PublicationLedger {
     pub fn load(app_root: &Path, node_key: &VerifyingKey) -> Result<Self, PublicationRefusal> {
         let root = publications_dir(app_root);
+        super::recover_interrupted_replacements(&root)
+            .map_err(|error| PublicationRefusal::Store(error.to_string()))?;
         let mut files: Vec<(PathBuf, bool)> = Vec::new();
         lillux::visit_regular_files_no_follow_bounded(
             &root,

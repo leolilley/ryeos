@@ -1099,6 +1099,7 @@ fn build_test_state() -> (
                 ryeos_node_runtime::node_policy::shipped_event_storage_record(),
                 ryeos_node_runtime::node_policy::shipped_thread_attachments_record(),
                 ryeos_node_runtime::node_policy::shipped_approval_ceiling_record(),
+                ryeos_node_runtime::node_policy::shipped_candidate_integration_record(),
                 Arc::new(
                     ryeos_engine::history_policy::ResolvedNodeThreadHistoryPolicy::test_policy(),
                 ),
@@ -1294,6 +1295,49 @@ async fn shared_recovery_dispatch_settles_only_the_unreconstructable_target() {
             .status,
         "created"
     );
+}
+
+#[tokio::test]
+async fn a_resume_whose_launch_record_names_no_covering_authority_settles_as_rebuild_failed() {
+    let (_tmpdir, _state_owner, state) = build_test_state();
+    let thread = "T-no-covering-authority";
+    state
+        .state_store
+        .create_thread_for_test(&thread_record(
+            thread,
+            None,
+            ryeos_state::objects::ExecutionProjectAuthority::PROJECTLESS,
+        ))
+        .unwrap();
+    state.state_store.mark_thread_running(thread, None).unwrap();
+    // A launch record exists, but it names no covering authority to judge.
+    state
+        .state_store
+        .seed_launch_metadata(
+            thread,
+            &RuntimeLaunchMetadata::default()
+                .with_launch_driver(ryeos_state::objects::ExecutionLaunchDriver::DirectItemExecutor)
+                .with_resume_context(projectless_resume()),
+        )
+        .unwrap();
+
+    super::dispatch_resume_intents(&state, vec![resume_intent(thread)])
+        .await
+        .unwrap();
+
+    let detail = state.state_store.get_thread(thread).unwrap().unwrap();
+    assert_eq!(detail.status, "failed");
+    let result = state
+        .state_store
+        .get_thread_result(thread)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        result.outcome_code.as_deref(),
+        Some(ryeos_executor::execution::runner::RESUME_REBUILD_FAILED)
+    );
+    super::ensure_recovery_targets_classified(&state, &BTreeSet::from([thread.to_string()]))
+        .unwrap();
 }
 
 #[tokio::test]
@@ -3537,13 +3581,17 @@ fn seed_session_with_live_worker(
     foreign_namespace: bool,
 ) -> LiveWorkerProcess {
     seed_dedicated_session_root(state, thread_id, project);
-    let mut command = std::process::Command::new("sleep");
-    command
-        .arg("30")
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null());
-    let mut child = lillux::child_group::spawn_in_own_group(&mut command).unwrap();
+    let mut child =
+        lillux::child_group::spawn_in_own_group(lillux::child_group::GroupChildRequest {
+            program: "sleep".into(),
+            args: vec!["30".into()],
+            env: vec![("PATH".into(), std::env::var_os("PATH").unwrap_or_default())],
+            cwd: std::env::temp_dir(),
+            stdin: lillux::child_group::GroupChildStdio::Null,
+            stdout: lillux::child_group::GroupChildStdio::Null,
+            stderr: lillux::child_group::GroupChildStdio::Null,
+        })
+        .unwrap();
     let pid = child.id();
     let mut identity = ryeos_app::process::capture_execution_process_identity(
         i64::from(pid),

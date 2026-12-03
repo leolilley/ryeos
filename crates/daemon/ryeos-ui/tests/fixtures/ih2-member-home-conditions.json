@@ -1,6 +1,6 @@
 {
   "statement_of": "Hosting, 29 Nov 2026 (NZ), message to the UI thread: member-home source conditions for rulings 1.83",
-  "basis": "Code at origin/next b8111e868. Class from the IH-2 table on work/ih2-service-table bb0fa6496 (not yet merged). A condition counts as built only with code AND a test proving it for that service; code alone is reported outstanding.",
+  "basis": "Code at origin/next b8111e868. Classes are no longer kept here: the guard reads each service item's signed class (3 Dec 2026). A condition counts as built only with code AND a test proving it for that service; code alone is reported outstanding.",
   "conditions": {
     "a": "per-thread ownership",
     "b": "the secret floor on the answer to a non-operator seat",
@@ -13,149 +13,121 @@
     "node/status": "node_public with a recorded gap: /bind and /accounting still sit in the principal tier",
     "worker-executions/approvals": "operator_only: owned_session requires an admitted operator",
     "ui/ryeos-ui/remotes/list": "operator_only, and a recorded gap: its handler has no operator check yet",
-    "ui/ryeos-ui/thread/inspect": "a BUILT: ui_two_principal_reads.rs another_principals_seat_on_the_same_checkout_reads_none_of_its_threads"
+    "ui/ryeos-ui/thread/inspect": "a BUILT: ui_two_principal_reads.rs another_principals_seat_on_the_same_checkout_reads_none_of_its_threads",
+    "threads/list": "owner_filtered; a BUILT: threads_list_read_e2e.rs a_project_thread_is_listed_to_every_key_of_its_owner_and_a_projectless_one_only_to_its_launcher (another principal lists none of P's threads), the cursor test (another principal's cursor refused) and the project-narrowed test; re-keyed from ui/ryeos-ui/threads/list when the core read replaced that wrapper (Hosting restated, 1 Dec 2026)"
   },
   "services": {
     "bundle/list": {
-      "class": "node_public",
       "outstanding": []
     },
     "commands/list": {
-      "class": "owner_filtered",
       "outstanding": []
     },
     "node/status": {
-      "class": "node_public",
       "outstanding": [
         "c"
       ]
     },
     "projects/list": {
-      "class": "owner_filtered",
       "outstanding": []
     },
     "scheduler/list": {
-      "class": "owner_filtered",
       "outstanding": []
     },
     "worker-executions/approvals": {
-      "class": "operator_only",
       "outstanding": [
         "operator_only"
       ]
     },
     "ui/ryeos-ui/config/get": {
-      "class": "owner_filtered",
       "outstanding": []
     },
     "ui/ryeos-ui/coverage/wording": {
-      "class": "owner_filtered",
       "outstanding": []
     },
     "ui/ryeos-ui/dimension/get": {
-      "class": "owner_filtered",
       "outstanding": [
         "c"
       ]
     },
     "ui/ryeos-ui/execution/occurrence": {
-      "class": "owner_filtered",
       "outstanding": [
         "a"
       ]
     },
     "ui/ryeos-ui/field/execution": {
-      "class": "owner_filtered",
       "outstanding": [
         "a"
       ]
     },
     "ui/ryeos-ui/files/read": {
-      "class": "owner_filtered",
       "outstanding": []
     },
     "ui/ryeos-ui/files/tree": {
-      "class": "owner_filtered",
       "outstanding": []
     },
     "ui/ryeos-ui/gc/status": {
-      "class": "owner_filtered",
       "outstanding": [
         "c"
       ]
     },
     "ui/ryeos-ui/items/list": {
-      "class": "owner_filtered",
       "outstanding": []
     },
     "ui/ryeos-ui/node/activity": {
-      "class": "owner_filtered",
       "outstanding": [
         "a",
         "c"
       ]
     },
     "ui/ryeos-ui/node/usage": {
-      "class": "owner_filtered",
       "outstanding": [
         "a",
         "c"
       ]
     },
     "ui/ryeos-ui/remotes/list": {
-      "class": "operator_only",
       "outstanding": [
         "operator_only"
       ]
     },
     "ui/ryeos-ui/thread/inspect": {
-      "class": "owner_filtered",
       "outstanding": []
     },
     "ui/ryeos-ui/thread/tree": {
-      "class": "owner_filtered",
       "outstanding": [
         "a"
       ]
     },
-    "ui/ryeos-ui/threads/list": {
-      "class": "owner_filtered",
-      "outstanding": [
-        "a"
-      ]
+    "threads/list": {
+      "outstanding": []
     },
     "ui/ryeos-ui/timeline/raw": {
-      "class": "owner_filtered",
       "outstanding": [
         "a"
       ]
     },
     "ui/ryeos-ui/timeline/thread": {
-      "class": "owner_filtered",
       "outstanding": [
         "a"
       ]
     },
     "ui/ryeos-ui/work/approval-history": {
-      "class": "owner_filtered",
       "outstanding": [
         "a"
       ]
     },
     "ui/ryeos-ui/work/attention": {
-      "class": "owner_filtered",
       "outstanding": [
         "a"
       ]
     },
     "ui/ryeos-ui/work/candidate": {
-      "class": "owner_filtered",
       "outstanding": [
         "a"
       ]
     },
     "ui/ryeos-ui/work/list": {
-      "class": "owner_filtered",
       "outstanding": [
         "a"
       ]

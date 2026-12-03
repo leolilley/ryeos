@@ -8995,3 +8995,227 @@ mod process_held_tests {
         }
     }
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod release_window_tests {
+    use super::*;
+
+    unsafe extern "C" {
+        fn ryeos_native_test_hold_closing(held: c_int);
+        fn ryeos_native_test_fail_wipe_on_fork(fail: c_int);
+        fn ryeos_native_test_pause_install(armed: c_int);
+        fn ryeos_native_test_install_paused() -> c_int;
+    }
+
+    /// Disarms the install pause when dropped, so a failing assertion never
+    /// leaves an installer thread held.
+    struct InstallPause;
+
+    impl InstallPause {
+        fn release(&self) {
+            unsafe { ryeos_native_test_pause_install(0) };
+        }
+    }
+
+    impl Drop for InstallPause {
+        fn drop(&mut self) {
+            self.release();
+        }
+    }
+
+    /// The exit status of a forked child, killing it if it is still running
+    /// after ten seconds (a child that waits instead of refusing).
+    fn reap_within_deadline(child: libc::pid_t, waited: &str) -> c_int {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let mut status = 0;
+        loop {
+            let reaped = unsafe { libc::waitpid(child, &mut status, libc::WNOHANG) };
+            if reaped == child {
+                return status;
+            }
+            assert_eq!(reaped, 0, "waitpid failed");
+            if std::time::Instant::now() >= deadline {
+                unsafe {
+                    libc::kill(child, libc::SIGKILL);
+                    libc::waitpid(child, &mut status, 0);
+                }
+                panic!("{waited}");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
+    fn check() -> c_int {
+        unsafe { ryeos_native_process_matches() }
+    }
+
+    /// A thread of the owning process that checks while another thread holds
+    /// the release window open waits for the window to end and then passes;
+    /// it is never refused as an inherited process.
+    #[test]
+    fn a_same_process_check_waits_out_a_release_window() {
+        let _serial = crate::test_host::serial_guard();
+        assert_eq!(check(), 1, "precondition: this process owns the check");
+        unsafe { ryeos_native_test_hold_closing(1) };
+        let checker = std::thread::spawn(check);
+        // Let the checker reach the window; the outcome does not depend on
+        // how long this is.
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        unsafe { ryeos_native_test_hold_closing(0) };
+        assert_eq!(
+            checker.join().expect("checker thread"),
+            1,
+            "a same-process check inside a release window was refused"
+        );
+    }
+
+    /// A thread of the owning process checking in a loop while another thread
+    /// installs and releases real native arenas is never refused, and no
+    /// release is refused because a check was counted at that instant.
+    #[test]
+    fn checks_beside_real_arena_releases_are_never_refused() {
+        const CYCLES: usize = 64;
+        let mut host = crate::test_host::TestNativeHost::acquire();
+        assert_eq!(check(), 1, "precondition: this process owns the check");
+        let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let checker = {
+            let done = done.clone();
+            std::thread::spawn(move || {
+                let mut refused = 0usize;
+                while !done.load(std::sync::atomic::Ordering::Acquire) {
+                    if check() != 1 {
+                        refused += 1;
+                    }
+                }
+                refused
+            })
+        };
+        // A refused release panics here, naming the leaked arena.
+        for _ in 0..CYCLES {
+            host.cycle();
+        }
+        done.store(true, std::sync::atomic::Ordering::Release);
+        assert_eq!(
+            checker.join().expect("checker thread"),
+            0,
+            "a same-process check was refused beside an arena release"
+        );
+    }
+
+    /// A child forked while its parent holds the release window inherits the
+    /// window but is a different process: it is refused at once and never
+    /// waits for a release that cannot end in its copy.
+    #[test]
+    fn a_forked_child_inside_a_release_window_is_refused_at_once() {
+        let _serial = crate::test_host::serial_guard();
+        assert_eq!(check(), 1, "precondition: this process owns the check");
+        unsafe { ryeos_native_test_hold_closing(1) };
+        let child = unsafe { libc::fork() };
+        if child == 0 {
+            // Only async-signal-safe work here: the check is getpid and atomics.
+            let code = if check() == 0 { 0 } else { 1 };
+            unsafe { libc::_exit(code) };
+        }
+        unsafe { ryeos_native_test_hold_closing(0) };
+        assert!(child > 0, "fork failed");
+        let status = reap_within_deadline(
+            child,
+            "a forked child waited inside the inherited release window",
+        );
+        assert!(
+            libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0,
+            "a forked child passed the inherited-process check (status {status})"
+        );
+    }
+
+    /// An install held after its arena header is written and before its
+    /// marker is published: a check by another thread of this process passes
+    /// at once (it sees no marker yet), and a child forked there is refused
+    /// at once by the pid comparison.
+    #[test]
+    fn a_check_inside_a_held_install_passes_and_a_fork_there_is_refused() {
+        assert_eq!(check(), 1, "precondition: this process owns the check");
+        let pause = InstallPause;
+        let installer = std::thread::spawn(|| {
+            unsafe { ryeos_native_test_pause_install(1) };
+            drop(crate::test_host::TestNativeHost::acquire());
+        });
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+        while unsafe { ryeos_native_test_install_paused() } == 0 {
+            assert!(
+                !installer.is_finished(),
+                "the install finished without reaching the held gap"
+            );
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the install never reached the held gap"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        let in_gap = check();
+        let child = unsafe { libc::fork() };
+        if child == 0 {
+            // Only async-signal-safe work here: the check is getpid and atomics.
+            let code = if check() == 0 { 0 } else { 1 };
+            unsafe { libc::_exit(code) };
+        }
+        pause.release();
+        installer.join().expect("installer thread");
+        assert!(child > 0, "fork failed");
+        assert_eq!(
+            in_gap, 1,
+            "a same-process check was refused inside a held install"
+        );
+        let status = reap_within_deadline(child, "a child forked inside a held install waited");
+        assert!(
+            libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0,
+            "a child forked inside a held install passed the check (status {status})"
+        );
+    }
+
+    const FAILED_WIPE_CHILD: &str = "LILLUX_SQLITE_FAILED_WIPE_CHILD";
+
+    /// An install whose wipe-on-fork request fails is refused, and every
+    /// later check in that process refuses for good. It runs in a fresh copy
+    /// of this test binary, because the refusal is permanent for the process
+    /// that sees it, and a forked child cannot install at all (the pid
+    /// comparison refuses it first).
+    #[test]
+    fn a_failed_wipe_on_fork_leaves_the_process_refusing() {
+        if std::env::var_os(FAILED_WIPE_CHILD).is_some() {
+            assert_eq!(check(), 1, "precondition: this process owns the check");
+            unsafe { ryeos_native_test_fail_wipe_on_fork(1) };
+            let installed = std::panic::catch_unwind(crate::test_host::TestNativeHost::acquire);
+            unsafe { ryeos_native_test_fail_wipe_on_fork(0) };
+            assert!(
+                installed.is_err(),
+                "an install whose wipe-on-fork failed was admitted"
+            );
+            for _ in 0..3 {
+                assert_eq!(check(), 0, "a check passed after a failed wipe-on-fork");
+            }
+            return;
+        }
+        let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
+            .args([
+                "--exact",
+                "native::release_window_tests::a_failed_wipe_on_fork_leaves_the_process_refusing",
+                "--test-threads",
+                "1",
+                "--nocapture",
+            ])
+            .env(FAILED_WIPE_CHILD, "1")
+            .output()
+            .expect("run the failed-wipe child");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success(),
+            "the failed-wipe child failed: {stdout}{stderr}"
+        );
+        assert!(
+            stdout.contains("1 passed"),
+            "the failed-wipe child ran no test: {stdout}"
+        );
+    }
+}
