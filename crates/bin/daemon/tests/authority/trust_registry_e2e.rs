@@ -621,6 +621,7 @@ fn rotating_a_publisher_keeps_held_content_and_refuses_fresh_old_key_content() {
     let to_b = succession(&a, &b);
     let to_c = succession(&a, &c);
 
+    let to_b_again = to_b.clone();
     node.apply(
         "node.trust.succeed",
         json!({ "old_fingerprint": fingerprint(&a) }),
@@ -654,9 +655,18 @@ fn rotating_a_publisher_keeps_held_content_and_refuses_fresh_old_key_content() {
         TrustClass::Trusted
     );
 
-    // The old key was succeeded once; a second statement from it is refused
-    // and writes nothing.
+    // Applying the same statement again converges and writes nothing.
     let events = node.event_count();
+    let rerun = node.apply(
+        "node.trust.succeed",
+        json!({ "old_fingerprint": fingerprint(&a) }),
+        &[("succession", to_b_again.into_bytes())],
+    );
+    assert_eq!(rerun["events_written"], 0);
+    assert_eq!(node.event_count(), events);
+
+    // The old key was succeeded once; a different successor is refused and
+    // writes nothing.
     let refusal = node
         .try_apply(
             "node.trust.succeed",

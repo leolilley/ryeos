@@ -44,6 +44,7 @@ pub enum TrustChangeError {
     AuthoringScopeRetired { fingerprint: String },
     SuccessionFromPublicKey { fingerprint: String },
     SuccessionOldKeyNotActive { fingerprint: String },
+    SuccessionReplacementNotNew { fingerprint: String },
 }
 
 impl std::fmt::Display for TrustChangeError {
@@ -104,6 +105,11 @@ impl std::fmt::Display for TrustChangeError {
                  already has its holdings recorded. Pin the intended key directly with \
                  `ryeos trust pin`"
             ),
+            TrustChangeError::SuccessionReplacementNotNew { fingerprint } => write!(
+                f,
+                "trust_succession_replacement_not_new: signer {fingerprint} is already retired, \
+                 so it cannot be the replacement. Name a key the registry has not retired"
+            ),
         }
     }
 }
@@ -124,6 +130,9 @@ impl TrustChangeError {
             TrustChangeError::SuccessionFromPublicKey { .. } => "trust_succession_from_public_key",
             TrustChangeError::SuccessionOldKeyNotActive { .. } => {
                 "trust_succession_old_key_not_active"
+            }
+            TrustChangeError::SuccessionReplacementNotNew { .. } => {
+                "trust_succession_replacement_not_new"
             }
         }
     }
@@ -469,6 +478,12 @@ fn plan(
                 Some(existing) if existing.status == SignerStatus::Revoked => {
                     return Err(revoked(existing));
                 }
+                Some(existing) if existing.status == SignerStatus::Retired => {
+                    return Err(TrustChangeError::SuccessionReplacementNotNew {
+                        fingerprint: existing.fingerprint.clone(),
+                    }
+                    .into());
+                }
                 Some(_) => {}
             }
             steps.push(Step {
@@ -479,6 +494,35 @@ fn plan(
             Ok(steps)
         }
     }
+}
+
+/// Whether `change` is a succession the registry already recorded: the old
+/// key is retired and the chain holds the `succeeded` event that admitted
+/// the statement's new key from it. Applying the same statement again then
+/// writes nothing, so an offline operation converges on rerun; a different
+/// successor for the same old key is not this case and is refused.
+fn succession_already_recorded(view: &RegistryView, change: &Change) -> bool {
+    let Change::Succeed {
+        old_fingerprint,
+        statement,
+    } = change
+    else {
+        return false;
+    };
+    let Some(old) = find(&view.records, old_fingerprint) else {
+        return false;
+    };
+    if old.status != SignerStatus::Retired {
+        return false;
+    }
+    let Ok(parsed) = SuccessionStatement::parse_and_verify(statement, old) else {
+        return false;
+    };
+    view.chain.iter().any(|event| {
+        event.kind == TrustEventKind::Succeeded
+            && event.signer == parsed.new_fingerprint
+            && event.predecessor.as_deref() == Some(old_fingerprint.as_str())
+    })
 }
 
 /// Apply one change under the node state lock.
@@ -493,7 +537,11 @@ pub fn apply_change(
     let node_fingerprint = ryeos_engine::trust::compute_fingerprint(&node_key);
     refuse_known_public_pin_on_mixed_node(app_root, change)?;
     let pins = ryeos_engine::trust::load_principal_pins(app_root, &node_key)?;
-    let steps = plan(change, &view.records, &node_fingerprint, &pins)?;
+    let steps = if succession_already_recorded(&view, change) {
+        Vec::new()
+    } else {
+        plan(change, &view.records, &node_fingerprint, &pins)?
+    };
     write_steps(app_root, actor, view, steps)
 }
 
@@ -535,7 +583,11 @@ pub fn apply_change_with<T>(
     let node_fingerprint = ryeos_engine::trust::compute_fingerprint(&node_key);
     refuse_known_public_pin_on_mixed_node(app_root, change)?;
     let pins = ryeos_engine::trust::load_principal_pins(app_root, &node_key)?;
-    let steps = plan(change, &view.records, &node_fingerprint, &pins)?;
+    let steps = if succession_already_recorded(&view, change) {
+        Vec::new()
+    } else {
+        plan(change, &view.records, &node_fingerprint, &pins)?
+    };
     let effect = before_write()?;
     Ok((write_steps(app_root, actor, view, steps)?, effect))
 }
@@ -1632,6 +1684,63 @@ composed_value_contract:
                 .unwrap()
                 .signer(&c_fp)
                 .is_none()
+        );
+    }
+
+    #[test]
+    fn rerunning_the_same_succession_converges_and_writes_nothing() {
+        let (root, node) = node_setup();
+        let l = lock(root.path());
+        let a = SigningKey::from_bytes(&[56; 32]);
+        let b = SigningKey::from_bytes(&[57; 32]);
+        pin_publisher_key(root.path(), &l, &node, &a);
+        let statement = signed_succession(&a, &b);
+        let first = apply_change(
+            root.path(),
+            &l,
+            &actor(&node, "a-to-b"),
+            &succeed(&a, statement.clone()),
+        )
+        .unwrap();
+        assert_eq!(first.events_written, 2);
+        let events = event_files(root.path());
+        let digest = current_digest(root.path()).unwrap();
+
+        let again = apply_change(
+            root.path(),
+            &l,
+            &actor(&node, "a-to-b-again"),
+            &succeed(&a, statement),
+        )
+        .unwrap();
+        assert_eq!(again.events_written, 0);
+        assert_eq!(event_files(root.path()), events);
+        assert_eq!(current_digest(root.path()).unwrap(), digest);
+    }
+
+    #[test]
+    fn a_replacement_already_retired_is_refused_writing_nothing() {
+        let (root, node) = node_setup();
+        let l = lock(root.path());
+        let a = SigningKey::from_bytes(&[58; 32]);
+        let b = SigningKey::from_bytes(&[59; 32]);
+        pin_publisher_key(root.path(), &l, &node, &a);
+        pin_publisher_key(root.path(), &l, &node, &b);
+        apply_change(
+            root.path(),
+            &l,
+            &actor(&node, "retire-b"),
+            &Change::Retire {
+                fingerprint: ryeos_engine::trust::compute_fingerprint(&b.verifying_key()),
+            },
+        )
+        .unwrap();
+        assert_refused_writing_nothing(
+            root.path(),
+            &l,
+            &node,
+            &succeed(&a, signed_succession(&a, &b)),
+            "trust_succession_replacement_not_new",
         );
     }
 
