@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-03T19:29:52Z:848c7cfe4db5d9dca7084b63b5ae665d0396aeecc128de994adb6c3279a74ba8:Xl9ZMZyF7ChrSaQVrbg2PonuMaQv1e99Pju+mdrtX/W2WTPSIdn97rj3+TFhgbztFGNcHSK2OYCuw989CnBsBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T21:44:42Z:277e3c1560a52ccf38d750ede98f0483ec8a23dccedcd8d9a2d40ccdb44ba5ce:3yPod7MDfdSJRTe3m2nkg0db0Ar+V5UFc6d/DW3ZunPam0edrq68TvzvsiaEt1kzSWJoUWhAOjUr0x5F5tdLAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI helper in the development bundle; lib/ is excluded from
 # Tool resolution, so this is signed source, not an admitted Tool. It grants no
 # RyeOS authority.
@@ -53,14 +53,17 @@ if [[ "$mode" == hosted ]]; then
     # kernel will not mount cgroup2 straight onto its own mount there (busy), so
     # a tmpfs goes over the host's cgroup mount first and cgroup2, rooted at the
     # namespace's cgroup, onto that; mount sources are named apart from the
-    # host's so mount(8) does not take them for an existing mount.
+    # host's so mount(8) does not take them for an existing mount. The cgroup2
+    # mount is read-only, as a container's is: a limit the node could write is
+    # no limit (its floor refuses one), and a hosted node configures no
+    # per-execution scopes.
     sudo -n env -i "PATH=$NODE_PATH" "HOME=$node_home" sh -c '
         umask 022
         echo $$ > "$1/cgroup.procs"
         echo $$ > "$2"
         exec unshare --user --map-users=0:0:65536 --map-groups=0:0:65536 \
             --pid --fork --kill-child --cgroup --mount-proc \
-            sh -c "mount -t tmpfs enclosure-cgroup-root /sys/fs/cgroup && mount -t cgroup2 enclosure-cgroup2 /sys/fs/cgroup && exec \"\$0\" -- \"\$@\"" "$3" "$4" --app-root "$5"
+            sh -c "mount -t tmpfs enclosure-cgroup-root /sys/fs/cgroup && mount -t cgroup2 -o ro enclosure-cgroup2 /sys/fs/cgroup && exec \"\$0\" -- \"\$@\"" "$3" "$4" --app-root "$5"
     ' sh "$cgroup" "$pid_file" "$tini_bin" "$ryeosd_bin" "$app_root" >>"$work/node.log" 2>&1 &
     for _ in $(seq 50); do [[ -s "$pid_file" ]] && break; sleep 0.2; done
     [[ -s "$pid_file" ]] || { printf 'node-start: the enclosure of %s did not start\n' "$name" >&2; tail -n 40 "$work/node.log" >&2 || true; exit 1; }
