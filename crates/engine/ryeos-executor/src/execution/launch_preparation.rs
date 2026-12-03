@@ -688,7 +688,7 @@ pub async fn prepare_runtime_launch_cached(
         let prepared_config_roots = owned_request
             .engine
             .launch_config_roots(&owned_request.roots)
-            .map_err(|error| DispatchError::Internal(error.into()))?;
+            .map_err(DispatchError::from_config_roots)?;
         let config_materialization = owned_request
             .resolution_cache
             .as_ref()
@@ -1100,7 +1100,7 @@ async fn load_launch_config_snapshot_cached(
     let roots = request
         .engine
         .launch_config_roots(&request.roots)
-        .map_err(|error| DispatchError::Internal(error.into()))?;
+        .map_err(DispatchError::from_config_roots)?;
     let generation = request.engine.registered_bundle_generation_fingerprint();
     let generation_epoch = request.engine.registered_bundle_generation_epoch();
     let retirement_scope = request.runtime.canonical_ref.to_string();
@@ -1613,7 +1613,7 @@ fn prepare_runtime_launch_inputs(
         let launch_config_roots = request
             .engine
             .launch_config_roots(request.roots)
-            .map_err(|error| DispatchError::Internal(error.into()))?;
+            .map_err(DispatchError::from_config_roots)?;
         loaded_config_set = load_launch_config_set_under_current_authority(
             &contract.config_inputs,
             &launch_config_roots,

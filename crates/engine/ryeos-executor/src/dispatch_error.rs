@@ -481,6 +481,24 @@ pub fn required_secret_remediation(env_var: &str) -> String {
 }
 
 impl DispatchError {
+    /// A refusal to set up the config roots of a launch. A root of another
+    /// space at the node-config directory is the operator's to correct, so it
+    /// keeps its code; anything else is internal.
+    pub(crate) fn from_config_roots(error: ryeos_engine::error::EngineError) -> Self {
+        match error {
+            error @ ryeos_engine::error::EngineError::ConfigRootAmbiguous { .. } => {
+                Self::LaunchPreparationFailed {
+                    code: "config_root_ambiguous".to_owned(),
+                    message: error.to_string(),
+                    classification: "configuration".to_owned(),
+                    binding: None,
+                    details: Box::new(BTreeMap::new()),
+                }
+            }
+            other => Self::Internal(other.into()),
+        }
+    }
+
     /// Mark a failure as occurring before authoritative root admission.
     ///
     /// The wrapper is deliberately classification-transparent: callers still
@@ -831,6 +849,22 @@ pub(crate) fn native_headroom_refusal(
 mod tests {
     use super::*;
     use axum::http::StatusCode;
+
+    #[test]
+    fn an_ambiguous_config_root_keeps_its_code_and_other_errors_stay_internal() {
+        use ryeos_engine::error::EngineError;
+        let refused = DispatchError::from_config_roots(EngineError::ConfigRootAmbiguous {
+            path: "/node/.ryeos".to_owned(),
+            spaces: "node, project".to_owned(),
+        });
+        assert_eq!(refused.code(), "config_root_ambiguous");
+        assert_eq!(refused.http_status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(!refused.retryable());
+        assert!(refused.to_string().contains("/node/.ryeos"), "{refused}");
+
+        let other = DispatchError::from_config_roots(EngineError::Internal("x".to_owned()));
+        assert!(matches!(other, DispatchError::Internal(_)), "{other}");
+    }
 
     #[test]
     fn selected_qualification_refusal_is_a_typed_non_retryable_conflict() {

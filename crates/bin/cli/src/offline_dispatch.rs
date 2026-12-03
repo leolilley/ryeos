@@ -1968,6 +1968,46 @@ else:
     }
 
     #[test]
+    fn a_registered_engine_refuses_a_project_at_the_node_config_directory() {
+        let fixture = Fixture::new();
+        let roots: Vec<PathBuf> = crate::node_descriptors::load_verified_snapshot(&fixture.system)
+            .unwrap()
+            .bundles
+            .iter()
+            .map(|record| record.path.clone())
+            .collect();
+        let build = |project: &Path| {
+            crate::effective_metadata::build_effective_item_engine(
+                &fixture.system,
+                Some(project),
+                &roots,
+            )
+        };
+
+        let refused = build(&fixture.system)
+            .err()
+            .expect("a project at the node-config directory must refuse");
+        assert!(
+            matches!(
+                refused.downcast_ref::<ryeos_engine::error::EngineError>(),
+                Some(ryeos_engine::error::EngineError::ConfigRootAmbiguous { spaces, .. })
+                    if spaces == "node, project"
+            ),
+            "{refused:#}"
+        );
+
+        // A project under the node's `.ryeos` is not the node-config
+        // directory: the daemon's workspaces are such projects.
+        let under = fixture
+            .system
+            .join(ryeos_engine::AI_DIR)
+            .join("state/cache/executions/one");
+        std::fs::create_dir_all(under.join(ryeos_engine::AI_DIR)).unwrap();
+        build(&under).unwrap();
+        build(&fixture.project).unwrap();
+    }
+
+    #[test]
     fn registered_definition_discovery_retains_generation_fencing() {
         let fixture = Fixture::new();
         let definitions =
