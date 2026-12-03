@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-03T18:01:35Z:d9f153417e1139ca4930279795509b3369ae9fd7a8b804c6288350359cf5457f:xLwlVnNQgR0Gt4HIkD1lV2sHV2ytee6fuT33yTsXnoKSx3Wk8t6dRW/1OBtZBM8vVzJcHwLgNxGC8nCAM5rcDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T18:45:42Z:a3fbdf6e7b1f51725a0e0d2227c0453f45620290eb136e899d33ee4c10311bd7:cbrOjWb/rUAXCFxVfSS9ZXdq+CWbRK/saM2/loN4dj3633o9fPLL5gXihBhuXhoZ6lkiNhzM7/Dx1nC/cekdAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI helper in the development bundle; lib/ is excluded from
 # Tool resolution, so this is signed source, not an admitted Tool. It grants no
 # RyeOS authority.
@@ -49,14 +49,16 @@ if [[ "$mode" == hosted ]]; then
     # wrapper; --kill-child ends the enclosure if the wrapper dies. Inside, as
     # in a container, cgroup2 is mounted at /sys/fs/cgroup from the enclosure's
     # own cgroup namespace, so the node sees its cgroup's memory.max and
-    # pids.max as enclosing limits; that shell then becomes tini, pid 1.
+    # pids.max as enclosing limits; that shell then becomes tini, pid 1. The
+    # mount's source name differs from the host's so mount(8) does not refuse
+    # it as already mounted; the kernel roots it at the namespace's cgroup.
     sudo -n env -i "PATH=$NODE_PATH" "HOME=$node_home" sh -c '
         umask 022
         echo $$ > "$1/cgroup.procs"
         echo $$ > "$2"
         exec unshare --user --map-users=0:0:65536 --map-groups=0:0:65536 \
             --pid --fork --kill-child --cgroup --mount-proc \
-            sh -c "mount -t cgroup2 cgroup2 /sys/fs/cgroup && exec \"\$0\" -- \"\$@\"" "$3" "$4" --app-root "$5"
+            sh -c "mount -t cgroup2 enclosure-cgroup2 /sys/fs/cgroup && exec \"\$0\" -- \"\$@\"" "$3" "$4" --app-root "$5"
     ' sh "$cgroup" "$pid_file" "$tini_bin" "$ryeosd_bin" "$app_root" >>"$work/node.log" 2>&1 &
     for _ in $(seq 50); do [[ -s "$pid_file" ]] && break; sleep 0.2; done
     [[ -s "$pid_file" ]] || { printf 'node-start: the enclosure of %s did not start\n' "$name" >&2; tail -n 40 "$work/node.log" >&2 || true; exit 1; }
