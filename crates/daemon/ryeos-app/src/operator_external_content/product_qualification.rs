@@ -5210,7 +5210,7 @@ fn resolve_current_bundle_verifier_identity_in_generation(
         validation,
         semantic_projection,
     )?;
-    let config_roots = request_engine.launch_config_roots(&roots);
+    let config_roots = request_engine.launch_config_roots(&roots)?;
     let config_proofs = preselection_snapshots
         .as_ref()
         .map(|snapshots| std::slice::from_ref(&snapshots.dependency_proof))

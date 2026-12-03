@@ -80,7 +80,7 @@ pub fn prepare_preselection_effective_program(
             .collect::<std::collections::BTreeSet<_>>()
             .into_iter()
             .collect::<Vec<_>>();
-        let config_roots = engine.launch_config_roots(roots);
+        let config_roots = engine.launch_config_roots(roots)?;
         let declarations = ryeos_engine::hooks::hook_source_declarations();
         let snapshots = match project {
             Some((project_root, content)) =>
