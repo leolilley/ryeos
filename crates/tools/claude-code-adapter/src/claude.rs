@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::io::{BufRead, Read, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Child, ExitStatus};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -389,16 +389,21 @@ fn drive(context: &TurnContext) -> (&'static str, Value) {
         &context.turn,
         &context.config.mcp_config_path(),
     );
-    let mut command = Command::new(&context.config.executable);
-    command
-        .args(argv)
-        .env_clear()
-        .envs(context.config.child_environment())
-        .current_dir(&context.cwd)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let mut child = match child_group::spawn_in_own_group(&mut command) {
+    let request = child_group::GroupChildRequest {
+        program: context.config.executable.clone(),
+        args: argv,
+        env: context
+            .config
+            .child_environment()
+            .into_iter()
+            .map(|(key, value)| (key.into(), value.into()))
+            .collect(),
+        cwd: context.cwd.clone(),
+        stdin: child_group::GroupChildStdio::Piped,
+        stdout: child_group::GroupChildStdio::Piped,
+        stderr: child_group::GroupChildStdio::Piped,
+    };
+    let mut child = match child_group::spawn_in_own_group(request) {
         Ok(child) => child,
         Err(error) => return not_started(&parser, format!("spawn failed: {error}")),
     };

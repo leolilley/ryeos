@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-24T20:26:05Z:0cf162135a20bba1463de11abfff78f1b90add16744fc05b6e842aa8da3ff474:mtFw5K9Y3Tw3lupGJfUemtRC2a2ofwCb0CNrBYOqqyHtmMC1sYOXSq4jojdRvj5NWyO9+6TjLGPVcVMQe/7oAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:11Z:b7be29c583aa98dbc5ffa4448f015793744864ac655d697f6e93f8cb363818e3:9j6iOaIuZ9KIRno+gjVg7LX7xqZ9yL70xk8VA/lN/1ETbrJGXi116U563/Dgvl3l6lxgVV3h7DRdCza2d+NrCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: project.snapshot-status
+class: operator_only
+issues_authority: false
 availability: both
 record_thread: false
 state_access: read_only_existing

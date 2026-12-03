@@ -29,6 +29,9 @@ pub mod network;
 pub mod platform;
 pub mod process_control;
 pub mod progress;
+/// Test support only: a spawn path without the fork barrier.
+#[cfg(all(target_os = "linux", any(test, feature = "test-support")))]
+pub mod pty;
 pub mod root_enclosure;
 pub mod sandbox;
 pub mod sealed_secret_descriptor;
@@ -101,7 +104,8 @@ pub use cas::{
 pub use guest_account::{GuestRuntimeAccount, effective_uid};
 pub use host_service::{
     HostServiceAssociation, HostServiceController, HostServiceInstallation, HostServiceLaunch,
-    discover_host_service, exec_install_transaction, list_host_services, provision_host_service,
+    HostServiceLogDirectoryRefused, LogRootAdmission, discover_host_service,
+    exec_install_transaction, host_log_root_admission, list_host_services, provision_host_service,
     retire_host_service, run_as_administrator, validate_install_transaction,
 };
 pub use json::deserialize_json_str_stack_safe;
@@ -117,9 +121,9 @@ pub use process_control::{
     ControllerAccount, OciHookState, OciLifecycleGeneration, OciLifecycleIntent,
     OciPreparationPhase, OciPreparationProgress, ProcessHostLifetime, ProcessScope,
     ProcessScopeAllocation, ProcessScopeCapability, ProcessScopeConfiguration,
-    ProcessScopeLaunchError, ProcessScopeProvider, ProcessScopeRecovery,
+    ProcessScopeLaunchError, ProcessScopeProvider, ProcessScopeQualification, ProcessScopeRecovery,
     ProcessScopeResourceLimits, QuiescedProcessScope, ResourceLimitedProcessScope,
-    require_administrator,
+    ScopeLimitsQualification, require_administrator,
 };
 pub use process_control::{
     ExactProcessIdentity, ExactProcessRoot, GroupBasis, GroupPresence, ProcessEndError,
@@ -136,8 +140,8 @@ pub use subordinate_process::{
     SubordinateProcessOutput, SubordinateProcessRequest,
 };
 pub use tree_entry::{
-    TreeEntryKind, TreeEntryObservation, create_directory_exact_mode, observe_tree_entry_no_follow,
-    open_tree_regular_file_no_follow, set_tree_directory_modes,
+    TreeEntryKind, TreeEntryObservation, create_directory_exact_mode, create_tree_symlink,
+    observe_tree_entry_no_follow, open_tree_regular_file_no_follow, set_tree_directory_modes,
 };
 
 #[cfg(target_os = "linux")]
@@ -194,22 +198,23 @@ pub use secure_fs::{
 };
 
 pub use sandbox::{
-    LinuxOverlayMutation, LinuxOverlayMutationKind, LinuxOverlayTemplate,
-    LinuxOverlayUnrepresentableReason, LinuxOverlayWorkspaceObservation,
-    LinuxOverlayWorkspaceOperation, LinuxSandboxAggregateLimits,
-    LinuxSandboxAppliedLaunchCommitments, LinuxSandboxAppliedLaunchReceipt,
-    LinuxSandboxAppliedLaunchTarget, LinuxSandboxCharacterDevice, LinuxSandboxExit,
-    LinuxSandboxFixedParentView, LinuxSandboxInspection, LinuxSandboxLifecycle, LinuxSandboxMount,
-    LinuxSandboxMountAccess, LinuxSandboxMountPreparationCommitments,
+    LinuxOverlayMutation, LinuxOverlayMutationKind, LinuxOverlayPlaceholderReason,
+    LinuxOverlayPlaceholderRefusal, LinuxOverlayTemplate, LinuxOverlayUnrepresentableReason,
+    LinuxOverlayWorkspaceError, LinuxOverlayWorkspaceObservation, LinuxOverlayWorkspaceOperation,
+    LinuxSandboxAggregateLimits, LinuxSandboxAppliedLaunchCommitments,
+    LinuxSandboxAppliedLaunchReceipt, LinuxSandboxAppliedLaunchTarget, LinuxSandboxCharacterDevice,
+    LinuxSandboxExit, LinuxSandboxFixedParentView, LinuxSandboxInspection, LinuxSandboxLifecycle,
+    LinuxSandboxMount, LinuxSandboxMountAccess, LinuxSandboxMountPreparationCommitments,
     LinuxSandboxMountPreparationReceipt, LinuxSandboxNativeTerminalObservation,
     LinuxSandboxNetwork, LinuxSandboxOverlay, LinuxSandboxOverlayDescendantMount,
     LinuxSandboxProcFilesystem, LinuxSandboxProcess, LinuxSandboxRequest, LinuxSandboxTermination,
     MAX_CURRENT_EXECUTABLE_BYTES, MAX_ROOT_OVERLAY_TMPFS_BYTES, MAX_ROOT_OVERLAY_TMPFS_INODES,
     MAX_ROOT_OVERLAYS, RootOverlay, TmpfsLimits, create_linux_overlay_template,
-    current_executable_digest, enter_root_overlay_namespace, exit_with_linux_sandbox_status,
-    inspect_linux_sandbox, launch_linux_sandbox, launch_linux_sandbox_with_loopback_ingress,
-    linux_sandbox_mount_overlaps_managed_namespace, operate_linux_overlay_workspace,
-    read_sealed_inherited_descriptor, read_sealed_inherited_descriptor_from_env,
+    current_executable_digest, current_executable_path, enter_root_overlay_namespace,
+    exit_with_linux_sandbox_status, inspect_linux_sandbox, launch_linux_sandbox,
+    launch_linux_sandbox_with_loopback_ingress, linux_sandbox_mount_overlaps_managed_namespace,
+    operate_linux_overlay_workspace, read_sealed_inherited_descriptor,
+    read_sealed_inherited_descriptor_from_env, take_launch_placeholder_refusal,
     validate_connected_unix_stream_descriptor, validate_current_executable_descriptor,
     write_inherited_descriptor,
 };
@@ -261,6 +266,15 @@ pub fn spawn_awaiting_attachment_until(
 
 pub fn run_inherited_stdio(request: SubprocessRequest) -> SubprocessResult {
     exec::lib_run_inherited_stdio(request)
+}
+
+/// Run one interactive child in the caller's session through the fork barrier
+/// and wait for it. See [`exec::lib_run_in_caller_session`].
+#[cfg(unix)]
+pub fn run_in_caller_session(
+    request: SubprocessRequest,
+) -> Result<std::process::ExitStatus, exec::CallerSessionError> {
+    exec::lib_run_in_caller_session(request)
 }
 
 pub fn spawn_detached(

@@ -29,6 +29,7 @@ pub(crate) mod launch_claim;
 pub mod launch_envelope;
 pub mod launch_preparation;
 pub mod launch_rebind;
+pub mod launch_refusal;
 pub(crate) mod launch_trust_gate;
 pub mod lillux_bridge;
 pub mod limits;
@@ -731,6 +732,217 @@ fn admitted_operational_shadow_paths(
     Ok(paths)
 }
 
+/// A mount placeholder the executor will not send to the isolation backend.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum MountPlaceholderRefusal {
+    #[error("mount placeholder `{0}` was not derived from the admitted source closure")]
+    NotDerived(String),
+    #[error("mount placeholder `{0}` is not an admitted operational shadow path")]
+    OutsideShadowPaths(String),
+    #[error("mount placeholder `{0}` is not a canonical project-relative path")]
+    NotCanonical(String),
+    #[error(
+        "borrowing launch declares mount placeholder `{0}` outside its workspace owner's derived set"
+    )]
+    OutsideWorkspaceOwner(String),
+    #[error(
+        "source mount `{path}` cannot be placed: `{ancestor}` is a file in the base project generation"
+    )]
+    AncestorIsFile { path: String, ancestor: String },
+    #[error("source mount `{0}` is a file, not a directory, in the base project generation")]
+    LeafNotDirectory(String),
+}
+
+/// The exact project-relative mount placeholders of one launch: the
+/// destination of the signed source closure's mount when that closure is
+/// placed in the project namespace AND that destination is absent from the
+/// base project generation the copy-on-write lower was materialized from.
+/// A destination present in that generation needs no placeholder and is not
+/// declared. Request input, tool input, bundle data and the live project never
+/// contribute. `base_snapshot` is that pinned generation; without one there is
+/// no copy-on-write lower and nothing is declared. Launch calls this to
+/// declare what it may create beneath the view, a borrowing launch is checked
+/// against the owner's result, and the freeze calls it again, from the
+/// admitted capsule, to declare the same set for filtering from the diff.
+pub(crate) fn declared_mount_placeholders(
+    state: &ryeos_app::state::AppState,
+    resolution: &ryeos_engine::resolution::ResolutionOutput,
+    placement: source_closure::SourceMountPlacement,
+    base_snapshot: Option<&str>,
+) -> Result<Vec<String>> {
+    derive_mount_placeholders(
+        placement,
+        || source_closure::admitted_source_mount(state, resolution),
+        || {
+            base_snapshot
+                .map(|snapshot| {
+                    let authority = pinned_state_authority(state)?;
+                    load_base_project_tree(&authority.cas_store()?, snapshot)
+                })
+                .transpose()
+        },
+    )
+}
+
+/// The project tree of one pinned base generation, read from CAS by its
+/// snapshot hash; never from a materialized or live directory.
+fn load_base_project_tree(cas: &lillux::CasStore, snapshot_hash: &str) -> Result<ProjectTree> {
+    let snapshot =
+        ryeos_state::project_materialization::load_project_snapshot_bounded(cas, snapshot_hash)?
+            .ok_or_else(|| anyhow::anyhow!("base project snapshot {snapshot_hash} is absent"))?;
+    ryeos_state::project_materialization::load_project_tree_bounded(
+        cas,
+        &snapshot.project_tree_hash,
+    )?
+    .ok_or_else(|| anyhow::anyhow!("base project tree of {snapshot_hash} is absent"))
+}
+
+/// The state-free core of [`declared_mount_placeholders`]. The source mount
+/// is consulted only for project placement, and the base tree only when a
+/// source mount exists.
+fn derive_mount_placeholders(
+    placement: source_closure::SourceMountPlacement,
+    source_mount: impl FnOnce() -> Result<Option<String>>,
+    base_tree: impl FnOnce() -> Result<Option<ProjectTree>>,
+) -> Result<Vec<String>> {
+    if placement != source_closure::SourceMountPlacement::Project {
+        return Ok(Vec::new());
+    }
+    let Some(mount) = source_mount()? else {
+        return Ok(Vec::new());
+    };
+    let Some(tree) = base_tree()? else {
+        return Ok(Vec::new());
+    };
+    Ok(match base_presence(&tree, &mount)? {
+        BasePresence::Present => Vec::new(),
+        BasePresence::Absent => vec![mount],
+    })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BasePresence {
+    /// Some file lies beneath the destination: the directory is in the lower.
+    Present,
+    /// Neither the destination nor anything beneath it is in the lower.
+    Absent,
+}
+
+/// Where one source-mount destination stands in the base tree. A base tree
+/// holds files only, so a directory is present exactly when some file lies
+/// beneath it. A file at the destination or at any ancestor refuses.
+fn base_presence(
+    tree: &ProjectTree,
+    relative: &str,
+) -> std::result::Result<BasePresence, MountPlaceholderRefusal> {
+    for (end, _) in relative.match_indices('/') {
+        let ancestor = &relative[..end];
+        if tree.files.contains_key(ancestor) {
+            return Err(MountPlaceholderRefusal::AncestorIsFile {
+                path: relative.to_owned(),
+                ancestor: ancestor.to_owned(),
+            });
+        }
+    }
+    if tree.files.contains_key(relative) {
+        return Err(MountPlaceholderRefusal::LeafNotDirectory(
+            relative.to_owned(),
+        ));
+    }
+    let prefix = format!("{relative}/");
+    Ok(
+        if tree
+            .files
+            .range(prefix.clone()..)
+            .next()
+            .is_some_and(|(path, _)| path.starts_with(&prefix))
+        {
+            BasePresence::Present
+        } else {
+            BasePresence::Absent
+        },
+    )
+}
+
+/// Refuse, before anything is sent, a placeholder this launch did not derive
+/// or one that is not an admitted operational shadow path of its capsule.
+/// `shadow_paths` is `None` only at launch binding, where the derivation
+/// itself is the shadow-path source; the freeze always supplies the capsule's
+/// shadow paths.
+pub(crate) fn require_derived_mount_placeholders(
+    sent: &[String],
+    derived: &[String],
+    shadow_paths: Option<&[String]>,
+) -> std::result::Result<(), MountPlaceholderRefusal> {
+    for path in sent {
+        if ryeos_state::objects::validate_canonical_project_relative_path(path).is_err() {
+            return Err(MountPlaceholderRefusal::NotCanonical(path.clone()));
+        }
+        if !derived.contains(path) {
+            return Err(MountPlaceholderRefusal::NotDerived(path.clone()));
+        }
+        if shadow_paths.is_some_and(|shadow| !shadow.contains(path)) {
+            return Err(MountPlaceholderRefusal::OutsideShadowPaths(path.clone()));
+        }
+    }
+    Ok(())
+}
+
+/// Refuse a borrowing launch that declares any placeholder outside the
+/// workspace owner's derived set. The owner's freeze filters only its own set,
+/// so a borrower's extra placeholder would otherwise reach capture; the sets
+/// are never merged.
+pub(crate) fn require_placeholders_within_owner(
+    borrower: &[String],
+    owner: &[String],
+) -> std::result::Result<(), MountPlaceholderRefusal> {
+    match borrower.iter().find(|path| !owner.contains(path)) {
+        Some(path) => Err(MountPlaceholderRefusal::OutsideWorkspaceOwner(path.clone())),
+        None => Ok(()),
+    }
+}
+
+/// The overlay placeholders one launch declares: exactly the mounts its
+/// source binding marked, in canonical order.
+pub(crate) fn declared_overlay_placeholders(
+    mounts: &[ryeos_engine::isolation::IsolationReadOnlyMountAuthority],
+) -> Vec<String> {
+    let mut declared = mounts
+        .iter()
+        .filter_map(|mount| mount.overlay_placeholder().map(str::to_owned))
+        .collect::<Vec<_>>();
+    declared.sort();
+    declared.dedup();
+    declared
+}
+
+/// The mount placeholders a workspace freeze declares: re-derived from the
+/// admitted capsule with the same function launch used, against the
+/// workspace's base generation, and each checked to be one of the capsule's
+/// operational shadow paths.
+fn admitted_mount_placeholders(
+    state: &ryeos_app::state::AppState,
+    thread_id: &str,
+    base_snapshot: &str,
+) -> Result<Vec<String>> {
+    let capsule = state
+        .state_store
+        .admitted_launch_capsule_with_coordinates(thread_id)?
+        .ok_or_else(|| anyhow::anyhow!("workspace freeze lost its admitted capsule"))?
+        .2;
+    let request: ryeos_app::thread_lifecycle::SealedRootExecutionRequest =
+        serde_json::from_value(capsule.sealed_invocation.clone())?;
+    let resolution = request.admitted_effective_resolution()?;
+    let placement = source_closure::capsule_source_placement(
+        &capsule.execution_closure,
+        state.isolation.is_enforced(),
+    )?;
+    let derived = declared_mount_placeholders(state, resolution, placement, Some(base_snapshot))?;
+    let shadow_paths = admitted_operational_shadow_paths(state, &capsule)?;
+    require_derived_mount_placeholders(&derived, &derived, Some(shadow_paths.as_slice()))?;
+    Ok(derived)
+}
+
 /// Capture the authoritative post-execution tree under the exact immutable
 /// policy that produced the base generation.
 pub(crate) struct FoldBackOutputsParams<'a> {
@@ -960,7 +1172,8 @@ fn load_workspace_output_base_capture(
 /// runs this before acquiring its guard. The result is plain evidence plus
 /// pinned workspace roots; nothing in it is staged CAS state.
 pub(crate) fn freeze_workspace_for_foldback(
-    isolation: &ryeos_engine::isolation::IsolationRuntime,
+    state: &ryeos_app::state::AppState,
+    thread_id: &str,
     workspace_id: &str,
     launch_owner: &str,
     base_snapshot_hash: &str,
@@ -968,7 +1181,10 @@ pub(crate) fn freeze_workspace_for_foldback(
     workspace_record: &ryeos_app::runtime_db::WorkspaceRecord,
 ) -> Result<ryeos_engine::isolation::PinnedWorkspaceLifecycleResult> {
     let layout = workspace::WorkspaceLayout::from_root(working_dir.to_path_buf());
-    let lifecycle = isolation
+    let declared_placeholders =
+        admitted_mount_placeholders(state, thread_id, &workspace_record.base_snapshot)?;
+    let lifecycle = state
+        .isolation
         .workspace_lifecycle_pinned(ryeos_engine::isolation::WorkspaceLifecycleInvocation {
             operation: ryeos_isolation_protocol::WorkspaceLifecycleOperation::FreezeAndDiff,
             workspace_id,
@@ -976,8 +1192,11 @@ pub(crate) fn freeze_workspace_for_foldback(
             base_snapshot: base_snapshot_hash,
             project_path: &layout.project,
             mount_identity: workspace_record.mount_identity.as_deref(),
+            declared_placeholders: &declared_placeholders,
         })
-        .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+        // Keep the typed engine error: a refused overlay placeholder is read
+        // from it, by type, for the run's failure.
+        .map_err(anyhow::Error::new)?;
     let pinned = lillux::canonical_json(&serde_json::to_value(
         &lifecycle.evidence.pinned_root_identities,
     )?)?;
@@ -1280,7 +1499,8 @@ pub(crate) fn seal_callback_workspace_generation(
     // the publishing guard is taken only after the evidence is in hand.
     drop(read_guard);
     let lifecycle = freeze_workspace_for_foldback(
-        &state.isolation,
+        state,
+        thread_id,
         workspace_id,
         launch_owner,
         base_snapshot_hash,
@@ -1425,7 +1645,8 @@ pub(crate) fn capture_runtime_workspace_input_generation(
         // The freeze adapter starts a process, so it runs before this
         // thread takes the CAS mutation guard.
         let lifecycle = freeze_workspace_for_foldback(
-            &state.isolation,
+            state,
+            thread_id,
             workspace_id,
             launch_owner,
             base_snapshot_hash,
@@ -2188,7 +2409,8 @@ fn recover_interrupted_workspace_freeze_inner(
     }
     // The freeze adapter starts a process, so it runs with no guard held.
     let lifecycle = freeze_workspace_for_foldback(
-        &state.isolation,
+        state,
+        thread_id,
         &record.workspace_id,
         launch_owner,
         &record.base_snapshot,

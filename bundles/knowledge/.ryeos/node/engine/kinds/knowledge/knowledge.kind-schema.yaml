@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T13:23:38Z:8d87b216322ebf64ba965d5f9eea8860bb5a188d8a4f75edbcf220a5c335da55:pEZptFVgonZUcb7hCTHwGDcNdetLkxW4XwERabCc41JlIQJlqs8Xvix7yQs+y2au2BOf3GVXWKDPLoMwi1WEBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T03:41:40Z:8d87b216322ebf64ba965d5f9eea8860bb5a188d8a4f75edbcf220a5c335da55:pEZptFVgonZUcb7hCTHwGDcNdetLkxW4XwERabCc41JlIQJlqs8Xvix7yQs+y2au2BOf3GVXWKDPLoMwi1WEBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "engine/kinds/knowledge"
 # Items of this kind act only when a caller invokes them, under that caller's own grants.
 activation: invoked

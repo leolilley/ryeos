@@ -210,6 +210,13 @@ const CLASSIFIED: &[(&str, &str, Class, &str, &str)] = &[
         "require_admitted_operator(",
     ),
     (
+        "bundle-release/bootstrap",
+        "project_path",
+        Class::Admitted,
+        "crates/daemon/ryeos-api/src/handlers/bundle_release.rs",
+        "admit_handler_live_path(",
+    ),
+    (
         "bundle-release/submit",
         "project_path",
         Class::Admitted,

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T13:23:38Z:3ca752385ab9f8ce2ff17c8b727628014da9d9e7587925dfb2b8f4b71ad5e7f5:V1Lc5mjvDqmDNIy0GHB+EO/zfQ9b2qq0lCGjbNhzwi/15QkOpVOvnEwzXnxB6+ZJ1ZCk6Ewxq/+H5CME6V4WBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T03:41:41Z:3ca752385ab9f8ce2ff17c8b727628014da9d9e7587925dfb2b8f4b71ad5e7f5:V1Lc5mjvDqmDNIy0GHB+EO/zfQ9b2qq0lCGjbNhzwi/15QkOpVOvnEwzXnxB6+ZJ1ZCk6Ewxq/+H5CME6V4WBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "engine/kinds/view_set"
 # A standing endorsement may name this kind (a view set only lays out views by name: it carries no invocation).
 # Kinds that run or invoke are endorsed one change at a time.

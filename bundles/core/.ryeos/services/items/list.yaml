@@ -1,8 +1,10 @@
-# ryeos:signed:2026-12-01T13:17:42Z:088973a301ba26e0f74c1e4d3744bcccfcf259143b1fb7501adb0eed6da9f91c:Op8qZlrjS8BHncwtXTUfOHaMcUIR0NMiUb6zV9kpHWY3coUYzrI656rpBbuPiC+IK2XA9SB5XjuadpD0+65BDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T03:41:40Z:da7bbc1844def2648061f40837a2b58294929d0ee60d406f4ad29f3852ac683a:mfUiXWUKgh4feEnk1sG6fYavzowENG7TFd0rOduGJjHXVQhVHNN0wJstpJzrqLqJvnZ/Awmdxt+M64Th+j0mAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "items"
 name: "list"
 kind: service
 endpoint: items.list
+class: owner_filtered
+issues_authority: false
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false

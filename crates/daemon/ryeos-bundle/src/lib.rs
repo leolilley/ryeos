@@ -7,3 +7,5 @@ pub mod plan;
 pub mod preflight;
 pub mod requirements;
 pub mod runtime_authority;
+pub mod signer_standing;
+pub mod update;

@@ -74,6 +74,7 @@ pub mod ingest_ignore;
 pub mod items_effective;
 pub mod items_list;
 pub mod items_revised;
+pub(crate) mod lane_update;
 pub mod launch_cancel;
 pub mod launch_status;
 pub mod maintenance_gc;
@@ -158,6 +159,7 @@ pub(crate) mod stage_lane;
 pub mod sync_jobs_inspect;
 pub mod sync_jobs_list;
 pub mod system_routes;
+pub mod threads_attestation;
 pub mod threads_cancel;
 pub mod threads_chain;
 pub mod threads_children;
@@ -167,6 +169,7 @@ pub mod threads_input;
 pub mod threads_list;
 pub mod threads_receipts;
 pub mod threads_result;
+pub mod threads_run_chains;
 pub mod threads_set_facet;
 pub mod threads_tail;
 pub mod threads_timeline;
@@ -226,6 +229,7 @@ pub const ALL: &[ServiceDescriptor] = &[
     threads_list::DESCRIPTOR,
     items_list::DESCRIPTOR,
     threads_get::DESCRIPTOR,
+    threads_attestation::DESCRIPTOR,
     threads_result::DESCRIPTOR,
     threads_receipts::DESCRIPTOR,
     threads_tail::DESCRIPTOR,
@@ -237,6 +241,7 @@ pub const ALL: &[ServiceDescriptor] = &[
     commands_dispatch::DESCRIPTOR,
     commands_list::DESCRIPTOR,
     threads_chain::DESCRIPTOR,
+    threads_run_chains::DESCRIPTOR,
     threads_input::DESCRIPTOR,
     accounting_summary::DESCRIPTOR,
     usage_summary::DESCRIPTOR,

@@ -960,6 +960,7 @@ pub(crate) fn admit_or_verify_prepared_sessions(
             state,
             prepared,
             subject_resolution_authority,
+            roots.signer_project(),
             recovered,
         )?;
     let environment_by_target = resolve_target_environments(
@@ -1079,22 +1080,9 @@ pub(crate) fn admit_or_verify_prepared_sessions(
 pub(crate) fn classify_prepared_session_admission_error(
     error: &anyhow::Error,
 ) -> Option<crate::dispatch_error::DispatchError> {
-    if let Some(quarantined) = super::external_content::classify_quarantined_large_object(error) {
-        return Some(quarantined);
-    }
-    let unavailable = error
-        .downcast_ref::<ryeos_app::external_content_admission::ExternalContentBindingUnavailable>(
-    )?;
-    Some(
-        crate::dispatch_error::DispatchError::LaunchResourceNotFound {
-            code: "external_content_binding_unavailable".to_owned(),
-            message: format!(
-                "no active operator binding for manifest {} and consumer {}; run `ryeos external-content bindings {} <installed_bundle|pinned_project> [project-snapshot-hash]` to list its bindings, and `ryeos external-content rebind` to renew one made at an earlier generation",
-                unavailable.manifest_hash, unavailable.consumer_ref, unavailable.consumer_ref
-            ),
-            binding: Some(unavailable.consumer_ref.clone()),
-        },
-    )
+    // The shared launch classifier also keeps the content binding refusals
+    // typed, so a session admission names the same code a launch does.
+    super::external_content::classify_quarantined_large_object(error)
 }
 
 /// Project the preparer-selected dependencies through current read-side
@@ -1230,6 +1218,7 @@ pub(crate) fn preview_prepared_dependencies(
                 &resolution,
                 &dependency.external_content_policy,
                 subject_resolution_authority,
+                resolution_roots.signer_project(),
             )?;
         let ready = preview.validation.ready_for_admission;
         if let Some(realized) = preview.realizations.as_ref() {
@@ -1543,10 +1532,13 @@ fn prepare_product_selections(
     Ok(())
 }
 
+/// `logical_project` is the outer launch's established project identity: a
+/// project-dependent content dependency binds to it.
 fn admit_or_verify_content_dependencies(
     state: &AppState,
     prepared: &mut PreparedRuntimeLaunch,
     subject_resolution_authority: &SubjectResolutionAuthority,
+    logical_project: &LogicalProject,
     recovered: bool,
 ) -> Result<(
     TargetContentSets,
@@ -1580,6 +1572,7 @@ fn admit_or_verify_content_dependencies(
                 &mut resolution,
                 &dependency.external_content_policy,
                 subject_resolution_authority,
+                logical_project,
                 None,
                 &mut publication,
             )?;
@@ -4088,7 +4081,9 @@ fn spawn_capsule_process_held(
         leases.extend(evidence_leases);
     }
     let source = if state.isolation.is_enforced() {
-        super::source_closure::bind_source(state, &resolution, workspace, source_placement)?
+        // Enforced sessions place source in the execution runtime, which has
+        // no copy-on-write base and so declares no placeholder.
+        super::source_closure::bind_source(state, &resolution, workspace, source_placement, None)?
     } else {
         super::source_closure::bind_source_in_private_workspace_with_budget(
             state,
@@ -4510,10 +4505,13 @@ pub fn start_exclusive_capsule(
     // Reuse root admission, not a synthetic worker thread or another registry.
     // Both current LaunchOwner and exact mount incarnation are checked before
     // any realization preparation or subprocess contact can use this view.
+    // An enforced session binds its source in the execution runtime, never
+    // in the project, so it declares no overlay placeholders.
     let workspace_view = super::runner::borrow_bound_workspace_view(
         state,
         Some(&workspace_lifeline),
         &identity.placement_thread_id,
+        &[],
     )?;
     let owned_external_workspace = (capsule.external_candidate.is_some()
         && workspace_view.is_none())
@@ -5736,18 +5734,18 @@ mod tests {
             ryeos_app::external_content_admission::ExternalContentBindingUnavailable {
                 manifest_hash: "a".repeat(64),
                 consumer_ref: "worker:fixture/exact".to_owned(),
+                project: None,
             },
         )
         .context("admit prepared content dependency");
         let dispatch = classify_prepared_session_admission_error(&error).unwrap();
+        assert_eq!(dispatch.code(), "external_content_binding_unavailable");
         assert!(matches!(
             dispatch,
-            crate::dispatch_error::DispatchError::LaunchResourceNotFound {
-                ref code,
+            crate::dispatch_error::DispatchError::LaunchContentBindingRefused {
                 ref binding,
                 ..
-            } if code == "external_content_binding_unavailable"
-                && binding.as_deref() == Some("worker:fixture/exact")
+            } if binding.as_deref() == Some("worker:fixture/exact")
         ));
     }
 

@@ -215,6 +215,7 @@ pub async fn handle(
     };
 
     let mut projects = BTreeMap::new();
+    let mut refreshed = BTreeMap::new();
     let walk = ryeos_app::thread_list_read::collect_authorized_thread_items(
         limit,
         sort,
@@ -235,20 +236,50 @@ pub async fn handle(
                 Err(HandlerError::NotFound) => return Ok(false),
                 Err(error) => return Err(anyhow::Error::from(error)),
             };
-            if !ryeos_app::thread_list_read::listed_thread_matches_signed_subject(item, &signed) {
+            if ryeos_app::thread_list_read::listed_thread_matches_signed_subject(item, &signed) {
+                projects.insert(item.thread_id.clone(), signed_project(&signed));
+                return Ok(true);
+            }
+            // The page and the subject were read under two locks, so a
+            // thread that moved on in between differs from its subject. Read
+            // its row and subject again under one lock: the row is listed
+            // only when that pair agrees and the reader is still admitted; a
+            // pair that disagrees under one lock refuses the list.
+            let Some((fresh, subject)) = state
+                .state_store
+                .listed_thread_and_subject(&item.thread_id)?
+            else {
+                return Ok(false);
+            };
+            if !reader.admits(&state.engine.trust_store, &subject) {
+                return Ok(false);
+            }
+            if !ryeos_app::thread_list_read::listed_thread_matches_signed_subject(&fresh, &subject)
+            {
                 return Err(anyhow::Error::from(HandlerError::NotFound));
             }
-            projects.insert(item.thread_id.clone(), signed_project(&signed));
+            if !fresh_row_still_selected(&fresh, &subject, &list_filter) {
+                return Ok(false);
+            }
+            projects.insert(item.thread_id.clone(), signed_project(&subject));
+            refreshed.insert(item.thread_id.clone(), fresh);
             Ok(true)
         },
     )
     .map_err(handler_error)?;
+    let listed_items = walk
+        .items
+        .into_iter()
+        .map(|item| refreshed.remove(&item.thread_id).unwrap_or(item))
+        .collect();
 
     let next_cursor = (!walk.source_ended)
         .then_some(walk.last.as_ref())
         .flatten()
         .map(|last| CURSOR.encode(&filter, order, &encode_position(last)));
-    let views = state.threads.display_verified_thread_list_items(walk.items);
+    let views = state
+        .threads
+        .display_verified_thread_list_items(listed_items);
     let mut keys = Vec::new();
     let mut rows = Vec::with_capacity(views.len());
     for view in views {
@@ -432,6 +463,20 @@ fn signers_for(keys: &[String], state: &AppState) -> HandlerResult<BTreeMap<Stri
     let view = ryeos_node::trust_registry::load_view(&state.config.app_root)
         .map_err(|error| HandlerError::Internal(format!("{error:#}")))?;
     signers_table(valid, &view, state.identity.fingerprint())
+}
+
+/// Whether a row re-read after it moved on still meets the list's filters on
+/// the fields that move: its status and whether it is active.
+fn fresh_row_still_selected(
+    fresh: &ryeos_app::state_store::ThreadListItem,
+    subject: &ryeos_app::state_store::AuthoritativeThreadSubject,
+    filter: &ryeos_state::queries::ThreadListFilter,
+) -> bool {
+    let status_selected = filter
+        .status
+        .as_deref()
+        .is_none_or(|status| fresh.status.contains(status));
+    status_selected && !(filter.active_only && subject.status.is_terminal())
 }
 
 fn handler_error(error: anyhow::Error) -> HandlerError {

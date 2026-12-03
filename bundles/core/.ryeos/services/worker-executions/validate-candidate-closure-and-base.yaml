@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-24T20:26:07Z:d385ac902e3648d50a09c8f97148fce7f6d1d317029f7db5d526ba926b0bc621:UZ6b5wEhw/9rML/rbQC6Fgzpm8BAvdLtwj8aMxzy/sqGO59Y/tHdUQ2MVBqkAP9KeRrKL7R7+NdfYGU83MPSCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:12Z:afaab0ada17daa1fdffae12f1cb502965d371ec5fd2a6b9c16a310efb44c2899:qzjiZ5zExI4a6Q4lU/WB4Hlsa28oX43gef0XfNM8fKOl4XbjrMIiKTDg2z2p6qWOBAc7ouCH19GxjiQQjrXmCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: worker-executions.validate-candidate-closure-and-base
+class: operator_only
+issues_authority: false
 required_caps: ["ryeos.execute.service.worker-executions/validate-candidate-closure-and-base"]
 schema: {chain_root_id: string, candidate_snapshot_hash: string, candidate_validation_hash: string}
 description: Validate canonical closure and admitted-base ancestry for one frozen candidate.

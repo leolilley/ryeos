@@ -2270,6 +2270,12 @@ pub struct KindSchema {
     /// more privileged answer, so it is never admitted where only invoked
     /// items are.
     pub activation: Activation,
+    /// The kind contract's version, in its one written form (`1.7.0`). A
+    /// bundle's kind requirement `kind@<requirement>` is met only by a version
+    /// it admits; a kind schema without one meets only bare-name requirements.
+    /// A version that is not a comparable version in three parts refuses the
+    /// schema at load.
+    pub version: Option<String>,
     /// How an item of this kind is named in listings. Absent means every
     /// item is named by the leaf of its bare id.
     pub display_name: Option<DisplayNameDecl>,
@@ -3156,6 +3162,23 @@ fn parse_kind_schema_content(display: &str, content: &str) -> Result<KindSchema,
         }
         _ => StandingEndorsement::default(),
     };
+    let version = match data.get("version") {
+        None => None,
+        Some(value) => {
+            let version = value
+                .as_str()
+                .filter(|version| {
+                    crate::bundle_requirement::ComparableVersion::parse(version).is_some()
+                        && crate::bundle_requirement::is_canonical_version(version)
+                })
+                .ok_or_else(|| EngineError::SchemaLoaderError {
+                    reason: format!(
+                        "{display}: `version` must be a comparable version in three parts, such as \"1.7.0\"; a bundle's kind requirement is checked against it"
+                    ),
+                })?;
+            Some(version.to_owned())
+        }
+    };
     let activation = match data.get("activation") {
         Some(value) if !value.is_null() => serde_yaml::from_value::<Activation>(value.clone())
             .map_err(|error| EngineError::SchemaLoaderError {
@@ -3223,6 +3246,7 @@ fn parse_kind_schema_content(display: &str, content: &str) -> Result<KindSchema,
         runtime_authoring,
         standing_endorsement,
         activation,
+        version,
         display_name,
     })
 }
@@ -5751,6 +5775,35 @@ formats:
             registry.get("note").unwrap().standing_endorsement,
             StandingEndorsement::Allowed
         );
+    }
+
+    #[test]
+    fn a_kind_schema_keeps_its_version_and_refuses_one_that_is_not_comparable() {
+        const NOTE: &str = "location:\n  directory: notes\nformats:\n  - extensions: [\".yaml\"]\n    parser: parser:ryeos/core/yaml/yaml\n    signature:\n      prefix: \"#\"\n";
+        let sk = test_signing_key();
+        let ts = test_trust_store(&sk);
+
+        let tmp = tempdir();
+        sign_and_write_schema(&tmp, "note", &format!("{NOTE}version: \"1.7.0\"\n"), &sk);
+        sign_and_write_schema(&tmp, "plain", &NOTE.replace("notes", "plains"), &sk);
+        let registry = KindRegistry::load_base(&[tmp], &ts).unwrap();
+        assert_eq!(
+            registry.get("note").unwrap().version.as_deref(),
+            Some("1.7.0")
+        );
+        assert_eq!(registry.get("plain").unwrap().version, None);
+
+        for bad in ["\"1.7\"", "\"latest\"", "\"1.7.0-beta\"", "7", "\"01.7.0\""] {
+            let tmp = tempdir();
+            sign_and_write_schema(&tmp, "note", &format!("{NOTE}version: {bad}\n"), &sk);
+            let error = KindRegistry::load_base(&[tmp], &ts).unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .contains("`version` must be a comparable version"),
+                "{bad}: {error}"
+            );
+        }
     }
 
     #[test]

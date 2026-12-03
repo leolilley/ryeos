@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T13:23:38Z:f98f720f05a42edb336271c8b529abb20a1c8f1cf0c54477082aa55fec398d04:ZzBT3KZpeQuBKVVgEMYrjGuzGr5Gy0sCaPg5buwhn6wdbHRIf/F4mdIpycmA+VLUI2kH89jrh3CG/H5+mSjvCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T03:41:41Z:f98f720f05a42edb336271c8b529abb20a1c8f1cf0c54477082aa55fec398d04:ZzBT3KZpeQuBKVVgEMYrjGuzGr5Gy0sCaPg5buwhn6wdbHRIf/F4mdIpycmA+VLUI2kH89jrh3CG/H5+mSjvCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: ryeos/ui
 version: "1.1.0"
 description: Shared terminal presentation with explicit admitted terminal Surface seeds and no ambient project selection.

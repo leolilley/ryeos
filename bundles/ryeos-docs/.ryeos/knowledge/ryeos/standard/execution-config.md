@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T09:22:30Z:2a608ad67da5991f47f542633102fbbf6c86c054e8d47f8f7d56a889ffa242fc:JRO/R/Fy4jLSNZkuY6NyxCQ7/mRSO6KQo+CwQP3jBQddv27lrDMVP5eiFMNZmu8vCFAdPPEgabZGfH7B70ONAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T05:05:56Z:0a791ddfd0da2c086d7be2b7c01674868062fda21f3ed28af7c75464162bf4a3:1jsS4C9GmB1Ul56dnvAdwOr6mUiX/Tl7+ZukBrV5NdkIAep/XFuzDqSYHLTCo9N/trZ5/SkODMvtJAOkocPTDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 tags: [reference, execution, retry, timeout, config]
@@ -328,21 +328,39 @@ deadline's wrap-up phase falls on the same turn, one input (kind
 
 ## Config Resolution Chain
 
-Execution config is resolved via `config_resolve: deep_merge`:
+The daemon resolves execution config at launch and seals the result into the
+launch; the runtime reads it from there and never reads config files itself.
 
-1. **Base:** `config:ryeos-runtime/execution` (from directive bundle)
-2. **Project override:** `.ryeos/config/ryeos-runtime/execution.yaml`
+1. **Bundle and node:** `config:ryeos-runtime/execution` from the directive
+   bundle, then the node's own `execution.yaml`, deep-merged. Together they
+   set the ceiling.
+2. **Project:** `.ryeos/config/ryeos-runtime/execution.yaml`, deep-merged over
+   them.
 
-Deep merge means you can override individual settings without
-repeating the entire config:
+A project may lower a ceiling field or leave it out, never raise it. For
+`max_provider_output_tokens_per_turn`, `max_stream_output_bytes_per_turn` and
+`max_provider_stream_frame_bytes`, `0` means unlimited, so a project `0` under
+a bounded ceiling takes the ceiling. For `timeout_seconds`, `retries`,
+`retry_after_max_ms`, `backoff_base_ms`, `backoff_max_ms`, `tool_concurrency`
+and `observing_hooks_per_turn` the smaller value wins. A field the project
+leaves out takes the ceiling's value. A `null` or wrongly typed value is
+refused at launch, naming the config input and field. Fields that are not
+ceilings (`never_retry`, the unknown-outcome policy) keep the plain overlay.
 
 ```yaml
 # .ryeos/config/ryeos-runtime/execution.yaml
-retries: 5
-timeout_seconds: 600
+retries: 1
+timeout_seconds: 120
 ```
 
-This keeps `backoff_base_ms`, `never_retry`, etc. at their defaults.
+The same holds for `config:ryeos-runtime/continuation` (`chain_depth_limit`,
+`carry_turns_cap`, `successor_start_tokens`,
+`compaction.max_overflow_recoveries_per_chain` and
+`compaction.summary.max_output_tokens`: the smaller value wins). For
+`config:ryeos-runtime/capability_risk`, the bundle and node policies are a
+floor: for each capability the stricter of the floor's assessment and the
+project's holds, so a project can raise a risk level or require an
+acknowledgement but never lower one the floor sets.
 
 ## Tool-Level Config
 

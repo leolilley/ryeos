@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T13:23:38Z:f86775e3f5a8f5cd4c43fb8f18449a83f5d4481169a3b521969ee1e506417a3b:24OopkEMsuJCCTiZEfnHmYJMd9Yfatr0dT6xcTAj1yM+MSjExreEhQfgiaiVOjWPy6oaFw1wc6vDMCXf6YhZAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T03:41:40Z:c0377f341a61f1f6091db939969a71acfb50aa581af87ea5e7865d418e5d35e8:iG0Oj0f9zRI7uqyGOAsAaxmCPIXPKSVtdkvPI026RT6pNSKX7PUwLbsgZ3E2PH2fZp3gaZvWpcknb7UC0/PuBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - bundle-release
@@ -138,6 +138,7 @@ policies:
         - ryeos.execute.config.bundle-release/substrate-build-products
         - ryeos.execute.service.bundle-release/authority-calibrate
         - ryeos.execute.service.bundle-release/authority-measure
+        - ryeos.execute.service.bundle-release/bootstrap
         - ryeos.execute.service.bundle-release/catalog-remote-publish
         - ryeos.execute.service.bundle-release/catalog-request-publication
         - ryeos.execute.service.bundle-release/core-seed-build
@@ -370,7 +371,7 @@ policies:
     admission_token_ttl_secs: 600
     allow_loopback_http: true
   membership:
-    schema: 1
+    schema: 2
     classes: {}
   client_address:
     schema: 1
@@ -503,7 +504,7 @@ policies:
       - "__pycache__/"
       - "node_modules/"
   external_content:
-    schema: 2
+    schema: 3
     roots: {}
     limits:
       max_depth: 11
@@ -535,6 +536,7 @@ policies:
         store_budget_bytes: 4294967296
         minimum_free_bytes: 2147483648
         max_attempts: 3
+        offline_only_activation_refs: []
   persistent_sessions:
     schema: 1
     enabled: true
