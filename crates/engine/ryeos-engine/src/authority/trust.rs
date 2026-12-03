@@ -3144,6 +3144,39 @@ mod tests {
         assert!(SuccessionStatement::parse_and_verify(&forged, &old_record).is_err());
     }
 
+    #[test]
+    fn succession_statement_round_trips_and_refuses_unsigned_or_edited_text() {
+        let (old_sk, old_vk, _) = gen_key();
+        let (_, new_vk, _) = gen_key3();
+        let old_record = publisher_record(&old_vk, SignerStatus::Active);
+        let statement =
+            SuccessionStatement::new(&old_record.fingerprint, &new_vk, "2026-11-13T00:00:00Z");
+        let signed = statement.render_signed(&old_sk).unwrap();
+
+        let parsed = SuccessionStatement::parse_and_verify(&signed, &old_record).unwrap();
+        assert_eq!(parsed, statement);
+        assert_eq!(
+            SuccessionStatement::parse_unverified(&signed).unwrap(),
+            statement
+        );
+        assert_eq!(
+            parsed.new_verifying_key().unwrap().as_bytes(),
+            new_vk.as_bytes()
+        );
+
+        let unsigned = serde_yaml::to_string(&statement).unwrap();
+        let error = SuccessionStatement::parse_and_verify(&unsigned, &old_record).unwrap_err();
+        assert!(error.contains("unsigned"), "{error}");
+
+        let edited = signed.replacen("issued_at: ", "issued_at: 9", 1);
+        assert_ne!(edited, signed);
+        let error = SuccessionStatement::parse_and_verify(&edited, &old_record).unwrap_err();
+        assert!(error.contains("edited after signing"), "{error}");
+
+        let other = publisher_record(&new_vk, SignerStatus::Active);
+        assert!(SuccessionStatement::parse_and_verify(&signed, &other).is_err());
+    }
+
     // ── Content-hash tests ──────────────────────────────────────────
 
     #[test]

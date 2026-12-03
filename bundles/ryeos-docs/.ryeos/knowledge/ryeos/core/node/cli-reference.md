@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-03T19:05:32Z:892dee94244ea72f34be2011582de0e2be800d30b7a66ea36a6e10ea27998ad1:D/5p0xpMoiwpVjoNZkxpkMUcGkaSCPEma5u9Gc2Ckf3+wRlNGsJ9Rb8u3SpKOOEK3dOsxoDnmlu4oPcW/mNQDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-03T21:59:17Z:0062f6e419742b97e7f8741f7e41c6c70f3ccf95b49293f84283b790aac7f1c3:fmnqsTnUiGy47+PDJgJuoXipHKQLZR1Thu1r07iWUSDsOe9AhT5weLkco/sbZ1iKQg9do10weZ+FvP4X/U+OAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [reference, cli, verbs, aliases, lifecycle]
@@ -18,7 +18,7 @@ The `ryeos` CLI has two execution paths:
    `node offline-operation facts`, `node offline-operation list`,
    `node offline-operation submit`, `node external-execution ...`,
    `trust pin`, `trust scope`, `trust retire`, `trust revoke`,
-   `trust succeed`, `publish`<!-- /local-verbs -->.
+   `trust succeed`, `trust succession-statement`, `publish`<!-- /local-verbs -->.
    They are built into the CLI, or are bundle commands whose handler runs in
    the CLI or whose availability is `local` or `stopped_node`. Some of them
    still need a running node: `publish` calls the node's publication service,
@@ -1164,6 +1164,7 @@ The signer registry lives in `<app_root>/.ryeos/node/trust/`. See
 | `ryeos trust retire <fp>` | Retire a signer; it still verifies existing items |
 | `ryeos trust revoke <fp>` | Revoke a signer; it verifies nothing and cannot be pinned again |
 | `ryeos trust succeed --from <succession.toml> --old <fp>` | Apply a signed succession statement; the new key takes over the old record's role and scope and the old record is retired |
+| `ryeos trust succession-statement --old-key <private key file> --old-fingerprint <hex> --new-key <PUBLISHER_TRUST.toml\|ed25519:<base64>> --out <file>` | Write the succession statement a publisher signs with the old key it holds; refuses when the key file's fingerprint is not the one named or `--out` exists; reads no node or operator key, needs no node; apply the file with `trust succeed`. A key is succeeded at most once: `succeed` refuses an old key that is not active with `trust_succession_old_key_not_active` |
 | `ryeos trust list` | List signer records (read-only) |
 | `ryeos trust show --fingerprint <hex>` | Show one signer record and its key events (read-only) |
 
