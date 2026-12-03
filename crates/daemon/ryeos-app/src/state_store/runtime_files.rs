@@ -833,6 +833,7 @@ impl StateStore {
             selected_invocations,
             launch_task_abort_handles,
             active_in_process_handlers,
+            workspace_release_tokens: _,
         } = store;
         let Inner {
             state_db,
