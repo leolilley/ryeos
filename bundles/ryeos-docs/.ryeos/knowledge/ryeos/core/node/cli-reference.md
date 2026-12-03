@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-03T05:01:08Z:5f5af5e10af9b7e343bb5d40d99c8ccbb43e055fc2f6d7ab6a8b6b815eac0e5d:5+YrbAoXZUYXmQQY2kkMH3JWQu9/6dnOj2oYuA+8dGwAMBmkDGmN7YXIWL+82HKXufflBcDriXk3eb84ou6wBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-03T11:45:50Z:eee5eda80de1768bbe2a54042497eb398130b1c6afdf40158beb6245c24a4de5:N+Agicti1COsPbIpuE38ekqyX7O+TnL0wg74ot3mA4vyy2d4rFEPsduXAI+MPolRSuzYBfPrdDc5VTRjQ012CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [reference, cli, verbs, aliases, lifecycle]
@@ -412,6 +412,10 @@ Every node runs `ryeos node reset execution-history --confirm --schema-cut-from 
 Operator note for the approval replies cut, epoch 152.
 
 Every node runs `ryeos node reset execution-history --confirm --schema-cut-from 151 --schema-cut-to 152` on its next upgrade. Each pending worker approval now records, when the request arrives, the worker's three fixed replies (accept, decline and expire) as a reply digest and the worker's own name for each option, and the digest over all three. An owner's decision must name that option-set digest, and the worker is sent only the reply recorded for the chosen option; a decision naming another option set is refused with `approval_option_set_mismatch`. Stored pending worker approvals are a clean cut: approval rows from epoch 151 carry no recorded replies, so they are discarded with the execution history and are not migrated.
+
+Operator note for the approval host class cut, epoch 153.
+
+Every node runs `ryeos node reset execution-history --confirm --schema-cut-from 152 --schema-cut-to 153` on its next upgrade. Launch metadata schema 43 records the host class each run's isolation was applied under, and an owner's accept of a worker approval is checked against the class recorded for that run. The `approval_ceiling` node-policy section moves to schema 2, keyed by that host class, so each node also resets its policy generation with `ryeos node reset policy-generation`.
 
 Operator note for the live root identity cut, epoch 149.
 
