@@ -8,9 +8,15 @@ end to end on the actual target; compilation and registration remain
 insufficient evidence.
 
 Native bundle publication is initiated from an admitted RyeOS development
-project through `service:bundle-release/submit`. That operation invokes the
-canonical `graph:ryeos/bundle-release/publish`; GitHub is not an alternate
-release implementation. An optional GitHub adapter may provide an immutable
+project. The first release of a catalog (Core, the substrate release, the
+first bundle set and the first catalog head) starts through
+`service:bundle-release/bootstrap`, which invokes
+`graph:ryeos/bundle-release/bootstrap` and is accepted once per catalog: a
+second call for the same catalog remote and namespace is refused
+(`bundle_release_genesis_exists`) while the first run is open or completed.
+Every later release starts through `service:bundle-release/submit`, which
+invokes the canonical `graph:ryeos/bundle-release/publish`; GitHub is not an
+alternate release implementation. An optional GitHub adapter may provide an immutable
 source coordinate, invoke this service, and mirror the resulting coordinates.
 
 The normal topology keeps the release authority and bundle-source node

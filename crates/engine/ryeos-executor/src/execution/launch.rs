@@ -3549,6 +3549,38 @@ fn caller_capability_not_covered_error(
     }
 }
 
+/// The membership launch gate shared by both spawn families and method
+/// threads, over the inputs the path built with
+/// [`ryeos_app::membership_judgement::MemberLaunchInputs::for_launch`] (the
+/// launch's delegated capabilities, without the runtime authority a signed
+/// manifest mints, and the launched item's own execute capability). A refusal
+/// is a typed launch-policy refusal, so the thread ends with the gate's code
+/// before any process contact.
+pub(crate) fn admit_member_launch_gate(
+    state: &AppState,
+    inputs: &ryeos_app::membership_judgement::MemberLaunchInputs,
+    item_ref: &str,
+) -> Result<Option<ryeos_app::membership_judgement::MemberLaunch>, BuildAndLaunchError> {
+    ryeos_app::membership_judgement::admit_member_launch_inputs(state, inputs).map_err(|error| {
+        match error {
+            ryeos_app::membership_judgement::MembershipJudgementError::Refused(refusal) => {
+                BuildAndLaunchError::LaunchPreparation(Box::new(
+                    DispatchError::LaunchPolicyForbidden {
+                        code: refusal.code().to_owned(),
+                        message: format!("launch of `{item_ref}` refused: {refusal}"),
+                        binding: None,
+                    },
+                ))
+            }
+            ryeos_app::membership_judgement::MembershipJudgementError::Unavailable(reason) => {
+                BuildAndLaunchError::Internal(anyhow::anyhow!(
+                    "membership launch judgement unavailable: {reason}"
+                ))
+            }
+        }
+    })
+}
+
 fn caller_capability_not_covered(
     item_ref: &str,
     caller_principal: &str,
@@ -4617,6 +4649,20 @@ async fn prepare_managed_launch_authority_in_mode(
     transferred_continuation_capsule: Option<&ryeos_state::objects::AdmittedLaunchCapsule>,
     rebind_names: Option<&BTreeSet<String>>,
 ) -> Result<PreparedManagedLaunchAuthority, BuildAndLaunchError> {
+    // A member's key, live class and the launched item are judged before
+    // anything below writes, materializes, stages or spawns (launch
+    // augmentations start helper processes). The launch's delegated
+    // capabilities are judged again once they are composed.
+    admit_member_launch_gate(
+        params.state,
+        &ryeos_app::membership_judgement::MemberLaunchInputs::for_launch(
+            params.acting_principal,
+            params.handler_context,
+            Some(&params.resolved.resolved_item.canonical_ref),
+            &[],
+        ),
+        &params.resolved.item_ref,
+    )?;
     // Allocated before any reader of the state root, and only for a launch
     // that proceeds; validation-only requests never reach here.
     params
@@ -5623,6 +5669,20 @@ async fn prepare_managed_launch_authority_in_mode(
             &child_execute_cap,
         )?
     };
+    // A member's launch is judged again here, on every path that reaches a
+    // managed launch (a request, a schedule fire, a resume, a continuation, a
+    // callback child), against the current grant, membership policy and
+    // running isolation class.
+    admit_member_launch_gate(
+        params.state,
+        &ryeos_app::membership_judgement::MemberLaunchInputs::for_launch(
+            params.acting_principal,
+            params.handler_context,
+            Some(&params.resolved.resolved_item.canonical_ref),
+            &effective_caps,
+        ),
+        &params.resolved.item_ref,
+    )?;
 
     if params
         .provenance
@@ -16499,5 +16559,47 @@ mod reserve_binding_tests {
     #[test]
     fn a_first_launch_seals_the_reserve_it_computed() {
         assert_eq!(reserve_binding(None, 5_000), ReserveBinding::SealNow(5_000));
+    }
+}
+
+#[cfg(test)]
+mod member_gate_tests {
+    use super::*;
+
+    #[test]
+    fn a_member_gate_refusal_is_a_typed_launch_policy_refusal() {
+        let root = tempfile::tempdir().unwrap();
+        let (_store, mut state) = ryeos_app::state::test_support::build(root.path()).unwrap();
+        ryeos_app::membership_test_support::set_membership_classes(
+            &mut state,
+            &[("guest", &["ryeos.fetch.item.*"])],
+        );
+        let member = ryeos_app::membership_test_support::register_member_key(
+            &state,
+            71,
+            "guest",
+            &["ryeos.fetch.item.*".to_owned()],
+        );
+        let launched = ryeos_engine::canonical_ref::CanonicalRef::parse("tool:test/job").unwrap();
+        let refused = admit_member_launch_gate(
+            &state,
+            &ryeos_app::membership_judgement::MemberLaunchInputs::for_launch(
+                &member,
+                None,
+                Some(&launched),
+                &[],
+            ),
+            "tool:test/job",
+        );
+        match refused {
+            Err(BuildAndLaunchError::LaunchPreparation(dispatch)) => match *dispatch {
+                DispatchError::LaunchPolicyForbidden { code, .. } => {
+                    assert_eq!(code, "member_sealed_capability_not_covered")
+                }
+                other => panic!("not a launch-policy refusal: {other}"),
+            },
+            Err(other) => panic!("not a launch-preparation refusal: {other}"),
+            Ok(_) => panic!("a member's launch of an item no class covers was admitted"),
+        }
     }
 }
