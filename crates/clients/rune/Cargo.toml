@@ -15,7 +15,7 @@ description = "RyeOS in Rune: the GPU renderer for the browser and, later, a nat
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-rune = { git = "https://github.com/leolilley/rune", rev = "4f1c174baefb55ae5f3b1e65cf8582f2022f03ac", default-features = false, features = ["embedded-fonts", "webgl"] }
+rune = { git = "https://github.com/leolilley/rune", rev = "4e0ddea693c7b1385cdf3e2f8bb855ac46c4fb7d", default-features = false, features = ["embedded-fonts", "webgl"] }
 ryeos-client-base = { path = "../base" }
 ryeos-client-runtime = { path = "../runtime" }
 serde_json = { version = "1", features = ["raw_value"] }
@@ -53,7 +53,7 @@ strip = true
 # Rune builds against its own patched copies of these crates (its `vendor/` directory). A
 # dependency's `[patch]` does not reach the workspace that depends on it, so this workspace names
 # them here, at the same revision as the `rune` dependency above.
-wgpu-hal = { git = "https://github.com/leolilley/rune", rev = "4f1c174baefb55ae5f3b1e65cf8582f2022f03ac" }
-winit = { git = "https://github.com/leolilley/rune", rev = "4f1c174baefb55ae5f3b1e65cf8582f2022f03ac" }
-sctk-adwaita = { git = "https://github.com/leolilley/rune", rev = "4f1c174baefb55ae5f3b1e65cf8582f2022f03ac" }
-parley_engine = { git = "https://github.com/leolilley/rune", rev = "4f1c174baefb55ae5f3b1e65cf8582f2022f03ac" }
+wgpu-hal = { git = "https://github.com/leolilley/rune", rev = "4e0ddea693c7b1385cdf3e2f8bb855ac46c4fb7d" }
+winit = { git = "https://github.com/leolilley/rune", rev = "4e0ddea693c7b1385cdf3e2f8bb855ac46c4fb7d" }
+sctk-adwaita = { git = "https://github.com/leolilley/rune", rev = "4e0ddea693c7b1385cdf3e2f8bb855ac46c4fb7d" }
+parley_engine = { git = "https://github.com/leolilley/rune", rev = "4e0ddea693c7b1385cdf3e2f8bb855ac46c4fb7d" }
