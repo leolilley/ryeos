@@ -13,6 +13,9 @@
 use std::collections::BTreeMap;
 use std::sync::RwLock;
 
+/// The prefix of every handler route's principal id, spelled only here.
+pub const ROUTE_HANDLER_PRINCIPAL_PREFIX: &str = "route-handler:";
+
 /// The fixed principal of one declared handler route.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct RouteHandlerPrincipal {
@@ -41,7 +44,10 @@ impl RouteHandlerPrincipal {
 
     /// The principal id the route's executions act as.
     pub fn principal_id(&self) -> String {
-        format!("route-handler:{}:{}", self.bundle_id, self.route_id)
+        format!(
+            "{ROUTE_HANDLER_PRINCIPAL_PREFIX}{}:{}",
+            self.bundle_id, self.route_id
+        )
     }
 }
 
