@@ -795,7 +795,7 @@ impl StateStore {
             ryeos_state::event_types::THREAD_EFFECT_UNRESOLVED,
         )?
         .iter()
-        .any(|record| names(record));
+        .any(&names);
         if !unresolved {
             return Ok(Vec::new());
         }
@@ -806,7 +806,7 @@ impl StateStore {
             ryeos_state::event_types::THREAD_EFFECT_RESOLVED,
         )?
         .iter()
-        .any(|record| names(record));
+        .any(names);
         if resolved {
             return Ok(Vec::new());
         }
