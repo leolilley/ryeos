@@ -5,74 +5,7 @@
 //! node proves both here and refuses to start, naming the missing feature and
 //! the Linux release that introduced it.
 
-use std::fmt;
-
-/// A kernel feature the node cannot run without. The set is closed: each
-/// entry is a distinct kernel mechanism with its own introduction release.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum KernelFeature {
-    /// `SO_PEERPIDFD` on Unix sockets, used to authenticate a runtime peer.
-    SoPeerPidfd,
-    /// `PIDFD_SIGNAL_PROCESS_GROUP` in `pidfd_send_signal`, used for exact
-    /// process-group delivery.
-    PidfdSignalProcessGroup,
-}
-
-impl KernelFeature {
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::SoPeerPidfd => "so_peerpidfd",
-            Self::PidfdSignalProcessGroup => "pidfd_signal_process_group",
-        }
-    }
-
-    /// The Linux release that introduced the feature.
-    pub const fn floor(self) -> &'static str {
-        match self {
-            Self::SoPeerPidfd => "6.5",
-            Self::PidfdSignalProcessGroup => "6.9",
-        }
-    }
-}
-
-/// Fixed-vocabulary start refusal: the code is always `kernel_feature_missing`.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub struct KernelFeatureMissing {
-    pub feature: KernelFeature,
-    pub reason: String,
-}
-
-impl KernelFeatureMissing {
-    pub const CODE: &'static str = "kernel_feature_missing";
-}
-
-impl fmt::Display for KernelFeatureMissing {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "{}: feature {} requires Linux {} or newer: {}",
-            Self::CODE,
-            self.feature.name(),
-            self.feature.floor(),
-            self.reason
-        )
-    }
-}
-
-/// Map the two probe results to the refusal, peer identity first.
-pub fn check_kernel_floor(
-    peer_pidfd: Result<(), String>,
-    group_signal: Result<(), String>,
-) -> Result<(), KernelFeatureMissing> {
-    peer_pidfd.map_err(|reason| KernelFeatureMissing {
-        feature: KernelFeature::SoPeerPidfd,
-        reason,
-    })?;
-    group_signal.map_err(|reason| KernelFeatureMissing {
-        feature: KernelFeature::PidfdSignalProcessGroup,
-        reason,
-    })
-}
+pub use lillux::host_floor::{KernelFeature, KernelFeatureMissing, check_kernel_floor};
 
 /// Run both real probes. The group probe needs the process to lead its own
 /// session, so this runs after the session is established.
