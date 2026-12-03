@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T09:22:29Z:4fcdbf544ec2af76ef94cdc7df9af28dd61512d65bd75426d255918c1f1706bc:qYnx3mxcCKK8n09HkiOb1s6vVoJWjIgT3QG+4SBovicUt8XirTxjDoczBCzLF9nU4/dLvUJLjQESph6g/6H6Ag==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T05:07:04Z:4ce719eaf81078c99f5fcf74f9780d80315bb50cceb26bdca1f344f4976d40c8:OviOCMy63Jt9XZNqe76xx8O6ANc6LQ0dufv8W8x3AbDPc+7TRQ/JjH0I8/oTuM1obHJ3pFwN6PS5HRBXqi28DA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 # RyeOS Claude Code
 
 Provider data for hosting Claude Code through RyeOS's generic
@@ -45,8 +45,10 @@ Routes (id, upstream method, route sets):
 - `session.resume` (`session/resume`) and `session.read` (`session/read`),
   runtime-only, for crash recovery.
 
-Notifications: `turn/started` (idle to turn_running with `turn_id`),
-`turn/completed` (turn_running to idle with `completed_turn_id`, a status and a
+Notifications: `turn/started` (idle to turn_running with the `turn_id` the
+bridge minted when it admitted `turn.start`; the adapter's own id rides beside
+it as `upstream_turn_id`), `turn/completed` (turn_running to idle with that
+minted id as `completed_turn_id`, a status and a
 durable `result` of text, structured output and usage), and `turn/progress`
 (validated, not retained).
 

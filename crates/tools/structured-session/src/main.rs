@@ -161,6 +161,7 @@ struct StructuredWorkload {
     workload_home: String,
     ceremony_active: bool,
     bound_session_id: Option<String>,
+    held_turn: HeldTurn,
     profile: StructuredSessionProfile,
     route_set: String,
     allowed_effect_classes: HashSet<RouteEffectClass>,
@@ -196,8 +197,263 @@ struct PendingControl {
 
 struct PendingServerRequest {
     message: Value,
+    /// The bridge root the request's templates saw when it arrived, so a
+    /// later decision or expiry evaluates against the same context.
+    bridge: Value,
     request_digest: String,
+    replies: FixedApprovalReplies,
     expires_at: MonotonicDeadline,
+}
+
+/// The turn the bridge minted when it admitted a turn-starting route. The
+/// worker's own id for the turn, where its wire has one, is recorded beside
+/// the minted id and must stay the same while the turn runs.
+#[derive(Clone, Debug)]
+struct RunningTurn {
+    turn_id: String,
+    upstream_turn_id: Option<String>,
+    /// Whether the turn's start edge has left the bridge as an observation.
+    start_observed: bool,
+}
+
+impl RunningTurn {
+    fn mint() -> Self {
+        Self {
+            turn_id: mint_turn_id(),
+            upstream_turn_id: None,
+            start_observed: false,
+        }
+    }
+
+    /// The bridge root templates read while this turn is held: `starting`
+    /// until its start edge has been observed, `running` after, and the
+    /// worker's own id for the turn once the worker has reported one.
+    fn bridge_root(&self) -> Value {
+        let mut root = json!({
+            "turn":if self.start_observed { "running" } else { "starting" },
+            "turn_id":self.turn_id,
+        });
+        if let Some(upstream) = &self.upstream_turn_id {
+            root["upstream_turn_id"] = Value::String(upstream.clone());
+        }
+        root
+    }
+}
+
+/// The turn the bridge holds. It is shared with the session's exit path, so a
+/// failing or cancelled session ends the turn even while a command holds the
+/// workload.
+#[derive(Clone, Default)]
+struct HeldTurn(Arc<Mutex<Option<RunningTurn>>>);
+
+impl HeldTurn {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Option<RunningTurn>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn current(&self) -> Option<RunningTurn> {
+        self.lock().clone()
+    }
+
+    fn hold(&self, turn: RunningTurn) {
+        *self.lock() = Some(turn);
+    }
+}
+
+/// Stable code of a held turn ended because its session was cancelled.
+const TURN_CANCELLED: &str = "turn_cancelled";
+/// Stable code of a held turn ended because its worker failed.
+const WORKLOAD_FAILED: &str = "workload_failed";
+/// Stable code of a held turn ended by a notification that ends an unstarted
+/// turn, before the turn's start edge was observed.
+const TURN_ENDED_BEFORE_START: &str = "turn_ended_before_start";
+/// Stable code of a held turn ended because the session ended on an error the
+/// bridge did not type.
+const SESSION_FAILED: &str = "session_failed";
+/// The code a held turn ends with when its session closes cleanly before the
+/// turn's end edge arrived.
+const SESSION_CLOSED_MID_TURN: &str = "session_closed_mid_turn";
+
+/// End the held turn typed: one `turn.failed` event with the minted id and a
+/// stable code, carrying the turn's end edge when its start edge already left
+/// the bridge. Every end of a held turn other than its profile's end edge goes
+/// through here. Best effort on a full queue: the session is already failing.
+fn end_held_turn(held: &HeldTurn, events: &Mutex<EventQueue>, code: &str) -> bool {
+    let Some(turn) = held.lock().take() else {
+        return false;
+    };
+    let observations = if turn.start_observed {
+        vec![json!({
+            "kind":"state",
+            "expected":"turn_running",
+            "next":"idle",
+            "completed_turn_id":turn.turn_id,
+        })]
+    } else {
+        Vec::new()
+    };
+    let event = json!({
+        "event_type":"turn.failed",
+        "payload":{
+            "turn_id":turn.turn_id,
+            "upstream_turn_id":turn.upstream_turn_id,
+            "code":code,
+        },
+        "session_observations":observations,
+    });
+    if let Ok(mut queue) = events.lock() {
+        let _ = queue.push(event);
+    }
+    true
+}
+
+/// The stable code a held turn ends with when its session ends on an error:
+/// the refusal class when the bridge refused something, otherwise
+/// `session_failed`.
+fn session_exit_code(error: &anyhow::Error) -> &'static str {
+    error
+        .downcast_ref::<RefusalClass>()
+        .map_or(SESSION_FAILED, |class| class.code())
+}
+
+/// The one exit of a running session: whatever ended it, cleanly or not, a
+/// held turn ends typed with its minted id.
+fn close_session_turn(held: &HeldTurn, events: &Mutex<EventQueue>, outcome: &Result<()>) -> bool {
+    let code = match outcome {
+        Ok(()) => SESSION_CLOSED_MID_TURN,
+        Err(error) => session_exit_code(error),
+    };
+    end_held_turn(held, events, code)
+}
+
+/// A fresh turn id from the operating-system random source, in its one
+/// canonical form: `turn-` followed by 32 lowercase hex digits.
+fn mint_turn_id() -> String {
+    format!(
+        "turn-{}",
+        hex_encode(&lillux::crypto::generate_random_bytes::<16>())
+    )
+}
+
+/// The bridge root while no turn is held.
+fn idle_bridge_root() -> Value {
+    json!({"turn":"idle"})
+}
+
+/// The context every worker-message template evaluates against. `message` is
+/// the worker's message as received and `bridge` is built by the bridge
+/// alone, so nothing a worker sends can reach or replace `/bridge`.
+fn template_context(message: Value, bridge: Value) -> Value {
+    let mut context = Map::new();
+    context.insert("message".to_owned(), message);
+    context.insert("bridge".to_owned(), bridge);
+    Value::Object(context)
+}
+
+/// Whether every predicate holds against the context. Values compare as JSON
+/// values, so `"1"` and `1` differ.
+fn predicates_hold(predicates: &[ValuePredicate], context: &Value) -> bool {
+    predicates
+        .iter()
+        .all(|predicate| context.pointer(&predicate.pointer) == Some(&predicate.equals))
+}
+
+/// Whether a discriminator is a bounded set of predicates over the message.
+fn discriminator_reads_the_message(when: &[ValuePredicate]) -> bool {
+    when.len() <= 16
+        && when.iter().all(|predicate| {
+            predicate.pointer.starts_with("/message/") && predicate.pointer.len() <= 1024
+        })
+}
+
+/// Whether two predicate sets can never both hold: they share a pointer whose
+/// required values differ as canonical JSON.
+fn predicates_are_disjoint(left: &[ValuePredicate], right: &[ValuePredicate]) -> Result<bool> {
+    for one in left {
+        for other in right {
+            if one.pointer == other.pointer
+                && lillux::canonical_json(&one.equals)? != lillux::canonical_json(&other.equals)?
+            {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// The three replies to one approval request, evaluated once when the request
+/// arrived. Delivery sends exactly one of these values.
+#[derive(Clone, Debug)]
+struct FixedApprovalReplies {
+    accept: FixedApprovalReply,
+    decline: FixedApprovalReply,
+    expire: FixedApprovalReply,
+    /// Digest over the three `{reply_digest, worker_option_label,
+    /// worker_option_scope}` entries.
+    option_set_digest: String,
+}
+
+#[derive(Clone, Debug)]
+struct FixedApprovalReply {
+    reply: Value,
+    reply_digest: String,
+    worker_option_label: String,
+    worker_option_scope: WorkerOptionScope,
+}
+
+impl FixedApprovalReplies {
+    /// Evaluate every reply of the rule against the arriving request.
+    fn at_arrival(rule: &ServerRequestRule, context: &Value) -> Result<Self> {
+        let fix = |response: &ApprovalResponse| -> Result<FixedApprovalReply> {
+            let reply = evaluate_template(&response.reply, context)?;
+            Ok(FixedApprovalReply {
+                reply_digest: ryeos_state::objects::canonical_value_digest(&reply)?,
+                reply,
+                worker_option_label: response.worker_option_label.clone(),
+                worker_option_scope: response.worker_option_scope,
+            })
+        };
+        let accept = fix(&rule.responses.accept)?;
+        let decline = fix(&rule.responses.decline)?;
+        let expire = fix(&rule.responses.expire)?;
+        let mut replies = Self {
+            accept,
+            decline,
+            expire,
+            option_set_digest: String::new(),
+        };
+        replies.option_set_digest =
+            ryeos_state::objects::canonical_value_digest(&replies.summary())?;
+        Ok(replies)
+    }
+
+    /// The digests and labels the daemon records; never the reply values.
+    fn summary(&self) -> Value {
+        let entry = |reply: &FixedApprovalReply| {
+            json!({
+                "reply_digest":reply.reply_digest,
+                "worker_option_label":reply.worker_option_label,
+                "worker_option_scope":reply.worker_option_scope.as_str(),
+            })
+        };
+        json!({
+            "accept":entry(&self.accept),
+            "decline":entry(&self.decline),
+            "expire":entry(&self.expire),
+        })
+    }
+}
+
+/// What an approval decision names about the reply it chooses: the option set
+/// the decider was shown, and the chosen reply's digest and worker label.
+#[derive(Clone, Debug)]
+struct ApprovalReplyClaim {
+    option_set_digest: String,
+    reply_digest: String,
+    worker_option_label: String,
+    worker_option_scope: WorkerOptionScope,
 }
 
 struct PendingWorkloadInvocation {
@@ -309,7 +565,7 @@ struct StructuredSessionProfile {
     routes: Vec<RouteRule>,
     notifications: Vec<NotificationRule>,
     #[serde(default)]
-    ignored_notifications: BTreeMap<String, String>,
+    ignored_notifications: Vec<IgnoredNotification>,
     server_requests: Vec<ServerRequestRule>,
 }
 
@@ -470,6 +726,34 @@ struct RouteRule {
     http_body_schema: Option<String>,
     #[serde(default)]
     http_path_parameters: BTreeMap<String, HttpPathParameter>,
+    /// Admitting this route while no turn runs starts a turn: the bridge mints
+    /// the turn's id before the request goes upstream and refuses another
+    /// turn-starting route until that turn ends.
+    #[serde(default)]
+    turn_start: bool,
+    #[serde(default)]
+    current_turn: Option<CurrentTurnRule>,
+}
+
+/// A request field that names the current turn. The caller names the turn by
+/// the id the bridge minted; the bridge refuses any other id and sends the
+/// worker the bridge value `send` points at, usually the worker's own id.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CurrentTurnRule {
+    request_field: String,
+    send: String,
+}
+
+/// One notification the profile accepts and records nowhere. With `when`,
+/// only messages of the method whose predicates all hold are ignored.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct IgnoredNotification {
+    method: String,
+    schema: String,
+    #[serde(default)]
+    when: Vec<ValuePredicate>,
 }
 
 /// Signed source of one HTTP path segment.  The bridge never treats a path
@@ -563,8 +847,17 @@ enum ResultRetention {
 #[serde(deny_unknown_fields)]
 struct NotificationRule {
     method: String,
+    /// Predicates over the message that select this rule among the rules for
+    /// the same method. Exactly one rule for a method may hold for any
+    /// message; the loader proves every pair disjoint.
+    #[serde(default)]
+    when: Vec<ValuePredicate>,
     schema: String,
     upstream_session_pointer: Option<String>,
+    /// This notification ends a held turn whose start edge has not been
+    /// observed: the turn ends typed, `turn_ended_before_start`.
+    #[serde(default)]
+    ends_unstarted_turn: bool,
     event_type: String,
     durable: bool,
     payload: ValueTemplate,
@@ -605,6 +898,10 @@ struct ServerRequestRule {
     required_review_fields: Vec<String>,
     #[serde(default)]
     reply_http_path: Option<String>,
+    /// JSON pointers into a reply where the worker's grant lives. A rule may
+    /// declare a `turn` option only when every reply is empty at each of them.
+    #[serde(default)]
+    grant_pointers: Vec<String>,
     display: ValueTemplate,
 }
 
@@ -618,9 +915,121 @@ struct ServerRequestCorrelation {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ApprovalResponses {
-    accept: ValueTemplate,
-    decline: ValueTemplate,
-    expire: ValueTemplate,
+    accept: ApprovalResponse,
+    decline: ApprovalResponse,
+    expire: ApprovalResponse,
+}
+
+/// One fixed reply to a worker's approval request: the reply value, the
+/// worker's own name for that option, and how far the option reaches. The
+/// label is recorded beside RyeOS's own decision, never used as RyeOS's word.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ApprovalResponse {
+    reply: ValueTemplate,
+    worker_option_label: String,
+    worker_option_scope: WorkerOptionScope,
+}
+
+/// How far a worker option reaches. `once` answers this one request; `turn`
+/// may stand until the current turn ends, and is admitted only where no reply
+/// of the rule can grant anything. An option that would reach past the turn
+/// ("always", "for this session") is not a decision RyeOS records.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum WorkerOptionScope {
+    Once,
+    Turn,
+}
+
+impl WorkerOptionScope {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Once => "once",
+            Self::Turn => "turn",
+        }
+    }
+
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "once" => Some(Self::Once),
+            "turn" => Some(Self::Turn),
+            _ => None,
+        }
+    }
+}
+
+const MAX_GRANT_POINTERS: usize = 16;
+
+/// Whether a reply value grants nothing at one place: absent, null, an empty
+/// string, array or object, or an object whose every member grants nothing.
+fn grants_nothing(value: Option<&Value>) -> bool {
+    match value {
+        None | Some(Value::Null) => true,
+        Some(Value::String(text)) => text.is_empty(),
+        Some(Value::Array(items)) => items.is_empty(),
+        Some(Value::Object(members)) => members.values().all(|member| grants_nothing(Some(member))),
+        Some(Value::Bool(_) | Value::Number(_)) => false,
+    }
+}
+
+/// Refuse a rule that declares a `turn` option unless no reply of it can grant
+/// anything: the rule is deny-only, declares where grants live, and each of
+/// its three replies is a literal that is empty at every grant pointer.
+fn validate_turn_scope(rule: &ServerRequestRule) -> Result<()> {
+    if rule.grant_pointers.len() > MAX_GRANT_POINTERS
+        || rule
+            .grant_pointers
+            .iter()
+            .any(|pointer| !pointer.starts_with('/') || pointer.len() > 512)
+    {
+        bail!("structured-session grant pointers must be bounded JSON pointers");
+    }
+    let responses = [
+        &rule.responses.accept,
+        &rule.responses.decline,
+        &rule.responses.expire,
+    ];
+    if !responses
+        .iter()
+        .any(|response| response.worker_option_scope == WorkerOptionScope::Turn)
+    {
+        return Ok(());
+    }
+    if !rule.deny_only {
+        bail!("a worker option may reach the turn only on a deny-only rule");
+    }
+    if rule.grant_pointers.is_empty() {
+        bail!("a worker option may reach the turn only on a rule that declares its grant pointers");
+    }
+    for response in responses {
+        let ValueTemplate::Literal { value } = &response.reply else {
+            bail!("a worker option may reach the turn only where every reply is a literal");
+        };
+        if rule
+            .grant_pointers
+            .iter()
+            .any(|pointer| !grants_nothing(value.pointer(pointer)))
+        {
+            bail!(
+                "a worker option may reach the turn only where no reply grants anything at the \
+                 rule's grant pointers"
+            );
+        }
+    }
+    Ok(())
+}
+
+const MAX_WORKER_OPTION_LABEL_BYTES: usize = 128;
+
+fn validate_worker_option_label(label: &str) -> Result<()> {
+    if label.is_empty()
+        || label.len() > MAX_WORKER_OPTION_LABEL_BYTES
+        || label.chars().any(char::is_control)
+    {
+        bail!("worker option label must be non-empty, bounded and free of control characters");
+    }
+    Ok(())
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -913,8 +1322,52 @@ fn validate_structured_session_profile(profile: &StructuredSessionProfile) -> Re
             &notification.method,
         )?;
         identifier("structured-session event type", &notification.event_type)?;
-        if !notification_methods.insert(notification.method.as_str()) {
-            bail!("structured-session profile contains a duplicate notification method");
+        if !discriminator_reads_the_message(&notification.when) {
+            bail!(
+                "structured-session notification discriminator must be bounded predicates over the message"
+            );
+        }
+        validate_turn_edges(&notification.observations, true)?;
+        notification_methods.insert(notification.method.as_str());
+    }
+    // Rules and ignored entries for one method together: at most one of them
+    // can hold for any message.
+    let selectors: Vec<(&str, &[ValuePredicate])> = profile
+        .notifications
+        .iter()
+        .map(|rule| (rule.method.as_str(), rule.when.as_slice()))
+        .chain(
+            profile
+                .ignored_notifications
+                .iter()
+                .map(|ignored| (ignored.method.as_str(), ignored.when.as_slice())),
+        )
+        .collect();
+    for (index, (method, when)) in selectors.iter().enumerate() {
+        for (other_method, other_when) in &selectors[index + 1..] {
+            if method == other_method && !predicates_are_disjoint(when, other_when)? {
+                bail!(
+                    "structured-session notification rules for `{method}` can both hold; every \
+                     pair must require different values at one shared pointer"
+                );
+            }
+        }
+    }
+    for route in &profile.routes {
+        validate_turn_edges(&route.observations, route.turn_start)?;
+        if !route.progress_notifications.is_empty() && !route.turn_start {
+            bail!("structured-session command progress is admitted only on a turn-starting route");
+        }
+        for method in &route.progress_notifications {
+            if profile
+                .notifications
+                .iter()
+                .filter(|rule| &rule.method == method)
+                .count()
+                != 1
+            {
+                bail!("structured-session progress notification must map to exactly one rule");
+            }
         }
     }
     let mut request_methods = HashSet::new();
@@ -924,14 +1377,86 @@ fn validate_structured_session_profile(profile: &StructuredSessionProfile) -> Re
             "structured-session operation class",
             &request.operation_class,
         )?;
+        for response in [
+            &request.responses.accept,
+            &request.responses.decline,
+            &request.responses.expire,
+        ] {
+            validate_worker_option_label(&response.worker_option_label)?;
+        }
+        validate_turn_scope(request)?;
         if !request_methods.insert(request.method.as_str()) {
             bail!("structured-session profile contains a duplicate server-request method");
         }
     }
-    for (method, schema) in &profile.ignored_notifications {
-        identifier("structured-session ignored notification method", method)?;
-        if schema.is_empty() || notification_methods.contains(method.as_str()) {
-            bail!("structured-session ignored notification is invalid or duplicated");
+    for ignored in &profile.ignored_notifications {
+        identifier(
+            "structured-session ignored notification method",
+            &ignored.method,
+        )?;
+        if ignored.schema.is_empty() || !discriminator_reads_the_message(&ignored.when) {
+            bail!("structured-session ignored notification is invalid");
+        }
+    }
+    for route in &profile.routes {
+        if let Some(current) = &route.current_turn {
+            identifier(
+                "structured-session current-turn field",
+                &current.request_field,
+            )?;
+            if current.request_field.contains('/')
+                || ![
+                    ryeos_engine::structured_session_profile::BRIDGE_TURN_ID_POINTER,
+                    ryeos_engine::structured_session_profile::BRIDGE_UPSTREAM_TURN_ID_POINTER,
+                ]
+                .contains(&current.send.as_str())
+            {
+                bail!("structured-session current-turn field sends no bridge turn id");
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Every turn edge reads its turn id from the turn the bridge minted, never
+/// from the worker's wire: a start edge's `turn_id` and an end edge's
+/// `completed_turn_id` are required pointers at the bridge's turn id. A start
+/// edge is admitted only where `start_admitted` holds: on any notification,
+/// and on a route only when that route starts the turn.
+fn validate_turn_edges(observations: &[ObservationRule], start_admitted: bool) -> Result<()> {
+    let bridge_turn_id = |template: Option<&ValueTemplate>| {
+        matches!(
+            template,
+            Some(ValueTemplate::Pointer { pointer, optional: false, .. })
+                if pointer == ryeos_engine::structured_session_profile::BRIDGE_TURN_ID_POINTER
+        )
+    };
+    for observation in observations {
+        let ValueTemplate::Object { fields } = &observation.value else {
+            continue;
+        };
+        let literal = |name: &str| match fields.get(name) {
+            Some(ValueTemplate::Literal { value }) => value.as_str(),
+            _ => None,
+        };
+        if literal("kind") != Some("state") {
+            continue;
+        }
+        match (literal("expected"), literal("next")) {
+            (Some("idle"), Some("turn_running")) => {
+                if !bridge_turn_id(fields.get("turn_id")) {
+                    bail!("a turn start edge must take its turn id from the bridge");
+                }
+                if !start_admitted {
+                    bail!("a route's turn start edge is admitted only on a turn-starting route");
+                }
+            }
+            (Some("turn_running"), Some("idle"))
+                if !bridge_turn_id(fields.get("completed_turn_id")) =>
+            {
+                bail!("a turn end edge must take its completed turn id from the bridge");
+            }
+            _ => {}
         }
     }
     Ok(())
@@ -954,7 +1479,12 @@ fn load_profile_schemas(
     for notification in &profile.notifications {
         identities.insert(notification.schema.clone());
     }
-    identities.extend(profile.ignored_notifications.values().cloned());
+    identities.extend(
+        profile
+            .ignored_notifications
+            .iter()
+            .map(|ignored| ignored.schema.clone()),
+    );
     for request in &profile.server_requests {
         identities.insert(request.schema.clone());
     }
@@ -1034,6 +1564,24 @@ enum RefusalClass {
     UnknownServerRequest,
     SchemaViolation,
     UnrecordedApprovalDecision,
+    /// The reply a decision would send is not the reply recorded when the
+    /// request arrived, or the decision names another option set or label.
+    ApprovalReplyDigestMismatch,
+    /// A reply template of the request's rule did not evaluate against the
+    /// arriving request, so no fixed reply could be recorded.
+    ApprovalReplyUnevaluableAtArrival,
+    /// A turn-starting route was asked for while the bridge holds a turn.
+    TurnAlreadyRunning,
+    /// The worker reported a different id of its own within one turn.
+    UpstreamTurnIdChanged,
+    /// A lifecycle edge names a turn the bridge does not hold.
+    TurnEdgeMismatch,
+    /// Rules exist for the notification's method, but none selects it.
+    UnmappedNotification,
+    /// More than one rule selects the notification.
+    AmbiguousNotification,
+    /// A request names a turn other than the one the bridge holds.
+    TurnIdNotCurrent,
 }
 
 impl RefusalClass {
@@ -1043,6 +1591,14 @@ impl RefusalClass {
             Self::UnknownServerRequest => "unknown_server_request",
             Self::SchemaViolation => "schema_violation",
             Self::UnrecordedApprovalDecision => "unrecorded_approval_decision",
+            Self::ApprovalReplyDigestMismatch => "approval_reply_digest_mismatch",
+            Self::ApprovalReplyUnevaluableAtArrival => "approval_reply_unevaluable_at_arrival",
+            Self::TurnAlreadyRunning => "turn_already_running",
+            Self::UpstreamTurnIdChanged => "upstream_turn_id_changed",
+            Self::TurnEdgeMismatch => "turn_edge_mismatch",
+            Self::UnmappedNotification => "unmapped_notification",
+            Self::AmbiguousNotification => "ambiguous_notification",
+            Self::TurnIdNotCurrent => "turn_id_not_current",
         }
     }
 }
@@ -1453,6 +2009,7 @@ fn run(lifecycle: &mut BridgeLifecycle) -> Result<()> {
             .map_err(anyhow::Error::msg)
             .context("pin structured-session workload termination authority")?,
     );
+    let held_turn = app.held_turn.clone();
     let app = Arc::new(Mutex::new(app));
     write_frame(
         &mut channel,
@@ -1486,333 +2043,353 @@ fn run(lifecycle: &mut BridgeLifecycle) -> Result<()> {
     )> = None;
     let mut pending_cancelled_responses: HashSet<String> = HashSet::new();
     let mut pending_cancellation_protocol_error: Option<&'static str> = None;
-    loop {
-        let workload_terminated = pending_workload_termination
-            .as_ref()
-            .map(|(_, pending)| pending.has_exited().map_err(anyhow::Error::msg))
-            .transpose()
-            .context("observe cooperatively terminated structured-session workload")?
-            .unwrap_or(false);
-        if workload_terminated {
-            let (request_id, _) = pending_workload_termination
-                .take()
-                .expect("checked pending workload termination");
-            write_error(&mut channel, &request_id, "request cancelled")?;
-            for pending_id in pending_cancelled_responses.drain() {
-                write_error(&mut channel, &pending_id, "request cancelled")?;
+    let mut serve = || -> Result<()> {
+        loop {
+            let workload_terminated = pending_workload_termination
+                .as_ref()
+                .map(|(_, pending)| pending.has_exited().map_err(anyhow::Error::msg))
+                .transpose()
+                .context("observe cooperatively terminated structured-session workload")?
+                .unwrap_or(false);
+            if workload_terminated {
+                let (request_id, _) = pending_workload_termination
+                    .take()
+                    .expect("checked pending workload termination");
+                write_error(&mut channel, &request_id, "request cancelled")?;
+                for pending_id in pending_cancelled_responses.drain() {
+                    write_error(&mut channel, &pending_id, "request cancelled")?;
+                }
+                if let Some(reason) = pending_cancellation_protocol_error.take() {
+                    bail!("{reason}");
+                }
             }
-            if let Some(reason) = pending_cancellation_protocol_error.take() {
-                bail!("{reason}");
-            }
-        }
-        if let Some(cancelled_request_id) = pending_workload_termination
-            .as_ref()
-            .map(|pending| pending.0.clone())
-        {
-            match session_incoming.recv_timeout(Duration::from_millis(50)) {
-                Ok(Ok(frame)) => {
-                    if validate_incoming_frame(&frame).is_ok()
-                        && matches!(frame.kind, FrameKind::Request | FrameKind::Control)
-                    {
-                        let Some(request_id) = frame.request_id.as_deref() else {
-                            pending_cancellation_protocol_error.get_or_insert(
-                                "request received during cancellation has no request id",
-                            );
-                            continue;
-                        };
-                        if request_id == cancelled_request_id
-                            || pending_cancelled_responses.contains(request_id)
+            if let Some(cancelled_request_id) = pending_workload_termination
+                .as_ref()
+                .map(|pending| pending.0.clone())
+            {
+                match session_incoming.recv_timeout(Duration::from_millis(50)) {
+                    Ok(Ok(frame)) => {
+                        if validate_incoming_frame(&frame).is_ok()
+                            && matches!(frame.kind, FrameKind::Request | FrameKind::Control)
                         {
-                            pending_cancellation_protocol_error.get_or_insert(
+                            let Some(request_id) = frame.request_id.as_deref() else {
+                                pending_cancellation_protocol_error.get_or_insert(
+                                    "request received during cancellation has no request id",
+                                );
+                                continue;
+                            };
+                            if request_id == cancelled_request_id
+                                || pending_cancelled_responses.contains(request_id)
+                            {
+                                pending_cancellation_protocol_error.get_or_insert(
                                 "daemon reused a pending cancelled structured-session request id",
                             );
-                        } else if pending_cancelled_responses.len() >= MAX_PENDING_SERVER_REQUESTS {
-                            pending_cancellation_protocol_error.get_or_insert(
-                                "structured-session cancellation response backlog is exhausted",
-                            );
+                            } else if pending_cancelled_responses.len()
+                                >= MAX_PENDING_SERVER_REQUESTS
+                            {
+                                pending_cancellation_protocol_error.get_or_insert(
+                                    "structured-session cancellation response backlog is exhausted",
+                                );
+                            } else {
+                                pending_cancelled_responses.insert(request_id.to_owned());
+                            }
                         } else {
-                            pending_cancelled_responses.insert(request_id.to_owned());
-                        }
-                    } else {
-                        pending_cancellation_protocol_error.get_or_insert(
+                            pending_cancellation_protocol_error.get_or_insert(
                             "invalid or unexpected structured-session frame during cancellation",
                         );
+                        }
                     }
-                }
-                Ok(Err(_)) => {
-                    pending_cancellation_protocol_error
-                        .get_or_insert("RyeOS session reader failed during cancellation");
-                }
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
-                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                    pending_cancellation_protocol_error
-                        .get_or_insert("RyeOS session reader disconnected during cancellation");
-                    lillux::time::sleep(Duration::from_millis(50));
-                }
-            }
-            continue;
-        }
-        while let Ok((request_id, outcome)) = workload_results.try_recv() {
-            if cancelled_requests.contains(&request_id) {
-                // Progress is not settlement: retain the cancellation marker
-                // until this command's terminal output has also been drained.
-                if !matches!(&outcome, Ok(WorkloadCommandOutput::Delta(_))) {
-                    cancelled_requests.remove(&request_id);
+                    Ok(Err(_)) => {
+                        pending_cancellation_protocol_error
+                            .get_or_insert("RyeOS session reader failed during cancellation");
+                    }
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                        pending_cancellation_protocol_error
+                            .get_or_insert("RyeOS session reader disconnected during cancellation");
+                        lillux::time::sleep(Duration::from_millis(50));
+                    }
                 }
                 continue;
             }
-            let outcome = match outcome {
-                Ok(WorkloadCommandOutput::Delta(body)) => {
-                    if active_request.as_deref() != Some(request_id.as_str()) {
-                        bail!("structured-session progress names an inactive command");
+            while let Ok((request_id, outcome)) = workload_results.try_recv() {
+                if cancelled_requests.contains(&request_id) {
+                    // Progress is not settlement: retain the cancellation marker
+                    // until this command's terminal output has also been drained.
+                    if !matches!(&outcome, Ok(WorkloadCommandOutput::Delta(_))) {
+                        cancelled_requests.remove(&request_id);
                     }
+                    continue;
+                }
+                let outcome = match outcome {
+                    Ok(WorkloadCommandOutput::Delta(body)) => {
+                        if active_request.as_deref() != Some(request_id.as_str()) {
+                            bail!("structured-session progress names an inactive command");
+                        }
+                        write_frame(
+                            &mut channel,
+                            &Frame {
+                                protocol: WIRE_PROTOCOL.to_owned(),
+                                version: WIRE_VERSION,
+                                kind: FrameKind::Delta,
+                                request_id: Some(request_id),
+                                body: Some(body),
+                            },
+                        )?;
+                        continue;
+                    }
+                    Ok(WorkloadCommandOutput::Final(body)) => Ok(body),
+                    Err(error) => Err(error),
+                };
+                if active_controls.remove(&request_id) {
+                    match outcome {
+                        Ok(result) => write_final(&mut channel, &request_id, result)?,
+                        Err(error) => write_error(&mut channel, &request_id, &error)?,
+                    }
+                    continue;
+                }
+                if active_request.as_deref() != Some(request_id.as_str()) {
+                    bail!("structured-session workload settled an unknown request");
+                }
+                active_request = None;
+                match outcome {
+                    Ok(result) => write_final(&mut channel, &request_id, result)?,
+                    Err(error) => write_error(&mut channel, &request_id, &error)?,
+                }
+            }
+            match app.try_lock() {
+                Ok(mut app) => {
+                    app.drain_incoming()
+                        .and_then(|()| app.expire_server_requests())?;
+                }
+                Err(std::sync::TryLockError::WouldBlock) => {}
+                Err(std::sync::TryLockError::Poisoned(_)) => {
+                    bail!("structured-session workload state is poisoned")
+                }
+            };
+            if pending_observation.is_none() {
+                let event_batch = events
+                    .lock()
+                    .map_err(|_| anyhow!("structured-session event queue is poisoned"))?
+                    .take_batch(
+                        128,
+                        next_observation_sequence,
+                        previous_observation_digest.as_deref(),
+                    )?;
+                if let Some((body, through_sequence, digest)) = event_batch {
                     write_frame(
                         &mut channel,
                         &Frame {
                             protocol: WIRE_PROTOCOL.to_owned(),
                             version: WIRE_VERSION,
-                            kind: FrameKind::Delta,
-                            request_id: Some(request_id),
+                            kind: FrameKind::ObservationBatch,
+                            request_id: None,
                             body: Some(body),
                         },
                     )?;
-                    continue;
-                }
-                Ok(WorkloadCommandOutput::Final(body)) => Ok(body),
-                Err(error) => Err(error),
-            };
-            if active_controls.remove(&request_id) {
-                match outcome {
-                    Ok(result) => write_final(&mut channel, &request_id, result)?,
-                    Err(error) => write_error(&mut channel, &request_id, &error)?,
-                }
-                continue;
-            }
-            if active_request.as_deref() != Some(request_id.as_str()) {
-                bail!("structured-session workload settled an unknown request");
-            }
-            active_request = None;
-            match outcome {
-                Ok(result) => write_final(&mut channel, &request_id, result)?,
-                Err(error) => write_error(&mut channel, &request_id, &error)?,
-            }
-        }
-        match app.try_lock() {
-            Ok(mut app) => {
-                let drained = app
-                    .drain_incoming()
-                    .and_then(|()| app.expire_server_requests());
-                if let Err(error) = drained {
-                    drop(app);
-                    flush_fatal_observations(
-                        &mut channel,
-                        &events,
-                        &session_incoming,
-                        &mut next_observation_sequence,
-                        &mut previous_observation_digest,
-                        &mut pending_observation,
-                    );
-                    return Err(error);
+                    pending_observation = Some(PendingObservationBatch {
+                        through_sequence,
+                        digest,
+                        deadline: MonotonicDeadline::after(OBSERVATION_ACK_TIMEOUT),
+                    });
                 }
             }
-            Err(std::sync::TryLockError::WouldBlock) => {}
-            Err(std::sync::TryLockError::Poisoned(_)) => {
-                bail!("structured-session workload state is poisoned")
+            if pending_observation
+                .as_ref()
+                .is_some_and(|pending| pending.deadline.has_elapsed())
+            {
+                bail!("RyeOS did not durably acknowledge the observation batch");
             }
-        };
-        if pending_observation.is_none() {
-            let event_batch = events
+            if events
                 .lock()
-                .map_err(|_| anyhow!("structured-session event queue is poisoned"))?
-                .take_batch(
-                    128,
-                    next_observation_sequence,
-                    previous_observation_digest.as_deref(),
-                )?;
-            if let Some((body, through_sequence, digest)) = event_batch {
-                write_frame(
-                    &mut channel,
-                    &Frame {
-                        protocol: WIRE_PROTOCOL.to_owned(),
-                        version: WIRE_VERSION,
-                        kind: FrameKind::ObservationBatch,
-                        request_id: None,
-                        body: Some(body),
-                    },
-                )?;
-                pending_observation = Some(PendingObservationBatch {
-                    through_sequence,
-                    digest,
-                    deadline: MonotonicDeadline::after(OBSERVATION_ACK_TIMEOUT),
-                });
+                .map_err(|_| anyhow!("event queue is poisoned"))?
+                .command_progress
+                .as_ref()
+                .is_some_and(|progress| !progress.acknowledged && progress.deadline.has_elapsed())
+            {
+                bail!("RyeOS did not durably acknowledge command progress");
             }
-        }
-        if pending_observation
-            .as_ref()
-            .is_some_and(|pending| pending.deadline.has_elapsed())
-        {
-            bail!("RyeOS did not durably acknowledge the observation batch");
-        }
-        if events
-            .lock()
-            .map_err(|_| anyhow!("event queue is poisoned"))?
-            .command_progress
-            .as_ref()
-            .is_some_and(|progress| !progress.acknowledged && progress.deadline.has_elapsed())
-        {
-            bail!("RyeOS did not durably acknowledge command progress");
-        }
-        let frame = match session_incoming.recv_timeout(Duration::from_millis(50)) {
-            Ok(Ok(frame)) => frame,
-            Ok(Err(reason)) => bail!("RyeOS session reader failed: {reason}"),
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                bail!("RyeOS session reader disconnected")
-            }
-        };
-        validate_incoming_frame(&frame)?;
-        match frame.kind {
-            FrameKind::Request | FrameKind::Control => {
-                let request_id = frame
-                    .request_id
-                    .as_deref()
-                    .ok_or_else(|| anyhow!("request frame has no request id"))?;
-                let body = frame.body.ok_or_else(|| anyhow!("request has no body"))?;
-                if cancelled_workload {
-                    write_error(
-                        &mut channel,
-                        request_id,
-                        "structured-session workload was cancelled and is no longer reusable",
-                    )?;
-                    continue;
+            let frame = match session_incoming.recv_timeout(Duration::from_millis(50)) {
+                Ok(Ok(frame)) => frame,
+                Ok(Err(reason)) => bail!("RyeOS session reader failed: {reason}"),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                    bail!("RyeOS session reader disconnected")
                 }
-                let control = matches!(frame.kind, FrameKind::Control);
-                if active_request.is_some() {
-                    if !control
-                        || body.get("kind").and_then(Value::as_str) != Some("approval_decision")
-                    {
-                        bail!(
-                            "only an approval decision may run full-duplex with an active structured-session request"
-                        );
+            };
+            validate_incoming_frame(&frame)?;
+            match frame.kind {
+                FrameKind::Request | FrameKind::Control => {
+                    let request_id = frame
+                        .request_id
+                        .as_deref()
+                        .ok_or_else(|| anyhow!("request frame has no request id"))?;
+                    let body = frame.body.ok_or_else(|| anyhow!("request has no body"))?;
+                    if cancelled_workload {
+                        write_error(
+                            &mut channel,
+                            request_id,
+                            "structured-session workload was cancelled and is no longer reusable",
+                        )?;
+                        continue;
                     }
-                    if !active_controls.insert(request_id.to_owned()) {
-                        bail!("daemon reused an active structured-session control id");
-                    }
-                    match pending_control_sender.try_send(PendingControl {
-                        request_id: request_id.to_owned(),
-                        body,
-                    }) {
-                        Ok(()) => {}
-                        Err(TrySendError::Full(_)) => {
-                            bail!("structured-session approval control backlog is exhausted")
+                    let control = matches!(frame.kind, FrameKind::Control);
+                    if active_request.is_some() {
+                        if !control
+                            || body.get("kind").and_then(Value::as_str) != Some("approval_decision")
+                        {
+                            bail!(
+                                "only an approval decision may run full-duplex with an active structured-session request"
+                            );
                         }
-                        Err(TrySendError::Disconnected(_)) => {
-                            bail!("structured-session command worker stopped accepting controls")
+                        if !active_controls.insert(request_id.to_owned()) {
+                            bail!("daemon reused an active structured-session control id");
                         }
+                        match pending_control_sender.try_send(PendingControl {
+                            request_id: request_id.to_owned(),
+                            body,
+                        }) {
+                            Ok(()) => {}
+                            Err(TrySendError::Full(_)) => {
+                                bail!("structured-session approval control backlog is exhausted")
+                            }
+                            Err(TrySendError::Disconnected(_)) => {
+                                bail!(
+                                    "structured-session command worker stopped accepting controls"
+                                )
+                            }
+                        }
+                        continue;
                     }
-                    continue;
+                    active_request = Some(request_id.to_owned());
+                    let request_id = request_id.to_owned();
+                    let workload = Arc::clone(&app);
+                    let sender = workload_result_sender.clone();
+                    lillux::task::spawn_host_task("ryeos-structured-session-command", move || {
+                        let outcome = workload
+                            .lock()
+                            .map_err(|_| "structured-session workload state is poisoned".to_owned())
+                            .and_then(|mut workload| {
+                                workload.command_progress = Some(request_id.clone());
+                                let result = if control {
+                                    workload.handle_control(body)
+                                } else {
+                                    let route_workspace = workload.route_workspace.clone();
+                                    workload.handle(body, &route_workspace)
+                                };
+                                workload.command_progress = None;
+                                result
+                                    .map(WorkloadCommandOutput::Final)
+                                    .map_err(|error| format!("{error:#}"))
+                            });
+                        let _ = sender.send((request_id, outcome));
+                    })
+                    .context("spawn structured-session command worker")?
+                    .detach();
                 }
-                active_request = Some(request_id.to_owned());
-                let request_id = request_id.to_owned();
-                let workload = Arc::clone(&app);
-                let sender = workload_result_sender.clone();
-                lillux::task::spawn_host_task("ryeos-structured-session-command", move || {
-                    let outcome = workload
-                        .lock()
-                        .map_err(|_| "structured-session workload state is poisoned".to_owned())
-                        .and_then(|mut workload| {
-                            workload.command_progress = Some(request_id.clone());
-                            let result = if control {
-                                workload.handle_control(body)
-                            } else {
-                                let route_workspace = workload.route_workspace.clone();
-                                workload.handle(body, &route_workspace)
-                            };
-                            workload.command_progress = None;
-                            result
-                                .map(WorkloadCommandOutput::Final)
-                                .map_err(|error| format!("{error:#}"))
-                        });
-                    let _ = sender.send((request_id, outcome));
-                })
-                .context("spawn structured-session command worker")?
-                .detach();
-            }
-            FrameKind::Cancel => {
-                let request_id = frame
-                    .request_id
-                    .as_deref()
-                    .ok_or_else(|| anyhow!("cancel frame has no request id"))?;
-                if active_request.as_deref() != Some(request_id) {
-                    bail!("cancel frame does not name the active request");
+                FrameKind::Cancel => {
+                    let request_id = frame
+                        .request_id
+                        .as_deref()
+                        .ok_or_else(|| anyhow!("cancel frame has no request id"))?;
+                    if active_request.as_deref() != Some(request_id) {
+                        bail!("cancel frame does not name the active request");
+                    }
+                    // Cancelling ends the session's workload, so a held turn ends
+                    // now, typed, even while the cancelled command holds the
+                    // workload.
+                    end_held_turn(&held_turn, &events, TURN_CANCELLED);
+                    // The generic upstream protocol has no universal cancellation
+                    // method. Terminating the exact pinned workload is the only
+                    // provider-neutral prompt cancellation boundary; this worker
+                    // epoch is not reused afterward.
+                    let pending = workload_termination
+                        .take()
+                        .ok_or_else(|| {
+                            anyhow!("structured-session workload was already cancelled")
+                        })?
+                        .request()
+                        .map_err(anyhow::Error::msg)
+                        .context("terminate cancelled structured-session workload")?;
+                    active_request = None;
+                    cancelled_requests.insert(request_id.to_owned());
+                    for control_id in active_controls.drain() {
+                        cancelled_requests.insert(control_id.clone());
+                        pending_cancelled_responses.insert(control_id);
+                    }
+                    pending_workload_termination = Some((request_id.to_owned(), pending));
+                    cancelled_workload = true;
                 }
-                // The generic upstream protocol has no universal cancellation
-                // method. Terminating the exact pinned workload is the only
-                // provider-neutral prompt cancellation boundary; this worker
-                // epoch is not reused afterward.
-                let pending = workload_termination
-                    .take()
-                    .ok_or_else(|| anyhow!("structured-session workload was already cancelled"))?
-                    .request()
-                    .map_err(anyhow::Error::msg)
-                    .context("terminate cancelled structured-session workload")?;
-                active_request = None;
-                cancelled_requests.insert(request_id.to_owned());
-                for control_id in active_controls.drain() {
-                    cancelled_requests.insert(control_id.clone());
-                    pending_cancelled_responses.insert(control_id);
-                }
-                pending_workload_termination = Some((request_id.to_owned(), pending));
-                cancelled_workload = true;
-            }
-            FrameKind::ObservationAck => {
-                if let Some(request_id) = frame.request_id.as_deref() {
+                FrameKind::ObservationAck => {
+                    if let Some(request_id) = frame.request_id.as_deref() {
+                        let body =
+                            frame
+                                .body
+                                .as_ref()
+                                .and_then(Value::as_object)
+                                .ok_or_else(|| {
+                                    anyhow!("command progress acknowledgement is not an object")
+                                })?;
+                        require_exact_keys(body, &["command_progress_digest"])?;
+                        events
+                            .lock()
+                            .map_err(|_| anyhow!("event queue is poisoned"))?
+                            .acknowledge_command_progress(
+                                request_id,
+                                body["command_progress_digest"].as_str(),
+                            )?;
+                        continue;
+                    }
+                    let pending = pending_observation
+                        .take()
+                        .ok_or_else(|| anyhow!("unsolicited observation acknowledgement"))?;
                     let body = frame
                         .body
                         .as_ref()
                         .and_then(Value::as_object)
                         .ok_or_else(|| {
-                            anyhow!("command progress acknowledgement is not an object")
+                            anyhow!("observation acknowledgement body is not an object")
                         })?;
-                    require_exact_keys(body, &["command_progress_digest"])?;
+                    require_exact_keys(body, &["through_sequence", "batch_digest"])?;
+                    if body.get("through_sequence").and_then(Value::as_u64)
+                        != Some(pending.through_sequence)
+                        || body.get("batch_digest").and_then(Value::as_str)
+                            != Some(pending.digest.as_str())
+                    {
+                        bail!("observation acknowledgement does not match the contacted batch");
+                    }
+                    next_observation_sequence = pending
+                        .through_sequence
+                        .checked_add(1)
+                        .ok_or_else(|| anyhow!("observation sequence overflow"))?;
                     events
                         .lock()
                         .map_err(|_| anyhow!("event queue is poisoned"))?
-                        .acknowledge_command_progress(
-                            request_id,
-                            body["command_progress_digest"].as_str(),
-                        )?;
-                    continue;
+                        .acknowledge_observations(pending.through_sequence)?;
+                    previous_observation_digest = Some(pending.digest);
                 }
-                let pending = pending_observation
-                    .take()
-                    .ok_or_else(|| anyhow!("unsolicited observation acknowledgement"))?;
-                let body = frame
-                    .body
-                    .as_ref()
-                    .and_then(Value::as_object)
-                    .ok_or_else(|| anyhow!("observation acknowledgement body is not an object"))?;
-                require_exact_keys(body, &["through_sequence", "batch_digest"])?;
-                if body.get("through_sequence").and_then(Value::as_u64)
-                    != Some(pending.through_sequence)
-                    || body.get("batch_digest").and_then(Value::as_str)
-                        != Some(pending.digest.as_str())
-                {
-                    bail!("observation acknowledgement does not match the contacted batch");
-                }
-                next_observation_sequence = pending
-                    .through_sequence
-                    .checked_add(1)
-                    .ok_or_else(|| anyhow!("observation sequence overflow"))?;
-                events
-                    .lock()
-                    .map_err(|_| anyhow!("event queue is poisoned"))?
-                    .acknowledge_observations(pending.through_sequence)?;
-                previous_observation_digest = Some(pending.digest);
+                _ => bail!("daemon sent a non-request frame"),
             }
-            _ => bail!("daemon sent a non-request frame"),
         }
+    };
+    // A panic inside the session also reaches the one exit below.
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(&mut serve))
+        .unwrap_or_else(|_| Err(anyhow!("structured-session bridge panicked")));
+    // Whatever ended the session, a held turn ends typed with its minted id;
+    // after a failure, or when that end was just queued, observations get one
+    // last delivery attempt.
+    let ended_turn = close_session_turn(&held_turn, &events, &outcome);
+    if outcome.is_err() || ended_turn {
+        flush_fatal_observations(
+            &mut channel,
+            &events,
+            &session_incoming,
+            &mut next_observation_sequence,
+            &mut previous_observation_digest,
+            &mut pending_observation,
+        );
     }
+    outcome
 }
 
 fn require_current_profile_schema(profile: &Value) -> Result<()> {
@@ -2910,6 +3487,7 @@ impl StructuredWorkload {
             workload_home: workload_home.to_owned(),
             ceremony_active: false,
             bound_session_id: None,
+            held_turn: HeldTurn::default(),
             profile,
             route_set,
             allowed_effect_classes,
@@ -2990,6 +3568,10 @@ impl StructuredWorkload {
                         "request_digest",
                         "decision",
                         "reservation_token",
+                        "option_set_digest",
+                        "reply_digest",
+                        "worker_option_label",
+                        "worker_option_scope",
                     ],
                 )?;
                 let token = control
@@ -3057,9 +3639,35 @@ impl StructuredWorkload {
                     .ok_or_else(|| anyhow!("approval control has no decision"))?,
             ),
         ]);
-        self.handle_approval(&request, request_digest)
+        let digest = |key: &str| {
+            control
+                .get(key)
+                .and_then(Value::as_str)
+                .filter(|digest| lillux::valid_hash(digest))
+                .map(str::to_owned)
+                .ok_or_else(|| anyhow!("approval control has no canonical {key}"))
+        };
+        let worker_option_label = control
+            .get("worker_option_label")
+            .and_then(Value::as_str)
+            .ok_or_else(|| anyhow!("approval control has no worker option label"))?;
+        validate_worker_option_label(worker_option_label)?;
+        let worker_option_scope = control
+            .get("worker_option_scope")
+            .and_then(Value::as_str)
+            .and_then(WorkerOptionScope::parse)
+            .ok_or_else(|| anyhow!("approval control has no admitted worker option scope"))?;
+        let claim = ApprovalReplyClaim {
+            option_set_digest: digest("option_set_digest")?,
+            reply_digest: digest("reply_digest")?,
+            worker_option_label: worker_option_label.to_owned(),
+            worker_option_scope,
+        };
+        self.handle_approval(&request, request_digest, &claim)
     }
 
+    /// Rebind the upstream session after a reconnect. The turn the bridge
+    /// holds, if any, is kept with its minted id: recovery never mints.
     fn handle_runtime_recovery(&mut self, upstream_session_id: &str) -> Result<Value> {
         let recovery = self
             .profile
@@ -3154,6 +3762,10 @@ impl StructuredWorkload {
         if matches!(route.ceremony, Some(CeremonyAction::Start)) && self.ceremony_active {
             bail!("one credential enrollment is already active for this worker");
         }
+        if route.turn_start && self.held_turn.lock().is_some() {
+            return Err(anyhow::Error::new(RefusalClass::TurnAlreadyRunning)
+                .context("a turn is already running in this structured session"));
+        }
         let expected_binding = prepare_session_binding(
             route.session_binding.as_ref(),
             &self.bound_session_id,
@@ -3161,6 +3773,9 @@ impl StructuredWorkload {
             self.profile.transport == ProfileTransport::StdioJsonRpc,
         )?;
         apply_route_parameters(&route, &mut params, workspace)?;
+        if let Some(current) = &route.current_turn {
+            bind_current_turn(current, &self.bridge_root(), &mut params)?;
+        }
         if let Some(mapping) = self
             .profile
             .workload_client
@@ -3193,16 +3808,43 @@ impl StructuredWorkload {
         }
         self.active_progress_notifications = route.progress_notifications.clone();
         self.early_command_observations.clear();
+        // The turn starts when its admitted request is sent: its id is minted
+        // now, so every message the worker sends for it reads the same id.
+        let minted_turn = route.turn_start.then(|| {
+            let turn = RunningTurn::mint();
+            let turn_id = turn.turn_id.clone();
+            self.held_turn.hold(turn);
+            turn_id
+        });
         let response = self.call_raw(method, params, ROUTE_CALL_TIMEOUT);
         self.active_progress_notifications.clear();
-        let response = response?;
+        let response = match response {
+            Ok(response) => response,
+            Err(error) => {
+                self.release_unobserved_turn(minted_turn.as_deref());
+                return Err(error);
+            }
+        };
         if response.get("error").is_none() {
             self.validate_schema(
                 &route.response_schema,
                 response.get("result").unwrap_or(&Value::Null),
             )?;
         }
-        let context = json!({"params":observed_params,"response":response.clone()});
+        // A turn-starting route reads its own turn, which may already have
+        // ended by the time its response arrives.
+        let bridge = match minted_turn.as_deref() {
+            Some(turn_id) => self
+                .held_turn
+                .current()
+                .filter(|turn| turn.turn_id == turn_id)
+                .map_or_else(
+                    || json!({"turn":"ended","turn_id":turn_id}),
+                    |turn| turn.bridge_root(),
+                ),
+            None => self.bridge_root(),
+        };
+        let context = json!({"params":observed_params,"response":response.clone(),"bridge":bridge});
         if response.get("error").is_none()
             && !route
                 .response_predicates
@@ -3233,6 +3875,11 @@ impl StructuredWorkload {
             bail!("final command response contradicts its earlier lifecycle observations");
         }
         self.early_command_observations.clear();
+        if response.get("error").is_none() {
+            self.apply_turn_edges(&observations, minted_turn.as_deref())?;
+        } else {
+            self.release_unobserved_turn(minted_turn.as_deref());
+        }
         if response.get("error").is_none() {
             settle_session_binding(
                 route.session_binding.as_ref(),
@@ -3269,6 +3916,7 @@ impl StructuredWorkload {
         &mut self,
         request: &Map<String, Value>,
         expected_request_digest: &str,
+        claim: &ApprovalReplyClaim,
     ) -> Result<Value> {
         require_exact_keys(request, &["operation", "requestId", "decision"])?;
         let request_id = request
@@ -3296,13 +3944,12 @@ impl StructuredWorkload {
             .map_err(|_| anyhow!("structured-session event queue is poisoned"))?
             .acknowledged_through;
         prune_expired_server_requests(&mut self.expired_server_requests, acknowledged_through)?;
-        let pending = match self.server_requests.get(&key) {
-            Some(pending) if pending.request_digest == expected_request_digest => {
-                self.server_requests
-                    .remove(&key)
-                    .expect("pending server request disappeared")
-                    .message
-            }
+        let (pending, bridge, replies) = match self.server_requests.get(&key) {
+            Some(pending) if pending.request_digest == expected_request_digest => (
+                pending.message.clone(),
+                pending.bridge.clone(),
+                pending.replies.clone(),
+            ),
             Some(_) => bail!("approval request digest does not match the pending request"),
             None if self.expired_server_requests.iter().any(|expired| {
                 expired.id == key && expired.request_digest == expected_request_digest
@@ -3338,17 +3985,38 @@ impl StructuredWorkload {
             .find(|rule| rule.method == method)
             .cloned()
             .ok_or_else(|| anyhow!("pending server request has no admitted rule"))?;
-        let context = json!({"message":pending});
+        let context = template_context(pending, bridge);
+        let (chosen, response) = match decision {
+            "accept" => (&replies.accept, &rule.responses.accept),
+            "decline" => (&replies.decline, &rule.responses.decline),
+            _ => unreachable!("decision vocabulary checked above"),
+        };
+        // The reply sent is the one fixed when the request arrived. The
+        // decision must name that option set and that reply, and the template
+        // must still yield it; otherwise nothing is sent and the request stays
+        // pending.
+        let reevaluated = evaluate_template(&response.reply, &context)
+            .and_then(|reply| ryeos_state::objects::canonical_value_digest(&reply));
+        let bound = claim.option_set_digest == replies.option_set_digest
+            && claim.reply_digest == chosen.reply_digest
+            && claim.worker_option_label == chosen.worker_option_label
+            && claim.worker_option_scope == chosen.worker_option_scope
+            && reevaluated.as_deref().ok() == Some(chosen.reply_digest.as_str());
+        if !bound {
+            return Err(
+                anyhow::Error::new(RefusalClass::ApprovalReplyDigestMismatch).context(
+                    "approval decision does not name the reply recorded when the request arrived",
+                ),
+            );
+        }
+        let reply = chosen.reply.clone();
+        self.server_requests
+            .remove(&key)
+            .ok_or_else(|| anyhow!("pending server request disappeared"))?;
         if decision == "accept" && !approval_accept_allowed(&rule, &context) {
             bail!("approval with a filesystem, network, or policy delta cannot be accepted");
         }
-        let response_template = match decision {
-            "accept" => &rule.responses.accept,
-            "decline" => &rule.responses.decline,
-            _ => unreachable!("decision vocabulary checked above"),
-        };
-        let response = evaluate_template(response_template, &context)?;
-        self.deliver_server_request_response(request_id, &rule, &response)?;
+        self.deliver_server_request_response(request_id, &rule, &reply)?;
         Ok(json!({"resolved":true}))
     }
 
@@ -3360,11 +4028,15 @@ impl StructuredWorkload {
             .map(|(id, _)| id.clone())
             .collect::<Vec<_>>();
         for id in expired {
-            let pending = self
+            let PendingServerRequest {
+                message: pending,
+                bridge,
+                replies,
+                ..
+            } = self
                 .server_requests
                 .remove(&id)
-                .ok_or_else(|| anyhow!("expired approval disappeared"))?
-                .message;
+                .ok_or_else(|| anyhow!("expired approval disappeared"))?;
             let method = pending
                 .get("method")
                 .and_then(Value::as_str)
@@ -3380,10 +4052,9 @@ impl StructuredWorkload {
                 .find(|rule| rule.method == method)
                 .cloned()
                 .ok_or_else(|| anyhow!("expired server request has no admitted rule"))?;
-            let context = json!({"message":pending});
-            let expiry_event = approval_expired_event(&rule, &context)?;
-            let response = evaluate_template(&rule.responses.expire, &context)?;
-            self.deliver_server_request_response(&request_id, &rule, &response)?;
+            let context = template_context(pending.clone(), bridge);
+            let expiry_event = approval_expired_event(&rule, &context, &replies.expire)?;
+            self.deliver_server_request_response(&request_id, &rule, &replies.expire.reply)?;
             let event_sequence = self.push_sequenced_event(expiry_event)?;
             self.expired_server_requests
                 .push_back(ExpiredServerRequest {
@@ -3611,10 +4282,12 @@ impl StructuredWorkload {
             Ok(Ok(message)) => self.route(message),
             Ok(Err(reason)) => {
                 self.fatal = Some(reason.clone());
+                self.fail_running_turn(WORKLOAD_FAILED);
                 bail!("structured workload reader failed: {reason}")
             }
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Ok(()),
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                self.fail_running_turn(WORKLOAD_FAILED);
                 bail!("{}", self.workload_reader_disconnected()?)
             }
         }
@@ -3627,10 +4300,12 @@ impl StructuredWorkload {
                 Ok(Ok(message)) => self.route(message)?,
                 Ok(Err(reason)) => {
                     self.fatal = Some(reason.clone());
+                    self.fail_running_turn(WORKLOAD_FAILED);
                     bail!("structured workload reader failed: {reason}")
                 }
                 Err(TryRecvError::Empty) => return Ok(()),
                 Err(TryRecvError::Disconnected) => {
+                    self.fail_running_turn(WORKLOAD_FAILED);
                     bail!("{}", self.workload_reader_disconnected()?)
                 }
             }
@@ -3657,6 +4332,8 @@ impl StructuredWorkload {
             // Refusing is already the failure being reported; a full event
             // queue must not replace it.
             let _ = self.push_event(bridge_refusal_event(class, method.as_deref()));
+            // A refusal while a turn runs ends that turn, typed by the class.
+            self.fail_running_turn(class);
         }
         routed
     }
@@ -3702,13 +4379,27 @@ impl StructuredWorkload {
                     bail!("structured workload reused a server-request id");
                 }
                 let request_digest = ryeos_state::objects::canonical_value_digest(&message)?;
+                let bridge = self.bridge_root();
+                let context = template_context(message.clone(), bridge.clone());
+                // Every reply is fixed now, from the request alone; a decision
+                // later only chooses one of them.
+                let replies =
+                    FixedApprovalReplies::at_arrival(&rule, &context).map_err(|error| {
+                        anyhow::Error::new(RefusalClass::ApprovalReplyUnevaluableAtArrival).context(
+                            format!("approval reply did not evaluate at arrival: {error}"),
+                        )
+                    })?;
+                let reply_summary = replies.summary();
+                let option_set_digest = replies.option_set_digest.clone();
                 if self
                     .server_requests
                     .insert(
                         key,
                         PendingServerRequest {
                             message: message.clone(),
+                            bridge,
                             request_digest: request_digest.clone(),
+                            replies,
                             expires_at: MonotonicDeadline::after(APPROVAL_TTL),
                         },
                     )
@@ -3716,7 +4407,6 @@ impl StructuredWorkload {
                 {
                     bail!("structured workload reused a pending server-request id");
                 }
-                let context = json!({"message":message});
                 let display = evaluate_template(&rule.display, &context)?;
                 let accept_allowed = approval_accept_allowed(&rule, &context);
                 let upstream_session_id = context
@@ -3749,6 +4439,8 @@ impl StructuredWorkload {
                         "operation_id":operation_id,
                         "accept_allowed":accept_allowed,
                         "request_digest":request_digest,
+                        "replies":reply_summary,
+                        "option_set_digest":option_set_digest,
                         "display":display
                     }
                 }))
@@ -3772,37 +4464,35 @@ impl StructuredWorkload {
                 Ok(())
             }
             (None, Some(method)) => {
-                if let Some(schema) = self.profile.ignored_notifications.get(method).cloned() {
-                    let value = match &self.io {
-                        WorkloadIo::Stdio(_) => message.get("params").unwrap_or(&Value::Null),
-                        WorkloadIo::Http(http) => match http.ignored_notification_projection {
-                            HttpEventProjection::Envelope => {
-                                message.get("envelope").unwrap_or(&Value::Null)
-                            }
-                            HttpEventProjection::Properties => {
-                                message.get("params").unwrap_or(&Value::Null)
-                            }
-                        },
-                    };
-                    self.validate_schema(&schema, value)?;
-                    return Ok(());
-                }
-                let rule = self
-                    .profile
-                    .notifications
-                    .iter()
-                    .find(|rule| rule.method == method)
-                    .cloned()
-                    .ok_or_else(|| {
-                        anyhow::Error::new(RefusalClass::UnknownNotification).context(format!(
-                            "unknown structured-session notification `{method}`"
-                        ))
-                    })?;
+                let context = template_context(message.clone(), self.bridge_root());
+                let rule = match select_notification(
+                    &self.profile.notifications,
+                    &self.profile.ignored_notifications,
+                    method,
+                    &context,
+                )? {
+                    SelectedNotification::Rule(rule) => rule.clone(),
+                    SelectedNotification::Ignored(ignored) => {
+                        let schema = ignored.schema.clone();
+                        let value = match &self.io {
+                            WorkloadIo::Stdio(_) => message.get("params").unwrap_or(&Value::Null),
+                            WorkloadIo::Http(http) => match http.ignored_notification_projection {
+                                HttpEventProjection::Envelope => {
+                                    message.get("envelope").unwrap_or(&Value::Null)
+                                }
+                                HttpEventProjection::Properties => {
+                                    message.get("params").unwrap_or(&Value::Null)
+                                }
+                            },
+                        };
+                        self.validate_schema(&schema, value)?;
+                        return Ok(());
+                    }
+                };
                 self.validate_schema(&rule.schema, message.get("params").unwrap_or(&Value::Null))?;
                 if !rule.durable {
                     return Ok(());
                 }
-                let context = json!({"message":message});
                 if let Some(pointer) = &rule.upstream_session_pointer {
                     let session_id = context
                         .pointer(pointer)
@@ -3814,12 +4504,14 @@ impl StructuredWorkload {
                     }
                 }
                 let payload = evaluate_template(&rule.payload, &context)?;
+                self.check_upstream_turn_id(&payload)?;
                 let mut observations = evaluate_observations(&rule.observations, &context)?;
                 if self
                     .active_progress_notifications
                     .iter()
                     .any(|allowed| allowed == method)
                 {
+                    self.apply_turn_edges(&observations, None)?;
                     self.emit_command_progress(&observations)?;
                     // The notification's lifecycle authority is request-correlated,
                     // not duplicated in the independent pushed-observation stream.
@@ -3835,10 +4527,21 @@ impl StructuredWorkload {
                     // authority by becoming an uncorrelated lifecycle batch.
                     observations.clear();
                 }
+                self.apply_turn_edges(&observations, None)?;
                 if rule.ceremony_clear {
                     self.ceremony_active = false;
                 }
-                self.push_event(notification_event(&rule, payload, observations))
+                self.push_event(notification_event(&rule, payload, observations))?;
+                let unstarted = rule.ends_unstarted_turn
+                    && self
+                        .held_turn
+                        .lock()
+                        .as_ref()
+                        .is_some_and(|turn| !turn.start_observed);
+                if unstarted {
+                    self.fail_running_turn(TURN_ENDED_BEFORE_START);
+                }
+                Ok(())
             }
             (None, None) => bail!("structured workload message has neither id nor method"),
         }
@@ -3864,7 +4567,7 @@ impl StructuredWorkload {
             &mapping.request_schema,
             message.get("params").unwrap_or(&Value::Null),
         )?;
-        let context = json!({"message": message});
+        let context = template_context(message, self.bridge_root());
         // A signed null identity explicitly means absent-or-null, never any
         // caller-selected namespace. Non-null assertions remain exact.
         if !invocation_identity_matches(&mapping.required_values, &context) {
@@ -4055,6 +4758,98 @@ impl StructuredWorkload {
         )
     }
 
+    /// The bridge root templates read now.
+    fn bridge_root(&self) -> Value {
+        self.held_turn
+            .current()
+            .map_or_else(idle_bridge_root, |turn| turn.bridge_root())
+    }
+
+    /// Reconcile the held turn with the lifecycle edges one rule produced. A
+    /// start edge must name the held turn, or `own_turn` when a turn-starting
+    /// route reports its own turn after that turn already ended; it marks the
+    /// start as observed. An end edge must name the held turn and releases it.
+    fn apply_turn_edges(&mut self, observations: &[Value], own_turn: Option<&str>) -> Result<()> {
+        let mismatch = |reason: &str| -> Result<()> {
+            Err(anyhow::Error::new(RefusalClass::TurnEdgeMismatch).context(reason.to_owned()))
+        };
+        let mut held = self.held_turn.lock();
+        for observation in observations {
+            if observation.get("kind").and_then(Value::as_str) != Some("state") {
+                continue;
+            }
+            let text = |field: &str| observation.get(field).and_then(Value::as_str);
+            match (text("expected"), text("next")) {
+                (Some("idle"), Some("turn_running")) => {
+                    let named = text("turn_id");
+                    match held.as_mut() {
+                        Some(turn) if named == Some(turn.turn_id.as_str()) => {
+                            turn.start_observed = true;
+                        }
+                        _ if named.is_some() && named == own_turn => {}
+                        _ => return mismatch("a turn start edge names no turn the bridge holds"),
+                    }
+                }
+                (Some("turn_running"), Some("idle")) => {
+                    let named = text("completed_turn_id");
+                    if named.is_none() || held.as_ref().map(|turn| turn.turn_id.as_str()) != named {
+                        return mismatch("a turn end edge names no turn the bridge holds");
+                    }
+                    *held = None;
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Release a turn minted for a request whose start edge never left the
+    /// bridge, because the request failed before the worker started it.
+    fn release_unobserved_turn(&mut self, minted: Option<&str>) {
+        let mut held = self.held_turn.lock();
+        if held
+            .as_ref()
+            .is_some_and(|turn| Some(turn.turn_id.as_str()) == minted && !turn.start_observed)
+        {
+            *held = None;
+        }
+    }
+
+    /// Record the worker's own id for the held turn from an evaluated payload's
+    /// `upstream_turn_id`, and refuse a payload whose id differs from the one
+    /// first recorded for this turn.
+    fn check_upstream_turn_id(&mut self, payload: &Value) -> Result<()> {
+        let Some(upstream) = payload
+            .get("upstream_turn_id")
+            .filter(|value| !value.is_null())
+        else {
+            return Ok(());
+        };
+        let upstream = upstream
+            .as_str()
+            .filter(|value| !value.is_empty() && value.len() <= 256)
+            .ok_or_else(|| anyhow!("the worker's own turn id is not bounded text"))?;
+        let mut held = self.held_turn.lock();
+        let Some(turn) = held.as_mut() else {
+            return Err(anyhow::Error::new(RefusalClass::TurnEdgeMismatch)
+                .context("the worker reported a turn id of its own while no turn runs"));
+        };
+        match turn.upstream_turn_id.as_deref() {
+            None => turn.upstream_turn_id = Some(upstream.to_owned()),
+            Some(recorded) if recorded == upstream => {}
+            Some(_) => {
+                return Err(anyhow::Error::new(RefusalClass::UpstreamTurnIdChanged)
+                    .context("the worker's own turn id changed within one turn"));
+            }
+        }
+        Ok(())
+    }
+
+    /// End the held turn typed because the session failed while it ran.
+    fn fail_running_turn(&mut self, code: &str) {
+        end_held_turn(&self.held_turn, &self.events, code);
+    }
+
     fn push_event(&mut self, event: Value) -> Result<()> {
         self.push_sequenced_event(event).map(drop)
     }
@@ -4066,6 +4861,85 @@ impl StructuredWorkload {
             .map_err(|_| anyhow!("structured-session event queue is poisoned"))?
             .push(event)
     }
+}
+
+/// What a notification selected: the one rule that maps it, or the one
+/// ignored entry that drops it.
+enum SelectedNotification<'a> {
+    Rule(&'a NotificationRule),
+    Ignored(&'a IgnoredNotification),
+}
+
+/// Select what handles a notification: among the rules and ignored entries
+/// for its method, the one whose discriminator holds. Nothing for the method
+/// is an unknown notification and nothing holding is an unmapped one. More
+/// than one holding cannot pass the loader's disjointness proof, and is
+/// refused here as well.
+fn select_notification<'a>(
+    rules: &'a [NotificationRule],
+    ignored: &'a [IgnoredNotification],
+    method: &str,
+    context: &Value,
+) -> Result<SelectedNotification<'a>> {
+    let rules: Vec<&NotificationRule> = rules.iter().filter(|rule| rule.method == method).collect();
+    let ignored: Vec<&IgnoredNotification> = ignored
+        .iter()
+        .filter(|entry| entry.method == method)
+        .collect();
+    if rules.is_empty() && ignored.is_empty() {
+        return Err(
+            anyhow::Error::new(RefusalClass::UnknownNotification).context(format!(
+                "unknown structured-session notification `{method}`"
+            )),
+        );
+    }
+    let rules: Vec<&NotificationRule> = rules
+        .into_iter()
+        .filter(|rule| predicates_hold(&rule.when, context))
+        .collect();
+    let ignored: Vec<&IgnoredNotification> = ignored
+        .into_iter()
+        .filter(|entry| predicates_hold(&entry.when, context))
+        .collect();
+    match (rules.as_slice(), ignored.as_slice()) {
+        ([rule], []) => Ok(SelectedNotification::Rule(rule)),
+        ([], [entry]) => Ok(SelectedNotification::Ignored(entry)),
+        ([], []) => Err(anyhow::Error::new(RefusalClass::UnmappedNotification).context(format!(
+            "nothing for structured-session notification `{method}` selects this message"
+        ))),
+        _ => Err(anyhow::Error::new(RefusalClass::AmbiguousNotification).context(format!(
+            "more than one rule for structured-session notification `{method}` selects this message"
+        ))),
+    }
+}
+
+/// Bind a request field that names the current turn: the caller's value must
+/// be the id the bridge minted for the held turn, and the worker is sent the
+/// bridge value the rule points at instead.
+fn bind_current_turn(rule: &CurrentTurnRule, bridge: &Value, params: &mut Value) -> Result<()> {
+    let not_current = |reason: &str| -> Result<()> {
+        Err(anyhow::Error::new(RefusalClass::TurnIdNotCurrent).context(reason.to_owned()))
+    };
+    let object = params
+        .as_object_mut()
+        .ok_or_else(|| anyhow!("structured-session route payload must be an object"))?;
+    let held = bridge.get("turn_id").and_then(Value::as_str);
+    let names_held =
+        held.is_some() && object.get(&rule.request_field).and_then(Value::as_str) == held;
+    if !names_held {
+        return not_current("the request does not name the turn the bridge holds");
+    }
+    let Some(sent) = rule
+        .send
+        .strip_prefix("/bridge")
+        .and_then(|pointer| bridge.pointer(pointer))
+        .filter(|value| value.is_string())
+        .cloned()
+    else {
+        return not_current("the worker has not reported its own id for the current turn");
+    };
+    object.insert(rule.request_field.clone(), sent);
+    Ok(())
 }
 
 /// The pushed event for one durable notification. Only a result-marked
@@ -4147,7 +5021,11 @@ fn prune_expired_server_requests(
     Ok(())
 }
 
-fn approval_expired_event(rule: &ServerRequestRule, context: &Value) -> Result<Value> {
+fn approval_expired_event(
+    rule: &ServerRequestRule,
+    context: &Value,
+    expire: &FixedApprovalReply,
+) -> Result<Value> {
     let message = context
         .get("message")
         .ok_or_else(|| anyhow!("approval expiry context has no pending message"))?;
@@ -4173,7 +5051,10 @@ fn approval_expired_event(rule: &ServerRequestRule, context: &Value) -> Result<V
             "operation_class":rule.operation_class,
             "upstream_session_id":upstream_session_id,
             "operation_id":operation_id,
-            "request_digest":request_digest
+            "request_digest":request_digest,
+            "reply_digest":expire.reply_digest,
+            "worker_option_label":expire.worker_option_label,
+            "worker_option_scope":expire.worker_option_scope.as_str()
         }
     }))
 }
@@ -5966,7 +6847,7 @@ mod tests {
                 "session_binding":null
             }],
             "notifications":[],
-            "ignored_notifications":{},
+            "ignored_notifications":[],
             "server_requests":[{
                 "method":"approval/request",
                 "schema":"approval.json",
@@ -5976,9 +6857,21 @@ mod tests {
                     "operation_pointer":"/message/params/operation"
                 },
                 "responses":{
-                    "accept":{"op":"literal","value":{"decision":"accept"}},
-                    "decline":{"op":"literal","value":{"decision":"decline"}},
-                    "expire":{"op":"literal","value":{"decision":"decline"}}
+                    "accept":{
+                        "reply":{"op":"literal","value":{"decision":"accept"}},
+                        "worker_option_label":"accept",
+                        "worker_option_scope":"once"
+                    },
+                    "decline":{
+                        "reply":{"op":"literal","value":{"decision":"decline"}},
+                        "worker_option_label":"decline",
+                        "worker_option_scope":"once"
+                    },
+                    "expire":{
+                        "reply":{"op":"literal","value":{"decision":"decline"}},
+                        "worker_option_label":"decline",
+                        "worker_option_scope":"once"
+                    }
                 },
                 "deny_only":false,
                 "permission_delta_fields":[],
@@ -5987,6 +6880,54 @@ mod tests {
             }]
         }))
         .unwrap()
+    }
+
+    /// The gating fixture's fixed replies. Its templates are literals, so they
+    /// evaluate the same against any request.
+    fn gating_fixed_replies() -> FixedApprovalReplies {
+        let rule = gating_approval_profile().server_requests.remove(0);
+        FixedApprovalReplies::at_arrival(&rule, &json!({"message":{}})).unwrap()
+    }
+
+    /// The claim a correct decision makes for the gating fixture. Any decision
+    /// other than `decline` names the accept entry.
+    fn gating_claim(decision: &str) -> ApprovalReplyClaim {
+        let replies = gating_fixed_replies();
+        let chosen = if decision == "decline" {
+            &replies.decline
+        } else {
+            &replies.accept
+        };
+        ApprovalReplyClaim {
+            option_set_digest: replies.option_set_digest.clone(),
+            reply_digest: chosen.reply_digest.clone(),
+            worker_option_label: chosen.worker_option_label.clone(),
+            worker_option_scope: chosen.worker_option_scope,
+        }
+    }
+
+    /// An approval control for the gating fixture's one request.
+    fn gating_control(
+        decision: &str,
+        reservation_token: &str,
+        claim: &ApprovalReplyClaim,
+    ) -> Value {
+        json!({
+            "kind":"approval_decision",
+            "request_id":"approval-one",
+            "request_digest":ryeos_state::objects::canonical_value_digest(&json!({
+                "id":"approval-one",
+                "method":"approval/request",
+                "params":{"session":"session-one","operation":"operation-one","command":"true"}
+            }))
+            .unwrap(),
+            "decision":decision,
+            "reservation_token":reservation_token,
+            "option_set_digest":claim.option_set_digest,
+            "reply_digest":claim.reply_digest,
+            "worker_option_label":claim.worker_option_label,
+            "worker_option_scope":claim.worker_option_scope.as_str(),
+        })
     }
 
     #[test]
@@ -6029,8 +6970,11 @@ mod tests {
                 "method":"operation/started","schema":"progress.json","event_type":"operation.started","durable":true,
                 "upstream_session_pointer":"/message/params/session",
                 "payload":{"op":"literal","value":{}},"ceremony_clear":false,
-                "observations":[{"when":[],"value":{"op":"literal","value":{
-                    "kind":"state","expected":"idle","next":"turn_running","turn_id":"turn-one"
+                "observations":[{"when":[],"value":{"op":"object","fields":{
+                    "kind":{"op":"literal","value":"state"},
+                    "expected":{"op":"literal","value":"idle"},
+                    "next":{"op":"literal","value":"turn_running"},
+                    "turn_id":{"op":"pointer","pointer":"/bridge/turn_id"}
                 }}}]
             })).unwrap());
         }
@@ -6058,6 +7002,9 @@ mod tests {
             );
             assert!(progress_results.try_recv().is_err());
             assert!(workload.early_command_observations.is_empty());
+            // The lifecycle start names the turn the bridge minted when it
+            // admitted the turn-starting request.
+            workload.held_turn.hold(RunningTurn::mint());
             let key = canonical_id(&json!(1)).unwrap();
             workload.outstanding.insert(key.clone());
             workload
@@ -6217,23 +7164,33 @@ mod tests {
         root: &tempfile::TempDir,
         decisions: &[&str],
     ) -> (Value, Vec<WorkloadCommandResult>, StructuredWorkload) {
+        let controls = decisions
+            .iter()
+            .enumerate()
+            .map(|(index, decision)| {
+                gating_control(
+                    decision,
+                    &format!("reservation-{index}"),
+                    &gating_claim(decision),
+                )
+            })
+            .collect::<Vec<_>>();
+        run_gating_approval_controls(root, controls)
+    }
+
+    /// Runs the gating-approval fixture and, once its approval is surfaced,
+    /// sends the given approval control bodies in order.
+    fn run_gating_approval_controls(
+        root: &tempfile::TempDir,
+        bodies: Vec<Value>,
+    ) -> (Value, Vec<WorkloadCommandResult>, StructuredWorkload) {
         let workload_home = root.path().join("home");
         std::fs::create_dir(&workload_home).unwrap();
-        let request_digest = ryeos_state::objects::canonical_value_digest(&json!({
-            "id":"approval-one",
-            "method":"approval/request",
-            "params":{"session":"session-one","operation":"operation-one","command":"true"}
-        }))
-        .unwrap();
         let events = Arc::new(Mutex::new(EventQueue::default()));
         let (control_sender, controls) = sync_channel(1);
-        let (result_sender, results) = sync_channel(decisions.len());
+        let (result_sender, results) = sync_channel(bodies.len());
         let observed_events = Arc::clone(&events);
-        let decisions = decisions
-            .iter()
-            .map(|decision| (*decision).to_owned())
-            .collect::<Vec<_>>();
-        let control_count = decisions.len();
+        let control_count = bodies.len();
         let controller = std::thread::spawn(move || {
             let deadline = MonotonicDeadline::after(Duration::from_secs(2));
             while !observed_events
@@ -6246,17 +7203,11 @@ mod tests {
                 assert!(!deadline.has_elapsed(), "approval event was not surfaced");
                 lillux::time::sleep(Duration::from_millis(1));
             }
-            for (index, decision) in decisions.into_iter().enumerate() {
+            for (index, body) in bodies.into_iter().enumerate() {
                 control_sender
                     .send(PendingControl {
                         request_id: format!("control-{index}"),
-                        body: json!({
-                            "kind":"approval_decision",
-                            "request_id":"approval-one",
-                            "request_digest":request_digest,
-                            "decision":decision,
-                            "reservation_token":format!("reservation-{index}")
-                        }),
+                        body,
                     })
                     .unwrap();
             }
@@ -6322,6 +7273,7 @@ mod tests {
                     .as_object()
                     .unwrap(),
                 &"d".repeat(64),
+                &gating_claim("cancel"),
             )
             .unwrap_err();
         assert!(matches!(
@@ -6366,6 +7318,436 @@ mod tests {
             };
             assert_eq!(resolved, json!({"resolved":true}), "decision {decision}");
         }
+    }
+
+    #[test]
+    fn approval_replies_are_fixed_and_digested_at_arrival() {
+        let root = tempfile::tempdir().unwrap();
+        let (_, outcomes, workload) = run_gating_approval_decisions(&root, &["accept"]);
+        let [(_, outcome)] = <[_; 1]>::try_from(outcomes).unwrap();
+        outcome.unwrap();
+        let requested = workload
+            .events
+            .lock()
+            .unwrap()
+            .events
+            .iter()
+            .find(|event| event["event_type"] == "approval.requested")
+            .cloned()
+            .expect("the approval request was surfaced");
+        let payload = &requested["payload"];
+        let digest = |value: Value| ryeos_state::objects::canonical_value_digest(&value).unwrap();
+        let replies = json!({
+            "accept":{
+                "reply_digest":digest(json!({"decision":"accept"})),
+                "worker_option_label":"accept",
+                "worker_option_scope":"once",
+            },
+            "decline":{
+                "reply_digest":digest(json!({"decision":"decline"})),
+                "worker_option_label":"decline",
+                "worker_option_scope":"once",
+            },
+            "expire":{
+                "reply_digest":digest(json!({"decision":"decline"})),
+                "worker_option_label":"decline",
+                "worker_option_scope":"once",
+            },
+        });
+        assert_eq!(payload["replies"], replies);
+        assert_eq!(payload["option_set_digest"], digest(replies.clone()));
+        assert_eq!(
+            payload["option_set_digest"],
+            gating_fixed_replies().option_set_digest
+        );
+        // Only digests and labels leave the bridge, never a reply value.
+        assert!(payload["replies"]["accept"].get("reply").is_none());
+    }
+
+    #[test]
+    fn a_reply_that_differs_from_its_recorded_digest_is_refused_and_not_sent() {
+        let root = tempfile::tempdir().unwrap();
+        let accept = gating_claim("accept");
+        let decline = gating_claim("decline");
+        let wrong_reply = ApprovalReplyClaim {
+            reply_digest: decline.reply_digest.clone(),
+            ..accept.clone()
+        };
+        let wrong_option_set = ApprovalReplyClaim {
+            option_set_digest: "e".repeat(64),
+            ..accept.clone()
+        };
+        let wrong_label = ApprovalReplyClaim {
+            worker_option_label: "acceptForSession".to_owned(),
+            ..accept.clone()
+        };
+        let wrong_scope = ApprovalReplyClaim {
+            worker_option_scope: WorkerOptionScope::Turn,
+            ..accept.clone()
+        };
+        let (result, outcomes, mut workload) = run_gating_approval_controls(
+            &root,
+            vec![
+                gating_control("accept", "reservation-0", &wrong_reply),
+                gating_control("accept", "reservation-1", &wrong_option_set),
+                gating_control("accept", "reservation-2", &wrong_label),
+                gating_control("accept", "reservation-3", &wrong_scope),
+                gating_control("accept", "reservation-4", &accept),
+            ],
+        );
+        assert_eq!(result["response"]["result"], json!({"ok":true}));
+        let [refused @ .., (accepted_id, accepted)] = <[_; 5]>::try_from(outcomes).unwrap();
+        for (_, refusal) in refused {
+            assert_eq!(
+                refusal.unwrap_err(),
+                "approval decision does not name the reply recorded when the request arrived"
+            );
+        }
+        // Nothing was sent and the request stayed pending: the one correct
+        // decision still found it and was the only reply delivered.
+        assert_eq!(accepted_id, "control-4");
+        let WorkloadCommandOutput::Final(accepted) = accepted.unwrap() else {
+            panic!("expected final control result")
+        };
+        assert_eq!(accepted, json!({"resolved":true}));
+
+        // A reply whose template no longer yields the recorded digest is
+        // refused, typed, even when the decision names the recorded digest.
+        let key = canonical_id(&json!("approval-drifted")).unwrap();
+        let message = json!({
+            "id":"approval-drifted",
+            "method":"approval/request",
+            "params":{"session":"session-one","operation":"operation-one","command":"true"}
+        });
+        let request_digest = ryeos_state::objects::canonical_value_digest(&message).unwrap();
+        let mut drifted = gating_fixed_replies();
+        drifted.accept.reply = json!({"decision":"acceptForSession"});
+        drifted.accept.reply_digest =
+            ryeos_state::objects::canonical_value_digest(&drifted.accept.reply).unwrap();
+        let claim = ApprovalReplyClaim {
+            option_set_digest: drifted.option_set_digest.clone(),
+            reply_digest: drifted.accept.reply_digest.clone(),
+            worker_option_label: drifted.accept.worker_option_label.clone(),
+            worker_option_scope: drifted.accept.worker_option_scope,
+        };
+        workload.server_requests.insert(
+            key.clone(),
+            PendingServerRequest {
+                message,
+                bridge: idle_bridge_root(),
+                request_digest: request_digest.clone(),
+                replies: drifted,
+                expires_at: MonotonicDeadline::after(APPROVAL_TTL),
+            },
+        );
+        let refusal = workload
+            .handle_approval(
+                json!({"operation":"approval","requestId":"approval-drifted","decision":"accept"})
+                    .as_object()
+                    .unwrap(),
+                &request_digest,
+                &claim,
+            )
+            .unwrap_err();
+        assert!(matches!(
+            refusal.downcast_ref::<RefusalClass>(),
+            Some(RefusalClass::ApprovalReplyDigestMismatch)
+        ));
+        assert_eq!(
+            RefusalClass::ApprovalReplyDigestMismatch.code(),
+            "approval_reply_digest_mismatch"
+        );
+        assert!(workload.server_requests.contains_key(&key));
+    }
+
+    #[test]
+    fn a_reply_template_that_fails_at_arrival_refuses_the_request() {
+        let root = tempfile::tempdir().unwrap();
+        let mut profile = gating_approval_profile();
+        profile.workload_args = vec![
+            "-c".to_owned(),
+            "printf '%s\\n' '{\"ready\":true}'; IFS= read -r value".to_owned(),
+        ];
+        profile.server_requests[0].responses.accept.reply = ValueTemplate::Pointer {
+            pointer: "/message/params/absent".to_owned(),
+            optional: false,
+            max_string_bytes: default_template_string_limit(),
+        };
+        let (_, controls) = sync_channel(1);
+        let (results, _) = sync_channel(1);
+        let events = Arc::new(Mutex::new(EventQueue::default()));
+        let mut lifecycle = BridgeLifecycle::default();
+        let mut workload = StructuredWorkload::start(
+            &mut lifecycle,
+            "/bin/sh",
+            root.path().to_str().unwrap(),
+            root.path().to_str().unwrap(),
+            profile,
+            "session".to_owned(),
+            HashSet::new(),
+            gating_approval_schemas(),
+            Arc::clone(&events),
+            controls,
+            results,
+            "/bin/sh",
+            None,
+            &BTreeMap::new(),
+            Vec::new(),
+        )
+        .unwrap();
+        workload.bound_session_id = Some("session-one".to_owned());
+        let error = workload
+            .route(json!({
+                "id":"approval-one",
+                "method":"approval/request",
+                "params":{"session":"session-one","operation":"operation-one","command":"true"}
+            }))
+            .unwrap_err();
+        assert!(matches!(
+            error.downcast_ref::<RefusalClass>(),
+            Some(RefusalClass::ApprovalReplyUnevaluableAtArrival)
+        ));
+        assert!(workload.server_requests.is_empty());
+        let (batch, _, _) = events
+            .lock()
+            .unwrap()
+            .take_batch(128, 1, None)
+            .unwrap()
+            .expect("refusal must be queued for the daemon");
+        let events = batch["events"].as_array().unwrap();
+        assert!(
+            events
+                .iter()
+                .all(|event| event["event_type"] != "approval.requested")
+        );
+        let refused = events
+            .iter()
+            .find(|event| event["event_type"] == "bridge.refused")
+            .expect("the refusal is reported");
+        assert_eq!(
+            refused["payload"]["class"],
+            "approval_reply_unevaluable_at_arrival"
+        );
+        assert!(
+            lifecycle
+                .shutdown_until(MonotonicDeadline::after(BRIDGE_EXIT_GRACE))
+                .settled()
+        );
+    }
+
+    #[test]
+    fn a_profile_response_with_a_non_once_scope_is_refused() {
+        // The gating rule is not deny-only and declares no grant pointers, so
+        // it may not declare an option that reaches the turn.
+        let mut turn = gating_approval_profile();
+        turn.server_requests[0]
+            .responses
+            .decline
+            .worker_option_scope = WorkerOptionScope::Turn;
+        let refusal = validate_structured_session_profile(&turn).unwrap_err();
+        assert!(refusal.to_string().contains("deny-only"), "{refusal:#}");
+
+        validate_structured_session_profile(&gating_approval_profile()).unwrap();
+        for label in [
+            String::new(),
+            "x".repeat(MAX_WORKER_OPTION_LABEL_BYTES + 1),
+            "accept\nnow".to_owned(),
+        ] {
+            let mut profile = gating_approval_profile();
+            profile.server_requests[0]
+                .responses
+                .expire
+                .worker_option_label = label.clone();
+            assert!(
+                validate_structured_session_profile(&profile).is_err(),
+                "label {label:?} was admitted"
+            );
+        }
+    }
+
+    #[test]
+    fn session_or_always_scope_is_refused() {
+        let response = |scope: &str| {
+            json!({
+                "reply":{"op":"literal","value":{"decision":"accept"}},
+                "worker_option_label":"accept",
+                "worker_option_scope":scope,
+            })
+        };
+        for (scope, admitted) in [
+            ("once", WorkerOptionScope::Once),
+            ("turn", WorkerOptionScope::Turn),
+        ] {
+            assert_eq!(
+                serde_json::from_value::<ApprovalResponse>(response(scope))
+                    .unwrap()
+                    .worker_option_scope,
+                admitted
+            );
+        }
+        for scope in [
+            "always",
+            "session",
+            "for_session",
+            "acceptForSession",
+            "Once",
+            "",
+        ] {
+            assert!(
+                serde_json::from_value::<ApprovalResponse>(response(scope)).is_err(),
+                "scope {scope:?} was admitted"
+            );
+        }
+        let mut missing = response("once");
+        missing
+            .as_object_mut()
+            .unwrap()
+            .remove("worker_option_scope");
+        assert!(serde_json::from_value::<ApprovalResponse>(missing).is_err());
+    }
+
+    /// A rule shaped like a worker's permission request whose three replies
+    /// are one literal granting nothing, every option reaching the turn.
+    fn turn_scope_rule() -> ServerRequestRule {
+        let mut rule = gating_approval_profile().server_requests.remove(0);
+        rule.deny_only = true;
+        rule.grant_pointers = vec!["/permissions".to_owned()];
+        let reply = json!({
+            "permissions":{"fileSystem":null,"network":null,"paths":[],"note":""},
+            "scope":"turn",
+        });
+        for response in [
+            &mut rule.responses.accept,
+            &mut rule.responses.decline,
+            &mut rule.responses.expire,
+        ] {
+            response.reply = ValueTemplate::Literal {
+                value: reply.clone(),
+            };
+            response.worker_option_label = "turn".to_owned();
+            response.worker_option_scope = WorkerOptionScope::Turn;
+        }
+        rule
+    }
+
+    #[test]
+    fn turn_scope_is_admitted_only_where_no_reply_can_grant() {
+        validate_turn_scope(&turn_scope_rule()).unwrap();
+        let mut profile = gating_approval_profile();
+        profile.server_requests = vec![turn_scope_rule()];
+        validate_structured_session_profile(&profile).unwrap();
+
+        // A grant pointer absent from every reply grants nothing either.
+        let mut absent = turn_scope_rule();
+        absent.grant_pointers.push("/grant".to_owned());
+        validate_turn_scope(&absent).unwrap();
+
+        let mut not_deny_only = turn_scope_rule();
+        not_deny_only.deny_only = false;
+        let mut no_pointers = turn_scope_rule();
+        no_pointers.grant_pointers.clear();
+        let mut not_literal = turn_scope_rule();
+        not_literal.responses.expire.reply = ValueTemplate::Pointer {
+            pointer: "/message/params".to_owned(),
+            optional: false,
+            max_string_bytes: default_template_string_limit(),
+        };
+        let mut grants = turn_scope_rule();
+        grants.responses.accept.reply = ValueTemplate::Literal {
+            value: json!({"permissions":{"fileSystem":{"write":["/"]},"network":null}}),
+        };
+        let mut grants_true = turn_scope_rule();
+        grants_true.responses.decline.reply = ValueTemplate::Literal {
+            value: json!({"permissions":{"network":{"enabled":true}}}),
+        };
+        let mut relative_pointer = turn_scope_rule();
+        relative_pointer.grant_pointers = vec!["permissions".to_owned()];
+        for (case, rule) in [
+            ("not deny-only", not_deny_only),
+            ("no grant pointers", no_pointers),
+            ("non-literal reply", not_literal),
+            ("a reply that grants", grants),
+            ("a reply that grants a flag", grants_true),
+            ("a pointer that is not a JSON pointer", relative_pointer),
+        ] {
+            assert!(validate_turn_scope(&rule).is_err(), "{case} was admitted");
+            let mut profile = gating_approval_profile();
+            profile.server_requests = vec![rule];
+            assert!(
+                validate_structured_session_profile(&profile).is_err(),
+                "{case} was admitted by the profile loader"
+            );
+        }
+
+        // A rule whose options all answer once needs none of this.
+        let mut once = turn_scope_rule();
+        for response in [
+            &mut once.responses.accept,
+            &mut once.responses.decline,
+            &mut once.responses.expire,
+        ] {
+            response.worker_option_scope = WorkerOptionScope::Once;
+        }
+        once.deny_only = false;
+        once.grant_pointers.clear();
+        validate_turn_scope(&once).unwrap();
+    }
+
+    #[test]
+    fn every_shipped_approval_response_names_a_worker_label_and_an_admitted_scope() {
+        let bundles = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../bundles");
+        let mut checked = 0usize;
+        for bundle in std::fs::read_dir(&bundles).unwrap() {
+            let workers = bundle.unwrap().path().join(".ryeos/workers");
+            let Ok(workers) = std::fs::read_dir(&workers) else {
+                continue;
+            };
+            for worker in workers {
+                let hosted = worker.unwrap().path().join("lib/hosted");
+                let Ok(profiles) = std::fs::read_dir(&hosted) else {
+                    continue;
+                };
+                for profile in profiles {
+                    let path = profile.unwrap().path();
+                    if !path
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .is_some_and(|name| name.ends_with(".profile.json"))
+                    {
+                        continue;
+                    }
+                    let document: Value =
+                        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+                    for request in document["server_requests"].as_array().unwrap() {
+                        let rule: ServerRequestRule = serde_json::from_value(request.clone())
+                            .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+                        // Scope is `once` or `turn` by type; `turn` only where
+                        // no reply of the rule can grant anything.
+                        validate_turn_scope(&rule)
+                            .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+                        let responses = &rule.responses;
+                        for response in [&responses.accept, &responses.decline, &responses.expire] {
+                            validate_worker_option_label(&response.worker_option_label)
+                                .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+                            assert!(
+                                matches!(
+                                    response.worker_option_scope,
+                                    WorkerOptionScope::Once | WorkerOptionScope::Turn
+                                ),
+                                "{}",
+                                path.display()
+                            );
+                            checked += 1;
+                        }
+                    }
+                }
+            }
+        }
+        // The shipped Codex and OpenCode profiles carry approval rules.
+        assert!(
+            checked >= 3 * 10,
+            "only {checked} shipped responses checked"
+        );
     }
 
     #[test]
@@ -6419,17 +7801,11 @@ mod tests {
                     control_sender
                         .send(PendingControl {
                             request_id: "control-one".to_owned(),
-                            body: json!({
-                                "kind":"approval_decision",
-                                "request_id":"approval-one",
-                                "request_digest":ryeos_state::objects::canonical_value_digest(&json!({
-                                    "id":"approval-one",
-                                    "method":"approval/request",
-                                    "params":{"session":"session-one","operation":"operation-one","command":"true"}
-                                })).unwrap(),
-                                "decision":"accept",
-                                "reservation_token":"reservation-one"
-                            }),
+                            body: gating_control(
+                                "accept",
+                                "reservation-one",
+                                &gating_claim("accept"),
+                            ),
                         })
                         .unwrap();
                     return;
@@ -6515,7 +7891,11 @@ mod tests {
             })
         };
         let expired = workload
-            .handle_approval(late_decision(0).as_object().unwrap(), &expired_digest)
+            .handle_approval(
+                late_decision(0).as_object().unwrap(),
+                &expired_digest,
+                &gating_claim("decline"),
+            )
             .unwrap();
         assert_eq!(
             expired,
@@ -6537,7 +7917,11 @@ mod tests {
             .unwrap();
         assert_eq!(
             workload
-                .handle_approval(late_decision(0).as_object().unwrap(), &expired_digest)
+                .handle_approval(
+                    late_decision(0).as_object().unwrap(),
+                    &expired_digest,
+                    &gating_claim("decline"),
+                )
                 .unwrap(),
             json!({
                 "resolved":false,
@@ -6549,7 +7933,11 @@ mod tests {
         assert_eq!(workload.expired_server_requests.len(), 100);
         assert_eq!(
             workload
-                .handle_approval(late_decision(100).as_object().unwrap(), &expired_digest)
+                .handle_approval(
+                    late_decision(100).as_object().unwrap(),
+                    &expired_digest,
+                    &gating_claim("decline"),
+                )
                 .unwrap()["outcome"],
             "expired"
         );
@@ -6562,7 +7950,11 @@ mod tests {
             .unwrap();
         assert_eq!(
             workload
-                .handle_approval(late_decision(199).as_object().unwrap(), &expired_digest)
+                .handle_approval(
+                    late_decision(199).as_object().unwrap(),
+                    &expired_digest,
+                    &gating_claim("decline"),
+                )
                 .unwrap()["outcome"],
             "absent"
         );
@@ -6579,7 +7971,9 @@ mod tests {
                     "method":"approval/request",
                     "params":{"session":"session-one","operation":"operation-new","command":"false"}
                 }),
+                bridge: idle_bridge_root(),
                 request_digest: new_digest,
+                replies: gating_fixed_replies(),
                 expires_at: MonotonicDeadline::after(APPROVAL_TTL),
             },
         );
@@ -6590,7 +7984,11 @@ mod tests {
         });
         assert!(
             workload
-                .handle_approval(late_old_decision.as_object().unwrap(), &old_digest)
+                .handle_approval(
+                    late_old_decision.as_object().unwrap(),
+                    &old_digest,
+                    &gating_claim("decline"),
+                )
                 .is_err()
         );
         assert!(workload.server_requests.contains_key(&reused_key));
@@ -6694,7 +8092,7 @@ server.serve_forever()
             "initialization":[],
             "recovery":null,
             "route_sets":{"session":["session.read","session.start"]},
-            "ignored_notifications":{},
+            "ignored_notifications":[],
             "server_requests":[]
         });
         profile["routes"] = json!([{
@@ -7056,6 +8454,19 @@ server.serve_forever()
         );
     }
 
+    fn null_approval_responses() -> ApprovalResponses {
+        let response = |label: &str| ApprovalResponse {
+            reply: ValueTemplate::Literal { value: Value::Null },
+            worker_option_label: label.to_owned(),
+            worker_option_scope: WorkerOptionScope::Once,
+        };
+        ApprovalResponses {
+            accept: response("accept"),
+            decline: response("decline"),
+            expire: response("decline"),
+        }
+    }
+
     #[test]
     fn approval_without_reviewable_command_is_deny_only() {
         let rule = ServerRequestRule {
@@ -7066,14 +8477,11 @@ server.serve_forever()
                 upstream_session_pointer: "/message/session".to_owned(),
                 operation_pointer: "/message/operation".to_owned(),
             },
-            responses: ApprovalResponses {
-                accept: ValueTemplate::Literal { value: Value::Null },
-                decline: ValueTemplate::Literal { value: Value::Null },
-                expire: ValueTemplate::Literal { value: Value::Null },
-            },
+            responses: null_approval_responses(),
             deny_only: false,
             permission_delta_fields: Vec::new(),
             reply_http_path: None,
+            grant_pointers: Vec::new(),
             required_review_fields: vec!["/message/params/command".to_owned()],
             display: ValueTemplate::Literal { value: Value::Null },
         };
@@ -7100,14 +8508,11 @@ server.serve_forever()
                 upstream_session_pointer: "/message/params/session".to_owned(),
                 operation_pointer: "/message/params/operation".to_owned(),
             },
-            responses: ApprovalResponses {
-                accept: ValueTemplate::Literal { value: Value::Null },
-                decline: ValueTemplate::Literal { value: Value::Null },
-                expire: ValueTemplate::Literal { value: Value::Null },
-            },
+            responses: null_approval_responses(),
             deny_only: false,
             permission_delta_fields: Vec::new(),
             reply_http_path: None,
+            grant_pointers: Vec::new(),
             required_review_fields: Vec::new(),
             display: ValueTemplate::Literal { value: Value::Null },
         };
@@ -7116,7 +8521,9 @@ server.serve_forever()
             "method":"approval/request",
             "params":{"session":"session-one","operation":"operation-one"}
         });
-        let event = approval_expired_event(&rule, &json!({"message":message.clone()})).unwrap();
+        let context = json!({"message":message.clone()});
+        let replies = FixedApprovalReplies::at_arrival(&rule, &context).unwrap();
+        let event = approval_expired_event(&rule, &context, &replies.expire).unwrap();
         assert_eq!(event["event_type"], "approval.expired");
         assert_eq!(event["payload"]["request_id"], "approval-one");
         assert_eq!(event["payload"]["upstream_session_id"], "session-one");
@@ -7125,6 +8532,12 @@ server.serve_forever()
             event["payload"]["request_digest"],
             ryeos_state::objects::canonical_value_digest(&message).unwrap()
         );
+        assert_eq!(
+            event["payload"]["reply_digest"],
+            ryeos_state::objects::canonical_value_digest(&Value::Null).unwrap()
+        );
+        assert_eq!(event["payload"]["worker_option_label"], "decline");
+        assert_eq!(event["payload"]["worker_option_scope"], "once");
     }
 
     #[test]
@@ -8207,5 +9620,857 @@ server.serve_forever()
         // so the absence above is the close-on-exec protection and not a
         // property of the probe.
         assert!(probe(true, vec![sealed.clone()]));
+    }
+
+    fn bridge_turn_id() -> Value {
+        json!({
+            "op":"pointer",
+            "pointer":ryeos_engine::structured_session_profile::BRIDGE_TURN_ID_POINTER,
+            "max_string_bytes":256
+        })
+    }
+
+    fn turn_start_edge() -> Value {
+        json!({"when":[],"value":{"op":"object","fields":{
+            "kind":{"op":"literal","value":"state"},
+            "expected":{"op":"literal","value":"idle"},
+            "next":{"op":"literal","value":"turn_running"},
+            "turn_id":bridge_turn_id()
+        }}})
+    }
+
+    fn turn_end_edge() -> Value {
+        json!({"when":[],"value":{"op":"object","fields":{
+            "kind":{"op":"literal","value":"state"},
+            "expected":{"op":"literal","value":"turn_running"},
+            "next":{"op":"literal","value":"idle"},
+            "completed_turn_id":bridge_turn_id()
+        }}})
+    }
+
+    fn turn_notification(method: &str, upstream: &str, observations: Value) -> Value {
+        json!({
+            "method":method,
+            "schema":"any.json",
+            "event_type":method.replace('/', "."),
+            "durable":true,
+            "payload":{"op":"object","fields":{
+                "turn_id":bridge_turn_id(),
+                "upstream_turn_id":{"op":"pointer","pointer":upstream,"max_string_bytes":256}
+            }},
+            "observations":observations,
+            "ceremony_clear":false
+        })
+    }
+
+    fn update_notification(kind: Value, event_type: &str) -> Value {
+        json!({
+            "method":"session/update",
+            "when":[{"pointer":"/message/params/update/kind","equals":kind}],
+            "schema":"any.json",
+            "event_type":event_type,
+            "durable":true,
+            "payload":{"op":"object","fields":{
+                "kind":{"op":"pointer","pointer":"/message/params/update/kind"}
+            }},
+            "observations":[],
+            "ceremony_clear":false
+        })
+    }
+
+    /// A stdio profile with one turn-starting route, the recovery pair, and
+    /// turn-scoped notifications whose worker reports its own turn id the way
+    /// Codex does. `session/update` has two rules told apart by the update's
+    /// kind, and `session/noise` is ignored.
+    fn turn_profile_value(script: &str) -> Value {
+        let route = |id: &str, method: &str| {
+            json!({
+                "id":id,
+                "method":method,
+                "effect_class":"session_mutation",
+                "request_schema":"any.json",
+                "response_schema":"any.json",
+                "fixed_params":{},
+                "workspace_fields":[],
+                "forbidden_non_null_fields":[],
+                "forbidden_fields":[],
+                "response_predicates":[],
+                "observations":[],
+                "result_retention":"ephemeral",
+                "ceremony":null,
+                "session_binding":null
+            })
+        };
+        let mut turn_start = route("turn.start", "turn/start");
+        turn_start["turn_start"] = json!(true);
+        turn_start["observations"] = json!([turn_start_edge()]);
+        let mut interrupt = route("turn.interrupt", "turn/interrupt");
+        interrupt["current_turn"] =
+            json!({"request_field":"turnId","send":"/bridge/upstream_turn_id"});
+        let mut resume = route("session.resume", "thread/resume");
+        resume["audience"] = json!("runtime");
+        resume["session_binding"] = json!({
+            "action":"bind_expected","request_field":"threadId","response_pointer":"/result/thread/id"
+        });
+        let mut read = route("session.read", "thread/read");
+        read["audience"] = json!("runtime");
+        read["effect_class"] = json!("pure_read");
+        read["session_binding"] =
+            json!({"action":"require","request_field":"threadId","response_pointer":null});
+        let mut completed = turn_notification(
+            "turn/completed",
+            "/message/params/turn/id",
+            json!([turn_end_edge()]),
+        );
+        completed["result"] = json!(true);
+        json!({
+            "schema_version":ryeos_engine::structured_session_profile::STRUCTURED_SESSION_PROFILE_SCHEMA_VERSION,
+            "transport":"stdio_jsonrpc",
+            "http_sse":null,
+            "configuration_authority":"immutable_argv",
+            "workload_realization_id":"test-realization",
+            "workload_executable":"sh",
+            "workload_args":["-c",script],
+            "workload_home_env":"TEST_WORKLOAD_HOME",
+            "required_process_environment":[],
+            "workload_client":null,
+            "baseline_config":"baseline.conf",
+            "baseline_destination":"config.toml",
+            "auxiliary_configs":[],
+            "runtime_configs":[],
+            "configuration_absence":{"absolute_paths":[],"startup_ancestor_paths":[],"route_ancestor_paths":[]},
+            "external_candidate":null,
+            "portable_state":null,
+            "credential_subject":null,
+            "initialization":[],
+            "recovery":{
+                "resume_route":"session.resume",
+                "inspect_route":"session.read",
+                "route_sets":["session"]
+            },
+            "route_sets":{"session":["session.read","session.resume","turn.interrupt","turn.start"]},
+            "routes":[turn_start,interrupt,resume,read],
+            "notifications":[
+                turn_notification("turn/started", "/message/params/turn/id", json!([])),
+                turn_notification("item/delta", "/message/params/turnId", json!([])),
+                completed,
+                update_notification(json!("chunk"), "update.chunk"),
+                update_notification(json!("plan"), "update.plan")
+            ],
+            "ignored_notifications":[
+                {"method":"session/noise","schema":"any.json"},
+                {
+                    "method":"session/update",
+                    "schema":"any.json",
+                    "when":[{"pointer":"/message/params/update/kind","equals":"heartbeat"}]
+                }
+            ],
+            "server_requests":[]
+        })
+    }
+
+    fn turn_profile(script: &str) -> StructuredSessionProfile {
+        let profile: StructuredSessionProfile =
+            serde_json::from_value(turn_profile_value(script)).unwrap();
+        validate_structured_session_profile(&profile).unwrap();
+        profile
+    }
+
+    /// A started bridge over a stand-in worker, with the channels it needs
+    /// kept open for the test's lifetime.
+    struct TurnFixture {
+        root: tempfile::TempDir,
+        lifecycle: BridgeLifecycle,
+        workload: StructuredWorkload,
+        events: Arc<Mutex<EventQueue>>,
+        _controls: SyncSender<PendingControl>,
+        _results: Receiver<WorkloadCommandResult>,
+    }
+
+    impl TurnFixture {
+        fn start(profile: StructuredSessionProfile, schemas: HashMap<String, Value>) -> Self {
+            let root = tempfile::tempdir().unwrap();
+            let home = root.path().join("home");
+            std::fs::create_dir(&home).unwrap();
+            let events = Arc::new(Mutex::new(EventQueue::default()));
+            let (controls, pending_controls) = sync_channel(1);
+            let (result_sender, results) = sync_channel(4);
+            let mut lifecycle = BridgeLifecycle::default();
+            let workload = StructuredWorkload::start(
+                &mut lifecycle,
+                "/bin/sh",
+                root.path().to_str().unwrap(),
+                home.to_str().unwrap(),
+                profile,
+                "session".to_owned(),
+                HashSet::from([
+                    RouteEffectClass::SessionMutation,
+                    RouteEffectClass::PureRead,
+                ]),
+                schemas,
+                Arc::clone(&events),
+                pending_controls,
+                result_sender,
+                "/bin/sh",
+                None,
+                &BTreeMap::new(),
+                Vec::new(),
+            )
+            .unwrap();
+            Self {
+                root,
+                lifecycle,
+                workload,
+                events,
+                _controls: controls,
+                _results: results,
+            }
+        }
+
+        fn with_script(script: &str) -> Self {
+            Self::start(
+                turn_profile(script),
+                HashMap::from([("any.json".to_owned(), json!({"type":"object"}))]),
+            )
+        }
+
+        fn start_turn(&mut self) -> Result<Value> {
+            let workspace = self.root.path().to_str().unwrap().to_owned();
+            self.workload
+                .handle(json!({"route_id":"turn.start","payload":{}}), &workspace)
+        }
+
+        fn events(&self) -> Vec<Value> {
+            self.events.lock().unwrap().events.iter().cloned().collect()
+        }
+
+        fn events_of(&self, event_type: &str) -> Vec<Value> {
+            self.events()
+                .into_iter()
+                .filter(|event| event["event_type"] == event_type)
+                .collect()
+        }
+
+        fn held_turn(&self) -> Option<String> {
+            self.workload.held_turn.current().map(|turn| turn.turn_id)
+        }
+
+        fn finish(mut self) {
+            assert!(
+                self.lifecycle
+                    .shutdown_until(MonotonicDeadline::after(BRIDGE_EXIT_GRACE))
+                    .settled()
+            );
+        }
+    }
+
+    fn assert_minted_form(turn_id: &str) {
+        let digits = turn_id.strip_prefix("turn-").expect("minted id prefix");
+        assert_eq!(digits.len(), 32, "{turn_id}");
+        assert!(
+            digits
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)),
+            "{turn_id}"
+        );
+    }
+
+    fn refusal_class(error: &anyhow::Error) -> &'static str {
+        error
+            .downcast_ref::<RefusalClass>()
+            .map(|class| class.code())
+            .unwrap_or("untyped")
+    }
+
+    #[test]
+    fn the_bridge_mints_one_turn_id_per_turn_and_refuses_a_second_turn_start() {
+        let mut fixture = TurnFixture::with_script(
+            r#"IFS= read -r a; printf '%s\n' '{"id":1,"result":{}}'; IFS= read -r b; printf '%s\n' '{"id":2,"result":{}}'; IFS= read -r c"#,
+        );
+        let first = fixture.start_turn().unwrap();
+        let first_id = first["session_observations"][0]["turn_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert_minted_form(&first_id);
+        assert_eq!(fixture.held_turn().as_deref(), Some(first_id.as_str()));
+
+        // A second turn start while the first runs is refused, typed, before
+        // anything reaches the worker, and the held id is not replaced.
+        let refused = fixture.start_turn().unwrap_err();
+        assert_eq!(refusal_class(&refused), "turn_already_running");
+        assert_eq!(fixture.held_turn().as_deref(), Some(first_id.as_str()));
+
+        fixture
+            .workload
+            .route(json!({"method":"turn/completed","params":{"turn":{"id":"wire-one"}}}))
+            .unwrap();
+        let completed = fixture.events_of("turn.completed");
+        assert_eq!(completed.len(), 1);
+        assert_eq!(completed[0]["payload"]["turn_id"], first_id.as_str());
+        assert_eq!(
+            completed[0]["session_observations"][0]["completed_turn_id"],
+            first_id.as_str()
+        );
+        assert!(fixture.held_turn().is_none());
+
+        // The next turn gets its own, different id.
+        let second = fixture.start_turn().unwrap();
+        let second_id = second["session_observations"][0]["turn_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert_minted_form(&second_id);
+        assert_ne!(first_id, second_id);
+        fixture.finish();
+    }
+
+    /// A bridge over the shipped OpenCode notification rules, with a stdio
+    /// turn-starting route that observes nothing, as OpenCode's does: its wire
+    /// has no turn id, and its notifications carry the edges.
+    fn opencode_turn_fixture(script: &str) -> TurnFixture {
+        let shipped: Value = serde_json::from_str(include_str!(
+            "../../../../bundles/opencode/.ryeos/workers/opencode/lib/hosted/structured-session.profile.json"
+        ))
+        .unwrap();
+        let mut profile = turn_profile_value(script);
+        profile["routes"][0]["observations"] = json!([]);
+        let mut schemas = HashMap::from([("any.json".to_owned(), json!({"type":"object"}))]);
+        let mut notifications = Vec::new();
+        for rule in shipped["notifications"].as_array().unwrap() {
+            if matches!(
+                rule["method"].as_str(),
+                Some("session.next.prompted" | "session.idle" | "session.error")
+            ) {
+                schemas.insert(
+                    rule["schema"].as_str().unwrap().to_owned(),
+                    json!({"type":"object"}),
+                );
+                notifications.push(rule.clone());
+            }
+        }
+        assert_eq!(notifications.len(), 3);
+        profile["notifications"] = Value::Array(notifications);
+        profile["ignored_notifications"] = json!([]);
+        let profile: StructuredSessionProfile = serde_json::from_value(profile).unwrap();
+        validate_structured_session_profile(&profile).unwrap();
+        let mut fixture = TurnFixture::start(profile, schemas);
+        fixture.workload.bound_session_id = Some("ses_one".to_owned());
+        fixture
+    }
+
+    #[test]
+    fn an_opencode_turn_carries_the_minted_id_on_both_edges() {
+        let mut fixture = opencode_turn_fixture(
+            r#"IFS= read -r a; printf '%s\n' '{"id":1,"result":{}}'; IFS= read -r b; printf '%s\n' '{"id":2,"result":{}}'; IFS= read -r c"#,
+        );
+        let idle = json!({"method":"session.idle","params":{"sessionID":"ses_one"}});
+        let prompted = json!({
+            "method":"session.next.prompted",
+            "params":{"sessionID":"ses_one","messageID":"m1"}
+        });
+
+        // An idle report before the prompt starts ends the unstarted turn,
+        // typed, with its minted id and no edge the daemon never saw start.
+        fixture.start_turn().unwrap();
+        let abandoned = fixture
+            .held_turn()
+            .expect("the admitted prompt minted a turn");
+        assert_minted_form(&abandoned);
+        fixture.workload.route(idle.clone()).unwrap();
+        assert!(fixture.held_turn().is_none());
+        let failed = fixture.events_of("turn.failed");
+        assert_eq!(failed.len(), 1);
+        assert_eq!(
+            failed[0]["payload"],
+            json!({"turn_id":abandoned,"upstream_turn_id":null,"code":"turn_ended_before_start"})
+        );
+        assert_eq!(failed[0]["session_observations"], json!([]));
+
+        fixture.start_turn().unwrap();
+        let minted = fixture.held_turn().unwrap();
+        assert_ne!(minted, abandoned);
+        fixture.workload.route(prompted.clone()).unwrap();
+        // A repeated prompt report inside the running turn starts nothing.
+        fixture.workload.route(prompted).unwrap();
+        fixture.workload.route(idle.clone()).unwrap();
+        // Idle again, with no turn: no edge and no id.
+        fixture.workload.route(idle).unwrap();
+
+        let started = fixture.events_of("session.next.prompted");
+        assert_eq!(started.len(), 2);
+        assert_eq!(started[0]["payload"]["turn_id"], minted.as_str());
+        assert_eq!(
+            started[0]["session_observations"],
+            json!([{"kind":"state","expected":"idle","next":"turn_running","turn_id":minted}])
+        );
+        assert_eq!(started[1]["session_observations"], json!([]));
+        let idles = fixture.events_of("session.idle");
+        assert_eq!(idles.len(), 3);
+        assert_eq!(idles[0]["payload"]["turn_id"], abandoned.as_str());
+        assert_eq!(idles[0]["session_observations"], json!([]));
+        assert_eq!(idles[1]["payload"]["turn_id"], minted.as_str());
+        assert_eq!(
+            idles[1]["session_observations"],
+            json!([{"kind":"state","expected":"turn_running","next":"idle","completed_turn_id":minted}])
+        );
+        assert_eq!(idles[2]["payload"]["turn_id"], Value::Null);
+        assert_eq!(idles[2]["session_observations"], json!([]));
+        assert_eq!(fixture.events_of("turn.failed").len(), 1);
+        assert!(fixture.held_turn().is_none());
+        fixture.finish();
+    }
+
+    #[test]
+    fn an_opencode_error_before_the_prompt_ends_the_turn_typed() {
+        let mut fixture = opencode_turn_fixture(
+            r#"IFS= read -r a; printf '%s\n' '{"id":1,"result":{}}'; IFS= read -r b"#,
+        );
+        fixture.start_turn().unwrap();
+        let minted = fixture.held_turn().unwrap();
+        let error = json!({"method":"session.error","params":{}});
+        fixture.workload.route(error.clone()).unwrap();
+        let reported = fixture.events_of("session.error");
+        assert_eq!(reported[0]["payload"]["turn_id"], minted.as_str());
+        assert_eq!(reported[0]["session_observations"], json!([]));
+        let failed = fixture.events_of("turn.failed");
+        assert_eq!(failed.len(), 1);
+        assert_eq!(
+            failed[0]["payload"],
+            json!({"turn_id":minted,"upstream_turn_id":null,"code":"turn_ended_before_start"})
+        );
+        assert!(fixture.held_turn().is_none());
+        // With no turn held, a later error ends nothing.
+        fixture.workload.route(error).unwrap();
+        assert_eq!(
+            fixture.events_of("session.error")[1]["payload"]["turn_id"],
+            Value::Null
+        );
+        assert_eq!(fixture.events_of("turn.failed").len(), 1);
+        fixture.finish();
+    }
+
+    #[test]
+    fn codex_records_its_own_turn_id_as_upstream_turn_id_beside_the_minted_one() {
+        let mut fixture = TurnFixture::with_script(
+            r#"IFS= read -r a; printf '%s\n' '{"method":"turn/started","params":{"turn":{"id":"wire-turn-1"}}}' '{"id":1,"result":{"turn":{"id":"wire-turn-1"}}}'; IFS= read -r b"#,
+        );
+        fixture.start_turn().unwrap();
+        let minted = fixture.held_turn().unwrap();
+        let started = fixture.events_of("turn.started");
+        assert_eq!(
+            started[0]["payload"],
+            json!({"turn_id":minted,"upstream_turn_id":"wire-turn-1"})
+        );
+        fixture
+            .workload
+            .route(json!({"method":"item/delta","params":{"turnId":"wire-turn-1"}}))
+            .unwrap();
+        assert_eq!(
+            fixture.events_of("item.delta")[0]["payload"],
+            json!({"turn_id":minted,"upstream_turn_id":"wire-turn-1"})
+        );
+        // The worker's own id must not change within the turn.
+        let refused = fixture
+            .workload
+            .route(json!({"method":"item/delta","params":{"turnId":"wire-turn-2"}}))
+            .unwrap_err();
+        assert_eq!(refusal_class(&refused), "upstream_turn_id_changed");
+        let failed = fixture.events_of("turn.failed");
+        assert_eq!(failed.len(), 1);
+        assert_eq!(
+            failed[0]["payload"],
+            json!({"turn_id":minted,"upstream_turn_id":"wire-turn-1","code":"upstream_turn_id_changed"})
+        );
+        assert!(fixture.held_turn().is_none());
+        fixture.finish();
+    }
+
+    #[test]
+    fn a_notification_rule_is_selected_by_its_discriminator() {
+        let mut fixture = TurnFixture::with_script("IFS= read -r a");
+        for kind in ["chunk", "plan", "chunk"] {
+            fixture
+                .workload
+                .route(json!({"method":"session/update","params":{"update":{"kind":kind}}}))
+                .unwrap();
+        }
+        let selected: Vec<_> = fixture
+            .events()
+            .iter()
+            .map(|event| {
+                (
+                    event["event_type"].as_str().unwrap().to_owned(),
+                    event["payload"]["kind"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            selected,
+            [
+                ("update.chunk".to_owned(), "chunk".to_owned()),
+                ("update.plan".to_owned(), "plan".to_owned()),
+                ("update.chunk".to_owned(), "chunk".to_owned()),
+            ]
+        );
+        // Rules the loader would refuse as overlapping are refused here too:
+        // the selector never picks one of two that both hold.
+        let overlapping: Vec<NotificationRule> = vec![
+            serde_json::from_value(update_notification(json!("chunk"), "first")).unwrap(),
+            serde_json::from_value(update_notification(json!("chunk"), "second")).unwrap(),
+        ];
+        let context = template_context(
+            json!({"method":"session/update","params":{"update":{"kind":"chunk"}}}),
+            idle_bridge_root(),
+        );
+        let error = select_notification(&overlapping, &[], "session/update", &context)
+            .err()
+            .expect("two holding rules are refused");
+        assert_eq!(refusal_class(&error), "ambiguous_notification");
+        fixture.finish();
+    }
+
+    #[test]
+    fn a_profile_with_two_rules_that_can_both_hold_is_refused() {
+        let with = |extra: Vec<Value>| {
+            let mut profile = turn_profile_value("true");
+            profile["notifications"]
+                .as_array_mut()
+                .unwrap()
+                .extend(extra);
+            let profile: StructuredSessionProfile = serde_json::from_value(profile).unwrap();
+            validate_structured_session_profile(&profile).map_err(|error| format!("{error:#}"))
+        };
+        with(Vec::new()).unwrap();
+        // Values compare as canonical JSON: the string "1" and the number 1
+        // are different values, so these two rules cannot both hold.
+        with(vec![
+            update_notification(json!("1"), "update.text_one"),
+            update_notification(json!(1), "update.number_one"),
+        ])
+        .unwrap();
+        // A rule with no discriminator beside other rules for its method.
+        let mut bare = update_notification(json!("chunk"), "update.any");
+        bare.as_object_mut().unwrap().remove("when");
+        assert!(with(vec![bare]).unwrap_err().contains("can both hold"));
+        // The same value again.
+        assert!(
+            with(vec![update_notification(
+                json!("plan"),
+                "update.plan_again"
+            )])
+            .unwrap_err()
+            .contains("can both hold")
+        );
+        // A different pointer shares nothing with the other rules.
+        let mut elsewhere = update_notification(json!("chunk"), "update.elsewhere");
+        elsewhere["when"][0]["pointer"] = json!("/message/params/update/other");
+        assert!(with(vec![elsewhere]).unwrap_err().contains("can both hold"));
+        // An ignored entry that selects a value a rule maps can hold with it.
+        let with_ignored = |when: Value| {
+            let mut profile = turn_profile_value("true");
+            profile["ignored_notifications"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"method":"session/update","schema":"any.json","when":when}));
+            let profile: StructuredSessionProfile = serde_json::from_value(profile).unwrap();
+            validate_structured_session_profile(&profile).map_err(|error| format!("{error:#}"))
+        };
+        assert!(
+            with_ignored(json!([{"pointer":"/message/params/update/kind","equals":"chunk"}]))
+                .unwrap_err()
+                .contains("can both hold")
+        );
+        with_ignored(json!([{"pointer":"/message/params/update/kind","equals":"ping"}])).unwrap();
+        // A discriminator reads the message only.
+        let mut bridged = update_notification(json!("idle"), "update.bridged");
+        bridged["method"] = json!("session/other");
+        bridged["when"][0]["pointer"] = json!("/bridge/turn");
+        assert!(
+            with(vec![bridged])
+                .unwrap_err()
+                .contains("predicates over the message")
+        );
+    }
+
+    #[test]
+    fn an_unmapped_discriminator_value_is_refused_unless_ignored() {
+        let mut fixture = TurnFixture::with_script("IFS= read -r a");
+        let refused = fixture
+            .workload
+            .route(json!({"method":"session/update","params":{"update":{"kind":"tool_call"}}}))
+            .unwrap_err();
+        assert_eq!(refusal_class(&refused), "unmapped_notification");
+        assert_eq!(
+            fixture.events_of("bridge.refused")[0]["payload"],
+            json!({"class":"unmapped_notification","method":"session/update"})
+        );
+        // A value an ignored entry selects is accepted and recorded nowhere,
+        // beside the rules for the same method; so is a wholly ignored method.
+        let before = fixture.events().len();
+        fixture
+            .workload
+            .route(json!({"method":"session/update","params":{"update":{"kind":"heartbeat"}}}))
+            .unwrap();
+        fixture
+            .workload
+            .route(json!({"method":"session/noise","params":{}}))
+            .unwrap();
+        assert_eq!(fixture.events().len(), before);
+        // An ignored entry with no discriminator beside rules for its method
+        // could hold together with them, so the loader refuses it.
+        let mut profile = turn_profile_value("true");
+        profile["ignored_notifications"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"method":"session/update","schema":"any.json"}));
+        let profile: StructuredSessionProfile = serde_json::from_value(profile).unwrap();
+        assert!(
+            format!(
+                "{:#}",
+                validate_structured_session_profile(&profile).unwrap_err()
+            )
+            .contains("can both hold")
+        );
+        fixture.finish();
+    }
+
+    #[test]
+    fn a_message_bridge_key_cannot_shadow_the_bridge_root() {
+        let mut fixture = TurnFixture::with_script("IFS= read -r a");
+        fixture.workload.held_turn.hold(RunningTurn::mint());
+        let minted = fixture.held_turn().unwrap();
+        let forged =
+            json!({"turn":"running","turn_id":"forged-turn","upstream_turn_id":"forged-upstream"});
+        fixture
+            .workload
+            .route(json!({
+                "method":"item/delta",
+                "bridge":forged,
+                "params":{"turnId":"wire-turn","bridge":forged}
+            }))
+            .unwrap();
+        assert_eq!(
+            fixture.events_of("item.delta")[0]["payload"],
+            json!({"turn_id":minted,"upstream_turn_id":"wire-turn"})
+        );
+        assert_eq!(fixture.workload.bridge_root()["turn_id"], minted.as_str());
+        assert_eq!(
+            fixture.workload.bridge_root()["upstream_turn_id"],
+            "wire-turn"
+        );
+        let context = template_context(json!({"bridge":forged}), idle_bridge_root());
+        assert_eq!(context["bridge"], idle_bridge_root());
+        assert_eq!(context["message"]["bridge"], forged);
+        fixture.finish();
+    }
+
+    #[test]
+    fn a_session_failing_mid_turn_ends_the_turn_typed_with_the_minted_id() {
+        let mut fixture = TurnFixture::with_script(
+            r#"IFS= read -r a; printf '%s\n' '{"method":"turn/started","params":{"turn":{"id":"wire-turn-1"}}}' '{"id":1,"result":{}}'; exit 0"#,
+        );
+        fixture.start_turn().unwrap();
+        let minted = fixture.held_turn().unwrap();
+        let deadline = MonotonicDeadline::after(Duration::from_secs(10));
+        loop {
+            if fixture.workload.drain_incoming().is_err() {
+                break;
+            }
+            assert!(
+                !deadline.has_elapsed(),
+                "the worker's exit was not observed"
+            );
+            lillux::time::sleep(Duration::from_millis(5));
+        }
+        let failed = fixture.events_of("turn.failed");
+        assert_eq!(failed.len(), 1);
+        assert_eq!(
+            failed[0]["payload"],
+            json!({"turn_id":minted,"upstream_turn_id":"wire-turn-1","code":"workload_failed"})
+        );
+        // The start edge left the bridge, so the failure carries the end edge.
+        assert_eq!(
+            failed[0]["session_observations"],
+            json!([{"kind":"state","expected":"turn_running","next":"idle","completed_turn_id":minted}])
+        );
+        assert!(fixture.held_turn().is_none());
+        fixture.finish();
+    }
+
+    #[test]
+    fn the_minted_id_survives_a_restore_and_is_never_reminted() {
+        let mut fixture = TurnFixture::with_script(
+            r#"IFS= read -r a; printf '%s\n' '{"id":1,"result":{}}'; IFS= read -r b; printf '%s\n' '{"id":2,"result":{"thread":{"id":"thread-one"}}}'; IFS= read -r c; printf '%s\n' '{"id":3,"result":{}}'; IFS= read -r d"#,
+        );
+        fixture.start_turn().unwrap();
+        let minted = fixture.held_turn().unwrap();
+        let recovered = fixture
+            .workload
+            .handle_control(json!({"kind":"runtime_recover","upstream_session_id":"thread-one"}))
+            .unwrap();
+        assert_eq!(recovered["response"]["recovered"], true);
+        assert_eq!(
+            fixture.workload.bound_session_id.as_deref(),
+            Some("thread-one")
+        );
+        // The reconnect kept the turn and its id.
+        assert_eq!(fixture.held_turn().as_deref(), Some(minted.as_str()));
+        // A turn start after the restore does not mint a second id for it.
+        let refused = fixture.start_turn().unwrap_err();
+        assert_eq!(refusal_class(&refused), "turn_already_running");
+        assert_eq!(fixture.held_turn().as_deref(), Some(minted.as_str()));
+        fixture
+            .workload
+            .route(json!({"method":"turn/completed","params":{"turn":{"id":"wire-one"}}}))
+            .unwrap();
+        assert_eq!(
+            fixture.events_of("turn.completed")[0]["payload"]["turn_id"],
+            minted.as_str()
+        );
+        fixture.finish();
+    }
+
+    #[test]
+    fn every_shipped_profile_loads_under_the_turn_and_discriminator_grammar() {
+        let bundles = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../bundles");
+        let mut loaded = Vec::new();
+        for bundle in std::fs::read_dir(&bundles).unwrap() {
+            let Ok(workers) = std::fs::read_dir(bundle.unwrap().path().join(".ryeos/workers"))
+            else {
+                continue;
+            };
+            for worker in workers {
+                let Ok(profiles) = std::fs::read_dir(worker.unwrap().path().join("lib/hosted"))
+                else {
+                    continue;
+                };
+                for entry in profiles {
+                    let path = entry.unwrap().path();
+                    if !path
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .is_some_and(|name| name.ends_with(".profile.json"))
+                    {
+                        continue;
+                    }
+                    let profile: StructuredSessionProfile =
+                        serde_json::from_slice(&std::fs::read(&path).unwrap())
+                            .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+                    validate_structured_session_profile(&profile)
+                        .unwrap_or_else(|error| panic!("{}: {error:#}", path.display()));
+                    // Every shipped worker starts its turns through the bridge.
+                    assert!(
+                        profile.routes.iter().any(|route| route.turn_start),
+                        "{}",
+                        path.display()
+                    );
+                    loaded.push(path);
+                }
+            }
+        }
+        assert!(loaded.len() >= 5, "only {loaded:?} loaded");
+    }
+
+    #[test]
+    fn an_interrupt_sends_the_workers_own_turn_id_and_refuses_a_stale_minted_id() {
+        let mut fixture = TurnFixture::with_script(
+            r#"IFS= read -r a; printf '%s\n' '{"method":"turn/started","params":{"turn":{"id":"wire-turn-1"}}}' '{"id":1,"result":{}}'; IFS= read -r b; case "$b" in *'"turnId":"wire-turn-1"'*) printf '%s\n' '{"id":2,"result":{"sent":"worker-id"}}';; *) printf '%s\n' '{"id":2,"result":{"sent":"other"}}';; esac; IFS= read -r c"#,
+        );
+        fixture.start_turn().unwrap();
+        let minted = fixture.held_turn().unwrap();
+        let workspace = fixture.root.path().to_str().unwrap().to_owned();
+        let interrupt =
+            |turn_id: &str| json!({"route_id":"turn.interrupt","payload":{"turnId":turn_id}});
+        // A minted id that is not the held turn's is refused before anything
+        // reaches the worker, and so is the worker's own id.
+        for stale in [mint_turn_id(), "wire-turn-1".to_owned()] {
+            let refused = fixture
+                .workload
+                .handle(interrupt(&stale), &workspace)
+                .unwrap_err();
+            assert_eq!(refusal_class(&refused), "turn_id_not_current");
+        }
+        // The current minted id is checked and replaced by the worker's own.
+        let sent = fixture
+            .workload
+            .handle(interrupt(&minted), &workspace)
+            .unwrap();
+        assert_eq!(sent["response"]["result"]["sent"], "worker-id");
+        assert_eq!(fixture.held_turn().as_deref(), Some(minted.as_str()));
+        fixture.finish();
+    }
+
+    #[test]
+    fn a_cancel_mid_turn_ends_the_turn_typed() {
+        let mut fixture = TurnFixture::with_script(
+            r#"IFS= read -r a; printf '%s\n' '{"id":1,"result":{}}'; IFS= read -r b"#,
+        );
+        fixture.start_turn().unwrap();
+        let minted = fixture.held_turn().unwrap();
+        let held = fixture.workload.held_turn.clone();
+        let events = Arc::clone(&fixture.events);
+        {
+            // The cancelled command still holds the workload when the control
+            // loop ends its turn, so ending the turn must not need it.
+            let busy = Mutex::new(&mut fixture.workload);
+            let _command = busy.lock().unwrap();
+            end_held_turn(&held, &events, TURN_CANCELLED);
+        }
+        let failed = fixture.events_of("turn.failed");
+        assert_eq!(failed.len(), 1);
+        assert_eq!(
+            failed[0]["payload"],
+            json!({"turn_id":minted,"upstream_turn_id":null,"code":"turn_cancelled"})
+        );
+        assert_eq!(
+            failed[0]["session_observations"],
+            json!([{"kind":"state","expected":"turn_running","next":"idle","completed_turn_id":minted}])
+        );
+        assert!(fixture.held_turn().is_none());
+        fixture.finish();
+    }
+
+    #[test]
+    fn a_reader_disconnect_mid_turn_ends_the_turn_typed() {
+        let mut fixture = TurnFixture::with_script(
+            r#"IFS= read -r a; printf '%s\n' '{"id":1,"result":{}}'; IFS= read -r b"#,
+        );
+        fixture.start_turn().unwrap();
+        let minted = fixture.held_turn().unwrap();
+        // The session's one exit after its RyeOS reader disconnected.
+        let disconnected: Result<()> = Err(anyhow!("RyeOS session reader disconnected"));
+        close_session_turn(&fixture.workload.held_turn, &fixture.events, &disconnected);
+        assert!(fixture.held_turn().is_none());
+        let failed = fixture.events_of("turn.failed");
+        assert_eq!(
+            failed[0]["payload"],
+            json!({"turn_id":minted,"upstream_turn_id":null,"code":"session_failed"})
+        );
+        assert_eq!(
+            failed[0]["session_observations"][0]["completed_turn_id"],
+            minted.as_str()
+        );
+        // A session ended by a typed refusal ends its turn with that class.
+        fixture.workload.held_turn.hold(RunningTurn::mint());
+        let refused: Result<()> = Err(anyhow::Error::new(RefusalClass::SchemaViolation));
+        close_session_turn(&fixture.workload.held_turn, &fixture.events, &refused);
+        assert_eq!(
+            fixture.events_of("turn.failed")[1]["payload"]["code"],
+            "schema_violation"
+        );
+        assert!(fixture.held_turn().is_none());
+        // A session that closes cleanly while a turn is held ends it typed too.
+        fixture.workload.held_turn.hold(RunningTurn::mint());
+        close_session_turn(&fixture.workload.held_turn, &fixture.events, &Ok(()));
+        assert_eq!(
+            fixture.events_of("turn.failed")[2]["payload"]["code"],
+            "session_closed_mid_turn"
+        );
+        assert!(fixture.held_turn().is_none());
+        // With no turn held, the exit emits nothing.
+        close_session_turn(&fixture.workload.held_turn, &fixture.events, &Ok(()));
+        assert_eq!(fixture.events_of("turn.failed").len(), 3);
+        fixture.finish();
     }
 }
