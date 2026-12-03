@@ -370,7 +370,7 @@ pub(crate) fn decode_method_runtime_result(
 /// V5.2 native-runtime cap fields (`launch_mode`, `target_site_id`,
 /// provenance project source) are still surfaced so
 /// `check_dispatch_capabilities` reproduces the pinned 400 wording
-/// (see `crates/bin/daemon/tests/dispatch_pin.rs`).
+/// (see `crates/bin/daemon/tests/node_misc/dispatch_pin.rs`).
 ///
 /// **B1**: `original_root_kind` is the kind parsed from the user's
 /// original `/execute` `item_ref`. The runtime cap gate fires ONLY
@@ -5077,6 +5077,7 @@ fn require_prepared_launch_secret_availability(
         &state.secret_sources(),
         ryeos_app::vault::SecretRecipient {
             principal: &ctx.principal_fingerprint,
+            lineage: ryeos_app::vault::RecipientLineage::RootExecution,
         },
         &names,
         project_authority,
@@ -5106,6 +5107,13 @@ fn require_prepared_launch_secret_availability(
             DispatchError::LaunchPolicyForbidden {
                 code: refusal.code().to_owned(),
                 message: refusal.to_string(),
+                binding: None,
+            }
+        }
+        error @ ryeos_app::vault::VaultReadError::PrincipalVaultUnavailable { .. } => {
+            DispatchError::LaunchPolicyForbidden {
+                code: ryeos_app::vault::PRINCIPAL_VAULT_UNAVAILABLE.to_owned(),
+                message: error.to_string(),
                 binding: None,
             }
         }

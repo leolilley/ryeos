@@ -208,7 +208,7 @@ const CALLERS: &[Caller] = &[
         files: &["crates/daemon/ryeos-api/src/handlers/threads_attestation.rs"],
         class: "DATA",
         unlocks: "threads/attestation: the operator, judged by key, reads any thread's job attestation on its node; any other key reads only the attestation of a thread it owns, and an unknown thread is not found",
-        test: "e2e_a_member_reads_and_verifies_only_its_own_threads_attestation (ryeosd/tests/directive_runtime_e2e.rs): a member reads and verifies its own thread's attestation; another member is refused it with the same answer as an unknown thread; the operator reads it and it verifies",
+        test: "e2e_a_member_reads_and_verifies_only_its_own_threads_attestation (ryeosd/tests/directive_runs/directive_runtime_e2e.rs): a member reads and verifies its own thread's attestation; another member is refused it with the same answer as an unknown thread; the operator reads it and it verifies",
     },
     Caller {
         files: &["crates/daemon/ryeos-api/src/handlers/threads_diagnostics.rs"],

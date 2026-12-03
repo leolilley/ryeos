@@ -182,24 +182,28 @@ impl<P: Platform + 'static> ClientRuntime<P> {
         self.io_tasks.push(task);
     }
 
-    pub(super) fn maybe_touch(&mut self) {
-        let now = self.now_ms();
-        if now.saturating_sub(self.last_touch_ms) < TOUCH_INTERVAL_MS {
-            return;
-        }
+    /// The producer whose presence may be renewed now, apart from the cadence.
+    fn touchable_producer(&self) -> Option<UiPresentationProducer> {
         let (pending, blocked) = {
             let delivery = self.shared.delivery.borrow();
             (delivery.pending.is_some(), delivery.blocked)
         };
         if !may_start_seat_touch(self.append_inflight, self.touch_inflight, pending, blocked) {
+            return None;
+        }
+        self.shared
+            .current_producer()
+            .filter(|producer| self.is_active_producer(producer))
+    }
+
+    pub(super) fn maybe_touch(&mut self) {
+        let now = self.now_ms();
+        if now.saturating_sub(self.last_touch_ms) < TOUCH_INTERVAL_MS {
             return;
         }
-        let Some(producer) = self.shared.current_producer() else {
+        let Some(producer) = self.touchable_producer() else {
             return;
         };
-        if !self.is_active_producer(&producer) {
-            return;
-        }
         self.last_touch_ms = now;
         self.touch_inflight = true;
         let shared = self.shared.clone();
@@ -271,6 +275,17 @@ impl<P: Platform + 'static> ClientRuntime<P> {
             );
         });
         self.reproof_task = Some(task);
+    }
+
+    /// The next instant at which [`ClientRuntime::after_mutation`] has
+    /// time-driven work: renewing seat presence, or a debounced layout save.
+    /// Everything else arrives through the wake, including whatever lifts a
+    /// renewal that cannot start now. `None` without a seat.
+    pub fn next_due_ms(&self) -> Option<u64> {
+        self.seat.as_ref()?;
+        let touch = (!self.closing && self.touchable_producer().is_some())
+            .then(|| self.last_touch_ms.saturating_add(TOUCH_INTERVAL_MS));
+        touch.into_iter().chain(self.layout.next_due_ms()).min()
     }
 
     /// Call after every change the host made to the core (key, paste, resize,

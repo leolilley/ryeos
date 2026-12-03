@@ -114,7 +114,7 @@ impl LifecycleProgress {
         };
         let mut out = io::stdout().lock();
         let summary = format!(
-            "{}  RYEOS  {}  {}",
+            "{} {}  {}",
             self.line.success_glyph(),
             self.line.success("NODE ONLINE"),
             self.line.dim(&format!("{qualifier} · {elapsed}")),
@@ -149,7 +149,7 @@ impl LifecycleProgress {
         };
         let mut out = io::stdout().lock();
         let summary = format!(
-            "{}  RYEOS  {}  {}",
+            "{} {}  {}",
             self.line.success_glyph(),
             self.line.success("NODE OFFLINE"),
             self.line.dim(&format!("{qualifier} · {elapsed}")),
@@ -331,15 +331,15 @@ impl ProgressLine {
     }
 
     fn success(&self, value: &str) -> String {
-        super::theme::style(value, super::Tone::Success, self.color)
+        super::theme::style(value, super::Tone::Good, self.color)
     }
 
     fn dim(&self, value: &str) -> String {
-        super::theme::style(value, super::Tone::Secondary, self.color)
+        super::theme::style(value, super::Tone::Muted, self.color)
     }
 
     fn success_glyph(&self) -> String {
-        self.success("◆")
+        self.success(super::theme::glyph(super::Tone::Good, self.unicode))
     }
 }
 
@@ -420,7 +420,7 @@ fn render_progress_state(
         .map(|detail| format!(" · {detail}"))
         .unwrap_or_default();
     let plain = format!(
-        "{spinner}  RYEOS  {:<5}  {bar}  {}{detail} · {elapsed}",
+        "{spinner} {:<5}  {bar}  {}{detail} · {elapsed}",
         current.verb, current.label
     );
     let plain = super::clamp_visible(&plain, width.saturating_sub(1).max(1));
@@ -593,8 +593,8 @@ fn pulse_bar(frame: usize, width: usize) -> String {
 
 fn colorize_progress_line(line: &str, spinner: &str) -> String {
     let remainder = line.strip_prefix(spinner).unwrap_or(line);
-    let spinner = super::theme::style(spinner, super::Tone::Active, true);
-    let remainder = super::theme::style(remainder, super::Tone::Secondary, true);
+    let spinner = super::theme::style(spinner, super::Tone::Accent, true);
+    let remainder = super::theme::style(remainder, super::Tone::Muted, true);
     format!("{spinner}{remainder}")
 }
 

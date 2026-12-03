@@ -4003,3 +4003,173 @@ fn every_stop_reason_has_a_typed_log_line() {
         "offline-operations: stopped: handler failed: node.x request abc: boom"
     );
 }
+
+// ── The credential backup ────────────────────────────────────────────────
+
+fn backup_request(
+    fx: &Fixture,
+    recipient: &lillux::vault::VaultSecretKey,
+    output: &Path,
+) -> SignedRequest {
+    fx.sign(fx.body(
+        "node.credentials.backup",
+        json!({
+            "recipient": lillux::vault::encode_public_key(&recipient.public_key()),
+            "output": output.to_str().unwrap(),
+        }),
+    ))
+}
+
+#[test]
+fn a_credential_backup_is_written_once_and_verifies_against_the_node() {
+    let fx = fixture();
+    let outside = tempfile::tempdir().unwrap();
+    let output = outside.path().join("credentials.backup");
+    let recovery = lillux::vault::VaultSecretKey::generate();
+    fx.drop_request(&backup_request(&fx, &recovery, &output));
+    let report = fx.run();
+    assert_eq!(report.applied.len(), 1, "{:?}", report.stopped);
+    let bytes = std::fs::read(&output).unwrap();
+    let staging = tempfile::tempdir().unwrap();
+    let verified = crate::credential_backup::verify(
+        &bytes,
+        Some(fx.node.fingerprint()),
+        Some(&recovery),
+        staging.path(),
+    )
+    .unwrap();
+    assert!(verified.sealed_files_opened);
+    assert!(verified.absent_keys.contains(&"authoring".to_owned()));
+    assert!(!verified.absent_keys.contains(&"operator".to_owned()));
+
+    // A later backup carries the offline-operation ledger, including the
+    // receipt of the first backup, so a restore never starts it empty.
+    let second = outside.path().join("second.backup");
+    fx.drop_request(&backup_request(&fx, &recovery, &second));
+    assert_eq!(fx.run().applied.len(), 1);
+    let parsed =
+        ryeos_app::credential_backup::parse_backup(&std::fs::read(&second).unwrap()).unwrap();
+    let receipts: Vec<&str> = parsed
+        .manifest
+        .files
+        .iter()
+        .map(|file| file.path.as_str())
+        .filter(|path| path.starts_with("state/offline-operations/ledger/"))
+        .collect();
+    assert!(!receipts.is_empty(), "the ledger is carried");
+    let staging = tempfile::tempdir().unwrap();
+    let verified = crate::credential_backup::verify(
+        &std::fs::read(&second).unwrap(),
+        Some(fx.node.fingerprint()),
+        None,
+        staging.path(),
+    )
+    .unwrap();
+    assert_eq!(verified.ledger_last_sequence, Some(1));
+}
+
+#[test]
+fn a_backed_up_ledger_with_a_bad_receipt_signature_is_refused_without_the_recovery_key() {
+    let fx = fixture();
+    let outside = tempfile::tempdir().unwrap();
+    let recovery = lillux::vault::VaultSecretKey::generate();
+    fx.drop_request(&backup_request(
+        &fx,
+        &recovery,
+        &outside.path().join("first.backup"),
+    ));
+    assert_eq!(fx.run().applied.len(), 1);
+    // Damage the one receipt's signature; the backup's manifest then signs
+    // over the damaged bytes, so only the ledger check can catch it.
+    let receipt_path = fx.store.ledger_dir().join(format!("{:020}.json", 1));
+    let mut receipt: Value =
+        serde_json::from_slice(&std::fs::read(&receipt_path).unwrap()).unwrap();
+    let signature = receipt["signature"].as_str().unwrap().to_owned();
+    let flipped = if signature.starts_with('A') { "B" } else { "A" };
+    receipt["signature"] = Value::String(format!("{flipped}{}", &signature[1..]));
+    std::fs::write(&receipt_path, serde_json::to_vec(&receipt).unwrap()).unwrap();
+    let (backup, _) =
+        ryeos_app::credential_backup::create_backup(fx.path(), &fx.node, &recovery.public_key())
+            .unwrap();
+    let staging = tempfile::tempdir().unwrap();
+    ryeos_app::credential_backup::verify_backup(
+        &backup,
+        Some(fx.node.fingerprint()),
+        None,
+        staging.path(),
+    )
+    .expect("the backup's own checks pass: the manifest signs the damaged bytes");
+    let staging = tempfile::tempdir().unwrap();
+    let error = crate::credential_backup::verify(
+        &backup,
+        Some(fx.node.fingerprint()),
+        None,
+        staging.path(),
+    )
+    .unwrap_err();
+    assert!(
+        format!("{error:#}").contains("credential_backup_record_invalid"),
+        "{error:#}"
+    );
+}
+
+#[test]
+fn a_credential_backup_inside_the_app_root_or_over_a_file_is_refused() {
+    let fx = fixture();
+    let recovery = lillux::vault::VaultSecretKey::generate();
+    let inside = fx.path().join("credentials.backup");
+    fx.drop_request(&backup_request(&fx, &recovery, &inside));
+    assert!(fx.run().applied.is_empty());
+    assert!(!inside.exists());
+
+    let outside = tempfile::tempdir().unwrap();
+    let occupied = outside.path().join("occupied.backup");
+    std::fs::write(&occupied, b"not a backup").unwrap();
+    fx.drop_request(&backup_request(&fx, &recovery, &occupied));
+    assert!(fx.run().applied.is_empty());
+    assert_eq!(std::fs::read(&occupied).unwrap(), b"not a backup");
+}
+
+#[test]
+fn a_backup_signed_whole_by_another_node_is_refused_against_the_original_pin() {
+    // Another node signs everything itself: identity, ledger and manifest. It
+    // verifies under its own key, and never against the original node's pin,
+    // which is checked before the ledger is walked.
+    let original = fixture();
+    let other = fixture();
+    let outside = tempfile::tempdir().unwrap();
+    let recovery = lillux::vault::VaultSecretKey::generate();
+    for (index, fx) in [&other, &other].into_iter().enumerate() {
+        let output = outside.path().join(format!("other-{index}.backup"));
+        fx.drop_request(&backup_request(fx, &recovery, &output));
+        assert_eq!(fx.run().applied.len(), 1);
+    }
+    let bytes = std::fs::read(outside.path().join("other-1.backup")).unwrap();
+    let staging = tempfile::tempdir().unwrap();
+    let own = crate::credential_backup::verify(
+        &bytes,
+        Some(other.node.fingerprint()),
+        None,
+        staging.path(),
+    )
+    .unwrap();
+    assert_eq!(own.ledger_last_sequence, Some(1));
+    let staging = tempfile::tempdir().unwrap();
+    let error = crate::credential_backup::verify(
+        &bytes,
+        Some(original.node.fingerprint()),
+        None,
+        staging.path(),
+    )
+    .unwrap_err();
+    assert!(
+        format!("{error:#}").contains("credential_backup_pin_mismatch"),
+        "{error:#}"
+    );
+    let staging = tempfile::tempdir().unwrap();
+    let unpinned = crate::credential_backup::verify(&bytes, None, None, staging.path()).unwrap();
+    assert!(
+        !unpinned.node_pinned,
+        "without a pin the ledger result is consistency only"
+    );
+}

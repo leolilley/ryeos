@@ -77,6 +77,30 @@ pub struct RyeOsOverlayVm {
     pub key_hints: Vec<RyeOsKeyHintVm>,
 }
 
+/// How long since, in the largest whole unit: `now`, `5m`, `2h`, `3d`. The
+/// one place a clock reading becomes this label, so the core can tell when a
+/// tick changes what a client shows.
+pub fn elapsed_label(ms: i64) -> String {
+    let seconds = ms.max(0) / 1000;
+    match seconds {
+        0..60 => "now".to_owned(),
+        60..3600 => format!("{}m", seconds / 60),
+        3600..86400 => format!("{}h", seconds / 3600),
+        _ => format!("{}d", seconds / 86400),
+    }
+}
+
+/// How long from `ms` elapsed until [`elapsed_label`] next reads differently.
+pub(crate) fn next_elapsed_change_ms(ms: i64) -> u64 {
+    let ms = u64::try_from(ms.max(0)).unwrap_or(0);
+    let unit: u64 = match ms / 1000 {
+        0..3600 => 60_000,
+        3600..86400 => 3_600_000,
+        _ => 86_400_000,
+    };
+    (ms / unit + 1) * unit - ms
+}
+
 impl RyeOsOverlayVm {
     /// The number of rows the selection ranges over.
     pub fn row_count(&self) -> usize {
