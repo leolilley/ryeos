@@ -2,7 +2,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
 #[cfg(feature = "model-provider-setup")]
@@ -11,7 +11,9 @@ use ryeos_node::{
     InitOperatorCeremony, InitOperatorProfile, InitOptions, InitPhase, InitProgress, InitReport,
 };
 #[cfg(feature = "model-provider-setup")]
-use ryeos_node::{LifecycleController, LocalLifecycleEnv, PersistModelRouteOptions};
+use ryeos_node::{
+    LifecycleController, LocalLifecycleEnv, ManagedTierRoute, PersistModelRouteOptions,
+};
 use zeroize::{Zeroize, Zeroizing};
 
 use super::interaction::{
@@ -24,6 +26,11 @@ use super::onboarding_spec::{self, ArtVariant, PageSpec};
 use super::{Console, Row, StatusBanner, Tone};
 
 const EVENT_TICK: Duration = Duration::from_millis(100);
+/// Keys that reach the completion card within this long of its first draw were
+/// typed for an earlier screen (a held or repeated Enter or Escape, or a
+/// terminal's reply): the card ignores them, so it cannot be dismissed before
+/// the person has seen it.
+const CARD_SETTLE: Duration = Duration::from_millis(400);
 const MINIMUM_WIDTH: u16 = 40;
 const MINIMUM_HEIGHT: u16 = 12;
 
@@ -110,11 +117,48 @@ pub(crate) async fn run(console: &Console, options: OnboardingOptions) -> Result
     render_completion(console, &journal)?;
     if open_tui {
         let ryeos = std::env::current_exe().context("locate ryeos executable")?;
-        let status = std::process::Command::new(ryeos)
-            .arg("tui")
-            .env("RYEOS_APP_ROOT", &options.init.app_root)
-            .status()
-            .context("launch ryeos tui")?;
+        let cmd = ryeos
+            .to_str()
+            .with_context(|| {
+                format!(
+                    "the ryeos executable path is not UTF-8: {}",
+                    ryeos.display()
+                )
+            })?
+            .to_owned();
+        let app_root = options
+            .init
+            .app_root
+            .to_str()
+            .with_context(|| {
+                format!(
+                    "the app root is not UTF-8: {}",
+                    options.init.app_root.display()
+                )
+            })?
+            .to_owned();
+        // The terminal interface gets this process's environment, as a child
+        // would by default, plus the app root it opens. It runs in this
+        // session so it keeps the terminal.
+        let mut envs: Vec<(String, String)> = std::env::vars_os()
+            .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
+            .filter(|(key, _)| key != "RYEOS_APP_ROOT")
+            .collect();
+        envs.push(("RYEOS_APP_ROOT".to_owned(), app_root));
+        let status = lillux::run_in_caller_session(lillux::SubprocessRequest {
+            cmd,
+            argv0: None,
+            args: vec!["tui".to_owned()],
+            cwd: None,
+            envs,
+            stdin_data: None,
+            timeout: 0.0,
+            limits: None,
+            inherited_fds: Vec::new(),
+            inherited_fd_mappings: Vec::new(),
+            supervised_status: None,
+        })
+        .context("launch ryeos tui")?;
         if !status.success() {
             bail!("ryeos tui exited with {status}");
         }
@@ -505,14 +549,17 @@ async fn configure_provider(
             };
             match validation_result {
                 Ok(_) => {
-                    if let Some(model) = model.as_ref() {
-                        persist_model_selection(ui, app_root, provider, model, journal).await?;
-                    }
+                    let saved = match model.as_ref() {
+                        Some(model) => {
+                            persist_model_selection(ui, app_root, provider, model, journal).await?
+                        }
+                        None => false,
+                    };
                     journal.mark(Phase::ProviderValidated);
                     journal.save(app_root)?;
                     return Ok(Some(SetupOutcome {
                         provider: provider.display_name.clone(),
-                        model: model.map(|model| model.display_name),
+                        model: model.filter(|_| saved).map(|model| model.display_name),
                         connected: true,
                     }));
                 }
@@ -548,8 +595,8 @@ async fn configure_provider(
                                     "Validation did not succeed. Save the signed default route anyway?",
                                 )
                                 .await?;
-                        if save_model {
-                            persist_model_selection(
+                        let saved = save_model
+                            && persist_model_selection(
                                 ui,
                                 app_root,
                                 provider,
@@ -557,12 +604,11 @@ async fn configure_provider(
                                 journal,
                             )
                             .await?;
-                        }
                         journal.unmark(Phase::ProviderValidated);
                         journal.save(app_root)?;
                         return Ok(Some(SetupOutcome {
                             provider: provider.display_name.clone(),
-                            model: model.map(|model| model.display_name),
+                            model: model.filter(|_| saved).map(|model| model.display_name),
                             connected: false,
                         }));
                     }
@@ -579,7 +625,7 @@ async fn persist_model_selection(
     provider: &ProviderSetupProjection,
     model: &ProviderSetupModelProjection,
     journal: &mut Journal,
-) -> Result<()> {
+) -> Result<bool> {
     let root = app_root.to_path_buf();
     let mut verification_task =
         tokio::task::spawn_blocking(move || crate::setup::discover_verified_providers(&root));
@@ -601,17 +647,36 @@ async fn persist_model_selection(
         .ok_or_else(|| {
             anyhow!("selected model is no longer present in the verified provider definition")
         })?;
-    let context_window = verified_model.context_window.ok_or_else(|| {
-        anyhow!(
-            "verified setup model '{}' does not declare context_window",
-            verified_model.name
-        )
-    })?;
+    let plan = crate::setup::build_setup_route_plan(
+        verified_provider,
+        verified_model,
+        verified_catalog.routing.as_ref(),
+        &verified_catalog.configs,
+    )
+    .map_err(|error| anyhow!(error))?;
+    // Every tier and what a finite spend limit does on it is shown before
+    // anything is saved; nothing is written unless the person confirms.
+    let mut summary = crate::setup::setup_route_plan_lines(&plan);
+    summary.push(String::new());
+    summary.push("Save these signed routes?".to_string());
+    if !ui
+        .confirm("Model routes and spend limits", &summary.join("\n"))
+        .await?
+    {
+        return Ok(false);
+    }
     let route = PersistModelRouteOptions {
         app_root: app_root.to_path_buf(),
-        provider_id: verified_provider.provider_id.clone(),
-        model_name: verified_model.name.clone(),
-        context_window,
+        provider_id: plan.provider_id.clone(),
+        routes: plan
+            .tiers
+            .iter()
+            .map(|tier| ManagedTierRoute {
+                tier: tier.tier.clone(),
+                model_name: tier.model.clone(),
+                context_window: tier.context_window,
+            })
+            .collect(),
     };
     ui.progress(
         "Default model",
@@ -624,7 +689,8 @@ async fn persist_model_selection(
         .map_err(|error| anyhow!("model route task failed: {error}"))??;
     journal.model_name = Some(verified_model.name.clone());
     journal.mark(Phase::ModelSelected);
-    journal.save(app_root)
+    journal.save(app_root)?;
+    Ok(true)
 }
 
 #[cfg(feature = "model-provider-setup")]
@@ -1132,6 +1198,7 @@ impl FlowUi {
         journal: &Journal,
         #[cfg(feature = "model-provider-setup")] setup: Option<&SetupOutcome>,
     ) -> Result<bool> {
+        let mut drawn_at: Option<Instant> = None;
         loop {
             let mut lines = self.header("RyeOS initialized", Some(ArtVariant::PrismCompact));
             push_wrapped_value(
@@ -1173,7 +1240,9 @@ impl FlowUi {
             lines.push(String::new());
             lines.push("  t open RyeOS TUI  ·  enter return to shell".to_string());
             self.frame.render(&lines)?;
+            let drawn_at = *drawn_at.get_or_insert_with(Instant::now);
             match self.events.next().await? {
+                Event::Key(_) if drawn_at.elapsed() < CARD_SETTLE => {}
                 Event::Key(key) if key.key == Key::Char('t') => return Ok(true),
                 Event::Key(key)
                     if key.key == Key::Enter || key.key == Key::Escape || key.is_control('c') =>

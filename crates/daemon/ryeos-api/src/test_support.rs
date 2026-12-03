@@ -210,6 +210,7 @@ fn build_test_state_with_hosted_policy_choices(
             ryeos_node_runtime::node_policy::shipped_event_storage_record(),
             ryeos_node_runtime::node_policy::shipped_thread_attachments_record(),
             ryeos_node_runtime::node_policy::shipped_approval_ceiling_record(),
+            ryeos_node_runtime::node_policy::shipped_candidate_integration_record(),
             ryeos_node_runtime::node_policy::shipped_bundle_staging_record(),
             ryeos_node_runtime::node_policy::shipped_publication_lane_record(),
             Arc::new(ryeos_engine::history_policy::ResolvedNodeThreadHistoryPolicy::test_policy()),
@@ -232,7 +233,7 @@ fn build_test_state_with_hosted_policy_choices(
 pub fn empty_membership_record() -> Arc<dyn ryeos_node_runtime::node_policy::ErasedNodePolicy> {
     Arc::new(
         ryeos_node_runtime::node_policy::sections::membership::MembershipPolicy {
-            schema: 1,
+            schema: 2,
             classes: Default::default(),
         },
     )
@@ -284,13 +285,15 @@ pub fn set_membership_classes_with_surfaces(
                         "purge_after_retention": true
                     },
                     "directory_listed_by_default": false,
-                    "self_enrolment": {"enabled": false}
+                    "self_enrolment": {"enabled": false},
+                    "owner_head_statements": "not_required",
+                    "record_self_extension": "not_allowed"
                 }),
             )
         })
         .collect::<serde_json::Map<_, _>>();
     let policy: ryeos_node_runtime::node_policy::sections::membership::MembershipPolicy =
-        serde_json::from_value(serde_json::json!({"schema": 1, "classes": classes}))
+        serde_json::from_value(serde_json::json!({"schema": 2, "classes": classes}))
             .expect("test membership classes parse");
     policy.validate().expect("test membership classes validate");
     state.node_policy = Arc::new(
@@ -372,6 +375,7 @@ fn build_app_state(
                 ryeos_node_runtime::node_policy::shipped_event_storage_record(),
                 ryeos_node_runtime::node_policy::shipped_thread_attachments_record(),
                 ryeos_node_runtime::node_policy::shipped_approval_ceiling_record(),
+                ryeos_node_runtime::node_policy::shipped_candidate_integration_record(),
                 ryeos_node_runtime::node_policy::shipped_bundle_staging_record(),
                 ryeos_node_runtime::node_policy::shipped_publication_lane_record(),
                 Arc::new(

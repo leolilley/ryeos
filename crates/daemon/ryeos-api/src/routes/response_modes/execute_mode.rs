@@ -1070,8 +1070,11 @@ pub(crate) fn map_project_source_error(
 /// - A current-head run states the acting principal's own identity for the
 ///   head it was admitted from: the lookup read exactly that owner and name,
 ///   and the snapshot is that head.
-/// - A run of a named snapshot, a no-project head, or a projectless run
-///   states none.
+/// - A run of a named snapshot states the acting principal's own identity
+///   only when that snapshot is the principal's current head for the name
+///   the snapshot declares (the same judgement as a current-head run);
+///   otherwise it states none and is not refused here.
+/// - A no-project head or a projectless run states none.
 pub fn admission_signer_project(
     state: &ryeos_app::state::AppState,
     policy: &ExecutionPolicy,
@@ -1119,6 +1122,16 @@ pub fn admission_signer_project(
             }
             LogicalProject::Stated(identity)
         }
+        ProjectExecutionPolicy::Pinned {
+            source: PinnedSource::Snapshot { hash },
+            ..
+        } => match project_source::current_head_logical_project(state, acting_principal, hash) {
+            Ok(identity) => LogicalProject::Stated(identity),
+            // A snapshot that is not the principal's current head, or that
+            // cannot be judged, states no identity: it grants less, never
+            // more, and the launch is judged on its own terms as before.
+            Err(_) => LogicalProject::Absent(LogicalProjectAbsence::NotStated),
+        },
         ProjectExecutionPolicy::Pinned { .. } => {
             LogicalProject::Absent(LogicalProjectAbsence::NotStated)
         }

@@ -24,6 +24,10 @@ use ryeos_isolation_protocol::{
     WorkspaceLifecycleOperation,
 };
 
+/// Modes a realization-member command may have on disk: a content tree's
+/// executable, or the large-object store's shared read-only executable.
+const REALIZATION_COMMAND_MODES: [u32; 2] = [0o755, 0o555];
+
 mod authority;
 mod backend;
 mod generation_scope;
@@ -465,6 +469,10 @@ pub struct WorkspaceLifecycleInvocation<'a> {
     /// Exact accepted creation identity. Absent for Create or proved cleanup
     /// of a construction which never reached a bound view; required for freeze.
     pub mount_identity: Option<&'a str>,
+    /// Project-relative mount placeholders the launch declared beneath the
+    /// workspace view. Only FreezeAndDiff carries any; the backend filters
+    /// exactly these from the captured diff.
+    pub declared_placeholders: &'a [String],
 }
 
 impl std::fmt::Debug for IsolationRuntime {
@@ -1218,6 +1226,7 @@ impl IsolationRuntime {
             base_snapshot,
             project_path,
             mount_identity,
+            declared_placeholders,
         } = invocation;
         if (operation == WorkspaceLifecycleOperation::Create && mount_identity.is_some())
             || (operation == WorkspaceLifecycleOperation::FreezeAndDiff && mount_identity.is_none())
@@ -1235,6 +1244,7 @@ impl IsolationRuntime {
                 base_snapshot,
                 project_path,
                 mount_identity,
+                declared_placeholders,
                 attach_creator,
                 deadline,
             );
@@ -1396,6 +1406,7 @@ impl IsolationRuntime {
                     .transpose()
                     .map_err(|error| refused(format!("inspect workspace view channel: {error}")))?,
                 mount_identity: mount_identity.map(str::to_owned),
+                declared_placeholders: declared_placeholders.to_vec(),
             };
             request
                 .validate()
@@ -1475,6 +1486,9 @@ impl IsolationRuntime {
                 // caller's original deadline covers both creator wait and receive.
                 drop(transfer_child.take());
                 if !result.success {
+                    if let Some(refusal) = decode_workspace_placeholder_refusal(&result.stdout)? {
+                        return Err(refusal);
+                    }
                     return Err(refused(format!(
                         "workspace lifecycle adapter failed: {}",
                         result.stderr.trim()
@@ -2391,11 +2405,11 @@ impl IsolationRuntime {
             .map(|root| canonicalize_context_mount("project", root))
             .transpose()?;
         let canonical_command = canonicalize_context_mount("command", command)?;
+        let origin = command_origin(command, canonical_project.as_deref(), &canonical_command);
 
         let lexical_project_command = canonical_project
             .as_ref()
             .is_some_and(|project| command.starts_with(project));
-        let lexical_system_command = is_lexically_on_system_runtime_surface(command);
         let (content, metadata) = if lexical_project_command {
             let canonical_project = canonical_project
                 .as_ref()
@@ -2453,12 +2467,8 @@ impl IsolationRuntime {
                     })?;
                 read_descriptor_relative_regular_file_limited(root, relative, max_file_bytes)?
             } else {
-                if !is_on_system_runtime_surface(&canonical_command) {
-                    return Err(refused(format!(
-                        "project-local command symlink escapes the authorized runtime surface: {} -> {}",
-                        command.display(),
-                        canonical_command.display()
-                    )));
+                if origin == CommandOrigin::NotAdmitted {
+                    return Err(interpreter_not_admitted(command, &canonical_command));
                 }
                 read_regular_file_bytes_limited(
                     "captured command",
@@ -2473,12 +2483,8 @@ impl IsolationRuntime {
             })?;
             captured
         } else {
-            if !lexical_system_command || !is_on_system_runtime_surface(&canonical_command) {
-                return Err(refused(format!(
-                    "restartable command lexical origin is outside the live project and authorized system runtime surfaces: {} -> {}",
-                    command.display(),
-                    canonical_command.display()
-                )));
+            if origin == CommandOrigin::NotAdmitted {
+                return Err(interpreter_not_admitted(command, &canonical_command));
             }
             read_regular_file_bytes_limited("captured command", &canonical_command, max_file_bytes)?
         };
@@ -2678,12 +2684,17 @@ impl IsolationRuntime {
                 "realization command member is {size} bytes, exceeding configured per-file limit {max_bytes}"
             )));
         }
-        let mode = observed.permission_mode().map_err(|error| {
+        let mode = observed.full_permission_mode().map_err(|error| {
             refused(format!("inspect realization command member mode: {error}"))
         })?;
-        if mode != 0o755 {
+        // A content tree keeps an executable at 0o755; the large-object
+        // store publishes one shared read-only inode at 0o555. The full mode
+        // is read, set-id and sticky bits included, so any other mode (a
+        // write bit for group or other, setuid, setgid, sticky, partial
+        // execute) is refused. The content hash below is checked either way.
+        if !REALIZATION_COMMAND_MODES.contains(&mode) {
             return Err(refused(format!(
-                "realization command member mode is {mode:#o}, expected 0o755"
+                "realization command member mode is {mode:#o}, expected 0o755 or 0o555"
             )));
         }
         let observed_hash = member
@@ -5221,6 +5232,10 @@ impl IsolationRuntime {
                     .map_err(|error| refused(error.to_string()))?,
                 });
             }
+            let declared_placeholders = overlay_placeholders_beneath_view(
+                context.external_read_only_mounts,
+                &project_destination,
+            )?;
             Some(IsolationProjectWorkspace {
                 workspace_id: workspace.workspace_id,
                 view,
@@ -5228,6 +5243,7 @@ impl IsolationRuntime {
                 destination: IsolationPath::new(project_destination.to_string_lossy().into_owned())
                     .map_err(|error| refused(error.to_string()))?,
                 writable_descendant_mounts,
+                declared_placeholders,
             })
         } else {
             None
@@ -5781,13 +5797,24 @@ impl IsolationRuntime {
         } else {
             Vec::new()
         };
-        let (process_scope_provider, process_scope_capabilities) =
+        let not_probed = |reason: &str| lillux::ScopeLimitsQualification::Refused {
+            reason: reason.to_owned(),
+        };
+        let (process_scope_provider, process_scope_capabilities, process_scope_resource_limits) =
             match (&policy.process_scopes, scope_admission) {
-                (_, ProcessScopeAdmission::DefinitionValidation)
-                | (
+                (_, ProcessScopeAdmission::DefinitionValidation) => (
+                    None,
+                    BTreeSet::new(),
+                    not_probed("not probed: this runtime validates definitions only"),
+                ),
+                (
                     IsolationProcessScopePolicy::Unconfigured {},
                     ProcessScopeAdmission::Execution,
-                ) => (None, BTreeSet::new()),
+                ) => (
+                    None,
+                    BTreeSet::new(),
+                    not_probed("not probed: node policy configures no process scopes"),
+                ),
                 (
                     IsolationProcessScopePolicy::Required { control_timeout_ms },
                     ProcessScopeAdmission::Execution,
@@ -5798,10 +5825,18 @@ impl IsolationRuntime {
                         // floor asks of it; a freeze the floor does not name
                         // is neither exercised nor reported.
                         let wanted = policy.required_process_scope_capabilities();
-                        let capabilities = provider.qualify(timeout, &wanted).map_err(refused)?;
-                        (Some(provider), capabilities)
+                        let qualification = provider.qualify(timeout, &wanted).map_err(refused)?;
+                        (
+                            Some(provider),
+                            qualification.capabilities,
+                            qualification.resource_limits,
+                        )
                     }
-                    None => (None, BTreeSet::new()),
+                    None => (
+                        None,
+                        BTreeSet::new(),
+                        not_probed("not probed: no process-scope provider was delegated"),
+                    ),
                 },
             };
         let process_scope_readiness = ProcessScopeReadiness::classify(
@@ -5836,6 +5871,7 @@ impl IsolationRuntime {
                 host_lifetime_bound: policy.host_lifetime_bound,
                 host_direct: policy.host_direct,
                 process_scope_capabilities,
+                process_scope_resource_limits,
                 process_scope_readiness,
                 backend: IsolationBackendInspection {
                     selection: policy.backend,
@@ -7193,6 +7229,70 @@ fn replace_delimited_path(value: &str, source: &str, destination: &str) -> Optio
     changed.then_some(rewritten)
 }
 
+/// Where a command lies under the node's interpreter rule. Capture, plan
+/// validation and the node doctor all judge through [`command_origin`] on the
+/// same canonical paths, so they cannot disagree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommandOrigin {
+    /// A file inside the live project.
+    LiveProject,
+    /// A project-local symlink (a virtual environment's interpreter link)
+    /// that resolves onto the system runtime surface.
+    ProjectLinkToSystemSurface,
+    /// Named on, and resolving onto, the system runtime surface.
+    SystemSurface,
+    /// Outside every surface the node runs a command from.
+    NotAdmitted,
+}
+
+/// Judge `command` with `project_root` as the live project, using the same
+/// canonicalisation as [`IsolationRuntime::capture_verified_command`].
+/// Returns the canonical command beside its origin. A path that cannot be
+/// canonicalised is an error, not a judgement.
+pub fn classify_command_origin(
+    command: &Path,
+    project_root: Option<&Path>,
+) -> Result<(PathBuf, CommandOrigin), EngineError> {
+    let canonical_project = project_root
+        .map(|root| canonicalize_context_mount("project", root))
+        .transpose()?;
+    let canonical_command = canonicalize_context_mount("command", command)?;
+    let origin = command_origin(command, canonical_project.as_deref(), &canonical_command);
+    Ok((canonical_command, origin))
+}
+
+fn command_origin(
+    command: &Path,
+    canonical_project: Option<&Path>,
+    canonical_command: &Path,
+) -> CommandOrigin {
+    match canonical_project {
+        Some(project) if command.starts_with(project) => {
+            if canonical_command.starts_with(project) {
+                CommandOrigin::LiveProject
+            } else if is_on_system_runtime_surface(canonical_command) {
+                CommandOrigin::ProjectLinkToSystemSurface
+            } else {
+                CommandOrigin::NotAdmitted
+            }
+        }
+        _ if is_lexically_on_system_runtime_surface(command)
+            && is_on_system_runtime_surface(canonical_command) =>
+        {
+            CommandOrigin::SystemSurface
+        }
+        _ => CommandOrigin::NotAdmitted,
+    }
+}
+
+fn interpreter_not_admitted(command: &Path, canonical_command: &Path) -> EngineError {
+    EngineError::InterpreterNotAdmitted {
+        command: command.to_path_buf(),
+        canonical: canonical_command.to_path_buf(),
+        rule: crate::error::InterpreterRule::OutsideRuntimeSurfaces,
+    }
+}
+
 fn is_on_system_runtime_surface(path: &Path) -> bool {
     ["/usr", "/bin", "/lib", "/lib64"]
         .iter()
@@ -8140,6 +8240,37 @@ fn expected_mount_preparation_commitments(
         .map_err(|error| refused(format!("compile final-root mount commitments: {error}")))
 }
 
+/// The declared overlay placeholders of one launch beneath its project view.
+/// Only a daemon-declared project-realization mount may become one, and only
+/// at its own coordinate: its destination must equal the view destination
+/// joined with the declared relative path, exactly.
+fn overlay_placeholders_beneath_view(
+    mounts: &[IsolationReadOnlyMountAuthority],
+    project_destination: &Path,
+) -> Result<Vec<String>, EngineError> {
+    let mut declared = Vec::new();
+    for mount in mounts {
+        let Some(relative) = mount.overlay_placeholder() else {
+            continue;
+        };
+        if mount.scope() != IsolationReadOnlyMountScope::ProjectRealization
+            || mount.destination() != project_destination.join(relative)
+        {
+            return Err(refused(format!(
+                "declared overlay placeholder {relative} is not its mount's coordinate beneath the project view"
+            )));
+        }
+        declared.push(relative.to_owned());
+    }
+    declared.sort();
+    if declared.windows(2).any(|pair| pair[0] == pair[1]) {
+        return Err(refused(
+            "declared overlay placeholders must be unique".to_string(),
+        ));
+    }
+    Ok(declared)
+}
+
 fn refused(reason: String) -> EngineError {
     EngineError::IsolationPolicyRefused { reason }
 }
@@ -8232,14 +8363,200 @@ fn relocate_sources_off_target_slots(
     Ok(())
 }
 
+/// Decode the adapter's typed placeholder refusal document, strictly. Empty
+/// output is no document. A document must be a `workspace_refused` refusal
+/// carrying exactly the closed reason and a canonical project-relative path;
+/// anything else is a protocol refusal, never a default.
+fn decode_workspace_placeholder_refusal(stdout: &str) -> Result<Option<EngineError>, EngineError> {
+    if stdout.trim().is_empty() {
+        return Ok(None);
+    }
+    let invalid = |why: &str| refused(format!("invalid workspace refusal document: {why}"));
+    let document: ryeos_isolation_protocol::LauncherRefusalDocument =
+        ryeos_isolation_protocol::from_json_str_strict(stdout)
+            .map_err(|_| invalid("not a refusal document"))?;
+    let diagnostic = document.refused;
+    if diagnostic.code != ryeos_isolation_protocol::IsolationDiagnosticCode::WorkspaceRefused {
+        return Err(invalid("not a workspace refusal"));
+    }
+    if diagnostic.details.len() != 2 {
+        return Err(invalid("details are not exactly the reason and the path"));
+    }
+    let reason = diagnostic
+        .details
+        .get(ryeos_isolation_protocol::PLACEHOLDER_REFUSAL_DETAIL)
+        .and_then(|name| lillux::LinuxOverlayPlaceholderReason::from_name(name))
+        .ok_or_else(|| invalid("missing or unknown placeholder reason"))?;
+    let path = diagnostic
+        .details
+        .get(ryeos_isolation_protocol::PLACEHOLDER_PATH_DETAIL)
+        .ok_or_else(|| invalid("missing placeholder path"))?;
+    ryeos_state::objects::validate_canonical_project_relative_path(path)
+        .map_err(|_| invalid("placeholder path is not canonical and project-relative"))?;
+    Ok(Some(EngineError::OverlayPlaceholderRefused {
+        reason,
+        path: path.clone(),
+    }))
+}
+
 #[cfg(test)]
 mod tests {
+
+    fn refusal_document(details: &[(&str, &str)], code: &str) -> String {
+        let details: serde_json::Map<String, serde_json::Value> = details
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), serde_json::Value::from(*value)))
+            .collect();
+        serde_json::json!({"refused": {"code": code, "message": "m", "details": details}})
+            .to_string()
+    }
+
+    /// Every closed reason decodes to the typed refusal with its relative
+    /// path; anything else is a protocol refusal, never a default.
+    #[test]
+    fn a_workspace_placeholder_refusal_decodes_strictly() {
+        for reason in lillux::LinuxOverlayPlaceholderReason::ALL {
+            let document = refusal_document(
+                &[
+                    ("placeholder_refusal", reason.as_str()),
+                    ("path", ".ryeos/tools/x"),
+                ],
+                "workspace_refused",
+            );
+            match decode_workspace_placeholder_refusal(&document) {
+                Ok(Some(EngineError::OverlayPlaceholderRefused { reason: got, path })) => {
+                    assert_eq!(got, reason);
+                    assert_eq!(path, ".ryeos/tools/x");
+                }
+                other => panic!("{reason:?}: {other:?}"),
+            }
+        }
+        assert!(matches!(decode_workspace_placeholder_refusal(""), Ok(None)));
+        for (details, code) in [
+            (
+                vec![
+                    ("placeholder_refusal", "lower_counterpart"),
+                    ("path", ".ryeos/x"),
+                ],
+                "workspace_refused",
+            ),
+            (
+                vec![("placeholder_refusal", "lower_present")],
+                "workspace_refused",
+            ),
+            (vec![("path", ".ryeos/x")], "workspace_refused"),
+            (
+                vec![
+                    ("placeholder_refusal", "lower_present"),
+                    ("path", "/var/cache/x"),
+                ],
+                "workspace_refused",
+            ),
+            (
+                vec![("placeholder_refusal", "lower_present"), ("path", "../x")],
+                "workspace_refused",
+            ),
+            (
+                vec![
+                    ("placeholder_refusal", "lower_present"),
+                    ("path", ".ryeos/x"),
+                    ("extra", "y"),
+                ],
+                "workspace_refused",
+            ),
+            (
+                vec![
+                    ("placeholder_refusal", "lower_present"),
+                    ("path", ".ryeos/x"),
+                ],
+                "launch_refused",
+            ),
+        ] {
+            let document = refusal_document(&details, code);
+            assert!(
+                decode_workspace_placeholder_refusal(&document).is_err(),
+                "{document}"
+            );
+        }
+        let duplicated = r#"{"refused":{"code":"workspace_refused","message":"m","details":{"placeholder_refusal":"lower_present","placeholder_refusal":"lower_whiteout","path":".ryeos/x"}}}"#;
+        assert!(decode_workspace_placeholder_refusal(duplicated).is_err());
+    }
     use super::*;
     use ryeos_isolation_protocol::{
         InspectedArtifact, IsolationArtifactRole, IsolationBackendDeclaration,
         IsolationBackendSelection, IsolationCapability,
     };
     use std::collections::BTreeSet;
+
+    #[cfg(unix)]
+    #[test]
+    fn overlay_placeholder_must_be_its_mounts_coordinate_beneath_the_project_view() {
+        const RELATIVE: &str = ".ryeos/tools/ryeos/core/evaluate";
+        let source = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        let elsewhere = tempfile::tempdir().unwrap();
+        let plain = |destination: PathBuf| {
+            IsolationReadOnlyMountAuthority::new(
+                source.path().to_path_buf(),
+                destination,
+                lillux::PinnedDirectory::open(source.path())
+                    .unwrap()
+                    .unwrap()
+                    .inherited_descriptor_authority()
+                    .unwrap(),
+            )
+        };
+        let declared = |destination: PathBuf, relative: &str| {
+            plain(destination)
+                .declare_overlay_placeholder(relative.to_owned())
+                .unwrap()
+        };
+        assert_eq!(
+            overlay_placeholders_beneath_view(
+                &[
+                    declared(project.path().join(RELATIVE), RELATIVE),
+                    plain(project.path().join(".ryeos/tools/plain")),
+                ],
+                project.path(),
+            )
+            .unwrap(),
+            vec![RELATIVE.to_owned()]
+        );
+        // A shorter relative path is a suffix of the destination, so the
+        // mount accepts the declaration, but it is not the mount's own
+        // coordinate beneath the view: the plan builder refuses it.
+        let suffix = "tools/ryeos/core/evaluate";
+        let error = overlay_placeholders_beneath_view(
+            &[declared(project.path().join(RELATIVE), suffix)],
+            project.path(),
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains(suffix), "{error}");
+        // The same relative path below another root is not beneath this view.
+        assert!(
+            overlay_placeholders_beneath_view(
+                &[declared(elsewhere.path().join(RELATIVE), RELATIVE)],
+                project.path(),
+            )
+            .is_err()
+        );
+        // A declaration that names no part of the destination never forms.
+        assert!(
+            plain(project.path().join(RELATIVE))
+                .declare_overlay_placeholder(".ryeos/tools/other".to_owned())
+                .is_err()
+        );
+        assert!(
+            overlay_placeholders_beneath_view(
+                &[
+                    declared(project.path().join(RELATIVE), RELATIVE),
+                    declared(project.path().join(RELATIVE), RELATIVE),
+                ],
+                project.path(),
+            )
+            .is_err()
+        );
+    }
 
     #[test]
     fn target_open_files_stays_the_request_narrowed_by_policy() {
@@ -8359,6 +8676,7 @@ mod tests {
             ],
             transfer_fd: Some(12),
             mount_identity: None,
+            declared_placeholders: Vec::new(),
         };
         let mut response = AdapterWorkspaceResponse {
             protocol: request.protocol,
@@ -8589,8 +8907,68 @@ mod tests {
                 .bind_admitted_realization_member_command(&mount, Path::new("codex"), &expected)
                 .unwrap_err()
                 .to_string()
-                .contains("expected 0o755")
+                .contains("expected 0o755 or 0o555")
         );
+    }
+
+    #[test]
+    fn a_realization_command_binds_at_0o755_or_0o555_and_no_other_full_mode() {
+        use lillux::tree_entry::test_support::set_mode;
+
+        let app_root = tempfile::tempdir().unwrap();
+        let backend = resolved_backend();
+        let mut policy = IsolationPolicy::disabled_for_authoring();
+        policy.mode = IsolationMode::Enforce;
+        policy.backend = Some(backend.selection.clone());
+        write_policy(app_root.path(), &policy);
+        let runtime =
+            IsolationRuntime::load_with_backend(app_root.path(), Some(Arc::new(backend))).unwrap();
+
+        let source = app_root.path().join("platform");
+        std::fs::create_dir_all(source.join("rust/bin")).unwrap();
+        let cargo = source.join("rust/bin/cargo");
+        std::fs::write(&cargo, b"exact-cargo").unwrap();
+        let pinned = lillux::PinnedDirectory::open(&source).unwrap().unwrap();
+        let mount = IsolationReadOnlyMountAuthority::new_execution_runtime(
+            source.clone(),
+            PathBuf::from("/ryeos/realizations/platform"),
+            pinned.inherited_descriptor_authority().unwrap(),
+        );
+        let expected = lillux::sha256_hex(b"exact-cargo");
+        let member = Path::new("rust/bin/cargo");
+
+        // The large-object store's shared executable inode.
+        set_mode(&cargo, 0o555).unwrap();
+        let promoted = runtime
+            .bind_admitted_realization_member_command(&mount, member, &expected)
+            .unwrap();
+        assert_eq!(promoted.command().identity().content_hash, expected);
+        // Read-only, but not the exact pinned bytes: still refused.
+        assert!(
+            runtime
+                .bind_admitted_realization_member_command(&mount, member, &"0".repeat(64))
+                .is_err()
+        );
+
+        // A content tree's executable.
+        set_mode(&cargo, 0o755).unwrap();
+        runtime
+            .bind_admitted_realization_member_command(&mount, member, &expected)
+            .unwrap();
+
+        // The set-id and sticky modes read as 0o755 once masked to 0o777, so
+        // they are refused only because the full mode is checked.
+        for mode in [0o775, 0o757, 0o4755, 0o2755, 0o1755, 0o554] {
+            set_mode(&cargo, mode).unwrap();
+            let refusal = runtime
+                .bind_admitted_realization_member_command(&mount, member, &expected)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                refusal.contains("expected 0o755 or 0o555"),
+                "{mode:#o}: {refusal}"
+            );
+        }
     }
 
     #[cfg(unix)]
@@ -8763,7 +9141,125 @@ mod tests {
         let error = runtime
             .capture_verified_command(&command, Some(project.path()), None)
             .unwrap_err();
-        assert!(error.to_string().contains("lexical origin is outside"));
+        assert!(
+            matches!(
+                &error,
+                EngineError::InterpreterNotAdmitted {
+                    rule: crate::error::InterpreterRule::OutsideRuntimeSurfaces,
+                    ..
+                }
+            ),
+            "{error:?}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn venv_interpreter_outside_the_surfaces_is_typed_not_admitted() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let app_root = tempfile::tempdir().unwrap();
+        write_policy(app_root.path(), &IsolationPolicy::disabled_for_authoring());
+        let mut runtime = IsolationRuntime::load(app_root.path()).unwrap();
+        runtime.state = IsolationRuntimeState::Enforced;
+        let project = tempfile::tempdir().unwrap();
+        let venv = tempfile::tempdir().unwrap();
+        let bin = venv.path().join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let command = bin.join("python");
+        std::fs::write(&command, b"venv-python").unwrap();
+        std::fs::set_permissions(&command, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let error = runtime
+            .capture_verified_command(&command, Some(project.path()), None)
+            .unwrap_err();
+        let EngineError::InterpreterNotAdmitted {
+            command: refused_command,
+            rule,
+            ..
+        } = &error
+        else {
+            panic!("a venv interpreter must be typed not admitted: {error:?}");
+        };
+        assert_eq!(refused_command, &command);
+        assert_eq!(*rule, crate::error::InterpreterRule::OutsideRuntimeSurfaces);
+        let message = error.to_string();
+        assert!(message.contains("/usr, /bin, /lib, /lib64"), "{message}");
+        assert!(
+            message.contains(&command.display().to_string()),
+            "{message}"
+        );
+
+        let (_, origin) = classify_command_origin(&command, Some(project.path())).unwrap();
+        assert_eq!(origin, CommandOrigin::NotAdmitted);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn project_symlink_to_an_outside_interpreter_is_typed_not_admitted() {
+        use std::os::unix::fs::PermissionsExt as _;
+        use std::os::unix::fs::symlink;
+
+        let app_root = tempfile::tempdir().unwrap();
+        write_policy(app_root.path(), &IsolationPolicy::disabled_for_authoring());
+        let mut runtime = IsolationRuntime::load(app_root.path()).unwrap();
+        runtime.state = IsolationRuntimeState::Enforced;
+        let project = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let target = outside.path().join("python3");
+        std::fs::write(&target, b"outside-python").unwrap();
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::create_dir_all(project.path().join(".venv/bin")).unwrap();
+        let command = project.path().join(".venv/bin/python");
+        symlink(&target, &command).unwrap();
+
+        let error = runtime
+            .capture_verified_command(&command, Some(project.path()), None)
+            .unwrap_err();
+        assert!(
+            matches!(&error, EngineError::InterpreterNotAdmitted { .. }),
+            "{error:?}"
+        );
+        let (canonical, origin) = classify_command_origin(&command, Some(project.path())).unwrap();
+        assert_eq!(origin, CommandOrigin::NotAdmitted);
+        assert_eq!(canonical, std::fs::canonicalize(&target).unwrap());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn classify_command_origin_agrees_with_capture_on_admitted_origins() {
+        use std::os::unix::fs::symlink;
+
+        let project = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(project.path().join(".venv/bin")).unwrap();
+        let link = project.path().join(".venv/bin/python");
+        symlink("/bin/true", &link).unwrap();
+        let local = project.path().join("run.sh");
+        std::fs::write(&local, b"#!/bin/sh\n").unwrap();
+
+        assert_eq!(
+            classify_command_origin(&link, Some(project.path()))
+                .unwrap()
+                .1,
+            CommandOrigin::ProjectLinkToSystemSurface
+        );
+        assert_eq!(
+            classify_command_origin(&local, Some(project.path()))
+                .unwrap()
+                .1,
+            CommandOrigin::LiveProject
+        );
+        assert_eq!(
+            classify_command_origin(Path::new("/bin/true"), None)
+                .unwrap()
+                .1,
+            CommandOrigin::SystemSurface
+        );
+        // A project path judged with no live project is outside every surface.
+        assert_eq!(
+            classify_command_origin(&local, None).unwrap().1,
+            CommandOrigin::NotAdmitted
+        );
     }
 
     #[cfg(unix)]
@@ -12601,6 +13097,7 @@ mod tests {
             base_snapshot: &base_snapshot,
             project_path: &project,
             mount_identity,
+            declared_placeholders: &[],
         };
         assert!(
             runtime

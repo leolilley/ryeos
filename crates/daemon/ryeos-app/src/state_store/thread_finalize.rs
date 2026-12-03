@@ -89,6 +89,19 @@ impl StateStore {
                 storage_class: "indexed".to_string(),
                 payload: json!({}),
             });
+            // A launched thread this node did not birth (a successor adopted
+            // from another node) is attested here, by the node that runs it,
+            // in the commit that lets it run. A thread attested at birth is
+            // never signed twice.
+            if !thread_has_job_attestation(&g, &thread_row.chain_root_id, thread_id)? {
+                initial_events.extend(job_attestation_event(
+                    &self.state_authority,
+                    permit.cas_guard(),
+                    g.signer.as_ref(),
+                    &updated_snapshot,
+                    runtime.launch_metadata.as_ref(),
+                )?);
+            }
             vec![SnapshotUpdate {
                 thread_id: thread_id.to_string(),
                 new_snapshot: updated_snapshot,
@@ -869,23 +882,13 @@ impl StateStore {
             cas_mutation_guard,
         )?);
 
-        // The child's terminal state settles its link when the link carries no
-        // spend draw. A link with a draw is left alone here: it settles only
-        // when the spend unit releases the draw, after the child's accounting
-        // settlement is durable, so a terminal child with an unsettled draw
-        // keeps counting until then. The terminal is already committed, so a
-        // failure here is logged and never fails the finalize; startup
-        // reconcile settles whatever this misses.
+        // The child's terminal state settles its link. The terminal is
+        // already committed, so a failure here is logged and never fails the
+        // finalize; startup reconcile settles whatever this misses.
         let settle = g
             .runtime_db
-            .child_link_spend(thread_id)
-            .and_then(|spend| match spend {
-                Some(spend) if spend.draw.is_none() => g
-                    .runtime_db
-                    .settle_child_link(thread_id, lillux::time::timestamp_millis())
-                    .map(|_| ()),
-                _ => Ok(()),
-            });
+            .settle_child_link(thread_id, lillux::time::timestamp_millis())
+            .map(|_| ());
         if let Err(error) = settle {
             tracing::warn!(
                 thread_id = %thread_id,
@@ -968,7 +971,11 @@ impl StateStore {
         if successor_with_upstream.upstream_thread_id.is_none() {
             successor_with_upstream.upstream_thread_id = Some(source_thread_id.to_string());
         }
-        let (successor_snapshot, source_snapshot_before) = attach_continuation_launch_capsule(
+        let AttachedContinuation {
+            successor: successor_snapshot,
+            source: source_snapshot_before,
+            attested,
+        } = attach_continuation_launch_capsule(
             &self.state_authority,
             &self.bundle_admission_trust,
             permit.cas_guard(),
@@ -1031,6 +1038,7 @@ impl StateStore {
         let mut successor_events = Vec::with_capacity(initial_events.len() + 1);
         successor_events.push(successor_event);
         successor_events.extend(initial_events);
+        successor_events.extend(attested);
         let successor_thread_events =
             convert_events(&successor_events, chain_root_id, &successor.thread_id);
         let expected_successor_events = successor_thread_events.clone();

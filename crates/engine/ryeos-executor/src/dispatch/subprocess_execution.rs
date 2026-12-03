@@ -1134,19 +1134,24 @@ async fn dispatch_tool_subprocess(
         let resolved_clone = resolved.clone();
         let workspace_lifeline = provenance.workspace_lifeline();
         let validation_isolation = state.isolation.clone();
+        let validation_lifecycle = request.lifecycle_authority;
         let validated = tokio::task::spawn_blocking(move || {
             let _workspace_lifeline = workspace_lifeline;
             ryeos_app::thread_lifecycle::validate_item(
                 &validation_engine,
                 &resolved_clone,
                 validation_isolation.as_ref(),
+                &validation_lifecycle,
             )
         })
         .await
         .map_err(|e| DispatchError::SubprocessRunFailed {
             item_ref: resolved.item_ref.clone(),
             detail: format!("validate_only join failure: {e}"),
-        })??;
+        })?
+        .map_err(|error| {
+            typed_interpreter_refusal(&error).unwrap_or(DispatchError::Internal(error))
+        })?;
 
         let source_project_root = resolved
             .root_admission
@@ -1217,7 +1222,10 @@ async fn dispatch_tool_subprocess(
         parent_thread_id.as_deref(),
         handler_context.as_ref(),
     )
-    .map_err(DispatchError::Internal)?;
+    .map_err(|error| {
+        crate::execution::external_content::classify_quarantined_large_object(&error)
+            .unwrap_or(DispatchError::Internal(error))
+    })?;
 
     let item_ref_for_error = resolved.item_ref.clone();
 
@@ -1366,6 +1374,9 @@ fn validate_direct_source_closure(
         ))
     })?;
     let resolution = admission.resolution_output();
+    // The item's own kind, never the request's thread profile (`tool_run`),
+    // which names no registered kind schema.
+    let item_kind = resolved.resolved_item.kind.as_str();
     let roots = engine.resolution_roots(
         project_root.map(Path::to_path_buf),
         admission
@@ -1388,7 +1399,7 @@ fn validate_direct_source_closure(
     });
     let source_contract = engine
         .kinds
-        .get(&resolved.kind)
+        .get(item_kind)
         .and_then(|schema| schema.execution.as_ref())
         .and_then(|execution| execution.source_closure.as_ref());
     let source_policy = if source_contract.is_some() {
@@ -1405,7 +1416,7 @@ fn validate_direct_source_closure(
         ryeos_engine::launch::plan_builder::resolve_executor_source_policy(
             executor_id,
             &resolution.root.source_path,
-            &resolved.kind,
+            item_kind,
             &engine.kinds,
             &engine.parser_dispatcher,
             &roots,
@@ -1437,13 +1448,41 @@ fn validate_direct_source_closure(
     ryeos_app::source_closure_admission::preview_source_closure(
         state,
         engine,
-        &resolved.kind,
+        item_kind,
         resolution,
         &roots,
         project,
         source_policy.as_ref(),
     )
     .map_err(DispatchError::Internal)
+}
+
+/// The node's interpreter refusals keep their own codes: an interpreter the
+/// node will not run is a policy refusal, and a missing one is not found.
+/// Neither is a subprocess failure.
+fn typed_interpreter_refusal(error: &anyhow::Error) -> Option<DispatchError> {
+    use ryeos_engine::error::{
+        EngineError, INTERPRETER_NOT_ADMITTED_CODE, RUNTIME_BINARY_NOT_FOUND_CODE,
+    };
+    error
+        .chain()
+        .find_map(|cause| match cause.downcast_ref::<EngineError>()? {
+            refusal @ EngineError::InterpreterNotAdmitted { .. } => {
+                Some(DispatchError::LaunchPolicyForbidden {
+                    code: INTERPRETER_NOT_ADMITTED_CODE.to_owned(),
+                    message: refusal.to_string(),
+                    binding: None,
+                })
+            }
+            missing @ EngineError::RuntimeBinaryNotFound { .. } => {
+                Some(DispatchError::LaunchResourceNotFound {
+                    code: RUNTIME_BINARY_NOT_FOUND_CODE.to_owned(),
+                    message: missing.to_string(),
+                    binding: None,
+                })
+            }
+            _ => None,
+        })
 }
 
 fn map_runner_error(item_ref: String, error: anyhow::Error) -> DispatchError {
@@ -1482,6 +1521,9 @@ fn map_runner_error(item_ref: String, error: anyhow::Error) -> DispatchError {
                 DispatchError::Internal(anyhow::anyhow!("vault read failed: {error:#}"))
             }
         };
+    }
+    if let Some(refusal) = typed_interpreter_refusal(&error) {
+        return refusal;
     }
     // A live project authority the tool could never see keeps its stable
     // typed refusal instead of the generic subprocess failure.
@@ -1622,6 +1664,37 @@ mod direct_continuation_producer_controls {
 #[cfg(test)]
 mod runner_error_tests {
     use super::*;
+
+    #[test]
+    fn interpreter_not_admitted_keeps_its_code() {
+        let error = anyhow::Error::new(ryeos_engine::error::EngineError::InterpreterNotAdmitted {
+            command: "/opt/venv/bin/python".into(),
+            canonical: "/opt/venv/bin/python3.12".into(),
+            rule: ryeos_engine::error::InterpreterRule::OutsideRuntimeSurfaces,
+        })
+        .context("capture direct executable identity")
+        .context("spawn item");
+        let mapped = map_runner_error("tool:test/run".to_owned(), error);
+        let DispatchError::LaunchPolicyForbidden { code, message, .. } = mapped else {
+            panic!("an inadmissible interpreter must keep its policy code: {mapped:?}");
+        };
+        assert_eq!(code, "interpreter_not_admitted");
+        assert!(message.contains("/opt/venv/bin/python"), "{message}");
+        assert!(message.contains("/usr, /bin, /lib, /lib64"), "{message}");
+    }
+
+    #[test]
+    fn runtime_binary_not_found_keeps_its_code() {
+        let error = anyhow::Error::new(ryeos_engine::error::EngineError::RuntimeBinaryNotFound {
+            binary: "python3".to_owned(),
+        })
+        .context("plan build failed");
+        let mapped = map_runner_error("tool:test/run".to_owned(), error);
+        let DispatchError::LaunchResourceNotFound { code, .. } = mapped else {
+            panic!("a missing interpreter must keep its own code: {mapped:?}");
+        };
+        assert_eq!(code, "runtime_binary_not_found");
+    }
 
     #[test]
     fn ordinary_spawn_failure_preserves_its_bounded_cause_chain() {
