@@ -56,8 +56,8 @@ mod validation;
 pub(crate) use direct_execution::external_direct_program_test_fixture;
 pub use direct_execution::{
     ADMITTED_DIRECT_PROJECT_ROOT, ItemReleaseError, PreparedExternalDirectProjectFile,
-    PreparedItemPlan, ProcessContainmentRequirement, RunningItem, SpawnItemFailure,
-    SpawnItemFailureDisposition, SpawnItemParams, SpawnedItemAwaitingAttachment,
+    PreparedItemPlan, ProcessContainmentRequirement, RealizationMemberRefused, RunningItem,
+    SpawnItemFailure, SpawnItemFailureDisposition, SpawnItemParams, SpawnedItemAwaitingAttachment,
     SpawnedPersistentSessionAwaitingAttachment, capsule_requires_external_direct,
     effective_child_external_content_declarations, external_direct_environment,
     prepare_bundle_item_plan_for_qualification, prepare_captured_item_plan,
@@ -66,8 +66,9 @@ pub use direct_execution::{
     with_prepared_external_qualification_local_worker_plan,
 };
 pub(crate) use direct_execution::{
-    CompiledExternalDirectProgram, compile_external_direct_program,
-    retained_plan_matches_rederivation, validate_retained_external_direct_program,
+    ComparablePlan, CompiledExternalDirectProgram, compile_external_direct_program,
+    differing_plan_paths, plan_ignoring_run_bound, retained_plan_matches_rederivation,
+    validate_retained_external_direct_program,
 };
 #[cfg(test)]
 use sealed_request::SEALED_ROOT_EXECUTION_REQUEST_SCHEMA_VERSION;

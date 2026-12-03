@@ -276,6 +276,11 @@ jobs:
           python3 -I -B ./.ryeos/tools/ryeos/development/runner-host/lib/sccache-scope.py check
           ./.ryeos/tools/ryeos/development/runner-host/lib/test-sccache-or-plain.sh
 
+      - name: The node-proof workflow stays dispatch-only, read-only and logs-only
+        run: |
+          python3 -I -B ./.ryeos/tools/ryeos/development/repository-validation/lib/test-node-proof-workflow-check.py
+          python3 -I -B ./.ryeos/tools/ryeos/development/repository-validation/lib/node-proof-workflow-check.py check
+
       - name: Check signed files match their signed content hash
         # Mirrors lillux::signature::content_hash_after_signature
         # (crates/kernel/lillux/src/signature.rs): sha256 of the whole file
