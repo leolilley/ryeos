@@ -11,6 +11,7 @@ mod project_apply;
 #[path = "../common/project_push.rs"]
 mod project_push;
 
+mod admitted_interpreter_e2e;
 mod execute_launch_e2e;
 mod external_content_project_binding;
 mod objects_read_scope_e2e;

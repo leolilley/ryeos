@@ -20,9 +20,8 @@
 //! realization store. It is never placed under a system runtime surface, and no
 //! isolation rule is relaxed for it.
 
+use crate::project_push;
 use ryeosd::test_support as common;
-#[path = "common/project_push.rs"]
-mod project_push;
 
 use std::path::Path;
 use std::time::Duration;

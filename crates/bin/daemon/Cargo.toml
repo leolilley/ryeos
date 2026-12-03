@@ -224,3 +224,13 @@ path = "tests/session_secret_delivery_e2e.rs"
 [[test]]
 name = "stub_probes_e2e"
 path = "tests/stub_probes_e2e.rs"
+
+# a source guard: guards are found by their tests/*guard*.rs path and run by name.
+[[test]]
+name = "compiled_service_handlers_guard"
+path = "tests/compiled_service_handlers_guard.rs"
+
+# a source guard: guards are found by their tests/*guard*.rs path and run by name.
+[[test]]
+name = "install_boundary_guard"
+path = "tests/install_boundary_guard.rs"

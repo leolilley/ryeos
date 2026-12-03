@@ -11,6 +11,5 @@ mod bundle_staging_apply_e2e;
 mod bundle_staging_lane_e2e;
 mod bundle_state_home_e2e;
 mod hello_world_python;
-mod install_boundary_guard;
 mod python_runtime_contract;
 mod runtime_e2e;
