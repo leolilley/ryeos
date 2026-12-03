@@ -893,6 +893,10 @@ filter = ["require_seat_caller("]
 handler_fns = ["handle_config_update"]
 filter = ["require_seat_caller("]
 
+[services."ui/ryeos-ui/onboarding/advance"]
+handler_fns = ["handle_onboarding_advance"]
+filter = ["require_seat_caller("]
+
 [services."ui/ryeos-ui/coverage/wording"]
 handler_fns = ["handle"]
 filter = ["require_seat_caller("]

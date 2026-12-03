@@ -29,6 +29,8 @@ use crate::browser_session::admission::{
 use crate::seat_auth::require_seat_caller;
 use crate::state::get_ui_state;
 
+use super::ui_onboarding::{OnboardingMarker, handle_onboarding_advance};
+
 const PROJECTS_VERSION: u32 = 1;
 const RYEOS_UI_CONFIG_VERSION: u32 = 6;
 const RECENT_VERSION: u32 = 1;
@@ -134,6 +136,9 @@ pub struct RyeOsConfigFile {
     pub particular_surface_library_revision: u64,
     #[serde(default)]
     pub particular_surfaces: Vec<ParticularSurfaceRecord>,
+    /// Absent when this principal has no onboarding to show.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub onboarding: Option<OnboardingMarker>,
 }
 
 impl Default for RyeOsConfigFile {
@@ -150,6 +155,7 @@ impl Default for RyeOsConfigFile {
             reusable_surfaces: Vec::new(),
             particular_surface_library_revision: 0,
             particular_surfaces: Vec::new(),
+            onboarding: None,
         }
     }
 }
@@ -1676,6 +1682,22 @@ pub async fn handle_config_update(
     Ok(json!(config))
 }
 
+/// Replace the caller's own onboarding marker under its store lock. `next`
+/// sees the stored marker and refuses by returning an error, which writes
+/// nothing.
+pub(super) async fn update_onboarding(
+    ctx: &HandlerContext,
+    state: &AppState,
+    next: impl FnOnce(Option<&OnboardingMarker>) -> Result<OnboardingMarker>,
+) -> Result<OnboardingMarker> {
+    let store = locked_principal_store(ctx, state).await?;
+    let mut config = store.load_ui_config()?;
+    let marker = next(config.onboarding.as_ref())?;
+    config.onboarding = Some(marker.clone());
+    store.write_ui_config(&config)?;
+    Ok(marker)
+}
+
 fn apply_config_update(config: &mut RyeOsConfigFile, req: UpdateConfigRequest) -> Result<()> {
     // Validate the complete proposed file before replacing any library. This
     // includes references to particular sets updated in the same transaction,
@@ -2225,6 +2247,13 @@ descriptor!(
     &["ryeos.execute.service.ui/ryeos-ui/config/update"]
 );
 descriptor!(
+    ONBOARDING_ADVANCE_DESCRIPTOR,
+    "service:ui/ryeos-ui/onboarding/advance",
+    "ui.ryeos.onboarding.advance",
+    handle_onboarding_advance,
+    &["ryeos.execute.service.ui/ryeos-ui/onboarding/advance"]
+);
+descriptor!(
     PARTICULAR_VIEW_SET_RESUME_DESCRIPTOR,
     "service:ui/ryeos-ui/view-sets/resume",
     "ui.ryeos.view-sets.resume",
@@ -2292,6 +2321,10 @@ mod tests {
             (&RYEOS_UI_PROJECTS_ADD_DESCRIPTOR, "projects/add"),
             (&PROJECTS_OPEN_DESCRIPTOR, "projects/open"),
             (&CONFIG_UPDATE_DESCRIPTOR, "ui/ryeos-ui/config/update"),
+            (
+                &ONBOARDING_ADVANCE_DESCRIPTOR,
+                "ui/ryeos-ui/onboarding/advance",
+            ),
             (
                 &PARTICULAR_VIEW_SET_RESUME_DESCRIPTOR,
                 "ui/ryeos-ui/view-sets/resume",

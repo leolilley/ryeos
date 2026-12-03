@@ -22,6 +22,7 @@ pub mod ui_launch_mint;
 pub mod ui_machines;
 pub mod ui_node;
 pub mod ui_node_capabilities;
+pub mod ui_onboarding;
 pub mod ui_projects;
 pub mod ui_remotes;
 #[cfg(feature = "scheduling")]
@@ -101,6 +102,7 @@ pub const ALL: &[ServiceDescriptor] = &[
     ui_projects::RECENT_LIST_DESCRIPTOR,
     ui_projects::CONFIG_GET_DESCRIPTOR,
     ui_projects::CONFIG_UPDATE_DESCRIPTOR,
+    ui_projects::ONBOARDING_ADVANCE_DESCRIPTOR,
     ui_projects::PARTICULAR_VIEW_SET_RESUME_DESCRIPTOR,
     ui_projects::PARTICULAR_SURFACE_RESUME_DESCRIPTOR,
     ui_remotes::REMOTES_LIST_DESCRIPTOR,

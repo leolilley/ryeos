@@ -1,0 +1,13 @@
+# ryeos:signed:2026-12-03T03:42:40Z:6392cb7af0bff933197a2244864a7ff83e06a2a4251a4fe147cfd0316b2e97bb:L5KFq8NiCxjOxQQwVDAy3ns0qad4FIvTdsLGin5iwFJe6c/K4W6uDuKHftff1baLPdVlcfEEIx7KszeoIX7ZCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+required_caps: ["ryeos.execute.service.ui/ryeos-ui/onboarding/advance"]
+name: ryeos-ui/onboarding/advance
+version: "1.0.0"
+description: Move the caller's own first-run onboarding to another step of the signed onboarding Surface, or complete it. Changes that marker and nothing else.
+endpoint: ui.ryeos.onboarding.advance
+class: owner_filtered
+issues_authority: false
+availability: daemon_only
+disclosure:
+  principal:
+    - "/onboarding"

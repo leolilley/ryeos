@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T23:40:13Z:1ce6d8482a85406e488b541cfd0794e51eaa1f5c7fe99c0589c2340d7af34e79:aZSsthTBzGPqqCbmeE3ykiGZnfl0yiO7CeRiAm5/kB6f4IWY4AhfzHs3kEcsCjUCeXgXgQNOfR/K+LDItLS/Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T03:42:40Z:af353a0efc65f1b795983c3df537cb033a7ccf54863b7a76b401fc2a4da4fe51:OGF//PuMtGNgQb04kQIj6qZBuiuV2dM3ovI9E7GmM74JyRTJ8qkWOOzeSP3gjeMxU7RC4wa6IInK5vGYZIMKBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 required_caps: ["ryeos.execute.service.ui/ryeos-ui/config/update"]
 name: ryeos-ui/config/update
@@ -17,6 +17,7 @@ disclosure:
     - "/particular_view_set_library_revision"
     - "/reusable_surface_library_revision"
     - "/particular_surface_library_revision"
+    - "/onboarding"
   free_text:
     - "/saved_view_sets"
     - "/particular_view_sets"
