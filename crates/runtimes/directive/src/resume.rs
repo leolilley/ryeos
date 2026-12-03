@@ -5543,10 +5543,10 @@ mod tests {
             event("cognition_out", out(3, "the answer")),
         ];
         // Each named reply is dropped; the other kind's reply is not touched.
-        assert_eq!(
-            texts_of(&events),
-            vec!["Do task", "fix it", "answer or call", "the answer"]
-        );
+        // The final reply answers the empty correction, so the fold carries
+        // neither it nor the reply it named; the malformed correction, still
+        // unanswered by a later reply of its own kind, stays.
+        assert_eq!(texts_of(&events), vec!["Do task", "fix it", "the answer"]);
         // Streaks are derived per kind: the empty correction ends the
         // malformed run, and the malformed reply never counted for the empty.
         assert_eq!(trailing_malformed_replies(&events[..3]).unwrap(), 1);

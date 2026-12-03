@@ -838,6 +838,11 @@ async fn a_reasoning_only_reply_gets_the_policys_reasoning_message() {
         script,
         RigOptions {
             exec_yaml: Some(execution("")),
+            // Without a capture rule the provider keeps no reasoning, so the
+            // reply would not read as reasoning-only.
+            provider_schemas_extra:
+                "reasoning:\n  capture:\n    - {id: text, kind: text_delta, fields: [reasoning_content]}\n"
+                    .to_string(),
             provider_top_extra: format!(
                 "{}  reasoning_only_message: \"You reasoned but gave no answer.\"\n",
                 empty_policy(4)
