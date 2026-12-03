@@ -5202,6 +5202,39 @@ impl PinnedDirectory {
         Ok(Some(value))
     }
 
+    /// The owner, group and permission bits (`0o7777`) of this exact open
+    /// directory inode, read from its descriptor.
+    pub fn owner_group_mode(&self) -> Result<(u32, u32, u32)> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt as _;
+            let metadata = self
+                .directory
+                .metadata()
+                .with_context(|| format!("inspect pinned directory {}", self.path.display()))?;
+            Ok((metadata.uid(), metadata.gid(), metadata.mode() & 0o7777))
+        }
+        #[cfg(not(unix))]
+        {
+            anyhow::bail!("pinned directory ownership is unavailable on this platform")
+        }
+    }
+
+    /// Set the owner and group of this exact open directory inode through
+    /// its descriptor (`fchown`), never by pathname.
+    pub fn set_owner_group(&self, owner: u32, group: u32) -> Result<()> {
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::fchown(&self.directory, Some(owner), Some(group))
+                .with_context(|| format!("set owner of pinned directory {}", self.path.display()))
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = (owner, group);
+            anyhow::bail!("pinned directory ownership is unavailable on this platform")
+        }
+    }
+
     /// The ordinary permission bits of this exact open directory inode.
     pub fn permission_mode(&self) -> Result<u32> {
         #[cfg(not(unix))]
