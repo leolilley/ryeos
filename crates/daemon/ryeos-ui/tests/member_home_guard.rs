@@ -21,10 +21,32 @@ fn yaml(relative: &str) -> serde_yaml::Value {
         .unwrap_or_else(|error| panic!("{}: {error}", path.display()))
 }
 
+/// Record `name` → (`class`, `file`). Two items serving one name are refused,
+/// naming both files: a later read must never silently win.
+fn insert_class(
+    out: &mut BTreeMap<String, (String, PathBuf)>,
+    name: String,
+    class: String,
+    file: PathBuf,
+) {
+    if let Some((_, first)) = out.get(&name) {
+        panic!(
+            "service `{name}` is served twice: {} and {}",
+            first.display(),
+            file.display()
+        );
+    }
+    out.insert(name, (class, file));
+}
+
 /// Service name → its signed `class`, from every bundle's service items. A
 /// service's name is its item path under `.ryeos/services/`, without `.yaml`.
 fn signed_classes() -> BTreeMap<String, String> {
-    fn walk(root: &std::path::Path, dir: &std::path::Path, out: &mut BTreeMap<String, String>) {
+    fn walk(
+        root: &std::path::Path,
+        dir: &std::path::Path,
+        out: &mut BTreeMap<String, (String, PathBuf)>,
+    ) {
         for entry in std::fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
             if path.is_dir() {
@@ -43,7 +65,7 @@ fn signed_classes() -> BTreeMap<String, String> {
                     .as_str()
                     .unwrap_or_else(|| panic!("{} declares no class", path.display()))
                     .to_owned();
-                out.insert(name, class);
+                insert_class(out, name, class, path);
             }
         }
     }
@@ -56,6 +78,9 @@ fn signed_classes() -> BTreeMap<String, String> {
         }
     }
     classes
+        .into_iter()
+        .map(|(name, (class, _))| (name, class))
+        .collect()
 }
 
 /// Service name → (signed class, outstanding conditions from Hosting's
@@ -236,4 +261,29 @@ fn every_base_observe_service_has_a_row_in_the_dated_fixture() {
             "`{name}` is on base-observe but has no row in the member-home fixture"
         );
     }
+}
+
+#[test]
+fn no_two_bundles_serve_one_service_name() {
+    // The sweep itself refuses a duplicate; reaching here means the shipped
+    // tree has none.
+    assert!(!signed_classes().is_empty());
+}
+
+#[test]
+#[should_panic(expected = "service `threads/list` is served twice")]
+fn a_service_name_served_by_two_bundles_is_refused() {
+    let mut classes = BTreeMap::new();
+    insert_class(
+        &mut classes,
+        "threads/list".to_owned(),
+        "owner_filtered".to_owned(),
+        PathBuf::from("bundles/core/.ryeos/services/threads/list.yaml"),
+    );
+    insert_class(
+        &mut classes,
+        "threads/list".to_owned(),
+        "node_public".to_owned(),
+        PathBuf::from("bundles/planted/.ryeos/services/threads/list.yaml"),
+    );
 }
