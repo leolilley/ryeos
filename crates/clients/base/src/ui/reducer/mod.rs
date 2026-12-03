@@ -3399,6 +3399,67 @@ mod tests {
     }
 
     #[test]
+    fn an_idle_core_is_next_due_at_the_day_boundary_only() {
+        let mut core = quiet_core();
+        core.runtime.now_ms = 10_000;
+        assert_eq!(core.next_clock_due_ms(), 86_400_000);
+    }
+
+    #[test]
+    fn each_time_driven_source_is_due_at_its_own_next_instant() {
+        let mut core = quiet_core();
+        core.runtime.now_ms = 10_000;
+        core.runtime.attention_until_ms = 12_345;
+        assert_eq!(core.next_clock_due_ms(), 12_345, "the attention edge");
+
+        core.runtime.activity_pulse = 0.5;
+        assert_eq!(core.next_clock_due_ms(), 10_250, "a decaying pulse");
+        core.runtime.activity_pulse = 0.0;
+        core.runtime.attention_until_ms = 0;
+
+        core.data.timeline_sources.insert(
+            "source".into(),
+            crate::ui::model::RyeOsTimelineSourceCache {
+                arrivals: vec![Some(9_000)],
+                ..Default::default()
+            },
+        );
+        assert_eq!(core.next_clock_due_ms(), 10_250, "a showing flash");
+        core.runtime.now_ms = 11_100;
+        assert_eq!(core.next_clock_due_ms(), 86_400_000, "a flash run out");
+    }
+
+    #[test]
+    fn playback_is_due_and_rebuilds_only_while_playing() {
+        let mut core = quiet_core();
+        core.runtime.now_ms = 10_000;
+        let mut scope = crate::view_set::FieldCursorScopeState::default();
+        scope.playback.playing = true;
+        core.field_cursor_scopes.insert("scope".into(), scope);
+        assert_eq!(core.next_clock_due_ms(), 10_250);
+        core.field_cursor_scopes.clear();
+        assert_eq!(core.next_clock_due_ms(), 86_400_000);
+    }
+
+    #[test]
+    fn an_elapsed_label_is_due_when_it_next_changes() {
+        use crate::ui::view_model::{elapsed_label, next_elapsed_change_ms};
+        for elapsed in [0, 59_999, 60_000, 90_500, 3_599_999, 3_600_000, 90_000_000] {
+            let wait = i64::try_from(next_elapsed_change_ms(elapsed)).unwrap();
+            assert_eq!(
+                elapsed_label(elapsed),
+                elapsed_label(elapsed + wait - 1),
+                "{elapsed}"
+            );
+            assert_ne!(
+                elapsed_label(elapsed),
+                elapsed_label(elapsed + wait),
+                "{elapsed}"
+            );
+        }
+    }
+
+    #[test]
     fn idle_ticks_leave_the_generation_alone() {
         let mut core = quiet_core();
         let before = core.generation;

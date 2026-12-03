@@ -273,6 +273,15 @@ impl<P: Platform + 'static> ClientRuntime<P> {
         self.reproof_task = Some(task);
     }
 
+    /// The next instant at which [`ClientRuntime::after_mutation`] has
+    /// time-driven work: renewing seat presence, or a debounced layout save.
+    /// Everything else arrives through the wake. `None` without a seat.
+    pub fn next_due_ms(&self) -> Option<u64> {
+        self.seat.as_ref()?;
+        let touch = (!self.closing).then(|| self.last_touch_ms.saturating_add(TOUCH_INTERVAL_MS));
+        touch.into_iter().chain(self.layout.next_due_ms()).min()
+    }
+
     /// Call after every change the host made to the core (key, paste, resize,
     /// tick). It keeps the seat in step: follows the focused route's tail,
     /// accounts for new local seat events (blocking the seat if more than 512

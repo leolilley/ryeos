@@ -3,7 +3,9 @@
 //! row is selected; this only draws it.
 
 use ryeos_client_base::text_surface::{Style, TextSurface};
-use ryeos_client_base::ui::view_model::{RyeOsOverlayRowVm, RyeOsViewModel, elapsed_label as elapsed};
+use ryeos_client_base::ui::view_model::{
+    RyeOsOverlayRowVm, RyeOsViewModel, elapsed_label as elapsed,
+};
 
 use super::primitives::fill_line;
 use super::text::{display_width, truncate};
@@ -148,4 +150,3 @@ fn draw_row(
     surface.draw_text(5, y, &truncate(&words, room), base);
     surface.draw_text(right_x, y, &truncate(&right, right_width), base);
 }
-
