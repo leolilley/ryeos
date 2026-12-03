@@ -92,6 +92,8 @@ pub enum RemoteDescriptorError {
     WrongSigner { signer: String, pinned: String },
     /// The content or signature does not verify under the pinned key.
     Tampered(String),
+    /// A valid descriptor of a node other than the one the reader pinned.
+    FingerprintUnpinned { found: String, expected: String },
 }
 
 impl RemoteDescriptorError {
@@ -101,6 +103,7 @@ impl RemoteDescriptorError {
             Self::Malformed(_) => "remote_descriptor_malformed",
             Self::WrongSigner { .. } => "remote_descriptor_wrong_signer",
             Self::Tampered(_) => "remote_descriptor_tampered",
+            Self::FingerprintUnpinned { .. } => "remote_descriptor_fingerprint_unpinned",
         }
     }
 }
@@ -129,6 +132,12 @@ impl std::fmt::Display for RemoteDescriptorError {
                 f,
                 "remote_descriptor_tampered: the descriptor {reason}. It was edited after \
                  signing or is damaged. {CURE}"
+            ),
+            Self::FingerprintUnpinned { found, expected } => write!(
+                f,
+                "remote_descriptor_fingerprint_unpinned: the descriptor is a valid one for node \
+                 key {found}, not the pinned {expected}. Nothing was kept. Check the URL and the \
+                 fingerprint with the remote operator"
             ),
         }
     }
@@ -222,6 +231,25 @@ impl RemoteDescriptor {
                 tamper_reason(&other).to_string(),
             )),
         }
+    }
+}
+
+impl RemoteDescriptor {
+    /// Parse a signed descriptor and require that its node key is the one the
+    /// reader pinned out of band (`expected` is a fingerprint, with or without
+    /// a `fp:` prefix). The fingerprint is compared after the signature
+    /// verifies, so a forged document is told apart from a genuine one of
+    /// another node.
+    pub fn parse_signed_pinned(text: &str, expected: &str) -> Result<Self, RemoteDescriptorError> {
+        let descriptor = Self::parse_signed(text)?;
+        let expected = expected.strip_prefix("fp:").unwrap_or(expected);
+        if descriptor.node.fingerprint != expected {
+            return Err(RemoteDescriptorError::FingerprintUnpinned {
+                found: descriptor.node.fingerprint,
+                expected: expected.to_owned(),
+            });
+        }
+        Ok(descriptor)
     }
 }
 
@@ -556,6 +584,24 @@ mod tests {
             read_issued_descriptor(dir.path()).unwrap().as_deref(),
             Some("second")
         );
+    }
+
+    #[test]
+    fn a_descriptor_of_another_node_is_refused_against_the_pinned_fingerprint() {
+        let (_dir, identity) = identity();
+        let (descriptor, yaml) = build("https://node.example.com", &identity);
+        let fp = descriptor.node.fingerprint.clone();
+        assert_eq!(
+            RemoteDescriptor::parse_signed_pinned(&yaml, &fp).unwrap(),
+            descriptor
+        );
+        assert!(RemoteDescriptor::parse_signed_pinned(&yaml, &format!("fp:{fp}")).is_ok());
+        let err = RemoteDescriptor::parse_signed_pinned(&yaml, &"0".repeat(64)).unwrap_err();
+        assert_eq!(err.code(), "remote_descriptor_fingerprint_unpinned");
+        // An edited document is still told apart from a genuine other node's.
+        let edited = yaml.replace("https://node.example.com", "https://evil.example.com");
+        let err = RemoteDescriptor::parse_signed_pinned(&edited, &"0".repeat(64)).unwrap_err();
+        assert_eq!(err.code(), "remote_descriptor_tampered");
     }
 
     #[test]

@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-03T23:26:45Z:9ea01349ff44cefa446dddfbdba1fa91622a0239ed3ab0e43d21ba19391015b9:TBXgCvxaCWLsDVt1edevlUGLX5wDAcDrXfES1b8NfQ2DmiXTWrwrHXJCbY4AOMtPx7Uz1nmqHaJb4D8Ab7JtBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-03T23:42:00Z:81738f189bdc2f4b6b8ba43269e3c3e5c23113d3f28bed479d1bcd0622178c16:VdnFbBo/gidmXpNNMxJWhrZ9noctHGIUlxP2RsOXKe+AhMsj7HnOCNAl0O7Un5t5HQfgZc2cSKnWj20zZpx0Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/remote
 tags: [remote, cli, reference, manpage, capabilities]
@@ -252,6 +252,23 @@ With `--issue` the daemon also keeps the document as the one `GET
 until one is issued). That route only reads the stored document; it never
 signs. A descriptor grants nothing: a reader still verifies every signature
 itself, and `serves` and `protocol_versions` are advice.
+
+To read another node's issued descriptor, give the service its origin and the
+node key fingerprint you checked with its operator:
+
+```bash
+ryeos remote-descriptor \
+  --fetch-url https://ryeos.example.com \
+  --expect-fingerprint <fingerprint>
+```
+
+The daemon fetches `GET /published/node` without a key, verifies the signature
+under the node key the document pins, and requires that key's fingerprint to be
+the one you gave. A valid descriptor of another node is refused with
+`remote_descriptor_fingerprint_unpinned`; a missing fingerprint with
+`remote_descriptor_fingerprint_required`. The fetch keeps nothing and pins
+nothing: the reply carries the verified descriptor, its `yaml` and its
+`descriptor_id`, and `remote pin` is still the only act that pins.
 The node key never reaches a tool process. The hosted-node policy decides which
 URLs and admission modes may be advertised. The descriptor can be hosted, emailed, checked into infra, or served by any
 provider-specific layer. It is still only a trust/discovery pin: callers

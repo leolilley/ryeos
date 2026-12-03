@@ -78,3 +78,88 @@ async fn a_stranger_fetches_the_issued_descriptor_and_nothing_before_it_is_issue
     assert_eq!(descriptor.serves, ["publication"]);
     assert_eq!(descriptor.version, 3);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn another_node_fetches_the_descriptor_and_checks_the_pinned_fingerprint_and_keeps_nothing() {
+    let (a, _a_fixture) = DaemonHarness::start_fast().await.expect("start A");
+    let (b, _b_fixture) = DaemonHarness::start_fast().await.expect("start B");
+    let origin = format!("http://{}", a.bind);
+    let fetch = |fingerprint: String, url: String| {
+        let b = &b;
+        async move {
+            b.post_execute(
+                "service:remote/descriptor",
+                ".",
+                json!({ "fetch_url": url, "expect_fingerprint": fingerprint }),
+            )
+            .await
+            .expect("post /execute")
+        }
+    };
+
+    // A has issued nothing: B is told the fetch failed, with A's typed code.
+    let (status, refused) = fetch("f".repeat(64), origin.clone()).await;
+    assert_ne!(status.as_u16(), 200, "{refused:#}");
+    assert!(
+        refused.to_string().contains("node_descriptor_not_issued"),
+        "{refused:#}"
+    );
+
+    let (status, issued) = a
+        .post_execute(
+            "service:remote/descriptor",
+            ".",
+            json!({ "name": "origin", "serves": ["publication"], "issue": true }),
+        )
+        .await
+        .expect("post /execute");
+    assert_eq!(status.as_u16(), 200, "{issued:#}");
+    let fingerprint = issued["result"]["descriptor"]["node"]["fingerprint"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // The right fingerprint returns the very text A issued.
+    let (status, fetched) = fetch(fingerprint.clone(), origin.clone()).await;
+    assert_eq!(status.as_u16(), 200, "{fetched:#}");
+    assert_eq!(fetched["result"]["yaml"], issued["result"]["yaml"]);
+    assert_eq!(
+        fetched["result"]["descriptor_id"],
+        issued["result"]["descriptor_id"]
+    );
+    assert_eq!(fetched["result"]["fetched"], json!(true));
+
+    // A valid descriptor of a node other than the pinned one is refused,
+    // typed, and the fp: prefix is accepted on the right one.
+    let (status, refused) = fetch("e".repeat(64), origin.clone()).await;
+    assert_ne!(status.as_u16(), 200, "{refused:#}");
+    assert!(
+        refused
+            .to_string()
+            .contains("remote_descriptor_fingerprint_unpinned"),
+        "{refused:#}"
+    );
+    let (status, ok) = fetch(format!("fp:{fingerprint}"), origin.clone()).await;
+    assert_eq!(status.as_u16(), 200, "{ok:#}");
+
+    // A fetch needs the expected fingerprint.
+    let (status, refused) = b
+        .post_execute(
+            "service:remote/descriptor",
+            ".",
+            json!({ "fetch_url": origin }),
+        )
+        .await
+        .expect("post /execute");
+    assert_ne!(status.as_u16(), 200, "{refused:#}");
+    assert!(
+        refused
+            .to_string()
+            .contains("remote_descriptor_fingerprint_required"),
+        "{refused:#}"
+    );
+
+    // Nothing was kept on B: it serves no descriptor of its own.
+    let (status, _) = get(&b, "/published/node").await;
+    assert_eq!(status, 404);
+}

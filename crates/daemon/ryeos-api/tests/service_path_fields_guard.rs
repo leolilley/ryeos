@@ -490,6 +490,20 @@ const CLASSIFIED: &[(&str, &str, Class, &str, &str)] = &[
         "require_admitted_operator(",
     ),
     (
+        "remote/descriptor",
+        "fetch_url",
+        Class::OperatorOnly,
+        "crates/daemon/ryeos-api/src/handlers/remote_descriptor.rs",
+        "require_admitted_operator(",
+    ),
+    (
+        "remote/descriptor",
+        "expect_fingerprint",
+        Class::OperatorOnly,
+        "crates/daemon/ryeos-api/src/handlers/remote_descriptor.rs",
+        "require_admitted_operator(",
+    ),
+    (
         "remote/doctor",
         "project",
         Class::OperatorOnly,

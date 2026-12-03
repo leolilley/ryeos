@@ -1,6 +1,7 @@
-//! `remote/descriptor` — export this node's signed remote descriptor.
+//! `remote/descriptor` — export this node's signed remote descriptor, or
+//! fetch and verify another node's issued one.
 //!
-//! Read-only. The daemon builds the descriptor from its own identity and vault
+//! The daemon builds the descriptor from its own identity and vault
 //! public key and signs it with the node key it holds; the key never reaches a
 //! tool process.
 
@@ -18,6 +19,7 @@ use ryeos_executor::executor::ServiceAvailability;
 #[serde(deny_unknown_fields)]
 pub struct Request {
     /// Name callers should use for the remote.
+    #[serde(default)]
     pub name: String,
     /// Public URL callers should use to reach this node. Omit it to export an
     /// inbound-only descriptor, for a node behind NAT that only calls in.
@@ -44,9 +46,51 @@ pub struct Request {
     /// Keep the built descriptor as the one `GET /published/node` serves.
     #[serde(default)]
     pub issue: bool,
+    /// Fetch the descriptor another node issued from `<node origin>/published/node`
+    /// instead of building this node's own. Needs `expect_fingerprint`. Keeps
+    /// nothing and pins nothing.
+    #[serde(default)]
+    pub fetch_url: Option<String>,
+    /// The node key fingerprint the fetched descriptor must pin, checked out
+    /// of band.
+    #[serde(default)]
+    pub expect_fingerprint: Option<String>,
+    /// Allow a fetch from an internal address (a node on the same network).
+    #[serde(default)]
+    pub allow_internal: bool,
+}
+
+async fn fetch(req: Request) -> Result<Value> {
+    use crate::remote::descriptor_fetch::{DescriptorFetchError, fetch_descriptor};
+    let url = req.fetch_url.as_deref().unwrap_or_default();
+    let Some(expected) = req.expect_fingerprint.as_deref().filter(|f| !f.is_empty()) else {
+        return Err(anyhow::Error::new(ryeos_app::handler_error::typed_refusal(
+            "remote_descriptor_fingerprint_required",
+            400,
+            "fetching a descriptor needs expect_fingerprint, the node key fingerprint checked \
+             with the remote operator",
+        )));
+    };
+    match fetch_descriptor(url, expected, req.allow_internal).await {
+        Ok(fetched) => Ok(serde_json::json!({
+            "descriptor": fetched.descriptor,
+            "descriptor_id": fetched.descriptor_id,
+            "fetched": true,
+            "yaml": fetched.yaml,
+        })),
+        Err(DescriptorFetchError::Fetch(refusal)) => {
+            Err(anyhow::Error::new(refusal.into_handler_error()))
+        }
+        Err(DescriptorFetchError::Descriptor(error)) => Err(anyhow::Error::new(
+            ryeos_app::handler_error::typed_refusal(error.code(), 422, error.to_string()),
+        )),
+    }
 }
 
 pub async fn handle(req: Request, state: Arc<AppState>) -> Result<Value> {
+    if req.fetch_url.is_some() {
+        return fetch(req).await;
+    }
     let hosted_policy = ryeos_core_tools::actions::hosted_policy::load_hosted_policy(
         state.config.app_root.as_path(),
     )?;
