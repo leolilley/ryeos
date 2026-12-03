@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-03T17:47:03Z:0cbdeaf367e7d6828e84e98848bcd1b49fd12980a6a67fcbbf73cdce1cf53863:EJP0t9i2KSfuU/4mdthayZgGamoe1BZky7EXn0sTR8aFwuTX7owG6e/2EYZDMau5HWRfr0gXkR840OtqTQm3Cw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T17:49:23Z:5a361bef3eaba02ecee4f0c96f3d3c8580b561648f9d96a02443eab913e749f1:CmNx1USq3ubDOQ+Ood+bQB0l9lV7p/2CVmYYPr7UXF7rSmb3EZvSlS6qwhcAy0asidV8E4x2tcJ4o+GokD+7Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority: the node's operator mints the token and the node
@@ -9,8 +9,10 @@
 #                  --membership-class ID --scopes S[,S...]
 #
 #   Admit a standing test key to a running roadmap node. <role> is test-person
-#   or test-stranger; the roadmap operator key is linked at init, never admitted
-#   by token. Creates the role's key if absent (rm-node-keys.sh). On a node that
+#   or test-stranger. For roadmap-operator nothing is minted or claimed: that
+#   key is linked at init (rm-node-up.sh --operator-key), so this only checks the
+#   node holds its grant and records it (--membership-class and --scopes are not
+#   given). Creates the role's key if absent (rm-node-keys.sh). On a node that
 #   holds no grant for it: mints one local_client token with the node's
 #   operator key, claims it with the role's key (`ryeos admission claim`), and
 #   only then adds the key to the registry. On a node that already holds the
@@ -41,11 +43,15 @@ while [[ $# -gt 0 ]]; do
 done
 [[ $track =~ ^[a-z][a-z0-9-]{0,30}[a-z0-9]$ ]] || fail 2 "bad track name: $track"
 case $role in
-    test-person|test-stranger) ;;
-    roadmap-operator) fail 2 "the roadmap operator key is linked into the node at init, not admitted by token" ;;
+    test-person|test-stranger|roadmap-operator) ;;
     *) fail 2 "unknown role: $role" ;;
 esac
-[[ -n $node_root && -n $keys_dir && -n $registry && -n $class && -n $scopes ]] || usage
+[[ -n $node_root && -n $keys_dir && -n $registry ]] || usage
+if [[ $role == roadmap-operator ]]; then
+    [[ -z $class && -z $scopes ]] || fail 2 "the roadmap operator key is linked at init, not admitted by token: give no class or scopes"
+else
+    [[ -n $class && -n $scopes ]] || usage
+fi
 [[ $node_root == /* && $node_root != / && -d $node_root && -O $node_root ]] || fail 2 "--node-root must be an existing absolute directory owned by you: $node_root"
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -117,6 +123,7 @@ if (( rc == 0 )); then
     exit 0
 fi
 (( rc == 1 )) || exit "$rc"
+[[ $role != roadmap-operator ]] || fail 6 "$track holds no grant for the roadmap operator key $fingerprint: link it at init (rm-node-up.sh --operator-key)"
 
 token="$(mktemp "${keys_dir%/}/.token.XXXXXX")"
 trap 'rm -f -- "$token"' EXIT

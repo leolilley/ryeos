@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-03T17:47:03Z:29f1bd6448cfe3fe1d2dd817a1315959db803942cb75b909f063911241c2402c:UjGuEnjwICWb04dZYtWlRXHd0cvvnz68RS4JNa/StgwFtSYEzq0c7NCKNKnt9AC/KSpNvD3dWYVVCWcuaUrQCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T17:49:23Z:667cf3c4f64f31a3b7b2e3e0892d103397855fa4e4e00b001e9beffea58fcb9e:6F642abJS0MbxsVR4Qhm2Alt655XGpuD/lHy5doEbd1GGhryWGViKE20pR8UaZjbhdEO170M1Qihy1RjX6jADA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Offline cases for rm-node-admit.sh against a stand-in ryeos. The stand-in
 # only shows what the helper calls and when it records; the claim itself is
 # proven on a real node.
@@ -63,7 +63,15 @@ bash "$here/rm-node-admit.sh" beta test-person --node-root "$work/nodes" --keys-
 check "the same key on a second node is admitted" "$?" 0
 check "and has its own row there" "$(grep -c '| beta |$' "$reg")" 1
 check "three registry rows" "$(rows)" 3
-check "operator role is not token-admitted" "$(run roadmap-operator)" 2
+check "operator role takes no class" "$(run roadmap-operator)" 2
+op() { bash "$here/rm-node-admit.sh" alpha roadmap-operator --node-root "$work/nodes" --keys-dir "$keys" --registry "$reg" >"$work/out" 2>"$work/err"; echo $?; }
+: >"$CALLS"
+check "an unlinked operator key is refused" "$(op)" 6
+ofp="$(openssl pkey -in "$keys/roadmap-operator.pem" -pubout -outform DER | tail -c 32 | sha256sum | cut -d' ' -f1)"
+printf 'fingerprint = "%s"\ngranted_by = "init"\n' "$ofp" >"$auth/$ofp.toml"
+check "a linked operator key is recorded" "$(op)" 0
+check "its row is there" "$(grep -c "| roadmap-operator | $ofp | alpha |" "$reg")" 1
+check "no token is minted or claimed for it" "$(wc -l <"$CALLS")" 0
 check "bad registry refused before minting" "$(: >"$CALLS"; printf 'no table\n' >"$reg"; run test-person)" 4
 check "nothing called for a bad registry" "$(wc -l <"$CALLS")" 0
 exit $fails

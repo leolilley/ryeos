@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-02T01:38:58Z:7cce11b6cd9ee8f73b3fb367b9cc295eabe979f47fee33503d38e54e0097fdb8:HyJbH36nLk+JofZe9oejZW7iVb/gCnpBkk4dXn+HeEYBw8w9jVochXdGBpDS0glvJiyZJ4ZlqI8ZLWwo4l2+Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T17:49:23Z:dace43a3b5e708912e4ea2e5bc838b009ca411efe7b520ecee97cd055dc494a4:qnrPV9bpT9mN/BOEsX3YNs0kCOWeE2iIbNUOrmJua59HsidQFo5vUb7OjnMncaVmBzL3BaoFjHjH84X7RXpYBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -21,6 +21,11 @@
 #                        Claude Code stub driver; an absent or unknown value is refused) installs only when the track's own
 #                        node table row exists, says yes in its Throwaway cell and names that profile
 #                        in its Build profile cell, and this flag is also given
+#     --operator-key PATH  a thread-held ed25519 key (a file you own, mode 0600) that
+#                        becomes the node's operator: copied into the app root before
+#                        the first `ryeos init`, which reads an existing operator key
+#                        instead of creating one. The node is then checked to hold
+#                        that key's grant. One key may drive several nodes.
 #     --bundle-trust     also pass each staged bundle's PUBLISHER_TRUST.toml that
 #                        names the development key's fingerprint and nothing else
 #     --no-dev-trust     initialise the node with no development trust file at all, so
@@ -48,11 +53,12 @@ set -euo pipefail
 usage() { sed -n '/^#   rm-node-up.sh/,/^# class needs/p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 [[ $# -ge 5 ]] || usage
 track=$1 profile=$2 class=$3 run=$4 bind=$5; shift 5
-memory=1073741824 processes=512 bundle_trust=0 no_dev_trust=0 throwaway=0 scopes= node_root= node_table=
+memory=1073741824 processes=512 bundle_trust=0 no_dev_trust=0 throwaway=0 scopes= node_root= node_table= operator_key=
 while [[ $# -gt 0 ]]; do
     case $1 in
         --node-root) node_root=${2:?}; shift 2 ;;
         --node-table) node_table=${2:?}; shift 2 ;;
+        --operator-key) operator_key=${2:?}; shift 2 ;;
         --memory-bytes) memory=${2:?}; shift 2 ;;
         --processes) processes=${2:?}; shift 2 ;;
         --scopes) scopes=${2:?}; shift 2 ;;
@@ -82,6 +88,12 @@ here="$(cd "$(dirname "$0")" && pwd)"
 . "$here/rm-node-table.sh"
 [[ -n $node_table ]] || { echo "rm-node-up: --node-table PATH is required: the node table that records each track" >&2; exit 2; }
 private_file "rm-node-up: --node-table" "$node_table" || exit 2
+operator_fp=
+if [[ -n $operator_key ]]; then
+    private_file "rm-node-up: --operator-key" "$operator_key" || exit 2
+    [[ $(stat -c %a -- "$operator_key") == 600 ]] || { echo "rm-node-up: --operator-key must be mode 0600: $operator_key" >&2; exit 2; }
+    operator_fp="$(openssl pkey -in "$operator_key" -pubout -outform DER | tail -c 32 | sha256sum | cut -d' ' -f1)" || { echo "rm-node-up: --operator-key is not a usable key: $operator_key" >&2; exit 2; }
+fi
 fetch="${RM_NODE_FETCH:-$here/fetch-ci-build.sh}"
 [[ -z ${RM_NODE_FETCH:-} ]] || private_file "rm-node-up: RM_NODE_FETCH" "$fetch" || exit 2
 root="$(cd "$here/../../../../../.." && pwd)"
@@ -213,6 +225,13 @@ PY
         done
     } | sha256sum | cut -d' ' -f1)"
     printf '%s substrate-digest sha256:%s protocol 1\n' "$(date -u +%FT%TZ)" "$substrate_digest" >> "$log"
+    if [[ -n $operator_key ]]; then
+        operator_dir="$app_root/.ryeos/node/operator/signing"
+        mkdir -p "$operator_dir"
+        # A copy, never a link: init refuses a linked operator key.
+        install -m 600 -- "$operator_key" "$operator_dir/private_key.pem"
+        printf '%s operator-key fingerprint %s\n' "$(date -u +%FT%TZ)" "$operator_fp" >> "$log"
+    fi
     "$ryeos" init --non-interactive \
         --source "$prefix/share/ryeos" \
         "${trust_args[@]}" \
@@ -220,6 +239,11 @@ PY
         --node-profile "$profile" --host-class "$class" \
         --bind "$bind" --app-root "$app_root" </dev/null
     mark initialised
+fi
+# Also on a resumed run: the named key must be the one the node holds a grant for.
+if [[ -n $operator_key ]]; then
+    grep -qsF "\"$operator_fp\"" "$app_root"/.ryeos/node/auth/authorized_keys/*.toml \
+        || { echo "rm-node-up: $track holds no grant for the operator key $operator_fp: it was not linked at init" >&2; exit 1; }
 fi
 
 # A class whose process scopes are required needs one root `host setup`.
