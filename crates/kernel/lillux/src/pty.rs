@@ -8,8 +8,6 @@
 //! events, window size); it carries no production authority and does not go
 //! through the fork barrier.
 
-#![cfg(target_os = "linux")]
-
 use std::ffi::{CString, OsStr};
 use std::fs::File;
 use std::io::{Read as _, Write as _};
