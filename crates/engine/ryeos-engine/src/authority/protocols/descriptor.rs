@@ -3,8 +3,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::protocol_vocabulary::{
-    CallbackChannel, RecordingDepth, EnvInjection, EnvInjectionSource, LifecycleMode, ProtocolCapabilities,
-    StdinShape, StdoutMode, StdoutShape,
+    CallbackChannel, EnvInjection, EnvInjectionSource, LifecycleMode, ProtocolCapabilities,
+    RecordingDepth, StdinShape, StdoutMode, StdoutShape,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
