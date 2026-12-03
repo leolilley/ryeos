@@ -47,6 +47,7 @@ const MAXIMUM_BYTES: u64 = 1024 * 1024;
 const TOOL_REF: &str = "tool:test/admitted-interpreter";
 const PROJECT_NAME: &str = "interpreter-project";
 const BINDING_UNAVAILABLE: &str = "external_content_binding_unavailable";
+const MEMBER_ABSENT: &str = "realization_member_absent";
 
 /// The fixture interpreter: it announces itself, then runs the arguments it
 /// was given (the runtime's own `-I -B -u -c <loader>` invocation) on the
@@ -453,20 +454,11 @@ async fn member_absent_from_the_manifest_is_refused_at_launch() -> Result<()> {
     let body = scenario
         .require_not_run(&scenario.head1, "a member absent from the manifest")
         .await?;
+    // The bound tree is found and the node enforces isolation, so the code is
+    // the member's absence and neither of those refusals.
     ensure!(
-        refusal_code(&body).as_deref() != Some(BINDING_UNAVAILABLE),
-        "the bound tree must be found; only its member is absent: {body}"
-    );
-    // The node enforces isolation, so the refusal is the member's absence and
-    // not the enforcement requirement.
-    let text = body.to_string();
-    ensure!(
-        !text.contains("require enforced descriptor-mounted isolation"),
-        "the refusal must not be the enforcement refusal: {body}"
-    );
-    ensure!(
-        text.contains("is absent from"),
-        "the refusal must name the absent member: {body}"
+        refusal_code(&body).as_deref() == Some(MEMBER_ABSENT),
+        "expected refusal code `{MEMBER_ABSENT}`, got: {body}"
     );
     Ok(())
 }

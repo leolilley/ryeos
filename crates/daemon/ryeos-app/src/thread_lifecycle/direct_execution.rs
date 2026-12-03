@@ -35,6 +35,28 @@ fn persistent_session_spawn_error(error: ryeos_engine::error::EngineError) -> an
     }
 }
 
+pub const REALIZATION_MEMBER_ABSENT_CODE: &str = "realization_member_absent";
+pub const REALIZATION_MEMBER_NOT_EXECUTABLE_CODE: &str = "realization_member_not_executable";
+
+/// A `realization:` command names a member its admitted content cannot run.
+/// The command is never taken from anywhere else.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum RealizationMemberRefused {
+    #[error("realization command member `{member}` is absent from `{realization}`")]
+    Absent { member: String, realization: String },
+    #[error("realization command member `{member}` is not an executable regular file")]
+    NotExecutable { member: String },
+}
+
+impl RealizationMemberRefused {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Absent { .. } => REALIZATION_MEMBER_ABSENT_CODE,
+            Self::NotExecutable { .. } => REALIZATION_MEMBER_NOT_EXECUTABLE_CODE,
+        }
+    }
+}
+
 /// Read-only testimony from the existing item-spawn owner. Error text, an
 /// absent PID, or an arbitrary engine error never establish no process contact.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -980,20 +1002,17 @@ impl PreparedItemPlan {
                     .entries
                     .iter()
                     .find(|entry| entry.path == selector.relative_path)
-                    .ok_or_else(|| {
-                        anyhow!(
-                            "realization command member `{}` is absent from `{}`",
-                            selector.relative_path,
-                            selector.realization_id
-                        )
+                    .ok_or_else(|| RealizationMemberRefused::Absent {
+                        member: selector.relative_path.clone(),
+                        realization: selector.realization_id.clone(),
                     })?;
                 if entry.kind != ryeos_state::objects::ExternalContentManifestEntryKind::File
                     || entry.mode != Some(0o755)
                 {
-                    bail!(
-                        "realization command member `{}` is not an executable regular file",
-                        selector.relative_path
-                    );
+                    return Err(RealizationMemberRefused::NotExecutable {
+                        member: selector.relative_path.clone(),
+                    }
+                    .into());
                 }
                 require_member_size(entry.size.expect("validated ordinary file has a size"))?;
                 let blob_hash = entry
@@ -1018,20 +1037,17 @@ impl PreparedItemPlan {
                     .entries
                     .iter()
                     .find(|entry| entry.path == selector.relative_path)
-                    .ok_or_else(|| {
-                        anyhow!(
-                            "realization command member `{}` is absent from `{}`",
-                            selector.relative_path,
-                            selector.realization_id
-                        )
+                    .ok_or_else(|| RealizationMemberRefused::Absent {
+                        member: selector.relative_path.clone(),
+                        realization: selector.realization_id.clone(),
                     })?;
                 if entry.kind != ryeos_state::objects::ExternalContentManifestEntryKind::File
                     || entry.mode != Some(0o755)
                 {
-                    bail!(
-                        "realization command member `{}` is not an executable regular file",
-                        selector.relative_path
-                    );
+                    return Err(RealizationMemberRefused::NotExecutable {
+                        member: selector.relative_path.clone(),
+                    }
+                    .into());
                 }
                 require_member_size(
                     entry
