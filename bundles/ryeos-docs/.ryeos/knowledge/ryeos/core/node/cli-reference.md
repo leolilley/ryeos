@@ -1,8 +1,8 @@
-<!-- ryeos:signed:2026-12-02T11:59:55Z:6abf4aeb33568084af302a055c5552255a63270320c32e68d80bbf1bdbce463f:zKWiafq0NFNXcBgL/guuPu0ZjSqXACBO4Mcyb+TetIIKgbUMp66FXHquCc5pS0ZEVTz6rCLSfdDNPJFHIkwhDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-03T03:42:12Z:1dd26738bf248a8976c941bea8b75d819633df0312a11e61c7b73f729f831604:bWp7UQckmG1A5XScvz1X53zgO6CHK7uBnzwWZ4W1ZuTuSf70+/HFxz0he5yqpUafyatyP8iqmHpmnIk61fJQCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [reference, cli, verbs, aliases, lifecycle]
-version: "3.8.0"
+version: "3.9.0"
 description: >
   Complete reference for the ryeos CLI: local lifecycle verbs, local
   operator verbs, daemon-backed verbs, aliases, and arguments.
@@ -46,6 +46,26 @@ resolved service declares `availability: both` uses the live daemon when that
 node is running. Otherwise, its standalone service must prove stopped-node
 ownership and independently admit the service. Standalone services do not
 acquire the supervised worker controller's scope authority.
+
+## Exit statuses
+
+A program that runs `ryeos` can tell these apart without reading the message.
+
+| Status | Meaning |
+|---|---|
+| 0 | Success. |
+| 1 | A failure with no more specific status. |
+| 64 | Usage: the project could not be resolved, or the command requires one. |
+| 69 | The node is initialized and not running (stopped, stale lifecycle metadata, or a failed startup). Run `ryeos start`. |
+| 70 | Internal: local input or output failed, or a response could not be decoded. |
+| 75 | Try again: the node is starting or not answering, it could not be reached, a key it needs is not there yet, or it answered HTTP 429, 502, 503 or 504. |
+| 77 | The node refused the caller (HTTP 401 or 403). |
+| 78 | Configuration: the node is not initialized, or a file or key the CLI reads is malformed. |
+
+The node-state statuses are those of daemon-backed commands. The local node's
+state is checked first: when it is not running, nothing is sent and the status
+is the node state's, whatever might answer at its address. With `RYEOSD_URL`
+set there is no local check, and the HTTP status decides.
 
 ## Minimal lifecycle surface
 
