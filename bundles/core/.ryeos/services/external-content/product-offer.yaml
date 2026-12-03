@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-24T13:50:08Z:9a7f759f6792f3fed12c4842af6e75d3198584103d418fb7a8d1d0c1a9d5fcbc:YfHXkgWHPdeSRlEM190EtLBUP6wh/CrSUkZsTKIw3krxOxlU3Mi69ZWoYQcvzhy/a7G9zA3GeJR3XkHLNn1rAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:11Z:9e0743acad99f181eeabd513888ef0df2d79c18f48a02b817e093cdac3be0f6c:+eLMPoJhKewXcdB803XB6r+zeeS9Zq5ChEAI0ysPZY/OGeyg2L99Omx+xjXiAwL+IYVHDnHRhvSARrIOu492Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.product-offer
+class: owner_filtered
+issues_authority: false
 required_caps: ["ryeos.execute.service.external-content/product-offer"]
 schema:
   witness_hash: string

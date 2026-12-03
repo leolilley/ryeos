@@ -464,16 +464,27 @@ impl SchedulerContext for AppSchedulerContext {
                             principal: execution.principal_id(),
                         },
                     )?
-                    .with_signer_project(
-                        ryeos_api::routes::response_modes::execute_mode::admission_signer_project(
+                    .with_signer_project(match &execution.sealed_project {
+                        // A snapshot schedule fires as the project it was
+                        // registered under, though its head may have moved
+                        // since, and only while the registrant's key still
+                        // speaks for that project's owner.
+                        Some(identity) => ryeos_app::project_owner::sealed_fire_project(
                             &state,
-                            &execution.policy,
-                            Some(&context.original_path),
-                            context.current_head_destination.as_ref(),
                             execution.principal_id(),
-                            &handler_context.scopes,
-                        )?,
-                    )?;
+                            identity,
+                        ),
+                        None => {
+                            ryeos_api::routes::response_modes::execute_mode::admission_signer_project(
+                                &state,
+                                &execution.policy,
+                                Some(&context.original_path),
+                                context.current_head_destination.as_ref(),
+                                execution.principal_id(),
+                                &handler_context.scopes,
+                            )?
+                        }
+                    })?;
                     ryeos_api::routes::response_modes::execute_mode::authorize_terminal_publication(
                         &execution.policy,
                         context.current_head_destination.as_ref(),
@@ -524,6 +535,20 @@ impl SchedulerContext for AppSchedulerContext {
     }
 
     async fn dispatch_scheduled_item(
+        &self,
+        spec: &ScheduleSpecRecord,
+        fire: &ryeos_engine::contracts::ScheduledFireContext,
+        thread_id: &str,
+        project_authority: &ExecutionProjectAuthority,
+    ) -> Result<ScheduledDispatchReceipt> {
+        self.admit_and_dispatch_scheduled_item(spec, fire, thread_id, project_authority)
+            .await
+            .map_err(scheduled_launch_refusal)
+    }
+}
+
+impl AppSchedulerContext {
+    async fn admit_and_dispatch_scheduled_item(
         &self,
         spec: &ScheduleSpecRecord,
         fire: &ryeos_engine::contracts::ScheduledFireContext,
@@ -697,12 +722,22 @@ impl SchedulerContext for AppSchedulerContext {
         let handed_thread_id = receiver
             .await
             .context("scheduled launch task ended before durable handoff")?
-            .map_err(|failure| {
-                anyhow::anyhow!(
+            .map_err(|failure| match failure.refusal {
+                // A refusal the owner cures keeps its fixed code for the fire.
+                Some(refusal) => {
+                    anyhow::Error::new(ryeos_scheduler_contract::ScheduledLaunchRefusal::new(
+                        refusal.code(),
+                        format!(
+                            "scheduled launch handoff failed ({}): {}",
+                            failure.code, failure.message
+                        ),
+                    ))
+                }
+                None => anyhow::anyhow!(
                     "scheduled launch handoff failed ({}): {}",
                     failure.code,
                     failure.message
-                )
+                ),
             })?;
         if handed_thread_id != thread_id {
             bail!("scheduled launch handoff changed deterministic thread identity");
@@ -735,6 +770,23 @@ impl SchedulerContext for AppSchedulerContext {
             thread_id: handed_thread_id,
             admitted_capsule_hash: capsule_hash,
         })
+    }
+}
+
+/// A launch refusal the schedule's owner cures (a missing content binding, a
+/// launch with no project identity) is recorded on the fire by its fixed
+/// code; a refusal of the schedule's own authority keeps its own type, and
+/// every other failure stays as it was.
+fn scheduled_launch_refusal(error: anyhow::Error) -> anyhow::Error {
+    if ryeos_scheduler_contract::ScheduledAuthorityRefusal::find(&error).is_some() {
+        return error;
+    }
+    match ryeos_executor::execution::launch_refusal::LaunchPreparationRefusal::of(&error) {
+        Some(refusal) => anyhow::Error::new(ryeos_scheduler_contract::ScheduledLaunchRefusal::new(
+            refusal.code(),
+            format!("{error:#}"),
+        )),
+        None => error,
     }
 }
 

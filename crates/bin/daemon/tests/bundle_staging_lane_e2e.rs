@@ -482,7 +482,7 @@ const LANE_REFUSALS: &[(&str, &[&str], LaneFiles, &str)] = &[
         &["service"],
         &[(
             ".ryeos/services/lane/demo.yaml",
-            b"kind: service\nendpoint: lane.demo\navailability: local\nlocal_execute: tool:lane/demo\nrequired_caps: []\ndescription: \"a service item\"\ndisclosure: {}\n",
+            b"kind: service\nendpoint: lane.demo\nclass: operator_only\nissues_authority: false\navailability: local\nlocal_execute: tool:lane/demo\nrequired_caps: []\ndescription: \"a service item\"\ndisclosure: {}\n",
         )],
         "publication_lane_kind_refused",
     ),
@@ -646,7 +646,7 @@ async fn a_publication_stage_applies_in_the_lane_and_only_the_apply_writes_the_m
         receipt.contains("From a publication, not a release"),
         "{receipt}"
     );
-    assert!(receipt.contains("not checked when a stage is applied"));
+    assert!(receipt.contains("refused (publication_offer_expired)"));
 
     // The node-signed registration carries the marker, and bundle/list shows
     // it with the publisher and record the stage's evidence names.

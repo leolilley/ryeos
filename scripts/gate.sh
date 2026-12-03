@@ -20,8 +20,12 @@
 #                                                     # archive chosen test binaries; build every
 #                                                     # workspace binary first so the extras carry
 #                                                     # the siblings the tests run beside them
-#     ./scripts/gate.sh --nextest-run-archive FILE --partition hash:1/8
-#                                                     # run one shard from that archive, no compiling
+#     ./scripts/gate.sh --nextest-archive-shards DIR --archive-shards N
+#                                                     # build once, then one archive per shard in
+#                                                     # DIR/shard-K/workspace.tar.zst, cut by test
+#                                                     # binary (runner-host/lib/test-archive-shards.py)
+#     ./scripts/gate.sh --nextest-run-archive FILE [--partition hash:1/8]
+#                                                     # run an archive (or a partition of it), no compiling
 #     ./scripts/gate.sh --crash-archive FILE          # build the crash-qualification archive + CLI
 #     ./scripts/gate.sh --crash-run-archive FILE --crash-phase NAME [--crash-partition M/N]
 #                                                     # one serial crash phase from that archive
@@ -75,6 +79,8 @@ crash_qualification_only=0
 bundle_set="development"
 nextest_archive=""
 nextest_run_archive=""
+nextest_archive_shards=""
+archive_shards=""
 crash_archive=""
 crash_run_archive=""
 crash_phase=""
@@ -105,10 +111,12 @@ while [[ $# -gt 0 ]]; do
             crash_qualification_only=1
             shift
             ;;
-        --nextest-archive|--nextest-run-archive|--crash-archive|--crash-run-archive|--crash-phase|--crash-partition)
+        --nextest-archive|--nextest-run-archive|--nextest-archive-shards|--archive-shards|--crash-archive|--crash-run-archive|--crash-phase|--crash-partition)
             [[ $# -ge 2 && -n "$2" ]] || { gate_fail "$1 requires a value"; exit 2; }
             case "$1" in
                 --nextest-archive) nextest_archive="$2" ;;
+                --nextest-archive-shards) nextest_archive_shards="$2" ;;
+                --archive-shards) archive_shards="$2" ;;
                 --nextest-run-archive) nextest_run_archive="$2" ;;
                 --crash-archive) crash_archive="$2" ;;
                 --crash-run-archive) crash_run_archive="$2" ;;
@@ -155,11 +163,11 @@ if [[ "$skip_crash_qualification" == "1" && "$crash_qualification_only" == "1" ]
     exit 2
 fi
 archive_modes=0
-for mode_value in "$nextest_archive" "$nextest_run_archive" "$crash_archive" "$crash_run_archive"; do
+for mode_value in "$nextest_archive" "$nextest_archive_shards" "$nextest_run_archive" "$crash_archive" "$crash_run_archive"; do
     [[ -z "$mode_value" ]] || archive_modes=$((archive_modes + 1))
 done
 if (( archive_modes > 1 )); then
-    gate_fail "only one of --nextest-archive, --nextest-run-archive, --crash-archive, --crash-run-archive may be given"
+    gate_fail "only one of --nextest-archive, --nextest-archive-shards, --nextest-run-archive, --crash-archive, --crash-run-archive may be given"
     exit 2
 fi
 if (( archive_modes == 1 )); then
@@ -167,6 +175,14 @@ if (( archive_modes == 1 )); then
         gate_fail "archive modes take staged bundles from the checkout and conflict with --refresh-bundles, --no-tests and --crash-qualification-only"
         exit 2
     fi
+fi
+if [[ ( -n "$nextest_archive_shards" && ! "$archive_shards" =~ ^[1-9][0-9]*$ ) || ( -z "$nextest_archive_shards" && -n "$archive_shards" ) ]]; then
+    gate_fail "--nextest-archive-shards needs --archive-shards N (N a positive count), and --archive-shards goes only with it"
+    exit 2
+fi
+if [[ -n "$nextest_archive_shards" && ${#selected_packages[@]} -ne 0 ]]; then
+    gate_fail "--nextest-archive-shards archives the whole workspace; it takes no -p"
+    exit 2
 fi
 if [[ "$with_workspace_bins" == "1" && -z "$nextest_archive" ]]; then
     gate_fail "--with-workspace-bins goes with --nextest-archive"
@@ -202,12 +218,38 @@ if [[ "$refresh_bundles" == "1" ]]; then
     # refuses an implicit full build without it.
     if [[ -n "${GATE_BUNDLE_TARGET_DIR:-}" ]]; then
         gate_info "using disposable bundle-build target: $GATE_BUNDLE_TARGET_DIR"
+        # The build graph is removed after population, so no daemon or CLI
+        # built here outlives the run: build only the payload owners.
+        mkdir -p "$GATE_BUNDLE_TARGET_DIR"
+        : > "$GATE_BUNDLE_TARGET_DIR/.ryeos-disposable-bundle-target"
+        # The selection is --all unless the caller names one: --retain-payloads
+        # or --crates "<package ...>" when the payloads of the other packages
+        # are already staged in the bundle trees.
+        read -ra bundle_selection <<< "${GATE_BUNDLE_SELECTION:---all}"
+        case "${bundle_selection[0]:-}" in
+            --all|--retain-payloads|--crates) ;;
+            *) gate_fail "GATE_BUNDLE_SELECTION must be --all, --retain-payloads or --crates \"<package ...>\""; exit 2 ;;
+        esac
+        if [[ "${bundle_selection[0]}" == --crates ]]; then
+            bundle_selection=(--crates "${bundle_selection[*]:1}")
+        fi
+        # --payloads-only narrows what is built; --retain-payloads builds
+        # nothing, and populate refuses the pair.
+        if [[ "${bundle_selection[0]}" != --retain-payloads ]]; then
+            bundle_selection+=(--payloads-only)
+        fi
+        gate_info "bundle selection: ${bundle_selection[*]}"
         CARGO_TARGET_DIR="$GATE_BUNDLE_TARGET_DIR" \
-            "$ROOT/scripts/populate-bundles.sh" --key "$KEY" --owner "$OWNER" --bundle-set "$bundle_set" --build-profile test --all
+            "$ROOT/scripts/populate-bundles.sh" --key "$KEY" --owner "$OWNER" --bundle-set "$bundle_set" --build-profile test \
+            "${bundle_selection[@]}"
         # Bundle binaries and signed manifests have been staged into their
         # source trees. The optimized build graph is no longer needed by the
         # test profile and must not compete with it for hosted-runner disk.
-        "$CARGO" clean --target-dir "$GATE_BUNDLE_TARGET_DIR"
+        # A caller that records what the build read (its dep-info) keeps the
+        # target and removes it itself.
+        if [[ "${GATE_BUNDLE_KEEP_TARGET:-0}" != 1 ]]; then
+            "$CARGO" clean --target-dir "$GATE_BUNDLE_TARGET_DIR"
+        fi
     else
         "$ROOT/scripts/populate-bundles.sh" --key "$KEY" --owner "$OWNER" --bundle-set "$bundle_set" --build-profile test --all
     fi
@@ -265,7 +307,9 @@ archive_extract_dir="${GATE_ARCHIVE_EXTRACT_DIR:-$ROOT}"
 # Extra files for an archive: nextest archives only the test binaries and the
 # binaries each test names through CARGO_BIN_EXE, but tests also locate sibling
 # workspace binaries beside their own executable. These ride in a tarball next
-# to the archive, relative to the target directory.
+# to the archive, relative to the target directory. The packer writes a plain
+# tar so a CI step can append to it; whoever finishes it compresses it with
+# zstd to ARCHIVE.extras.tar.zst, which is what a run reads.
 gate_pack_extras() {
     local out="$1"
     shift
@@ -284,7 +328,7 @@ gate_unpack_extras() {
     local extras="$1"
     [[ -f "$extras" ]] || { gate_fail "missing archive companion $extras"; exit 1; }
     mkdir -p "$archive_extract_dir/target"
-    tar -xf "$extras" -C "$archive_extract_dir/target"
+    tar --zstd -xf "$extras" -C "$archive_extract_dir/target"
 }
 
 # One serial crash-qualification phase. Each phase is a single test binary run
@@ -317,6 +361,7 @@ if [[ -n "$crash_archive" ]]; then
         --features scheduling,model-provider-setup,ryeos-scheduler-service/crash-qualification-test-support \
         "${cli_jobs_args[@]}"
     gate_pack_extras "${crash_archive}.extras.tar" crash-qualification/debug/ryeos
+    zstd -q -T0 --rm -f "${crash_archive}.extras.tar"
     exit 0
 fi
 
@@ -325,7 +370,7 @@ if [[ -n "$crash_run_archive" ]]; then
         gate_fail "unknown crash phase: $crash_phase"
         exit 2
     }
-    gate_unpack_extras "${crash_run_archive}.extras.tar"
+    gate_unpack_extras "${crash_run_archive}.extras.tar.zst"
     partition_args=()
     [[ -z "$crash_partition" ]] || partition_args=(--partition "$crash_partition")
     run_phase=("$CARGO" nextest run --archive-file "$crash_run_archive"
@@ -416,7 +461,20 @@ if [[ "$crash_qualification_only" != "1" ]]; then
         python3 -I -B "$ROOT/bundles/core/tests/reporter/test_reporter.py"
     fi
     if [[ -n "$nextest_run_archive" ]]; then
-        gate_unpack_extras "${nextest_run_archive}.extras.tar"
+        # A shard archive carries the plan it was cut to; before any test runs,
+        # check the archive holds every binary that plan gave it, so a shard
+        # that lost a binary fails here instead of running fewer and passing.
+        archive_dir="$(dirname "$nextest_run_archive")"
+        if [[ -f "$archive_dir/planned-binaries" ]]; then
+            verify_args=(--archive "$nextest_run_archive" --planned "$archive_dir/planned-binaries")
+            [[ -f "$archive_dir/planned-rest" ]] && verify_args+=(--rest)
+            python3 -I -B "$ROOT/.ryeos/tools/ryeos/development/runner-host/lib/test-archive-shards.py" verify "${verify_args[@]}" \
+                || { gate_fail "the shard archive does not hold what its plan gave it"; exit 1; }
+        elif [[ "${GATE_REQUIRE_ARCHIVE_PLAN:-0}" == 1 ]]; then
+            gate_fail "no planned-binaries beside $nextest_run_archive, and this run requires one"
+            exit 1
+        fi
+        gate_unpack_extras "${nextest_run_archive}.extras.tar.zst"
         gate_info "cargo nextest run --archive-file (test_threads=${test_threads}) ${nextest_args[*]:-}"
         "$CARGO" nextest run --archive-file "$nextest_run_archive" \
             --extract-to "$archive_extract_dir" --extract-overwrite --workspace-remap "$ROOT" \
@@ -443,6 +501,55 @@ if [[ "$crash_qualification_only" != "1" ]]; then
             "${feature_args[@]}" "${cargo_jobs_args[@]}" "${nextest_args[@]}" \
             --archive-file "$nextest_archive"
         gate_pack_extras "${nextest_archive}.extras.tar"
+        exit 0
+    fi
+    if [[ -n "$nextest_archive_shards" ]]; then
+        # Build once (the binaries listing compiles every test binary), plan
+        # the shards by test binary, then archive each shard's binaries. The
+        # extras (workspace executables) are shared by every shard.
+        shard_tool="$ROOT/.ryeos/tools/ryeos/development/runner-host/lib/test-archive-shards.py"
+        mkdir -p "$nextest_archive_shards/plan"
+        gate_info "cargo nextest list --list-type binaries-only (build_jobs=${build_jobs})"
+        "$CARGO" nextest list "${workspace_args[@]}" "${feature_args[@]}" "${cargo_jobs_args[@]}" "${nextest_args[@]}" \
+            --list-type binaries-only --message-format json >"$nextest_archive_shards/plan/binaries.json"
+        group_args=()
+        while IFS= read -r group; do
+            IFS=$'\t' read -r group_filterset group_ignored < <(python3 -I -B "$shard_tool" group "$group")
+            gate_info "cargo nextest list for consumer group $group"
+            "$CARGO" nextest list "${workspace_args[@]}" "${feature_args[@]}" "${cargo_jobs_args[@]}" "${nextest_args[@]}" \
+                -E "$group_filterset" --run-ignored "$group_ignored" --message-format json \
+                >"$nextest_archive_shards/plan/group-$group.json"
+            group_args+=(--group-listing "$group=$nextest_archive_shards/plan/group-$group.json")
+        done < <(python3 -I -B "$shard_tool" groups)
+        python3 -I -B "$shard_tool" plan --binaries "$nextest_archive_shards/plan/binaries.json" \
+            "${group_args[@]}" --shards "$archive_shards" --out-dir "$nextest_archive_shards/plan"
+        for ((shard = 1; shard <= archive_shards; shard++)); do
+            mkdir -p "$nextest_archive_shards/shard-$shard"
+            gate_info "cargo nextest archive shard $shard/$archive_shards ($(wc -l <"$nextest_archive_shards/plan/shard-$shard.binaries") binaries)"
+            "$CARGO" nextest archive "${workspace_args[@]}" "${feature_args[@]}" "${cargo_jobs_args[@]}" "${nextest_args[@]}" \
+                -E "$(cat "$nextest_archive_shards/plan/shard-$shard.filterset")" \
+                --archive-file "$nextest_archive_shards/shard-$shard/workspace.tar.zst"
+            # The shard's plan travels with its archive, for the check above.
+            cp "$nextest_archive_shards/plan/shard-$shard.binaries" "$nextest_archive_shards/shard-$shard/planned-binaries"
+            chmod 0644 "$nextest_archive_shards/shard-$shard/planned-binaries"
+            verify_args=(--archive "$nextest_archive_shards/shard-$shard/workspace.tar.zst"
+                --planned "$nextest_archive_shards/shard-$shard/planned-binaries")
+            if ((shard == archive_shards)); then
+                : >"$nextest_archive_shards/shard-$shard/planned-rest"
+                chmod 0644 "$nextest_archive_shards/shard-$shard/planned-rest"
+                verify_args+=(--rest)
+            fi
+            python3 -I -B "$shard_tool" verify "${verify_args[@]}" \
+                || { gate_fail "shard $shard's archive does not hold what the plan gave it"; exit 1; }
+        done
+        shard_archives=()
+        for ((shard = 1; shard <= archive_shards; shard++)); do
+            shard_archives+=("$nextest_archive_shards/shard-$shard/workspace.tar.zst")
+        done
+        python3 -I -B "$shard_tool" union --binaries "$nextest_archive_shards/plan/binaries.json" "${shard_archives[@]}" \
+            || { gate_fail "the shard archives together do not hold exactly the workspace's test binaries"; exit 1; }
+        mkdir -p "$nextest_archive_shards/extras"
+        gate_pack_extras "$nextest_archive_shards/extras/workspace.tar.zst.extras.tar"
         exit 0
     fi
     gate_info "cargo nextest run ${workspace_args[*]:-} --no-fail-fast (build_jobs=${build_jobs}, test_threads=${test_threads}) ${nextest_args[*]:-}"

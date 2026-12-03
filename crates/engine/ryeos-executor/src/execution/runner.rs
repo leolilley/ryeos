@@ -336,13 +336,18 @@ impl ExecutionGuard {
     /// Call only before scheduling a spawn: once handed to a blocking task,
     /// cancellation or a generic error cannot prove absence of process contact.
     fn fail_before_spawn(&mut self, error: anyhow::Error) -> anyhow::Error {
+        let code = super::launch_refusal::LaunchPreparationRefusal::retained_code(&error);
+        self.fail_before_spawn_as(code, error)
+    }
+
+    /// [`Self::fail_before_spawn`] for an error already projected into the
+    /// launch response, whose retained `code` was chosen from the original
+    /// error chain before projection.
+    fn fail_before_spawn_as(&mut self, code: &'static str, error: anyhow::Error) -> anyhow::Error {
         let cleanup = match (&self.thread_id, &self.launch_owner) {
-            (Some(thread_id), Some(owner)) => fail_settled_unattached_thread(
-                &self.state,
-                thread_id,
-                "launch_preparation_failed",
-                owner,
-            ),
+            (Some(thread_id), Some(owner)) => {
+                fail_settled_unattached_thread(&self.state, thread_id, code, owner)
+            }
             _ => Err(anyhow::anyhow!(
                 "preparation cleanup lacks exact launch ownership"
             )),
@@ -1243,6 +1248,7 @@ fn prepare_owned_workspace_after_thread_birth(
                     base_snapshot: &record.base_snapshot,
                     project_path: &layout.project,
                     mount_identity: None,
+                    declared_placeholders: &[],
                 },
                 &|held| {
                     #[cfg(target_os = "linux")]
@@ -1364,10 +1370,16 @@ fn validate_retained_workspace_output_coordinates(
 /// per-launch membership. A path, chain relationship or absent runtime row
 /// must never manufacture borrow authority. Process attachment repeats the
 /// journal gate before releasing the held target.
+///
+/// `declared_placeholders` are the overlay mount placeholders this launch
+/// declares (see [`super::declared_overlay_placeholders`]). A borrower that is
+/// not the workspace owner may declare only placeholders in the owner's own
+/// derived set, because the owner's freeze filters exactly that set.
 pub(crate) fn borrow_bound_workspace_view(
     state: &AppState,
     lifeline: Option<&Arc<TempDirGuard>>,
     thread_id: &str,
+    declared_placeholders: &[String],
 ) -> Result<Option<lillux::InheritedDescriptorAuthority>> {
     let original = lifeline
         .map(|lifeline| lifeline.owned_workspace_lifeline())
@@ -1404,7 +1416,23 @@ pub(crate) fn borrow_bound_workspace_view(
     state
         .state_store
         .authorize_thread_workspace_contact(thread_id, &binding)?;
-    lifeline.borrow_workspace_view(&workspace_id, &view_identity)
+    let view = lifeline.borrow_workspace_view(&workspace_id, &view_identity)?;
+    if view.is_some() && !declared_placeholders.is_empty() {
+        let record = state
+            .state_store
+            .execution_workspace(&workspace_id)?
+            .ok_or_else(|| anyhow::anyhow!("borrowed workspace journal row is missing"))?;
+        let owner = record
+            .thread_id
+            .as_deref()
+            .ok_or_else(|| anyhow::anyhow!("borrowed workspace has no owner thread"))?;
+        if owner != thread_id {
+            let owner_set =
+                super::admitted_mount_placeholders(state, owner, &record.base_snapshot)?;
+            super::require_placeholders_within_owner(declared_placeholders, &owner_set)?;
+        }
+    }
+    Ok(view)
 }
 
 /// Activate an owner-bound workspace only after the held process identity is
@@ -1712,6 +1740,7 @@ fn close_owned_workspace_from_states(
             base_snapshot: &record.base_snapshot,
             project_path: &layout.project,
             mount_identity: record.mount_identity.as_deref(),
+            declared_placeholders: &[],
         })
         .map_err(|error| anyhow::anyhow!(error.to_string()))?;
     let pinned = lillux::canonical_json(&serde_json::to_value(&destroyed.pinned_root_identities)?)?;
@@ -1902,7 +1931,8 @@ fn post_execution_foldback(
     // write from the first fold-back object through the signed publication;
     // the adapter's output is workspace evidence, not staged CAS state.
     let lifecycle = crate::execution::freeze_workspace_for_foldback(
-        &state.isolation,
+        state,
+        thread_id,
         workspace_id,
         launch_owner,
         base_snapshot_hash,
@@ -3878,33 +3908,6 @@ fn prepares_mount_targets(
         && !private_copy
 }
 
-/// A prepared mount target the executor will not place: an ancestor or the
-/// target itself already exists in the scratch root as another kind of entry.
-/// Nothing is created over it and nothing is followed.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub(crate) enum MountTargetConflict {
-    #[error(
-        "source mount `{path}` cannot be placed: `{ancestor}` is a {found}, not a directory, in the admitted input"
-    )]
-    AncestorNotDirectory {
-        path: String,
-        ancestor: String,
-        found: String,
-    },
-    #[error(
-        "source mount `{path}` cannot be placed: it is a {found}, not a {expected}, in the admitted input"
-    )]
-    LeafWrongKind {
-        path: String,
-        found: String,
-        expected: &'static str,
-    },
-}
-
-fn entry_kind_name(kind: lillux::secure_fs::PinnedEntryType) -> String {
-    format!("{kind:?}").to_lowercase()
-}
-
 /// Mount attachment may not create entries beneath a bound source directory.
 /// The executor therefore prepares exact empty targets in its freshly owned
 /// sparse input root, before handing that root to isolation. No admitted bytes
@@ -3916,8 +3919,9 @@ fn prepare_sparse_input_mount_target(
 ) -> Result<()> {
     use lillux::secure_fs::PinnedEntryType;
     ryeos_state::objects::validate_canonical_project_relative_path(relative)?;
-    // An entry of the wrong kind at an ancestor or at the target is refused,
-    // typed, before anything is created; every look is no-follow.
+    // An entry of the wrong kind at an ancestor or at the target is refused
+    // with the shared placeholder reasons, before anything is created; every
+    // look is no-follow.
     let mut walked = root.try_clone()?;
     let components: Vec<&str> = relative.split('/').collect();
     for (index, component) in components.iter().enumerate() {
@@ -3926,13 +3930,14 @@ fn prepare_sparse_input_mount_target(
         if index + 1 < components.len() {
             match found {
                 Some(PinnedEntryType::Directory) => {}
-                Some(other) => {
-                    return Err(MountTargetConflict::AncestorNotDirectory {
-                        path: relative.to_owned(),
-                        ancestor: components[..=index].join("/"),
-                        found: entry_kind_name(other),
-                    }
-                    .into());
+                Some(_) => {
+                    return Err(
+                        ryeos_engine::error::EngineError::OverlayPlaceholderRefused {
+                            reason: lillux::LinuxOverlayPlaceholderReason::ComponentNotDirectory,
+                            path: components[..=index].join("/"),
+                        }
+                        .into(),
+                    );
                 }
                 None => break,
             }
@@ -3945,16 +3950,21 @@ fn prepare_sparse_input_mount_target(
             ryeos_engine::external_content::ExternalContentKind::Tree => PinnedEntryType::Directory,
             ryeos_engine::external_content::ExternalContentKind::File => PinnedEntryType::Regular,
         };
-        if let Some(other) = found.filter(|found| *found != expected) {
-            return Err(MountTargetConflict::LeafWrongKind {
-                path: relative.to_owned(),
-                found: entry_kind_name(other),
-                expected: match kind {
-                    ryeos_engine::external_content::ExternalContentKind::Tree => "directory",
-                    ryeos_engine::external_content::ExternalContentKind::File => "file",
-                },
-            }
-            .into());
+        if found.is_some_and(|found| found != expected) {
+            return Err(
+                ryeos_engine::error::EngineError::OverlayPlaceholderRefused {
+                    reason: match kind {
+                        ryeos_engine::external_content::ExternalContentKind::Tree => {
+                            lillux::LinuxOverlayPlaceholderReason::PlaceholderNotDirectory
+                        }
+                        ryeos_engine::external_content::ExternalContentKind::File => {
+                            lillux::LinuxOverlayPlaceholderReason::PlaceholderNotRegularFile
+                        }
+                    },
+                    path: relative.to_owned(),
+                }
+                .into(),
+            );
         }
     }
     let (parent, name) = super::pinned_output_parent(root, relative)?;
@@ -3975,6 +3985,31 @@ fn prepare_sparse_input_mount_target(
 #[cfg(test)]
 mod engine_error_diagnostics_tests {
     use super::*;
+
+    /// A freeze that refused an overlay placeholder fails the run with the
+    /// closed reason and the project-relative path, read by type through any
+    /// context the fold-back added; any other failure is not mistaken for it.
+    #[test]
+    fn a_refused_overlay_placeholder_fails_the_run_typed() {
+        let refused = anyhow::Error::new(
+            ryeos_engine::error::EngineError::OverlayPlaceholderRefused {
+                reason: lillux::LinuxOverlayPlaceholderReason::LowerWhiteout,
+                path: ".ryeos/tools/ryeos/core".into(),
+            },
+        )
+        .context("freeze, validate, and publish authoritative project delta");
+        let failure = overlay_placeholder_failure(&refused).expect("typed failure");
+        assert_eq!(
+            failure,
+            json!({
+                "code": "overlay_placeholder_refused",
+                "reason": "lower_whiteout",
+                "path": ".ryeos/tools/ryeos/core",
+            })
+        );
+        assert!(!failure["path"].as_str().unwrap().starts_with('/'));
+        assert!(overlay_placeholder_failure(&anyhow::anyhow!("lower_whiteout")).is_none());
+    }
 
     #[derive(Debug)]
     struct Layer(&'static str, Option<Box<dyn std::error::Error + 'static>>);
@@ -4121,7 +4156,7 @@ mod engine_error_diagnostics_tests {
     #[test]
     fn both_spawn_failure_sites_record_the_diagnostics_before_finalizing() {
         let source = include_str!("runner.rs");
-        let terminal_call = ["let payload = engine_error_", "terminal(\"spawn\");"].concat();
+        let terminal_call = ["let payload = spawn_failure_", "terminal(&err);"].concat();
         assert_eq!(
             source.matches(terminal_call.as_str()).count(),
             2,
@@ -4776,12 +4811,12 @@ mod process_input_selection_tests {
         )
         .unwrap_err();
         assert_eq!(
-            error.downcast_ref::<MountTargetConflict>(),
-            Some(&MountTargetConflict::AncestorNotDirectory {
-                path: ".ryeos/tools/ryeos/core/integrate".into(),
-                ancestor: ".ryeos/tools".into(),
-                found: "regular".into(),
-            })
+            overlay_placeholder_failure(&error),
+            Some(json!({
+                "code": OVERLAY_PLACEHOLDER_REFUSED,
+                "reason": "component_not_directory",
+                "path": ".ryeos/tools",
+            }))
         );
         assert_eq!(listing(scratch.path()), before);
 
@@ -4799,12 +4834,29 @@ mod process_input_selection_tests {
         )
         .unwrap_err();
         assert_eq!(
-            error.downcast_ref::<MountTargetConflict>(),
-            Some(&MountTargetConflict::LeafWrongKind {
-                path: ".ryeos/tools/ryeos/core/integrate".into(),
-                found: "symlink".into(),
-                expected: "directory",
-            })
+            overlay_placeholder_failure(&error),
+            Some(json!({
+                "code": OVERLAY_PLACEHOLDER_REFUSED,
+                "reason": "placeholder_not_directory",
+                "path": ".ryeos/tools/ryeos/core/integrate",
+            }))
+        );
+
+        // A file mount whose target is a directory.
+        std::fs::create_dir_all(scratch.path().join("contracts/input.json")).unwrap();
+        let error = prepare_sparse_input_mount_target(
+            &root,
+            "contracts/input.json",
+            ryeos_engine::external_content::ExternalContentKind::File,
+        )
+        .unwrap_err();
+        assert_eq!(
+            overlay_placeholder_failure(&error),
+            Some(json!({
+                "code": OVERLAY_PLACEHOLDER_REFUSED,
+                "reason": "placeholder_not_regular_file",
+                "path": "contracts/input.json",
+            }))
         );
     }
 
@@ -5364,6 +5416,30 @@ pub(crate) fn prepare_process_inputs(
         }
     }
 
+    // Only a copy-on-write project view has a lower whose base generation
+    // decides which source-mount destinations are placeholders.
+    // It is the workspace journal's base generation, the same one the freeze
+    // reads, and must agree with this launch's pinned provenance.
+    let copy_on_write_base = if isolation_project_authority
+        == ryeos_engine::isolation::IsolationProjectAuthority::RuntimeWorkspace
+    {
+        let workspace_id = path
+            .parent()
+            .and_then(Path::file_name)
+            .and_then(|name| name.to_str())
+            .ok_or_else(|| anyhow::anyhow!("copy-on-write project has no workspace id"))?;
+        let record = state
+            .state_store
+            .execution_workspace(workspace_id)?
+            .ok_or_else(|| anyhow::anyhow!("copy-on-write workspace journal row is missing"))?;
+        anyhow::ensure!(
+            provenance.pinned_snapshot_hash() == Some(record.base_snapshot.as_str()),
+            "copy-on-write launch provenance contradicts its workspace base generation"
+        );
+        Some(record.base_snapshot)
+    } else {
+        None
+    };
     let (external, source) = if private_copy {
         let budget = match budget.as_ref() {
             Some(budget) => budget,
@@ -5406,6 +5482,7 @@ pub(crate) fn prepare_process_inputs(
                 retained_resolution,
                 &path,
                 source_placement,
+                copy_on_write_base.as_deref(),
             )?,
         )
     };
@@ -6561,7 +6638,10 @@ pub async fn run_and_wait(
             wait_launch_isolation.as_ref(),
         ),
     )
-    .map_err(|error| guard.fail_before_spawn(classify_prepared_input_error(error)))?;
+    .map_err(|error| {
+        let code = super::launch_refusal::LaunchPreparationRefusal::retained_code(&error);
+        guard.fail_before_spawn_as(code, classify_prepared_input_error(error))
+    })?;
     let wait_bound_external = wait_bound_external.map(Arc::new);
     let wait_bound_source = wait_bound_source.map(Arc::new);
     effective_path = process_path;
@@ -6765,8 +6845,13 @@ pub async fn run_and_wait(
     let wait_workspace_view = if wait_isolation_project_authority
         == ryeos_engine::isolation::IsolationProjectAuthority::RuntimeWorkspace
     {
-        borrow_bound_workspace_view(&state, guard.temp_dir.as_ref(), &created.thread_id)
-            .map_err(|error| guard.fail_before_spawn(error))?
+        borrow_bound_workspace_view(
+            &state,
+            guard.temp_dir.as_ref(),
+            &created.thread_id,
+            &super::declared_overlay_placeholders(&wait_external_mounts),
+        )
+        .map_err(|error| guard.fail_before_spawn(error))?
     } else {
         None
     };
@@ -6893,7 +6978,7 @@ pub async fn run_and_wait(
         Ok(Ok(s)) => s,
         Ok(Err(err)) => {
             tracing::error!(error = ?err, "engine error while spawning waited execution");
-            let payload = engine_error_terminal("spawn");
+            let payload = spawn_failure_terminal(&err);
             record_engine_error_diagnostics(&state, &created.thread_id, "spawn", &err);
             if err.contact_is_settled() {
                 let outcome = fail_settled_unattached_thread_with_error(
@@ -7206,9 +7291,14 @@ pub async fn run_and_wait(
                                 Some(&not_applied.retained),
                             );
                         }
-                        None => {
-                            guard.fail_thread("foldback_failed");
-                        }
+                        None => match overlay_placeholder_failure(error) {
+                            Some(failure) => {
+                                guard.fail_thread_with_error(OVERLAY_PLACEHOLDER_REFUSED, failure);
+                            }
+                            None => {
+                                guard.fail_thread("foldback_failed");
+                            }
+                        },
                     }
                 })?;
                 let generation = pending.generation().clone();
@@ -7660,7 +7750,10 @@ pub async fn run_detached(
             bg_launch_isolation.as_ref(),
         ),
     )
-    .map_err(|error| guard.fail_before_spawn(classify_prepared_input_error(error)))?;
+    .map_err(|error| {
+        let code = super::launch_refusal::LaunchPreparationRefusal::retained_code(&error);
+        guard.fail_before_spawn_as(code, classify_prepared_input_error(error))
+    })?;
     effective_path = process_path;
     if let Some(lifeline) = process_input_lifeline {
         guard.track_process_input_dir(lifeline);
@@ -8201,7 +8294,12 @@ async fn dispatch_detached_bg_task(
     let bg_workspace_view = if bg_isolation_project_authority
         == ryeos_engine::isolation::IsolationProjectAuthority::RuntimeWorkspace
     {
-        match borrow_bound_workspace_view(&bg_state, bg_temp_dir.as_ref(), &bg_thread_id) {
+        match borrow_bound_workspace_view(
+            &bg_state,
+            bg_temp_dir.as_ref(),
+            &bg_thread_id,
+            &super::declared_overlay_placeholders(&bg_external_mounts),
+        ) {
             Ok(view) => view,
             Err(error) => {
                 tracing::error!(thread_id = %bg_thread_id, %error, "workspace borrow refused before detached spawn");
@@ -8383,7 +8481,7 @@ async fn dispatch_detached_bg_task(
                 error = ?err,
                 "engine error during spawn"
             );
-            let payload = engine_error_terminal("spawn");
+            let payload = spawn_failure_terminal(&err);
             record_engine_error_diagnostics(&bg_state, &bg_thread_id, "spawn", &err);
             let cleanup = if err.contact_is_settled() {
                 fail_settled_unattached_thread_with_error(
@@ -8853,7 +8951,12 @@ async fn dispatch_detached_bg_task(
                                 Some(not_applied) => {
                                     (super::HEAD_ADVANCE_NOT_APPLIED, not_applied.error_payload())
                                 }
-                                None => ("foldback_failed", json!({ "code": "foldback_failed" })),
+                                None => match overlay_placeholder_failure(&error) {
+                                    Some(failure) => (OVERLAY_PLACEHOLDER_REFUSED, failure),
+                                    None => {
+                                        ("foldback_failed", json!({ "code": "foldback_failed" }))
+                                    }
+                                },
                             };
                             if let Err(cleanup_error) = fail_thread_static_owned_with_error(
                                 &bg_state,
@@ -9115,10 +9218,52 @@ async fn dispatch_detached_bg_task(
     drop(bg_temp_dir);
 }
 
-/// The error a launch that ended in `engine_error` stores on its thread: the
-/// code and the step that failed, nothing else. The thread is readable by its
-/// non-operator owner, so the reason lives in the operator-side diagnostics
-/// record (see [`record_engine_error_diagnostics`]), never here.
+/// Outcome code of a run whose workspace freeze refused an overlay mount
+/// placeholder.
+const OVERLAY_PLACEHOLDER_REFUSED: &str = "overlay_placeholder_refused";
+
+/// The typed failure of a freeze that refused an overlay placeholder: the
+/// closed reason and the project-relative path, read from the typed engine
+/// error, never from its text.
+fn overlay_placeholder_failure(error: &anyhow::Error) -> Option<serde_json::Value> {
+    error.chain().find_map(
+        |cause| match cause.downcast_ref::<ryeos_engine::error::EngineError>() {
+            Some(ryeos_engine::error::EngineError::OverlayPlaceholderRefused { reason, path }) => {
+                Some(json!({
+                    "code": OVERLAY_PLACEHOLDER_REFUSED,
+                    "reason": reason.as_str(),
+                    "path": path,
+                }))
+            }
+            _ => None,
+        },
+    )
+}
+
+/// The terminal payload of a spawn that returned an error: engine_error at
+/// step spawn, plus, when the isolation adapter refused a declared overlay
+/// placeholder at creation, its closed reason and project-relative path, read
+/// by type from the error chain.
+fn spawn_failure_terminal(error: &(dyn std::error::Error + 'static)) -> serde_json::Value {
+    let mut payload = engine_error_terminal("spawn");
+    let mut current = Some(error);
+    while let Some(link) = current {
+        if let Some(ryeos_engine::error::EngineError::SubprocessSpawnFailed {
+            placeholder_refusal: Some(refusal),
+            ..
+        }) = link.downcast_ref::<ryeos_engine::error::EngineError>()
+        {
+            payload["placeholder_refusal"] = json!({
+                "reason": refusal.reason.as_str(),
+                "path": refusal.path,
+            });
+            break;
+        }
+        current = link.source();
+    }
+    payload
+}
+
 /// Outcome code of a candidate integration whose wrapper changed its
 /// admitted-input view, or whose view could not be inventoried.
 const CANDIDATE_INTEGRATION_WRAPPER_WROTE: &str = "candidate_integration_wrapper_wrote";
@@ -9205,6 +9350,10 @@ fn integration_view_refusal_within(
     }
 }
 
+/// The error a launch that ended in `engine_error` stores on its thread: the
+/// code and the step that failed, nothing else. The thread is readable by its
+/// non-operator owner, so the reason lives in the operator-side diagnostics
+/// record (see [`record_engine_error_diagnostics`]), never here.
 fn engine_error_terminal(step: &str) -> serde_json::Value {
     json!({ "code": "engine_error", "step": step })
 }
@@ -9658,6 +9807,180 @@ pub const RESUME_PROJECT_NOT_ADMITTED: &str = "resume_project_not_admitted";
 #[derive(Debug, thiserror::Error)]
 #[error("resume_project_not_admitted: {0}")]
 pub struct ResumeProjectNotAdmitted(pub String);
+
+/// Outcome code of a resumed run whose covering authorized-key grant was
+/// revoked, removed or replaced while the daemon was stopped.
+pub const RESUME_GRANT_REVOKED: &str = "resume_grant_revoked";
+
+/// Outcome code of a resumed run that cannot be rebuilt: its launch record is
+/// missing, or names no covering authority to judge.
+pub const RESUME_REBUILD_FAILED: &str = "resume_rebuild_failed";
+
+/// Why a resumed run may not continue under its covering authority.
+#[derive(Debug, thiserror::Error)]
+pub enum ResumeCoveringRefusal {
+    /// The run records no launch metadata or no covering authority, so there
+    /// is nothing to judge and the run cannot be rebuilt.
+    #[error("resume_rebuild_failed: {0}")]
+    NotRecorded(String),
+    /// The recorded grant is tombstoned, or no longer current on this node.
+    #[error("resume_grant_revoked: {0}")]
+    Revoked(String),
+}
+
+impl ResumeCoveringRefusal {
+    /// The outcome code the thread ends with.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::NotRecorded(_) => RESUME_REBUILD_FAILED,
+            Self::Revoked(_) => RESUME_GRANT_REVOKED,
+        }
+    }
+
+    /// The reason recorded on the thread.
+    pub fn reason(&self) -> &str {
+        match self {
+            Self::NotRecorded(reason) | Self::Revoked(reason) => reason,
+        }
+    }
+}
+
+/// Judge again, before a run resumes, the authorized-key grant that covered
+/// its launch. The covering authority is the thread's own, or its chain
+/// root's when the thread records none. A run whose caller was not
+/// grant-backed resumes; a grant-backed run resumes only while a current
+/// grant file with the recorded digest is on the node and no node-signed
+/// tombstone names that digest. A lapsed grant still stands: expiry leaves
+/// running work alone. A run that records no launch metadata or no covering
+/// authority is refused as one that cannot be rebuilt, never treated as a
+/// caller that needs no grant.
+pub fn recheck_resumed_covering_grant(
+    state: &AppState,
+    thread_id: &str,
+) -> Result<(), ResumeCoveringRefusal> {
+    let unrecorded = |reason: String| ResumeCoveringRefusal::NotRecorded(reason);
+    let refused = |reason: String| ResumeCoveringRefusal::Revoked(reason);
+    let thread_of = |id: &str| {
+        state
+            .state_store
+            .get_thread(id)
+            .map_err(|error| unrecorded(format!("read thread {id}: {error:#}")))?
+            .ok_or_else(|| unrecorded(format!("thread {id} is not recorded")))
+    };
+    let covering_of = |thread: &ryeos_app::state_store::ThreadDetail| {
+        thread
+            .runtime
+            .launch_metadata
+            .as_ref()
+            .and_then(|metadata| metadata.covering_authority.clone())
+    };
+    let thread = thread_of(thread_id)?;
+    let authority = match covering_of(&thread) {
+        Some(authority) => Some(authority),
+        None if thread.chain_root_id != thread_id => {
+            covering_of(&thread_of(&thread.chain_root_id)?)
+        }
+        None => None,
+    };
+    let Some(digest) = authority
+        .as_ref()
+        .and_then(|authority| authority.grant_digest.clone())
+    else {
+        return judge_resumed_covering_grant(authority.as_ref(), false, false);
+    };
+    let auth_dir = &state.config.authorized_keys_dir;
+    let tombstoned = ryeos_node_runtime::grant_revocation::read_tombstone(
+        &ryeos_node_runtime::grant_revocation::revocations_dir(auth_dir),
+        &digest,
+        &state.identity,
+    )
+    .map_err(|error| refused(format!("could not read the grant revocations to judge the covering grant (the read failed; the grant is not known to be revoked): {error:#}")))?
+    .is_some();
+    let current = ryeos_node_runtime::identity::inspect_authorized_keys(auth_dir, &state.identity)
+        .map_err(|error| refused(format!("could not read the authorized-key grants to judge the covering grant (the read failed; the grant is not known to be revoked): {error:#}")))?
+        .into_iter()
+        .any(|entry| {
+            matches!(
+                &entry.state,
+                ryeos_node_runtime::identity::GrantFileState::Current(grant)
+                    if grant.source_file_hash == digest
+            )
+        });
+    judge_resumed_covering_grant(authority.as_ref(), tombstoned, current)
+}
+
+/// The decision of [`recheck_resumed_covering_grant`] over what it read:
+/// no covering authority refuses; a caller that was not grant-backed
+/// resumes; a grant-backed run resumes only when its grant is current and
+/// not tombstoned.
+fn judge_resumed_covering_grant(
+    authority: Option<&ryeos_app::launch_metadata::CoveringAuthority>,
+    tombstoned: bool,
+    current: bool,
+) -> Result<(), ResumeCoveringRefusal> {
+    let authority = authority.ok_or_else(|| {
+        ResumeCoveringRefusal::NotRecorded("the run records no covering authority".to_owned())
+    })?;
+    let Some(digest) = authority.grant_digest.as_deref() else {
+        return Ok(());
+    };
+    if tombstoned {
+        return Err(ResumeCoveringRefusal::Revoked(format!(
+            "the grant {digest} that covered this run has been revoked"
+        )));
+    }
+    if !current {
+        return Err(ResumeCoveringRefusal::Revoked(format!(
+            "the grant {digest} that covered this run is no longer on this node"
+        )));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod resumed_covering_grant_tests {
+    use super::judge_resumed_covering_grant;
+    use ryeos_app::launch_metadata::CoveringAuthority;
+
+    fn authority(grant_digest: Option<&str>) -> CoveringAuthority {
+        CoveringAuthority {
+            principal: format!("fp:{}", "a".repeat(64)),
+            grant_digest: grant_digest.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn a_run_with_no_covering_authority_is_refused_as_unrebuildable() {
+        let refusal = judge_resumed_covering_grant(None, false, true).unwrap_err();
+        assert_eq!(refusal.code(), "resume_rebuild_failed", "{refusal}");
+        assert!(
+            refusal.to_string().starts_with("resume_rebuild_failed:"),
+            "{refusal}"
+        );
+        assert!(
+            refusal.reason().contains("no covering authority"),
+            "{refusal}"
+        );
+    }
+
+    #[test]
+    fn a_caller_that_was_not_grant_backed_resumes() {
+        assert!(judge_resumed_covering_grant(Some(&authority(None)), false, false).is_ok());
+    }
+
+    #[test]
+    fn a_grant_backed_run_resumes_only_on_a_current_untombstoned_grant() {
+        let digest = "b".repeat(64);
+        let backed = authority(Some(&digest));
+        assert!(judge_resumed_covering_grant(Some(&backed), false, true).is_ok());
+        let revoked = judge_resumed_covering_grant(Some(&backed), true, true).unwrap_err();
+        assert_eq!(revoked.code(), "resume_grant_revoked");
+        assert!(revoked.reason().contains("has been revoked"), "{revoked}");
+        let gone = judge_resumed_covering_grant(Some(&backed), false, false).unwrap_err();
+        assert_eq!(gone.code(), "resume_grant_revoked");
+        assert!(gone.reason().contains("no longer on this node"), "{gone}");
+    }
+}
 
 /// What a resumed run's re-admission learned about its live root's identity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -10916,7 +11239,9 @@ async fn run_existing_recovered_thread(
         recovered_private_view_realizations,
     )
     .map_err(|error| {
-        guard.fail_before_spawn(
+        let code = super::launch_refusal::LaunchPreparationRefusal::retained_code(&error);
+        guard.fail_before_spawn_as(
+            code,
             classify_prepared_input_error(error).context("recovery_input_materialization_failed"),
         )
     })?;

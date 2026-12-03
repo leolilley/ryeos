@@ -77,6 +77,22 @@ impl StateStore {
             .launch_window_release(child_chain_root_id, global_live_limit, now_ms)
     }
 
+    /// Release a settled member and halt its window under one store lock: the
+    /// window's queued members are tombstoned before global admission runs,
+    /// so two members settling at once can never admit a member of a halted
+    /// window. Returns the tombstoned members (to settle) and the members of
+    /// other windows admitted into the freed capacity (to launch).
+    pub fn launch_window_release_halting(
+        &self,
+        child_chain_root_id: &str,
+        global_live_limit: Option<u32>,
+        now_ms: i64,
+    ) -> Result<crate::runtime_db::LaunchWindowHalt> {
+        let g = self.lock()?;
+        g.runtime_db
+            .launch_window_release_halting(child_chain_root_id, global_live_limit, now_ms)
+    }
+
     /// Return an admitted, never-launched member to the queue; see the
     /// runtime database's `launch_window_requeue_admitted`.
     pub fn launch_window_requeue_admitted(&self, child_chain_root_id: &str) -> Result<bool> {
@@ -233,40 +249,7 @@ impl StateStore {
         g.runtime_db.thread_stop_origin(thread_id)
     }
 
-    /// The spend columns of the child's link, or `None` when no link has been
-    /// recorded.
-    pub fn child_link_spend(
-        &self,
-        child_thread_id: &str,
-    ) -> Result<Option<runtime_db::ChildLinkSpend>> {
-        let g = self.lock()?;
-        g.runtime_db.child_link_spend(child_thread_id)
-    }
-
-    /// Settle the child's link, releasing `released_usd_nanos` of its draw.
-    /// Only after the child's accounting settlement is durable; see
-    /// [`runtime_db::RuntimeDb::release_child_link_draw`].
-    pub fn release_child_link_draw(
-        &self,
-        child_thread_id: &str,
-        released_usd_nanos: i64,
-        settled_at_ms: i64,
-    ) -> Result<bool> {
-        let permit = self.acquire_write_permit()?;
-        let g = self.lock()?;
-        let settled = g.runtime_db.release_child_link_draw(
-            child_thread_id,
-            released_usd_nanos,
-            settled_at_ms,
-        )?;
-        if settled {
-            self.resolve_settled_child_launch_locked(&g, Some(permit.cas_guard()), child_thread_id);
-        }
-        Ok(settled)
-    }
-
-    /// Settle a child's link that carries no spend draw; see
-    /// [`runtime_db::RuntimeDb::settle_child_link`].
+    /// Settle a child's link; see [`runtime_db::RuntimeDb::settle_child_link`].
     pub fn settle_child_link(&self, child_thread_id: &str, settled_at_ms: i64) -> Result<bool> {
         let permit = self.acquire_write_permit()?;
         let g = self.lock()?;
@@ -373,7 +356,6 @@ impl StateStore {
                 relation,
                 runtime_db::ChildLinkStopPolicy::None,
                 cancel_on_parent_end,
-                None,
             ) {
                 tracing::warn!(
                     parent_thread_id,
@@ -455,7 +437,6 @@ impl StateStore {
             effective_relation,
             stop_policy,
             cancel_on_parent_end,
-            None,
         )?;
         // A child born under a stopped or ended parent takes its parent's stop
         // here: record it as the parent's, inherited at birth. A replay that

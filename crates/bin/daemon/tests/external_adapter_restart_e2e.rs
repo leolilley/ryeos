@@ -419,6 +419,10 @@ struct OrdinaryPublicFixture {
     snapshot_hash: String,
 }
 
+/// The name the ordinary consumer's checkout declares; its project identity
+/// is this name under the owner the node resolves for the calling key.
+const ORDINARY_PROJECT_NAME: &str = "ordinary-external-project";
+
 async fn prepare_public_ordinary_fixture(recorded: bool) -> anyhow::Result<OrdinaryPublicFixture> {
     use ryeos_state::external_execution::transport::*;
     anyhow::ensure!(
@@ -543,8 +547,13 @@ async fn prepare_public_ordinary_fixture(recorded: bool) -> anyhow::Result<Ordin
         ordinary_direct::write_consumer(project.path(), &fixture, &evidence)?;
     }
     // Product capture retains bytes, not consumer authority. Capture the new
-    // signed consumer once through the ordinary snapshot Tool, then explicitly
-    // import/bind the original witness to that exact pinned generation.
+    // signed consumer once through the ordinary snapshot Tool, which makes it
+    // the caller's current head for the project the checkout names, then
+    // explicitly import/bind the original witness to that project.
+    std::fs::write(
+        project.path().join(".ryeos/manifest.yaml"),
+        format!("name: {ORDINARY_PROJECT_NAME}\n"),
+    )?;
     let (snapshot_status, snapshot_response) = tokio::time::timeout(
         std::time::Duration::from_secs(150),
         harness.post_json("/execute", json!({
@@ -592,20 +601,25 @@ async fn prepare_public_ordinary_fixture(recorded: bool) -> anyhow::Result<Ordin
     assert_eq!(imported["manifest_kind"], evidence.manifest_kind);
     assert_eq!(imported["entry_count"], evidence.entry_count);
     assert_eq!(imported["total_bytes"], evidence.total_bytes);
+    let owner = production_service(&harness, "service:project/owner", json!({})).await?;
+    let project_identity = format!(
+        "{}/{ORDINARY_PROJECT_NAME}",
+        owner["owner"]
+            .as_str()
+            .context("project/owner returned no owner")?
+    );
     let bound = production_service(
         &harness,
         "service:external-content/bind",
         json!({
             "staging_id":imported["staging_id"], "request_digest":imported["request_digest"],
-            "manifest_hash":imported["manifest_hash"], "consumer_ref":ordinary_direct::TOOL_REF,
-            "consumer_kind":"pinned_project", "project_snapshot_hash":snapshot_hash,
-            "project_path":project.path(),
+            "manifest_hash":imported["manifest_hash"], "consumer_kind":"project_product",
+            "project_identity":project_identity,
         }),
     )
     .await?;
     assert_eq!(bound["manifest_hash"], evidence.manifest_hash);
-    assert_eq!(bound["consumer_ref"], ordinary_direct::TOOL_REF);
-    assert_eq!(bound["publisher_fingerprint"], fixture.publisher_fp());
+    assert_eq!(bound["project_identity"], project_identity.as_str());
     eprintln!("ordinary consumer snapshot={snapshot_hash}, import={imported}, binding={bound}");
     Ok(OrdinaryPublicFixture {
         harness,

@@ -378,6 +378,18 @@ async fn compose_pinned_release_consumer(
     Ok(())
 }
 
+/// What the thread store says about a release run's root thread, followed
+/// through its continuation successors.
+pub(crate) fn release_run_root_thread(
+    state: &AppState,
+    root_thread_id: &str,
+) -> anyhow::Result<ryeos_app::bundle_publication::release_records::RunRootThread> {
+    ryeos_app::bundle_publication::release_records::release_run_root_thread(
+        &state.threads,
+        root_thread_id,
+    )
+}
+
 pub(crate) async fn execute_pinned_graph(
     request: PinnedGraphExecution,
     context: HandlerContext,
@@ -573,6 +585,19 @@ pub(crate) async fn execute_pinned_graph(
         disclosure_class: ryeos_app::operator_authority::disclosure_class_for(&state, &context),
     };
     let acting_principal = context.fingerprint.clone();
+    // The run record names the pre-minted root thread before the launch's
+    // first step, so every step's outputs are rooted by it from the start.
+    let root_thread_id =
+        pre_minted_thread_id.unwrap_or_else(ryeos_app::thread_lifecycle::new_thread_id);
+    let run_records =
+        ryeos_app::bundle_publication::release_records::ReleaseRecordStore::for_app_root(
+            &state.config.app_root,
+        );
+    let run_id = run_records.begin_run(
+        ryeos_app::bundle_publication::release_records::PINNED_RELEASE_RUN_OPERATION,
+        &root_thread_id,
+        context.invoking_chain_root(),
+    )?;
     let dispatch_request = ryeos_executor::dispatch::DispatchRequest {
         launch_mode: "wait",
         target_site_id: None,
@@ -590,7 +615,7 @@ pub(crate) async fn execute_pinned_graph(
         } else {
             "graph"
         },
-        pre_minted_thread_id,
+        pre_minted_thread_id: Some(root_thread_id.clone()),
         usage_subject: None,
         usage_subject_asserted_by: None,
         previous_thread_id: None,
@@ -625,6 +650,18 @@ pub(crate) async fn execute_pinned_graph(
             },
         )
     });
+    // The record goes terminal when its root thread does. A thread still
+    // unfinished here leaves the record open for startup reconciliation.
+    let error = result.as_ref().err().map(|error| format!("{error:#}"));
+    if let Err(record_error) = release_run_root_thread(&state, &root_thread_id).and_then(|thread| {
+        run_records.close_run_from_thread(&run_id, thread, None, error.as_deref())
+    }) {
+        tracing::error!(
+            operation_id = %run_id,
+            error = %format!("{record_error:#}"),
+            "failed to close the pinned release run record"
+        );
+    }
     // Captured roots outlive dispatch publication and no longer.
     drop(project_ctx.take_captured_generation());
     drop(workspace);

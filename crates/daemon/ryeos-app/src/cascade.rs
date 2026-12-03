@@ -269,6 +269,318 @@ pub fn cancel_queued_descendants(
     Ok(removed)
 }
 
+/// Outcome code of a window member that never launched because a sibling's
+/// provider-attempt reservation was refused by the shared spend budget.
+pub const BUDGET_EXHAUSTED_OUTCOME_CODE: &str = "budget_exhausted";
+
+const BUDGET_EXHAUSTED_SUMMARY: &str = "cancelled before launch: the shared spend budget was \
+     exhausted when a sibling's provider-attempt reservation was refused; zero provider requests";
+
+/// Runtime failure code of a provider-attempt reservation refused by the
+/// shared daemon spend ledger.
+const SHARED_BUDGET_REFUSAL_CODE: &str = "budget_exceeded";
+
+/// Bound on the chains walked up a member's launch lineage when looking for a
+/// stop. A cycle in the links never resolves and fails closed.
+const LINEAGE_STOP_WALK_MAX_DEPTH: usize = 64;
+
+/// The thread at which a chain has settled for good: walk `continued` links
+/// to the tip and return it when it is a HARD terminal. `continued` itself
+/// never counts — the chain lives on in its successor — and a `continued` tip
+/// with no recorded successor is a handoff in flight, not an end.
+pub fn chain_hard_terminal_tip(
+    state: &AppState,
+    chain_root_id: &str,
+) -> anyhow::Result<Option<crate::state_store::ThreadDetail>> {
+    use ryeos_state::objects::ThreadStatus;
+    let mut cursor = chain_root_id.to_string();
+    for _ in 0..1024 {
+        let Some(t) = state.state_store.get_thread(&cursor)? else {
+            return Ok(None);
+        };
+        if t.status == ThreadStatus::Continued.as_str() {
+            match t.successor_thread_id {
+                Some(next) => {
+                    cursor = next;
+                    continue;
+                }
+                None => return Ok(None),
+            }
+        }
+        let terminal = ThreadStatus::from_str_lossy(&t.status).is_some_and(|s| s.is_terminal());
+        return Ok(terminal.then_some(t));
+    }
+    Ok(None)
+}
+
+/// Whether a settled chain tip failed because the execution budget its cohort
+/// shares refused its provider-attempt reservation. The tip's signed terminal
+/// record must carry the typed runtime failure naming the tip with the ledger
+/// refusal code, and the ledger must record the refusal against the execution
+/// budget. A member stopped by its own directive budget, or by its runtime's
+/// local spend check, never matches.
+pub fn tip_refused_by_shared_budget(
+    state: &AppState,
+    tip: &crate::state_store::ThreadDetail,
+) -> anyhow::Result<bool> {
+    if tip.status != ryeos_state::objects::ThreadStatus::Failed.as_str() {
+        return Ok(false);
+    }
+    let Some(record) = state.state_store.get_thread_result_authoritative(
+        &tip.chain_root_id,
+        &tip.thread_id,
+        &tip.status,
+    )?
+    else {
+        return Ok(false);
+    };
+    let Some(error) = record.error else {
+        return Ok(false);
+    };
+    let Ok(failure) = serde_json::from_value::<ryeos_runtime::RuntimeFailure>(error) else {
+        return Ok(false);
+    };
+    if failure.validate().is_err()
+        || failure.diagnostic_locator.thread_id != tip.thread_id
+        || failure.code != SHARED_BUDGET_REFUSAL_CODE
+    {
+        return Ok(false);
+    }
+    // The runtime's code says a ledger refused the reservation, not which
+    // budget did. The ledger records that: only a refusal by the execution
+    // budget, which every sibling of the cohort draws from, halts the window.
+    // A refusal by the member's own narrower directive budget does not.
+    let Some(accounting) = state.accounting.as_ref() else {
+        return Ok(false);
+    };
+    accounting.thread_refused_by_execution_budget(&tip.thread_id)
+}
+
+/// Why a launch-window member was tombstoned before it launched.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TombstoneCause {
+    /// A sibling of the same follow cohort was refused by the execution
+    /// budget the cohort shares, which halted the cohort's window.
+    BudgetExhausted,
+    /// An ancestor of the member was stopped (or nothing proves a budget
+    /// halt): the plain cancel-before-launch outcome.
+    AncestorCancelled,
+}
+
+/// Why `member`'s launch-window row was tombstoned. The tombstone itself does
+/// not say, so the cause is read back from durable facts: it is
+/// [`TombstoneCause::BudgetExhausted`] only when another member of the same
+/// follow cohort has a settled chain tip refused by the shared execution
+/// budget, and no chain in the member's launch lineage (its own included)
+/// carries a stop. A stop always wins, so an ancestor cancel racing a budget
+/// halt keeps the cancel outcome.
+pub fn tombstone_cause(
+    state: &AppState,
+    member: &crate::state_store::ThreadDetail,
+) -> anyhow::Result<TombstoneCause> {
+    tombstone_cause_judged_by(state, member, &tip_refused_by_shared_budget)
+}
+
+/// [`tombstone_cause`] with the shared-budget refusal judged by `refused`, so
+/// a test can seed the cohort and lineage facts without a spend ledger.
+#[cfg(any(test, feature = "test-support"))]
+pub fn tombstone_cause_with_refusal_judge(
+    state: &AppState,
+    member: &crate::state_store::ThreadDetail,
+    refused: &dyn Fn(&AppState, &crate::state_store::ThreadDetail) -> anyhow::Result<bool>,
+) -> anyhow::Result<TombstoneCause> {
+    tombstone_cause_judged_by(state, member, refused)
+}
+
+fn tombstone_cause_judged_by(
+    state: &AppState,
+    member: &crate::state_store::ThreadDetail,
+    refused: &dyn Fn(&AppState, &crate::state_store::ThreadDetail) -> anyhow::Result<bool>,
+) -> anyhow::Result<TombstoneCause> {
+    if launch_lineage_stopped(state, member)? {
+        return Ok(TombstoneCause::AncestorCancelled);
+    }
+    let Some(waiter) = state
+        .state_store
+        .get_follow_waiter_by_child_chain(&member.chain_root_id)?
+    else {
+        return Ok(TombstoneCause::AncestorCancelled);
+    };
+    for sibling in &waiter.children {
+        if sibling.child_chain_root_id == member.chain_root_id {
+            continue;
+        }
+        if let Some(tip) = chain_hard_terminal_tip(state, &sibling.child_chain_root_id)?
+            && refused(state, &tip)?
+        {
+            return Ok(TombstoneCause::BudgetExhausted);
+        }
+    }
+    Ok(TombstoneCause::AncestorCancelled)
+}
+
+/// Whether any thread of `member`'s chain, or of a chain above it in its
+/// launch lineage, carries a durable stop. The walk goes up one chain per
+/// step through each segment's child link; it is bounded and fails closed.
+fn launch_lineage_stopped(
+    state: &AppState,
+    member: &crate::state_store::ThreadDetail,
+) -> anyhow::Result<bool> {
+    if member.runtime.stop_intent.is_some() {
+        return Ok(true);
+    }
+    let mut seen = BTreeSet::new();
+    let mut frontier = vec![member.chain_root_id.clone()];
+    for _ in 0..LINEAGE_STOP_WALK_MAX_DEPTH {
+        let mut next = Vec::new();
+        for chain in frontier {
+            if !seen.insert(chain.clone()) {
+                continue;
+            }
+            for segment in state.state_store.list_chain_threads(&chain)? {
+                if segment.runtime.stop_intent.is_some() {
+                    return Ok(true);
+                }
+                if let Some((parent, _relation)) = state
+                    .state_store
+                    .child_link_parent_and_relation(&segment.thread_id)?
+                {
+                    let parent_chain = match state.state_store.get_thread(&parent)? {
+                        Some(parent_thread) => {
+                            if parent_thread.runtime.stop_intent.is_some() {
+                                return Ok(true);
+                            }
+                            parent_thread.chain_root_id
+                        }
+                        None => parent,
+                    };
+                    next.push(parent_chain);
+                }
+            }
+        }
+        if next.is_empty() {
+            return Ok(false);
+        }
+        frontier = next;
+    }
+    anyhow::bail!(
+        "launch lineage of {} is unresolved after {LINEAGE_STOP_WALK_MAX_DEPTH} chains",
+        member.thread_id
+    )
+}
+
+/// Finalize a never-launched member as halted by the shared spend budget:
+/// `cancelled` with outcome [`BUDGET_EXHAUSTED_OUTCOME_CODE`] and a typed
+/// runtime failure carrying the same code and naming the thread, so a
+/// following graph reads why the member did not run. `launch_owner` is the
+/// claim the caller holds, when it holds one. The one finalization every path
+/// that settles a budget-halted member goes through.
+pub fn finalize_budget_exhausted(
+    state: &AppState,
+    thread_id: &str,
+    launch_owner: Option<&str>,
+) -> anyhow::Result<()> {
+    let failure = ryeos_runtime::RuntimeFailure::platform(
+        thread_id,
+        BUDGET_EXHAUSTED_OUTCOME_CODE,
+        BUDGET_EXHAUSTED_OUTCOME_CODE,
+        BUDGET_EXHAUSTED_SUMMARY,
+        false,
+    );
+    let params = ThreadFinalizeParams {
+        thread_id: thread_id.to_string(),
+        status: "cancelled".to_string(),
+        outcome_code: Some(BUDGET_EXHAUSTED_OUTCOME_CODE.to_string()),
+        result: None,
+        error: Some(serde_json::to_value(failure).context("encode budget halt failure")?),
+        metadata: None,
+        artifacts: Vec::new(),
+        final_cost: None,
+        summary_json: None,
+    };
+    match launch_owner {
+        Some(owner) => state.threads.finalize_thread_owned(&params, owner)?,
+        None => state.threads.finalize_thread(&params)?,
+    };
+    Ok(())
+}
+
+/// Finalize a tombstoned member from inside its own launch, after the launcher
+/// took the claim and observed the tombstone. A budget halt finalizes through
+/// [`finalize_budget_exhausted`]; any other cause keeps the launcher's plain
+/// cancel-before-launch outcome. The caller discards the window row and wakes
+/// the follow chain.
+pub fn finalize_tombstoned_launch(
+    state: &AppState,
+    thread_id: &str,
+    launch_owner: &str,
+    cause: TombstoneCause,
+) -> anyhow::Result<()> {
+    match cause {
+        TombstoneCause::BudgetExhausted => {
+            finalize_budget_exhausted(state, thread_id, Some(launch_owner))
+        }
+        TombstoneCause::AncestorCancelled => {
+            state.threads.finalize_thread_owned(
+                &ThreadFinalizeParams {
+                    thread_id: thread_id.to_string(),
+                    status: "cancelled".into(),
+                    outcome_code: Some("cancelled".into()),
+                    result: None,
+                    error: Some(json!({"reason": "ancestor_cancelled_before_launch"})),
+                    metadata: None,
+                    artifacts: Vec::new(),
+                    final_cost: None,
+                    summary_json: None,
+                },
+                launch_owner,
+            )?;
+            Ok(())
+        }
+    }
+}
+
+/// Settle the members a halting launch-window release tombstoned. Each
+/// never-launched member is finalized through [`finalize_budget_exhausted`]
+/// and its window row is discarded once the thread is settled. A member whose
+/// launch claim is still live is left to its launcher, which observes the
+/// tombstone after claiming and finalizes it with the same cause. Returns the
+/// chain roots that were settled here.
+pub fn settle_budget_halted_members(
+    state: &AppState,
+    chain_roots: &[String],
+) -> anyhow::Result<Vec<String>> {
+    let mut settled = Vec::new();
+    for chain_root in chain_roots {
+        let Some(thread) = state.state_store.get_thread(chain_root)? else {
+            state.state_store.discard_window_member(chain_root)?;
+            continue;
+        };
+        if launch_claim_live(state, &thread.thread_id)? {
+            continue;
+        }
+        let terminal = crate::state_store::is_terminal_status(&thread.status);
+        // Only a row that provably never crossed attachment is settled here; a
+        // process-bearing row stays on its own launcher's path.
+        if !terminal && (thread.status != "created" || thread.runtime.process_identity.is_some()) {
+            continue;
+        }
+        if !terminal {
+            finalize_budget_exhausted(state, &thread.thread_id, None)?;
+            settled.push(chain_root.clone());
+        }
+        state.state_store.discard_window_member(chain_root)?;
+    }
+    Ok(settled)
+}
+
+fn launch_claim_live(state: &AppState, thread_id: &str) -> anyhow::Result<bool> {
+    Ok(state
+        .state_store
+        .get_launch_claim(thread_id)?
+        .is_some_and(|claim| claim.lease_expires_at_ms > lillux::time::timestamp_millis()))
+}
+
 /// The outcome code and error reason for cancelling a never-launched
 /// descendant because an ancestor was cancelled. A flagged `dispatch` child is
 /// cancelled because its session ended, and says so; any other descendant keeps
@@ -290,34 +602,67 @@ fn unlaunched_cancel_outcome(
     )
 }
 
+/// Settle one tombstoned launch-window member that no launcher owns, with the
+/// cause [`tombstone_cause`] reads back: a budget halt finalizes through
+/// [`finalize_budget_exhausted`], anything else with the ancestor-cancel
+/// outcome. Only a `created` row with no process identity and no live launch
+/// claim is finalized; a process-bearing row stays on the signal cascade and
+/// its launcher's path, and a claimed row is finalized by its launcher. The
+/// window row is discarded once the thread is terminal or provably never
+/// launched. Returns the cause when this call finalized the thread; the
+/// caller wakes the member's follow chain (or leaves that to follow
+/// reconciliation).
+pub fn settle_tombstoned_member(
+    state: &AppState,
+    chain_root: &str,
+) -> anyhow::Result<Option<TombstoneCause>> {
+    let Some(thread) = state.state_store.get_thread(chain_root)? else {
+        state.state_store.discard_window_member(chain_root)?;
+        return Ok(None);
+    };
+    let terminal = crate::state_store::is_terminal_status(&thread.status);
+    if !terminal && launch_claim_live(state, &thread.thread_id)? {
+        return Ok(None);
+    }
+    let mut finalized = None;
+    if !terminal && thread.status == "created" && thread.runtime.process_identity.is_none() {
+        let cause = tombstone_cause(state, &thread)?;
+        match cause {
+            TombstoneCause::BudgetExhausted => {
+                finalize_budget_exhausted(state, &thread.thread_id, None)?;
+            }
+            TombstoneCause::AncestorCancelled => {
+                let (outcome_code, reason) = unlaunched_cancel_outcome(state, &thread.thread_id)?;
+                state.threads.finalize_thread(&ThreadFinalizeParams {
+                    thread_id: thread.thread_id.clone(),
+                    status: "cancelled".into(),
+                    outcome_code: Some(outcome_code.to_string()),
+                    result: None,
+                    error: Some(json!({ "reason": reason })),
+                    metadata: None,
+                    artifacts: Vec::new(),
+                    final_cost: None,
+                    summary_json: None,
+                })?;
+            }
+        }
+        finalized = Some(cause);
+    }
+    if terminal || thread.status == "created" {
+        state.state_store.discard_window_member(chain_root)?;
+    }
+    Ok(finalized)
+}
+
+/// Settle every tombstoned launch-window member no launcher owns, through
+/// [`settle_tombstoned_member`]. Startup runs it before follow
+/// reconciliation, and the periodic recovery pass runs it again, so a member
+/// left `created` by a crash between a window halt and its settlement, or by
+/// a settlement that failed on a live daemon, is retried and settled with the
+/// cause the durable facts give, never stranded.
 pub fn repair_cancelled_window_members(state: &AppState) -> anyhow::Result<()> {
     for root in state.state_store.list_cancelled_window_members()? {
-        let Some(thread) = state.state_store.get_thread(&root)? else {
-            state.state_store.discard_window_member(&root)?;
-            continue;
-        };
-        // Never settle a process-bearing descendant here: it must remain on the
-        // normal signal cascade and let its launcher observe process termination.
-        if !crate::state_store::is_terminal_status(&thread.status)
-            && thread.status == "created"
-            && thread.runtime.process_identity.is_none()
-        {
-            let (outcome_code, reason) = unlaunched_cancel_outcome(state, &thread.thread_id)?;
-            state.threads.finalize_thread(&ThreadFinalizeParams {
-                thread_id: thread.thread_id.clone(),
-                status: "cancelled".into(),
-                outcome_code: Some(outcome_code.to_string()),
-                result: None,
-                error: Some(json!({ "reason": reason })),
-                metadata: None,
-                artifacts: Vec::new(),
-                final_cost: None,
-                summary_json: None,
-            })?;
-        }
-        if crate::state_store::is_terminal_status(&thread.status) || thread.status == "created" {
-            state.state_store.discard_window_member(&root)?;
-        }
+        settle_tombstoned_member(state, &root)?;
     }
     Ok(())
 }

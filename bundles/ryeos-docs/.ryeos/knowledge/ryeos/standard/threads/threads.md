@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T05:43:28Z:c2c80bfc377fcadfb875f541b7cda8454f62ab8a4531b7bf5897b49943c3f73a:qYnGIesWvUAvTJf1mppZrv7ajj3BwpMiCouBudIxxCgMMqNsoYylCw8hYphcPdiujQqSyzcgbP8rf6tgLonLCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-03T03:40:15Z:9e7ff980b55570e0081ea9f98d7f7022563b1b47e89757a87a87c54b8407c136:xEQd04gOO9PVctWRb/KrJ3qb5IOhK57uPaRv8Pa3xUVHL8YQ2RhV15RGpBTHZjinP4Hd2C5dIpU2+WPnd2XJBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 tags: [fundamentals, threads, execution, lifecycle]
 version: "1.0.0"
@@ -72,7 +72,7 @@ Threads can have parent-child relationships:
 
 | Verb                    | Description                             |
 |-------------------------|-----------------------------------------|
-| `ryeos thread list`     | List all threads                        |
+| `ryeos thread list`     | List the threads the caller may read    |
 | `ryeos thread get <id>` | Get thread detail + result              |
 | `ryeos thread tail <id>` | Tail thread events (live SSE)          |
 | `ryeos thread children <id>` | List direct children            |

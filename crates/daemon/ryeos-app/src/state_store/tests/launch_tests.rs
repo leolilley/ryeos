@@ -2728,3 +2728,137 @@ fn a_launched_thread_stamps_its_backend_kind_and_one_born_without_a_launch_stamp
         }
     }
 }
+
+/// A launched snapshot as the attach commit leaves it: the capsule hash set.
+fn attested_snapshot(thread_id: &str, capsule_hash: Option<String>) -> ThreadSnapshot {
+    let mut record = thread_record(thread_id, thread_id);
+    record.requested_by = Some("fp:launcher".to_string());
+    let mut snapshot = build_snapshot(&record);
+    snapshot.admitted_launch_capsule_hash = capsule_hash;
+    snapshot
+}
+
+fn attestation_metadata() -> crate::launch_metadata::RuntimeLaunchMetadata {
+    crate::launch_metadata::RuntimeLaunchMetadata::admitted(format!("sha256:{}", "e".repeat(64)))
+        .with_launch_driver(ryeos_state::objects::ExecutionLaunchDriver::ManagedRuntime)
+}
+
+#[test]
+fn a_launched_snapshot_gets_one_job_attested_event_whose_attestation_verifies() {
+    let store = test_store();
+    let snapshot = attested_snapshot("T-attested", Some("c".repeat(64)));
+    let metadata = attestation_metadata();
+    let signer = Arc::clone(&store.lock().unwrap().signer);
+    let permit = store.acquire_write_permit().unwrap();
+    let event = job_attestation_event(
+        &store.state_authority,
+        permit.cas_guard(),
+        signer.as_ref(),
+        &snapshot,
+        Some(&metadata),
+    )
+    .unwrap()
+    .expect("a launched snapshot is attested");
+    assert_eq!(event.event_type, ryeos_state::event_types::JOB_ATTESTED);
+    assert_eq!(event.storage_class, "indexed");
+    let hash = event.payload[ryeos_state::job_attestation::ATTESTATION_HASH_PAYLOAD_KEY]
+        .as_str()
+        .unwrap();
+    assert!(event.payload.get("attachment_refs").is_none());
+    let stored = store
+        .state_authority
+        .cas_store()
+        .unwrap()
+        .get_object(hash)
+        .unwrap()
+        .expect("the attestation is in CAS");
+    let attestation = ryeos_state::objects::Attestation::from_value(&stored).unwrap();
+    let pin = format!("fp:{}", signer.fingerprint());
+    let report = ryeos_state::job_attestation::verify_job_attestation(
+        &attestation,
+        &signer.verifying_key(),
+        Some(&pin),
+        &ryeos_state::job_attestation::JobRecordFacts {
+            thread_id: "T-attested".to_string(),
+            chain_root_id: "T-attested".to_string(),
+            item_ref: snapshot.item_ref.clone(),
+            requested_by: Some("fp:launcher".to_string()),
+            backend_kind: Some(ryeos_state::objects::ExecutionLaunchDriver::ManagedRuntime),
+            admitted_launch_capsule_hash: Some("c".repeat(64)),
+            node_policy_generation_digest: Some(metadata.admitted_policy_generation.clone()),
+        },
+    );
+    assert!(report.verified(), "{report:?}");
+}
+
+#[test]
+fn a_snapshot_born_without_a_launch_is_not_attested() {
+    let store = test_store();
+    let signer = Arc::clone(&store.lock().unwrap().signer);
+    let permit = store.acquire_write_permit().unwrap();
+    let event = job_attestation_event(
+        &store.state_authority,
+        permit.cas_guard(),
+        signer.as_ref(),
+        &attested_snapshot("T-unlaunched", None),
+        Some(&attestation_metadata()),
+    )
+    .unwrap();
+    assert!(event.is_none());
+}
+
+/// A signer whose signatures are not signatures: signing fails.
+struct BrokenSigner(Arc<dyn Signer>);
+
+impl Signer for BrokenSigner {
+    fn sign(&self, _data: &[u8]) -> Vec<u8> {
+        Vec::new()
+    }
+    fn fingerprint(&self) -> &str {
+        self.0.fingerprint()
+    }
+    fn verifying_key(&self) -> lillux::crypto::VerifyingKey {
+        self.0.verifying_key()
+    }
+}
+
+#[test]
+fn an_attestation_that_cannot_be_signed_fails_before_the_commit() {
+    // Every attach commit (root birth, in-process child, continuation) calls
+    // this helper with `?` before it commits, so this refusal is the commit's.
+    let store = test_store();
+    let signer = BrokenSigner(Arc::clone(&store.lock().unwrap().signer));
+    let permit = store.acquire_write_permit().unwrap();
+    let error = job_attestation_event(
+        &store.state_authority,
+        permit.cas_guard(),
+        &signer,
+        &attested_snapshot("T-unsignable", Some("c".repeat(64))),
+        Some(&attestation_metadata()),
+    )
+    .unwrap_err();
+    assert!(
+        format!("{error:#}").contains("sign the attestation of thread T-unsignable"),
+        "{error:#}"
+    );
+}
+
+#[test]
+fn a_launched_snapshot_without_a_launch_driver_is_refused_not_attested_blind() {
+    let store = test_store();
+    let signer = Arc::clone(&store.lock().unwrap().signer);
+    let permit = store.acquire_write_permit().unwrap();
+    let metadata = crate::launch_metadata::RuntimeLaunchMetadata::admitted(format!(
+        "sha256:{}",
+        "e".repeat(64)
+    ));
+    let error = job_attestation_event(
+        &store.state_authority,
+        permit.cas_guard(),
+        signer.as_ref(),
+        &attested_snapshot("T-driverless", Some("c".repeat(64))),
+        Some(&metadata),
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("no launch driver"), "{error:#}");
+}

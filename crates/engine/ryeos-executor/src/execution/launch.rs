@@ -4002,6 +4002,9 @@ pub struct LaunchHandoffFailure {
     pub message: String,
     pub status: u16,
     pub body: Value,
+    /// The owner-curable refusal this failure is, when the dispatch error
+    /// was one, so a caller can record its fixed code without reading text.
+    pub refusal: Option<super::launch_refusal::LaunchPreparationRefusal>,
 }
 
 pub type LaunchHandoffResult = std::result::Result<String, LaunchHandoffFailure>;
@@ -4050,6 +4053,7 @@ impl LaunchHandoff {
             code,
             message,
             status,
+            refusal: None,
         }));
     }
 
@@ -4059,6 +4063,7 @@ impl LaunchHandoff {
             message: error.to_string(),
             status: error.http_status().as_u16(),
             body: crate::structured_error::dispatch_error_value(error),
+            refusal: super::launch_refusal::LaunchPreparationRefusal::of_dispatch(error),
         }));
     }
 
@@ -4209,14 +4214,24 @@ fn accounting_ledger_unavailable(authority_digest: &str) -> DispatchError {
 }
 
 /// The refusal of a launch whose finite hard spend limit meets a sealed
-/// financial authority with no proven spend bound.
-fn hard_spend_bound_ineligible(spend_limit: &str, spend_bound: &str) -> DispatchError {
+/// financial authority with no proven spend bound. It names the route when
+/// the sealed authority does, and the two ways out.
+fn hard_spend_bound_ineligible(
+    spend_limit: &str,
+    spend_bound: &str,
+    route: Option<(&str, &str)>,
+) -> DispatchError {
+    let route = match route {
+        Some((provider, model)) => format!(" (provider `{provider}`, model `{model}`)"),
+        None => String::new(),
+    };
     DispatchError::LaunchPolicyForbidden {
         code: HARD_SPEND_BOUND_INELIGIBLE.to_owned(),
         message: format!(
             "hard spend limit {spend_limit} requires a mechanically proven spend bound; this \
              route's sealed financial authority is `{spend_bound}` and is ineligible for hard \
-             spend"
+             spend. This route{route} has no signed spend tariff; choose a model with one in \
+             `ryeos setup`, or run without spend_usd"
         ),
         binding: None,
     }
@@ -8013,6 +8028,7 @@ async fn run_claimed_thread_row_inner(
             return Err(BuildAndLaunchError::from(hard_spend_bound_ineligible(
                 &hard_limits.spend_usd.to_canonical_string(),
                 authority.spend_bound.as_str(),
+                authority.route_names(),
             )));
         }
         if accounting_scope.is_none() || state.accounting.is_none() {
@@ -12814,27 +12830,22 @@ async fn launch_follow_child_with_claim(
 
     // Cancellation tombstones are checked after claiming, so admission and an
     // ancestor cancel cannot race into a spawn. Finalize this never-launched row
-    // and wake its own follow chain immediately.
+    // with the cause the durable facts give — a halt of its cohort by the
+    // shared spend budget, or an ancestor cancel — and wake its own follow
+    // chain immediately. A halt that tombstoned this row while this launch held
+    // its claim left the row to this launcher.
     if state
         .state_store
         .launch_window_is_cancelled(&thread.chain_root_id)?
     {
         let chain_root = thread.chain_root_id.clone();
-        let cancelled = state.threads.finalize_thread_owned(
-            &ryeos_app::thread_lifecycle::ThreadFinalizeParams {
-                thread_id: thread.thread_id.clone(),
-                status: "cancelled".into(),
-                outcome_code: Some("cancelled".into()),
-                result: None,
-                error: Some(json!({"reason":"ancestor_cancelled_before_launch"})),
-                metadata: None,
-                artifacts: Vec::new(),
-                final_cost: None,
-                summary_json: None,
-            },
+        let cause = ryeos_app::cascade::tombstone_cause(&state, &thread)?;
+        ryeos_app::cascade::finalize_tombstoned_launch(
+            &state,
+            &thread.thread_id,
             &launch_owner,
-        );
-        cancelled?;
+            cause,
+        )?;
         state.state_store.discard_window_member(&chain_root)?;
         kick_launch_window_after_discard(&state);
         kick_follow_resume_if_ready(&state, &chain_root);
@@ -12986,29 +12997,82 @@ pub(crate) fn launch_admitted_window_member(state: &AppState, child_thread_id: &
     }
 }
 
-/// Whether a chain has settled for good: walk `continued` links to the tip
-/// and report a HARD terminal there. `continued` itself never counts — the
-/// chain lives on in its successor — and a `continued` tip with no recorded
-/// successor is a handoff in flight, not an end.
-fn chain_tip_hard_terminal(state: &AppState, chain_root_id: &str) -> anyhow::Result<bool> {
-    use ryeos_state::objects::ThreadStatus;
-    let mut cursor = chain_root_id.to_string();
-    for _ in 0..1024 {
-        let Some(t) = state.state_store.get_thread(&cursor)? else {
-            return Ok(false);
-        };
-        if t.status == ThreadStatus::Continued.as_str() {
-            match t.successor_thread_id {
-                Some(next) => {
-                    cursor = next;
-                    continue;
-                }
-                None => return Ok(false),
-            }
-        }
-        return Ok(ThreadStatus::from_str_lossy(&t.status).is_some_and(|s| s.is_terminal()));
+/// Release the window row of a member whose chain settled at `tip`. A member
+/// refused by the shared spend budget halts its window in the same store step
+/// (see `launch_window_release_halting`); any other member is a plain
+/// release. Returns the halted window's tombstoned members and the members
+/// admitted into the freed capacity.
+fn release_settled_window_member(
+    state: &AppState,
+    chain_root_id: &str,
+    tip: &ryeos_app::state_store::ThreadDetail,
+    now_ms: i64,
+) -> anyhow::Result<ryeos_app::runtime_db::LaunchWindowHalt> {
+    if ryeos_app::cascade::tip_refused_by_shared_budget(state, tip)? {
+        return state.state_store.launch_window_release_halting(
+            chain_root_id,
+            global_live_fanout_limit(),
+            now_ms,
+        );
     }
-    Ok(false)
+    Ok(ryeos_app::runtime_db::LaunchWindowHalt {
+        cancelled: Vec::new(),
+        admitted: state.state_store.launch_window_release(
+            chain_root_id,
+            global_live_fanout_limit(),
+            now_ms,
+        )?,
+    })
+}
+
+/// Settle the members a halting release tombstoned and wake the following
+/// parent once its whole cohort is terminal. Running siblings are untouched.
+/// The halt is already durable, so a crash before this runs, or an error from
+/// it, strands nothing: the startup and periodic tombstoned-member repair
+/// (`ryeos_app::cascade::repair_cancelled_window_members`) settles the same
+/// members with the budget-exhausted cause it reads back from the ledger.
+fn settle_halted_window_members(
+    state: &AppState,
+    halted_by: &str,
+    cancelled: &[String],
+) -> anyhow::Result<()> {
+    if cancelled.is_empty() {
+        return Ok(());
+    }
+    tracing::info!(
+        halted_by,
+        cancelled = cancelled.len(),
+        "shared spend budget refused a launch-window member — halting its window",
+    );
+    // The halt is durable and its members are still `created`: a crash here
+    // leaves exactly the tombstoned, unsettled members recovery must settle.
+    #[cfg(feature = "crash-qualification-test-support")]
+    reach_launch_window_halt_crash_cut();
+    let settled = ryeos_app::cascade::settle_budget_halted_members(state, cancelled)?;
+    for chain_root_id in &settled {
+        kick_follow_resume_if_ready(state, chain_root_id);
+    }
+    Ok(())
+}
+
+/// Park the settling thread forever at the halted-but-unsettled boundary when
+/// the qualification environment selects it, after announcing it on stderr.
+/// The harness SIGKILLs the daemon there, so the halted members are never
+/// settled by the release that halted them.
+#[cfg(feature = "crash-qualification-test-support")]
+fn reach_launch_window_halt_crash_cut() {
+    const BOUNDARY: &str = "halted_unsettled";
+    let selected = std::env::var_os(ryeos_app::env_contract::LAUNCH_WINDOW_HALT_TEST_CUT_ENV);
+    if selected.as_deref() != Some(OsStr::new(BOUNDARY)) {
+        return;
+    }
+    eprintln!(
+        "{}launch_window_halt:{BOUNDARY}",
+        ryeos_app::env_contract::TEST_CRASH_CUT_REACHED_PREFIX
+    );
+    loop {
+        std::thread::park();
+    }
 }
 
 /// Release a launch-window slot when a member CHAIN reaches a hard terminal
@@ -13025,21 +13089,25 @@ pub fn kick_launch_window_for_terminal(state: &AppState, chain_root_id: &str) {
             return;
         }
     }
-    match chain_tip_hard_terminal(state, chain_root_id) {
-        Ok(true) => {}
-        Ok(false) => return,
+    let tip = match ryeos_app::cascade::chain_hard_terminal_tip(state, chain_root_id) {
+        Ok(Some(tip)) => tip,
+        Ok(None) => return,
         Err(e) => {
             tracing::warn!(chain_root_id, error = %e, "launch-window terminal check failed");
             return;
         }
-    }
-    match state.state_store.launch_window_release(
+    };
+    match release_settled_window_member(
+        state,
         chain_root_id,
-        global_live_fanout_limit(),
+        &tip,
         lillux::time::timestamp_millis(),
     ) {
-        Ok(admitted) => {
-            for id in admitted {
+        Ok(release) => {
+            if let Err(e) = settle_halted_window_members(state, chain_root_id, &release.cancelled) {
+                tracing::warn!(chain_root_id, error = %e, "settling halted launch-window members failed");
+            }
+            for id in release.admitted {
                 tracing::info!(
                     child_thread_id = %id,
                     freed_by = %chain_root_id,
@@ -13088,17 +13156,17 @@ pub fn sweep_launch_windows(state: &AppState) {
     match state.state_store.launch_window_launched_members() {
         Ok(members) => {
             for chain in members {
-                let terminal = chain_tip_hard_terminal(state, &chain);
+                let terminal = ryeos_app::cascade::chain_hard_terminal_tip(state, &chain);
                 match terminal {
-                    Ok(true) => {
-                        let release = state.state_store.launch_window_release(
-                            &chain,
-                            global_live_fanout_limit(),
-                            now_ms,
-                        );
-                        match release {
-                            Ok(admitted) => {
-                                for id in admitted {
+                    Ok(Some(tip)) => {
+                        match release_settled_window_member(state, &chain, &tip, now_ms) {
+                            Ok(release) => {
+                                if let Err(e) =
+                                    settle_halted_window_members(state, &chain, &release.cancelled)
+                                {
+                                    tracing::warn!(chain_root_id = %chain, error = %e, "launch-window sweep halt settlement failed")
+                                }
+                                for id in release.admitted {
                                     launch_admitted_window_member(state, &id);
                                 }
                             }
@@ -13107,7 +13175,7 @@ pub fn sweep_launch_windows(state: &AppState) {
                             }
                         }
                     }
-                    Ok(false) => {}
+                    Ok(None) => {}
                     Err(e) => {
                         tracing::warn!(chain_root_id = %chain, error = %e, "launch-window sweep terminal check failed")
                     }
@@ -13147,15 +13215,13 @@ pub fn prepare_launch_window_recovery(
     let mut outcomes = Vec::new();
 
     for chain_root_id in state.state_store.launch_window_launched_members()? {
-        if !chain_tip_hard_terminal(state, &chain_root_id)? {
+        let Some(tip) = ryeos_app::cascade::chain_hard_terminal_tip(state, &chain_root_id)? else {
             continue;
-        }
-        let admitted = state.state_store.launch_window_release(
-            &chain_root_id,
-            global_live_fanout_limit(),
-            now_ms,
-        )?;
-        for child_thread_id in admitted {
+        };
+        let release = release_settled_window_member(state, &chain_root_id, &tip, now_ms)?;
+        settle_halted_window_members(state, &chain_root_id, &release.cancelled)
+            .with_context(|| format!("settle launch-window members halted by {chain_root_id}"))?;
+        for child_thread_id in release.admitted {
             let outcome = prepare_and_spawn_follow_child_recovery(state.clone(), &child_thread_id)
                 .with_context(|| {
                     format!(
@@ -13779,7 +13845,7 @@ mod tests {
                 "accounting ledger is unavailable",
             ),
             (
-                hard_spend_bound_ineligible("5", "advisory_only"),
+                hard_spend_bound_ineligible("5", "advisory_only", None),
                 HARD_SPEND_BOUND_INELIGIBLE,
                 "ineligible for hard spend",
             ),
@@ -13798,6 +13864,28 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn a_finite_limit_on_an_untariffed_route_names_the_route_and_the_fix() {
+        let error = hard_spend_bound_ineligible(
+            "4",
+            "advisory_only",
+            Some(("bundle-default", "some-model")),
+        );
+        assert_eq!(error.code(), HARD_SPEND_BOUND_INELIGIBLE);
+        assert_eq!(error.http_status(), axum::http::StatusCode::FORBIDDEN);
+        let message = error.to_string();
+        for expected in [
+            "hard spend limit 4 requires a mechanically proven spend bound",
+            "provider `bundle-default`, model `some-model`",
+            "this route",
+            "has no signed spend tariff; choose a model with one in `ryeos setup`, or run \
+             without spend_usd",
+        ] {
+            assert!(message.contains(expected), "{expected}: {message}");
+        }
+    }
+
     use crate::execution::limits::{LimitCaps, LimitValues};
 
     fn grant_backed_context(digest: &str) -> ryeos_app::handler_context::HandlerContext {

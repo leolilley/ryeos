@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-24T20:26:06Z:e04f9dae6a71e8f5218dd5f174cebb07c7be1d61ac76595d936d08c0499d06fe:XeIS5hi+IEFn6EEhvlVlWBsLTpmONiLt7uoJqkbjmCfXtIQvHxdx7vqNVtc7bH83bJ4NajVTtYZXdGzaiJdmBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:12Z:690ef2c1ed3a6665d3871fb1ded1f5b052d84112232a8ce16c2d74b4fe1b9bd4:5GLUXrzFxiyr1E2ofyK30K4/D1S3YM5V1OjtoKvC7Yihi/Y06P7coUw8QpZ1ZO1PDwpIk97vqLwSd9+C3VkHAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: worker-executions.command-observation
+class: operator_only
+issues_authority: false
 required_caps: ["ryeos.execute.service.worker-executions/command-observation"]
 state_access: read_only_existing
 ui_read_only: true

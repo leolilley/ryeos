@@ -1,9 +1,11 @@
-# ryeos:signed:2026-11-24T20:26:04Z:6a26675b01e64b00d8da2f44e1b55d57d69de31b9f77eba86fed668f5e08d254:83TVizC/iHGmzgqm0b6kmRjlEU1bNdIxFjxaO8O0S90Y0iklgG6/UiU/xaWUsXThciXK1Z7Z9TOCUmFXE7fjDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:10Z:25e29b225285345a2cfcc8ae97def74927bfd2b105bfe361864569a4a2f5c1f6:/TLX5HIyzzhjADvbH7TB/YdfvG4RjpwPrNJT2FW1kM3uXawEgcJT00cx45XWECydVGBacmB8mcLG1nJUfNuDCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: request-tree-signing
 version: "1.0.0"
 description: Ask the constrained publisher to perform only the ryeos_bundle_sign_v1 tree transformation.
 endpoint: bundle-release.request-tree-signing
+class: operator_only
+issues_authority: false
 availability: daemon_only
 required_caps: ["ryeos.execute.service.bundle-release/request-tree-signing"]
 schema:

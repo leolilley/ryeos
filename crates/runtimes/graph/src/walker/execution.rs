@@ -854,6 +854,7 @@ impl Walker {
             let mut results = vec![Value::Null; item_count];
             let mut child_thread_ids = Vec::with_capacity(item_count);
             let mut errors = Vec::new();
+            let mut budget_exhausted = 0usize;
             let mut total_cost: Option<RuntimeCost> = None;
             for (index, classified) in wrapper.items.into_iter().enumerate() {
                 child_thread_ids.push(classified.child_thread_id);
@@ -875,6 +876,9 @@ impl Walker {
                         }
                     }
                     dispatch::ActionOutcome::Failure(failure) => {
+                        if dispatch::failure_is_budget_exhausted(&failure) {
+                            budget_exhausted += 1;
+                        }
                         // A worker child's slot keeps its structured outcome
                         // (kind and partial result); any other failed slot
                         // stays null.
@@ -982,6 +986,7 @@ impl Walker {
                 child_thread_ids,
                 statuses,
                 errors,
+                budget_exhausted,
                 collect_key: node.collect.clone(),
                 collect_threads_key: node.collect_threads.clone(),
                 item_id: raw_item_id,
@@ -1044,6 +1049,7 @@ impl Walker {
                 child_thread_ids: vec![],
                 statuses: vec![],
                 errors: vec![],
+                budget_exhausted: 0,
                 collect_key: node.collect.clone(),
                 collect_threads_key: node.collect_threads.clone(),
                 item_id: raw_item_id,

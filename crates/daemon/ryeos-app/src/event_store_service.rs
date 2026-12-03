@@ -673,6 +673,7 @@ pub const DAEMON_AUTHORED_EVENT_TYPES: &[&str] = &[
     ryeos_state::event_types::ATTENTION_ACKNOWLEDGED,
     ryeos_state::event_types::LAUNCH_BINDING_REBOUND,
     ryeos_state::event_types::LIVE_ROOT_IDENTITY_UNCHECKED,
+    ryeos_state::event_types::JOB_ATTESTED,
     // Birth and start: written by the daemon when it creates and starts a
     // thread. A runtime-written one would let a thread restate the chain's
     // usage subject.
@@ -1123,6 +1124,7 @@ mod tests {
             ryeos_state::event_types::THREAD_STOP_TERMINATED,
             ryeos_state::event_types::THREAD_EFFECT_UNRESOLVED,
             ryeos_state::event_types::THREAD_EFFECT_RESOLVED,
+            ryeos_state::event_types::JOB_ATTESTED,
         ] {
             let error = validate_event_type(event_type).unwrap_err();
             assert!(
@@ -1219,6 +1221,7 @@ mod tests {
             "attention_acknowledged",
             "launch_binding_rebound",
             "live_root_identity_unchecked",
+            "job_attested",
             "thread_created",
             "thread_started",
             "thread_completed",

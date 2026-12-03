@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-17T17:48:41Z:56c8a5bf55b78985a534b2e613cecfa0f01b30288e0db448012d8fdf8e509f3b:6pvDzi9wBD9x35RvNU8HsgJESYj6N+FElYxTJwnalFQvGXq7ztWDlX9Bwq49/ZY/M4YQqocOQVXoEebON+N5CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T14:32:31Z:23e1120662d30bc80e4a4bd07ea8641e705f64c33729bb1764d73c0f544963a9:SNUQw5iNTADbpjZO8/9p32FmyysFL2GxxuJE2lWRUteLCvkojZCcn5eLBzlilyvgWGFksR9XXHj/7SSJpei2AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "ryeos-runtime/model-providers"
 family: chat_completions
 transport:
@@ -35,6 +35,9 @@ schemas:
         name: "{name}"
         description: "{description}"
         parameters: "{schema}"
+  tool_choice:
+    any: {tool_choice: required}
+    named: {tool_choice: {type: function, function: {name: "{name}"}}}
   streaming:
     mode: delta_merge
     metadata:
@@ -119,6 +122,11 @@ pricing:
       output_per_million: "0.28"
       cache_read_per_million: "0.0028"
       cache_miss_per_million: "0.14"
+# Tiers first-run setup routes to this provider beside the model the person
+# picks for `general`; each model has a signed spend tariff above.
+setup_tiers:
+  general: deepseek-v4-flash
+  high: deepseek-v4-pro
 extra:
   stream_url: "/chat/completions"
   setup:

@@ -36,7 +36,7 @@ use runtime_qualification::{
 };
 use runtime_qualification_fixture::{
     QualifiedActivatedRuntime, QualifiedGuestRuntime, activate_and_qualify_runtime,
-    logical_entry_count, qualify_guest_runtime, write_guest_runtime_sources,
+    assert_logical_entry_count, qualify_guest_runtime, write_guest_runtime_sources,
 };
 use ryeos_app::operator_external_content::candidate_program::{
     CandidateProgramRequest, CandidateRemoteTestimony, RemoteContentTestimonyUse,
@@ -49,6 +49,18 @@ use ryeos_app::operator_external_content::qualification_testimony::{
 use ryeos_state::external_content::qualification_subject::ContentQualificationSubject;
 
 const BUNDLE_NAME: &str = "external-candidate-authoring";
+
+/// The entry-count assertion names the tree's entries when the count is off,
+/// so an extra file shows up by name.
+#[test]
+#[should_panic(expected = "runtime/extra-file")]
+fn a_count_mismatch_names_the_extra_entry() {
+    let tree = private_directory();
+    std::fs::write(tree.path().join("known-file"), b"x").unwrap();
+    std::fs::write(tree.path().join("extra-file"), b"x").unwrap();
+    // The root plus two files is three entries; ask for two.
+    assert_logical_entry_count(tree.path(), 2);
+}
 
 #[test]
 fn guest_and_activated_runtime_qualifications_publish_real_current_attestations() {
@@ -167,7 +179,7 @@ fn guest_and_activated_runtime_qualifications_publish_real_current_attestations(
             content_qualification.required_claims,
             CONTENT_RUNTIME_CLAIMS
         );
-        assert_eq!(logical_entry_count(session.path()), 10);
+        assert_logical_entry_count(session.path(), 10);
         assert_ne!(
             content_qualification.attestation_hash,
             guest_qualification.attestation_hash

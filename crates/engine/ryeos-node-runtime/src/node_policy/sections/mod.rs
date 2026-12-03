@@ -3,6 +3,7 @@ pub mod approval_ceiling;
 pub mod authorization;
 pub mod bundle_publication;
 pub mod bundle_staging;
+pub mod candidate_integration;
 pub mod client_address;
 pub mod command_registration;
 pub mod event_storage;

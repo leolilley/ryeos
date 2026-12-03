@@ -1,9 +1,11 @@
-# ryeos:signed:2026-11-30T09:22:30Z:87f9bb650e610a2ae0a1c98bdcc77d046f661fd9b5605c390ef5008fe6724af5:8R6rxp+HEYLIdBANIpgrqno0sp3JLEFlxXI8ODpgJ0uSEXiAtyA5F7Sy4FZfAgFkjU6hPwODr73tcyDo2sevCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:13Z:70f154c43d89d501a4c06971cd3af0f93517dbd8d7452c825ca36ea1af0f9bc5:Yi1ZTIIAY515Pa/0CdEM3sZKgrnGPUYmN1p7hCZ/5b1rhbHNvBaDdwun0ny64yyCvyUM9ZI2iqGswjt8blT2CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: ryeos-ui/files/list
 version: "1.0.0"
 description: Safe scoped file listing for RyeOS UI — constrained to session project root or project .ryeos directory. No arbitrary path access.
 endpoint: ui.ryeos.files.list
+class: owner_filtered
+issues_authority: false
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false

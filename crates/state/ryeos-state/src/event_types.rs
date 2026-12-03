@@ -109,6 +109,10 @@ event_types! {
     /// tells the run's owner that the resume checked less than it does within
     /// one boot.
     LIVE_ROOT_IDENTITY_UNCHECKED = "live_root_identity_unchecked";
+    /// Daemon-authored, once per launched thread, in the commit that attaches
+    /// its admitted launch capsule: `attestation_hash` names the node-signed
+    /// attestation of who launched it, on which backend, under which policy.
+    JOB_ATTESTED = "job_attested";
     THREAD_FACET_SET = "thread_facet_set";
 
     COGNITION_IN = "cognition_in";

@@ -1,6 +1,8 @@
-# ryeos:signed:2026-12-01T05:43:28Z:ec30831140be5b62d81fadcef009ed301dd4a13b3cf260299003b45e457b15c2:5M9jMI48GHNDdunugotostKugzfnQz6c8OiiS0BdO9uehgA4usE9PG1nXoTKE3mEsGvD+9/ySBCa5gGXQZybAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T03:40:15Z:75e5a7a0aff729b661cf4d95695b26d40fba37de8ae830af5d5faa881cc27c01:nmEb4mr57AiU8g3AZ5dOh6JhKmtk1bWc7L2Ybn9dfiZXHC6xW3H6aRbjffxhVi7Fl/2qUTci7GV2CPlsZRAUBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: threads.cancel
+class: owner_filtered
+issues_authority: false
 required_caps: ["ryeos.execute.service.threads/cancel"]
 schema:
   thread_id: string
