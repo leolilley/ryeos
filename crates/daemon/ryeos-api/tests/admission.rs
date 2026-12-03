@@ -572,6 +572,166 @@ fn write_admission_token_file_with_issued_at(
     .unwrap();
 }
 
+/// A local-client token file as the mint writes it, for `ryeos admission
+/// claim`'s claim builder.
+fn write_local_client_token_file(state: &ryeos_app::state::AppState, token: &str, scopes: &[&str]) {
+    let token_hash = lillux::cas::sha256_hex(token.as_bytes());
+    let token_dir = state
+        .config
+        .app_root
+        .join(ryeos_engine::AI_DIR)
+        .join("node")
+        .join("admission")
+        .join("tokens");
+    std::fs::create_dir_all(&token_dir).unwrap();
+    let issued_at_unix = now_unix();
+    let doc = format!(
+        "version = 3\nclass = \"local_client\"\nmembership_class = \"guest\"\ntoken_hash = \"{token_hash}\"\nscopes = [{}]\nissued_at_unix = {issued_at_unix}\nttl_secs = 600\nexpires_at_unix = {}\n",
+        scopes
+            .iter()
+            .map(|scope| format!("\"{scope}\""))
+            .collect::<Vec<_>>()
+            .join(", "),
+        issued_at_unix + 600,
+    );
+    std::fs::write(
+        admission_token_path(&state.config.app_root, &token_hash),
+        ryeos_node_runtime::identity::sign_node_toml(&doc, &state.identity),
+    )
+    .unwrap();
+}
+
+fn public_key_of(key: &lillux::crypto::SigningKey) -> String {
+    format!(
+        "ed25519:{}",
+        base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes())
+    )
+}
+
+fn sign_with(key: &lillux::crypto::SigningKey) -> impl FnOnce(&[u8]) -> String + '_ {
+    move |bytes| base64::engine::general_purpose::STANDARD.encode(key.sign(bytes).to_bytes())
+}
+
+fn minted(token: &str, class: AuthorizedKeyPrincipalClass) -> admission_claim::MintedToken {
+    admission_claim::MintedToken {
+        token: token.to_owned(),
+        class,
+        scopes: PUSH_SCOPES
+            .iter()
+            .rev()
+            .map(|scope| scope.to_string())
+            .collect(),
+        label: Some("member-a".to_owned()),
+    }
+}
+
+#[tokio::test]
+async fn a_local_claim_built_from_a_minted_token_is_admitted_and_a_reuse_or_another_key_is_refused()
+{
+    let (_tmp, _state_owner, state) = test_state::build_test_state_with_hosted_policy(600);
+    let audience = state.identity.principal_id();
+    let claimant = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
+    write_local_client_token_file(&state, "local-claim-token", PUSH_SCOPES);
+    let token = minted(
+        "local-claim-token",
+        AuthorizedKeyPrincipalClass::LocalClient,
+    );
+    let req = admission_claim::signed_local_claim(
+        &audience,
+        &token,
+        &public_key_of(&claimant),
+        sign_with(&claimant),
+        now_unix(),
+        "nonce-1",
+    )
+    .unwrap();
+    // The claim carries exactly the token's scopes (sorted) and label, and
+    // nothing else the token does not name.
+    let mut expected: Vec<String> = PUSH_SCOPES.iter().map(|scope| scope.to_string()).collect();
+    expected.sort();
+    assert_eq!(req.scopes, expected);
+    assert_eq!(req.label.as_deref(), Some("member-a"));
+    assert!(req.origin_site_id.is_none() && req.forwarding_signature.is_none());
+    let state = Arc::new(state);
+
+    let response = admission_claim::handle(req, state.clone()).await.unwrap();
+    assert_eq!(response["admitted"], true);
+    let fingerprint = response["fingerprint"].as_str().unwrap();
+    let grant = std::fs::read_to_string(
+        state
+            .config
+            .authorized_keys_dir
+            .join(format!("{fingerprint}.toml")),
+    )
+    .unwrap();
+    assert!(
+        grant.contains("principal_class = \"local_client\""),
+        "{grant}"
+    );
+
+    // The same token claimed again is refused.
+    let reused = admission_claim::signed_local_claim(
+        &audience,
+        &token,
+        &public_key_of(&claimant),
+        sign_with(&claimant),
+        now_unix(),
+        "nonce-2",
+    )
+    .unwrap();
+    assert!(matches!(
+        admission_claim::handle(reused, state.clone()).await,
+        Err(HandlerError::Forbidden(_))
+    ));
+
+    // A fresh token claimed for one key but signed by another is refused, and
+    // the token stays unclaimed.
+    write_local_client_token_file(&state, "local-claim-token-2", PUSH_SCOPES);
+    let other = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
+    let forged = admission_claim::signed_local_claim(
+        &audience,
+        &minted(
+            "local-claim-token-2",
+            AuthorizedKeyPrincipalClass::LocalClient,
+        ),
+        &public_key_of(&claimant),
+        sign_with(&other),
+        now_unix(),
+        "nonce-3",
+    )
+    .unwrap();
+    assert!(matches!(
+        admission_claim::handle(forged, state.clone()).await,
+        Err(HandlerError::Forbidden(_))
+    ));
+    assert!(token_file_paths(&state, "local-claim-token-2").0.exists());
+}
+
+#[test]
+fn a_remote_class_token_is_not_claimed_as_a_local_client() {
+    let claimant = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
+    for class in [
+        AuthorizedKeyPrincipalClass::RemoteNode,
+        AuthorizedKeyPrincipalClass::RemotePrincipal,
+    ] {
+        let refused = admission_claim::signed_local_claim(
+            "audience",
+            &minted("remote-token", class),
+            &public_key_of(&claimant),
+            sign_with(&claimant),
+            now_unix(),
+            "nonce",
+        )
+        .err()
+        .unwrap();
+        assert_eq!(
+            refused,
+            admission_claim::LocalClaimRefusal::ClassNotLocal(class)
+        );
+        assert_eq!(refused.code(), "admission_claim_class_not_local");
+    }
+}
+
 fn signed_claim_request(
     state: &ryeos_app::state::AppState,
     token: &str,

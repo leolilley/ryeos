@@ -1,8 +1,8 @@
-<!-- ryeos:signed:2026-12-03T05:01:08Z:5f5af5e10af9b7e343bb5d40d99c8ccbb43e055fc2f6d7ab6a8b6b815eac0e5d:5+YrbAoXZUYXmQQY2kkMH3JWQu9/6dnOj2oYuA+8dGwAMBmkDGmN7YXIWL+82HKXufflBcDriXk3eb84ou6wBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-03T16:34:00Z:2596e65e66927845a4148ad7488a5189995cee9eaa0687b2f6497471e25c675a:rXK9/QGFXEAqyq5uXm8rOv0OsvqycJ1YYcZW/nSB1uU6351pWoWr+mBjN8r+pe0CD2qqrizKrTN++gTi2sRgBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [reference, cli, verbs, aliases, lifecycle]
-version: "3.8.0"
+version: "3.9.0"
 description: >
   Complete reference for the ryeos CLI: local lifecycle verbs, local
   operator verbs, daemon-backed verbs, aliases, and arguments.
@@ -46,6 +46,26 @@ resolved service declares `availability: both` uses the live daemon when that
 node is running. Otherwise, its standalone service must prove stopped-node
 ownership and independently admit the service. Standalone services do not
 acquire the supervised worker controller's scope authority.
+
+## Exit statuses
+
+A program that runs `ryeos` can tell these apart without reading the message.
+
+| Status | Meaning |
+|---|---|
+| 0 | Success. |
+| 1 | A failure with no more specific status. |
+| 64 | Usage: the project could not be resolved, or the command requires one. |
+| 69 | The node is initialized and not running (stopped, stale lifecycle metadata, or a failed startup). Run `ryeos start`. |
+| 70 | Internal: local input or output failed, or a response could not be decoded. |
+| 75 | Try again: the node is starting or not answering, it could not be reached, a key it needs is not there yet, or it answered HTTP 429, 502, 503 or 504. |
+| 77 | The node refused the caller (HTTP 401 or 403). |
+| 78 | Configuration: the node is not initialized, or a file or key the CLI reads is malformed. |
+
+The node-state statuses are those of daemon-backed commands. The local node's
+state is checked first: when it is not running, nothing is sent and the status
+is the node state's, whatever might answer at its address. With `RYEOSD_URL`
+set there is no local check, and the HTTP status decides.
 
 ## Minimal lifecycle surface
 
@@ -1102,6 +1122,7 @@ until the external snapshot driver is retired.
 - `ryeos authorize-key --public-key <ed25519:...> --label <label> --scopes <scope,...>` — authorize a caller. Daemon-backed: the node must be running.
 - `ryeos remote-descriptor --name <name> --url <url>` — ask the running daemon for this node's signed remote descriptor (a trust pin signed by the node key inside the daemon). The reply carries the descriptor and its signed `yaml`.
 - `ryeos admission-token --class <local_client|remote_node|remote_principal> --membership-class <class id> --scopes <scope,...> [--origin-site-id <site:id>] [--label <label>] [--ttl-secs <seconds>] [--grant-lifetime-secs <seconds>]` — mint a one-time local admission token file that admits one grant class into one membership class. `--membership-class` is required and must name a class of the node's membership policy, or the mint is refused `membership_class_unknown`. `--origin-site-id` is required for `remote_principal` and refused otherwise.
+- `RYEOS_CLIENT_KEY=<key> ryeos admission claim --token-file <minted-token.json>` — claim a `local_client` admission token as the person being admitted. The token file is the minted result the operator handed over; the claim carries exactly its token, class, scopes and label, signed by the key `RYEOS_CLIENT_KEY` names, and is posted to `/admission/claim`. With no key selected it is refused `client_key_required`, never signed by the operator key; a remote-class token is refused `admission_claim_class_not_local` (claim those with `ryeos remote admit`).
 - `ryeos bundle publish <source>` — the full bundle release pipeline (sign, manifest, trust doc).
 - `ryeos publish <bundle> --not-after <YYYY-MM-DD or RFC 3339 UTC instant>` — publish an installed bundle to anyone holding the link, signing the record with your operator key in this CLI. The handler runs in the CLI and calls the node's publication service, so the node must be running.
   The node also serves `GET /published/index` with no credential: a node-signed list of its live publications by name and version, with each entry's record hash and the bundle's `requires_bundles`. Its sequence moves up only when the list changes and is kept in `<app root>/.ryeos/state/publication-index.state`. If that file becomes unreadable, the index answers 503 and the sequence is not reset, because pullers refuse a lower sequence than one they have seen: restore the file, or write `{"sequence": N, "entries_digest": ""}` with N above the last sequence the node served.
