@@ -6,6 +6,7 @@
 
 mod acting_principal_e2e;
 mod controller_grant_inventory_e2e;
+mod credential_backup_cli_e2e;
 mod endorsement_e2e;
 mod grant_lifecycle_e2e;
 mod handler_route_authority_e2e;
