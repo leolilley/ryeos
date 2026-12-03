@@ -5,6 +5,7 @@
 //! from here and never invent colors.
 
 use ryeos_client_base::text_surface::{Border, Color, Style};
+use ryeos_client_base::theme as palette;
 use ryeos_client_base::ui::view_model::RyeOsTone;
 
 pub const BG: Color = Color::Default;
@@ -12,16 +13,12 @@ pub const BG: Color = Color::Default;
 pub const PANEL: Color = Color::Index(8);
 pub const FG: Color = Color::Default;
 pub const FG_SOFT: Color = Color::Default;
-/// Dim ink: bright black.
-pub const MUTED: Color = Color::Index(8);
-/// Tone `accent`: bright yellow, the nearest named colour to an accent.
-pub const ACCENT: Color = Color::Index(11);
-/// Tone `warn`: yellow.
-pub const WARN: Color = Color::Index(3);
-/// Tone `good`: green.
-pub const GOOD: Color = Color::Index(2);
-/// Tone `danger`: red.
-pub const DANGER: Color = Color::Index(1);
+/// Dim ink, from the shared palette.
+pub const MUTED: Color = Color::Index(palette::MUTED_INDEX);
+pub const ACCENT: Color = Color::Index(palette::ACCENT_INDEX);
+pub const WARN: Color = Color::Index(palette::WARN_INDEX);
+pub const GOOD: Color = Color::Index(palette::GOOD_INDEX);
+pub const DANGER: Color = Color::Index(palette::DANGER_INDEX);
 
 // Content renders on the page background (BG), separated by borders —
 // consistent across the input box, and tiles. There
@@ -38,13 +35,7 @@ pub fn tone_style(tone: RyeOsTone) -> Style {
 }
 
 pub fn tone_glyph(tone: RyeOsTone) -> &'static str {
-    match tone {
-        RyeOsTone::Good => "✓",
-        RyeOsTone::Warn => "!",
-        RyeOsTone::Danger => "✗",
-        RyeOsTone::Accent => "›",
-        RyeOsTone::Neutral => "•",
-    }
+    palette::tone_glyph(tone, true)
 }
 
 pub fn style_fg() -> Style {

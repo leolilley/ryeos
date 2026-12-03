@@ -132,7 +132,7 @@ pub(crate) async fn run(
         return Ok(());
     }
     let mut banner =
-        crate::tty::StatusBanner::new(crate::tty::Tone::Success, "CODEX PROFILE LOGGED IN");
+        crate::tty::StatusBanner::new(crate::tty::Tone::Good, "CODEX PROFILE LOGGED IN");
     for key in [
         "profile_id",
         "state",

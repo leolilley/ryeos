@@ -45,6 +45,19 @@ pub use ryeos_state::objects::{
 /// version decision, never a per-profile discovery.
 pub const STRUCTURED_SESSION_TRANSPORTS: [&str; 2] = ["stdio_jsonrpc", "http_sse"];
 
+/// Where a template reads the turn id the bridge minted for the running turn.
+/// Every turn edge takes its id from here, never from the worker's wire.
+pub const BRIDGE_TURN_ID_POINTER: &str = "/bridge/turn_id";
+
+/// Where a template reads the worker's own id for the running turn, once the
+/// worker has reported one.
+pub const BRIDGE_UPSTREAM_TURN_ID_POINTER: &str = "/bridge/upstream_turn_id";
+
+/// Where a template reads the bridge's turn state: `idle`, `starting` (minted,
+/// start edge not yet observed) or `running`; a turn-starting route whose turn
+/// ended before its response arrived reads `ended` beside that turn's id.
+pub const BRIDGE_TURN_POINTER: &str = "/bridge/turn";
+
 /// Provider-neutral ingress mapping compiled as part of the signed protocol
 /// profile. It names wire fields, never a Tool implementation or live grant.
 /// Keep this type shared with the bridge; do not add a second runtime parser
@@ -349,9 +362,16 @@ pub fn compile(
                 "http_path",
                 "http_body_schema",
                 "http_path_parameters",
+                "turn_start",
+                "current_turn",
             ],
         )?;
         let id = value_string(route, "id")?;
+        let turn_start = match route.get("turn_start") {
+            None => false,
+            Some(Value::Bool(flag)) => *flag,
+            Some(_) => bail!("structured-session route turn_start must be a boolean"),
+        };
         let method = value_string(route, "method")?;
         validate_identifier(id)?;
         validate_identifier(method)?;
@@ -447,15 +467,21 @@ pub fn compile(
                 if route["session_binding"]["action"] != "require" {
                     bail!("command progress requires an already-bound upstream session");
                 }
-                let notification = object
+                if !turn_start {
+                    bail!("command progress is admitted only on a turn-starting route");
+                }
+                let mut selected = object
                     .get("notifications")
                     .and_then(Value::as_array)
-                    .and_then(|notifications| {
-                        notifications
-                            .iter()
-                            .find(|notification| notification["method"] == *method)
-                    })
+                    .into_iter()
+                    .flatten()
+                    .filter(|notification| notification["method"] == *method);
+                let notification = selected
+                    .next()
                     .ok_or_else(|| anyhow!("command progress names an undeclared notification"))?;
+                if selected.next().is_some() {
+                    bail!("command progress notification must map to exactly one rule");
+                }
                 if notification["durable"] != true
                     || !notification["upstream_session_pointer"].is_string()
                     || notification["observations"]
@@ -464,17 +490,14 @@ pub fn compile(
                 {
                     bail!("command progress must select one durable lifecycle observation");
                 }
-                validate_progress_observation(
-                    &notification["observations"][0],
-                    "/message/params/",
-                )?;
+                validate_progress_observation(&notification["observations"][0])?;
                 if route["observations"]
                     .as_array()
                     .is_none_or(|values| values.len() != 1)
                 {
                     bail!("progress route must corroborate one final lifecycle start");
                 }
-                validate_progress_observation(&route["observations"][0], "/response/result/")?;
+                validate_progress_observation(&route["observations"][0])?;
             }
         }
         for field in [
@@ -494,12 +517,31 @@ pub fn compile(
                 }
             }
         }
+        if let Some(current) = route.get("current_turn") {
+            // A field naming the current turn: RyeOS names the minted id, and
+            // the bridge sends the worker the bridge value `send` points at.
+            let current = current.as_object().ok_or_else(|| {
+                anyhow!("structured-session current-turn field must be an object")
+            })?;
+            require_keys(current, &["request_field", "send"], &[])?;
+            let field = value_string(current, "request_field")?;
+            validate_field_name(field)?;
+            if ![BRIDGE_TURN_ID_POINTER, BRIDGE_UPSTREAM_TURN_ID_POINTER]
+                .contains(&value_string(current, "send")?)
+            {
+                bail!("structured-session current-turn field sends no bridge turn id");
+            }
+            if !controlled_fields.insert(field) {
+                bail!("structured-session route field policies overlap");
+            }
+        }
         if binding_request_field.is_some_and(|field| controlled_fields.contains(field)) {
             bail!("structured-session binding field overlaps another route field policy");
         }
         validate_route_transport_addressing(route, http_transport, binding_action)?;
         validate_predicates(route.get("response_predicates"), 32)?;
         validate_observations(route.get("observations"), 16)?;
+        validate_turn_edges(route.get("observations"), turn_start)?;
         if !matches!(
             value_string(route, "result_retention")?,
             "ephemeral" | "durable"
@@ -751,12 +793,19 @@ pub fn compile(
                 "result_cost",
                 "result_status",
             ],
-            &["upstream_session_pointer"],
+            &["upstream_session_pointer", "when", "ends_unstarted_turn"],
         )?;
         let method = value_string(item, "method")?;
         validate_identifier(method)?;
-        if !notification_methods.insert(method.to_owned()) {
-            bail!("structured-session notification method is duplicated");
+        notification_methods.insert(method.to_owned());
+        if item.contains_key("when") {
+            validate_message_discriminator(item.get("when"))?;
+        }
+        if item
+            .get("ends_unstarted_turn")
+            .is_some_and(|flag| !flag.is_boolean())
+        {
+            bail!("structured-session ends_unstarted_turn must be a boolean");
         }
         validate_identifier(value_string(item, "event_type")?)?;
         if item.get("durable").and_then(Value::as_bool).is_none()
@@ -786,12 +835,13 @@ pub fn compile(
             )?;
         }
         validate_observations(item.get("observations"), 16)?;
+        validate_turn_edges(item.get("observations"), true)?;
         schema_ids.insert(value_string(item, "schema")?.to_owned());
     }
     let ignored = object
         .get("ignored_notifications")
-        .and_then(Value::as_object)
-        .ok_or_else(|| anyhow!("structured-session ignored notifications must be an object"))?;
+        .and_then(Value::as_array)
+        .ok_or_else(|| anyhow!("structured-session ignored notifications must be an array"))?;
     if ignored.len() > 256
         || object
             .get("notifications")
@@ -800,18 +850,28 @@ pub fn compile(
     {
         bail!("structured-session notification count exceeds its aggregate bound");
     }
-    for (method, schema) in ignored {
+    let mut ignored_methods = BTreeSet::new();
+    for entry in ignored {
+        let entry = entry
+            .as_object()
+            .ok_or_else(|| anyhow!("structured-session ignored notification must be an object"))?;
+        require_keys(entry, &["method", "schema"], &["when"])?;
+        let method = value_string(entry, "method")?;
         validate_identifier(method)?;
-        if notification_methods.contains(method) {
-            bail!("structured-session ignored notification duplicates a mapped notification");
+        if entry.contains_key("when") {
+            validate_message_discriminator(entry.get("when"))?;
         }
-        schema_ids.insert(
-            schema
-                .as_str()
-                .ok_or_else(|| anyhow!("ignored-notification schema must be a string"))?
-                .to_owned(),
-        );
+        schema_ids.insert(value_string(entry, "schema")?.to_owned());
+        ignored_methods.insert(method.to_owned());
     }
+    // Rules and ignored entries for one method together: at most one of them
+    // can hold for any message.
+    validate_notification_disjointness(
+        &bounded_array(object, "notifications", 0, 256)?
+            .iter()
+            .chain(ignored)
+            .collect::<Vec<_>>(),
+    )?;
     let mut server_request_methods = BTreeSet::new();
     if let Some(invocation) = object["workload_client"]
         .get("structured_session")
@@ -823,7 +883,9 @@ pub fn compile(
         validate_identifier(&mapping.method)?;
         validate_identifier(&mapping.registration_route)?;
         validate_field_name(&mapping.registration_field)?;
-        if notification_methods.contains(&mapping.method) || ignored.contains_key(&mapping.method) {
+        if notification_methods.contains(&mapping.method)
+            || ignored_methods.contains(&mapping.method)
+        {
             bail!("structured-session invocation method collides with a notification");
         }
         server_request_methods.insert(mapping.method.clone());
@@ -856,7 +918,12 @@ pub fn compile(
         let mut distinct = BTreeSet::new();
         for pointer in pointers {
             validate_pointer(pointer)?;
-            if !pointer.starts_with("/message/params/") || !distinct.insert(pointer) {
+            // The operation an invocation belongs to is the running turn, so
+            // it may name the bridge's minted turn id instead of a wire field.
+            let admitted = pointer.starts_with("/message/params/")
+                || (std::ptr::eq(pointer, &mapping.operation_pointer)
+                    && pointer == BRIDGE_TURN_ID_POINTER);
+            if !admitted || !distinct.insert(pointer) {
                 bail!("invocation correlations must be distinct request parameter pointers");
             }
         }
@@ -889,7 +956,11 @@ pub fn compile(
                 "permission_delta_fields",
                 "display",
             ],
-            &["required_review_fields", "reply_http_path"],
+            &[
+                "required_review_fields",
+                "reply_http_path",
+                "grant_pointers",
+            ],
         )?;
         match (http_transport, item.get("reply_http_path")) {
             (true, Some(reply)) => validate_http_path(
@@ -911,7 +982,7 @@ pub fn compile(
         validate_identifier(method)?;
         if !server_request_methods.insert(method.to_owned())
             || notification_methods.contains(method)
-            || ignored.contains_key(method)
+            || ignored_methods.contains(method)
         {
             bail!("structured-session server-request method is duplicated");
         }
@@ -947,8 +1018,54 @@ pub fn compile(
         {
             bail!("structured-session server-request responses are incomplete");
         }
+        let grant_pointers = match item.get("grant_pointers") {
+            None => Vec::new(),
+            Some(_) => {
+                let pointers = bounded_array(item, "grant_pointers", 0, 16)?
+                    .iter()
+                    .map(|pointer| {
+                        pointer
+                            .as_str()
+                            .filter(|pointer| pointer.starts_with('/') && pointer.len() <= 512)
+                            .ok_or_else(|| {
+                                anyhow!("structured-session grant pointers must be bounded JSON pointers")
+                            })
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                for pointer in &pointers {
+                    validate_pointer(pointer)?;
+                }
+                pointers
+            }
+        };
+        let mut reaches_turn = false;
         for response in responses.values() {
-            validate_template(Some(response), 0, &mut 0)?;
+            // Each reply carries the worker's own name for the option and how
+            // far the option reaches: this one request, or the current turn.
+            let response = response.as_object().ok_or_else(|| {
+                anyhow!("structured-session server-request response must be an object")
+            })?;
+            require_keys(
+                response,
+                &["reply", "worker_option_label", "worker_option_scope"],
+                &[],
+            )?;
+            validate_template(response.get("reply"), 0, &mut 0)?;
+            let label = value_string(response, "worker_option_label")?;
+            if label.is_empty() || label.len() > 128 || label.chars().any(char::is_control) {
+                bail!(
+                    "structured-session worker option label must be non-empty, bounded and free \
+                     of control characters"
+                );
+            }
+            match value_string(response, "worker_option_scope")? {
+                "once" => {}
+                "turn" => reaches_turn = true,
+                _ => bail!("structured-session worker option scope must be `once` or `turn`"),
+            }
+        }
+        if reaches_turn {
+            validate_turn_scope(item, responses, &grant_pointers)?;
         }
         schema_ids.insert(value_string(item, "schema")?.to_owned());
     }
@@ -993,51 +1110,6 @@ pub fn compile(
             let field = invocation_parameter_schema(&schema, pointer.as_str().unwrap())?;
             if resolve_invocation_schema(&schema, field)?["type"] != "string" {
                 bail!("notification session correlation must select a required string schema");
-            }
-        }
-    }
-    for route in routes {
-        for method in route
-            .get("progress_notifications")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-        {
-            let notification = object["notifications"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|notification| notification["method"] == *method)
-                .ok_or_else(|| anyhow!("progress notification disappeared"))?;
-            for (name, pointer, prefix) in [
-                (
-                    &notification["schema"],
-                    &notification["observations"][0]["value"]["fields"]["turn_id"]["pointer"],
-                    "/message/params/",
-                ),
-                (
-                    &route["response_schema"],
-                    &route["observations"][0]["value"]["fields"]["turn_id"]["pointer"],
-                    "/response/result/",
-                ),
-            ] {
-                let schema: Value = serde_json::from_slice(
-                    source_files
-                        .get(
-                            name.as_str()
-                                .ok_or_else(|| anyhow!("progress schema identity is absent"))?,
-                        )
-                        .ok_or_else(|| anyhow!("progress schema source is absent"))?,
-                )?;
-                let relative = pointer
-                    .as_str()
-                    .and_then(|pointer| pointer.strip_prefix(prefix))
-                    .ok_or_else(|| anyhow!("progress correlation is outside its message"))?;
-                let field =
-                    invocation_parameter_schema(&schema, &format!("/message/params/{relative}"))?;
-                if resolve_invocation_schema(&schema, field)?["type"] != "string" {
-                    bail!("progress correlation must select a required string schema");
-                }
             }
         }
     }
@@ -1114,6 +1186,9 @@ fn validate_invocation_projection(
         &mapping.operation_pointer,
         &mapping.call_pointer,
     ] {
+        if pointer == BRIDGE_TURN_ID_POINTER {
+            continue;
+        }
         let field = invocation_parameter_schema(&request, pointer)?;
         if field.get("type").and_then(Value::as_str) != Some("string") {
             bail!("invocation correlation must select a required string schema");
@@ -1250,7 +1325,7 @@ fn resolve_invocation_schema<'a>(root: &'a Value, mut selected: &'a Value) -> Re
     bail!("invocation schema reference depth exceeded")
 }
 
-fn validate_progress_observation(observation: &Value, correlation_prefix: &str) -> Result<()> {
+fn validate_progress_observation(observation: &Value) -> Result<()> {
     let fields = observation
         .pointer("/value/fields")
         .and_then(Value::as_object)
@@ -1277,14 +1352,12 @@ fn validate_progress_observation(observation: &Value, correlation_prefix: &str) 
         .ok_or_else(|| anyhow!("progress has no turn correlation"))?;
     if turn["op"] != "pointer"
         || turn["optional"].as_bool() == Some(true)
-        || turn["pointer"]
-            .as_str()
-            .is_none_or(|pointer| !pointer.starts_with(correlation_prefix))
+        || turn["pointer"] != BRIDGE_TURN_ID_POINTER
         || turn["max_string_bytes"]
             .as_u64()
             .is_none_or(|limit| limit == 0 || limit > 256)
     {
-        bail!("progress turn correlation is not bounded and required");
+        bail!("progress must take its bounded, required turn id from the bridge");
     }
     Ok(())
 }
@@ -1669,6 +1742,51 @@ fn requirement_list(path: &str, value: &Value) -> Result<Vec<Requirement>> {
     Ok(entries)
 }
 
+/// Whether a reply value grants nothing at one place: absent, null, an empty
+/// string, array or object, or an object whose every member grants nothing.
+fn grants_nothing(value: Option<&Value>) -> bool {
+    match value {
+        None | Some(Value::Null) => true,
+        Some(Value::String(text)) => text.is_empty(),
+        Some(Value::Array(items)) => items.is_empty(),
+        Some(Value::Object(members)) => members.values().all(|member| grants_nothing(Some(member))),
+        Some(Value::Bool(_) | Value::Number(_)) => false,
+    }
+}
+
+/// A rule may declare an option that reaches the turn only when no reply of it
+/// can grant anything: the rule is deny-only, declares where grants live, and
+/// each of its replies is a literal that is empty at every grant pointer.
+fn validate_turn_scope(
+    rule: &serde_json::Map<String, Value>,
+    responses: &serde_json::Map<String, Value>,
+    grant_pointers: &[&str],
+) -> Result<()> {
+    if rule.get("deny_only").and_then(Value::as_bool) != Some(true) {
+        bail!("a worker option may reach the turn only on a deny-only rule");
+    }
+    if grant_pointers.is_empty() {
+        bail!("a worker option may reach the turn only on a rule that declares its grant pointers");
+    }
+    for response in responses.values() {
+        let reply = &response["reply"];
+        if reply.get("op").and_then(Value::as_str) != Some("literal") {
+            bail!("a worker option may reach the turn only where every reply is a literal");
+        }
+        let value = reply.get("value").unwrap_or(&Value::Null);
+        if grant_pointers
+            .iter()
+            .any(|pointer| !grants_nothing(value.pointer(pointer)))
+        {
+            bail!(
+                "a worker option may reach the turn only where no reply grants anything at the \
+                 rule's grant pointers"
+            );
+        }
+    }
+    Ok(())
+}
+
 fn require_keys(
     object: &serde_json::Map<String, Value>,
     required: &[&str],
@@ -1941,6 +2059,134 @@ fn validate_bounded_value(value: &Value, depth: usize, nodes: &mut usize) -> Res
     Ok(())
 }
 
+/// A pointer a template or predicate reads. Under `/bridge` only the bridge's
+/// own fields exist.
+fn validate_template_pointer(value: &str) -> Result<()> {
+    validate_pointer(value)?;
+    if (value == "/bridge" || value.starts_with("/bridge/"))
+        && value != BRIDGE_TURN_ID_POINTER
+        && value != BRIDGE_TURN_POINTER
+        && value != BRIDGE_UPSTREAM_TURN_ID_POINTER
+    {
+        bail!("structured-session template reads a bridge field that does not exist");
+    }
+    Ok(())
+}
+
+/// Every turn edge reads its turn id from the turn the bridge minted, never
+/// from the worker's wire: a start edge's `turn_id` and an end edge's
+/// `completed_turn_id` are required pointers at the bridge's turn id. A start
+/// edge is admitted only where `start_admitted` holds: on any notification,
+/// and on a route only when that route starts the turn.
+fn validate_turn_edges(observations: Option<&Value>, start_admitted: bool) -> Result<()> {
+    for observation in observations.and_then(Value::as_array).into_iter().flatten() {
+        let Some(fields) = observation
+            .pointer("/value/fields")
+            .and_then(Value::as_object)
+        else {
+            continue;
+        };
+        let literal = |name: &str| {
+            fields
+                .get(name)
+                .filter(|template| template["op"] == "literal")
+                .and_then(|template| template["value"].as_str())
+        };
+        if literal("kind") != Some("state") {
+            continue;
+        }
+        let reads_bridge_turn_id = |name: &str| {
+            fields.get(name).is_some_and(|template| {
+                template["op"] == "pointer"
+                    && template["pointer"] == BRIDGE_TURN_ID_POINTER
+                    && template
+                        .get("optional")
+                        .is_none_or(|optional| optional == &Value::Bool(false))
+            })
+        };
+        match (literal("expected"), literal("next")) {
+            (Some("idle"), Some("turn_running")) => {
+                if !reads_bridge_turn_id("turn_id") {
+                    bail!("a turn start edge must take its turn id from the bridge");
+                }
+                if !start_admitted {
+                    bail!("a route's turn start edge is admitted only on a turn-starting route");
+                }
+            }
+            (Some("turn_running"), Some("idle")) if !reads_bridge_turn_id("completed_turn_id") => {
+                bail!("a turn end edge must take its completed turn id from the bridge");
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// For one method, every pair of notification rules must share a pointer
+/// whose required values differ as canonical JSON, so at most one rule can
+/// hold for any message. A rule without a discriminator beside another rule
+/// for its method therefore fails.
+fn validate_notification_disjointness(notifications: &[&Value]) -> Result<()> {
+    let discriminator = |rule: &Value| -> Result<Vec<(String, String)>> {
+        rule.get("when")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .map(|predicate| -> Result<(String, String)> {
+                Ok((
+                    value_string(
+                        predicate
+                            .as_object()
+                            .ok_or_else(|| anyhow!("structured-session predicate is invalid"))?,
+                        "pointer",
+                    )?
+                    .to_owned(),
+                    lillux::canonical_json(&predicate["equals"])?,
+                ))
+            })
+            .collect()
+    };
+    for (index, rule) in notifications.iter().enumerate() {
+        let left = discriminator(rule)?;
+        for other in &notifications[index + 1..] {
+            if rule["method"] != other["method"] {
+                continue;
+            }
+            let right = discriminator(other)?;
+            let disjoint = left.iter().any(|(pointer, value)| {
+                right.iter().any(|(other_pointer, other_value)| {
+                    pointer == other_pointer && value != other_value
+                })
+            });
+            if !disjoint {
+                bail!(
+                    "structured-session notification rules for one method can both hold; every \
+                     pair must require different values at one shared pointer"
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A notification discriminator: bounded predicates over the worker's message.
+fn validate_message_discriminator(value: Option<&Value>) -> Result<()> {
+    validate_predicates(value, 16)?;
+    if value
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .any(|predicate| {
+            !predicate["pointer"]
+                .as_str()
+                .is_some_and(|pointer| pointer.starts_with("/message/"))
+        })
+    {
+        bail!("structured-session notification discriminator must read the message");
+    }
+    Ok(())
+}
+
 fn validate_predicates(value: Option<&Value>, maximum: usize) -> Result<()> {
     let predicates = value
         .and_then(Value::as_array)
@@ -1951,7 +2197,7 @@ fn validate_predicates(value: Option<&Value>, maximum: usize) -> Result<()> {
             .as_object()
             .ok_or_else(|| anyhow!("structured-session predicate must be an object"))?;
         require_keys(predicate, &["pointer", "equals"], &[])?;
-        validate_pointer(value_string(predicate, "pointer")?)?;
+        validate_template_pointer(value_string(predicate, "pointer")?)?;
         validate_bounded_value(
             predicate
                 .get("equals")
@@ -2169,7 +2415,7 @@ fn validate_template(value: Option<&Value>, depth: usize, nodes: &mut usize) -> 
                 &["op", "pointer"],
                 &["optional", "max_string_bytes"],
             )?;
-            validate_pointer(value_string(object, "pointer")?)?;
+            validate_template_pointer(value_string(object, "pointer")?)?;
             if object
                 .get("optional")
                 .is_some_and(|value| !value.is_boolean())
@@ -2209,11 +2455,11 @@ fn validate_template(value: Option<&Value>, depth: usize, nodes: &mut usize) -> 
         }
         "digest" => {
             require_keys(object, &["op", "pointer"], &[])?;
-            validate_pointer(value_string(object, "pointer")?)?;
+            validate_template_pointer(value_string(object, "pointer")?)?;
         }
         "json_string" => {
             require_keys(object, &["op", "pointer", "max_bytes"], &[])?;
-            validate_pointer(value_string(object, "pointer")?)?;
+            validate_template_pointer(value_string(object, "pointer")?)?;
             if object["max_bytes"]
                 .as_u64()
                 .is_none_or(|limit| limit == 0 || limit > 1024 * 1024)
@@ -2353,7 +2599,7 @@ mod tests {
                 "ceremony":null
             }],
             "notifications":[],
-            "ignored_notifications":{},
+            "ignored_notifications":[],
             "server_requests":[]
         }))
         .unwrap()
@@ -2768,8 +3014,15 @@ mod tests {
         assert_eq!(completed["result"], true);
         assert_eq!(
             completed["observations"][0]["value"]["fields"]["completed_turn_id"]["pointer"],
-            "/message/params/completed_turn_id"
+            BRIDGE_TURN_ID_POINTER
         );
+        let turn_start = contract["routes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|route| route["id"] == "turn.start")
+            .unwrap();
+        assert_eq!(turn_start["turn_start"], true);
     }
 
     fn claude_code_profile_with(mutate: impl FnOnce(&mut Value)) -> Result<()> {
@@ -3025,6 +3278,15 @@ mod tests {
             .unwrap(),
         );
         compile(&serde_json::to_vec(&profile).unwrap(), &files).unwrap();
+        // The operation an invocation belongs to may be the bridge's minted
+        // turn; no other correlation may read the bridge.
+        let mut bridged = profile.clone();
+        bridged["workload_client"]["structured_session"]["operation_pointer"] =
+            json!(BRIDGE_TURN_ID_POINTER);
+        compile(&serde_json::to_vec(&bridged).unwrap(), &files).unwrap();
+        bridged["workload_client"]["structured_session"]["call_pointer"] =
+            json!(BRIDGE_TURN_ID_POINTER);
+        assert!(compile(&serde_json::to_vec(&bridged).unwrap(), &files).is_err());
         for (pointer, value) in [
             (
                 "/workload_client/structured_session/request/pointer",
@@ -3211,13 +3473,10 @@ mod tests {
                 })
                 .collect(),
         );
-        profile["ignored_notifications"] = Value::Object(
+        profile["ignored_notifications"] = Value::Array(
             (0..128)
                 .map(|index| {
-                    (
-                        format!("ignored/{index}"),
-                        Value::String("schema/response.json".to_owned()),
-                    )
+                    json!({"method":format!("ignored/{index}"),"schema":"schema/response.json"})
                 })
                 .collect(),
         );
@@ -3498,9 +3757,21 @@ mod tests {
                 "operation_pointer":"/message/params/permissionID"
             },
             "responses":{
-                "accept":{"op":"literal","value":{"response":"once"}},
-                "decline":{"op":"literal","value":{"response":"deny"}},
-                "expire":{"op":"literal","value":{"response":"deny"}}
+                "accept":{
+                    "reply":{"op":"literal","value":{"response":"once"}},
+                    "worker_option_label":"once",
+                    "worker_option_scope":"once"
+                },
+                "decline":{
+                    "reply":{"op":"literal","value":{"response":"deny"}},
+                    "worker_option_label":"deny",
+                    "worker_option_scope":"once"
+                },
+                "expire":{
+                    "reply":{"op":"literal","value":{"response":"deny"}},
+                    "worker_option_label":"deny",
+                    "worker_option_scope":"once"
+                }
             },
             "deny_only":true,
             "permission_delta_fields":[],
@@ -3524,5 +3795,276 @@ mod tests {
         let mut stdio = profile.clone();
         stdio["transport"] = json!("stdio_jsonrpc");
         assert!(compile(&serde_json::to_vec(&stdio).unwrap(), &schemas()).is_err());
+
+        for (field, value) in [
+            ("worker_option_scope", json!("always")),
+            ("worker_option_scope", json!("session")),
+            ("worker_option_label", json!("")),
+            ("worker_option_label", json!("x".repeat(129))),
+        ] {
+            let mut refused = profile.clone();
+            refused["server_requests"][0]["responses"]["accept"][field] = value;
+            assert!(compile(&serde_json::to_vec(&refused).unwrap(), &schemas()).is_err());
+        }
+    }
+
+    #[test]
+    fn turn_scope_is_admitted_only_where_no_reply_can_grant() {
+        let mut profile: Value =
+            serde_json::from_slice(&fixture_profile("session.start", "session/start")).unwrap();
+        configure_http_profile(&mut profile);
+        let reply = json!({"op":"literal","value":{
+            "permissions":{"fileSystem":null,"network":null},"scope":"turn"
+        }});
+        let response = json!({
+            "reply":reply,
+            "worker_option_label":"turn",
+            "worker_option_scope":"turn"
+        });
+        profile["server_requests"] = json!([{
+            "method":"permission.asked",
+            "schema":"schema/request.json",
+            "operation_class":"permissions",
+            "correlation":{
+                "upstream_session_pointer":"/message/params/sessionID",
+                "operation_pointer":"/message/params/permissionID"
+            },
+            "responses":{"accept":response,"decline":response,"expire":response},
+            "deny_only":true,
+            "grant_pointers":["/permissions"],
+            "permission_delta_fields":[],
+            "reply_http_path":"/permissions/{request_id}",
+            "display":{"op":"object","fields":{}}
+        }]);
+        compile(&serde_json::to_vec(&profile).unwrap(), &schemas())
+            .expect("a turn option whose replies grant nothing is admitted");
+
+        let refused = |edit: &dyn Fn(&mut Value)| {
+            let mut refused = profile.clone();
+            edit(&mut refused["server_requests"][0]);
+            let error = compile(&serde_json::to_vec(&refused).unwrap(), &schemas()).unwrap_err();
+            format!("{error:#}")
+        };
+        assert!(refused(&|rule| rule["deny_only"] = json!(false)).contains("deny-only"));
+        assert!(
+            refused(&|rule| {
+                rule.as_object_mut().unwrap().remove("grant_pointers");
+            })
+            .contains("grant pointers")
+        );
+        assert!(
+            refused(&|rule| rule["responses"]["decline"]["reply"] =
+                json!({"op":"pointer","pointer":"/message/params"}))
+            .contains("literal")
+        );
+        assert!(
+            refused(
+                &|rule| rule["responses"]["accept"]["reply"]["value"]["permissions"]["network"] =
+                    json!({"enabled":true})
+            )
+            .contains("grants anything")
+        );
+        assert!(
+            refused(&|rule| rule["grant_pointers"] = json!(["permissions"]))
+                .contains("JSON pointers")
+        );
+    }
+
+    #[test]
+    fn a_turn_edge_reads_the_bridge_minted_turn_id_and_starts_only_on_a_turn_start_route() {
+        claude_code_profile_with(|_| {}).unwrap();
+        let notification = |profile: &Value, method: &str| -> usize {
+            profile["notifications"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .position(|rule| rule["method"] == method)
+                .unwrap()
+        };
+        let route = |profile: &Value| -> usize {
+            profile["routes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .position(|route| route["id"] == "turn.start")
+                .unwrap()
+        };
+        let refusal = |mutate: &dyn Fn(&mut Value)| {
+            format!("{:#}", claude_code_profile_with(mutate).unwrap_err())
+        };
+        // An end edge that reads the worker's own id is refused.
+        assert!(
+            refusal(&|profile| {
+                let index = notification(profile, "turn/completed");
+                profile["notifications"][index]["observations"][0]["value"]["fields"]
+                    ["completed_turn_id"]["pointer"] = json!("/message/params/completed_turn_id");
+            })
+            .contains("completed turn id from the bridge")
+        );
+        // So is a start edge carrying a constant id.
+        assert!(
+            refusal(&|profile| {
+                let index = notification(profile, "turn/started");
+                profile["notifications"][index]["observations"][0]["value"]["fields"]["turn_id"] =
+                    json!({"op":"literal","value":"fixed-turn"});
+            })
+            .contains("turn id from the bridge")
+        );
+        // A route may carry a start edge only when it starts the turn.
+        assert!(
+            refusal(&|profile| {
+                let index = route(profile);
+                profile["routes"][index]["turn_start"] = json!(false);
+            })
+            .contains("turn-starting route")
+        );
+        assert!(
+            refusal(&|profile| {
+                let index = route(profile);
+                profile["routes"][index]["turn_start"] = json!("yes");
+            })
+            .contains("turn_start must be a boolean")
+        );
+        // A field naming the current turn sends a bridge turn id, and no
+        // other route policy may own that field.
+        let interrupt = |profile: &Value| -> usize {
+            profile["routes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .position(|route| route["id"] == "turn.interrupt")
+                .unwrap()
+        };
+        assert!(
+            refusal(&|profile| {
+                let index = interrupt(profile);
+                profile["routes"][index]["current_turn"]["send"] = json!("/message/params/turn_id");
+            })
+            .contains("sends no bridge turn id")
+        );
+        assert!(
+            refusal(&|profile| {
+                let index = interrupt(profile);
+                profile["routes"][index]["forbidden_fields"] = json!(["turn_id"]);
+            })
+            .contains("field policies overlap")
+        );
+        assert!(
+            refusal(&|profile| {
+                let index = notification(profile, "turn/completed");
+                profile["notifications"][index]["ends_unstarted_turn"] = json!("yes");
+            })
+            .contains("ends_unstarted_turn must be a boolean")
+        );
+        // Under `/bridge` only the bridge's own fields exist.
+        assert!(
+            refusal(&|profile| {
+                let index = notification(profile, "turn/started");
+                profile["notifications"][index]["payload"]["fields"]["turn_id"]["pointer"] =
+                    json!("/bridge/upstream");
+            })
+            .contains("bridge field that does not exist")
+        );
+    }
+
+    fn discriminated_profile(rules: Vec<Value>) -> Result<()> {
+        discriminated_profile_ignoring(rules, Vec::new())
+    }
+
+    fn discriminated_profile_ignoring(rules: Vec<Value>, ignored: Vec<Value>) -> Result<()> {
+        let mut profile: Value =
+            serde_json::from_slice(&fixture_profile("job.status", "job/status")).unwrap();
+        profile["ignored_notifications"] = Value::Array(
+            ignored
+                .into_iter()
+                .map(|when| {
+                    let mut entry =
+                        json!({"method":"session/update","schema":"schema/response.json"});
+                    if !when.is_null() {
+                        entry["when"] = when;
+                    }
+                    entry
+                })
+                .collect(),
+        );
+        profile["notifications"] = Value::Array(
+            rules
+                .into_iter()
+                .enumerate()
+                .map(|(index, when)| {
+                    let mut rule = json!({
+                        "method":"session/update",
+                        "schema":"schema/response.json",
+                        "event_type":format!("session.update_{index}"),
+                        "durable":true,
+                        "payload":{"op":"literal","value":null},
+                        "observations":[],
+                        "ceremony_clear":false,
+                        "result":false,
+                        "result_cost":null,
+                        "result_status":null
+                    });
+                    if !when.is_null() {
+                        rule["when"] = when;
+                    }
+                    rule
+                })
+                .collect(),
+        );
+        compile(&serde_json::to_vec(&profile).unwrap(), &schemas()).map(drop)
+    }
+
+    #[test]
+    fn notification_rules_for_one_method_must_be_provably_disjoint() {
+        let kind = |value: Value| json!([{"pointer":"/message/params/update/kind","equals":value}]);
+        // Distinct values at one shared pointer: at most one rule can hold.
+        discriminated_profile(vec![kind(json!("chunk")), kind(json!("plan"))]).unwrap();
+        // Values compare as canonical JSON, so a string and a number differ.
+        discriminated_profile(vec![kind(json!("1")), kind(json!(1))]).unwrap();
+        // One rule alone needs no discriminator.
+        discriminated_profile(vec![Value::Null]).unwrap();
+        for rules in [
+            // No discriminator on either.
+            vec![Value::Null, Value::Null],
+            // A rule without a discriminator beside another rule.
+            vec![kind(json!("chunk")), Value::Null],
+            // Equal values can both hold.
+            vec![kind(json!("chunk")), kind(json!("chunk"))],
+            // Different pointers can both hold.
+            vec![
+                kind(json!("chunk")),
+                json!([{"pointer":"/message/params/other","equals":"plan"}]),
+            ],
+        ] {
+            let error = discriminated_profile(rules.clone()).unwrap_err();
+            assert!(
+                format!("{error:#}").contains("can both hold"),
+                "{rules:?}: {error:#}"
+            );
+        }
+        // Ignored entries share the proof with the rules for their method.
+        discriminated_profile_ignoring(vec![kind(json!("chunk"))], vec![kind(json!("ping"))])
+            .unwrap();
+        discriminated_profile_ignoring(Vec::new(), vec![Value::Null]).unwrap();
+        for ignored in [kind(json!("chunk")), Value::Null] {
+            let error =
+                discriminated_profile_ignoring(vec![kind(json!("chunk"))], vec![ignored.clone()])
+                    .unwrap_err();
+            assert!(
+                format!("{error:#}").contains("can both hold"),
+                "{ignored:?}: {error:#}"
+            );
+        }
+        let error = discriminated_profile_ignoring(
+            Vec::new(),
+            vec![json!([{"pointer":"/bridge/turn","equals":"idle"}])],
+        )
+        .unwrap_err();
+        assert!(format!("{error:#}").contains("must read the message"));
+        // A discriminator reads the worker's message, nothing else.
+        let error =
+            discriminated_profile(vec![json!([{"pointer":"/bridge/turn","equals":"idle"}])])
+                .unwrap_err();
+        assert!(format!("{error:#}").contains("must read the message"));
     }
 }

@@ -32,7 +32,6 @@ pub mod ui_session_attachments;
 pub mod ui_session_current;
 pub mod ui_session_end;
 pub mod ui_sessions_admin;
-pub mod ui_thread_tree;
 pub mod ui_threads;
 pub mod ui_timeline;
 pub mod ui_timeline_raw;
@@ -66,7 +65,6 @@ pub const ALL: &[ServiceDescriptor] = &[
     ui_work::ACKNOWLEDGE_DESCRIPTOR,
     ui_work::APPROVAL_HISTORY_DESCRIPTOR,
     ui_work::CANDIDATE_DESCRIPTOR,
-    ui_thread_tree::DESCRIPTOR,
     ui_timeline::DESCRIPTOR,
     ui_timeline_raw::DESCRIPTOR,
     ui_node::ACTIVITY_DESCRIPTOR,

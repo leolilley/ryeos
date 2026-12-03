@@ -300,7 +300,7 @@ fn provision_command(app_root: &Path, report: &ComposeReport) -> String {
 
 fn compose_banner(app_root: &Path, report: &ComposeReport) -> crate::tty::StatusBanner {
     let mut banner = crate::tty::StatusBanner::new(
-        crate::tty::Tone::Success,
+        crate::tty::Tone::Good,
         format!("EXTERNAL-EXECUTION BINDING COMPOSED: {}", report.id),
     );
     for (key, value) in [

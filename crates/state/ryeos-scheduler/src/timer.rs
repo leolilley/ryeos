@@ -845,6 +845,8 @@ mod tests {
         /// When set, project binding refuses as revalidation would.
         refuse_authority: Mutex<Option<ryeos_scheduler_contract::ScheduledAuthorityRefusalKind>>,
         refuse_launch: Mutex<Option<&'static str>>,
+        /// Thread ids `dispatch_scheduled_item` was asked to launch.
+        dispatched: Mutex<Vec<String>>,
     }
 
     impl MockContext {
@@ -868,6 +870,7 @@ mod tests {
                 auto_pauses: Mutex::new(Vec::new()),
                 refuse_authority: Mutex::new(None),
                 refuse_launch: Mutex::new(None),
+                dispatched: Mutex::new(Vec::new()),
             }
         }
     }
@@ -950,6 +953,7 @@ mod tests {
             thread_id: &str,
             _project_authority: &ryeos_state::objects::ExecutionProjectAuthority,
         ) -> anyhow::Result<crate::ScheduledDispatchReceipt> {
+            self.dispatched.lock().unwrap().push(thread_id.to_owned());
             if self.hang_dispatch.load(std::sync::atomic::Ordering::SeqCst) {
                 self.dispatch_started.notify_one();
             }
@@ -1239,6 +1243,48 @@ mod tests {
             )]
         );
         assert!(!ctx.db.get_spec(&spec.schedule_id).unwrap().unwrap().enabled);
+    }
+
+    /// A member's schedule refused by the membership launch gate (a class
+    /// narrowed below a registered capability) records the refusal on its fire,
+    /// launches nothing, pauses the schedule, and no later tick loads it.
+    #[tokio::test]
+    async fn narrowed_authority_refuses_the_fire_and_no_later_tick_fires_it() {
+        let store = crate::test_native::TestSchedulerDb::open();
+        let ctx = Arc::new(MockContext::new(store.shared()));
+        *ctx.refuse_authority.lock().unwrap() = Some(
+            ryeos_scheduler_contract::ScheduledAuthorityRefusalKind::CapabilityNoLongerCovered,
+        );
+        let spec = make_spec("narrowed-member", "skip");
+        ctx.db.upsert_spec(&spec).unwrap();
+        let fire_id = types::fire_id(&spec.schedule_id, 1000);
+
+        dispatch_fire(&ctx, &fire_id, &spec, 1000, "normal", false)
+            .await
+            .unwrap();
+        finish_detached_work(&ctx).await;
+
+        let fire = ctx.db.get_fire(&fire_id).unwrap().expect("fire recorded");
+        assert_eq!(fire.status, "failed");
+        assert_eq!(fire.outcome.as_deref(), Some("authority_narrowed"));
+        assert!(ctx.dispatched.lock().unwrap().is_empty());
+        assert_eq!(
+            *ctx.auto_pauses.lock().unwrap(),
+            vec![(
+                spec.schedule_id.clone(),
+                spec.spec_hash.clone(),
+                ScheduleAutoPauseReason::AuthorityNarrowed
+            )]
+        );
+        assert!(!ctx.db.get_spec(&spec.schedule_id).unwrap().unwrap().enabled);
+        assert!(
+            ctx.db
+                .load_enabled_specs()
+                .unwrap()
+                .iter()
+                .all(|enabled| enabled.schedule_id != spec.schedule_id),
+            "a paused schedule is not loaded by the next tick"
+        );
     }
 
     #[tokio::test]
