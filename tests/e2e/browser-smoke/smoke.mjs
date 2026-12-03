@@ -158,13 +158,22 @@ async function waitForIdleGpu(label) {
 // keeps drawing is named by a number.
 await page.addInitScript(() => {
   window.__frames = 0;
+  window.__draws = 0;
+  for (const proto of [globalThis.WebGL2RenderingContext?.prototype, globalThis.WebGLRenderingContext?.prototype].filter(Boolean)) {
+    for (const name of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced', 'drawRangeElements', 'clear']) {
+      const call = proto[name];
+      if (call) proto[name] = function (...args) { window.__draws += 1; return call.apply(this, args); };
+    }
+  }
   const raf = window.requestAnimationFrame.bind(window);
   window.requestAnimationFrame = (callback) => raf((time) => {
     window.__frames += 1;
     return callback(time);
   });
 });
-const IDLE_FRAME_WINDOW_MS = 30000;
+// Long enough to hold at least one renewal of the seat, which must draw
+// nothing.
+const IDLE_FRAME_WINDOW_MS = 90000;
 // A minute boundary or a seat renewal may each draw once in the window.
 const IDLE_FRAME_LIMIT = 4;
 
@@ -186,10 +195,12 @@ await settle(async () => art.ground.length > 0, 'a /ui/art picture fetch');
   }
 }
 {
-  const before = await page.evaluate(() => window.__frames);
+  const counts = () => page.evaluate(() => [window.__frames, window.__draws]);
+  const [frames, draws] = await counts();
   await page.waitForTimeout(IDLE_FRAME_WINDOW_MS);
-  const idle = (await page.evaluate(() => window.__frames)) - before;
-  console.log(`idle page: ${idle} animation frames in ${IDLE_FRAME_WINDOW_MS / 1000} s`);
+  const [framesAfter, drawsAfter] = await counts();
+  const idle = framesAfter - frames;
+  console.log(`idle page: ${idle} animation frames and ${drawsAfter - draws} draw calls in ${IDLE_FRAME_WINDOW_MS / 1000} s`);
   if (idle > IDLE_FRAME_LIMIT) failures.push(`the idle page drew ${idle} frames in ${IDLE_FRAME_WINDOW_MS / 1000} s; the limit is ${IDLE_FRAME_LIMIT}`);
 }
 await page.screenshot({ path: join(shots, 'shell.png'), timeout: 90000 });
