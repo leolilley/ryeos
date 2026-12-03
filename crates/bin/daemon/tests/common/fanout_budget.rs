@@ -1,14 +1,16 @@
-//! Shared fixtures for daemon e2e tests that drive a hard-budget fan-out: a
-//! graph whose one node follows a directive child per item through a bounded
-//! launch window, every child paid on a mock provider route that carries a
-//! signed spend authority.
+//! Shared fixtures for daemon e2e tests that drive a fan-out: a graph whose
+//! one node follows a directive child per item through a bounded launch
+//! window, every child on a mock provider route — either a paid route that
+//! carries a signed spend authority, or an explicitly free one.
 //!
 //! Include with `#[path = "common/fanout_budget.rs"] mod fanout_budget;`.
-//! `launch_fanout_at_limit` boots a fast-fixture node on that route and
-//! launches the fan-out under a $1 shared limit; the planting helpers build
-//! other shapes of the same cohort; `wait_for_fanout_children`,
-//! `read_fanout_ledger` and `fanout_receipt_after_one_resume` read back how it
-//! settled. Individual tests use a subset of these helpers.
+//! `launch_fanout_at_limit` boots a fast-fixture node on the paid route and
+//! launches the fan-out under a $1 shared limit; `launch_free_fanout` boots
+//! one on the free route with a metered mock and planted child failures; the
+//! planting helpers build other shapes of the same cohort;
+//! `wait_for_fanout_children`, `read_fanout_ledger` and
+//! `fanout_receipt_after_one_resume` read back how it settled. Individual
+//! tests use a subset of these helpers.
 
 #![allow(dead_code)]
 
@@ -22,6 +24,11 @@ use common::fast_fixture::{
 };
 use common::mock_provider::{MockProvider, MockResponse};
 use lillux::crypto::SigningKey;
+
+/// How long a fan-out may take to launch, progress or resume before the test
+/// gives up. A cohort of 32 spawns its members one by one in a single request,
+/// which takes most of a minute on a loaded runner.
+const FANOUT_DEADLINE: std::time::Duration = std::time::Duration::from_secs(240);
 
 /// Plant `model_routing` mapping `tier: general` to provider `mock`.
 pub fn plant_model_routing(root: &Path, signer: &SigningKey) -> anyhow::Result<()> {
@@ -38,14 +45,12 @@ pub fn plant_model_routing(root: &Path, signer: &SigningKey) -> anyhow::Result<(
     Ok(())
 }
 
-/// Mock provider carrying a signed spend authority: a
-/// `DerivedWorstCaseCharge` tariff at $2/$10 per million plus the
-/// output-limit contract the derived certificate requires. Worst case at
-/// context 200_000 and the default output ceiling 32_768:
-/// `0.4 + 0.32768 = $0.72768` reserved per attempt.
-pub fn plant_hard_budget_mock_provider(
+/// Write the signed `model-providers/mock` entry for `mock_base_url`, with
+/// `pricing_block` (YAML at top level) as its pricing.
+fn plant_mock_provider_entry(
     root: &Path,
     mock_base_url: &str,
+    pricing_block: &str,
     signer: &SigningKey,
 ) -> anyhow::Result<()> {
     let dir = root.join(".ryeos/config/ryeos-runtime/model-providers");
@@ -67,7 +72,27 @@ schemas:
   streaming:
     mode: delta_merge
   output_limit: {{path: max_tokens, semantics: provider_native_output_tokens}}
-pricing:
+{pricing_block}"#
+    );
+    let signed = lillux::signature::sign_content(&body, signer, "#", None);
+    std::fs::write(dir.join("mock.yaml"), signed)?;
+    Ok(())
+}
+
+/// Mock provider carrying a signed spend authority: a
+/// `DerivedWorstCaseCharge` tariff at $2/$10 per million plus the
+/// output-limit contract the derived certificate requires. Worst case at
+/// context 200_000 and the default output ceiling 32_768:
+/// `0.4 + 0.32768 = $0.72768` reserved per attempt.
+pub fn plant_hard_budget_mock_provider(
+    root: &Path,
+    mock_base_url: &str,
+    signer: &SigningKey,
+) -> anyhow::Result<()> {
+    plant_mock_provider_entry(
+        root,
+        mock_base_url,
+        r#"pricing:
   input_per_million: "2"
   output_per_million: "10"
 spend_authority:
@@ -81,11 +106,28 @@ spend_authority:
     input_per_million: "2"
     output_per_million: "10"
     covered_dimensions: [input_tokens, output_tokens]
-"#
-    );
-    let signed = lillux::signature::sign_content(&body, signer, "#", None);
-    std::fs::write(dir.join("mock.yaml"), signed)?;
-    Ok(())
+"#,
+        signer,
+    )
+}
+
+/// Mock provider on an explicitly free route: no tariff and no spend
+/// authority, so a cohort on it needs no spend limit.
+pub fn plant_free_mock_provider(
+    root: &Path,
+    mock_base_url: &str,
+    signer: &SigningKey,
+) -> anyhow::Result<()> {
+    plant_mock_provider_entry(
+        root,
+        mock_base_url,
+        r#"pricing:
+  explicitly_free: true
+  input_per_million: "0"
+  output_per_million: "0"
+"#,
+        signer,
+    )
 }
 
 /// A directive with no limits of its own and no inputs: whatever allowance it
@@ -95,17 +137,38 @@ pub fn plant_fanout_child_directive(
     name: &str,
     signer: &SigningKey,
 ) -> anyhow::Result<()> {
+    plant_child_directive(root, name, false, signer)
+}
+
+/// The fan-out child directive. With `item_input` it takes one required
+/// string input `item` and puts it in its prompt, so every provider request a
+/// child sends names the item it was launched for; pair that with a graph
+/// planted with [`ITEM_PARAMS`].
+fn plant_child_directive(
+    root: &Path,
+    name: &str,
+    item_input: bool,
+    signer: &SigningKey,
+) -> anyhow::Result<()> {
     let dir = root.join(".ryeos/directives");
     std::fs::create_dir_all(&dir)?;
+    let (inputs, prompt) = if item_input {
+        (
+            "inputs:\n  - name: item\n    type: string\n    required: true\n",
+            "Do the work for ${inputs.item}.",
+        )
+    } else {
+        ("", "Do the work.")
+    };
     let body = format!(
         r#"---
 name: {name}
 category: ""
 description: "fan-out budget e2e child"
-model:
+{inputs}model:
   tier: general
 ---
-Do the work.
+{prompt}
 "#
     );
     let signed = lillux::signature::sign_content(&body, signer, "<!--", Some("-->"));
@@ -113,10 +176,14 @@ Do the work.
     Ok(())
 }
 
+/// Action params that hand each child its own item as input `item`.
+pub const ITEM_PARAMS: &str = r#"{item: "${item}"}"#;
+
 /// A graph whose one node follows a directive child per item, at most
 /// `max_concurrency` launched at a time (the cohort's launch-window width),
 /// under an optional authored hard spend limit. The graph runtime does not pay
 /// providers itself; its paid descendants charge the graph run's budget.
+/// Children are launched with no params.
 pub fn plant_fanout_graph(
     root: &Path,
     graph: &str,
@@ -124,6 +191,31 @@ pub fn plant_fanout_graph(
     spend_usd: Option<&str>,
     max_concurrency: u32,
     extra_caps: &[&str],
+    signer: &SigningKey,
+) -> anyhow::Result<()> {
+    plant_fanout_graph_with_params(
+        root,
+        graph,
+        child,
+        spend_usd,
+        max_concurrency,
+        extra_caps,
+        "{}",
+        signer,
+    )
+}
+
+/// [`plant_fanout_graph`] with `params` (a YAML flow mapping, rendered per
+/// item, e.g. [`ITEM_PARAMS`]) as every child's launch params.
+#[allow(clippy::too_many_arguments)]
+pub fn plant_fanout_graph_with_params(
+    root: &Path,
+    graph: &str,
+    child: &str,
+    spend_usd: Option<&str>,
+    max_concurrency: u32,
+    extra_caps: &[&str],
+    params: &str,
     signer: &SigningKey,
 ) -> anyhow::Result<()> {
     let dir = root.join(".ryeos/graphs");
@@ -163,7 +255,7 @@ requires:
         item_id: "directive:{child}"
         ref_bindings:
           model: "directive:{child}"
-        params: {{}}
+        params: {params}
       collect: results
       collect_threads: result_threads
       next:
@@ -269,7 +361,7 @@ pub async fn wait_for_fanout_children(
     what: &str,
     ready: impl Fn(&[common::ListedThread]) -> bool,
 ) -> Vec<common::ListedThread> {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(90);
+    let deadline = std::time::Instant::now() + FANOUT_DEADLINE;
     loop {
         let listed = fanout_children(h).await;
         if listed.len() == children && ready(&listed) {
@@ -283,11 +375,53 @@ pub async fn wait_for_fanout_children(
     }
 }
 
+/// Poll until the metered `mock` has captured exactly `requests` provider
+/// requests and exactly `settled` of the fan-out's `children` children are
+/// terminal, and return the children as listed then. Overshooting either count
+/// fails at once: that is a child launched, or a request sent, beyond what the
+/// test released.
+pub async fn wait_for_fanout_progress(
+    h: &mut DaemonHarness,
+    mock: &MockProvider,
+    children: usize,
+    requests: usize,
+    settled: usize,
+    what: &str,
+) -> Vec<common::ListedThread> {
+    let deadline = std::time::Instant::now() + FANOUT_DEADLINE;
+    loop {
+        let listed = fanout_children(h).await;
+        let captured = mock.captured_bodies().await.len();
+        let terminal = listed
+            .iter()
+            .filter(|t| is_terminal_status(&t.status))
+            .count();
+        if captured > requests || terminal > settled {
+            let stderr = h.drain_stderr_nonblocking().await;
+            panic!(
+                "{what}: {captured} provider requests (expected {requests}) and {terminal} \
+                 settled children (expected {settled}): {listed:#?}\n--- daemon stderr ---\n{stderr}"
+            );
+        }
+        if listed.len() == children && captured == requests && terminal == settled {
+            return listed;
+        }
+        if std::time::Instant::now() >= deadline {
+            let stderr = h.drain_stderr_nonblocking().await;
+            panic!(
+                "{what}: {captured} provider requests (expected {requests}) and {terminal} \
+                 settled children (expected {settled}): {listed:#?}\n--- daemon stderr ---\n{stderr}"
+            );
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+}
+
 /// Wait until the fan-out graph has resumed exactly once from its follow
 /// (one `continued` segment and one settled successor) and return its one
 /// fan-out receipt.
 pub async fn fanout_receipt_after_one_resume(h: &mut DaemonHarness) -> serde_json::Value {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let deadline = std::time::Instant::now() + FANOUT_DEADLINE;
     let graph_threads = loop {
         let graph_threads = fanout_graph_threads(h).await;
         let resumed = graph_threads
@@ -363,17 +497,166 @@ pub async fn launch_fanout_at_limit(
             .collect(),
     )
     .await;
+    let items: Vec<String> = (0..children).map(|index| format!("item-{index}")).collect();
+    let (h, project) = launch_fanout(
+        &mock,
+        FanoutRoute {
+            bundle: "fixture-fanout-halt-model-config",
+            plant_provider: plant_hard_budget_mock_provider,
+            spend_usd: Some("1"),
+            item_input: false,
+        },
+        width,
+        items,
+        tweak,
+    )
+    .await;
+    (h, mock, project)
+}
+
+/// Marker every planted-to-fail item label starts with. The metered mock
+/// answers any request whose body carries it with a non-retryable provider
+/// refusal (HTTP 400), so which child fails depends only on the item it was
+/// launched for, never on the order concurrent children reach the provider.
+pub const PLANTED_FAILURE_MARKER: &str = "planted-failure-";
+
+/// The item label for fan-out index `index`: `planted-failure-NN` when the
+/// index is planted to fail, `item-NN` otherwise. Two digits keep every label
+/// from being a prefix of another.
+pub fn fanout_item_label(index: usize, planted_failures: &[usize]) -> String {
+    if planted_failures.contains(&index) {
+        format!("{PLANTED_FAILURE_MARKER}{index:02}")
+    } else {
+        format!("item-{index:02}")
+    }
+}
+
+/// The fan-out index a label from [`fanout_item_label`] was made for.
+pub fn fanout_label_index(label: &str) -> usize {
+    label
+        .rsplit('-')
+        .next()
+        .and_then(|digits| digits.parse().ok())
+        .unwrap_or_else(|| panic!("not a fan-out item label: {label}"))
+}
+
+/// Labels from `labels` that the provider request `body` names.
+pub fn labels_in_request<'a>(body: &serde_json::Value, labels: &'a [String]) -> Vec<&'a str> {
+    let messages = body["messages"].to_string();
+    labels
+        .iter()
+        .filter(|label| messages.contains(label.as_str()))
+        .map(String::as_str)
+        .collect()
+}
+
+/// How many of `bodies` name each label, every label present (zero when no
+/// request named it). A request that names no label, or more than one, fails
+/// the test.
+pub fn requests_per_label(
+    bodies: &[serde_json::Value],
+    labels: &[String],
+) -> std::collections::BTreeMap<String, usize> {
+    let mut counts: std::collections::BTreeMap<String, usize> =
+        labels.iter().map(|label| (label.clone(), 0)).collect();
+    for body in bodies {
+        let named = labels_in_request(body, labels);
+        assert_eq!(
+            named.len(),
+            1,
+            "every provider request names exactly one fan-out item: {named:?}; {body:#}"
+        );
+        *counts.get_mut(named[0]).expect("label counted") += 1;
+    }
+    counts
+}
+
+/// Children launched and not yet settled: neither still `created` (queued
+/// behind the window) nor terminal.
+pub fn live_fanout_children(listed: &[common::ListedThread]) -> usize {
+    listed
+        .iter()
+        .filter(|t| t.status != "created" && !is_terminal_status(&t.status))
+        .count()
+}
+
+/// Start a daemon on the free mock route and launch a fan-out of `children`
+/// item-taking children through a launch window of `width`, with no spend
+/// limit. The mock is metered: every response is held until the test grants
+/// it a permit. Items whose index is in `planted_failures` are labelled with
+/// [`PLANTED_FAILURE_MARKER`] and refused by the provider; every other
+/// request is answered with text, from `children - planted_failures.len()`
+/// answers plus `spare_answers` more. Returns the harness, the mock, the
+/// project directory and the item labels in index order.
+pub async fn launch_free_fanout(
+    children: usize,
+    width: u32,
+    planted_failures: &[usize],
+    spare_answers: usize,
+    tweak: impl FnOnce(&mut tokio::process::Command),
+) -> (DaemonHarness, MockProvider, tempfile::TempDir, Vec<String>) {
+    let answers = children - planted_failures.len() + spare_answers;
+    let mock = MockProvider::start_metered(
+        (0..answers)
+            .map(|index| MockResponse::Text(format!("child answer {index}")))
+            .collect(),
+        vec![(
+            PLANTED_FAILURE_MARKER.to_string(),
+            MockResponse::HttpError {
+                status: 400,
+                body: "planted fan-out child failure".to_string(),
+            },
+        )],
+    )
+    .await;
+    let labels: Vec<String> = (0..children)
+        .map(|index| fanout_item_label(index, planted_failures))
+        .collect();
+    let (h, project) = launch_fanout(
+        &mock,
+        FanoutRoute {
+            bundle: "fixture-fanout-free-model-config",
+            plant_provider: plant_free_mock_provider,
+            spend_usd: None,
+            item_input: true,
+        },
+        width,
+        labels.clone(),
+        tweak,
+    )
+    .await;
+    (h, mock, project, labels)
+}
+
+/// The provider route and child shape a fan-out launch plants.
+struct FanoutRoute {
+    /// Name of the config fixture bundle that carries the provider entry.
+    bundle: &'static str,
+    plant_provider: fn(&Path, &str, &SigningKey) -> anyhow::Result<()>,
+    /// The graph's authored hard spend limit, if any.
+    spend_usd: Option<&'static str>,
+    /// Whether each child takes its item as input `item`.
+    item_input: bool,
+}
+
+/// Boot a fast-fixture daemon on `route` against `mock`, plant the child
+/// directive and the fan-out graph in a fresh project, and launch the graph
+/// over `items` through a window of `width`.
+async fn launch_fanout(
+    mock: &MockProvider,
+    route: FanoutRoute,
+    width: u32,
+    items: Vec<String>,
+    tweak: impl FnOnce(&mut tokio::process::Command),
+) -> (DaemonHarness, tempfile::TempDir) {
     let mock_url = mock.base_url.clone();
+    let plant_provider = route.plant_provider;
+    let bundle = route.bundle;
     let plant = |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
         register_workflow_bundles(state_path, fixture)?;
-        register_config_fixture_bundle(
-            state_path,
-            "fixture-fanout-halt-model-config",
-            fixture,
-            |bundle_root| {
-                plant_hard_budget_mock_provider(bundle_root, &mock_url, &fixture.publisher)
-            },
-        )
+        register_config_fixture_bundle(state_path, bundle, fixture, |bundle_root| {
+            plant_provider(bundle_root, &mock_url, &fixture.publisher)
+        })
     };
     let (mut h, fixture) = DaemonHarness::start_fast_with(plant, |cmd| {
         cmd.env(
@@ -383,38 +666,42 @@ pub async fn launch_fanout_at_limit(
         tweak(cmd);
     })
     .await
-    .expect("start daemon with hard-budget mock provider");
+    .expect("start daemon with mock provider");
 
     let project = tempfile::tempdir().expect("project tempdir");
     plant_model_routing(project.path(), &fixture.publisher).expect("plant routing");
-    plant_fanout_child_directive(project.path(), "fanout_child", &fixture.publisher)
-        .expect("plant child directive");
-    plant_fanout_graph(
+    plant_child_directive(
+        project.path(),
+        "fanout_child",
+        route.item_input,
+        &fixture.publisher,
+    )
+    .expect("plant child directive");
+    plant_fanout_graph_with_params(
         project.path(),
         "fanout_root",
         "fanout_child",
-        Some("1"),
+        route.spend_usd,
         width,
         &[],
+        if route.item_input { ITEM_PARAMS } else { "{}" },
         &fixture.publisher,
     )
     .expect("plant fan-out graph");
 
-    let items: Vec<String> = (0..children).map(|index| format!("item-{index}")).collect();
     let post_fut = h.post_execute(
         "graph:fanout_root",
         project.path().to_str().unwrap(),
         serde_json::json!({ "items": items }),
     );
-    let (status, body) =
-        match tokio::time::timeout(std::time::Duration::from_secs(60), post_fut).await {
-            Ok(Ok(pair)) => pair,
-            Ok(Err(e)) => panic!("post /execute failed: {e}"),
-            Err(_) => {
-                let stderr = h.drain_stderr_nonblocking().await;
-                panic!("fan-out graph launch timed out\n--- daemon stderr ---\n{stderr}");
-            }
-        };
+    let (status, body) = match tokio::time::timeout(FANOUT_DEADLINE, post_fut).await {
+        Ok(Ok(pair)) => pair,
+        Ok(Err(e)) => panic!("post /execute failed: {e}"),
+        Err(_) => {
+            let stderr = h.drain_stderr_nonblocking().await;
+            panic!("fan-out graph launch timed out\n--- daemon stderr ---\n{stderr}");
+        }
+    };
     assert_eq!(status, reqwest::StatusCode::OK, "body={body:#}");
-    (h, mock, project)
+    (h, project)
 }

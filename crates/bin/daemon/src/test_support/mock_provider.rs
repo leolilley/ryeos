@@ -9,6 +9,8 @@
 //! response per incoming request (sequential, FIFO). When the canned
 //! list is exhausted, additional requests get HTTP 500 — useful for
 //! pinning that a test-under-test didn't loop more times than expected.
+//! A metered provider may also carry keyed responses, chosen by a marker in
+//! the request body rather than by arrival order.
 //!
 //! The chat-completions shape we emit (only fields the adapter actually reads —
 //! see `parse_response` in `adapter.rs`):
@@ -156,6 +158,54 @@ struct MockState {
     /// Optional deterministic gate used by concurrency tests that must prove
     /// an operation occurs while the provider request remains in flight.
     response_gate: Option<watch::Receiver<bool>>,
+    /// Optional counted gate: each response waits for one permit, so a test
+    /// can let exactly N held requests through. See
+    /// [`MockProvider::start_metered`].
+    response_permits: Option<Arc<ResponseMeter>>,
+    /// `(marker, response)` pairs: a request whose body contains `marker` is
+    /// answered with a clone of `response` instead of popping the queue.
+    keyed: Vec<(String, MockResponse)>,
+    /// Every request body that was answered (its response released), in
+    /// the order the answers were released.
+    answered_bodies: Vec<Value>,
+}
+
+/// Permits [`MockProvider::release_responses`] grants a metered provider:
+/// far more than any test sends, so every later request is answered at once.
+const OPEN_METERED_PERMITS: usize = 1 << 20;
+
+/// The count of answers a metered provider may still give. Held requests take
+/// one each, in the order they arrived; a request that goes away while waiting
+/// takes none.
+struct ResponseMeter {
+    turn: Mutex<()>,
+    available: watch::Sender<usize>,
+}
+
+impl ResponseMeter {
+    fn new() -> Self {
+        Self {
+            turn: Mutex::new(()),
+            available: watch::Sender::new(0),
+        }
+    }
+
+    fn release(&self, count: usize) {
+        self.available
+            .send_modify(|available| *available = available.saturating_add(count));
+    }
+
+    async fn take_one(&self) {
+        // The lock queues waiters fairly, so only the oldest one watches the
+        // count and nothing else can take what it saw.
+        let _turn = self.turn.lock().await;
+        self.available
+            .subscribe()
+            .wait_for(|available| *available > 0)
+            .await
+            .expect("the meter owns the sender it watches");
+        self.available.send_modify(|available| *available -= 1);
+    }
 }
 
 /// A live mock provider. Drop signals shutdown to the server task.
@@ -166,6 +216,7 @@ pub struct MockProvider {
     pub base_url: String,
     state: Arc<Mutex<MockState>>,
     response_gate_tx: Option<watch::Sender<bool>>,
+    response_permits: Option<Arc<ResponseMeter>>,
     shutdown_tx: Option<oneshot::Sender<()>>,
     join: Option<JoinHandle<()>>,
 }
@@ -187,27 +238,64 @@ impl MockProvider {
         canned: Vec<MockResponse>,
         response_delay: std::time::Duration,
     ) -> Self {
-        Self::start_with_response_control(canned, response_delay, false).await
+        Self::start_with_response_control(
+            canned,
+            Vec::new(),
+            response_delay,
+            ResponseRelease::Immediate,
+        )
+        .await
     }
 
     /// Hold every provider response until [`Self::release_responses`] is
     /// called. Requests are still captured immediately, making live-runtime
     /// concurrency tests deterministic without relying on wall-clock delays.
     pub async fn start_blocked(canned: Vec<MockResponse>) -> Self {
-        Self::start_with_response_control(canned, std::time::Duration::ZERO, true).await
+        Self::start_with_response_control(
+            canned,
+            Vec::new(),
+            std::time::Duration::ZERO,
+            ResponseRelease::Gated,
+        )
+        .await
+    }
+
+    /// Hold every provider response until a permit is granted for it:
+    /// [`Self::release_response_permits`] lets exactly that many held
+    /// requests through, in arrival order, and [`Self::release_responses`]
+    /// opens the provider for good. Requests are still captured immediately.
+    ///
+    /// A request whose body contains one of `keyed`'s markers is answered
+    /// with that marker's response, reused for every match, instead of
+    /// popping the canned queue. Concurrent callers can then be answered by
+    /// what they send rather than by the order in which they arrive.
+    pub async fn start_metered(
+        canned: Vec<MockResponse>,
+        keyed: Vec<(String, MockResponse)>,
+    ) -> Self {
+        Self::start_with_response_control(
+            canned,
+            keyed,
+            std::time::Duration::ZERO,
+            ResponseRelease::Metered,
+        )
+        .await
     }
 
     async fn start_with_response_control(
         canned: Vec<MockResponse>,
+        keyed: Vec<(String, MockResponse)>,
         response_delay: std::time::Duration,
-        gated: bool,
+        release: ResponseRelease,
     ) -> Self {
-        let (response_gate_tx, response_gate) = if gated {
+        let (response_gate_tx, response_gate) = if release == ResponseRelease::Gated {
             let (tx, rx) = watch::channel(false);
             (Some(tx), Some(rx))
         } else {
             (None, None)
         };
+        let response_permits =
+            (release == ResponseRelease::Metered).then(|| Arc::new(ResponseMeter::new()));
         let state = Arc::new(Mutex::new(MockState {
             queue: canned,
             captured_headers: Vec::new(),
@@ -215,6 +303,9 @@ impl MockProvider {
             captured_request_times_ms: Vec::new(),
             response_delay,
             response_gate,
+            response_permits: response_permits.clone(),
+            keyed,
+            answered_bodies: Vec::new(),
         }));
 
         let app = Router::new()
@@ -244,16 +335,36 @@ impl MockProvider {
             base_url,
             state,
             response_gate_tx,
+            response_permits,
             shutdown_tx: Some(shutdown_tx),
             join: Some(join),
         }
     }
 
-    /// Permanently open a response gate created by [`Self::start_blocked`].
+    /// Permanently open a response gate created by [`Self::start_blocked`]
+    /// or [`Self::start_metered`].
     pub fn release_responses(&self) {
         if let Some(gate) = &self.response_gate_tx {
             gate.send_replace(true);
         }
+        if let Some(permits) = &self.response_permits {
+            permits.release(OPEN_METERED_PERMITS);
+        }
+    }
+
+    /// Let `count` more held requests of a provider created by
+    /// [`Self::start_metered`] be answered, oldest first.
+    pub fn release_response_permits(&self, count: usize) {
+        self.response_permits
+            .as_ref()
+            .expect("release_response_permits needs a metered mock provider")
+            .release(count);
+    }
+
+    /// Bodies of the requests whose responses have been released, in the
+    /// order they were released.
+    pub async fn answered_bodies(&self) -> Vec<Value> {
+        self.state.lock().await.answered_bodies.clone()
     }
 
     /// Snapshot of all request-header maps observed since startup,
@@ -271,6 +382,17 @@ impl MockProvider {
     pub async fn captured_request_times_ms(&self) -> Vec<i64> {
         self.state.lock().await.captured_request_times_ms.clone()
     }
+}
+
+/// How a mock provider releases the responses it has chosen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ResponseRelease {
+    /// Answer as soon as any response delay has passed.
+    Immediate,
+    /// Hold every answer until the one-shot gate opens.
+    Gated,
+    /// Hold every answer until a permit is granted for it.
+    Metered,
 }
 
 impl Drop for MockProvider {
@@ -299,22 +421,38 @@ async fn handle_chat_completions(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Response {
-    let (next, response_delay, response_gate) = {
+    let (next, response_delay, response_gate, response_permits) = {
         let mut g = state.lock().await;
         g.captured_headers.push(flatten_headers(&headers));
         g.captured_bodies.push(body.clone());
         g.captured_request_times_ms
             .push(lillux::time::timestamp_millis());
-        if g.queue.is_empty() {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "mock_provider: canned response queue exhausted".to_string(),
-            )
-                .into_response();
-        }
-        let next = g.queue.remove(0);
+        let serialized_body = body.to_string();
+        let keyed = g
+            .keyed
+            .iter()
+            .find(|(marker, _)| serialized_body.contains(marker.as_str()))
+            .map(|(_, response)| response.clone());
+        let next = match keyed {
+            Some(response) => response,
+            None => {
+                if g.queue.is_empty() {
+                    return (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "mock_provider: canned response queue exhausted".to_string(),
+                    )
+                        .into_response();
+                }
+                g.queue.remove(0)
+            }
+        };
         let delay = g.response_delay;
-        (next, delay, g.response_gate.clone())
+        (
+            next,
+            delay,
+            g.response_gate.clone(),
+            g.response_permits.clone(),
+        )
     };
     // Sleep WITHOUT holding the state lock so concurrent requests aren't
     // serialized by one slow response.
@@ -332,6 +470,10 @@ async fn handle_chat_completions(
             }
         }
     }
+    if let Some(response_permits) = response_permits {
+        response_permits.take_one().await;
+    }
+    state.lock().await.answered_bodies.push(body.clone());
     let next = match next {
         MockResponse::HttpError { status, body } => {
             let status = StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
