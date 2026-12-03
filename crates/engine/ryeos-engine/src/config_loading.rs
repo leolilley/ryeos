@@ -312,12 +312,7 @@ fn config_signer_context<'a>(
     path: &Path,
     ctx: &ConfigLoadContext<'a>,
 ) -> crate::trust::SignerContext<'a> {
-    let space = ctx
-        .roots
-        .ordered
-        .iter()
-        .find(|root| path.starts_with(&root.ai_root))
-        .map(|root| root.space)
+    let space = containing_root_space(path, &ctx.roots.ordered)
         .or_else(|| {
             ctx.project_authority
                 .filter(|(project_root, _)| path.starts_with(project_root))
@@ -325,6 +320,33 @@ fn config_signer_context<'a>(
         })
         .unwrap_or(crate::contracts::ItemSpace::Node);
     crate::trust::SignerContext::new(space, "config", ctx.roots.signer_project())
+}
+
+/// The space of the root that holds `path`.
+///
+/// Roots nest: installed bundles live under the node's own `.ryeos`, which is
+/// the node-config root. The deepest root containing the file decides, whatever
+/// order the roots are searched in, so an installed bundle's file is judged as
+/// that bundle's and a file the node holds itself stays the node's. Two roots
+/// at one directory are judged by the narrower: node, then project, then
+/// bundle.
+fn containing_root_space(
+    path: &Path,
+    roots: &[crate::item_resolution::ResolutionRoot],
+) -> Option<crate::contracts::ItemSpace> {
+    use crate::contracts::ItemSpace;
+    roots
+        .iter()
+        .filter(|root| path.starts_with(&root.ai_root))
+        .max_by_key(|root| {
+            let narrowness = match root.space {
+                ItemSpace::Node => 2,
+                ItemSpace::Project => 1,
+                ItemSpace::Bundle => 0,
+            };
+            (root.ai_root.components().count(), narrowness)
+        })
+        .map(|root| root.space)
 }
 
 fn load_and_verify_config_file_with_policy(
@@ -671,6 +693,63 @@ mod strict_project_bundle_tests {
                 .is_err(),
                 "{path}"
             );
+        }
+    }
+}
+
+#[cfg(test)]
+mod containing_root_tests {
+    use super::containing_root_space;
+    use crate::contracts::{ItemSourceRoot, ItemSpace};
+    use crate::item_resolution::ResolutionRoot;
+    use std::path::{Path, PathBuf};
+
+    fn root(space: ItemSpace, ai_root: &str) -> ResolutionRoot {
+        ResolutionRoot {
+            space,
+            identity: ItemSourceRoot::Node,
+            label: ai_root.to_string(),
+            ai_root: PathBuf::from(ai_root),
+            content_root: None,
+        }
+    }
+
+    #[test]
+    fn the_deepest_containing_root_decides_in_either_order() {
+        let mut roots = vec![
+            root(ItemSpace::Node, "/node/.ryeos"),
+            root(ItemSpace::Bundle, "/node/.ryeos/bundles/a/.ryeos"),
+        ];
+        for _ in 0..2 {
+            let space = |path: &str| containing_root_space(Path::new(path), &roots);
+            assert_eq!(
+                space("/node/.ryeos/bundles/a/.ryeos/config/x.yaml"),
+                Some(ItemSpace::Bundle)
+            );
+            assert_eq!(space("/node/.ryeos/config/x.yaml"), Some(ItemSpace::Node));
+            // A directory under `bundles/` that is no registered bundle is
+            // only the node's.
+            assert_eq!(
+                space("/node/.ryeos/bundles/b/.ryeos/config/x.yaml"),
+                Some(ItemSpace::Node)
+            );
+            assert_eq!(space("/elsewhere/config/x.yaml"), None);
+            roots.reverse();
+        }
+    }
+
+    #[test]
+    fn two_roots_at_one_directory_are_judged_by_the_narrower_space() {
+        let mut roots = vec![
+            root(ItemSpace::Bundle, "/one/.ryeos"),
+            root(ItemSpace::Node, "/one/.ryeos"),
+        ];
+        for _ in 0..2 {
+            assert_eq!(
+                containing_root_space(Path::new("/one/.ryeos/config/x.yaml"), &roots),
+                Some(ItemSpace::Node)
+            );
+            roots.reverse();
         }
     }
 }
