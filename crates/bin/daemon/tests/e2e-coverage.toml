@@ -265,7 +265,7 @@ paths = ["crates/daemon/ryeos-app/src/thread_lifecycle/direct_execution.rs", "cr
 
 [tests.external_content_project_binding]
 covers = ["ryeos-executor"]
-paths = ["crates/daemon/ryeos-api/src/handlers/external_content_bind.rs", "crates/daemon/ryeos-api/src/handlers/external_content_rebind.rs", "crates/daemon/ryeos-api/src/routes/response_modes/execute_mode.rs", "crates/daemon/ryeos-app/src/external_content_admission.rs", "crates/daemon/ryeos-app/src/operator_external_content.rs", "crates/daemon/ryeos-app/src/operator_external_content/rebind.rs", "crates/state/ryeos-state/src/objects/external_content_binding.rs"]
+paths = ["crates/daemon/ryeos-api/src/handlers/external_content_bind.rs", "crates/daemon/ryeos-api/src/handlers/external_content_rebind.rs", "crates/daemon/ryeos-api/src/routes/response_modes/execute_mode.rs", "crates/daemon/ryeos-app/src/external_content_admission.rs", "crates/daemon/ryeos-app/src/operator_external_content.rs", "crates/daemon/ryeos-app/src/operator_external_content/rebind.rs", "crates/daemon/ryeos-app/src/operator_external_content/stranded.rs", "crates/daemon/ryeos-api/src/handlers/external_content_stranded.rs", "crates/state/ryeos-state/src/objects/external_content_binding.rs"]
 
 [tests.external_status_e2e]
 covers = ["ryeos-core-tools", "ryeos-external-execution", "ryeos-external-execution-contract"]

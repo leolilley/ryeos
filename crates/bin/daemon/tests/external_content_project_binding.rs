@@ -43,6 +43,8 @@ const TOOL_REF: &str = "tool:test/product-reader";
 const PROJECT_NAME: &str = "binding-project";
 const BINDING_UNAVAILABLE: &str = "external_content_binding_unavailable";
 const IDENTITY_ABSENT: &str = "external_content_project_identity_absent";
+const STRANDED_REF: &str = "service:external-content/stranded";
+const STRANDED_CAPABILITY: &str = "ryeos.execute.service.external-content/stranded";
 
 /// Declare `input_root` as a signed import root of the node, before the
 /// policy generation is sealed by initialization.
@@ -358,6 +360,37 @@ impl Scenario {
                 .await?
                 .snapshot_hash,
         )
+    }
+
+    /// Replace the Tool with one that declares no external content, signed by
+    /// the publisher, and push it as the caller's next head after `parent`.
+    async fn push_without_declaration(&self, parent: &str) -> Result<String> {
+        let body = r#"#!/usr/bin/env python3
+# ryeos-tool:
+#   category: "test"
+#   version: "2.0.0"
+#   executor_id: "tool:ryeos/core/runtimes/python/script"
+#   execution_protocol: "protocol:ryeos/core/opaque"
+#   description: "Reads no external content"
+
+print("{}")
+"#;
+        std::fs::write(
+            self.source
+                .path()
+                .join(".ryeos/tools/test/product-reader.py"),
+            lillux::signature::sign_content(body, &self.fixture.publisher, "#", None),
+        )?;
+        let captured = project_push::capture_ai_only_snapshot(self.source.path(), Some(parent))?;
+        Ok(
+            project_push::push_snapshot(&self.h, &self.live_path, &captured)
+                .await?
+                .snapshot_hash,
+        )
+    }
+
+    async fn stranded(&self) -> Result<Value> {
+        service(&self.h, STRANDED_REF, json!({})).await
     }
 
     async fn launch(&self, snapshot_hash: &str) -> Result<(reqwest::StatusCode, Value)> {
@@ -785,6 +818,72 @@ schedules:
     ensure!(
         bindings.to_string().contains(&scenario.binding_subject_id),
         "the project's binding must remain: {bindings}"
+    );
+    Ok(())
+}
+
+/// The listing offers a release only once the project's published head, read
+/// whole, no longer declares the bound content.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_binding_the_head_no_longer_declares_is_offered_for_release() -> Result<()> {
+    let scenario = Scenario::start(None).await?;
+    let declared = scenario.stranded().await?;
+    ensure!(
+        declared["examined"] == 1 && declared["bindings"] == json!([]),
+        "a declared binding is examined and not listed: {declared}"
+    );
+    scenario.push_without_declaration(&scenario.head1).await?;
+    let dropped = scenario.stranded().await?;
+    let listed = &dropped["bindings"][0];
+    ensure!(
+        dropped["examined"] == 1
+            && listed["class"] == "undeclared_at_head"
+            && listed["binding_subject_id"] == scenario.binding_subject_id.as_str()
+            && listed["project_identity"] == scenario.project_identity.as_str()
+            && listed["release"]
+                == format!(
+                    "ryeos external-content release {}",
+                    scenario.binding_subject_id
+                )
+                .as_str(),
+        "the dropped binding is offered for release: {dropped}"
+    );
+    // The listing releases nothing.
+    let bindings = scenario.project_bindings().await?;
+    ensure!(
+        bindings["bindings"][0]["status"] == "current",
+        "the listing must not change the binding: {bindings}"
+    );
+    Ok(())
+}
+
+/// Holding the service's capability is not enough: only the operator may list,
+/// and a refused caller learns neither a binding nor how many there are.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_that_is_not_the_operator_gets_no_listing_and_no_count() -> Result<()> {
+    let narrow = SigningKey::from_bytes(&[0x6du8; 32]);
+    let scenario = Scenario::start(Some((narrow.clone(), &[STRANDED_CAPABILITY]))).await?;
+    let (status, body) = post_json_as(
+        &scenario.h,
+        &narrow,
+        "/execute",
+        &json!({
+            "item_ref": STRANDED_REF, "ref_bindings": {}, "project_path": null,
+            "parameters": {},
+            "execution_policy": ExecutionPolicy::projectless(ExecutionResponse::Wait),
+        }),
+    )
+    .await?;
+    ensure!(
+        !status.is_success(),
+        "a non-operator key must be refused: {status}: {body}"
+    );
+    let text = body.to_string();
+    ensure!(
+        !text.contains(&scenario.binding_subject_id)
+            && !text.contains(&scenario.project_identity)
+            && !text.contains("examined"),
+        "the refusal discloses the listing: {body}"
     );
     Ok(())
 }

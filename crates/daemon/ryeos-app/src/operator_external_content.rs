@@ -34,6 +34,7 @@ pub mod remote_testimony_inspection;
 mod retained_binding;
 mod retained_product;
 mod retained_result;
+pub mod stranded;
 
 const BINDING_HEAD_NAMESPACE: &str = ryeos_state::objects::EXTERNAL_CONTENT_BINDING_HEAD_NAMESPACE;
 

@@ -3716,6 +3716,16 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
         ));
     }
 
+    // Project-product content bindings that can no longer be used.
+    if daemon_running {
+        checks.push(crate::doctor_external_bindings::check(&config.app_root).await);
+    } else {
+        checks.push(crate::doctor_external_bindings::not_checked(
+            "this row asks the running daemon, and the node is not running",
+            initialized.then_some("start the node: ryeos start"),
+        ));
+    }
+
     // Whether a finite spend limit can run on the default (`general`) route.
     #[cfg(feature = "model-provider-setup")]
     checks.push(if initialized {
