@@ -840,9 +840,20 @@ fn sync_pictures(app: &mut App) -> bool {
 }
 
 fn advance(app: &mut App, _seconds: f64, tx: &mut Tx) -> bool {
-    tx.wake_after(TICK);
     // The runtime folds what its tasks produced into the core here.
-    app.invalidate_model();
+    let changed = fold(app);
+    if changed {
+        app.invalidate_model();
+    }
+    // Wake when the clock next has work, and not otherwise: tasks and input
+    // wake the page themselves. An idle page draws nothing.
+    if let Phase::Running(running) = &app.phase {
+        tx.wake_after(running.next_wake());
+    }
+    changed
+}
+
+fn fold(app: &mut App) -> bool {
     match &mut app.phase {
         Phase::Starting | Phase::Working => match app.boot.take() {
             Some(outcome) => {

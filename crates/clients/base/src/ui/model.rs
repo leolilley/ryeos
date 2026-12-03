@@ -2365,6 +2365,114 @@ impl RyeOsCore {
             .is_some_and(|binding| binding.input.is_some())
     }
 
+    /// Whether the clock moving from `previous_ms` to `now_ms` changes anything
+    /// the view reads: a decaying pulse, the attention window, a flash that is
+    /// still showing or has just run out, an overlay row whose elapsed label
+    /// crosses a boundary, or a new day (the date labels). Read from model
+    /// state, never from rendered output.
+    pub(crate) fn clock_moves_view(&self, previous_ms: u64, now_ms: u64) -> bool {
+        const FLASH_MS: u64 = 2_000;
+        const DAY_MS: u64 = 86_400_000;
+        let showing = |at_ms: u64| previous_ms.saturating_sub(at_ms) <= FLASH_MS;
+        if self.runtime.activity_pulse > 0.0
+            || previous_ms < self.runtime.attention_until_ms
+            || previous_ms / DAY_MS != now_ms / DAY_MS
+        {
+            return true;
+        }
+        let overlay = &self.ui.overlay;
+        if overlay.open {
+            let before = i64::try_from(previous_ms).unwrap_or(i64::MAX);
+            let after = i64::try_from(now_ms).unwrap_or(i64::MAX);
+            let label_moves = |row: &super::view_model::RyeOsOverlayRowVm| {
+                super::view_model::elapsed_label(after.saturating_sub(row.since_ms))
+                    != super::view_model::elapsed_label(before.saturating_sub(row.since_ms))
+            };
+            if overlay
+                .needs_you
+                .iter()
+                .chain(overlay.running.iter())
+                .any(label_moves)
+            {
+                return true;
+            }
+        }
+        if self
+            .data
+            .timeline_sources
+            .values()
+            .any(|cache| cache.arrivals.iter().flatten().any(|at| showing(*at)))
+        {
+            return true;
+        }
+        self.mounted_instances()
+            .any(|instance| match self.mounted_local_state(&instance) {
+                Some(ViewLocalState::GenericList { changed_rows, .. }) => {
+                    changed_rows.values().any(|flash| showing(flash.at_ms))
+                }
+                Some(ViewLocalState::Field(field)) => {
+                    field.changes.values().any(|change| showing(change.at_ms))
+                }
+                _ => false,
+            })
+    }
+
+    /// The next instant at which the clock alone changes something the view
+    /// reads, from the core's own clock. A host that wakes then, and for its
+    /// own events, misses nothing; there is always a next one, the day
+    /// boundary the date labels turn on.
+    pub fn next_clock_due_ms(&self) -> u64 {
+        const FLASH_MS: u64 = 2_000;
+        const DAY_MS: u64 = 86_400_000;
+        /// How often something still moving is redrawn.
+        const FRAME_MS: u64 = 250;
+        let now = self.runtime.now_ms;
+        let showing = |at_ms: u64| now.saturating_sub(at_ms) <= FLASH_MS;
+        let playing = self
+            .field_cursor_scopes
+            .values()
+            .any(|scope| scope.playback.playing)
+            || self.mounted_instances().any(|instance| {
+                matches!(
+                    self.mounted_local_state(&instance),
+                    Some(ViewLocalState::Field(field)) if field.playback.playing
+                )
+            });
+        let flashing = self
+            .data
+            .timeline_sources
+            .values()
+            .any(|cache| cache.arrivals.iter().flatten().any(|at| showing(*at)))
+            || self
+                .mounted_instances()
+                .any(|instance| match self.mounted_local_state(&instance) {
+                    Some(ViewLocalState::GenericList { changed_rows, .. }) => {
+                        changed_rows.values().any(|flash| showing(flash.at_ms))
+                    }
+                    Some(ViewLocalState::Field(field)) => {
+                        field.changes.values().any(|change| showing(change.at_ms))
+                    }
+                    _ => false,
+                });
+        if self.runtime.activity_pulse > 0.0 || playing || flashing {
+            return now + FRAME_MS;
+        }
+        let mut due = (now / DAY_MS + 1) * DAY_MS;
+        if now < self.runtime.attention_until_ms {
+            due = due.min(self.runtime.attention_until_ms);
+        }
+        let overlay = &self.ui.overlay;
+        if overlay.open {
+            let clock = i64::try_from(now).unwrap_or(i64::MAX);
+            for row in overlay.needs_you.iter().chain(overlay.running.iter()) {
+                let change =
+                    super::view_model::next_elapsed_change_ms(clock.saturating_sub(row.since_ms));
+                due = due.min(now.saturating_add(change));
+            }
+        }
+        due
+    }
+
     pub fn bump_generation(&mut self) {
         self.generation = self.generation.saturating_add(1);
     }

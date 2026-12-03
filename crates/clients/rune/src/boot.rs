@@ -567,7 +567,39 @@ impl Running {
         }
     }
 
+    /// Bring the core's clock up to now when it is a frame or more behind.
+    /// The host no longer ticks on a fixed beat, so anything that acts on the
+    /// core does this first. True when the view must be rebuilt.
+    fn catch_up_clock(&mut self) -> bool {
+        let now_ms = self.platform.clock().now_ms();
+        if now_ms.saturating_sub(self.last_tick_ms) < super::TICK.as_millis() as u64 {
+            return false;
+        }
+        self.last_tick_ms = now_ms;
+        let before = self.core.generation;
+        let effects = self.core.dispatch(RyeOsEvent::Tick { now_ms });
+        self.runtime.submit(effects);
+        self.runtime.after_mutation(&self.core);
+        let changed = self.core.generation != before;
+        for message in self.runtime.take_layout_errors() {
+            self.core
+                .notice(message, ryeos_client_base::ui::view_model::RyeOsTone::Warn);
+        }
+        changed || self.core.generation != before
+    }
+
+    /// How long until the clock alone next has work, never less than a frame.
+    pub fn next_wake(&self) -> std::time::Duration {
+        let mut due = self.core.next_clock_due_ms();
+        if let Some(runtime_due) = self.runtime.next_due_ms() {
+            due = due.min(runtime_due);
+        }
+        let wait = due.saturating_sub(self.platform.clock().now_ms());
+        std::time::Duration::from_millis(wait).max(super::TICK)
+    }
+
     pub fn dispatch(&mut self, event: RyeOsEvent) {
+        self.catch_up_clock();
         let effects = self.core.dispatch(event);
         self.runtime.submit(effects);
         self.runtime.after_mutation(&self.core);
@@ -577,6 +609,7 @@ impl Running {
     /// key alone, so Rune may use it.
     pub fn apply_key(&mut self, event: ryeos_client_base::ui::RyeOsKeyEvent) -> bool {
         use ryeos_client_base::ui::{RyeOsKeyCommand, ryeos_key_command};
+        self.catch_up_clock();
         let command = ryeos_key_command(event, self.core.key_context());
         if matches!(command, RyeOsKeyCommand::Ignore | RyeOsKeyCommand::Quit) {
             return false;
@@ -622,17 +655,10 @@ impl Running {
                 changed = true;
             }
         }
-        let now_ms = self.platform.clock().now_ms();
-        if now_ms.saturating_sub(self.last_tick_ms) >= super::TICK.as_millis() as u64 {
-            self.last_tick_ms = now_ms;
-            let before = self.core.generation;
-            self.dispatch(RyeOsEvent::Tick { now_ms });
-            for message in self.runtime.take_layout_errors() {
-                self.core
-                    .notice(message, ryeos_client_base::ui::view_model::RyeOsTone::Warn);
-            }
-            changed |= self.core.generation != before;
-        }
+        changed |= self.catch_up_clock();
+        // What was folded above may owe the daemon a write, with or without a
+        // tick.
+        self.runtime.after_mutation(&self.core);
         Ok(changed)
     }
 }

@@ -66,8 +66,9 @@ pub use direct_execution::{
     with_prepared_external_qualification_local_worker_plan,
 };
 pub(crate) use direct_execution::{
-    CompiledExternalDirectProgram, compile_external_direct_program,
-    retained_plan_matches_rederivation, validate_retained_external_direct_program,
+    ComparablePlan, CompiledExternalDirectProgram, compile_external_direct_program,
+    differing_plan_paths, plan_ignoring_run_bound, retained_plan_matches_rederivation,
+    validate_retained_external_direct_program,
 };
 #[cfg(test)]
 use sealed_request::SEALED_ROOT_EXECUTION_REQUEST_SCHEMA_VERSION;
