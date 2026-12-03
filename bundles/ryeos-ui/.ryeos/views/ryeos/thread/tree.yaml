@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-19T05:58:47Z:1e921194d598e71994b9a87cea3ac0c56506eaa6762b233bdbe765dc675f3a37:C72DrS1wK5kGT5kmjEp6jlIRfM+/14HEJwYbyE8Obou72Y+1mFn+FN+Do3FguH1w5c4+SP61+hrN9+aF1w/vAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T18:22:50Z:428cad279c9db42b1b50e9d5da080a9512aa63e56b12907279d9fd8f6d44ec27:Jqr6mOIL+LihMpYG96fdPacjIHpSm+Rv+jd/swXZcp4zyisHux5Wr9WRZm/xmiuvhSMufwxNg1kuuYup7dgQBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 name: thread-execution-tree
 title: Execution Tree
 version: "1.0.0"
@@ -10,12 +10,12 @@ description: >-
 widget: table
 sources:
   default:
-    ref: service:ui/ryeos-ui/thread/tree
+    ref: service:threads/tree
     params:
       thread_id: "@facet:selection.thread_id"
       max_depth: 32
       max_nodes: 500
-    collection: threads
+    collection: rows
 projections:
   hierarchy:
     id: thread_id
@@ -53,7 +53,7 @@ projections:
       role: time
       present: time_date
   expand:
-    fields: [thread_id, chain_root_id, tree.parent_thread_id, tree.relation, tree.depth, project.name, project.path, item_ref, requested_by, created_at, updated_at, current_node.node, current_node.step, follow.role, follow.display_state, follow.phase, follow.follow_node, follow.child_thread_id, follow.child_chain_root_id, follow.child_terminal_status, follow.parent_successor_thread_id, follow.cohort.done, follow.cohort.expected]
+    fields: [thread_id, chain_root_id, tree.parent_thread_id, tree.relation, tree.depth, project.name, project.identity, item_ref, requested_by, created_at, updated_at, current_node.node, current_node.step, follow.role, follow.display_state, follow.phase, follow.follow_node, follow.child_thread_id, follow.child_chain_root_id, follow.child_terminal_status, follow.parent_successor_thread_id, follow.cohort.done, follow.cohort.expected]
   tone:
     field: status
     map:
