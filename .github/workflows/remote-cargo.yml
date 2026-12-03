@@ -137,8 +137,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
-          sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-install.sh libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@fa04a1451ff1842e2626ccb99004d0195b455a88 # master, pinned
@@ -273,9 +272,11 @@ jobs:
       # state is refused.
       - name: Refresh the bundles from this branch
         if: ${{ inputs.bundles == 'branch' }}
-        env:
-          GATE_BUNDLE_TARGET_DIR: ${{ runner.temp }}/ryeos-bundle-target
-        run: ./scripts/gate.sh --refresh-bundles --no-tests
+        uses: ./.github/actions/restore-bundle-state
+        with:
+          bundles-changed: "true"
+          github-token: ${{ github.token }}
+          bin-cache: "true"
 
       - name: Install the wasm-bindgen CLI the renderer's lock names
         if: ${{ inputs.command == 'browser-package' }}

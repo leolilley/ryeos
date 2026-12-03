@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T09:22:28Z:372b25540ba96689900fb72a90e40f928f5b618479dd4f5be5b6964c5d88a69a:1to5BgYLh70Edyw5jbIny/nDWWcGzQDW23kxANUzQXX/TjHG+JsAhi0lBRR1OzZaFCezTvbPoVt3WdqIY9ZACQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T01:31:29Z:c014f550bd9fb47ef96ce107c93936728489c464f8568429f3bec07975baa05f:A2I5v7yD8NFINXYcbCpB+gjRgmGjpg1+gVVnQju3JkPouyNZAFBohogykQQQnq5p8FFIhr1MR3I7hqsTwJ6tAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/future
 name: public-first-contact-live-node
@@ -46,7 +46,7 @@ The [platform direction and delivery](platform-direction-and-delivery.md) owns
 the overall product destination and first useful application milestones. This
 note owns an optional public presentation of a working platform. Select it when
 there is a useful, deliberately public-safe application or demonstration to
-enter. The cinematic treatment and public session work do not gate the first
+enter. The cinematic treatment and any guest entry do not gate the first
 local authoring and operation experience. Historical source observations below
 must be rechecked before implementation.
 
@@ -252,7 +252,7 @@ The last part of the film should be authored to match the initial live scene:
    live scene gains contrast and interactivity.
 4. Replace illustrative annotations with live node facts.
 5. Resolve UI chrome from the edges only after the scene is recognizably live.
-6. Let `Enter RyeOS` establish the public session and navigate into `/ui`.
+6. Let `Enter RyeOS` move into the public surface over published content.
 
 The final-frame reference should be designed before generating the film. Where
 the video model permits first/last-frame conditioning, use a still derived from
@@ -599,37 +599,35 @@ scroll ceremony to access the node.
 
 ## Public live surface
 
-The handoff target should be a purpose-built surface such as:
+What a visitor with no key reads is decided by one mechanism only: the
+publication. Nothing is public because of what it is; it is public because
+its owner read it and signed a publication of it, and the node serves it
+through the keyless `/published` routes, exactly as it was reviewed. Nothing
+is filtered or redacted at read time.
 
-```text
-surface:ryeos/ui/public
-```
+The public page runs on its own public node, not on the node that hosts
+members. That node serves the page and the `/published` reads, and runs no
+seat, no session and no `/ui/api` route.
 
-It must not be the full operator Atlas with a cosmetic read-only flag. Its
-views and services should be public-safe by construction.
+Candidate content, each reachable only as a publication:
 
-Candidate content:
+- the public node's identity and health (the existing keyless identity and
+  health services);
+- published bundles and items;
+- a published run: chains its owner chose, pinned at the head they were read
+  at, with child chains listed explicitly;
+- signed surface and view definitions; and
+- public source and installation instructions.
 
-- public node identity and health;
-- public bundle and item Atlas projections;
-- an intentionally published demonstration project;
-- a scheduled safe example thread;
-- redacted thread lifecycle and provenance events;
-- signed surface and view definitions;
-- public source and installation instructions; and
-- a path to authenticated or local ownership where one later exists.
-
-The most compelling live demonstration is a safe scheduled execution that
-continuously produces a real durable thread. Visitors can watch execution
-events, process interruption/recovery, and completion without being granted
-arbitrary compute authority.
+A live watch of a running thread, any public session and any other keyless
+entry are not part of this surface until each has its own review ruling.
 
 ## Authority and security boundaries
 
 ### Public visitor
 
-A public visitor is an anonymous or realm-authenticated browser principal with
-only the capabilities required by the public surface.
+A public visitor holds no key. It reads only publications, through the
+keyless `/published` routes, and the public page's own assets.
 
 They are not automatically a RyeOS principal and do not receive protocol
 execution authority merely by entering the page.
@@ -660,23 +658,15 @@ principal-specific storage, quota, audit, and outer worker boundaries exist.
 
 ### Session minting
 
-The current browser launch path requires a verified signed caller and grants a
-read-only UI capability. The public path should be a separate, narrower
-contract rather than a weakening of operator launch minting.
+The public surface mints no session. A visitor with no key reads
+publications and the page's own assets; there is no public session, no
+anonymous session creation and no project root opened to a keyless caller.
 
-Requirements include:
-
-- only the public surface may be selected;
-- the project root is fixed to an intentionally published demo project or
-  absent;
-- capabilities are an explicit public allowlist narrower than generic
-  `ui.read` where necessary;
-- sessions are short-lived and revocable;
-- public session creation is rate-limited;
-- cookies are secure under public HTTPS;
-- public services redact paths, secrets, private thread content, launch
-  metadata, and unapproved item bodies; and
-- no entry action can mint execution authority.
+The existing browser launch path is unchanged: it redeems a one-time token
+that a signed caller minted, and it is not a way in for a visitor with no
+key. A future guest entry (a short-lived, narrower contract than operator
+launch) needs its own review ruling before it is built, and would add to the
+keyless route set that the node's tests pin.
 
 ## Static assets and media delivery
 
@@ -768,10 +758,11 @@ viewer is not the product architecture.
 ### Phase 1: Public read model
 
 - Define the exact public node facts.
-- Build public-safe services or projections.
-- Define `surface:ryeos/ui/public` and its views.
-- Run it against an isolated demo node and demo project.
-- Add redaction and authority tests before visual integration.
+- Publish what the page shows; build no read-time redaction.
+- Define `surface:ryeos/ui/public` and its views over published content.
+- Run it against an isolated public node.
+- Add authority tests (the pinned keyless route set) before visual
+  integration.
 
 ### Phase 2: Media and asset substrate
 
@@ -790,11 +781,10 @@ viewer is not the product architecture.
 
 ### Phase 4: Guest handoff
 
-- Add a public-only session mint/redeem contract.
-- Restrict it to the public surface and demo context.
-- Make cookies and redirects production-HTTPS aware.
+- Hand off from the film to the public surface over published content.
+- Any guest session or other keyless entry waits for its own review ruling.
+- Make redirects production-HTTPS aware.
 - Crossfade the final film frame into the real scene.
-- Navigate into `/ui` with no semantic duplication in the arrival code.
 
 ### Phase 5: Verification and release
 
@@ -802,9 +792,10 @@ viewer is not the product architecture.
 - Test keyboard-only and reduced-motion entry.
 - Test refresh, back, direct `/ui`, expired session, and interrupted tour
   behavior.
-- Test public read-model redaction and capability denial.
+- Test that only publications and the pinned keyless routes answer without a
+  key.
 - Test HTTP range and caching behavior under the production proxy.
-- Test load and rate limits on anonymous session creation.
+- Test load and rate limits on the keyless `/published` reads.
 - Sign the final knowledge, surface, view, route, and asset declarations.
 
 ## Acceptance criteria
@@ -821,8 +812,8 @@ The direction is successful when all of the following are true:
 - Every live-looking fact comes from an approved public read model.
 - The visitor can skip the film and enter directly.
 - Reduced-motion visitors receive the complete identity and entry path.
-- The public session cannot access operator/private surfaces or mint execution
-  authority.
+- Nothing reachable without a key exists except publications and the pinned
+  keyless routes; nothing on the public surface can mint execution authority.
 - The real RyeOS browser client owns the live product experience.
 - Browser and terminal semantic parity remains intact.
 - The experience's own art direction and media provenance are inspectable as
@@ -847,10 +838,12 @@ The direction is successful when all of the following are true:
 
 1. Whether the initial public scene should be the namespace Atlas, a narrower
    node-identity scene, or a composition that moves from identity into Atlas.
-2. Whether public entry is anonymous, invite-based, or available in both modes.
+2. Whether a later guest entry is invite-based (each keyless entry needs its
+   own review ruling).
 3. Whether the arrival assets initially live in the first-party UI composition
    or wait for a generic signed asset provider.
-4. Which live thread fields are safe and meaningful to publish.
+4. Which chains of a run to publish, and which events of them the page shows
+   (decided per publication by its owner).
 5. Whether the scheduled demonstration should visibly exercise recovery or
    remain a simpler signed execution loop.
 6. Whether the final CTA navigates after a completed crossfade or lets the

@@ -805,7 +805,9 @@ impl StateStore {
             launch_metadata: Some(successor_meta.clone()),
             ..RuntimeInfo::default()
         };
-        let (successor_snapshot, source_snapshot_before) =
+        // A remote adoption's capsule was admitted by the target node, which
+        // attests its own launch; this node attests only what it launches.
+        let (successor_snapshot, source_snapshot_before, attested) =
             if let RunningContinuationKind::RemoteAdoption { authority } = &kind {
                 let mut snapshot = build_continuation_snapshot(
                     &successor_with_upstream,
@@ -816,9 +818,10 @@ impl StateStore {
                 (
                     snapshot,
                     authoritative_snapshot_for_transition(&g, chain_root_id, source_thread_id)?,
+                    None,
                 )
             } else {
-                attach_continuation_launch_capsule(
+                let attached = attach_continuation_launch_capsule(
                     &self.state_authority,
                     &self.bundle_admission_trust,
                     permit.cas_guard(),
@@ -834,7 +837,8 @@ impl StateStore {
                         expected_result_generation: source_result_generation,
                         kind: crate::launch_metadata::ContinuationAuthorityTransitionKind::Inherit,
                     },
-                )?
+                )?;
+                (attached.successor, attached.source, attached.attested)
             };
 
         // Same-node successors become locally runnable, so their runtime seed
@@ -962,18 +966,26 @@ impl StateStore {
         // The successor becomes observable with its creation record and complete
         // authoritative launch audit in the same signed chain head. ResumeContext
         // was seeded above, so every visible successor is immediately relaunchable.
+        // A launched successor records the launch driver it runs with, as a
+        // root's birth does; on a remote adoption this is the target-authored
+        // seed's driver, the one the target signs in its attestation.
+        let mut successor_payload = json!({
+            "kind": &successor.kind,
+            "item_ref": &successor.item_ref,
+            "continuation_from": source_thread_id,
+        });
+        if let Some(kind) = successor_meta.launch_driver {
+            ryeos_state::backend_stamp::stamp(&mut successor_payload, kind)?;
+        }
         let successor_event = NewEventRecord {
             event_type: "thread_created".to_string(),
             storage_class: "indexed".to_string(),
-            payload: json!({
-                "kind": &successor.kind,
-                "item_ref": &successor.item_ref,
-                "continuation_from": source_thread_id,
-            }),
+            payload: successor_payload,
         };
         let mut successor_events = Vec::with_capacity(initial_events.len() + 1);
         successor_events.push(successor_event);
         successor_events.extend(initial_events);
+        successor_events.extend(attested);
         let successor_thread_events =
             convert_events(&successor_events, chain_root_id, &successor.thread_id);
         let expected_successor_events = successor_thread_events.clone();
@@ -1266,7 +1278,11 @@ impl StateStore {
             Some(resume) => build_continuation_snapshot(&successor_with_upstream, resume)?,
             None => build_snapshot(&successor_with_upstream),
         };
-        let (successor_snapshot, source_snapshot_before) = attach_continuation_launch_capsule(
+        let AttachedContinuation {
+            successor: successor_snapshot,
+            source: source_snapshot_before,
+            attested,
+        } = attach_continuation_launch_capsule(
             &self.state_authority,
             &self.bundle_admission_trust,
             permit.cas_guard(),
@@ -1317,18 +1333,27 @@ impl StateStore {
             }
         }
 
+        // A launched successor records the launch driver it runs with.
+        let mut successor_payload = json!({
+            "kind": &successor.kind,
+            "item_ref": &successor.item_ref,
+            "continuation_from": source_thread_id,
+        });
+        if let Some(kind) = effective_launch_metadata
+            .as_ref()
+            .and_then(|metadata| metadata.launch_driver)
+        {
+            ryeos_state::backend_stamp::stamp(&mut successor_payload, kind)?;
+        }
         let successor_event = NewEventRecord {
             event_type: "thread_created".to_string(),
             storage_class: "indexed".to_string(),
-            payload: json!({
-                "kind": &successor.kind,
-                "item_ref": &successor.item_ref,
-                "continuation_from": source_thread_id,
-            }),
+            payload: successor_payload,
         };
         let mut successor_events = Vec::with_capacity(initial_events.len() + 1);
         successor_events.push(successor_event);
         successor_events.extend(initial_events);
+        successor_events.extend(attested);
         let successor_thread_events =
             convert_events(&successor_events, chain_root_id, &successor.thread_id);
         let expected_successor_events = successor_thread_events.clone();

@@ -23,6 +23,7 @@ mod cache_marks;
 mod effective;
 mod empty_replies;
 mod image_input;
+mod launch_ceilings;
 mod malformed_replies;
 mod request_rejections;
 
@@ -31,14 +32,22 @@ pub use effective::{
     ContinuationConfig, ContinuationEnabled, DELEGATE_DEFAULT_WAIT_SECONDS, DELEGATE_MAX_REF_BYTES,
     DELEGATE_MAX_REFS, DELEGATE_MAX_WAIT_SECONDS, DIRECTIVE_EFFECTIVE_HEADER_KEYS, DeadlineSpec,
     DelegateSpec, DirectiveEffectClass, DirectiveHeader, LimitsSpec, OutputSpec,
-    PLAN_MAX_STEP_BYTES_CEILING, PLAN_MAX_STEPS_CEILING, PlanSpec, ProviderContact, ReturnNudge,
+    PLAN_MAX_STEP_BYTES_CEILING, PLAN_MAX_STEPS_CEILING, PlanSpec, ProviderContact,
+    RequiredToolCall, ReturnNudge, TOOL_CHOICE_NAME_MAX_BYTES, ToolChoice, ToolRequirement,
     UnknownOutcomeClass, UnknownOutcomeRetryPolicy, parse_effective_header,
-    resolve_external_effect_authority, unknown_outcome_retry_ceiling,
+    resolve_external_effect_authority, unknown_outcome_retry_ceiling, validate_tool_choice_support,
 };
 pub use empty_replies::EmptyRepliesPolicy;
 pub use image_input::{
     ImageAcceptConfig, ImageCostConfig, ImageInputConfig, ToolResultImagePlacement,
     UnsupportedImagePolicy, render_note,
+};
+pub use launch_ceilings::{
+    CAPABILITY_RISK_FLOOR_INPUT, CAPABILITY_RISK_FLOOR_KEY, CAPABILITY_RISK_INPUT,
+    CAPABILITY_RISK_KEY, CONTINUATION_CEILING_FIELDS, CONTINUATION_CEILING_INPUT,
+    CONTINUATION_INPUT, CeilingField, EFFECTIVE_CONTINUATION_KEY, EFFECTIVE_EXECUTION_KEY,
+    EXECUTION_CEILING_FIELDS, EXECUTION_CEILING_INPUT, FieldWidth, ZeroMeans, clamp_field,
+    effective_continuation, effective_execution,
 };
 pub use malformed_replies::MalformedRepliesPolicy;
 pub use request_rejections::{
@@ -173,6 +182,62 @@ pub struct ProviderConfig {
     pub empty_replies: Option<EmptyRepliesPolicy>,
     #[serde(default)]
     pub profiles: Vec<ProviderProfile>,
+    /// Routing tiers first-run setup writes for this provider, by tier name,
+    /// beside the `general` tier the person picks. Every model named must
+    /// match a profile whose signed spend authority bounds a finite spend, so
+    /// a tier setup writes never routes a finite `spend_usd` to a refusal.
+    /// Absent: setup writes only `general`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub setup_tiers: BTreeMap<String, String>,
+}
+
+/// What a finite `spend_usd` can rely on for one model of a provider, read
+/// from the same signed fields launch preparation seals into the route's
+/// financial authority.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FiniteSpendSupport {
+    /// A signed tariff with a non-zero rate; the per-million token rates it
+    /// declares, when it declares them.
+    Tariff {
+        input_per_million: Option<UsdNanos>,
+        output_per_million: Option<UsdNanos>,
+    },
+    /// A provider-enforced request charge cap with this per-request maximum.
+    ChargeCap { maximum: UsdNanos },
+    /// The signed config declares the route explicitly free.
+    ExplicitlyFree,
+    /// No signed spend authority bounds a finite spend on this model; a
+    /// finite `spend_usd` is refused at launch.
+    Unsupported,
+}
+
+impl FiniteSpendSupport {
+    pub const fn supports_finite_spend(&self) -> bool {
+        !matches!(self, Self::Unsupported)
+    }
+}
+
+/// True when a signed spend authority yields a non-zero mechanically derived
+/// or provider-enforced maximum, the condition launch preparation needs to
+/// seal a paid spend bound rather than an advisory one.
+fn spend_authority_bounds_finite_spend(authority: &SpendAuthorityConfig) -> bool {
+    if authority.request_charge_cap.is_some() {
+        return true;
+    }
+    authority.tariff.as_ref().is_some_and(|tariff| {
+        [
+            tariff.input_per_million,
+            tariff.output_per_million,
+            tariff.reasoning_per_million,
+            tariff.cache_read_per_million,
+            tariff.cache_miss_per_million,
+            tariff.cache_write_per_million,
+            tariff.per_request,
+        ]
+        .into_iter()
+        .flatten()
+        .any(|rate| !rate.is_zero())
+    })
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -363,6 +428,11 @@ pub struct SchemasConfig {
     pub messages: Option<MessageSchemas>,
     #[serde(default)]
     pub tools: Option<ToolSchemaConfig>,
+    /// How a required tool call is written into this protocol's request body.
+    /// Absent means the protocol cannot express one, and a directive that
+    /// requires a call is refused at admission.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_choice: Option<ToolChoiceSchemaConfig>,
     #[serde(default)]
     pub streaming: Option<StreamingConfig>,
     #[serde(default)]
@@ -712,6 +782,87 @@ pub struct ToolSchemaConfig {
     pub list_wrap: Option<String>,
 }
 
+/// Request-body fragments that require the model to call a tool. Each is
+/// deep-merged into the rendered body of a forced turn. `any` requires some
+/// call; `named` requires the call of one tool and carries the whole-string
+/// placeholder `"{name}"` where the tool's name goes. A form left out is one
+/// the protocol cannot express.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ToolChoiceSchemaConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub any: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub named: Option<Value>,
+}
+
+/// The placeholder a `named` tool-choice fragment carries for the tool name.
+pub const TOOL_CHOICE_NAME_PLACEHOLDER: &str = "{name}";
+
+impl ToolChoiceSchemaConfig {
+    pub fn validate(&self, context: &str) -> Result<()> {
+        if self.any.is_none() && self.named.is_none() {
+            bail!(
+                "provider config{context}: schemas.tool_choice declares neither `any` nor `named`"
+            );
+        }
+        for (form, fragment) in [("any", &self.any), ("named", &self.named)] {
+            if let Some(fragment) = fragment
+                && fragment.as_object().is_none_or(|map| map.is_empty())
+            {
+                bail!(
+                    "provider config{context}: schemas.tool_choice.{form} must be a non-empty mapping merged into the request body"
+                );
+            }
+        }
+        if let Some(named) = &self.named
+            && !value_has_whole_string(named, TOOL_CHOICE_NAME_PLACEHOLDER)
+        {
+            bail!(
+                "provider config{context}: schemas.tool_choice.named must carry the placeholder \"{TOOL_CHOICE_NAME_PLACEHOLDER}\" where the tool name goes"
+            );
+        }
+        Ok(())
+    }
+
+    /// The fragment for one form, or `None` when the protocol cannot express it.
+    pub fn fragment(&self, form: ToolChoiceForm) -> Option<&Value> {
+        match form {
+            ToolChoiceForm::Any => self.any.as_ref(),
+            ToolChoiceForm::Named => self.named.as_ref(),
+        }
+    }
+}
+
+/// The two forms of a required tool call a protocol may express.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolChoiceForm {
+    Any,
+    Named,
+}
+
+impl ToolChoiceForm {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Any => "any",
+            Self::Named => "named",
+        }
+    }
+}
+
+fn value_has_whole_string(value: &Value, needle: &str) -> bool {
+    match value {
+        Value::String(text) => text.trim() == needle,
+        Value::Array(items) => items
+            .iter()
+            .any(|item| value_has_whole_string(item, needle)),
+        Value::Object(map) => map
+            .values()
+            .any(|item| value_has_whole_string(item, needle)),
+        _ => false,
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StreamingConfig {
@@ -953,6 +1104,9 @@ pub struct ProviderSetupProjection {
     pub help_url: Option<String>,
     pub validation: Option<ProviderSetupValidation>,
     pub models: Vec<ProviderSetupModelProjection>,
+    /// The provider's `setup_tiers`, each resolved against the setup model
+    /// list.
+    pub tiers: Vec<ProviderSetupTierProjection>,
 }
 
 #[derive(Debug, Clone)]
@@ -962,6 +1116,17 @@ pub struct ProviderSetupModelProjection {
     pub context_window: Option<u64>,
     pub recommended: bool,
     pub pricing: Option<ModelPricing>,
+    pub spend: FiniteSpendSupport,
+}
+
+/// One routing tier the provider asks setup to write, with the context window
+/// its setup model list declares.
+#[derive(Debug, Clone)]
+pub struct ProviderSetupTierProjection {
+    pub tier: String,
+    pub model: String,
+    pub context_window: u64,
+    pub spend: FiniteSpendSupport,
 }
 
 fn default_setup_priority() -> i32 {
@@ -1416,6 +1581,7 @@ impl ProviderConfig {
                         .clone()
                         .unwrap_or_else(|| model.name.clone()),
                     pricing: self.pricing.as_ref().and_then(|pricing| pricing.for_model(&model.name)),
+                    spend: self.finite_spend_support(&model.name),
                     name: model.name,
                     context_window: model.context_window,
                     recommended: model.recommended,
@@ -1454,6 +1620,33 @@ impl ProviderConfig {
                 )?;
             }
         }
+        // A setup tier is written as a route, so its model must be one the
+        // setup list declares with a context window.
+        let tiers = self
+            .setup_tiers
+            .iter()
+            .map(|(tier, model_name)| {
+                let model = models
+                    .iter()
+                    .find(|model| &model.name == model_name)
+                    .ok_or_else(|| {
+                        anyhow::anyhow!(
+                            "provider '{provider_id}' setup_tiers.{tier} names model '{model_name}', which its setup model list does not declare"
+                        )
+                    })?;
+                let context_window = model.context_window.ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "provider '{provider_id}' setup_tiers.{tier} names model '{model_name}', whose setup entry declares no context_window"
+                    )
+                })?;
+                Ok(ProviderSetupTierProjection {
+                    tier: tier.clone(),
+                    model: model_name.clone(),
+                    context_window,
+                    spend: model.spend.clone(),
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
         Ok(ProviderSetupProjection {
             provider_id: provider_id.to_string(),
             display_name: setup.display_name,
@@ -1463,7 +1656,75 @@ impl ProviderConfig {
             help_url: setup.help_url,
             validation: setup.validation,
             models,
+            tiers,
         })
+    }
+
+    /// What a finite `spend_usd` can rely on when this provider serves
+    /// `model_name`, in the order launch preparation seals the route's spend
+    /// bound: explicitly free, then a provider-enforced charge cap, then a
+    /// signed tariff with a non-zero rate.
+    pub fn finite_spend_support(&self, model_name: &str) -> FiniteSpendSupport {
+        let resolved = self.resolve_for_model(model_name);
+        if resolved
+            .pricing
+            .as_ref()
+            .is_some_and(|pricing| pricing.explicitly_free)
+        {
+            return FiniteSpendSupport::ExplicitlyFree;
+        }
+        let Some(authority) = resolved.spend_authority.as_ref() else {
+            return FiniteSpendSupport::Unsupported;
+        };
+        if let Some(cap) = authority.request_charge_cap.as_ref() {
+            return FiniteSpendSupport::ChargeCap {
+                maximum: cap.maximum,
+            };
+        }
+        match authority.tariff.as_ref() {
+            Some(tariff) if spend_authority_bounds_finite_spend(authority) => {
+                FiniteSpendSupport::Tariff {
+                    input_per_million: tariff.input_per_million,
+                    output_per_million: tariff.output_per_million,
+                }
+            }
+            _ => FiniteSpendSupport::Unsupported,
+        }
+    }
+
+    /// Every `setup_tiers` model must match a profile, by the same match
+    /// rule a route resolves its profile with, whose signed spend authority
+    /// bounds a finite spend.
+    fn validate_setup_tiers(&self, context: &str) -> Result<()> {
+        for (tier, model) in &self.setup_tiers {
+            if tier.is_empty()
+                || tier.len() > 64
+                || !tier
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+            {
+                bail!(
+                    "provider config{context}: setup_tiers tier `{tier}` must be 1-64 ASCII letters, digits, `-` or `_`"
+                );
+            }
+            if model.trim().is_empty() || model.len() > 256 || model.chars().any(char::is_control) {
+                bail!(
+                    "provider config{context}: setup_tiers.{tier} model must be 1-256 bytes without control characters"
+                );
+            }
+            let bounded = self.matched_profile(model).is_some_and(|profile| {
+                profile
+                    .spend_authority
+                    .as_ref()
+                    .is_some_and(spend_authority_bounds_finite_spend)
+            });
+            if !bounded {
+                bail!(
+                    "provider config{context}: setup_tiers.{tier} names model `{model}`, which matches no profile with a signed spend_authority that bounds a finite spend"
+                );
+            }
+        }
+        Ok(())
     }
 
     pub fn matched_profile(&self, model_name: &str) -> Option<&ProviderProfile> {
@@ -1507,6 +1768,13 @@ impl ProviderConfig {
             let profile_context = format!("{context} profile {}", profile.name);
             resolved.validate_cache_marks_route(&profile_context)?;
             resolved.validate_cache_included_in_input_tariff(&profile_context)?;
+            if let Some(tool_choice) = resolved
+                .schemas
+                .as_ref()
+                .and_then(|schemas| schemas.tool_choice.as_ref())
+            {
+                tool_choice.validate(&profile_context)?;
+            }
             if let Some(image_input) = &profile.image_input {
                 image_input.validate(&format!("{context} profile {}", profile.name))?;
             }
@@ -1795,6 +2063,14 @@ impl ProviderConfig {
             }
         }
 
+        if let Some(tool_choice) = self
+            .schemas
+            .as_ref()
+            .and_then(|schemas| schemas.tool_choice.as_ref())
+        {
+            tool_choice.validate(context)?;
+        }
+
         if let Some(output_limit) = self
             .schemas
             .as_ref()
@@ -1893,6 +2169,7 @@ impl ProviderConfig {
 
         self.validate_cache_marks_route(context)?;
         self.validate_cache_included_in_input_tariff(context)?;
+        self.validate_setup_tiers(context)?;
 
         match self.family {
             ProtocolFamily::AnthropicMessages => {
@@ -2073,6 +2350,9 @@ impl ProviderConfig {
             resolved.empty_replies = Some(policy.clone());
         }
         resolved.profiles.clear();
+        // Setup tiers describe the whole provider record, not one resolved
+        // route; without its profiles they could not be checked.
+        resolved.setup_tiers.clear();
         resolved
     }
 }
@@ -2252,10 +2532,10 @@ pub struct DirectiveLaunchPreparationInput<'a> {
     pub model_composed: &'a Value,
     pub model_routing: Option<&'a VerifiedConfigItem>,
     pub provider_catalog: &'a BTreeMap<String, VerifiedConfigItem>,
-    /// Verified `ryeos-runtime/execution` config item, when present. The
-    /// derived worst-case spend bound freezes its provider-native output
-    /// ceiling; absence uses the shared runtime default.
-    pub execution: Option<&'a VerifiedConfigItem>,
+    /// The effective `ryeos-runtime/execution` value the launch seals, when
+    /// present. The derived worst-case spend bound freezes its provider-native
+    /// output ceiling; absence uses the shared runtime default.
+    pub execution: Option<&'a Value>,
 }
 
 #[derive(Debug, Clone)]
@@ -2484,17 +2764,17 @@ pub fn prepare_directive_launch(
     })
 }
 
-/// Extract the provider-native output ceiling from the verified execution
-/// config item, applying the shared default when the item or field is
-/// absent. A present field with a non-integer shape is a configuration
-/// error, never a silent default.
+/// Extract the provider-native output ceiling from the effective execution
+/// value, applying the shared default when the value or field is absent. A
+/// present field with a non-integer shape is a configuration error, never a
+/// silent default.
 fn resolve_output_ceiling(
-    execution: Option<&VerifiedConfigItem>,
+    execution: Option<&Value>,
 ) -> std::result::Result<u64, DirectivePreparationError> {
-    let Some(item) = execution else {
+    let Some(value) = execution else {
         return Ok(DEFAULT_MAX_PROVIDER_OUTPUT_TOKENS_PER_TURN);
     };
-    let Some(object) = item.value.as_object() else {
+    let Some(object) = value.as_object() else {
         return Err(DirectivePreparationError::configuration(
             "execution_config_invalid",
             "the execution config input must be a mapping",
@@ -2511,17 +2791,17 @@ fn resolve_output_ceiling(
     }
 }
 
-/// Extract the unknown-outcome retry policy from the verified execution
-/// config item. An absent item or block means such outcomes are never retried;
-/// a present block that does not decode strictly or validate is a
-/// configuration error.
+/// Extract the unknown-outcome retry policy from the effective execution
+/// value. An absent value or block means such outcomes are never retried; a
+/// present block that does not decode strictly or validate is a configuration
+/// error.
 pub fn resolve_unknown_outcome_policy(
-    execution: Option<&VerifiedConfigItem>,
+    execution: Option<&Value>,
 ) -> std::result::Result<Option<UnknownOutcomeRetryPolicy>, DirectivePreparationError> {
-    let Some(item) = execution else {
+    let Some(value) = execution else {
         return Ok(None);
     };
-    let Some(object) = item.value.as_object() else {
+    let Some(object) = value.as_object() else {
         return Err(DirectivePreparationError::configuration(
             "execution_config_invalid",
             "the execution config input must be a mapping",
@@ -3158,6 +3438,7 @@ mod reasoning_tests {
             malformed_replies: None,
             empty_replies: None,
             profiles: Vec::new(),
+            setup_tiers: Default::default(),
         };
         ResolvedProviderSnapshot {
             provider_id: "fixture".to_string(),
@@ -3399,6 +3680,41 @@ mod shipped_provider_config_tests {
                 .validate(&format!(" for shipped model {model}"))
                 .unwrap_or_else(|error| panic!("invalid shipped DeepSeek config: {error:#}"));
         }
+    }
+
+    #[test]
+    fn a_profile_tool_choice_form_is_validated_at_load() {
+        let mut value: serde_json::Value = serde_yaml::from_str(include_str!(
+            "../../../../bundles/directive/.ryeos/config/ryeos-runtime/model-providers/zen.yaml"
+        ))
+        .expect("shipped Zen provider YAML");
+        let provider: ProviderConfig =
+            serde_json::from_value(value.clone()).expect("shipped Zen provider config");
+        provider
+            .validate("")
+            .expect("the shipped profiles' forms load");
+
+        let profile = value["profiles"]
+            .as_array_mut()
+            .and_then(|profiles| profiles.iter_mut().find(|p| p["name"] == "anthropic"))
+            .expect("the shipped anthropic profile");
+        profile["schemas"]["tool_choice"]["named"] =
+            serde_json::json!({"tool_choice": {"type": "tool", "name": "lookup"}});
+        let provider: ProviderConfig = serde_json::from_value(value.clone()).unwrap();
+        let error = provider.validate("").unwrap_err().to_string();
+        assert!(error.contains("profile anthropic"), "{error}");
+        assert!(error.contains("schemas.tool_choice.named"), "{error}");
+
+        let profile = value["profiles"]
+            .as_array_mut()
+            .and_then(|profiles| profiles.iter_mut().find(|p| p["name"] == "anthropic"))
+            .unwrap();
+        profile["schemas"]["tool_choice"]["named"] = serde_json::json!("required");
+        let provider: ProviderConfig = serde_json::from_value(value).unwrap();
+        assert!(
+            provider.validate("").is_err(),
+            "a bare string is not a fragment"
+        );
     }
 
     #[test]
@@ -4399,5 +4715,184 @@ profiles:
         assert!(load(&bad_top, "    extra: {}").validate("").is_err());
         let bad_profile = PROFILE.replace("max_consecutive: 1", "max_consecutive: 9");
         assert!(load(TOP, &bad_profile).validate("").is_err());
+    }
+}
+
+#[cfg(test)]
+mod setup_tiers_config_tests {
+    use super::*;
+
+    fn load(setup_tiers: &str) -> ProviderConfig {
+        let yaml = format!(
+            r#"
+family: chat_completions
+transport: {{kind: remote_http, base_url: "https://example.invalid"}}
+schemas:
+  streaming: {{mode: delta_merge}}
+  output_limit: {{path: max_tokens, semantics: provider_native_output_tokens}}
+body_template: {{model: "{{model}}", messages: "{{messages}}", stream: "{{stream}}"}}
+profiles:
+  - name: priced
+    match: ["priced-*"]
+    spend_authority:
+      billing_principal: p
+      credential_authority_generation: g
+      pricing_contract_subject: s
+      tariff:
+        schema_version: 1
+        currency: usd
+        pricing_generation: t
+        input_per_million: "1"
+        output_per_million: "5"
+        covered_dimensions: [input_tokens, output_tokens]
+  - name: zero
+    match: ["zero-*"]
+    spend_authority:
+      billing_principal: p
+      credential_authority_generation: g
+      pricing_contract_subject: s
+      tariff:
+        schema_version: 1
+        currency: usd
+        pricing_generation: t
+        input_per_million: "0"
+        output_per_million: "0"
+        covered_dimensions: [input_tokens, output_tokens]
+  - name: plain
+    match: ["plain-*"]
+    extra: {{}}
+{setup_tiers}
+extra:
+  setup:
+    display_name: Fixture
+    models:
+      - {{name: priced-1, context_window: 100000}}
+      - {{name: plain-1, context_window: 100000}}
+"#
+        );
+        serde_json::from_value(serde_yaml::from_str::<Value>(&yaml).expect("yaml"))
+            .expect("provider config")
+    }
+
+    #[test]
+    fn a_setup_tier_on_a_tariffed_profile_validates_and_projects() {
+        let provider = load("setup_tiers: {general: priced-1, high: priced-1}");
+        provider.validate(" for 'fixture'").unwrap();
+        let projection = provider.setup_projection("fixture").unwrap();
+        let tiers: Vec<_> = projection
+            .tiers
+            .iter()
+            .map(|tier| (tier.tier.as_str(), tier.model.as_str(), tier.context_window))
+            .collect();
+        assert_eq!(
+            tiers,
+            vec![
+                ("general", "priced-1", 100_000),
+                ("high", "priced-1", 100_000)
+            ]
+        );
+        assert!(projection.tiers[0].spend.supports_finite_spend());
+        // A resolved route carries no setup tiers, so it validates alone.
+        provider
+            .resolve_for_model("priced-1")
+            .validate(" for model priced-1")
+            .unwrap();
+    }
+
+    #[test]
+    fn a_setup_tier_without_a_spend_profile_is_refused_at_load() {
+        for (tiers, model) in [
+            ("setup_tiers: {high: plain-1}", "plain-1"),
+            ("setup_tiers: {high: nothing-1}", "nothing-1"),
+            ("setup_tiers: {high: zero-1}", "zero-1"),
+        ] {
+            let error = load(tiers)
+                .validate(" for 'fixture'")
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("'fixture'"), "{error}");
+            assert!(error.contains("setup_tiers.high"), "{error}");
+            assert!(error.contains(model), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_setup_tier_model_missing_from_the_setup_list_is_refused() {
+        let provider = load("setup_tiers: {high: priced-2}");
+        provider.validate("").unwrap();
+        let error = provider
+            .setup_projection("fixture")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("setup_tiers.high"), "{error}");
+        assert!(error.contains("priced-2"), "{error}");
+    }
+
+    #[test]
+    fn finite_spend_support_reads_the_matched_profile() {
+        let provider = load("");
+        assert_eq!(
+            provider.finite_spend_support("priced-1"),
+            FiniteSpendSupport::Tariff {
+                input_per_million: Some(UsdNanos::parse_canonical("1").unwrap()),
+                output_per_million: Some(UsdNanos::parse_canonical("5").unwrap()),
+            }
+        );
+        assert_eq!(
+            provider.finite_spend_support("plain-1"),
+            FiniteSpendSupport::Unsupported
+        );
+        assert_eq!(
+            provider.finite_spend_support("zero-1"),
+            FiniteSpendSupport::Unsupported
+        );
+    }
+
+    #[test]
+    fn shipped_provider_setup_tiers_validate_and_project() {
+        for (name, source) in [
+            (
+                "anthropic",
+                include_str!(
+                    "../../../../bundles/directive/.ryeos/config/ryeos-runtime/model-providers/anthropic.yaml"
+                ),
+            ),
+            (
+                "deepseek",
+                include_str!(
+                    "../../../../bundles/directive/.ryeos/config/ryeos-runtime/model-providers/deepseek.yaml"
+                ),
+            ),
+            (
+                "openrouter",
+                include_str!(
+                    "../../../../bundles/directive/.ryeos/config/ryeos-runtime/model-providers/openrouter.yaml"
+                ),
+            ),
+            (
+                "zai",
+                include_str!(
+                    "../../../../bundles/directive/.ryeos/config/ryeos-runtime/model-providers/zai.yaml"
+                ),
+            ),
+        ] {
+            let provider: ProviderConfig =
+                serde_json::from_value(serde_yaml::from_str::<Value>(source).unwrap())
+                    .unwrap_or_else(|error| panic!("{name}: {error}"));
+            assert!(!provider.setup_tiers.is_empty(), "{name} names setup tiers");
+            provider
+                .validate(&format!(" for '{name}'"))
+                .unwrap_or_else(|error| panic!("{error:#}"));
+            let projection = provider
+                .setup_projection(name)
+                .unwrap_or_else(|error| panic!("{error:#}"));
+            assert!(
+                projection
+                    .tiers
+                    .iter()
+                    .all(|tier| tier.spend.supports_finite_spend()),
+                "{name}"
+            );
+        }
     }
 }
