@@ -723,8 +723,9 @@ struct NodeHostSetupArgs {
     /// association for the current account and node.
     #[arg(long)]
     confirm: bool,
-    /// Finite enclosing memory ceiling for the node and its worker scopes.
-    #[arg(long)]
+    /// Finite enclosing memory ceiling for the node and its worker scopes,
+    /// in bytes or with a unit (`8GiB`, `512 MiB`, `2GB`).
+    #[arg(long, value_parser = parse_byte_size)]
     node_memory_bytes: u64,
 
     /// Finite enclosing task ceiling for the node and its worker scopes.
@@ -870,6 +871,45 @@ fn host_provision_arguments(
     Ok(arguments)
 }
 
+/// A byte count written as a whole number of bytes, or a whole number with a
+/// unit: binary `KiB`, `MiB`, `GiB`, `TiB` or decimal `KB`, `MB`, `GB`, `TB`
+/// (`B` for bytes). Case-sensitive, one optional space, no fractions, and a
+/// value that overflows 64 bits is refused.
+fn parse_byte_size(text: &str) -> std::result::Result<u64, String> {
+    let trimmed = text.trim();
+    let split = trimmed
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(trimmed.len());
+    let (digits, unit) = trimmed.split_at(split);
+    if digits.is_empty() {
+        return Err(format!(
+            "`{text}` is not a byte size; write bytes or a whole number with a unit, for example 8GiB"
+        ));
+    }
+    let number: u64 = digits
+        .parse()
+        .map_err(|_| format!("`{text}` is too large for a byte size"))?;
+    let multiplier: u64 = match unit.strip_prefix(' ').unwrap_or(unit) {
+        "" | "B" => 1,
+        "KiB" => 1 << 10,
+        "MiB" => 1 << 20,
+        "GiB" => 1 << 30,
+        "TiB" => 1 << 40,
+        "KB" => 1_000,
+        "MB" => 1_000_000,
+        "GB" => 1_000_000_000,
+        "TB" => 1_000_000_000_000,
+        other => {
+            return Err(format!(
+                "`{text}` has unknown unit `{other}`; use B, KiB, MiB, GiB, TiB, KB, MB, GB or TB"
+            ));
+        }
+    };
+    number
+        .checked_mul(multiplier)
+        .ok_or_else(|| format!("`{text}` is too large for a byte size"))
+}
+
 fn run_node_host_setup_command(argv: &[String], _console: &crate::tty::Console) -> Result<()> {
     let Some(args) = parse_or_render_help::<NodeHostSetupArgs>(argv, _console)? else {
         return Ok(());
@@ -913,6 +953,42 @@ fn installed_daemon() -> Result<PathBuf> {
         .parent()
         .context("installed ryeos CLI has no binary directory")?
         .join("ryeosd"))
+}
+
+/// The bundle tree an install wrote beside a binary: `<prefix>/share/ryeos`
+/// for a binary at `<prefix>/bin/<name>`.
+fn bundle_source_beside(binary: &Path) -> Result<PathBuf> {
+    let bin_dir = binary
+        .parent()
+        .with_context(|| format!("binary {} has no directory", binary.display()))?;
+    if bin_dir.file_name().and_then(|name| name.to_str()) != Some("bin") {
+        anyhow::bail!(
+            "the running ryeos binary {} is not in a `<prefix>/bin` directory, so it has no bundle tree beside it; pass --source",
+            binary.display()
+        );
+    }
+    let prefix = bin_dir
+        .parent()
+        .with_context(|| format!("binary directory {} has no prefix", bin_dir.display()))?;
+    Ok(prefix.join("share").join("ryeos"))
+}
+
+/// The explicit `--source`, or the bundle tree beside the running binary.
+/// A default that does not exist is refused here, naming the path and the flag.
+fn resolve_bundle_source(explicit: Option<PathBuf>) -> Result<PathBuf> {
+    if let Some(source) = explicit {
+        return Ok(source);
+    }
+    let binary = std::env::current_exe().context("locate the running ryeos binary")?;
+    let source = bundle_source_beside(&binary)?;
+    if !source.is_dir() {
+        anyhow::bail!(
+            "no bundle tree at {} (beside the running binary {}); pass --source",
+            source.display(),
+            binary.display()
+        );
+    }
+    Ok(source)
 }
 
 #[derive(Parser, Debug)]
@@ -995,9 +1071,10 @@ fn run_node_host_retire_command(argv: &[String], console: &crate::tty::Console) 
 )]
 struct NodePolicyGenerationResetArgs {
     /// Image seed root containing the bundles and `.ryeos/node/init/profiles/`.
-    /// It is measured; the request pins its digest.
-    #[arg(long, default_value = "/usr/share/ryeos")]
-    source: PathBuf,
+    /// It is measured; the request pins its digest. Defaults to the bundle
+    /// tree beside the running binary (`<prefix>/share/ryeos`).
+    #[arg(long)]
+    source: Option<PathBuf>,
 
     /// Exact publisher-signed profile to install (for example `standard`).
     #[arg(long)]
@@ -1068,17 +1145,17 @@ impl NodePolicyGenerationResetArgs {
     }
 
     /// Each trust document as a path inside the seed.
-    fn trust_documents(&self) -> Result<Vec<String>> {
+    fn trust_documents(&self, source: &Path) -> Result<Vec<String>> {
         self.trust_files
             .iter()
             .map(|file| {
-                file.strip_prefix(&self.source)
+                file.strip_prefix(source)
                     .map(|relative| relative.to_string_lossy().into_owned())
                     .map_err(|_| {
                         anyhow::anyhow!(
                             "trust file {} is outside the image seed {}; the seed digest cannot vouch for it",
                             file.display(),
-                            self.source.display()
+                            source.display()
                         )
                     })
             })
@@ -1094,9 +1171,10 @@ fn run_node_policy_generation_reset_command(
         return Ok(());
     };
     args.validate()?;
+    let source = resolve_bundle_source(args.source.clone())?;
     let app_root = ryeos_node::NodeConfig::load_local(args.app_root.clone())?.app_root;
-    let trust_documents = args.trust_documents()?;
-    let seed_digest = ryeos_node::offline_operation::seed::seed_tree_digest(&args.source)
+    let trust_documents = args.trust_documents(&source)?;
+    let seed_digest = ryeos_node::offline_operation::seed::seed_tree_digest(&source)
         .context("measure the image seed")?;
     let substrate_image_digest = match &args.substrate_image_digest {
         Some(digest) => digest.clone(),
@@ -1120,7 +1198,7 @@ fn run_node_policy_generation_reset_command(
     // recomputes it and refuses before any change if it differs.
     let policy_generation = ryeos_node::prospective_replacement_policy_digest(
         &app_root,
-        &args.source,
+        &source,
         &args.node_profile,
         &args.host_class,
         &args.trust_files,
@@ -1128,7 +1206,7 @@ fn run_node_policy_generation_reset_command(
     )
     .context("compute the policy generation the image seed would install")?;
     let host = crate::offline_apply::CliHost::new()
-        .with_image_seed(args.source.clone(), substrate_image_digest);
+        .with_image_seed(source.clone(), substrate_image_digest);
     let applied = host.apply(
         &app_root,
         "node.reset.policy-generation",
@@ -2179,10 +2257,11 @@ struct InitArgs {
 
     /// Source directory containing bundle subdirectories.
     /// Each immediate child with a `.ryeos/` subdirectory is installed as a bundle.
-    /// Defaults to `/usr/share/ryeos` (packaged install).
+    /// Defaults to the bundle tree beside the running binary
+    /// (`<prefix>/share/ryeos` for `<prefix>/bin/ryeos`).
     /// Override for dev (`bundles`), Docker (`/opt/ryeos`), etc.
-    #[arg(long, default_value = "/usr/share/ryeos")]
-    source: PathBuf,
+    #[arg(long)]
+    source: Option<PathBuf>,
 
     /// Additional publisher trust doc(s) to pin before verifying bundles.
     /// Each file should be a PUBLISHER_TRUST.toml with public_key and fingerprint.
@@ -2294,11 +2373,17 @@ async fn run_init_command(argv: &[String], console: &crate::tty::Console) -> Res
         (None, None) => None,
         _ => unreachable!("clap enforces paired substrate identity arguments"),
     };
+    // The interactive flow installs nothing on an initialised node, so an
+    // unresolvable default source is its to report only if it initialises.
+    let (source_dir, source_unresolved) = match resolve_bundle_source(args.source) {
+        Ok(source) => (source, None),
+        Err(error) => (PathBuf::new(), Some(error)),
+    };
     let opts = ryeos_node::InitOptions {
         app_root,
         bind: args.bind,
         uds_path: args.uds_path,
-        source_dir: args.source,
+        source_dir,
         trust_files: args.trust_files,
         node_profile: args.node_profile,
         host_class: args.host_class,
@@ -2328,9 +2413,15 @@ async fn run_init_command(argv: &[String], console: &crate::tty::Console) -> Res
     {
         return crate::tty::onboarding_flow::run(
             console,
-            crate::tty::onboarding_flow::OnboardingOptions { init: opts },
+            crate::tty::onboarding_flow::OnboardingOptions {
+                init: opts,
+                source_unresolved,
+            },
         )
         .await;
+    }
+    if let Some(error) = source_unresolved {
+        return Err(error);
     }
 
     let mut progress = if args.json {
@@ -8914,9 +9005,77 @@ mod tests {
         );
     }
 
+    #[test]
+    fn the_default_bundle_source_is_the_tree_beside_the_binary() {
+        let prefix = tempfile::tempdir().unwrap();
+        let binary = prefix.path().join("bin").join("ryeos");
+        assert_eq!(
+            bundle_source_beside(&binary).unwrap(),
+            prefix.path().join("share").join("ryeos")
+        );
+        assert_eq!(
+            bundle_source_beside(Path::new("/usr/bin/ryeos")).unwrap(),
+            PathBuf::from("/usr/share/ryeos")
+        );
+        let error = bundle_source_beside(Path::new("/opt/target/debug/ryeos"))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("pass --source"), "{error}");
+    }
+
+    #[test]
+    fn an_explicit_bundle_source_is_taken_as_given() {
+        let explicit = PathBuf::from("/opt/ryeos");
+        assert_eq!(
+            resolve_bundle_source(Some(explicit.clone())).unwrap(),
+            explicit
+        );
+    }
+
+    #[test]
+    fn byte_sizes_take_bytes_or_a_unit() {
+        assert_eq!(parse_byte_size("8589934592"), Ok(8 << 30));
+        assert_eq!(parse_byte_size("8GiB"), Ok(8 << 30));
+        assert_eq!(parse_byte_size("512 MiB"), Ok(512 << 20));
+        assert_eq!(parse_byte_size("2GB"), Ok(2_000_000_000));
+        assert_eq!(parse_byte_size("64KiB"), Ok(64 << 10));
+        assert_eq!(parse_byte_size("1TiB"), Ok(1 << 40));
+        assert_eq!(parse_byte_size("100B"), Ok(100));
+        for refused in [
+            "",
+            "GiB",
+            "1.5GiB",
+            "8 gib",
+            "8  GiB",
+            "8XB",
+            "-1",
+            "99999999999TiB",
+        ] {
+            assert!(
+                parse_byte_size(refused).is_err(),
+                "`{refused}` must be refused"
+            );
+        }
+    }
+
+    #[test]
+    fn host_setup_takes_the_memory_ceiling_in_human_units() {
+        use clap::Parser as _;
+        let args = NodeHostSetupArgs::try_parse_from([
+            "--confirm",
+            "--node-memory-bytes",
+            "8GiB",
+            "--node-processes",
+            "512",
+        ])
+        .unwrap();
+        assert_eq!(args.node_memory_bytes, 8 << 30);
+        assert_eq!(args.node_processes, 512);
+    }
+
     fn policy_generation_reset_args(confirm: bool) -> NodePolicyGenerationResetArgs {
         NodePolicyGenerationResetArgs {
-            source: PathBuf::from("/usr/share/ryeos"),
+            source: Some(PathBuf::from("/usr/share/ryeos")),
             node_profile: "standard".to_string(),
             host_class: "local".to_string(),
             trust_files: Vec::new(),
