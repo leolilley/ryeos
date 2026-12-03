@@ -83,7 +83,9 @@ pub use ryeos_vault::policy::{
     is_internal_runtime_vault_key, is_internal_vault_key, validate_decrypted_keys,
     validate_key_name, validate_secret_value,
 };
-pub use ryeos_vault::sealed::{recover_rewrap, with_store_lock, write_sealed_secrets};
+pub use ryeos_vault::sealed::{
+    read_sealed_secrets, recover_rewrap, with_store_lock, write_sealed_secrets,
+};
 
 /// The principal a delivery is made to. Capability scopes are not part of
 /// it: a provider-environment authority carries the scopes its admission
