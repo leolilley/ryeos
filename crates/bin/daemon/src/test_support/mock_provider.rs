@@ -47,7 +47,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Json, Response};
 use axum::routing::post;
 use serde_json::{Value, json};
-use tokio::sync::{Mutex, Semaphore, oneshot, watch};
+use tokio::sync::{Mutex, oneshot, watch};
 use tokio::task::JoinHandle;
 
 /// One canned LLM response. The mock pops these FIFO.
@@ -161,7 +161,7 @@ struct MockState {
     /// Optional counted gate: each response waits for one permit, so a test
     /// can let exactly N held requests through. See
     /// [`MockProvider::start_metered`].
-    response_permits: Option<Arc<Semaphore>>,
+    response_permits: Option<Arc<ResponseMeter>>,
     /// `(marker, response)` pairs: a request whose body contains `marker` is
     /// answered with a clone of `response` instead of popping the queue.
     keyed: Vec<(String, MockResponse)>,
@@ -174,6 +174,40 @@ struct MockState {
 /// far more than any test sends, so every later request is answered at once.
 const OPEN_METERED_PERMITS: usize = 1 << 20;
 
+/// The count of answers a metered provider may still give. Held requests take
+/// one each, in the order they arrived; a request that goes away while waiting
+/// takes none.
+struct ResponseMeter {
+    turn: Mutex<()>,
+    available: watch::Sender<usize>,
+}
+
+impl ResponseMeter {
+    fn new() -> Self {
+        Self {
+            turn: Mutex::new(()),
+            available: watch::Sender::new(0),
+        }
+    }
+
+    fn release(&self, count: usize) {
+        self.available
+            .send_modify(|available| *available = available.saturating_add(count));
+    }
+
+    async fn take_one(&self) {
+        // The lock queues waiters fairly, so only the oldest one watches the
+        // count and nothing else can take what it saw.
+        let _turn = self.turn.lock().await;
+        self.available
+            .subscribe()
+            .wait_for(|available| *available > 0)
+            .await
+            .expect("the meter owns the sender it watches");
+        self.available.send_modify(|available| *available -= 1);
+    }
+}
+
 /// A live mock provider. Drop signals shutdown to the server task.
 pub struct MockProvider {
     /// Base URL clients should POST `/chat/completions` to. NB the
@@ -182,7 +216,7 @@ pub struct MockProvider {
     pub base_url: String,
     state: Arc<Mutex<MockState>>,
     response_gate_tx: Option<watch::Sender<bool>>,
-    response_permits: Option<Arc<Semaphore>>,
+    response_permits: Option<Arc<ResponseMeter>>,
     shutdown_tx: Option<oneshot::Sender<()>>,
     join: Option<JoinHandle<()>>,
 }
@@ -261,7 +295,7 @@ impl MockProvider {
             (None, None)
         };
         let response_permits =
-            (release == ResponseRelease::Metered).then(|| Arc::new(Semaphore::new(0)));
+            (release == ResponseRelease::Metered).then(|| Arc::new(ResponseMeter::new()));
         let state = Arc::new(Mutex::new(MockState {
             queue: canned,
             captured_headers: Vec::new(),
@@ -314,7 +348,7 @@ impl MockProvider {
             gate.send_replace(true);
         }
         if let Some(permits) = &self.response_permits {
-            permits.add_permits(OPEN_METERED_PERMITS);
+            permits.release(OPEN_METERED_PERMITS);
         }
     }
 
@@ -324,7 +358,7 @@ impl MockProvider {
         self.response_permits
             .as_ref()
             .expect("release_response_permits needs a metered mock provider")
-            .add_permits(count);
+            .release(count);
     }
 
     /// Bodies of the requests whose responses have been released, in the
@@ -437,16 +471,7 @@ async fn handle_chat_completions(
         }
     }
     if let Some(response_permits) = response_permits {
-        match response_permits.acquire().await {
-            Ok(permit) => permit.forget(),
-            Err(_) => {
-                return (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "mock_provider: response permits closed".to_string(),
-                )
-                    .into_response();
-            }
-        }
+        response_permits.take_one().await;
     }
     state.lock().await.answered_bodies.push(body.clone());
     let next = match next {
