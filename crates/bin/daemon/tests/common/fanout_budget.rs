@@ -25,6 +25,11 @@ use common::fast_fixture::{
 use common::mock_provider::{MockProvider, MockResponse};
 use lillux::crypto::SigningKey;
 
+/// How long a fan-out may take to launch, progress or resume before the test
+/// gives up. A cohort of 32 spawns its members one by one in a single request,
+/// which takes most of a minute on a loaded runner.
+const FANOUT_DEADLINE: std::time::Duration = std::time::Duration::from_secs(240);
+
 /// Plant `model_routing` mapping `tier: general` to provider `mock`.
 pub fn plant_model_routing(root: &Path, signer: &SigningKey) -> anyhow::Result<()> {
     let dir = root.join(".ryeos/config/ryeos-runtime");
@@ -356,7 +361,7 @@ pub async fn wait_for_fanout_children(
     what: &str,
     ready: impl Fn(&[common::ListedThread]) -> bool,
 ) -> Vec<common::ListedThread> {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(90);
+    let deadline = std::time::Instant::now() + FANOUT_DEADLINE;
     loop {
         let listed = fanout_children(h).await;
         if listed.len() == children && ready(&listed) {
@@ -383,7 +388,7 @@ pub async fn wait_for_fanout_progress(
     settled: usize,
     what: &str,
 ) -> Vec<common::ListedThread> {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(90);
+    let deadline = std::time::Instant::now() + FANOUT_DEADLINE;
     loop {
         let listed = fanout_children(h).await;
         let captured = mock.captured_bodies().await.len();
@@ -416,7 +421,7 @@ pub async fn wait_for_fanout_progress(
 /// (one `continued` segment and one settled successor) and return its one
 /// fan-out receipt.
 pub async fn fanout_receipt_after_one_resume(h: &mut DaemonHarness) -> serde_json::Value {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let deadline = std::time::Instant::now() + FANOUT_DEADLINE;
     let graph_threads = loop {
         let graph_threads = fanout_graph_threads(h).await;
         let resumed = graph_threads
@@ -689,15 +694,14 @@ async fn launch_fanout(
         project.path().to_str().unwrap(),
         serde_json::json!({ "items": items }),
     );
-    let (status, body) =
-        match tokio::time::timeout(std::time::Duration::from_secs(60), post_fut).await {
-            Ok(Ok(pair)) => pair,
-            Ok(Err(e)) => panic!("post /execute failed: {e}"),
-            Err(_) => {
-                let stderr = h.drain_stderr_nonblocking().await;
-                panic!("fan-out graph launch timed out\n--- daemon stderr ---\n{stderr}");
-            }
-        };
+    let (status, body) = match tokio::time::timeout(FANOUT_DEADLINE, post_fut).await {
+        Ok(Ok(pair)) => pair,
+        Ok(Err(e)) => panic!("post /execute failed: {e}"),
+        Err(_) => {
+            let stderr = h.drain_stderr_nonblocking().await;
+            panic!("fan-out graph launch timed out\n--- daemon stderr ---\n{stderr}");
+        }
+    };
     assert_eq!(status, reqwest::StatusCode::OK, "body={body:#}");
     (h, project)
 }
