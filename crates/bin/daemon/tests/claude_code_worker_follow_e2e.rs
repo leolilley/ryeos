@@ -1337,8 +1337,18 @@ async fn a_daemon_killed_mid_turn_recovers_the_turn_as_not_completed() -> Result
         tokio::time::sleep(Duration::from_millis(200)).await;
     };
 
+    // The enclosure's pid namespace and the first worker, read before the kill.
+    let old_enclosure = enclosure_namespace(&daemon);
+    let first_worker =
+        worker_session_status(&mut daemon, &project, &worker_chain).await?["worker_instance_id"]
+            .as_str()
+            .map(str::to_owned);
     daemon.kill_daemon().await?;
     daemon.respawn_with(|_| {}).await?;
+    let new_enclosure = enclosure_namespace(&daemon);
+    eprintln!(
+        "enclosure pid namespace before the kill: {old_enclosure:?}, after the respawn: {new_enclosure:?}"
+    );
 
     // The recovered session, read through the owner's status service.
     let deadline = Instant::now() + Duration::from_secs(60);
@@ -1428,22 +1438,43 @@ async fn a_daemon_killed_mid_turn_recovers_the_turn_as_not_completed() -> Result
         && result["send_boundary"] == json!("outcome_unknown")
         && result["bounded_outcome"].is_null()
         && result["terminal_reason"].is_null();
-    // The verdict is fixed by the lane: the real-isolation job (its switch is
-    // `common::process_scopes::required()`) must hold the session open, and
-    // any other run must close it. A regression that left the ordinary lane
-    // open, or closed the isolated one without proof the worker is gone,
-    // fails here.
-    if common::process_scopes::required() {
-        anyhow::ensure!(
-            held && !closed,
-            "under enforced isolation a killed turn must stay open as an unknown outcome, never closed: {seen:?} {result:#}"
-        );
+    // Each verdict is asserted for its own cause. Without process scopes the
+    // worker is provable gone and the session closes. Under enforced isolation
+    // the respawned daemon runs in a fresh pid-namespace enclosure: when the
+    // kernel hands it the dead one's namespace inode, the worker is provable
+    // gone by identity and the session closes; when the inode differs the
+    // worker's death cannot be read and the session is held. A regression that
+    // closed the isolated session across different namespaces, or held it in
+    // the same one, fails here. Namespaces that cannot be read from the test
+    // fail it, with what was read.
+    let (want_closed, want_held, cause) = if common::process_scopes::required() {
+        match (&old_enclosure, &new_enclosure) {
+            (Some(old), Some(new)) if old == new => (
+                true,
+                false,
+                "the respawned enclosure reuses the dead one's pid namespace",
+            ),
+            (Some(_), Some(_)) => (
+                false,
+                true,
+                "the respawned enclosure has another pid namespace",
+            ),
+            // A pass must mean the cause-based check ran: if the namespaces
+            // cannot be read from the test here, say so and fail, so the
+            // fallback to either verdict is a decision made with that evidence,
+            // never a silent weaker test.
+            _ => anyhow::bail!(
+                "the enclosure pid namespaces are not readable from the test (before the kill {old_enclosure:?}, after the respawn {new_enclosure:?}), so the isolated verdict cannot be asserted for its cause"
+            ),
+        }
     } else {
-        anyhow::ensure!(
-            closed && !held,
-            "without process scopes a killed turn must close as an unknown outcome: {seen:?} {result:#}"
-        );
-    }
+        (true, false, "no process scopes are enforced")
+    };
+    anyhow::ensure!(
+        (closed && want_closed) || (held && want_held),
+        "a killed turn ({cause}) must be closed={want_closed} held={want_held} as an unknown outcome, never completed: {seen:?} {result:#}"
+    );
+
     anyhow::ensure!(
         result["completion_fence"].is_null()
             && result["candidate_snapshot_hash"].is_null()
@@ -1490,6 +1521,88 @@ async fn a_daemon_killed_mid_turn_recovers_the_turn_as_not_completed() -> Result
                 && payload == &contacting),
         "the recovered chain lost its contacting fact"
     );
+    // Under enforced isolation the held session cannot be settled by the
+    // operator either: terminate refuses with the typed code, naming the
+    // proof it lacks, and writes nothing (the session, its bounded outcome,
+    // the worker row's fence and the credential lock are as they were).
+    let terminate_refusal = if common::process_scopes::required() && held {
+        let before = worker_session_status(&mut daemon, &project, &worker_chain).await?;
+        let (http, refusal) = daemon
+            .post_execute(
+                "service:worker-executions/terminate",
+                project.to_str().context("project path is not UTF-8")?,
+                json!({ "chain_root_id": worker_chain, "reason": "cancelled" }),
+            )
+            .await?;
+        anyhow::ensure!(
+            http == reqwest::StatusCode::CONFLICT
+                && refusal["code"] == json!("worker_cleanup_unproved"),
+            "a held session's terminate must refuse with `worker_cleanup_unproved`: {http} {refusal:#}"
+        );
+        anyhow::ensure!(
+            refusal["worker_instance_id"].is_string() && refusal["missing_proof"].is_string(),
+            "the refusal must name the worker and the proof it lacks: {refusal:#}"
+        );
+        let after = worker_session_status(&mut daemon, &project, &worker_chain).await?;
+        for field in [
+            "state",
+            "bounded_outcome",
+            "terminal_reason",
+            "send_boundary",
+        ] {
+            anyhow::ensure!(
+                before[field] == after[field],
+                "a refused terminate changed `{field}`: {} -> {}",
+                before[field],
+                after[field]
+            );
+        }
+        Some((
+            before["worker_instance_id"].as_str().map(str::to_owned),
+            before["credential_profile_id"].as_str().map(str::to_owned),
+        ))
+    } else {
+        None
+    };
+    if let Some((Some(worker), Some(profile))) = terminate_refusal {
+        // The worker row stays fenced `dead` with its cleanup `unproved`, and
+        // the credential profile's lock stays with that worker.
+        daemon.kill_daemon().await?;
+        let store = open_daemon_state(&daemon.state_path)?;
+        let row = store
+            .worker_process(&worker)?
+            .context("the held session's worker row disappeared")?;
+        anyhow::ensure!(
+            format!("{:?}", row.state) == "Dead" && row.cleanup_state == "unproved",
+            "a refused terminate changed the worker row: {:?} {}",
+            row.state,
+            row.cleanup_state
+        );
+        let lock = store
+            .credential_profile(&profile)?
+            .context("the credential profile disappeared")?
+            .lock_owner;
+        anyhow::ensure!(
+            lock.as_deref() == Some(worker.as_str()),
+            "a refused terminate changed the credential lock: {lock:?}"
+        );
+    }
+    if common::process_scopes::required() && closed {
+        // The closed verdict under isolation is only sound if boot proved the
+        // first worker gone: its row says so.
+        let worker = first_worker.context("the session named no first worker before the kill")?;
+        daemon.kill_daemon().await?;
+        let store = open_daemon_state(&daemon.state_path)?;
+        let row = store
+            .worker_process(&worker)?
+            .context("the first worker's row disappeared")?;
+        anyhow::ensure!(
+            row.cleanup_state == "reaped",
+            "the session closed but boot did not prove the first worker reaped: {:?} {}",
+            row.state,
+            row.cleanup_state
+        );
+    }
     Ok(())
 }
 
@@ -1585,4 +1698,31 @@ async fn a_session_past_its_completed_turn_refuses_a_new_contacting_command() ->
         "the refused command wrote a contacting fact ({contacting_before} -> {contacting_after})"
     );
     Ok(())
+}
+
+/// The owner's status projection of one worker session.
+async fn worker_session_status(
+    daemon: &mut DaemonHarness,
+    project: &Path,
+    chain_root_id: &str,
+) -> Result<Value> {
+    let (_, body) = daemon
+        .post_execute(
+            "service:worker-executions/status",
+            project.to_str().context("project path is not UTF-8")?,
+            json!({ "chain_root_id": chain_root_id }),
+        )
+        .await?;
+    Ok(body["result"].clone())
+}
+
+/// The pid namespace of the enclosure the daemon harness started: the
+/// `pid_for_children` link of the `unshare` wrapper, which names the namespace
+/// its child (the enclosure's init) runs in. `None` when the wrapper's pid or
+/// its namespace link cannot be read from the test.
+fn enclosure_namespace(daemon: &DaemonHarness) -> Option<String> {
+    let pid = daemon.child.id()?;
+    std::fs::read_link(format!("/proc/{pid}/ns/pid_for_children"))
+        .ok()
+        .map(|link| link.to_string_lossy().into_owned())
 }

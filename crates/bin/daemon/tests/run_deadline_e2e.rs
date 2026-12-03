@@ -345,11 +345,13 @@ async fn continuations_share_one_deadline() {
     let mut chain;
     loop {
         chain = thread_ids_of_chain(&rig.h, &id).await;
-        let all_terminal =
-            !chain.is_empty() && chain.iter().all(|(_, s)| TERMINAL.contains(&s.as_str()));
-        if (all_terminal && launched.elapsed() > Duration::from_secs(5))
-            || launched.elapsed() > Duration::from_secs(120)
-        {
+        // `continued` is terminal for a thread but not for the chain: between a
+        // segment's handoff and its successor's creation every listed thread is
+        // terminal. The chain has ended only once a segment has ended any other
+        // way.
+        let ended = chain.iter().all(|(_, s)| TERMINAL.contains(&s.as_str()))
+            && chain.iter().any(|(_, s)| s != "continued");
+        if ended || launched.elapsed() > Duration::from_secs(120) {
             break;
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
