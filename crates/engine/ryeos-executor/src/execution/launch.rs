@@ -6357,6 +6357,11 @@ fn read_launch_secret_env(
         &params.state.secret_sources(),
         ryeos_app::vault::SecretRecipient {
             principal: params.acting_principal,
+            lineage: if params.parent_execution_context.is_none() {
+                ryeos_app::vault::RecipientLineage::RootExecution
+            } else {
+                ryeos_app::vault::RecipientLineage::Child
+            },
         },
         &secret_names,
         params.provenance.project_authority(),
@@ -6371,6 +6376,15 @@ fn read_launch_secret_env(
             BuildAndLaunchError::LaunchPreparation(Box::new(DispatchError::LaunchPolicyForbidden {
                 code: refusal.code().to_owned(),
                 message: refusal.to_string(),
+                binding: None,
+            }))
+        }
+        // A recipient that may not receive the node's own secrets is refused
+        // by its own code, never given an empty value.
+        error @ VaultReadError::PrincipalVaultUnavailable { .. } => {
+            BuildAndLaunchError::LaunchPreparation(Box::new(DispatchError::LaunchPolicyForbidden {
+                code: ryeos_app::vault::PRINCIPAL_VAULT_UNAVAILABLE.to_owned(),
+                message: error.to_string(),
                 binding: None,
             }))
         }
