@@ -65,6 +65,11 @@ pub enum StateFilesystem {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProofFacts<'a> {
     pub current_boot_id: &'a str,
+    /// The generation id of the daemon asking.
+    pub current_daemon_generation_id: &'a str,
+    /// The asking daemon's own pid namespace, or `None` when it cannot be
+    /// read.
+    pub current_pid_namespace: Option<&'a str>,
     pub state_filesystem: StateFilesystem,
     /// This daemon holds the exclusive state lock, taken in the current boot.
     pub state_lock_held_this_boot: bool,
@@ -140,6 +145,26 @@ pub fn evaluate(
             current_boot_id: facts.current_boot_id.to_owned(),
         };
     }
+    // The lock proof is about a PREVIOUS daemon. A worker of the generation
+    // that is asking has a live enclosure, and the lock this daemon holds
+    // says nothing about it.
+    if facts.current_daemon_generation_id.is_empty() {
+        return unavailable("this daemon's generation id is unknown");
+    }
+    if held.daemon_generation_id == facts.current_daemon_generation_id {
+        return unavailable("the worker belongs to this running daemon generation");
+    }
+    // A daemon inside the worker's own pid namespace shows that namespace's
+    // init never ended. The same-namespace pid check judges that worker.
+    match facts.current_pid_namespace {
+        None => return unavailable("this daemon's own pid namespace is unreadable"),
+        Some(own) if own == held.pid_namespace => {
+            return unavailable(
+                "this daemon runs in the worker's pid namespace, so that namespace's init never ended",
+            );
+        }
+        Some(_) => {}
+    }
     let Some(record) = record else {
         return unavailable(format!(
             "no enclosure record exists for daemon generation `{}`",
@@ -207,6 +232,8 @@ mod tests {
     const BOOT: &str = "058abad3-df01-4d79-8d1c-b0749cbbe471";
     const NAMESPACE: &str = "pid:[4026532281]";
     const GENERATION: &str = "daemon-2-T-d1c908c6";
+    const NEXT_GENERATION: &str = "daemon-3-T-7a1e0f42";
+    const NEXT_NAMESPACE: &str = "pid:[4026532999]";
     const TINI: &str = "11111111111111111111111111111111111111111111111111111111111111aa";
 
     fn trusted() -> Vec<TrustedInit> {
@@ -240,6 +267,8 @@ mod tests {
     fn facts<'a>(inits: &'a [TrustedInit]) -> ProofFacts<'a> {
         ProofFacts {
             current_boot_id: BOOT,
+            current_daemon_generation_id: NEXT_GENERATION,
+            current_pid_namespace: Some(NEXT_NAMESPACE),
             state_filesystem: StateFilesystem::Local,
             state_lock_held_this_boot: true,
             enclosure_cgroup_populated: None,
@@ -310,6 +339,30 @@ mod tests {
         let mut worker = held();
         worker.boot_id = "";
         assert!(reason(evaluate(&worker, Some(&record()), &facts(&inits))).contains("boot id"));
+    }
+
+    #[test]
+    fn a_worker_of_the_asking_generation_is_never_settled_by_the_lock() {
+        let inits = trusted();
+        let mut own = facts(&inits);
+        own.current_daemon_generation_id = GENERATION;
+        assert!(
+            reason(evaluate(&held(), Some(&record()), &own)).contains("running daemon generation")
+        );
+        own.current_daemon_generation_id = "";
+        assert!(
+            reason(evaluate(&held(), Some(&record()), &own)).contains("generation id is unknown")
+        );
+    }
+
+    #[test]
+    fn a_daemon_in_the_workers_own_namespace_or_an_unreadable_one_refuses() {
+        let inits = trusted();
+        let mut inside = facts(&inits);
+        inside.current_pid_namespace = Some(NAMESPACE);
+        assert!(reason(evaluate(&held(), Some(&record()), &inside)).contains("init never ended"));
+        inside.current_pid_namespace = None;
+        assert!(reason(evaluate(&held(), Some(&record()), &inside)).contains("unreadable"));
     }
 
     #[test]
