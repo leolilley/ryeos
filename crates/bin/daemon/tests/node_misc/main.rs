@@ -16,6 +16,7 @@ mod event_storage_policy_e2e;
 mod external_status_e2e;
 mod f4_reporter_revisions;
 mod fast_fixture_smoke;
+mod init_card_pty_e2e;
 mod item_revisions_e2e;
 mod large_object_quarantine_e2e;
 mod node_journal_e2e;
