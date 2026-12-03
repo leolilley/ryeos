@@ -366,6 +366,82 @@ class E2ESelection(unittest.TestCase):
         self.assertEqual(done.returncode, 1)
 
 
+class E2EFamilySelection(unittest.TestCase):
+    """Daemon tests that are modules of a family binary (tests/<family>/main.rs)."""
+
+    repo = E2ESelection.repo
+    select = E2ESelection.select
+
+    MAP = E2ESelection.MAP + (
+        '\n[tests.three_e2e]\ncovers = ["pkg-b"]\n\n'
+        '[tests.four_e2e]\ncovers = []\npaths = ["crates/k/src/lib.rs"]\n'
+    )
+    BASE_FILES = {
+        **E2ESelection.BASE_FILES,
+        "crates/bin/daemon/tests/fam/main.rs": "mod four_e2e;\nmod three_e2e;\n",
+        "crates/bin/daemon/tests/fam/three_e2e.rs": "// module\n",
+        "crates/bin/daemon/tests/fam/four_e2e.rs": "// module\n",
+        "crates/bin/daemon/tests/e2e-coverage.toml": MAP,
+    }
+
+    def binaries_and_filter(self, selected):
+        root, _ = self.repo({})
+        return classify_mod.e2e_binaries_and_filter(classify_mod.e2e_layout(Path(root)), selected)
+
+    def test_layout_reads_family_membership_from_main_rs(self):
+        root, _ = self.repo({})
+        self.assertEqual(classify_mod.e2e_layout(Path(root)),
+                         {"one_e2e": None, "two_e2e": None, "three_e2e": "fam", "four_e2e": "fam"})
+
+    def test_a_changed_module_selects_only_that_module(self):
+        self.assertEqual(self.select({"crates/bin/daemon/tests/fam/three_e2e.rs": "// changed\n"}), (["three_e2e"], []))
+
+    def test_a_covered_package_selects_the_module_through_the_map(self):
+        self.assertEqual(self.select({"crates/b/src/lib.rs": "pub fn f() { }\n"}), (["three_e2e"], []))
+
+    def test_a_changed_family_main_selects_the_whole_family(self):
+        self.assertEqual(self.select({"crates/bin/daemon/tests/fam/main.rs": "mod four_e2e;\nmod three_e2e;\n// x\n"}),
+                         (["four_e2e", "three_e2e"], []))
+
+    def test_a_helper_in_a_family_directory_selects_everything(self):
+        selected, _ = self.select({"crates/bin/daemon/tests/fam/helper.rs": "// helper\n"})
+        self.assertEqual(selected, ["four_e2e", "one_e2e", "three_e2e", "two_e2e"])
+
+    def test_binaries_and_filter_run_only_the_selected_modules(self):
+        self.assertEqual(self.binaries_and_filter(["three_e2e", "one_e2e"]),
+                         (["fam", "one_e2e"], "binary(one_e2e) | (binary(fam) & test(/^(three_e2e)::/))"))
+        self.assertEqual(self.binaries_and_filter(["four_e2e", "three_e2e"]),
+                         (["fam"], "(binary(fam) & test(/^(four_e2e|three_e2e)::/))"))
+
+    def test_narrow_rule_runs_the_family_binary_for_a_changed_module(self):
+        root, paths = self.repo({"crates/bin/daemon/tests/fam/three_e2e.rs": "// changed\n"})
+        found = classify_mod.touched_packages(root, "origin/next", paths, "narrow")
+        args = next(e["args"] for e in found if e["package"] == "ryeosd")
+        self.assertEqual(args[:2], ["--test", "fam"])
+
+    def test_lint(self):
+        root, _ = self.repo({})
+        self.assertEqual(classify_mod.check_e2e_coverage(root)[0], [])
+
+    def test_a_module_file_missing_from_its_family_is_refused(self):
+        root, _ = self.repo({"crates/bin/daemon/tests/fam/main.rs": "mod four_e2e;\n"})
+        faults = "\n".join(classify_mod.check_e2e_coverage(root)[0])
+        self.assertIn("tests/fam/three_e2e.rs is not declared `mod three_e2e;`", faults)
+        self.assertIn("[tests.three_e2e] names no test file", faults)
+
+    def test_a_path_helper_in_main_rs_is_not_a_test_module(self):
+        main = '// helpers\nuse ryeosd::test_support as common;\n#[path = "../common/mod.rs"]\nmod rig;\n\nmod four_e2e;\nmod three_e2e;\n'
+        root, _ = self.repo({"crates/bin/daemon/tests/fam/main.rs": main})
+        self.assertEqual(classify_mod.e2e_layout(Path(root)),
+                         {"one_e2e": None, "two_e2e": None, "three_e2e": "fam", "four_e2e": "fam"})
+        self.assertEqual(classify_mod.check_e2e_coverage(root)[0], [])
+
+    def test_a_declared_module_without_its_file_is_refused(self):
+        root, _ = self.repo({}, removed=("crates/bin/daemon/tests/fam/four_e2e.rs",))
+        self.assertIn("declares `mod four_e2e;` but tests/fam/four_e2e.rs does not exist",
+                      "\n".join(classify_mod.check_e2e_coverage(root)[0]))
+
+
 class WorkflowWiring(unittest.TestCase):
     """The jobs that only a full CI runs read the classifier's suite outputs."""
 
@@ -400,7 +476,9 @@ class WorkflowWiring(unittest.TestCase):
         text = (TOP / ".github/workflows/ci.yml").read_text()
         self.assertIn("process_scope: ${{ steps.classify.outputs.process_scope || 'ERROR' }}", text)
         self.assertIn("crash: ${{ steps.classify.outputs.crash || 'ERROR' }}", text)
-        self.assertIn("e2e_shards|process_scope_suites|process_scope|crash)=", text)
+        self.assertIn("e2e_shards|e2e_binaries|e2e_filter|process_scope_suites|process_scope|crash)=", text)
+        self.assertIn("e2e_binaries: ${{ steps.classify.outputs.e2e_binaries || 'ERROR' }}", text)
+        self.assertIn("e2e_filter: ${{ steps.classify.outputs.e2e_filter || 'ERROR' }}", text)
 
 
 class AuthoritySelection(unittest.TestCase):
@@ -1668,6 +1746,20 @@ class NodeHelpers(unittest.TestCase):
         result = subprocess.run(["bash", str(self.SCRIPT)], capture_output=True, text=True, timeout=120)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("test-rm-node-table: ok", result.stdout)
+
+
+class MockModelProvider(unittest.TestCase):
+    """The mock model provider helper's offline test runs here, so CI runs it:
+    its bundle and state file in --bundle-only mode, and its refusals of a
+    node that is not a throwaway, an unknown track, port 8000 and a bad id.
+    It needs no node and starts no process."""
+
+    SCRIPT = TOP / ".ryeos/tools/ryeos/development/dev-host/lib/test-mock-model-provider.sh"
+
+    def test_mock_model_provider_offline_checks_pass(self) -> None:
+        result = subprocess.run(["bash", str(self.SCRIPT)], capture_output=True, text=True, timeout=120)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("test-mock-model-provider: ok", result.stdout)
 
 
 class ProductionSpawns(unittest.TestCase):

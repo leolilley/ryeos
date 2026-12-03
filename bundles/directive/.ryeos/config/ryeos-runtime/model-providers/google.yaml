@@ -1,4 +1,4 @@
-# ryeos:signed:2026-10-31T02:06:51Z:e69bfffd77344b72f6df61f0bfb9ba05709fdf8e97242339354580391e776a53:OKgbHVU335X9B+ZJQbp/vDMthKRvIQZtYrGno5m507e9ZBVQWJEha/eEmXvG78XgyZkBU93O3JKoklva3pbBCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-30T22:15:15Z:d1157360883991acdd5e8adcf255b11a2f12513ba6442e1a15614a758671a12a:tPcj2xKYoCrdj+mWGSoL4jE2Ju9l8AK6JSgcmoKYURghS7rabrumDPL8K9TB+dBvshC9M5iEaP8QRQSYr8RVAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "ryeos-runtime/model-providers"
 # Google Generative Language API, native streaming endpoint, for hosted Gemma 4.
 # The request body carries no thinkingConfig: Google rejects thinking settings
@@ -53,6 +53,9 @@ schemas:
       description: "{description}"
       parameters: "{schema}"
     list_wrap: functionDeclarations
+  tool_choice:
+    any: {toolConfig: {functionCallingConfig: {mode: ANY}}}
+    named: {toolConfig: {functionCallingConfig: {mode: ANY, allowedFunctionNames: ["{name}"]}}}
   streaming:
     mode: complete_chunks
     metadata:
