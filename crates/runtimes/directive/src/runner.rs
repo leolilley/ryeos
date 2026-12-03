@@ -939,6 +939,12 @@ pub struct Runner {
     /// The directive's signed delegation list; `None` means no delegation
     /// tools.
     delegates: Option<ryeos_directive_definition::DelegateSpec>,
+    /// The tool calls the directive's signed header requires of a turn.
+    tool_requirement: ryeos_directive_definition::ToolRequirement,
+    /// True from a finish-check rejection until the next conversation turn
+    /// (not a compaction summary) is recorded. Rebuilt from the record on
+    /// resume.
+    tool_required_after_rejection: bool,
     /// Handles of delegates this run started whose notice is not yet in the
     /// conversation, in the order they were started. Rebuilt from the record
     /// on resume.
@@ -2048,6 +2054,7 @@ pub struct RunnerConfig {
     pub return_nudge: ReturnNudge,
     pub plan: Option<ryeos_directive_definition::PlanSpec>,
     pub delegates: Option<ryeos_directive_definition::DelegateSpec>,
+    pub tool_requirement: ryeos_directive_definition::ToolRequirement,
     pub continuation: ContinuationConfig,
     pub sampling: Option<SamplingConfig>,
     pub reasoning: Option<ReasoningConfig>,
@@ -2078,6 +2085,7 @@ impl Runner {
             return_nudge,
             plan,
             delegates,
+            tool_requirement,
             continuation,
             sampling,
             reasoning,
@@ -2142,6 +2150,8 @@ impl Runner {
             return_nudge,
             plan,
             delegates,
+            tool_requirement,
+            tool_required_after_rejection: false,
             delegates_outstanding: Vec::new(),
             delegate_notices_given: 0,
             delegates_polled_turn: None,
@@ -2260,6 +2270,7 @@ impl Runner {
         let trailing_malformed_replies = resume.trailing_malformed_replies;
         let trailing_empty_replies = resume.trailing_empty_replies;
         let finish_check_rejections = resume.finish_check_rejections;
+        let tool_required_after_rejection = resume.tool_required_after_rejection;
         let notices_given = resume.notices_given;
         let delegates_outstanding = resume.delegates_outstanding.clone();
         let delegate_notices_given = resume.delegate_notices_given;
@@ -2391,6 +2402,7 @@ impl Runner {
         runner.consecutive_malformed_replies = trailing_malformed_replies;
         runner.consecutive_empty_replies = trailing_empty_replies;
         runner.finish_check_rejections = finish_check_rejections;
+        runner.tool_required_after_rejection = tool_required_after_rejection;
         runner.notices_given = notices_given;
         runner.delegates_outstanding = delegates_outstanding;
         runner.delegate_notices_given = delegate_notices_given;
@@ -2682,6 +2694,7 @@ impl Runner {
         }
         self.messages.push(ProviderMessage::user(text));
         self.finish_check_rejections = attempt;
+        self.tool_required_after_rejection = true;
         Some(State::CheckingLimits)
     }
 
@@ -3633,6 +3646,15 @@ impl Runner {
                             self.delegates.as_ref(),
                         )
                     };
+                    // The call the signed header requires of this turn. A
+                    // turn that offers no tools (a compaction summary, or a
+                    // run whose tool calls are used up) can require none.
+                    let required_tool_call = if visible_tools_owned.is_empty() {
+                        None
+                    } else {
+                        self.tool_requirement
+                            .required_call(self.tool_required_after_rejection)
+                    };
                     if let Some(active_turn) = self.resume_active_provider_turn.take() {
                         turn = active_turn;
                     } else {
@@ -3752,6 +3774,7 @@ impl Runner {
                             attempt: attempt_number,
                             sampling: self.sampling.as_ref(),
                             reasoning: self.reasoning.as_ref(),
+                            required_tool_call: required_tool_call.as_ref(),
                             provider_request_body_bytes_limit: self
                                 .harness
                                 .provider_request_body_bytes_limit(),
@@ -4714,6 +4737,9 @@ impl Runner {
                                 };
                                 continue;
                             }
+                            if self.summary_job.is_none() {
+                                self.tool_required_after_rejection = false;
+                            }
                             if self.summary_job.is_some() {
                                 block_at_directive_recovery_test_cut(
                                     &self.callback,
@@ -5156,6 +5182,10 @@ impl Runner {
                                     }
                                 }
                                 detail
+                            } else if let Some(unavailable) = e.downcast_ref::<
+                                crate::provider_adapter::RequiredToolUnavailable,
+                            >() {
+                                required_tool_unavailable_detail(unavailable)
                             } else if let Some(rejection) = &rejection {
                                 format!("{}: {e:#}", rejection.code)
                             } else {
@@ -8504,6 +8534,17 @@ pub(crate) async fn refuse_launch(
     })
 }
 
+/// The failure detail of a turn whose required named tool is not offered: its
+/// stable code first, so it is the run's terminal failure code.
+fn required_tool_unavailable_detail(
+    unavailable: &crate::provider_adapter::RequiredToolUnavailable,
+) -> String {
+    format!(
+        "{}: {unavailable}",
+        crate::provider_adapter::RequiredToolUnavailable::CODE
+    )
+}
+
 fn runtime_failure_payload(
     error: &str,
     thread_id: &str,
@@ -9368,6 +9409,7 @@ mod tests {
             return_nudge: ReturnNudge::default(),
             plan: None,
             delegates: None,
+            tool_requirement: Default::default(),
             sampling: None,
             reasoning: None,
         });
@@ -9455,6 +9497,7 @@ mod tests {
             return_nudge: ReturnNudge::default(),
             plan: None,
             delegates: None,
+            tool_requirement: Default::default(),
             sampling: None,
             reasoning: None,
         });
@@ -9518,6 +9561,7 @@ mod tests {
             return_nudge: ReturnNudge::default(),
             plan: None,
             delegates: None,
+            tool_requirement: Default::default(),
             sampling: None,
             reasoning: None,
         });
@@ -9585,6 +9629,7 @@ mod tests {
             return_nudge: ReturnNudge::default(),
             plan: None,
             delegates: None,
+            tool_requirement: Default::default(),
             sampling: None,
             reasoning: None,
         });
@@ -9658,6 +9703,7 @@ mod tests {
             return_nudge: ReturnNudge::default(),
             plan: None,
             delegates: None,
+            tool_requirement: Default::default(),
             sampling: None,
             reasoning: None,
         });
@@ -9839,6 +9885,7 @@ mod tests {
             return_nudge: ReturnNudge::default(),
             plan: None,
             delegates: None,
+            tool_requirement: Default::default(),
             sampling: Some(SamplingConfig {
                 temperature: Some(0.3),
                 seed: Some(42),
@@ -9921,6 +9968,7 @@ mod tests {
             return_nudge: ReturnNudge::default(),
             plan: None,
             delegates: None,
+            tool_requirement: Default::default(),
             sampling: None,
             reasoning: None,
         });
@@ -10000,6 +10048,7 @@ mod tests {
             return_nudge: ReturnNudge::default(),
             plan: None,
             delegates: None,
+            tool_requirement: Default::default(),
             sampling: None,
             reasoning: None,
         });
@@ -10063,6 +10112,7 @@ mod tests {
             return_nudge: ReturnNudge::default(),
             plan: None,
             delegates: None,
+            tool_requirement: Default::default(),
             sampling: None,
             reasoning: None,
         });
@@ -10141,6 +10191,18 @@ mod tests {
             detail: "context length".to_string(),
         });
         assert_eq!(request_rejection(&provider, &timeout), None);
+    }
+
+    #[test]
+    fn an_unavailable_required_tool_is_the_failure_code() {
+        let unavailable = crate::provider_adapter::RequiredToolUnavailable {
+            name: "absent".to_string(),
+        };
+        let detail = required_tool_unavailable_detail(&unavailable);
+        let failure: ryeos_runtime::RuntimeFailure =
+            serde_json::from_value(runtime_failure_payload(&detail, "T-child", 2, None)).unwrap();
+        assert_eq!(failure.code, "tool_choice_tool_unavailable");
+        assert!(failure.summary.contains("`absent`"), "{}", failure.summary);
     }
 
     #[test]
@@ -11305,6 +11367,7 @@ mod tests {
             return_nudge: ReturnNudge::default(),
             plan: None,
             delegates: None,
+            tool_requirement: Default::default(),
             sampling: None,
             reasoning: None,
         })
