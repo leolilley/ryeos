@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-02T02:33:13Z:5d6c47d40c0053052bf6967405d3fef8b0cc8c161039752f21fdde110b33693c:rfH8sCMjqCN4Buf5Vnk0/9UZ2BgrgoH6Sw2n+1nSPGQreXhecc0QNMcbo2o9ILmtZFR7OPhZ25UoXN1/DzzzCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-02T13:57:44Z:106c7adf39455cc56dc0c31d9c62bf98e54f08405bdab902737a9aec5c1f4eaf:Ux/cvNBXR35QcGDOmyKKxz1Z9bKYiuBV3xukmw8IA+o3d64qazx+HO+Coil4vLn4W+vq2edsH3HE14sV9btUCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - bundle-release
@@ -138,6 +138,7 @@ policies:
         - ryeos.execute.config.bundle-release/substrate-build-products
         - ryeos.execute.service.bundle-release/authority-calibrate
         - ryeos.execute.service.bundle-release/authority-measure
+        - ryeos.execute.service.bundle-release/bootstrap
         - ryeos.execute.service.bundle-release/catalog-remote-publish
         - ryeos.execute.service.bundle-release/catalog-request-publication
         - ryeos.execute.service.bundle-release/core-seed-build

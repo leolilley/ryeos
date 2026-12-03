@@ -531,6 +531,9 @@ pub struct IsolationInspection {
     /// Populated only after the retained provider's actual placement/barrier/
     /// termination probe succeeded, never from a list of implemented features.
     pub process_scope_capabilities: BTreeSet<lillux::ProcessScopeCapability>,
+    /// Whether that same probe installed and read back scope-wide limits on
+    /// its own scope. Never inferred from the lifecycle guarantees above.
+    pub process_scope_resource_limits: lillux::ScopeLimitsQualification,
     pub process_scope_readiness: ProcessScopeReadiness,
     pub filesystem: IsolationFilesystemPolicy,
     pub network: IsolationNetworkPolicy,

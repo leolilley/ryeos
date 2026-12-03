@@ -191,6 +191,15 @@ request!(SubmitRequest {
     catalog_namespace: String,
     channel: String,
 });
+request!(BootstrapRequest {
+    project_path: String,
+    catalog_remote: String,
+    source_snapshot_hash: String,
+    target: Value,
+    catalog_namespace: String,
+    channel: String,
+    set_name: String,
+});
 request!(StatusRequest {
     operation_id: String,
     include_events: Option<bool>,
@@ -230,6 +239,7 @@ pub enum BundleReleaseOperation {
     GenesisSetCompose(GenesisSetComposeRequest),
     CatalogRequestPublication(CatalogRequestPublicationRequest),
     Submit(SubmitRequest),
+    Bootstrap(BootstrapRequest),
     Status(StatusRequest),
     ExportRecovery(ExportRecoveryRequest),
     RestoreGenesis(RestoreGenesisRequest),
@@ -256,6 +266,7 @@ impl BundleReleaseOperation {
             Self::GenesisSetCompose(_) => "genesis_set_compose",
             Self::CatalogRequestPublication(_) => "catalog_request_publication",
             Self::Submit(_) => "submit",
+            Self::Bootstrap(_) => "bootstrap",
             Self::Status(_) => "status",
             Self::ExportRecovery(_) => "export_recovery",
             Self::RestoreGenesis(_) => "restore_genesis",
@@ -427,6 +438,15 @@ impl BundleReleaseOperation {
                 token(&r.catalog_namespace, 256)?;
                 token(&r.channel, 128)?;
             }
+            Self::Bootstrap(r) => {
+                canonical_absolute_path(&r.project_path)?;
+                name(&r.catalog_remote)?;
+                hash(&r.source_snapshot_hash)?;
+                bounded_value(&r.target)?;
+                token(&r.catalog_namespace, 256)?;
+                token(&r.channel, 128)?;
+                token(&r.set_name, 128)?;
+            }
             Self::Status(r) => {
                 token(&r.operation_id, 256)?;
                 anyhow::ensure!(
@@ -475,6 +495,7 @@ fn operation_value(operation: &BundleReleaseOperation) -> anyhow::Result<Value> 
         BundleReleaseOperation::GenesisSetCompose(v) => serde_json::to_value(v)?,
         BundleReleaseOperation::CatalogRequestPublication(v) => serde_json::to_value(v)?,
         BundleReleaseOperation::Submit(v) => serde_json::to_value(v)?,
+        BundleReleaseOperation::Bootstrap(v) => serde_json::to_value(v)?,
         BundleReleaseOperation::Status(v) => serde_json::to_value(v)?,
         BundleReleaseOperation::ExportRecovery(v) => serde_json::to_value(v)?,
         BundleReleaseOperation::RestoreGenesis(v) => serde_json::to_value(v)?,
@@ -621,6 +642,7 @@ fn step_output_fields(
         | BundleReleaseOperation::GenerationCapture(_)
         | BundleReleaseOperation::GenerationQualify(_)
         | BundleReleaseOperation::Submit(_)
+        | BundleReleaseOperation::Bootstrap(_)
         | BundleReleaseOperation::Status(_)
         | BundleReleaseOperation::ExportRecovery(_)
         | BundleReleaseOperation::RestoreGenesis(_) => &[],
@@ -1928,6 +1950,10 @@ impl BundleReleaseAuthorityRouter {
                 "submit",
                 "per-call authenticated release Graph dispatch endpoint",
             ),
+            BundleReleaseOperation::Bootstrap(_) => Self::unavailable(
+                "bootstrap",
+                "per-call authenticated release Graph dispatch endpoint",
+            ),
             BundleReleaseOperation::ExportRecovery(request) => match &self.recovery {
                 Some(authority) => authority.export(request),
                 None => Self::unavailable("export_recovery", "catalog recovery"),
@@ -2019,6 +2045,7 @@ impl PersistentBundleReleaseAdapter {
                 Some(r.catalog_namespace.as_str())
             }
             BundleReleaseOperation::Submit(r) => Some(r.catalog_namespace.as_str()),
+            BundleReleaseOperation::Bootstrap(r) => Some(r.catalog_namespace.as_str()),
             BundleReleaseOperation::ExportRecovery(r) => Some(r.catalog_namespace.as_str()),
             BundleReleaseOperation::RestoreGenesis(r) => Some(r.catalog_namespace.as_str()),
             _ => None,
@@ -2093,12 +2120,23 @@ impl BundleReleaseAuthorityAdapter for PersistentBundleReleaseAdapter {
     ) -> anyhow::Result<String> {
         operation.validate()?;
         self.check_policy(operation)?;
-        anyhow::ensure!(
-            matches!(operation, BundleReleaseOperation::Submit(_)),
-            "only release Graph submission is externally dispatched"
-        );
-        self.records
-            .begin_run(operation.name(), root_thread_id, invoking_chain_root)
+        let (catalog_remote, catalog_namespace) = match operation {
+            BundleReleaseOperation::Submit(r) => (&r.catalog_remote, &r.catalog_namespace),
+            BundleReleaseOperation::Bootstrap(r) => (&r.catalog_remote, &r.catalog_namespace),
+            _ => anyhow::bail!("only release Graph launches are externally dispatched"),
+        };
+        let request_digest =
+            lillux::sha256_hex(lillux::canonical_json(&operation_value(operation)?)?.as_bytes());
+        self.records.begin_catalog_run(
+            operation.name(),
+            super::release_records::ReleaseCatalog {
+                catalog_remote: catalog_remote.clone(),
+                catalog_namespace: catalog_namespace.clone(),
+            },
+            request_digest,
+            root_thread_id,
+            invoking_chain_root,
+        )
     }
 
     fn close_external(
@@ -2157,6 +2195,43 @@ impl BundleReleaseAuthorities {
 mod bootstrap_tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn the_bootstrap_request_matches_the_bootstrap_graph_input_schema() {
+        let graph: Value = serde_yaml::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../bundles/bundle-release/.ryeos/graphs/ryeos/bundle-release/bootstrap.yaml"
+        )))
+        .unwrap();
+        let schema = &graph["config"]["config_schema"];
+        assert_eq!(schema["additionalProperties"], json!(false));
+        let keys = |value: &Value| -> std::collections::BTreeSet<String> {
+            value
+                .as_object()
+                .expect("an object")
+                .keys()
+                .cloned()
+                .collect()
+        };
+        let required = schema["required"]
+            .as_array()
+            .expect("required list")
+            .iter()
+            .map(|name| name.as_str().expect("a field name").to_owned())
+            .collect::<std::collections::BTreeSet<_>>();
+        let request = serde_json::to_value(BootstrapRequest {
+            project_path: "/p".to_owned(),
+            catalog_remote: "r".to_owned(),
+            source_snapshot_hash: "a".repeat(64),
+            target: json!({}),
+            catalog_namespace: "official".to_owned(),
+            channel: "stable".to_owned(),
+            set_name: "first".to_owned(),
+        })
+        .unwrap();
+        assert_eq!(keys(&request), required);
+        assert_eq!(keys(&schema["properties"]), required);
+    }
 
     struct MissingObjects;
     impl super::super::PublicationObjectReader for MissingObjects {
