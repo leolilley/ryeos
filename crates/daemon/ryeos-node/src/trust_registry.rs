@@ -1392,7 +1392,7 @@ composed_value_contract:
     }
 
     /// Pin `publisher` as an active publisher under request `request`.
-    fn pin_publisher(root: &Path, l: &StateLock, node: &SigningKey, publisher: &SigningKey) {
+    fn pin_publisher_key(root: &Path, l: &StateLock, node: &SigningKey, publisher: &SigningKey) {
         apply_change(
             root,
             l,
@@ -1423,7 +1423,7 @@ composed_value_contract:
         let l = lock(root.path());
         let publisher = SigningKey::from_bytes(&[31; 32]);
         let fp = ryeos_engine::trust::compute_fingerprint(&publisher.verifying_key());
-        pin_publisher(root.path(), &l, &node, &publisher);
+        pin_publisher_key(root.path(), &l, &node, &publisher);
         let bundle = bundle_tree(root.path(), "held", &publisher);
         register(root.path(), &node, "held", &bundle);
 
@@ -1472,7 +1472,7 @@ composed_value_contract:
         let l = lock(root.path());
         let publisher = SigningKey::from_bytes(&[32; 32]);
         let fp = ryeos_engine::trust::compute_fingerprint(&publisher.verifying_key());
-        pin_publisher(root.path(), &l, &node, &publisher);
+        pin_publisher_key(root.path(), &l, &node, &publisher);
         let registered = bundle_tree(root.path(), "registered", &publisher);
         register(root.path(), &node, "registered", &registered);
         // A tree beside it with the same key's signatures, never registered,
@@ -1516,7 +1516,7 @@ composed_value_contract:
         let old = SigningKey::from_bytes(&[33; 32]);
         let new = SigningKey::from_bytes(&[34; 32]);
         let old_fp = ryeos_engine::trust::compute_fingerprint(&old.verifying_key());
-        pin_publisher(root.path(), &l, &node, &old);
+        pin_publisher_key(root.path(), &l, &node, &old);
         let bundle = bundle_tree(root.path(), "held", &old);
         register(root.path(), &node, "held", &bundle);
         let statement =
@@ -1555,7 +1555,7 @@ composed_value_contract:
         let l = lock(root.path());
         let publisher = SigningKey::from_bytes(&[35; 32]);
         let fp = ryeos_engine::trust::compute_fingerprint(&publisher.verifying_key());
-        pin_publisher(root.path(), &l, &node, &publisher);
+        pin_publisher_key(root.path(), &l, &node, &publisher);
         let bundle = bundle_tree(root.path(), "held", &publisher);
         register(root.path(), &node, "held", &bundle);
         apply_change(
