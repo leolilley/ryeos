@@ -75,19 +75,6 @@ pub fn node_public_identity_path(app_root: &Path) -> PathBuf {
         .join("public-identity.json")
 }
 
-// ── Known public keys ───────────────────────────────────────────────
-
-/// Fingerprints of keys whose private half is published (the repository's
-/// development publisher key). Anything one of them signs could have been
-/// signed by anyone, so a succession from one is refused and reported.
-pub const KNOWN_PUBLIC_KEYS: &[&str] =
-    &["741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea"];
-
-/// Whether `fingerprint` names a key whose private half is published.
-pub fn is_known_public_key(fingerprint: &str) -> bool {
-    KNOWN_PUBLIC_KEYS.contains(&fingerprint)
-}
-
 // ── Typed refusals ──────────────────────────────────────────────────
 
 /// Every registry refusal carries a stable `code()`, names what was seen and
@@ -656,7 +643,7 @@ impl SignerRecord {
     /// anyone, so both are bound to what the node held when they retired.
     /// Other roles keep verifying what they signed.
     pub fn retirement_binds_holdings(&self) -> bool {
-        self.role == SignerRole::Publisher || is_known_public_key(&self.fingerprint)
+        self.role == SignerRole::Publisher || super::is_known_public(&self.fingerprint)
     }
 
     /// Build a record for a key. `event` is filled by the writer once the

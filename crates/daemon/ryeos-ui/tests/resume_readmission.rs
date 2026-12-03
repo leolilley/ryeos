@@ -180,7 +180,9 @@ fn an_expired_operator_link_ends_the_operator_naming_an_unregistered_directory()
         operator.signing_key(),
         &linked,
         &owner,
-        1,
+        // Long enough that the first readmission is never judged after the
+        // link's whole-second expiry on a loaded runner.
+        5,
     )
     .unwrap();
     engine.trust_store = engine.trust_store.clone().with_key_links(vec![link]);
@@ -189,7 +191,7 @@ fn an_expired_operator_link_ends_the_operator_naming_an_unregistered_directory()
     readmit_live_project(&state, &requested_by(&linked_key), unregistered.path())
         .expect("a key with a live operator link names any directory the node allows");
 
-    std::thread::sleep(std::time::Duration::from_millis(2_500));
+    std::thread::sleep(std::time::Duration::from_millis(6_500));
     let text = refused(&state, &linked_key, unregistered.path());
     assert!(text.starts_with(RESUME_PROJECT_NOT_ADMITTED), "{text}");
 }

@@ -1453,6 +1453,14 @@ pub(super) fn handle_provider_attempt_local_stream_start(
     if request.thread_id != cap.thread_id {
         anyhow::bail!("local stream start thread does not match callback capability");
     }
+    // A member's local worker stream passes the membership launch gate,
+    // judged on the key the starting job acts for.
+    ryeos_app::membership_judgement::admit_member_callback_start(
+        state,
+        &cap.thread_id,
+        &cap.effective_caps,
+    )
+    .map_err(|error| anyhow!("{error}"))?;
     let attempt = require_exact_local_attempt(
         state,
         &request.thread_id,
