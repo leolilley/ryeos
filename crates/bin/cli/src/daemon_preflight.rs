@@ -30,7 +30,7 @@ pub async fn lifecycle_preflight(app_root: &Path) -> Result<(), CliError> {
                 return Err(CliError::NodeState {
                     state: NodeUnready::NotInitialized,
                     detail: format!(
-                        "RyeOS is not initialized. Run: ryeos init\nDetail: {}",
+                        "ryeos is not initialized. Run: ryeos init\nDetail: {}",
                         diagnostics.message
                     ),
                 });
@@ -38,14 +38,14 @@ pub async fn lifecycle_preflight(app_root: &Path) -> Result<(), CliError> {
             ryeos_node::LifecycleStatus::Stopped { .. } => {
                 return Err(CliError::NodeState {
                     state: NodeUnready::NotRunning,
-                    detail: "RyeOS is initialized but not running. Run: ryeos start".into(),
+                    detail: "ryeos is initialized but not running. Run: ryeos start".into(),
                 });
             }
             ryeos_node::LifecycleStatus::Stale { diagnostics, .. } => {
                 return Err(CliError::NodeState {
                     state: NodeUnready::NotRunning,
                     detail: format!(
-                        "RyeOS daemon metadata is stale: {}\nRun: ryeos start",
+                        "ryeos daemon metadata is stale: {}\nRun: ryeos start",
                         diagnostics.message
                     ),
                 });
@@ -60,7 +60,7 @@ pub async fn lifecycle_preflight(app_root: &Path) -> Result<(), CliError> {
                 return Err(CliError::NodeState {
                     state: NodeUnready::Starting,
                     detail: format!(
-                        "RyeOS daemon (pid {pid}) is starting: {} ({}ms elapsed) — \
+                        "ryeos daemon (pid {pid}) is starting: {} ({}ms elapsed) — \
                          wait for `ryeos node status` to report running, then retry",
                         startup.phase.as_str(),
                         startup.elapsed_ms,
@@ -71,7 +71,7 @@ pub async fn lifecycle_preflight(app_root: &Path) -> Result<(), CliError> {
                 return Err(CliError::NodeState {
                     state: NodeUnready::NotRunning,
                     detail: format!(
-                        "RyeOS daemon startup failed{} during {}: {}",
+                        "ryeos daemon startup failed{} during {}: {}",
                         metadata
                             .pid
                             .map(|pid| format!(" (pid {pid})"))
@@ -95,7 +95,7 @@ pub async fn lifecycle_preflight(app_root: &Path) -> Result<(), CliError> {
     Err(CliError::NodeState {
         state: NodeUnready::Unresponsive,
         detail: format!(
-            "RyeOS daemon control is live but unusable ({busy_message}); retry shortly \
+            "ryeos daemon control is live but unusable ({busy_message}); retry shortly \
              if it is busy, otherwise inspect or stop the existing daemon — never start \
              a replacement against the same state"
         ),
