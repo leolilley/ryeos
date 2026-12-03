@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-25T18:56:52Z:4843bec3a89526ef4a240a91446b30906c59980586036f3b3831710bdd97a21e:BYuzfex8hT5+FPsUT22Xqv4hI51iUWYOxiN+86xjEGI4L9kklC8wz0D/gXBKaJc2Hl/9W94dEUFpjRxHToCkCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-02T05:15:11Z:a0b1c034cf349f6d238bdd3da8090854e0edb13185ba74d4c3fc1f0a57c71755:1RN9fNWBG8jNgRJpN0hxuRBQn91Tyx++685YJEeBUiLVtK+Ihsl3EE1uRHKva2eUXwhc1WHYpRDvOF/OEcRoAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: ryeos/ui
 version: "1.0.0"
 description: The sentence and tone the node moment shows for each fact the node capability service reports.
@@ -84,8 +84,8 @@ guarantees:
     detail: Each job gets its own view of the machine.
     tone: none
   limits:scope:
-    label: Its own limits
-    detail: Each job has its own memory and process limits.
+    label: Limits per job
+    detail: Jobs can be given their own memory and process limits.
     tone: none
   accounting:
     label: Use is measured

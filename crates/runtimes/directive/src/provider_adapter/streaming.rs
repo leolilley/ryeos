@@ -1388,6 +1388,9 @@ pub struct StreamingCallInput<'a> {
     pub attempt: u32,
     pub sampling: Option<&'a SamplingConfig>,
     pub reasoning: Option<&'a ReasoningConfig>,
+    /// The tool call the directive requires of this turn, written into the
+    /// body through the provider's signed `schemas.tool_choice`.
+    pub required_tool_call: Option<&'a ryeos_directive_definition::RequiredToolCall>,
     /// Effective signed per-attempt request-body ceiling. `0` is unlimited.
     pub provider_request_body_bytes_limit: u64,
     /// Optional cancellation flag (SIGTERM). When set mid-stream, the loop
@@ -3288,6 +3291,70 @@ pub fn build_request_body(
     Ok(body)
 }
 
+/// Write the tool call a turn must make into its request body, through the
+/// fragment the provider's signed `schemas.tool_choice` declares for that
+/// form. Admission refuses a directive whose provider declares no fragment
+/// for a form it asks for, so a missing one here is an internal defect. A
+/// named tool the turn does not offer is refused, typed; nothing falls back
+/// to asking for the call in prose.
+/// A directive requires a call of one named tool and the turn does not offer
+/// it. The run ends with [`RequiredToolUnavailable::CODE`] as its failure code.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RequiredToolUnavailable {
+    pub name: String,
+}
+
+impl RequiredToolUnavailable {
+    pub const CODE: &'static str = "tool_choice_tool_unavailable";
+}
+
+impl std::fmt::Display for RequiredToolUnavailable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "the directive requires a call of `{}` and this turn does not offer that tool",
+            self.name
+        )
+    }
+}
+
+impl std::error::Error for RequiredToolUnavailable {}
+
+pub(crate) fn apply_required_tool_call(
+    body: &mut Value,
+    provider: &ProviderConfig,
+    tools: &[ToolSchema],
+    required: Option<&ryeos_directive_definition::RequiredToolCall>,
+) -> Result<()> {
+    use ryeos_directive_definition::RequiredToolCall;
+    use ryeos_runtime::template::{apply_template, deep_merge};
+
+    let Some(required) = required else {
+        return Ok(());
+    };
+    let form = required.form();
+    let fragment = provider
+        .schemas
+        .as_ref()
+        .and_then(|schemas| schemas.tool_choice.as_ref())
+        .and_then(|schema| schema.fragment(form))
+        .ok_or_else(|| {
+            anyhow!(
+                "tool_choice_unsupported: the provider declares no schemas.tool_choice.{} for a required tool call",
+                form.as_str()
+            )
+        })?;
+    let mut ctx: HashMap<String, Value> = HashMap::new();
+    if let RequiredToolCall::Named(name) = required {
+        if !tools.iter().any(|tool| tool.name == *name) {
+            return Err(RequiredToolUnavailable { name: name.clone() }.into());
+        }
+        ctx.insert("name".to_string(), Value::String(name.clone()));
+    }
+    deep_merge(body, &apply_template(fragment, &ctx));
+    Ok(())
+}
+
 pub(crate) fn apply_declared_output_limit(
     body: &mut Value,
     config: Option<&OutputLimitConfig>,
@@ -4734,6 +4801,7 @@ data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
                 accounting: None,
                 messages: None,
                 tools: None,
+                tool_choice: None,
                 streaming: None,
                 output_limit: Some(OutputLimitConfig {
                     path: "max_tokens".into(),
@@ -4958,6 +5026,7 @@ data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
             schemas: Some(SchemasConfig {
                 accounting: None,
                 output_limit: None,
+                tool_choice: None,
                 messages: Some(MessageSchemas {
                     role_map: None,
                     content_key: None,
@@ -5828,6 +5897,7 @@ data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
             attempt: 1,
             sampling: None,
             reasoning: None,
+            required_tool_call: None,
             provider_request_body_bytes_limit: 0,
             cancel_flag: None,
             interrupt_flag: None,
@@ -6100,6 +6170,7 @@ data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
             attempt: 1,
             sampling: None,
             reasoning: None,
+            required_tool_call: None,
             provider_request_body_bytes_limit: 0,
             cancel_flag: None,
             interrupt_flag: None,
@@ -6225,6 +6296,7 @@ data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
             attempt: 1,
             sampling: None,
             reasoning: None,
+            required_tool_call: None,
             provider_request_body_bytes_limit: 0,
             cancel_flag: None,
             interrupt_flag: None,
@@ -6853,5 +6925,149 @@ data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","
             .accept(&artefact(70 * 1024), cap, 0)
             .expect_err("the second copy exceeds the cap");
         assert!(error.downcast_ref::<LocalOutputByteLimitError>().is_some());
+    }
+}
+
+#[cfg(test)]
+mod required_tool_call_tests {
+    use super::{RequiredToolUnavailable, apply_required_tool_call, build_request_body};
+    use crate::directive::ToolSchema;
+    use ryeos_directive_definition::{ProviderConfig, RequiredToolCall};
+    use serde_json::{Value, json};
+
+    fn shipped(yaml: &str) -> ProviderConfig {
+        serde_json::from_value(serde_yaml::from_str::<Value>(yaml).expect("shipped provider YAML"))
+            .expect("shipped provider config")
+    }
+
+    fn tools() -> Vec<ToolSchema> {
+        vec![ToolSchema {
+            name: "lookup".to_string(),
+            item_id: "tool:test/lookup".to_string(),
+            description: Some("look a thing up".to_string()),
+            input_schema: Some(json!({"type": "object"})),
+        }]
+    }
+
+    fn forced_body(provider: &ProviderConfig, required: &RequiredToolCall) -> Value {
+        let tools = tools();
+        let mut body = build_request_body(
+            provider,
+            "test-model",
+            &[],
+            None,
+            &json!([{"name": "lookup"}]),
+            true,
+            None,
+        )
+        .expect("body renders");
+        apply_required_tool_call(&mut body, provider, &tools, Some(required))
+            .expect("required call renders");
+        body
+    }
+
+    #[test]
+    fn chat_completions_body_carries_the_required_call() {
+        let provider = shipped(include_str!(
+            "../../../../../bundles/directive/.ryeos/config/ryeos-runtime/model-providers/deepseek.yaml"
+        ));
+        let any = forced_body(&provider, &RequiredToolCall::Any);
+        assert_eq!(any["tool_choice"], json!("required"));
+        let named = forced_body(&provider, &RequiredToolCall::Named("lookup".into()));
+        assert_eq!(
+            named["tool_choice"],
+            json!({"type": "function", "function": {"name": "lookup"}})
+        );
+        assert_eq!(
+            named["model"],
+            json!("test-model"),
+            "the rest of the body stays"
+        );
+    }
+
+    #[test]
+    fn anthropic_messages_body_carries_the_required_call() {
+        let provider = shipped(include_str!(
+            "../../../../../bundles/directive/.ryeos/config/ryeos-runtime/model-providers/anthropic.yaml"
+        ));
+        let any = forced_body(&provider, &RequiredToolCall::Any);
+        assert_eq!(any["tool_choice"], json!({"type": "any"}));
+        let named = forced_body(&provider, &RequiredToolCall::Named("lookup".into()));
+        assert_eq!(
+            named["tool_choice"],
+            json!({"type": "tool", "name": "lookup"})
+        );
+    }
+
+    #[test]
+    fn google_generate_content_body_carries_the_required_call() {
+        let provider = shipped(include_str!(
+            "../../../../../bundles/directive/.ryeos/config/ryeos-runtime/model-providers/google.yaml"
+        ));
+        let any = forced_body(&provider, &RequiredToolCall::Any);
+        assert_eq!(
+            any["toolConfig"],
+            json!({"functionCallingConfig": {"mode": "ANY"}})
+        );
+        let named = forced_body(&provider, &RequiredToolCall::Named("lookup".into()));
+        assert_eq!(
+            named["toolConfig"],
+            json!({"functionCallingConfig": {"mode": "ANY", "allowedFunctionNames": ["lookup"]}})
+        );
+        assert_eq!(
+            named["generationConfig"]["maxOutputTokens"],
+            json!(4096),
+            "the merge keeps the provider's other body fields"
+        );
+    }
+
+    #[test]
+    fn an_unforced_turn_leaves_the_body_unchanged() {
+        let provider = shipped(include_str!(
+            "../../../../../bundles/directive/.ryeos/config/ryeos-runtime/model-providers/anthropic.yaml"
+        ));
+        let mut body = json!({"model": "m"});
+        apply_required_tool_call(&mut body, &provider, &tools(), None).unwrap();
+        assert_eq!(body, json!({"model": "m"}));
+    }
+
+    #[test]
+    fn a_named_tool_the_turn_does_not_offer_is_refused_typed() {
+        let provider = shipped(include_str!(
+            "../../../../../bundles/directive/.ryeos/config/ryeos-runtime/model-providers/openai.yaml"
+        ));
+        let mut body = json!({});
+        let error = apply_required_tool_call(
+            &mut body,
+            &provider,
+            &tools(),
+            Some(&RequiredToolCall::Named("absent".into())),
+        )
+        .unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<RequiredToolUnavailable>(),
+            Some(&RequiredToolUnavailable {
+                name: "absent".into()
+            }),
+            "{error:#}"
+        );
+        assert_eq!(body, json!({}), "a refused requirement writes nothing");
+    }
+
+    #[test]
+    fn a_provider_without_the_form_is_refused_typed_not_prompted() {
+        let mut provider = shipped(include_str!(
+            "../../../../../bundles/directive/.ryeos/config/ryeos-runtime/model-providers/openai.yaml"
+        ));
+        provider.schemas.as_mut().unwrap().tool_choice = None;
+        let mut body = json!({});
+        let error =
+            apply_required_tool_call(&mut body, &provider, &tools(), Some(&RequiredToolCall::Any))
+                .unwrap_err();
+        assert!(
+            error.to_string().starts_with("tool_choice_unsupported:"),
+            "{error:#}"
+        );
+        assert_eq!(body, json!({}));
     }
 }
