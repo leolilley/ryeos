@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-02T02:37:29Z:eac74ece1ac51ef6d0d6ff961d45c849d91bd9990ea2201c4f8981b58a7802ff:QKkwF8xhoobeFFzRIClBTQ3Gep2SF/iJ/MVgQIiFgONR0KPQRTWzJ1WN4dFkLXA+/HZ/7AdjtwloelFhX01KBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T03:42:26Z:99e055c4de60cc5ffd21022447ee658c55170e3bfccbc7c99b6f69c540a26d56:ts/XKc6EWnQOEzBVhUIJa/SNWod7GTwFa5KDnXYRjIpjd35aXD0NGpEZTki4Nck/PSYO6lH3MO+ia2ACvCw2Cw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -182,7 +182,7 @@ make_bundle "$top" "$top_version" "$mid"
 # requirement is met by what is already installed.
 node_cli_ok "$claim_setup" "$root1" stop
 for name in "$base" "$mid" "$top"; do
-    node_cli_ok "$claim_setup" "$root1" bundle install "$name" "$work/bundles/$name" --json
+    node_cli_ok "$claim_setup" "$root1" bundle install "$name" "$work/bundles/$name"
 done
 node_cli_ok "$claim_setup" "$root1" start
 wait_ready "$claim_setup" "$root1"

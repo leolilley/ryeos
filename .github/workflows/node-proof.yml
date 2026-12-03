@@ -148,11 +148,13 @@ jobs:
           root="$TMPDIR/node-proof"
           install -d -m 0700 "$root"
           install -d -m 0755 "$RUNNER_TEMP/node-proof-logs"
-          echo "NODE_PROOF_NODES=$NODES" >> "$GITHUB_ENV"
-          echo "NODE_PROOF_RYEOS=$PWD/target/$NODE_PROOF_BUILD/ryeos" >> "$GITHUB_ENV"
-          # A proof writes its transcript files here; the directory is the
-          # uploaded logs artifact, so nothing else of the node leaves the job.
-          echo "NODE_PROOF_LOGS=$RUNNER_TEMP/node-proof-logs" >> "$GITHUB_ENV"
+          # A proof writes its transcript files to NODE_PROOF_LOGS; the directory
+          # is the uploaded logs artifact, so nothing else of the node leaves the job.
+          {
+            echo "NODE_PROOF_NODES=$NODES"
+            echo "NODE_PROOF_RYEOS=$PWD/target/$NODE_PROOF_BUILD/ryeos"
+            echo "NODE_PROOF_LOGS=$RUNNER_TEMP/node-proof-logs"
+          } >> "$GITHUB_ENV"
           if [[ "$HOLD_FIRST_BIND" == true ]]; then
             # Another listener on the first node's port before it comes up:
             # node-up must stop with the bind refusal, not start a node.
@@ -177,8 +179,10 @@ jobs:
               echo "::error::node-up printed an unexpected line: $line"
               exit 1
             }
-            echo "NODE_PROOF_${n}_BIND=$up_bind" >> "$GITHUB_ENV"
-            echo "NODE_PROOF_${n}_APP_ROOT=$up_app_root" >> "$GITHUB_ENV"
+            {
+              echo "NODE_PROOF_${n}_BIND=$up_bind"
+              echo "NODE_PROOF_${n}_APP_ROOT=$up_app_root"
+            } >> "$GITHUB_ENV"
             echo "$line"
           done
 
