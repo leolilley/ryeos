@@ -40,7 +40,8 @@ impl RotateSteps for FakeSteps {
     fn rotate(&mut self, step: RotateStep) -> Result<String> {
         self.rotations.push(step);
         let new = format!("{}-{}", step.name(), self.rotations.len());
-        if self.interrupt_after_change.take() == Some(step) {
+        if self.interrupt_after_change == Some(step) {
+            self.interrupt_after_change = None;
             if step == RotateStep::Operator {
                 // Applied on the node, private key not yet installed.
                 self.staged_operator = Some(new);

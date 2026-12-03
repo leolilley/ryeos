@@ -374,6 +374,14 @@ pub fn restore(request: RestoreRequest<'_>) -> Result<Value> {
                 journal.backup_sha256,
                 journal.export_sha256
             );
+            // The interrupted run may have stopped before any planned file.
+            // Plan again over the target as it now stands and write what is
+            // missing: the plan only adds, and identical files are skipped,
+            // so this converges on the same set. The journal keeps the first
+            // run's summary and the keys that run found missing.
+            let target = ryeos_app::credential_backup::read_credential_set(app_root)?;
+            let plan = plan(&opened, &verified_exports, &target)?;
+            write_planned_files(app_root, &plan.files)?;
             journal
         }
         None => {
