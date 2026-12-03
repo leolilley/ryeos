@@ -397,6 +397,11 @@ paths = ["crates/daemon/ryeos-app/src/dedicated_session_service.rs", "crates/dae
 covers = ["ryeos-node"]
 paths = ["crates/daemon/ryeos-node/src/start.rs", "crates/daemon/ryeos-node/src/status.rs", "crates/daemon/ryeos-node/src/lifecycle_marker.rs"]
 
+[tests.fleet_operator_key_e2e]
+covers = ["ryeos-cli", "ryeos-node"]
+paths = ["crates/daemon/ryeos-node/src/init.rs", "crates/daemon/ryeos-node/src/native_capacity/account.rs", "crates/engine/ryeos-engine/src/authority/trust/acting_operator.rs"]
+authority = true
+
 [tests.init_card_pty_e2e]
 covers = ["ryeos-cli"]
 paths = ["crates/bin/cli/src/tty/onboarding_flow.rs", "crates/kernel/lillux/src/pty.rs"]

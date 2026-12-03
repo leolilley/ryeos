@@ -3378,7 +3378,11 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
     // Operator key material left at an old location: init refuses it and
     // nothing reads it, so the node cannot be initialized until it is moved.
     match ryeos_node::operator_layout::check_operator_layout(&config.app_root) {
-        Ok(()) => checks.push(check("operator_key", OK, serde_json::json!({}))),
+        Ok(()) => checks.push(check(
+            "operator_key",
+            OK,
+            operator_key_location(&config.app_root),
+        )),
         Err(error) => checks.push(check(
             "operator_key",
             FAIL,
@@ -4247,6 +4251,30 @@ fn operator_grant_revoked(
 /// each with the time it entered service and its age in days. Age is a
 /// report, never a failure. The row warns when the node has no active
 /// operator or authoring key, because `ryeos init` creates both.
+/// Where the node's operator key lives: on the node's volume, or held off it
+/// (supplied at init), with the stated limit of a key that drives several
+/// nodes. Read from the node's public operator identity; never the key.
+fn operator_key_location(app_root: &Path) -> serde_json::Value {
+    let on_volume = ryeos_engine::roots::RuntimeRoot::new(app_root.to_path_buf())
+        .operator_signing_key_path()
+        .is_file();
+    let fingerprint = ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(app_root)
+        .ok()
+        .map(|operator| operator.fingerprint().to_owned());
+    match (fingerprint, on_volume) {
+        (None, _) => serde_json::json!({}),
+        (Some(fingerprint), true) => serde_json::json!({
+            "operator": fingerprint,
+            "location": "on the node's volume",
+        }),
+        (Some(fingerprint), false) => serde_json::json!({
+            "operator": fingerprint,
+            "location": "held off the node (supplied at init); run operator commands with RYEOS_CLIENT_KEY",
+            "limit": "if this key is the operator of other nodes too, a compromise of it is a compromise of every one of them; until fleet rotation exists, answer a compromise by re-initialising each node under a new key",
+        }),
+    }
+}
+
 fn key_age_check(
     app_root: &std::path::Path,
     now_unix: u64,
