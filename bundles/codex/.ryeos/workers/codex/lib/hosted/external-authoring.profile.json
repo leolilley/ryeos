@@ -859,6 +859,7 @@
     {
       "id": "turn.start",
       "method": "turn/start",
+      "turn_start": true,
       "progress_notifications": [
         "turn/started"
       ],
@@ -898,7 +899,7 @@
               },
               "turn_id": {
                 "op": "pointer",
-                "pointer": "/response/result/turn/id",
+                "pointer": "/bridge/turn_id",
                 "max_string_bytes": 256
               }
             }
@@ -917,6 +918,10 @@
     {
       "id": "turn.steer",
       "method": "turn/steer",
+      "current_turn": {
+        "request_field": "expectedTurnId",
+        "send": "/bridge/upstream_turn_id"
+      },
       "effect_class": "external_effect",
       "request_schema": "schema/ExternalTurnSteerParams.json",
       "response_schema": "schema/TurnSteerResponse.json",
@@ -936,6 +941,10 @@
     {
       "id": "turn.interrupt",
       "method": "turn/interrupt",
+      "current_turn": {
+        "request_field": "turnId",
+        "send": "/bridge/upstream_turn_id"
+      },
       "effect_class": "external_effect",
       "request_schema": "schema/TurnInterruptParams.json",
       "response_schema": "schema/TurnInterruptResponse.json",
@@ -1094,6 +1103,11 @@
           },
           "turn_id": {
             "op": "pointer",
+            "pointer": "/bridge/turn_id",
+            "max_string_bytes": 256
+          },
+          "upstream_turn_id": {
+            "op": "pointer",
             "pointer": "/message/params/turn/id",
             "max_string_bytes": 256
           },
@@ -1130,7 +1144,7 @@
               },
               "completed_turn_id": {
                 "op": "pointer",
-                "pointer": "/message/params/turn/id",
+                "pointer": "/bridge/turn_id",
                 "max_string_bytes": 256
               }
             }
@@ -1156,6 +1170,11 @@
             "max_string_bytes": 256
           },
           "turn_id": {
+            "op": "pointer",
+            "pointer": "/bridge/turn_id",
+            "max_string_bytes": 256
+          },
+          "upstream_turn_id": {
             "op": "pointer",
             "pointer": "/message/params/turnId",
             "max_string_bytes": 256
@@ -1198,6 +1217,11 @@
           },
           "turn_id": {
             "op": "pointer",
+            "pointer": "/bridge/turn_id",
+            "max_string_bytes": 256
+          },
+          "upstream_turn_id": {
+            "op": "pointer",
             "pointer": "/message/params/turnId",
             "max_string_bytes": 256
           },
@@ -1238,6 +1262,11 @@
           },
           "turn_id": {
             "op": "pointer",
+            "pointer": "/bridge/turn_id",
+            "max_string_bytes": 256
+          },
+          "upstream_turn_id": {
+            "op": "pointer",
             "pointer": "/message/params/turnId",
             "max_string_bytes": 256
           },
@@ -1277,6 +1306,11 @@
             "max_string_bytes": 256
           },
           "turn_id": {
+            "op": "pointer",
+            "pointer": "/bridge/turn_id",
+            "max_string_bytes": 256
+          },
+          "upstream_turn_id": {
             "op": "pointer",
             "pointer": "/message/params/turnId",
             "max_string_bytes": 256
@@ -1376,6 +1410,11 @@
           },
           "turn_id": {
             "op": "pointer",
+            "pointer": "/bridge/turn_id",
+            "max_string_bytes": 256
+          },
+          "upstream_turn_id": {
+            "op": "pointer",
             "pointer": "/message/params/turn/id",
             "max_string_bytes": 256
           },
@@ -1406,7 +1445,7 @@
               },
               "turn_id": {
                 "op": "pointer",
-                "pointer": "/message/params/turn/id",
+                "pointer": "/bridge/turn_id",
                 "max_string_bytes": 256
               }
             }
@@ -1712,23 +1751,23 @@
       "result_status": null
     }
   ],
-  "ignored_notifications": {
-    "skills/changed": "schema/SkillsChangedNotification.json",
-    "thread/closed": "schema/ThreadClosedNotification.json",
-    "thread/name/updated": "schema/ThreadNameUpdatedNotification.json",
-    "thread/goal/cleared": "schema/ThreadGoalClearedNotification.json",
-    "thread/tokenUsage/updated": "schema/ThreadTokenUsageUpdatedNotification.json",
-    "turn/diff/updated": "schema/TurnDiffUpdatedNotification.json",
-    "turn/plan/updated": "schema/TurnPlanUpdatedNotification.json",
-    "item/plan/delta": "schema/PlanDeltaNotification.json",
-    "serverRequest/resolved": "schema/ServerRequestResolvedNotification.json",
-    "model/rerouted": "schema/ModelReroutedNotification.json",
-    "model/verification": "schema/ModelVerificationNotification.json",
-    "remoteControl/status/changed": "schema/RemoteControlStatusChangedNotification.json",
-    "turn/moderationMetadata": "schema/TurnModerationMetadataNotification.json",
-    "model/safetyBuffering/updated": "schema/ModelSafetyBufferingUpdatedNotification.json",
-    "item/commandExecution/terminalInteraction": "schema/TerminalInteractionNotification.json"
-  },
+  "ignored_notifications": [
+    {"method": "item/commandExecution/terminalInteraction", "schema": "schema/TerminalInteractionNotification.json"},
+    {"method": "item/plan/delta", "schema": "schema/PlanDeltaNotification.json"},
+    {"method": "model/rerouted", "schema": "schema/ModelReroutedNotification.json"},
+    {"method": "model/safetyBuffering/updated", "schema": "schema/ModelSafetyBufferingUpdatedNotification.json"},
+    {"method": "model/verification", "schema": "schema/ModelVerificationNotification.json"},
+    {"method": "remoteControl/status/changed", "schema": "schema/RemoteControlStatusChangedNotification.json"},
+    {"method": "serverRequest/resolved", "schema": "schema/ServerRequestResolvedNotification.json"},
+    {"method": "skills/changed", "schema": "schema/SkillsChangedNotification.json"},
+    {"method": "thread/closed", "schema": "schema/ThreadClosedNotification.json"},
+    {"method": "thread/goal/cleared", "schema": "schema/ThreadGoalClearedNotification.json"},
+    {"method": "thread/name/updated", "schema": "schema/ThreadNameUpdatedNotification.json"},
+    {"method": "thread/tokenUsage/updated", "schema": "schema/ThreadTokenUsageUpdatedNotification.json"},
+    {"method": "turn/diff/updated", "schema": "schema/TurnDiffUpdatedNotification.json"},
+    {"method": "turn/moderationMetadata", "schema": "schema/TurnModerationMetadataNotification.json"},
+    {"method": "turn/plan/updated", "schema": "schema/TurnPlanUpdatedNotification.json"}
+  ],
   "server_requests": [
     {
       "method": "item/commandExecution/requestApproval",
@@ -1736,26 +1775,38 @@
       "operation_class": "command_execution",
       "correlation": {
         "upstream_session_pointer": "/message/params/threadId",
-        "operation_pointer": "/message/params/turnId"
+        "operation_pointer": "/bridge/turn_id"
       },
       "responses": {
         "accept": {
-          "op": "literal",
-          "value": {
-            "decision": "accept"
-          }
+          "reply": {
+            "op": "literal",
+            "value": {
+              "decision": "accept"
+            }
+          },
+          "worker_option_label": "accept",
+          "worker_option_scope": "once"
         },
         "decline": {
-          "op": "literal",
-          "value": {
-            "decision": "decline"
-          }
+          "reply": {
+            "op": "literal",
+            "value": {
+              "decision": "decline"
+            }
+          },
+          "worker_option_label": "decline",
+          "worker_option_scope": "once"
         },
         "expire": {
-          "op": "literal",
-          "value": {
-            "decision": "decline"
-          }
+          "reply": {
+            "op": "literal",
+            "value": {
+              "decision": "decline"
+            }
+          },
+          "worker_option_label": "decline",
+          "worker_option_scope": "once"
         }
       },
       "deny_only": true,
@@ -1776,6 +1827,11 @@
             "max_string_bytes": 256
           },
           "turn_id": {
+            "op": "pointer",
+            "pointer": "/bridge/turn_id",
+            "max_string_bytes": 256
+          },
+          "upstream_turn_id": {
             "op": "pointer",
             "pointer": "/message/params/turnId",
             "max_string_bytes": 256
@@ -1814,26 +1870,38 @@
       "operation_class": "file_change",
       "correlation": {
         "upstream_session_pointer": "/message/params/threadId",
-        "operation_pointer": "/message/params/turnId"
+        "operation_pointer": "/bridge/turn_id"
       },
       "responses": {
         "accept": {
-          "op": "literal",
-          "value": {
-            "decision": "accept"
-          }
+          "reply": {
+            "op": "literal",
+            "value": {
+              "decision": "accept"
+            }
+          },
+          "worker_option_label": "accept",
+          "worker_option_scope": "once"
         },
         "decline": {
-          "op": "literal",
-          "value": {
-            "decision": "decline"
-          }
+          "reply": {
+            "op": "literal",
+            "value": {
+              "decision": "decline"
+            }
+          },
+          "worker_option_label": "decline",
+          "worker_option_scope": "once"
         },
         "expire": {
-          "op": "literal",
-          "value": {
-            "decision": "decline"
-          }
+          "reply": {
+            "op": "literal",
+            "value": {
+              "decision": "decline"
+            }
+          },
+          "worker_option_label": "decline",
+          "worker_option_scope": "once"
         }
       },
       "deny_only": true,
@@ -1849,6 +1917,11 @@
             "max_string_bytes": 256
           },
           "turn_id": {
+            "op": "pointer",
+            "pointer": "/bridge/turn_id",
+            "max_string_bytes": 256
+          },
+          "upstream_turn_id": {
             "op": "pointer",
             "pointer": "/message/params/turnId",
             "max_string_bytes": 256
@@ -1873,44 +1946,59 @@
       "operation_class": "additional_permissions",
       "correlation": {
         "upstream_session_pointer": "/message/params/threadId",
-        "operation_pointer": "/message/params/turnId"
+        "operation_pointer": "/bridge/turn_id"
       },
       "responses": {
         "accept": {
-          "op": "literal",
-          "value": {
-            "permissions": {
-              "fileSystem": null,
-              "network": null
-            },
-            "scope": "turn",
-            "strictAutoReview": true
-          }
+          "reply": {
+            "op": "literal",
+            "value": {
+              "permissions": {
+                "fileSystem": null,
+                "network": null
+              },
+              "scope": "turn",
+              "strictAutoReview": true
+            }
+          },
+          "worker_option_label": "turn",
+          "worker_option_scope": "turn"
         },
         "decline": {
-          "op": "literal",
-          "value": {
-            "permissions": {
-              "fileSystem": null,
-              "network": null
-            },
-            "scope": "turn",
-            "strictAutoReview": true
-          }
+          "reply": {
+            "op": "literal",
+            "value": {
+              "permissions": {
+                "fileSystem": null,
+                "network": null
+              },
+              "scope": "turn",
+              "strictAutoReview": true
+            }
+          },
+          "worker_option_label": "turn",
+          "worker_option_scope": "turn"
         },
         "expire": {
-          "op": "literal",
-          "value": {
-            "permissions": {
-              "fileSystem": null,
-              "network": null
-            },
-            "scope": "turn",
-            "strictAutoReview": true
-          }
+          "reply": {
+            "op": "literal",
+            "value": {
+              "permissions": {
+                "fileSystem": null,
+                "network": null
+              },
+              "scope": "turn",
+              "strictAutoReview": true
+            }
+          },
+          "worker_option_label": "turn",
+          "worker_option_scope": "turn"
         }
       },
       "deny_only": true,
+      "grant_pointers": [
+        "/permissions"
+      ],
       "permission_delta_fields": [
         "/message/params/permissions"
       ],
@@ -1923,6 +2011,11 @@
             "max_string_bytes": 256
           },
           "turn_id": {
+            "op": "pointer",
+            "pointer": "/bridge/turn_id",
+            "max_string_bytes": 256
+          },
+          "upstream_turn_id": {
             "op": "pointer",
             "pointer": "/message/params/turnId",
             "max_string_bytes": 256

@@ -83,7 +83,7 @@ const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
     },
     LocalCommandDescriptor {
         tokens: &["init"],
-        summary: "Initialize RyeOS with an interactive first-contact ceremony",
+        summary: "Initialize ryeos with an interactive first-contact ceremony",
         category: "lifecycle",
     },
     #[cfg(feature = "model-provider-setup")]
@@ -964,7 +964,7 @@ fn installed_daemon() -> Result<PathBuf> {
 #[command(
     name = "ryeos node host retire",
     about = "Retire an administrator-owned host service",
-    long_about = "Removes the native host service that `ryeos node host setup` provisioned: the service is brought down, deactivated, and its service definition and logs are removed. With --app-root (or the default node), the node must be stopped; nothing is written in its app root, and the node can still run unsupervised. With --orphaned, every RyeOS node service whose recorded app root no longer exists is listed and retired; a service whose app root exists is never touched by the sweep. Runs the installed ryeosd as administrator, like host setup.",
+    long_about = "Removes the native host service that `ryeos node host setup` provisioned: the service is brought down, deactivated, and its service definition and logs are removed. With --app-root (or the default node), the node must be stopped; nothing is written in its app root, and the node can still run unsupervised. With --orphaned, every ryeos node service whose recorded app root no longer exists is listed and retired; a service whose app root exists is never touched by the sweep. Runs the installed ryeosd as administrator, like host setup.",
     no_binary_name = true
 )]
 struct NodeHostRetireArgs {
@@ -972,7 +972,7 @@ struct NodeHostRetireArgs {
     #[arg(long, conflicts_with = "orphaned")]
     app_root: Option<PathBuf>,
 
-    /// Retire every RyeOS node service whose recorded app root no longer exists.
+    /// Retire every ryeos node service whose recorded app root no longer exists.
     #[arg(long)]
     orphaned: bool,
 
@@ -1353,7 +1353,7 @@ fn run_node_replay_reset_command(argv: &[String], console: &crate::tty::Console)
         }))?;
     } else {
         let mut status =
-            crate::tty::StatusBanner::new(crate::tty::Tone::Success, "REPLAY INDEX RESET COMPLETE");
+            crate::tty::StatusBanner::new(crate::tty::Tone::Good, "REPLAY INDEX RESET COMPLETE");
         status.detail = path.as_str().map(str::to_owned);
         status.rows = vec![
             crate::tty::Row::key_value("replay indexes", replay_reset_summary(report)),
@@ -1611,10 +1611,8 @@ fn run_node_auth_reset_command(argv: &[String], console: &crate::tty::Console) -
             "receipt": applied.receipt.digest()?,
         }))?;
     } else {
-        let mut status = crate::tty::StatusBanner::new(
-            crate::tty::Tone::Success,
-            "AUTHORIZATION RESET COMPLETE",
-        );
+        let mut status =
+            crate::tty::StatusBanner::new(crate::tty::Tone::Good, "AUTHORIZATION RESET COMPLETE");
         status.rows = vec![
             crate::tty::Row::key_value("discarded grants", discarded.to_string()),
             crate::tty::Row::key_value("operator", operator),
@@ -1683,7 +1681,7 @@ fn run_node_auth_revoke_command(argv: &[String], console: &crate::tty::Console) 
             "receipt": applied.receipt.digest()?,
         }))?;
     } else {
-        let mut status = crate::tty::StatusBanner::new(crate::tty::Tone::Success, "GRANT REVOKED");
+        let mut status = crate::tty::StatusBanner::new(crate::tty::Tone::Good, "GRANT REVOKED");
         status.rows = revoked
             .iter()
             .map(|grant| {
@@ -1786,9 +1784,9 @@ fn run_execution_history_scratch_command(
     };
     let mut status = crate::tty::StatusBanner::new(
         if report.left.is_empty() {
-            crate::tty::Tone::Success
+            crate::tty::Tone::Good
         } else {
-            crate::tty::Tone::Warning
+            crate::tty::Tone::Warn
         },
         if report.dry_run {
             "EXECUTION HISTORY SCRATCH PREVIEW"
@@ -1998,7 +1996,7 @@ fn run_execution_history_reset_command(
         progress.finish()?;
     }
     let mut status = crate::tty::StatusBanner::new(
-        crate::tty::Tone::Success,
+        crate::tty::Tone::Good,
         if report.dry_run {
             "EXECUTION HISTORY SCAN COMPLETE"
         } else if !report.performed {
@@ -2419,7 +2417,7 @@ async fn run_init_command(argv: &[String], console: &crate::tty::Console) -> Res
         crate::tty::write_json(&report)?;
     } else {
         let mut status =
-            crate::tty::StatusBanner::new(crate::tty::Tone::Success, "INITIALIZATION COMPLETE");
+            crate::tty::StatusBanner::new(crate::tty::Tone::Good, "INITIALIZATION COMPLETE");
         status.detail = Some(format!(
             "{} bundles installed",
             report.bundles_installed.len()
@@ -2698,8 +2696,7 @@ fn run_node_allow_restart_command(argv: &[String], console: &crate::tty::Console
         banner.detail = Some(format!("{} has nothing to clear", app_root.display()));
         banner
     } else {
-        let mut banner =
-            crate::tty::StatusBanner::new(crate::tty::Tone::Success, "RESTART ALLOWED");
+        let mut banner = crate::tty::StatusBanner::new(crate::tty::Tone::Good, "RESTART ALLOWED");
         banner.detail = Some(format!(
             "cleared `{}` recorded at {}; the next start may proceed",
             crate::offline_apply::text(cleared, "reason").unwrap_or("unknown"),
@@ -2783,7 +2780,7 @@ fn capacity_reissue_banner(
         banner
     } else {
         crate::tty::StatusBanner::new(
-            crate::tty::Tone::Success,
+            crate::tty::Tone::Good,
             format!(
                 "CAPACITY RE-ISSUED: epoch {} → {}",
                 report.from_epoch, report.to_epoch
@@ -2875,7 +2872,7 @@ fn capacity_repair_banner(
 ) -> crate::tty::StatusBanner {
     let mut banner = if report.repaired {
         crate::tty::StatusBanner::new(
-            crate::tty::Tone::Success,
+            crate::tty::Tone::Good,
             format!(
                 "CAPACITY ACCOUNT REPAIRED: epoch {}, debit sequence {}",
                 report.epoch, report.sequence
@@ -2977,7 +2974,7 @@ fn capacity_reanchor_banner(
         banner
     } else {
         crate::tty::StatusBanner::new(
-            crate::tty::Tone::Success,
+            crate::tty::Tone::Good,
             "CAPACITY RE-ANCHORED: the account is now authorised at this place".to_owned(),
         )
     };
@@ -3118,7 +3115,7 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
             serde_json::json!({
                 "current": ryeos_engine::AI_DIR,
                 "superseded": ryeos_engine::control_directory::SUPERSEDED_CONTROL_DIR,
-                "note": "both are present; the node reads only the current one and ignores the superseded one, which RyeOS never renames or removes",
+                "note": "both are present; the node reads only the current one and ignores the superseded one, which ryeos never renames or removes",
             }),
         ));
     }
@@ -3897,9 +3894,9 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
         let mut section = crate::tty::Section::named("checks");
         for c in &checks {
             let tone = match c.status.as_str() {
-                s if s == OK => crate::tty::Tone::Success,
-                s if s == FAIL => crate::tty::Tone::Failure,
-                s if s == WARN => crate::tty::Tone::Warning,
+                s if s == OK => crate::tty::Tone::Good,
+                s if s == FAIL => crate::tty::Tone::Danger,
+                s if s == WARN => crate::tty::Tone::Warn,
                 _ => crate::tty::Tone::Neutral,
             };
             section
@@ -3911,7 +3908,7 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
             if c.status != OK || c.name == "isolation" {
                 section.rows.push(
                     crate::tty::Row::text(format!("{}: {}", c.name, c.detail))
-                        .with_tone(crate::tty::Tone::Secondary),
+                        .with_tone(crate::tty::Tone::Muted),
                 );
             }
             if c.name == "remote_content_testimonies" {
@@ -3927,7 +3924,7 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
                             finding["coordinate_id"].as_str().unwrap_or_default(),
                             finding["fix"].as_str().unwrap_or_default(),
                         ))
-                        .with_tone(crate::tty::Tone::Secondary),
+                        .with_tone(crate::tty::Tone::Muted),
                     );
                 }
             }
@@ -3942,7 +3939,7 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
                             finding["field"].as_str().unwrap_or_default(),
                             finding["fix"].as_str().unwrap_or_default(),
                         ))
-                        .with_tone(crate::tty::Tone::Secondary),
+                        .with_tone(crate::tty::Tone::Muted),
                     );
                 }
             }
@@ -3957,12 +3954,12 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
         console.document(&document)?;
         if ok {
             let mut summary =
-                crate::tty::StatusBanner::new(crate::tty::Tone::Success, "DOCTOR PASSED");
+                crate::tty::StatusBanner::new(crate::tty::Tone::Good, "DOCTOR PASSED");
             summary.detail = Some(format!("{} checks", checks.len()));
             console.status(&summary)?;
         } else {
             let mut summary =
-                crate::tty::StatusBanner::new(crate::tty::Tone::Failure, "DOCTOR FAILED");
+                crate::tty::StatusBanner::new(crate::tty::Tone::Danger, "DOCTOR FAILED");
             summary.detail = Some(format!("{} checks", checks.len()));
             summary.rows.push(crate::tty::Row::text(
                 "rerun with --json for the complete structured report",
@@ -5188,10 +5185,10 @@ fn app_root_storage_line(
     ) {
         (Some(evidence), _) => (
             format!("durable ({}): {}", evidence.source.as_str(), evidence.basis),
-            crate::tty::Tone::Secondary,
+            crate::tty::Tone::Muted,
         ),
-        (None, Some(reason)) => (format!("not durable: {reason}"), crate::tty::Tone::Warning),
-        (None, None) => ("not decided".to_owned(), crate::tty::Tone::Warning),
+        (None, Some(reason)) => (format!("not durable: {reason}"), crate::tty::Tone::Warn),
+        (None, None) => ("not decided".to_owned(), crate::tty::Tone::Warn),
     }
 }
 
@@ -5209,13 +5206,13 @@ fn in_place_root_line(
                 evidence.provider,
                 evidence.basis
             ),
-            crate::tty::Tone::Secondary,
+            crate::tty::Tone::Muted,
         ),
         (Some(refusal), _) => (
             format!("not usable, objects held there are refused: {refusal}"),
-            crate::tty::Tone::Warning,
+            crate::tty::Tone::Warn,
         ),
-        (None, None) => ("not decided".to_owned(), crate::tty::Tone::Warning),
+        (None, None) => ("not decided".to_owned(), crate::tty::Tone::Warn),
     }
 }
 
@@ -5233,13 +5230,10 @@ fn decision_line(
                 evidence.provider,
                 evidence.basis
             ),
-            crate::tty::Tone::Secondary,
+            crate::tty::Tone::Muted,
         ),
-        (None, Some(reason)) => (
-            format!("{name} missing: {reason}"),
-            crate::tty::Tone::Warning,
-        ),
-        (None, None) => (format!("{name} not decided"), crate::tty::Tone::Warning),
+        (None, Some(reason)) => (format!("{name} missing: {reason}"), crate::tty::Tone::Warn),
+        (None, None) => (format!("{name} not decided"), crate::tty::Tone::Warn),
     }
 }
 
@@ -5258,7 +5252,7 @@ fn capability_section(
             .unwrap_or_else(|| "not inspected".to_owned());
         section.rows.push(
             crate::tty::Row::text(format!("no verified capability report: {note}"))
-                .with_tone(crate::tty::Tone::Warning),
+                .with_tone(crate::tty::Tone::Warn),
         );
         return section;
     };
@@ -5386,11 +5380,11 @@ fn capability_section(
         let (now, tone) = match proof.confirm_swap_unreachable() {
             Ok(()) => (
                 format!("{} still holds", basis_name(proof)),
-                crate::tty::Tone::Secondary,
+                crate::tty::Tone::Muted,
             ),
             Err(reason) => (
                 format!("{} no longer holds: {reason}", basis_name(proof)),
-                crate::tty::Tone::Warning,
+                crate::tty::Tone::Warn,
             ),
         };
         section.rows.push(
@@ -5426,9 +5420,9 @@ fn capability_section(
         .push(crate::tty::Row::key_value("generation witness", &witness));
     let floor = &report.floor;
     let floor_tone = if floor.admitted {
-        crate::tty::Tone::Success
+        crate::tty::Tone::Good
     } else {
-        crate::tty::Tone::Failure
+        crate::tty::Tone::Danger
     };
     section.rows.push(
         crate::tty::Row::key_value(
@@ -5458,7 +5452,7 @@ fn capability_section(
         let (text, tone) = if strongest {
             (
                 format!("  met {label} by {} {proof}", met.name),
-                crate::tty::Tone::Secondary,
+                crate::tty::Tone::Muted,
             )
         } else {
             (
@@ -5466,7 +5460,7 @@ fn capability_section(
                     "  met {label} by {} {proof}, a weaker grade it names",
                     met.name
                 ),
-                crate::tty::Tone::Warning,
+                crate::tty::Tone::Warn,
             )
         };
         section
@@ -5476,7 +5470,7 @@ fn capability_section(
     for (name, reason) in &floor.unmet {
         section.rows.push(
             crate::tty::Row::text(format!("  unmet {name}: {reason}"))
-                .with_tone(crate::tty::Tone::Failure),
+                .with_tone(crate::tty::Tone::Danger),
         );
     }
     for (name, evidence) in &report.provided {
@@ -5486,13 +5480,13 @@ fn capability_section(
                 "  proves {name} ({source} by {}): {}",
                 evidence.provider, evidence.basis
             ))
-            .with_tone(crate::tty::Tone::Secondary),
+            .with_tone(crate::tty::Tone::Muted),
         );
     }
     for (name, reason) in &report.missing {
         section.rows.push(
             crate::tty::Row::text(format!("  cannot prove {name}: {reason}"))
-                .with_tone(crate::tty::Tone::Secondary),
+                .with_tone(crate::tty::Tone::Muted),
         );
     }
     section
@@ -5663,7 +5657,7 @@ fn vault_ceiling_row(
 
 /// Build a check row in core-tools doctor vocabulary (its constructor is
 /// module-private; the fields are the contract).
-/// The `host_services` row: WARN when a RyeOS node service records an app
+/// The `host_services` row: WARN when a ryeos node service records an app
 /// root that no longer exists; NA when this host has no native service
 /// directory readable without root.
 fn host_services_check(
@@ -7032,11 +7026,11 @@ async fn run_start_command(argv: &[String], console: &crate::tty::Console) -> Re
         return Ok(());
     }
     if report.already_running {
-        let status = crate::tty::StatusBanner::new(crate::tty::Tone::Success, "RUNNING");
+        let status = crate::tty::StatusBanner::new(crate::tty::Tone::Good, "RUNNING");
         console.status(&status)?;
         warn_if_stale_daemon(console, &report.status)?;
     } else {
-        let status = crate::tty::StatusBanner::new(crate::tty::Tone::Success, "STARTED");
+        let status = crate::tty::StatusBanner::new(crate::tty::Tone::Good, "STARTED");
         console.status(&status)?;
     }
     render_lifecycle_status(console, &report.status)?;
@@ -7244,10 +7238,10 @@ async fn run_stop_command(argv: &[String], console: &crate::tty::Console) -> Res
         return Ok(());
     }
     if report.already_stopped {
-        let status = crate::tty::StatusBanner::new(crate::tty::Tone::Success, "ALREADY STOPPED");
+        let status = crate::tty::StatusBanner::new(crate::tty::Tone::Good, "ALREADY STOPPED");
         console.status(&status)?;
     } else {
-        let status = crate::tty::StatusBanner::new(crate::tty::Tone::Success, "STOPPED");
+        let status = crate::tty::StatusBanner::new(crate::tty::Tone::Good, "STOPPED");
         console.status(&status)?;
     }
     render_lifecycle_status(console, &report.status)?;
@@ -7262,7 +7256,7 @@ fn render_lifecycle_status(console: &crate::tty::Console, status: &LifecycleStat
     let mut banner = match status {
         LifecycleStatus::NotInitialized { diagnostics } => {
             let mut banner = crate::tty::StatusBanner::new(
-                crate::tty::Tone::Warning,
+                crate::tty::Tone::Warn,
                 "NOT INITIALIZED — RUN: RYEOS INIT",
             );
             banner
@@ -7299,7 +7293,7 @@ fn render_lifecycle_status(console: &crate::tty::Console, status: &LifecycleStat
             service_window,
             ..
         } => {
-            let mut banner = crate::tty::StatusBanner::new(crate::tty::Tone::Success, "RUNNING");
+            let mut banner = crate::tty::StatusBanner::new(crate::tty::Tone::Good, "RUNNING");
             for (key, value) in ryeos_node::status::capacity_status_rows(
                 capacity.as_ref(),
                 capacity_error.as_deref(),
@@ -7334,7 +7328,7 @@ fn render_lifecycle_status(console: &crate::tty::Console, status: &LifecycleStat
         }
         LifecycleStatus::Stale { diagnostics, .. } => {
             let mut banner =
-                crate::tty::StatusBanner::new(crate::tty::Tone::Warning, "STALE DAEMON METADATA");
+                crate::tty::StatusBanner::new(crate::tty::Tone::Warn, "STALE DAEMON METADATA");
             banner.detail = Some(diagnostics.message.clone());
             banner
         }
@@ -7343,7 +7337,7 @@ fn render_lifecycle_status(console: &crate::tty::Console, status: &LifecycleStat
             diagnostics,
         } => {
             let mut banner = crate::tty::StatusBanner::new(
-                crate::tty::Tone::Failure,
+                crate::tty::Tone::Danger,
                 "LIVE DAEMON CONTROL IS UNUSABLE",
             );
             banner.detail = Some(diagnostics.message.clone());
@@ -7362,7 +7356,7 @@ fn render_lifecycle_status(console: &crate::tty::Console, status: &LifecycleStat
         } => {
             let pid = metadata.pid.unwrap_or_default();
             let mut banner = crate::tty::StatusBanner::new(
-                crate::tty::Tone::Active,
+                crate::tty::Tone::Accent,
                 format!(
                     "STARTING — DAEMON (PID {pid}) IS IN {}",
                     startup.phase.as_str()
@@ -7396,7 +7390,7 @@ fn render_lifecycle_status(console: &crate::tty::Console, status: &LifecycleStat
         LifecycleStatus::Failed { metadata, startup } => {
             let pid = metadata.pid.unwrap_or_default();
             let mut banner = crate::tty::StatusBanner::new(
-                crate::tty::Tone::Failure,
+                crate::tty::Tone::Danger,
                 format!("FAILED — DAEMON (PID {pid}) COULD NOT START"),
             );
             banner
@@ -7416,7 +7410,7 @@ fn render_lifecycle_status(console: &crate::tty::Console, status: &LifecycleStat
         }
     };
     if matches!(status, LifecycleStatus::Running { .. }) {
-        banner.tone = crate::tty::Tone::Success;
+        banner.tone = crate::tty::Tone::Good;
     }
     console.status(&banner)?;
     Ok(())
