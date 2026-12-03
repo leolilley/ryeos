@@ -640,29 +640,63 @@ pub const TERMINATION_ENCLOSURE_TRUSTED_INIT: &str = "termination:enclosure_trus
 /// dead, with the grade of `TERMINATION_ENCLOSURE_TRUSTED_INIT`.
 pub const RECOVERY_ENCLOSURE_TRUSTED_INIT: &str = "recovery:enclosure_trusted_init";
 
-static ENCLOSURE_INITS: RwLock<Vec<String>> = RwLock::new(Vec::new());
+/// One init that node policy trusts to exit when its only child exits: the
+/// executable's file name and the SHA-256 of its bytes. The name alone never
+/// grants trust. A list may hold several entries with one name, one for each
+/// build of that init.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(deny_unknown_fields)]
+pub struct TrustedEnclosureInit {
+    pub name: String,
+    pub sha256: String,
+}
 
-/// Admit the executable names of inits that the node's signed policy trusts
-/// to exit when their only child exits, replacing any earlier list in this
-/// process. Until this is called no init is trusted, so no node can prove its
-/// exit ends its enclosure.
-pub fn admit_enclosure_inits(names: &[String]) -> Result<(), String> {
-    for name in names {
-        if name.is_empty() || name.len() > 255 || name.contains('/') || name.contains('\0') {
-            return Err(format!(
+impl TrustedEnclosureInit {
+    /// Why this entry cannot name an executable, if it cannot.
+    pub fn refusal(&self) -> Option<String> {
+        let name = &self.name;
+        let file_name = !name.is_empty()
+            && name.len() <= 255
+            && name != "."
+            && name != ".."
+            && name
+                .bytes()
+                .all(|byte| byte.is_ascii_graphic() && byte != b'/');
+        if !file_name {
+            return Some(format!(
                 "trusted enclosure init {name:?} is not an executable file name"
             ));
         }
+        let digest = self.sha256.len() == 64
+            && self
+                .sha256
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
+        (!digest).then(|| {
+            format!("trusted enclosure init {name:?} needs a sha256 of 64 lowercase hex digits")
+        })
+    }
+}
+
+static ENCLOSURE_INITS: RwLock<Vec<TrustedEnclosureInit>> = RwLock::new(Vec::new());
+
+/// Admit the inits that the node's signed policy trusts to exit when their
+/// only child exits, replacing any earlier list in this process. Until this is
+/// called no init is trusted, so no node can prove its exit ends its
+/// enclosure.
+pub fn admit_enclosure_inits(inits: &[TrustedEnclosureInit]) -> Result<(), String> {
+    if let Some(reason) = inits.iter().find_map(TrustedEnclosureInit::refusal) {
+        return Err(reason);
     }
     let mut admitted = ENCLOSURE_INITS
         .write()
         .map_err(|_| "trusted enclosure inits are unavailable after a panic".to_owned())?;
-    *admitted = names.to_vec();
+    *admitted = inits.to_vec();
     Ok(())
 }
 
 /// The admitted list; empty, trusting no init, if it is unreadable.
-fn enclosure_inits() -> Vec<String> {
+fn enclosure_inits() -> Vec<TrustedEnclosureInit> {
     ENCLOSURE_INITS
         .read()
         .map(|admitted| admitted.clone())
@@ -671,14 +705,16 @@ fn enclosure_inits() -> Vec<String> {
 
 /// Why this node's exit ends its pid namespace, from what the process sees:
 /// whether its pid namespace is private, its own pid and its parent's in
-/// that namespace, and pid 1's executable name (from its executable link
-/// when readable, else its command name).
+/// that namespace, pid 1's executable name (from its executable link when
+/// readable, else its command name), and the SHA-256 of the bytes that link
+/// opens, which is what trust rests on.
 fn decide_enclosure_exit(
     private_pid_namespace: Option<bool>,
     node_pid: u32,
     parent_pid: u32,
     pid1: Option<&str>,
-    trusted_inits: &[String],
+    pid1_sha256: Option<&str>,
+    trusted_inits: &[TrustedEnclosureInit],
 ) -> Result<CapabilityEvidence, String> {
     match private_pid_namespace {
         None => return Err("this process's pid namespace is unreadable".to_owned()),
@@ -697,7 +733,12 @@ fn decide_enclosure_exit(
             if trusted_inits.is_empty() {
                 "node policy names none".to_owned()
             } else {
-                trusted_inits.join(", ")
+                let mut names: Vec<&str> = trusted_inits
+                    .iter()
+                    .map(|trusted| trusted.name.as_str())
+                    .collect();
+                names.dedup();
+                names.join(", ")
             }
         ));
     }
@@ -707,27 +748,42 @@ fn decide_enclosure_exit(
              nothing proves the namespace ends when the node exits"
         ));
     }
-    match pid1 {
-        Some(init) if trusted_inits.iter().any(|trusted| trusted == init) => {
-            Ok(CapabilityEvidence {
-                source: ProofSource::Trusted,
-                provider: HOST_PROVIDER.to_owned(),
-                basis: format!(
-                    "the node's parent is pid 1 ({init}), which node policy trusts to exit when its \
-                 only child exits"
-                ),
-            })
-        }
-        Some(init) => Err(format!(
-            "the node's parent is pid 1 ({init}), which node policy does not name as an init \
-             that exits with its only child"
-        )),
-        None => Err(
+    let Some(init) = pid1 else {
+        return Err(
             "the node's parent is pid 1, whose executable is unreadable, so it cannot be \
              matched against trusted inits"
                 .to_owned(),
-        ),
+        );
+    };
+    if !trusted_inits.iter().any(|trusted| trusted.name == init) {
+        return Err(format!(
+            "the node's parent is pid 1 ({init}), which node policy does not name as an init \
+             that exits with its only child"
+        ));
     }
+    let Some(digest) = pid1_sha256 else {
+        return Err(format!(
+            "the node's parent is pid 1 ({init}), whose executable bytes are unreadable, so \
+             its digest cannot be matched against trusted inits"
+        ));
+    };
+    if !trusted_inits
+        .iter()
+        .any(|trusted| trusted.name == init && trusted.sha256 == digest)
+    {
+        return Err(format!(
+            "the node's parent is pid 1 ({init}) with sha256 {digest}, which node policy does \
+             not trust: it names another build of {init}"
+        ));
+    }
+    Ok(CapabilityEvidence {
+        source: ProofSource::Trusted,
+        provider: HOST_PROVIDER.to_owned(),
+        basis: format!(
+            "the node's parent is pid 1 ({init}, sha256 {digest}), which node policy trusts to \
+             exit when its only child exits"
+        ),
+    })
 }
 
 /// Read the answer of `pidfd_send_signal(pidfd, 0, PIDFD_SIGNAL_PROCESS_GROUP)`
@@ -2256,12 +2312,14 @@ pub(super) fn read_cgroup_enclosure() -> Result<Option<u64>, String> {
 #[cfg(target_os = "linux")]
 pub(super) fn read_witnessed_enclosure() -> Result<Option<u64>, String> {
     let (node_pid, parent_pid, pid1) = linux::pid_facts();
+    let pid1_sha256 = linux::pid1_sha256();
     let private = linux::private_pid_namespace();
     match decide_enclosure_exit(
         private,
         node_pid,
         parent_pid,
         pid1.as_deref(),
+        pid1_sha256.as_deref(),
         &enclosure_inits(),
     ) {
         Ok(_) => linux::container_enclosure(),
@@ -2499,7 +2557,36 @@ mod linux {
     pub(super) fn pid_facts() -> (u32, u32, Option<String>) {
         let node_pid = std::process::id();
         let parent_pid = u32::try_from(unsafe { libc::getppid() }).unwrap_or(0);
-        let foreign_proc = match (
+        let pid1 = if foreign_proc() {
+            None
+        } else {
+            pid1_executable().or_else(pid1_comm)
+        };
+        (node_pid, parent_pid, pid1)
+    }
+
+    /// SHA-256 of the executable pid 1 is running, opened through
+    /// `/proc/1/exe` so a file replaced on disk never stands in for it.
+    /// `None` when it is unreadable, larger than an init could be, or when the
+    /// mounted `/proc` shows a pid 1 of another pid namespace.
+    pub(super) fn pid1_sha256() -> Option<String> {
+        use std::io::Read as _;
+        const MAX_INIT_BYTES: u64 = 16 * 1024 * 1024;
+        if foreign_proc() {
+            return None;
+        }
+        let mut bytes = Vec::new();
+        std::fs::File::open("/proc/1/exe")
+            .ok()?
+            .take(MAX_INIT_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .ok()?;
+        (bytes.len() as u64 <= MAX_INIT_BYTES).then(|| crate::cas::sha256_hex(&bytes))
+    }
+
+    /// Whether the mounted `/proc` shows a pid 1 of another pid namespace.
+    fn foreign_proc() -> bool {
+        match (
             std::fs::metadata("/proc/1/ns/pid")
                 .ok()
                 .map(|metadata| metadata.ino()),
@@ -2507,13 +2594,7 @@ mod linux {
         ) {
             (Some(pid1_namespace), Some(own)) => pid1_namespace != own,
             _ => false,
-        };
-        let pid1 = if foreign_proc {
-            None
-        } else {
-            pid1_executable().or_else(pid1_comm)
-        };
-        (node_pid, parent_pid, pid1)
+        }
     }
 
     fn pid1_executable() -> Option<String> {
@@ -2897,6 +2978,7 @@ mod linux {
             node_pid,
             parent_pid,
             pid1.as_deref(),
+            pid1_sha256().as_deref(),
             &super::enclosure_inits(),
         );
         HostFacts {
@@ -4476,51 +4558,74 @@ mod tests {
         assert!(decide_durable_root(&missing).is_err());
     }
 
-    fn inits() -> Vec<String> {
-        ["catatonit", "dumb-init", "tini"]
-            .iter()
-            .map(|name| (*name).to_owned())
-            .collect()
+    const TINI_SHA256: &str = "1111111111111111111111111111111111111111111111111111111111111111";
+    const OTHER_SHA256: &str = "2222222222222222222222222222222222222222222222222222222222222222";
+
+    fn inits() -> Vec<TrustedEnclosureInit> {
+        vec![TrustedEnclosureInit {
+            name: "tini".to_owned(),
+            sha256: TINI_SHA256.to_owned(),
+        }]
     }
 
     #[test]
     fn enclosure_exit_is_trusted_only_under_a_named_init() {
         // A node that is pid 1 is refused by name, with the inits to run under.
-        let pid_one =
-            decide_enclosure_exit(Some(true), 1, 0, Some("ryeosd"), &inits()).unwrap_err();
+        let pid_one = decide_enclosure_exit(
+            Some(true),
+            1,
+            0,
+            Some("ryeosd"),
+            Some(TINI_SHA256),
+            &inits(),
+        )
+        .unwrap_err();
         assert!(
             pid_one.contains("pid 1 of its private pid namespace"),
             "{pid_one}"
         );
         assert!(pid_one.contains("catatonit, dumb-init, tini"), "{pid_one}");
-        let none_named = decide_enclosure_exit(Some(true), 1, 0, Some("ryeosd"), &[]).unwrap_err();
+        let none_named =
+            decide_enclosure_exit(Some(true), 1, 0, Some("ryeosd"), Some(TINI_SHA256), &[])
+                .unwrap_err();
         assert!(
             none_named.contains("node policy names none"),
             "{none_named}"
         );
-        let trusted = decide_enclosure_exit(Some(true), 7, 1, Some("tini"), &inits()).unwrap();
+        let trusted =
+            decide_enclosure_exit(Some(true), 7, 1, Some("tini"), Some(TINI_SHA256), &inits())
+                .unwrap();
         assert_eq!(trusted.source, ProofSource::Trusted);
         assert!(trusted.basis.contains("tini"), "{}", trusted.basis);
         // A known init that policy does not name is not trusted.
-        let unlisted = decide_enclosure_exit(Some(true), 7, 1, Some("tini"), &[]).unwrap_err();
+        let unlisted =
+            decide_enclosure_exit(Some(true), 7, 1, Some("tini"), Some(TINI_SHA256), &[])
+                .unwrap_err();
         assert!(unlisted.contains("does not name"), "{unlisted}");
-        let shell = decide_enclosure_exit(Some(true), 7, 1, Some("sh"), &inits()).unwrap_err();
+        let shell =
+            decide_enclosure_exit(Some(true), 7, 1, Some("sh"), Some(TINI_SHA256), &inits())
+                .unwrap_err();
         assert!(shell.contains("(sh)"), "{shell}");
-        let unreadable = decide_enclosure_exit(Some(true), 7, 1, None, &inits()).unwrap_err();
+        let unreadable =
+            decide_enclosure_exit(Some(true), 7, 1, None, Some(TINI_SHA256), &inits()).unwrap_err();
         assert!(unreadable.contains("unreadable"), "{unreadable}");
         // Not a child of pid 1, for example a process entered from outside.
-        let entered = decide_enclosure_exit(Some(true), 40, 0, Some("tini"), &inits()).unwrap_err();
+        let entered =
+            decide_enclosure_exit(Some(true), 40, 0, Some("tini"), Some(TINI_SHA256), &inits())
+                .unwrap_err();
         assert!(entered.contains("nothing proves"), "{entered}");
-        let host = decide_enclosure_exit(Some(false), 1, 0, Some("init"), &inits()).unwrap_err();
+        let host =
+            decide_enclosure_exit(Some(false), 1, 0, Some("init"), Some(TINI_SHA256), &inits())
+                .unwrap_err();
         assert!(host.contains("initial pid namespace"), "{host}");
-        assert!(decide_enclosure_exit(None, 1, 0, None, &inits()).is_err());
+        assert!(decide_enclosure_exit(None, 1, 0, None, Some(TINI_SHA256), &inits()).is_err());
     }
 
     #[cfg(target_os = "linux")]
     #[test]
     fn sealed_memfd_capability_reports_the_memfd_exec_flag_value() {
         let mut host = facts(
-            decide_enclosure_exit(Some(true), 7, 1, Some("tini"), &inits()),
+            decide_enclosure_exit(Some(true), 7, 1, Some("tini"), Some(TINI_SHA256), &inits()),
             Some(42),
         );
         let errno = |errno: i32| ProbeOutcome::Refused {
@@ -4575,7 +4680,7 @@ mod tests {
     #[test]
     fn pidfd_capabilities_follow_their_probes() {
         let mut host = facts(
-            decide_enclosure_exit(Some(true), 7, 1, Some("tini"), &inits()),
+            decide_enclosure_exit(Some(true), 7, 1, Some("tini"), Some(TINI_SHA256), &inits()),
             Some(42),
         );
         let refused = |reason: &str| ProbeOutcome::Refused {
@@ -4623,7 +4728,7 @@ mod tests {
     #[test]
     fn trusted_grades_fall_to_provider_attested_under_gvisor() {
         let mut under_tini = facts(
-            decide_enclosure_exit(Some(true), 7, 1, Some("tini"), &inits()),
+            decide_enclosure_exit(Some(true), 7, 1, Some("tini"), Some(TINI_SHA256), &inits()),
             Some(42),
         );
         under_tini.kernel_kind = "gvisor".to_owned();
@@ -4682,7 +4787,14 @@ mod tests {
     #[test]
     fn enclosure_capabilities_follow_the_exit_grade() {
         let pid_one = facts(
-            decide_enclosure_exit(Some(true), 1, 0, Some("ryeosd"), &inits()),
+            decide_enclosure_exit(
+                Some(true),
+                1,
+                0,
+                Some("ryeosd"),
+                Some(TINI_SHA256),
+                &inits(),
+            ),
             Some(42),
         );
         let view = pid_one.capabilities();
@@ -4698,7 +4810,7 @@ mod tests {
         );
 
         let under_tini = facts(
-            decide_enclosure_exit(Some(true), 7, 1, Some("tini"), &inits()),
+            decide_enclosure_exit(Some(true), 7, 1, Some("tini"), Some(TINI_SHA256), &inits()),
             Some(42),
         );
         let view = under_tini.capabilities();
@@ -4752,7 +4864,7 @@ mod tests {
         );
 
         let other = facts(
-            decide_enclosure_exit(Some(true), 7, 1, Some("sh"), &inits()),
+            decide_enclosure_exit(Some(true), 7, 1, Some("sh"), Some(TINI_SHA256), &inits()),
             Some(42),
         );
         let view = other.capabilities();
@@ -4765,7 +4877,7 @@ mod tests {
         assert!(view.missing[RECOVERY_ENCLOSURE_TRUSTED_INIT].contains("undecided"));
 
         let not_whole = facts(
-            decide_enclosure_exit(Some(true), 7, 1, Some("tini"), &inits()),
+            decide_enclosure_exit(Some(true), 7, 1, Some("tini"), Some(TINI_SHA256), &inits()),
             None,
         );
         let view = not_whole.capabilities();
@@ -5155,8 +5267,32 @@ mod tests {
     }
 
     #[test]
+    fn a_listed_name_with_another_digest_is_refused() {
+        let other =
+            decide_enclosure_exit(Some(true), 7, 1, Some("tini"), Some(OTHER_SHA256), &inits())
+                .unwrap_err();
+        assert!(other.contains(OTHER_SHA256), "{other}");
+        let unread =
+            decide_enclosure_exit(Some(true), 7, 1, Some("tini"), None, &inits()).unwrap_err();
+        assert!(unread.contains("bytes are unreadable"), "{unread}");
+        for sha256 in ["", "ABCD", &"A".repeat(64), &"1".repeat(63)] {
+            let entry = TrustedEnclosureInit {
+                name: "tini".to_owned(),
+                sha256: sha256.to_owned(),
+            };
+            assert!(entry.refusal().is_some(), "{sha256:?}");
+        }
+    }
+
+    #[test]
     fn trusted_enclosure_inits_are_file_names() {
-        assert!(admit_enclosure_inits(&["with/slash".to_owned()]).is_err());
+        assert!(
+            admit_enclosure_inits(&[TrustedEnclosureInit {
+                name: "with/slash".to_owned(),
+                sha256: TINI_SHA256.to_owned(),
+            }])
+            .is_err()
+        );
         admit_enclosure_inits(&inits()).unwrap();
         assert_eq!(enclosure_inits(), inits());
         admit_enclosure_inits(&[]).unwrap();
