@@ -2,7 +2,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
 #[cfg(feature = "model-provider-setup")]
@@ -26,6 +26,11 @@ use super::onboarding_spec::{self, ArtVariant, PageSpec};
 use super::{Console, Row, StatusBanner, Tone};
 
 const EVENT_TICK: Duration = Duration::from_millis(100);
+/// Keys that reach the completion card within this long of its first draw were
+/// typed for an earlier screen (a held or repeated Enter or Escape, or a
+/// terminal's reply): the card ignores them, so it cannot be dismissed before
+/// the person has seen it.
+const CARD_SETTLE: Duration = Duration::from_millis(400);
 const MINIMUM_WIDTH: u16 = 40;
 const MINIMUM_HEIGHT: u16 = 12;
 
@@ -1193,6 +1198,7 @@ impl FlowUi {
         journal: &Journal,
         #[cfg(feature = "model-provider-setup")] setup: Option<&SetupOutcome>,
     ) -> Result<bool> {
+        let mut drawn_at: Option<Instant> = None;
         loop {
             let mut lines = self.header("RyeOS initialized", Some(ArtVariant::PrismCompact));
             push_wrapped_value(
@@ -1234,7 +1240,9 @@ impl FlowUi {
             lines.push(String::new());
             lines.push("  t open RyeOS TUI  ·  enter return to shell".to_string());
             self.frame.render(&lines)?;
+            let drawn_at = *drawn_at.get_or_insert_with(Instant::now);
             match self.events.next().await? {
+                Event::Key(_) if drawn_at.elapsed() < CARD_SETTLE => {}
                 Event::Key(key) if key.key == Key::Char('t') => return Ok(true),
                 Event::Key(key)
                     if key.key == Key::Enter || key.key == Key::Escape || key.is_control('c') =>
