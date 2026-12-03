@@ -260,6 +260,14 @@ jobs:
           ./.ryeos/tools/ryeos/development/runner-host/lib/test-apt-update.sh
           ./.ryeos/tools/ryeos/development/runner-host/lib/test-apt-install.sh
 
+      # The roadmap-node helpers' offline cases: they need only openssl, git,
+      # python3 and a temporary directory, and install no node.
+      - name: Check the roadmap-node helpers
+        run: |
+          for t in table keys members admit; do
+            bash ".ryeos/tools/ryeos/development/dev-host/lib/test-rm-node-$t.sh"
+          done
+
       # The container half of the same retry rule: every apt-get update in a
       # repository-root Dockerfile* is in the one retry form (the self-test
       # shows the check refuses a bare site). The sites run in their pinned
