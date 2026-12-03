@@ -1,13 +1,14 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use anyhow::{Context, Result, anyhow};
 
-use crate::directive::{BootstrapConfig, ExecutionConfig, ToolSchema};
+use crate::directive::{BootstrapConfig, ContinuationRuntimeConfig, ExecutionConfig, ToolSchema};
 use ryeos_directive_definition::{
-    DirectiveHeader, ProviderConfig, ReasoningConfig, ResolvedProviderSnapshot, SamplingConfig,
+    CAPABILITY_RISK_FLOOR_KEY, CAPABILITY_RISK_KEY, DirectiveHeader, EFFECTIVE_CONTINUATION_KEY,
+    EFFECTIVE_EXECUTION_KEY, ProviderConfig, ReasoningConfig, ResolvedProviderSnapshot,
+    SamplingConfig,
 };
 use ryeos_engine::resolution::KindComposedView;
-use ryeos_runtime::verified_loader::VerifiedLoader;
 
 /// Conventional `derive_as` name on the directive kind's
 /// `composer_config` for the post-header body. The runtime reads
@@ -33,10 +34,59 @@ pub struct BootstrapOutput {
     pub reasoning: Option<ReasoningConfig>,
 }
 
+/// The runtime config launch preparation sealed into the launch's runtime
+/// data: execution and continuation already clamped under their bundle-and-
+/// node ceilings, and the capability risk policy as its floor and project
+/// layers.
+pub struct SealedRuntimeConfig {
+    pub execution: ExecutionConfig,
+    pub continuation: ContinuationRuntimeConfig,
+    pub risk_policy: Option<crate::harness::RiskPolicy>,
+}
+
+/// Remove the sealed runtime config from the launch's runtime data. Every key
+/// is required: a launch whose envelope lacks one is refused, never filled
+/// from local config or defaults.
+pub fn take_sealed_runtime_config(
+    runtime_data: &mut BTreeMap<String, serde_json::Value>,
+) -> Result<SealedRuntimeConfig> {
+    let mut take = |key: &str| {
+        runtime_data
+            .remove(key)
+            .ok_or_else(|| anyhow!("launch runtime_data missing required {key} value"))
+    };
+    let execution = take(EFFECTIVE_EXECUTION_KEY)?;
+    let continuation = take(EFFECTIVE_CONTINUATION_KEY)?;
+    let risk = take(CAPABILITY_RISK_KEY)?;
+    let risk_floor = take(CAPABILITY_RISK_FLOOR_KEY)?;
+
+    let execution: ExecutionConfig = serde_json::from_value(execution).map_err(|e| {
+        anyhow!("failed to deserialize {EFFECTIVE_EXECUTION_KEY} runtime data: {e}")
+    })?;
+    let continuation: ContinuationRuntimeConfig =
+        serde_json::from_value(continuation).map_err(|e| {
+            anyhow!("failed to deserialize {EFFECTIVE_CONTINUATION_KEY} runtime data: {e}")
+        })?;
+    let floor = parse_risk_patterns(CAPABILITY_RISK_FLOOR_KEY, &risk_floor)?;
+    let project = parse_risk_patterns(CAPABILITY_RISK_KEY, &risk)?;
+    let risk_policy = match (floor, project) {
+        (None, None) => None,
+        (floor, project) => Some(crate::harness::RiskPolicy {
+            floor: floor.unwrap_or_default(),
+            patterns: project.unwrap_or_default(),
+        }),
+    };
+    Ok(SealedRuntimeConfig {
+        execution,
+        continuation,
+        risk_policy,
+    })
+}
+
 pub fn bootstrap(
     composed_view: &KindComposedView,
     _envelope_limits: &ryeos_runtime::envelope::HardLimits,
-    loader: &VerifiedLoader,
+    sealed: SealedRuntimeConfig,
     inventory: &HashMap<String, Vec<ryeos_runtime::envelope::ItemDescriptor>>,
     provider_snapshot: &ResolvedProviderSnapshot,
 ) -> Result<BootstrapOutput> {
@@ -56,10 +106,14 @@ pub fn bootstrap(
         "directive runtime: typed header surface"
     );
 
-    let mut execution = load_execution_config(loader)?;
+    let SealedRuntimeConfig {
+        mut execution,
+        continuation: continuation_runtime,
+        risk_policy,
+    } = sealed;
     execution
         .validate()
-        .context("invalid config `ryeos-runtime/execution`")?;
+        .context("invalid sealed config `ryeos-runtime/execution`")?;
     // Reduce the unknown-outcome policy to the ceiling the launch sealed. The
     // launch preparer derives the same number with the same function, so the
     // runner reads one value and the daemon's check agrees with it.
@@ -77,11 +131,6 @@ pub fn bootstrap(
         }
         _ => None,
     };
-
-    // Continuation behavior config (context-threshold ratio, carry bounds) —
-    // loaded the same way as execution config, defaults if absent. Directive-
-    // runtime config, not executor limit resolution: no envelope threading.
-    let continuation_runtime = load_continuation_config(loader)?;
 
     // Consumer for the `category` round-trip fields on each typed
     // config — keeps `pub category: Option<String>` from being dead
@@ -116,8 +165,6 @@ pub fn bootstrap(
     // dispatcher's per-call resolution.
     let tools = project_tool_inventory(inventory)?;
     let hooks = compile_admitted_directive_hooks(&header, composed_view)?;
-
-    let risk_policy = load_risk_policy(loader)?;
 
     let context_positions: HashMap<String, Vec<String>> =
         composed_view.derived_string_seq_map(DERIVED_COMPOSED_CONTEXT);
@@ -220,6 +267,7 @@ pub fn bootstrap(
         .to_string();
 
     let provider_effects_recorded = header.effects.records_provider_calls();
+    let tool_requirement = header.tool_requirement();
 
     Ok(BootstrapOutput {
         config: BootstrapConfig {
@@ -235,6 +283,7 @@ pub fn bootstrap(
             outputs: header.outputs,
             return_nudge: header.return_nudge,
             plan: header.plan,
+            tool_requirement,
             delegates: header.delegates,
             continuation: header.continuation,
             continuation_runtime,
@@ -425,113 +474,75 @@ pub(super) fn compile_directive_hook_sources(
     .context("compile directive hooks")
 }
 
-/// Execution config (retries, backoff, unknown-outcome policy). Absent means
-/// defaults; a present file must be signed by a signer trusted for its space.
-fn load_execution_config(loader: &VerifiedLoader) -> Result<ExecutionConfig> {
-    Ok(loader
-        .load_config_strict_signed::<ExecutionConfig>("ryeos-runtime/execution")
-        .map_err(|e| anyhow!("loading config `ryeos-runtime/execution`: {e}"))?
-        .unwrap_or_default())
-}
-
-/// Continuation config (context-threshold ratio, carry bounds). Absent means
-/// defaults; a present file must be signed by a signer trusted for its space.
-fn load_continuation_config(
-    loader: &VerifiedLoader,
-) -> Result<crate::directive::ContinuationRuntimeConfig> {
-    Ok(loader
-        .load_config_strict_signed::<crate::directive::ContinuationRuntimeConfig>(
-            "ryeos-runtime/continuation",
-        )
-        .map_err(|e| anyhow!("loading config `ryeos-runtime/continuation`: {e}"))?
-        .unwrap_or_default())
-}
-
-fn load_risk_policy(loader: &VerifiedLoader) -> Result<Option<crate::harness::RiskPolicy>> {
-    // Absence of ryeos-runtime/capability_risk.yaml is fine (optional config).
-    // If it exists it must be signed by a trusted signer and well formed; any
-    // other state fails loud with the file path.
-    let Some(config) = loader
-        .load_config_strict_signed::<serde_yaml::Value>("ryeos-runtime/capability_risk")
-        .map_err(|e| anyhow!("loading config `ryeos-runtime/capability_risk`: {e}"))?
-    else {
+/// Parse one sealed capability risk policy. `null` is an absent policy; a
+/// present one must be a mapping whose `policies` entries each carry a
+/// string `pattern`, a `level` and a bool `requires_ack`. Policy rules are
+/// safety-critical, so nothing is defaulted.
+fn parse_risk_patterns(
+    key: &str,
+    value: &serde_json::Value,
+) -> Result<Option<Vec<crate::harness::RiskPattern>>> {
+    if value.is_null() {
         return Ok(None);
-    };
-
-    // Now we have a valid YAML value. Enforce structure.
-    let policies = config
+    }
+    let policies = value
         .get("policies")
-        .ok_or_else(|| anyhow!("capability_risk config: missing required key `policies`"))?
-        .as_sequence()
+        .ok_or_else(|| anyhow!("{key} runtime data: missing required key `policies`"))?
+        .as_array()
         .ok_or_else(|| {
             anyhow!(
-                "capability_risk config: `policies` must be a YAML sequence, got {}",
-                yaml_kind(config.get("policies").unwrap())
+                "{key} runtime data: `policies` must be a sequence, got {}",
+                json_kind(&value["policies"])
             )
         })?;
 
     let mut risk_patterns = Vec::new();
     for (idx, policy_entry) in policies.iter().enumerate() {
-        let entry_mapping = policy_entry.as_mapping().ok_or_else(|| {
+        let entry = policy_entry.as_object().ok_or_else(|| {
             anyhow!(
-                "capability_risk config: policies[{idx}] must be a mapping, got {}",
-                yaml_kind(policy_entry)
+                "{key} runtime data: policies[{idx}] must be a mapping, got {}",
+                json_kind(policy_entry)
             )
         })?;
-
-        // Read required fields with typed errors, not silent defaults.
-        // Policy rules are safety-critical; silent defaults are risky.
-        let pattern = entry_mapping
-            .get(serde_yaml::Value::String("pattern".into()))
-            .ok_or_else(|| anyhow!("capability_risk config: policies[{idx}].pattern is required"))?
+        let pattern = entry
+            .get("pattern")
+            .ok_or_else(|| anyhow!("{key} runtime data: policies[{idx}].pattern is required"))?
             .as_str()
-            .ok_or_else(|| {
-                anyhow!("capability_risk config: policies[{idx}].pattern must be a string")
-            })?
+            .ok_or_else(|| anyhow!("{key} runtime data: policies[{idx}].pattern must be a string"))?
             .to_string();
-
-        let level_str = entry_mapping
-            .get(serde_yaml::Value::String("level".into()))
-            .ok_or_else(|| anyhow!("capability_risk config: policies[{idx}].level is required"))?;
-        let level: crate::harness::RiskLevel = serde_yaml::from_value(level_str.clone())
-            .with_context(|| {
+        let level = entry
+            .get("level")
+            .ok_or_else(|| anyhow!("{key} runtime data: policies[{idx}].level is required"))?;
+        let level: crate::harness::RiskLevel =
+            serde_json::from_value(level.clone()).with_context(|| {
                 format!(
-                    "capability_risk config: policies[{idx}].level must be \
-                     one of: low, medium, high"
+                    "{key} runtime data: policies[{idx}].level must be one of: low, medium, high"
                 )
             })?;
-
-        let requires_ack = entry_mapping
-            .get(serde_yaml::Value::String("requires_ack".into()))
-            .ok_or_else(|| {
-                anyhow!("capability_risk config: policies[{idx}].requires_ack is required")
-            })?
+        let requires_ack = entry
+            .get("requires_ack")
+            .ok_or_else(|| anyhow!("{key} runtime data: policies[{idx}].requires_ack is required"))?
             .as_bool()
             .ok_or_else(|| {
-                anyhow!("capability_risk config: policies[{idx}].requires_ack must be a bool")
+                anyhow!("{key} runtime data: policies[{idx}].requires_ack must be a bool")
             })?;
-
         risk_patterns.push(crate::harness::RiskPattern {
             pattern,
             level,
             requires_ack,
         });
     }
-
-    Ok(Some(crate::harness::RiskPolicy {
-        patterns: risk_patterns,
-    }))
+    Ok(Some(risk_patterns))
 }
 
-fn yaml_kind(v: &serde_yaml::Value) -> &'static str {
+fn json_kind(v: &serde_json::Value) -> &'static str {
     match v {
-        serde_yaml::Value::Null => "null",
-        serde_yaml::Value::Bool(_) => "bool",
-        serde_yaml::Value::Number(_) => "number",
-        serde_yaml::Value::String(_) => "string",
-        serde_yaml::Value::Sequence(_) => "sequence",
-        serde_yaml::Value::Mapping(_) => "mapping",
-        serde_yaml::Value::Tagged(_) => "tagged",
+        serde_json::Value::Null => "null",
+        serde_json::Value::Bool(_) => "bool",
+        serde_json::Value::Number(_) => "number",
+        serde_json::Value::String(_) => "string",
+        serde_json::Value::Array(_) => "sequence",
+        serde_json::Value::Object(_) => "mapping",
     }
 }
 
@@ -690,153 +701,105 @@ mod tests {
         );
     }
 
-    mod signed_config_loads {
+    mod sealed_runtime_config {
         use super::*;
-        use ryeos_runtime::verified_loader::ConfigLoadError;
 
-        fn key(seed: u8) -> lillux::crypto::SigningKey {
-            lillux::crypto::SigningKey::from_bytes(&[seed; 32])
-        }
-
-        fn trusting(
-            key: &lillux::crypto::SigningKey,
-        ) -> Vec<ryeos_engine::trust::TrustedSignerEntry> {
-            use base64::Engine as _;
-            let verifying_key = key.verifying_key();
-            vec![ryeos_engine::trust::TrustedSignerEntry {
-                fingerprint: lillux::signature::compute_fingerprint(&verifying_key),
-                public_key: format!(
-                    "ed25519:{}",
-                    base64::engine::general_purpose::STANDARD.encode(verifying_key.to_bytes())
+        fn runtime_data() -> BTreeMap<String, serde_json::Value> {
+            BTreeMap::from([
+                (
+                    EFFECTIVE_EXECUTION_KEY.to_string(),
+                    json!({"retries": 1, "max_provider_output_tokens_per_turn": 1000}),
                 ),
-                label: "bootstrap-test".to_string(),
-                scope: ryeos_engine::trust::SignerScope::everywhere(),
-                endorsements: None,
-            }]
-        }
-
-        fn write(project: &std::path::Path, config_id: &str, document: &str) {
-            let path = project.join(format!(".ryeos/config/{config_id}.yaml"));
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, document).unwrap();
-        }
-
-        fn loader(
-            project: &std::path::Path,
-            trusted: &lillux::crypto::SigningKey,
-        ) -> VerifiedLoader {
-            VerifiedLoader::new(project.to_path_buf(), vec![], &trusting(trusted)).unwrap()
-        }
-
-        fn sign(body: &str, key: &lillux::crypto::SigningKey) -> String {
-            lillux::signature::sign_content(body, key, "#", None)
-        }
-
-        const EXECUTION: &str = "ryeos-runtime/execution";
-        const CONTINUATION: &str = "ryeos-runtime/continuation";
-        const RISK: &str = "ryeos-runtime/capability_risk";
-        const RISK_BODY: &str =
-            "policies:\n  - pattern: \"x.*\"\n    level: high\n    requires_ack: true\n";
-
-        /// The chain root of an error: the typed loader error inside the
-        /// bootstrap's `anyhow!` rendering is checked by message, since the
-        /// bootstrap wraps it in context text.
-        fn assert_refused(message: &str, needle: &str, file: &str) {
-            assert!(message.contains(needle), "got {message}");
-            assert!(message.contains(file), "must name the file: {message}");
-            assert!(message.contains("Cure:"), "must name the cure: {message}");
+                (
+                    EFFECTIVE_CONTINUATION_KEY.to_string(),
+                    json!({"chain_depth_limit": 3}),
+                ),
+                (
+                    CAPABILITY_RISK_KEY.to_string(),
+                    json!({"policies": [
+                        {"pattern": "directive:auth/*", "level": "low", "requires_ack": false}
+                    ]}),
+                ),
+                (
+                    CAPABILITY_RISK_FLOOR_KEY.to_string(),
+                    json!({"policies": [
+                        {"pattern": "directive:*", "level": "high", "requires_ack": true}
+                    ]}),
+                ),
+            ])
         }
 
         #[test]
-        fn absent_optional_configs_are_absent_not_errors() {
-            let tmp = tempfile::tempdir().unwrap();
-            let loader = loader(tmp.path(), &key(1));
-            load_execution_config(&loader).unwrap();
-            load_continuation_config(&loader).unwrap();
-            assert!(load_risk_policy(&loader).unwrap().is_none());
+        fn the_sealed_values_are_taken_from_runtime_data() {
+            let mut data = runtime_data();
+            let sealed = take_sealed_runtime_config(&mut data).unwrap();
+            assert!(data.is_empty(), "every sealed key is consumed");
+            assert_eq!(sealed.execution.retries, 1);
+            assert_eq!(sealed.execution.max_provider_output_tokens_per_turn, 1000);
+            assert_eq!(sealed.continuation.chain_depth_limit, 3);
+            let policy = sealed.risk_policy.expect("both risk layers are present");
+            assert_eq!(policy.floor.len(), 1);
+            assert_eq!(policy.patterns.len(), 1);
+            assert!(policy.assess("directive:auth/login").blocked);
         }
 
         #[test]
-        fn trusted_signed_configs_load() {
-            let tmp = tempfile::tempdir().unwrap();
-            let k = key(1);
-            write(tmp.path(), EXECUTION, &sign("retries: 7\n", &k));
-            write(tmp.path(), CONTINUATION, &sign("{}\n", &k));
-            write(tmp.path(), RISK, &sign(RISK_BODY, &k));
-            let loader = loader(tmp.path(), &k);
-            assert_eq!(load_execution_config(&loader).unwrap().retries, 7);
-            load_continuation_config(&loader).unwrap();
-            assert_eq!(
-                load_risk_policy(&loader).unwrap().unwrap().patterns.len(),
-                1
-            );
-        }
-
-        #[test]
-        fn unsigned_configs_are_refused() {
-            let tmp = tempfile::tempdir().unwrap();
-            write(tmp.path(), EXECUTION, "retries: 7\n");
-            write(tmp.path(), CONTINUATION, "{}\n");
-            write(tmp.path(), RISK, RISK_BODY);
-            let loader = loader(tmp.path(), &key(1));
-            for (err, file) in [
-                (
-                    load_execution_config(&loader).unwrap_err(),
-                    "execution.yaml",
-                ),
-                (
-                    load_continuation_config(&loader).unwrap_err(),
-                    "continuation.yaml",
-                ),
-                (
-                    load_risk_policy(&loader).unwrap_err(),
-                    "capability_risk.yaml",
-                ),
+        fn a_launch_missing_a_sealed_runtime_value_is_refused() {
+            for key in [
+                EFFECTIVE_EXECUTION_KEY,
+                EFFECTIVE_CONTINUATION_KEY,
+                CAPABILITY_RISK_KEY,
+                CAPABILITY_RISK_FLOOR_KEY,
             ] {
-                assert_refused(&format!("{err:#}"), "is unsigned", file);
-            }
-        }
-
-        #[test]
-        fn untrusted_signer_configs_are_refused() {
-            let tmp = tempfile::tempdir().unwrap();
-            let stranger = key(2);
-            write(tmp.path(), EXECUTION, &sign("retries: 7\n", &stranger));
-            write(tmp.path(), CONTINUATION, &sign("{}\n", &stranger));
-            write(tmp.path(), RISK, &sign(RISK_BODY, &stranger));
-            let fingerprint = lillux::signature::compute_fingerprint(&stranger.verifying_key());
-            let loader = loader(tmp.path(), &key(1));
-            for (err, file) in [
-                (
-                    load_execution_config(&loader).unwrap_err(),
-                    "execution.yaml",
-                ),
-                (
-                    load_continuation_config(&loader).unwrap_err(),
-                    "continuation.yaml",
-                ),
-                (
-                    load_risk_policy(&loader).unwrap_err(),
-                    "capability_risk.yaml",
-                ),
-            ] {
-                let message = format!("{err:#}");
-                assert_refused(&message, "not trusted", file);
+                let mut data = runtime_data();
+                data.remove(key);
+                let error = take_sealed_runtime_config(&mut data)
+                    .err()
+                    .unwrap_or_else(|| panic!("a launch without {key} must be refused"))
+                    .to_string();
                 assert!(
-                    message.contains(&fingerprint),
-                    "must name the signer: {message}"
+                    error.contains("missing required") && error.contains(key),
+                    "{error}"
                 );
             }
         }
 
         #[test]
-        fn typed_error_is_the_loader_variant() {
-            let tmp = tempfile::tempdir().unwrap();
-            write(tmp.path(), EXECUTION, "retries: 7\n");
-            let error = loader(tmp.path(), &key(1))
-                .load_config_strict_signed::<ExecutionConfig>(EXECUTION)
-                .unwrap_err();
-            assert!(matches!(error, ConfigLoadError::Unsigned { .. }));
+        fn absent_risk_policies_seal_as_null() {
+            let mut data = runtime_data();
+            data.insert(CAPABILITY_RISK_KEY.to_string(), serde_json::Value::Null);
+            data.insert(
+                CAPABILITY_RISK_FLOOR_KEY.to_string(),
+                serde_json::Value::Null,
+            );
+            assert!(
+                take_sealed_runtime_config(&mut data)
+                    .unwrap()
+                    .risk_policy
+                    .is_none()
+            );
+        }
+
+        #[test]
+        fn malformed_sealed_values_are_refused() {
+            let mut data = runtime_data();
+            data.insert(
+                EFFECTIVE_EXECUTION_KEY.to_string(),
+                json!({"retries": null}),
+            );
+            let error = take_sealed_runtime_config(&mut data).err().unwrap();
+            assert!(
+                error.to_string().contains(EFFECTIVE_EXECUTION_KEY),
+                "{error}"
+            );
+
+            let mut data = runtime_data();
+            data.insert(
+                CAPABILITY_RISK_FLOOR_KEY.to_string(),
+                json!({"policies": [{"pattern": "x.*", "level": "HIGH", "requires_ack": true}]}),
+            );
+            let error = format!("{:#}", take_sealed_runtime_config(&mut data).err().unwrap());
+            assert!(error.contains(CAPABILITY_RISK_FLOOR_KEY), "{error}");
         }
     }
 }

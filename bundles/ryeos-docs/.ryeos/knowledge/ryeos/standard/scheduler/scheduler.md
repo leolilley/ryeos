@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-16T23:12:59Z:7726b1fa26362821ddcc7309b7adaecc5a3a076755449403e1fee8686d007b11:x2kpkOqf1P7rBurbx70erJSvROOoWsxTLDX4DFGXRBE9Dj7/T7q+vloHkvAvrIZ913vAWMESatwm9qCboHjoCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T15:47:45Z:9e6017817044e831c5270e83b43e3f41d3cb25fd0a2f23c7e46723b84f03f34e:8yXk74HpGesYIQIZJCuk7eHUY83PCDVWLs+utiQ360N9rj71zRRUVp6K1SBd28MKpcLW883vXj53Rukgn2AqAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 tags: [reference, scheduler, cron, scheduling]
 version: "1.0.0"
@@ -152,6 +152,17 @@ policy spelled, so a signed schedule needs no new field). A tool that cannot be
 given the live project, such as a python or bash runtime tool, refuses the fire
 with `live_project_unavailable_to_sourced_runtime` instead of running against a
 private copy; use `pinned` for those tools.
+
+A schedule whose tool reads content bound to its project (a project-product
+binding) must pin `source.kind: current_head`. A schedule declared inside a
+project cannot name the snapshot that declares it, so a project-synced
+schedule pinned to an explicit snapshot hash names an earlier snapshot, which
+states no project identity at its fire: the fire is refused with
+`external_content_project_identity_absent`, recorded as its outcome, and never
+reaches any project's binding. A schedule registered directly with
+`scheduler.register` while its pinned snapshot is the registrant's current head
+keeps that project identity at each fire, only while the registrant's key still
+speaks for the project's owner.
 
 `live_direct` is never snapshotted implicitly: every fire, including recovery
 of an interrupted fire, resolves the live filesystem again. A pinned fire does

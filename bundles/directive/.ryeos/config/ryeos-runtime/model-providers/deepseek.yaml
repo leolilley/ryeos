@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T05:06:25Z:aeee0c6c4fcbdc2d4ad2ca891aeb1e5aea0b7f96eccfdf67dfa6ec2fc6cd4eb1:KwhaEVhMEVbXyM6RQiCyANGxy6/l0lYKpWJFhpVbhO+S1gBMdNfdVBGZSVaSVc4J8Sj7mypmHAknT+x6kKwYCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T14:32:31Z:23e1120662d30bc80e4a4bd07ea8641e705f64c33729bb1764d73c0f544963a9:SNUQw5iNTADbpjZO8/9p32FmyysFL2GxxuJE2lWRUteLCvkojZCcn5eLBzlilyvgWGFksR9XXHj/7SSJpei2AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "ryeos-runtime/model-providers"
 family: chat_completions
 transport:
@@ -35,6 +35,9 @@ schemas:
         name: "{name}"
         description: "{description}"
         parameters: "{schema}"
+  tool_choice:
+    any: {tool_choice: required}
+    named: {tool_choice: {type: function, function: {name: "{name}"}}}
   streaming:
     mode: delta_merge
     metadata:

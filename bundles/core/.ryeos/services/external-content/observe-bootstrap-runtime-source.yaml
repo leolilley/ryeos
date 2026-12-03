@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-24T20:26:05Z:300e50633682c95ba2011494a5f1c34c2fcecc8e1dcd966c9fbe10974b740074:ppZTfH9bVJ6r3kgFOlnybXjxuLZE1jCY7HAi5vcfSG+0voPjUe0scOQ5JpVNEPTd9ip90FL8Rr0SRLLqCf5sBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:11Z:32f8d7102a8493a43b28c8a1ea1f2dc6a133479d1586a6fa645f41768e27dffa:fs5kOdZAqIiFddSfz4HpFWbCFvXX1Iv7som+inZv6pbIj8dz9Fdfv3iRi+B8oWx8xMrs9u567uts0X1ZNnIHAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.observe-bootstrap-runtime-source
+class: operator_only
+issues_authority: false
 required_caps: ["ryeos.execute.service.external-content/observe-bootstrap-runtime-source"]
 schema:
   operation_id: string

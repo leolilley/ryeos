@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T05:04:36Z:f0db8341be292f75b38acf544af2dd877dbeebd33109eaaef43d6470546249b7:A4Z2sOIWPQpu069GJmEIni1EQWlzH1rtiIt1b0GBEre52iAg8kyURI2GEn2wbki0Wkp9Qq1Xs5RlCIgxmXiiCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-02T11:32:35Z:41fc0884436df20d13cfe3300d6e0401cfbac16a71fc243d1134fd859b73cc57:abV80f22ffIu6feRhfTs1gTX3BZxGwMQvdhLGOJkPai255BEKEA2+t528LIAe01dvbkCZR/oAjtXfgbZv4oCDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 category: ryeos/core
@@ -215,6 +215,32 @@ The core bundle ships `threads/list` and `threads/get`, so every node that serve
 | `threads/list` | `threads.list` | none |
 | `threads/get` | `threads.get` | none |
 
+`threads/list` answers on the shared read envelope:
+
+```json
+{
+  "schema": "ryeos.read.threads.list/v1",
+  "as_of": "...",
+  "revision": "...",
+  "coverage": {"state": "observed", "reason": "projection_locator_not_exhaustive"},
+  "rows": [{"thread_id": "...", "kind": "...", "status": "...", "project": {"identity": "pid:v1:<hex>/<name>", "name": "<name>"}}],
+  "page": {"next_cursor": "<opaque or null>", "total": null, "total_basis": "unknown"},
+  "signers": {}
+}
+```
+
+Rows are only threads the caller may read: a project's threads to the keys of
+its owner, a projectless thread to the key that launched it. A browser seat
+reads only its own project. A row's `project` is `{identity, name}` or null.
+Params: `limit` (1..200, default 50), `cursor`, `if_revision`, `sort`
+(`default` | `newest` | `watch`), `status`, `kind`, `requested_by`, `active`,
+`facet_key` with `facet_value`, `exclude_item_prefixes`, `project` (a
+`pid:v1:` identity; a path is refused `thread_list_project_not_identity`), and
+`include_exact_id_only`. Kinds whose thread profile declares
+`listing: exact_id_only` are left out unless `include_exact_id_only` is set.
+`GET /threads`, `ryeos thread list` and `ryeos remote threads` answer the same
+envelope.
+
 ## Thread/Event/Command and Scheduler Services
 
 The `threads/*`, `events/*` and `commands/*` services below are shipped by the core bundle. The `scheduler/*` services are contributed by the scheduling bundle.
@@ -223,6 +249,7 @@ The `threads/*`, `events/*` and `commands/*` services below are shipped by the c
 |---|---|---|
 | `threads/children` | `threads.children` | none |
 | `threads/chain` | `threads.chain` | none |
+| `threads/run_chains` | `threads.run_chains` | none |
 | `threads/cancel` | `threads.cancel` | route-backed control surface |
 | `events/replay` | `events.replay` | none |
 | `events/chain_replay` | `events.chain_replay` | none |
@@ -234,6 +261,16 @@ The `threads/*`, `events/*` and `commands/*` services below are shipped by the c
 | `scheduler/resume` | `scheduler.resume` | `ryeos.execute.service.scheduler/resume` |
 | `scheduler/reauthorize` | `scheduler.reauthorize` | `ryeos.execute.service.scheduler/reauthorize` |
 | `scheduler/show_fires` | `scheduler.show_fires` | `ryeos.execute.service.scheduler/show_fires` |
+
+`threads/run_chains` lists every chain of a run the caller owns: the root
+chain and each followed or spawned child chain at any depth, each with its
+head, its parent link and whether that link is backed by a signed
+`child_thread_spawned` event (`signed`) or only by the runtime link
+(`link_only`). A descendant chain with a different owner is listed withheld,
+ids only, and not walked. The walk stops at the service's own signed
+`limits.max_chains` and says `truncated`; a request cannot raise it. A
+service item may declare such positive-integer `limits`; its handler reads
+them and refuses to run when one it needs is absent.
 
 Scheduler support is a node/runtime surface, not part of HTTP route
 handling. Schedules are represented as signed node config records under

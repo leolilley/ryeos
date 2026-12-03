@@ -1161,7 +1161,7 @@ mod tests {
             "tiles": ["view:ryeos/threads/list"],
             "views": { "view:ryeos/threads/list": {
                 "widget": "table",
-                "sources": { "default": { "ref": "service:ui/ryeos-ui/threads/list", "params": { "sort": "watch" }, "collection": "threads" } },
+                "sources": { "default": { "ref": "service:threads/list", "params": { "sort": "watch" }, "collection": "rows" } },
                 "input": { "id": "filter", "feeds": { "fields": [
                     { "param": "status", "label": "status" },
                     { "param": "requested_by", "label": "source" }
@@ -1210,7 +1210,7 @@ mod tests {
             "views": {
                 "view:ryeos/threads/list": {
                     "widget": "table",
-                    "sources": { "default": { "ref": "service:ui/ryeos-ui/threads/list", "params": {}, "collection": "threads" } },
+                    "sources": { "default": { "ref": "service:threads/list", "params": {}, "collection": "rows" } },
                     "projections": { "columns": [ { "label": "thread", "field": "thread_id" } ] },
                     "selection": { "activate": "watch" },
                     "affordances": [{
@@ -1236,7 +1236,8 @@ mod tests {
         core.data.sources.insert(
             source_key.clone(),
             serde_json::json!({
-                "threads": (0..60)
+                "schema": "ryeos.read.threads.list/v1", "coverage": { "state": "observed", "reason": "projection_locator_not_exhaustive" },
+                "rows": (0..60)
                     .map(|i| serde_json::json!({ "thread_id": format!("T-{i}") }))
                     .collect::<Vec<_>>()
             }),
@@ -1273,7 +1274,7 @@ mod tests {
         // With the narrowed result, the reset cursor resolves the first row.
         core.data.sources.insert(
             source_key,
-            serde_json::json!({ "threads": [ { "thread_id": "T-only" } ] }),
+            serde_json::json!({ "schema": "ryeos.read.threads.list/v1", "coverage": { "state": "observed", "reason": "projection_locator_not_exhaustive" }, "rows": [ { "thread_id": "T-only" } ] }),
         );
         match intent_for_focused_row(&core).expect("first narrowed row activates") {
             RyeOsUiIntent::InvokeAffordance { record, .. } => {

@@ -986,6 +986,14 @@ pub enum LaunchConfigInputDeclWire {
         merge: ConfigMergeModeWire,
         allowed_spaces: Vec<ItemSpaceWire>,
         allowed_trust: Vec<TrustClassWire>,
+        /// What a contributor from a space outside `allowed_spaces` does to
+        /// this input: `refuse` the launch (the default, not serialized), or
+        /// `skip` it here because a sibling input of the same item admits it.
+        #[serde(
+            default,
+            skip_serializing_if = "LaunchConfigOtherSpacesWire::is_refuse"
+        )]
+        other_spaces: LaunchConfigOtherSpacesWire,
     },
     Catalog {
         prefix: String,
@@ -994,6 +1002,20 @@ pub enum LaunchConfigInputDeclWire {
         allowed_spaces: Vec<ItemSpaceWire>,
         allowed_trust: Vec<TrustClassWire>,
     },
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum LaunchConfigOtherSpacesWire {
+    #[default]
+    Refuse,
+    Skip,
+}
+
+impl LaunchConfigOtherSpacesWire {
+    pub fn is_refuse(&self) -> bool {
+        *self == Self::Refuse
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
