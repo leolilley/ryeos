@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T07:50:50Z:c4fbbfa227213e7f989e62cf7578c594291b32976fcc61c1a2b9d9bc5b795aad:4FaC9hQNbuLL7hQYVFT4RWqBOLuRDnbTY+XL0w1yuTx6FFkh1mE5+IzKYHCKSI4TZVa+N+oAF2g+yzFJoEV5Cw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-03T23:26:45Z:9ea01349ff44cefa446dddfbdba1fa91622a0239ed3ab0e43d21ba19391015b9:TBXgCvxaCWLsDVt1edevlUGLX5wDAcDrXfES1b8NfQ2DmiXTWrwrHXJCbY4AOMtPx7Uz1nmqHaJb4D8Ab7JtBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/remote
 tags: [remote, cli, reference, manpage, capabilities]
@@ -124,9 +124,10 @@ ryeos remote pin origin --descriptor ./origin.remote.yaml
 
 The descriptor is the trust anchor: the entry's key, principal, site and vault
 fingerprint come from it alone, so it must reach this node through a channel
-its operator trusts. It must be a signed version 2 descriptor (it always
+its operator trusts. It must be a signed version 3 descriptor (it always
 carries the node's `site_id` and `vault_fingerprint`); a version 1 or unsigned
-one is refused with `remote_descriptor_unsigned`. The pin is written as a
+one is refused with `remote_descriptor_unsigned`, and a version 2 one with
+`remote_descriptor_malformed` (re-export it on the remote). The pin is written as a
 node-signed record under `.ryeos/node/remotes/` with `pin_source:
 descriptor_without_contact`. Descriptors exported by `ryeos remote-descriptor`
 carry the node's `ingest_ignore` rules; a remote pinned without them is one this
@@ -239,10 +240,18 @@ ryeos remote-descriptor \
   --capabilities "remote-execute,bundle-install"
 ```
 
-This is a read-only daemon service. The running daemon builds a version 2
+This is a daemon service. The running daemon builds a version 3
 descriptor from its own identity and vault public key (node public key,
-fingerprint, site ID and vault fingerprint), signs it with the node key it
-holds, and returns it: the signed document is the `yaml` field of the reply.
+fingerprint, site ID and vault fingerprint), the distributed-substrate
+protocol versions it speaks, the keyless lanes it serves (`--serves
+publication`) and the time it was issued, signs it with the node key it
+holds, and returns it: the signed document is the `yaml` field of the reply,
+and `descriptor_id` is its content hash (`sha256:<hex>` of the signed text).
+With `--issue` the daemon also keeps the document as the one `GET
+/published/node` serves to anyone without a key (`node_descriptor_not_issued`
+until one is issued). That route only reads the stored document; it never
+signs. A descriptor grants nothing: a reader still verifies every signature
+itself, and `serves` and `protocol_versions` are advice.
 The node key never reaches a tool process. The hosted-node policy decides which
 URLs and admission modes may be advertised. The descriptor can be hosted, emailed, checked into infra, or served by any
 provider-specific layer. It is still only a trust/discovery pin: callers

@@ -1,4 +1,4 @@
-//! Remote descriptor v2: a node-signed trust pin a remote operator hands to
+//! Remote descriptor v3: a node-signed trust pin a remote operator hands to
 //! other operators, and the in-daemon builder that produces it.
 //!
 //! The descriptor binds the remote's name, URL, site identity, vault
@@ -16,7 +16,11 @@ use ryeos_node_runtime::identity::NodeIdentity;
 use serde::{Deserialize, Serialize};
 
 /// The only descriptor version this build reads and writes.
-pub const REMOTE_DESCRIPTOR_VERSION: u32 = 2;
+pub const REMOTE_DESCRIPTOR_VERSION: u32 = 3;
+
+/// The keyless lanes a descriptor may say the node serves. A name outside
+/// this list is refused when a descriptor is built.
+pub const KNOWN_SERVED_LANES: &[&str] = &["publication"];
 
 /// The one descriptor type, read and written by every party.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -43,6 +47,16 @@ pub struct RemoteDescriptor {
     pub admission: Option<AdmissionDescriptor>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider: Option<ProviderDescriptor>,
+    /// When the operator issued this descriptor, in unix seconds. Advice
+    /// for a reader; no pin expires by it.
+    pub issued_at: u64,
+    /// The distributed-substrate protocol versions this node speaks.
+    pub protocol_versions: Vec<u64>,
+    /// The keyless lanes this node serves (`publication`: the `/published`
+    /// reads). Advice only: a reader still verifies every signature itself,
+    /// and the live list is read from the lane, not from here.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub serves: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -121,6 +135,43 @@ impl std::fmt::Display for RemoteDescriptorError {
 }
 
 impl std::error::Error for RemoteDescriptorError {}
+
+/// Where the descriptor the operator last issued is kept: node state, read by
+/// the keyless `/published/node` route.
+pub fn issued_descriptor_path(app_root: &std::path::Path) -> std::path::PathBuf {
+    ryeos_engine::roots::RuntimeRoot::new(app_root.to_path_buf())
+        .state()
+        .join("issued-remote-descriptor.yaml")
+}
+
+/// File mode of the issued descriptor: it is public, and the mode is set
+/// when the file is published, never left to the umask.
+const ISSUED_DESCRIPTOR_MODE: u32 = 0o644;
+
+/// Keep `signed_text` as this node's issued descriptor, replacing the last.
+pub fn store_issued_descriptor(app_root: &std::path::Path, signed_text: &str) -> Result<()> {
+    lillux::atomic_fs::atomic_write_with_mode(
+        &issued_descriptor_path(app_root),
+        signed_text.as_bytes(),
+        ISSUED_DESCRIPTOR_MODE,
+    )
+    .map_err(|e| anyhow::anyhow!("failed to store the issued descriptor: {e}"))
+}
+
+/// The issued descriptor text, `None` when the operator has issued none.
+pub fn read_issued_descriptor(app_root: &std::path::Path) -> std::io::Result<Option<String>> {
+    match std::fs::read_to_string(issued_descriptor_path(app_root)) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// The content-hash identity of a signed descriptor document: the tagged
+/// SHA-256 of its exact text.
+pub fn descriptor_id(signed_text: &str) -> String {
+    format!("sha256:{}", lillux::sha256_hex(signed_text.as_bytes()))
+}
 
 impl RemoteDescriptor {
     /// Render the signed document.
@@ -206,6 +257,9 @@ pub struct DescriptorRequest {
     pub capabilities: Vec<String>,
     pub admission_mode: Option<String>,
     pub provider_name: Option<String>,
+    /// Keyless lanes to say this node serves; each must be in
+    /// `KNOWN_SERVED_LANES`.
+    pub serves: Vec<String>,
 }
 
 /// Build and sign the descriptor of this node. The hosted-node policy decides
@@ -263,6 +317,23 @@ pub fn build_signed_descriptor(
             bail!("admission_mode cannot be advertised while hosted-node admission is disabled")
         }
     };
+    let mut serves = request
+        .serves
+        .into_iter()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>();
+    serves.sort();
+    serves.dedup();
+    if let Some(unknown) = serves
+        .iter()
+        .find(|lane| !KNOWN_SERVED_LANES.contains(&lane.as_str()))
+    {
+        bail!(
+            "serves lane `{unknown}` is not one this node knows (known: {})",
+            KNOWN_SERVED_LANES.join(", ")
+        );
+    }
     let provider = request.provider_name.and_then(|name| {
         let name = name.trim().to_string();
         (!name.is_empty()).then_some(ProviderDescriptor { name })
@@ -287,6 +358,9 @@ pub fn build_signed_descriptor(
         capabilities,
         admission,
         provider,
+        issued_at: lillux::time::unix_secs_now(),
+        protocol_versions: vec![crate::remote::client::DISTRIBUTED_SUBSTRATE_PROTOCOL_VERSION],
+        serves,
     };
     let yaml = descriptor.render_signed(identity.signing_key())?;
     Ok((descriptor, yaml))
@@ -412,6 +486,76 @@ mod tests {
         let mut other_mode = request("https://node.example.com");
         other_mode.admission_mode = Some("provider_session".into());
         assert!(refuse(other_mode, policy(true, true)).contains("supports only one_time_token"));
+    }
+
+    #[test]
+    fn built_descriptor_states_its_protocol_lanes_and_issue_time() {
+        let (_dir, identity) = identity();
+        let mut asked = request("https://node.example.com");
+        asked.serves = vec![" publication ".into(), "publication".into()];
+        let before = lillux::time::unix_secs_now();
+        let (descriptor, yaml) =
+            build_signed_descriptor(asked, &identity, "sha256:vault", &policy(true, true)).unwrap();
+        assert_eq!(descriptor.version, 3);
+        assert_eq!(
+            descriptor.protocol_versions,
+            [crate::remote::client::DISTRIBUTED_SUBSTRATE_PROTOCOL_VERSION]
+        );
+        assert_eq!(descriptor.serves, ["publication"]);
+        assert!(descriptor.issued_at >= before);
+        assert_eq!(RemoteDescriptor::parse_signed(&yaml).unwrap(), descriptor);
+    }
+
+    #[test]
+    fn an_unknown_served_lane_is_refused() {
+        let (_dir, identity) = identity();
+        let mut asked = request("https://node.example.com");
+        asked.serves = vec!["telemetry".into()];
+        let err = build_signed_descriptor(asked, &identity, "sha256:vault", &policy(true, true))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("`telemetry` is not one this node knows"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn descriptor_id_is_the_tagged_hash_of_the_exact_text() {
+        let (_dir, identity) = identity();
+        let (_, yaml) = build("https://node.example.com", &identity);
+        let id = descriptor_id(&yaml);
+        assert!(id.starts_with("sha256:"));
+        assert_eq!(id, descriptor_id(&yaml));
+        assert_eq!(
+            id,
+            format!("sha256:{}", lillux::sha256_hex(yaml.as_bytes()))
+        );
+        assert_ne!(id, descriptor_id(&format!("{yaml}\n")));
+    }
+
+    #[test]
+    fn a_version_2_descriptor_is_refused_with_the_re_export_cure() {
+        let (_dir, identity) = identity();
+        let (mut descriptor, _) = build("https://node.example.com", &identity);
+        descriptor.version = 2;
+        let v2 = descriptor.render_signed(identity.signing_key()).unwrap();
+        let err = RemoteDescriptor::parse_signed(&v2).unwrap_err();
+        assert_eq!(err.code(), "remote_descriptor_malformed");
+        assert!(err.to_string().contains("ryeos remote-descriptor"));
+    }
+
+    #[test]
+    fn the_issued_descriptor_is_kept_and_read_back_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(read_issued_descriptor(dir.path()).unwrap(), None);
+        std::fs::create_dir_all(issued_descriptor_path(dir.path()).parent().unwrap()).unwrap();
+        store_issued_descriptor(dir.path(), "first").unwrap();
+        store_issued_descriptor(dir.path(), "second").unwrap();
+        assert_eq!(
+            read_issued_descriptor(dir.path()).unwrap().as_deref(),
+            Some("second")
+        );
     }
 
     #[test]

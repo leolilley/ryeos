@@ -1433,7 +1433,7 @@ fn delegate_wiring(state_path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// ORIGIN's descriptor, as `ryeos remote-descriptor` exports it: version 2,
+/// ORIGIN's descriptor, as `ryeos remote-descriptor` exports it: version 3,
 /// signed by the node key it pins.
 fn origin_descriptor(origin_state: &Path, url: &str) -> Result<Vec<u8>> {
     let node = common::fast_fixture::node_signing_key();
@@ -1445,7 +1445,7 @@ fn origin_descriptor(origin_state: &Path, url: &str) -> Result<Vec<u8>> {
     )?
     .fingerprint();
     let descriptor = ryeos_api::remote::config::RemoteDescriptor {
-        version: 2,
+        version: 3,
         name: ORIGIN_REMOTE.to_owned(),
         url: Some(url.to_owned()),
         site_id: format!("site:{fingerprint}"),
@@ -1461,6 +1461,9 @@ fn origin_descriptor(origin_state: &Path, url: &str) -> Result<Vec<u8>> {
         capabilities: Vec::new(),
         admission: None,
         provider: None,
+        issued_at: 1,
+        protocol_versions: vec![2],
+        serves: vec![],
     };
     Ok(descriptor.render_signed(&node)?.into_bytes())
 }

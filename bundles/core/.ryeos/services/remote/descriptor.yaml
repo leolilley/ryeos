@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T23:40:12Z:e246d8fcb26cd96ac56a6b30731952381896876d8cb60dbee4192365507d4d4f:jGop7Em47dgbaZx4SEf4y3/CqRrCLOCuNdbOOUGZVdLs05x4PDMdg6QJyCC7B9gn/ZVo0gdE7dyj+3Kac4HiBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T23:26:45Z:67376b248e9613ee6a891fdcb39589310e8d32f30c9169cc0c27b23f011e8909:XFRIsRDNRPuGEcMF1zbzQ7ivGTouCFmKiQGlz+LZJ723iyFI11Fvu5RF1IbWnVMGw0u1V9EO1l1NsiqeVFYXAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: remote.descriptor
 class: operator_only
@@ -10,7 +10,9 @@ schema:
   capabilities: string[]?
   admission_mode: string?
   provider_name: string?
-description: "Export this node's signed remote descriptor; read-only, signed by the node key inside the daemon"
+  serves: string[]?
+  issue: boolean?
+description: "Export this node's signed remote descriptor, and with issue keep it as the one the keyless node route serves; signed by the node key inside the daemon"
 disclosure:
   principal:
     - "/descriptor/version"
@@ -23,6 +25,11 @@ disclosure:
     - "/descriptor/capabilities"
     - "/descriptor/admission/mode"
     - "/descriptor/provider/name"
+    - "/descriptor/issued_at"
+    - "/descriptor/protocol_versions"
+    - "/descriptor/serves"
+    - "/descriptor_id"
+    - "/issued"
   free_text:
     - "/descriptor/ingest_ignore"
     - "/yaml"

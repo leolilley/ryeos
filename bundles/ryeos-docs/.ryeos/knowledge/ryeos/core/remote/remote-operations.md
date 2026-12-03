@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T09:22:30Z:615333ba0e328cd04427bd58562f5160d9b8ba1815c078c136c7dbdc56888b95:rxINMaFXlfhs0E2O3W0rz+PiwxwDJ3dfYdxFThymYz717Sdc0ES5oa57BMGnarQwDlWa9PuWPM8m9zkrOmlOBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-03T23:26:45Z:60eec3a51cfaf53da70d3935a9cfa9890717b9889471c1999e708744720dd81c:/ML4HbEmVPeRpKiFPgmZ0nCduBdoDxdOUP/iUnvdIIvk0cqj6880Sw3H+yRWRsASVZVwlExNEunyJMS0wnkHBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [remote, operations, trust, security, networking]
@@ -414,7 +414,7 @@ ryeos remote-descriptor \
   --capabilities "remote-execute,bundle-install"
 ```
 
-The exported descriptor (version 2) is signed with the node key it pins. The
+The exported descriptor (version 3) is signed with the node key it pins. The
 signature proves the producer held that key and makes the bound name, URL,
 site ID and vault fingerprint tamper-evident; it does not replace checking the
 fingerprint with the remote operator out of band. Version 1 descriptors are
@@ -429,9 +429,9 @@ authority model does not depend on that distribution channel. The caller
 still verifies the descriptor against the live node identity during
 `remote configure --descriptor`.
 
-A version 2 descriptor always carries the node's site (`site_id`) and vault
+A version 3 descriptor always carries the node's site (`site_id`) and vault
 fingerprint (`vault_fingerprint`), and may carry its signed ingest-ignore rules
-(`ingest_ignore`) and a `url`. All of them are covered by the node signature.
+(`ingest_ignore`) and a `url`, plus when it was issued (`issued_at`), the protocol versions the node speaks (`protocol_versions`) and the keyless lanes it serves (`serves`). All of them are covered by the node signature.
 With them a node can pin the remote without contacting it:
 
 ```bash
@@ -442,7 +442,8 @@ ryeos remote pin origin --descriptor ./origin.remote.yaml
 pin record under `.ryeos/node/remotes/` from the descriptor alone (`pin_source:
 descriptor_without_contact`). The descriptor is the trust anchor, so it must
 reach the pinning node through a channel its operator trusts. A version 1 or
-unsigned descriptor is refused with `remote_descriptor_unsigned`. One without
+unsigned descriptor is refused with `remote_descriptor_unsigned`, and a version 2
+one with `remote_descriptor_malformed`. One without
 ingest rules pins a remote this node never pushes to: push, execute and project
 sync to it refuse with `remote_ingest_rules_missing` until `remote
 configure` (or a pin with the rules) replaces the entry.

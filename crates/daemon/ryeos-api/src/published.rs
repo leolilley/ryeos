@@ -34,6 +34,8 @@ use ryeos_engine::trust::{
 use ryeos_node_runtime::node_policy::sections::publication::PublicationPolicy;
 use serde_json::{Value, json};
 
+mod node;
+
 /// The path prefix this table owns.
 pub const PUBLISHED_PREFIX: &str = "/published";
 
@@ -59,6 +61,7 @@ pub enum PublishedRoute {
     Index,
     Describe,
     Blob,
+    Node,
 }
 
 /// Every route this table serves, all GET. A `{name}` segment captures.
@@ -66,6 +69,7 @@ pub const PUBLISHED_ROUTES: &[(PublishedRoute, &str)] = &[
     (PublishedRoute::List, "/published"),
     // The literal route is matched before the capturing one.
     (PublishedRoute::Index, "/published/index"),
+    (PublishedRoute::Node, "/published/node"),
     (PublishedRoute::Describe, "/published/{id}"),
     (PublishedRoute::Blob, "/published/{id}/blob/{hash}"),
 ];
@@ -695,12 +699,17 @@ fn handle(
     captures: &BTreeMap<&'static str, String>,
 ) -> Result<Served, Refused> {
     let id = captures.get("id").map(String::as_str).unwrap_or_default();
-    if !matches!(route, PublishedRoute::List | PublishedRoute::Index) && !is_publication_id(id) {
+    if !matches!(
+        route,
+        PublishedRoute::List | PublishedRoute::Index | PublishedRoute::Node
+    ) && !is_publication_id(id)
+    {
         return Err(Refused::new(StatusCode::NOT_FOUND, "publication_not_found"));
     }
     match route {
         PublishedRoute::List => list(app),
         PublishedRoute::Index => index(app),
+        PublishedRoute::Node => node::node(app),
         PublishedRoute::Describe => describe(app, id),
         PublishedRoute::Blob => blob(
             app,

@@ -35,6 +35,15 @@ pub struct Request {
     /// Optional provider/operator label.
     #[serde(default)]
     pub provider_name: Option<String>,
+    /// Keyless lanes this node serves (`publication`).
+    #[serde(
+        default,
+        deserialize_with = "ryeos_runtime::scalar_or_vec::deserialize"
+    )]
+    pub serves: Vec<String>,
+    /// Keep the built descriptor as the one `GET /published/node` serves.
+    #[serde(default)]
+    pub issue: bool,
 }
 
 pub async fn handle(req: Request, state: Arc<AppState>) -> Result<Value> {
@@ -45,6 +54,7 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> Result<Value> {
         .vault_fingerprint
         .as_deref()
         .context("this node has no vault public key; run `ryeos init` first")?;
+    let issue = req.issue;
     let (descriptor, yaml) = build_signed_descriptor(
         DescriptorRequest {
             name: req.name,
@@ -52,12 +62,21 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> Result<Value> {
             capabilities: req.capabilities,
             admission_mode: req.admission_mode,
             provider_name: req.provider_name,
+            serves: req.serves,
         },
         &state.identity,
         vault_fingerprint,
         &hosted_policy,
     )?;
-    Ok(serde_json::json!({ "descriptor": descriptor, "yaml": yaml }))
+    if issue {
+        crate::remote::descriptor::store_issued_descriptor(state.config.app_root.as_path(), &yaml)?;
+    }
+    Ok(serde_json::json!({
+        "descriptor": descriptor,
+        "descriptor_id": crate::remote::descriptor::descriptor_id(&yaml),
+        "issued": issue,
+        "yaml": yaml,
+    }))
 }
 
 pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {

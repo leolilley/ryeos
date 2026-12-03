@@ -3332,6 +3332,7 @@ const CODE_OTHER_SITES: &[(&str, &str, &str)] = &[
 const PUBLISHED_TABLE: &[&str] = &[
     "/published",
     "/published/index",
+    "/published/node",
     "/published/{id}",
     "/published/{id}/blob/{hash}",
 ];
