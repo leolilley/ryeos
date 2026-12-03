@@ -414,11 +414,13 @@ async fn configure_provider(
     let catalog =
         catalog_result.map_err(|error| anyhow!("provider discovery task failed: {error}"))??;
     if catalog.providers.is_empty() {
-        ui.message(
-            "No verified setup providers",
-            "Initialization is complete. Install a bundle that declares provider setup metadata, then run `ryeos setup`.",
-        )
-        .await?;
+        let mut body = "Initialization is complete. Install a bundle that declares provider setup metadata, then run `ryeos setup`.".to_string();
+        // A bundle may declare providers that all failed to verify.
+        for line in catalog_problem_lines(&catalog.warnings, usize::from(ui.width)) {
+            body.push('\n');
+            body.push_str(line.trim_start());
+        }
+        ui.message("No verified setup providers", &body).await?;
         return Ok(None);
     }
     let Some(client_result) = ui
