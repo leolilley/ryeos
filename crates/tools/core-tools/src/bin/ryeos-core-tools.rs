@@ -857,19 +857,7 @@ fn run_build(
         )
     };
 
-    let key_path = roots::runtime_root()
-        .map_err(|e| anyhow::anyhow!("cannot resolve app root: {e}"))?
-        .operator_signing_key_path();
-
-    if !key_path.exists() {
-        anyhow::bail!(
-            "operator signing key not found at {} — run `ryeos init` first",
-            key_path.display()
-        );
-    }
-
-    let signing_key = ryeos_core_tools::actions::build_bundle::load_signing_key(&key_path)
-        .with_context(|| format!("load signing key from {}", key_path.display()))?;
+    let signing_key = load_operator_signing_key()?;
 
     let source_path = canonical_bundle_source(&bundle_source)?;
     let app_root = std::env::var("RYEOS_APP_ROOT")
@@ -935,17 +923,7 @@ fn run_manifest_sign(
         (source, name)
     };
 
-    let key_path = roots::runtime_root()
-        .map_err(|e| anyhow::anyhow!("cannot resolve app root: {e}"))?
-        .operator_signing_key_path();
-    if !key_path.exists() {
-        anyhow::bail!(
-            "operator signing key not found at {} — run `ryeos init` first",
-            key_path.display()
-        );
-    }
-    let signing_key = ryeos_core_tools::actions::build_bundle::load_signing_key(&key_path)
-        .with_context(|| format!("load signing key from {}", key_path.display()))?;
+    let signing_key = load_operator_signing_key()?;
 
     let source_path = canonical_bundle_source(&bundle_source)?;
     let report = ryeos_core_tools::actions::manifest_sign::manifest_sign(
@@ -1522,20 +1500,12 @@ fn canonical_bundle_source(root: &Path) -> anyhow::Result<PathBuf> {
     Ok(canonical)
 }
 
+/// The operator key this process acts with: the key selected by
+/// `RYEOS_CLIENT_KEY` (an active operator signer), otherwise the volume key.
 fn load_operator_signing_key() -> anyhow::Result<lillux::crypto::SigningKey> {
-    let key_path = ryeos_engine::roots::runtime_root()
-        .map_err(|e| anyhow::anyhow!("cannot resolve app root: {e}"))?
-        .operator_signing_key_path();
-
-    if !key_path.exists() {
-        anyhow::bail!(
-            "operator signing key not found at {} — run `ryeos init` first",
-            key_path.display()
-        );
-    }
-
-    ryeos_core_tools::actions::build_bundle::load_signing_key(&key_path)
-        .with_context(|| format!("load signing key from {}", key_path.display()))
+    let root = ryeos_engine::roots::runtime_root()
+        .map_err(|e| anyhow::anyhow!("cannot resolve app root: {e}"))?;
+    ryeos_core_tools::actions::sign::load_operator_signing_key(root.as_path())
 }
 
 fn run_sign(
@@ -1816,10 +1786,12 @@ fn run_authorize_client(
 
     let app_root = resolve_app_root(app_root)?;
 
-    // The operator at this volume asks for the grant, without a signed
-    // request: the grant records the operator and no request digest.
-    let operator = ryeos_node_runtime::identity::NodeIdentity::load(
-        &ryeos_engine::roots::RuntimeRoot::new(app_root.clone()).operator_signing_key_path(),
+    // The operator asks for the grant, without a signed request: the grant
+    // records the operator and no request digest. The operator key is the one
+    // this process acts with (a selected active operator signer, or the
+    // volume key).
+    let operator = ryeos_node_runtime::identity::NodeIdentity::from_signing_key(
+        ryeos_core_tools::actions::sign::load_operator_signing_key(&app_root)?,
     )?;
     let policy = ryeos_core_tools::actions::hosted_policy::load_authorization_policy(&app_root)?;
     let params = AuthorizeClientRequest {

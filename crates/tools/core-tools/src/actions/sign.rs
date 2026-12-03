@@ -1487,9 +1487,15 @@ pub fn load_user_signing_key() -> Result<SigningKey> {
     load_operator_signing_key(runtime_root.as_path())
 }
 
-/// Load the exact operator signing key beneath one already-selected node root.
-/// Only operator-side processes call this; the daemon never holds the key.
+/// Load the operator signing key this process acts with for one
+/// already-selected node root: the key selected by `RYEOS_CLIENT_KEY` (it must
+/// be an active operator signer; a selection never falls back), otherwise the
+/// exact key beneath the node root. Only operator-side processes call this;
+/// the daemon never holds the key.
 pub fn load_operator_signing_key(runtime_root: &Path) -> Result<SigningKey> {
+    if ryeos_engine::trust::acting_operator_key_path(runtime_root)?.selected {
+        return ryeos_engine::trust::load_acting_operator_key(runtime_root);
+    }
     let root = lillux::PinnedDirectory::open(runtime_root)?
         .ok_or_else(|| anyhow!("operator runtime root is unavailable"))?;
     let mut parent = root.try_clone()?;

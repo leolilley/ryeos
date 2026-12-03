@@ -122,7 +122,8 @@ impl NodeIdentity {
         Self::from_signing_key(lillux::crypto::load_signing_key_from_pinned_file(file)?)
     }
 
-    fn from_signing_key(signing_key: SigningKey) -> Result<Self> {
+    /// An identity over a signing key the caller already loaded.
+    pub fn from_signing_key(signing_key: SigningKey) -> Result<Self> {
         let verifying_key = signing_key.verifying_key();
         let fingerprint = lillux::sha256_hex(verifying_key.as_bytes());
         Ok(Self {

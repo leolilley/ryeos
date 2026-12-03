@@ -2267,6 +2267,15 @@ struct InitArgs {
     #[arg(long = "invalidate-binding", action = clap::ArgAction::Append, value_parser = parse_binding_ref)]
     invalidate_bindings: Vec<ryeos_app::node_config::coherence::BindingRef>,
 
+    /// An operator key you already hold, as an absolute path outside the app
+    /// root to an owner-only (0600) PKCS#8 file. It becomes this node's
+    /// operator, signs the init records and the first capacity issuance, and
+    /// is never written into the app root; later operator commands find it
+    /// through RYEOS_CLIENT_KEY or --signing-key. One key on several nodes
+    /// makes a compromise of it a compromise of all of them.
+    #[arg(long)]
+    operator_key: Option<PathBuf>,
+
     /// Emit the exact structured initialization report.
     #[arg(long)]
     json: bool,
@@ -2311,21 +2320,24 @@ async fn run_init_command(argv: &[String], console: &crate::tty::Console) -> Res
         skip_preflight: false,
     };
 
-    if !args.json
+    // A supplied operator key needs no onboarding ceremony: its identity is
+    // the operator's already.
+    let supplied_key = args
+        .operator_key
+        .as_deref()
+        .map(|path| ryeos_node::SuppliedOperatorKey::read(path, &opts.app_root))
+        .transpose()?;
+    let interactive = supplied_key.is_none()
+        && !args.json
         && !args.non_interactive
-        && console.capabilities().interactive()
-        && !crate::tty::onboarding_flow::supported_geometry()
-    {
+        && console.capabilities().interactive();
+    if interactive && !crate::tty::onboarding_flow::supported_geometry() {
         anyhow::bail!(
             "interactive onboarding requires a terminal of at least 40x12; resize it or pass --non-interactive/--json explicitly"
         );
     }
 
-    if !args.json
-        && !args.non_interactive
-        && console.capabilities().interactive()
-        && crate::tty::onboarding_flow::supported_geometry()
-    {
+    if interactive && crate::tty::onboarding_flow::supported_geometry() {
         return crate::tty::onboarding_flow::run(
             console,
             crate::tty::onboarding_flow::OnboardingOptions { init: opts },
@@ -2341,8 +2353,17 @@ async fn run_init_command(argv: &[String], console: &crate::tty::Console) -> Res
             "initializing node state",
         )?
     };
+    let ceremony = supplied_key.map(|key| ryeos_node::InitOperatorCeremony {
+        profile: ryeos_node::InitOperatorProfile::default(),
+        entropy_contribution: None,
+        supplied_key: Some(key),
+    });
+    let run = |observe: &mut dyn FnMut(&ryeos_node::InitProgress) -> Result<()>| match ceremony {
+        Some(ceremony) => ryeos_node::run_init_with_operator_ceremony(&opts, ceremony, observe),
+        None => ryeos_node::run_init_with_progress(&opts, observe),
+    };
     let report = if let Some(progress) = progress.as_mut() {
-        ryeos_node::run_init_with_progress(&opts, |event| {
+        run(&mut |event| {
             let label = match event.phase {
                 ryeos_node::InitPhase::PreparingLayout => "preparing node layout",
                 ryeos_node::InitPhase::InitializingIdentity => "initializing operator identity",
@@ -2362,7 +2383,7 @@ async fn run_init_command(argv: &[String], console: &crate::tty::Console) -> Res
             Ok(())
         })
     } else {
-        ryeos_node::run_init(&opts)
+        run(&mut |_| Ok(()))
     }
     .context("ryeos init failed")?;
     if let Some(progress) = progress {
@@ -2379,7 +2400,17 @@ async fn run_init_command(argv: &[String], console: &crate::tty::Console) -> Res
         ));
         status.rows = vec![
             crate::tty::Row::key_value("app root", report.app_root.display().to_string()),
-            crate::tty::Row::key_value("operator", report.user_key_fingerprint),
+            crate::tty::Row::key_value(
+                "operator",
+                if report.operator_key == "supplied" {
+                    format!(
+                        "{} (supplied; held off the node: run operator commands with RYEOS_CLIENT_KEY)",
+                        report.user_key_fingerprint
+                    )
+                } else {
+                    report.user_key_fingerprint
+                },
+            ),
             crate::tty::Row::key_value("node", report.node_key_fingerprint),
             crate::tty::Row::key_value("authoring", report.authoring_key_fingerprint),
             crate::tty::Row::key_value("vault", report.vault_pubkey_fingerprint),
@@ -8941,6 +8972,25 @@ mod tests {
             InitArgs::try_parse_from(["--node-profile", "core", "--host-class", "hosted"]).unwrap();
         assert_eq!(parsed.host_class.as_deref(), Some("hosted"));
         assert!(InitArgs::try_parse_from(["--host-class", "hosted"]).is_err());
+    }
+
+    #[test]
+    fn init_takes_a_supplied_operator_key() {
+        use clap::Parser as _;
+        let parsed = InitArgs::try_parse_from([
+            "--node-profile",
+            "core",
+            "--host-class",
+            "local",
+            "--operator-key",
+            "/keys/roadmap-operator.pem",
+            "--non-interactive",
+        ])
+        .unwrap();
+        assert_eq!(
+            parsed.operator_key.as_deref(),
+            Some(Path::new("/keys/roadmap-operator.pem"))
+        );
     }
 
     #[test]
