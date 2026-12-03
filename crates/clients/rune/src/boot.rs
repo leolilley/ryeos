@@ -448,9 +448,9 @@ struct Routes {
 }
 
 /// A claimed seat and its core.
-pub struct Running {
-    platform: Rc<Host>,
-    runtime: ClientRuntime<Host>,
+pub struct Running<P: Platform + 'static = Host> {
+    platform: Rc<P>,
+    runtime: ClientRuntime<P>,
     core: RyeOsCore,
     last_tick_ms: u64,
     documents_generation: u64,
@@ -462,32 +462,6 @@ pub struct Running {
 }
 
 impl Running {
-    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-    fn new(
-        platform: Rc<Host>,
-        mut runtime: ClientRuntime<Host>,
-        core: RyeOsCore,
-        effects: Vec<ryeos_client_base::ui::RyeOsEffect>,
-    ) -> Running {
-        runtime.submit(effects);
-        runtime.after_mutation(&core);
-        Running {
-            platform,
-            runtime,
-            core,
-            last_tick_ms: 0,
-            documents_generation: 0,
-            #[cfg(target_arch = "wasm32")]
-            routes: None,
-            #[cfg(target_arch = "wasm32")]
-            unload: None,
-        }
-    }
-
-    pub fn core(&self) -> &RyeOsCore {
-        &self.core
-    }
-
     /// Fetch each granted picture with the session's own transport and report
     /// the bytes (or the failure) to `arrived`, waking the app when it has.
     /// A hash that is not a hash is skipped; only a browser host fetches.
@@ -565,6 +539,35 @@ impl Running {
         if let Some(documents) = self.runtime.documents() {
             documents.dismiss(id);
         }
+    }
+}
+
+/// What the loop does with a running client, on any platform.
+impl<P: Platform + 'static> Running<P> {
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    fn new(
+        platform: Rc<P>,
+        mut runtime: ClientRuntime<P>,
+        core: RyeOsCore,
+        effects: Vec<ryeos_client_base::ui::RyeOsEffect>,
+    ) -> Running<P> {
+        runtime.submit(effects);
+        runtime.after_mutation(&core);
+        Running {
+            platform,
+            runtime,
+            core,
+            last_tick_ms: 0,
+            documents_generation: 0,
+            #[cfg(target_arch = "wasm32")]
+            routes: None,
+            #[cfg(target_arch = "wasm32")]
+            unload: None,
+        }
+    }
+
+    pub fn core(&self) -> &RyeOsCore {
+        &self.core
     }
 
     /// Bring the core's clock up to now when it is a frame or more behind.
@@ -660,5 +663,35 @@ impl Running {
         // tick.
         self.runtime.after_mutation(&self.core);
         Ok(changed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sim::FakePlatform;
+    use ryeos_client_base::ui::{BrowserSession, BrowserViewport};
+    use ryeos_client_runtime::seat::RetryPolicy;
+
+    /// Rune draws for a wake only when `poll` returns true, so an idle page
+    /// stays still exactly when this does.
+    #[test]
+    fn a_wake_that_moves_nothing_asks_for_no_redraw() {
+        const DAY_MS: u64 = 86_400_000;
+        let platform = FakePlatform::new();
+        platform.clock.set_now(1_000);
+        let runtime = ClientRuntime::new(platform.clone(), Rc::new(|| {}), RetryPolicy::WEB);
+        let core = RyeOsCore::new(
+            BrowserSession::default(),
+            "11111111-1111-4111-8111-111111111111",
+            BrowserViewport::default(),
+            1_000,
+        );
+        let mut running = Running::new(platform.clone(), runtime, core, Vec::new());
+        running.poll().unwrap();
+        platform.clock.set_now(10_000);
+        assert_eq!(running.poll(), Ok(false), "an idle core, nothing drained");
+        platform.clock.set_now(DAY_MS + 1_000);
+        assert_eq!(running.poll(), Ok(true), "the day the date labels turn on");
     }
 }
