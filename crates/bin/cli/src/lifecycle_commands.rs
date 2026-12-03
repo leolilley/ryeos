@@ -2375,11 +2375,17 @@ async fn run_init_command(argv: &[String], console: &crate::tty::Console) -> Res
         (None, None) => None,
         _ => unreachable!("clap enforces paired substrate identity arguments"),
     };
+    // The interactive flow installs nothing on an initialised node, so an
+    // unresolvable default source is its to report only if it initialises.
+    let (source_dir, source_unresolved) = match resolve_bundle_source(args.source) {
+        Ok(source) => (source, None),
+        Err(error) => (PathBuf::new(), Some(error)),
+    };
     let opts = ryeos_node::InitOptions {
         app_root,
         bind: args.bind,
         uds_path: args.uds_path,
-        source_dir: resolve_bundle_source(args.source)?,
+        source_dir,
         trust_files: args.trust_files,
         node_profile: args.node_profile,
         host_class: args.host_class,
@@ -2409,9 +2415,15 @@ async fn run_init_command(argv: &[String], console: &crate::tty::Console) -> Res
     {
         return crate::tty::onboarding_flow::run(
             console,
-            crate::tty::onboarding_flow::OnboardingOptions { init: opts },
+            crate::tty::onboarding_flow::OnboardingOptions {
+                init: opts,
+                source_unresolved,
+            },
         )
         .await;
+    }
+    if let Some(error) = source_unresolved {
+        return Err(error);
     }
 
     let mut progress = if args.json {

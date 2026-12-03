@@ -36,6 +36,9 @@ const MINIMUM_HEIGHT: u16 = 12;
 
 pub(crate) struct OnboardingOptions {
     pub init: InitOptions,
+    /// Why no default bundle source resolved; `init.source_dir` is then
+    /// empty and nothing may initialise from it.
+    pub source_unresolved: Option<anyhow::Error>,
 }
 
 pub(crate) fn supported_geometry() -> bool {
@@ -49,6 +52,9 @@ pub(crate) async fn run(console: &Console, options: OnboardingOptions) -> Result
     let mut journal = Journal::load(&options.init.app_root)?;
     let reconciliation = journal.reconcile(&options.init.app_root)?;
     let already_initialized = journal.contains(Phase::CoreInitialized);
+    if !already_initialized && let Some(error) = options.source_unresolved {
+        return Err(error);
+    }
     let mut ui = FlowUi::enter(console)?;
 
     if !already_initialized {
