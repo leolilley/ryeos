@@ -429,6 +429,13 @@ class E2EFamilySelection(unittest.TestCase):
         self.assertIn("tests/fam/three_e2e.rs is not declared `mod three_e2e;`", faults)
         self.assertIn("[tests.three_e2e] names no test file", faults)
 
+    def test_a_path_helper_in_main_rs_is_not_a_test_module(self):
+        main = '// helpers\nuse ryeosd::test_support as common;\n#[path = "../common/mod.rs"]\nmod rig;\n\nmod four_e2e;\nmod three_e2e;\n'
+        root, _ = self.repo({"crates/bin/daemon/tests/fam/main.rs": main})
+        self.assertEqual(classify_mod.e2e_layout(Path(root)),
+                         {"one_e2e": None, "two_e2e": None, "three_e2e": "fam", "four_e2e": "fam"})
+        self.assertEqual(classify_mod.check_e2e_coverage(root)[0], [])
+
     def test_a_declared_module_without_its_file_is_refused(self):
         root, _ = self.repo({}, removed=("crates/bin/daemon/tests/fam/four_e2e.rs",))
         self.assertIn("declares `mod four_e2e;` but tests/fam/four_e2e.rs does not exist",

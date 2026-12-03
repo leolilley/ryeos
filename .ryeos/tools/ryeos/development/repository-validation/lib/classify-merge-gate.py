@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-02T21:41:51Z:bffd6cd286f82c7a6b635b28403adfbb204d9d6ae69c9807d9386d5bd91a65dd:2ttBVAZjOQDGxpcWe8RnQNLjcBBOUbd06kS0kgbbL4F+yD/OCE51LMjt5NCy7/trtg+ctR4/8bfPqRWuEV8dDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T00:02:20Z:b815d9bf46af37fde24eb57bb6117813a7a8f3f8f1030f9198c4158087b83198:MRGCdSADabPvyDuoc4xPpZxGZ7Jq0CMYu90XoSSPaARVmKkqY+R6hof4lpBFJm5mkSwHz+ptsM6yW2jps4VRAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -524,7 +524,23 @@ def glob_regex(pattern: str) -> re.Pattern:
     return re.compile("".join(out) + r"\Z")
 
 
-FAMILY_MOD = re.compile(r"^mod ([a-z0-9_]+);", re.MULTILINE)
+FAMILY_MOD = re.compile(r"^mod ([a-z0-9_]+);")
+
+
+def family_modules(main_text: str) -> list[str]:
+    """The test modules a family's main.rs declares: `mod x;` lines without a
+    #[path] attribute (those load shared helpers from elsewhere, not test files)."""
+    names, after_path = [], False
+    for line in main_text.splitlines():
+        stripped = line.strip()
+        match = FAMILY_MOD.match(stripped)
+        if match and not after_path:
+            names.append(match.group(1))
+        if stripped.startswith("#["):
+            after_path = after_path or stripped.startswith("#[path")
+        elif stripped:
+            after_path = False
+    return names
 
 
 def e2e_layout(root: Path) -> dict[str, str | None]:
@@ -539,7 +555,7 @@ def e2e_layout(root: Path) -> dict[str, str | None]:
     layout: dict[str, str | None] = {p.stem: None for p in tests.glob("*.rs")}
     for main in sorted(tests.glob("*/main.rs")):
         family = main.parent.name
-        for name in FAMILY_MOD.findall(main.read_text()):
+        for name in family_modules(main.read_text()):
             layout[name] = family
     return layout
 
@@ -926,7 +942,7 @@ def check_e2e_coverage(root: str) -> tuple[list[str], list[str]]:
 
     for main in sorted(tests_dir.glob("*/main.rs")):
         family = main.parent.name
-        declared = set(FAMILY_MOD.findall(main.read_text()))
+        declared = set(family_modules(main.read_text()))
         for module in sorted(p.stem for p in main.parent.glob("*.rs") if p.name != "main.rs"):
             if module not in declared:
                 faults.append(f"tests/{family}/{module}.rs is not declared `mod {module};` in tests/{family}/main.rs, so it never builds or runs")
