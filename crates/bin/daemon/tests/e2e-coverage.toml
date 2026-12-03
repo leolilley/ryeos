@@ -552,6 +552,10 @@ authority = true
 covers = ["ryeos-api", "ryeos-engine", "ryeos-executor"]
 paths = ["crates/engine/ryeos-engine/src/launch/**"]
 
+[tests.respawn_taken_port_e2e]
+covers = []
+paths = ["crates/bin/daemon/src/test_support/**"]
+
 [tests.restart_resume_retry_e2e]
 covers = ["ryeos-accounting", "ryeos-chat-stub", "ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-http-egress", "ryeos-provider-contract", "ryeos-runtime"]
 paths = ["crates/daemon/ryeos-app/src/accounting_anchor.rs", "crates/daemon/ryeos-app/src/accounting_db/**", "crates/daemon/ryeos-app/src/recovery_execution_gate.rs", "crates/daemon/ryeos-app/src/recovery_nudge.rs", "crates/daemon/ryeos-app/src/thread_lifecycle/**"]
