@@ -128,6 +128,7 @@ fn trust_text(key: &SigningKey) -> String {
         ),
         fingerprint: ryeos_engine::trust::compute_fingerprint(&verifying),
         owner: "test-publisher".to_string(),
+        recovery_key: None,
     }
     .to_toml()
 }

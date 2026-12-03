@@ -187,6 +187,7 @@ fn trust_document(key: &SigningKey) -> String {
         ),
         fingerprint: fingerprint(key),
         owner: "authoring".to_owned(),
+        recovery_key: None,
     }
     .to_toml()
 }

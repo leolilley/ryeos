@@ -104,6 +104,7 @@ pub(crate) fn recover_interrupted_replacements(root: &Path) -> Result<(), TrustE
 /// public_key = "ed25519:<base64>"   # required
 /// fingerprint = "<sha256-hex>"      # required, MUST match public_key
 /// owner = "<label>"                 # required, informational
+/// recovery_key = "ed25519:<base64>"  # optional, reserved: accepted, ignored
 /// ```
 ///
 /// Strict parsing: `deny_unknown_fields`. One parser shared by all
@@ -117,6 +118,13 @@ pub struct PublisherTrustDoc {
     pub fingerprint: String,
     /// Informational owner label (e.g. "ryeos-official", "RyeOS Development").
     pub owner: String,
+    /// Reserved for a pre-declared recovery key (`ed25519:<base64>`, the
+    /// encoding of `public_key`). It is accepted and ignored: it is not
+    /// validated, never stored in a signer record, verifies nothing, and is
+    /// not written by [`Self::to_toml`], so a file with the field pins exactly
+    /// as the same file without it. It has no effect yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery_key: Option<String>,
 }
 
 impl PublisherTrustDoc {
@@ -3175,6 +3183,43 @@ mod tests {
 
         let other = publisher_record(&new_vk, SignerStatus::Active);
         assert!(SuccessionStatement::parse_and_verify(&signed, &other).is_err());
+    }
+
+    #[test]
+    fn reserved_recovery_key_is_accepted_and_ignored() {
+        let (_, vk, fp) = gen_key();
+        let (_, recovery_vk, _) = gen_key2();
+        let encode = |key: &VerifyingKey| {
+            format!(
+                "ed25519:{}",
+                base64::engine::general_purpose::STANDARD.encode(key.as_bytes())
+            )
+        };
+        let without = format!(
+            "public_key = \"{}\"\nfingerprint = \"{fp}\"\nowner = \"acme\"\n",
+            encode(&vk)
+        );
+        let with = format!("{without}recovery_key = \"{}\"\n", encode(&recovery_vk));
+        let plain = PublisherTrustDoc::parse(&without).unwrap();
+        let reserved = PublisherTrustDoc::parse(&with).unwrap();
+        assert!(plain.recovery_key.is_none());
+        assert!(reserved.recovery_key.is_some());
+        assert_eq!(plain.to_toml(), reserved.to_toml());
+        let record = |doc: &PublisherTrustDoc| {
+            SignerRecord::new(
+                &doc.decode_verifying_key().unwrap(),
+                &doc.owner,
+                SignerRole::Publisher,
+                SignerScope::publisher_default(),
+                SignerStatus::Active,
+            )
+        };
+        assert_eq!(
+            record(&plain).content_digest(),
+            record(&reserved).content_digest()
+        );
+        let unknown = format!("{without}recovery = \"x\"\n");
+        assert!(PublisherTrustDoc::parse(&unknown).is_err());
     }
 
     // ── Content-hash tests ──────────────────────────────────────────

@@ -785,6 +785,7 @@ mod tests {
             public_key: encoded,
             fingerprint: ryeos_engine::trust::compute_fingerprint(&new.verifying_key()),
             owner: "t".to_owned(),
+            recovery_key: None,
         };
         std::fs::write(&path, doc.to_toml()).unwrap();
         assert_eq!(

@@ -921,6 +921,7 @@ fn write_publisher_trust_doc(
         public_key: format!("ed25519:{key_b64}"),
         fingerprint: fp,
         owner: owner.to_string(),
+        recovery_key: None,
     };
 
     let body = format!(

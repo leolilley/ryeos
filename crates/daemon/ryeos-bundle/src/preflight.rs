@@ -2007,6 +2007,7 @@ mod tests {
                 public_key: format!("ed25519:{key_b64}"),
                 fingerprint: ryeos_engine::trust::compute_fingerprint(&vk),
                 owner: owner.to_string(),
+                recovery_key: None,
             };
             fs::write(self.source.join("PUBLISHER_TRUST.toml"), doc.to_toml()).unwrap();
         }

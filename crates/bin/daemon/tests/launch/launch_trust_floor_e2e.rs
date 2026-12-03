@@ -244,6 +244,7 @@ fn plant_project_pin(project: &Path, key: &SigningKey, signer: &SigningKey) {
         ),
         fingerprint: fingerprint.clone(),
         owner: "planted".to_owned(),
+        recovery_key: None,
     }
     .to_toml();
     let dir = project.join(".ryeos/config/keys/trusted");
