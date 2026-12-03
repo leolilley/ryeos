@@ -120,6 +120,9 @@ async function settle(predicate, label, ms = 30000) {
 const IDLE_CORES = 0.1;
 const IDLE_WINDOW_MS = 10000;
 const IDLE_BOUND_MS = 90000;
+// The wait before the reload also drains the launcher's frames and is the
+// longer one: 40 to 60 s over five hosted runs.
+const RELOAD_IDLE_BOUND_MS = 150000;
 // Twice the drain after boot first measured on a hosted runner (about 30 s and
 // 95 CPU-seconds): a client whose frames get costlier fails here.
 const BOOT_DRAIN_SECONDS = 60;
@@ -131,12 +134,12 @@ async function gpuCpuSeconds() {
   if (gpu.length === 0) throw new Error('the browser reports no GPU process');
   return gpu.reduce((total, entry) => total + entry.cpuTime, 0);
 }
-async function waitForIdleGpu(label) {
+async function waitForIdleGpu(label, boundMs = IDLE_BOUND_MS) {
   const started = Date.now();
   const cpuAtStart = await gpuCpuSeconds();
   let windowStart = started;
   let before = cpuAtStart;
-  while (windowStart - started < IDLE_BOUND_MS) {
+  while (windowStart - started < boundMs) {
     await page.waitForTimeout(IDLE_WINDOW_MS);
     const now = Date.now();
     const after = await gpuCpuSeconds();
@@ -150,7 +153,7 @@ async function waitForIdleGpu(label) {
     windowStart = now;
     before = after;
   }
-  failures.push(`${label}: the GPU process never went idle within ${IDLE_BOUND_MS / 1000} s; the page keeps drawing`);
+  failures.push(`${label}: the GPU process never went idle within ${boundMs / 1000} s; the page keeps drawing`);
   return null;
 }
 
@@ -271,7 +274,7 @@ await page.screenshot({ path: join(shots, 'launcher.png'), timeout: 90000 });
 // flat; the grounded canvas must differ from it.
 phase = 'flat';
 await page.route('**/ui/art/**', (route) => route.fulfill({ status: 404, body: 'refused' }));
-await waitForIdleGpu('before the reload');
+await waitForIdleGpu('before the reload', RELOAD_IDLE_BOUND_MS);
 // A reload that does not finish is one more failure, not an end to the report.
 reloading = true;
 await page.reload().catch((error) => failures.push(`the reload did not finish: ${error.message.split('\n')[0]}`));
