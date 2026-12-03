@@ -120,9 +120,9 @@ fn banner(app_root: &std::path::Path, report: &RecomposeReport) -> crate::tty::S
         (false, false) => format!("RECOMPOSED {} BINDING(S)", report.recomposed.len()),
     };
     let tone = if report.stale_skipped.is_empty() {
-        crate::tty::Tone::Success
+        crate::tty::Tone::Good
     } else {
-        crate::tty::Tone::Warning
+        crate::tty::Tone::Warn
     };
     let title = if report.stale_skipped.is_empty() {
         title

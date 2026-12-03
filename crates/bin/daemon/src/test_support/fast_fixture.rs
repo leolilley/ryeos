@@ -212,10 +212,15 @@ impl FastFixtureProfile {
 /// [`register_presigned_fixture_bundle`] or [`register_config_fixture_bundle`].
 /// A published bundle the selected profile does not include is refused, so a
 /// test cannot silently run a composition no authored profile selects.
+///
+/// `root_override` names one bundle whose registration is bound to the given
+/// root instead of the workspace's published copy: its record is validated
+/// against that root's own signed record body, not skipped.
 pub fn validate_profile_bundle_records(
     state_path: &Path,
     fixture: &FastFixture,
     profile: FastFixtureProfile,
+    root_override: Option<(&str, &Path)>,
 ) -> Result<()> {
     let expected = profile.exact_bundles()?;
     let records = state_path.join(AI_DIR).join("node/bundles");
@@ -272,6 +277,8 @@ pub fn validate_profile_bundle_records(
     for bundle_name in &expected {
         let root = if bundle_name == "core" {
             state_path.join(AI_DIR).join("bundles/core")
+        } else if let Some((_, root)) = root_override.filter(|(name, _)| name == bundle_name) {
+            root.to_path_buf()
         } else {
             super::workspace_root().join("bundles").join(bundle_name)
         };
@@ -962,6 +969,18 @@ fn register_bundle_record(
     bundle_name: &str,
 ) -> Result<()> {
     let bundle = super::workspace_root().join("bundles").join(bundle_name);
+    register_bundle_record_at(state_path, fixture, bundle_name, &bundle)
+}
+
+/// Register `bundle_name` bound to `bundle`, a bundle root that need not be
+/// the workspace's published copy. Only the fast fixture's explicit bundle
+/// root option calls this with another root.
+pub(super) fn register_bundle_record_at(
+    state_path: &Path,
+    fixture: &FastFixture,
+    bundle_name: &str,
+    bundle: &Path,
+) -> Result<()> {
     if !bundle.is_dir() {
         anyhow::bail!("prepared bundle does not exist at {}", bundle.display());
     }

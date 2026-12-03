@@ -219,7 +219,7 @@ pub fn run_sign(argv: &[String], console: &crate::tty::Console) -> Result<()> {
         crate::tty::write_json(&delivery)?;
         return Ok(());
     }
-    let mut banner = crate::tty::StatusBanner::new(crate::tty::Tone::Success, "REQUEST SIGNED");
+    let mut banner = crate::tty::StatusBanner::new(crate::tty::Tone::Good, "REQUEST SIGNED");
     banner.detail = Some(format!(
         "{} for node {}",
         delivery.request.body.operation, delivery.request.body.node_fingerprint
@@ -560,7 +560,7 @@ pub async fn run_submit(argv: &[String], console: &crate::tty::Console) -> Resul
     let text = |field: &str| field_text(&reply, field);
     let stopping = text("stop") == "requested";
     let mut banner = crate::tty::StatusBanner::new(
-        crate::tty::Tone::Success,
+        crate::tty::Tone::Good,
         if reply.get("already_queued") == Some(&Value::Bool(true)) {
             "ALREADY QUEUED"
         } else {

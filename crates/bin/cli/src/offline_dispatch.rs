@@ -921,7 +921,7 @@ fn exec_tool(
         })?;
 
     if inherit_stdio {
-        // Terminal streams are not retained by RyeOS, so captured-output byte
+        // Terminal streams are not retained by ryeos, so captured-output byte
         // limits are inapplicable. Lillux rejects them on inherited-stdio
         // requests unless this composition root explicitly removes them;
         // timeout, RLIMIT_NOFILE, target identity, and group cleanup remain.
@@ -1152,13 +1152,15 @@ async fn prefer_live_daemon_for_dual_mode(app_root: &Path) -> Result<bool, CliEr
         | ryeos_node::LifecycleStatus::Unresponsive { .. } => Ok(true),
         ryeos_node::LifecycleStatus::Stopped { .. }
         | ryeos_node::LifecycleStatus::NotInitialized { .. } => Ok(false),
-        ryeos_node::LifecycleStatus::Stale { diagnostics, .. } => Err(CliError::Local {
+        ryeos_node::LifecycleStatus::Stale { diagnostics, .. } => Err(CliError::NodeState {
+            state: crate::error::NodeUnready::NotRunning,
             detail: format!(
                 "dual-mode command refused because node lifecycle ownership is stale: {}",
                 diagnostics.message
             ),
         }),
-        ryeos_node::LifecycleStatus::Failed { startup, .. } => Err(CliError::Local {
+        ryeos_node::LifecycleStatus::Failed { startup, .. } => Err(CliError::NodeState {
+            state: crate::error::NodeUnready::NotRunning,
             detail: format!(
                 "dual-mode command refused because node startup failed during {}: {}",
                 startup.phase.as_str(),
