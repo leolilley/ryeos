@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-03T03:41:41Z:0338a323550d5eba4e35a886df3edab946296152613253bac6b5f830fe2e316e:V4F3JrXj+wwzN5dkMZNp02E1wf+aurmJaOaO99eddF5R10yeyE7t7/BD+hPSL5XL3vVkxUfpetRw6qF3gB9NCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T11:55:22Z:d08e59217f2d5cd7fd3f54e43787304a0475405f65182b5451d82a52b67130aa:NS/PZSgoV+mL/ACzdQz4y2DKAkK0MdVVWGhiO/XSj6nY84MTu+HP6mM/k0rEhpbcupPV+bY9oqY2cLj3vjsfAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 name: ryeos-ui-lens-observe
 title: Lens · observe
 version: "1.0.0"
@@ -14,6 +14,7 @@ capabilities:
     - ryeos.execute.service.projects/list
     - ryeos.execute.service.scheduler/list
     - ryeos.execute.service.threads/list
+    - ryeos.execute.service.threads/tree
     - ryeos.execute.service.ui/ryeos-ui/config/get
     - ryeos.execute.service.ui/ryeos-ui/coverage/wording
     - ryeos.execute.service.ui/ryeos-ui/dimension/get
@@ -24,7 +25,6 @@ capabilities:
     - ryeos.execute.service.ui/ryeos-ui/node/usage
     - ryeos.execute.service.ui/ryeos-ui/remotes/list
     - ryeos.execute.service.ui/ryeos-ui/thread/inspect
-    - ryeos.execute.service.ui/ryeos-ui/thread/tree
     - ryeos.execute.service.ui/ryeos-ui/timeline/raw
     - ryeos.execute.service.ui/ryeos-ui/timeline/thread
     - ryeos.execute.service.ui/ryeos-ui/work/attention

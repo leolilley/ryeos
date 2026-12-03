@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-03T03:41:40Z:919b3e04ddb3649f96518b216ea2e5d6eaa98cc55c4fb554a22933a5222c4fc8:0ruU+U/LU7X9IzdBF8cGzbXZvmKOt8wir6RTMR1aE6dWh2LuADY6vSE9tErlSV7qTdVzYyhRr7g8wViV3YBqBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T11:55:21Z:919b3e04ddb3649f96518b216ea2e5d6eaa98cc55c4fb554a22933a5222c4fc8:0ruU+U/LU7X9IzdBF8cGzbXZvmKOt8wir6RTMR1aE6dWh2LuADY6vSE9tErlSV7qTdVzYyhRr7g8wViV3YBqBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "engine/kinds/directive"
 # Items of this kind act only when a caller invokes them, under that caller's own grants.
 activation: invoked

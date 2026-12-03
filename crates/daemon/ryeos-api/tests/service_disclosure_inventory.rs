@@ -617,59 +617,6 @@ const INTERIM_FREE_TEXT: &[(&str, &str, &str)] = &[
         "/launch_facts/*/properties/isolation_backend_inspection_digest",
         "per-chain publication",
     ),
-    ("ui/ryeos-ui/thread/tree", "/threads/*/project/name", "m4"),
-    ("ui/ryeos-ui/thread/tree", "/threads/*/project/path", "m4"),
-    ("ui/ryeos-ui/thread/tree", "/threads/*/requested_by", "m4"),
-    (
-        "ui/ryeos-ui/thread/tree",
-        "/threads/*/follow/role",
-        "per-chain publication",
-    ),
-    (
-        "ui/ryeos-ui/thread/tree",
-        "/threads/*/follow/display_state",
-        "per-chain publication",
-    ),
-    (
-        "ui/ryeos-ui/thread/tree",
-        "/threads/*/follow/phase",
-        "per-chain publication",
-    ),
-    (
-        "ui/ryeos-ui/thread/tree",
-        "/threads/*/follow/follow_node",
-        "per-chain publication",
-    ),
-    (
-        "ui/ryeos-ui/thread/tree",
-        "/threads/*/follow/child_thread_id",
-        "per-chain publication",
-    ),
-    (
-        "ui/ryeos-ui/thread/tree",
-        "/threads/*/follow/child_chain_root_id",
-        "per-chain publication",
-    ),
-    (
-        "ui/ryeos-ui/thread/tree",
-        "/threads/*/follow/child_terminal_status",
-        "per-chain publication",
-    ),
-    (
-        "ui/ryeos-ui/thread/tree",
-        "/threads/*/follow/parent_successor_thread_id",
-        "per-chain publication",
-    ),
-    (
-        "ui/ryeos-ui/thread/tree",
-        "/threads/*/follow/cohort/done",
-        "per-chain publication",
-    ),
-    (
-        "ui/ryeos-ui/thread/tree",
-        "/threads/*/follow/cohort/expected",
-        "per-chain publication",
-    ),
     (
         "ui/ryeos-ui/timeline/raw",
         "/events/*/payload",

@@ -1482,7 +1482,8 @@ mod tests {
                 "counts_as": null,
                 "slots": {
                     "headline": "approval requested", "approval_id": id,
-                    "request_digest": "dg", "accept_allowed": "true"
+                    "request_digest": "dg", "option_set_digest": "os",
+                    "accept_allowed": "true"
                 },
                 "seq": [1, 1], "ts": ["t", "t"]
             })

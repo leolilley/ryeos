@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-03T03:41:40Z:6e110dac9ce6498f7561b65f55285910d0e17f1fc74c26d61375ec93ae2094d9:ekmalsuyOTY/B+CHZHSckYEF51YmXiN5K9l3HfVs7ILcFcPFPIP1tPQ/7CQkiDhXlygBisEWSrbObAWKdvtgDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T11:55:21Z:a048b24ab1ade34292506338f927ba18295727f2c8588686725d6e206e11ae4e:oMzvwFy9hNrevvFf7f4TDY3xeogcNo84yHw0GwEiBPk8rt8syQBEWY+9BDPjapFKaZuScT9uXjtGNIcDxFhDBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # The durable node that hosts members: standard's bundles and policy on a
 # hosted container whose floor requires a durable root, with sign-up on. No
 # member class is declared yet, so no key is admitted into one.
@@ -600,6 +600,7 @@ policies:
       - target: service:projects/list
       - target: service:commands/list
       - target: service:threads/list
+      - target: service:threads/tree
       - target: service:scheduler/list
       - target: service:items/list
       - target: service:items/effective
@@ -676,7 +677,6 @@ policies:
       - target: service:ui/ryeos-ui/remotes/list
       - target: service:ui/ryeos-ui/schedules/list
       - target: service:ui/ryeos-ui/thread/inspect
-      - target: service:ui/ryeos-ui/thread/tree
       - target: service:ui/ryeos-ui/timeline/raw
       - target: service:ui/ryeos-ui/timeline/thread
       - target: service:ui/ryeos-ui/work/approval-history
