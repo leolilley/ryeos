@@ -145,6 +145,12 @@ fn exec_failure_is_reported_by_release_transition() {
     assert_eq!(statement.stage, lillux::LinuxSandboxLaunchStage::Exec);
     assert_eq!(statement.errno, 2);
     assert!(!statement.diagnostic.chars().any(char::is_control));
+    // It names the program that was not executed.
+    assert!(
+        statement.diagnostic.contains("lillux-executable"),
+        "{}",
+        statement.diagnostic
+    );
 }
 
 #[test]

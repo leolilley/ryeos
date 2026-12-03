@@ -2520,14 +2520,19 @@ mod tests {
         let ctx = test_engine_context();
         let completion = execute_plan(&plan, &ctx).unwrap();
         assert_eq!(completion.status, ThreadTerminalStatus::Failed);
-        assert_eq!(completion.outcome_code.as_deref(), Some("exit:-1"));
-        let error = completion.error.expect("spawn failure carries error");
-        assert_eq!(error["exit_code"], -1);
+        // A binary that was never executed is a spawn failure: the answer
+        // carries the code and step, the reason goes to the operator.
+        assert_eq!(completion.outcome_code.as_deref(), Some("engine_error"));
+        assert_eq!(
+            completion.error,
+            Some(serde_json::json!({ "code": "engine_error", "step": "spawn" }))
+        );
+        let reason = completion
+            .launch_failure_diagnostic
+            .expect("spawn failure records the operator's reason");
         assert!(
-            error["stderr"]
-                .as_str()
-                .is_some_and(|stderr| stderr.contains("Failed to spawn")),
-            "spawn error must be preserved: {error}"
+            reason.contains("/nonexistent/binary"),
+            "the reason names the program: {reason}"
         );
 
         let ctx = test_engine_context();

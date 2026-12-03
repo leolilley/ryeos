@@ -10860,7 +10860,7 @@ fn lib_spawn_with_stdio(
             return Err(spawn_deadline_failure(start));
         }
         Err(e) => {
-            return Err(spawn_not_executed(start, &e));
+            return Err(spawn_not_executed(start, &cmd, &e));
         }
     };
     #[cfg(target_os = "linux")]
@@ -14355,11 +14355,11 @@ pub(crate) fn spawn_failure(start: Instant, reason: impl Into<String>) -> Subpro
 /// and a failed `execve` alike, only after its close-on-exec pipe shows that
 /// the exec did not happen. This is Lillux's own observation, never a
 /// document the target could write; the stage is `exec` because std does not
-/// separate the hook from `execve`. The diagnostic is operator-side only.
-fn spawn_not_executed(start: Instant, error: &std::io::Error) -> SubprocessResult {
+/// separate the hook from `execve`. The diagnostic is operator-side only; it
+/// names the program, which std's error does not.
+fn spawn_not_executed(start: Instant, program: &str, error: &std::io::Error) -> SubprocessResult {
     let mut failure = spawn_failure(start, format!("Failed to spawn: {error}"));
-    let mut diagnostic: String = error
-        .to_string()
+    let mut diagnostic: String = format!("{program}: {error}")
         .chars()
         .filter(|character| !character.is_control())
         .collect();
