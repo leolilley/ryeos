@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-11-30T09:22:28Z:c7999ee9b054e30687c13d878602621112a2c4d2aa63a626b92ebd39d87265a2:tNH5AliPlWb//EwAZ4rEZqpxmK+wAl1QBQd+hVCxnG0XeEJ/lDNz0Mw4cCEPCj4Dr3CDRwx1mFTUzH1UjFcbCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-02T09:49:11Z:a4dc57d4954a00084a9ad3a2abcd4fe8e582d2c8ff8b1f913b7cb6f390c63aa7:T8TrEQwuokPoyj/7s/XMdfhhoQiV5Xy46exWyysxwUItHsqvLB5ENu1nqpwxg02+6M+AKqcLuHcwW6vKGACkCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -394,6 +394,90 @@ def add_authority_packages(root: str, base: str, paths: list[str], packages: lis
     return sorted(packages, key=lambda p: p["package"])
 
 
+# `[readers]` in the coverage map: changes whose readers live in other crates.
+#   fixture_globs: shared test fixtures (a crate's test_support). A change to
+#                  one selects every workspace package that depends on the
+#                  package owning it (normal, dev or build dependency).
+#   [[readers.data]]: shipped data read from other crates. When a changed path
+#                  matches `paths`, every package with a Rust file (source or
+#                  test) containing one of `markers` is selected. The readers
+#                  are found by search on each run, so none can be left off.
+READER_DEPENDENCY_KINDS = ("dependencies", "dev-dependencies", "build-dependencies")
+
+
+def load_readers(root: Path) -> dict:
+    doc = tomllib.loads((root / E2E_COVERAGE).read_text())
+    table = doc.get("readers")
+    if table is None:
+        return {"fixture_globs": [], "data": []}
+    if not isinstance(table, dict) or not set(table) <= {"fixture_globs", "data"}:
+        raise ValueError("[readers] may hold only fixture_globs and data")
+    globs = table.get("fixture_globs", [])
+    if not isinstance(globs, list) or not all(isinstance(g, str) and g for g in globs):
+        raise ValueError("[readers].fixture_globs must be a list of non-empty strings")
+    data = table.get("data", [])
+    if not isinstance(data, list):
+        raise ValueError("[[readers.data]] must be an array of tables")
+    for entry in data:
+        if not isinstance(entry, dict) or set(entry) != {"paths", "markers"}:
+            raise ValueError("each [[readers.data]] needs exactly `paths` and `markers`")
+        for key in ("paths", "markers"):
+            if not isinstance(entry[key], list) or not entry[key] or not all(isinstance(v, str) and v for v in entry[key]):
+                raise ValueError(f"[[readers.data]].{key} must be a non-empty list of non-empty strings")
+    return {"fixture_globs": globs, "data": data}
+
+
+def marker_readers(root: Path, markers: list[str], members: dict[str, str]) -> set[str]:
+    """Workspace packages with a Rust file under their directory that names a marker."""
+    found = set()
+    for name, directory in members.items():
+        for rs in (root / directory).rglob("*.rs"):
+            if "target" in rs.relative_to(root / directory).parts:
+                continue
+            try:
+                text = rs.read_text(errors="replace")
+            except OSError:
+                continue
+            if any(m in text for m in markers):
+                found.add(name)
+                break
+    return found
+
+
+def add_reader_packages(root: str, paths: list[str], packages: list[dict]) -> list[dict]:
+    """Add the packages that read a changed shared fixture or shipped data.
+
+    A package already selected keeps its entry. The heavy daemon package is
+    added with its lib and bin tests only (its e2e binaries are the coverage
+    map's to select).
+    """
+    top = Path(root).resolve()
+    readers = load_readers(top)
+    if not readers["fixture_globs"] and not readers["data"]:
+        return packages
+    members = workspace_packages(top)
+    wanted: set[str] = set()
+    fixture_res = [glob_regex(g) for g in readers["fixture_globs"]]
+    owners = set()
+    for path in paths:
+        if any(r.match(path) for r in fixture_res):
+            owner = owning_package(top, path)
+            if owner is not None:
+                owners.add(owner[0])
+    if owners:
+        edges = workspace_edges(top, READER_DEPENDENCY_KINDS)
+        wanted |= {name for name, deps in edges.items() if deps & owners}
+    for entry in readers["data"]:
+        data_res = [glob_regex(g) for g in entry["paths"]]
+        if any(r.match(p) for p in paths for r in data_res):
+            wanted |= marker_readers(top, entry["markers"], members)
+    have = {p["package"] for p in packages}
+    for name in sorted(wanted - have):
+        args = list(LIB_AND_BIN_ARGS) if name in HEAVY_E2E_PACKAGES else []
+        packages.append({"package": name, "manifest": None, "args": args})
+    return sorted(packages, key=lambda p: p["package"])
+
+
 # The coverage map of the daemon's end-to-end test binaries. Each
 # `[tests.<binary>]` table names the packages (`covers`) whose changes select
 # that binary, and optionally path globs (`paths`) for finer grain inside
@@ -446,8 +530,8 @@ def load_e2e_coverage(root: Path) -> dict[str, dict]:
     """
     doc = tomllib.loads((root / E2E_COVERAGE).read_text())
     tests = doc.get("tests")
-    if not isinstance(tests, dict) or not set(doc) <= {"tests", "full_ci", "authority"}:
-        raise ValueError(f"{E2E_COVERAGE} must hold only [tests.<binary>], [full_ci.<suite>] and [authority] tables")
+    if not isinstance(tests, dict) or not set(doc) <= {"tests", "full_ci", "authority", "readers"}:
+        raise ValueError(f"{E2E_COVERAGE} must hold only [tests.<binary>], [full_ci.<suite>], [authority] and [readers] tables")
     out: dict[str, dict] = {}
     for name, entry in tests.items():
         if not isinstance(entry, dict) or not set(entry) <= {"covers", "paths", "authority"} or "covers" not in entry:
@@ -621,8 +705,8 @@ def bundle_bin_packages(root: Path) -> list[str]:
     return sorted(set(packages))
 
 
-def bundle_bin_closure(root: Path) -> dict[str, str]:
-    """Map every root-workspace package a bundle bin is built from to the bin package it feeds."""
+def workspace_edges(root: Path, kinds: tuple[str, ...] = DEPENDENCY_TABLES) -> dict[str, set[str]]:
+    """Map every root-workspace package to the workspace packages it depends on (by default normal and build)."""
     members = workspace_packages(root)
     by_dir = {directory: name for name, directory in members.items()}
     workspace_deps = tomllib.loads((root / "Cargo.toml").read_text()).get("workspace", {}).get("dependencies", {})
@@ -633,7 +717,7 @@ def bundle_bin_closure(root: Path) -> dict[str, str]:
         tables.extend(t for t in doc.get("target", {}).values() if isinstance(t, dict))
         found = set()
         for table in tables:
-            for kind in DEPENDENCY_TABLES:
+            for kind in kinds:
                 for key, spec in table.get(kind, {}).items():
                     if not isinstance(spec, dict):
                         continue
@@ -650,17 +734,32 @@ def bundle_bin_closure(root: Path) -> dict[str, str]:
                     if rel in by_dir:
                         found.add(by_dir[rel])
         edges[name] = found
+    return edges
+
+
+def package_closure(edges: dict[str, set[str]], package: str) -> set[str]:
+    """The package and every workspace package it is built from."""
+    seen: set[str] = set()
+    stack = [package]
+    while stack:
+        name = stack.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        stack.extend(sorted(edges.get(name, ())))
+    return seen
+
+
+def bundle_bin_closure(root: Path) -> dict[str, str]:
+    """Map every root-workspace package a bundle bin is built from to the bin package it feeds."""
+    members = workspace_packages(root)
+    edges = workspace_edges(root)
     feeds: dict[str, str] = {}
     for bin_package in bundle_bin_packages(root):
         if bin_package not in members:
             raise ValueError(f"bundle bin package {bin_package} is not a root workspace member")
-        stack = [bin_package]
-        while stack:
-            name = stack.pop()
-            if name in feeds:
-                continue
-            feeds[name] = bin_package
-            stack.extend(sorted(edges.get(name, ())))
+        for name in sorted(package_closure(edges, bin_package)):
+            feeds.setdefault(name, bin_package)
     return feeds
 
 
@@ -804,6 +903,21 @@ def check_e2e_coverage(root: str) -> tuple[list[str], list[str]]:
                 faults.append(f"[authority.smoke] smoke suite {suite!r} is not tagged authority = true")
             if not source.is_file() or not re.search(rf"\bfn {re.escape(test)}\b", source.read_text()):
                 faults.append(f"[authority.smoke] smoke test {test!r} is not a function in tests/{suite}.rs")
+    try:
+        readers = load_readers(top)
+    except (ValueError, tomllib.TOMLDecodeError) as error:
+        faults.append(f"{E2E_COVERAGE}: {error}")
+        readers = {"fixture_globs": [], "data": []}
+    for pattern in readers["fixture_globs"]:
+        if not any(glob_regex(pattern).match(f) for f in files):
+            faults.append(f"[readers] fixture glob {pattern!r} matches no tracked file")
+    for entry in readers["data"]:
+        for pattern in entry["paths"]:
+            if not any(glob_regex(pattern).match(f) for f in files):
+                faults.append(f"[[readers.data]] path glob {pattern!r} matches no tracked file")
+        for marker in entry["markers"]:
+            if not marker_readers(top, [marker], packages):
+                faults.append(f"[[readers.data]] marker {marker!r} names no reader in any workspace package")
     covered = {p for entry in coverage.values() for p in entry["covers"]} | by_path
     gaps = sorted(set(packages) - covered - {E2E_PACKAGE})
     return faults, gaps
@@ -872,6 +986,7 @@ def main() -> None:
             packages = [p for p in packages if p["package"] not in UI_GATE_PACKAGES]
         packages = add_source_guards(args.root, paths, packages)
         packages = add_authority_packages(args.root, base, paths, packages)
+        packages = add_reader_packages(args.root, paths, packages)
         test_packages = json.dumps(packages, separators=(",", ":"))
     except BaseException as error:  # a fault must not read as "no tests to run"
         test_packages = "ERROR"

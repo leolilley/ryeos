@@ -182,16 +182,21 @@ async fn ryeos_admin_lists_reject_unknown_session_ids() {
     let state = Arc::new(state);
     let ctx = HandlerContext::new("session:missing".into(), vec!["ui.read".into()], false);
 
-    let threads = (ryeos_ui::handlers::ui_threads::DESCRIPTOR.handler)(
+    // A session principal is not a key: the core thread list reads it no
+    // thread, whatever the session.
+    let threads = (ryeos_api::handlers::threads_list::DESCRIPTOR.handler)(
         json!({"limit": 1}),
         ctx.clone(),
         state.clone(),
     )
-    .await;
-    assert!(
-        threads.is_err(),
-        "threads list must reject invalid sessions"
+    .await
+    .expect("an empty answer, not an error");
+    assert_eq!(
+        threads["rows"],
+        json!([]),
+        "a session principal reads no thread"
     );
+    assert!(threads["page"]["next_cursor"].is_null());
 
     #[cfg(feature = "scheduling")]
     {

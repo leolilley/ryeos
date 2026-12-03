@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-24T20:26:05Z:ff7f92dc72eacc9841f77fd01f4ba0fdc53eee735e636288ffa7fde2a348417b:TkxECypeCfKbBAmB5FP1Z8mqsYM6HsPtM4q+P6kolBCgxDYqKHV7x0AOIdoOmbS9w/xVjRHFYxTXvmi+tvuZCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:11Z:38d5e140dc81f6929c1d23f0f2886cfac0f2f9f74eeda58ecfd699b627b40438:j+rn/hT4BEY4Nx4zA2rXhLgR8xqZDRVGBLja1Kkc/0P1z57E3BoQt9jiUgYWHUlhnMd8Bq8i31RIUbuCNdjMBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-execution.provider-inventory
+class: operator_only
+issues_authority: false
 required_caps: ["ryeos.execute.service.external-execution/provider-inventory"]
 schema:
   binding: string

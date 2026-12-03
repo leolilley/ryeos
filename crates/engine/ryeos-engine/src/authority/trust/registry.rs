@@ -188,6 +188,82 @@ pub enum TrustError {
          with `ryeos node key link`"
     )]
     KeyLinkRecordInvalid { path: PathBuf, reason: String },
+
+    #[error("{reason}")]
+    PrincipalPinInvalid { reason: String },
+
+    #[error(
+        "principal_key_revoked: key {fingerprint} is revoked in the record of principal \
+         {principal}, and the record does not vouch for this item. Items a principal's \
+         revoked key signed verify only when the principal's record vouches for their \
+         exact content; sign again with an active key of the principal"
+    )]
+    PrincipalKeyRevoked {
+        fingerprint: String,
+        principal: String,
+    },
+
+    /// A pinned principal record names the signing key for a principal other
+    /// than the one a lineage, a key link or another record gives it. `reason`
+    /// is the ownership refusal's own text.
+    #[error("{reason}")]
+    OwnerRecordConflict { reason: String },
+}
+
+/// Why a signer has no standing for one signed statement. The one verdict
+/// item verification, publication pulls and bundle loading all share.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SignerStandingRefusal {
+    /// The registry holds the key with status revoked.
+    SignerRevoked { fingerprint: String, label: String },
+    /// The key is revoked in a pinned principal record that does not vouch
+    /// for this statement's digest.
+    PrincipalKeyRevoked {
+        fingerprint: String,
+        principal: String,
+    },
+    /// A pinned principal record names the key for a principal other than
+    /// the one its lineage or key links give it.
+    OwnerRecordConflict { reason: String },
+}
+
+impl SignerStandingRefusal {
+    /// Stable machine code.
+    pub fn code(&self) -> &'static str {
+        match self {
+            SignerStandingRefusal::SignerRevoked { .. } => "signer_revoked",
+            SignerStandingRefusal::PrincipalKeyRevoked { .. } => "principal_key_revoked",
+            SignerStandingRefusal::OwnerRecordConflict { .. } => "owner_record_conflict",
+        }
+    }
+}
+
+impl std::fmt::Display for SignerStandingRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", TrustError::from(self.clone()))
+    }
+}
+
+impl std::error::Error for SignerStandingRefusal {}
+
+impl From<SignerStandingRefusal> for TrustError {
+    fn from(refusal: SignerStandingRefusal) -> Self {
+        match refusal {
+            SignerStandingRefusal::SignerRevoked { fingerprint, label } => {
+                TrustError::SignerRevoked { fingerprint, label }
+            }
+            SignerStandingRefusal::PrincipalKeyRevoked {
+                fingerprint,
+                principal,
+            } => TrustError::PrincipalKeyRevoked {
+                fingerprint,
+                principal,
+            },
+            SignerStandingRefusal::OwnerRecordConflict { reason } => {
+                TrustError::OwnerRecordConflict { reason }
+            }
+        }
+    }
 }
 
 impl TrustError {
@@ -207,6 +283,9 @@ impl TrustError {
             TrustError::AuthoringScopeRetired { .. } => "trust_authoring_scope_retired",
             TrustError::EndorsementRecordInvalid { .. } => "endorsement_record_invalid",
             TrustError::KeyLinkRecordInvalid { .. } => "key_link_record_invalid",
+            TrustError::PrincipalPinInvalid { .. } => "principal_pin_invalid",
+            TrustError::PrincipalKeyRevoked { .. } => "principal_key_revoked",
+            TrustError::OwnerRecordConflict { .. } => "owner_record_conflict",
         }
     }
 }

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-19T19:57:14Z:b761d2ebca0c02cde85add8a4ffbaa8ec36636bc3b961cd4f464b04c328a46b8:q7uiBOsYC4qUqk8xdWepRqS++L2Ua/cEP9Jkst/GQf7bu6kK5GO/+LlvCIjX/o1zPk99WTM6y73PGvAScyaWDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T07:50:50Z:a528fd7b96db8fc74b820cb24e19a44b30b9e2bf4738156e1e10da4661907421:eVi+t/ZNBOnqaRzXpxvNpbPgeNDB9EGWwpM4ri8yEQTwGaoHsyAfBlzrB6zZfST1Z0c+GtDX3gY9sGcMPAeRAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 name: project-threads
 title: Observed Project Threads
 version: "1.0.0"
@@ -17,14 +17,12 @@ body:
     frame_detail: "200 at most · sorted by watch"
 sources:
   default:
-    ref: service:ui/ryeos-ui/threads/list
+    ref: service:threads/list
     params:
-      project: current
-      project_path: "@session:project_root"
       limit: 200
       sort: watch
     requires_project: true
-    collection: threads
+    collection: rows
     coverage: coverage
 projections:
   columns:
@@ -65,7 +63,7 @@ projections:
       labels:
         yesterday: yesterday
   expand:
-    fields: [thread_id, chain_root_id, project.name, project.path, item_ref, requested_by, created_at]
+    fields: [thread_id, chain_root_id, project.name, project.identity, item_ref, requested_by, created_at]
   tone:
     field: status
     map:

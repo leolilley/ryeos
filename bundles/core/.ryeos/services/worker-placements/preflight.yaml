@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-24T20:26:07Z:dbbcc75d9795de3722baf359c30b3397ac5d5bf8207e9c86d5be26e5f45f82b2:8MpKwgEi7lPnLwiErnMzyqd9iLkDVhIKg6tLpUbMyzuRuoh7NFIdPEOB/afx+jMI/WgYNNy21FHTqkO0vD5GDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:12Z:df5cf536a10b13751b75f48b21488ddbe0972ab304403d7a7dfe37c0dc5e74cc:WnVXzZpSeGe/6euEH3HD/FlAS42cnpxVumT7FkoMJ2g8oDyntooc1Q46Fa81Fi06ytW2rpx0JgYjtfqv0NHgCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: worker-placements.preflight
+class: owner_filtered
+issues_authority: false
 required_caps: ["ryeos.execute.service.worker-placements/preflight"]
 schema:
   preflight_id: string

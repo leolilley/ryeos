@@ -154,6 +154,23 @@ pub fn set_tree_directory_modes(root: &Path) -> Result<()> {
     }
 }
 
+/// Create a symbolic link at `link` pointing to `target`, as a tree copy
+/// recreates one. The target is written as given and never resolved. An
+/// existing `link` is an error.
+pub fn create_tree_symlink(target: &Path, link: &Path) -> Result<()> {
+    #[cfg(not(unix))]
+    {
+        let _ = (target, link);
+        anyhow::bail!("symbolic links are unavailable on this platform")
+    }
+    #[cfg(unix)]
+    {
+        use anyhow::Context as _;
+        std::os::unix::fs::symlink(target, link)
+            .with_context(|| format!("create symbolic link {}", link.display()))
+    }
+}
+
 /// Helpers that build odd tree shapes for tests in other crates.
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support {
@@ -189,5 +206,32 @@ pub mod test_support {
         } else {
             Err(std::io::Error::last_os_error())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tree_symlink_points_at_its_target_unresolved_and_never_replaces() {
+        let dir = tempfile::tempdir().unwrap();
+        let link = dir.path().join("link");
+        create_tree_symlink(Path::new("missing/target.txt"), &link).unwrap();
+        assert!(
+            std::fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(
+            std::fs::read_link(&link).unwrap(),
+            Path::new("missing/target.txt")
+        );
+        assert!(create_tree_symlink(Path::new("other"), &link).is_err());
+        assert_eq!(
+            std::fs::read_link(&link).unwrap(),
+            Path::new("missing/target.txt")
+        );
     }
 }

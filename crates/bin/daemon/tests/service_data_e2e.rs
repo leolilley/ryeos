@@ -165,10 +165,15 @@ async fn service_threads_list_empty_on_fresh_daemon() {
     let (h, _fixture) = DaemonHarness::start_fast().await.expect("start daemon");
     let (status, body) = exec(&h, "service:threads/list", json!({"limit": 100})).await;
     let result = unwrap_result(status, &body, "threads.list");
+    assert_eq!(
+        result.get("schema").and_then(|v| v.as_str()),
+        Some("ryeos.read.threads.list/v1"),
+        "threads.list answers the shared read envelope: {result}"
+    );
     let threads = result
-        .get("threads")
+        .get("rows")
         .and_then(|v| v.as_array())
-        .expect("threads array");
+        .expect("rows array");
     // threads/list is an unrecorded hot read. It must not create the row that
     // it is trying to observe.
     assert_eq!(
@@ -202,9 +207,9 @@ async fn hot_read_services_do_not_create_threads() {
     let (status, body) = exec(&h, "service:threads/list", json!({"limit": 100})).await;
     let result = unwrap_result(status, &body, "threads.list");
     let threads = result
-        .get("threads")
+        .get("rows")
         .and_then(|v| v.as_array())
-        .expect("threads array");
+        .expect("rows array");
     assert_eq!(
         threads.len(),
         0,
@@ -742,4 +747,382 @@ async fn items_effective_reports_an_authoring_signed_item_as_runtime_authored() 
     assert_eq!(node["signer_role"], "node", "{node}");
     assert_eq!(node["runtime_authored"], false, "{node}");
     assert_eq!(node["trust_class"], "untrusted_project", "{node}");
+}
+
+// ── threads/run_chains ──────────────────────────────────────────────────
+
+/// Plant ZEN_API_KEY in the sealed vault so the graph runtime preflight
+/// passes for the follow graphs below.
+fn plant_vault_with_zen_key(state_path: &std::path::Path) -> anyhow::Result<()> {
+    let pub_path = state_path
+        .join(ryeos_engine::AI_DIR)
+        .join("node")
+        .join("vault")
+        .join("public_key.pem");
+    let pub_key = lillux::vault::read_public_key(&pub_path)?;
+    let store_path = ryeos_app::vault::default_sealed_store_path(state_path);
+    let secrets = std::collections::HashMap::from([(
+        "ZEN_API_KEY".to_string(),
+        "test-zen-api-key-value".to_string(),
+    )]);
+    ryeos_app::vault::write_sealed_secrets(&store_path, &pub_key, &secrets)?;
+    Ok(())
+}
+
+fn plant_signed_graph(
+    project_dir: &std::path::Path,
+    signer: &lillux::crypto::SigningKey,
+    name: &str,
+    body: &str,
+) {
+    let graphs_dir = project_dir.join(".ryeos/graphs");
+    std::fs::create_dir_all(&graphs_dir).expect("graphs dir");
+    let signed = lillux::signature::sign_content(body, signer, "#", None);
+    std::fs::write(graphs_dir.join(format!("{name}.yaml")), signed).expect("write graph");
+}
+
+/// A run of four chains: the parent follows `run_chains_child_a` and then
+/// `run_chains_child_b`, and child b follows `run_chains_grandchild` before it
+/// finishes. Each follow launches its child as a fresh chain root.
+fn plant_run_chains_graphs(project_dir: &std::path::Path, signer: &lillux::crypto::SigningKey) {
+    let leaf = |work: &str| {
+        format!(
+            r#"category: test
+version: "1.0.0"
+config:
+  start: {work}
+  nodes:
+    {work}:
+      node_type: gate
+      next:
+        type: conditional
+        branches:
+          - to: fin
+    fin:
+      node_type: return
+"#
+        )
+    };
+    plant_signed_graph(
+        project_dir,
+        signer,
+        "run_chains_child_a",
+        &leaf("run_chains_work_a"),
+    );
+    plant_signed_graph(
+        project_dir,
+        signer,
+        "run_chains_grandchild",
+        &leaf("run_chains_work_g"),
+    );
+    plant_signed_graph(
+        project_dir,
+        signer,
+        "run_chains_child_b",
+        r#"category: test
+version: "1.0.0"
+requires:
+  capabilities:
+    declared:
+      - ryeos.execute.graph.run_chains_grandchild
+config:
+  start: run_chains_fetch_g
+  nodes:
+    run_chains_fetch_g:
+      node_type: action
+      follow: true
+      action:
+        item_id: "graph:run_chains_grandchild"
+        ref_bindings: {}
+        params: {}
+      next:
+        type: unconditional
+        to: run_chains_work_b
+    run_chains_work_b:
+      node_type: gate
+      next:
+        type: conditional
+        branches:
+          - to: fin
+    fin:
+      node_type: return
+"#,
+    );
+    plant_signed_graph(
+        project_dir,
+        signer,
+        "run_chains_parent",
+        r#"category: test
+version: "1.0.0"
+requires:
+  capabilities:
+    declared:
+      - ryeos.execute.graph.run_chains_child_a
+      - ryeos.execute.graph.run_chains_child_b
+      - ryeos.execute.graph.run_chains_grandchild
+config:
+  start: run_chains_fetch_a
+  nodes:
+    run_chains_fetch_a:
+      node_type: action
+      follow: true
+      action:
+        item_id: "graph:run_chains_child_a"
+        ref_bindings: {}
+        params: {}
+      next:
+        type: unconditional
+        to: run_chains_fetch_b
+    run_chains_fetch_b:
+      node_type: action
+      follow: true
+      action:
+        item_id: "graph:run_chains_child_b"
+        ref_bindings: {}
+        params: {}
+      next:
+        type: unconditional
+        to: run_chains_parent_mark
+    run_chains_parent_mark:
+      node_type: gate
+      next:
+        type: conditional
+        branches:
+          - to: done
+    done:
+      node_type: return
+"#,
+    );
+}
+
+/// The head `events/chain_replay` serves for `chain`: its last event's
+/// sequence and hash, paging through the whole chain.
+async fn chain_replay_head(h: &DaemonHarness, chain: &str) -> Value {
+    let mut after: Option<i64> = None;
+    let mut last: Option<Value> = None;
+    loop {
+        let (status, body) = exec(
+            h,
+            "service:events/chain_replay",
+            json!({"chain_root_id": chain, "after_chain_seq": after, "limit": 200}),
+        )
+        .await;
+        let page = unwrap_result(status, &body, "events.chain_replay");
+        if let Some(event) = page["events"].as_array().and_then(|events| events.last()) {
+            last = Some(json!({"seq": event["chain_seq"], "event_hash": event["event_hash"]}));
+        }
+        match page["next_cursor"].as_i64() {
+            Some(cursor) => after = Some(cursor),
+            None => break,
+        }
+    }
+    last.unwrap_or_else(|| panic!("chain {chain} has no events"))
+}
+
+fn run_chain_entry<'a>(answer: &'a Value, chain: &str) -> &'a Value {
+    answer["chains"]
+        .as_array()
+        .expect("chains array")
+        .iter()
+        .find(|entry| entry["chain_root_id"] == chain)
+        .unwrap_or_else(|| panic!("chain {chain} is not listed: {answer:#}"))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn run_chains_lists_every_chain_of_a_fan_out() {
+    let (mut h, fixture) = DaemonHarness::start_fast_with(
+        |state, _, fixture| {
+            common::fast_fixture::register_workflow_bundles(state, fixture)?;
+            plant_vault_with_zen_key(state)
+        },
+        |_| {},
+    )
+    .await
+    .expect("start daemon with the workflow bundles");
+    let project = tempfile::tempdir().expect("project tempdir");
+    plant_run_chains_graphs(project.path(), &fixture.publisher);
+
+    let (status, body) = tokio::time::timeout(
+        std::time::Duration::from_secs(30),
+        h.post_execute(
+            "graph:run_chains_parent",
+            project.path().to_str().unwrap(),
+            json!({}),
+        ),
+    )
+    .await
+    .expect("parent launch timed out")
+    .expect("post parent graph");
+    assert_eq!(status, reqwest::StatusCode::OK, "{body:#}");
+    let parent = body
+        .pointer("/thread/thread_id")
+        .and_then(Value::as_str)
+        .unwrap_or_else(|| panic!("no parent thread id: {body:#}"))
+        .to_owned();
+
+    // The run is done when a thread ran the parent's last gate to completion.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(90);
+    let events = loop {
+        let events = h.principal_events().await;
+        let finished = events.iter().any(|(tid, ty, payload)| {
+            ty == "graph_step_started"
+                && payload.get("node").and_then(Value::as_str) == Some("run_chains_parent_mark")
+                && events
+                    .iter()
+                    .any(|(other, ty, _)| other == tid && ty == "thread_completed")
+        });
+        if finished {
+            break events;
+        }
+        if std::time::Instant::now() >= deadline {
+            let stderr = h.drain_stderr_nonblocking().await;
+            panic!("the run did not finish: events={events:#?}\n--- daemon stderr ---\n{stderr}");
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    };
+    let created = |item_ref: &str| -> String {
+        events
+            .iter()
+            .find_map(|(tid, ty, payload)| {
+                (ty == "thread_created"
+                    && payload.get("item_ref").and_then(Value::as_str) == Some(item_ref))
+                .then(|| tid.clone())
+            })
+            .unwrap_or_else(|| panic!("no thread ran {item_ref}"))
+    };
+    let child_a = created("graph:run_chains_child_a");
+    let child_b = created("graph:run_chains_child_b");
+    let grandchild = created("graph:run_chains_grandchild");
+
+    let (status, body) = exec(
+        &h,
+        "service:threads/run_chains",
+        json!({"thread_id": parent}),
+    )
+    .await;
+    let answer = unwrap_result(status, &body, "threads.run_chains");
+    assert_eq!(answer["root_chain_id"], parent.as_str(), "{answer:#}");
+    assert_eq!(answer["truncated"], false, "{answer:#}");
+    let listed: std::collections::BTreeSet<&str> = answer["chains"]
+        .as_array()
+        .expect("chains array")
+        .iter()
+        .map(|entry| entry["chain_root_id"].as_str().expect("chain id"))
+        .collect();
+    let expected: std::collections::BTreeSet<&str> = [
+        parent.as_str(),
+        child_a.as_str(),
+        child_b.as_str(),
+        grandchild.as_str(),
+    ]
+    .into();
+    assert_eq!(listed, expected, "{answer:#}");
+
+    for (chain, parent_chain) in [
+        (&child_a, &parent),
+        (&child_b, &parent),
+        (&grandchild, &child_b),
+    ] {
+        let entry = run_chain_entry(&answer, chain);
+        assert_eq!(
+            entry["parent_chain_root_id"],
+            parent_chain.as_str(),
+            "{entry:#}"
+        );
+        assert_eq!(entry["relation"], "follow", "{entry:#}");
+        assert_eq!(entry["lineage"], "signed", "{entry:#}");
+        assert_eq!(
+            entry["spawned_event"]["chain_root_id"],
+            parent_chain.as_str(),
+            "the spawn event is in the parent chain: {entry:#}"
+        );
+    }
+    assert_eq!(
+        run_chain_entry(&answer, &child_a)["parent_thread_id"],
+        parent.as_str()
+    );
+    assert_eq!(
+        run_chain_entry(&answer, &grandchild)["parent_thread_id"],
+        child_b.as_str(),
+        "child b's own thread spawned the grandchild before it suspended"
+    );
+
+    // Every head is the head `events/chain_replay` serves for that chain.
+    for chain in &expected {
+        assert_eq!(
+            run_chain_entry(&answer, chain)["head"],
+            chain_replay_head(&h, chain).await,
+            "head of {chain}"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn run_chains_refuses_another_owner() {
+    let second = lillux::crypto::SigningKey::from_bytes(&[0x5a_u8; 32]);
+    let plant_key = second.clone();
+    let (h, _fixture) = DaemonHarness::start_fast_with(
+        move |state, _, fixture| {
+            common::fast_fixture::write_authorized_key_with_scopes(
+                state,
+                &plant_key,
+                &fixture.node,
+                &["ryeos.execute.service.threads/run_chains"],
+            )
+        },
+        |_| {},
+    )
+    .await
+    .expect("start daemon with a second key");
+    let tid = recorded_service_thread_id(&h).await;
+
+    // The owner reads the run: one chain, the recorded service thread's own.
+    let (status, body) = exec(&h, "service:threads/run_chains", json!({"thread_id": tid})).await;
+    let mine = unwrap_result(status, &body, "threads.run_chains as owner");
+    assert_eq!(mine["root_chain_id"], tid.as_str(), "{mine:#}");
+    assert_eq!(mine["chains"].as_array().map(Vec::len), Some(1), "{mine:#}");
+
+    let as_second = |thread_id: String| {
+        let second = second.clone();
+        let h = &h;
+        async move {
+            let request = json!({
+                "item_ref": "service:threads/run_chains",
+                "ref_bindings": {},
+                "parameters": {"thread_id": thread_id},
+                "execution_policy": ryeos_app::execution_policy::ExecutionPolicy::projectless(
+                    ryeos_app::execution_policy::ExecutionResponse::Wait,
+                ),
+            });
+            let bytes = serde_json::to_vec(&request).expect("encode request");
+            let node_key = h.node_key.as_ref().expect("fast fixture node key");
+            let mut post = reqwest::Client::new()
+                .post(format!("http://{}/execute", h.bind))
+                .header("content-type", "application/json")
+                .body(bytes.clone());
+            for (name, value) in common::build_signed_headers_for_bytes(
+                &second, node_key, "POST", "/execute", &bytes,
+            ) {
+                post = post.header(name, value);
+            }
+            let response = post.send().await.expect("send as the second key");
+            let status = response.status();
+            let body: Value = response.json().await.unwrap_or(Value::Null);
+            (status, body)
+        }
+    };
+
+    // Another key's run and a thread that does not exist get one refusal.
+    let (foreign_status, foreign_body) = as_second(tid.clone()).await;
+    let (missing_status, missing_body) = as_second("T-does-not-exist-xxxxxx".to_owned()).await;
+    assert_eq!(
+        foreign_status,
+        reqwest::StatusCode::NOT_FOUND,
+        "{foreign_body:#}"
+    );
+    assert_eq!(foreign_status, missing_status);
+    assert_eq!(
+        foreign_body, missing_body,
+        "a foreign run and a missing thread are refused alike"
+    );
 }

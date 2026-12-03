@@ -8,7 +8,7 @@
 
 use std::path::Path;
 
-/// The control directory's name before decision 65. Read only to refuse it.
+/// The control directory's name before it became `.ryeos`. Read only to refuse it.
 pub const SUPERSEDED_CONTROL_DIR: &str = ".ai";
 
 /// A root that holds only the superseded control directory.

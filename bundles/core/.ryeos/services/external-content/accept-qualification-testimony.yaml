@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-24T13:50:08Z:b27b09435e61fe39eb8165c151feace6243a203aaf9f560b1b1c96033b34a02a:0V/7mgKIe2Lkst+5GSPyJBjXcC5NE+Fc3b20s6uHckNPnrnfWhLdTa4i7Sn/chVF9HLA0f+Dpd58tJWGxT+MCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-02T20:32:10Z:080dfd29f38211689a7caea601b136e43ab131f859331ce6766a040c46545a14:5Pnjeu+exBirZ+W90pAalS1J8qt6oyeTJqGhKRjLO6b0xenoW6OSWinXkMZvr9HsvxAy93gfkWd+1StsotzCCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.accept-qualification-testimony
+class: owner_filtered
+issues_authority: true
 required_caps: ["ryeos.execute.service.external-content/accept-qualification-testimony"]
 schema:
   testimony: object

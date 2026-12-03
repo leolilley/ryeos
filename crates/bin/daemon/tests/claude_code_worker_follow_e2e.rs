@@ -1256,3 +1256,473 @@ async fn a_lost_conversation_settles_the_continuation_as_a_worker_failure() -> R
     );
     Ok(())
 }
+
+/// Qualification negative: a daemon killed while a bounded turn is in
+/// flight. The stub holds the turn after `turn.start`; once the worker chain
+/// records its contacting fact, the daemon gets a real SIGKILL and a restart,
+/// so the start's recovery decides the command. What this shows is the
+/// recovery path's verdict after a real daemon kill with a stub worker, not a
+/// real model turn: the session is closed without process scopes and held
+/// open under enforced isolation, in both cases as an unknown outcome with no
+/// fence and no candidate; an evaluation of it is refused, and the contact
+/// fact the killed daemon wrote is still readable.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_daemon_killed_mid_turn_recovers_the_turn_as_not_completed() -> Result<()> {
+    let (mut daemon, fixture) = start_node().await?;
+    let project_dir = common::process_scopes::tempdir()?;
+    let project = project_dir.path().to_path_buf();
+    plant_turn_graph(
+        &project,
+        &fixture.publisher,
+        "killed",
+        TURN_ITEM,
+        Some(&json!({"stub": {}})),
+        None,
+        &json!({"duration_ms": 60000, "outcome": "completed", "text": ANSWER_TEXT}),
+    )?;
+    let (status, body) = daemon
+        .post_json(
+            "/execute",
+            json!({
+                "item_ref": "graph:killed",
+                "ref_bindings": {},
+                "project_path": project,
+                "parameters": {},
+                "execution_policy": ryeos_app::execution_policy::ExecutionPolicy::local_pinned_capture(
+                    ryeos_app::execution_policy::ExecutionResponse::Wait,
+                )
+                .retain_child_results()?,
+            }),
+        )
+        .await?;
+    anyhow::ensure!(
+        status == reqwest::StatusCode::OK,
+        "graph launch returned {status}: {body:#}"
+    );
+
+    // Wait for the worker chain's contacting fact: the turn is now in
+    // flight and the stub is holding it.
+    let deadline = Instant::now() + Duration::from_secs(90);
+    let (worker_chain, contacting) = loop {
+        let events = daemon.principal_events().await;
+        // The session start contacts first and the turn start second; the
+        // stub holds only the turn, so the kill waits for the second fact on
+        // one chain. A kill before it would find the turn uncontacted, which
+        // recovery rightly retries and completes.
+        let mut per_chain: BTreeMap<&str, Vec<&Value>> = BTreeMap::new();
+        for (thread, event, payload) in &events {
+            if event == "hosted_command.contacting" {
+                per_chain.entry(thread.as_str()).or_default().push(payload);
+            }
+        }
+        let found = per_chain
+            .into_iter()
+            .find(|(_, facts)| facts.len() >= 2)
+            .map(|(thread, facts)| (thread.to_owned(), facts[1].clone()));
+        if let Some(found) = found {
+            break found;
+        }
+        if Instant::now() >= deadline {
+            let stderr = daemon.drain_stderr_nonblocking().await;
+            if stderr.contains("qualified node process-scope support") {
+                common::process_scopes::skip_or_fail_unqualified(
+                    "claude-code follow suite: no qualified node process-scope support",
+                );
+                return Ok(());
+            }
+            anyhow::bail!(
+                "no contacting fact appeared.\nevents={events:#?}\n--- daemon stderr ---\n{stderr}"
+            );
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    };
+
+    // The enclosure's pid namespace and the first worker, read before the kill.
+    let old_enclosure = enclosure_namespace(&daemon);
+    let first_worker =
+        worker_session_status(&mut daemon, &project, &worker_chain).await?["worker_instance_id"]
+            .as_str()
+            .map(str::to_owned);
+    daemon.kill_daemon().await?;
+    daemon.respawn_with(|_| {}).await?;
+    let new_enclosure = enclosure_namespace(&daemon);
+    eprintln!(
+        "enclosure pid namespace before the kill: {old_enclosure:?}, after the respawn: {new_enclosure:?}"
+    );
+
+    // The recovered session, read through the owner's status service.
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let session = loop {
+        let (status, session) = daemon
+            .post_execute(
+                "service:worker-executions/status",
+                project.to_str().context("project path is not UTF-8")?,
+                json!({ "chain_root_id": worker_chain }),
+            )
+            .await?;
+        if status.is_success() {
+            let state = session
+                .pointer("/result/state")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
+            if state != "turn_running" || Instant::now() >= deadline {
+                break session;
+            }
+        } else if Instant::now() >= deadline {
+            anyhow::bail!("worker-executions/status failed: {status} {session:#}");
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    };
+    eprintln!("recovered session: {session:#}");
+    // The session may still be recovering; follow it to wherever recovery
+    // settles it, printing each distinct state.
+    let mut session = session;
+    let mut seen = vec![
+        session
+            .pointer("/result/state")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+    ];
+    let settle_deadline = Instant::now() + Duration::from_secs(150);
+    let mut state_since = Instant::now();
+    while seen.last().map(String::as_str) != Some("terminal")
+        && Instant::now() < settle_deadline
+        // An unknown outcome that has held for 30 s without moving is the
+        // verdict recovery gives when it cannot prove the worker is gone.
+        && !(seen.last().map(String::as_str) == Some("outcome_unknown")
+            && state_since.elapsed() >= Duration::from_secs(30))
+    {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let (status, next) = daemon
+            .post_execute(
+                "service:worker-executions/status",
+                project.to_str().context("project path is not UTF-8")?,
+                json!({ "chain_root_id": worker_chain }),
+            )
+            .await?;
+        if !status.is_success() {
+            continue;
+        }
+        let state = next
+            .pointer("/result/state")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        if seen.last() != Some(&state) {
+            eprintln!("session state moved to {state}: {next:#}");
+            seen.push(state);
+            state_since = Instant::now();
+        }
+        session = next;
+    }
+    eprintln!("session states seen after the kill: {seen:?}");
+    eprintln!("final recovered session: {session:#}");
+    // Recovery settles a killed turn as an unknown outcome, never as a
+    // completed one: no fence, no captured candidate, so nothing is left
+    // that evaluation or qualification could accept.
+    let result = session.pointer("/result").context("status has no result")?;
+    // Two verdicts, both unknown and neither completed. Without process
+    // scopes, recovery closes the session: terminal, outcome `outcome_unknown`.
+    // Under enforced isolation it cannot prove the scoped worker is gone, so
+    // the session stays `outcome_unknown` and open, with no outcome recorded;
+    // the node keeps its credential lock and refuses an unattached settlement
+    // while cleanup is unproved.
+    let closed = seen.last().map(String::as_str) == Some("terminal")
+        && result
+            .pointer("/bounded_outcome/kind")
+            .and_then(Value::as_str)
+            == Some("outcome_unknown");
+    let held = seen.last().map(String::as_str) == Some("outcome_unknown")
+        && result["send_boundary"] == json!("outcome_unknown")
+        && result["bounded_outcome"].is_null()
+        && result["terminal_reason"].is_null();
+    // Each verdict is asserted for its own cause. Without process scopes the
+    // worker is provable gone and the session closes. Under enforced isolation
+    // the respawned daemon runs in a fresh pid-namespace enclosure: when the
+    // kernel hands it the dead one's namespace inode, the worker is provable
+    // gone by identity and the session closes; when the inode differs the
+    // worker's death cannot be read and the session is held. A regression that
+    // closed the isolated session across different namespaces, or held it in
+    // the same one, fails here. Namespaces that cannot be read from the test
+    // fail it, with what was read.
+    let (want_closed, want_held, cause) = if common::process_scopes::required() {
+        match (&old_enclosure, &new_enclosure) {
+            (Some(old), Some(new)) if old == new => (
+                true,
+                false,
+                "the respawned enclosure reuses the dead one's pid namespace",
+            ),
+            (Some(_), Some(_)) => (
+                false,
+                true,
+                "the respawned enclosure has another pid namespace",
+            ),
+            // A pass must mean the cause-based check ran: if the namespaces
+            // cannot be read from the test here, say so and fail, so the
+            // fallback to either verdict is a decision made with that evidence,
+            // never a silent weaker test.
+            _ => anyhow::bail!(
+                "the enclosure pid namespaces are not readable from the test (before the kill {old_enclosure:?}, after the respawn {new_enclosure:?}), so the isolated verdict cannot be asserted for its cause"
+            ),
+        }
+    } else {
+        (true, false, "no process scopes are enforced")
+    };
+    anyhow::ensure!(
+        (closed && want_closed) || (held && want_held),
+        "a killed turn ({cause}) must be closed={want_closed} held={want_held} as an unknown outcome, never completed: {seen:?} {result:#}"
+    );
+
+    anyhow::ensure!(
+        result["completion_fence"].is_null()
+            && result["candidate_snapshot_hash"].is_null()
+            && result["candidate_validation_hash"].is_null()
+            && result["candidate_evaluation_hash"].is_null()
+            && result["candidate_qualification"].is_null()
+            && result["publication_result"].is_null(),
+        "a killed turn must leave no fence, candidate, evaluation, qualification or publication: {result:#}"
+    );
+    // An evaluation naming any candidate of that session is refused.
+    let (status, refusal) = daemon
+        .post_execute(
+            "service:worker-executions/start-candidate-evaluation",
+            project.to_str().context("project path is not UTF-8")?,
+            json!({
+                "chain_root_id": worker_chain,
+                "candidate_snapshot_hash": "a".repeat(64),
+                "candidate_validation_hash": "b".repeat(64),
+                "evaluator_item_ref": "tool:ryeos/core/identity/public_key",
+                "launch_id": "L-0123456789abcdef0123456789abcdef",
+            }),
+        )
+        .await?;
+    anyhow::ensure!(
+        !status.is_success(),
+        "an evaluation of a killed turn's session must be refused: {status} {refusal:#}"
+    );
+    eprintln!("evaluation of the killed turn's session refused: {status} {refusal:#}");
+    anyhow::ensure!(
+        session
+            .pointer("/result/terminal_reason")
+            .and_then(Value::as_str)
+            != Some("completed"),
+        "a turn killed mid-flight must never recover as completed: {session:#}"
+    );
+
+    // The contact fact the killed daemon wrote is still readable.
+    let events = daemon.principal_events().await;
+    anyhow::ensure!(
+        events
+            .iter()
+            .any(|(thread, event, payload)| thread == &worker_chain
+                && event == "hosted_command.contacting"
+                && payload == &contacting),
+        "the recovered chain lost its contacting fact"
+    );
+    // Under enforced isolation the held session cannot be settled by the
+    // operator either: terminate refuses with the typed code, naming the
+    // proof it lacks, and writes nothing (the session, its bounded outcome,
+    // the worker row's fence and the credential lock are as they were).
+    let terminate_refusal = if common::process_scopes::required() && held {
+        let before = worker_session_status(&mut daemon, &project, &worker_chain).await?;
+        let (http, refusal) = daemon
+            .post_execute(
+                "service:worker-executions/terminate",
+                project.to_str().context("project path is not UTF-8")?,
+                json!({ "chain_root_id": worker_chain, "reason": "cancelled" }),
+            )
+            .await?;
+        anyhow::ensure!(
+            http == reqwest::StatusCode::CONFLICT
+                && refusal["code"] == json!("worker_cleanup_unproved"),
+            "a held session's terminate must refuse with `worker_cleanup_unproved`: {http} {refusal:#}"
+        );
+        anyhow::ensure!(
+            refusal["worker_instance_id"].is_string() && refusal["missing_proof"].is_string(),
+            "the refusal must name the worker and the proof it lacks: {refusal:#}"
+        );
+        let after = worker_session_status(&mut daemon, &project, &worker_chain).await?;
+        for field in [
+            "state",
+            "bounded_outcome",
+            "terminal_reason",
+            "send_boundary",
+        ] {
+            anyhow::ensure!(
+                before[field] == after[field],
+                "a refused terminate changed `{field}`: {} -> {}",
+                before[field],
+                after[field]
+            );
+        }
+        Some((
+            before["worker_instance_id"].as_str().map(str::to_owned),
+            before["credential_profile_id"].as_str().map(str::to_owned),
+        ))
+    } else {
+        None
+    };
+    if let Some((Some(worker), Some(profile))) = terminate_refusal {
+        // The worker row stays fenced `dead` with its cleanup `unproved`, and
+        // the credential profile's lock stays with that worker.
+        daemon.kill_daemon().await?;
+        let store = open_daemon_state(&daemon.state_path)?;
+        let row = store
+            .worker_process(&worker)?
+            .context("the held session's worker row disappeared")?;
+        anyhow::ensure!(
+            format!("{:?}", row.state) == "Dead" && row.cleanup_state == "unproved",
+            "a refused terminate changed the worker row: {:?} {}",
+            row.state,
+            row.cleanup_state
+        );
+        let lock = store
+            .credential_profile(&profile)?
+            .context("the credential profile disappeared")?
+            .lock_owner;
+        anyhow::ensure!(
+            lock.as_deref() == Some(worker.as_str()),
+            "a refused terminate changed the credential lock: {lock:?}"
+        );
+    }
+    if common::process_scopes::required() && closed {
+        // The closed verdict under isolation is only sound if boot proved the
+        // first worker gone: its row says so.
+        let worker = first_worker.context("the session named no first worker before the kill")?;
+        daemon.kill_daemon().await?;
+        let store = open_daemon_state(&daemon.state_path)?;
+        let row = store
+            .worker_process(&worker)?
+            .context("the first worker's row disappeared")?;
+        anyhow::ensure!(
+            row.cleanup_state == "reaped",
+            "the session closed but boot did not prove the first worker reaped: {:?} {}",
+            row.state,
+            row.cleanup_state
+        );
+    }
+    Ok(())
+}
+
+/// Qualification negative: a session already past its terminal takes no
+/// further contacting command. A completed stub turn leaves its completion
+/// fence; a new route command to that session is refused, and no contacting
+/// fact is written for it, so no provider-contact claim was admitted.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_session_past_its_completed_turn_refuses_a_new_contacting_command() -> Result<()> {
+    let (mut daemon, fixture) = start_node().await?;
+    let project = common::process_scopes::tempdir()?;
+    plant_turn_graph(
+        project.path(),
+        &fixture.publisher,
+        "done",
+        TURN_ITEM,
+        Some(&json!({"stub": {}})),
+        None,
+        &completed_stub(),
+    )?;
+    let Some(finished) = run_turn(&mut daemon, project.path(), "done").await? else {
+        return Ok(());
+    };
+    anyhow::ensure!(
+        finished.probe["outcome_kind"] == json!("completed"),
+        "the first turn must complete: {:#}",
+        finished.probe
+    );
+    let worker_chain = finished.probe["child_thread_id"]
+        .as_str()
+        .context("the completed turn names no child thread")?
+        .to_owned();
+    let project_path = project
+        .path()
+        .to_str()
+        .context("project path is not UTF-8")?;
+    let (status, session) = daemon
+        .post_execute(
+            "service:worker-executions/status",
+            project_path,
+            json!({ "chain_root_id": worker_chain }),
+        )
+        .await?;
+    anyhow::ensure!(status.is_success(), "status failed: {status} {session:#}");
+    anyhow::ensure!(
+        !session
+            .pointer("/result/completion_fence")
+            .is_none_or(Value::is_null),
+        "a completed turn must leave its completion fence: {session:#}"
+    );
+    let contacting_before = daemon
+        .principal_events()
+        .await
+        .iter()
+        .filter(|(_, event, _)| event == "hosted_command.contacting")
+        .count();
+
+    let (status, refusal) = daemon
+        .post_execute(
+            "service:worker-executions/command",
+            project_path,
+            json!({
+                "chain_root_id": worker_chain,
+                "idempotency_key": "w34-after-terminal",
+                "route_id": "turn.start",
+                "payload": {"prompt": "again", "stub": {}},
+            }),
+        )
+        .await?;
+    eprintln!("new command after the terminal: {status} {refusal:#}");
+    anyhow::ensure!(
+        !status.is_success(),
+        "a session past its terminal must refuse a new contacting command: {status} {refusal:#}"
+    );
+    // A finished session's root no longer takes appends, and that check
+    // comes before the bounded-route not-idle refusal (which covers a busy
+    // session whose root is still appendable).
+    anyhow::ensure!(
+        refusal["code"] == json!("method_invalid_arg")
+            && refusal["error"]
+                .as_str()
+                .is_some_and(|text| text.contains("not durably appendable")),
+        "the refusal that fires for a finished session changed: {status} {refusal:#}"
+    );
+    let contacting_after = daemon
+        .principal_events()
+        .await
+        .iter()
+        .filter(|(_, event, _)| event == "hosted_command.contacting")
+        .count();
+    anyhow::ensure!(
+        contacting_after == contacting_before,
+        "the refused command wrote a contacting fact ({contacting_before} -> {contacting_after})"
+    );
+    Ok(())
+}
+
+/// The owner's status projection of one worker session.
+async fn worker_session_status(
+    daemon: &mut DaemonHarness,
+    project: &Path,
+    chain_root_id: &str,
+) -> Result<Value> {
+    let (_, body) = daemon
+        .post_execute(
+            "service:worker-executions/status",
+            project.to_str().context("project path is not UTF-8")?,
+            json!({ "chain_root_id": chain_root_id }),
+        )
+        .await?;
+    Ok(body["result"].clone())
+}
+
+/// The pid namespace of the enclosure the daemon harness started: the
+/// `pid_for_children` link of the `unshare` wrapper, which names the namespace
+/// its child (the enclosure's init) runs in. `None` when the wrapper's pid or
+/// its namespace link cannot be read from the test.
+fn enclosure_namespace(daemon: &DaemonHarness) -> Option<String> {
+    let pid = daemon.child.id()?;
+    std::fs::read_link(format!("/proc/{pid}/ns/pid_for_children"))
+        .ok()
+        .map(|link| link.to_string_lossy().into_owned())
+}

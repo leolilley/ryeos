@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-24T20:26:06Z:a926c02fd04982620784dc8ec469fa61481ac46f99b1cddbbcb95cb5baeb8d1b:VOgGfLLq11ubG5hKmBfnc5hWmefMUth1t7j5B4hYYg256oPCPv3MD/H7s6WS4wLQru4S/xeWj5VVOQvFNzVtCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:12Z:6764dd84ca2fa2b97e5b7e291a3a5e6aaa751cd6d5946dd1e6e946ef0e030ac9:NKmKp0flVmS27D+ejGZtFAtxeBzO9UNdESm2JaHCMSsMy77X5aTjqEymr/ZSRQFefMPBJhQQtw8IsKpfdVJhDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: remote.admit
+class: operator_only
+issues_authority: true
 required_caps: ["ryeos.execute.service.remote/admit"]
 schema:
   remote: string?

@@ -178,15 +178,30 @@ pub async fn prepare(
         "native prerequisite import staging_id={} request_digest={}",
         imported["staging_id"], imported["request_digest"]
     );
-    let binding = production_service(harness, "service:external-content/bind", json!({
-        "staging_id":imported["staging_id"],"request_digest":imported["request_digest"],
-        "manifest_hash":imported["manifest_hash"],"consumer_ref":native_evaluation::TOOL_REF,
-        "consumer_kind":"pinned_project","project_snapshot_hash":snapshot_hash,"project_path":project,
-    })).await?;
+    // The snapshot is the caller's current head for the project the checkout
+    // names; the binding names that project (owner and name).
+    let name = ryeos_state::project_identity::ProjectDeclaration::declared_name(project)?
+        .context("the evaluator checkout's .ryeos/manifest.yaml names no project")?;
+    let owner = production_service(harness, "service:project/owner", json!({})).await?;
+    let project_identity = format!(
+        "{}/{name}",
+        owner["owner"]
+            .as_str()
+            .context("project/owner returned no owner")?
+    );
+    let binding = production_service(
+        harness,
+        "service:external-content/bind",
+        json!({
+            "staging_id":imported["staging_id"],"request_digest":imported["request_digest"],
+            "manifest_hash":imported["manifest_hash"],"consumer_kind":"project_product",
+            "project_identity":project_identity,
+        }),
+    )
+    .await?;
     ensure!(
         binding["manifest_hash"] == evidence.manifest_hash
-            && binding["consumer_ref"] == native_evaluation::TOOL_REF
-            && binding["publisher_fingerprint"] == fixture.publisher_fp(),
+            && binding["project_identity"] == project_identity.as_str(),
         "public binding identity differs: {binding}"
     );
     Ok(PreparedNativeEvaluation {
