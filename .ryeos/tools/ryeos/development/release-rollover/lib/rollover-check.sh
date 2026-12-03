@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-11-30T17:48:17Z:cda24b86e152ea9dd9a63158333939b3424ac65f31ef2f0afa2ed6b222c3a1f7:FnfwS9Ouf+7fhdx9cCFc1niQ2STLCUQMJb1DEQK7ZG69TnNucmLVIqja8H1HgmHc0KvTa99hnM6Tkd1C+n57Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T21:22:49Z:fd757c9536e315adc53e514e37110c78ebddd87a43ddc74047debcc8d0ea23c6:1us7HmKN1oJFXe2UjZyCDMjQDVh2m1DqlwZngmpIdrf1/YAdu5h92huP2dxp6caYHvwUAiESF33d4pReUr34AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI and release helper in the development bundle; lib/ is
 # excluded from Tool resolution, so this is signed source, not an admitted
 # Tool. It grants no RyeOS authority.
@@ -41,10 +41,10 @@
 # `ROLLOVER-CHECK FAILED: red twin: the node identity is unchanged across the
 # rollover`. A red run that fails anywhere earlier proves nothing.
 #
-# `ryeos init` requires a substrate identity (`--substrate-image-digest`); this
-# throwaway node is not a deployed substrate, so it is given the digest of the
-# daemon binary under test. It satisfies init's input and decides nothing in
-# any check below.
+# Installing the binaries, `ryeos init` (which needs a substrate identity),
+# host setup, starting the service and the first doctor are node-up.sh's, in
+# ../../node-proof/lib; stopping and retiring it is node-down.sh's. The checks
+# below are this script's own.
 #
 # A release passes no trust file: the binary's compiled-in pin verifies the
 # tree. CI passes the dev publisher's trust file for its dev-signed tree.
@@ -69,8 +69,6 @@ bind="127.0.0.1:7499"
 bound_seconds=7800
 red_identity=0
 ready_seconds=300
-node_memory_bytes=8589934592
-node_processes=8192
 service_log_root=/var/log/lillux-host-service
 
 fail() {
@@ -107,21 +105,17 @@ node_dir="$(mktemp -d "$work/rollover-node.XXXXXX")"
 chmod 0700 "$node_dir"
 app_root="$node_dir/app"
 export RYEOS_APP_ROOT="$app_root"
-install_root="/ryeos-rollover-$$"
-bin_dir="$install_root/bin"
-ryeos_bin="$bin_dir/ryeos"
-ryeosd_bin="$bin_dir/ryeosd"
-associated=0
+node_proof_lib="$(cd "$(dirname "$0")/../../node-proof/lib" && pwd)"
 
 cleanup() {
     local status=$?
-    if ((associated)); then
-        timeout 120 "$ryeos_bin" stop >/dev/null 2>&1 \
-            || timeout 60 "$ryeos_bin" stop --force >/dev/null 2>&1 || true
-        timeout 120 "$ryeos_bin" node host retire --confirm --app-root "$app_root" >&2 2>&1 \
-            || printf 'rollover-check: host retire failed during teardown\n' >&2
+    # Teardown always runs, and its own failure is reported: a node that
+    # cannot be stopped and retired fails the check even when every check
+    # above passed. A failed check keeps its own exit status.
+    if ! "$node_proof_lib/node-down.sh" --work "$node_dir"; then
+        printf 'ROLLOVER-CHECK FAILED: tearing the node down failed (stop or host retire)\n' >&2
+        ((status != 0)) || status=1
     fi
-    sudo -n rm -rf -- "$install_root" || true
     rm -rf "$node_dir"
     exit "$status"
 }
@@ -222,48 +216,19 @@ identity_digest() {
     sha256sum -- "$app_root/.ryeos/node/identity/public-identity.json" | awk '{print $1}'
 }
 
-# The binaries under test, root-owned, as host setup and runit require.
-sudo -n install -d -o root -g root -m 0755 "$install_root" "$bin_dir"
-sudo -n install -o root -g root -m 0755 "$ryeos_src" "$ryeos_bin"
-sudo -n install -o root -g root -m 0755 "$ryeosd_src" "$ryeosd_bin"
-
-# The standard profile installs services that exist only in a daemon built with
-# the standard composition's features; say what this one carries, and stop now
-# if it lacks them, rather than at the service catalog check after setup.
-compiled="$("$ryeosd_bin" build-info --features 2>&1 | tr '\n' ' ')" || fail "ryeosd build-info failed: $compiled"
-printf 'rollover-check: the daemon under test was built with: %s\n' "$compiled"
-for feature in model-provider-setup scheduling; do
-    grep -qw -- "$feature" <<<"$compiled" \
-        || fail "the daemon under test lacks the standard composition feature $feature (it has: $compiled)"
-done
-
 printf 'rollover-check: initialising a throwaway standard node at %s\n' "$bind"
-init_args=(init --non-interactive --app-root "$app_root" --source "$source_dir"
-    --substrate-image-digest "sha256:$(sha256sum -- "$ryeosd_bin" | awk '{print $1}')"
-    --substrate-protocol 1 --node-profile standard --host-class local_unconfined
-    --bind "$bind")
-[[ -z "$trust_file" ]] || init_args+=(--trust-file "$trust_file")
-timeout 600 "$ryeos_bin" "${init_args[@]}" >"$node_dir/init.log" 2>&1 || {
-    sed 's/^/    /' "$node_dir/init.log" >&2
-    fail "init of the standard profile failed"
-}
-identity_before="$(identity_digest)"
-
 printf 'rollover-check: associating the node with a native host service\n'
-associated=1
-timeout 180 "$ryeos_bin" node host setup --confirm --app-root "$app_root" \
-    --node-memory-bytes "$node_memory_bytes" --node-processes "$node_processes" \
-    >"$node_dir/host-setup.log" 2>&1 || {
-    sed 's/^/    /' "$node_dir/host-setup.log" >&2
-    fail "host setup failed"
-}
-
-started_at=$SECONDS
-timeout 300 "$ryeos_bin" start >"$node_dir/start.log" 2>&1 || {
-    sed 's/^/    /' "$node_dir/start.log" >&2
-    show_service_log
-    fail "the service did not start"
-}
+up_args=(--name rollover --bind "$bind" --profile standard --host-class local_unconfined
+    --source "$source_dir" --ryeos "$ryeos_src" --ryeosd "$ryeosd_src" --work "$node_dir")
+[[ -z "$trust_file" ]] || up_args+=(--trust-file "$trust_file")
+"$node_proof_lib/node-up.sh" "${up_args[@]}" >"$node_dir/node-up.out" \
+    || fail "bringing the standard node up failed (init, host setup, start or doctor)"
+# The installed binaries, the node's identity at init and when its service
+# started, as node-up recorded them.
+# shellcheck disable=SC1091
+source "$node_dir/node-up.state"
+identity_before="$identity_sha256"
+started_at=$((SECONDS - ($(date +%s) - start_unix)))
 first="$(wait_ready "")"
 
 # State written before the window: one signed graph run through the service.

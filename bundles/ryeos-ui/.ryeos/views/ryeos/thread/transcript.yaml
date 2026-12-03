@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-18T07:18:23Z:a4abe3f85236c308314abc4d78091f304b16ace6f806f44eaeffa0d1f2f04801:br+I/2OYTIk33OX1WRfZ8TS3TK5Jk5iRqD8XJ3uGmXO9aiuTHgKYJOPBBc7ijODvqxPupuzLzIedPR8WbnL7AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T05:07:05Z:404853f600b24f07fa4574ac4da765495a4f7568a33bbd6758f47b4da7fc6ddd:BteiqAqWlJGSrPycdpHt8CUXDFgWjtBtK303rYrg5RcWAd5mhKWoQs+qcZALbtE+t3ZnRDMpa58u89D71dNHDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 name: thread-transcript
 title: Activity
 version: "1.0.0"
@@ -70,6 +70,7 @@ affordances:
         chain_root_id: "{record.chain_root_id}"
         approval_id: "{record.approval_id}"
         request_digest: "{record.request_digest}"
+        option_set_digest: "{record.option_set_digest}"
         accept: true
       notice: Approval accepted
   - id: decline
@@ -86,6 +87,7 @@ affordances:
         chain_root_id: "{record.chain_root_id}"
         approval_id: "{record.approval_id}"
         request_digest: "{record.request_digest}"
+        option_set_digest: "{record.option_set_digest}"
         accept: false
       notice: Approval declined
 refresh:

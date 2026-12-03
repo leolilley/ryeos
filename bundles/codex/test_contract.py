@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-11-30T09:22:29Z:c3947442b721c190878d321755b47df266e70a772fa6bedc3a898731ab4d1732:WjZ+4Wj4GxbdcewQ5pBHSx6sBLqlwwHwGMZ5BZfNIrfIQS40gOerAbGz2oM/IC1okf96WzVWbez7brmiSZIZBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T00:43:27Z:1f976bf00dcc6f8fa2a7bd124f1434fd0e2f69f7706b8884b15fb3f2763562d5:8JeQSS3ITuGCpjjvuhzh16bOTwkv9N60WaDCftjRZXcPzdfcbZDCCliAe4t7HQcimjv6IdRbh5sCjErGYdp3BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 """Bundle-owned conformance tests for the pinned Codex integration data."""
 
 from __future__ import annotations
@@ -1261,7 +1261,9 @@ class CodexContractTests(unittest.TestCase):
                 if name in experimental_closed:
                     refused |= {"rawResponseItem/completed", "rawResponse/completed"}
                 handled = {rule["method"]: rule["schema"] for rule in profile["notifications"]}
-                ignored = profile["ignored_notifications"]
+                # No shipped Codex method is ignored only for some values.
+                self.assertFalse(any(entry.get("when") for entry in profile["ignored_notifications"]))
+                ignored = {entry["method"]: entry["schema"] for entry in profile["ignored_notifications"]}
                 self.assertFalse(set(handled) & set(ignored))
                 self.assertFalse((set(handled) | set(ignored)) & refused)
                 self.assertEqual(set(handled) | set(ignored) | refused, pinned)
@@ -1274,7 +1276,8 @@ class CodexContractTests(unittest.TestCase):
                         (BUNDLE / "schema/app-server-0.147.0/v2" / Path(schema).name).read_bytes(),
                         schema)
         external = json.loads((SOURCE / "external-authoring.profile.json").read_text())
-        self.assertIn("turn/moderationMetadata", external["ignored_notifications"])
+        self.assertIn("turn/moderationMetadata",
+                      {entry["method"] for entry in external["ignored_notifications"]})
         rules = {rule["method"]: rule for rule in external["notifications"]}
         for method in ("thread/environment/connected", "thread/environment/disconnected"):
             self.assertTrue(rules[method]["durable"])
@@ -1300,7 +1303,8 @@ class CodexContractTests(unittest.TestCase):
             with self.subTest(method=method):
                 rule = rules[method]
                 self.assertTrue(rule["durable"])
-                self.assertNotIn(method, profile["ignored_notifications"])
+                self.assertNotIn(method,
+                                 {entry["method"] for entry in profile["ignored_notifications"]})
                 self.assertEqual(rule["payload"]["fields"]["notification_json"], {
                     "op": "json_string", "pointer": "/message", "max_bytes": 65536,
                 })
