@@ -156,8 +156,15 @@ pub struct BindRequest {
     pub staging_id: String,
     pub request_digest: String,
     pub manifest_hash: String,
-    pub consumer_ref: String,
+    /// The consumer item. Absent for a project-product binding, which names a
+    /// project, not an item.
+    #[serde(default)]
+    pub consumer_ref: Option<String>,
     pub consumer_kind: BindConsumerKind,
+    /// The owner+name project identity (`pid:v1:<owner>/<name>`) of a
+    /// project-product binding.
+    #[serde(default)]
+    pub project_identity: Option<String>,
     #[serde(default)]
     pub project_snapshot_hash: Option<String>,
     /// Logical project coordinate retained by the shared snapshot context.
@@ -182,12 +189,15 @@ pub struct BindRequest {
 pub enum BindConsumerKind {
     InstalledBundle,
     PinnedProject,
+    ProjectProduct,
 }
 
 impl BindRequest {
     pub fn validate_consumer_request(&self) -> anyhow::Result<()> {
+        validate_consumer_ref_presence(self.consumer_kind, self.consumer_ref.as_deref())?;
         validate_consumer_fields(
             self.consumer_kind,
+            self.project_identity.as_deref(),
             self.project_snapshot_hash.as_deref(),
             self.project_path.as_deref(),
             self.product_selections.as_deref(),
@@ -196,12 +206,32 @@ impl BindRequest {
     }
 }
 
+/// An installed-bundle or selected pinned-project coordinate names its
+/// consumer item; a project-product coordinate names a project instead.
+pub(crate) fn validate_consumer_ref_presence(
+    consumer_kind: BindConsumerKind,
+    consumer_ref: Option<&str>,
+) -> anyhow::Result<()> {
+    match (consumer_kind, consumer_ref) {
+        (BindConsumerKind::ProjectProduct, None) => Ok(()),
+        (BindConsumerKind::ProjectProduct, Some(_)) => {
+            anyhow::bail!("project-product binding names a project, not a consumer_ref")
+        }
+        (BindConsumerKind::InstalledBundle | BindConsumerKind::PinnedProject, Some(_)) => Ok(()),
+        (BindConsumerKind::InstalledBundle | BindConsumerKind::PinnedProject, None) => {
+            anyhow::bail!("external-content binding requires a consumer_ref")
+        }
+    }
+}
+
 /// The consumer coordinate shared by bind, the binding inventory and rebind:
 /// an installed bundle names no generation; a pinned project names exactly
-/// one snapshot and its logical project path; a product selection always
-/// names its exact owner.
+/// one snapshot, its logical project path and the product selections that
+/// keep it generation-scoped; a project product names only its project
+/// identity; a product selection always names its exact owner.
 pub(crate) fn validate_consumer_fields(
     consumer_kind: BindConsumerKind,
+    project_identity: Option<&str>,
     project_snapshot_hash: Option<&str>,
     project_path: Option<&std::path::Path>,
     product_selections: Option<
@@ -229,11 +259,36 @@ pub(crate) fn validate_consumer_fields(
         }
         (None, None) => {}
     }
+    if consumer_kind != BindConsumerKind::ProjectProduct && project_identity.is_some() {
+        anyhow::bail!("only a project-product binding carries project_identity");
+    }
     match consumer_kind {
         BindConsumerKind::InstalledBundle
             if project_snapshot_hash.is_none() && project_path.is_none() =>
         {
             Ok(())
+        }
+        BindConsumerKind::ProjectProduct => {
+            if project_snapshot_hash.is_some()
+                || project_path.is_some()
+                || product_selections.is_some()
+            {
+                anyhow::bail!(
+                    "project-product binding carries no snapshot, project path or product selection"
+                );
+            }
+            let project_identity = project_identity.ok_or_else(|| {
+                anyhow::anyhow!("project-product binding requires project_identity")
+            })?;
+            project_identity
+                .parse::<ryeos_state::project_identity::ProjectIdentity>()
+                .context("project-product binding project_identity")?;
+            Ok(())
+        }
+        BindConsumerKind::PinnedProject if product_selections.is_none() => {
+            anyhow::bail!(
+                "pinned-project binding is only for a consumer with product selections; bind an unselected project consumer with consumer_kind project_product"
+            )
         }
         BindConsumerKind::PinnedProject
             if project_snapshot_hash.is_some() && project_path.is_some() =>
@@ -264,8 +319,12 @@ pub struct BindResponse {
     pub binding_id: String,
     pub binding_hash: String,
     pub manifest_hash: String,
-    pub consumer_ref: String,
-    pub publisher_fingerprint: String,
+    /// Absent for a project-product binding.
+    pub consumer_ref: Option<String>,
+    /// Absent for a project-product binding.
+    pub publisher_fingerprint: Option<String>,
+    /// Present only for a project-product binding.
+    pub project_identity: Option<String>,
     pub idempotent: bool,
 }
 
@@ -282,8 +341,12 @@ pub struct ReleaseResponse {
     pub binding_id: String,
     pub binding_hash: String,
     pub manifest_hash: String,
-    pub consumer_ref: String,
-    pub publisher_fingerprint: String,
+    /// Absent for a project-product binding.
+    pub consumer_ref: Option<String>,
+    /// Absent for a project-product binding.
+    pub publisher_fingerprint: Option<String>,
+    /// Present only for a project-product binding.
+    pub project_identity: Option<String>,
     pub idempotent: bool,
 }
 
@@ -760,36 +823,38 @@ pub async fn bind(
     ensure_unselected_bind_request(&request, BindConsumerKind::InstalledBundle)?;
     let consumer = resolve_installed_external_content_consumer(
         &state,
-        &request.consumer_ref,
+        request
+            .consumer_ref
+            .as_deref()
+            .expect("validated installed-bundle request"),
         &request.manifest_hash,
     )?;
     bind_authorized(state, operator_fingerprint, request.into(), consumer).await
 }
 
-/// Complete a project binding after the API layer has materialized the exact
-/// retained snapshot and admitted its source closure. The resolution is the
-/// common pre-realization document used again by launch admission; no live
-/// project path participates in this authorization.
-pub async fn bind_pinned_project(
+/// Bind a retained manifest to one project identity on this node: every
+/// revision of that project whose signed item names the manifest, and whose
+/// signer the node trusts for the project, uses this one binding. No consumer
+/// item is resolved and no snapshot or path participates; the manifest must
+/// already be retained. The declaring item's kind contract (file shape and
+/// large-content grant) is enforced for each revision by launch admission.
+pub async fn bind_project_product(
     state: Arc<AppState>,
     context: HandlerContext,
     request: BindRequest,
-    resolution: &ryeos_engine::resolution::ResolutionOutput,
 ) -> anyhow::Result<BindResponse> {
     let operator_fingerprint =
         crate::operator_authority::require_local_configured_operator(&state, &context)?;
-    ensure_unselected_bind_request(&request, BindConsumerKind::PinnedProject)?;
-    let project_snapshot_hash = request
-        .project_snapshot_hash
+    ensure_unselected_bind_request(&request, BindConsumerKind::ProjectProduct)?;
+    let project = request
+        .project_identity
         .as_deref()
-        .expect("validated pinned-project request");
-    let consumer = resolve_project_external_content_consumer(
-        &state,
-        resolution,
-        &request.consumer_ref,
-        project_snapshot_hash,
-        &request.manifest_hash,
-    )?;
+        .expect("validated project-product request")
+        .parse::<ryeos_state::project_identity::ProjectIdentity>()?;
+    let consumer = ResolvedConsumer {
+        authority: ryeos_state::objects::ExternalContentConsumerAuthority::project_product(project),
+        contract: None,
+    };
     bind_authorized(state, operator_fingerprint, request.into(), consumer).await
 }
 
@@ -870,6 +935,9 @@ fn selected_bind_subject(
                     .expect("validated pinned-project request"),
             }
         }
+        BindConsumerKind::ProjectProduct => {
+            bail!("a project-product binding carries no product selections")
+        }
     })
 }
 
@@ -904,8 +972,12 @@ async fn bind_prepared_resolution_authorized(
     request: BindPublicationRequest,
     expected_kind: Option<BindConsumerKind>,
 ) -> anyhow::Result<BindResponse> {
+    // Only selected consumers reach this owner: their product selections keep
+    // them generation-scoped.
     let consumer_authority =
-        crate::external_content_admission::consumer_authority(resolution, subject)?;
+        crate::external_content_admission::generation_scoped_consumer_authority(
+            resolution, subject,
+        )?;
     ensure_bind_consumer_kind(expected_kind, &consumer_authority)?;
     let consumer = resolve_external_content_consumer_from_resolution(
         &state,
@@ -929,6 +1001,10 @@ fn ensure_bind_consumer_kind(
         | (
             Some(BindConsumerKind::PinnedProject),
             ryeos_state::objects::ExternalContentConsumerAuthority::PinnedProject { .. },
+        )
+        | (
+            Some(BindConsumerKind::ProjectProduct),
+            ryeos_state::objects::ExternalContentConsumerAuthority::ProjectProduct { .. },
         ) => {}
         _ => {
             bail!("selected external-content consumer source differs from the bind request")
@@ -952,7 +1028,7 @@ pub(super) async fn bind_selected_product_resolution(
         staging_id: imported.staging_id,
         request_digest: imported.request_digest,
         manifest_hash: imported.manifest_hash,
-        consumer_ref: resolution.root.resolved_ref.clone(),
+        consumer_ref: Some(resolution.root.resolved_ref.clone()),
     };
     bind_prepared_resolution_authorized(state, operator, resolution, subject, request, None).await
 }
@@ -968,7 +1044,7 @@ pub async fn bind_managed_activation_component(
     request: BindRequest,
 ) -> anyhow::Result<BindResponse> {
     if !lillux::valid_hash(&operator_fingerprint)
-        || request.consumer_ref != activation.document.consumer_ref
+        || request.consumer_ref.as_deref() != Some(activation.document.consumer_ref.as_str())
         || request.consumer_kind != BindConsumerKind::InstalledBundle
     {
         bail!("managed external-content binding authority is inconsistent");
@@ -976,7 +1052,7 @@ pub async fn bind_managed_activation_component(
     ensure_unselected_bind_request(&request, BindConsumerKind::InstalledBundle)?;
     let consumer = resolve_installed_external_content_consumer(
         &state,
-        &request.consumer_ref,
+        &activation.document.consumer_ref,
         &request.manifest_hash,
     )?;
     bind_authorized(state, operator_fingerprint, request.into(), consumer).await
@@ -988,7 +1064,7 @@ struct BindPublicationRequest {
     staging_id: String,
     request_digest: String,
     manifest_hash: String,
-    consumer_ref: String,
+    consumer_ref: Option<String>,
 }
 
 impl From<BindRequest> for BindPublicationRequest {
@@ -1042,7 +1118,7 @@ async fn bind_authorized(
         .get("kind")
         .and_then(serde_json::Value::as_str)
         .ok_or_else(|| anyhow::anyhow!("external-content bind target has no manifest kind"))?;
-    if consumer.authority.consumer_ref() != request.consumer_ref {
+    if consumer.authority.consumer_ref() != request.consumer_ref.as_deref() {
         bail!("resolved external-content consumer contradicts the bind request");
     }
     let target_node_fingerprint = state.identity.fingerprint().to_owned();
@@ -1103,8 +1179,12 @@ async fn bind_authorized(
                 binding_id: current_binding.binding_id,
                 binding_hash: current.target_hash,
                 manifest_hash: request.manifest_hash,
-                consumer_ref: consumer.authority.consumer_ref().to_owned(),
-                publisher_fingerprint: consumer.authority.publisher_fingerprint().to_owned(),
+                consumer_ref: consumer.authority.consumer_ref().map(str::to_owned),
+                publisher_fingerprint: consumer
+                    .authority
+                    .publisher_fingerprint()
+                    .map(str::to_owned),
+                project_identity: consumer.authority.project().map(ToString::to_string),
                 idempotent: true,
             });
         }
@@ -1138,8 +1218,12 @@ async fn bind_authorized(
             binding_id: admitted_binding.binding_id,
             binding_hash: binding_hash.to_owned(),
             manifest_hash: request.manifest_hash,
-            consumer_ref: consumer.authority.consumer_ref().to_owned(),
-            publisher_fingerprint: consumer.authority.publisher_fingerprint().to_owned(),
+            consumer_ref: consumer.authority.consumer_ref().map(str::to_owned),
+            publisher_fingerprint: consumer
+                .authority
+                .publisher_fingerprint()
+                .map(str::to_owned),
+            project_identity: consumer.authority.project().map(ToString::to_string),
             idempotent: true,
         });
     }
@@ -1149,9 +1233,10 @@ async fn bind_authorized(
         ryeos_state::objects::EXTERNAL_CONTENT_MANIFEST_KIND => {
             let manifest =
                 ryeos_state::objects::ExternalContentManifestObject::from_value(&manifest_value)?;
-            if consumer.declaration_kind
-                == ryeos_engine::external_content::ExternalContentKind::File
-                && !manifest.is_file_shaped()
+            if consumer.contract.as_ref().is_some_and(|contract| {
+                contract.declaration_kind
+                    == ryeos_engine::external_content::ExternalContentKind::File
+            }) && !manifest.is_file_shaped()
             {
                 bail!("consumer declares a file realization but the staged manifest is a tree");
             }
@@ -1174,17 +1259,21 @@ async fn bind_authorized(
             let manifest = ryeos_state::objects::ExternalLargeContentManifestObject::from_value(
                 &manifest_value,
             )?;
-            let grant_max_total_bytes = consumer.grant_max_total_bytes.ok_or_else(|| {
-                anyhow::anyhow!("consumer kind has no signed large-content grant")
-            })?;
-            if manifest.total_bytes > grant_max_total_bytes {
-                bail!("staged manifest exceeds the consumer kind's signed large-content ceiling");
-            }
-            if consumer.declaration_kind
-                == ryeos_engine::external_content::ExternalContentKind::File
-                && !manifest.is_file_shaped()
-            {
-                bail!("consumer declares a file realization but the staged manifest is a tree");
+            if let Some(contract) = consumer.contract.as_ref() {
+                let grant_max_total_bytes = contract.grant_max_total_bytes.ok_or_else(|| {
+                    anyhow::anyhow!("consumer kind has no signed large-content grant")
+                })?;
+                if manifest.total_bytes > grant_max_total_bytes {
+                    bail!(
+                        "staged manifest exceeds the consumer kind's signed large-content ceiling"
+                    );
+                }
+                if contract.declaration_kind
+                    == ryeos_engine::external_content::ExternalContentKind::File
+                    && !manifest.is_file_shaped()
+                {
+                    bail!("consumer declares a file realization but the staged manifest is a tree");
+                }
             }
             for entry in &manifest.entries {
                 if entry.file_sha256.is_some() {
@@ -1264,8 +1353,12 @@ async fn bind_authorized(
         binding_id: binding.binding_id,
         binding_hash,
         manifest_hash: request.manifest_hash,
-        consumer_ref: consumer.authority.consumer_ref().to_owned(),
-        publisher_fingerprint: consumer.authority.publisher_fingerprint().to_owned(),
+        consumer_ref: consumer.authority.consumer_ref().map(str::to_owned),
+        publisher_fingerprint: consumer
+            .authority
+            .publisher_fingerprint()
+            .map(str::to_owned),
+        project_identity: consumer.authority.project().map(ToString::to_string),
         idempotent: false,
     })
 }
@@ -1559,8 +1652,9 @@ fn release_under_guard(
             binding_id: active.binding_id,
             binding_hash: current.target_hash,
             manifest_hash: active.manifest_hash,
-            consumer_ref: active.consumer.consumer_ref().to_owned(),
-            publisher_fingerprint: active.consumer.publisher_fingerprint().to_owned(),
+            consumer_ref: active.consumer.consumer_ref().map(str::to_owned),
+            publisher_fingerprint: active.consumer.publisher_fingerprint().map(str::to_owned),
+            project_identity: active.consumer.project().map(ToString::to_string),
             idempotent: true,
         });
     }
@@ -1597,8 +1691,9 @@ fn release_under_guard(
         binding_id: released.binding_id,
         binding_hash: released_hash,
         manifest_hash: released.manifest_hash,
-        consumer_ref: released.consumer.consumer_ref().to_owned(),
-        publisher_fingerprint: released.consumer.publisher_fingerprint().to_owned(),
+        consumer_ref: released.consumer.consumer_ref().map(str::to_owned),
+        publisher_fingerprint: released.consumer.publisher_fingerprint().map(str::to_owned),
+        project_identity: released.consumer.project().map(ToString::to_string),
         idempotent: false,
     })
 }
@@ -1746,6 +1841,12 @@ fn binding_authorizes_consumer(
 
 struct ResolvedConsumer {
     authority: ryeos_state::objects::ExternalContentConsumerAuthority,
+    /// The resolved consumer item's declaration and kind grant. Absent for a
+    /// project-product binding, which resolves no consumer item.
+    contract: Option<ResolvedConsumerContract>,
+}
+
+struct ResolvedConsumerContract {
     declaration_kind: ryeos_engine::external_content::ExternalContentKind,
     grant_max_total_bytes: Option<u64>,
 }
@@ -2014,32 +2115,6 @@ fn resolve_installed_external_content_consumer(
     resolve_external_content_consumer_from_resolution(state, &resolution, consumer, manifest_hash)
 }
 
-fn resolve_project_external_content_consumer(
-    state: &AppState,
-    resolution: &ryeos_engine::resolution::ResolutionOutput,
-    requested_ref: &str,
-    project_snapshot_hash: &str,
-    manifest_hash: &str,
-) -> anyhow::Result<ResolvedConsumer> {
-    let canonical = ryeos_engine::canonical_ref::CanonicalRef::parse(requested_ref)
-        .map_err(|error| anyhow::anyhow!("invalid consumer ref: {error}"))?;
-    if canonical.to_string() != requested_ref || resolution.root.resolved_ref != requested_ref {
-        bail!("resolved project consumer does not match the canonical requested ref");
-    }
-    if !crate::external_content_admission::is_pinned_project_consumer_resolution(resolution) {
-        bail!(
-            "pinned-project external-content consumer must be project-rooted or a trusted bundle consumer whose effective definition depends on the pinned project"
-        );
-    }
-    let consumer = crate::external_content_admission::consumer_authority(
-        resolution,
-        &ryeos_engine::contracts::SubjectResolutionAuthority::PinnedGeneration {
-            snapshot_hash: project_snapshot_hash.to_owned(),
-        },
-    )?;
-    resolve_external_content_consumer_from_resolution(state, resolution, consumer, manifest_hash)
-}
-
 fn resolve_external_content_consumer_from_resolution(
     state: &AppState,
     resolution: &ryeos_engine::resolution::ResolutionOutput,
@@ -2053,7 +2128,10 @@ fn resolve_external_content_consumer_from_resolution(
     {
         bail!("external-content consumer was already realized before binding");
     }
-    let canonical = ryeos_engine::canonical_ref::CanonicalRef::parse(authority.consumer_ref())?;
+    let consumer_ref = authority
+        .consumer_ref()
+        .ok_or_else(|| anyhow::anyhow!("external-content consumer resolution names no item"))?;
+    let canonical = ryeos_engine::canonical_ref::CanonicalRef::parse(consumer_ref)?;
     let external_contract = state
         .engine
         .kinds
@@ -2080,8 +2158,10 @@ fn resolve_external_content_consumer_from_resolution(
         .ok_or_else(|| anyhow::anyhow!("consumer does not declare the staged manifest digest"))?;
     Ok(ResolvedConsumer {
         authority,
-        declaration_kind: declaration.kind,
-        grant_max_total_bytes,
+        contract: Some(ResolvedConsumerContract {
+            declaration_kind: declaration.kind,
+            grant_max_total_bytes,
+        }),
     })
 }
 
@@ -2386,8 +2466,9 @@ mod tests {
             staging_id: "stage".to_owned(),
             request_digest: "a".repeat(64),
             manifest_hash: "b".repeat(64),
-            consumer_ref: "worker:tests/profile".to_owned(),
+            consumer_ref: Some("worker:tests/profile".to_owned()),
             consumer_kind: BindConsumerKind::InstalledBundle,
+            project_identity: None,
             project_snapshot_hash: None,
             project_path: None,
             product_selections: None,
@@ -2425,18 +2506,76 @@ mod tests {
             .validate_consumer_request()
             .is_err()
         );
+        // A pinned project is only for a consumer with product selections;
+        // an unselected project consumer binds to its project identity.
         let project = BindRequest {
             consumer_kind: BindConsumerKind::PinnedProject,
             project_snapshot_hash: Some("c".repeat(64)),
             project_path: Some(std::path::PathBuf::from("/target/project")),
             ..bundle.clone()
         };
-        assert!(project.validate_consumer_request().is_ok());
+        assert!(project.validate_consumer_request().is_err());
         let selected_project = BindRequest {
-            product_selections: Some(vec![selection]),
+            product_selections: Some(vec![selection.clone()]),
             product_owner_principal: Some(format!("fp:{}", "d".repeat(64))),
             ..project.clone()
         };
+        assert!(selected_project.validate_consumer_request().is_ok());
+        let project_identity = format!("pid:v1:{}/alpha", "9".repeat(64));
+        let project_product = BindRequest {
+            consumer_ref: None,
+            consumer_kind: BindConsumerKind::ProjectProduct,
+            project_identity: Some(project_identity.clone()),
+            ..bundle.clone()
+        };
+        assert!(project_product.validate_consumer_request().is_ok());
+        assert!(
+            ensure_unselected_bind_request(&project_product, BindConsumerKind::ProjectProduct)
+                .is_ok()
+        );
+        assert!(selected_bind_subject(&project_product).is_err());
+        for invalid in [
+            BindRequest {
+                project_identity: None,
+                ..project_product.clone()
+            },
+            BindRequest {
+                project_identity: Some("alpha".to_owned()),
+                ..project_product.clone()
+            },
+            BindRequest {
+                consumer_ref: Some("tool:project/build".to_owned()),
+                ..project_product.clone()
+            },
+            BindRequest {
+                project_snapshot_hash: Some("c".repeat(64)),
+                ..project_product.clone()
+            },
+            BindRequest {
+                project_path: Some(std::path::PathBuf::from("/target/project")),
+                ..project_product.clone()
+            },
+            BindRequest {
+                product_selections: Some(vec![selection]),
+                product_owner_principal: Some(format!("fp:{}", "d".repeat(64))),
+                ..project_product.clone()
+            },
+            BindRequest {
+                project_identity: Some(project_identity),
+                ..bundle.clone()
+            },
+        ] {
+            assert!(invalid.validate_consumer_request().is_err());
+        }
+        let parsed: BindRequest = serde_json::from_value(serde_json::json!({
+            "staging_id": "stage",
+            "request_digest": "a".repeat(64),
+            "manifest_hash": "b".repeat(64),
+            "consumer_kind": "project_product",
+            "project_identity": format!("pid:v1:{}/alpha", "9".repeat(64)),
+        }))
+        .unwrap();
+        parsed.validate_consumer_request().unwrap();
         assert!(matches!(
             selected_bind_subject(&selected_project).unwrap(),
             ryeos_engine::contracts::SubjectResolutionAuthority::PinnedGeneration {
@@ -2450,7 +2589,7 @@ mod tests {
         assert!(
             BindRequest {
                 project_path: None,
-                ..project.clone()
+                ..selected_project.clone()
             }
             .validate_consumer_request()
             .is_err()
@@ -2497,8 +2636,18 @@ mod tests {
             None,
         )
         .unwrap();
+        let project_product =
+            ryeos_state::objects::ExternalContentConsumerAuthority::project_product(
+                format!("pid:v1:{}/alpha", "9".repeat(64)).parse().unwrap(),
+            );
         ensure_bind_consumer_kind(Some(BindConsumerKind::InstalledBundle), &installed).unwrap();
         ensure_bind_consumer_kind(Some(BindConsumerKind::PinnedProject), &project).unwrap();
+        ensure_bind_consumer_kind(Some(BindConsumerKind::ProjectProduct), &project_product)
+            .unwrap();
+        assert!(
+            ensure_bind_consumer_kind(Some(BindConsumerKind::PinnedProject), &project_product)
+                .is_err()
+        );
         ensure_bind_consumer_kind(None, &installed).unwrap();
         assert!(
             ensure_bind_consumer_kind(Some(BindConsumerKind::InstalledBundle), &project).is_err()

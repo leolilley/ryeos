@@ -478,6 +478,25 @@ fn tool_call_limit_error() -> String {
     })
 }
 
+/// Code of the result a call gets when its turn ended at the output limit.
+const TOOL_CALL_NOT_EXECUTED: &str = "tool_call_not_executed";
+
+/// What the model sees for a call proposed in a turn the provider cut off at
+/// its output limit: the call's arguments may be incomplete, so it did not
+/// run, and it may be proposed again in full.
+fn tool_not_run_at_output_limit_error() -> String {
+    serde_json::to_string(&json!({
+        "error": {
+            "code": TOOL_CALL_NOT_EXECUTED,
+            "reason": "output_limit",
+            "message": "Not executed: the reply was cut off at the output limit, so this \
+                        call's arguments may be incomplete. Re-issue the complete call.",
+            "retryable": true,
+        }
+    }))
+    .expect("fixed output-limit refusal envelope serializes")
+}
+
 /// What the model sees for a call that sat after a failed `directive_return`
 /// in the same batch: the call did not run, and may be proposed again.
 fn tool_not_run_after_failed_return_error() -> String {
@@ -924,6 +943,12 @@ pub struct Runner {
     /// The directive's signed delegation list; `None` means no delegation
     /// tools.
     delegates: Option<ryeos_directive_definition::DelegateSpec>,
+    /// The tool calls the directive's signed header requires of a turn.
+    tool_requirement: ryeos_directive_definition::ToolRequirement,
+    /// True from a finish-check rejection until the next conversation turn
+    /// (not a compaction summary) is recorded. Rebuilt from the record on
+    /// resume.
+    tool_required_after_rejection: bool,
     /// Handles of delegates this run started whose notice is not yet in the
     /// conversation, in the order they were started. Rebuilt from the record
     /// on resume.
@@ -2042,6 +2067,7 @@ pub struct RunnerConfig {
     pub return_nudge: ReturnNudge,
     pub plan: Option<ryeos_directive_definition::PlanSpec>,
     pub delegates: Option<ryeos_directive_definition::DelegateSpec>,
+    pub tool_requirement: ryeos_directive_definition::ToolRequirement,
     pub continuation: ContinuationConfig,
     pub sampling: Option<SamplingConfig>,
     pub reasoning: Option<ReasoningConfig>,
@@ -2072,6 +2098,7 @@ impl Runner {
             return_nudge,
             plan,
             delegates,
+            tool_requirement,
             continuation,
             sampling,
             reasoning,
@@ -2136,6 +2163,8 @@ impl Runner {
             return_nudge,
             plan,
             delegates,
+            tool_requirement,
+            tool_required_after_rejection: false,
             delegates_outstanding: Vec::new(),
             delegate_notices_given: 0,
             delegates_polled_turn: None,
@@ -2257,6 +2286,7 @@ impl Runner {
         let trailing_malformed_replies = resume.trailing_malformed_replies;
         let trailing_empty_replies = resume.trailing_empty_replies;
         let finish_check_rejections = resume.finish_check_rejections;
+        let tool_required_after_rejection = resume.tool_required_after_rejection;
         let notices_given = resume.notices_given;
         let delegates_outstanding = resume.delegates_outstanding.clone();
         let delegate_notices_given = resume.delegate_notices_given;
@@ -2391,6 +2421,7 @@ impl Runner {
         runner.consecutive_malformed_replies = trailing_malformed_replies;
         runner.consecutive_empty_replies = trailing_empty_replies;
         runner.finish_check_rejections = finish_check_rejections;
+        runner.tool_required_after_rejection = tool_required_after_rejection;
         runner.notices_given = notices_given;
         runner.delegates_outstanding = delegates_outstanding;
         runner.delegate_notices_given = delegate_notices_given;
@@ -2685,6 +2716,7 @@ impl Runner {
         }
         self.messages.push(ProviderMessage::user(text));
         self.finish_check_rejections = attempt;
+        self.tool_required_after_rejection = true;
         Some(State::CheckingLimits)
     }
 
@@ -3497,7 +3529,7 @@ impl Runner {
             }
         } else if !self.resume_pending_tools.is_empty() {
             let pending = std::mem::take(&mut self.resume_pending_tools);
-            if batch_is_lifecycle_bearing(&pending) {
+            if batch_is_lifecycle_bearing(&pending) || self.consecutive_length_turns > 0 {
                 State::DispatchingTools { pending, index: 0 }
             } else {
                 State::DispatchingToolBatch { pending }
@@ -3679,6 +3711,15 @@ impl Runner {
                             self.delegates.as_ref(),
                         )
                     };
+                    // The call the signed header requires of this turn. A
+                    // turn that offers no tools (a compaction summary, or a
+                    // run whose tool calls are used up) can require none.
+                    let required_tool_call = if visible_tools_owned.is_empty() {
+                        None
+                    } else {
+                        self.tool_requirement
+                            .required_call(self.tool_required_after_rejection)
+                    };
                     if let Some(active_turn) = self.resume_active_provider_turn.take() {
                         turn = active_turn;
                     } else {
@@ -3798,6 +3839,7 @@ impl Runner {
                             attempt: attempt_number,
                             sampling: self.sampling.as_ref(),
                             reasoning: self.reasoning.as_ref(),
+                            required_tool_call: required_tool_call.as_ref(),
                             provider_request_body_bytes_limit: self
                                 .harness
                                 .provider_request_body_bytes_limit(),
@@ -4760,6 +4802,9 @@ impl Runner {
                                 };
                                 continue;
                             }
+                            if self.summary_job.is_none() {
+                                self.tool_required_after_rejection = false;
+                            }
                             if self.summary_job.is_some() {
                                 block_at_directive_recovery_test_cut(
                                     &self.callback,
@@ -5204,6 +5249,10 @@ impl Runner {
                                     }
                                 }
                                 detail
+                            } else if let Some(unavailable) = e.downcast_ref::<
+                                crate::provider_adapter::RequiredToolUnavailable,
+                            >() {
+                                required_tool_unavailable_detail(unavailable)
                             } else if let Some(rejection) = &rejection {
                                 format!("{}: {e:#}", rejection.code)
                             } else {
@@ -5411,7 +5460,11 @@ impl Runner {
                                 // Lifecycle-bearing batches keep the
                                 // strict serial path; plain batches
                                 // dispatch through the bounded window.
-                                if batch_is_lifecycle_bearing(&occurrences) {
+                                // A turn cut off at the output limit takes the
+                                // serial path, where none of its calls runs.
+                                if batch_is_lifecycle_bearing(&occurrences)
+                                    || self.consecutive_length_turns > 0
+                                {
                                     State::DispatchingTools {
                                         pending: occurrences,
                                         index: 0,
@@ -5748,11 +5801,40 @@ impl Runner {
                             }
                         }
 
-                        // directive_return: lifecycle signal, not a tool.
-                        // Bypass permission check and dispatch entirely;
-                        // the runner handles output validation,
-                        // event emission, and finalization inline.
-                        if tc.name == DIRECTIVE_RETURN_TOOL {
+                        // A turn the provider cut off at its output limit may
+                        // carry calls whose arguments were cut short, so none
+                        // of them runs, `directive_return` included; each
+                        // settles as not executed and the model may re-issue it.
+                        if self.consecutive_length_turns > 0 {
+                            let call_id = tc.id.clone().unwrap_or_default();
+                            let tool_name = tc.name.clone();
+                            let rendered = Self::rendered_error_envelope(
+                                &tool_name,
+                                tool_not_run_at_output_limit_error(),
+                            );
+                            if let Err(error) = self
+                                .settle_tool_result(
+                                    occurrence.operation_id,
+                                    call_id,
+                                    turn,
+                                    occurrence.call_index,
+                                    true,
+                                    rendered,
+                                )
+                                .await
+                            {
+                                state = State::RecoveryRequired { error };
+                                continue;
+                            }
+                            state_after_serial_tool_result(
+                                pending,
+                                index,
+                                turn,
+                                &self.definition_ref,
+                                &self.root_raw_content_digest,
+                                &self.effective_definition_digest,
+                            )
+                        } else if tc.name == DIRECTIVE_RETURN_TOOL {
                             State::ProcessingDirectiveReturn {
                                 call_id: tc.id.clone().unwrap_or_default(),
                                 operation_id: occurrence.operation_id,
@@ -8533,6 +8615,17 @@ pub(crate) async fn refuse_launch(
     })
 }
 
+/// The failure detail of a turn whose required named tool is not offered: its
+/// stable code first, so it is the run's terminal failure code.
+fn required_tool_unavailable_detail(
+    unavailable: &crate::provider_adapter::RequiredToolUnavailable,
+) -> String {
+    format!(
+        "{}: {unavailable}",
+        crate::provider_adapter::RequiredToolUnavailable::CODE
+    )
+}
+
 fn runtime_failure_payload(
     error: &str,
     thread_id: &str,
@@ -9366,6 +9459,7 @@ mod tests {
             malformed_replies: None,
             empty_replies: None,
             profiles: vec![],
+            setup_tiers: Default::default(),
         };
 
         let runner = Runner::new(RunnerConfig {
@@ -9396,6 +9490,7 @@ mod tests {
             return_nudge: ReturnNudge::default(),
             plan: None,
             delegates: None,
+            tool_requirement: Default::default(),
             sampling: None,
             reasoning: None,
         });
@@ -9452,6 +9547,7 @@ mod tests {
             malformed_replies: None,
             empty_replies: None,
             profiles: vec![],
+            setup_tiers: Default::default(),
         };
 
         let runner = Runner::new(RunnerConfig {
@@ -9482,6 +9578,7 @@ mod tests {
             return_nudge: ReturnNudge::default(),
             plan: None,
             delegates: None,
+            tool_requirement: Default::default(),
             sampling: None,
             reasoning: None,
         });
@@ -9514,6 +9611,7 @@ mod tests {
             malformed_replies: None,
             empty_replies: None,
             profiles: vec![],
+            setup_tiers: Default::default(),
         };
 
         let runner = Runner::new(RunnerConfig {
@@ -9544,6 +9642,7 @@ mod tests {
             return_nudge: ReturnNudge::default(),
             plan: None,
             delegates: None,
+            tool_requirement: Default::default(),
             sampling: None,
             reasoning: None,
         });
@@ -9575,6 +9674,7 @@ mod tests {
             malformed_replies: None,
             empty_replies: None,
             profiles: vec![],
+            setup_tiers: Default::default(),
         };
         let outputs = Some(vec![OutputSpec {
             name: "answer".to_string(),
@@ -9610,6 +9710,7 @@ mod tests {
             return_nudge: ReturnNudge::default(),
             plan: None,
             delegates: None,
+            tool_requirement: Default::default(),
             sampling: None,
             reasoning: None,
         });
@@ -9651,6 +9752,7 @@ mod tests {
             malformed_replies: None,
             empty_replies: None,
             profiles: vec![],
+            setup_tiers: Default::default(),
         };
         let mut budget = BudgetTracker::new(usd("1"));
         budget.report(10, 5, usd("0.25")).unwrap();
@@ -9682,6 +9784,7 @@ mod tests {
             return_nudge: ReturnNudge::default(),
             plan: None,
             delegates: None,
+            tool_requirement: Default::default(),
             sampling: None,
             reasoning: None,
         });
@@ -9832,6 +9935,7 @@ mod tests {
             malformed_replies: None,
             empty_replies: None,
             profiles: vec![],
+            setup_tiers: Default::default(),
         };
 
         let runner = Runner::new(RunnerConfig {
@@ -9862,6 +9966,7 @@ mod tests {
             return_nudge: ReturnNudge::default(),
             plan: None,
             delegates: None,
+            tool_requirement: Default::default(),
             sampling: Some(SamplingConfig {
                 temperature: Some(0.3),
                 seed: Some(42),
@@ -9913,6 +10018,7 @@ mod tests {
             malformed_replies: None,
             empty_replies: None,
             profiles: vec![],
+            setup_tiers: Default::default(),
         };
 
         let mut runner = Runner::new(RunnerConfig {
@@ -9943,6 +10049,7 @@ mod tests {
             return_nudge: ReturnNudge::default(),
             plan: None,
             delegates: None,
+            tool_requirement: Default::default(),
             sampling: None,
             reasoning: None,
         });
@@ -9991,6 +10098,7 @@ mod tests {
             malformed_replies: None,
             empty_replies: None,
             profiles: vec![],
+            setup_tiers: Default::default(),
         };
 
         let runner = Runner::new(RunnerConfig {
@@ -10021,6 +10129,7 @@ mod tests {
             return_nudge: ReturnNudge::default(),
             plan: None,
             delegates: None,
+            tool_requirement: Default::default(),
             sampling: None,
             reasoning: None,
         });
@@ -10053,6 +10162,7 @@ mod tests {
             malformed_replies: None,
             empty_replies: None,
             profiles: vec![],
+            setup_tiers: Default::default(),
         };
 
         let runner = Runner::new(RunnerConfig {
@@ -10083,6 +10193,7 @@ mod tests {
             return_nudge: ReturnNudge::default(),
             plan: None,
             delegates: None,
+            tool_requirement: Default::default(),
             sampling: None,
             reasoning: None,
         });
@@ -10161,6 +10272,18 @@ mod tests {
             detail: "context length".to_string(),
         });
         assert_eq!(request_rejection(&provider, &timeout), None);
+    }
+
+    #[test]
+    fn an_unavailable_required_tool_is_the_failure_code() {
+        let unavailable = crate::provider_adapter::RequiredToolUnavailable {
+            name: "absent".to_string(),
+        };
+        let detail = required_tool_unavailable_detail(&unavailable);
+        let failure: ryeos_runtime::RuntimeFailure =
+            serde_json::from_value(runtime_failure_payload(&detail, "T-child", 2, None)).unwrap();
+        assert_eq!(failure.code, "tool_choice_tool_unavailable");
+        assert!(failure.summary.contains("`absent`"), "{}", failure.summary);
     }
 
     #[test]
@@ -11295,6 +11418,7 @@ mod tests {
             malformed_replies: None,
             empty_replies: None,
             profiles: vec![],
+            setup_tiers: Default::default(),
         };
         Runner::new(RunnerConfig {
             messages: vec![],
@@ -11324,6 +11448,7 @@ mod tests {
             return_nudge: ReturnNudge::default(),
             plan: None,
             delegates: None,
+            tool_requirement: Default::default(),
             sampling: None,
             reasoning: None,
         })

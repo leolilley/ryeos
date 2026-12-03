@@ -8,7 +8,6 @@ use ryeos_bundle_publication_contract::{
     BUNDLE_CATALOG_RELEASE_CLAIM, BUNDLE_GENERATION_RELEASE_CLAIM, BUNDLE_PUBLICATION_POLICY,
     BUNDLE_SET_RELEASE_CLAIM, SUBSTRATE_RELEASE_CLAIM,
 };
-use std::{ffi::OsStr, io::Read as _};
 use std::{future::Future, path::PathBuf, pin::Pin, sync::Arc};
 
 use anyhow::Context as _;
@@ -192,6 +191,15 @@ request!(SubmitRequest {
     catalog_namespace: String,
     channel: String,
 });
+request!(BootstrapRequest {
+    project_path: String,
+    catalog_remote: String,
+    source_snapshot_hash: String,
+    target: Value,
+    catalog_namespace: String,
+    channel: String,
+    set_name: String,
+});
 request!(StatusRequest {
     operation_id: String,
     include_events: Option<bool>,
@@ -231,6 +239,7 @@ pub enum BundleReleaseOperation {
     GenesisSetCompose(GenesisSetComposeRequest),
     CatalogRequestPublication(CatalogRequestPublicationRequest),
     Submit(SubmitRequest),
+    Bootstrap(BootstrapRequest),
     Status(StatusRequest),
     ExportRecovery(ExportRecoveryRequest),
     RestoreGenesis(RestoreGenesisRequest),
@@ -257,6 +266,7 @@ impl BundleReleaseOperation {
             Self::GenesisSetCompose(_) => "genesis_set_compose",
             Self::CatalogRequestPublication(_) => "catalog_request_publication",
             Self::Submit(_) => "submit",
+            Self::Bootstrap(_) => "bootstrap",
             Self::Status(_) => "status",
             Self::ExportRecovery(_) => "export_recovery",
             Self::RestoreGenesis(_) => "restore_genesis",
@@ -428,6 +438,15 @@ impl BundleReleaseOperation {
                 token(&r.catalog_namespace, 256)?;
                 token(&r.channel, 128)?;
             }
+            Self::Bootstrap(r) => {
+                canonical_absolute_path(&r.project_path)?;
+                name(&r.catalog_remote)?;
+                hash(&r.source_snapshot_hash)?;
+                bounded_value(&r.target)?;
+                token(&r.catalog_namespace, 256)?;
+                token(&r.channel, 128)?;
+                token(&r.set_name, 128)?;
+            }
             Self::Status(r) => {
                 token(&r.operation_id, 256)?;
                 anyhow::ensure!(
@@ -476,6 +495,7 @@ fn operation_value(operation: &BundleReleaseOperation) -> anyhow::Result<Value> 
         BundleReleaseOperation::GenesisSetCompose(v) => serde_json::to_value(v)?,
         BundleReleaseOperation::CatalogRequestPublication(v) => serde_json::to_value(v)?,
         BundleReleaseOperation::Submit(v) => serde_json::to_value(v)?,
+        BundleReleaseOperation::Bootstrap(v) => serde_json::to_value(v)?,
         BundleReleaseOperation::Status(v) => serde_json::to_value(v)?,
         BundleReleaseOperation::ExportRecovery(v) => serde_json::to_value(v)?,
         BundleReleaseOperation::RestoreGenesis(v) => serde_json::to_value(v)?,
@@ -549,19 +569,116 @@ fn bounded_value(value: &Value) -> anyhow::Result<()> {
 }
 
 pub trait BundleReleaseAuthorityAdapter: Send + Sync + 'static {
-    fn execute<'a>(&'a self, operation: BundleReleaseOperation) -> ProducerFuture<'a>;
+    /// Run one release step. `invoking_chain_root` is the chain root the
+    /// executor established for the execution that invoked the step, if any.
+    fn execute<'a>(
+        &'a self,
+        operation: BundleReleaseOperation,
+        invoking_chain_root: Option<String>,
+    ) -> ProducerFuture<'a>;
 
-    fn begin_external(&self, _operation: &BundleReleaseOperation) -> anyhow::Result<String> {
+    /// Record a release run whose root thread `root_thread_id` is pre-minted
+    /// and not yet created.
+    fn begin_external(
+        &self,
+        _operation: &BundleReleaseOperation,
+        _root_thread_id: &str,
+        _invoking_chain_root: Option<&str>,
+    ) -> anyhow::Result<String> {
         anyhow::bail!("bundle release adapter does not support externally dispatched operations")
     }
 
-    fn complete_external(&self, _operation_id: &str, _result: &Value) -> anyhow::Result<()> {
+    fn close_external(
+        &self,
+        _operation_id: &str,
+        _outcome: super::release_records::ReleaseRunOutcome<'_>,
+    ) -> anyhow::Result<()> {
         anyhow::bail!("bundle release adapter does not support externally dispatched operations")
     }
+}
 
-    fn fail_external(&self, _operation_id: &str, _error: &str) -> anyhow::Result<()> {
-        anyhow::bail!("bundle release adapter does not support externally dispatched operations")
+/// The CAS coordinates one release step's result names, by result field.
+/// Each listed field holds a lowercase SHA-256 identity the step wrote.
+fn step_output_fields(
+    operation: &BundleReleaseOperation,
+) -> &'static [(super::release_records::CasOutputKind, &'static str)] {
+    use super::release_records::CasOutputKind::Object;
+    match operation {
+        // The publisher's materialization result; its typed closure reaches
+        // the output manifests and the signed manifest.
+        BundleReleaseOperation::RequestTreeSigning(_) => &[(Object, "materialization_result_hash")],
+        BundleReleaseOperation::RequestAuthorization(_) => {
+            &[(Object, "generation_attestation_hash")]
+        }
+        BundleReleaseOperation::SubstrateReleaseAuthorization(_) => {
+            &[(Object, "substrate_release_attestation_hash")]
+        }
+        // The set attestation, and the publication attestation whose closure
+        // reaches the publication and its snapshot.
+        BundleReleaseOperation::CatalogRequestPublication(_) => &[
+            (Object, "set_attestation_hash"),
+            (Object, "publication_attestation_hash"),
+        ],
+        BundleReleaseOperation::GenerationFinalize(_) => &[(Object, "generation_hash")],
+        BundleReleaseOperation::SubstrateReleaseFinalize(_) => {
+            &[(Object, "substrate_release_hash")]
+        }
+        BundleReleaseOperation::GenesisSetCompose(_) | BundleReleaseOperation::SetCompose(_) => {
+            &[(Object, "bundle_set_hash")]
+        }
+        // The four recipe authorizations return their signed Config inline.
+        // The daemon never reads the publisher's stored copy back: the
+        // release handler writes the inline bytes into its own workspace and
+        // captures them itself. They name no output.
+        BundleReleaseOperation::AuthorizeCoreSeedRecipe(_)
+        | BundleReleaseOperation::AuthorizeBuildRecipe(_)
+        | BundleReleaseOperation::AuthorizeCaptureRecipe(_)
+        | BundleReleaseOperation::AuthorizeSubstrateBuildRecipe(_) => &[],
+        // Inspection, build, capture verification, qualification, recovery,
+        // submission and status name no output in a step record.
+        BundleReleaseOperation::CoreSeedBuild(_)
+        | BundleReleaseOperation::InputInspect(_)
+        | BundleReleaseOperation::GenerationBuild(_)
+        | BundleReleaseOperation::GenerationCapture(_)
+        | BundleReleaseOperation::GenerationQualify(_)
+        | BundleReleaseOperation::Submit(_)
+        | BundleReleaseOperation::Bootstrap(_)
+        | BundleReleaseOperation::Status(_)
+        | BundleReleaseOperation::ExportRecovery(_)
+        | BundleReleaseOperation::RestoreGenesis(_) => &[],
     }
+}
+
+/// The CAS outputs a completed release step names, read from its typed
+/// result. A listed field that is absent or not an identity refuses.
+pub fn release_step_outputs(
+    operation: &BundleReleaseOperation,
+    result: &Value,
+) -> anyhow::Result<Vec<super::release_records::CasOutput>> {
+    outputs_from_fields(operation.name(), step_output_fields(operation), result)
+}
+
+fn outputs_from_fields(
+    operation_name: &str,
+    fields: &[(super::release_records::CasOutputKind, &'static str)],
+    result: &Value,
+) -> anyhow::Result<Vec<super::release_records::CasOutput>> {
+    fields
+        .iter()
+        .map(|(kind, field)| {
+            let value = result
+                .get(*field)
+                .and_then(Value::as_str)
+                .with_context(|| {
+                    format!("bundle release {operation_name} result does not name `{field}`")
+                })?;
+            hash(value)?;
+            Ok(super::release_records::CasOutput {
+                kind: *kind,
+                hash: value.to_owned(),
+            })
+        })
+        .collect()
 }
 
 pub trait BundleBuildAuthority: Send + Sync + 'static {
@@ -608,6 +725,12 @@ pub trait BundlePublisherAuthority: Send + Sync + 'static {
     ) -> ProducerFuture<'a>;
 }
 
+/// How long the daemon waits for one publisher request. A release step holds
+/// its write permit for at most this long, so online GC's quiesce timeout is
+/// kept strictly below it: GC gives up its pass rather than wait out a
+/// publisher call.
+pub const PUBLISHER_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+
 /// Explicit authenticated client for publisher custody outside the RyeOS
 /// daemon. The remote authority must share (or explicitly import into) this
 /// node's CAS; responses only return typed CAS coordinates and never key
@@ -649,7 +772,7 @@ impl AuthenticatedPublisherClient {
         token(&bearer, 4096)?;
         let client = ryeos_http_egress::client_builder()
             .redirect(reqwest::redirect::Policy::none())
-            .timeout(std::time::Duration::from_secs(120))
+            .timeout(PUBLISHER_REQUEST_TIMEOUT)
             .build()?;
         Ok(Self {
             endpoint,
@@ -1827,6 +1950,10 @@ impl BundleReleaseAuthorityRouter {
                 "submit",
                 "per-call authenticated release Graph dispatch endpoint",
             ),
+            BundleReleaseOperation::Bootstrap(_) => Self::unavailable(
+                "bootstrap",
+                "per-call authenticated release Graph dispatch endpoint",
+            ),
             BundleReleaseOperation::ExportRecovery(request) => match &self.recovery {
                 Some(authority) => authority.export(request),
                 None => Self::unavailable("export_recovery", "catalog recovery"),
@@ -1844,11 +1971,14 @@ impl BundleReleaseAuthorityRouter {
 
 /// Durable local operation owner. Status is always local. Privileged work is
 /// forwarded only to an explicitly supplied authority adapter and every
-/// outcome is persisted before it is returned.
+/// outcome is persisted before it is returned. Each step holds a write permit
+/// from before its authority is called until the record naming its CAS
+/// outputs is durable, so GC cannot quiesce between a write and its root.
 pub struct PersistentBundleReleaseAdapter {
-    operation_root: PathBuf,
+    records: super::release_records::ReleaseRecordStore,
     policy: ryeos_node_runtime::node_policy::sections::bundle_publication::BundlePublicationPolicy,
     authorities: BundleReleaseAuthorityRouter,
+    write_barrier: crate::write_barrier::WriteBarrier,
 }
 
 impl PersistentBundleReleaseAdapter {
@@ -1856,57 +1986,43 @@ impl PersistentBundleReleaseAdapter {
         app_root: PathBuf,
         policy: ryeos_node_runtime::node_policy::sections::bundle_publication::BundlePublicationPolicy,
         authorities: BundleReleaseAuthorityRouter,
+        write_barrier: crate::write_barrier::WriteBarrier,
     ) -> Self {
         Self {
-            operation_root: app_root.join(".ryeos/state/bundle-release/operations"),
+            records: super::release_records::ReleaseRecordStore::for_app_root(&app_root),
             policy,
             authorities,
+            write_barrier,
         }
     }
 
-    fn write_record(&self, id: &str, value: &Value) -> anyhow::Result<()> {
-        let directory = lillux::PinnedDirectory::open_or_create(&self.operation_root)?;
-        let name = format!("{id}.json");
-        let incumbent = directory.open_regular(OsStr::new(&name), false)?;
-        let bytes = lillux::canonical_json(value)?.into_bytes();
-        directory.atomic_write_if_same(
-            OsStr::new(&name),
-            incumbent.as_ref(),
-            &bytes,
-            0o600,
-            crate::APP_TEMP_PURPOSE,
-        )?;
-        directory.ensure_path_binding()?;
-        Ok(())
+    fn status(&self, request: &StatusRequest) -> anyhow::Result<Value> {
+        self.records.read_value(&request.operation_id)
     }
 
-    fn status(&self, request: &StatusRequest) -> anyhow::Result<Value> {
-        let directory =
-            lillux::PinnedDirectory::open(&self.operation_root)?.with_context(|| {
-                format!(
-                    "bundle release operation {} is absent",
-                    request.operation_id
-                )
-            })?;
-        let name = format!("{}.json", request.operation_id);
-        let mut file = directory
-            .open_regular(OsStr::new(&name), false)?
-            .with_context(|| {
-                format!(
-                    "bundle release operation {} is absent",
-                    request.operation_id
-                )
-            })?;
-        let mut bytes = Vec::new();
-        file.by_ref()
-            .take((MAX_REQUEST_BYTES + 1) as u64)
-            .read_to_end(&mut bytes)?;
-        directory.ensure_path_binding()?;
+    /// Complete a step from its authority's result: the result names its
+    /// outputs, and the record naming them is durable before it returns.
+    fn complete_step(
+        &self,
+        operation_id: &str,
+        operation_name: &str,
+        output_fields: &[(super::release_records::CasOutputKind, &'static str)],
+        mut result: Value,
+    ) -> anyhow::Result<Value> {
+        let outputs = outputs_from_fields(operation_name, output_fields, &result)?;
+        let object = result
+            .as_object_mut()
+            .context("bundle release authority returned a non-object result")?;
         anyhow::ensure!(
-            bytes.len() <= MAX_REQUEST_BYTES,
-            "bundle release operation record exceeds bound"
+            !object.contains_key("operation_id"),
+            "bundle release authority result attempted to own operation_id"
         );
-        Ok(serde_json::from_slice(&bytes)?)
+        object.insert(
+            "operation_id".to_owned(),
+            Value::String(operation_id.to_owned()),
+        );
+        self.records.complete_step(operation_id, outputs, &result)?;
+        Ok(result)
     }
 
     fn check_policy(&self, operation: &BundleReleaseOperation) -> anyhow::Result<()> {
@@ -1929,6 +2045,7 @@ impl PersistentBundleReleaseAdapter {
                 Some(r.catalog_namespace.as_str())
             }
             BundleReleaseOperation::Submit(r) => Some(r.catalog_namespace.as_str()),
+            BundleReleaseOperation::Bootstrap(r) => Some(r.catalog_namespace.as_str()),
             BundleReleaseOperation::ExportRecovery(r) => Some(r.catalog_namespace.as_str()),
             BundleReleaseOperation::RestoreGenesis(r) => Some(r.catalog_namespace.as_str()),
             _ => None,
@@ -1945,87 +2062,89 @@ impl PersistentBundleReleaseAdapter {
 }
 
 impl BundleReleaseAuthorityAdapter for PersistentBundleReleaseAdapter {
-    fn execute<'a>(&'a self, operation: BundleReleaseOperation) -> ProducerFuture<'a> {
+    fn execute<'a>(
+        &'a self,
+        operation: BundleReleaseOperation,
+        invoking_chain_root: Option<String>,
+    ) -> ProducerFuture<'a> {
         Box::pin(async move {
             operation.validate()?;
             if let BundleReleaseOperation::Status(request) = &operation {
                 return self.status(request);
             }
+            // A step from a chain no unfinished release run holds would be
+            // rooted by nothing once it completed: refused before it acts.
+            self.records
+                .require_rooted_step(operation.name(), invoking_chain_root.as_deref())?;
             self.check_policy(&operation)?;
-            let operation_id = uuid::Uuid::new_v4().to_string();
-            self.write_record(&operation_id, &serde_json::json!({"schema":"ryeos.bundle_release_operation.v1","operation_id":operation_id,"operation":operation.name(),"state":"submitted"}))?;
-            let outcome = self.authorities.execute(operation).await;
-            match outcome {
-                Ok(mut result) => {
-                    let object = result.as_object_mut().context(
-                        "bundle release authority returned a non-object result",
-                    )?;
-                    anyhow::ensure!(
-                        !object.contains_key("operation_id"),
-                        "bundle release authority result attempted to own operation_id"
-                    );
-                    object.insert(
-                        "operation_id".to_owned(),
-                        Value::String(operation_id.clone()),
-                    );
-                    self.write_record(&operation_id, &serde_json::json!({"schema":"ryeos.bundle_release_operation.v1","operation_id":operation_id,"state":"completed","result":result}))?;
-                    Ok(result)
+            // Held from before the request until the record that names the
+            // step's outputs is durable. Lock order: GC takes the CAS guard,
+            // then quiesces this barrier; a publisher waiting on the guard
+            // while this permit is held makes GC's quiesce time out, never a
+            // sweep between the write and its record.
+            let permit = self
+                .write_barrier
+                .acquire_with_timeout(crate::write_barrier::ONLINE_WRITE_PERMIT_TIMEOUT)
+                .context("bundle release step could not hold a write permit")?;
+            let operation_name = operation.name();
+            let operation_id = self
+                .records
+                .begin_step(operation_name, invoking_chain_root.as_deref())?;
+            let output_fields = step_output_fields(&operation);
+            let outcome = match self.authorities.execute(operation).await {
+                Ok(result) => {
+                    self.complete_step(&operation_id, operation_name, output_fields, result)
                 }
+                Err(error) => Err(error),
+            };
+            let outcome = match outcome {
+                Ok(result) => Ok(result),
                 Err(error) => {
-                    self.write_record(&operation_id, &serde_json::json!({"schema":"ryeos.bundle_release_operation.v1","operation_id":operation_id,"state":"failed","error":format!("{error:#}")}))?;
+                    self.records
+                        .fail_step(&operation_id, &format!("{error:#}"))?;
                     Err(error)
                 }
-            }
-            .map_err(|error| {
-                anyhow::anyhow!(
-                    "bundle release operation {operation_id} failed: {error:#}"
-                )
+            };
+            drop(permit);
+            outcome.map_err(|error| {
+                anyhow::anyhow!("bundle release operation {operation_id} failed: {error:#}")
             })
         })
     }
 
-    fn begin_external(&self, operation: &BundleReleaseOperation) -> anyhow::Result<String> {
+    fn begin_external(
+        &self,
+        operation: &BundleReleaseOperation,
+        root_thread_id: &str,
+        invoking_chain_root: Option<&str>,
+    ) -> anyhow::Result<String> {
         operation.validate()?;
         self.check_policy(operation)?;
-        anyhow::ensure!(
-            matches!(operation, BundleReleaseOperation::Submit(_)),
-            "only release Graph submission is externally dispatched"
-        );
-        let operation_id = uuid::Uuid::new_v4().to_string();
-        self.write_record(
-            &operation_id,
-            &serde_json::json!({
-                "schema":"ryeos.bundle_release_operation.v1",
-                "operation_id":operation_id,
-                "operation":operation.name(),
-                "state":"submitted"
-            }),
-        )?;
-        Ok(operation_id)
-    }
-
-    fn complete_external(&self, operation_id: &str, result: &Value) -> anyhow::Result<()> {
-        self.write_record(
-            operation_id,
-            &serde_json::json!({
-                "schema":"ryeos.bundle_release_operation.v1",
-                "operation_id":operation_id,
-                "state":"completed",
-                "result":result
-            }),
+        let (catalog_remote, catalog_namespace) = match operation {
+            BundleReleaseOperation::Submit(r) => (&r.catalog_remote, &r.catalog_namespace),
+            BundleReleaseOperation::Bootstrap(r) => (&r.catalog_remote, &r.catalog_namespace),
+            _ => anyhow::bail!("only release Graph launches are externally dispatched"),
+        };
+        let request_digest =
+            lillux::sha256_hex(lillux::canonical_json(&operation_value(operation)?)?.as_bytes());
+        self.records.begin_catalog_run(
+            operation.name(),
+            super::release_records::ReleaseCatalog {
+                catalog_remote: catalog_remote.clone(),
+                catalog_namespace: catalog_namespace.clone(),
+            },
+            request_digest,
+            root_thread_id,
+            invoking_chain_root,
         )
     }
 
-    fn fail_external(&self, operation_id: &str, error: &str) -> anyhow::Result<()> {
-        self.write_record(
-            operation_id,
-            &serde_json::json!({
-                "schema":"ryeos.bundle_release_operation.v1",
-                "operation_id":operation_id,
-                "state":"failed",
-                "error":error
-            }),
-        )
+    fn close_external(
+        &self,
+        operation_id: &str,
+        outcome: super::release_records::ReleaseRunOutcome<'_>,
+    ) -> anyhow::Result<()> {
+        self.records.close_run(operation_id, outcome)
     }
 }
 
@@ -2040,21 +2159,35 @@ impl BundleReleaseAuthorities {
         Self { adapter }
     }
 
-    pub async fn execute(&self, operation: BundleReleaseOperation) -> anyhow::Result<Value> {
+    /// Run one release step for a handler whose context carries
+    /// `invoking_chain_root` (set only by the executor).
+    pub async fn execute(
+        &self,
+        operation: BundleReleaseOperation,
+        invoking_chain_root: Option<&str>,
+    ) -> anyhow::Result<Value> {
         operation.validate()?;
-        self.adapter.execute(operation).await
+        self.adapter
+            .execute(operation, invoking_chain_root.map(str::to_owned))
+            .await
     }
 
-    pub fn begin_external(&self, operation: &BundleReleaseOperation) -> anyhow::Result<String> {
-        self.adapter.begin_external(operation)
+    pub fn begin_external(
+        &self,
+        operation: &BundleReleaseOperation,
+        root_thread_id: &str,
+        invoking_chain_root: Option<&str>,
+    ) -> anyhow::Result<String> {
+        self.adapter
+            .begin_external(operation, root_thread_id, invoking_chain_root)
     }
 
-    pub fn complete_external(&self, operation_id: &str, result: &Value) -> anyhow::Result<()> {
-        self.adapter.complete_external(operation_id, result)
-    }
-
-    pub fn fail_external(&self, operation_id: &str, error: &str) -> anyhow::Result<()> {
-        self.adapter.fail_external(operation_id, error)
+    pub fn close_external(
+        &self,
+        operation_id: &str,
+        outcome: super::release_records::ReleaseRunOutcome<'_>,
+    ) -> anyhow::Result<()> {
+        self.adapter.close_external(operation_id, outcome)
     }
 }
 
@@ -2062,6 +2195,43 @@ impl BundleReleaseAuthorities {
 mod bootstrap_tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn the_bootstrap_request_matches_the_bootstrap_graph_input_schema() {
+        let graph: Value = serde_yaml::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../bundles/bundle-release/.ryeos/graphs/ryeos/bundle-release/bootstrap.yaml"
+        )))
+        .unwrap();
+        let schema = &graph["config"]["config_schema"];
+        assert_eq!(schema["additionalProperties"], json!(false));
+        let keys = |value: &Value| -> std::collections::BTreeSet<String> {
+            value
+                .as_object()
+                .expect("an object")
+                .keys()
+                .cloned()
+                .collect()
+        };
+        let required = schema["required"]
+            .as_array()
+            .expect("required list")
+            .iter()
+            .map(|name| name.as_str().expect("a field name").to_owned())
+            .collect::<std::collections::BTreeSet<_>>();
+        let request = serde_json::to_value(BootstrapRequest {
+            project_path: "/p".to_owned(),
+            catalog_remote: "r".to_owned(),
+            source_snapshot_hash: "a".repeat(64),
+            target: json!({}),
+            catalog_namespace: "official".to_owned(),
+            channel: "stable".to_owned(),
+            set_name: "first".to_owned(),
+        })
+        .unwrap();
+        assert_eq!(keys(&request), required);
+        assert_eq!(keys(&schema["properties"]), required);
+    }
 
     struct MissingObjects;
     impl super::super::PublicationObjectReader for MissingObjects {

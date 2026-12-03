@@ -1,0 +1,11 @@
+# ryeos:signed:2026-12-02T21:39:21Z:ce3fdcf02af4e0a2a0831499f8c61198874eeadb30cf2a0db0b7fb988bfc9bc0:FnP9TleaHJAWAD722k1UUCPiM4CroCEsdBuYSKC4m9usngAxsGl4kYPi3huMlEbap44SyJiyndBDJiB+FpMZAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# Consumer groups of the workspace test archive: jobs that run a selection of
+# the workspace tests from one shard's archive. The archive job keeps each
+# group's binaries on one shard; the job reads its filterset from here.
+groups:
+  multicall-coreutils:
+    filterset: test(/authority::isolation::tests::disabled_/) | test(/unwritable/) | (binary(launch) & test(/^(launch_trust_floor_e2e|vault_provider_narrow_e2e|launch_trust_hook_e2e)::/)) | binary(launch_trust_scheduler_e2e) | test(/host_service::installation::tests::the_hosts_own_sudo/)
+    run_ignored: default
+  ui-ignored:
+    filterset: package(ryeos-ui)
+    run_ignored: only

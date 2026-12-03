@@ -48,6 +48,18 @@ async fn observed_source_address(
     peer: Option<SocketAddr>,
     forwarded_for: Option<&str>,
 ) -> Option<SourceAddress> {
+    let (status, body, observed) = dispatch_probe(policy, peer, forwarded_for).await;
+    assert_eq!(status, axum::http::StatusCode::OK, "{body}");
+    observed.expect("the route handler ran")
+}
+
+/// Dispatch one request through the probe route: the status, the body, and
+/// the source address the handler saw (`None` when the handler did not run).
+async fn dispatch_probe(
+    policy: ClientAddressPolicy,
+    peer: Option<SocketAddr>,
+    forwarded_for: Option<&str>,
+) -> (axum::http::StatusCode, Value, Option<Option<SourceAddress>>) {
     let (_tmp, _state_owner, mut state) = test_state::build_test_state_with_bundles();
     let mut services = ServiceRegistry::new();
     // A ruled keyless service, so the keyless probe route discloses its
@@ -107,12 +119,12 @@ async fn observed_source_address(
 
     *OBSERVED.lock().unwrap() = None;
     let response = route_dispatcher(State(api_state), request).await;
-    assert_eq!(response.status(), axum::http::StatusCode::OK);
-    OBSERVED
-        .lock()
-        .unwrap()
-        .take()
-        .expect("the route handler ran")
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+        .await
+        .expect("response body");
+    let body: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    (status, body, OBSERVED.lock().unwrap().take())
 }
 
 fn policy(trusted: &[&str]) -> ClientAddressPolicy {
@@ -155,4 +167,22 @@ async fn dispatcher_resolves_the_source_address_from_peer_and_policy() {
         None,
         "a request without a socket peer must stay unresolved"
     );
+
+    // A trusted proxy that sends no usable forwarding header is refused,
+    // and the handler never runs: the proxy's own address is never the
+    // client's.
+    for header in [None, Some("garbage"), Some("10.9.9.9, 10.1.2.3")] {
+        let (status, body, observed) =
+            dispatch_probe(policy(&["10.0.0.0/8"]), Some(proxy), header).await;
+        assert_eq!(
+            status,
+            axum::http::StatusCode::BAD_REQUEST,
+            "{header:?}: {body}"
+        );
+        assert_eq!(
+            body["code"], "client_address_unresolved",
+            "{header:?}: {body}"
+        );
+        assert!(observed.is_none(), "{header:?}: the handler ran");
+    }
 }

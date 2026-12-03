@@ -106,7 +106,7 @@ pub fn run_apply(argv: &[String], console: &crate::tty::Console) -> Result<()> {
         .map_err(Into::into);
     }
     let mut banner = crate::tty::StatusBanner::new(
-        crate::tty::Tone::Success,
+        crate::tty::Tone::Good,
         if accepted.already_queued {
             "ALREADY QUEUED"
         } else {
@@ -194,7 +194,7 @@ fn sign_and_queue(
 #[command(
     name = "ryeos node bundle-staging apply-plan",
     about = "Queue the signed request that activates the stages of a pull's plan, in order, at the node's next start",
-    long_about = "Signs a `node.bundle.apply-staged-plan` request with this node's operator key and queues it. Nothing is applied now. Give one `--stage` per bundle of the plan in the order `ryeos pull <bundle>@<version>` listed them, dependencies first: each as `<name>:<tree digest>:<record hash>`, from the pull's `stages` (`bundle_name`, `tree_digest`, `record_hash`). At its next start the node applies each stage by the same path as `node bundle-staging apply`, in order. The request pins the bundle set the whole plan leaves, so a bundle installed or removed in between refuses it. A stage that is refused stops the plan: the stages before it stay installed, it and the stages after it stay staged, and the receipt is `partially_applied` with the refusal (see `ryeos node offline-operation list`). Only the node's own operator key can sign this operation.",
+    long_about = "Signs a `node.bundle.apply-staged-plan` request with this node's operator key and queues it. Nothing is applied now. Give one `--stage` per bundle of the plan in the order `ryeos pull <bundle>@<version>` listed them, dependencies first: each as `<name>:<tree digest>:<record hash>`, from the pull's `stages` (`bundle_name`, `tree_digest`, `record_hash`). A stage from `ryeos pull <bundle>@<version> --replace true` is an update of the publication-lane bundle the node holds under that name: name it again with `--replace <name>` so the signed stage states `replace`, and add `--allow-rollback <name>` only to let a version that does not order above the installed one through (it needs `--replace` for the same name, and lifts only that version order). Every other stage is signed with replace and allow_rollback both false. At its next start the node applies each stage by the same path as `node bundle-staging apply`, in order. The request pins the bundle set the whole plan leaves, so a bundle installed or removed in between refuses it. A stage that is refused stops the plan: the stages before it stay installed, it and the stages after it stay staged, and the receipt is `partially_applied` with the refusal (see `ryeos node offline-operation list`). Only the node's own operator key can sign this operation.",
     no_binary_name = true
 )]
 struct ApplyPlanArgs {
@@ -202,6 +202,18 @@ struct ApplyPlanArgs {
     /// it for each bundle, dependencies first.
     #[arg(long = "stage", required = true)]
     stages: Vec<String>,
+
+    /// Name of a `--stage` bundle that replaces the installed
+    /// publication-lane bundle of that name; repeat it for each such stage.
+    /// A stage not named here is signed with replace false.
+    #[arg(long = "replace")]
+    replace: Vec<String>,
+
+    /// Name of a replacing `--stage` bundle whose version may order below the
+    /// installed one; it needs `--replace` for the same name. A stage not
+    /// named here is signed with allow_rollback false.
+    #[arg(long = "allow-rollback")]
+    allow_rollback: Vec<String>,
 
     /// The operator signing key (PKCS#8 PEM). Defaults to the operator key
     /// under the app root.
@@ -221,6 +233,45 @@ struct ApplyPlanArgs {
     json: bool,
 }
 
+/// The stages `--stage` gave, each stating replace and allow_rollback as the
+/// operator named it: `replace` and `allow_rollback` list stage names, and a
+/// name that is not a stage, is listed twice, or asks for allow_rollback
+/// without replace is refused rather than ignored.
+fn plan_stages(
+    stages: &[String],
+    replace: &[String],
+    allow_rollback: &[String],
+) -> Result<Vec<PlanStage>> {
+    let mut bundles = stages
+        .iter()
+        .map(String::as_str)
+        .map(parse_stage)
+        .collect::<Result<Vec<_>>>()?;
+    for (flag, names) in [("--replace", replace), ("--allow-rollback", allow_rollback)] {
+        let mut seen = std::collections::BTreeSet::new();
+        for name in names {
+            if !seen.insert(name.as_str()) {
+                bail!("`{flag} {name}` is given twice");
+            }
+            if !bundles.iter().any(|stage| &stage.name == name) {
+                bail!("`{flag} {name}` names no `--stage` bundle");
+            }
+        }
+    }
+    for stage in &mut bundles {
+        stage.replace = replace.contains(&stage.name);
+        stage.allow_rollback = allow_rollback.contains(&stage.name);
+        if stage.allow_rollback && !stage.replace {
+            bail!(
+                "`--allow-rollback {}` needs `--replace {}`: a rollback is a kind of update",
+                stage.name,
+                stage.name
+            );
+        }
+    }
+    Ok(bundles)
+}
+
 /// One `--stage` value: `<name>:<tree digest>:<record hash>`.
 fn parse_stage(text: &str) -> Result<PlanStage> {
     let mut parts = text.split(':');
@@ -229,6 +280,8 @@ fn parse_stage(text: &str) -> Result<PlanStage> {
             name: name.to_owned(),
             staged_digest: digest.to_owned(),
             record_hash: record_hash.to_owned(),
+            replace: false,
+            allow_rollback: false,
         }),
         _ => bail!("`--stage {text}` is not `<name>:<tree digest>:<record hash>`"),
     }
@@ -239,12 +292,7 @@ pub fn run_apply_plan(argv: &[String], console: &crate::tty::Console) -> Result<
         return Ok(());
     };
     let app_root = ryeos_node::NodeConfig::load_local(args.app_root.clone())?.app_root;
-    let bundles = args
-        .stages
-        .iter()
-        .map(String::as_str)
-        .map(parse_stage)
-        .collect::<Result<Vec<_>>>()?;
+    let bundles = plan_stages(&args.stages, &args.replace, &args.allow_rollback)?;
     let installed = installed_bundle_names(&app_root)?;
     let pairs: Vec<(&str, &str)> = bundles
         .iter()
@@ -277,7 +325,7 @@ pub fn run_apply_plan(argv: &[String], console: &crate::tty::Console) -> Result<
         .map_err(Into::into);
     }
     let mut banner = crate::tty::StatusBanner::new(
-        crate::tty::Tone::Success,
+        crate::tty::Tone::Good,
         if accepted.already_queued {
             "ALREADY QUEUED"
         } else {
@@ -295,7 +343,17 @@ pub fn run_apply_plan(argv: &[String], console: &crate::tty::Console) -> Result<
         .map(|(position, stage)| {
             crate::tty::Row::key_value(
                 format!("stage {}", position + 1),
-                format!("{} {}", stage.name, stage.staged_digest),
+                format!(
+                    "{} {}{}{}",
+                    stage.name,
+                    stage.staged_digest,
+                    if stage.replace { " replace" } else { "" },
+                    if stage.allow_rollback {
+                        " allow_rollback"
+                    } else {
+                        ""
+                    }
+                ),
             )
         })
         .collect();
@@ -345,5 +403,59 @@ mod tests {
         for bad in ["site", "site:x", "site:x:y:z"] {
             assert!(parse_stage(bad).is_err(), "{bad}");
         }
+        // A bare stage states both flags false.
+        assert!(!stage.replace && !stage.allow_rollback);
+    }
+
+    #[test]
+    fn a_plan_stage_states_replace_and_allow_rollback_as_named() {
+        let digest = "a".repeat(64);
+        let record = "b".repeat(64);
+        let stages = vec![
+            format!("lib:{digest}:{record}"),
+            format!("site:{digest}:{record}"),
+            format!("docs:{digest}:{record}"),
+        ];
+        let bundles = plan_stages(
+            &stages,
+            &["site".to_owned(), "docs".to_owned()],
+            &["docs".to_owned()],
+        )
+        .unwrap();
+        let flags: Vec<(&str, bool, bool)> = bundles
+            .iter()
+            .map(|stage| (stage.name.as_str(), stage.replace, stage.allow_rollback))
+            .collect();
+        assert_eq!(
+            flags,
+            [
+                ("lib", false, false),
+                ("site", true, false),
+                ("docs", true, true)
+            ]
+        );
+    }
+
+    #[test]
+    fn replace_and_allow_rollback_must_name_a_stage_and_agree() {
+        let digest = "a".repeat(64);
+        let record = "b".repeat(64);
+        let stages = vec![format!("site:{digest}:{record}")];
+        let site = || vec!["site".to_owned()];
+        let other = || vec!["other".to_owned()];
+        let refused = [
+            plan_stages(&stages, &other(), &[]),
+            plan_stages(&stages, &site(), &other()),
+            plan_stages(&stages, &[], &site()),
+            plan_stages(&stages, &["site".to_owned(), "site".to_owned()], &[]),
+        ];
+        for result in refused {
+            assert!(result.is_err());
+        }
+        let error = plan_stages(&stages, &[], &site()).unwrap_err();
+        assert!(
+            format!("{error:#}").contains("needs `--replace site`"),
+            "{error:#}"
+        );
     }
 }

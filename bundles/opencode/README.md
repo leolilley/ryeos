@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-16T08:18:29Z:0e7a57fe65294b30b780463642ed02cac21f728da96fa79499a497bb67abc445:Xe8/AQKSx37im4jXiBzgwC2JzbL9sFrXQszpnm4ZKQVljKc+/qI0GKCg48K+SuCORzKZ8P7Q9K6AjcYdfIgGDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T05:07:05Z:db033bd718f34491714a6cf633eb9e0945c03da8296eab5e01f3cafe628db3e0:Pp1pkGQPInSpG0nHxasWRUXtEMJeky0FfPRCxtlpZ4toUNtXCbkzY3b8Mir3D+CK5TRMSWbC+LFZOmdcpT6lAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 # RyeOS OpenCode
 
 Provider data for hosting a pinned OpenCode server through RyeOS's generic
@@ -116,11 +116,12 @@ this worker family rather than globally.
 
 | Event type | Treatment |
 |---|---|
-| `session.idle` | durable; turn-completion state observation |
+| `session.next.prompted` | durable; turn-start state observation carrying the bridge-minted `turn_id` |
+| `session.idle` | durable; while a turn runs, its completion state observation with the bridge-minted id |
 | `session.created` / `session.deleted` | durable |
 | `message.updated` / `message.part.updated` | durable, bounded payload |
 | `message.part.delta` | durable, digest-only payload |
-| `session.error` | durable (`workload.error` analog) |
+| `session.error` | durable (`workload.error` analog); ends a running turn with its minted id |
 | `permission.v2.asked` | server-request (deny-only) |
 | `installation.update_available` | durable observation (update check flag) |
 | remaining TUI/pty/lsp events | ignored_notifications |

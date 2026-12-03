@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-29T19:39:01Z:71a1f7a44e16dde1b2197ed11d0325d5a9efa4c9408404db6925965dc684020e:0o46qasxMysR0mRQpJpMX0tH/0nftr39R1wqr1WjXiVUs+8qLlYwEejrXVtqnD/RoUkskZnnxP9HCTJU61xOCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T18:22:50Z:1e510c5e0d05ebc4f35a73c42a246ab159f568b8c476fa1fa33af206f585df4f:CuF5pjnsS3QSYC5iVtZnKsz+xBP6jq80+8SBSGD4Yd7i7fbzeURZe/426DksaX1u0z7N/sBmcrRv0VYCRyeeCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 name: ryeos-ui-thread
 title: Thread
 version: "1.0.0"
@@ -9,14 +9,14 @@ capabilities:
     - ryeos.execute.service.items/effective
     - ryeos.execute.service.projects/list
     - ryeos.execute.service.scheduler/list
+    - ryeos.execute.service.threads/list
+    - ryeos.execute.service.threads/tree
     - ryeos.execute.service.ui/ryeos-ui/files/read
     - ryeos.execute.service.ui/ryeos-ui/files/tree
     - ryeos.execute.service.ui/ryeos-ui/item/inspect
     - ryeos.execute.service.ui/ryeos-ui/items/list
     - ryeos.execute.service.ui/ryeos-ui/node/activity
     - ryeos.execute.service.ui/ryeos-ui/thread/inspect
-    - ryeos.execute.service.ui/ryeos-ui/thread/tree
-    - ryeos.execute.service.ui/ryeos-ui/threads/list
     - ryeos.execute.service.ui/ryeos-ui/timeline/raw
     - ryeos.execute.service.ui/ryeos-ui/timeline/thread
   affordances:

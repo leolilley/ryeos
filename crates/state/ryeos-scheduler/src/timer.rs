@@ -23,7 +23,9 @@ use super::planning;
 use super::projection;
 use super::types::{self, FireRecord, PendingFire, ReloadSignal, ScheduleSpecRecord};
 use crate::SchedulerContext;
-use ryeos_scheduler_contract::{ScheduleAutoPauseReason, ScheduledAuthorityRefusal};
+use ryeos_scheduler_contract::{
+    ScheduleAutoPauseReason, ScheduledAuthorityRefusal, ScheduledLaunchRefusal,
+};
 
 /// A schedule observed with no boundary left under its lifetime bounds: its
 /// id, the exact generation observed, and the bound that ended it.
@@ -600,10 +602,16 @@ pub async fn dispatch_fire<Ctx: SchedulerContext>(
             Err(err) => {
                 // A refusal of the schedule's retained authority is typed: the
                 // fire records it as its own outcome, and the schedule pauses.
+                // A launch refusal the owner cures records its fixed code and
+                // leaves the schedule running.
                 let refusal = ScheduledAuthorityRefusal::find(&err).cloned();
                 let failure_outcome = refusal
                     .as_ref()
-                    .map_or("dispatch_failed", |refusal| refusal.kind.fire_outcome())
+                    .map(|refusal| refusal.kind.fire_outcome())
+                    .or_else(|| {
+                        ScheduledLaunchRefusal::find(&err).map(ScheduledLaunchRefusal::code)
+                    })
+                    .unwrap_or("dispatch_failed")
                     .to_string();
                 {
                     let _runtime_guard = ctx.scheduler_runtime_gate().read_owned().await;
@@ -836,6 +844,9 @@ mod tests {
         auto_pauses: Mutex<Vec<ExhaustedSchedule>>,
         /// When set, project binding refuses as revalidation would.
         refuse_authority: Mutex<Option<ryeos_scheduler_contract::ScheduledAuthorityRefusalKind>>,
+        refuse_launch: Mutex<Option<&'static str>>,
+        /// Thread ids `dispatch_scheduled_item` was asked to launch.
+        dispatched: Mutex<Vec<String>>,
     }
 
     impl MockContext {
@@ -858,6 +869,8 @@ mod tests {
                 dispatch_release: Arc::new(tokio::sync::Notify::new()),
                 auto_pauses: Mutex::new(Vec::new()),
                 refuse_authority: Mutex::new(None),
+                refuse_launch: Mutex::new(None),
+                dispatched: Mutex::new(Vec::new()),
             }
         }
     }
@@ -904,6 +917,13 @@ mod tests {
             _fire: &ryeos_engine::scheduled_fire_context::ScheduledFireContext,
             _thread_id: &str,
         ) -> anyhow::Result<crate::ScheduledProjectBinding> {
+            if let Some(code) = *self.refuse_launch.lock().unwrap() {
+                return Err(anyhow::Error::new(ScheduledLaunchRefusal::new(
+                    code,
+                    "no active operator binding for manifest abc",
+                ))
+                .context("admit scheduled launch"));
+            }
             let refusal = *self.refuse_authority.lock().unwrap();
             if let Some(kind) = refusal {
                 return Err(anyhow::Error::new(ScheduledAuthorityRefusal::new(
@@ -933,6 +953,7 @@ mod tests {
             thread_id: &str,
             _project_authority: &ryeos_state::objects::ExecutionProjectAuthority,
         ) -> anyhow::Result<crate::ScheduledDispatchReceipt> {
+            self.dispatched.lock().unwrap().push(thread_id.to_owned());
             if self.hang_dispatch.load(std::sync::atomic::Ordering::SeqCst) {
                 self.dispatch_started.notify_one();
             }
@@ -992,6 +1013,7 @@ mod tests {
             limits: None,
             max_fires: None,
             expires_at: None,
+            sealed_project: None,
         }
     }
 
@@ -1221,6 +1243,90 @@ mod tests {
             )]
         );
         assert!(!ctx.db.get_spec(&spec.schedule_id).unwrap().unwrap().enabled);
+    }
+
+    /// A member's schedule refused by the membership launch gate (a class
+    /// narrowed below a registered capability) records the refusal on its fire,
+    /// launches nothing, pauses the schedule, and no later tick loads it.
+    #[tokio::test]
+    async fn narrowed_authority_refuses_the_fire_and_no_later_tick_fires_it() {
+        let store = crate::test_native::TestSchedulerDb::open();
+        let ctx = Arc::new(MockContext::new(store.shared()));
+        *ctx.refuse_authority.lock().unwrap() = Some(
+            ryeos_scheduler_contract::ScheduledAuthorityRefusalKind::CapabilityNoLongerCovered,
+        );
+        let spec = make_spec("narrowed-member", "skip");
+        ctx.db.upsert_spec(&spec).unwrap();
+        let fire_id = types::fire_id(&spec.schedule_id, 1000);
+
+        dispatch_fire(&ctx, &fire_id, &spec, 1000, "normal", false)
+            .await
+            .unwrap();
+        finish_detached_work(&ctx).await;
+
+        let fire = ctx.db.get_fire(&fire_id).unwrap().expect("fire recorded");
+        assert_eq!(fire.status, "failed");
+        assert_eq!(fire.outcome.as_deref(), Some("authority_narrowed"));
+        assert!(ctx.dispatched.lock().unwrap().is_empty());
+        assert_eq!(
+            *ctx.auto_pauses.lock().unwrap(),
+            vec![(
+                spec.schedule_id.clone(),
+                spec.spec_hash.clone(),
+                ScheduleAutoPauseReason::AuthorityNarrowed
+            )]
+        );
+        assert!(!ctx.db.get_spec(&spec.schedule_id).unwrap().unwrap().enabled);
+        assert!(
+            ctx.db
+                .load_enabled_specs()
+                .unwrap()
+                .iter()
+                .all(|enabled| enabled.schedule_id != spec.schedule_id),
+            "a paused schedule is not loaded by the next tick"
+        );
+    }
+
+    #[tokio::test]
+    async fn launch_refusal_records_its_code_and_leaves_the_schedule_running() {
+        let store = crate::test_native::TestSchedulerDb::open();
+        let ctx = Arc::new(MockContext::new(store.shared()));
+        *ctx.refuse_launch.lock().unwrap() = Some("external_content_binding_unavailable");
+        let spec = make_spec("unbound-content", "skip");
+        ctx.db.upsert_spec(&spec).unwrap();
+        let fire_id = types::fire_id(&spec.schedule_id, 1000);
+
+        dispatch_fire(&ctx, &fire_id, &spec, 1000, "normal", false)
+            .await
+            .unwrap();
+        finish_detached_work(&ctx).await;
+
+        let fire = ctx.db.get_fire(&fire_id).unwrap().expect("fire recorded");
+        assert_eq!(fire.status, "failed");
+        assert_eq!(
+            fire.outcome.as_deref(),
+            Some("external_content_binding_unavailable")
+        );
+        assert!(ctx.auto_pauses.lock().unwrap().is_empty());
+        assert!(ctx.db.get_spec(&spec.schedule_id).unwrap().unwrap().enabled);
+        // The stored fire holds the fixed code only: no detail, message or
+        // binding of the refusal reaches the record or the fire journal.
+        let stored = format!("{fire:?}");
+        assert!(
+            !stored.contains("no active operator binding") && !stored.contains("manifest abc"),
+            "the fire record must not hold the refusal's detail: {stored}"
+        );
+        let journal = std::fs::read_to_string(
+            ctx.app_root()
+                .join(".ryeos/state/schedules")
+                .join(&spec.schedule_id)
+                .join("fires.jsonl"),
+        )
+        .unwrap_or_default();
+        assert!(
+            !journal.contains("no active operator binding") && !journal.contains("manifest abc"),
+            "the fire journal must not hold the refusal's detail: {journal}"
+        );
     }
 
     #[tokio::test]

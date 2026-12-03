@@ -102,6 +102,7 @@ tempfile = { workspace = true, optional = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
+lillux = { workspace = true, features = ["test-support"] }
 ryeosd = { path = ".", features = ["test-support"] }
 ryeos-node-runtime = { workspace = true, features = ["test-support"] }
 ryeos-node = { workspace = true, features = ["test-support"] }
@@ -130,3 +131,106 @@ libc = { workspace = true }
 
 [lints]
 workspace = true
+
+# Integration tests. Most live in family binaries, tests/<family>/main.rs,
+# found by Cargo as usual. The binaries below stay alone, each for its reason.
+
+# its ignored twenty-one-rollover test is run by name, alone, with --test-threads 1, in the long daemon e2e job.
+[[test]]
+name = "capacity_rollover_e2e"
+path = "tests/capacity_rollover_e2e.rs"
+
+# process-scope suite: run by name under sudo with --test-threads 1 and an exact pass count.
+[[test]]
+name = "claude_code_worker_follow_e2e"
+path = "tests/claude_code_worker_follow_e2e.rs"
+
+# feature-gated (all(unix, feature = "crash-qualification-test-support")): a crate-level cfg would empty a family binary; run by name by the crash or process-scope suites.
+[[test]]
+name = "detached_birth_refusal_e2e"
+path = "tests/detached_birth_refusal_e2e.rs"
+
+# feature-gated (all(unix, feature = "crash-qualification-test-support")): a crate-level cfg would empty a family binary; run by name by the crash or process-scope suites.
+[[test]]
+name = "directive_compaction_crash_e2e"
+path = "tests/directive_compaction_crash_e2e.rs"
+
+# feature-gated (all(unix, feature = "crash-qualification-test-support")): a crate-level cfg would empty a family binary; run by name by the crash or process-scope suites.
+[[test]]
+name = "directive_crash_recovery_e2e"
+path = "tests/directive_crash_recovery_e2e.rs"
+
+# feature-gated (all(unix, feature = "scheduling")): a crate-level cfg would empty a family binary; run by name by the crash or process-scope suites.
+[[test]]
+name = "execution_history_reset_scheduler_e2e"
+path = "tests/execution_history_reset_scheduler_e2e.rs"
+
+# includes 17 external-execution support modules by #[path] and a local mod host_backed_qualification.
+[[test]]
+name = "external_adapter_restart_e2e"
+path = "tests/external_adapter_restart_e2e.rs"
+
+# listed among the crash suite subjects in the coverage map; kept beside the other crash tests.
+[[test]]
+name = "graph_crash_recovery_e2e"
+path = "tests/graph_crash_recovery_e2e.rs"
+
+# feature-gated (all(unix, feature = "handoff-test-support")): a crate-level cfg would empty a family binary; run by name by the crash or process-scope suites.
+[[test]]
+name = "handoff_crash_recovery_e2e"
+path = "tests/handoff_crash_recovery_e2e.rs"
+
+# feature-gated (all(unix, feature = "scheduling")): a crate-level cfg would empty a family binary; run by name by the crash or process-scope suites.
+[[test]]
+name = "launch_trust_scheduler_e2e"
+path = "tests/launch_trust_scheduler_e2e.rs"
+
+# includes the external-execution signed_bundle support module by #[path], as external_adapter_restart_e2e does.
+[[test]]
+name = "leased_session_startup_e2e"
+path = "tests/leased_session_startup_e2e.rs"
+
+# feature-gated (all(unix, feature = "crash-qualification-test-support")): a crate-level cfg would empty a family binary; run by name by the crash or process-scope suites.
+[[test]]
+name = "live_root_resume_e2e"
+path = "tests/live_root_resume_e2e.rs"
+
+# feature-gated (all(unix, feature = "scheduling")): a crate-level cfg would empty a family binary; run by name by the crash or process-scope suites.
+[[test]]
+name = "project_schedule_deploy_e2e"
+path = "tests/project_schedule_deploy_e2e.rs"
+
+# feature-gated (all(unix, feature = "crash-qualification-test-support")): a crate-level cfg would empty a family binary; run by name by the crash or process-scope suites.
+[[test]]
+name = "resume_grant_revoked_e2e"
+path = "tests/resume_grant_revoked_e2e.rs"
+
+# feature-gated (all(unix, feature = "crash-qualification-test-support")): a crate-level cfg would empty a family binary; run by name by the crash or process-scope suites.
+[[test]]
+name = "run_deadline_restart_e2e"
+path = "tests/run_deadline_restart_e2e.rs"
+
+# feature-gated (all(unix, feature = "scheduling")): a crate-level cfg would empty a family binary; run by name by the crash or process-scope suites.
+[[test]]
+name = "scheduler_authority_e2e"
+path = "tests/scheduler_authority_e2e.rs"
+
+# process-scope suite: run by name under sudo with --test-threads 1 and an exact pass count.
+[[test]]
+name = "session_secret_delivery_e2e"
+path = "tests/session_secret_delivery_e2e.rs"
+
+# sets process environment (TMPDIR, PROBE_RUST_LOG) in ignored probes run with --test-threads 1.
+[[test]]
+name = "stub_probes_e2e"
+path = "tests/stub_probes_e2e.rs"
+
+# a source guard: guards are found by their tests/*guard*.rs path and run by name.
+[[test]]
+name = "compiled_service_handlers_guard"
+path = "tests/compiled_service_handlers_guard.rs"
+
+# a source guard: guards are found by their tests/*guard*.rs path and run by name.
+[[test]]
+name = "install_boundary_guard"
+path = "tests/install_boundary_guard.rs"

@@ -645,14 +645,21 @@ pub(crate) fn pending_asks(
         .map(|entry| {
             let slot_text = |name: &str| slot(entry, name);
             // Without the fence fields an ask cannot be answered from here.
-            let actions = match (slot_text("approval_id"), slot_text("request_digest")) {
-                (Some(approval_id), Some(request_digest)) if !chain_root_id.is_empty() => {
+            let actions = match (
+                slot_text("approval_id"),
+                slot_text("request_digest"),
+                slot_text("option_set_digest"),
+            ) {
+                (Some(approval_id), Some(request_digest), Some(option_set_digest))
+                    if !chain_root_id.is_empty() =>
+                {
                     let record = serde_json::json!({
                         "type": "ask",
                         "state": "pending",
                         "chain_root_id": chain_root_id,
                         "approval_id": approval_id,
                         "request_digest": request_digest,
+                        "option_set_digest": option_set_digest,
                         "accept_allowed": slot_text("accept_allowed") == Some("true"),
                     });
                     dock_actions(binding, instance_key, view_ref, &record)
@@ -2485,6 +2492,7 @@ mod tests {
                         "chain_root_id": "{record.chain_root_id}",
                         "approval_id": "{record.approval_id}",
                         "request_digest": "{record.request_digest}",
+                        "option_set_digest": "{record.option_set_digest}",
                         "accept": accept
                     }
                 })
@@ -2522,7 +2530,8 @@ mod tests {
                 "ask:ap-1",
                 "ask",
                 json!({"headline": "approval requested: write", "approval_id": "ap-1",
-                       "request_digest": "dg-1", "accept_allowed": accept_allowed}),
+                       "request_digest": "dg-1", "option_set_digest": "os-1",
+                       "accept_allowed": accept_allowed}),
             ),
             "state",
             json!("pending"),
@@ -2559,6 +2568,7 @@ mod tests {
                 assert_eq!(record["chain_root_id"], "C-1");
                 assert_eq!(record["approval_id"], "ap-1");
                 assert_eq!(record["request_digest"], "dg-1");
+                assert_eq!(record["option_set_digest"], "os-1");
             }
             other => panic!("expected an affordance invocation, got {other:?}"),
         }
@@ -2647,6 +2657,21 @@ mod tests {
             "view:t",
         );
         assert!(unfenced[0].actions.is_empty());
+        // An ask that does not name the option set it was shown cannot be
+        // answered either.
+        let mut no_option_set = fenced_ask("true");
+        no_option_set["slots"]
+            .as_object_mut()
+            .unwrap()
+            .remove("option_set_digest");
+        let unbound = pending_asks(
+            &answering_binding(true),
+            &response,
+            &[no_option_set],
+            &instance(),
+            "view:t",
+        );
+        assert!(unbound[0].actions.is_empty());
     }
 
     #[test]

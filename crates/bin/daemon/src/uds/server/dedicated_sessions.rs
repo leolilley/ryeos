@@ -895,6 +895,7 @@ fn create_dedicated_runtime_workspace(
                 base_snapshot: &base_snapshot,
                 project_path: &layout.project,
                 mount_identity: None,
+                declared_placeholders: &[],
             },
             &|held| {
                 let identity = ryeos_app::process::execution_process_identity_from_lillux(
@@ -1131,6 +1132,14 @@ pub(super) async fn start(
     credentials: Option<ryeos_app::DedicatedWorkerCredentialTransport>,
 ) -> Result<Value> {
     require_start_authority(state, cap)?;
+    // A member's session worker passes the membership launch gate, judged
+    // on the key the starting job acts for.
+    ryeos_app::membership_judgement::admit_member_callback_start(
+        state,
+        &cap.thread_id,
+        &cap.effective_caps,
+    )
+    .map_err(|error| anyhow!("{error}"))?;
     if cap
         .provenance
         .project_authority()
@@ -1268,26 +1277,31 @@ pub(super) async fn start(
              boundary"
         );
     }
-    let recovering =
-        if let Some(existing) = state.state_store.dedicated_session(&request.thread_id)? {
-            if existing.credential_profile_id != request.credential_profile_id {
-                bail!("dedicated-session retry changed credential profile identity");
-            }
-            if existing.candidate_disposition != candidate_disposition {
-                bail!("dedicated-session retry changed candidate disposition");
-            }
-            if existing.bounded_outcome.is_some() || existing.state != "recovering" {
-                return attach_session_start_authority(
-                    state,
-                    existing,
-                    aggregate_budget.as_ref(),
-                    &request.thread_id,
-                );
-            }
-            true
-        } else {
-            false
-        };
+    let recovering = if let Some(existing) =
+        state.state_store.dedicated_session(&request.thread_id)?
+    {
+        if existing.credential_profile_id != request.credential_profile_id {
+            bail!("dedicated-session retry changed credential profile identity");
+        }
+        if existing.candidate_disposition != candidate_disposition {
+            bail!("dedicated-session retry changed candidate disposition");
+        }
+        if existing.bounded_outcome.is_some() || existing.state != "recovering" {
+            return attach_session_start_authority(
+                state,
+                existing,
+                aggregate_budget.as_ref(),
+                &request.thread_id,
+            );
+        }
+        // A turn the ended boot was running ends typed before a new boot
+        // is prepared: the new boot starts with no turn and never resumes
+        // that one.
+        ryeos_app::dedicated_session_service::end_turn_left_by_ended_worker_boot(state, &existing)?;
+        true
+    } else {
+        false
+    };
 
     let thread = state
         .state_store

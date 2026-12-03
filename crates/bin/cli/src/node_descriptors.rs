@@ -72,9 +72,14 @@ pub fn load_verified_policy_snapshot_with_trust(
 pub fn load_command_descriptors_from_snapshot(
     snapshot: &NodeConfigSnapshot,
 ) -> Vec<LoadedCommandDescriptor> {
+    command_descriptors(&snapshot.commands)
+}
+
+/// One descriptor per command spelling: the canonical tokens and each alias.
+pub fn command_descriptors(commands: &[CommandDef]) -> Vec<LoadedCommandDescriptor> {
     let mut out = Vec::new();
 
-    for command in &snapshot.commands {
+    for command in commands {
         out.push(LoadedCommandDescriptor {
             command: command.clone(),
             tokens: command.tokens.clone(),
@@ -225,6 +230,12 @@ mod tests {
             (
                 "core",
                 "thread-diagnostics.yaml",
+                vec!["T-123"],
+                serde_json::json!({"thread_id": "T-123"}),
+            ),
+            (
+                "core",
+                "thread-verify-attestation.yaml",
                 vec!["T-123"],
                 serde_json::json!({"thread_id": "T-123"}),
             ),
