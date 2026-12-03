@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-03T08:22:12Z:3b049cf583e90536be59edc8f23cb011345151b3750505580a99e78a50e083e0:jbUU+A5pm+zKsQBk7qX/nPuquCljB/m3ZqQCGcwMaDIqZkVJKj5kdmhDu09RDRUHMWyPgeab6mURLkfV+gAcBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T23:21:02Z:8c18b3c59c3ab886a38e372f3094b4ef3debe018fc20bcfecd687b9d1f18e583:lKsV/E9KeGA9L2vOaYqIMOGuSNQmlSKGFna6S+H0OQzksoNtIdj+kYwB+kcgvh766dHaS0ZxN4izV40gd6GYCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core plus scheduling.
 schema: 1
 exact_bundles:
@@ -398,14 +398,17 @@ policies:
   # receives its class maximum; the configured operator's own grant is the
   # only one issued without an expiry. warn_before_secs (14 days) is how
   # early `ryeos node doctor` reports a grant as expiring.
+  # restored_backup_warn_after_secs (7 days) is how old a credential backup may
+  # be before the doctor warns that a restore used it.
   authorization:
-    schema: 2
+    schema: 3
     max_lifetime_secs:
       local_client: 31536000
       remote_node: 7776000
       remote_principal: 2592000
     warn_before_secs: 1209600
     single_use_grant_max_lifetime_secs: 86400
+    restored_backup_warn_after_secs: 604800
   # Trust classes the operator admits for launch roots beyond each kind's
   # default, per kind (only what the kind schema lets an operator admit).
   launch_trust:

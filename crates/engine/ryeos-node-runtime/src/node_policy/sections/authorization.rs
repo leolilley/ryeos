@@ -48,6 +48,10 @@ pub struct NodeAuthorizationPolicy {
     /// refused. No code supplies a value.
     #[serde(deserialize_with = "deserialize_required_nullable")]
     pub single_use_grant_max_lifetime_secs: Option<u64>,
+    /// How old a credential backup may be, in seconds, before the doctor warns
+    /// that a restore used it: the member must state it and no code supplies a
+    /// value.
+    pub restored_backup_warn_after_secs: u64,
 }
 
 fn deserialize_required_nullable<'de, D>(deserializer: D) -> Result<Option<u64>, D::Error>
@@ -61,7 +65,7 @@ impl NodeAuthorizationPolicy {
     /// A policy with the shipped standard lifetimes, for exact test snapshots.
     pub fn standard() -> Self {
         Self {
-            schema: 2,
+            schema: 3,
             max_lifetime_secs: GrantLifetimes {
                 local_client: 365 * 24 * 60 * 60,
                 remote_node: 90 * 24 * 60 * 60,
@@ -69,11 +73,12 @@ impl NodeAuthorizationPolicy {
             },
             warn_before_secs: 14 * 24 * 60 * 60,
             single_use_grant_max_lifetime_secs: Some(24 * 60 * 60),
+            restored_backup_warn_after_secs: 7 * 24 * 60 * 60,
         }
     }
 
     pub fn validate(&self) -> anyhow::Result<()> {
-        if self.schema != 2 {
+        if self.schema != 3 {
             bail!("node authorization policy schema is not current");
         }
         for (name, value) in [
@@ -90,6 +95,14 @@ impl NodeAuthorizationPolicy {
         }
         if self.warn_before_secs == 0 {
             bail!("node authorization policy warn_before_secs must be non-zero");
+        }
+        if self.restored_backup_warn_after_secs == 0
+            || self.restored_backup_warn_after_secs > MAX_POLICY_LIFETIME_SECS
+        {
+            bail!(
+                "node authorization policy restored_backup_warn_after_secs must be between 1 \
+                 and {MAX_POLICY_LIFETIME_SECS} seconds"
+            );
         }
         if self
             .single_use_grant_max_lifetime_secs
@@ -199,7 +212,7 @@ mod tests {
 
     fn body() -> Value {
         serde_json::json!({
-            "schema": 2,
+            "schema": 3,
             "max_lifetime_secs": {
                 "local_client": 31536000,
                 "remote_node": 7776000,
@@ -207,6 +220,7 @@ mod tests {
             },
             "warn_before_secs": 1209600,
             "single_use_grant_max_lifetime_secs": 86400,
+            "restored_backup_warn_after_secs": 604800,
         })
     }
 
@@ -220,6 +234,9 @@ mod tests {
         let mut wrong_schema = body();
         wrong_schema["schema"] = serde_json::json!(1);
         assert!(parse(wrong_schema).is_err());
+        let mut old_schema = body();
+        old_schema["schema"] = serde_json::json!(2);
+        assert!(parse(old_schema).is_err());
         let mut zero = body();
         zero["max_lifetime_secs"]["remote_node"] = serde_json::json!(0);
         assert!(parse(zero).is_err());
@@ -238,6 +255,22 @@ mod tests {
         let mut no_warning = body();
         no_warning["warn_before_secs"] = serde_json::json!(0);
         assert!(parse(no_warning).is_err());
+    }
+
+    #[test]
+    fn the_restored_backup_age_must_be_stated_and_bounded() {
+        let mut absent = body();
+        absent
+            .as_object_mut()
+            .unwrap()
+            .remove("restored_backup_warn_after_secs");
+        assert!(parse(absent).is_err());
+        let mut zero = body();
+        zero["restored_backup_warn_after_secs"] = serde_json::json!(0);
+        assert!(parse(zero).is_err());
+        let mut huge = body();
+        huge["restored_backup_warn_after_secs"] = serde_json::json!(MAX_POLICY_LIFETIME_SECS + 1);
+        assert!(parse(huge).is_err());
     }
 
     #[test]

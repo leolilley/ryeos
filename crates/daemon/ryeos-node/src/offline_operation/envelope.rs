@@ -824,9 +824,10 @@ mod tests {
         std::fs::create_dir_all(&directory).unwrap();
         let plant = |stated: &str| {
             let body = format!(
-                "schema: 2\nmax_lifetime_secs:\n  local_client: 31536000\n  remote_node: 7776000\n  \
+                "schema: 3\nmax_lifetime_secs:\n  local_client: 31536000\n  remote_node: 7776000\n  \
                  remote_principal: 2592000\nwarn_before_secs: 1209600\n\
-                 single_use_grant_max_lifetime_secs: {stated}\n"
+                 single_use_grant_max_lifetime_secs: {stated}\n\
+                 restored_backup_warn_after_secs: 604800\n"
             );
             std::fs::write(
                 directory.join("authorization.yaml"),

@@ -4449,6 +4449,26 @@ fn credentials_check(app_root: &std::path::Path) -> ryeos_core_tools::actions::d
                     "the restored backup recorded these keys as not held on the node, so this node does not hold them; create or rotate them where they are held"
                 );
             }
+            let warn_after_secs =
+                match ryeos_core_tools::actions::hosted_policy::load_authorization_policy(app_root)
+                {
+                    Ok(policy) => policy.restored_backup_warn_after_secs,
+                    Err(error) => {
+                        return check(
+                            "credentials",
+                            FAIL,
+                            serde_json::json!({ "error": format!("{error:#}") }),
+                        );
+                    }
+                };
+            if body.backup_age_secs > warn_after_secs {
+                status = WARN;
+                detail["restored_backup_age"] = serde_json::json!({
+                    "backup_age_secs": body.backup_age_secs,
+                    "warn_after_secs": warn_after_secs,
+                    "note": "the last restore used a backup older than the policy age, so grants revoked since the backup may have returned; supply a revocations export to the restore, or revoke and re-grant",
+                });
+            }
         }
         Ok(None) => {}
         Err(error) => {
