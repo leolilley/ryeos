@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-03T23:26:53Z:bec42974fc4e8efed69bb5bda15c7bf2695bdc6f82ad64fc8ad904ff7ee08865:B9kw2Tnorq1jxgUaZhSksIoxUoloQpfPBqdiD0v+R4D3YjZMSNKM4IHy0l2bZt364EmwNA45g3Swe27xieAiAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-03T23:28:37Z:2c912966f5324197f4da34c4fbdeb57f5e3091e0ed298e5df703bdb9f09703d1:6Wn54UhbIolVrXTGLXqqdM8Dk7XtkZczn0O/vsD3+LLp7zFO5iDb/fdoSYBta03l1AYC0ro+cRwyayLeKvi/AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [fundamentals, getting-started, isolation, recording, host-class, security]
@@ -93,7 +93,7 @@ docs and the UI use. Each depth includes everything below it.
 |---|---|---|---|
 | **opaque** | The start and end of the run, who launched it, the item and its inputs, how it ended, the result | what ran, by whom, when, how it ended, in what isolation | what it did inside |
 | **captured** | Plus the raw streams in order (terminal output, input, or a browser's screen and network log) | exactly what was on screen or exchanged, and when | that it can be re-run or forked: a recording is evidence, not a reproducible run |
-| **signalled** | Plus the program's own status reports (working, waiting, blocked, done) | better interface: needs-input, progress, reattach | that any of it is true: a program's own reports are hints, never approvals or evidence |
+| **signalled** | Plus the program's own status reports (working, waiting, blocked, done), when its protocol declares signalled and it emits them; the record states the signals actually received, including none | better interface: needs-input, progress, reattach | that any of it is true: a program's own reports are hints, never approvals or evidence |
 | **structured** | Plus each tool call, file change, approval and result as typed events, through an adapter that speaks the ryeos protocol | full replay, branching, rewind, verified effects | (nothing further) |
 
 What exists today, and what shows it:
@@ -130,7 +130,17 @@ Rules that hold at every depth:
    offers "watch", never "fork".
 4. Only structured adapters, or a person's signed act, produce authoritative
    effects and approvals. A program's own status reports are never approval.
-5. One program can run at different depths in different deployments.
+5. One program can run at different depths in different deployments. Each
+   deployment declares its depth.
+6. No fallback. The depth is declared in the protocol, and the node either
+   provides it or refuses the launch with a typed refusal: a captured run whose
+   stream cannot be attached never starts as opaque. The record states what was
+   observed against what was declared (for example "signalled, 0 signals
+   received"), and a run is never shown at a depth other than the one declared.
 
-These rules say how the depths are meant to be used. They are the definition;
-the citations above show only what is built today.
+Rule 6 is **not yet enforced**: no protocol schema or launch path today carries
+a declared recording depth, so there is no refusal to cite and no record of
+declared against observed. Today only opaque and structured runs exist, and each
+is what its protocol and kind do; nothing downgrades because nothing declares a
+depth to fall short of. The other rules are the definition; the citations above
+show only what is built today.
