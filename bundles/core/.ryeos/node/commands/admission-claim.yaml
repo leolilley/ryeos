@@ -1,0 +1,16 @@
+# ryeos:signed:2026-12-02T05:12:26Z:accbbc6320520fe7e1f0cb4dab0e25ed2592511430eb39aa279199527e63a513:q3z1V1hGKkZFJgiHvDUBiTRx8w/JDaszXmf+y5yX1Kdnd3N1GZffSq7sYbGu/5SHoMcy8xZDQpkIka1KEruuBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens:
+- admission
+- claim
+description: Claim a one-time local_client admission token on this node, signed by the key RYEOS_CLIENT_KEY names (never the operator key)
+help:
+  usage: "RYEOS_CLIENT_KEY=<key.pem> ryeos admission claim --token-file <minted-token.json>"
+  examples:
+    - "RYEOS_CLIENT_KEY=/home/me/keys/member.pem ryeos admission claim --token-file ./token.json"
+parameter_binding:
+  mode: tail_object
+  flag_key_normalization: hyphen_to_underscore
+dispatch:
+  kind: local_handler
+  handler: admission_claim
+  bootstrap: false

@@ -5112,6 +5112,7 @@ fn require_prepared_launch_secret_availability(
         &state.secret_sources(),
         ryeos_app::vault::SecretRecipient {
             principal: &ctx.principal_fingerprint,
+            lineage: ryeos_app::vault::RecipientLineage::RootExecution,
         },
         &names,
         project_authority,
@@ -5141,6 +5142,13 @@ fn require_prepared_launch_secret_availability(
             DispatchError::LaunchPolicyForbidden {
                 code: refusal.code().to_owned(),
                 message: refusal.to_string(),
+                binding: None,
+            }
+        }
+        error @ ryeos_app::vault::VaultReadError::PrincipalVaultUnavailable { .. } => {
+            DispatchError::LaunchPolicyForbidden {
+                code: ryeos_app::vault::PRINCIPAL_VAULT_UNAVAILABLE.to_owned(),
+                message: error.to_string(),
                 binding: None,
             }
         }

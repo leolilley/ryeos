@@ -9,17 +9,25 @@
 //! event first and the record second. A request that died between the two is
 //! finished by running it again: the event carries the request digest, so the
 //! rerun finds it and completes only the missing record.
+//!
+//! A step that retires a signer (`retire`, or `succeed` retiring the old key)
+//! first writes that signer's holdings record under
+//! `<app_root>/.ryeos/node/trust/holdings/`: the digests of everything it signed
+//! that the node holds at that moment, which is all a retired key verifies
+//! from then on. The record is written before the retiring event, so a
+//! retirement whose holdings cannot be recorded is not made.
 
+use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::path::Path;
 
 use anyhow::{Context, Result, anyhow};
 use lillux::crypto::{SigningKey, VerifyingKey};
 use ryeos_engine::trust::{
-    SignerRecord, SignerRole, SignerScope, SignerStatus, SuccessionStatement, TRUST_EVENT_SCHEMA,
-    TrustEvent, TrustEventKind, TrustStore, cross_check_records_against_events, events_dir,
-    key_pinned_at, load_event_chain_timed, load_node_verifying_key, load_signer_records,
-    registry_digest, signers_dir,
+    RetiredHoldings, SignerRecord, SignerRole, SignerScope, SignerStatus, SuccessionStatement,
+    TRUST_EVENT_SCHEMA, TrustEvent, TrustEventKind, TrustStore, cross_check_records_against_events,
+    events_dir, holdings_dir, key_pinned_at, load_event_chain_timed, load_node_verifying_key,
+    load_signer_records, registry_digest, signers_dir,
 };
 use ryeos_node_runtime::state_lock::{StateLock, default_lock_path};
 
@@ -34,6 +42,7 @@ pub enum TrustChangeError {
     ScopeInvalid { reason: String },
     SuccessionInvalid { reason: String },
     AuthoringScopeRetired { fingerprint: String },
+    SuccessionFromPublicKey { fingerprint: String },
 }
 
 impl std::fmt::Display for TrustChangeError {
@@ -80,6 +89,13 @@ impl std::fmt::Display for TrustChangeError {
                  `ryeos trust scope {fingerprint}` with no scope flags to restore the \
                  authoring scope"
             ),
+            TrustChangeError::SuccessionFromPublicKey { fingerprint } => write!(
+                f,
+                "trust_succession_from_public_key: signer {fingerprint} is a key whose private \
+                 half is published, so anyone could have signed a succession statement from \
+                 it. Pin the intended key directly with `ryeos trust pin` and retire or revoke \
+                 {fingerprint}"
+            ),
         }
     }
 }
@@ -97,6 +113,7 @@ impl TrustChangeError {
             TrustChangeError::ScopeInvalid { .. } => "trust_scope_invalid",
             TrustChangeError::SuccessionInvalid { .. } => "trust_succession_invalid",
             TrustChangeError::AuthoringScopeRetired { .. } => "trust_authoring_scope_retired",
+            TrustChangeError::SuccessionFromPublicKey { .. } => "trust_succession_from_public_key",
         }
     }
 }
@@ -397,6 +414,12 @@ fn plan(
             if old.status == SignerStatus::Revoked {
                 return Err(revoked(old));
             }
+            if ryeos_engine::trust::is_known_public(&old.fingerprint) {
+                return Err(TrustChangeError::SuccessionFromPublicKey {
+                    fingerprint: old.fingerprint.clone(),
+                }
+                .into());
+            }
             let parsed = SuccessionStatement::parse_and_verify(statement, old)
                 .map_err(|reason| TrustChangeError::SuccessionInvalid { reason })?;
             let new_key = parsed
@@ -587,6 +610,9 @@ fn write_steps(
                 record.event = event.digest();
             }
             None => {
+                if step.kind == TrustEventKind::Retired && record.retirement_binds_holdings() {
+                    write_retired_holdings(app_root, actor.node_key, &fingerprint)?;
+                }
                 let event = TrustEvent {
                     schema: TRUST_EVENT_SCHEMA.to_string(),
                     seq: chain.len() as u64 + 1,
@@ -620,6 +646,139 @@ fn write_steps(
         events_written: written,
         registry_digest: current_digest(app_root)?,
     })
+}
+
+/// Write the holdings record of `fingerprint`, which the step being applied
+/// retires: everything it signed that the node holds now ([`held_by`]),
+/// signed by the node key like every registry record, mode 0600.
+fn write_retired_holdings(app_root: &Path, node_key: &SigningKey, fingerprint: &str) -> Result<()> {
+    let digests = held_by(app_root, fingerprint)
+        .with_context(|| format!("record what retired signer {fingerprint} still verifies"))?;
+    let holdings = RetiredHoldings::new(fingerprint, digests);
+    write_file(
+        &holdings_dir(app_root),
+        &holdings.file_name(),
+        holdings.render_signed(node_key)?.as_bytes(),
+    )
+}
+
+/// The digests of the content signed by `fingerprint` that this node holds:
+/// every manifest, kind schema, item, route and command in the trees of its
+/// registered bundles (and no other tree), and the bundle-publication
+/// attestations behind its active bundle selection, when it has one.
+pub fn held_by(app_root: &Path, fingerprint: &str) -> Result<BTreeSet<String>> {
+    let trust_store =
+        TrustStore::load_node_registry(app_root).context("load the node signer registry")?;
+    let mut held = BTreeSet::new();
+
+    let loader = ryeos_node_runtime::bundle_bootstrap::BundleBootstrapLoader {
+        app_root,
+        trust_store: &trust_store,
+    };
+    let registrations = match loader.load_registrations() {
+        Ok(registrations) => registrations,
+        // A node with no registration holds no bundle content.
+        Err(error)
+            if ryeos_node_runtime::bundle_bootstrap::BundleRegistrationRefusal::find(&error)
+                .is_some_and(|refusal| {
+                    refusal.code
+                        == ryeos_node_runtime::bundle_bootstrap::BUNDLE_REGISTRATIONS_MISSING
+                        || refusal.code
+                            == ryeos_node_runtime::bundle_bootstrap::BUNDLE_REGISTRATIONS_EMPTY
+                }) =>
+        {
+            Vec::new()
+        }
+        Err(error) => return Err(error.context("read the node's bundle registrations")),
+    };
+    if !registrations.is_empty() {
+        // Kinds come from the natively registered bundles, as the node's own
+        // kind registry does.
+        let schema_roots: Vec<_> = registrations
+            .iter()
+            .filter(|registration| registration.lane.is_none())
+            .map(|registration| {
+                registration
+                    .path
+                    .join(ryeos_engine::AI_DIR)
+                    .join(ryeos_engine::KIND_SCHEMAS_DIR)
+            })
+            .filter(|dir| dir.is_dir())
+            .collect();
+        let kinds =
+            ryeos_engine::kind_registry::KindRegistry::load_base(&schema_roots, &trust_store)
+                .map_err(|error| anyhow!("load the registered bundles' kind schemas: {error}"))?;
+        for registration in &registrations {
+            held.extend(
+                ryeos_bundle::preflight::signed_file_digests(
+                    &registration.path,
+                    &kinds,
+                    fingerprint,
+                )
+                .with_context(|| {
+                    format!(
+                        "read registered bundle '{}' at {}",
+                        registration.name,
+                        registration.path.display()
+                    )
+                })?,
+            );
+        }
+    }
+
+    held.extend(held_publication_attestations(app_root, fingerprint)?);
+    Ok(held)
+}
+
+/// The hashes of the publication attestations `fingerprint` issued that back
+/// the node's active bundle selection: each catalog publication at the
+/// node's high-water, the curated set, every generation in the set and its
+/// substrate release. Empty when the node has no active selection.
+fn held_publication_attestations(app_root: &Path, fingerprint: &str) -> Result<BTreeSet<String>> {
+    let mut held = BTreeSet::new();
+    if ryeos_app::bundle_set_transaction::ActiveBundleSelectionStore::new(app_root)
+        .load()?
+        .is_none()
+    {
+        return Ok(held);
+    }
+    let cas = crate::bundle_set_update::open_stopped_bundle_cas(app_root)?;
+    let Some((active, selection, set)) =
+        crate::bundle_set_update::load_active_published_set(app_root, &cas)?
+    else {
+        return Ok(held);
+    };
+    let candidates = active
+        .catalog_high_water
+        .values()
+        .map(|position| position.publication_attestation_hash.clone())
+        .chain(selection.curated_set_attestation_hash.clone())
+        .chain(
+            set.entries
+                .iter()
+                .map(|entry| entry.publisher_attestation_hash.clone()),
+        )
+        .chain(std::iter::once(
+            set.substrate_release_attestation_hash.clone(),
+        ));
+    for hash in candidates {
+        let Some(value) = cas.get_object(&hash)? else {
+            continue;
+        };
+        let attestation = ryeos_state::objects::Attestation::from_value(&value)
+            .with_context(|| format!("held publication attestation {hash} is invalid"))?;
+        if attestation.issuer_fingerprint()? == fingerprint {
+            // The CAS key and the identity the consumer recomputes from the
+            // parsed attestation name the same object; both are held.
+            held.insert(
+                ryeos_app::bundle_publication::consumer::publication_attestation_hash(
+                    &attestation,
+                )?,
+            );
+            held.insert(hash);
+        }
+    }
+    Ok(held)
 }
 
 #[cfg(test)]
@@ -1092,6 +1251,353 @@ mod tests {
         .unwrap();
         let store = TrustStore::load_node_registry(root.path()).unwrap();
         assert_eq!(store.signer(&fp).unwrap().status, SignerStatus::Retired);
+    }
+
+    #[test]
+    fn succeed_from_a_known_public_key_is_refused() {
+        let (root, node) = node_setup();
+        // A node with no bundles registered: pinning the known-public key
+        // there makes no mixed node.
+        std::fs::create_dir_all(root.path().join(".ryeos/node/bundles")).unwrap();
+        let l = lock(root.path());
+        let public = ryeos_engine::test_support::dev_publisher_verifying_key();
+        let public_fp = ryeos_engine::trust::compute_fingerprint(&public);
+        assert!(ryeos_engine::trust::is_known_public(&public_fp));
+        apply_change(
+            root.path(),
+            &l,
+            &actor(&node, "r1"),
+            &Change::Pin {
+                key: public,
+                label: "dev-publisher".into(),
+                role: SignerRole::Publisher,
+                scope: SignerScope::publisher_default(),
+            },
+        )
+        .unwrap();
+
+        // The statement is never read: the refusal comes first, because
+        // anyone holding the published private half could have signed it.
+        let error = apply_change(
+            root.path(),
+            &l,
+            &actor(&node, "r2"),
+            &Change::Succeed {
+                old_fingerprint: public_fp.clone(),
+                statement: String::new(),
+            },
+        )
+        .unwrap_err();
+        let refusal = error
+            .downcast_ref::<TrustChangeError>()
+            .expect("typed trust change refusal");
+        assert_eq!(refusal.code(), "trust_succession_from_public_key");
+        assert!(error.to_string().contains(&public_fp), "{error:#}");
+
+        let store = TrustStore::load_node_registry(root.path()).unwrap();
+        assert_eq!(
+            store.signer(&public_fp).unwrap().status,
+            SignerStatus::Active,
+            "a refused succession leaves the old key as it was"
+        );
+    }
+
+    /// Write `bytes` to `path` with mode 0644, creating its parents.
+    fn write_fixture(path: &Path, bytes: &[u8]) {
+        write_fixture_mode(path, bytes, 0o644);
+    }
+
+    fn write_fixture_mode(path: &Path, bytes: &[u8], mode: u32) {
+        use std::io::Write as _;
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut file = std::fs::File::create(path).unwrap();
+        lillux::set_open_regular_file_mode(&file, mode).unwrap();
+        file.write_all(bytes).unwrap();
+    }
+
+    const HELD_KIND_SCHEMA: &str = r##"location:
+  directory: items
+formats:
+  - extensions: [".yaml"]
+    parser: parser:test/fixed/fixed
+    signature:
+      prefix: "#"
+effective_trust:
+  include_references: false
+resolution: []
+composer: handler:ryeos/core/identity
+composed_value_contract:
+  root_type: mapping
+  required: {}
+"##;
+
+    /// A bundle tree under `<root>/bundles/<name>` whose manifest, `held`
+    /// kind schema, one item and one command are signed by `publisher`, plus
+    /// one item signed by another key. Returns the bundle root.
+    fn bundle_tree(root: &Path, name: &str, publisher: &SigningKey) -> std::path::PathBuf {
+        let bundle = root.join("bundles").join(name);
+        let ai = bundle.join(ryeos_engine::AI_DIR);
+        let sign = |body: &str| lillux::signature::sign_content(body, publisher, "#", None);
+        write_fixture(
+            &ai.join("manifest.yaml"),
+            sign(&format!(
+                "name: {name}\nversion: '1.0'\nprovides_kinds: [held]\nrequires_kinds: []\nuses_kinds: []\n"
+            ))
+            .as_bytes(),
+        );
+        write_fixture(
+            &ai.join("node/engine/kinds/held/held.kind-schema.yaml"),
+            sign(HELD_KIND_SCHEMA).as_bytes(),
+        );
+        // The item names its bundle, so two trees never share an item's bytes.
+        write_fixture(
+            &ai.join("items/one.yaml"),
+            sign(&format!("value: 1\nbundle: {name}\n")).as_bytes(),
+        );
+        write_fixture(
+            &ai.join("node/commands/run.yaml"),
+            sign("tokens: [run]\n").as_bytes(),
+        );
+        let other = SigningKey::from_bytes(&[77; 32]);
+        write_fixture(
+            &ai.join("items/other.yaml"),
+            lillux::signature::sign_content("value: 2\n", &other, "#", None).as_bytes(),
+        );
+        bundle.canonicalize().unwrap()
+    }
+
+    /// Register `bundle` as `name` with a node-signed registration.
+    fn register(root: &Path, node: &SigningKey, name: &str, bundle: &Path) {
+        let body =
+            serde_yaml::to_string(&serde_json::json!({ "kind": "node", "path": bundle })).unwrap();
+        write_fixture(
+            &root
+                .join(".ryeos/node/bundles")
+                .join(format!("{name}.yaml")),
+            lillux::signature::sign_content(&body, node, "#", None).as_bytes(),
+        );
+    }
+
+    /// The digests a held file is named by.
+    fn digests_of(path: &Path) -> BTreeSet<String> {
+        ryeos_engine::trust::held_content_digests(
+            &std::fs::read_to_string(path).unwrap(),
+            &ryeos_engine::contracts::SignatureEnvelope {
+                prefix: "#".into(),
+                suffix: None,
+                after_shebang: false,
+            },
+        )
+    }
+
+    fn whole_digest(path: &Path) -> String {
+        lillux::cas::sha256_hex(&std::fs::read(path).unwrap())
+    }
+
+    /// Pin `publisher` as an active publisher under request `request`.
+    fn pin_publisher_key(root: &Path, l: &StateLock, node: &SigningKey, publisher: &SigningKey) {
+        apply_change(
+            root,
+            l,
+            &actor(node, "pin-publisher"),
+            &Change::Pin {
+                key: publisher.verifying_key(),
+                label: "publisher".into(),
+                role: SignerRole::Publisher,
+                scope: SignerScope::publisher_default(),
+            },
+        )
+        .unwrap();
+    }
+
+    fn holdings_of(root: &Path, fingerprint: &str) -> BTreeSet<String> {
+        ryeos_engine::trust::load_retired_holdings(
+            root,
+            &load_node_verifying_key(root).unwrap(),
+            fingerprint,
+        )
+        .unwrap()
+        .digests
+    }
+
+    #[test]
+    fn holdings_record_lists_every_item_the_retired_key_signed() {
+        let (root, node) = node_setup();
+        let l = lock(root.path());
+        let publisher = SigningKey::from_bytes(&[31; 32]);
+        let fp = ryeos_engine::trust::compute_fingerprint(&publisher.verifying_key());
+        pin_publisher_key(root.path(), &l, &node, &publisher);
+        let bundle = bundle_tree(root.path(), "held", &publisher);
+        register(root.path(), &node, "held", &bundle);
+
+        apply_change(
+            root.path(),
+            &l,
+            &actor(&node, "retire"),
+            &Change::Retire {
+                fingerprint: fp.clone(),
+            },
+        )
+        .unwrap();
+
+        let record = ryeos_engine::trust::holdings_dir(root.path()).join(format!("{fp}.yaml"));
+        assert_eq!(
+            lillux::permission_mode_for_test(&record).unwrap() & 0o777,
+            0o600
+        );
+        let held = holdings_of(root.path(), &fp);
+        let ai = bundle.join(ryeos_engine::AI_DIR);
+        let mut expected = BTreeSet::new();
+        for signed in [
+            "manifest.yaml",
+            "node/engine/kinds/held/held.kind-schema.yaml",
+            "items/one.yaml",
+            "node/commands/run.yaml",
+        ] {
+            let digests = digests_of(&ai.join(signed));
+            assert!(digests.contains(&whole_digest(&ai.join(signed))));
+            assert!(digests.is_subset(&held), "{signed} is not held");
+            expected.extend(digests);
+        }
+        assert_eq!(held, expected, "exactly the key-signed files are held");
+        let other = ai.join("items/other.yaml");
+        assert!(digests_of(&other).is_disjoint(&held));
+
+        let store = TrustStore::load_node_registry(root.path()).unwrap();
+        assert!(store.is_retired(&fp));
+        assert!(store.retired_holds(&fp, &whole_digest(&ai.join("items/one.yaml"))));
+        assert!(!store.retired_holds(&fp, &whole_digest(&other)));
+    }
+
+    #[test]
+    fn a_key_signed_file_outside_any_registered_bundle_is_not_in_holdings() {
+        let (root, node) = node_setup();
+        let l = lock(root.path());
+        let publisher = SigningKey::from_bytes(&[32; 32]);
+        let fp = ryeos_engine::trust::compute_fingerprint(&publisher.verifying_key());
+        pin_publisher_key(root.path(), &l, &node, &publisher);
+        let registered = bundle_tree(root.path(), "registered", &publisher);
+        register(root.path(), &node, "registered", &registered);
+        // A tree beside it with the same key's signatures, never registered,
+        // and a key-signed file in the registered bundle's root outside `.ryeos`.
+        let stray = bundle_tree(root.path(), "stray", &publisher);
+        let loose = registered.join("loose.yaml");
+        write_fixture(
+            &loose,
+            lillux::signature::sign_content("loose: true\n", &publisher, "#", None).as_bytes(),
+        );
+
+        apply_change(
+            root.path(),
+            &l,
+            &actor(&node, "retire"),
+            &Change::Retire {
+                fingerprint: fp.clone(),
+            },
+        )
+        .unwrap();
+
+        let held = holdings_of(root.path(), &fp);
+        assert!(digests_of(&registered.join(".ryeos/items/one.yaml")).is_subset(&held));
+        for outside in [
+            stray.join(".ryeos/manifest.yaml"),
+            stray.join(".ryeos/items/one.yaml"),
+            loose,
+        ] {
+            assert!(
+                !held.contains(&whole_digest(&outside)),
+                "{} is held",
+                outside.display()
+            );
+        }
+    }
+
+    #[test]
+    fn succession_that_retires_the_old_key_writes_its_holdings() {
+        let (root, node) = node_setup();
+        let l = lock(root.path());
+        let old = SigningKey::from_bytes(&[33; 32]);
+        let new = SigningKey::from_bytes(&[34; 32]);
+        let old_fp = ryeos_engine::trust::compute_fingerprint(&old.verifying_key());
+        pin_publisher_key(root.path(), &l, &node, &old);
+        let bundle = bundle_tree(root.path(), "held", &old);
+        register(root.path(), &node, "held", &bundle);
+        let statement =
+            SuccessionStatement::new(&old_fp, &new.verifying_key(), "2026-12-01T00:00:00Z")
+                .render_signed(&old)
+                .unwrap();
+
+        apply_change(
+            root.path(),
+            &l,
+            &actor(&node, "succeed"),
+            &Change::Succeed {
+                old_fingerprint: old_fp.clone(),
+                statement,
+            },
+        )
+        .unwrap();
+
+        let store = TrustStore::load_node_registry(root.path()).unwrap();
+        assert!(store.is_retired(&old_fp));
+        let item = bundle.join(".ryeos/items/one.yaml");
+        assert!(digests_of(&item).is_subset(&holdings_of(root.path(), &old_fp)));
+        assert!(store.retired_holds(&old_fp, &whole_digest(&item)));
+        let new_fp = ryeos_engine::trust::compute_fingerprint(&new.verifying_key());
+        assert!(
+            !ryeos_engine::trust::holdings_dir(root.path())
+                .join(format!("{new_fp}.yaml"))
+                .exists(),
+            "only the retired key gets a holdings record"
+        );
+    }
+
+    #[test]
+    fn missing_holdings_record_holds_nothing() {
+        let (root, node) = node_setup();
+        let l = lock(root.path());
+        let publisher = SigningKey::from_bytes(&[35; 32]);
+        let fp = ryeos_engine::trust::compute_fingerprint(&publisher.verifying_key());
+        pin_publisher_key(root.path(), &l, &node, &publisher);
+        let bundle = bundle_tree(root.path(), "held", &publisher);
+        register(root.path(), &node, "held", &bundle);
+        apply_change(
+            root.path(),
+            &l,
+            &actor(&node, "retire"),
+            &Change::Retire {
+                fingerprint: fp.clone(),
+            },
+        )
+        .unwrap();
+        let item = whole_digest(&bundle.join(".ryeos/items/one.yaml"));
+        let record = ryeos_engine::trust::holdings_dir(root.path()).join(format!("{fp}.yaml"));
+        assert!(
+            TrustStore::load_node_registry(root.path())
+                .unwrap()
+                .retired_holds(&fp, &item)
+        );
+
+        // Edited after signing: refused, so the signer holds nothing.
+        let signed = std::fs::read_to_string(&record).unwrap();
+        std::fs::remove_file(&record).unwrap();
+        write_fixture_mode(&record, format!("{signed}# edited\n").as_bytes(), 0o600);
+        let store = TrustStore::load_node_registry(root.path()).unwrap();
+        assert!(store.is_retired(&fp));
+        assert!(!store.retired_holds(&fp, &item));
+
+        // Missing: the signer stays retired and holds nothing.
+        std::fs::remove_file(&record).unwrap();
+        let store = TrustStore::load_node_registry(root.path()).unwrap();
+        assert!(store.is_retired(&fp));
+        assert!(!store.retired_holds(&fp, &item));
+        assert_eq!(
+            store
+                .refuse_retired_unheld(&fp, &item, "items/one.yaml")
+                .unwrap_err()
+                .code(),
+            "trust_signer_retired_unheld"
+        );
     }
 
     #[test]

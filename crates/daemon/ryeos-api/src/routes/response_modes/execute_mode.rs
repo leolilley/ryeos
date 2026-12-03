@@ -2305,6 +2305,7 @@ async fn admit_execution_with_publication(
             &state.secret_sources(),
             ryeos_app::vault::SecretRecipient {
                 principal: &caller_principal_id,
+                lineage: ryeos_app::vault::RecipientLineage::ServiceCall,
             },
             &accepted_preflight
                 .requested_subject
@@ -2321,6 +2322,22 @@ async fn admit_execution_with_publication(
                         "error_code": refusal.code(),
                         "name": refusal.name,
                         "principal": refusal.principal,
+                    }),
+                )
+                    .into());
+            }
+            if let ryeos_app::vault::VaultReadError::PrincipalVaultUnavailable {
+                principal,
+                names,
+            } = &err
+            {
+                return Ok((
+                    StatusCode::FORBIDDEN,
+                    json!({
+                        "error": err.to_string(),
+                        "error_code": ryeos_app::vault::PRINCIPAL_VAULT_UNAVAILABLE,
+                        "names": names,
+                        "principal": principal,
                     }),
                 )
                     .into());
@@ -3522,6 +3539,7 @@ mod tests {
             vault: &vault,
             provider_env: &environment,
             ceilings: &ryeos_app::vault::VaultCeilings::operator_only("fp:alice"),
+            node_recipients: &ryeos_app::vault::TestNodeSecretRecipients::Every,
         };
         let names = vec!["OPENAI_API_KEY".to_owned()];
         // A child acting for another principal under the inherited authority.
@@ -3529,6 +3547,7 @@ mod tests {
             &sources,
             ryeos_app::vault::SecretRecipient {
                 principal: "fp:child",
+                lineage: ryeos_app::vault::RecipientLineage::RootExecution,
             },
             &names,
             &authority,
@@ -3544,6 +3563,7 @@ mod tests {
             &sources,
             ryeos_app::vault::SecretRecipient {
                 principal: "fp:alice",
+                lineage: ryeos_app::vault::RecipientLineage::RootExecution,
             },
             &names,
             &authority,
@@ -3607,8 +3627,12 @@ mod tests {
                 vault: &vault,
                 provider_env: environment,
                 ceilings: &ryeos_app::vault::VaultCeilings::operator_only("fp:alice"),
+                node_recipients: &ryeos_app::vault::TestNodeSecretRecipients::Every,
             },
-            ryeos_app::vault::SecretRecipient { principal },
+            ryeos_app::vault::SecretRecipient {
+                principal,
+                lineage: ryeos_app::vault::RecipientLineage::RootExecution,
+            },
             &[name.to_owned()],
             authority,
         )
