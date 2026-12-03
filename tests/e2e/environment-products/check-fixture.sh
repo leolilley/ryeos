@@ -312,7 +312,9 @@ for route in profile["routes"]:
         )
 session_route = next(route for route in profile["routes"] if route["id"] == "session.run")
 literal = lambda value: {"op": "literal", "value": value}
-expected_turn = "fixture-selected-runtime-turn-v1"
+bridge_turn = {"op": "pointer", "pointer": "/bridge/turn_id", "max_string_bytes": 256}
+if session_route.get("turn_start") is not True:
+    raise SystemExit("fixture selected-runtime route no longer starts its turn")
 if session_route["observations"] != [
     {
         "when": [],
@@ -322,7 +324,7 @@ if session_route["observations"] != [
                 "kind": literal("state"),
                 "expected": literal("idle"),
                 "next": literal("turn_running"),
-                "turn_id": literal(expected_turn),
+                "turn_id": bridge_turn,
             },
         },
     },
@@ -334,7 +336,7 @@ if session_route["observations"] != [
                 "kind": literal("state"),
                 "expected": literal("turn_running"),
                 "next": literal("idle"),
-                "completed_turn_id": literal(expected_turn),
+                "completed_turn_id": bridge_turn,
             },
         },
     },

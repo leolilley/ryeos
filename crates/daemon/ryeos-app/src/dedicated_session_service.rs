@@ -804,6 +804,118 @@ fn hosted_turn_start_operation_id(
     }))
 }
 
+/// The root fact type that ends a turn its worker's boot left behind.
+pub const HOSTED_TURN_ABANDONED_EVENT: &str = "hosted_session.turn_abandoned";
+
+/// Stable reason of a turn ended because its worker's boot ended mid-turn.
+pub const WORKER_RESTARTED_MID_TURN: &str = "worker_restarted_mid_turn";
+
+/// Stable reason of a turn ended because its session was terminated while
+/// the turn ran.
+pub const SESSION_TERMINATED_MID_TURN: &str = "session_terminated_mid_turn";
+
+/// Whether the session is unattached and recovering: its worker's boot ended.
+fn worker_boot_ended(session: &DedicatedSessionRecord) -> bool {
+    session.state == "recovering"
+        && session.worker_instance_id.is_none()
+        && session.worker_boot_epoch.is_none()
+}
+
+/// The typed end of the turn an unattached recovering session still names
+/// after its worker's boot ended, as its root-fact operation id and payload.
+/// The structured-session bridge keeps no state across boots, so a new boot
+/// never resumes that turn and never mints a second id for it: the turn ends
+/// here, once, under the id it already has. `None` when no turn is held or the
+/// session is still attached to a boot.
+fn worker_restart_turn_end(session: &DedicatedSessionRecord) -> Result<Option<(String, Value)>> {
+    if !worker_boot_ended(session) {
+        return Ok(None);
+    }
+    held_turn_end(session, WORKER_RESTARTED_MID_TURN)
+}
+
+/// The typed end of the turn a session still names when it is terminated:
+/// the boot-ended end when its worker's boot already ended, otherwise one with
+/// `session_terminated_mid_turn`. Both share one operation id per turn, so a
+/// turn ends once whichever path reaches it first.
+fn termination_turn_end(session: &DedicatedSessionRecord) -> Result<Option<(String, Value)>> {
+    if worker_boot_ended(session) {
+        return worker_restart_turn_end(session);
+    }
+    held_turn_end(session, SESSION_TERMINATED_MID_TURN)
+}
+
+/// The root-fact operation id and payload ending the turn a session holds,
+/// with a stable reason; `None` when it holds none.
+fn held_turn_end(
+    session: &DedicatedSessionRecord,
+    reason: &str,
+) -> Result<Option<(String, Value)>> {
+    let Some(turn_id) = session.current_turn_id.as_deref() else {
+        return Ok(None);
+    };
+    validate_hosted_turn_id("abandoned turn id", turn_id)?;
+    let operation_id = ryeos_state::objects::canonical_value_digest(&json!({
+        "schema":"ryeos.hosted_turn_abandoned.v1",
+        "chain_root_id":session.chain_root_id,
+        "placement_thread_id":session.placement_thread_id,
+        "turn_id":turn_id,
+    }))?;
+    let payload = json!({
+        "schema":1,
+        "origin":"daemon_worker_boot_ended",
+        "chain_root_id":session.chain_root_id,
+        "placement_thread_id":session.placement_thread_id,
+        "turn_id":turn_id,
+        "reason":reason,
+    });
+    Ok(Some((operation_id, payload)))
+}
+
+/// End, typed and once, the turn a session still names before it is
+/// terminated, so termination never clears a held turn silently. A root that
+/// is no longer running keeps no timeline to record on; its own terminal
+/// record closes everything under it, this turn included.
+pub fn end_turn_before_termination(state: &AppState, placement_thread_id: &str) -> Result<()> {
+    let session = current_session(state, placement_thread_id)?;
+    let Some((operation_id, payload)) = termination_turn_end(&session)? else {
+        return Ok(());
+    };
+    let root = state
+        .state_store
+        .get_thread(&session.placement_thread_id)?
+        .ok_or_else(|| anyhow!("hosted execution root thread disappeared"))?;
+    if root.status != "running" {
+        return Ok(());
+    }
+    crate::authoritative_root_fact::append_once(
+        state,
+        &session.placement_thread_id,
+        HOSTED_TURN_ABANDONED_EVENT,
+        &operation_id,
+        payload,
+    )
+}
+
+/// End, typed and once, the turn a recovering session still names after its
+/// worker's boot ended. Called before a new boot is prepared and before an
+/// unattached session is terminalized; both then clear the turn.
+pub fn end_turn_left_by_ended_worker_boot(
+    state: &AppState,
+    session: &DedicatedSessionRecord,
+) -> Result<()> {
+    if let Some((operation_id, payload)) = worker_restart_turn_end(session)? {
+        crate::authoritative_root_fact::append_once(
+            state,
+            &session.placement_thread_id,
+            HOSTED_TURN_ABANDONED_EVENT,
+            &operation_id,
+            payload,
+        )?;
+    }
+    Ok(())
+}
+
 fn hosted_turn_completion_operation_id(
     session: &DedicatedSessionRecord,
     worker_boot_epoch: u64,
@@ -6195,10 +6307,13 @@ fn first_contact_past_fence(
     commands: impl IntoIterator<Item = (u64, &'static str)>,
 ) -> Option<(u64, &'static str)> {
     commands.into_iter().find(|(sequence, contact)| {
+        // The classes proved not to have contacted are listed; every other
+        // class, including one added later, counts as contact, so the check
+        // fails closed.
         *sequence > fence_sequence
-            && matches!(
+            && !matches!(
                 *contact,
-                "contacted_settled" | "contacted_failed" | "outcome_unknown"
+                "verified_uncontacted" | "reserved_uncontacted" | "budget_exhausted_uncontacted"
             )
     })
 }
@@ -6916,6 +7031,7 @@ pub async fn terminate_session_with_bounded_outcome(
         if reason == "completed" {
             bail!("an unattached session cannot be declared completed");
         }
+        end_turn_before_termination(state, placement_thread_id)?;
         let profile = state
             .state_store
             .credential_profile(&session.credential_profile_id)?
@@ -7087,6 +7203,7 @@ pub async fn terminate_session_with_bounded_outcome(
     }
     let after_settle = current_session(state, placement_thread_id)?;
     if after_settle.state == "recovering" {
+        end_turn_before_termination(state, placement_thread_id)?;
         state.state_store.terminalize_dedicated_session(
             placement_thread_id,
             worker_instance_id,
@@ -7639,6 +7756,7 @@ pub fn settle_session_without_worker(
                     && worker.cleanup_state == "reaped"
                     && session.state == "recovering" =>
             {
+                end_turn_before_termination(state, placement_thread_id)?;
                 state.state_store.terminalize_dedicated_session(
                     placement_thread_id,
                     worker_id,
@@ -7650,6 +7768,7 @@ pub fn settle_session_without_worker(
             Some(_) => return Ok(SessionLocalSettle::Skipped("worker_not_proved_gone")),
         },
         (None, None) => {
+            end_turn_before_termination(state, placement_thread_id)?;
             state
                 .state_store
                 .terminalize_unattached_dedicated_session(placement_thread_id, reason)?;
@@ -7689,6 +7808,7 @@ fn retire_worker_of_finalized_root(
         "reaped",
         reason,
     )?;
+    end_turn_before_termination(state, &session.placement_thread_id)?;
     state.state_store.terminalize_dedicated_session(
         &session.placement_thread_id,
         &worker.worker_instance_id,
@@ -7775,6 +7895,7 @@ pub fn abort_session_for_root_stop(state: &AppState, placement_thread_id: &str) 
                 "reaped",
                 "root_owner_dropped",
             )?;
+            end_turn_before_termination(state, &session.placement_thread_id)?;
             state.state_store.terminalize_dedicated_session(
                 &session.placement_thread_id,
                 worker_instance_id,
@@ -7784,6 +7905,7 @@ pub fn abort_session_for_root_stop(state: &AppState, placement_thread_id: &str) 
             finish_terminal_credential_cleanup(state, &session)?;
         }
         (None, None) if matches!(session.state.as_str(), "recovering" | "outcome_unknown") => {
+            end_turn_before_termination(state, &session.placement_thread_id)?;
             state.state_store.terminalize_unattached_dedicated_session(
                 &session.placement_thread_id,
                 "cancelled",
@@ -8369,6 +8491,11 @@ mod tests {
         ] {
             assert_eq!(first_contact_past_fence(2, [(3, uncontacted)]), None);
         }
+        // A class this rule has never heard of counts as contact.
+        assert_eq!(
+            first_contact_past_fence(2, [(3, "a_future_contact_class")]),
+            Some((3, "a_future_contact_class"))
+        );
         assert_eq!(first_contact_past_fence(2, []), None);
     }
 
@@ -9443,5 +9570,75 @@ mod tests {
         )
         .unwrap_err();
         assert!(error.to_string().contains("contradictory batch identity"));
+    }
+
+    #[test]
+    fn a_new_worker_boot_ends_the_running_turn_typed_and_never_remints() {
+        let held = "turn-0123456789abcdef0123456789abcdef";
+        let mut session = session_fixture();
+        session.state = "recovering".to_owned();
+        session.worker_instance_id = None;
+        session.worker_boot_epoch = None;
+        session.current_turn_id = Some(held.to_owned());
+        let (operation_id, payload) = worker_restart_turn_end(&session)
+            .unwrap()
+            .expect("the turn the ended boot left is ended");
+        assert_eq!(payload["turn_id"], held);
+        assert_eq!(payload["reason"], WORKER_RESTARTED_MID_TURN);
+        assert_eq!(payload["placement_thread_id"], "T-placement");
+        // The end is derived from the held id alone, so a retry names the same
+        // operation: the turn ends once, under the id it has, never a new one.
+        assert_eq!(
+            worker_restart_turn_end(&session).unwrap(),
+            Some((operation_id.clone(), payload))
+        );
+        let mut other = session.clone();
+        other.current_turn_id = Some("turn-another".to_owned());
+        assert_ne!(
+            worker_restart_turn_end(&other).unwrap().unwrap().0,
+            operation_id
+        );
+        // Nothing to end without a held turn, or while a boot is attached.
+        let mut no_turn = session.clone();
+        no_turn.current_turn_id = None;
+        assert!(worker_restart_turn_end(&no_turn).unwrap().is_none());
+        let mut attached = session.clone();
+        attached.worker_instance_id = Some("worker-next".to_owned());
+        attached.worker_boot_epoch = Some(4);
+        assert!(worker_restart_turn_end(&attached).unwrap().is_none());
+        // A turn id that is not canonical is refused, not ended.
+        let mut malformed = session;
+        malformed.current_turn_id = Some(String::new());
+        assert!(worker_restart_turn_end(&malformed).is_err());
+    }
+
+    #[test]
+    fn a_terminated_session_ends_its_running_turn_typed() {
+        let held = "turn-0123456789abcdef0123456789abcdef";
+        // Terminated while its worker is still attached: the turn ends typed
+        // with `session_terminated_mid_turn`.
+        let mut attached = session_fixture();
+        attached.state = "recovering".to_owned();
+        attached.current_turn_id = Some(held.to_owned());
+        let (operation_id, payload) = termination_turn_end(&attached)
+            .unwrap()
+            .expect("termination ends the held turn");
+        assert_eq!(payload["turn_id"], held);
+        assert_eq!(payload["reason"], SESSION_TERMINATED_MID_TURN);
+        // Terminated after its worker's boot ended: the same end the new-boot
+        // path writes, under the same operation, so the turn ends only once
+        // whichever path reaches it first.
+        let mut unattached = attached.clone();
+        unattached.worker_instance_id = None;
+        unattached.worker_boot_epoch = None;
+        let boot_end = worker_restart_turn_end(&unattached).unwrap();
+        assert_eq!(termination_turn_end(&unattached).unwrap(), boot_end);
+        let (boot_operation_id, boot_payload) = boot_end.unwrap();
+        assert_eq!(boot_payload["reason"], WORKER_RESTARTED_MID_TURN);
+        assert_eq!(boot_operation_id, operation_id);
+        // Nothing to end when no turn is held.
+        let mut idle = attached;
+        idle.current_turn_id = None;
+        assert!(termination_turn_end(&idle).unwrap().is_none());
     }
 }
