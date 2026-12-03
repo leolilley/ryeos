@@ -2503,7 +2503,8 @@ pub fn load_substrate_identity_for_policy_reset(app_root: &Path) -> Result<Subst
             bail!(
                 "the substrate identity could not be verified because the policy generation \
                  does not load ({generation:#}). The node recorded, unverified: image digest \
-                 `{}`, protocol {}, profile {}, host class {}. If that is the image this node \
+                 `{}`, protocol {}, profile {}, host class {}. Compare it with the digest of \
+                 the release image you are installing; if they are the same image this node \
                  was initialized under, re-run with `--substrate-image-digest {}`",
                 recorded.image_digest,
                 recorded.protocol,
@@ -4740,6 +4741,10 @@ mod tests {
         let refusal = load_substrate_identity_for_policy_reset(&state)
             .expect_err("an unverified recorded identity is never used unseen");
         let text = format!("{refusal:#}");
+        assert!(
+            text.contains("unverified") && text.contains("release image"),
+            "the refusal labels the record unverified and names what to compare it with: {text}"
+        );
         assert!(
             text.contains(&expected),
             "the refusal names the recorded digest"

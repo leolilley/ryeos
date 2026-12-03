@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-03T02:11:42Z:64f95be8520f331036d35e35eb0b1dc72a1e3dc73ec8be7452d73dafb306d611:mGJwKFXx2hhjIFUMEpkz8qf/HRTNQz9QBDBCNCCNEyi7VmD8HlUI13pO7xuFQPFwh3Dm5KAgDR3a3HQalBQBDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-03T06:09:51Z:6bce1ae553a04e137c3da11b8115a7604dddb0085e36898254707a6dfb0fdcdd:tJzhlor44lK/xFu/szb12pn3AKi5csY2ZygDaiD/pYXckW9neaHsUB+r+u5hqi8L1EQH97H9x0+Y1sCUxWfZDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [reference, cli, verbs, aliases, lifecycle]
@@ -714,6 +714,12 @@ ryeos node reset policy-generation --node-profile <name> --host-class <class> --
 
 Each reset names one authority/schema epoch. None is a storage-reclamation
 shortcut, and none broadens into another reset scope implicitly.
+
+A `policy-generation` reset on a node whose policy generation no longer loads
+takes `--substrate-image-digest` from you. The refusal prints the identity the
+node recorded, labelled unverified, and `ryeos node doctor` shows it the same
+way: compare it with the digest of the release image you are installing, and
+pass that digest. The reset never reads the node's record as the digest.
 
 A bundle's node-owned state (see `ryeos/standard/bundle-state-home`) moves
 and is deleted only through three signed offline operations, local operator
