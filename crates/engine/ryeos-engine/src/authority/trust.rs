@@ -368,8 +368,10 @@ impl TrustStore {
         }
     }
 
-    /// The scoped signer list a runtime receives: the node root plus every
-    /// `active` or `retired` registry signer, sorted by fingerprint.
+    /// Every signer this store trusts as a scoped entry: the node root plus
+    /// every `active` or `retired` registry signer, sorted by fingerprint.
+    /// This is the full list, not what a runtime receives; launch builders
+    /// use [`TrustStore::runtime_signer_entries`].
     pub fn signer_entries(&self) -> Vec<TrustedSignerEntry> {
         let mut entries = Vec::with_capacity(self.signers.len());
         for signer in self.signers.values() {
@@ -713,7 +715,19 @@ impl TrustStore {
             .snapshot_for(self.endorsements.gate(), logical_project.identity()?)
     }
 
-    /// The scoped signer list a launch carries: this store's entries, with the
+    /// The scoped signer list a runtime receives: [`TrustStore::signer_entries`]
+    /// without any retired signer. An entry carries no status and no
+    /// holdings, so a runtime given a retired signer would trust it as active
+    /// and verify anything it signed; left out, its content is refused as
+    /// untrusted in the runtime, held or not. Every launch builder takes its
+    /// list from here, and the digest it seals is over this list.
+    pub fn runtime_signer_entries(&self) -> Vec<TrustedSignerEntry> {
+        let mut entries = self.signer_entries();
+        entries.retain(|entry| !self.is_retired(&entry.fingerprint));
+        entries
+    }
+
+    /// The scoped signer list a launch carries: this store's runtime entries, with the
     /// endorsements `frozen` holds for `logical_project` attached to each
     /// authoring-role signer. Config loaders and runtimes built from the list
     /// judge those signers' items by the endorsements, and the list's digest
@@ -724,7 +738,7 @@ impl TrustStore {
         frozen: &TrustStore,
         logical_project: &LogicalProject,
     ) -> Vec<TrustedSignerEntry> {
-        let mut entries = self.signer_entries();
+        let mut entries = self.runtime_signer_entries();
         // Scoped entries are judged here, against the identity the launch
         // sealed, so a runtime that never sees that identity judges the same:
         // a scope naming this launch's project is unscoped for the launch, and
@@ -1112,6 +1126,8 @@ impl TrustStore {
             append_fingerprint_field(&mut bytes, signer.label.as_deref().unwrap_or("").as_bytes());
         }
         append_fingerprint_field(&mut bytes, self.digest().as_bytes());
+        // The full signer list, retired signers included: this identifies the
+        // store, not what a runtime receives.
         append_fingerprint_field(
             &mut bytes,
             trusted_signers_digest(&self.signer_entries()).as_bytes(),
@@ -2626,6 +2642,61 @@ mod tests {
             err,
             EngineError::Trust(TrustError::SignerRevoked { .. })
         ));
+    }
+
+    #[test]
+    fn a_retired_signer_is_left_out_of_the_launch_signer_list() {
+        let (_, vk, fp) = gen_key();
+        let (_, node_vk, _) = gen_key2();
+        let retired_key = SigningKey::from_bytes(&[91; 32]).verifying_key();
+        let retired_fp = compute_fingerprint(&retired_key);
+        let without =
+            TrustStore::from_registry(node_vk, vec![publisher_record(&vk, SignerStatus::Active)])
+                .unwrap();
+        let with = TrustStore::from_registry(
+            node_vk,
+            vec![
+                publisher_record(&vk, SignerStatus::Active),
+                publisher_record(&retired_key, SignerStatus::Retired),
+            ],
+        )
+        .unwrap();
+        assert!(with.is_trusted(&retired_fp) && with.is_retired(&retired_fp));
+
+        // The full list keeps it; neither launch builder sends it.
+        assert!(
+            with.signer_entries()
+                .iter()
+                .any(|entry| entry.fingerprint == retired_fp)
+        );
+        let project = stated_project("p");
+        let launch = with.launch_signer_entries(&with, project);
+        let release = crate::launch::launch_envelope_types::trusted_signer_entries(&with);
+        for entries in [&launch, &release] {
+            assert!(entries.iter().all(|entry| entry.fingerprint != retired_fp));
+            assert!(entries.iter().any(|entry| entry.fingerprint == fp));
+            // A runtime built from the list does not trust the retired key.
+            let runtime = TrustStore::from_signer_entries(entries).unwrap();
+            assert!(!runtime.is_trusted(&retired_fp));
+            assert!(runtime.is_trusted(&fp));
+        }
+        // The retired signer changes nothing else: each list, and the digest
+        // sealed over it, is exactly that of the same store without it, which
+        // is today's list for a store with no retired signer.
+        let launch_without = without.launch_signer_entries(&without, project);
+        let release_without =
+            crate::launch::launch_envelope_types::trusted_signer_entries(&without);
+        assert_eq!(launch, launch_without);
+        assert_eq!(release, release_without);
+        assert_eq!(release_without, without.signer_entries());
+        assert_eq!(
+            trusted_signers_digest(&launch),
+            trusted_signers_digest(&launch_without)
+        );
+        assert_eq!(
+            trusted_signers_digest(&release),
+            trusted_signers_digest(&release_without)
+        );
     }
 
     #[test]

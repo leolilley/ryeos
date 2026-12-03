@@ -1981,6 +1981,71 @@ mod tests {
     }
 
     #[test]
+    fn a_launched_runtime_refuses_a_retired_publishers_item() {
+        use ryeos_engine::trust::{SignerRecord, SignerRole, SignerStatus, TrustStore};
+        let tmp = tempfile::tempdir().unwrap();
+        let node = SigningKey::from_bytes(&[1u8; 32]);
+        let retired = SigningKey::from_bytes(&[5u8; 32]);
+        let active = SigningKey::from_bytes(&[6u8; 32]);
+        let record = |key: &SigningKey, label: &str, status: SignerStatus| {
+            let mut record = SignerRecord::new(
+                &key.verifying_key(),
+                label,
+                SignerRole::Publisher,
+                SignerScope::everywhere(),
+                status,
+            );
+            record.event = "e".repeat(64);
+            record
+        };
+        let trust = TrustStore::from_registry(
+            node.verifying_key(),
+            vec![
+                record(&retired, "retired publisher", SignerStatus::Retired),
+                record(&active, "active publisher", SignerStatus::Active),
+            ],
+        )
+        .unwrap();
+        // The list every project launch carries.
+        let entries =
+            trust.launch_signer_entries(&trust, &ryeos_engine::contracts::LogicalProject::Absent);
+
+        let bundle = tmp.path().join("bundle");
+        let body = "base_url: https://example.com/v1\n";
+        create_file(
+            &bundle,
+            ".ryeos/config/ryeos-runtime/retired.yaml",
+            &sign_yaml(body, &retired),
+        );
+        create_file(
+            &bundle,
+            ".ryeos/config/ryeos-runtime/active.yaml",
+            &sign_yaml(body, &active),
+        );
+        let loader =
+            VerifiedLoader::new(tmp.path().join("project"), vec![bundle], &entries).unwrap();
+
+        let refused = loader
+            .load_config_strict_signed::<serde_yaml::Value>("ryeos-runtime/retired")
+            .expect_err("a retired publisher's item is not trusted in a launched runtime");
+        let msg = format!("{refused:#}");
+        assert!(msg.contains("not trusted"), "{msg}");
+        assert!(
+            msg.contains(&lillux::signature::compute_fingerprint(
+                &retired.verifying_key()
+            )),
+            "{msg}"
+        );
+        assert!(
+            loader
+                .load_config_strict_signed::<serde_yaml::Value>("ryeos-runtime/active")
+                .unwrap()
+                .is_some(),
+            "the active publisher's item loads"
+        );
+    }
+
+    #[test]
     fn strict_load_accepts_envelope_trusted_signed_config() {
         let tmp = tempfile::tempdir().unwrap();
         let system = tmp.path().join("system");
