@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T09:22:30Z:976961a3df90397a7b83ba0dbd95fd82aca268ef0f8b2424f688edcbdc3913b1:l1dW9+mjazAfYd0ZJcw+2vSQzCWszDHKZmsdbKXMCRcZIZ4H2oPpxZn3VYiChZzQBdMLRiRoQqiimM9JerA6DA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T05:06:25Z:065fa4bc4ba24f9ee054d8e92d3602ab3e2b0ebe041e9b04c4faa500ddb4361e:oldSH93Cg/JJp65XmBfgfbHu7PVWgStxlvaH2gnzKq0rPF61EHdWYbGiO/jAmfEz90iLVJKp3VDTWDuLIq/qDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/standard
 tags: [item-authoring, runtime-authority, manifest, capabilities, author_item]
@@ -404,6 +404,11 @@ runtime_authority:
     - kind: knowledge
       namespace: runtime-authored/*
 ```
+
+A kind entry may also name the kind contract it was written for,
+`tool@^1.7`; a node whose `tool` kind schema is outside that refuses the bundle
+with `kind_version_unsatisfiable` (see the kind system doc's "`version` is a
+contract").
 
 An executing directive or graph then calls the tool as an action with
 `{item_ref, content, mode, format_ext}`, and the daemon writes the signed item.

@@ -8836,10 +8836,25 @@ mod imp {
 
         #[test]
         fn sealed_mount_descriptors_do_not_scale_with_mount_count() {
+            sealed_mount_descriptors_case(0);
+        }
+
+        /// The process the test forks from holds descriptors of its own (the
+        /// other tests run in threads beside this one): the child must not be
+        /// charged for them.
+        #[test]
+        fn sealed_mount_descriptors_ignore_descriptors_the_process_already_holds() {
+            sealed_mount_descriptors_case(200);
+        }
+
+        fn sealed_mount_descriptors_case(inherited: usize) {
             // At two descriptors per mount (retained pin plus inherited
             // source) this many mounts cannot fit under the limit below.
             const MOUNTS: usize = 100;
             const LIMIT: libc::rlim_t = 190;
+            let held = (0..inherited)
+                .map(|_| std::fs::File::open("/dev/null").unwrap())
+                .collect::<Vec<_>>();
             // Namespace creation needs a single-threaded process and the
             // limit must not leak into the harness, so the work runs in a
             // forked child that reports through its exit status.
@@ -8852,9 +8867,17 @@ mod imp {
                     libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0,
                     "forked preparation child failed: status {status}"
                 );
+                drop(held);
                 return;
             }
             let outcome = std::panic::catch_unwind(|| {
+                // Every descriptor the parallel tests of this process held at the
+                // fork came along. The limit below counts them, so they would
+                // decide whether preparation fits; the child needs none of them.
+                assert_eq!(
+                    unsafe { libc::syscall(libc::SYS_close_range, 3_u32, u32::MAX, 0_u32) },
+                    0
+                );
                 let sources = ["/bin", "/usr", "/lib", "/lib64"]
                     .into_iter()
                     .filter(|path| Path::new(path).exists())
@@ -8922,6 +8945,16 @@ mod imp {
                 let observed = observed.expect("mount preparation receipt");
                 assert!(observed.matches_commitments(&expected), "{cleanup:?}");
             });
+            if let Err(payload) = &outcome {
+                // The panic text dies with this child, so write it out raw.
+                let text = payload
+                    .downcast_ref::<String>()
+                    .map(String::as_str)
+                    .or_else(|| payload.downcast_ref::<&str>().copied())
+                    .unwrap_or("non-string panic");
+                let message = format!("sealed-mount preparation child panicked: {text}\n");
+                unsafe { libc::write(2, message.as_ptr().cast(), message.len()) };
+            }
             unsafe { libc::_exit(i32::from(outcome.is_err())) };
         }
 

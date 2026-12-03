@@ -102,7 +102,8 @@ pub use cas::{
 pub use guest_account::{GuestRuntimeAccount, effective_uid};
 pub use host_service::{
     HostServiceAssociation, HostServiceController, HostServiceInstallation, HostServiceLaunch,
-    discover_host_service, exec_install_transaction, list_host_services, provision_host_service,
+    HostServiceLogDirectoryRefused, LogRootAdmission, discover_host_service,
+    exec_install_transaction, host_log_root_admission, list_host_services, provision_host_service,
     retire_host_service, run_as_administrator, validate_install_transaction,
 };
 pub use json::deserialize_json_str_stack_safe;
@@ -118,9 +119,9 @@ pub use process_control::{
     ControllerAccount, OciHookState, OciLifecycleGeneration, OciLifecycleIntent,
     OciPreparationPhase, OciPreparationProgress, ProcessHostLifetime, ProcessScope,
     ProcessScopeAllocation, ProcessScopeCapability, ProcessScopeConfiguration,
-    ProcessScopeLaunchError, ProcessScopeProvider, ProcessScopeRecovery,
+    ProcessScopeLaunchError, ProcessScopeProvider, ProcessScopeQualification, ProcessScopeRecovery,
     ProcessScopeResourceLimits, QuiescedProcessScope, ResourceLimitedProcessScope,
-    require_administrator,
+    ScopeLimitsQualification, require_administrator,
 };
 pub use process_control::{
     ExactProcessIdentity, ExactProcessRoot, GroupBasis, GroupPresence, ProcessEndError,

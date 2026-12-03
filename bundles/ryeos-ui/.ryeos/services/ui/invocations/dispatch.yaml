@@ -1,9 +1,11 @@
-# ryeos:signed:2026-11-25T12:26:26Z:1fd7edbafba91556b4cadae9be008ce9ecd5dec23d4c6db94d9e0a6d215defc6:Qv3p5zMYn4oAoi9/m2Njj+zgzAjSYQQLZfSIFualKhu5l67jIeDN/0H91KXzqyPHx278hz1NG9XKiaLz8L1IBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:13Z:e2938091a1be490d49180bc929af5224b2c766496700a7c96dda2e5934b2e2e1:rC6icB4UVKSf9tLd1K74S4G7Lzjov/A3AhtcRa+dq4MsJHliaxpZTuetwhxiRh3by4UArcBlPVQOH1CS9ABcBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: invocations/dispatch
 version: "1.0.0"
 description: Resolve a session-bound signed UI coordinate and dispatch its compiled target.
 endpoint: ui.invocations.dispatch
+class: owner_filtered
+issues_authority: false
 availability: daemon_only
 required_caps: []
 record_thread: false

@@ -2744,6 +2744,7 @@ mod tests {
                         supports_continuation: true,
                         supports_operator_followup: false,
                         retirement_fence: false,
+                        listing: Default::default(),
                     },
                 )
                 .with_test_profile(
@@ -2754,6 +2755,7 @@ mod tests {
                         supports_continuation: true,
                         supports_operator_followup: true,
                         retirement_fence: false,
+                        listing: Default::default(),
                     },
                 ),
         );
@@ -3460,6 +3462,7 @@ mod tests {
             "threads.list",
             "threads.children",
             "threads.chain",
+            "threads.run_chains",
             // V5.2 cleanup: all runtime-internal bare methods removed
             "threads.create",
             "threads.mark_running",

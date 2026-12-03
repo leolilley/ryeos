@@ -42,6 +42,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context as _;
+use ryeos_bundle::update::{
+    LaneCoordinate, UpdateVerdict, judge_update, refuse_stranding_dependents,
+};
 use ryeos_engine::trust::{
     IndexEntry, IndexLane, MAX_INDEX_BYTES, MAX_PUBLICATION_MANIFEST_BYTES, NODE_DOMAIN,
     PublicationManifest, PublicationRefusal, ServedIndex, ServedPublication, TrustStore,
@@ -51,6 +54,7 @@ use ryeos_executor::executor::ServiceAvailability;
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 
+use super::lane_update::{self, Held};
 use super::remote_bundle_install::{
     BlobMismatch, BlobSource, BundleExportEntry, BundleExportResponse, StageOrigin,
     precheck_install, stage_entries, validate_export_response,
@@ -145,6 +149,19 @@ pub enum PullRefusal {
          again"
     )]
     PublisherUnpinned { fingerprint: String },
+    #[error(
+        "publication_publisher_revoked: the bundle is signed by publisher fp:{fingerprint}, \
+         which this node revoked. A revoked key verifies nothing, so nothing it signed is \
+         pulled. Nothing was staged"
+    )]
+    PublisherRevoked { fingerprint: String },
+    /// A signer in the publication has no standing for what it signed. The
+    /// code is the standing refusal's own; `what` names the signed statement.
+    #[error("{refusal} (signed {what}). Nothing was staged")]
+    SignerStanding {
+        refusal: ryeos_engine::trust::SignerStandingRefusal,
+        what: String,
+    },
 }
 
 impl PullRefusal {
@@ -166,6 +183,8 @@ impl PullRefusal {
             Self::FormatUnsupported { .. } => "publication_format_unsupported",
             Self::BlobMismatch(_) => "publication_blob_mismatch",
             Self::PublisherUnpinned { .. } => "publication_publisher_unpinned",
+            Self::PublisherRevoked { .. } => "publication_publisher_revoked",
+            Self::SignerStanding { refusal, .. } => refusal.code(),
         }
     }
 
@@ -177,7 +196,7 @@ impl PullRefusal {
         }
     }
 
-    fn into_handler_error(self) -> HandlerError {
+    pub(crate) fn into_handler_error(self) -> HandlerError {
         HandlerError::Structured {
             code: self.code().to_owned(),
             status: self.status(),
@@ -599,13 +618,15 @@ fn lane_error(error: LaneCheckError, refuse: fn(PullRefusal) -> HandlerError) ->
 /// not admit, undeclared or node-loaded kinds, stray files, executables. Then
 /// refuse a bundle whose required bundles are not installed at a satisfying
 /// version, or whose required or used kinds this node does not know. All of
-/// it before any other blob is fetched.
+/// it before any other blob is fetched. For an update, the manifest's own
+/// signer must also be one this node admits for bundle manifests.
 async fn check_lane_before_fetch(
     source: &PublicBlobSource,
     entries: &[BundleExportEntry],
     bundle_name: &str,
     grants: &ryeos_bundle::lane::LaneGrants,
     earlier: &[Earlier],
+    updating: bool,
     state: &AppState,
 ) -> Result<ryeos_bundle::manifest::BundleManifest, LaneCheckError> {
     const MANIFEST_PATH: &str = ".ryeos/manifest.yaml";
@@ -640,6 +661,10 @@ async fn check_lane_before_fetch(
             "the bundle manifest is not UTF-8".into(),
         ))
     })?;
+    if updating {
+        refuse_unadmitted_manifest_signer(text, &state.engine.node_trust_store)
+            .map_err(LaneCheckError::Pull)?;
+    }
     let manifest = ryeos_bundle::manifest::parse_manifest_text(
         text,
         std::path::Path::new(MANIFEST_PATH),
@@ -667,30 +692,13 @@ async fn check_lane_before_fetch(
         },
     )
     .map_err(LaneCheckError::Lane)?;
-    let (mut installed, registered) = installed_bundles(state).map_err(|error| {
+    let (installed, registered) = installed_bundles(state).map_err(|error| {
         LaneCheckError::Pull(PullRefusal::Malformed(format!(
             "read this node's installed bundles: {error:#}"
         )))
     })?;
-    // A bundle staged earlier in the same plan is applied before this one, so
-    // it counts as present at the version and with the kinds its manifest
-    // gave.
-    for staged in earlier {
-        installed.insert(
-            staged.name.clone(),
-            ryeos_bundle::requirements::Installed::Admitted {
-                version: staged.version.clone(),
-            },
-        );
-    }
-    ryeos_bundle::requirements::refuse_unmet_requirements(&manifest, &installed, &|kind| {
-        state.engine.kinds.contains(kind)
-            || earlier.iter().any(|staged| {
-                staged
-                    .provides_kinds
-                    .iter()
-                    .any(|provided| provided == kind)
-            })
+    refuse_unmet_for_pull(&manifest, installed, earlier, &|kind| {
+        node_kind(&state.engine.kinds, kind)
     })
     .map_err(LaneCheckError::Unmet)?;
     // A publication-lane bundle never takes a name a native bundle requires.
@@ -703,6 +711,84 @@ async fn check_lane_before_fetch(
     )
     .map_err(LaneCheckError::LaneRequirement)?;
     Ok(manifest)
+}
+
+/// The bundle's required bundles and kinds against what this node has. A
+/// bundle staged earlier in the same plan is applied before this one, so it
+/// counts as present at the version and with the kinds its manifest gave.
+/// `node_kind` answers for the node's own kind registry; a kind only a bundle
+/// staged earlier provides is present without a known version, so it meets a
+/// bare-name requirement and no versioned one. The pull of an update
+/// runs the same check as a first pull: the node's own copy of the bundle is
+/// among `installed` at its old version, and the target's requirements are met
+/// by the other bundles.
+fn refuse_unmet_for_pull(
+    manifest: &ryeos_bundle::manifest::BundleManifest,
+    mut installed: std::collections::BTreeMap<String, ryeos_bundle::requirements::Installed>,
+    earlier: &[Earlier],
+    node_kind: &dyn Fn(&str) -> ryeos_bundle::requirements::NodeKind,
+) -> Result<(), ryeos_bundle::requirements::UnmetRequirement> {
+    for staged in earlier {
+        installed.insert(
+            staged.name.clone(),
+            ryeos_bundle::requirements::Installed::Admitted {
+                version: staged.version.clone(),
+            },
+        );
+    }
+    ryeos_bundle::requirements::refuse_unmet_requirements(manifest, &installed, &|kind| {
+        match node_kind(kind) {
+            ryeos_bundle::requirements::NodeKind::Unknown
+                if earlier.iter().any(|staged| {
+                    staged
+                        .provides_kinds
+                        .iter()
+                        .any(|provided| provided == kind)
+                }) =>
+            {
+                ryeos_bundle::requirements::NodeKind::Known { version: None }
+            }
+            found => found,
+        }
+    })
+}
+
+/// The signer of the bundle manifest's signature line must be a key this node
+/// admits for bundle manifests, the predicate the manifest's verification uses.
+fn refuse_unadmitted_manifest_signer(
+    manifest_text: &str,
+    trust: &TrustStore,
+) -> Result<(), PullRefusal> {
+    let envelope = ryeos_engine::contracts::SignatureEnvelope {
+        prefix: "#".into(),
+        suffix: None,
+        after_shebang: false,
+    };
+    let header = ryeos_engine::item_resolution::parse_signature_header(manifest_text, &envelope)
+        .ok_or_else(|| {
+            PullRefusal::Malformed("the bundle manifest has no signature header".into())
+        })?;
+    if publisher_admitted(trust, &header.signer_fingerprint) {
+        Ok(())
+    } else {
+        Err(PullRefusal::PublisherUnpinned {
+            fingerprint: header.signer_fingerprint,
+        })
+    }
+}
+
+/// What this node's kind registry has for `kind`: unknown, or known with the
+/// version its kind schema declares.
+fn node_kind(
+    kinds: &ryeos_engine::kind_registry::KindRegistry,
+    kind: &str,
+) -> ryeos_bundle::requirements::NodeKind {
+    match kinds.get(kind) {
+        Some(schema) => ryeos_bundle::requirements::NodeKind::Known {
+            version: schema.version.clone(),
+        },
+        None => ryeos_bundle::requirements::NodeKind::Unknown,
+    }
 }
 
 /// What this node has under each registered bundle's name. A bundle the boot
@@ -771,6 +857,144 @@ fn installed_bundles(
         );
     }
     Ok((installed, registered))
+}
+
+/// What an update pull found against the installed bundle of the name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum PullUpdate {
+    /// Stage the target; the installed bundle is replaced at apply.
+    Replace { installed_version: String },
+    /// The target is the installed bundle's own publication record.
+    AlreadyCurrent { version: String },
+}
+
+/// Judge an update from what the node holds: the registration of the name,
+/// the update rules against its lane marker, and the requirements of every
+/// other installed bundle. Pure over its inputs, so every refusal is the
+/// same before any blob is fetched. A native or absent name is refused; the
+/// update rules' own refusals keep their codes.
+fn judge_update_held(
+    held: Held,
+    name: &str,
+    target: &LaneCoordinate,
+    dependents: &[(
+        String,
+        Vec<ryeos_engine::bundle_requirement::BundleRequirement>,
+    )],
+    update: Update,
+) -> HandlerResult<PullUpdate> {
+    let installed = match held {
+        Held::Absent => {
+            return Err(ryeos_app::handler_error::typed_refusal(
+                "bundle_not_installed",
+                409,
+                format!("`{name}` is not installed on this node, so there is nothing to update"),
+            ));
+        }
+        Held::Native => {
+            return Err(ryeos_app::handler_error::typed_refusal(
+                "bundle_name_held_by_native_lane",
+                409,
+                format!(
+                    "bundle '{name}' is installed on this node by a native install; \
+                     a publication pull never takes or replaces a natively installed name"
+                ),
+            ));
+        }
+        Held::Laned(marker) => marker,
+    };
+    let refused = |refusal: ryeos_bundle::update::UpdateRefusal| {
+        ryeos_app::handler_error::typed_refusal(refusal.code(), 409, refusal.to_string())
+    };
+    match judge_update(
+        name,
+        &lane_update::coordinate(&installed),
+        target,
+        update.allow_rollback,
+    ) {
+        Err(refusal) => Err(refused(refusal)),
+        Ok(UpdateVerdict::AlreadyCurrent) => Ok(PullUpdate::AlreadyCurrent {
+            version: installed.bundle_version,
+        }),
+        Ok(UpdateVerdict::Replace) => {
+            refuse_stranding_dependents(
+                name,
+                &target.version,
+                dependents
+                    .iter()
+                    .map(|(dependent, requires)| (dependent.as_str(), requires.as_slice())),
+            )
+            .map_err(refused)?;
+            Ok(PullUpdate::Replace {
+                installed_version: installed.bundle_version,
+            })
+        }
+    }
+}
+
+/// [`judge_update_held`] on this node's own registrations and installed
+/// manifests.
+fn judge_update_on_node(
+    state: &AppState,
+    name: &str,
+    target: &LaneCoordinate,
+    update: Update,
+) -> HandlerResult<PullUpdate> {
+    let trust = &state.engine.node_trust_store;
+    let app_root = &state.config.app_root;
+    refuse_core_name(name)?;
+    let held = lane_update::held_registration(app_root, trust, name).map_err(classify)?;
+    let dependents = lane_update::installed_dependents(app_root, trust, name).map_err(classify)?;
+    judge_update_held(held, name, target, &dependents, update)
+}
+
+/// Refuse an update whose version, read from the target's own manifest, would
+/// leave another installed bundle's requirement unmet.
+fn refuse_stranding_on_node(state: &AppState, name: &str, version: &str) -> HandlerResult<()> {
+    let dependents = lane_update::installed_dependents(
+        &state.config.app_root,
+        &state.engine.node_trust_store,
+        name,
+    )
+    .map_err(classify)?;
+    refuse_stranding_dependents(
+        name,
+        version,
+        dependents
+            .iter()
+            .map(|(dependent, requires)| (dependent.as_str(), requires.as_slice())),
+    )
+    .map_err(|refusal| {
+        ryeos_app::handler_error::typed_refusal(refusal.code(), 409, refusal.to_string())
+    })
+}
+
+/// The answer of an update whose target is the installed bundle's own record.
+fn already_current_answer(name: &str, version: &str, record_hash: &str) -> Value {
+    json!({
+        "bundle_name": name,
+        "status": "already_current",
+        "staged": false,
+        "version": version,
+        "record_hash": record_hash,
+        "receipt": format!(
+            "`{name}` {version} is installed from this publication record; nothing was fetched or staged"
+        ),
+    })
+}
+
+/// What the stage of an update says it is, and the only way it takes effect.
+fn update_receipt(name: &str, from: &str, to: &str, allow_rollback: bool) -> String {
+    let rollback = if allow_rollback {
+        " and allow_rollback"
+    } else {
+        ""
+    };
+    format!(
+        "fetched and verified; staged as an update of `{name}` from {from} to {to}; the installed \
+         bundle is unchanged. It takes effect only through a signed apply-plan stage with replace{rollback} \
+         (`ryeos node bundle-staging apply-plan`), applied at the next start"
+    )
 }
 
 /// The statement the stage and the apply return about a publication-lane
@@ -847,11 +1071,23 @@ pub(crate) fn publisher_admitted(trust: &TrustStore, fingerprint: &str) -> bool 
     trust.admits_bundle_signer(fingerprint, "bundle_manifest")
 }
 
+/// The publisher's key is one this node pins and has not revoked. A key the
+/// registry revoked is refused first, as revoked: its record is kept but it
+/// is no longer a signer, so the unpinned refusal (which names a pin command)
+/// would send the operator the wrong way.
 pub(crate) fn check_publisher_pinned(
     trust: &TrustStore,
     manifest: &PublicationManifest,
 ) -> Result<(), PullRefusal> {
     let fingerprint = publisher_fingerprint(manifest);
+    if trust
+        .signer(fingerprint)
+        .is_some_and(|record| record.status == ryeos_engine::trust::SignerStatus::Revoked)
+    {
+        return Err(PullRefusal::PublisherRevoked {
+            fingerprint: fingerprint.to_owned(),
+        });
+    }
     if publisher_admitted(trust, fingerprint) {
         Ok(())
     } else {
@@ -859,6 +1095,42 @@ pub(crate) fn check_publisher_pinned(
             fingerprint: fingerprint.to_owned(),
         })
     }
+}
+
+/// The publisher may stand behind the bundle manifest's exact content: not
+/// revoked, and not revoked in a pinned principal record without a vouch for
+/// this digest.
+pub(crate) fn check_manifest_standing(
+    trust: &TrustStore,
+    manifest: &PublicationManifest,
+) -> Result<(), PullRefusal> {
+    trust
+        .signer_standing(
+            publisher_fingerprint(manifest),
+            &manifest.bundle_manifest_digest,
+        )
+        .map_err(|refusal| PullRefusal::SignerStanding {
+            refusal,
+            what: "the bundle manifest".to_owned(),
+        })
+}
+
+/// Every signer in a verified tree may stand behind what it signed: the
+/// bundle manifest and each item are judged by their own content hash, so a
+/// vouch for one covers no other.
+pub(crate) fn check_tree_standing(
+    tree: &std::path::Path,
+    trust: &TrustStore,
+) -> Result<(), PullRefusal> {
+    ryeos_bundle::signer_standing::audit_tree_signers(tree, trust).map_err(|refusal| {
+        PullRefusal::SignerStanding {
+            what: format!(
+                "{} with content hash {}",
+                refusal.path, refusal.content_hash
+            ),
+            refusal: refusal.refusal,
+        }
+    })
 }
 
 /// The manifest as the export shape the shared limits and materialisation
@@ -1220,6 +1492,20 @@ pub struct Request {
     /// own network.
     #[serde(default)]
     pub allow_internal: bool,
+    /// Name form: the name is an update of the installed publication-lane
+    /// bundle of that name rather than a new install.
+    #[serde(default)]
+    pub replace: bool,
+    /// With `replace`: let a version that does not order above the installed
+    /// one through. It lifts that one rule only.
+    #[serde(default)]
+    pub allow_rollback: bool,
+}
+
+/// A pull that updates the installed bundle of the name it pulls.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Update {
+    allow_rollback: bool,
 }
 
 enum Form<'a> {
@@ -1232,6 +1518,7 @@ enum Form<'a> {
         from: Option<&'a str>,
         bundle: &'a str,
         version: &'a str,
+        update: Option<Update>,
     },
 }
 
@@ -1241,7 +1528,17 @@ impl Request {
     /// required. The link form takes no `from`; the name form takes no pins.
     fn form(&self) -> Result<Form<'_>, PullRefusal> {
         let invalid = |text: &str| Err(PullRefusal::RequestForm(text.to_owned()));
+        if self.allow_rollback && !self.replace {
+            return invalid(
+                "allow_rollback lifts the version order of an update, so it needs replace",
+            );
+        }
         if self.source.contains("://") {
+            if self.replace {
+                return invalid(
+                    "replace updates an installed bundle through a registry's index: pull <bundle>@<version>, not a link",
+                );
+            }
             if self.from.is_some() {
                 return invalid(
                     "a link pull names no registry: give a link with node and expect, or <bundle>@<version> with from, not both",
@@ -1267,6 +1564,9 @@ impl Request {
                     from: self.from.as_deref(),
                     bundle,
                     version,
+                    update: self.replace.then_some(Update {
+                        allow_rollback: self.allow_rollback,
+                    }),
                 })
             }
             _ => invalid(
@@ -1594,7 +1894,7 @@ pub async fn handle(
             let (key_doc, _) = fetch_node_key(&http, &target.origin, &pins.node)
                 .await
                 .map_err(refuse)?;
-            pull_publication(http, key_doc, pins, target, None, &[], &ctx, &state)
+            pull_publication(http, key_doc, pins, target, None, None, &[], &ctx, &state)
                 .await
                 .map(|pulled| pulled.answer)
         }
@@ -1602,6 +1902,7 @@ pub async fn handle(
             from,
             bundle,
             version,
+            update,
         } => {
             let registry = crate::registry_pin::choose_registry(&state.config.app_root, from)
                 .map_err(registry_refusal)?;
@@ -1641,17 +1942,51 @@ pub async fn handle(
                     })
                 })
                 .collect();
+            // An update is judged from the index entry before anything is
+            // staged, so a refusal or an already-current answer leaves nothing
+            // staged. The pull of the named bundle judges it again from the
+            // verified record.
+            if let Some(update) = update {
+                let root = plan.last().ok_or_else(|| {
+                    refuse(PullRefusal::Malformed(
+                        "the pull plan names no bundle".into(),
+                    ))
+                })?;
+                let entry = &root.indexed.entry;
+                let target = LaneCoordinate {
+                    publisher_fingerprint: entry.publisher.clone(),
+                    node_fingerprint: root.pins.node.clone(),
+                    index_sequence: Some(root.indexed.sequence),
+                    version: entry.version.clone(),
+                    record_hash: entry.record_hash.clone(),
+                };
+                if let PullUpdate::AlreadyCurrent { version } =
+                    judge_update_on_node(&state, &entry.name, &target, update)?
+                {
+                    return Ok(json!({
+                        "registry": registry,
+                        "plan": plan_answer,
+                        "met_by_installed": met_answer,
+                        "stages": [],
+                        "update": already_current_answer(&entry.name, &version, &entry.record_hash),
+                    }));
+                }
+            }
             // Each planned bundle is staged in order; a later one counts the
             // earlier ones as present, since the plan applies them first.
             let mut stages: Vec<Value> = Vec::with_capacity(plan.len());
             let mut earlier: Vec<Earlier> = Vec::with_capacity(plan.len());
-            for planned in plan {
+            let last = plan.len().saturating_sub(1);
+            for (position, planned) in plan.into_iter().enumerate() {
                 let pulled = pull_publication(
                     http.clone(),
                     key_doc.clone(),
                     planned.pins,
                     planned.target,
                     Some(planned.indexed),
+                    // The named bundle is the last of the plan; its
+                    // dependencies are new installs.
+                    update.filter(|_| position == last),
                     &earlier,
                     &ctx,
                     &state,
@@ -1691,6 +2026,8 @@ struct Pulled {
 /// countersignature and manifest, the publisher pin, the lane rules, then
 /// every blob. `indexed` carries the registry entry the pull was resolved
 /// from; it is compared with what was verified before anything is staged.
+/// `update` makes the pull an update of the installed bundle of the name,
+/// which is judged on the verified record before any blob is fetched.
 /// `earlier` are the bundles of the same plan already staged.
 #[allow(clippy::too_many_arguments)]
 async fn pull_publication(
@@ -1699,6 +2036,7 @@ async fn pull_publication(
     pins: Pins,
     target: PullTarget,
     indexed: Option<IndexedPull>,
+    update: Option<Update>,
     earlier: &[Earlier],
     ctx: &HandlerContext,
     state: &Arc<AppState>,
@@ -1730,6 +2068,7 @@ async fn pull_publication(
 
     // 4. Trust is the node's own: refuse before any blob moves.
     check_publisher_pinned(&state.engine.node_trust_store, &verified.manifest).map_err(refuse)?;
+    check_manifest_standing(&state.engine.node_trust_store, &verified.manifest).map_err(refuse)?;
     let response = export_response(&verified.manifest);
     validate_export_response(&response, &bundle_name)
         .map_err(|error| refuse(PullRefusal::BlobMismatch(format!("{error:#}"))))?;
@@ -1738,8 +2077,38 @@ async fn pull_publication(
             "the manifest has no files".into(),
         )));
     }
-    precheck_pull_name(&bundle_name, &state.node_config.bundles)?;
-    if let Some(report) = precheck_install(&bundle_name, state).map_err(classify)? {
+    let replaced_version = match (update, &indexed) {
+        (None, _) => {
+            precheck_pull_name(&bundle_name, &state.node_config.bundles)?;
+            None
+        }
+        (Some(_), None) => {
+            return Err(refuse(PullRefusal::RequestForm(
+                "an update is a pull by name through a registry".into(),
+            )));
+        }
+        (Some(update), Some(indexed)) => {
+            let target_coordinate = LaneCoordinate {
+                publisher_fingerprint: publisher_fingerprint(&verified.manifest).to_owned(),
+                node_fingerprint: pins.node.clone(),
+                index_sequence: Some(indexed.sequence),
+                version: verified.manifest.bundle_version.clone(),
+                record_hash: pins.expect.clone(),
+            };
+            match judge_update_on_node(state, &bundle_name, &target_coordinate, update)? {
+                PullUpdate::AlreadyCurrent { version } => {
+                    return Ok(Pulled {
+                        answer: already_current_answer(&bundle_name, &version, &pins.expect),
+                        staged: None,
+                    });
+                }
+                PullUpdate::Replace { installed_version } => Some(installed_version),
+            }
+        }
+    };
+    if let Some(report) =
+        precheck_install(&bundle_name, state, replaced_version.is_some()).map_err(classify)?
+    {
         // That report is a repair of an earlier interrupted install, not this
         // pull. A pull by name answers only for the entry it resolved, so it
         // refuses here and the operator pulls again.
@@ -1783,10 +2152,16 @@ async fn pull_publication(
         &bundle_name,
         &grants,
         earlier,
+        replaced_version.is_some(),
         state,
     )
     .await
     .map_err(|error| lane_error(error, refuse))?;
+    if replaced_version.is_some() {
+        // The target's own version, now read from its manifest, must not
+        // leave another installed bundle's requirements unmet.
+        refuse_stranding_on_node(state, &bundle_name, &bundle_manifest.version)?;
+    }
     if let Some(indexed) = &indexed {
         check_entry_against_bundle_manifest(&indexed.entry, &bundle_manifest).map_err(refuse)?;
     }
@@ -1845,6 +2220,27 @@ async fn pull_publication(
             object.insert("registry".to_owned(), json!(indexed.registry));
             object.insert("index_sequence".to_owned(), json!(indexed.sequence));
             object.insert("index_entry_id".to_owned(), json!(indexed.entry.id));
+        }
+        if let (Some(from_version), Some(update)) = (&replaced_version, update) {
+            let to_version = &bundle_manifest.version;
+            object.insert(
+                "update".to_owned(),
+                json!({
+                    "replaces": true,
+                    "from_version": from_version,
+                    "to_version": to_version,
+                    "allow_rollback": update.allow_rollback,
+                }),
+            );
+            object.insert(
+                "receipt".to_owned(),
+                json!(update_receipt(
+                    &bundle_name,
+                    from_version,
+                    to_version,
+                    update.allow_rollback
+                )),
+            );
         }
     }
     Ok(Pulled {

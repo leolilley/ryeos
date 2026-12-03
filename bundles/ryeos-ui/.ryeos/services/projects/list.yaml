@@ -1,9 +1,11 @@
-# ryeos:signed:2026-11-24T11:27:27Z:c87ce68447ca2cea01247a576e503f97b3537b592c782569694cd391bd1f4eb2:tLmTuLvKMfKIHKTrQ493zNy3HDGX4S6md9uVqdM6I67fggysnfudZLGLX0Q/m4CF+fmZmmLHr/ZWbrwOzSKJBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:13Z:fc401e2c50e6c974ccd4b942a11b67f28577ae8d2da1bd5dc82470843d1890f2:zRclj2elTa4FkZvfwc1fEcC18c0j/PGCsXnPRfjVXV2F/bc58tRMmMWvaC9mQadeKQaOtn1OUFhwRQTtEOX3Ag==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: projects/list
 version: "1.0.0"
 description: List registered project roots for the current operator.
 endpoint: projects.list
+class: owner_filtered
+issues_authority: false
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false

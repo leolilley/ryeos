@@ -371,7 +371,7 @@ fn install_bundle_engine(
         },
     };
     let import_policy = ExternalContentImportPolicyRecord {
-        schema: 2,
+        schema: ryeos_node_runtime::node_policy::sections::external_content::EXTERNAL_CONTENT_POLICY_SCHEMA,
         roots,
         declared_roots: std::collections::BTreeMap::new(),
         limits: ExternalContentImportLimits {
@@ -586,6 +586,9 @@ pub fn bind_typed_manifests_to_tool(
     let consumer = ryeos_app::external_content_admission::derive_consumer_authority_for_test(
         &resolution,
         &SubjectResolutionAuthority::Projectless,
+        &ryeos_engine::contracts::LogicalProject::Absent(
+            ryeos_engine::contracts::LogicalProjectAbsence::Projectless,
+        ),
     )
     .unwrap();
     let operator =
