@@ -774,6 +774,30 @@ fn fixtures_differ_from_the_shipped_items_only_in_named_fields() -> Result<()> {
         &fixture_environment_body()?,
         ENVIRONMENT_NAMED_FIELDS,
     )?;
+    // Each named field holds exactly its substitute, so none can drift either.
+    let worker: Yaml = serde_yaml::from_str(&fixture_worker_body()?)?;
+    assert_eq!(worker["category"], Yaml::from("codex-session-double"));
+    assert_eq!(
+        worker["external_content"],
+        serde_yaml::from_str::<Yaml>(
+            r#"[{id: codex, kind: file, bundle_binary: "bin:codex-app-server-double",
+                 mode: captured, mount_root: execution_runtime, mount: codex}]"#
+        )?
+    );
+    let environment: Yaml = serde_yaml::from_str(&fixture_environment_body()?)?;
+    assert_eq!(
+        environment["category"],
+        Yaml::from("codex-session-double/environments")
+    );
+    assert_eq!(
+        environment["worker_ref"],
+        Yaml::from("worker:codex-session-double/trusted-hosted")
+    );
+    assert_eq!(environment["external_content"], Yaml::Sequence(Vec::new()));
+    assert_eq!(
+        environment["configuration"]["executable_search"],
+        Yaml::Sequence(Vec::new())
+    );
     // The comparison itself refuses a difference in any other field.
     let mut drifted: Yaml = serde_yaml::from_str(&fixture_worker_body()?)?;
     drifted["version"] = Yaml::from("0.0.0-drifted");
