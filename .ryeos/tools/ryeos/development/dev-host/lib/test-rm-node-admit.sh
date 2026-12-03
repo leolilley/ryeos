@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-03T17:47:03Z:29f1bd6448cfe3fe1d2dd817a1315959db803942cb75b909f063911241c2402c:UjGuEnjwICWb04dZYtWlRXHd0cvvnz68RS4JNa/StgwFtSYEzq0c7NCKNKnt9AC/KSpNvD3dWYVVCWcuaUrQCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T21:43:59Z:50eb0b6722ea770489a21088dd0b3c4681936e7658b96840303b2039fbefe4c4:1KJaF+D1P33I+amfehVc4iYRXCYfAFBXOG7MVVZekWqxFu7RxvLwJMLD0MyFu/9NhfRbB/229QyPoxN3OXZ2BA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Offline cases for rm-node-admit.sh against a stand-in ryeos. The stand-in
 # only shows what the helper calls and when it records; the claim itself is
 # proven on a real node.
@@ -27,8 +27,17 @@ else
 fi
 F
 chmod 700 "$work/ryeos"
+cat >"$work/table.md" <<'T'
+| Node | Track name | Owning thread | Init profile | Host class | Bind | Needs root-provisioned scopes | Removal (rulings 1.37, 1.39) | Throwaway | Build profile |
+|---|---|---|---|---|---|---|---|---|---|
+| test node | `alpha` | x | standard | local | 127.0.0.1:1 | yes | discard-test-members | yes | release |
+| test node, second | `beta` | x | standard | local | 127.0.0.1:2 | yes | discard-test-members | yes | release |
+| standing release node | `stand` | x | release-authority | local | 127.0.0.1:3 | yes | own-history-only | no | release |
+| standing but marked removable | `halfway` | x | standard | local | 127.0.0.1:4 | yes | discard-test-members | no | release |
+T
+chmod 600 "$work/table.md"
 export CALLS="$work/calls" RM_NODE_RYEOS="$work/ryeos"
-run() { bash "$here/rm-node-admit.sh" alpha "$1" --node-root "$work/nodes" --keys-dir "$keys" --registry "$reg" --membership-class member --scopes a,b >"$work/out" 2>"$work/err"; echo $?; }
+run() { bash "$here/rm-node-admit.sh" alpha "$1" --node-root "$work/nodes" --node-table "$work/table.md" --keys-dir "$keys" --registry "$reg" --membership-class member --scopes a,b >"$work/out" 2>"$work/err"; echo $?; }
 rows() { grep -c '^| test-' "$reg"; }
 
 : >"$CALLS"
@@ -59,11 +68,26 @@ check "second run changes nothing" "$(cmp -s "$reg" "$work/before" && echo same)
 check "stranger admits to its own row" "$(run test-stranger)" 0
 check "two registry rows" "$(rows)" 2
 mkdir -p "$work/nodes/beta/app/.ryeos/node/auth/authorized_keys"
-bash "$here/rm-node-admit.sh" beta test-person --node-root "$work/nodes" --keys-dir "$keys" --registry "$reg" --membership-class member --scopes a,b >/dev/null 2>"$work/err"
+bash "$here/rm-node-admit.sh" beta test-person --node-root "$work/nodes" --node-table "$work/table.md" --keys-dir "$keys" --registry "$reg" --membership-class member --scopes a,b >/dev/null 2>"$work/err"
 check "the same key on a second node is admitted" "$?" 0
 check "and has its own row there" "$(grep -c '| beta |$' "$reg")" 1
 check "three registry rows" "$(rows)" 3
 check "operator role is not token-admitted" "$(run roadmap-operator)" 2
+for tr in stand halfway; do mkdir -p "$work/nodes/$tr/app/.ryeos/node/auth/authorized_keys"; done
+: >"$CALLS"; before="$(ls "$keys" | tr '\n' ' ')"
+check "a standing node is refused" "$(bash "$here/rm-node-admit.sh" stand test-person --node-root "$work/nodes" --node-table "$work/table.md" --keys-dir "$keys" --registry "$reg" --membership-class member --scopes a,b >/dev/null 2>"$work/err"; echo $?)" 3
+check "naming why" "$(grep -c 'not a test node' "$work/err")" 1
+check "a row marked removable but not throwaway is refused" "$(bash "$here/rm-node-admit.sh" halfway test-person --node-root "$work/nodes" --node-table "$work/table.md" --keys-dir "$keys" --registry "$reg" --membership-class member --scopes a,b >/dev/null 2>&1; echo $?)" 3
+check "a track with no row is refused" "$(bash "$here/rm-node-admit.sh" ghost test-person --node-root "$work/nodes" --node-table "$work/table.md" --keys-dir "$keys" --registry "$reg" --membership-class member --scopes a,b >/dev/null 2>&1; echo $?)" 3
+check "nothing is minted for any of them" "$(wc -l <"$CALLS")" 0
+check "and no key is created" "$(ls "$keys" | tr '\n' ' ')" "$before"
+mkdir -p "$work/home/.local/share/ryeos-main/app"
+check "a root under an operator's own state is refused" "$(HOME="$work/home" bash "$here/rm-node-admit.sh" alpha test-person --node-root "$work/home/.local/share/ryeos-main" --node-table "$work/table.md" --keys-dir "$keys" --registry "$reg" --membership-class member --scopes a,b >/dev/null 2>"$work/err"; echo $?)" 3
+check "naming the operator state" "$(grep -c "operator's own node state" "$work/err")" 1
+check "a track whose app root is the exported one is refused" "$(RYEOS_APP_ROOT="$work/nodes/alpha/app" bash "$here/rm-node-admit.sh" alpha test-person --node-root "$work/nodes" --node-table "$work/table.md" --keys-dir "$keys" --registry "$reg" --membership-class member --scopes a,b >/dev/null 2>"$work/err"; echo $?)" 3
+check "naming the exported root" "$(grep -c "RYEOS_APP_ROOT this shell exported" "$work/err")" 1
+check "an exported root held by the node root is refused" "$(RYEOS_APP_ROOT="$work/nodes/alpha/app/sub" bash "$here/rm-node-admit.sh" alpha test-person --node-root "$work/nodes" --node-table "$work/table.md" --keys-dir "$keys" --registry "$reg" --membership-class member --scopes a,b >/dev/null 2>&1; echo $?)" 3
+check "an unrelated exported root does not refuse" "$(RYEOS_APP_ROOT="$work/elsewhere" bash "$here/rm-node-admit.sh" alpha test-person --node-root "$work/nodes" --node-table "$work/table.md" --keys-dir "$keys" --registry "$reg" --membership-class member --scopes a,b >/dev/null 2>&1; echo $?)" 0
 check "bad registry refused before minting" "$(: >"$CALLS"; printf 'no table\n' >"$reg"; run test-person)" 4
 check "nothing called for a bad registry" "$(wc -l <"$CALLS")" 0
 exit $fails

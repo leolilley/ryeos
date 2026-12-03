@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-03T17:47:03Z:0cbdeaf367e7d6828e84e98848bcd1b49fd12980a6a67fcbbf73cdce1cf53863:EJP0t9i2KSfuU/4mdthayZgGamoe1BZky7EXn0sTR8aFwuTX7owG6e/2EYZDMau5HWRfr0gXkR840OtqTQm3Cw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T21:43:59Z:386cf355686bc3eb2d1c2cdd7fcd6a00d373680acf852291928039804f178213:4cPNDYVn0/Cr6P4VYVREkASARavGaLpIk1qnTvi8yCVY1hpjyrGeeD5fjoty1lhOdu7xPDnoCuH0DgRzxMlEAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority: the node's operator mints the token and the node
 # decides the claim.
 #
-# rm-node-admit.sh <track> <role> --node-root DIR --keys-dir DIR --registry PATH
-#                  --membership-class ID --scopes S[,S...]
+# rm-node-admit.sh <track> <role> --node-root DIR --node-table PATH --keys-dir DIR
+#                  --registry PATH --membership-class ID --scopes S[,S...]
 #
 #   Admit a standing test key to a running roadmap node. <role> is test-person
 #   or test-stranger; the roadmap operator key is linked at init, never admitted
@@ -15,6 +15,13 @@
 #   operator key, claims it with the role's key (`ryeos admission claim`), and
 #   only then adds the key to the registry. On a node that already holds the
 #   grant it changes nothing on the node and says so.
+#
+#   Only a test node: the track's node-table row must say discard-test-members in
+#   its Removal cell and yes in its Throwaway cell, and neither the node root nor
+#   the track's app root may resolve under an operator's own node state
+#   (~/.local/share/ryeos*, /var/lib/ryeos*) or overlap the RYEOS_APP_ROOT the
+#   calling shell exported. These are refused before a key is created or a token
+#   is minted.
 #
 #   There is no classless or operator-key fallback: a node that cannot mint a
 #   token with a membership class refuses, and its refusal is shown as it is.
@@ -28,10 +35,12 @@ fail() { echo "rm-node-admit: $2" >&2; exit "$1"; }
 
 [[ $# -ge 2 ]] || usage
 track=$1 role=$2; shift 2
-node_root= keys_dir= registry= class= scopes=
+started_app_root="${RYEOS_APP_ROOT:-}"
+node_root= node_table= keys_dir= registry= class= scopes=
 while [[ $# -gt 0 ]]; do
     case $1 in
         --node-root) node_root=${2:?}; shift 2 ;;
+        --node-table) node_table=${2:?}; shift 2 ;;
         --keys-dir) keys_dir=${2:?}; shift 2 ;;
         --registry) registry=${2:?}; shift 2 ;;
         --membership-class) class=${2:?}; shift 2 ;;
@@ -45,7 +54,7 @@ case $role in
     roadmap-operator) fail 2 "the roadmap operator key is linked into the node at init, not admitted by token" ;;
     *) fail 2 "unknown role: $role" ;;
 esac
-[[ -n $node_root && -n $keys_dir && -n $registry && -n $class && -n $scopes ]] || usage
+[[ -n $node_root && -n $node_table && -n $keys_dir && -n $registry && -n $class && -n $scopes ]] || usage
 [[ $node_root == /* && $node_root != / && -d $node_root && -O $node_root ]] || fail 2 "--node-root must be an existing absolute directory owned by you: $node_root"
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -53,6 +62,13 @@ here="$(cd "$(dirname "$0")" && pwd)"
 . "$here/rm-node-table.sh"
 # shellcheck source=rm-node-members.sh
 . "$here/rm-node-members.sh"
+refuse_operator_root "$node_root" || exit 3
+refuse_operator_root "${node_root%/}/$track/app" yes || exit 3
+private_file "rm-node-admit: --node-table" "$node_table" || exit 2
+removal="$(node_table_cell "$node_table" "$track" "Removal (rulings 1.37, 1.39)")" || fail 3 "no usable row for track $track in the node table $node_table"
+throwaway="$(node_table_cell "$node_table" "$track" "Throwaway")" || fail 3 "no usable row for track $track in the node table $node_table"
+[[ $removal == discard-test-members && $throwaway == yes ]] \
+    || fail 3 "track $track is not a test node: its row says Removal '$removal' and Throwaway '$throwaway', not discard-test-members and yes"
 private_file "rm-node-admit: --registry" "$registry" || exit 2
 # Refused before anything is minted: the key could not be recorded afterwards.
 registry_fingerprints "$registry" >/dev/null || fail 4 "the key registry $registry is unusable"
