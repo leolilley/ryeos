@@ -181,6 +181,10 @@ paths = ["crates/daemon/ryeos-app/src/cascade.rs"]
 covers = ["ryeos-cli", "ryeos-client-transport", "ryeos-http-egress"]
 paths = ["crates/daemon/ryeos-api/src/routes/**"]
 
+[tests.compiled_service_handlers_guard]
+covers = []
+paths = ["bundles/*/.ryeos/services/**", "crates/bin/daemon/src/route_composition.rs", "crates/daemon/ryeos-api/src/handlers/mod.rs", "crates/daemon/ryeos-app/src/service_registry.rs", "crates/daemon/ryeos-ui/src/handlers/**"]
+
 [tests.config_schema_validation_e2e]
 covers = ["ryeos-engine", "ryeos-executor"]
 
