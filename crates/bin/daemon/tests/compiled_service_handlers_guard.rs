@@ -73,3 +73,5 @@ fn every_operational_service_a_bundle_ships_has_a_compiled_handler() {
         "operational services with no compiled handler: {missing:#?}"
     );
 }
+
+// proof only: selects the routed test
