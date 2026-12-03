@@ -88,10 +88,7 @@ fn provision_banner(
     report: &ProvisionReport,
 ) -> crate::tty::StatusBanner {
     let (tone, heading) = match report.outcome {
-        ProvisionOutcome::Inserted => (
-            crate::tty::Tone::Success,
-            "PLACEMENT CREDENTIAL PROVISIONED",
-        ),
+        ProvisionOutcome::Inserted => (crate::tty::Tone::Good, "PLACEMENT CREDENTIAL PROVISIONED"),
         ProvisionOutcome::AlreadyPresent => (
             crate::tty::Tone::Neutral,
             "PLACEMENT CREDENTIAL ALREADY PRESENT",
