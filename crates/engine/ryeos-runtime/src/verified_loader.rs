@@ -2007,8 +2007,7 @@ mod tests {
         )
         .unwrap();
         // The list every project launch carries.
-        let entries =
-            trust.launch_signer_entries(&trust, &ryeos_engine::contracts::LogicalProject::Absent);
+        let entries = trust.launch_signer_entries(&trust, &ryeos_engine::trust::NO_PROJECT);
 
         let bundle = tmp.path().join("bundle");
         let body = "base_url: https://example.com/v1\n";
