@@ -4584,7 +4584,7 @@ mod tests {
             pid_one.contains("pid 1 of its private pid namespace"),
             "{pid_one}"
         );
-        assert!(pid_one.contains("catatonit, dumb-init, tini"), "{pid_one}");
+        assert!(pid_one.contains("(tini)"), "{pid_one}");
         let none_named =
             decide_enclosure_exit(Some(true), 1, 0, Some("ryeosd"), Some(TINI_SHA256), &[])
                 .unwrap_err();
