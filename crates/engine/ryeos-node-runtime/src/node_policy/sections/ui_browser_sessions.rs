@@ -289,6 +289,10 @@ impl TypedNodePolicy for UiBrowserSessionPolicy {
 pub struct UiBrowserSessionPolicySection;
 
 impl NodePolicySection for UiBrowserSessionPolicySection {
+    fn accepted_schemas(&self) -> &'static [u32] {
+        &[CURRENT_SCHEMA]
+    }
+
     fn name(&self) -> &'static str {
         SECTION_NAME
     }
