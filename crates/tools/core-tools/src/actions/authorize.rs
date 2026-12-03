@@ -24,7 +24,7 @@ use crate::actions::hosted_policy::load_hosted_policy;
 const DEFAULT_ADMISSION_TOKEN_TTL_SECS: u64 = 600;
 /// Format version of stored admission tokens. The admission claim handler
 /// refuses every other version and names re-minting as the cure.
-pub const ADMISSION_TOKEN_FORMAT_VERSION: u32 = 3;
+pub use ryeos_node_runtime::admission_token::ADMISSION_TOKEN_FORMAT_VERSION;
 
 /// Shared input for node-owned grant reconciliation. The target app root and
 /// signing authority come from the host entrypoint, never from this payload.

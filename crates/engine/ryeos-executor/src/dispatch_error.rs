@@ -875,6 +875,39 @@ mod tests {
     }
 
     #[test]
+    fn a_stale_plan_refusal_is_a_409_whose_details_name_the_paths_and_no_value() {
+        use ryeos_state::external_content::products::qualification::QualificationRefused;
+        let paths = vec![
+            "/nodes/0/spec/cwd".to_owned(),
+            "/nodes/0/spec/env/API_TOKEN".to_owned(),
+        ];
+        let err = DispatchError::Internal(
+            QualificationRefused::stale_with_plan_paths(
+                "qualification verifier consistency failed: current.artifact_identity",
+                paths.clone(),
+            )
+            .context("qualify the product"),
+        );
+        assert_eq!(err.http_status(), StatusCode::CONFLICT);
+        assert_eq!(err.code(), "qualification_stale");
+        assert!(!err.retryable());
+        let payload = crate::structured_error::dispatch_error_value(&err);
+        assert_eq!(payload["code"], "qualification_stale");
+        assert_eq!(
+            payload["details"],
+            serde_json::json!({ "differing_plan_paths": paths })
+        );
+
+        let plain = DispatchError::Internal(QualificationRefused::stale("policy changed"));
+        assert!(
+            crate::structured_error::dispatch_error_value(&plain)
+                .get("details")
+                .is_none_or(serde_json::Value::is_null),
+            "a stale refusal with no plan comparison carries no details"
+        );
+    }
+
+    #[test]
     fn a_genuine_internal_error_stays_500_internal() {
         let err = DispatchError::Internal(anyhow::anyhow!("disk exploded"));
         assert_eq!(err.http_status(), StatusCode::INTERNAL_SERVER_ERROR);

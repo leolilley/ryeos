@@ -76,6 +76,11 @@ on:
           - none
           - next
           - branch
+      bundle_set:
+        description: "with bundles=branch, the bundle set to populate (scripts/pkg/bundle-sets.sh), e.g. release-authority or bundle-source for a fixture node of that profile; next's bundle state is the development set only"
+        required: false
+        default: development
+        type: string
       workspace:
         description: "root for the main workspace; rune for the browser renderer's own workspace (crates/clients/rune)"
         required: false
@@ -188,6 +193,7 @@ jobs:
         if: ${{ inputs.bundles == 'next' }}
         env:
           GH_TOKEN: ${{ github.token }}
+          BUNDLE_SET: ${{ inputs.bundle_set }}
         # Restores the bundle state of a recent next CI run, refusing when that would hide branch changes.
         # Restore the refreshed bundle state of a recent `next` CI run into this
         # checkout (a branch under test), refusing when that would hide branch changes.
@@ -210,6 +216,7 @@ jobs:
         # Branch changes to crate sources can make the prebuilt bundle bins stale
         # relative to the branch; that only warns.
         run: |
+          [[ "$BUNDLE_SET" == development ]] || { echo "::error::bundles=next restores the development set only; use bundles=branch with bundle_set=$BUNDLE_SET"; exit 1; }
           set -euo pipefail
 
           repo="${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}"
@@ -281,6 +288,7 @@ jobs:
           bundles-changed: "true"
           github-token: ${{ github.token }}
           bin-cache: "true"
+          bundle-set: ${{ inputs.bundle_set }}
 
       - name: Install the wasm-bindgen CLI the renderer's lock names
         if: ${{ inputs.command == 'browser-package' }}

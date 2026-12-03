@@ -1748,6 +1748,20 @@ class NodeHelpers(unittest.TestCase):
         self.assertIn("test-rm-node-table: ok", result.stdout)
 
 
+class MockModelProvider(unittest.TestCase):
+    """The mock model provider helper's offline test runs here, so CI runs it:
+    its bundle and state file in --bundle-only mode, and its refusals of a
+    node that is not a throwaway, an unknown track, port 8000 and a bad id.
+    It needs no node and starts no process."""
+
+    SCRIPT = TOP / ".ryeos/tools/ryeos/development/dev-host/lib/test-mock-model-provider.sh"
+
+    def test_mock_model_provider_offline_checks_pass(self) -> None:
+        result = subprocess.run(["bash", str(self.SCRIPT)], capture_output=True, text=True, timeout=120)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("test-mock-model-provider: ok", result.stdout)
+
+
 class ProductionSpawns(unittest.TestCase):
     """Every process this repository's production code starts outside Lillux
     is known. Lillux's spawns go through its fork barrier, so a child holds
