@@ -102,6 +102,7 @@
     {
       "id": "session.run",
       "method": "fixture/session/run",
+      "turn_start": true,
       "effect_class": "pure_read",
       "request_schema": "schema/empty-request.json",
       "response_schema": "schema/session-response.json",
@@ -119,7 +120,7 @@
               "kind": {"op": "literal", "value": "state"},
               "expected": {"op": "literal", "value": "idle"},
               "next": {"op": "literal", "value": "turn_running"},
-              "turn_id": {"op": "literal", "value": "fixture-selected-runtime-turn-v1"}
+              "turn_id": {"op": "pointer", "pointer": "/bridge/turn_id", "max_string_bytes": 256}
             }
           }
         },
@@ -131,7 +132,7 @@
               "kind": {"op": "literal", "value": "state"},
               "expected": {"op": "literal", "value": "turn_running"},
               "next": {"op": "literal", "value": "idle"},
-              "completed_turn_id": {"op": "literal", "value": "fixture-selected-runtime-turn-v1"}
+              "completed_turn_id": {"op": "pointer", "pointer": "/bridge/turn_id", "max_string_bytes": 256}
             }
           }
         }
@@ -142,6 +143,6 @@
     }
   ],
   "notifications": [],
-  "ignored_notifications": {},
+  "ignored_notifications": [],
   "server_requests": []
 }

@@ -1846,6 +1846,38 @@ else:
     }
 
     #[test]
+    fn help_shows_node_metadata_only_for_an_explicitly_selected_node() {
+        let fixture = Fixture::new();
+        let tokens = vec!["custom".to_string()];
+        let help = crate::help_source::HelpCommands {
+            commands: Vec::new(),
+            source: crate::help_source::HelpSource::BuiltinOnly,
+        };
+        let node = crate::help::SelectedNode {
+            app_root: &fixture.system,
+            project_path: ".",
+        };
+
+        let selected = crate::help::build_command_help(&tokens, &help, Some(node));
+        assert!(
+            selected
+                .sections
+                .iter()
+                .any(|section| section.heading.as_deref() == Some("dispatch")),
+            "{selected:?}"
+        );
+
+        let unselected = crate::help::build_command_help(&tokens, &help, None);
+        assert!(
+            unselected
+                .title
+                .as_deref()
+                .is_some_and(|title| title.contains("no local help available")),
+            "{unselected:?}"
+        );
+    }
+
+    #[test]
     fn offline_dispatch_executes_descriptor_declared_tool() {
         let fixture = Fixture::new();
         let argv = vec!["custom".to_string(), "leo".to_string()];

@@ -51,8 +51,11 @@ fn start_init(harness: &DaemonHarness) -> TerminalChild {
         .expect("run ryeos init on a terminal")
 }
 
-/// Walk the flow to its card: Enter through the identity screen, and Escape
-/// (skip) through a provider screen when this build has one.
+/// Walk the flow to its card: Enter through the identity screen, then, in a
+/// build with provider setup, whatever it shows once the node it starts is up:
+/// Escape (skip) at the provider list, or Enter at the notice that no setup
+/// provider is installed. Starting that node takes a while on a loaded
+/// machine and draws nothing new, so the bound here is the whole walk's.
 fn reach_card(child: &mut TerminalChild) {
     assert!(
         child.read_until("Identity reveal", STEP).unwrap(),
@@ -61,11 +64,10 @@ fn reach_card(child: &mut TerminalChild) {
     );
     child.forget_screen();
     child.send(b"\r").unwrap();
-    // The next screen is the provider list in a build with provider setup,
-    // else the card itself. Stop polling the moment either shows: the stray
-    // keys below must reach the card as it draws, not seconds later.
-    let deadline = std::time::Instant::now() + STEP;
-    let mut skipped_provider = false;
+    // Stop polling the moment the card shows: the stray keys below must reach
+    // the card as it draws, not seconds later.
+    let deadline = std::time::Instant::now() + 6 * STEP;
+    let (mut skipped_provider, mut passed_notice) = (false, false);
     loop {
         let _ = child.read_until("\u{0}never", Duration::from_millis(20));
         let screen = child.screen_text();
@@ -76,6 +78,10 @@ fn reach_card(child: &mut TerminalChild) {
             skipped_provider = true;
             child.forget_screen();
             child.send(b"\x1b").unwrap();
+        } else if !passed_notice && screen.contains("No verified setup providers") {
+            passed_notice = true;
+            child.forget_screen();
+            child.send(b"\r").unwrap();
         }
         assert!(
             std::time::Instant::now() < deadline,
@@ -114,4 +120,18 @@ async fn the_completion_card_waits_for_a_key_on_a_first_pass_and_on_a_re_run() {
         reach_card(&mut child);
         assert_card_holds_then_ends(&mut child, attempt);
     }
+    // A build with provider setup leaves the node init started running.
+    let stop = tokio::process::Command::new(common::ryeos_binary())
+        .args(["stop", "--app-root"])
+        .arg(&harness.state_path)
+        .env("RYEOS_APP_ROOT", &harness.state_path)
+        .env("HOME", harness.user_space.path())
+        .output()
+        .await
+        .expect("run ryeos stop");
+    assert!(
+        stop.status.success(),
+        "stop the node init started: {}",
+        String::from_utf8_lossy(&stop.stderr)
+    );
 }
