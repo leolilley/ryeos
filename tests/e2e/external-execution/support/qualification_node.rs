@@ -58,11 +58,11 @@ pub fn node_policy_snapshot(
         // A section the profile does not carry compiles to what its absence
         // means, as the node's own generation loader does; a section with no
         // stated absence is mandatory and its parse refuses the missing body.
-        if body.is_null() {
-            if let Some(absent) = section.when_absent() {
-                records.push(absent);
-                continue;
-            }
+        if body.is_null()
+            && let Some(absent) = section.when_absent()
+        {
+            records.push(absent);
+            continue;
         }
         records.push(
             section
