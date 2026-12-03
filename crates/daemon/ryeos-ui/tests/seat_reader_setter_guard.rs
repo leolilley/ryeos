@@ -10,9 +10,13 @@
 // 3. the records reads are read targets, so that dispatch always routes them
 //    through `decide`: their signed items declare `ui_read_only: true` and
 //    `state_access: read_only_existing`, which make a verified target
-//    `source_safe` at mint.
+//    `source_safe` at mint;
+// 4. the production files that read `has_seat_reader` are exactly the ones a
+//    Review ruling admitted, each with what it does with it: a new reader
+//    fails here until its call chain is ruled on, with the read-target leg
+//    above if it skips a check.
 //
-// This guard pins all three and plants each fault to show it turns red.
+// This guard pins all four and plants each fault to show it turns red.
 
 use std::path::{Path, PathBuf};
 
@@ -24,6 +28,21 @@ const DEFINITION: &str = "pub fn with_seat_reader(";
 const DISPATCH: &str = "crates/daemon/ryeos-ui/src/handlers/ui_invocations_dispatch.rs";
 const DISPATCH_FN: &str = "pub async fn handle(";
 const DECIDE: &str = "seat_read_policy::decide(";
+const READER: &str = "has_seat_reader(";
+const READER_DEFINITION: &str = "pub fn has_seat_reader(";
+
+/// Every production file that reads whether a seat made the call, and what it
+/// does with it.
+const READERS: &[(&str, &str)] = &[
+    (
+        "crates/daemon/ryeos-api/src/handlers/records.rs",
+        "records/get and records/kinds skip the key check for a seat; the read-target leg pins both",
+    ),
+    (
+        "crates/daemon/ryeos-api/src/handlers/threads_list.rs",
+        "narrows the listing to the seat's reader; skips no check",
+    ),
+];
 
 fn sources(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) {
     for entry in std::fs::read_dir(dir).unwrap() {
@@ -122,6 +141,26 @@ fn check(files: &[(String, String)], records_items: &[(&str, &str)]) -> Result<(
             ));
         }
     }
+    let mut readers: Vec<&str> = files
+        .iter()
+        .filter(|(_, text)| {
+            text.match_indices(READER).any(|(offset, _)| {
+                let line_start = text[..offset].rfind('\n').map_or(0, |index| index + 1);
+                !text[line_start..]
+                    .trim_start()
+                    .starts_with(READER_DEFINITION)
+            })
+        })
+        .map(|(path, _)| path.as_str())
+        .collect();
+    readers.sort_unstable();
+    let mut admitted: Vec<&str> = READERS.iter().map(|(path, _)| *path).collect();
+    admitted.sort_unstable();
+    if readers != admitted {
+        return Err(format!(
+            "the production readers of has_seat_reader are {readers:?}, the ruled set is {admitted:?}"
+        ));
+    }
     Ok(())
 }
 
@@ -160,14 +199,14 @@ fn borrowed<'a>(items: &'a [(&'static str, String)]) -> Vec<(&'a str, &'a str)> 
 }
 
 #[test]
-fn the_seat_reader_is_attached_once_after_the_seat_read_policy_and_records_are_read_targets() {
+fn the_seat_reader_is_attached_once_after_the_seat_read_policy_and_read_only_where_ruled() {
     let files = production_files();
     let items = records_items();
     check(&files, &borrowed(&items)).unwrap();
 }
 
 #[test]
-fn a_planted_second_setter_an_early_setter_or_a_records_write_target_turns_it_red() {
+fn a_second_setter_an_early_setter_a_records_write_target_or_a_new_reader_turns_it_red() {
     let files = production_files();
     let items = records_items();
     let items = borrowed(&items);
@@ -212,5 +251,15 @@ fn a_planted_second_setter_an_early_setter_or_a_records_write_target_turns_it_re
     assert!(
         check(&files, &write_target).is_err(),
         "a records write target"
+    );
+
+    let mut new_reader = files.clone();
+    new_reader.push((
+        "crates/daemon/ryeos-api/src/handlers/planted_reader.rs".to_owned(),
+        "pub fn planted(ctx: &HandlerContext) -> bool {\n    ctx.has_seat_reader()\n}\n".to_owned(),
+    ));
+    assert!(
+        check(&new_reader, &items).is_err(),
+        "a new has_seat_reader reader"
     );
 }
