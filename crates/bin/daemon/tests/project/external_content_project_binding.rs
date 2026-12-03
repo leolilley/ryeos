@@ -90,7 +90,8 @@ fn install_declaring_bundle(
     fixture: &FastFixture,
     manifest_hash: &str,
 ) -> Result<()> {
-    let root = user.join("declaring-bundle");
+    // The directory name is the bundle name the node verifies.
+    let root = user.join("stranded-declarer");
     let tools = root.join(".ryeos/tools/stranded-declarer");
     std::fs::create_dir_all(&tools)?;
     let body = format!(
