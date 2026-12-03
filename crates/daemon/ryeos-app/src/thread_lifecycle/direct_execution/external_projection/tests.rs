@@ -305,7 +305,7 @@ impl Fixture {
         spec.env.clear();
         spec.env
             .insert("FARM_DATA".into(), format!("{PROJECT}/data.json"));
-        let descriptor = serde_yaml::from_str("kind: protocol\nname: direct\ncategory: test\nabi_version: v1\nstdin: {shape: opaque}\nstdout: {shape: opaque_bytes, mode: terminal}\nenv_injections:\n  - {name: RYE_THREAD_ID, source: thread_id}\n  - {name: RYE_PROJECT_PATH, source: project_path}\ncapabilities: {allows_pushed_head: false, allows_target_site: false, allows_detached: false}\nlifecycle: {mode: managed}\ncallback_channel: none\n").unwrap();
+        let descriptor = serde_yaml::from_str("kind: protocol\nname: direct\ncategory: test\nabi_version: v1\nstdin: {shape: opaque}\nstdout: {shape: opaque_bytes, mode: terminal}\nenv_injections:\n  - {name: RYE_THREAD_ID, source: thread_id}\n  - {name: RYE_PROJECT_PATH, source: project_path}\ncapabilities: {allows_pushed_head: false, allows_target_site: false, allows_detached: false}\nlifecycle: {mode: managed}\ncallback_channel: none\nrecording_depth: opaque\n").unwrap();
         let protocol = VerifiedProtocol {
             canonical_ref: "protocol:test/direct".into(),
             raw_content_digest: String::new(),

@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::protocol_vocabulary::{
-    CallbackChannel, EnvInjection, EnvInjectionSource, LifecycleMode, ProtocolCapabilities,
+    CallbackChannel, RecordingDepth, EnvInjection, EnvInjectionSource, LifecycleMode, ProtocolCapabilities,
     StdinShape, StdoutMode, StdoutShape,
 };
 
@@ -47,6 +47,11 @@ pub struct ProtocolDescriptor {
 
     /// Callback channel kind.
     pub callback_channel: CallbackChannel,
+
+    /// How much of a run of this protocol the node records, declared as data
+    /// and required. The node provides it or refuses the launch; it never runs
+    /// the protocol at another depth.
+    pub recording_depth: RecordingDepth,
 
     /// This callback protocol may launch only under an independently admitted
     /// product-qualification purpose. The executor binds the purpose and
@@ -601,6 +606,7 @@ mod tests {
                 mode: LifecycleMode::Managed,
             },
             callback_channel: CallbackChannel::RuntimeSocket,
+            recording_depth: crate::protocol_vocabulary::RecordingDepth::Opaque,
             qualification_callback: None,
             captured_compatible_callback: None,
             session: None,
@@ -637,6 +643,7 @@ mod tests {
                 mode: LifecycleMode::Managed,
             },
             callback_channel: CallbackChannel::None,
+            recording_depth: crate::protocol_vocabulary::RecordingDepth::Opaque,
             qualification_callback: None,
             captured_compatible_callback: None,
             session: Some(PersistentSessionProtocol {

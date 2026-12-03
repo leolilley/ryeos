@@ -5281,7 +5281,7 @@ mod tests {
 
     #[test]
     fn a_contained_holding_never_takes_private_realizations() {
-        let body = "kind: protocol\nname: direct\ncategory: test\nabi_version: v1\nstdin: {shape: opaque}\nstdout: {shape: opaque_bytes, mode: terminal}\nenv_injections:\n  - {name: RYE_THREAD_ID, source: thread_id}\ncapabilities: {allows_pushed_head: false, allows_target_site: false, allows_detached: false}\nlifecycle: {mode: managed}\ncallback_channel: none\n";
+        let body = "kind: protocol\nname: direct\ncategory: test\nabi_version: v1\nstdin: {shape: opaque}\nstdout: {shape: opaque_bytes, mode: terminal}\nenv_injections:\n  - {name: RYE_THREAD_ID, source: thread_id}\ncapabilities: {allows_pushed_head: false, allows_target_site: false, allows_detached: false}\nlifecycle: {mode: managed}\ncallback_channel: none\nrecording_depth: opaque\n";
         let mut descriptor: ryeos_engine::protocols::descriptor::ProtocolDescriptor =
             serde_yaml::from_str(body).unwrap();
         descriptor.qualification_callback =
@@ -5303,7 +5303,7 @@ mod tests {
 
     #[test]
     fn tool_private_realizations_require_callback_protocol_and_trusted_lane() {
-        let body = "kind: protocol\nname: direct\ncategory: test\nabi_version: v1\nstdin: {shape: opaque}\nstdout: {shape: opaque_bytes, mode: terminal}\nenv_injections:\n  - {name: RYE_THREAD_ID, source: thread_id}\ncapabilities: {allows_pushed_head: false, allows_target_site: false, allows_detached: false}\nlifecycle: {mode: managed}\ncallback_channel: none\n";
+        let body = "kind: protocol\nname: direct\ncategory: test\nabi_version: v1\nstdin: {shape: opaque}\nstdout: {shape: opaque_bytes, mode: terminal}\nenv_injections:\n  - {name: RYE_THREAD_ID, source: thread_id}\ncapabilities: {allows_pushed_head: false, allows_target_site: false, allows_detached: false}\nlifecycle: {mode: managed}\ncallback_channel: none\nrecording_depth: opaque\n";
         let mut descriptor: ryeos_engine::protocols::descriptor::ProtocolDescriptor =
             serde_yaml::from_str(body).unwrap();
         let isolation = ryeos_engine::isolation::IsolationRuntime::disabled_for_authoring();

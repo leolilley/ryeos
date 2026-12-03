@@ -2935,6 +2935,7 @@ capabilities:
   allows_detached: false
 lifecycle: { mode: managed }
 callback_channel: none
+recording_depth: opaque
 session:
   process_mode: exclusive_session
   workspace_authority: runtime_workspace
@@ -2981,6 +2982,7 @@ capabilities:
   allows_detached: false
 lifecycle: { mode: managed }
 callback_channel: none
+recording_depth: opaque
 session:
   process_mode: exclusive_session
   cleanup_authority: local_process_scope

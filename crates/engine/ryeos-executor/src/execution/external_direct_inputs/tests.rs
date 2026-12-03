@@ -11,7 +11,7 @@ const THREAD: &str = "T-retained-inputs";
 const CHAIN: &str = "T-retained-inputs-root";
 
 fn signed_protocol() -> (VerifiedProtocol, String) {
-    let body = "kind: protocol\nname: direct\ncategory: test\nabi_version: v1\nstdin: {shape: opaque}\nstdout: {shape: opaque_bytes, mode: terminal}\nenv_injections:\n  - {name: RYE_THREAD_ID, source: thread_id}\n  - {name: RYE_PROJECT_PATH, source: project_path}\ncapabilities: {allows_pushed_head: false, allows_target_site: false, allows_detached: false}\nlifecycle: {mode: managed}\ncallback_channel: none\n";
+    let body = "kind: protocol\nname: direct\ncategory: test\nabi_version: v1\nstdin: {shape: opaque}\nstdout: {shape: opaque_bytes, mode: terminal}\nenv_injections:\n  - {name: RYE_THREAD_ID, source: thread_id}\n  - {name: RYE_PROJECT_PATH, source: project_path}\ncapabilities: {allows_pushed_head: false, allows_target_site: false, allows_detached: false}\nlifecycle: {mode: managed}\ncallback_channel: none\nrecording_depth: opaque\n";
     let key = lillux::crypto::SigningKey::from_bytes(&[57; 32]);
     let document =
         lillux::signature::sign_content_at(body, &key, "#", None, "2026-09-23T00:00:00Z");

@@ -26,6 +26,9 @@ pub use lifecycle::{LifecycleMode, is_compatible_lifecycle_detached};
 mod callback_channel;
 pub use callback_channel::CallbackChannel;
 
+mod recording_depth;
+pub use recording_depth::RecordingDepth;
+
 mod capabilities;
 pub use capabilities::ProtocolCapabilities;
 

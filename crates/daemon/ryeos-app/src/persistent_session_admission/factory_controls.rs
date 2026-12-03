@@ -172,6 +172,7 @@ env_injections: []
 capabilities: {{ allows_pushed_head: false, allows_target_site: false, allows_detached: false }}
 lifecycle: {{ mode: managed }}
 callback_channel: none
+recording_depth: opaque
 session:
   process_mode: pooled_requests
   cleanup_authority: trusted_process_group
