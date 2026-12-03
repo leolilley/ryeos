@@ -842,6 +842,8 @@ impl RyeOsCore {
                             self.settle_field_source(tile_id, accepted);
                             raw_followup = self.settle_timeline_raw(tile_id, accepted);
                         }
+                        let follow = self.follow_onboarding_step(request, tile_id);
+                        raw_followup.extend(follow);
                     }
                     self.bump_generation();
                 }
@@ -916,6 +918,47 @@ impl RyeOsCore {
             source_key.to_string(),
             crate::ui::effect::RyeOsUiError::definite("attention_contract_mismatch", message),
         );
+    }
+
+    /// Show the onboarding step the node holds. Only the root Surface's own
+    /// source with the `onboarding_step` role steers it, and only to a view
+    /// the root's compiled binding already holds; the client keeps no step of
+    /// its own, so a reload shows the same one.
+    fn follow_onboarding_step(
+        &mut self,
+        request: &crate::ui::binding::UiBindingRequest,
+        source_key: &str,
+    ) -> Vec<RyeOsEffect> {
+        let crate::ui::binding::UiBindingCoordinate::Source { view_ref, channel } =
+            &request.coordinate
+        else {
+            return Vec::new();
+        };
+        if request.binding_attachment_id != self.root_attachment_id {
+            return Vec::new();
+        }
+        let steers = self
+            .binding_attachments
+            .get(&request.binding_attachment_id)
+            .filter(|context| context.descriptor.root_ref == *view_ref)
+            .and_then(|context| context.surface_sources.get(channel))
+            .is_some_and(|source| source.role.as_deref() == Some("onboarding_step"));
+        if !steers {
+            return Vec::new();
+        }
+        let shown = self
+            .focused_view_instance_key_without_input_focus()
+            .and_then(|instance| self.mounted_view_ref(&instance).map(str::to_owned));
+        let Some(step) = self
+            .data
+            .sources
+            .get(source_key)
+            .and_then(|data| onboarding_step_to_show(data, shown.as_deref()))
+        else {
+            return Vec::new();
+        };
+        let attachment_id = self.root_attachment_id.clone();
+        self.open_view_under_binding(crate::view_set::ViewSpec::bound(&step), &attachment_id)
     }
 
     /// Project signed source roles without admitting another executable source.
@@ -1014,6 +1057,21 @@ impl RyeOsCore {
             _ => {}
         }
     }
+}
+
+/// The view to switch to for an `onboarding_step` response: the unfinished
+/// marker's step, unless it is already shown. No marker, or a completed one,
+/// switches nothing.
+fn onboarding_step_to_show(data: &serde_json::Value, shown: Option<&str>) -> Option<String> {
+    let marker = data.get("onboarding")?;
+    if marker
+        .get("completed_at")
+        .is_some_and(|completed| !completed.is_null())
+    {
+        return None;
+    }
+    let step = marker.get("step")?.as_str()?;
+    (shown != Some(step)).then(|| step.to_owned())
 }
 
 impl RyeOsCore {
@@ -1980,6 +2038,22 @@ mod tests {
         let id = wording_fetch(&core.initial_effects()).expect("surface source fetch");
         send(&mut core, id, serde_json::json!({"fallback": {}}));
         assert!(core.data.coverage_wording.is_none());
+    }
+
+    #[test]
+    fn only_an_unfinished_marker_on_another_step_switches_the_view() {
+        use super::onboarding_step_to_show as show;
+        let on = serde_json::json!({"onboarding": {"step": "view:b"}});
+        assert_eq!(show(&on, Some("view:a")).as_deref(), Some("view:b"));
+        assert_eq!(show(&on, None).as_deref(), Some("view:b"));
+        assert_eq!(show(&on, Some("view:b")), None);
+        for quiet in [
+            serde_json::json!({}),
+            serde_json::json!({"onboarding": null}),
+            serde_json::json!({"onboarding": {"step": "view:b", "completed_at": "now"}}),
+        ] {
+            assert_eq!(show(&quiet, Some("view:a")), None, "{quiet}");
+        }
     }
 
     #[test]
