@@ -1,7 +1,9 @@
-# The class of every service item, held by `service_disclosure_inventory.rs`.
+# How `service_disclosure_inventory.rs` finds each service's handler and what
+# it must show. The class itself (`operator_only` | `owner_filtered` |
+# `node_public`) and `issues_authority` are authored on the service item; a
+# `class` key here is refused.
 #
 # One table per service, named by its item path. Fields:
-#   class        "operator_only" | "owner_filtered" | "node_public" (nothing else).
 #   handler_fns  The handler's own functions in its source file, entry point
 #                first: the function the descriptor's registration calls or
 #                names (empty only when the descriptor's closure is the whole
@@ -20,1469 +22,1154 @@
 # `stopped_node`) is operator_only and carries no handler_fns.
 
 [services."admission/attestations-for-subject"]
-class = "operator_only"
 handler_fns = ["handle"]
 
 [services."admission/claim"]
-class = "node_public"
 handler_fns = ["handle"]
 reason = "keyless: the public tier answers only under a valid one-time admission token checked with the claimant signature before any state is touched"
 
 [services."admission/status"]
-class = "operator_only"
 handler_fns = ["handle"]
 
 [services."admission/submit"]
-class = "operator_only"
 handler_fns = ["handle"]
 
 [services."bundle-catalog/export-recovery"]
-class = "operator_only"
 handler_fns = ["export_recovery"]
 
 [services."bundle-catalog/inspect"]
-class = "node_public"
 handler_fns = ["inspect"]
 reason = "catalog head metadata: a signed, content-addressed record that any authenticated key the capability admits may read"
 
 [services."bundle-catalog/publish"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 gate_in = ["crates/daemon/ryeos-app/src/bundle_publication/catalog.rs::publish_catalog"]
 filter = ["require_uploader("]
 
 [services."bundle-catalog/resolve"]
-class = "node_public"
 handler_fns = ["resolve"]
 reason = "catalog head resolution: a signed, content-addressed record that any authenticated key the capability admits may read"
 
 [services."bundle-catalog/restore-genesis"]
-class = "owner_filtered"
 handler_fns = ["restore_genesis"]
 gate_in = ["crates/daemon/ryeos-app/src/bundle_publication/catalog.rs::publish_catalog"]
 filter = ["require_uploader("]
 
 [services."bundle-catalog/stage-local"]
-class = "owner_filtered"
 handler_fns = ["stage_local"]
 gate_in = ["crates/daemon/ryeos-app/src/bundle_publication/catalog.rs::stage_local_catalog_closure"]
 filter = ["require_uploader("]
 
 [services."bundle-catalog/upload"]
-class = "owner_filtered"
 handler_fns = ["upload"]
 filter = ["require_uploader("]
 
 [services."bundle-release/authority-calibrate"]
-class = "operator_only"
 handler_fns = ["authority_calibrate_handler"]
 
 [services."bundle-release/authority-measure"]
-class = "operator_only"
 handler_fns = ["authority_measure_handler"]
 
+[services."bundle-release/bootstrap"]
+handler_fns = ["bootstrap_handler"]
+
 [services."bundle-release/catalog-remote-publish"]
-class = "operator_only"
 handler_fns = ["catalog_remote_publish_handler"]
 
 [services."bundle-release/catalog-request-publication"]
-class = "operator_only"
 handler_fns = ["handler"]
 
 [services."bundle-release/core-seed-build"]
-class = "operator_only"
 handler_fns = ["core_seed_build_handler"]
 
 [services."bundle-release/core-seed-capture"]
-class = "operator_only"
 handler_fns = ["core_seed_capture_handler"]
 
 [services."bundle-release/core-seed-inspect"]
-class = "operator_only"
 handler_fns = ["core_seed_inspect_handler"]
 
 [services."bundle-release/core-seed-qualify"]
-class = "operator_only"
 handler_fns = ["core_seed_qualify_handler"]
 
 [services."bundle-release/generation-build"]
-class = "operator_only"
 handler_fns = ["generation_build_handler"]
 
 [services."bundle-release/generation-capture"]
-class = "operator_only"
 handler_fns = ["generation_capture_handler"]
 
 [services."bundle-release/generation-finalize"]
-class = "operator_only"
 handler_fns = ["generation_finalize_handler"]
 
 [services."bundle-release/generation-qualify"]
-class = "operator_only"
 handler_fns = ["generation_qualify_handler"]
 
 [services."bundle-release/genesis-set-compose"]
-class = "operator_only"
 handler_fns = ["genesis_set_compose_handler"]
 
 [services."bundle-release/input-inspect"]
-class = "operator_only"
 handler_fns = ["input_inspect_handler"]
 
 [services."bundle-release/request-authorization"]
-class = "operator_only"
 handler_fns = ["handler"]
 
 [services."bundle-release/request-tree-signing"]
-class = "operator_only"
 handler_fns = ["handler"]
 
 [services."bundle-release/set-compose"]
-class = "operator_only"
 handler_fns = ["set_compose_handler"]
 
 [services."bundle-release/status"]
-class = "operator_only"
 handler_fns = ["handler"]
 
 [services."bundle-release/submit"]
-class = "operator_only"
 handler_fns = ["submit_handler"]
 
 [services."bundle-release/substrate-build"]
-class = "operator_only"
 handler_fns = ["substrate_build_handler"]
 
 [services."bundle-release/substrate-qualify"]
-class = "operator_only"
 handler_fns = ["substrate_qualify_handler"]
 
 [services."bundle-release/substrate-release-authorization"]
-class = "operator_only"
 handler_fns = ["handler"]
 
 [services."bundle-release/substrate-release-finalize"]
-class = "operator_only"
 handler_fns = ["substrate_release_finalize_handler"]
 
 [services."bundle/export"]
-class = "operator_only"
 handler_fns = ["handle"]
 
 [services."bundle/install"]
-class = "operator_only"
 
 [services."bundle/list"]
-class = "node_public"
 handler_fns = ["handle"]
 reason = "installed bundle names; no capability is required and the answer names no principal"
 
 [services."bundle/manifest-sign"]
-class = "operator_only"
 
 [services."bundle/profile-sign"]
-class = "operator_only"
 
 [services."bundle/publish"]
-class = "operator_only"
 
 [services."bundle/pull"]
-class = "operator_only"
 handler_fns = ["handle"]
 
 [services."bundle/remove"]
-class = "operator_only"
 
 [services."bundle/sign"]
-class = "operator_only"
 
 [services."bundle/smoke"]
-class = "operator_only"
 handler_fns = ["handle"]
 
 [services."bundle/stage-clear"]
-class = "operator_only"
 handler_fns = ["handle"]
 
 [services."bundle/verify"]
-class = "operator_only"
 handler_fns = ["handle"]
 
 [services."commands/dispatch"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["admit_execution(", "AuthorizationPolicy::require_all("]
 
 [services."commands/get"]
-class = "owner_filtered"
 handler_fns = ["handle", "load_owned_command"]
 filter = ["require_owner("]
 
 [services."commands/list"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["AuthorizationPolicy::require_all("]
 
 [services."commands/submit"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["require_owner("]
 
 [services."commands/wait"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 gate_in = ["crates/daemon/ryeos-api/src/handlers/commands_get.rs::load_owned_command"]
 filter = ["load_owned_command(", "require_owner("]
 
 [services."credential-profiles/abandon-login"]
-class = "operator_only"
 handler_fns = ["abandon_login", "require_operator"]
 
 [services."credential-profiles/confirm"]
-class = "operator_only"
 handler_fns = ["confirm", "require_operator"]
 
 [services."credential-profiles/create"]
-class = "operator_only"
 handler_fns = ["create", "require_operator"]
 
 [services."credential-profiles/delete"]
-class = "operator_only"
 handler_fns = ["delete", "require_operator"]
 
 [services."credential-profiles/get"]
-class = "operator_only"
 handler_fns = ["get", "require_operator"]
 
 [services."credential-profiles/list"]
-class = "operator_only"
 handler_fns = ["list", "require_operator"]
 
 [services."credential-profiles/revoke"]
-class = "operator_only"
 handler_fns = ["revoke", "require_operator"]
 
 [services."endorsements/list"]
-class = "owner_filtered"
 handler_fns = ["list"]
 filter = ["caller_fingerprint("]
 
 [services."endorsements/record"]
-class = "owner_filtered"
 handler_fns = ["record"]
 filter = ["caller_fingerprint("]
 
 [services."endorsements/revoke"]
-class = "owner_filtered"
 handler_fns = ["revoke"]
 filter = ["caller_fingerprint("]
 
 [services."events/chain_replay"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["require_owner(", "ctx.is_owner("]
 
 [services."events/replay"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["require_owner("]
 
 [services."external-content/accept-qualification-testimony"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["authenticate_push_origin("]
 
 [services."external-content/activate"]
-class = "operator_only"
 handler_fns = ["handle"]
 
 [services."external-content/activation"]
-class = "operator_only"
 handler_fns = ["handle"]
 
 [services."external-content/bind"]
-class = "operator_only"
 handler_fns = ["handle", "prepare_consumer"]
 
 [services."external-content/bindings"]
-class = "operator_only"
 handler_fns = ["bindings"]
 gate_in = ["crates/daemon/ryeos-app/src/operator_external_content/rebind.rs::inventory"]
 
 [services."external-content/bootstrap-runtime-source"]
-class = "operator_only"
 handler_fns = ["bootstrap_runtime_source"]
 gate_in = ["crates/daemon/ryeos-app/src/operator_runtime_snapshot.rs::bootstrap_source", "crates/daemon/ryeos-app/src/operator_runtime_snapshot.rs::bootstrap_source_checked"]
 
 [services."external-content/bootstrap-runtime-source-operation"]
-class = "operator_only"
 handler_fns = ["get_bootstrap_runtime_source"]
 gate_in = ["crates/daemon/ryeos-app/src/operator_runtime_snapshot.rs::get_bootstrap_source"]
 
 [services."external-content/bootstrap-runtime-source-termination"]
-class = "operator_only"
 handler_fns = ["get_bootstrap_runtime_source_termination"]
 gate_in = ["crates/daemon/ryeos-app/src/operator_runtime_snapshot.rs::get_bootstrap_source_termination"]
 
 [services."external-content/capture-product"]
-class = "operator_only"
 handler_fns = ["capture"]
 gate_in = ["crates/daemon/ryeos-app/src/operator_external_content/products.rs::capture"]
 
 [services."external-content/compose-product"]
-class = "operator_only"
 handler_fns = ["compose"]
 
 [services."external-content/continue-runtime-snapshot-create"]
-class = "operator_only"
 handler_fns = ["continue_runtime_snapshot_create"]
 gate_in = ["crates/daemon/ryeos-app/src/operator_runtime_snapshot.rs::continue_staged_create"]
 
 [services."external-content/create-runtime-snapshot-qualification"]
-class = "operator_only"
 handler_fns = ["create_runtime_snapshot_qualification"]
 gate_in = ["crates/daemon/ryeos-app/src/operator_runtime_snapshot.rs::create_qualification_occurrence", "crates/daemon/ryeos-app/src/operator_runtime_snapshot.rs::create_qualification_occurrence_checked", "crates/daemon/ryeos-app/src/operator_runtime_snapshot.rs::get_operation"]
 
 [services."external-content/derive-consumer-qualification-context"]
-class = "operator_only"
 handler_fns = ["derive_consumer_qualification_context"]
 gate_in = ["crates/daemon/ryeos-app/src/operator_external_content/consumer_qualification_context.rs::derive_any"]
 
 [services."external-content/export-qualification-testimony"]
-class = "operator_only"
 handler_fns = ["handle"]
 
 [services."external-content/import"]
-class = "operator_only"
 handler_fns = ["handle"]
 gate_in = ["crates/daemon/ryeos-app/src/operator_external_content.rs::import", "crates/daemon/ryeos-app/src/operator_external_content.rs::import_filesystem"]
 
 [services."external-content/launch-content-qualification"]
-class = "operator_only"
 handler_fns = ["handle_source"]
 
 [services."external-content/launch-product-qualification"]
-class = "operator_only"
 handler_fns = ["handle", "handle_expected_verifier", "handle_source"]
 
 [services."external-content/observe-bootstrap-runtime-source"]
-class = "operator_only"
 handler_fns = ["observe_bootstrap_runtime_source"]
 gate_in = ["crates/daemon/ryeos-app/src/operator_runtime_snapshot.rs::observe_bootstrap_source", "crates/daemon/ryeos-app/src/operator_runtime_snapshot.rs::get_bootstrap_source"]
 
 [services."external-content/observe-runtime-snapshot-qualification"]
-class = "operator_only"
 handler_fns = ["observe_runtime_snapshot_qualification"]
 gate_in = ["crates/daemon/ryeos-app/src/operator_runtime_snapshot.rs::observe_qualification_occurrence"]
 
 [services."external-content/observe-runtime-snapshot-readiness"]
-class = "operator_only"
 handler_fns = ["observe_runtime_snapshot_readiness"]
 gate_in = ["crates/daemon/ryeos-app/src/operator_runtime_snapshot.rs::observe_readiness", "crates/daemon/ryeos-app/src/operator_runtime_snapshot.rs::get_operation"]
 
 [services."external-content/produce-runtime-snapshot"]
-class = "operator_only"
 handler_fns = ["produce_runtime_snapshot"]
 
 [services."external-content/product"]
-class = "operator_only"
 handler_fns = ["get"]
 gate_in = ["crates/daemon/ryeos-app/src/operator_external_content/products.rs::get"]
 
 [services."external-content/product-accept"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["authenticate_push_origin("]
 
 [services."external-content/product-offer"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["authenticate_push_origin("]
 
 [services."external-content/push-product"]
-class = "operator_only"
 handler_fns = ["handle"]
 
 [services."external-content/qualify-content"]
-class = "operator_only"
 handler_fns = ["qualify_content"]
 
 [services."external-content/qualify-product"]
-class = "operator_only"
 handler_fns = ["qualify"]
 gate_in = ["crates/daemon/ryeos-app/src/operator_external_content/product_qualification.rs::qualify_with_project_context_resolver"]
 
 [services."external-content/rebind"]
-class = "operator_only"
 handler_fns = ["rebind"]
 gate_in = ["crates/daemon/ryeos-app/src/operator_external_content/rebind.rs::prior_binding"]
 
 [services."external-content/receive-product"]
-class = "operator_only"
 handler_fns = ["handle"]
 
 [services."external-content/release"]
-class = "operator_only"
 handler_fns = ["handle"]
 gate_in = ["crates/daemon/ryeos-app/src/operator_external_content.rs::release"]
 
 [services."external-content/run-product-qualification-worker"]
-class = "operator_only"
 handler_fns = ["run_product_qualification_worker"]
 
 [services."external-content/runtime-snapshot"]
-class = "operator_only"
 handler_fns = ["get_runtime_snapshot"]
 gate_in = ["crates/daemon/ryeos-app/src/operator_runtime_snapshot.rs::get_operation"]
 
 [services."external-content/runtime-snapshot-qualification"]
-class = "operator_only"
 handler_fns = ["get_runtime_snapshot_qualification"]
 gate_in = ["crates/daemon/ryeos-app/src/operator_runtime_snapshot.rs::get_qualification_operation"]
 
 [services."external-content/runtime-snapshot-qualification-termination"]
-class = "operator_only"
 handler_fns = ["get_runtime_snapshot_qualification_termination"]
 gate_in = ["crates/daemon/ryeos-app/src/operator_runtime_snapshot.rs::get_qualification_termination"]
 
 [services."external-content/scrub"]
-class = "operator_only"
 handler_fns = ["handle"]
 gate_in = ["crates/daemon/ryeos-app/src/operator_external_content.rs::scrub"]
 
 [services."external-content/terminate-bootstrap-runtime-source"]
-class = "operator_only"
 handler_fns = ["terminate_bootstrap_runtime_source"]
 gate_in = ["crates/daemon/ryeos-app/src/operator_runtime_snapshot.rs::terminate_bootstrap_source", "crates/daemon/ryeos-app/src/operator_runtime_snapshot.rs::get_bootstrap_source"]
 
 [services."external-content/terminate-runtime-snapshot-qualification"]
-class = "operator_only"
 handler_fns = ["terminate_runtime_snapshot_qualification"]
 gate_in = ["crates/daemon/ryeos-app/src/operator_runtime_snapshot.rs::terminate_qualification_occurrence"]
 
 [services."external-content/unregister"]
-class = "operator_only"
 handler_fns = ["handle"]
 gate_in = ["crates/daemon/ryeos-app/src/operator_external_content.rs::unregister"]
 
 [services."external-content/verify-runtime-snapshot-qualification"]
-class = "operator_only"
 handler_fns = ["verify_runtime_snapshot_qualification"]
 gate_in = ["crates/daemon/ryeos-app/src/operator_runtime_snapshot.rs::verify_qualification_occurrence"]
 
 [services."external-execution/admit-candidate-program"]
-class = "operator_only"
 handler_fns = ["handle"]
 gate_in = ["crates/daemon/ryeos-app/src/operator_external_content/candidate_program.rs::admit"]
 
 [services."external-execution/admit-product-program"]
-class = "operator_only"
 handler_fns = ["handle"]
 gate_in = ["crates/daemon/ryeos-app/src/operator_external_content/product_program.rs::admit"]
 
 [services."external-execution/channel-attach"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["require_occurrence_principal("]
 
 [services."external-execution/channel-exchange"]
-class = "owner_filtered"
 handler_fns = ["handle_exchange"]
 filter = ["require_exchange_principal("]
 
 [services."external-execution/provider-inventory"]
-class = "operator_only"
 handler_fns = ["handle"]
 gate_in = ["crates/daemon/ryeos-app/src/provider_inventory.rs::run_provider_inventory"]
 
 [services."external-execution/settle-unknown-allocation"]
-class = "operator_only"
 
 [services."external-execution/status"]
-class = "operator_only"
 handler_fns = ["status"]
 
 [services."federation/capabilities"]
-class = "node_public"
 handler_fns = ["handle"]
 reason = "peer-protocol capability descriptor (protocol, node identity, object kinds, services, limits); nothing per principal"
 
 [services."federation/follow-terminal-deliver"]
-class = "owner_filtered"
 handler_fns = ["deliver"]
 filter = ["authenticated_target_node("]
 
 [services."federation/heads/list"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["require_owner("]
 
 [services."fetch"]
-class = "operator_only"
 
 [services."health/status"]
-class = "node_public"
 handler_fns = ["handle"]
 reason = "liveness: the keyless tier is one fixed alive answer; health with reasons is for authenticated keys"
 
 [services."identity/authorize-client"]
-class = "operator_only"
 handler_fns = ["handle"]
 
 [services."identity/authorize-key"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["granted_by: ctx.fingerprint"]
 
 [services."identity/mint-admission-token"]
-class = "operator_only"
 handler_fns = ["handle"]
 
 [services."identity/public_key"]
-class = "node_public"
 handler_fns = ["handle"]
 reason = "the node's own public identity material, derived from public keys only"
 
 [services."identity/renew-key"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["was_granted_by(&ctx.fingerprint)"]
 
 [services."identity/revoke-delegation"]
-class = "owner_filtered"
 handler_fns = ["tombstone"]
 filter = ["ctx.fingerprint == req.delegator"]
 
 [services."identity/revoke-key"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["was_granted_by(&ctx.fingerprint)"]
 
 [services."items/effective"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["admit_handler_live_path("]
 
 [services."items/revised"]
-class = "owner_filtered"
 handler_fns = ["handle", "endorsed_changes", "endorsed_project"]
 filter = ["owner_principal("]
 
 [services."launch/cancel"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["cancel_launch_planning(&req.launch_id, &ctx.fingerprint)"]
 
 [services."launch/status"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["launch_planning_status("]
 
 [services."maintenance/gc"]
-class = "operator_only"
 handler_fns = ["handle"]
 
 [services."model-providers/validate"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["judge_receive("]
 
 [services."node/doctor"]
-class = "operator_only"
 
 [services."node/journal"]
-class = "operator_only"
 handler_fns = ["handle"]
 
 [services."node/locality"]
-class = "node_public"
 handler_fns = ["handle"]
 reason = "declared locality facts of this node; no per-principal data"
 
 [services."node/locality/groups"]
-class = "operator_only"
 handler_fns = ["handle"]
 
 [services."node/logs"]
-class = "operator_only"
 
 [services."node/machine/declare"]
-class = "operator_only"
 handler_fns = ["handle"]
 
 [services."node/machine/list"]
-class = "node_public"
 handler_fns = ["handle"]
 reason = "declared machine inventory of this node; no per-principal data"
 
 [services."node/machine/remove"]
-class = "operator_only"
 handler_fns = ["handle"]
 
 [services."node/status"]
-class = "node_public"
 handler_fns = ["handle"]
 reason = "version, revision, uptime and isolation facts; the bind address and accounting counts belong to an operator tier"
 operator_tier_leaves = ["/bind", "/accounting"]
 
 [services."objects/closure/describe"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["require_roots_in_scope("]
 
 [services."objects/closure/get"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["require_roots_in_scope("]
 
 [services."objects/get"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["require_objects_in_scope("]
 
 [services."objects/get-any"]
-class = "operator_only"
 handler_fns = ["handle_any"]
 
 [services."objects/has"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["resolve_scope("]
 
 [services."objects/put"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["require_expected_owner("]
 
 [services."objects/stage-chunk"]
-class = "operator_only"
 handler_fns = ["handle"]
 
 [services."offline-operations/facts"]
-class = "owner_filtered"
 handler_fns = ["facts"]
 filter = ["submitting_fingerprint(&ctx.fingerprint)"]
 
 [services."offline-operations/status"]
-class = "operator_only"
 handler_fns = ["status"]
 
 [services."offline-operations/submit"]
-class = "owner_filtered"
 handler_fns = ["submit"]
 filter = ["submitting_fingerprint(&ctx.fingerprint)"]
 
 [services."project/apply-published"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["owned_by("]
 
 [services."project/apply-snapshot"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["owned_by("]
 
 [services."project/owner"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["owner_for("]
 
 [services."project/snapshot-status"]
-class = "operator_only"
 handler_fns = ["handle"]
 gate_in = ["crates/daemon/ryeos-app/src/runtime_project_snapshot_service.rs::local_operator_status"]
 
 [services."project/status"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["admit_handler_live_path("]
 
 [services."projection/rebuild"]
-class = "operator_only"
 
 [services."projection/verify"]
-class = "operator_only"
 
 [services."projects/add"]
-class = "owner_filtered"
 handler_fns = ["handle_projects_add"]
 filter = ["require_seat_caller("]
 
 [services."projects/forget"]
-class = "owner_filtered"
 handler_fns = ["handle_projects_forget"]
 filter = ["require_seat_caller("]
 
 [services."projects/list"]
-class = "owner_filtered"
 handler_fns = ["handle_projects_list"]
 filter = ["require_seat_caller(", "resolve_principal_store("]
 
 [services."projects/open"]
-class = "owner_filtered"
 handler_fns = ["handle_projects_open"]
 filter = ["require_seat_caller("]
 
 [services."projects/resolve"]
-class = "owner_filtered"
 handler_fns = ["handle_projects_resolve"]
 filter = ["require_seat_caller("]
 
 [services."publication/freeze"]
-class = "operator_only"
 handler_fns = ["freeze"]
 
 [services."publication/list"]
-class = "operator_only"
 handler_fns = ["list"]
 
 [services."publication/publish"]
-class = "operator_only"
 handler_fns = ["publish"]
 
 [services."publication/retire"]
-class = "operator_only"
 handler_fns = ["retire"]
 
 [services."records/get"]
-class = "operator_only"
 handler_fns = ["get"]
 
 [services."records/kinds"]
-class = "operator_only"
 handler_fns = ["kinds"]
 
 [services."records/list"]
-class = "operator_only"
 handler_fns = ["list"]
 
 [services."remote-worker-workflows/query"]
-class = "operator_only"
 handler_fns = ["query"]
 
 [services."remote-worker-workflows/resume"]
-class = "operator_only"
 handler_fns = ["resume"]
 
 [services."remote-worker-workflows/start"]
-class = "operator_only"
 handler_fns = ["start"]
 
 [services."remote/admit"]
-class = "operator_only"
 handler_fns = ["handle"]
 
 [services."remote/admit-principal"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["delegator_fingerprint("]
 
 [services."remote/authorize"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["named_remote_client("]
 
 [services."remote/bind-project"]
-class = "operator_only"
 handler_fns = ["handle"]
 
 [services."remote/bundle-install"]
-class = "operator_only"
 handler_fns = ["handle"]
 
 [services."remote/configure"]
-class = "operator_only"
 handler_fns = ["handle"]
 
 [services."remote/delegate"]
-class = "owner_filtered"
 handler_fns = ["delegate"]
 filter = ["caller_fingerprint("]
 
 [services."remote/delegation-list"]
-class = "owner_filtered"
 handler_fns = ["list"]
 filter = ["caller_fingerprint("]
 
 [services."remote/delegation-revoke"]
-class = "owner_filtered"
 handler_fns = ["revoke"]
 filter = ["caller_fingerprint("]
 
 [services."remote/descriptor"]
-class = "operator_only"
 
 [services."remote/doctor"]
-class = "operator_only"
 
 [services."remote/execute"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["authorize_execution_refs("]
 
 [services."remote/import-admitted-head"]
-class = "operator_only"
 handler_fns = ["handle"]
 
 [services."remote/import-admitted-root-advanced"]
-class = "operator_only"
 handler_fns = ["handle"]
 
 [services."remote/list"]
-class = "operator_only"
 handler_fns = ["handle"]
 
 [services."remote/offline-operations-facts"]
-class = "owner_filtered"
 handler_fns = ["facts", "delegated_client"]
 filter = ["delegator_fingerprint("]
 
 [services."remote/offline-operations-status"]
-class = "owner_filtered"
 handler_fns = ["status", "delegated_client"]
 filter = ["delegator_fingerprint("]
 
 [services."remote/offline-operations-submit"]
-class = "owner_filtered"
 handler_fns = ["submit", "delegated_client"]
 filter = ["delegator_fingerprint("]
 
 [services."remote/pin"]
-class = "operator_only"
 handler_fns = ["handle"]
 
 [services."remote/project-status"]
-class = "operator_only"
 
 [services."remote/pull"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["named_remote_client("]
 
 [services."remote/pull-worker-result"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["owned_by("]
 
 [services."remote/push"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["resolve_admitted("]
 
 [services."remote/reconcile-project-head"]
-class = "operator_only"
 handler_fns = ["handle"]
 
 [services."remote/revoke"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["named_remote_client("]
 
 [services."remote/run"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["authorize_execution_refs("]
 
 [services."remote/status"]
-class = "operator_only"
 handler_fns = ["handle"]
 
 [services."remote/sync-admitted-heads"]
-class = "operator_only"
 handler_fns = ["handle"]
 
 [services."remote/sync-project-ai"]
-class = "operator_only"
 
 [services."remote/thread-status"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["named_remote_client("]
 
 [services."remote/threads"]
-class = "operator_only"
 handler_fns = ["handle"]
 
 [services."remote/vault-delete"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["named_remote_client("]
 
 [services."remote/vault-list"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["named_remote_client("]
 
 [services."remote/vault-set"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["named_remote_client("]
 
 [services."revisions/get"]
-class = "owner_filtered"
 handler_fns = ["get", "admit_project_root"]
 filter = ["admit_handler_live_path("]
 
 [services."revisions/list"]
-class = "owner_filtered"
 handler_fns = ["list", "admit_project_root"]
 filter = ["admit_handler_live_path("]
 
 [services."scheduler/deregister"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["require_owner("]
 
 [services."scheduler/explain"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["require_owner("]
 
 [services."scheduler/list"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["visible_to("]
 
 [services."scheduler/pause"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["require_owner("]
 
 [services."scheduler/reauthorize"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["require_owner("]
 
 [services."scheduler/register"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["require_owner("]
 
 [services."scheduler/resume"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["require_owner("]
 
 [services."scheduler/show_fires"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["require_owner("]
 
 [services."sync/jobs/inspect"]
-class = "operator_only"
 handler_fns = ["handle_for_operator"]
 
 [services."sync/jobs/list"]
-class = "operator_only"
 handler_fns = ["handle_for_operator"]
 
 [services."system/ingest-ignore"]
-class = "node_public"
 handler_fns = ["handle"]
 reason = "static ingest-ignore patterns shared by every client"
 
 [services."system/push-head"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["require_expected_owner("]
 
 [services."system/routes"]
-class = "operator_only"
 handler_fns = ["handle"]
 
 [services."threads/accounting/summary"]
-class = "operator_only"
 handler_fns = ["handle"]
 
 [services."threads/attestation"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["require_owner("]
 
 [services."threads/cancel"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["require_owner("]
 
 [services."threads/chain"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["require_owner("]
 
 [services."threads/children"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["require_owner("]
 
 [services."threads/diagnostics"]
-class = "operator_only"
 handler_fns = ["handle"]
 
 [services."threads/get"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["require_owner("]
 
 [services."threads/input"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["require_owner("]
 
 [services."threads/list"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["ctx.thread_reader()", "authorize_exact_thread_subjects("]
 
 [services."threads/receipts"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["require_owner("]
 
 [services."threads/result"]
-class = "owner_filtered"
+handler_fns = ["handle"]
+filter = ["require_owner("]
+
+[services."threads/run_chains"]
 handler_fns = ["handle"]
 filter = ["require_owner("]
 
 [services."threads/set_facet"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["require_owner("]
 
 [services."threads/tail"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["require_owner("]
 
 [services."threads/timeline"]
-class = "owner_filtered"
 handler_fns = ["handle", "authorize_chain_root"]
 filter = ["require_owner("]
 
 [services."threads/tree"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["ctx.thread_reader()", "authorize_exact_thread_subjects(", "authorize_execution_tree_subjects("]
 
 [services."threads/usage/summary"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["asserted_by = Some(ctx.fingerprint"]
 
 [services."tool/env-check"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["admit_handler_live_path("]
 
 [services."trace/branch"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["require_owner("]
 
 [services."trace/inspect"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["require_owner("]
 
 [services."trust/list"]
-class = "operator_only"
 handler_fns = ["handle_list"]
 
 [services."trust/show"]
-class = "operator_only"
 handler_fns = ["handle_show"]
 
 [services."ui/invocations/dispatch"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["require_presentation_attachment("]
 
 [services."ui/launch"]
-class = "node_public"
 handler_fns = ["handle"]
 reason = "one-time browser sign-in link: keyless only under a valid launch token that is consumed on first use"
 
 [services."ui/launch/mint"]
-class = "operator_only"
 handler_fns = ["handle"]
 
 [services."ui/projects/add"]
-class = "owner_filtered"
 handler_fns = ["handle_projects_add"]
 filter = ["require_seat_caller("]
 
 [services."ui/projects/forget"]
-class = "owner_filtered"
 handler_fns = ["handle_projects_forget"]
 filter = ["require_seat_caller("]
 
 [services."ui/projects/list"]
-class = "owner_filtered"
 handler_fns = ["handle_projects_list"]
 filter = ["require_seat_caller(", "resolve_principal_store("]
 
 [services."ui/projects/resolve"]
-class = "owner_filtered"
 handler_fns = ["handle_projects_resolve"]
 filter = ["require_seat_caller("]
 
 [services."ui/ryeos-ui/config/get"]
-class = "owner_filtered"
 handler_fns = ["handle_config_get"]
 filter = ["require_seat_caller("]
 
 [services."ui/ryeos-ui/config/update"]
-class = "owner_filtered"
 handler_fns = ["handle_config_update"]
 filter = ["require_seat_caller("]
 
 [services."ui/ryeos-ui/coverage/wording"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["require_seat_caller("]
 
 [services."ui/ryeos-ui/dimension/get"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["require_compiled_ui_session("]
 
 [services."ui/ryeos-ui/execution/occurrence"]
-class = "owner_filtered"
 handler_fns = ["handle_occurrence"]
 filter = ["require_seat_caller("]
 
 [services."ui/ryeos-ui/field/comparison"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["require_seat_caller("]
 
 [services."ui/ryeos-ui/field/definition"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["require_seat_caller("]
 
 [services."ui/ryeos-ui/field/execution"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["require_seat_caller("]
 
 [services."ui/ryeos-ui/field/project"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["require_seat_caller("]
 
 [services."ui/ryeos-ui/field/runs"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["require_seat_caller("]
 
 [services."ui/ryeos-ui/files/list"]
-class = "owner_filtered"
 handler_fns = ["handle_files_list"]
 filter = ["require_seat_caller("]
 
 [services."ui/ryeos-ui/files/read"]
-class = "owner_filtered"
 handler_fns = ["handle_files_read"]
 filter = ["require_seat_caller("]
 
 [services."ui/ryeos-ui/files/tree"]
-class = "owner_filtered"
 handler_fns = ["handle_files_tree"]
 filter = ["require_seat_caller("]
 
 [services."ui/ryeos-ui/gc/status"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["require_seat_caller("]
 
 [services."ui/ryeos-ui/item/inspect"]
-class = "owner_filtered"
 handler_fns = ["handle_item_inspect"]
 filter = ["require_seat_caller("]
 
 [services."ui/ryeos-ui/items/list"]
-class = "owner_filtered"
 handler_fns = ["handle_items_list"]
 filter = ["require_seat_caller("]
 
 [services."ui/ryeos-ui/node/activity"]
-class = "owner_filtered"
 handler_fns = ["handle_activity"]
 filter = ["require_seat_caller("]
 
 [services."ui/ryeos-ui/node/capabilities/wording"]
-class = "owner_filtered"
 handler_fns = ["handle_wording"]
 filter = ["require_seat_caller("]
 
 [services."ui/ryeos-ui/node/machines"]
-class = "owner_filtered"
 handler_fns = ["handle_machines"]
 filter = ["require_seat_caller("]
 
 [services."ui/ryeos-ui/node/usage"]
-class = "owner_filtered"
 handler_fns = ["handle_usage"]
 filter = ["require_seat_caller("]
 
 [services."ui/ryeos-ui/projects/add"]
-class = "owner_filtered"
 handler_fns = ["handle_projects_add"]
 filter = ["require_seat_caller("]
 
 [services."ui/ryeos-ui/projects/forget"]
-class = "owner_filtered"
 handler_fns = ["handle_projects_forget"]
 filter = ["require_seat_caller("]
 
 [services."ui/ryeos-ui/projects/list"]
-class = "owner_filtered"
 handler_fns = ["handle_projects_list"]
 filter = ["require_seat_caller(", "resolve_principal_store("]
 
 [services."ui/ryeos-ui/projects/resolve"]
-class = "owner_filtered"
 handler_fns = ["handle_projects_resolve"]
 filter = ["require_seat_caller("]
 
 [services."ui/ryeos-ui/recent/list"]
-class = "owner_filtered"
 handler_fns = ["handle_recent_list"]
 filter = ["require_seat_caller("]
 
 [services."ui/ryeos-ui/recent/touch"]
-class = "owner_filtered"
 handler_fns = ["handle_recent_touch"]
 filter = ["require_seat_caller("]
 
 [services."ui/ryeos-ui/remotes/list"]
-class = "operator_only"
 handler_fns = ["handle_remotes_list"]
 
 [services."ui/ryeos-ui/remotes/probe"]
-class = "operator_only"
 handler_fns = ["handle_remotes_probe"]
 
 [services."ui/ryeos-ui/schedules/list"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["require_seat_caller("]
 
 [services."ui/ryeos-ui/surfaces/resume"]
-class = "owner_filtered"
 handler_fns = ["handle_particular_surface_resume"]
 filter = ["require_seat_caller("]
 
 [services."ui/ryeos-ui/thread/inspect"]
-class = "owner_filtered"
 handler_fns = ["handle_inspect"]
 filter = ["require_seat_caller("]
 
 [services."ui/ryeos-ui/timeline/raw"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["require_seat_caller("]
 
 [services."ui/ryeos-ui/timeline/thread"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["require_seat_caller("]
 
 [services."ui/ryeos-ui/view-sets/resume"]
-class = "owner_filtered"
 handler_fns = ["handle_particular_view_set_resume"]
 filter = ["require_seat_caller("]
 
 [services."ui/ryeos-ui/work/acknowledge"]
-class = "owner_filtered"
 handler_fns = ["handle_acknowledge"]
 filter = ["require_seat_caller("]
 
 [services."ui/ryeos-ui/work/approval-history"]
-class = "owner_filtered"
 handler_fns = ["handle_approval_history"]
 filter = ["require_seat_caller("]
 
 [services."ui/ryeos-ui/work/attention"]
-class = "owner_filtered"
 handler_fns = ["handle_attention"]
 filter = ["require_seat_caller("]
 
 [services."ui/ryeos-ui/work/candidate"]
-class = "owner_filtered"
 handler_fns = ["handle_candidate"]
 filter = ["require_seat_caller("]
 
 [services."ui/ryeos-ui/work/list"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["require_seat_caller("]
 
 [services."ui/seat/append"]
-class = "owner_filtered"
 handler_fns = ["handle_append"]
 filter = ["browser_session("]
 
 [services."ui/seat/close"]
-class = "owner_filtered"
 handler_fns = ["handle_close"]
 filter = ["browser_session("]
 
 [services."ui/seat/open"]
-class = "owner_filtered"
 handler_fns = ["handle_open"]
 filter = ["browser_session("]
 
 [services."ui/seat/replay"]
-class = "owner_filtered"
 handler_fns = ["handle_receipt_lookup"]
 filter = ["browser_session("]
 
 [services."ui/seat/touch"]
-class = "owner_filtered"
 handler_fns = ["handle_touch"]
 filter = ["browser_session("]
 
 [services."ui/seat/transfer"]
-class = "owner_filtered"
 gate_in = ["crates/daemon/ryeos-ui/src/handlers/ui_seat/transfer_ingress.rs::handle_transfer"]
 filter = ["browser_session("]
 
 [services."ui/session/attachments/detach"]
-class = "owner_filtered"
 handler_fns = ["handle_detach"]
 filter = ["session_id(&ctx)"]
 
 [services."ui/session/attachments/revise"]
-class = "owner_filtered"
 handler_fns = ["handle_revise"]
 filter = ["session_id(&ctx)"]
 
 [services."ui/session/current"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["session_id_from_context("]
 
 [services."ui/session/end"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["end_session("]
 
 [services."ui/session/surfaces/open"]
-class = "owner_filtered"
 handler_fns = ["handle_open_surface"]
 filter = ["require_compiled_ui_session("]
 
 [services."ui/sessions/list"]
-class = "operator_only"
 handler_fns = ["list", "require_operator"]
 
 [services."ui/sessions/revoke"]
-class = "operator_only"
 handler_fns = ["revoke", "require_operator"]
 
 [services."vault/delete"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["judge_write("]
 
 [services."vault/list"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["is_visible("]
 
 [services."vault/set"]
-class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["judge_write("]
 
 [services."verify"]
-class = "operator_only"
 
 [services."worker-executions/approvals"]
-class = "operator_only"
 handler_fns = ["approvals", "owned_session"]
 
 [services."worker-executions/candidate-result"]
-class = "operator_only"
 handler_fns = ["candidate_result", "owned_session"]
 
 [services."worker-executions/checkpoint"]
-class = "operator_only"
 handler_fns = ["checkpoint", "owned_session"]
 
 [services."worker-executions/command"]
-class = "operator_only"
 handler_fns = ["command", "owned_session"]
 
 [services."worker-executions/command-observation"]
-class = "operator_only"
 handler_fns = ["command_observation", "owned_session_placement"]
 
 [services."worker-executions/discard"]
-class = "operator_only"
 handler_fns = ["discard", "owned_session"]
 
 [services."worker-executions/handoff"]
-class = "operator_only"
 handler_fns = ["handoff", "resume_committed_handoff"]
 
 [services."worker-executions/handoff-preflight"]
-class = "operator_only"
 handler_fns = ["handoff_preflight", "owned_session"]
 
 [services."worker-executions/publish"]
-class = "operator_only"
 handler_fns = ["publish", "owned_session"]
 
 [services."worker-executions/qualify-candidate"]
-class = "operator_only"
 handler_fns = ["qualify_candidate", "owned_session"]
 
 [services."worker-executions/resolve-approval"]
-class = "operator_only"
 handler_fns = ["resolve_approval", "owned_session"]
 
 [services."worker-executions/resume"]
-class = "operator_only"
 handler_fns = ["resume", "owned_session"]
 
 [services."worker-executions/start-candidate-evaluation"]
-class = "operator_only"
 handler_fns = ["start_candidate_evaluation", "start_candidate_operation", "owned_session"]
 
 [services."worker-executions/start-candidate-integration"]
-class = "operator_only"
 handler_fns = ["start_candidate_integration", "owned_session"]
 
 [services."worker-executions/status"]
-class = "operator_only"
 handler_fns = ["status"]
 
 [services."worker-executions/terminate"]
-class = "operator_only"
 handler_fns = ["terminate", "owned_session"]
 
 [services."worker-executions/validate-candidate-closure-and-base"]
-class = "operator_only"
 handler_fns = ["validate_candidate_closure_and_base", "owned_session"]
 
 [services."worker-placements/abort"]
-class = "owner_filtered"
 handler_fns = ["abort"]
 filter = ["require_authenticated_source_node("]
 
 [services."worker-placements/adopt"]
-class = "owner_filtered"
 handler_fns = ["adopt"]
 filter = ["require_authenticated_source_node("]
 
 [services."worker-placements/preflight"]
-class = "owner_filtered"
 handler_fns = ["preflight"]
 filter = ["require_authenticated_source_node("]
 
 [services."worker-placements/prepare"]
-class = "owner_filtered"
 handler_fns = ["prepare"]
 filter = ["require_authenticated_source_node("]

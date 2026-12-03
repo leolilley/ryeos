@@ -19,6 +19,9 @@ mod rust_source_text;
 const SOLO_PRINCIPAL_PRODUCERS: &[&str] = &[
     "crates/state/ryeos-state/src/principal_id.rs",
     "crates/engine/ryeos-engine/src/authority/trust/ownership.rs",
+    // A principal record checks that its principal is the solo principal of
+    // its own root key; it never decides who owns a project.
+    "crates/engine/ryeos-engine/src/authority/trust/principal_record.rs",
 ];
 
 /// Files that may ask whether a key speaks for a principal: the resolver,

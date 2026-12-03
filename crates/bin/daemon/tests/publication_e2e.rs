@@ -19,6 +19,10 @@ use common::fast_fixture::{
     register_workflow_bundles, set_fixture_bundle_modes,
 };
 use lillux::crypto::SigningKey;
+use ryeos_app::bundle_publication::release_records::{
+    CasOutput, GENESIS_EXISTS_CODE, RELEASE_STEP_UNROOTED_CODE, ReleaseCatalog, ReleaseRecordStore,
+    ReleaseRunOutcome,
+};
 use ryeos_engine::bundle_requirement::BundleRequirement;
 use ryeos_engine::trust::{
     PublicationManifest, PublicationRecord, ServedIndex, ServedPublication, compute_fingerprint,
@@ -450,9 +454,6 @@ async fn a_gc_pass_keeps_a_live_publication_and_reclaims_it_after_retire() {
 /// abandoned, with its bytes kept.
 #[tokio::test(flavor = "multi_thread")]
 async fn release_records_hold_step_outputs_through_gc_until_the_run_ends() {
-    use ryeos_app::bundle_publication::release_records::{
-        CasOutput, ReleaseRecordStore, ReleaseRunOutcome,
-    };
     let (h, _fixture) = start().await;
     let frozen = freeze(&h).await;
     let cas = lillux::CasStore::new(h.state_path.join(".ryeos/state/objects"));
@@ -527,6 +528,137 @@ async fn release_records_hold_step_outputs_through_gc_until_the_run_ends() {
     assert_eq!(std::fs::read(&report.kept_at).unwrap(), b"{not json");
     assert!(!broken.exists());
     gc(&h).await;
+}
+
+fn catalog(remote: &str, namespace: &str) -> ReleaseCatalog {
+    ReleaseCatalog {
+        catalog_remote: remote.to_owned(),
+        catalog_namespace: namespace.to_owned(),
+    }
+}
+
+fn is_typed_refusal(error: &anyhow::Error, code: &str) -> bool {
+    error
+        .downcast_ref::<ryeos_app::handler_error::HandlerError>()
+        .is_some_and(|typed| format!("{typed:?}").contains(code))
+}
+
+/// A bootstrap run record names its pre-minted root thread before any step:
+/// a release step recorded under that thread is rooted, its outputs survive a
+/// GC pass until the run ends, and the record reads as a `bootstrap`
+/// operation carrying the request digest and the catalog it was launched for.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bootstrap_run_record_roots_its_chain_and_reads_as_bootstrap() {
+    let (h, _fixture) = start().await;
+    let frozen = freeze(&h).await;
+    let cas = lillux::CasStore::new(h.state_path.join(".ryeos/state/objects"));
+    let records = ReleaseRecordStore::for_app_root(&h.state_path);
+
+    let root_thread = "T-bootstrap-run-under-test";
+    let run = records
+        .begin_catalog_run(
+            "bootstrap",
+            catalog("bundle-source", "official"),
+            "c".repeat(64),
+            root_thread,
+            None,
+        )
+        .expect("the bootstrap run record");
+    records
+        .require_rooted_step("request_authorization", Some(root_thread))
+        .expect("a step of the bootstrap chain is rooted");
+    records
+        .record_completed_step(
+            "generation_finalize",
+            Some(root_thread),
+            vec![CasOutput::object(frozen.manifest_hash.clone())],
+            &json!({}),
+        )
+        .expect("the step record");
+
+    let record = records.read_value(&run).expect("read the run record");
+    assert_eq!(record["operation"], "bootstrap", "{record:#}");
+    assert_eq!(record["root_thread_id"], root_thread, "{record:#}");
+    assert_eq!(record["request_digest"], "c".repeat(64), "{record:#}");
+    assert_eq!(
+        record["catalog"]["catalog_namespace"], "official",
+        "{record:#}"
+    );
+
+    let swept = gc(&h).await;
+    assert!(
+        cas.has_object(&frozen.manifest_hash).unwrap(),
+        "an open bootstrap run keeps its step's output: {swept:#}"
+    );
+    records
+        .close_run(&run, ReleaseRunOutcome::Completed(&json!({})))
+        .unwrap();
+    gc(&h).await;
+    assert!(
+        !cas.has_object(&frozen.manifest_hash).unwrap(),
+        "a finished bootstrap run no longer roots its step outputs"
+    );
+}
+
+/// A release step whose invoking chain no run record holds is refused typed,
+/// and writes nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_release_step_from_a_chain_no_record_holds_is_refused_unrooted() {
+    let (h, _fixture) = start().await;
+    let records = ReleaseRecordStore::for_app_root(&h.state_path);
+    records
+        .begin_catalog_run(
+            "bootstrap",
+            catalog("bundle-source", "official"),
+            "c".repeat(64),
+            "T-some-other-run",
+            None,
+        )
+        .unwrap();
+    let error = records
+        .begin_step("request_authorization", Some("T-unlaunched-chain"))
+        .expect_err("an unheld chain is refused");
+    assert!(
+        is_typed_refusal(&error, RELEASE_STEP_UNROOTED_CODE),
+        "{error:?}"
+    );
+    assert_eq!(
+        records.load_all().unwrap().len(),
+        1,
+        "no step record written"
+    );
+}
+
+/// The first release happens once per catalog: a second bootstrap for the
+/// same remote and namespace is refused while the first is open or after it
+/// completed, and writes no record; another catalog is not affected.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_second_bootstrap_for_a_catalog_is_refused_and_writes_no_record() {
+    let (h, _fixture) = start().await;
+    let records = ReleaseRecordStore::for_app_root(&h.state_path);
+    let launch = |namespace: &str, thread: &str| {
+        records.begin_catalog_run(
+            "bootstrap",
+            catalog("bundle-source", namespace),
+            "c".repeat(64),
+            thread,
+            None,
+        )
+    };
+    let first = launch("official", "T-first").expect("the first bootstrap");
+
+    let error = launch("official", "T-second").expect_err("refused while open");
+    assert!(is_typed_refusal(&error, GENESIS_EXISTS_CODE), "{error:?}");
+    assert_eq!(records.load_all().unwrap().len(), 1);
+
+    records
+        .close_run(&first, ReleaseRunOutcome::Completed(&json!({})))
+        .unwrap();
+    let error = launch("official", "T-third").expect_err("refused once completed");
+    assert!(is_typed_refusal(&error, GENESIS_EXISTS_CODE), "{error:?}");
+    assert_eq!(records.load_all().unwrap().len(), 1);
+
+    launch("another", "T-other-catalog").expect("another catalog has its own genesis");
 }
 
 /// Rewrite the node-signed publication policy so the day's cap is `bytes`,

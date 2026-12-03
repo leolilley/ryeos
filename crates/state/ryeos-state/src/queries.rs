@@ -1570,6 +1570,65 @@ pub fn chain_event_navigation(
     })
 }
 
+/// The chain's highest-`chain_seq` projected event: the chain's head as the
+/// projection holds it. `None` when the chain has no projected event.
+pub fn chain_live_head(
+    db: &ProjectionDb,
+    chain_root_id: &str,
+) -> anyhow::Result<Option<ChainEventRefRow>> {
+    db.with_sql(|connection| {
+        connection
+            .query_row(
+                "SELECT chain_root_id, chain_seq, event_hash, thread_id FROM events \
+                 WHERE chain_root_id = ? ORDER BY chain_seq DESC LIMIT 1",
+                [chain_root_id],
+                |row| {
+                    Ok(ChainEventRefRow {
+                        chain_root_id: row.get(0)?,
+                        chain_seq: row.get(1)?,
+                        event_hash: row.get(2)?,
+                        thread_id: row.get(3)?,
+                    })
+                },
+            )
+            .optional()
+            .context("query chain_live_head")
+    })
+}
+
+/// The projected `child_thread_spawned` event in which `parent_thread_id`
+/// named `child_thread_id`, located through the edge that event derived (an
+/// edge derived from `upstream_thread_id` alone has no source event and does
+/// not count). `None` when no such event was projected. The earliest such
+/// event when the parent's history names the child more than once.
+pub fn thread_spawn_event(
+    db: &ProjectionDb,
+    parent_thread_id: &str,
+    child_thread_id: &str,
+) -> anyhow::Result<Option<ChainEventRefRow>> {
+    db.with_sql(|connection| {
+        connection
+            .query_row(
+                "SELECT ev.chain_root_id, ev.chain_seq, ev.event_hash, ev.thread_id \
+                 FROM thread_edges e JOIN events ev ON ev.event_hash = e.source_event_hash \
+                 WHERE e.parent_thread_id = ?1 AND e.child_thread_id = ?2 \
+                   AND ev.thread_id = ?1 AND ev.event_type = 'child_thread_spawned' \
+                 ORDER BY ev.chain_seq LIMIT 1",
+                rusqlite::params![parent_thread_id, child_thread_id],
+                |row| {
+                    Ok(ChainEventRefRow {
+                        chain_root_id: row.get(0)?,
+                        chain_seq: row.get(1)?,
+                        event_hash: row.get(2)?,
+                        thread_id: row.get(3)?,
+                    })
+                },
+            )
+            .optional()
+            .context("query thread_spawn_event")
+    })
+}
+
 /// The thread that owns the chain's highest-`chain_seq` event — the thread a
 /// live tail should currently follow. `chain_seq` is monotonic within a chain,
 /// so this is collision-free (unlike ordering threads by `created_at`).

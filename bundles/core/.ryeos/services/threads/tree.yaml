@@ -1,8 +1,10 @@
-# ryeos:signed:2026-12-01T18:22:50Z:436344393e9e9211d5f4e7a392e14538b6d71a56464810d6310e70fd4fbf5c82:LqV3g/2N/XPBODAsIzMhmoBe8zCn1Fkbs6q7vZd2ppQ+ytrHE9FWQF4rF8VnmHcSgzJU9y4HDAwwnK7bHjZcAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T03:39:47Z:4c615274c7e60d340593a534a8a2f0c635938734ed5f8ed0f125d3f12ae78ad4:awjL3zozwDLzqne0Jl5NmJuDAG1PJ3rzL+mBrJdwZhdy8QadKb2dwwSN36PQjfwGQVsslUHPDok5IVP0hehdDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "threads"
 name: "tree"
 kind: service
 endpoint: threads.tree
+class: owner_filtered
+issues_authority: false
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false

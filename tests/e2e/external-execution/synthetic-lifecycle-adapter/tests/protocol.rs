@@ -411,7 +411,7 @@ fn install_live_engine(
         },
     };
     let import_policy = ExternalContentImportPolicyRecord {
-        schema: 2,
+        schema: ryeos_node_runtime::node_policy::sections::external_content::EXTERNAL_CONTENT_POLICY_SCHEMA,
         roots,
         declared_roots: std::collections::BTreeMap::new(),
         limits: ExternalContentImportLimits {
@@ -960,6 +960,9 @@ fn bind_external_runtimes_to_qualification_verifier(
     let consumer = ryeos_app::external_content_admission::derive_consumer_authority_for_test(
         &resolution,
         &SubjectResolutionAuthority::Projectless,
+        &ryeos_engine::contracts::LogicalProject::Absent(
+            ryeos_engine::contracts::LogicalProjectAbsence::Projectless,
+        ),
     )
     .unwrap();
     let operator =
@@ -1299,9 +1302,13 @@ async fn prepare_external_worker_program_and_binding(
             admitted_placement(state),
         )
         .unwrap();
+    // The selected bundle consumer does not consult a project identity.
     let consumer = ryeos_app::external_content_admission::derive_consumer_authority_for_test(
         &resolution,
         subject,
+        &ryeos_engine::contracts::LogicalProject::Absent(
+            ryeos_engine::contracts::LogicalProjectAbsence::NotStated,
+        ),
     )
     .unwrap();
     let selected_digest =
@@ -2094,6 +2101,7 @@ fn dispatch_pinned_public_worker(
                         &state,
                         &prepared,
                         &context.plan_ctx.subject_resolution_authority,
+                        context.plan_ctx.signer_project(),
                         manifest_hash,
                     )
                     .unwrap();

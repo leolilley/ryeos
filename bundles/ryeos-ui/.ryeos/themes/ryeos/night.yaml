@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-22T00:22:30Z:cd0cc4eefa923fb463933872f53910797d65df46ac416d7af14e6ca71a414f78:0SK8A0LdEH71dORFXoa021AlSyujLel3en74TEtbVZ4wmZMjyfudCSQOevLmfD+R0Zf+yemRT5jKR08FV74yCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-30T21:11:24Z:1204df773651b504b9278e0cf53dce0bb062215e5e8303cb24bc9861e6531797:Le51Xww4pSua/J4w1vSWmdu5AOU/88qWWPFgqBnqUDnAbFUmmIecn8zxxJi7opej+3bUn55l/oolNKolF2RSBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 id: night
 title: Night
 palette:
@@ -16,6 +16,9 @@ surface_grounds:
   "surface:ryeos/ui/workbench": { picture: "picture:ryeos/marble-youth", role: hero }
   "surface:ryeos/ui/project": { picture: "picture:ryeos/piranesi-tower", role: hero }
   "surface:ryeos/ui/node": { picture: "picture:ryeos/piranesi-tower", role: hero }
+  "surface:ryeos/ui/base-observe": { picture: "picture:ryeos/marble-youth", role: hero }
+  "surface:ryeos/ui/lens-observe": { picture: "picture:ryeos/marble-youth", role: hero }
+  "surface:ryeos/ui/member-home": { picture: "picture:ryeos/marble-youth", role: hero }
 # Pictures for a subject that has none of its own, by slot. A subject takes
 # the entry at sha256(subject key) mod list length.
 grounds:
