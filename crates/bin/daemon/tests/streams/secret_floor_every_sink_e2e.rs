@@ -369,18 +369,26 @@ fn has_terminal_event(frames: &str) -> bool {
 }
 
 /// The JSON of the first `data:` line of the first frame named `event`.
+/// The data of the first SSE event named `event`. An event is one block of
+/// lines ended by a blank line; its `event:` and `data:` lines may come in
+/// either order.
 fn frame_data(frames: &str, event: &str) -> Option<Value> {
-    let mut current = "";
-    for line in frames.lines() {
-        if let Some(name) = line.strip_prefix("event:") {
-            current = name.trim();
-        } else if let Some(data) = line.strip_prefix("data:")
-            && current == event
-        {
-            return serde_json::from_str(data.trim()).ok();
+    frames.split("\n\n").find_map(|block| {
+        let mut name = None;
+        let mut data = None;
+        for line in block.lines() {
+            if let Some(value) = line.strip_prefix("event:") {
+                name = Some(value.trim());
+            } else if let Some(value) = line.strip_prefix("data:") {
+                data = Some(value.trim());
+            }
         }
-    }
-    None
+        if name == Some(event) {
+            serde_json::from_str(data?).ok()
+        } else {
+            None
+        }
+    })
 }
 
 fn launch_body(project: &Path) -> Value {
