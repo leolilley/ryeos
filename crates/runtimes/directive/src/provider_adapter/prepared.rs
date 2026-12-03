@@ -16,7 +16,7 @@ use std::time::Instant;
 
 use super::streaming::{
     self, StreamingCallInput, apply_declared_output_limit, apply_declared_reasoning,
-    build_request_body, declared_output_limit_from_body, inject_sampling,
+    apply_required_tool_call, build_request_body, declared_output_limit_from_body, inject_sampling,
 };
 
 /// Credential frozen at prepare time. The env read happens during prepare —
@@ -228,6 +228,8 @@ pub fn prepare_provider_request(input: &StreamingCallInput<'_>) -> Result<Prepar
         (execution.max_provider_output_tokens_per_turn != 0)
             .then_some(execution.max_provider_output_tokens_per_turn),
     )?;
+
+    apply_required_tool_call(&mut body, provider, input.tools, input.required_tool_call)?;
 
     // Sampling parameters — gated by provider capabilities so we never send
     // a field the upstream API will reject with a 400.
@@ -455,6 +457,7 @@ mod tests {
             attempt: 1,
             sampling: None,
             reasoning,
+            required_tool_call: None,
             provider_request_body_bytes_limit: 0,
             cancel_flag: None,
             interrupt_flag: None,
@@ -523,6 +526,7 @@ mod tests {
             attempt: 1,
             sampling: None,
             reasoning: None,
+            required_tool_call: None,
             provider_request_body_bytes_limit: 1,
             cancel_flag: None,
             interrupt_flag: None,
@@ -597,6 +601,7 @@ mod tests {
             attempt: 1,
             sampling: None,
             reasoning: None,
+            required_tool_call: None,
             provider_request_body_bytes_limit: 0,
             cancel_flag: None,
             interrupt_flag: None,

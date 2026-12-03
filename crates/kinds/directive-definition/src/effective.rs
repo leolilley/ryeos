@@ -39,6 +39,154 @@ pub struct DirectiveHeader {
     /// Opt-in delegation tools: absent means the directive can start none.
     #[serde(default)]
     pub delegates: Option<DelegateSpec>,
+    /// Whether every provider turn must call a tool: `auto` (the default)
+    /// leaves it to the model, `any` requires some call, and any other value
+    /// names the one tool the model must call.
+    #[serde(default)]
+    pub tool_choice: ToolChoice,
+    /// Require a tool call on the turn after a finish-check rejection.
+    #[serde(default)]
+    pub require_tool_after_rejection: bool,
+}
+
+/// Longest tool name a directive's `tool_choice` may name.
+pub const TOOL_CHOICE_NAME_MAX_BYTES: usize = 128;
+
+/// The signed header field `tool_choice`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum ToolChoice {
+    #[default]
+    Auto,
+    Any,
+    Named(String),
+}
+
+impl ToolChoice {
+    fn validate(&self) -> Result<()> {
+        if let Self::Named(name) = self
+            && (name.trim().is_empty()
+                || name.len() > TOOL_CHOICE_NAME_MAX_BYTES
+                || name.chars().any(|c| c.is_control() || c.is_whitespace()))
+        {
+            anyhow::bail!(
+                "tool_choice must be `auto`, `any` or a tool name of 1..={TOOL_CHOICE_NAME_MAX_BYTES} bytes without whitespace or control characters"
+            );
+        }
+        Ok(())
+    }
+}
+
+impl Serialize for ToolChoice {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        serializer.serialize_str(match self {
+            Self::Auto => "auto",
+            Self::Any => "any",
+            Self::Named(name) => name,
+        })
+    }
+}
+
+impl<'de> Deserialize<'de> for ToolChoice {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
+        let value = String::deserialize(deserializer)?;
+        Ok(match value.as_str() {
+            "auto" => Self::Auto,
+            "any" => Self::Any,
+            _ => Self::Named(value),
+        })
+    }
+}
+
+/// A tool call one provider turn must make.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RequiredToolCall {
+    Any,
+    Named(String),
+}
+
+impl RequiredToolCall {
+    pub fn form(&self) -> crate::ToolChoiceForm {
+        match self {
+            Self::Any => crate::ToolChoiceForm::Any,
+            Self::Named(_) => crate::ToolChoiceForm::Named,
+        }
+    }
+}
+
+/// What a directive's signed header requires of its provider turns' tool calls.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ToolRequirement {
+    #[serde(default)]
+    pub tool_choice: ToolChoice,
+    #[serde(default)]
+    pub after_rejection: bool,
+}
+
+impl ToolRequirement {
+    /// The call a provider turn must make. `after_rejection` is true for the
+    /// turn that follows a finish-check rejection.
+    pub fn required_call(&self, after_rejection: bool) -> Option<RequiredToolCall> {
+        match &self.tool_choice {
+            ToolChoice::Named(name) => Some(RequiredToolCall::Named(name.clone())),
+            ToolChoice::Any => Some(RequiredToolCall::Any),
+            ToolChoice::Auto if after_rejection && self.after_rejection => {
+                Some(RequiredToolCall::Any)
+            }
+            ToolChoice::Auto => None,
+        }
+    }
+
+    /// Every form of required call this requirement can ask for in a run.
+    fn forms(&self) -> Vec<crate::ToolChoiceForm> {
+        let mut forms = Vec::new();
+        for call in [self.required_call(false), self.required_call(true)]
+            .into_iter()
+            .flatten()
+        {
+            let form = call.form();
+            if !forms.contains(&form) {
+                forms.push(form);
+            }
+        }
+        forms
+    }
+}
+
+impl DirectiveHeader {
+    pub fn tool_requirement(&self) -> ToolRequirement {
+        ToolRequirement {
+            tool_choice: self.tool_choice.clone(),
+            after_rejection: self.require_tool_after_rejection,
+        }
+    }
+}
+
+/// Refuse a directive that requires a tool call its provider's protocol
+/// cannot express. Nothing falls back to asking for the call in prose.
+pub fn validate_tool_choice_support(
+    header: &DirectiveHeader,
+    provider: &crate::ProviderConfig,
+) -> Result<()> {
+    let schema = provider
+        .schemas
+        .as_ref()
+        .and_then(|schemas| schemas.tool_choice.as_ref());
+    for form in header.tool_requirement().forms() {
+        if schema.and_then(|schema| schema.fragment(form)).is_none() {
+            anyhow::bail!(
+                "the directive requires a tool call of form `{}` and the provider declares no schemas.tool_choice.{} for it",
+                form.as_str(),
+                form.as_str()
+            );
+        }
+    }
+    Ok(())
 }
 
 /// Ceilings the runtime puts on a directive's plan tool.
@@ -145,6 +293,7 @@ impl DirectiveHeader {
         if let Some(delegates) = &self.delegates {
             delegates.validate()?;
         }
+        self.tool_choice.validate()?;
         if let Some(hooks) = &self.hooks {
             for (index, hook) in hooks.iter().enumerate() {
                 if hook.event == "continuation" && !self.continuation.enabled() {
@@ -265,6 +414,8 @@ pub const DIRECTIVE_EFFECTIVE_HEADER_KEYS: &[&str] = &[
     "return_nudge",
     "plan",
     "delegates",
+    "tool_choice",
+    "require_tool_after_rejection",
 ];
 
 /// Parse the execution-facing header from one already-composed directive.
@@ -707,5 +858,117 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    fn provider_with_tool_choice(tool_choice: serde_json::Value) -> crate::ProviderConfig {
+        let mut value = json!({
+            "family": "chat_completions",
+            "transport": {"kind": "remote_http", "base_url": "https://example.invalid/v1"}
+        });
+        if !tool_choice.is_null() {
+            value["schemas"] = json!({"tool_choice": tool_choice});
+        }
+        serde_json::from_value(value).unwrap()
+    }
+
+    #[test]
+    fn tool_choice_reads_auto_any_or_a_tool_name() {
+        let header = parse_effective_header(&json!({})).unwrap();
+        assert_eq!(header.tool_choice, ToolChoice::Auto);
+        assert!(!header.require_tool_after_rejection);
+        assert_eq!(header.tool_requirement().required_call(true), None);
+
+        let any = parse_effective_header(&json!({"tool_choice": "any"})).unwrap();
+        assert_eq!(
+            any.tool_requirement().required_call(false),
+            Some(RequiredToolCall::Any)
+        );
+        let named = parse_effective_header(&json!({"tool_choice": "lookup"})).unwrap();
+        assert_eq!(
+            named.tool_requirement().required_call(false),
+            Some(RequiredToolCall::Named("lookup".into()))
+        );
+        assert_eq!(
+            serde_json::to_value(&named.tool_choice).unwrap(),
+            json!("lookup")
+        );
+
+        for bad in ["", "two words", "x\u{7}"] {
+            assert!(
+                parse_effective_header(&json!({"tool_choice": bad})).is_err(),
+                "{bad:?} must be refused"
+            );
+        }
+        let long = "t".repeat(TOOL_CHOICE_NAME_MAX_BYTES + 1);
+        assert!(parse_effective_header(&json!({"tool_choice": long})).is_err());
+    }
+
+    #[test]
+    fn a_rejection_requires_a_call_only_on_the_turn_after_it() {
+        let header =
+            parse_effective_header(&json!({"require_tool_after_rejection": true})).unwrap();
+        let requirement = header.tool_requirement();
+        assert_eq!(requirement.required_call(false), None);
+        assert_eq!(requirement.required_call(true), Some(RequiredToolCall::Any));
+
+        let named = parse_effective_header(
+            &json!({"tool_choice": "lookup", "require_tool_after_rejection": true}),
+        )
+        .unwrap();
+        assert_eq!(
+            named.tool_requirement().required_call(true),
+            Some(RequiredToolCall::Named("lookup".into())),
+            "a named requirement stays named after a rejection"
+        );
+    }
+
+    #[test]
+    fn a_required_call_the_provider_cannot_express_is_refused() {
+        let auto = parse_effective_header(&json!({})).unwrap();
+        let any = parse_effective_header(&json!({"tool_choice": "any"})).unwrap();
+        let after = parse_effective_header(&json!({"require_tool_after_rejection": true})).unwrap();
+        let named = parse_effective_header(&json!({"tool_choice": "lookup"})).unwrap();
+
+        let none = provider_with_tool_choice(serde_json::Value::Null);
+        validate_tool_choice_support(&auto, &none).expect("auto needs nothing");
+        for header in [&any, &after, &named] {
+            let error = validate_tool_choice_support(header, &none).unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .contains("declares no schemas.tool_choice")
+            );
+        }
+
+        let any_only = provider_with_tool_choice(json!({"any": {"tool_choice": "required"}}));
+        validate_tool_choice_support(&any, &any_only).unwrap();
+        validate_tool_choice_support(&after, &any_only).unwrap();
+        let error = validate_tool_choice_support(&named, &any_only).unwrap_err();
+        assert!(error.to_string().contains("schemas.tool_choice.named"));
+
+        let both = provider_with_tool_choice(json!({
+            "any": {"tool_choice": "required"},
+            "named": {"tool_choice": {"type": "function", "function": {"name": "{name}"}}}
+        }));
+        validate_tool_choice_support(&named, &both).unwrap();
+    }
+
+    #[test]
+    fn a_tool_choice_block_must_be_usable() {
+        let check = |block: serde_json::Value| {
+            serde_json::from_value::<crate::ToolChoiceSchemaConfig>(block)
+                .unwrap()
+                .validate("")
+        };
+        assert!(check(json!({})).is_err(), "neither form declared");
+        assert!(
+            check(json!({"any": "required"})).is_err(),
+            "a fragment is a mapping"
+        );
+        assert!(
+            check(json!({"named": {"tool_choice": {"name": "lookup"}}})).is_err(),
+            "a named fragment carries the name placeholder"
+        );
+        assert!(check(json!({"named": {"tool_choice": {"name": "{name}"}}})).is_ok());
     }
 }

@@ -17,7 +17,7 @@ mod rust_source_text;
 /// after a test module counts). The seventh is a substring of the third, as the
 /// scan counts text.
 const EXPECTED: &[(&str, usize)] = &[
-    ("require_admitted_operator(", 110),
+    ("require_admitted_operator(", 111),
     ("require_admitted_operator_or_this_node(", 1),
     ("disclosure_class_for(", 12),
     ("admitted_operator_authority_digest(", 11),
@@ -264,7 +264,7 @@ const CALLERS: &[Caller] = &[
     Caller {
         files: &["crates/daemon/ryeos-api/src/handlers/bundle_release.rs"],
         class: "ACT / DURABLE-OP",
-        unlocks: "the operator alone drives a bundle release (tree signing, release authorization, publication requests, finalize, set composition, remote catalog publish, status), checked before the request is parsed; a release graph's callback passes only when the operator launched it (also calls disclosure_class_for)",
+        unlocks: "the operator alone drives a bundle release (the first release of a catalog and later submissions, tree signing, release authorization, publication requests, finalize, set composition, remote catalog publish, status), checked before the request is parsed; a release graph's callback passes only when the operator launched it (also calls disclosure_class_for)",
         test: "operator_only_release_services_refuse_a_non_operator_key_before_acting; release_graph_callback_acts_for_the_launching_principal",
     },
     Caller {
