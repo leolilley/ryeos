@@ -5,7 +5,7 @@
 //! node proves both here and refuses to start, naming the missing feature and
 //! the Linux release that introduced it.
 
-pub use lillux::host_floor::{KernelFeature, KernelFeatureMissing, check_kernel_floor};
+pub use lillux::host_floor::{KernelFeatureMissing, check_kernel_floor};
 
 /// Run both real probes. The group probe needs the process to lead its own
 /// session, so this runs after the session is established.
@@ -19,6 +19,7 @@ pub fn require_kernel_floor() -> Result<(), KernelFeatureMissing> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use lillux::host_floor::KernelFeature;
 
     #[test]
     fn both_probes_passing_admits() {
