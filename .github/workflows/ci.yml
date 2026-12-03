@@ -3007,7 +3007,7 @@ jobs:
         # pid 1 of their own user, pid, mount and cgroup namespace (the
         # enclosure placement, the shipped image's shape).
         run: |
-          "$RUNNER_TEMP/run-suite" claude_code_worker_follow_e2e 8 0
+          "$RUNNER_TEMP/run-suite" claude_code_worker_follow_e2e 12 0
 
       - name: No suite skips on its own
         run: |
