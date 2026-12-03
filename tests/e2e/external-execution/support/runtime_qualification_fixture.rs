@@ -114,10 +114,25 @@ pub async fn activate_and_qualify_runtime(
     }
 }
 
-/// Count the logical entries of a runtime tree as the archive packs them: the
-/// tree's own entries plus the root directory.
-pub fn logical_entry_count(runtime: &Path) -> usize {
-    let mut entries = 1usize;
-    walk_tree(runtime, "runtime", &mut |_, _, _| entries += 1);
-    entries
+/// Every logical entry of a runtime tree as the archive packs them (the
+/// root directory is one more), by its archive-relative name and kind, sorted.
+pub fn logical_entry_names(runtime: &Path) -> Vec<String> {
+    let mut names = Vec::new();
+    walk_tree(runtime, "runtime", &mut |relative, _, is_dir| {
+        names.push(format!("{relative}{}", if is_dir { "/" } else { "" }));
+    });
+    names.sort();
+    names
+}
+
+/// Assert the tree's logical entry count, naming every entry when it differs,
+/// so a count that is one over names the extra entry.
+pub fn assert_logical_entry_count(runtime: &Path, expected: usize) {
+    let names = logical_entry_names(runtime);
+    assert_eq!(
+        names.len() + 1,
+        expected,
+        "the runtime tree holds {} logical entries (its root counts as one), expected {expected}; entries: {names:#?}",
+        names.len() + 1,
+    );
 }

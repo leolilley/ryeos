@@ -3769,6 +3769,12 @@ fn main() -> Result<()> {
                 ryeos_node::supervision::DesiredState::Down => "down",
             }
         );
+        if lillux::host_log_root_admission()? == Some(lillux::LogRootAdmission::Found) {
+            println!(
+                "host service log root admitted as found (not created by Lillux): check it is \
+                 the directory you expect; `ryeos node doctor` keeps reporting it"
+            );
+        }
         return Ok(());
     }
     if let Some(config::DaemonCommand::HostRetire { app_root, orphaned }) = &cli.command {

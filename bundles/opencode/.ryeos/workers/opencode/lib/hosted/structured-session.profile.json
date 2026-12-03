@@ -637,22 +637,34 @@
       },
       "responses": {
         "accept": {
-          "op": "literal",
-          "value": {
-            "response": "once"
-          }
+          "reply": {
+            "op": "literal",
+            "value": {
+              "response": "once"
+            }
+          },
+          "worker_option_label": "once",
+          "worker_option_scope": "once"
         },
         "decline": {
-          "op": "literal",
-          "value": {
-            "response": "reject"
-          }
+          "reply": {
+            "op": "literal",
+            "value": {
+              "response": "reject"
+            }
+          },
+          "worker_option_label": "reject",
+          "worker_option_scope": "once"
         },
         "expire": {
-          "op": "literal",
-          "value": {
-            "response": "reject"
-          }
+          "reply": {
+            "op": "literal",
+            "value": {
+              "response": "reject"
+            }
+          },
+          "worker_option_label": "reject",
+          "worker_option_scope": "once"
         }
       },
       "deny_only": true,
