@@ -1,7 +1,7 @@
 {
   "schema_version": "ryeos.ui.asset-manifest.v1",
   "ui_binding_revision": "ryeos.ui.binding.v18",
-  "source_digest": "f984410a4f10f58e4d0e53509013bee30c24443a1edffddcd71e6b1953d155aa",
+  "source_digest": "418840a55802e37a6a443ef6e3fd05ffa15a332f860735f5337c45c3b411589f",
   "assets": [
     {
       "route": "/ui",
@@ -124,7 +124,7 @@
       "filename": "ryeos_rune_bg.wasm.gz",
       "mime": "application/wasm",
       "cache": "no-cache",
-      "sha256": "90761d3d74120393ee26c53677681beafb347d11a214b8be8cb4d44b5e3b5fff",
+      "sha256": "44bd821ac96d90730dcd0fc74dba1a0067afe12e49ac0a6bf273a4761ff0bc7e",
       "imports": [],
       "encoding": "gzip"
     },
