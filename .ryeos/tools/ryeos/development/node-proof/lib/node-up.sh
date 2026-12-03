@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-03T16:07:30Z:7b35024186e5b35b2660fc076cf3e1b1f635c3ff412d671b2a139fa60aca7c3c:y5d7cR78RAPXXxvDfVyUz3j687IHY4CoSXdxQnF72nJi1KFZTu+fhWvdJqoxVk0p4/ZPWiyhs2hlc6/vJS50CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T16:53:17Z:08a788ede3122e25158e88b8e3b76db468ccc02b7661a3633db238e089a09938:WD+evcVh75tBmxZ7JtW97rpjwgfxw6iPkHSFtFjSKOMrnk2T44op6JnsYR7NHlaoL8sAlJ+Um97Zf6Pxgmq5Ag==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI helper in the development bundle; lib/ is excluded from
 # Tool resolution, so this is signed source, not an admitted Tool. It grants no
 # RyeOS authority.
@@ -207,17 +207,17 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# A ryeos call for this node: as root in hosted mode (the node is root there).
-ryeos_run() {
-    if [[ "$mode" == hosted ]]; then
-        sudo -n env -i "PATH=$NODE_PATH" "HOME=$node_home" "RYEOS_APP_ROOT=$app_root" "$ryeos_bin" "$@"
-    else
-        "$ryeos_bin" "$@"
-    fi
-}
+# The command for a ryeos call on this node, as an argument list `timeout` can
+# run: as root with a cleared environment in hosted mode (the node is root
+# there), the binary under test otherwise.
+if [[ "$mode" == hosted ]]; then
+    ryeos_cmd=(sudo -n env -i "PATH=$NODE_PATH" "HOME=$node_home" "RYEOS_APP_ROOT=$app_root" "$ryeos_bin")
+else
+    ryeos_cmd=("$ryeos_bin")
+fi
 
 status_json() {
-    timeout 30 ryeos_run node status --json --app-root "$app_root" 2>/dev/null || true
+    timeout 30 "${ryeos_cmd[@]}" node status --json --app-root "$app_root" 2>/dev/null || true
 }
 
 # The value at a key path of the status document's single variant, or empty.
@@ -266,6 +266,8 @@ save_state
 sudo -n install -d -o root -g root -m 0755 "$install_root" "$bin_dir"
 sudo -n install -o root -g root -m 0755 "$ryeos_src" "$ryeos_bin"
 sudo -n install -o root -g root -m 0755 "$ryeosd_src" "$ryeosd_bin"
+# A hosted node's own HOME, which every call into it uses from init on.
+[[ "$mode" != hosted ]] || sudo -n install -d -o root -g root -m 0700 "$node_home"
 
 # The standard profile installs services that exist only in a daemon built with
 # the standard composition's features; say what this one carries, and stop now
@@ -299,7 +301,7 @@ init_args=(init --non-interactive --app-root "$app_root" --source "$source_dir"
     --substrate-protocol 1 --node-profile "$profile" --host-class "$host_class"
     --bind "$bind")
 [[ -z "$trust_file" ]] || init_args+=(--trust-file "$trust_file")
-timeout 600 ryeos_run "${init_args[@]}" >"$work/init.log" 2>&1 || {
+timeout 600 "${ryeos_cmd[@]}" "${init_args[@]}" >"$work/init.log" 2>&1 || {
     sed 's/^/    /' "$work/init.log" >&2
     fail "init of the $profile profile failed"
 }
@@ -316,8 +318,6 @@ if [[ "$mode" == hosted ]]; then
     command -v tini >/dev/null \
         || "$(dirname "$0")/../../runner-host/lib/apt-install.sh" --runtime-only tini >&2
     tini_bin="$(command -v tini)" || fail "tini is not installed"
-
-    sudo -n install -d -o root -g root -m 0700 "$node_home"
 
     # The enclosing cgroup: finite memory and processes, the limits the floor's
     # limits:enclosure asks for, with the numbers host setup would give.
@@ -389,7 +389,7 @@ while :; do
     sleep 2
 done
 
-timeout 120 ryeos_run node doctor --app-root "$app_root" >"$work/doctor.log" 2>&1 || {
+timeout 120 "${ryeos_cmd[@]}" node doctor --app-root "$app_root" >"$work/doctor.log" 2>&1 || {
     sed 's/^/    /' "$work/doctor.log" >&2
     fail "node doctor failed on the started node"
 }
