@@ -3295,14 +3295,23 @@ jobs:
 
   browser-smoke:
     name: Installed browser client smoke
+    # On request, and on every push to next whose range touched a UI path. It
+    # runs after the merge (merges never wait for it); back-to-back UI merges
+    # run one smoke, on the newest push.
     needs: [reuse]
     runs-on: ubuntu-24.04
     environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     # Lillux now resolves a root-owned /usr/bin/sudo symlink hop by hop (sudo-rs
     # on ubuntu-26.04). Move this job to `ubuntu-26.04` once a dispatched run
     # there has shown the elevation path working end to end.
-    timeout-minutes: 120
-    if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name == 'workflow_dispatch' && inputs.browser_smoke) }}
+    timeout-minutes: 75
+    concurrency:
+      group: browser-smoke-${{ github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'push' }}
+    # A push to next ignores reuse's skip (decision 53 a): the reused full-suite
+    # dispatch did not run this job. On a push, the job's first step decides
+    # whether the range touched a UI path and every later step follows it.
+    if: ${{ (github.event_name == 'workflow_dispatch' && inputs.browser_smoke && needs.reuse.outputs.skip != 'true') || (github.event_name == 'push' && github.ref == 'refs/heads/next') }}
     env:
       RYEOS_SMOKE_PREFIX: /ryeos-ci
       # Playwright 1.58 refuses ubuntu-26.04 as a host. Resolve its Chromium
@@ -3316,17 +3325,65 @@ jobs:
           id
       - name: Check out repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          # The push range below is diffed against the earlier push.
+          fetch-depth: 0
+
+      # Whether this run exercises the client: always on a dispatch; on a push
+      # to next only when the range touched a UI path. A fault, or no earlier
+      # push to compare with, runs the smoke rather than skipping it.
+      - name: Did the push touch a UI path
+        id: ui
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+        run: |
+          set -uo pipefail
+          if [[ "$EVENT" != push ]]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # The browser client, its daemon half, its bundle, the smoke itself,
+          # and this workflow (which carries the job).
+          ui_paths=(crates/clients crates/daemon/ryeos-ui bundles/ryeos-ui tests/e2e/browser-smoke .github/workflows/ci.yml)
+          if [[ "$BEFORE" =~ ^0+$ ]] || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "### UI paths: no earlier push to compare with; the smoke runs" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if ! changed=$(git diff --name-only "$BEFORE" "$AFTER" -- "${ui_paths[@]}"); then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "### UI paths: the diff failed; the smoke runs" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [[ -z "$changed" ]]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            # This job then shows green with no smoke run: say so in words.
+            echo "### SMOKE NOT RUN: no UI path changed since the earlier push $BEFORE (compared with $AFTER). This job's green is a skip, not a pass." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "run=true" >> "$GITHUB_OUTPUT"
+          {
+            echo "### UI paths touched since the earlier push $BEFORE (to $AFTER); the smoke runs"
+            echo '```'
+            echo "$changed"
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Install system dependencies
+        if: ${{ steps.ui.outputs.run != 'false' }}
         run: |
           ./.ryeos/tools/ryeos/development/runner-host/lib/apt-install.sh libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3
 
       - name: Install Rust toolchain
+        if: ${{ steps.ui.outputs.run != 'false' }}
         uses: dtolnay/rust-toolchain@fa04a1451ff1842e2626ccb99004d0195b455a88 # master, pinned
         with:
           toolchain: 1.95.0
 
       - name: Set up sccache (plain rustc if it is down)
+        if: ${{ steps.ui.outputs.run != 'false' }}
         uses: ./.github/actions/sccache-or-plain
         with:
           off: ${{ vars.SCCACHE_OFF == 'true' }}
@@ -3338,9 +3395,11 @@ jobs:
           r2-write-secret-access-key: ${{ secrets.SCCACHE_R2_WRITE_SECRET_ACCESS_KEY }}
 
       - name: Cache cargo artifacts
+        if: ${{ steps.ui.outputs.run != 'false' }}
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
 
       - name: Build and install standard distribution
+        if: ${{ steps.ui.outputs.run != 'false' }}
         run: |
           # The runner makes /usr/share and /opt world-writable (mode 777), so
           # Lillux rightly refuses them as a package namespace. Install under a
@@ -3351,16 +3410,19 @@ jobs:
             --populate --all --bundle-set standard --no-init --no-daemon-restart
 
       - name: Install headless Chromium for the smoke driver
+        if: ${{ steps.ui.outputs.run != 'false' }}
         run: |
           npm install --no-save --prefix "$RUNNER_TEMP/playwright" @playwright/test@1.58.2
           "$RUNNER_TEMP/playwright/node_modules/.bin/playwright" install --with-deps chromium
 
       - name: Prepare the runner
+        if: ${{ steps.ui.outputs.run != 'false' }}
         # The durable-root probe refuses an app root on the VM's root disk, so
         # this places TMPDIR on a loop-mounted volume.
         run: ./scripts/ci/prepare-runner.sh --host-service
 
       - name: Exercise the browser client
+        if: ${{ steps.ui.outputs.run != 'false' }}
         env:
           RYEOS_SMOKE_HOST_SERVICE: "1"
           RYEOS_SMOKE_TRUST_FILE: ${{ env.RYEOS_SMOKE_PREFIX }}/share/ryeos/.ryeos/PUBLISHER_TRUST.toml
@@ -3371,7 +3433,7 @@ jobs:
           PATH="$RYEOS_SMOKE_PREFIX/bin:$PATH" ./tests/e2e/browser-smoke/smoke.sh
 
       - name: Keep the smoke screenshots
-        if: always()
+        if: ${{ always() && steps.ui.outputs.run != 'false' }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: browser-smoke-${{ github.sha }}
