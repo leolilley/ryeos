@@ -5202,6 +5202,39 @@ impl PinnedDirectory {
         Ok(Some(value))
     }
 
+    /// The owner, group and permission bits (`0o7777`) of this exact open
+    /// directory inode, read from its descriptor.
+    pub fn owner_group_mode(&self) -> Result<(u32, u32, u32)> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt as _;
+            let metadata = self
+                .directory
+                .metadata()
+                .with_context(|| format!("inspect pinned directory {}", self.path.display()))?;
+            Ok((metadata.uid(), metadata.gid(), metadata.mode() & 0o7777))
+        }
+        #[cfg(not(unix))]
+        {
+            anyhow::bail!("pinned directory ownership is unavailable on this platform")
+        }
+    }
+
+    /// Set the owner and group of this exact open directory inode through
+    /// its descriptor (`fchown`), never by pathname.
+    pub fn set_owner_group(&self, owner: u32, group: u32) -> Result<()> {
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::fchown(&self.directory, Some(owner), Some(group))
+                .with_context(|| format!("set owner of pinned directory {}", self.path.display()))
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = (owner, group);
+            anyhow::bail!("pinned directory ownership is unavailable on this platform")
+        }
+    }
+
     /// The ordinary permission bits of this exact open directory inode.
     pub fn permission_mode(&self) -> Result<u32> {
         #[cfg(not(unix))]
@@ -5827,6 +5860,75 @@ impl PinnedDirectory {
                 _ => Err(error)
                     .with_context(|| format!("probe FIFO {}", self.path.join(name).display())),
             }
+        }
+    }
+
+    /// Write `bytes` to the FIFO `child/name` below this directory, opened
+    /// write-only and non-blocking, relative to the pinned descriptor and not
+    /// following a final symlink. Only the final entry's read and write
+    /// access is needed, so a `child` directory that grants traversal alone
+    /// is enough. `Ok(false)` means no process holds the FIFO open for
+    /// reading, so nothing was written; the entry must be a FIFO.
+    pub fn write_fifo_nonblocking(
+        &self,
+        child: &OsStr,
+        name: &OsStr,
+        bytes: &[u8],
+    ) -> Result<bool> {
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (child, name, bytes);
+            anyhow::bail!("descriptor-relative FIFO writes require Linux");
+        }
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::fs::FileTypeExt as _;
+            validate_child_name(child)?;
+            validate_child_name(name)?;
+            let relative = Path::new(child).join(name);
+            // The child is pinned path-only, so search permission on it is
+            // enough, and a symlink in its place is refused instead of
+            // followed.
+            let child_c = std::ffi::CString::new(child.as_bytes())?;
+            let child_fd = unsafe {
+                libc::openat(
+                    self.directory.as_raw_fd(),
+                    child_c.as_ptr(),
+                    libc::O_PATH | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+                )
+            };
+            if child_fd < 0 {
+                return Err(std::io::Error::last_os_error())
+                    .with_context(|| format!("pin directory {}", self.path.join(child).display()));
+            }
+            let child_pin = unsafe { std::os::fd::OwnedFd::from_raw_fd(child_fd) };
+            let name_c = std::ffi::CString::new(name.as_bytes())?;
+            let fd = unsafe {
+                libc::openat(
+                    child_pin.as_raw_fd(),
+                    name_c.as_ptr(),
+                    libc::O_WRONLY | libc::O_NONBLOCK | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+                )
+            };
+            if fd < 0 {
+                let error = std::io::Error::last_os_error();
+                return match error.raw_os_error() {
+                    Some(libc::ENXIO) => Ok(false),
+                    _ => Err(error).with_context(|| {
+                        format!(
+                            "open FIFO {} for writing",
+                            self.path.join(&relative).display()
+                        )
+                    }),
+                };
+            }
+            let mut file = unsafe { File::from_raw_fd(fd) };
+            if !file.metadata()?.file_type().is_fifo() {
+                anyhow::bail!("{} is not a FIFO", self.path.join(&relative).display());
+            }
+            file.write_all(bytes)
+                .with_context(|| format!("write FIFO {}", self.path.join(&relative).display()))?;
+            Ok(true)
         }
     }
 

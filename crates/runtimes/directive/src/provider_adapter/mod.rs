@@ -16,6 +16,7 @@ pub use streaming::LocalOutputByteLimitError;
 pub use streaming::ProviderProtocolStreamError;
 pub use streaming::ProviderReportedStreamError;
 pub use streaming::ProviderStreamError;
+pub use streaming::RequiredToolUnavailable;
 pub use streaming::StreamOutcome;
 pub use streaming::StreamingCallInput;
 pub use streaming::send_prepared_local_streaming;

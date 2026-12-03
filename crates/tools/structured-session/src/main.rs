@@ -197,7 +197,81 @@ struct PendingControl {
 struct PendingServerRequest {
     message: Value,
     request_digest: String,
+    replies: FixedApprovalReplies,
     expires_at: MonotonicDeadline,
+}
+
+/// The three replies to one approval request, evaluated once when the request
+/// arrived. Delivery sends exactly one of these values.
+#[derive(Clone, Debug)]
+struct FixedApprovalReplies {
+    accept: FixedApprovalReply,
+    decline: FixedApprovalReply,
+    expire: FixedApprovalReply,
+    /// Digest over the three `{reply_digest, worker_option_label,
+    /// worker_option_scope}` entries.
+    option_set_digest: String,
+}
+
+#[derive(Clone, Debug)]
+struct FixedApprovalReply {
+    reply: Value,
+    reply_digest: String,
+    worker_option_label: String,
+    worker_option_scope: WorkerOptionScope,
+}
+
+impl FixedApprovalReplies {
+    /// Evaluate every reply of the rule against the arriving request.
+    fn at_arrival(rule: &ServerRequestRule, context: &Value) -> Result<Self> {
+        let fix = |response: &ApprovalResponse| -> Result<FixedApprovalReply> {
+            let reply = evaluate_template(&response.reply, context)?;
+            Ok(FixedApprovalReply {
+                reply_digest: ryeos_state::objects::canonical_value_digest(&reply)?,
+                reply,
+                worker_option_label: response.worker_option_label.clone(),
+                worker_option_scope: response.worker_option_scope,
+            })
+        };
+        let accept = fix(&rule.responses.accept)?;
+        let decline = fix(&rule.responses.decline)?;
+        let expire = fix(&rule.responses.expire)?;
+        let mut replies = Self {
+            accept,
+            decline,
+            expire,
+            option_set_digest: String::new(),
+        };
+        replies.option_set_digest =
+            ryeos_state::objects::canonical_value_digest(&replies.summary())?;
+        Ok(replies)
+    }
+
+    /// The digests and labels the daemon records; never the reply values.
+    fn summary(&self) -> Value {
+        let entry = |reply: &FixedApprovalReply| {
+            json!({
+                "reply_digest":reply.reply_digest,
+                "worker_option_label":reply.worker_option_label,
+                "worker_option_scope":reply.worker_option_scope.as_str(),
+            })
+        };
+        json!({
+            "accept":entry(&self.accept),
+            "decline":entry(&self.decline),
+            "expire":entry(&self.expire),
+        })
+    }
+}
+
+/// What an approval decision names about the reply it chooses: the option set
+/// the decider was shown, and the chosen reply's digest and worker label.
+#[derive(Clone, Debug)]
+struct ApprovalReplyClaim {
+    option_set_digest: String,
+    reply_digest: String,
+    worker_option_label: String,
+    worker_option_scope: WorkerOptionScope,
 }
 
 struct PendingWorkloadInvocation {
@@ -605,6 +679,10 @@ struct ServerRequestRule {
     required_review_fields: Vec<String>,
     #[serde(default)]
     reply_http_path: Option<String>,
+    /// JSON pointers into a reply where the worker's grant lives. A rule may
+    /// declare a `turn` option only when every reply is empty at each of them.
+    #[serde(default)]
+    grant_pointers: Vec<String>,
     display: ValueTemplate,
 }
 
@@ -618,9 +696,121 @@ struct ServerRequestCorrelation {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ApprovalResponses {
-    accept: ValueTemplate,
-    decline: ValueTemplate,
-    expire: ValueTemplate,
+    accept: ApprovalResponse,
+    decline: ApprovalResponse,
+    expire: ApprovalResponse,
+}
+
+/// One fixed reply to a worker's approval request: the reply value, the
+/// worker's own name for that option, and how far the option reaches. The
+/// label is recorded beside RyeOS's own decision, never used as RyeOS's word.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ApprovalResponse {
+    reply: ValueTemplate,
+    worker_option_label: String,
+    worker_option_scope: WorkerOptionScope,
+}
+
+/// How far a worker option reaches. `once` answers this one request; `turn`
+/// may stand until the current turn ends, and is admitted only where no reply
+/// of the rule can grant anything. An option that would reach past the turn
+/// ("always", "for this session") is not a decision RyeOS records.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum WorkerOptionScope {
+    Once,
+    Turn,
+}
+
+impl WorkerOptionScope {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Once => "once",
+            Self::Turn => "turn",
+        }
+    }
+
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "once" => Some(Self::Once),
+            "turn" => Some(Self::Turn),
+            _ => None,
+        }
+    }
+}
+
+const MAX_GRANT_POINTERS: usize = 16;
+
+/// Whether a reply value grants nothing at one place: absent, null, an empty
+/// string, array or object, or an object whose every member grants nothing.
+fn grants_nothing(value: Option<&Value>) -> bool {
+    match value {
+        None | Some(Value::Null) => true,
+        Some(Value::String(text)) => text.is_empty(),
+        Some(Value::Array(items)) => items.is_empty(),
+        Some(Value::Object(members)) => members.values().all(|member| grants_nothing(Some(member))),
+        Some(Value::Bool(_) | Value::Number(_)) => false,
+    }
+}
+
+/// Refuse a rule that declares a `turn` option unless no reply of it can grant
+/// anything: the rule is deny-only, declares where grants live, and each of
+/// its three replies is a literal that is empty at every grant pointer.
+fn validate_turn_scope(rule: &ServerRequestRule) -> Result<()> {
+    if rule.grant_pointers.len() > MAX_GRANT_POINTERS
+        || rule
+            .grant_pointers
+            .iter()
+            .any(|pointer| !pointer.starts_with('/') || pointer.len() > 512)
+    {
+        bail!("structured-session grant pointers must be bounded JSON pointers");
+    }
+    let responses = [
+        &rule.responses.accept,
+        &rule.responses.decline,
+        &rule.responses.expire,
+    ];
+    if !responses
+        .iter()
+        .any(|response| response.worker_option_scope == WorkerOptionScope::Turn)
+    {
+        return Ok(());
+    }
+    if !rule.deny_only {
+        bail!("a worker option may reach the turn only on a deny-only rule");
+    }
+    if rule.grant_pointers.is_empty() {
+        bail!("a worker option may reach the turn only on a rule that declares its grant pointers");
+    }
+    for response in responses {
+        let ValueTemplate::Literal { value } = &response.reply else {
+            bail!("a worker option may reach the turn only where every reply is a literal");
+        };
+        if rule
+            .grant_pointers
+            .iter()
+            .any(|pointer| !grants_nothing(value.pointer(pointer)))
+        {
+            bail!(
+                "a worker option may reach the turn only where no reply grants anything at the \
+                 rule's grant pointers"
+            );
+        }
+    }
+    Ok(())
+}
+
+const MAX_WORKER_OPTION_LABEL_BYTES: usize = 128;
+
+fn validate_worker_option_label(label: &str) -> Result<()> {
+    if label.is_empty()
+        || label.len() > MAX_WORKER_OPTION_LABEL_BYTES
+        || label.chars().any(char::is_control)
+    {
+        bail!("worker option label must be non-empty, bounded and free of control characters");
+    }
+    Ok(())
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -924,6 +1114,14 @@ fn validate_structured_session_profile(profile: &StructuredSessionProfile) -> Re
             "structured-session operation class",
             &request.operation_class,
         )?;
+        for response in [
+            &request.responses.accept,
+            &request.responses.decline,
+            &request.responses.expire,
+        ] {
+            validate_worker_option_label(&response.worker_option_label)?;
+        }
+        validate_turn_scope(request)?;
         if !request_methods.insert(request.method.as_str()) {
             bail!("structured-session profile contains a duplicate server-request method");
         }
@@ -1034,6 +1232,12 @@ enum RefusalClass {
     UnknownServerRequest,
     SchemaViolation,
     UnrecordedApprovalDecision,
+    /// The reply a decision would send is not the reply recorded when the
+    /// request arrived, or the decision names another option set or label.
+    ApprovalReplyDigestMismatch,
+    /// A reply template of the request's rule did not evaluate against the
+    /// arriving request, so no fixed reply could be recorded.
+    ApprovalReplyUnevaluableAtArrival,
 }
 
 impl RefusalClass {
@@ -1043,6 +1247,8 @@ impl RefusalClass {
             Self::UnknownServerRequest => "unknown_server_request",
             Self::SchemaViolation => "schema_violation",
             Self::UnrecordedApprovalDecision => "unrecorded_approval_decision",
+            Self::ApprovalReplyDigestMismatch => "approval_reply_digest_mismatch",
+            Self::ApprovalReplyUnevaluableAtArrival => "approval_reply_unevaluable_at_arrival",
         }
     }
 }
@@ -2990,6 +3196,10 @@ impl StructuredWorkload {
                         "request_digest",
                         "decision",
                         "reservation_token",
+                        "option_set_digest",
+                        "reply_digest",
+                        "worker_option_label",
+                        "worker_option_scope",
                     ],
                 )?;
                 let token = control
@@ -3057,7 +3267,31 @@ impl StructuredWorkload {
                     .ok_or_else(|| anyhow!("approval control has no decision"))?,
             ),
         ]);
-        self.handle_approval(&request, request_digest)
+        let digest = |key: &str| {
+            control
+                .get(key)
+                .and_then(Value::as_str)
+                .filter(|digest| lillux::valid_hash(digest))
+                .map(str::to_owned)
+                .ok_or_else(|| anyhow!("approval control has no canonical {key}"))
+        };
+        let worker_option_label = control
+            .get("worker_option_label")
+            .and_then(Value::as_str)
+            .ok_or_else(|| anyhow!("approval control has no worker option label"))?;
+        validate_worker_option_label(worker_option_label)?;
+        let worker_option_scope = control
+            .get("worker_option_scope")
+            .and_then(Value::as_str)
+            .and_then(WorkerOptionScope::parse)
+            .ok_or_else(|| anyhow!("approval control has no admitted worker option scope"))?;
+        let claim = ApprovalReplyClaim {
+            option_set_digest: digest("option_set_digest")?,
+            reply_digest: digest("reply_digest")?,
+            worker_option_label: worker_option_label.to_owned(),
+            worker_option_scope,
+        };
+        self.handle_approval(&request, request_digest, &claim)
     }
 
     fn handle_runtime_recovery(&mut self, upstream_session_id: &str) -> Result<Value> {
@@ -3269,6 +3503,7 @@ impl StructuredWorkload {
         &mut self,
         request: &Map<String, Value>,
         expected_request_digest: &str,
+        claim: &ApprovalReplyClaim,
     ) -> Result<Value> {
         require_exact_keys(request, &["operation", "requestId", "decision"])?;
         let request_id = request
@@ -3296,12 +3531,9 @@ impl StructuredWorkload {
             .map_err(|_| anyhow!("structured-session event queue is poisoned"))?
             .acknowledged_through;
         prune_expired_server_requests(&mut self.expired_server_requests, acknowledged_through)?;
-        let pending = match self.server_requests.get(&key) {
+        let (pending, replies) = match self.server_requests.get(&key) {
             Some(pending) if pending.request_digest == expected_request_digest => {
-                self.server_requests
-                    .remove(&key)
-                    .expect("pending server request disappeared")
-                    .message
+                (pending.message.clone(), pending.replies.clone())
             }
             Some(_) => bail!("approval request digest does not match the pending request"),
             None if self.expired_server_requests.iter().any(|expired| {
@@ -3339,16 +3571,37 @@ impl StructuredWorkload {
             .cloned()
             .ok_or_else(|| anyhow!("pending server request has no admitted rule"))?;
         let context = json!({"message":pending});
+        let (chosen, response) = match decision {
+            "accept" => (&replies.accept, &rule.responses.accept),
+            "decline" => (&replies.decline, &rule.responses.decline),
+            _ => unreachable!("decision vocabulary checked above"),
+        };
+        // The reply sent is the one fixed when the request arrived. The
+        // decision must name that option set and that reply, and the template
+        // must still yield it; otherwise nothing is sent and the request stays
+        // pending.
+        let reevaluated = evaluate_template(&response.reply, &context)
+            .and_then(|reply| ryeos_state::objects::canonical_value_digest(&reply));
+        let bound = claim.option_set_digest == replies.option_set_digest
+            && claim.reply_digest == chosen.reply_digest
+            && claim.worker_option_label == chosen.worker_option_label
+            && claim.worker_option_scope == chosen.worker_option_scope
+            && reevaluated.as_deref().ok() == Some(chosen.reply_digest.as_str());
+        if !bound {
+            return Err(
+                anyhow::Error::new(RefusalClass::ApprovalReplyDigestMismatch).context(
+                    "approval decision does not name the reply recorded when the request arrived",
+                ),
+            );
+        }
+        let reply = chosen.reply.clone();
+        self.server_requests
+            .remove(&key)
+            .ok_or_else(|| anyhow!("pending server request disappeared"))?;
         if decision == "accept" && !approval_accept_allowed(&rule, &context) {
             bail!("approval with a filesystem, network, or policy delta cannot be accepted");
         }
-        let response_template = match decision {
-            "accept" => &rule.responses.accept,
-            "decline" => &rule.responses.decline,
-            _ => unreachable!("decision vocabulary checked above"),
-        };
-        let response = evaluate_template(response_template, &context)?;
-        self.deliver_server_request_response(request_id, &rule, &response)?;
+        self.deliver_server_request_response(request_id, &rule, &reply)?;
         Ok(json!({"resolved":true}))
     }
 
@@ -3360,11 +3613,14 @@ impl StructuredWorkload {
             .map(|(id, _)| id.clone())
             .collect::<Vec<_>>();
         for id in expired {
-            let pending = self
+            let PendingServerRequest {
+                message: pending,
+                replies,
+                ..
+            } = self
                 .server_requests
                 .remove(&id)
-                .ok_or_else(|| anyhow!("expired approval disappeared"))?
-                .message;
+                .ok_or_else(|| anyhow!("expired approval disappeared"))?;
             let method = pending
                 .get("method")
                 .and_then(Value::as_str)
@@ -3381,9 +3637,8 @@ impl StructuredWorkload {
                 .cloned()
                 .ok_or_else(|| anyhow!("expired server request has no admitted rule"))?;
             let context = json!({"message":pending});
-            let expiry_event = approval_expired_event(&rule, &context)?;
-            let response = evaluate_template(&rule.responses.expire, &context)?;
-            self.deliver_server_request_response(&request_id, &rule, &response)?;
+            let expiry_event = approval_expired_event(&rule, &context, &replies.expire)?;
+            self.deliver_server_request_response(&request_id, &rule, &replies.expire.reply)?;
             let event_sequence = self.push_sequenced_event(expiry_event)?;
             self.expired_server_requests
                 .push_back(ExpiredServerRequest {
@@ -3702,6 +3957,17 @@ impl StructuredWorkload {
                     bail!("structured workload reused a server-request id");
                 }
                 let request_digest = ryeos_state::objects::canonical_value_digest(&message)?;
+                let context = json!({"message":message});
+                // Every reply is fixed now, from the request alone; a decision
+                // later only chooses one of them.
+                let replies =
+                    FixedApprovalReplies::at_arrival(&rule, &context).map_err(|error| {
+                        anyhow::Error::new(RefusalClass::ApprovalReplyUnevaluableAtArrival).context(
+                            format!("approval reply did not evaluate at arrival: {error}"),
+                        )
+                    })?;
+                let reply_summary = replies.summary();
+                let option_set_digest = replies.option_set_digest.clone();
                 if self
                     .server_requests
                     .insert(
@@ -3709,6 +3975,7 @@ impl StructuredWorkload {
                         PendingServerRequest {
                             message: message.clone(),
                             request_digest: request_digest.clone(),
+                            replies,
                             expires_at: MonotonicDeadline::after(APPROVAL_TTL),
                         },
                     )
@@ -3716,7 +3983,6 @@ impl StructuredWorkload {
                 {
                     bail!("structured workload reused a pending server-request id");
                 }
-                let context = json!({"message":message});
                 let display = evaluate_template(&rule.display, &context)?;
                 let accept_allowed = approval_accept_allowed(&rule, &context);
                 let upstream_session_id = context
@@ -3749,6 +4015,8 @@ impl StructuredWorkload {
                         "operation_id":operation_id,
                         "accept_allowed":accept_allowed,
                         "request_digest":request_digest,
+                        "replies":reply_summary,
+                        "option_set_digest":option_set_digest,
                         "display":display
                     }
                 }))
@@ -4147,7 +4415,11 @@ fn prune_expired_server_requests(
     Ok(())
 }
 
-fn approval_expired_event(rule: &ServerRequestRule, context: &Value) -> Result<Value> {
+fn approval_expired_event(
+    rule: &ServerRequestRule,
+    context: &Value,
+    expire: &FixedApprovalReply,
+) -> Result<Value> {
     let message = context
         .get("message")
         .ok_or_else(|| anyhow!("approval expiry context has no pending message"))?;
@@ -4173,7 +4445,10 @@ fn approval_expired_event(rule: &ServerRequestRule, context: &Value) -> Result<V
             "operation_class":rule.operation_class,
             "upstream_session_id":upstream_session_id,
             "operation_id":operation_id,
-            "request_digest":request_digest
+            "request_digest":request_digest,
+            "reply_digest":expire.reply_digest,
+            "worker_option_label":expire.worker_option_label,
+            "worker_option_scope":expire.worker_option_scope.as_str()
         }
     }))
 }
@@ -5976,9 +6251,21 @@ mod tests {
                     "operation_pointer":"/message/params/operation"
                 },
                 "responses":{
-                    "accept":{"op":"literal","value":{"decision":"accept"}},
-                    "decline":{"op":"literal","value":{"decision":"decline"}},
-                    "expire":{"op":"literal","value":{"decision":"decline"}}
+                    "accept":{
+                        "reply":{"op":"literal","value":{"decision":"accept"}},
+                        "worker_option_label":"accept",
+                        "worker_option_scope":"once"
+                    },
+                    "decline":{
+                        "reply":{"op":"literal","value":{"decision":"decline"}},
+                        "worker_option_label":"decline",
+                        "worker_option_scope":"once"
+                    },
+                    "expire":{
+                        "reply":{"op":"literal","value":{"decision":"decline"}},
+                        "worker_option_label":"decline",
+                        "worker_option_scope":"once"
+                    }
                 },
                 "deny_only":false,
                 "permission_delta_fields":[],
@@ -5987,6 +6274,54 @@ mod tests {
             }]
         }))
         .unwrap()
+    }
+
+    /// The gating fixture's fixed replies. Its templates are literals, so they
+    /// evaluate the same against any request.
+    fn gating_fixed_replies() -> FixedApprovalReplies {
+        let rule = gating_approval_profile().server_requests.remove(0);
+        FixedApprovalReplies::at_arrival(&rule, &json!({"message":{}})).unwrap()
+    }
+
+    /// The claim a correct decision makes for the gating fixture. Any decision
+    /// other than `decline` names the accept entry.
+    fn gating_claim(decision: &str) -> ApprovalReplyClaim {
+        let replies = gating_fixed_replies();
+        let chosen = if decision == "decline" {
+            &replies.decline
+        } else {
+            &replies.accept
+        };
+        ApprovalReplyClaim {
+            option_set_digest: replies.option_set_digest.clone(),
+            reply_digest: chosen.reply_digest.clone(),
+            worker_option_label: chosen.worker_option_label.clone(),
+            worker_option_scope: chosen.worker_option_scope,
+        }
+    }
+
+    /// An approval control for the gating fixture's one request.
+    fn gating_control(
+        decision: &str,
+        reservation_token: &str,
+        claim: &ApprovalReplyClaim,
+    ) -> Value {
+        json!({
+            "kind":"approval_decision",
+            "request_id":"approval-one",
+            "request_digest":ryeos_state::objects::canonical_value_digest(&json!({
+                "id":"approval-one",
+                "method":"approval/request",
+                "params":{"session":"session-one","operation":"operation-one","command":"true"}
+            }))
+            .unwrap(),
+            "decision":decision,
+            "reservation_token":reservation_token,
+            "option_set_digest":claim.option_set_digest,
+            "reply_digest":claim.reply_digest,
+            "worker_option_label":claim.worker_option_label,
+            "worker_option_scope":claim.worker_option_scope.as_str(),
+        })
     }
 
     #[test]
@@ -6217,23 +6552,33 @@ mod tests {
         root: &tempfile::TempDir,
         decisions: &[&str],
     ) -> (Value, Vec<WorkloadCommandResult>, StructuredWorkload) {
+        let controls = decisions
+            .iter()
+            .enumerate()
+            .map(|(index, decision)| {
+                gating_control(
+                    decision,
+                    &format!("reservation-{index}"),
+                    &gating_claim(decision),
+                )
+            })
+            .collect::<Vec<_>>();
+        run_gating_approval_controls(root, controls)
+    }
+
+    /// Runs the gating-approval fixture and, once its approval is surfaced,
+    /// sends the given approval control bodies in order.
+    fn run_gating_approval_controls(
+        root: &tempfile::TempDir,
+        bodies: Vec<Value>,
+    ) -> (Value, Vec<WorkloadCommandResult>, StructuredWorkload) {
         let workload_home = root.path().join("home");
         std::fs::create_dir(&workload_home).unwrap();
-        let request_digest = ryeos_state::objects::canonical_value_digest(&json!({
-            "id":"approval-one",
-            "method":"approval/request",
-            "params":{"session":"session-one","operation":"operation-one","command":"true"}
-        }))
-        .unwrap();
         let events = Arc::new(Mutex::new(EventQueue::default()));
         let (control_sender, controls) = sync_channel(1);
-        let (result_sender, results) = sync_channel(decisions.len());
+        let (result_sender, results) = sync_channel(bodies.len());
         let observed_events = Arc::clone(&events);
-        let decisions = decisions
-            .iter()
-            .map(|decision| (*decision).to_owned())
-            .collect::<Vec<_>>();
-        let control_count = decisions.len();
+        let control_count = bodies.len();
         let controller = std::thread::spawn(move || {
             let deadline = MonotonicDeadline::after(Duration::from_secs(2));
             while !observed_events
@@ -6246,17 +6591,11 @@ mod tests {
                 assert!(!deadline.has_elapsed(), "approval event was not surfaced");
                 lillux::time::sleep(Duration::from_millis(1));
             }
-            for (index, decision) in decisions.into_iter().enumerate() {
+            for (index, body) in bodies.into_iter().enumerate() {
                 control_sender
                     .send(PendingControl {
                         request_id: format!("control-{index}"),
-                        body: json!({
-                            "kind":"approval_decision",
-                            "request_id":"approval-one",
-                            "request_digest":request_digest,
-                            "decision":decision,
-                            "reservation_token":format!("reservation-{index}")
-                        }),
+                        body,
                     })
                     .unwrap();
             }
@@ -6322,6 +6661,7 @@ mod tests {
                     .as_object()
                     .unwrap(),
                 &"d".repeat(64),
+                &gating_claim("cancel"),
             )
             .unwrap_err();
         assert!(matches!(
@@ -6366,6 +6706,435 @@ mod tests {
             };
             assert_eq!(resolved, json!({"resolved":true}), "decision {decision}");
         }
+    }
+
+    #[test]
+    fn approval_replies_are_fixed_and_digested_at_arrival() {
+        let root = tempfile::tempdir().unwrap();
+        let (_, outcomes, workload) = run_gating_approval_decisions(&root, &["accept"]);
+        let [(_, outcome)] = <[_; 1]>::try_from(outcomes).unwrap();
+        outcome.unwrap();
+        let requested = workload
+            .events
+            .lock()
+            .unwrap()
+            .events
+            .iter()
+            .find(|event| event["event_type"] == "approval.requested")
+            .cloned()
+            .expect("the approval request was surfaced");
+        let payload = &requested["payload"];
+        let digest = |value: Value| ryeos_state::objects::canonical_value_digest(&value).unwrap();
+        let replies = json!({
+            "accept":{
+                "reply_digest":digest(json!({"decision":"accept"})),
+                "worker_option_label":"accept",
+                "worker_option_scope":"once",
+            },
+            "decline":{
+                "reply_digest":digest(json!({"decision":"decline"})),
+                "worker_option_label":"decline",
+                "worker_option_scope":"once",
+            },
+            "expire":{
+                "reply_digest":digest(json!({"decision":"decline"})),
+                "worker_option_label":"decline",
+                "worker_option_scope":"once",
+            },
+        });
+        assert_eq!(payload["replies"], replies);
+        assert_eq!(payload["option_set_digest"], digest(replies.clone()));
+        assert_eq!(
+            payload["option_set_digest"],
+            gating_fixed_replies().option_set_digest
+        );
+        // Only digests and labels leave the bridge, never a reply value.
+        assert!(payload["replies"]["accept"].get("reply").is_none());
+    }
+
+    #[test]
+    fn a_reply_that_differs_from_its_recorded_digest_is_refused_and_not_sent() {
+        let root = tempfile::tempdir().unwrap();
+        let accept = gating_claim("accept");
+        let decline = gating_claim("decline");
+        let wrong_reply = ApprovalReplyClaim {
+            reply_digest: decline.reply_digest.clone(),
+            ..accept.clone()
+        };
+        let wrong_option_set = ApprovalReplyClaim {
+            option_set_digest: "e".repeat(64),
+            ..accept.clone()
+        };
+        let wrong_label = ApprovalReplyClaim {
+            worker_option_label: "acceptForSession".to_owned(),
+            ..accept.clone()
+        };
+        let wrong_scope = ApprovalReplyClaim {
+            worker_option_scope: WorkerOptionScope::Turn,
+            ..accept.clone()
+        };
+        let (result, outcomes, mut workload) = run_gating_approval_controls(
+            &root,
+            vec![
+                gating_control("accept", "reservation-0", &wrong_reply),
+                gating_control("accept", "reservation-1", &wrong_option_set),
+                gating_control("accept", "reservation-2", &wrong_label),
+                gating_control("accept", "reservation-3", &wrong_scope),
+                gating_control("accept", "reservation-4", &accept),
+            ],
+        );
+        assert_eq!(result["response"]["result"], json!({"ok":true}));
+        let [refused @ .., (accepted_id, accepted)] = <[_; 5]>::try_from(outcomes).unwrap();
+        for (_, refusal) in refused {
+            assert_eq!(
+                refusal.unwrap_err(),
+                "approval decision does not name the reply recorded when the request arrived"
+            );
+        }
+        // Nothing was sent and the request stayed pending: the one correct
+        // decision still found it and was the only reply delivered.
+        assert_eq!(accepted_id, "control-4");
+        let WorkloadCommandOutput::Final(accepted) = accepted.unwrap() else {
+            panic!("expected final control result")
+        };
+        assert_eq!(accepted, json!({"resolved":true}));
+
+        // A reply whose template no longer yields the recorded digest is
+        // refused, typed, even when the decision names the recorded digest.
+        let key = canonical_id(&json!("approval-drifted")).unwrap();
+        let message = json!({
+            "id":"approval-drifted",
+            "method":"approval/request",
+            "params":{"session":"session-one","operation":"operation-one","command":"true"}
+        });
+        let request_digest = ryeos_state::objects::canonical_value_digest(&message).unwrap();
+        let mut drifted = gating_fixed_replies();
+        drifted.accept.reply = json!({"decision":"acceptForSession"});
+        drifted.accept.reply_digest =
+            ryeos_state::objects::canonical_value_digest(&drifted.accept.reply).unwrap();
+        let claim = ApprovalReplyClaim {
+            option_set_digest: drifted.option_set_digest.clone(),
+            reply_digest: drifted.accept.reply_digest.clone(),
+            worker_option_label: drifted.accept.worker_option_label.clone(),
+            worker_option_scope: drifted.accept.worker_option_scope,
+        };
+        workload.server_requests.insert(
+            key.clone(),
+            PendingServerRequest {
+                message,
+                request_digest: request_digest.clone(),
+                replies: drifted,
+                expires_at: MonotonicDeadline::after(APPROVAL_TTL),
+            },
+        );
+        let refusal = workload
+            .handle_approval(
+                json!({"operation":"approval","requestId":"approval-drifted","decision":"accept"})
+                    .as_object()
+                    .unwrap(),
+                &request_digest,
+                &claim,
+            )
+            .unwrap_err();
+        assert!(matches!(
+            refusal.downcast_ref::<RefusalClass>(),
+            Some(RefusalClass::ApprovalReplyDigestMismatch)
+        ));
+        assert_eq!(
+            RefusalClass::ApprovalReplyDigestMismatch.code(),
+            "approval_reply_digest_mismatch"
+        );
+        assert!(workload.server_requests.contains_key(&key));
+    }
+
+    #[test]
+    fn a_reply_template_that_fails_at_arrival_refuses_the_request() {
+        let root = tempfile::tempdir().unwrap();
+        let mut profile = gating_approval_profile();
+        profile.workload_args = vec![
+            "-c".to_owned(),
+            "printf '%s\\n' '{\"ready\":true}'; IFS= read -r value".to_owned(),
+        ];
+        profile.server_requests[0].responses.accept.reply = ValueTemplate::Pointer {
+            pointer: "/message/params/absent".to_owned(),
+            optional: false,
+            max_string_bytes: default_template_string_limit(),
+        };
+        let (_, controls) = sync_channel(1);
+        let (results, _) = sync_channel(1);
+        let events = Arc::new(Mutex::new(EventQueue::default()));
+        let mut lifecycle = BridgeLifecycle::default();
+        let mut workload = StructuredWorkload::start(
+            &mut lifecycle,
+            "/bin/sh",
+            root.path().to_str().unwrap(),
+            root.path().to_str().unwrap(),
+            profile,
+            "session".to_owned(),
+            HashSet::new(),
+            gating_approval_schemas(),
+            Arc::clone(&events),
+            controls,
+            results,
+            "/bin/sh",
+            None,
+            &BTreeMap::new(),
+            Vec::new(),
+        )
+        .unwrap();
+        workload.bound_session_id = Some("session-one".to_owned());
+        let error = workload
+            .route(json!({
+                "id":"approval-one",
+                "method":"approval/request",
+                "params":{"session":"session-one","operation":"operation-one","command":"true"}
+            }))
+            .unwrap_err();
+        assert!(matches!(
+            error.downcast_ref::<RefusalClass>(),
+            Some(RefusalClass::ApprovalReplyUnevaluableAtArrival)
+        ));
+        assert!(workload.server_requests.is_empty());
+        let (batch, _, _) = events
+            .lock()
+            .unwrap()
+            .take_batch(128, 1, None)
+            .unwrap()
+            .expect("refusal must be queued for the daemon");
+        let events = batch["events"].as_array().unwrap();
+        assert!(
+            events
+                .iter()
+                .all(|event| event["event_type"] != "approval.requested")
+        );
+        let refused = events
+            .iter()
+            .find(|event| event["event_type"] == "bridge.refused")
+            .expect("the refusal is reported");
+        assert_eq!(
+            refused["payload"]["class"],
+            "approval_reply_unevaluable_at_arrival"
+        );
+        assert!(
+            lifecycle
+                .shutdown_until(MonotonicDeadline::after(BRIDGE_EXIT_GRACE))
+                .settled()
+        );
+    }
+
+    #[test]
+    fn a_profile_response_with_a_non_once_scope_is_refused() {
+        // The gating rule is not deny-only and declares no grant pointers, so
+        // it may not declare an option that reaches the turn.
+        let mut turn = gating_approval_profile();
+        turn.server_requests[0]
+            .responses
+            .decline
+            .worker_option_scope = WorkerOptionScope::Turn;
+        let refusal = validate_structured_session_profile(&turn).unwrap_err();
+        assert!(refusal.to_string().contains("deny-only"), "{refusal:#}");
+
+        validate_structured_session_profile(&gating_approval_profile()).unwrap();
+        for label in [
+            String::new(),
+            "x".repeat(MAX_WORKER_OPTION_LABEL_BYTES + 1),
+            "accept\nnow".to_owned(),
+        ] {
+            let mut profile = gating_approval_profile();
+            profile.server_requests[0]
+                .responses
+                .expire
+                .worker_option_label = label.clone();
+            assert!(
+                validate_structured_session_profile(&profile).is_err(),
+                "label {label:?} was admitted"
+            );
+        }
+    }
+
+    #[test]
+    fn session_or_always_scope_is_refused() {
+        let response = |scope: &str| {
+            json!({
+                "reply":{"op":"literal","value":{"decision":"accept"}},
+                "worker_option_label":"accept",
+                "worker_option_scope":scope,
+            })
+        };
+        for (scope, admitted) in [
+            ("once", WorkerOptionScope::Once),
+            ("turn", WorkerOptionScope::Turn),
+        ] {
+            assert_eq!(
+                serde_json::from_value::<ApprovalResponse>(response(scope))
+                    .unwrap()
+                    .worker_option_scope,
+                admitted
+            );
+        }
+        for scope in [
+            "always",
+            "session",
+            "for_session",
+            "acceptForSession",
+            "Once",
+            "",
+        ] {
+            assert!(
+                serde_json::from_value::<ApprovalResponse>(response(scope)).is_err(),
+                "scope {scope:?} was admitted"
+            );
+        }
+        let mut missing = response("once");
+        missing
+            .as_object_mut()
+            .unwrap()
+            .remove("worker_option_scope");
+        assert!(serde_json::from_value::<ApprovalResponse>(missing).is_err());
+    }
+
+    /// A rule shaped like a worker's permission request whose three replies
+    /// are one literal granting nothing, every option reaching the turn.
+    fn turn_scope_rule() -> ServerRequestRule {
+        let mut rule = gating_approval_profile().server_requests.remove(0);
+        rule.deny_only = true;
+        rule.grant_pointers = vec!["/permissions".to_owned()];
+        let reply = json!({
+            "permissions":{"fileSystem":null,"network":null,"paths":[],"note":""},
+            "scope":"turn",
+        });
+        for response in [
+            &mut rule.responses.accept,
+            &mut rule.responses.decline,
+            &mut rule.responses.expire,
+        ] {
+            response.reply = ValueTemplate::Literal {
+                value: reply.clone(),
+            };
+            response.worker_option_label = "turn".to_owned();
+            response.worker_option_scope = WorkerOptionScope::Turn;
+        }
+        rule
+    }
+
+    #[test]
+    fn turn_scope_is_admitted_only_where_no_reply_can_grant() {
+        validate_turn_scope(&turn_scope_rule()).unwrap();
+        let mut profile = gating_approval_profile();
+        profile.server_requests = vec![turn_scope_rule()];
+        validate_structured_session_profile(&profile).unwrap();
+
+        // A grant pointer absent from every reply grants nothing either.
+        let mut absent = turn_scope_rule();
+        absent.grant_pointers.push("/grant".to_owned());
+        validate_turn_scope(&absent).unwrap();
+
+        let mut not_deny_only = turn_scope_rule();
+        not_deny_only.deny_only = false;
+        let mut no_pointers = turn_scope_rule();
+        no_pointers.grant_pointers.clear();
+        let mut not_literal = turn_scope_rule();
+        not_literal.responses.expire.reply = ValueTemplate::Pointer {
+            pointer: "/message/params".to_owned(),
+            optional: false,
+            max_string_bytes: default_template_string_limit(),
+        };
+        let mut grants = turn_scope_rule();
+        grants.responses.accept.reply = ValueTemplate::Literal {
+            value: json!({"permissions":{"fileSystem":{"write":["/"]},"network":null}}),
+        };
+        let mut grants_true = turn_scope_rule();
+        grants_true.responses.decline.reply = ValueTemplate::Literal {
+            value: json!({"permissions":{"network":{"enabled":true}}}),
+        };
+        let mut relative_pointer = turn_scope_rule();
+        relative_pointer.grant_pointers = vec!["permissions".to_owned()];
+        for (case, rule) in [
+            ("not deny-only", not_deny_only),
+            ("no grant pointers", no_pointers),
+            ("non-literal reply", not_literal),
+            ("a reply that grants", grants),
+            ("a reply that grants a flag", grants_true),
+            ("a pointer that is not a JSON pointer", relative_pointer),
+        ] {
+            assert!(validate_turn_scope(&rule).is_err(), "{case} was admitted");
+            let mut profile = gating_approval_profile();
+            profile.server_requests = vec![rule];
+            assert!(
+                validate_structured_session_profile(&profile).is_err(),
+                "{case} was admitted by the profile loader"
+            );
+        }
+
+        // A rule whose options all answer once needs none of this.
+        let mut once = turn_scope_rule();
+        for response in [
+            &mut once.responses.accept,
+            &mut once.responses.decline,
+            &mut once.responses.expire,
+        ] {
+            response.worker_option_scope = WorkerOptionScope::Once;
+        }
+        once.deny_only = false;
+        once.grant_pointers.clear();
+        validate_turn_scope(&once).unwrap();
+    }
+
+    #[test]
+    fn every_shipped_approval_response_names_a_worker_label_and_an_admitted_scope() {
+        let bundles = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../bundles");
+        let mut checked = 0usize;
+        for bundle in std::fs::read_dir(&bundles).unwrap() {
+            let workers = bundle.unwrap().path().join(".ryeos/workers");
+            let Ok(workers) = std::fs::read_dir(&workers) else {
+                continue;
+            };
+            for worker in workers {
+                let hosted = worker.unwrap().path().join("lib/hosted");
+                let Ok(profiles) = std::fs::read_dir(&hosted) else {
+                    continue;
+                };
+                for profile in profiles {
+                    let path = profile.unwrap().path();
+                    if !path
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .is_some_and(|name| name.ends_with(".profile.json"))
+                    {
+                        continue;
+                    }
+                    let document: Value =
+                        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+                    for request in document["server_requests"].as_array().unwrap() {
+                        let rule: ServerRequestRule = serde_json::from_value(request.clone())
+                            .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+                        // Scope is `once` or `turn` by type; `turn` only where
+                        // no reply of the rule can grant anything.
+                        validate_turn_scope(&rule)
+                            .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+                        let responses = &rule.responses;
+                        for response in [&responses.accept, &responses.decline, &responses.expire] {
+                            validate_worker_option_label(&response.worker_option_label)
+                                .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+                            assert!(
+                                matches!(
+                                    response.worker_option_scope,
+                                    WorkerOptionScope::Once | WorkerOptionScope::Turn
+                                ),
+                                "{}",
+                                path.display()
+                            );
+                            checked += 1;
+                        }
+                    }
+                }
+            }
+        }
+        // The shipped Codex and OpenCode profiles carry approval rules.
+        assert!(
+            checked >= 3 * 10,
+            "only {checked} shipped responses checked"
+        );
     }
 
     #[test]
@@ -6419,17 +7188,11 @@ mod tests {
                     control_sender
                         .send(PendingControl {
                             request_id: "control-one".to_owned(),
-                            body: json!({
-                                "kind":"approval_decision",
-                                "request_id":"approval-one",
-                                "request_digest":ryeos_state::objects::canonical_value_digest(&json!({
-                                    "id":"approval-one",
-                                    "method":"approval/request",
-                                    "params":{"session":"session-one","operation":"operation-one","command":"true"}
-                                })).unwrap(),
-                                "decision":"accept",
-                                "reservation_token":"reservation-one"
-                            }),
+                            body: gating_control(
+                                "accept",
+                                "reservation-one",
+                                &gating_claim("accept"),
+                            ),
                         })
                         .unwrap();
                     return;
@@ -6515,7 +7278,11 @@ mod tests {
             })
         };
         let expired = workload
-            .handle_approval(late_decision(0).as_object().unwrap(), &expired_digest)
+            .handle_approval(
+                late_decision(0).as_object().unwrap(),
+                &expired_digest,
+                &gating_claim("decline"),
+            )
             .unwrap();
         assert_eq!(
             expired,
@@ -6537,7 +7304,11 @@ mod tests {
             .unwrap();
         assert_eq!(
             workload
-                .handle_approval(late_decision(0).as_object().unwrap(), &expired_digest)
+                .handle_approval(
+                    late_decision(0).as_object().unwrap(),
+                    &expired_digest,
+                    &gating_claim("decline"),
+                )
                 .unwrap(),
             json!({
                 "resolved":false,
@@ -6549,7 +7320,11 @@ mod tests {
         assert_eq!(workload.expired_server_requests.len(), 100);
         assert_eq!(
             workload
-                .handle_approval(late_decision(100).as_object().unwrap(), &expired_digest)
+                .handle_approval(
+                    late_decision(100).as_object().unwrap(),
+                    &expired_digest,
+                    &gating_claim("decline"),
+                )
                 .unwrap()["outcome"],
             "expired"
         );
@@ -6562,7 +7337,11 @@ mod tests {
             .unwrap();
         assert_eq!(
             workload
-                .handle_approval(late_decision(199).as_object().unwrap(), &expired_digest)
+                .handle_approval(
+                    late_decision(199).as_object().unwrap(),
+                    &expired_digest,
+                    &gating_claim("decline"),
+                )
                 .unwrap()["outcome"],
             "absent"
         );
@@ -6580,6 +7359,7 @@ mod tests {
                     "params":{"session":"session-one","operation":"operation-new","command":"false"}
                 }),
                 request_digest: new_digest,
+                replies: gating_fixed_replies(),
                 expires_at: MonotonicDeadline::after(APPROVAL_TTL),
             },
         );
@@ -6590,7 +7370,11 @@ mod tests {
         });
         assert!(
             workload
-                .handle_approval(late_old_decision.as_object().unwrap(), &old_digest)
+                .handle_approval(
+                    late_old_decision.as_object().unwrap(),
+                    &old_digest,
+                    &gating_claim("decline"),
+                )
                 .is_err()
         );
         assert!(workload.server_requests.contains_key(&reused_key));
@@ -7056,6 +7840,19 @@ server.serve_forever()
         );
     }
 
+    fn null_approval_responses() -> ApprovalResponses {
+        let response = |label: &str| ApprovalResponse {
+            reply: ValueTemplate::Literal { value: Value::Null },
+            worker_option_label: label.to_owned(),
+            worker_option_scope: WorkerOptionScope::Once,
+        };
+        ApprovalResponses {
+            accept: response("accept"),
+            decline: response("decline"),
+            expire: response("decline"),
+        }
+    }
+
     #[test]
     fn approval_without_reviewable_command_is_deny_only() {
         let rule = ServerRequestRule {
@@ -7066,14 +7863,11 @@ server.serve_forever()
                 upstream_session_pointer: "/message/session".to_owned(),
                 operation_pointer: "/message/operation".to_owned(),
             },
-            responses: ApprovalResponses {
-                accept: ValueTemplate::Literal { value: Value::Null },
-                decline: ValueTemplate::Literal { value: Value::Null },
-                expire: ValueTemplate::Literal { value: Value::Null },
-            },
+            responses: null_approval_responses(),
             deny_only: false,
             permission_delta_fields: Vec::new(),
             reply_http_path: None,
+            grant_pointers: Vec::new(),
             required_review_fields: vec!["/message/params/command".to_owned()],
             display: ValueTemplate::Literal { value: Value::Null },
         };
@@ -7100,14 +7894,11 @@ server.serve_forever()
                 upstream_session_pointer: "/message/params/session".to_owned(),
                 operation_pointer: "/message/params/operation".to_owned(),
             },
-            responses: ApprovalResponses {
-                accept: ValueTemplate::Literal { value: Value::Null },
-                decline: ValueTemplate::Literal { value: Value::Null },
-                expire: ValueTemplate::Literal { value: Value::Null },
-            },
+            responses: null_approval_responses(),
             deny_only: false,
             permission_delta_fields: Vec::new(),
             reply_http_path: None,
+            grant_pointers: Vec::new(),
             required_review_fields: Vec::new(),
             display: ValueTemplate::Literal { value: Value::Null },
         };
@@ -7116,7 +7907,9 @@ server.serve_forever()
             "method":"approval/request",
             "params":{"session":"session-one","operation":"operation-one"}
         });
-        let event = approval_expired_event(&rule, &json!({"message":message.clone()})).unwrap();
+        let context = json!({"message":message.clone()});
+        let replies = FixedApprovalReplies::at_arrival(&rule, &context).unwrap();
+        let event = approval_expired_event(&rule, &context, &replies.expire).unwrap();
         assert_eq!(event["event_type"], "approval.expired");
         assert_eq!(event["payload"]["request_id"], "approval-one");
         assert_eq!(event["payload"]["upstream_session_id"], "session-one");
@@ -7125,6 +7918,12 @@ server.serve_forever()
             event["payload"]["request_digest"],
             ryeos_state::objects::canonical_value_digest(&message).unwrap()
         );
+        assert_eq!(
+            event["payload"]["reply_digest"],
+            ryeos_state::objects::canonical_value_digest(&Value::Null).unwrap()
+        );
+        assert_eq!(event["payload"]["worker_option_label"], "decline");
+        assert_eq!(event["payload"]["worker_option_scope"], "once");
     }
 
     #[test]

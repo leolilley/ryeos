@@ -2,7 +2,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
 #[cfg(feature = "model-provider-setup")]
@@ -26,6 +26,11 @@ use super::onboarding_spec::{self, ArtVariant, PageSpec, TitleStyle};
 use super::{Console, Row, StatusBanner, TerminalCapabilities, Tone, brand, theme};
 
 const EVENT_TICK: Duration = Duration::from_millis(100);
+/// Keys that reach the completion card within this long of its first draw were
+/// typed for an earlier screen (a held or repeated Enter or Escape, or a
+/// terminal's reply): the card ignores them, so it cannot be dismissed before
+/// the person has seen it.
+const CARD_SETTLE: Duration = Duration::from_millis(400);
 const MINIMUM_WIDTH: u16 = 40;
 const MINIMUM_HEIGHT: u16 = 12;
 
@@ -1197,10 +1202,13 @@ impl FlowUi {
         #[cfg(not(feature = "model-provider-setup"))]
         let facts = completion_facts(journal);
         let mut full = false;
+        let mut drawn_at: Option<Instant> = None;
         loop {
             let lines = completion_lines(&Identities::of(journal), &facts, full, self.sized());
             self.frame.render(&lines)?;
+            let drawn_at = *drawn_at.get_or_insert_with(Instant::now);
             match self.events.next().await? {
+                Event::Key(_) if drawn_at.elapsed() < CARD_SETTLE => {}
                 Event::Key(key) if key.key == Key::Char('t') => return Ok(true),
                 Event::Key(key) if key.key == Key::Char('f') => full = !full,
                 Event::Key(key)

@@ -2453,6 +2453,95 @@ struct ApprovalRequestAuthority {
     fence: HostedApprovalFence,
     operation_class: String,
     requested_authority: Value,
+    /// The worker's three fixed replies, as `{reply_digest,
+    /// worker_option_label, worker_option_scope}` per choice: digests, labels
+    /// and scopes only.
+    replies: Value,
+    /// Digest over `replies`, recomputed here from what the worker reported.
+    option_set_digest: String,
+}
+
+/// The fixed choices of one approval request, in their recorded order.
+pub const APPROVAL_REPLY_CHOICES: [&str; 3] = ["accept", "decline", "expire"];
+
+const MAX_WORKER_OPTION_LABEL_BYTES: usize = 128;
+
+/// The reply recorded for one choice of an approval: its digest, the worker's
+/// own label for the option, and how far the option reaches (`once` or
+/// `turn`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ApprovalReplyChoice {
+    pub reply_digest: String,
+    pub worker_option_label: String,
+    pub worker_option_scope: String,
+}
+
+/// One `{reply_digest, worker_option_label, worker_option_scope}` entry of an
+/// approval's fixed replies, checked for shape.
+fn approval_reply_entry_shape(entry: &Value) -> Result<ApprovalReplyChoice> {
+    let entry = entry
+        .as_object()
+        .filter(|entry| entry.len() == 3)
+        .ok_or_else(|| {
+            anyhow!("approval reply entry is not exactly a digest, a label and a scope")
+        })?;
+    let reply_digest = entry
+        .get("reply_digest")
+        .and_then(Value::as_str)
+        .filter(|digest| lillux::valid_hash(digest))
+        .ok_or_else(|| anyhow!("approval reply entry has no canonical reply digest"))?;
+    let label = entry
+        .get("worker_option_label")
+        .and_then(Value::as_str)
+        .filter(|label| {
+            !label.is_empty()
+                && label.len() <= MAX_WORKER_OPTION_LABEL_BYTES
+                && !label.chars().any(char::is_control)
+        })
+        .ok_or_else(|| anyhow!("approval reply entry has no bounded worker option label"))?;
+    let scope = entry
+        .get("worker_option_scope")
+        .and_then(Value::as_str)
+        .filter(|scope| matches!(*scope, "once" | "turn"))
+        .ok_or_else(|| anyhow!("approval reply entry has no admitted worker option scope"))?;
+    Ok(ApprovalReplyChoice {
+        reply_digest: reply_digest.to_owned(),
+        worker_option_label: label.to_owned(),
+        worker_option_scope: scope.to_owned(),
+    })
+}
+
+/// The option-set digest of a worker's reported approval replies: exactly the
+/// three choices, each a reply digest, the worker's own label and the
+/// option's scope. It is
+/// computed only from what the worker reported; reply values never reach the
+/// daemon.
+pub fn approval_option_set_digest(replies: &Value) -> Result<String> {
+    let object = replies
+        .as_object()
+        .filter(|object| {
+            object.len() == APPROVAL_REPLY_CHOICES.len()
+                && APPROVAL_REPLY_CHOICES
+                    .iter()
+                    .all(|choice| object.contains_key(*choice))
+        })
+        .ok_or_else(|| anyhow!("approval replies are not exactly accept, decline and expire"))?;
+    for entry in object.values() {
+        approval_reply_entry_shape(entry)?;
+    }
+    ryeos_state::objects::canonical_value_digest(replies)
+}
+
+/// The reply recorded for one choice of an approval.
+pub fn approval_reply_choice(replies: &Value, choice: &str) -> Result<ApprovalReplyChoice> {
+    if !APPROVAL_REPLY_CHOICES.contains(&choice) {
+        bail!("approval reply choice is outside its fixed vocabulary");
+    }
+    approval_reply_entry_shape(
+        replies
+            .get(choice)
+            .ok_or_else(|| anyhow!("approval replies have no `{choice}` entry"))?,
+    )
 }
 
 /// What the admitted profile's rule for a request's method says about it.
@@ -2692,6 +2781,17 @@ fn approval_request_authority(
     {
         bail!("approval event does not correlate to the retained thread and turn");
     }
+    let replies = payload
+        .get("replies")
+        .ok_or_else(|| anyhow!("approval event has no fixed replies"))?;
+    let option_set_digest = approval_option_set_digest(replies)?;
+    if payload.get("option_set_digest").and_then(Value::as_str) != Some(option_set_digest.as_str())
+    {
+        bail!(
+            "approval_option_set_mismatch: the worker's option-set digest is not the digest of \
+             its reported replies"
+        );
+    }
     let approval_id = ryeos_state::objects::canonical_value_digest(&json!({
         "worker_boot_epoch":worker_boot_epoch,
         "upstream_request_id":upstream_request_id,
@@ -2706,6 +2806,7 @@ fn approval_request_authority(
         "turn_id":turn_id,
         "approval_id":approval_id,
         "request_digest":request_digest,
+        "option_set_digest":option_set_digest,
     }))?;
     Ok(ApprovalRequestAuthority {
         fence: HostedApprovalFence {
@@ -2720,6 +2821,8 @@ fn approval_request_authority(
         },
         operation_class: operation_class.to_owned(),
         requested_authority: payload.clone(),
+        replies: replies.clone(),
+        option_set_digest,
     })
 }
 
@@ -2738,6 +2841,18 @@ fn observed_expiry_approval_id(
 }
 
 const APPROVAL_EXPIRY_FACT: &str = "hosted_session.approval_expired";
+
+/// The reply an `approval.expired` observation says the worker was sent: the
+/// request's fixed `expire` reply.
+fn observed_expiry_reply(payload: &Value) -> Result<ApprovalReplyChoice> {
+    let entry = json!({
+        "reply_digest":payload.get("reply_digest"),
+        "worker_option_label":payload.get("worker_option_label"),
+        "worker_option_scope":payload.get("worker_option_scope"),
+    });
+    approval_reply_entry_shape(&entry)
+        .map_err(|error| anyhow!("expired approval event names no exact expire reply: {error}"))
+}
 
 fn approval_expiry_fact_operation_id(
     session: &DedicatedSessionRecord,
@@ -2784,6 +2899,7 @@ fn approval_expiry_fact_events(
             .and_then(Value::as_str)
             .filter(|digest| lillux::valid_hash(digest))
             .ok_or_else(|| anyhow!("expired approval event has no canonical request digest"))?;
+        let expire_reply = observed_expiry_reply(&event.payload)?;
         let event_sequence = first_sequence
             .checked_add(u64::try_from(index)?)
             .filter(|sequence| *sequence <= through_sequence)
@@ -2807,6 +2923,9 @@ fn approval_expiry_fact_events(
                 "approval_id":approval_id,
                 "upstream_request_id":upstream_request_id,
                 "request_digest":request_digest,
+                "reply_digest":expire_reply.reply_digest,
+                "worker_option_label":expire_reply.worker_option_label,
+                "worker_option_scope":expire_reply.worker_option_scope,
                 "batch_digest":batch_digest,
                 "first_sequence":first_sequence,
                 "through_sequence":through_sequence,
@@ -2824,6 +2943,10 @@ pub struct ObservedApprovalExpiry {
     pub first_sequence: u64,
     pub through_sequence: u64,
     pub event_sequence: u64,
+    /// The fixed `expire` reply the worker reported sending.
+    pub reply_digest: String,
+    pub worker_option_label: String,
+    pub worker_option_scope: String,
 }
 
 /// Explain a worker's typed `absent` answer to a reserved owner decision.
@@ -2902,11 +3025,17 @@ pub fn observed_expiry_explaining_absent_delivery(
     if !(first_sequence..=through_sequence).contains(&event_sequence) {
         return Ok(None);
     }
+    let Ok(expire_reply) = observed_expiry_reply(&payload) else {
+        return Ok(None);
+    };
     Ok(Some(ObservedApprovalExpiry {
         batch_digest: batch_digest.to_owned(),
         first_sequence,
         through_sequence,
         event_sequence,
+        reply_digest: expire_reply.reply_digest,
+        worker_option_label: expire_reply.worker_option_label,
+        worker_option_scope: expire_reply.worker_option_scope,
     }))
 }
 
@@ -2944,6 +3073,8 @@ fn approval_request_fact_events(
                             "turn_id":authority.fence.turn_id,
                             "approval_id":authority.fence.approval_id,
                             "request_digest":authority.fence.request_digest,
+                            "replies":authority.replies,
+                            "option_set_digest":authority.option_set_digest,
                             "observation":authority.requested_authority,
                         }),
                     },
@@ -2988,6 +3119,9 @@ fn validate_approval_request_fact(
         && payload.get("approval_id").and_then(Value::as_str) == Some(fence.approval_id.as_str())
         && payload.get("request_digest").and_then(Value::as_str)
             == Some(fence.request_digest.as_str())
+        && payload.get("replies") == Some(&authority.replies)
+        && payload.get("option_set_digest").and_then(Value::as_str)
+            == Some(authority.option_set_digest.as_str())
         && payload.get("observation") == Some(&authority.requested_authority);
     if !exact {
         bail!("pending approval root fact contradicts its exact coordinate");
@@ -3029,6 +3163,8 @@ fn approval_fence_from_record(
         || record.approval_id != authority.fence.approval_id
         || record.request_digest != authority.fence.request_digest
         || record.operation_class != authority.operation_class
+        || record.replies != authority.replies
+        || record.option_set_digest != authority.option_set_digest
     {
         bail!("approval projection contradicts its exact worker/root identity");
     }
@@ -3228,6 +3364,8 @@ fn project_worker_events(
                     request_digest: &authority.fence.request_digest,
                     operation_class: &authority.operation_class,
                     requested_authority: &authority.requested_authority,
+                    replies: &authority.replies,
+                    option_set_digest: &authority.option_set_digest,
                     expires_at_ms,
                 })?;
         } else if event.event_type == "approval.expired" {
@@ -3263,6 +3401,19 @@ fn project_worker_events(
                 upstream_request_id,
                 request_digest,
             )?;
+            // The worker must report sending the `expire` reply it fixed when
+            // the request arrived.
+            let expire_reply = observed_expiry_reply(&event.payload)?;
+            if let Some(approval) = state
+                .state_store
+                .dedicated_session_approval(&session.placement_thread_id, &approval_id)?
+                && approval_reply_choice(&approval.replies, "expire")? != expire_reply
+            {
+                bail!(
+                    "approval_reply_digest_mismatch: the expired approval's reply is not the \
+                     expire reply recorded when the request arrived"
+                );
+            }
             state
                 .state_store
                 .observe_dedicated_session_approval_expiry(
@@ -3279,6 +3430,49 @@ fn project_worker_events(
 /// Execute one opaque integration-owned request across a durable at-most-once
 /// contact boundary. The only privileged command class is the fixed generic
 /// upstream-session recovery control; public route meaning remains opaque.
+/// Stable code for a new bounded route on a session that is not idle: a
+/// terminal session (or one waiting on an approval) never takes another
+/// contacting command, and the refusal comes before any provider-contact
+/// claim is made.
+pub const BOUNDED_ROUTE_SESSION_NOT_IDLE: &str = "bounded_route_session_not_idle";
+
+/// The typed refusal of a new bounded route on a session that is not idle,
+/// carried as an error so the route can map it to a structured refusal with
+/// this code and the session's state as fields.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "bounded_route_session_not_idle: bounded worker route requires an approval-free idle session; the session is `{session_state}`, and no provider contact is claimed"
+)]
+pub struct BoundedRouteSessionNotIdle {
+    pub session_state: String,
+}
+
+/// The stable code of a termination refused because the session's worker is
+/// not proved gone, so its credential lock and workspace cannot be released.
+pub const WORKER_CLEANUP_UNPROVED: &str = "worker_cleanup_unproved";
+
+/// The typed refusal of terminating a session whose worker cannot be proved
+/// gone. It names the session, the worker and the proof the host could not
+/// make. Three paths return it, and they write different things:
+/// - a worker an earlier boot already fenced `dead` with its cleanup
+///   `unproved`, whose identity cannot be read from this host, is refused
+///   before anything is written;
+/// - an unattached session whose credential profile is still locked is
+///   refused before anything is written, naming the lock owner;
+/// - a worker that was still recorded live could not be stopped and proved
+///   gone: this is a recovery step, so before it refuses it has recorded the
+///   outcome reservation and the worker row's `unproved` fence, which is the
+///   durable fact that this worker's cleanup is unproved.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "worker_cleanup_unproved: the worker `{worker_instance_id}` of this `{session_state}` session is not proved gone ({missing_proof}); its credential profile and workspace stay held"
+)]
+pub struct WorkerCleanupUnproved {
+    pub session_state: String,
+    pub worker_instance_id: String,
+    pub missing_proof: String,
+}
+
 pub async fn execute_command(
     state: &AppState,
     placement_thread_id: &str,
@@ -3346,7 +3540,9 @@ pub async fn execute_command(
         // A new bounded route is legal only from the approval-free idle
         // boundary; approval resolution uses its separate owner-authorized
         // service and cannot be smuggled through a generic route command.
-        bail!("bounded worker route requires an approval-free idle session");
+        return Err(anyhow::Error::new(BoundedRouteSessionNotIdle {
+            session_state: session.state.clone(),
+        }));
     }
     let session_deadline_at_ms = ensure_hosted_contact_deadline(state, &session)?;
     validate_bounded_command_admission(
@@ -5986,6 +6182,52 @@ fn select_result_payload(batch: &Value, turn_id: &str) -> Value {
 /// retained as proof: command contact is revalidated against root facts, the
 /// candidate base comes from the owned workspace, and accounting remains an
 /// explicit unavailable value when this launch admitted no financial ledger.
+/// The first command past a bounded session's completion fence that may have
+/// contacted its provider: its command sequence and its contact class. A
+/// command at or before the fence, or one proved uncontacted, is not one.
+///
+/// Admission refuses any new route to a session past its terminal before a
+/// contacting fact can be written, so no real path leaves such a command; this
+/// is the readiness check's defence in depth, and the rule is kept pure so
+/// that it can be tested without a store.
+fn first_contact_past_fence(
+    fence_sequence: u64,
+    commands: impl IntoIterator<Item = (u64, &'static str)>,
+) -> Option<(u64, &'static str)> {
+    commands.into_iter().find(|(sequence, contact)| {
+        *sequence > fence_sequence
+            && matches!(
+                *contact,
+                "contacted_settled" | "contacted_failed" | "outcome_unknown"
+            )
+    })
+}
+
+/// The first route command past a bounded session's completion fence that may
+/// have contacted its provider (see [`first_contact_past_fence`]).
+pub fn bounded_contact_after_completion_fence(
+    state: &AppState,
+    session: &DedicatedSessionRecord,
+) -> Result<Option<(u64, &'static str)>> {
+    let Some(fence) = session.completion_fence.as_ref() else {
+        return Ok(None);
+    };
+    let mut commands = Vec::new();
+    for record in state
+        .state_store
+        .dedicated_session_commands(&session.placement_thread_id)?
+    {
+        if record.command_kind != "route" || record.command_sequence <= fence.command_sequence {
+            continue;
+        }
+        commands.push((
+            record.command_sequence,
+            bounded_command_contact(state, session, &record)?,
+        ));
+    }
+    Ok(first_contact_past_fence(fence.command_sequence, commands))
+}
+
 pub fn canonical_terminal_session_projection(
     state: &AppState,
     placement_thread_id: &str,
@@ -6679,7 +6921,14 @@ pub async fn terminate_session_with_bounded_outcome(
             .credential_profile(&session.credential_profile_id)?
             .ok_or_else(|| anyhow!("dedicated session credential profile disappeared"))?;
         if profile.lock_owner.is_some() {
-            bail!("worker cleanup is unproved; the credential profile remains fenced");
+            return Err(anyhow::Error::new(WorkerCleanupUnproved {
+                session_state: session.state.clone(),
+                worker_instance_id: profile.lock_owner.clone().unwrap_or_default(),
+                missing_proof: format!(
+                    "no worker was ever recorded for this session, and the credential profile's lock owner `{}` has not released it",
+                    profile.lock_owner.as_deref().unwrap_or_default()
+                ),
+            }));
         }
         if let Some(outcome) = bounded_outcome.as_ref() {
             state
@@ -6725,6 +6974,24 @@ pub async fn terminate_session_with_bounded_outcome(
             bounded_outcome.as_ref(),
         )
         .await;
+    }
+    // A worker an earlier boot already fenced `dead` with its cleanup
+    // `unproved` is settled only by a proof the host can make now. When it
+    // still cannot be made, refuse before anything is written: the outcome
+    // reservation, the external termination and the worker row stay as they
+    // were, and the fence compare-and-swap (which only matches a live row) is
+    // never attempted on a row that is already fenced.
+    if let Some(row) = state.state_store.worker_process(worker_instance_id)?
+        && row.state == WorkerProcessState::Dead
+        && row.cleanup_state == "unproved"
+        && execution_group_liveness(&row.process_identity) == IdentityLiveness::Unavailable
+    {
+        return Err(anyhow::Error::new(WorkerCleanupUnproved {
+            session_state: session.state.clone(),
+            worker_instance_id: worker_instance_id.to_owned(),
+            missing_proof: "its process identity cannot be read from this host's pid namespace"
+                .to_owned(),
+        }));
     }
     if let Some(fence) = completion_fence {
         validate_hosted_command_completion_fence(state, &session, fence)?;
@@ -6789,7 +7056,11 @@ pub async fn terminate_session_with_bounded_outcome(
                 worker_boot_epoch,
                 cleanup_state,
             )?;
-            bail!("dedicated worker cleanup remains unproved");
+            return Err(anyhow::Error::new(WorkerCleanupUnproved {
+                session_state: session.state.clone(),
+                worker_instance_id: worker_instance_id.to_owned(),
+                missing_proof: "the live worker could not be stopped and proved gone".to_owned(),
+            }));
         }
     }
     settle_external_candidate_termination(state, &session, external_deadline).await?;
@@ -8062,6 +8333,46 @@ mod tests {
     }
 
     #[test]
+    fn the_not_idle_error_reads_with_its_code_and_names_the_state() {
+        let error = BoundedRouteSessionNotIdle {
+            session_state: "turn_running".to_owned(),
+        };
+        assert!(
+            error
+                .to_string()
+                .starts_with(&format!("{BOUNDED_ROUTE_SESSION_NOT_IDLE}: ")),
+            "{error}"
+        );
+        assert!(error.to_string().contains("`turn_running`"), "{error}");
+    }
+
+    #[test]
+    fn a_contact_past_the_completion_fence_is_found_and_one_at_or_before_it_is_not() {
+        // The fence is the completed turn's command (sequence 2).
+        assert_eq!(
+            first_contact_past_fence(2, [(1, "contacted_settled"), (2, "contacted_settled")]),
+            None
+        );
+        assert_eq!(
+            first_contact_past_fence(2, [(2, "contacted_settled"), (3, "outcome_unknown")]),
+            Some((3, "outcome_unknown"))
+        );
+        assert_eq!(
+            first_contact_past_fence(2, [(3, "contacted_failed"), (4, "contacted_settled")]),
+            Some((3, "contacted_failed"))
+        );
+        // A command past the fence that was proved uncontacted does not count.
+        for uncontacted in [
+            "verified_uncontacted",
+            "reserved_uncontacted",
+            "budget_exhausted_uncontacted",
+        ] {
+            assert_eq!(first_contact_past_fence(2, [(3, uncontacted)]), None);
+        }
+        assert_eq!(first_contact_past_fence(2, []), None);
+    }
+
+    #[test]
     fn bounded_attempt_key_is_exactly_placement_and_step_scoped() {
         assert_eq!(
             bounded_attempt_key("T-placement", "bounded:T-placement:session-start:attempt:3")
@@ -8576,20 +8887,172 @@ mod tests {
         assert!(error.to_string().contains("too many events"));
     }
 
+    /// A worker's fixed approval replies: digests and labels per choice.
+    fn fixture_approval_replies(accept_digest: &str) -> Value {
+        json!({
+            "accept":{
+                "reply_digest":accept_digest,
+                "worker_option_label":"accept",
+                "worker_option_scope":"once",
+            },
+            "decline":{
+                "reply_digest":"d".repeat(64),
+                "worker_option_label":"decline",
+                "worker_option_scope":"once",
+            },
+            "expire":{
+                "reply_digest":"d".repeat(64),
+                "worker_option_label":"decline",
+                "worker_option_scope":"turn",
+            },
+        })
+    }
+
+    fn fixture_approval_payload(replies: Value) -> Value {
+        json!({
+            "request_id":5,
+            "request_digest":"b".repeat(64),
+            "operation_class":"command",
+            "display":{},
+            "upstream_session_id":"upstream-thread",
+            "operation_id":"turn-one",
+            "option_set_digest":ryeos_state::objects::canonical_value_digest(&replies).unwrap(),
+            "replies":replies,
+        })
+    }
+
+    #[test]
+    fn the_option_set_digest_is_part_of_the_operation_id_not_the_approval_id() {
+        let mut session = session_fixture();
+        session.current_turn_id = Some("turn-one".to_owned());
+        session.state = "turn_running".to_owned();
+        let first = approval_request_authority(
+            &session,
+            3,
+            &fixture_approval_payload(fixture_approval_replies(&"c".repeat(64))),
+            true,
+        )
+        .unwrap();
+        let other = approval_request_authority(
+            &session,
+            3,
+            &fixture_approval_payload(fixture_approval_replies(&"e".repeat(64))),
+            true,
+        )
+        .unwrap();
+        // The same request is the same approval whatever its replies; the
+        // operation that records it binds the option set.
+        assert_eq!(first.fence.approval_id, other.fence.approval_id);
+        assert_ne!(first.option_set_digest, other.option_set_digest);
+        assert_ne!(
+            first.fence.approval_operation_id,
+            other.fence.approval_operation_id
+        );
+        assert_eq!(
+            first.option_set_digest,
+            ryeos_state::objects::canonical_value_digest(&first.replies).unwrap()
+        );
+        // The scope is part of the option set.
+        let mut rescoped = fixture_approval_replies(&"c".repeat(64));
+        rescoped["expire"]["worker_option_scope"] = json!("once");
+        let rescoped =
+            approval_request_authority(&session, 3, &fixture_approval_payload(rescoped), true)
+                .unwrap();
+        assert_eq!(rescoped.fence.approval_id, first.fence.approval_id);
+        assert_ne!(rescoped.option_set_digest, first.option_set_digest);
+        assert_ne!(
+            rescoped.fence.approval_operation_id,
+            first.fence.approval_operation_id
+        );
+
+        // A claimed option-set digest that is not the digest of the reported
+        // replies is refused.
+        let mut claimed = fixture_approval_payload(fixture_approval_replies(&"c".repeat(64)));
+        claimed["option_set_digest"] = json!("f".repeat(64));
+        let refusal = approval_request_authority(&session, 3, &claimed, true)
+            .err()
+            .unwrap();
+        assert!(refusal.to_string().contains("approval_option_set_mismatch"));
+
+        // Exactly three entries, each a canonical digest and a bounded label.
+        for broken in [
+            json!({"accept":{
+                "reply_digest":"c".repeat(64),
+                "worker_option_label":"accept",
+                "worker_option_scope":"once",
+            }}),
+            {
+                let mut replies = fixture_approval_replies(&"c".repeat(64));
+                replies["always"] = replies["accept"].clone();
+                replies
+            },
+            {
+                let mut replies = fixture_approval_replies(&"c".repeat(64));
+                replies["accept"]["reply_digest"] = json!("not-a-digest");
+                replies
+            },
+            {
+                let mut replies = fixture_approval_replies(&"c".repeat(64));
+                replies["decline"]["worker_option_label"] = json!("");
+                replies
+            },
+            {
+                let mut replies = fixture_approval_replies(&"c".repeat(64));
+                replies["expire"]["reply"] = json!({"decision":"decline"});
+                replies
+            },
+            {
+                let mut replies = fixture_approval_replies(&"c".repeat(64));
+                replies["accept"]["worker_option_scope"] = json!("session");
+                replies
+            },
+            {
+                let mut replies = fixture_approval_replies(&"c".repeat(64));
+                replies["decline"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("worker_option_scope");
+                replies
+            },
+        ] {
+            assert!(
+                approval_request_authority(&session, 3, &fixture_approval_payload(broken), true)
+                    .is_err()
+            );
+        }
+
+        let facts = approval_request_fact_events(
+            &session,
+            3,
+            &json!({
+                "events":[{
+                    "event_type":"approval.requested",
+                    "payload":fixture_approval_payload(fixture_approval_replies(&"c".repeat(64))),
+                }],
+            }),
+        )
+        .unwrap();
+        assert_eq!(facts[0].payload["replies"], first.replies);
+        assert_eq!(
+            facts[0].payload["option_set_digest"],
+            first.option_set_digest
+        );
+        assert_eq!(
+            facts[0].payload["operation_id"],
+            first.fence.approval_operation_id
+        );
+    }
+
     #[test]
     fn command_batch_preserves_approval_authority() {
         let mut session = session_fixture();
         session.current_turn_id = Some("turn-one".to_owned());
         session.state = "turn_running".to_owned();
         let result = json!({
-            "events":[{"event_type":"approval.requested","payload":{
-                "request_id":5,
-                "request_digest":"b".repeat(64),
-                "operation_class":"command",
-                "display":{},
-                "upstream_session_id":"upstream-thread",
-                "operation_id":"turn-one",
-            }}],
+            "events":[{
+                "event_type":"approval.requested",
+                "payload":fixture_approval_payload(fixture_approval_replies(&"c".repeat(64))),
+            }],
             "session_observations":[],
         });
         let batch = canonical_command_observation_batch(&result, 16).unwrap();

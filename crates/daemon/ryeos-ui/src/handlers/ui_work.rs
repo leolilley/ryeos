@@ -330,6 +330,7 @@ pub async fn handle_approval_history(
                 "approval_id":entry.approval_id,
                 "worker_boot_epoch":entry.worker_boot_epoch,
                 "request_digest":entry.request_digest,
+                "option_set_digest":entry.option_set_digest,
                 "operation_class":entry.operation_class,
                 "requested_authority":public,
                 "state":entry.state,
