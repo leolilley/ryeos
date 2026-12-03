@@ -66,8 +66,8 @@ pub use policy::{
     IsolationLimitsPolicy, IsolationLiveProjectPolicy, IsolationMode, IsolationNetworkMode,
     IsolationNetworkPolicy, IsolationNetworkRuntimeFile, IsolationPolicy, IsolationPolicyDocument,
     IsolationProcessScopePolicy, IsolationSharedFilesystemPolicy, MAX_HOST_CLASSES,
-    MAX_PROCESS_SCOPE_CONTROL_TIMEOUT_MS, floor_requires_outright, nested_sandbox_from,
-    valid_host_class_name,
+    MAX_PROCESS_SCOPE_CONTROL_TIMEOUT_MS, MEMBER_TOOL_FLOOR, floor_requires_outright,
+    member_tool_enforcement_gap, nested_sandbox_from, valid_host_class_name,
 };
 use provenance::redacted_plan_digest;
 pub use provenance::{
