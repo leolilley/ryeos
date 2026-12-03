@@ -517,6 +517,12 @@ pub const WORKER_SESSION_REQUIRES_WORKER_EXECUTION_ROOT: &str =
 /// session's own fences (root operation, credential gate, one session per
 /// root). Dispatching the session item directly would bypass them, so it is
 /// refused with its own typed code.
+///
+/// No dispatch path reaches the worker session refusal today: a hop
+/// terminates only on a kind that declares a thread profile, and the worker
+/// kind declares a terminator without one, so a worker item is refused
+/// earlier. The guard stays so that a root-executable worker kind could not
+/// bypass the `worker_execution` root.
 fn check_pushed_head_capability(
     caps: &ryeos_engine::protocol_vocabulary::ProtocolCapabilities,
     session_protocol: bool,

@@ -22,8 +22,8 @@
 //!    `worker_execution` root on a snapshot outside the caller's own head
 //!    history is refused, typed, before any workspace is materialised.
 //! 4. The worker item itself, dispatched directly on a pinned source, is
-//!    refused typed: a worker session runs only under a `worker_execution`
-//!    root.
+//!    refused typed before any workspace is materialised: the worker kind is
+//!    not root-executable.
 //!
 //! Prerequisites beyond the ordinary daemon suite: the Core and `claude-code`
 //! bundles must be prepared (published with their binaries). Case 1 also needs
@@ -78,8 +78,7 @@ const PROJECT_NAME: &str = "pushed-head-demo";
 const PROMPT: &str = "Summarise the project in one short line.";
 
 const WORKER_SESSION_SNAPSHOT_NOT_REACHABLE: &str = "worker_session_snapshot_not_reachable";
-const WORKER_SESSION_REQUIRES_WORKER_EXECUTION_ROOT: &str =
-    "worker_session_requires_worker_execution_root";
+const NOT_ROOT_EXECUTABLE: &str = "not_root_executable";
 const PROJECT_SOURCE_PUSH_FIRST: &str = "project_source_push_first";
 
 fn principal_of_fingerprint(fingerprint: &str) -> String {
@@ -584,6 +583,7 @@ async fn direct_dispatch_of_a_worker_item_on_a_pinned_source_is_refused_typed() 
     let (mut daemon, _fixture) = start_node().await?;
     let project = plant_project()?;
     push_head(&daemon, project.path()).await?;
+    let before = materialised_workspaces(&daemon)?;
 
     let policy = pinned_policy(current_head_source(), ExecutionResponse::Wait)?;
     let refused = daemon
@@ -598,16 +598,11 @@ async fn direct_dispatch_of_a_worker_item_on_a_pinned_source_is_refused_typed() 
             }),
         )
         .await?;
-    assert_refused_with(
-        &mut daemon,
-        &refused,
-        WORKER_SESSION_REQUIRES_WORKER_EXECUTION_ROOT,
-    )
-    .await;
-    let text = refused.1.to_string();
-    assert!(
-        text.contains("runs only under a worker_execution root") && !text.contains("not yet"),
-        "{text}"
+    assert_refused_with(&mut daemon, &refused, NOT_ROOT_EXECUTABLE).await;
+    assert_eq!(
+        materialised_workspaces(&daemon)?,
+        before,
+        "a direct dispatch of a worker item materialised a workspace"
     );
     Ok(())
 }
