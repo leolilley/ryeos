@@ -205,6 +205,52 @@ impl ResolvedProjectContext {
     }
 }
 
+/// The request that constructed this workspace owns it until a launch claims
+/// it. If the last holder of its guard drops first (a refusal, an error, a
+/// cancelled or panicking request), the workspace is retired. The removal is
+/// handed to its own thread: the drop may run on an async worker, and a
+/// removal that fails is left for the startup reconcile.
+fn release_unless_claimed(
+    state: &AppState,
+    guard: &TempDirGuard,
+    checkout_id: &str,
+    executions_root: PathBuf,
+) -> Result<(), ProjectSourceError> {
+    let token = state
+        .state_store
+        .mint_workspace_release_token(checkout_id)
+        .map_err(|error| ProjectSourceError::CheckoutFailed(format!("{error:#}")))?;
+    let store = Arc::clone(&state.state_store);
+    let workspace_id = checkout_id.to_owned();
+    guard.release_on_last_drop(move || {
+        let store = Arc::clone(&store);
+        let workspace_id = workspace_id.clone();
+        let executions_root = executions_root.clone();
+        let spawned = std::thread::Builder::new()
+            .name("workspace-release".to_owned())
+            .spawn(move || {
+                if let Err(error) = store.release_unclaimed_execution_workspace(
+                    &workspace_id,
+                    token,
+                    &executions_root,
+                ) {
+                    tracing::warn!(
+                        workspace_id = %workspace_id,
+                        error = %format!("{error:#}"),
+                        "unclaimed workspace could not be retired; left for the startup reconcile"
+                    );
+                }
+            });
+        if let Err(error) = spawned {
+            tracing::warn!(
+                error = %error,
+                "no thread to retire an unclaimed workspace; left for the startup reconcile"
+            );
+        }
+    });
+    Ok(())
+}
+
 /// Resolve a `ProjectSource` into a concrete execution context.
 ///
 /// For `LiveFs`: returns the project path as-is.
@@ -1008,6 +1054,7 @@ fn resolve_pinned_snapshot_context_admitted(
                     None,
                 )
                 .map_err(|error| ProjectSourceError::CheckoutFailed(format!("{error:#}")))?;
+            release_unless_claimed(state, &guard, checkout_id, execution_root)?;
             (Some(project), Some(guard))
         }
     };
