@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T09:22:28Z:28681f0966fd05fed7a01b515779afdf44ef9a58c2d32f41e997b04d7fd74060:ZnRz6SgBh04xTkbO3XIQQlsAWDmqGdlusTE0q64cAB04/9rx60K1UY2OYAJz9Y/aoZrp7a++kXIQrD109Y7bDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-02T21:40:47Z:5d5bcb0b9d7ada701df3ec8af705df50a2c7405abc9ba8e5a0e4cb361fd637ea:8APBYavEEe2VyzKMgYhCNkp2okpDr7/Ny9mCoHOYjSCMxf1dHwGFcOwXFHIF69KdVZETcaZznUMmOBtvjfwUBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "build-and-test"
@@ -339,7 +339,7 @@ and prints the result as JSON.
 
 Assert refusal codes and trust classes (for example
 `authored_capability_not_covered`, `runtime_authored`), not signer
-fingerprints. Worked examples: `crates/bin/daemon/tests/callback_probe_e2e.rs`.
+fingerprints. Worked examples: `crates/bin/daemon/tests/node_misc/callback_probe_e2e.rs`.
 
 ## Common failures
 

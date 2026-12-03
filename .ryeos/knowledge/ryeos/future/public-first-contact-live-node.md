@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T01:31:29Z:c014f550bd9fb47ef96ce107c93936728489c464f8568429f3bec07975baa05f:A2I5v7yD8NFINXYcbCpB+gjRgmGjpg1+gVVnQju3JkPouyNZAFBohogykQQQnq5p8FFIhr1MR3I7hqsTwJ6tAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-02T04:56:05Z:a61717d704fc5fad24521878a10b9680f1f173ff842da443211c59c74af3ea48:Q/8/okbnpb9EYRMroabdnv2PqcTFN6DdxCyrrv6O2n7yb8goxI8mTMuGRdoDiRw7Bcbqor7vXGGbKxOGGgtoCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/future
 name: public-first-contact-live-node
@@ -117,7 +117,7 @@ and product sequence. It is not decorative onboarding. It performs real work
 at explicit, recoverable boundaries:
 
 ```text
-Welcome to RyeOS
+welcome: the ryeos wordmark, "Ryeos Your Execution Operating System"
   -> explain identities and trust
   -> collect optional operator semantics and entropy contribution
   -> create operator and node identities
@@ -127,20 +127,22 @@ Welcome to RyeOS
   -> verify initialized state
   -> reveal the distinct fingerprints
   -> optionally configure a verified provider and model
-  -> enter the RyeOS workspace
+  -> enter the ryeos workspace
 ```
 
-The ceremony's opening language is the right first-contact statement:
+The ceremony opens on the wordmark, then the acronym line and the tagline:
 
-> RyeOS is one operating intelligence expressed through many concurrent
-> threads. It carries verified work between machines without surrendering the
-> operator's authority.
+```text
+Ryeos Your Execution Operating System
+
+Portable, durable, provable execution.
+```
 
 Its identity explainer names four separate responsibilities:
 
 ```text
 operator identity   signs what you author and request
-node identity       identifies this RyeOS node
+node identity       identifies this ryeos node
 vault identity      encrypts secrets held by this node
 publisher trust     decides which installed bundles may execute
 ```
@@ -148,7 +150,8 @@ publisher trust     decides which installed bundles may execute
 Its closing boundary is equally important:
 
 ```text
-t open RyeOS TUI  ·  enter return to shell
+┃ [t]  open the workspace  ryeos tui
+  [enter]  finish
 ```
 
 Initialization finishes before the workspace begins. The future public web
@@ -159,13 +162,16 @@ surface.
 ### Ceremony properties to preserve
 
 - Sparse, operational language rather than marketing superlatives.
-- The wide prism at welcome and compact prism at identity reveal.
-- `RYEOS  <phase>` as a persistent orientation marker.
-- The `◆` progress glyph.
-- Distinct identity rows with full fingerprints when appropriate.
+- The ryeos wordmark at welcome, compact on narrow screens.
+- The name only where ryeos owns the screen; outcome lines are a glyph and a
+  heading.
+- The step list during initialization: finished phases ticked, the running
+  one spinning.
+- Distinct identity rows with short fingerprints, the full value on request.
+- The hand-off into the workspace as the lead action, not a footnote.
 - Explicit optionality around model-provider configuration.
 - Safe cancellation and interruption language.
-- No claim that a provider or model is the source of RyeOS identity.
+- No claim that a provider or model is the source of ryeos identity.
 - A clear boundary between initialization and operating the system.
 
 ### Ceremony properties that must not be faked publicly
@@ -364,7 +370,7 @@ The film emerges into the namespace Atlas. Illustrative labels yield to actual
 public node values. The final register resembles the local completion screen:
 
 ```text
-RYEOS  NODE READY
+✓ NODE READY
 
 node       fp:...
 bundles    <public count> verified
@@ -521,7 +527,7 @@ not drift into blue-purple cyberpunk lighting or generic luxury gradients.
 - bundle verification counts;
 - surface and canonical-ref labels;
 - node health and identity readouts; and
-- the ceremony's prism and `◆` phase marker.
+- the ceremony's step list and outcome glyphs.
 
 ## Motion language
 
