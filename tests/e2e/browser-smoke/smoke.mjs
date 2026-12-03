@@ -174,7 +174,7 @@ await page.addInitScript(() => {
 // Long enough to hold at least one renewal of the seat, which must draw
 // nothing.
 const IDLE_FRAME_WINDOW_MS = 90000;
-// A minute boundary or a seat renewal may each draw once in the window.
+// A minute boundary may draw in the window; the headroom is for that alone.
 const IDLE_FRAME_LIMIT = 4;
 
 await page.goto(url);
