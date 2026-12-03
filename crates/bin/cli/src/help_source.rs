@@ -359,7 +359,9 @@ mod tests {
         let help = load_help_commands_from_share(&found);
         assert_eq!(help.commands.len(), 1);
         assert_eq!(help.commands[0].tokens, ["authorize-key"]);
-        // A path with a `..` component still loads.
+        // A path with a `..` component still loads once it resolves; the
+        // directory it climbs out of must exist for that.
+        std::fs::create_dir_all(dir.path().join("bin")).unwrap();
         let climbing = dir
             .path()
             .join("bin")
