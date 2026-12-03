@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-26T03:37:55Z:6ad4423e48891536abc7837edd647bbaad134eae86181d774bc6b9b8aeefed7d:R/C1LwXb+pDUJ2maT8tgRhS/NZVIAakbeIHJly9i2Mry/TxUJh3LKH4OaCpS9bu1Gwty2gWuUvz+cdwpkMacBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:12Z:49848404decc15c9461dbe925c75b0425bcdbadeab5718021703134c4cae9830:xUK25mR1EZfeY6Fh2rYFVWDX79GcaEmDxRqLD8JuT8Mtkq5KCs9dReb//uGToWJRzbbqRpQt8R5Y22bCMWxfDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: sync.jobs.list
+class: operator_only
+issues_authority: false
 required_caps: ["ryeos.execute.service.sync/jobs/list"]
 schema:
   state: string?

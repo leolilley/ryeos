@@ -367,7 +367,7 @@ fn collect_raised(
                     MAX_PROJECT_THREADS,
                     &ryeos_app::thread_lifecycle::ThreadListFilter {
                         principal: Some(owner.to_owned()),
-                        project_root: Some(root.to_path_buf()),
+                        project_roots: Some(vec![root.to_path_buf()]),
                         // A seat is the UI's own session thread, not attention.
                         exclude_kinds: vec![crate::handlers::ui_seat::seat_kind(state)?],
                         ..Default::default()

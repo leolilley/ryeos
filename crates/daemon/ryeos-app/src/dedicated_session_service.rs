@@ -4456,6 +4456,23 @@ pub fn pause_lifetime_within_ceiling(contract: &Value, ceiling_seconds: u64) -> 
 /// Execute one opaque integration-owned request across a durable at-most-once
 /// contact boundary. The only privileged command class is the fixed generic
 /// upstream-session recovery control; public route meaning remains opaque.
+/// Stable code for a new bounded route on a session that is not idle: a
+/// terminal session (or one waiting on an approval) never takes another
+/// contacting command, and the refusal comes before any provider-contact
+/// claim is made.
+pub const BOUNDED_ROUTE_SESSION_NOT_IDLE: &str = "bounded_route_session_not_idle";
+
+/// The typed refusal of a new bounded route on a session that is not idle,
+/// carried as an error so the route can map it to a structured refusal with
+/// this code and the session's state as fields.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "bounded_route_session_not_idle: bounded worker route requires an approval-free idle session; the session is `{session_state}`, and no provider contact is claimed"
+)]
+pub struct BoundedRouteSessionNotIdle {
+    pub session_state: String,
+}
+
 pub async fn execute_command(
     state: &AppState,
     placement_thread_id: &str,
@@ -4523,7 +4540,9 @@ pub async fn execute_command(
         // A new bounded route is legal only from the approval-free idle
         // boundary; approval resolution uses its separate owner-authorized
         // service and cannot be smuggled through a generic route command.
-        bail!("bounded worker route requires an approval-free idle session");
+        return Err(anyhow::Error::new(BoundedRouteSessionNotIdle {
+            session_state: session.state.clone(),
+        }));
     }
     let session_deadline_at_ms = ensure_hosted_contact_deadline(state, &session)?;
     validate_bounded_command_admission(
@@ -7163,6 +7182,52 @@ fn select_result_payload(batch: &Value, turn_id: &str) -> Value {
 /// retained as proof: command contact is revalidated against root facts, the
 /// candidate base comes from the owned workspace, and accounting remains an
 /// explicit unavailable value when this launch admitted no financial ledger.
+/// The first command past a bounded session's completion fence that may have
+/// contacted its provider: its command sequence and its contact class. A
+/// command at or before the fence, or one proved uncontacted, is not one.
+///
+/// Admission refuses any new route to a session past its terminal before a
+/// contacting fact can be written, so no real path leaves such a command; this
+/// is the readiness check's defence in depth, and the rule is kept pure so
+/// that it can be tested without a store.
+fn first_contact_past_fence(
+    fence_sequence: u64,
+    commands: impl IntoIterator<Item = (u64, &'static str)>,
+) -> Option<(u64, &'static str)> {
+    commands.into_iter().find(|(sequence, contact)| {
+        *sequence > fence_sequence
+            && matches!(
+                *contact,
+                "contacted_settled" | "contacted_failed" | "outcome_unknown"
+            )
+    })
+}
+
+/// The first route command past a bounded session's completion fence that may
+/// have contacted its provider (see [`first_contact_past_fence`]).
+pub fn bounded_contact_after_completion_fence(
+    state: &AppState,
+    session: &DedicatedSessionRecord,
+) -> Result<Option<(u64, &'static str)>> {
+    let Some(fence) = session.completion_fence.as_ref() else {
+        return Ok(None);
+    };
+    let mut commands = Vec::new();
+    for record in state
+        .state_store
+        .dedicated_session_commands(&session.placement_thread_id)?
+    {
+        if record.command_kind != "route" || record.command_sequence <= fence.command_sequence {
+            continue;
+        }
+        commands.push((
+            record.command_sequence,
+            bounded_command_contact(state, session, &record)?,
+        ));
+    }
+    Ok(first_contact_past_fence(fence.command_sequence, commands))
+}
+
 pub fn canonical_terminal_session_projection(
     state: &AppState,
     placement_thread_id: &str,
@@ -9477,6 +9542,46 @@ mod tests {
 
         let mut gap = vec![(2, bounded_command(2, 2, "completed"), "contacted_settled")];
         assert!(canonical_bounded_attempts(&mut gap).is_err());
+    }
+
+    #[test]
+    fn the_not_idle_error_reads_with_its_code_and_names_the_state() {
+        let error = BoundedRouteSessionNotIdle {
+            session_state: "turn_running".to_owned(),
+        };
+        assert!(
+            error
+                .to_string()
+                .starts_with(&format!("{BOUNDED_ROUTE_SESSION_NOT_IDLE}: ")),
+            "{error}"
+        );
+        assert!(error.to_string().contains("`turn_running`"), "{error}");
+    }
+
+    #[test]
+    fn a_contact_past_the_completion_fence_is_found_and_one_at_or_before_it_is_not() {
+        // The fence is the completed turn's command (sequence 2).
+        assert_eq!(
+            first_contact_past_fence(2, [(1, "contacted_settled"), (2, "contacted_settled")]),
+            None
+        );
+        assert_eq!(
+            first_contact_past_fence(2, [(2, "contacted_settled"), (3, "outcome_unknown")]),
+            Some((3, "outcome_unknown"))
+        );
+        assert_eq!(
+            first_contact_past_fence(2, [(3, "contacted_failed"), (4, "contacted_settled")]),
+            Some((3, "contacted_failed"))
+        );
+        // A command past the fence that was proved uncontacted does not count.
+        for uncontacted in [
+            "verified_uncontacted",
+            "reserved_uncontacted",
+            "budget_exhausted_uncontacted",
+        ] {
+            assert_eq!(first_contact_past_fence(2, [(3, uncontacted)]), None);
+        }
+        assert_eq!(first_contact_past_fence(2, []), None);
     }
 
     #[test]

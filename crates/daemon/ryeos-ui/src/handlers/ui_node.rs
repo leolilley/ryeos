@@ -64,16 +64,17 @@ pub(crate) fn observe_authorized_subjects(
         principal: project_root
             .is_none()
             .then(|| caller.principal_id().to_string()),
-        project_root,
+        project_roots: project_root.map(|root| vec![root]),
         // A seat is the UI's own session thread, not observed activity.
         exclude_kinds: vec![crate::handlers::ui_seat::seat_kind(state)?],
         ..Default::default()
     };
     let sort = ryeos_app::thread_lifecycle::ThreadSort::Watch;
     let mut subjects = BTreeMap::new();
-    let (observed, scanned) = super::ui_threads::collect_authorized_thread_items(
+    let walk = ryeos_app::thread_list_read::collect_authorized_thread_items(
         MAX_ACTIVITY_THREADS,
         sort,
+        None,
         |limit, cursor| {
             state
                 .state_store
@@ -90,13 +91,16 @@ pub(crate) fn observe_authorized_subjects(
                 Err(HandlerError::NotFound) => return Ok(false),
                 Err(error) => return Err(error.into()),
             };
-            if !super::ui_threads::listed_thread_matches_signed_subject(candidate, &signed) {
+            if !ryeos_app::thread_list_read::listed_thread_matches_signed_subject(
+                candidate, &signed,
+            ) {
                 return Err(HandlerError::NotFound.into());
             }
             subjects.insert(signed.thread_id.clone(), signed);
             Ok(true)
         },
     )?;
+    let (observed, scanned) = (walk.items, walk.scanned);
     Ok((subjects, observed.len(), scanned))
 }
 
@@ -174,7 +178,7 @@ pub async fn handle_activity(
     let mut events = Vec::new();
     let mut bytes_read = 0;
     let mut partial = observed_len == MAX_ACTIVITY_THREADS
-        || scanned == super::ui_threads::MAX_THREAD_LIST_CANDIDATES_SCANNED;
+        || scanned == ryeos_app::thread_list_read::MAX_THREAD_LIST_CANDIDATES_SCANNED;
     let mut failed = false;
     for signed in subjects.values() {
         let remaining = MAX_ACTIVITY_EVENT_BYTES - bytes_read;

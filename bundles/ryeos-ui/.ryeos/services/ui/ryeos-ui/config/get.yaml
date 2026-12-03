@@ -1,9 +1,11 @@
-# ryeos:signed:2026-11-30T13:05:16Z:8ce83df3647a9fb16435e6d4f80f4ebc989873c8bc358ee82b0f7de96a5991fb:tTQc1vCe1jJ9/3KfyVPUJeB9XZqyBpw7V6jz7gywa9RiwC/Dqu9/uRdxP33nC2CYQDtw3vviJaP6UsWOe5iJCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:13Z:089d3b1431d5c32134182c3329a6364fd4a7fc69a1a93e1069066c416ec7fe79:ZHwaS528RbymB8SXlUIRYF6S+Q8/g06xWDqhXP8d41xNkHV8cKd15TH8A3A9fvbVWik/c4aubottc3PZupqvCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: ryeos-ui/config/get
 version: "1.0.0"
 description: Read durable local RyeOS UI user preferences.
 endpoint: ui.ryeos.config.get
+class: owner_filtered
+issues_authority: false
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false

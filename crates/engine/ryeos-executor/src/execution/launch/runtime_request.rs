@@ -409,6 +409,7 @@ pub(super) fn spawn_runtime(params: SpawnRuntimeParams<'_>) -> Result<SpawnedRun
             state,
             workspace_lifeline.as_ref(),
             thread_id,
+            &super::super::declared_overlay_placeholders(&admitted_mounts),
         ) {
             Ok(view) => view,
             Err(error) => {

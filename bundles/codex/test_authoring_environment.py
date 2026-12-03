@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-11-30T22:08:44Z:1c3ebe0ca6d4cf5f03307a4c01047c595aec04b6cfc9876434c8a472982c1a18:wwrH2LhW2PNcRtqGb41UA1DoL4ZmcLoQKfrUvnC4jbNdkOm+9aXnz6Z+oH9YH+zH4LUDOiRqNQ94ZZngeYxqCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T00:43:27Z:edcf6a5db5d0fa9c862ff94cf8e1d56025ddeb6de244868287d72a37dc01ee7e:927wZQ/t6Uoi+hUjBGBF3HIZfGNPYiSJzh2EPQWVGR2iUYe5T46OidCCaLK1Dga6CPmgO2MZ8g0y9+ECME3DDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 """Data contracts for the explicit authoring worker/environment composition."""
 
 import copy

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T09:43:50Z:0b1b2f81668df0d86a5e87a2044d0f3ad325c6e54213dc37ff47b3e85439ce80:O6YeO5MSKUJXT0nQ2LAY4ExTz7ot1zvK7+DLB5CMDgAIF2SnqCOfNhZS4GFeRJz3Kj3oj86QDUN18T9VJqIRCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T00:44:36Z:6952d876f85948902688ee617c2fdfbeec14d8fbd7d463b013ee5d8e6a96b126:uPjnMa2YMCevy5rC9tXN0QcxO6c7VY6SPvKzSg4HkzKuGlNNBeZHkL28L+G+q6o/jZzTGUdlRZxqYr6tymFDBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Controller of remote Codex authoring leases: runs the Codex app server
 # and the render-sandbox lease adapter, and runs no schedules.
 schema: 1
@@ -334,7 +334,7 @@ policies:
     admission_token_ttl_secs: null
     allow_loopback_http: true
   membership:
-    schema: 1
+    schema: 2
     classes: {}
   client_address:
     schema: 1
@@ -506,7 +506,7 @@ policies:
       - "node_modules/"
       - "target/"
   external_content:
-    schema: 2
+    schema: 3
     roots: {}
     # A product root the operator stages guest products into. The profile
     # names where it is; init proves what it is (device and inode) and writes
@@ -549,6 +549,8 @@ policies:
         store_budget_bytes: 1073741824
         minimum_free_bytes: 1073741824
         max_attempts: 3
+        offline_only_activation_refs:
+          - config:codex/checker-runtime-activation
   persistent_sessions:
     schema: 1
     enabled: true
@@ -726,7 +728,6 @@ policies:
       - target: service:ui/ryeos-ui/schedules/list
       - target: service:ui/ryeos-ui/thread/inspect
       - target: service:ui/ryeos-ui/thread/tree
-      - target: service:ui/ryeos-ui/threads/list
       - target: service:ui/ryeos-ui/timeline/raw
       - target: service:ui/ryeos-ui/timeline/thread
       - target: service:ui/ryeos-ui/work/approval-history

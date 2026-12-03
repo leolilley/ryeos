@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T09:43:50Z:b1dfc6e7e7ca195f362b8e2d592b1a8aa36d531ab4a3f0c9e232ba640020c3a1:+1CbR5Xc2Jq7GPJStRxvANVO1wX7Tm4EhdZpQqQnJIMpgR74q6QKLFNSFhswVOgD7EqwEkci6tono1VrI8V8Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T00:44:36Z:b1dfc6e7e7ca195f362b8e2d592b1a8aa36d531ab4a3f0c9e232ba640020c3a1:+1CbR5Xc2Jq7GPJStRxvANVO1wX7Tm4EhdZpQqQnJIMpgR74q6QKLFNSFhswVOgD7EqwEkci6tono1VrI8V8Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 tokens: [worker, session, integrate]
 description: "Integrate a publish-ready candidate by accepting its tree unchanged as the integrated generation"
 help:
