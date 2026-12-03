@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-03T00:43:27Z:d1e2540a3a45a5a458d1680488fa15acc4db607ced1bbdb0ed07c469309792ee:slb/pHI/cgRD9/dX01rso2fs8ffipFaWqtQU5f8jY62UEjBP5V8Aixl3WTR43Tt89AESCMNj6zkEEaugCUsjDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-03T05:01:08Z:5f5af5e10af9b7e343bb5d40d99c8ccbb43e055fc2f6d7ab6a8b6b815eac0e5d:5+YrbAoXZUYXmQQY2kkMH3JWQu9/6dnOj2oYuA+8dGwAMBmkDGmN7YXIWL+82HKXufflBcDriXk3eb84ou6wBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [reference, cli, verbs, aliases, lifecycle]
@@ -174,6 +174,24 @@ root-owned `ryeosd` beside `ryeos` with the arguments setup passes:
 `host-provision --app-root <root> --controller-account-json <json>
 --node-resources-json <json>`.
 
+Setup also creates the service's log directories itself: the log root
+`/var/log/lillux-host-service` (root, mode 0755) and the service's own
+directory under it (the node's account and group, mode 0750). It works through
+descriptors only, with no external directory tool, so it behaves the same where
+`/usr/bin/install` is a multi-call link (Ubuntu 26.04). `/var/log` must be a
+directory owned by root and not writable by others; a group-writable one, as
+Ubuntu and Debian ship (root:syslog 0775), is accepted. An existing log
+directory is used only if it already has exactly that owner and mode. Anything
+else is refused with `host_service_log_directory_refused`, naming the path,
+what was found and the remedy. Setup never changes an existing directory's
+owner or mode. `ryeos node doctor` reports a missing or wrong log directory in
+its `host_services` row.
+
+A host set up by an earlier release records the previous runit integration
+version. `ryeos start` and `ryeos node host setup` refuse that association. With
+the node stopped, run `ryeos node host retire --confirm`, then
+`ryeos node host setup --confirm`.
+
 Setup intentionally leaves the native service inert across host boot. Running
 the node remains an explicit `ryeos start` decision, rather than an implicit
 host reboot side effect.
@@ -213,8 +231,10 @@ retires only those still missing. A service whose app root exists is never
 touched by the sweep. `ryeos node doctor` reports such services in its
 `host_services` row.
 
-Retirement needs root and a live service manager, so it has no automated
-end-to-end test. A manual check on a runit host: set up a throwaway node with
+Retirement needs root and a live service manager. CI's dispatch-only
+`host_service_setup` job runs setup, a standard node start, doctor and retire
+on ubuntu-24.04 and ubuntu-26.04 runners. A manual check on a runit host: set
+up a throwaway node with
 `ryeos node host setup --confirm --app-root <dir>`, confirm
 `/etc/runit/runsvdir/default/ryeos-<digest>` exists, run
 `ryeos node host retire --confirm --app-root <dir>`, and confirm the link, the
@@ -1130,6 +1150,10 @@ by stopping the node, or by `ryeos node offline-operation submit --stop`
 separate from queueing; the node's local operator needs no grant for it).
 Each change appends a node-signed, hash-chained key event under
 `<app_root>/.ryeos/node/trust/events/`.
+
+### The development key on a node that holds official bundles
+
+The repository's development publisher key (`741a8bc6…`) has a published private half, so anyone can sign with it. A node whose profile or an installed bundle verifies under an official publisher key (current or retired) is mixed if it also trusts a known-public key: anything signed with the public key would load beside the official set. That is refused with `known_public_trust_in_mixed_node` at `ryeos init` (a `--trust-file` naming the key beside an official-signed profile or bundle), at every start, by a `ryeos trust pin` of the key on such a node, and by `ryeos node doctor`, whose `known_public_trust` row fails and names the key. A development node, signed under the development key, with bundles of your own or of a third party beside it, is not refused; doctor's `known_public_trust` row warns, with the key's label, that anything signed with the public key loads beside those bundles. A retired known-public key is refused the same way until a build refuses every new registration under a retired signer; doctor then warns instead, until the key is revoked. Initialise an official-signed set without the development trust file; on a node that keeps state, replace its dev-signed bundles with official-signed ones, then retire and revoke the key.
 
 ### Project registrations
 
