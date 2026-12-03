@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-03T08:22:12Z:82ed7f54b742d4c491d0cf2793010188040150f27803bc762f5cd6eb4904ff72:MLcjw9+7g2BInXP5rQiqSt/X5/L+hiAbIS+Oq49LYuWgstOG27FfAvff5rwu7gjeziFLl/vXhkgXX60S5ZH+Ag==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T23:21:27Z:6478fdd326206496f47bc78d83526fd47f1a12c395d942a2ce56261306db03a9:ZKjPIqb7oc9oZBJErBfBVFAy1ojaTYrFv+vYNNVQ8d3WWeG50PuyrAYb4tjVUnp9mTljbkOp+ZNd4jbKaoR1CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Controller of remote Codex authoring leases: runs the Codex app server
 # and the render-sandbox lease adapter, and runs no schedules.
 schema: 1
@@ -716,6 +716,7 @@ policies:
       - target: service:ui/ryeos-ui/node/capabilities/wording
       - target: service:ui/ryeos-ui/node/machines
       - target: service:ui/ryeos-ui/node/usage
+      - target: service:ui/ryeos-ui/principal/extensions
       - target: service:ui/ryeos-ui/projects/list
       - target: service:ui/ryeos-ui/projects/resolve
       - target: service:ui/ryeos-ui/recent/list

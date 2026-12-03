@@ -973,6 +973,10 @@ filter = ["require_seat_caller("]
 handler_fns = ["handle_usage"]
 filter = ["require_seat_caller("]
 
+[services."ui/ryeos-ui/principal/extensions"]
+handler_fns = ["handle_extensions"]
+filter = ["require_seat_caller("]
+
 [services."ui/ryeos-ui/projects/add"]
 handler_fns = ["handle_projects_add"]
 filter = ["require_seat_caller("]

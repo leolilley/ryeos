@@ -1,0 +1,36 @@
+# ryeos:signed:2026-12-03T23:21:27Z:0ff3c8373a9d954473fae1de6a75fe7986cd711c8a2a9ca7c670218e37afc19d:3yrgcDBZEkhZxNE3uE7dI4Ap5++/Fgo+y+AHq9LnlxpfixWxuajCO8h2eY+COiEtGCDjmR3HI9g08E+xiZ9JAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+name: principal-extensions
+title: Key changes
+version: "1.0.0"
+description: >-
+  Changes the node pinned to your own principal record on your request since an
+  operator last pinned it. Revokes come first, and each row names the key that
+  submitted it. Anyone holding an active key of the record can revoke the
+  others, so check each row. A revoke ends that key's grants and bound
+  sessions, and its past signatures stand only for digests the record vouches
+  for. Nothing here changes a record.
+
+widget: table
+sources:
+  default:
+    ref: service:ui/ryeos-ui/principal/extensions
+    params: {}
+    collection: rows
+projections:
+  hierarchy:
+    id: id
+    parent: parent
+  columns:
+    - { label: change, field: kind }
+    - { label: key, field: subject }
+    - { label: submitted by, field: submitted_by }
+    - { label: effect, field: effect_text }
+  expand:
+    fields: [principal, seq, effect_text]
+  tone:
+    field: kind
+    map:
+      revoke_key: danger
+      retire_key: warn
+      add_key: neutral
+    default: neutral

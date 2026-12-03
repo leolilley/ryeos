@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-03T08:22:12Z:8407dda1e8dea1dc221118fc7c72526d516d3181b2bb86f7bbdd6a26c51caebd:LDxbmjrFEwaOmZxGqFQYgEBY53DH8CdCJHkus81bj36UsXHUmh2IhvqsSDMizgTYt5E10gaeFuN/qQW8JHsgAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T23:21:27Z:1cc0cdf59d8fe7673814718284baa3057261f641a339b96d2607c736231dd326:ZDqeMBrJ29ZegOtqf1eHxrs/opx7PTx2nRECO2GzP2CrKeBbqQNdvkvdKsrj4rwM7DViySrUDcIcmWORboq5DA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core profile: the substrate alone.
 schema: 1
 exact_bundles:
@@ -627,6 +627,7 @@ policies:
       - target: service:ui/ryeos-ui/node/capabilities/wording
       - target: service:ui/ryeos-ui/node/machines
       - target: service:ui/ryeos-ui/node/usage
+      - target: service:ui/ryeos-ui/principal/extensions
       - target: service:ui/ryeos-ui/projects/list
       - target: service:ui/ryeos-ui/projects/resolve
       - target: service:ui/ryeos-ui/recent/list

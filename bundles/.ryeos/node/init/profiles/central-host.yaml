@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-03T08:22:12Z:ace9d8d7044c3b853b09e86ee4e3a60d22880171b3a9e4cd49ecd48db027516a:NQAOiRFEH0IlM3dof3531EJmlyL2uw5DZMJjjP7GOJxe6pBlZExEAa5Q2q88mnU5eAd6GLwc4gVNrlY0f+z6Ag==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T23:21:27Z:4990298187edb7f3fd06da8bca3c281b20e9557f7ecf6d1a17c708dc036e632f:BZGXIdKG1KjRoXVhq57LF+AyPveiHbaDCRKoC8Z1mDaw6dt3vG07We0pIUOQAUgtYfgZ4qvfvB4TxcQ/XZTuCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - central-auth
@@ -653,6 +653,7 @@ policies:
       - target: service:ui/ryeos-ui/node/capabilities/wording
       - target: service:ui/ryeos-ui/node/machines
       - target: service:ui/ryeos-ui/node/usage
+      - target: service:ui/ryeos-ui/principal/extensions
       - target: service:ui/ryeos-ui/projects/list
       - target: service:ui/ryeos-ui/projects/resolve
       - target: service:ui/ryeos-ui/recent/list

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-03T08:22:12Z:53f5a5d47cc4e9e54424f0e15861180fd685ed1f056801456c0006fbcf2d6517:72wkWMaEGJRKW3EjTIl3ujfIVj2apWCGf+mXp9P5+ET/XKeeIgZbRVhCVjBff0pQuhoq99swJnpRSBMUaolpBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T23:21:27Z:e4079f9255c1a92f315b88170df74d58a21268717685cce85c797903c6a5ed27:wfq6dImLcSQ5krB4yKJv2i8Ad8v+BBr/Q9zvWyraH+X4fCbH0jQ49RwokvJsX1GxTK0JOvs1NAlUDszSb8WMAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core plus the knowledge bundle.
 schema: 1
 exact_bundles:
@@ -629,6 +629,7 @@ policies:
       - target: service:ui/ryeos-ui/node/capabilities/wording
       - target: service:ui/ryeos-ui/node/machines
       - target: service:ui/ryeos-ui/node/usage
+      - target: service:ui/ryeos-ui/principal/extensions
       - target: service:ui/ryeos-ui/projects/list
       - target: service:ui/ryeos-ui/projects/resolve
       - target: service:ui/ryeos-ui/recent/list

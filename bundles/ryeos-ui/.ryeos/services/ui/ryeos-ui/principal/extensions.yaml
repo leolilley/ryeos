@@ -1,0 +1,27 @@
+# ryeos:signed:2026-12-03T23:21:27Z:0f6ebee6c77b01ce423bf48810b1e9232f2a92ce406d32de5257733d27e7dc3b:fK+yTlxrxBd/UAUEQ6oEq7BpW6W9W3diD71Ipeq42sAbTDoDoRXpgqulfa9apBg2/jLn7KsCvUxZuH+x+q7jDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+name: ryeos-ui/principal/extensions
+version: "1.0.0"
+description: >-
+  The events the node pinned on the caller's own request to extend their
+  principal record, since an operator last pinned it: revokes first, each row
+  naming the key that submitted it. It reads only the pinned records the
+  caller's own key speaks for and changes nothing.
+endpoint: ui.ryeos.principal.extensions
+class: owner_filtered
+issues_authority: false
+ui_read_only: true
+state_access: read_only_existing
+record_thread: false
+availability: daemon_only
+disclosure:
+  principal:
+    - /schema
+    - /rows/*/id
+    - /rows/*/parent
+    - /rows/*/principal
+    - /rows/*/seq
+    - /rows/*/kind
+    - /rows/*/subject
+    - /rows/*/submitted_by
+    - /rows/*/effect_text

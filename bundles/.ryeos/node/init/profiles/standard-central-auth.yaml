@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-03T08:22:12Z:cc8ad2e5479b288f2833ee826a8dd6ae7b3e39e0d25e635cef4b852c3be5a12b:EZxR9HyNogH2qjXYiUTROsIAbn9293i+YBiwuL8k3ALPsVZXK6MqjIXrknrDion4dbxt/xsg/sIlPUunCZ2iAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T23:21:27Z:80dc1cb180839f0810554f7b04bac1697395d5f26add339cbc0abbf5593bf1c1:ocVj6mAHcuE4ALZSgd4/GSCmYQogJLtlDC0+idbpvQPNo2sAsd5yAjQMmmJO4wOWjEYPugai97sRccUabKKODA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Optional application authentication above the standard set.
 schema: 1
 exact_bundles:
@@ -652,6 +652,7 @@ policies:
       - target: service:ui/ryeos-ui/node/capabilities/wording
       - target: service:ui/ryeos-ui/node/machines
       - target: service:ui/ryeos-ui/node/usage
+      - target: service:ui/ryeos-ui/principal/extensions
       - target: service:ui/ryeos-ui/projects/list
       - target: service:ui/ryeos-ui/projects/resolve
       - target: service:ui/ryeos-ui/recent/list

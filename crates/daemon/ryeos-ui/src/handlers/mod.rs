@@ -22,6 +22,7 @@ pub mod ui_launch_mint;
 pub mod ui_machines;
 pub mod ui_node;
 pub mod ui_node_capabilities;
+pub mod ui_principal_extensions;
 pub mod ui_projects;
 pub mod ui_remotes;
 #[cfg(feature = "scheduling")]
@@ -70,6 +71,7 @@ pub const ALL: &[ServiceDescriptor] = &[
     ui_node_capabilities::WORDING_DESCRIPTOR,
     ui_usage::USAGE_DESCRIPTOR,
     ui_machines::MACHINES_DESCRIPTOR,
+    ui_principal_extensions::EXTENSIONS_DESCRIPTOR,
     #[cfg(feature = "scheduling")]
     ui_schedules::DESCRIPTOR,
     ui_gc::DESCRIPTOR,

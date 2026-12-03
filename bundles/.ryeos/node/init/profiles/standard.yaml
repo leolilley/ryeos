@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-03T08:22:12Z:c3959eaebfbbd6ff6752e3c71441420ed8a87277c824604daef4f8adf4e446a8:LI0FlX4/TAXOdJV7yUkbkho38RvcKErbyk+Fzuzm92BgOoyi7tE+Jc6HTncc7T//IGJ1IlRXFRqko8xqlLTeBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T23:21:27Z:905a2e622315ad294ca8365218fb93eadc216a20f0dfda092bcccba209eb48b3:pdwVNLZSPs/a/ZKcMwzJu/AcUNCMv+rCBh6mMSO0URpset+F1kNxxZNSobIAf4p0H5VYonCzLben6YyqsLKeAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - browser
@@ -722,6 +722,7 @@ policies:
       - target: service:ui/ryeos-ui/node/capabilities/wording
       - target: service:ui/ryeos-ui/node/machines
       - target: service:ui/ryeos-ui/node/usage
+      - target: service:ui/ryeos-ui/principal/extensions
       - target: service:ui/ryeos-ui/projects/list
       - target: service:ui/ryeos-ui/projects/resolve
       - target: service:ui/ryeos-ui/recent/list
