@@ -55,6 +55,7 @@ pub const SELF_ENROLMENT_SCOPE_NOT_ENROLLABLE: &str = "self_enrolment_scope_not_
 pub const SELF_ENROLMENT_SCOPE_UNKNOWN: &str = "self_enrolment_scope_unknown";
 pub const SELF_ENROLMENT_SCOPE_WILDCARD: &str = "self_enrolment_scope_wildcard";
 pub const SELF_ENROLMENT_SCOPE_NOT_COVERED: &str = "self_enrolment_scope_not_covered_by_operator";
+pub const SELF_ENROLMENT_GAP_LIST_UNAVAILABLE: &str = "self_enrolment_gap_list_unavailable";
 pub const SELF_ENROLMENT_SCOPE_BEYOND_HOST_FLOOR: &str =
     "self_enrolment_scope_beyond_host_class_floor";
 
@@ -192,8 +193,48 @@ impl SelfEnrolmentRecord {
         check_scopes(&policy.scopes, &subjects, facts)?;
         Ok(Some(AdmittedSelfEnrolment {
             policy: policy.clone(),
+            gaps: facts.gaps.cloned().unwrap_or_default(),
             subjects,
         }))
+    }
+}
+
+/// The services whose class is still unproven, read from the signed
+/// service-class gap item in core. A scope whose service is listed is refused.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ServiceGapList {
+    services: std::collections::BTreeSet<String>,
+}
+
+impl ServiceGapList {
+    /// The list a gap item's body states: `gaps` is a list of entries, each
+    /// naming its `service`. Anything else is refused.
+    pub fn from_value(body: &Value) -> anyhow::Result<Self> {
+        let entries = body
+            .get("gaps")
+            .and_then(Value::as_array)
+            .context("the gap item has no `gaps` list")?;
+        let mut services = std::collections::BTreeSet::new();
+        for entry in entries {
+            let service = entry
+                .get("service")
+                .and_then(Value::as_str)
+                .filter(|service| !service.is_empty())
+                .context("a gap entry names no `service`")?;
+            services.insert(service.to_owned());
+        }
+        Ok(Self { services })
+    }
+
+    /// A list that holds exactly `services`.
+    pub fn of_services<'a>(services: impl IntoIterator<Item = &'a str>) -> Self {
+        Self {
+            services: services.into_iter().map(str::to_owned).collect(),
+        }
+    }
+
+    pub fn lists(&self, service: &str) -> bool {
+        self.services.contains(service)
     }
 }
 
@@ -221,6 +262,10 @@ pub struct AdmissionFacts<'a> {
     pub operator_scopes: &'a [String],
     /// The node's host class.
     pub host_class: &'a str,
+    /// The signed gap list. `None` means it is absent, unreadable or failed
+    /// verification: every scope is then refused, never read as "no gaps".
+    /// [`AdmittedSelfEnrolment::recheck`] uses the list it was admitted with.
+    pub gaps: Option<&'a ServiceGapList>,
 }
 
 /// Why a stated scope is refused.
@@ -243,6 +288,9 @@ pub enum SelfEnrolmentRefusal {
         scope: String,
         host_class: String,
     },
+    GapListUnavailable {
+        scope: String,
+    },
 }
 
 /// Why a scope can never be enrolled.
@@ -251,6 +299,8 @@ pub enum NotEnrollable {
     OperatorOnlyService,
     IssuesAuthority,
     AuthorityBearingOperation,
+    /// The service's class is still listed as unproven in the signed gap item.
+    ClassUnproven,
 }
 
 impl SelfEnrolmentRefusal {
@@ -261,6 +311,7 @@ impl SelfEnrolmentRefusal {
             Self::ScopeWildcard { .. } => SELF_ENROLMENT_SCOPE_WILDCARD,
             Self::ScopeNotCovered { .. } => SELF_ENROLMENT_SCOPE_NOT_COVERED,
             Self::ScopeBeyondHostFloor { .. } => SELF_ENROLMENT_SCOPE_BEYOND_HOST_FLOOR,
+            Self::GapListUnavailable { .. } => SELF_ENROLMENT_GAP_LIST_UNAVAILABLE,
         }
     }
 
@@ -271,7 +322,8 @@ impl SelfEnrolmentRefusal {
             | Self::ScopeUnknown { scope }
             | Self::ScopeWildcard { scope }
             | Self::ScopeNotCovered { scope }
-            | Self::ScopeBeyondHostFloor { scope, .. } => scope,
+            | Self::ScopeBeyondHostFloor { scope, .. }
+            | Self::GapListUnavailable { scope } => scope,
         }
     }
 }
@@ -291,6 +343,9 @@ impl std::fmt::Display for SelfEnrolmentRefusal {
                     NotEnrollable::AuthorityBearingOperation => {
                         "it names an authority-bearing offline operation"
                     }
+                    NotEnrollable::ClassUnproven => {
+                        "its service's class is still unproven (class unproven: it is listed in the signed service-class gap list)"
+                    }
                 };
                 write!(
                     formatter,
@@ -308,6 +363,10 @@ impl std::fmt::Display for SelfEnrolmentRefusal {
             Self::ScopeNotCovered { scope } => write!(
                 formatter,
                 "{code}: scope `{scope}` is not covered by the configured operator's own grant; an enrolled key never holds more than the operator"
+            ),
+            Self::GapListUnavailable { scope } => write!(
+                formatter,
+                "{code}: scope `{scope}` cannot be judged: the signed service-class gap list is absent, unreadable or failed verification, so no scope is enrollable"
             ),
             Self::ScopeBeyondHostFloor { scope, host_class } => write!(
                 formatter,
@@ -340,6 +399,11 @@ fn check_scopes(
                 host_class: facts.host_class.to_owned(),
             });
         }
+        let Some(gaps) = facts.gaps else {
+            return Err(SelfEnrolmentRefusal::GapListUnavailable {
+                scope: scope.clone(),
+            });
+        };
         let not_enrollable = |reason| SelfEnrolmentRefusal::ScopeNotEnrollable {
             scope: scope.clone(),
             reason,
@@ -349,6 +413,13 @@ fn check_scopes(
             .copied()
             .unwrap_or(ScopeSubject::Unresolved)
         {
+            ScopeSubject::Service { .. }
+                if scope
+                    .strip_prefix("ryeos.execute.service.")
+                    .is_some_and(|service| gaps.lists(service)) =>
+            {
+                return Err(not_enrollable(NotEnrollable::ClassUnproven));
+            }
             ScopeSubject::Service {
                 operator_only: true,
                 ..
@@ -388,6 +459,7 @@ fn check_scopes(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AdmittedSelfEnrolment {
     policy: SelfEnrolmentPolicy,
+    gaps: ServiceGapList,
     subjects: BTreeMap<String, ScopeSubject>,
 }
 
@@ -399,7 +471,11 @@ impl AdmittedSelfEnrolment {
     /// Judge the scopes again against `facts`. Called at every issue and
     /// renewal.
     pub fn recheck(&self, facts: &AdmissionFacts<'_>) -> Result<(), SelfEnrolmentRefusal> {
-        check_scopes(&self.policy.scopes, &self.subjects, facts)
+        let facts = AdmissionFacts {
+            gaps: Some(&self.gaps),
+            ..*facts
+        };
+        check_scopes(&self.policy.scopes, &self.subjects, &facts)
     }
 }
 
@@ -516,10 +592,15 @@ mod tests {
         OPERATOR_SCOPES.iter().map(|s| (*s).to_owned()).collect()
     }
 
+    static NO_GAPS: ServiceGapList = ServiceGapList {
+        services: std::collections::BTreeSet::new(),
+    };
+
     fn facts<'a>(scopes: &'a [String], host_class: &'a str) -> AdmissionFacts<'a> {
         AdmissionFacts {
             operator_scopes: scopes,
             host_class,
+            gaps: Some(&NO_GAPS),
         }
     }
 
@@ -668,6 +749,65 @@ mod tests {
                 .unwrap()
                 .is_some()
         );
+    }
+
+    fn owner_filtered(_: &str) -> ScopeSubject {
+        ScopeSubject::Service {
+            operator_only: false,
+            issues_authority: false,
+        }
+    }
+
+    #[test]
+    fn a_gap_listed_service_is_refused_and_clearing_its_gap_makes_it_enrollable() {
+        let record = parsed(&body()).unwrap();
+        let scopes = operator_scopes();
+        let listed = ServiceGapList::from_value(&json!({
+            "gaps": [{ "service": "vault/list", "check": "filter_absent:x" }]
+        }))
+        .unwrap();
+        let with_gap = AdmissionFacts {
+            gaps: Some(&listed),
+            ..facts(&scopes, "local")
+        };
+        let refused = refusal(&record, &with_gap, &owner_filtered);
+        assert_eq!(refused.code(), SELF_ENROLMENT_SCOPE_NOT_ENROLLABLE);
+        assert!(refused.to_string().contains("class unproven"), "{refused}");
+
+        // The same list without that entry: no code change.
+        let cleared = ServiceGapList::from_value(&json!({
+            "gaps": [{ "service": "other/service", "check": "x" }]
+        }))
+        .unwrap();
+        let without_gap = AdmissionFacts {
+            gaps: Some(&cleared),
+            ..facts(&scopes, "local")
+        };
+        assert!(
+            record
+                .admit(&without_gap, &owner_filtered)
+                .unwrap()
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn an_unavailable_gap_list_refuses_every_scope() {
+        let mut body = body();
+        body["scopes"] = json!([
+            "ryeos.execute.service.vault/list",
+            "ryeos.execute.service.vault/get"
+        ]);
+        let record = parsed(&body).unwrap();
+        let scopes = operator_scopes();
+        let unavailable = AdmissionFacts {
+            gaps: None,
+            ..facts(&scopes, "local")
+        };
+        let refused = refusal(&record, &unavailable, &owner_filtered);
+        assert_eq!(refused.code(), SELF_ENROLMENT_GAP_LIST_UNAVAILABLE);
+        assert!(ServiceGapList::from_value(&json!({})).is_err());
+        assert!(ServiceGapList::from_value(&json!({"gaps": [{}]})).is_err());
     }
 
     #[test]

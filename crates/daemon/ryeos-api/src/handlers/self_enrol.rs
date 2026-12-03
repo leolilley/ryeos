@@ -180,6 +180,83 @@ fn operator_scopes(state: &AppState, now: u64) -> Option<Vec<String>> {
     Some(grant.scopes)
 }
 
+/// The membership classes `principal` holds: the class retained on the
+/// admission grant of each key that currently speaks for it. `Err` names why
+/// a class could not be established, which refuses the enrolment.
+fn member_classes_of(state: &AppState, principal: &str) -> Result<Vec<String>, String> {
+    use ryeos_node_runtime::identity::{AuthorizedKeyPrincipalClass, GrantFileState};
+    let grants = ryeos_node_runtime::identity::inspect_authorized_keys(
+        &state.config.authorized_keys_dir,
+        &state.identity,
+    )
+    .map_err(|error| format!("read the grants: {error:#}"))?;
+    let mut classes = Vec::new();
+    for inspection in grants {
+        let GrantFileState::Current(grant) = inspection.state else {
+            continue;
+        };
+        if !grant.granted_by.starts_with("admission:")
+            || grant.principal_class == AuthorizedKeyPrincipalClass::RemoteNode
+        {
+            continue;
+        }
+        let owned = state
+            .engine
+            .trust_store
+            .owner_for(&grant.fingerprint)
+            .is_ok_and(|owner| owner.principal.to_string() == principal);
+        if !owned {
+            continue;
+        }
+        let class = ryeos_node_runtime::admission_token::retained_membership_class(
+            &state.config.app_root,
+            &grant.granted_by,
+            &state.identity,
+        )?;
+        if !classes.contains(&class) {
+            classes.push(class);
+        }
+    }
+    Ok(classes)
+}
+
+/// When the owner `principal` holds a membership class, every enrolled scope
+/// must sit inside that class's scope ceiling; otherwise the key is not
+/// eligible. The scope list is never narrowed to fit.
+fn member_ceilings_hold(
+    state: &AppState,
+    principal: &str,
+    scopes: &[String],
+) -> Result<(), &'static str> {
+    use ryeos_node_runtime::node_policy::sections::membership::MembershipPolicy;
+    let Ok(policy) = state.node_policy.require::<MembershipPolicy>() else {
+        return Ok(());
+    };
+    if policy.classes.is_empty() {
+        return Ok(());
+    }
+    let classes = member_classes_of(state, principal)
+        .map_err(|_| "the owner's membership class cannot be established")?;
+    let authorizer = ryeos_runtime::authorizer::Authorizer::new();
+    for class in classes {
+        let Some(class) = policy.classes.get(&class) else {
+            return Err("the owner's membership class is not in the membership policy");
+        };
+        for scope in scopes {
+            let inside = authorizer
+                .authorize(
+                    &class.scope_ceiling,
+                    &ryeos_runtime::authorizer::AuthorizationPolicy::require(scope),
+                )
+                .is_ok();
+            if !inside {
+                return Err("a policy scope is beyond the owner's membership class ceiling");
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Judge the key named by the request. Every refusal is [`not_eligible`]; the
 /// reason is logged, never returned.
 fn eligibility(
@@ -253,10 +330,15 @@ fn eligibility(
     let facts = AdmissionFacts {
         operator_scopes: &operator_scopes,
         host_class: &state.isolation.inspection().host_class,
+        // The admitted policy re-checks with the gap list it was admitted
+        // under.
+        gaps: None,
     };
     admitted
         .recheck(&facts)
         .map_err(|refusal| refuse(refusal.code()))?;
+    // Never grant what an admitted member of the owner's class could not hold.
+    member_ceilings_hold(state, &principal, &admitted.policy().scopes).map_err(&refuse)?;
 
     Ok(Eligible {
         fingerprint,
@@ -488,9 +570,73 @@ pub fn admit_policy_at_startup(state: &AppState) -> anyhow::Result<bool> {
     let operator_scopes = operator_scopes(state, now).context(
         "self_enrolment names principals but the configured operator holds no current grant",
     )?;
+    let gaps = match load_gap_list(state) {
+        Ok(gaps) => Some(gaps),
+        Err(error) => {
+            tracing::error!(error = %format!("{error:#}"), "the signed service-class gap list is unavailable");
+            None
+        }
+    };
+    admit_policy(state, &record, &operator_scopes, gaps.as_ref())
+}
+
+/// Path of the signed service-class gap item, relative to the config root.
+const GAP_ITEM_PATH: &str = "ryeos/core/service-class-gaps.yaml";
+
+/// Read the signed service-class gap item from the installed core bundle,
+/// verifying its signature against the node's trust store. Absent, unreadable
+/// or unverified is an error, never an empty list.
+pub fn load_gap_list(
+    state: &AppState,
+) -> anyhow::Result<ryeos_node_runtime::node_policy::sections::self_enrolment::ServiceGapList> {
+    use anyhow::Context as _;
+    use ryeos_engine::config_loading::{ConfigLoadContext, ConfigSpec, ResolveMode};
+    let engine = &state.engine;
+    let roots = engine.resolution_roots(
+        None,
+        ryeos_engine::contracts::LogicalProject::Absent(
+            ryeos_engine::contracts::LogicalProjectAbsence::Projectless,
+        ),
+    );
+    let load_context = ConfigLoadContext {
+        roots: &roots,
+        parsers: &engine.parser_dispatcher,
+        kinds: &engine.kinds,
+        trust_store: &engine.trust_store,
+        project_authority: None,
+    };
+    let resolved = ryeos_engine::config_loading::resolve_config_spec(
+        &ConfigSpec {
+            path: GAP_ITEM_PATH.to_owned(),
+            mode: ResolveMode::FirstMatch,
+        },
+        &load_context,
+    )
+    .map_err(|error| anyhow::anyhow!("resolve the gap item: {error}"))?;
+    let layer = resolved
+        .layers
+        .first()
+        .context("the gap item is not installed")?;
+    let value = ryeos_engine::config_loading::load_and_verify_trusted_config_file(
+        &layer.path,
+        &load_context,
+    )
+    .map_err(|error| anyhow::anyhow!("the gap item is untrusted: {error}"))?;
+    ryeos_node_runtime::node_policy::sections::self_enrolment::ServiceGapList::from_value(&value)
+}
+
+/// Judge the record against the node's facts and the gap list (`None` when it
+/// could not be read), keeping the admitted policy when self-enrolment is on.
+fn admit_policy(
+    state: &AppState,
+    record: &SelfEnrolmentRecord,
+    operator_scopes: &[String],
+    gaps: Option<&ryeos_node_runtime::node_policy::sections::self_enrolment::ServiceGapList>,
+) -> anyhow::Result<bool> {
     let facts = AdmissionFacts {
-        operator_scopes: &operator_scopes,
+        operator_scopes,
         host_class: &state.isolation.inspection().host_class,
+        gaps,
     };
     let admitted = record
         .admit(&facts, &|scope| classify_scope(state, scope))
@@ -507,7 +653,9 @@ pub fn admit_policy_at_startup(state: &AppState) -> anyhow::Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ryeos_node_runtime::node_policy::sections::self_enrolment::SelfEnrolmentPolicy;
+    use ryeos_node_runtime::node_policy::sections::self_enrolment::{
+        SELF_ENROLMENT_GAP_LIST_UNAVAILABLE, SelfEnrolmentPolicy, ServiceGapList,
+    };
 
     fn key(byte: u8) -> lillux::crypto::SigningKey {
         lillux::crypto::SigningKey::from_bytes(&[byte; 32])
@@ -595,11 +743,13 @@ mod tests {
                 .with_test_record(Arc::new(record.clone())),
         );
         let operator_scopes = vec!["*".to_owned()];
+        let gaps = ServiceGapList::default();
         let host_class = if host_class_hosted { "hosted" } else { "local" };
         let admitted = record.admit(
             &AdmissionFacts {
                 operator_scopes: &operator_scopes,
                 host_class,
+                gaps: Some(&gaps),
             },
             &|scope| {
                 if scope.starts_with("ryeos.execute.service.") {
@@ -972,6 +1122,97 @@ mod tests {
             );
         }
         assert_eq!(code_of(last.unwrap()), ATTEMPTS_EXCEEDED);
+    }
+
+    #[test]
+    fn self_enrol_an_unavailable_gap_list_refuses_the_nodes_start() {
+        use ryeos_node_runtime::node_policy::sections::self_enrolment::SelfEnrolmentRefusal;
+        // The test node installs no core bundle, so the signed gap item is
+        // absent: the policy must not load, and the code says why.
+        let node = node();
+        let error = admit_policy_at_startup(&node.state).unwrap_err();
+        let refusal = error
+            .downcast_ref::<SelfEnrolmentRefusal>()
+            .expect("a typed refusal");
+        assert_eq!(refusal.code(), SELF_ENROLMENT_GAP_LIST_UNAVAILABLE);
+    }
+
+    /// Make the operator's owner a member of class `guest` whose ceiling is
+    /// `ceiling`, by an admitted key linked into that owner.
+    fn make_member_owner(node: &mut Node, ceiling: &[&str]) {
+        let member = key(110);
+        link(node, &member);
+        set_member_ceiling(node, ceiling);
+        crate::test_support::admit_key_into_class(&node.state, &member, "guest", &[SCOPE]);
+    }
+
+    fn set_member_ceiling(node: &mut Node, ceiling: &[&str]) {
+        let state = Arc::get_mut(&mut node.state).expect("the state is not shared");
+        crate::test_support::set_membership_classes(state, &[("guest", ceiling)]);
+    }
+
+    #[tokio::test]
+    async fn self_enrol_refuses_when_the_owners_member_class_ceiling_is_below_the_scopes() {
+        let mut node = node();
+        let laptop = key(111);
+        link(&mut node, &laptop);
+        make_member_owner(&mut node, &["ryeos.fetch.item.*"]);
+        let error = handle(request(&laptop), caller(&laptop), node.state.clone())
+            .await
+            .unwrap_err();
+        assert_eq!(code_of(error), NOT_ELIGIBLE);
+        assert!(grant_of(&node, &laptop).is_none());
+    }
+
+    #[tokio::test]
+    async fn self_enrol_enrols_a_member_owners_key_when_the_scopes_are_within_the_ceiling() {
+        let mut node = node();
+        let laptop = key(112);
+        link(&mut node, &laptop);
+        make_member_owner(&mut node, &[SCOPE]);
+        handle(request(&laptop), caller(&laptop), node.state.clone())
+            .await
+            .expect("every scope is within the class ceiling");
+        assert_eq!(grant_of(&node, &laptop).unwrap().scopes, vec![SCOPE]);
+    }
+
+    #[tokio::test]
+    async fn self_enrol_renew_refuses_when_the_member_class_ceiling_no_longer_covers_the_scopes() {
+        let mut node = node();
+        let laptop = key(113);
+        link(&mut node, &laptop);
+        make_member_owner(&mut node, &[SCOPE]);
+        handle(request(&laptop), caller(&laptop), node.state.clone())
+            .await
+            .unwrap();
+        // The class is narrowed, and the grant is brought into its window.
+        set_member_ceiling(&mut node, &["ryeos.fetch.item.*"]);
+        let existing = grant_of(&node, &laptop).unwrap();
+        let near_end = GrantTerms {
+            expires_at: GrantExpiry::At(lillux::time::unix_secs_now() + RENEW_BEFORE / 2),
+            offline_constraints: Vec::new(),
+            authorized_by: existing.authorized_by.clone(),
+        };
+        ryeos_node_runtime::identity::reconcile_authorized_key_toml_scopes(
+            &node.state.config.authorized_keys_dir,
+            &fingerprint(&laptop),
+            &public_key_text(&laptop)["ed25519:".len()..],
+            &existing.scopes,
+            ENROLLED_LABEL,
+            &existing.granted_by,
+            &existing.created_at,
+            &near_end,
+            &node.state.identity,
+            WildcardPolicy::Reject,
+            false,
+            None,
+            false,
+        )
+        .unwrap();
+        let refused = handle_renew(request(&laptop), caller(&laptop), node.state.clone())
+            .await
+            .unwrap_err();
+        assert_eq!(code_of(refused), NOT_ELIGIBLE);
     }
 
     #[test]
