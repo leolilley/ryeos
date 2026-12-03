@@ -41,8 +41,103 @@ pub struct Cli {
     pub rest: Vec<String>,
 }
 
+/// Handle every help form. Returns `None` when the invocation is not help.
+///
+/// Help never resolves the default app root. Its command list comes from the
+/// install beside the binary (or the built-in verbs); node-backed features
+/// run only when a node is explicitly selected (`--app-root`, or a readable
+/// `RYEOS_APP_ROOT`).
+async fn run_help(cli: &Cli, console: &crate::tty::Console) -> Option<Result<(), CliError>> {
+    let is_help = cli.rest.iter().any(|t| t == "--help" || t == "-h")
+        || cli.rest == ["commands"]
+        || cli.rest.first().is_some_and(|token| token == "help");
+    if !is_help {
+        return None;
+    }
+    let app_root = crate::help_source::explicit_app_root(&cli.rest);
+    let project_path = cli
+        .project
+        .as_ref()
+        .and_then(|path| path.to_str())
+        .unwrap_or(".");
+    let node = app_root
+        .as_deref()
+        .map(|app_root| crate::help::SelectedNode {
+            app_root,
+            project_path,
+        });
+    let rest = crate::help_source::without_app_root_flag(&cli.rest);
+    if let Some(help_idx) = rest.iter().position(|t| t == "--help" || t == "-h") {
+        let command_tokens = &rest[..help_idx];
+        return Some(if command_tokens.is_empty() {
+            crate::help::print_quick_help(console).map_err(CliError::from)
+        } else {
+            crate::help::print_command_help(
+                console,
+                command_tokens,
+                &crate::help_source::load_help_commands(),
+                node,
+            )
+        });
+    }
+
+    if rest == ["commands"] {
+        return Some(
+            crate::help::print_help(console, &crate::help_source::load_help_commands(), node)
+                .map_err(CliError::from),
+        );
+    }
+
+    // Explicit `ryeos help` is the bounded interactive command browser. Its
+    // plain and redirected forms preserve deterministic one-shot output.
+    if rest.first().is_some_and(|token| token == "help") {
+        let force_plain = rest.iter().any(|token| token == "--plain");
+        let exhaustive = rest.iter().any(|token| token == "--all");
+        let help_tokens = rest[1..]
+            .iter()
+            .filter(|token| !matches!(token.as_str(), "--plain" | "--all"))
+            .cloned()
+            .collect::<Vec<_>>();
+        if exhaustive && !help_tokens.is_empty() {
+            return Some(Err(CliError::Local {
+                detail: "`ryeos help --all` cannot be combined with command tokens".to_string(),
+            }));
+        }
+        let help = crate::help_source::load_help_commands();
+        if !exhaustive
+            && !force_plain
+            && console.capabilities().interactive()
+            && crate::tty::help_flow::supported_geometry()
+        {
+            return Some(
+                crate::tty::help_flow::run(
+                    console,
+                    &help,
+                    node.map(|node| node.app_root),
+                    project_path,
+                    (!help_tokens.is_empty()).then_some(help_tokens.as_slice()),
+                )
+                .await,
+            );
+        }
+        return Some(if help_tokens.is_empty() {
+            crate::help::print_help(console, &help, node).map_err(CliError::from)
+        } else {
+            crate::help::print_command_help(console, &help_tokens, &help, node)
+        });
+    }
+    None
+}
+
 /// Main dispatch flow.
 pub async fn run(cli: Cli, console: &crate::tty::Console) -> Result<(), CliError> {
+    // Help is presentation, including for lifecycle commands. It reads the
+    // command list from the install beside this binary and never resolves an
+    // app root, a project or a node identity, so it is handled first.
+    if let Some(result) = run_help(&cli, console).await {
+        return result;
+    }
+
     // 1. Project root
     let body_project_path = cli
         .project
@@ -72,75 +167,6 @@ pub async fn run(cli: Cli, console: &crate::tty::Console) -> Result<(), CliError
     ryeos_engine::control_directory::refuse_superseded_control_directory(&project_root)
         .map_err(|refused| CliError::ProjectResolution(refused.to_string()))?;
 
-    // Help is presentation, including for lifecycle commands. Intercept it
-    // before Clap's local parsers so every command shares the semantic model.
-    if let Some(help_idx) = cli.rest.iter().position(|t| t == "--help" || t == "-h") {
-        let command_tokens = &cli.rest[..help_idx];
-        if command_tokens.is_empty() {
-            crate::help::print_quick_help(console)?;
-        } else {
-            let snapshot = crate::node_descriptors::load_verified_snapshot(&app_root);
-            crate::help::print_command_help(
-                console,
-                command_tokens,
-                &app_root,
-                body_project_path.as_deref().unwrap_or("."),
-                &snapshot,
-            )
-            .await?;
-        }
-        return Ok(());
-    }
-
-    // Explicit `ryeos help` is the bounded interactive command browser. Its
-    // plain and redirected forms preserve deterministic one-shot output.
-    if cli.rest.first().is_some_and(|token| token == "help") {
-        let force_plain = cli.rest.iter().any(|token| token == "--plain");
-        let exhaustive = cli.rest.iter().any(|token| token == "--all");
-        let help_tokens = cli.rest[1..]
-            .iter()
-            .filter(|token| !matches!(token.as_str(), "--plain" | "--all"))
-            .cloned()
-            .collect::<Vec<_>>();
-        if exhaustive {
-            if !help_tokens.is_empty() {
-                return Err(CliError::Local {
-                    detail: "`ryeos help --all` cannot be combined with command tokens".to_string(),
-                });
-            }
-            let snapshot = crate::node_descriptors::load_verified_snapshot(&app_root);
-            crate::help::print_help(console, &app_root, &snapshot)?;
-            return Ok(());
-        }
-        if !force_plain
-            && console.capabilities().interactive()
-            && crate::tty::help_flow::supported_geometry()
-        {
-            crate::tty::help_flow::run(
-                console,
-                &app_root,
-                body_project_path.as_deref().unwrap_or("."),
-                (!help_tokens.is_empty()).then_some(help_tokens.as_slice()),
-            )
-            .await?;
-        } else {
-            let snapshot = crate::node_descriptors::load_verified_snapshot(&app_root);
-            if help_tokens.is_empty() {
-                crate::help::print_help(console, &app_root, &snapshot)?;
-            } else {
-                crate::help::print_command_help(
-                    console,
-                    &help_tokens,
-                    &app_root,
-                    body_project_path.as_deref().unwrap_or("."),
-                    &snapshot,
-                )
-                .await?;
-            }
-        }
-        return Ok(());
-    }
-
     // 3. Hardcoded lifecycle/bootstrap commands (must work before daemon exists):
     //      ryeos identity                   — print local node identity
     //      ryeos init                       — bootstrap operator state
@@ -167,34 +193,16 @@ pub async fn run(cli: Cli, console: &crate::tty::Console) -> Result<(), CliError
 
     // 4. No command = help
     if cli.rest.is_empty() {
-        crate::help::print_help(console, &app_root, &snapshot)?;
-        return Ok(());
-    }
-
-    // Non-TTY `ryeos help` keeps the plain top-level help path. TTY stdout
-    // is intercepted above and rendered through the compact TTY help screen.
-    if cli.rest == ["help"] {
-        crate::help::print_help(console, &app_root, &snapshot)?;
-        return Ok(());
-    }
-
-    // `ryeos commands` → exhaustive command reference. `help --all` was
-    // normalized with the other help forms before lifecycle dispatch.
-    if cli.rest == ["commands"] {
-        crate::help::print_help(console, &app_root, &snapshot)?;
-        return Ok(());
-    }
-
-    // `ryeos help <command...>` → command help (queries daemon for alias info)
-    if cli.rest.len() > 1 && cli.rest[0] == "help" {
-        crate::help::print_command_help(
+        crate::help::print_help(
             console,
-            &cli.rest[1..],
-            &app_root,
-            body_project_path.as_deref().unwrap_or("."),
-            &snapshot,
-        )
-        .await?;
+            &crate::help_source::load_help_commands(),
+            crate::help_source::explicit_app_root(&cli.rest)
+                .as_deref()
+                .map(|app_root| crate::help::SelectedNode {
+                    app_root,
+                    project_path: body_project_path.as_deref().unwrap_or("."),
+                }),
+        )?;
         return Ok(());
     }
 
@@ -2943,6 +2951,35 @@ mod tests {
         .unwrap();
         assert!(installed.parameters.get("project_path").is_none());
         assert!(installed.parameters.get("project_snapshot_hash").is_none());
+
+        let identity = format!("pid:v1:{}/fixture", "c".repeat(64));
+        let project_product = resolve_command_for_daemon_with_commands(
+            &s(&[
+                "external-content",
+                "bind",
+                "stage",
+                "request",
+                "manifest",
+                "project_product",
+                "--project-identity",
+                identity.as_str(),
+                "--no-project",
+            ]),
+            std::slice::from_ref(&command),
+            &ryeos_runtime::CommandRegistrationPolicy::default(),
+            Some(tmp.path()),
+        )
+        .unwrap();
+        assert_eq!(
+            project_product.parameters["consumer_kind"],
+            "project_product"
+        );
+        assert_eq!(
+            project_product.parameters["project_identity"],
+            identity.as_str()
+        );
+        assert!(project_product.parameters.get("consumer_ref").is_none());
+        assert!(project_product.parameters.get("project_path").is_none());
 
         let selections = serde_json::json!([{
             "declaration_id":"runtime",

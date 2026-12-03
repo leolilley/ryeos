@@ -1226,7 +1226,10 @@ async fn dispatch_tool_subprocess(
         parent_thread_id.as_deref(),
         handler_context.as_ref(),
     )
-    .map_err(DispatchError::Internal)?;
+    .map_err(|error| {
+        crate::execution::external_content::classify_quarantined_large_object(&error)
+            .unwrap_or(DispatchError::Internal(error))
+    })?;
 
     let item_ref_for_error = resolved.item_ref.clone();
 
@@ -1375,6 +1378,9 @@ fn validate_direct_source_closure(
         ))
     })?;
     let resolution = admission.resolution_output();
+    // The item's own kind, never the request's thread profile (`tool_run`),
+    // which names no registered kind schema.
+    let item_kind = resolved.resolved_item.kind.as_str();
     let roots = engine.resolution_roots(
         project_root.map(Path::to_path_buf),
         admission
@@ -1397,7 +1403,7 @@ fn validate_direct_source_closure(
     });
     let source_contract = engine
         .kinds
-        .get(&resolved.kind)
+        .get(item_kind)
         .and_then(|schema| schema.execution.as_ref())
         .and_then(|execution| execution.source_closure.as_ref());
     let source_policy = if source_contract.is_some() {
@@ -1414,7 +1420,7 @@ fn validate_direct_source_closure(
         ryeos_engine::launch::plan_builder::resolve_executor_source_policy(
             executor_id,
             &resolution.root.source_path,
-            &resolved.kind,
+            item_kind,
             &engine.kinds,
             &engine.parser_dispatcher,
             &roots,
@@ -1446,7 +1452,7 @@ fn validate_direct_source_closure(
     ryeos_app::source_closure_admission::preview_source_closure(
         state,
         engine,
-        &resolved.kind,
+        item_kind,
         resolution,
         &roots,
         project,
@@ -1456,12 +1462,35 @@ fn validate_direct_source_closure(
 }
 
 /// The node's interpreter refusals keep their own codes: an interpreter the
-/// node will not run is a policy refusal, and a missing one is not found.
-/// Neither is a subprocess failure.
+/// node will not run is a policy refusal, and a missing one is not found,
+/// whether it is a host binary or a member of admitted content. None is a
+/// subprocess failure.
 fn typed_interpreter_refusal(error: &anyhow::Error) -> Option<DispatchError> {
+    use ryeos_app::thread_lifecycle::RealizationMemberRefused;
     use ryeos_engine::error::{
         EngineError, INTERPRETER_NOT_ADMITTED_CODE, RUNTIME_BINARY_NOT_FOUND_CODE,
     };
+    if let Some(refusal) = error
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<RealizationMemberRefused>())
+    {
+        let code = refusal.code().to_owned();
+        let message = refusal.to_string();
+        return Some(match refusal {
+            RealizationMemberRefused::Absent { .. } => DispatchError::LaunchResourceNotFound {
+                code,
+                message,
+                binding: None,
+            },
+            RealizationMemberRefused::NotExecutable { .. } => {
+                DispatchError::LaunchPolicyForbidden {
+                    code,
+                    message,
+                    binding: None,
+                }
+            }
+        });
+    }
     error
         .chain()
         .find_map(|cause| match cause.downcast_ref::<EngineError>()? {
@@ -1963,5 +1992,34 @@ mod direct_protocol_tests {
             )
             .is_err()
         );
+    }
+}
+
+#[cfg(test)]
+mod realization_member_refusal_codes {
+    use super::*;
+    use ryeos_app::thread_lifecycle::RealizationMemberRefused;
+
+    #[test]
+    fn member_refusals_keep_their_codes_through_context() {
+        for (refusal, code) in [
+            (
+                RealizationMemberRefused::Absent {
+                    member: "bin/absent".to_owned(),
+                    realization: "interpreter".to_owned(),
+                },
+                "realization_member_absent",
+            ),
+            (
+                RealizationMemberRefused::NotExecutable {
+                    member: "bin/data".to_owned(),
+                },
+                "realization_member_not_executable",
+            ),
+        ] {
+            let error = anyhow::Error::new(refusal).context("spawn item");
+            let mapped = map_runner_error("tool:fixture/member".to_owned(), error);
+            assert_eq!(mapped.code(), code);
+        }
     }
 }

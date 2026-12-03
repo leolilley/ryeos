@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-19T19:57:15Z:a9c7fa456c6b42b2b3a45c5bbb41ccc2340f7008c69439666e07ae0e92fdac1a:63V0BmTAG54ZHcHLRF7uf0/0Nu/eGRvM8f89Nd9X/N/dE3NOot+Rm1C1ug+mrZMpxQ8LCI4/OELIspk8L0LQCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T07:50:50Z:4b1147cc3d21639dbf89a2495ccb34261333d3b67cba4a9b0ac98a94007f485c:JQ/mLPfodQS+t8u0BC6q1QstiZtjCJsQKX3+7DX4PcJc+qO7aeE4cFWKMbZnX7LgamQHckuHUMcLNItPbMBmDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 name: node-threads-history
 title: Observed Operator Threads
 version: "1.0.0"
@@ -14,11 +14,11 @@ body:
     frame_detail: "200 at most · sorted by watch"
 sources:
   default:
-    ref: service:ui/ryeos-ui/threads/list
+    ref: service:threads/list
     params:
       limit: 200
       sort: watch
-    collection: threads
+    collection: rows
     coverage: coverage
 projections:
   columns:
@@ -59,7 +59,7 @@ projections:
       labels:
         yesterday: yesterday
   expand:
-    fields: [thread_id, chain_root_id, project.name, project.path, item_ref, requested_by, created_at]
+    fields: [thread_id, chain_root_id, project.name, project.identity, item_ref, requested_by, created_at]
   tone:
     field: status
     map:

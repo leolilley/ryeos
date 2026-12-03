@@ -329,6 +329,190 @@ async fn e2e_directive_runtime_hello_world_succeeds() {
 // plumbing — only visible after the runtime actually finalizes the
 // thread — will surface here.
 
+/// Launch one directive with a node execution config and a project execution
+/// config, each setting only `max_provider_output_tokens_per_turn`, and return
+/// the single provider request the launch makes.
+async fn first_request_under_node_and_project_output_tokens(
+    node_tokens: u64,
+    project_tokens: u64,
+) -> serde_json::Value {
+    let mock = MockProvider::start(vec![MockResponse::Text("bounded".into())]).await;
+    let mock_url = mock.base_url.clone();
+
+    let plant = |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
+        register_workflow_bundles(state_path, fixture)?;
+        register_mock_provider_bundle(state_path, &mock_url, fixture)?;
+        let dir = state_path.join(".ryeos/config/ryeos-runtime");
+        std::fs::create_dir_all(&dir)?;
+        let body = format!(
+            "category: \"ryeos-runtime\"\nmax_provider_output_tokens_per_turn: {node_tokens}\n"
+        );
+        let signed = lillux::signature::sign_content(&body, &fixture.user, "#", None);
+        std::fs::write(dir.join("execution.yaml"), signed)?;
+        Ok(())
+    };
+    let (h, fixture) = DaemonHarness::start_fast_with(plant, |_| {})
+        .await
+        .expect("start daemon with a node execution ceiling");
+
+    let project = tempfile::tempdir().expect("project tempdir");
+    plant_model_routing(project.path(), &fixture.publisher).expect("plant routing");
+    plant_execution_config(
+        project.path(),
+        &fixture.publisher,
+        &format!(
+            "category: \"ryeos-runtime\"\nmax_provider_output_tokens_per_turn: {project_tokens}\n"
+        ),
+    )
+    .expect("plant project execution config");
+    plant_directive(
+        project.path(),
+        "test/bounded",
+        "Say hello.",
+        &[],
+        &fixture.publisher,
+    )
+    .expect("plant directive");
+
+    let (status, body) = h
+        .post_execute(
+            "directive:test/bounded",
+            project.path().to_str().unwrap(),
+            serde_json::json!({}),
+        )
+        .await
+        .expect("post /execute");
+    assert_eq!(status, reqwest::StatusCode::OK, "body={body:#}");
+    let mut requests = mock.captured_bodies().await;
+    assert_eq!(requests.len(), 1, "one provider request");
+
+    drop(project);
+    drop(mock);
+    requests.remove(0)
+}
+
+/// The node's execution config is a ceiling over the project's: a node
+/// `max_provider_output_tokens_per_turn` of 1000 holds against a project
+/// value of 0 (unlimited), and the provider request carries 1000. The
+/// project's file is still read: the project-merged input admits it while the
+/// bundle-and-node ceiling of the same item skips it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_output_ceiling_holds_against_a_project_unlimited_value() {
+    let request = first_request_under_node_and_project_output_tokens(1000, 0).await;
+    assert_eq!(
+        request.get("max_tokens"),
+        Some(&serde_json::json!(1000)),
+        "the node ceiling bounds the provider request: {request:#}"
+    );
+}
+
+/// A project that sets its own execution config below the node ceiling
+/// launches with its tighter value.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_project_tightening_its_execution_config_launches_with_its_tighter_value() {
+    let request = first_request_under_node_and_project_output_tokens(1000, 500).await;
+    assert_eq!(
+        request.get("max_tokens"),
+        Some(&serde_json::json!(500)),
+        "the project's tighter value bounds the provider request: {request:#}"
+    );
+}
+
+/// Launch `directive:test/refused` in a project prepared by `plant_project`
+/// under a node with the mock provider, and return the response with the
+/// number of provider requests the launch made.
+async fn launch_with_project_config(
+    plant_project: impl FnOnce(&Path, &FastFixture, &str) -> anyhow::Result<()>,
+) -> (reqwest::StatusCode, serde_json::Value, usize) {
+    let mock = MockProvider::start(vec![MockResponse::Text("not reached".into())]).await;
+    let mock_url = mock.base_url.clone();
+    let plant = |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
+        register_workflow_bundles(state_path, fixture)?;
+        register_mock_provider_bundle(state_path, &mock_url, fixture)
+    };
+    let (h, fixture) = DaemonHarness::start_fast_with(plant, |_| {})
+        .await
+        .expect("start daemon with the mock provider");
+
+    let project = tempfile::tempdir().expect("project tempdir");
+    plant_model_routing(project.path(), &fixture.publisher).expect("plant routing");
+    plant_project(project.path(), &fixture, &mock_url).expect("plant project config");
+    plant_directive(
+        project.path(),
+        "test/refused",
+        "Say hello.",
+        &[],
+        &fixture.publisher,
+    )
+    .expect("plant directive");
+
+    let (status, body) = h
+        .post_execute(
+            "directive:test/refused",
+            project.path().to_str().unwrap(),
+            serde_json::json!({}),
+        )
+        .await
+        .expect("post /execute");
+    let requests = mock.captured_bodies().await.len();
+    drop(project);
+    drop(mock);
+    (status, body, requests)
+}
+
+fn launch_succeeded(status: reqwest::StatusCode, body: &serde_json::Value) -> bool {
+    status == reqwest::StatusCode::OK
+        && body
+            .get("result")
+            .and_then(|result| result.get("success"))
+            .and_then(|success| success.as_bool())
+            == Some(true)
+}
+
+/// The execution ceiling skips a project execution file, but the
+/// project-merged input still verifies it: a file no trusted signer signed
+/// refuses the launch rather than being passed over.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_project_execution_config_that_fails_verification_refuses_the_launch() {
+    let (status, body, requests) = launch_with_project_config(|root, _fixture, _mock_url| {
+        let stranger = SigningKey::from_bytes(&[0x5a; 32]);
+        plant_execution_config(
+            root,
+            &stranger,
+            "category: \"ryeos-runtime\"\nmax_provider_output_tokens_per_turn: 500\n",
+        )
+    })
+    .await;
+    assert!(
+        !launch_succeeded(status, &body),
+        "an unverifiable project execution config must refuse the launch: {status} {body:#}"
+    );
+    assert!(
+        !body.to_string().contains("launch_config_space_not_allowed"),
+        "the refusal must come from verification, not from the ceiling: {body:#}"
+    );
+    assert_eq!(requests, 0, "a refused launch reaches no provider");
+}
+
+/// The provider catalog admits bundle and node space only and does not skip:
+/// a project provider file refuses the launch.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_project_provider_catalog_file_refuses_the_launch() {
+    let (status, body, requests) = launch_with_project_config(|root, fixture, mock_url| {
+        plant_mock_provider(root, mock_url, &fixture.publisher)
+    })
+    .await;
+    assert!(
+        !launch_succeeded(status, &body),
+        "a project provider file must refuse the launch: {status} {body:#}"
+    );
+    assert!(
+        body.to_string().contains("launch_config_space_not_allowed"),
+        "the provider catalog refuses project space: {body:#}"
+    );
+    assert_eq!(requests, 0, "a refused launch reaches no provider");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn e2e_directive_runtime_thread_records_subject_not_runtime() {
     let mock = MockProvider::start(vec![MockResponse::Text("hi P3b.3".into())]).await;
@@ -1110,7 +1294,8 @@ async fn e2e_threads_input_stamps_a_title_with_the_thread() {
         }),
         "the title must be a thread_facet_set event: {events:#?}"
     );
-    // The list row carries it as `facets.title`.
+    // A thread's facets are free text, so the list row of a reader that is not
+    // the node's operator leaves them out; `threads/get` above carries the title.
     let (_, listed) = h
         .post_execute(
             "service:threads/list",
@@ -1120,11 +1305,14 @@ async fn e2e_threads_input_stamps_a_title_with_the_thread() {
         .await
         .expect("threads/list");
     let row = listed
-        .pointer("/result/threads")
+        .pointer("/result/rows")
         .and_then(|v| v.as_array())
         .and_then(|rows| rows.iter().find(|row| row["thread_id"] == first.as_str()))
         .unwrap_or_else(|| panic!("first thread not listed: {listed:#}"));
-    assert_eq!(row["facets"]["title"], "Plan the trip");
+    assert!(
+        row.get("facets").is_none_or(serde_json::Value::is_null),
+        "a non-operator list row withholds facets: {row:#}"
+    );
     poll_thread(&h, |t| t.thread_id == first, true)
         .await
         .expect("first thread settles");

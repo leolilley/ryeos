@@ -75,7 +75,7 @@ pub async fn handle(
     // Validate bundle name locally before hitting the network.
     crate::handlers::bundle_install::validate_name(&req.bundle_name)?;
 
-    if let Some(report) = precheck_install(&req.bundle_name, &state)? {
+    if let Some(report) = precheck_install(&req.bundle_name, &state, false)? {
         return Ok(report);
     }
 
@@ -124,8 +124,15 @@ pub async fn handle(
 /// installed locally is refused. Reconcile/check run under the same global ->
 /// per-name lock order used by the final mutation, then release both before a
 /// socket is opened, so a known installed generation costs no transfer and no
-/// remote wait blocks unrelated bundle mutations.
-pub(crate) fn precheck_install(bundle_name: &str, state: &AppState) -> Result<Option<Value>> {
+/// remote wait blocks unrelated bundle mutations. `replacing` is an update of
+/// the installed bundle of that name: the interrupted-install repair still
+/// runs, and an installed generation is the thing being replaced, not a
+/// refusal.
+pub(crate) fn precheck_install(
+    bundle_name: &str,
+    state: &AppState,
+    replacing: bool,
+) -> Result<Option<Value>> {
     let bundles_root = state
         .config
         .app_root
@@ -142,7 +149,7 @@ pub(crate) fn precheck_install(bundle_name: &str, state: &AppState) -> Result<Op
     if let Some(report) = reconcile_remote_install(bundle_name, state, &transaction)? {
         return Ok(Some(report));
     }
-    if local_target.exists() {
+    if !replacing && local_target.exists() {
         return Err(anyhow::Error::new(ryeos_app::handler_error::typed_refusal(
             "bundle_already_installed",
             409,
@@ -284,6 +291,13 @@ pub(crate) async fn stage_entries<S: BlobSource>(
     let tree = temp.tree();
     let (files_staged, total_bytes, tree_digest) =
         materialise_verified_tree(source, entries, bundle_name, &tree).await?;
+
+    // A publication's signers are judged before anything else reads the tree:
+    // the manifest and every item, each by its own content hash.
+    if origin.source.kind == staging::SOURCE_PUBLICATION {
+        super::bundle_pull::check_tree_standing(&tree, &state.engine.node_trust_store)
+            .map_err(|refusal| anyhow::Error::new(refusal.into_handler_error()))?;
+    }
 
     // The signed manifest inside the verified tree states what the bundle
     // declares. A bundle that cannot state it could never be installed.

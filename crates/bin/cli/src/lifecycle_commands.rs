@@ -326,6 +326,16 @@ const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
         category: "maintenance",
     },
     LocalCommandDescriptor {
+        tokens: &["trust", "principal", "pin"],
+        summary: "Pin a principal record on a stopped node, showing its keys and the events the pin adds",
+        category: "maintenance",
+    },
+    LocalCommandDescriptor {
+        tokens: &["trust", "principal", "unpin"],
+        summary: "Withdraw a principal's pinned record on a stopped node",
+        category: "maintenance",
+    },
+    LocalCommandDescriptor {
         tokens: &["key", "link-body"],
         summary: "Build the body of a key link from the two public keys",
         category: "maintenance",
@@ -612,6 +622,13 @@ pub async fn try_dispatch(
         }
         ("registry", Some(verb @ ("add" | "remove"))) => {
             crate::lifecycle_registry::run(verb, &argv[2..], console).map_err(map_local_err)?;
+            Ok(true)
+        }
+        ("trust", Some("principal"))
+            if matches!(argv.get(2).map(String::as_str), Some("pin" | "unpin")) =>
+        {
+            crate::lifecycle_trust::run_principal(argv[2].as_str(), &argv[3..], console)
+                .map_err(map_local_err)?;
             Ok(true)
         }
         ("trust", Some(verb @ ("pin" | "scope" | "retire" | "revoke" | "succeed"))) => {
@@ -5644,15 +5661,38 @@ fn host_services_check(
                 .map(|problem| serde_json::json!({ "name": service.name, "problem": problem }))
         })
         .collect();
-    if orphaned.is_empty() {
+    let log_problems: Vec<_> = services
+        .iter()
+        .filter(|service| service.app_root.is_some())
+        .filter_map(|service| {
+            service.log_problem.as_ref().map(
+                |problem| serde_json::json!({ "name": service.name, "log_directory": problem }),
+            )
+        })
+        .collect();
+    if orphaned.is_empty() && !log_problems.is_empty() {
         return check(
             "host_services",
-            OK,
+            WARN,
             serde_json::json!({
                 "services": services.len(),
+                "log_directories": log_problems,
                 "unrecognized": unrecognized,
+                "note": "a host service's log directory is absent or not exactly as host setup creates it, so its logger cannot start",
+                "fix": "with the node stopped, follow each problem's remedy, then run: ryeos node host setup --confirm",
             }),
         );
+    }
+    if orphaned.is_empty() {
+        let mut detail = serde_json::json!({
+            "services": services.len(),
+            "unrecognized": unrecognized,
+        });
+        // Informational only: setup's receipt stated this once.
+        if let Ok(Some(lillux::LogRootAdmission::Found)) = lillux::host_log_root_admission() {
+            detail["log_root"] = "admitted as found at setup (not created by Lillux)".into();
+        }
+        return check("host_services", OK, detail);
     }
     check(
         "host_services",
@@ -5660,6 +5700,7 @@ fn host_services_check(
         serde_json::json!({
             "services": services.len(),
             "orphaned": orphaned,
+            "log_directories": log_problems,
             "unrecognized": unrecognized,
             "note": "these host services belong to nodes whose app root no longer exists",
             "fix": "run: ryeos node host retire --orphaned --confirm",
@@ -5750,11 +5791,114 @@ fn bundle_publisher_service_check(
 /// entries from before the cut), unscoped project-space signers other than the
 /// operator and the authoring key, and endorsements whose project this node
 /// neither has a registration for nor holds a head of.
-/// Fingerprints of keys whose private half is published (the repository's
-/// development publisher key). A succession from one of them could have been
-/// signed by anyone.
-const KNOWN_PUBLIC_KEYS: &[&str] =
-    &["741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea"];
+/// The `known_public_trust` row: a known-public key (the development
+/// publisher key) trusted beside a profile or bundle signed by an official
+/// publisher key is a mixed node and fails, with the same code start and
+/// trust-add refuse with. A development node whose other bundles are signed by
+/// third-party keys is a warning: anything signed with the public key loads
+/// beside them. A retired known-public key a build admits is a warning until it
+/// is revoked.
+fn known_public_trust_check(
+    app_root: &Path,
+    records: &[ryeos_engine::trust::SignerRecord],
+) -> ryeos_core_tools::actions::doctor::CheckResult {
+    use ryeos_core_tools::actions::doctor::{FAIL, OK, WARN};
+    let store = match ryeos_engine::trust::TrustStore::load_node_registry(app_root) {
+        Ok(store) => store,
+        Err(error) => {
+            return check(
+                "known_public_trust",
+                FAIL,
+                serde_json::json!({ "error": error.to_string() }),
+            );
+        }
+    };
+    if let Err(error) =
+        ryeos_node_runtime::bundle_bootstrap::judge_installed_node(app_root, &store, None)
+    {
+        if let Some(refused) = error
+            .chain()
+            .find_map(|cause| cause.downcast_ref::<ryeos_engine::trust::KnownPublicTrustRefused>())
+        {
+            return check(
+                "known_public_trust",
+                FAIL,
+                serde_json::json!({
+                    "code": refused.code(),
+                    "fingerprint": refused.fingerprint,
+                    "status": refused.status.as_str(),
+                    "official_signer": refused.official_signer,
+                    "fix": "this node trusts a key whose private half is public beside bundles signed by the official publisher key. Reinstall from an official-signed set without the development trust file; on a node that keeps state, replace its dev-signed bundles with official-signed ones, then retire and revoke the development key",
+                }),
+            );
+        }
+        let code = error
+            .chain()
+            .find_map(|cause| {
+                cause.downcast_ref::<ryeos_engine::trust::KnownPublicTrustUnjudgeable>()
+            })
+            .map(|refused| refused.code())
+            .unwrap_or(ryeos_engine::trust::KNOWN_PUBLIC_TRUST_UNJUDGEABLE_CODE);
+        return check(
+            "known_public_trust",
+            FAIL,
+            serde_json::json!({
+                "code": code,
+                "error": format!("{error:#}"),
+                "fix": "this node trusts a known-public key and a bundle's signer cannot be read; repair or remove that bundle, or reinstall without the development trust file",
+            }),
+        );
+    }
+    // The judgment above has read every signer whenever a known-public key is
+    // held; without one there is nothing to warn about.
+    let verifying = ryeos_node_runtime::bundle_bootstrap::installed_bundle_signer_fingerprints(
+        app_root, &store,
+    )
+    .unwrap_or_default();
+    if let Some((known_public, third_party)) = ryeos_engine::trust::known_public_beside_third_party(
+        records
+            .iter()
+            .map(|record| (record.fingerprint.as_str(), record.status)),
+        verifying.iter().map(String::as_str),
+    ) {
+        let label = records
+            .iter()
+            .find(|record| record.fingerprint == known_public)
+            .map(|record| record.label.as_str())
+            .unwrap_or("");
+        return check(
+            "known_public_trust",
+            WARN,
+            serde_json::json!({
+                "known_public": known_public,
+                "label": label,
+                "third_party_signer": third_party,
+                "note": format!("this node trusts the known-public key {known_public} ({label}): anything signed with it loads beside the bundles signed by {third_party}. That is fine for development; a node that serves anyone is initialised without the development trust file"),
+            }),
+        );
+    }
+    let retired = ryeos_engine::trust::retired_known_public(
+        records
+            .iter()
+            .map(|record| (record.fingerprint.as_str(), record.status)),
+    );
+    if retired.is_empty() {
+        check(
+            "known_public_trust",
+            OK,
+            serde_json::json!({ "mixed": false }),
+        )
+    } else {
+        check(
+            "known_public_trust",
+            WARN,
+            serde_json::json!({
+                "retired_known_public": retired,
+                "fix": "the development key is retired but still on the registry: finish the move by revoking it once only official-signed bundles remain",
+            }),
+        )
+    }
+}
 
 fn trust_identity_checks(app_root: &Path) -> Vec<ryeos_core_tools::actions::doctor::CheckResult> {
     use ryeos_core_tools::actions::doctor::{FAIL, OK, WARN};
@@ -5798,6 +5942,7 @@ fn trust_identity_checks(app_root: &Path) -> Vec<ryeos_core_tools::actions::doct
             return rows;
         }
     };
+    rows.push(known_public_trust_check(app_root, &records));
     let unscoped: Vec<serde_json::Value> = records
         .iter()
         .filter(|record| {
@@ -5879,6 +6024,7 @@ fn trust_identity_checks(app_root: &Path) -> Vec<ryeos_core_tools::actions::doct
         )
     });
     rows.push(key_link_row(app_root, &node_key, &graph));
+    rows.push(principals_row(app_root, &node_key));
     let public_successions: Vec<serde_json::Value> = chain
         .iter()
         .filter(|event| {
@@ -5886,7 +6032,7 @@ fn trust_identity_checks(app_root: &Path) -> Vec<ryeos_core_tools::actions::doct
                 && event
                     .predecessor
                     .as_deref()
-                    .is_some_and(|predecessor| KNOWN_PUBLIC_KEYS.contains(&predecessor))
+                    .is_some_and(ryeos_engine::trust::is_known_public)
         })
         .map(|event| {
             serde_json::json!({
@@ -6476,6 +6622,52 @@ fn key_link_row(
     }
 }
 
+/// The detail of the `principals` row: each pinned principal with its head
+/// and its keys grouped by state.
+fn principals_detail(pins: &[ryeos_engine::trust::PrincipalPinEntry]) -> serde_json::Value {
+    let principals: Vec<serde_json::Value> = pins
+        .iter()
+        .map(|entry| {
+            let mut keys: std::collections::BTreeMap<&'static str, Vec<String>> =
+                std::collections::BTreeMap::new();
+            for (fp, state) in entry.record.keys() {
+                keys.entry(
+                    ryeos_node::offline_operation::handlers::principal_key_state_name(state),
+                )
+                .or_default()
+                .push(fp.to_owned());
+            }
+            serde_json::json!({
+                "principal": entry.principal.to_string(),
+                "head_seq": entry.record.head_seq(),
+                "head_digest": entry.record.head_digest(),
+                "keys": keys,
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "principals": principals,
+        "note": "a pinned record names the keys that act for a principal on this node; pin or extend one with `ryeos trust principal pin` and withdraw one with `ryeos trust principal unpin`",
+    })
+}
+
+/// The `principals` doctor row: every pinned principal record, or the error
+/// that keeps the pin store from loading.
+fn principals_row(
+    app_root: &Path,
+    node_key: &lillux::crypto::VerifyingKey,
+) -> ryeos_core_tools::actions::doctor::CheckResult {
+    use ryeos_core_tools::actions::doctor::{FAIL, OK};
+    match ryeos_engine::trust::load_principal_pins(app_root, node_key) {
+        Ok(pins) => check("principals", OK, principals_detail(&pins)),
+        Err(error) => check(
+            "principals",
+            FAIL,
+            serde_json::json!({ "error": error.to_string() }),
+        ),
+    }
+}
+
 /// The doctor row for a loaded bundle that was installed through a
 /// publication: where its bytes came from, and that no release evidence chain
 /// exists for it.
@@ -6502,6 +6694,24 @@ fn lane_marker_check(
 fn skipped_lane_check(
     bundle: &ryeos_node_runtime::bundle_bootstrap::SkippedLaneBundle,
 ) -> ryeos_core_tools::actions::doctor::CheckResult {
+    if bundle.code == ryeos_node_runtime::bundle_bootstrap::BUNDLE_SIGNER_REVOKED {
+        let signer = bundle.signer.as_ref();
+        return check(
+            ryeos_node_runtime::bundle_bootstrap::BUNDLE_SIGNER_REVOKED,
+            ryeos_core_tools::actions::doctor::FAIL,
+            serde_json::json!({
+                "bundle": bundle.name,
+                "signer_fingerprint": signer.map(|signer| signer.fingerprint.as_str()),
+                // `signer_revoked`: the node's trust registry revoked the key.
+                // `principal_key_revoked`: a pinned principal record did.
+                "revoked_by": signer.map(|signer| signer.standing_code),
+                "code": bundle.code,
+                "error": bundle.message,
+                "summary": "bundles left out at start because their signer is revoked are reported here",
+                "note": "a signer of this bundle has lost standing, so the bundle is not loaded and contributes nothing; remove it with bundle remove, or install a build signed by a key that stands",
+            }),
+        );
+    }
     check(
         "bundle_lane_not_loaded",
         ryeos_core_tools::actions::doctor::FAIL,
@@ -7237,6 +7447,157 @@ fn policy_carry_choices(
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
+    fn development_signing_key() -> lillux::crypto::SigningKey {
+        lillux::crypto::load_signing_key(
+            &Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../../.dev-keys/PUBLISHER_DEV.pem")
+                .canonicalize()
+                .unwrap(),
+        )
+        .unwrap()
+    }
+
+    /// A node root with one registered bundle signed by `bundle_signer`, with
+    /// `bundle_signer` and the development key pinned as bundle publishers.
+    fn node_with_bundle_signed_by(bundle_signer: &lillux::crypto::SigningKey) -> tempfile::TempDir {
+        let root = tempfile::tempdir().unwrap();
+        for key in [bundle_signer.clone(), development_signing_key()] {
+            ryeos_engine::test_support::pin_signer(
+                root.path(),
+                &key.verifying_key(),
+                "fixture",
+                ryeos_engine::trust::SignerRole::Publisher,
+                ryeos_engine::trust::SignerScope::everywhere(),
+            );
+        }
+        let bundle = root.path().join(".ryeos/bundles/core");
+        std::fs::create_dir_all(bundle.join(".ryeos")).unwrap();
+        std::fs::write(
+            bundle.join(".ryeos/manifest.yaml"),
+            lillux::signature::sign_content("name: core\n", bundle_signer, "#", None),
+        )
+        .unwrap();
+        let node_key = lillux::crypto::load_signing_key(
+            &root.path().join(".ryeos/node/identity/private_key.pem"),
+        )
+        .unwrap();
+        let registrations = root.path().join(".ryeos/node/bundles");
+        std::fs::create_dir_all(&registrations).unwrap();
+        let body = serde_json::json!({ "kind": "node", "path": bundle });
+        std::fs::write(
+            registrations.join("core.yaml"),
+            lillux::signature::sign_content(
+                &serde_yaml::to_string(&body).unwrap(),
+                &node_key,
+                "#",
+                None,
+            ),
+        )
+        .unwrap();
+        root
+    }
+
+    fn known_public_row(root: &Path) -> ryeos_core_tools::actions::doctor::CheckResult {
+        let node_key = ryeos_engine::trust::load_node_verifying_key(root).unwrap();
+        let (records, _) = ryeos_engine::trust::load_signer_records_reporting(
+            &ryeos_engine::trust::signers_dir(root),
+            &node_key,
+        )
+        .unwrap();
+        super::known_public_trust_check(root, &records)
+    }
+
+    #[test]
+    fn doctor_names_the_development_key_trusted_beside_an_official_signed_bundle() {
+        let official = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
+        let _official = ryeos_engine::trust::treat_as_official(&lillux::crypto::fingerprint(
+            &official.verifying_key(),
+        ));
+        let root = node_with_bundle_signed_by(&official);
+        let row = known_public_row(root.path());
+        assert_eq!(row.name, "known_public_trust");
+        assert_eq!(row.status, ryeos_core_tools::actions::doctor::FAIL);
+        assert_eq!(row.detail["code"], "known_public_trust_in_mixed_node");
+        assert_eq!(
+            row.detail["fingerprint"],
+            "741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea"
+        );
+    }
+
+    #[test]
+    fn doctor_warns_with_the_development_label_beside_a_third_party_bundle() {
+        let third_party = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
+        let root = node_with_bundle_signed_by(&third_party);
+        let row = known_public_row(root.path());
+        assert_eq!(
+            row.status,
+            ryeos_core_tools::actions::doctor::WARN,
+            "{row:?}"
+        );
+        assert_eq!(
+            row.detail["known_public"],
+            "741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea"
+        );
+        assert!(!row.detail["label"].as_str().unwrap().is_empty(), "{row:?}");
+        assert_eq!(
+            row.detail["third_party_signer"],
+            lillux::crypto::fingerprint(&third_party.verifying_key())
+        );
+    }
+
+    #[test]
+    fn doctor_passes_an_all_development_node() {
+        let root = node_with_bundle_signed_by(&development_signing_key());
+        let row = known_public_row(root.path());
+        assert_eq!(row.status, ryeos_core_tools::actions::doctor::OK, "{row:?}");
+    }
+
+    #[test]
+    fn the_principals_detail_lists_each_pin_with_its_keys_by_state() {
+        use ryeos_engine::trust::{
+            PrincipalEventKind, PrincipalPinEntry, principal_record_for_tests,
+        };
+        let key = |byte: u8| lillux::crypto::SigningKey::from_bytes(&[byte; 32]);
+        let (root, k2, k3) = (key(1), key(2), key(3));
+        let record = principal_record_for_tests(
+            &root,
+            &[
+                (PrincipalEventKind::AddKey, &root, &k2),
+                (PrincipalEventKind::AddKey, &root, &k3),
+                (PrincipalEventKind::RetireKey, &root, &k3),
+            ],
+        );
+        let verified = record.verify().unwrap();
+        let entry = PrincipalPinEntry {
+            principal: verified.principal().clone(),
+            pin_id: "0".repeat(64),
+            record: verified.clone(),
+        };
+        let detail = super::principals_detail(&[entry]);
+        let listed = &detail["principals"][0];
+        assert_eq!(listed["principal"], record.principal);
+        assert_eq!(listed["head_seq"], 3);
+        assert_eq!(listed["head_digest"], verified.head_digest());
+        let fp = |key: &lillux::crypto::SigningKey| {
+            format!(
+                "fp:{}",
+                lillux::signature::compute_fingerprint(&key.verifying_key())
+            )
+        };
+        assert_eq!(listed["keys"]["active"].as_array().unwrap().len(), 2);
+        assert_eq!(listed["keys"]["retired"][0], fp(&k3));
+        assert!(listed["keys"].get("revoked").is_none());
+        assert_eq!(
+            super::principals_detail(&[])["principals"]
+                .as_array()
+                .unwrap()
+                .len(),
+            0
+        );
+    }
+
     #[test]
     fn the_registry_pins_row_lists_verified_pins_and_fails_on_an_invalid_record() {
         use ryeos_api::registry_pin::{
@@ -7327,6 +7688,7 @@ mod tests {
             message:
                 "publication_lane_never_admitted: bin/tool is in a native executable directory"
                     .to_owned(),
+            signer: None,
         };
         let row = skipped_lane_check(&skipped);
         assert_eq!(row.name, "bundle_lane_not_loaded");
@@ -7344,6 +7706,33 @@ mod tests {
                 .as_str()
                 .unwrap()
                 .contains("remove it with bundle remove"),
+            "{}",
+            row.detail
+        );
+    }
+
+    #[test]
+    fn a_bundle_left_out_for_a_signer_without_standing_is_a_failing_row_under_its_code() {
+        let skipped = ryeos_node_runtime::bundle_bootstrap::SkippedLaneBundle {
+            name: "native-demo".to_owned(),
+            code: ryeos_node_runtime::bundle_bootstrap::BUNDLE_SIGNER_REVOKED,
+            message: "signer_revoked: signer ab of .ryeos/manifest.yaml".to_owned(),
+            signer: Some(ryeos_node_runtime::bundle_bootstrap::SkippedSigner {
+                fingerprint: "ab".repeat(32),
+                standing_code: "principal_key_revoked",
+            }),
+        };
+        let row = skipped_lane_check(&skipped);
+        assert_eq!(row.name, "bundle_signer_revoked");
+        assert_eq!(row.status, ryeos_core_tools::actions::doctor::FAIL);
+        assert_eq!(row.detail["bundle"], "native-demo");
+        assert_eq!(row.detail["code"], "bundle_signer_revoked");
+        assert_eq!(row.detail["signer_fingerprint"], "ab".repeat(32));
+        assert_eq!(row.detail["revoked_by"], "principal_key_revoked");
+        assert!(
+            row.detail["summary"].as_str().unwrap().contains(
+                "bundles left out at start because their signer is revoked are reported here"
+            ),
             "{}",
             row.detail
         );
@@ -7849,7 +8238,28 @@ mod tests {
             name,
             launch: Ok(launch),
             activated: true,
+            log_directory: Ok(()),
         })
+    }
+
+    #[test]
+    fn doctor_host_services_warns_on_a_missing_or_wrong_log_directory() {
+        use ryeos_core_tools::actions::doctor::WARN;
+        let directory = tempfile::tempdir().unwrap();
+        let mut service = host_service_for(directory.path());
+        service.log_problem = Some(
+            "host_service_log_directory_refused: /var/log/lillux-host-service/ryeos-x: owner 0:0 mode 0755; ..."
+                .into(),
+        );
+        let row = host_services_check(Ok(Some(vec![service])));
+        assert_eq!(row.status, WARN);
+        assert_eq!(row.detail["log_directories"].as_array().unwrap().len(), 1);
+        assert!(
+            row.detail["log_directories"][0]["log_directory"]
+                .as_str()
+                .unwrap()
+                .contains("host_service_log_directory_refused")
+        );
     }
 
     #[test]

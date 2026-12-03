@@ -951,6 +951,179 @@ async fn resumes_once_across_every_durable_directive_cut() {
     }
 }
 
+/// An execution policy that lets two consecutive turns end at the output limit.
+fn plant_output_limit_execution_policy(root: &Path, signer: &SigningKey) -> anyhow::Result<()> {
+    let dir = root.join(".ryeos/config/ryeos-runtime");
+    std::fs::create_dir_all(&dir)?;
+    let body = r#"category: "ryeos-runtime"
+retries: 3
+backoff_base_ms: 100
+backoff_max_ms: 1000
+on_output_limit:
+  max_consecutive: 2
+  message: "Continue from where it stopped."
+"#;
+    let signed = lillux::signature::sign_content(body, signer, "#", None);
+    std::fs::write(dir.join("execution.yaml"), signed)?;
+    Ok(())
+}
+
+/// A turn cut off at the output limit proposes two marker calls; the daemon is
+/// killed once the proposal is recorded and before any call settles. The
+/// resumed thread runs neither call: each settles as not executed, and the
+/// marker is never written. The next turn's call, from a reply that ended
+/// normally, runs.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_resumed_turn_cut_at_the_output_limit_runs_none_of_its_recorded_calls() {
+    const CUT_CALLS: [&str; 2] = ["cut-marker-call-a", "cut-marker-call-b"];
+    let mock = MockProvider::start(vec![
+        MockResponse::LengthCutToolCalls(
+            CUT_CALLS
+                .iter()
+                .map(|id| MockToolCallSpec {
+                    id: (*id).to_string(),
+                    name: TOOL_NAME.to_string(),
+                    arguments: "{}".to_string(),
+                })
+                .collect(),
+        ),
+        MockResponse::ToolCall {
+            id: "marker-call".to_string(),
+            name: TOOL_NAME.to_string(),
+            arguments: "{}".to_string(),
+        },
+        MockResponse::Text("recovery complete".to_string()),
+    ])
+    .await;
+    let mock_url = mock.base_url.clone();
+    let plant =
+        move |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
+            register_workflow_bundles(state_path, fixture)?;
+            register_recorded_mock_provider_bundle(state_path, &mock_url, fixture)
+        };
+    let stage = "tool_proposal_recorded";
+    let (mut gate, mut child) =
+        RuntimePhaseCutGate::pair(stage).expect("create exact directive phase-cut gate");
+    let (mut harness, fixture) = DaemonHarness::start_fast_with(plant, |command| {
+        child
+            .configure_command(command, stage)
+            .expect("configure exact directive phase-cut channel");
+        command.env("RYEOS_DIRECTIVE_TEST_BLOCK_AT", stage);
+        command.env(
+            "RUST_LOG",
+            std::env::var("RUST_LOG")
+                .unwrap_or_else(|_| "info,ryeos_directive_runtime=debug,ryeosd=debug".into()),
+        );
+    })
+    .await
+    .expect("start directive recovery daemon");
+
+    let project = tempfile::tempdir().expect("project tempdir");
+    let marker_dir = tempfile::tempdir().expect("marker tempdir");
+    let marker_path = marker_dir.path().join("executions.log");
+    plant_model_routing(project.path(), &fixture.publisher).expect("plant routing");
+    plant_output_limit_execution_policy(project.path(), &fixture.publisher)
+        .expect("plant output-limit execution policy");
+    plant_recovery_directive(project.path(), &fixture.publisher, 4, false)
+        .expect("plant directive");
+    plant_marker_tool(
+        project.path(),
+        &marker_path,
+        Duration::ZERO,
+        &fixture.publisher,
+    )
+    .expect("plant marker tool");
+
+    let mut execute_request = start_execute_request(&harness, project.path()).await;
+    let root_thread_id = await_root_thread(&mut harness, &mut execute_request).await;
+    tokio::select! {
+        result = gate.wait_reached() => {
+            if let Err(error) = result {
+                let stderr = harness.drain_stderr_nonblocking().await;
+                panic!("directive did not report the cut turn's proposal: {error:#}\n--- daemon stderr ---\n{stderr}");
+            }
+        }
+        result = &mut execute_request => {
+            let stderr = harness.drain_stderr_nonblocking().await;
+            panic!("execute request settled before the cut turn's proposal: {result:?}\n--- daemon stderr ---\n{stderr}");
+        }
+    }
+    harness.kill_daemon().await.expect("kill daemon at cut");
+    execute_request.abort();
+    assert_eq!(
+        marker_execution_count(&marker_path),
+        0,
+        "no call ran before the cut"
+    );
+    harness
+        .respawn_with(|command| {
+            command.env(
+                "RUST_LOG",
+                std::env::var("RUST_LOG")
+                    .unwrap_or_else(|_| "info,ryeos_directive_runtime=debug,ryeosd=debug".into()),
+            );
+        })
+        .await
+        .expect("respawn daemon without cut hook");
+    await_completed(&mut harness, &root_thread_id).await;
+    let events = match projection_events(&harness, &root_thread_id).await {
+        Ok(events) => events,
+        Err(error) => {
+            let stderr = harness.drain_stderr_nonblocking().await;
+            panic!("read the directive's events: {error:#}\n--- daemon stderr ---\n{stderr}");
+        }
+    };
+    harness
+        .kill_daemon()
+        .await
+        .expect("stop daemon before evidence inspection");
+
+    assert_eq!(
+        event_count(&events, "thread_started"),
+        1,
+        "native resume must not duplicate thread_started; events={events:#?}"
+    );
+    for call_id in CUT_CALLS {
+        let results = events
+            .iter()
+            .filter(|(kind, payload)| {
+                kind == "tool_call_result"
+                    && payload.get("call_id").and_then(Value::as_str) == Some(call_id)
+            })
+            .map(|(_, payload)| payload)
+            .collect::<Vec<_>>();
+        assert_eq!(results.len(), 1, "{call_id}: events={events:#?}");
+        let text = tool_result_text(results[0]);
+        assert!(
+            text.contains("tool_call_not_executed") && text.contains("output_limit"),
+            "{call_id}: {text}"
+        );
+    }
+    // Only the normal turn's call ran.
+    assert_eq!(
+        marker_execution_count(&marker_path),
+        1,
+        "the cut turn's calls must not run on resume; the next turn's call must"
+    );
+
+    // The turn after the cut one was given a not-executed result for each of
+    // its calls, and the cut turn was not asked again.
+    let bodies = mock.captured_bodies().await;
+    assert_eq!(bodies.len(), 3, "bodies={bodies:#?}");
+    let second = bodies[1]["messages"].as_array().expect("second messages");
+    for call_id in CUT_CALLS {
+        let content = second
+            .iter()
+            .find(|message| message["tool_call_id"] == call_id)
+            .and_then(|message| message["content"].as_str())
+            .unwrap_or_else(|| panic!("no result under {call_id}: {second:#?}"));
+        assert!(
+            content.contains("tool_call_not_executed"),
+            "{call_id}: {content}"
+        );
+    }
+}
+
 /// The text of a recorded tool result's first part, as the model reads it.
 fn tool_result_text(payload: &Value) -> String {
     payload

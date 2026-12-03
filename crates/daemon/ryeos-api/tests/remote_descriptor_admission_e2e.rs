@@ -26,12 +26,16 @@ struct MockRemote {
     public_key: Value,
     claim_count: Arc<AtomicUsize>,
     signed_contact_count: Arc<AtomicUsize>,
+    thread_requests: Arc<std::sync::Mutex<Vec<String>>>,
 }
 
 #[derive(Clone)]
 struct MockContacts {
     claim_count: Arc<AtomicUsize>,
     signed_contact_count: Arc<AtomicUsize>,
+    /// Each `/threads` request as it arrived: its URI and every header, one
+    /// `name: value` line each.
+    thread_requests: Arc<std::sync::Mutex<Vec<String>>>,
 }
 
 /// The project owner the mock remote reports for any caller.
@@ -50,10 +54,12 @@ async fn start_mock_remote_with_owner_route(
         public_key,
         claim_count: Arc::new(AtomicUsize::new(0)),
         signed_contact_count: Arc::new(AtomicUsize::new(0)),
+        thread_requests: Arc::new(std::sync::Mutex::new(Vec::new())),
     };
     let contacts = MockContacts {
         claim_count: state.claim_count.clone(),
         signed_contact_count: state.signed_contact_count.clone(),
+        thread_requests: state.thread_requests.clone(),
     };
     let mut app = Router::new()
         .route(
@@ -70,10 +76,20 @@ async fn start_mock_remote_with_owner_route(
         )
         .route(
             "/threads",
-            get(|State(state): State<MockRemote>| async move {
-                state.signed_contact_count.fetch_add(1, Ordering::SeqCst);
-                Json(json!({ "threads": [] }))
-            }),
+            get(
+                |State(state): State<MockRemote>,
+                 uri: axum::http::Uri,
+                 headers: axum::http::HeaderMap| async move {
+                    state.signed_contact_count.fetch_add(1, Ordering::SeqCst);
+                    let mut request = format!("{uri}\n");
+                    for (name, value) in &headers {
+                        request
+                            .push_str(&format!("{name}: {}\n", value.to_str().unwrap_or_default()));
+                    }
+                    state.thread_requests.lock().unwrap().push(request);
+                    Json(json!({ "rows": [] }))
+                },
+            ),
         )
         .route(
             "/project/status",
@@ -703,6 +719,77 @@ async fn remote_doctor_and_status_reject_stale_configured_vault_without_signed_c
     assert_eq!(status["remote"]["pinned_identity_matches"], false);
     assert_eq!(status["auth"]["signed_probe"], "skipped_identity_mismatch");
     assert_eq!(contacts.signed_contact_count.load(Ordering::SeqCst), 0);
+}
+
+/// A browser seat's thread reader belongs to the one call its seat made on
+/// this node: a remote thread listing made under it reaches the remote as the
+/// caller's key, exactly as the same call made without it, and carries
+/// nothing of the seat.
+#[tokio::test]
+async fn a_remote_thread_listing_carries_no_seat_reader() {
+    let (_local_tmp, _local_state_owner, local_state) = test_state::build_test_state();
+    let remote_state = remote_identity();
+    let public_key = public_key_response(&remote_state);
+    let (url, contacts) = start_mock_remote(public_key.clone()).await.unwrap();
+    let remote = remote_config("prod", &url, &public_key);
+    install_remote(&local_state, &remote);
+    store_operator_delegation(&local_state, &remote);
+    let plain = operator_context(&local_state);
+    let seat_project: ryeos_state::project_identity::ProjectIdentity =
+        format!("pid:v1:{}/seat-only-project", "5".repeat(64))
+            .parse()
+            .unwrap();
+    let seated =
+        plain
+            .clone()
+            .with_seat_reader(ryeos_app::seat_authority::ThreadReader::for_sealed_seat(
+                &plain.fingerprint,
+                true,
+                &ryeos_state::project_identity::LogicalProject::Stated(seat_project),
+                false,
+            ));
+    let local_state = Arc::new(local_state);
+
+    for ctx in [plain, seated] {
+        ryeos_api::handlers::remote_threads::handle(
+            ryeos_api::handlers::remote_threads::Request {
+                remote: "prod".to_string(),
+                limit: 5,
+            },
+            ctx,
+            local_state.clone(),
+        )
+        .await
+        .expect("remote thread listing");
+    }
+
+    let requests = contacts.thread_requests.lock().unwrap().clone();
+    assert_eq!(requests.len(), 2, "both listings reached the remote");
+    let identity = |request: &str| {
+        request
+            .lines()
+            .filter(|line| line.starts_with('/') || line.starts_with("x-ryeos-key-id:"))
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        identity(&requests[0]),
+        identity(&requests[1]),
+        "the seated call reaches the remote as the same key and request"
+    );
+    let header_names = |request: &str| {
+        request
+            .lines()
+            .skip(1)
+            .filter_map(|line| line.split_once(':').map(|(name, _)| name.to_owned()))
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    assert_eq!(header_names(&requests[0]), header_names(&requests[1]));
+    assert!(
+        !requests[1].contains("seat-only-project") && !requests[1].contains("seat_project"),
+        "nothing of the seat crosses: {}",
+        requests[1]
+    );
 }
 
 /// The signed identity of a mock remote node. These tests talk to a mock

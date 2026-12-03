@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-27T17:45:33Z:aecb63e96eee202a21c5395977b61842fb783cb72dd6ab1db7b662a07f355dfb:C29ErC0qDPhvvNmJi+OOC3WNGKRQq+BiidVngiQ4dKfsJfwsWEj59QBcaB+QXjJCXRhjqkL1OnZzhmtHNmqCDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:12Z:8f0df54f98dd167e8919efd8695de0fc2b2a5d38c54d865021d524d153f1938d:VseIwKBva9hqqf2UW/pkEALXqVnc6J+z1gVSDEcA0nLcVMl5JrjTKDQjZ+Z+PVuh0CQ1UdO9E9l1pagWu7IsAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: remote.import-admitted-head
+class: operator_only
+issues_authority: false
 required_caps: ["ryeos.execute.service.remote/import-admitted-head"]
 schema:
   remote: string?

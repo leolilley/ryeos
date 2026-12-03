@@ -5,7 +5,15 @@ description: >-
   retained next CI run whose commit has no bundle-source difference from the
   branch head is restored (newer next commits the branch differs from are
   skipped); when none qualifies the bundles are refreshed from the branch
-  instead (about 45 minutes). The job summary says which was used.
+  instead. With bin-cache 'true' that refresh first reuses payload binaries
+  from next's verified entries (bundle-bin-cache.py restore --source next;
+  each entry checked against the recorded inputs and hashes, every bundle
+  signed fresh) and builds only what missed; this action never records or
+  uploads entries. Only the callers bundle-bin-cache-scope.yaml lists may set
+  bin-cache. The job summary says which was used. With a bundle-set other than
+  development (for a fixture node of another profile, e.g. release-authority or
+  bundle-source), next's bundle state and payload entries (both the development
+  set) do not apply: the bundles are refreshed from the branch with that set.
 inputs:
   bundles-changed:
     description: "'true' when the branch changes bundle sources or a crate a bundle bin is built from (the classifier's bundles_changed)."
@@ -13,26 +21,45 @@ inputs:
   github-token:
     description: Token that can read this repository's Actions runs and artifacts.
     required: true
-  bundle-set:
-    description: Bundle set a refresh populates (one of the sets scripts/pkg/bundle-sets.sh names).
+  bin-cache:
+    description: "'true' lets a branch refresh reuse next's verified payload binaries (only for callers the cache scope data lists)."
     required: false
-    default: development
+    default: "false"
+  bundle-set:
+    description: "Bundle set to populate (scripts/pkg/bundle-sets.sh names them). Only development restores from next; any other set is refreshed from the branch."
+    required: false
+    default: "development"
 runs:
   using: composite
   steps:
     - name: Restore next's bundle state
       id: restore
-      if: ${{ inputs.bundles-changed != 'true' }}
+      if: ${{ inputs.bundles-changed != 'true' && inputs.bundle-set == 'development' }}
       continue-on-error: true
       shell: bash
       env:
         GH_TOKEN: ${{ inputs.github-token }}
       run: '"$GITHUB_ACTION_PATH/restore-next-bundle-state.sh"'
 
+    - name: Reuse verified payload binaries from next
+      if: ${{ (inputs.bundles-changed == 'true' || steps.restore.outcome == 'failure') && inputs.bin-cache == 'true' && inputs.bundle-set == 'development' }}
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+      run: |
+        python3 -I -B .ryeos/tools/ryeos/development/runner-host/lib/bundle-bin-cache.py --root . restore \
+          --bundle-set development --profile test --plan "$RUNNER_TEMP/bundle-bin-plan" --source next
+
     - name: Refresh the bundles from this branch
-      if: ${{ inputs.bundles-changed == 'true' || steps.restore.outcome == 'failure' }}
+      if: ${{ inputs.bundles-changed == 'true' || steps.restore.outcome == 'failure' || inputs.bundle-set != 'development' }}
       shell: bash
       env:
         GATE_BUNDLE_TARGET_DIR: ${{ runner.temp }}/ryeos-bundle-target
         BUNDLE_SET: ${{ inputs.bundle-set }}
-      run: ./scripts/gate.sh --refresh-bundles --no-tests --bundle-set "$BUNDLE_SET"
+      run: |
+        # The selection from the reuse step when it ran; otherwise a full refresh.
+        selection=""
+        if [[ -f "$RUNNER_TEMP/bundle-bin-plan/selection" ]]; then
+          selection="$(cat "$RUNNER_TEMP/bundle-bin-plan/selection")"
+        fi
+        GATE_BUNDLE_SELECTION="$selection" ./scripts/gate.sh --bundle-set "$BUNDLE_SET" --refresh-bundles --no-tests

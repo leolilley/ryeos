@@ -23,6 +23,7 @@ mod cache_marks;
 mod effective;
 mod empty_replies;
 mod image_input;
+mod launch_ceilings;
 mod malformed_replies;
 mod request_rejections;
 
@@ -31,14 +32,22 @@ pub use effective::{
     ContinuationConfig, ContinuationEnabled, DELEGATE_DEFAULT_WAIT_SECONDS, DELEGATE_MAX_REF_BYTES,
     DELEGATE_MAX_REFS, DELEGATE_MAX_WAIT_SECONDS, DIRECTIVE_EFFECTIVE_HEADER_KEYS, DeadlineSpec,
     DelegateSpec, DirectiveEffectClass, DirectiveHeader, LimitsSpec, OutputSpec,
-    PLAN_MAX_STEP_BYTES_CEILING, PLAN_MAX_STEPS_CEILING, PlanSpec, ProviderContact, ReturnNudge,
+    PLAN_MAX_STEP_BYTES_CEILING, PLAN_MAX_STEPS_CEILING, PlanSpec, ProviderContact,
+    RequiredToolCall, ReturnNudge, TOOL_CHOICE_NAME_MAX_BYTES, ToolChoice, ToolRequirement,
     UnknownOutcomeClass, UnknownOutcomeRetryPolicy, parse_effective_header,
-    resolve_external_effect_authority, unknown_outcome_retry_ceiling,
+    resolve_external_effect_authority, unknown_outcome_retry_ceiling, validate_tool_choice_support,
 };
 pub use empty_replies::EmptyRepliesPolicy;
 pub use image_input::{
     ImageAcceptConfig, ImageCostConfig, ImageInputConfig, ToolResultImagePlacement,
     UnsupportedImagePolicy, render_note,
+};
+pub use launch_ceilings::{
+    CAPABILITY_RISK_FLOOR_INPUT, CAPABILITY_RISK_FLOOR_KEY, CAPABILITY_RISK_INPUT,
+    CAPABILITY_RISK_KEY, CONTINUATION_CEILING_FIELDS, CONTINUATION_CEILING_INPUT,
+    CONTINUATION_INPUT, CeilingField, EFFECTIVE_CONTINUATION_KEY, EFFECTIVE_EXECUTION_KEY,
+    EXECUTION_CEILING_FIELDS, EXECUTION_CEILING_INPUT, FieldWidth, ZeroMeans, clamp_field,
+    effective_continuation, effective_execution,
 };
 pub use malformed_replies::MalformedRepliesPolicy;
 pub use request_rejections::{
@@ -419,6 +428,11 @@ pub struct SchemasConfig {
     pub messages: Option<MessageSchemas>,
     #[serde(default)]
     pub tools: Option<ToolSchemaConfig>,
+    /// How a required tool call is written into this protocol's request body.
+    /// Absent means the protocol cannot express one, and a directive that
+    /// requires a call is refused at admission.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_choice: Option<ToolChoiceSchemaConfig>,
     #[serde(default)]
     pub streaming: Option<StreamingConfig>,
     #[serde(default)]
@@ -766,6 +780,87 @@ pub struct ToolSchemaConfig {
     pub template: Value,
     #[serde(default)]
     pub list_wrap: Option<String>,
+}
+
+/// Request-body fragments that require the model to call a tool. Each is
+/// deep-merged into the rendered body of a forced turn. `any` requires some
+/// call; `named` requires the call of one tool and carries the whole-string
+/// placeholder `"{name}"` where the tool's name goes. A form left out is one
+/// the protocol cannot express.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ToolChoiceSchemaConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub any: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub named: Option<Value>,
+}
+
+/// The placeholder a `named` tool-choice fragment carries for the tool name.
+pub const TOOL_CHOICE_NAME_PLACEHOLDER: &str = "{name}";
+
+impl ToolChoiceSchemaConfig {
+    pub fn validate(&self, context: &str) -> Result<()> {
+        if self.any.is_none() && self.named.is_none() {
+            bail!(
+                "provider config{context}: schemas.tool_choice declares neither `any` nor `named`"
+            );
+        }
+        for (form, fragment) in [("any", &self.any), ("named", &self.named)] {
+            if let Some(fragment) = fragment
+                && fragment.as_object().is_none_or(|map| map.is_empty())
+            {
+                bail!(
+                    "provider config{context}: schemas.tool_choice.{form} must be a non-empty mapping merged into the request body"
+                );
+            }
+        }
+        if let Some(named) = &self.named
+            && !value_has_whole_string(named, TOOL_CHOICE_NAME_PLACEHOLDER)
+        {
+            bail!(
+                "provider config{context}: schemas.tool_choice.named must carry the placeholder \"{TOOL_CHOICE_NAME_PLACEHOLDER}\" where the tool name goes"
+            );
+        }
+        Ok(())
+    }
+
+    /// The fragment for one form, or `None` when the protocol cannot express it.
+    pub fn fragment(&self, form: ToolChoiceForm) -> Option<&Value> {
+        match form {
+            ToolChoiceForm::Any => self.any.as_ref(),
+            ToolChoiceForm::Named => self.named.as_ref(),
+        }
+    }
+}
+
+/// The two forms of a required tool call a protocol may express.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolChoiceForm {
+    Any,
+    Named,
+}
+
+impl ToolChoiceForm {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Any => "any",
+            Self::Named => "named",
+        }
+    }
+}
+
+fn value_has_whole_string(value: &Value, needle: &str) -> bool {
+    match value {
+        Value::String(text) => text.trim() == needle,
+        Value::Array(items) => items
+            .iter()
+            .any(|item| value_has_whole_string(item, needle)),
+        Value::Object(map) => map
+            .values()
+            .any(|item| value_has_whole_string(item, needle)),
+        _ => false,
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1673,6 +1768,13 @@ impl ProviderConfig {
             let profile_context = format!("{context} profile {}", profile.name);
             resolved.validate_cache_marks_route(&profile_context)?;
             resolved.validate_cache_included_in_input_tariff(&profile_context)?;
+            if let Some(tool_choice) = resolved
+                .schemas
+                .as_ref()
+                .and_then(|schemas| schemas.tool_choice.as_ref())
+            {
+                tool_choice.validate(&profile_context)?;
+            }
             if let Some(image_input) = &profile.image_input {
                 image_input.validate(&format!("{context} profile {}", profile.name))?;
             }
@@ -1959,6 +2061,14 @@ impl ProviderConfig {
                     "provider config{context}: accounting.require_usage needs a declared metadata usage schema or a streaming mode with a usage source"
                 );
             }
+        }
+
+        if let Some(tool_choice) = self
+            .schemas
+            .as_ref()
+            .and_then(|schemas| schemas.tool_choice.as_ref())
+        {
+            tool_choice.validate(context)?;
         }
 
         if let Some(output_limit) = self
@@ -2422,10 +2532,10 @@ pub struct DirectiveLaunchPreparationInput<'a> {
     pub model_composed: &'a Value,
     pub model_routing: Option<&'a VerifiedConfigItem>,
     pub provider_catalog: &'a BTreeMap<String, VerifiedConfigItem>,
-    /// Verified `ryeos-runtime/execution` config item, when present. The
-    /// derived worst-case spend bound freezes its provider-native output
-    /// ceiling; absence uses the shared runtime default.
-    pub execution: Option<&'a VerifiedConfigItem>,
+    /// The effective `ryeos-runtime/execution` value the launch seals, when
+    /// present. The derived worst-case spend bound freezes its provider-native
+    /// output ceiling; absence uses the shared runtime default.
+    pub execution: Option<&'a Value>,
 }
 
 #[derive(Debug, Clone)]
@@ -2654,17 +2764,17 @@ pub fn prepare_directive_launch(
     })
 }
 
-/// Extract the provider-native output ceiling from the verified execution
-/// config item, applying the shared default when the item or field is
-/// absent. A present field with a non-integer shape is a configuration
-/// error, never a silent default.
+/// Extract the provider-native output ceiling from the effective execution
+/// value, applying the shared default when the value or field is absent. A
+/// present field with a non-integer shape is a configuration error, never a
+/// silent default.
 fn resolve_output_ceiling(
-    execution: Option<&VerifiedConfigItem>,
+    execution: Option<&Value>,
 ) -> std::result::Result<u64, DirectivePreparationError> {
-    let Some(item) = execution else {
+    let Some(value) = execution else {
         return Ok(DEFAULT_MAX_PROVIDER_OUTPUT_TOKENS_PER_TURN);
     };
-    let Some(object) = item.value.as_object() else {
+    let Some(object) = value.as_object() else {
         return Err(DirectivePreparationError::configuration(
             "execution_config_invalid",
             "the execution config input must be a mapping",
@@ -2681,17 +2791,17 @@ fn resolve_output_ceiling(
     }
 }
 
-/// Extract the unknown-outcome retry policy from the verified execution
-/// config item. An absent item or block means such outcomes are never retried;
-/// a present block that does not decode strictly or validate is a
-/// configuration error.
+/// Extract the unknown-outcome retry policy from the effective execution
+/// value. An absent value or block means such outcomes are never retried; a
+/// present block that does not decode strictly or validate is a configuration
+/// error.
 pub fn resolve_unknown_outcome_policy(
-    execution: Option<&VerifiedConfigItem>,
+    execution: Option<&Value>,
 ) -> std::result::Result<Option<UnknownOutcomeRetryPolicy>, DirectivePreparationError> {
-    let Some(item) = execution else {
+    let Some(value) = execution else {
         return Ok(None);
     };
-    let Some(object) = item.value.as_object() else {
+    let Some(object) = value.as_object() else {
         return Err(DirectivePreparationError::configuration(
             "execution_config_invalid",
             "the execution config input must be a mapping",
@@ -3570,6 +3680,41 @@ mod shipped_provider_config_tests {
                 .validate(&format!(" for shipped model {model}"))
                 .unwrap_or_else(|error| panic!("invalid shipped DeepSeek config: {error:#}"));
         }
+    }
+
+    #[test]
+    fn a_profile_tool_choice_form_is_validated_at_load() {
+        let mut value: serde_json::Value = serde_yaml::from_str(include_str!(
+            "../../../../bundles/directive/.ryeos/config/ryeos-runtime/model-providers/zen.yaml"
+        ))
+        .expect("shipped Zen provider YAML");
+        let provider: ProviderConfig =
+            serde_json::from_value(value.clone()).expect("shipped Zen provider config");
+        provider
+            .validate("")
+            .expect("the shipped profiles' forms load");
+
+        let profile = value["profiles"]
+            .as_array_mut()
+            .and_then(|profiles| profiles.iter_mut().find(|p| p["name"] == "anthropic"))
+            .expect("the shipped anthropic profile");
+        profile["schemas"]["tool_choice"]["named"] =
+            serde_json::json!({"tool_choice": {"type": "tool", "name": "lookup"}});
+        let provider: ProviderConfig = serde_json::from_value(value.clone()).unwrap();
+        let error = provider.validate("").unwrap_err().to_string();
+        assert!(error.contains("profile anthropic"), "{error}");
+        assert!(error.contains("schemas.tool_choice.named"), "{error}");
+
+        let profile = value["profiles"]
+            .as_array_mut()
+            .and_then(|profiles| profiles.iter_mut().find(|p| p["name"] == "anthropic"))
+            .unwrap();
+        profile["schemas"]["tool_choice"]["named"] = serde_json::json!("required");
+        let provider: ProviderConfig = serde_json::from_value(value).unwrap();
+        assert!(
+            provider.validate("").is_err(),
+            "a bare string is not a fragment"
+        );
     }
 
     #[test]

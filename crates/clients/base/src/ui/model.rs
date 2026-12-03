@@ -210,6 +210,10 @@ fn patch_thread_record(
     true
 }
 
+/// The schemas of the reads whose `rows` are thread lifecycle rows: the
+/// thread listing and a thread's execution tree. A closed set.
+const THREAD_ROW_SCHEMAS: [&str; 2] = ["ryeos.read.threads.list/v1", "ryeos.read.threads.tree/v1"];
+
 fn patch_thread_collection(
     response: &mut serde_json::Value,
     collection_path: &str,
@@ -217,6 +221,16 @@ fn patch_thread_collection(
     status: &str,
     updated_at: &str,
 ) -> bool {
+    // `rows` is every general read's collection: patch it only in an answer
+    // whose rows are thread rows.
+    if collection_path == "rows"
+        && !response
+            .get("schema")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|schema| THREAD_ROW_SCHEMAS.contains(&schema))
+    {
+        return false;
+    }
     let mut collection = response;
     for part in collection_path.split('.') {
         let Some(next) = collection.get_mut(part) else {
@@ -234,8 +248,11 @@ fn patch_thread_collection(
     changed
 }
 
+/// A collection that may hold thread lifecycle rows: the `rows` of a general
+/// read, which [`patch_thread_collection`] patches only in a thread listing or
+/// tree answer.
 fn is_thread_collection(path: Option<&str>) -> bool {
-    path.is_some_and(|path| path.rsplit('.').next() == Some("threads"))
+    path == Some("rows")
 }
 
 /// Layout-neutral key for a transient input buffer. The buffer belongs to
@@ -4145,7 +4162,7 @@ mod tests {
                 "view:ryeos/ryeos/status": {
                     "widget": "sections",
                     "sources": {
-                        "threads": { "ref": "service:ui/ryeos-ui/threads/list" },
+                        "threads": { "ref": "service:threads/list" },
                         "bundles": { "ref": "service:ui/ryeos-ui/items/list" }
                     },
                     "sections": [
@@ -4213,7 +4230,7 @@ mod tests {
             "views": {
                 "view:ryeos/threads/list": {
                     "widget": "rows",
-                    "sources": { "default": { "ref": "service:ui/ryeos-ui/threads/list", "params": { "limit": 5 }, "collection": "threads" } },
+                    "sources": { "default": { "ref": "service:threads/list", "params": { "limit": 5 }, "collection": "rows" } },
                     "projections": { "primary": "item_ref" }
                 }
             }
@@ -4247,6 +4264,56 @@ mod tests {
     }
 
     #[test]
+    fn a_status_hint_patches_rows_only_in_the_thread_listing_answer() {
+        let row =
+            || serde_json::json!({"thread_id": "T-1", "status": "running", "updated_at": "1"});
+        let mut listing =
+            serde_json::json!({"schema": "ryeos.read.threads.list/v1", "rows": [row()]});
+        assert!(is_thread_collection(Some("rows")));
+        assert!(patch_thread_collection(
+            &mut listing,
+            "rows",
+            "T-1",
+            "completed",
+            "2"
+        ));
+        assert_eq!(listing["rows"][0]["status"], "completed");
+
+        let mut other =
+            serde_json::json!({"schema": "ryeos.read.records.list/v1", "rows": [row()]});
+        assert!(!patch_thread_collection(
+            &mut other,
+            "rows",
+            "T-1",
+            "completed",
+            "2"
+        ));
+        assert_eq!(other["rows"][0]["status"], "running");
+
+        let mut tree_read =
+            serde_json::json!({"schema": "ryeos.read.threads.tree/v1", "rows": [row()]});
+        assert!(patch_thread_collection(
+            &mut tree_read,
+            "rows",
+            "T-1",
+            "completed",
+            "2"
+        ));
+        assert_eq!(tree_read["rows"][0]["status"], "completed");
+
+        let mut unnamed = serde_json::json!({"rows": [row()]});
+        assert!(!patch_thread_collection(
+            &mut unnamed,
+            "rows",
+            "T-1",
+            "completed",
+            "2"
+        ));
+
+        assert!(!is_thread_collection(Some("threads")));
+    }
+
+    #[test]
     fn hint_refetch_matches_string_and_list_forms() {
         let session = test_session(serde_json::json!({
             "name": "t",
@@ -4254,7 +4321,7 @@ mod tests {
             "views": {
                 "view:ryeos/threads/list": {
                     "widget": "rows",
-                    "sources": { "default": { "ref": "service:ui/ryeos-ui/threads/list", "collection": "threads" } },
+                    "sources": { "default": { "ref": "service:threads/list", "collection": "rows" } },
                     "projections": { "primary": "thread_id" },
                     "refresh": { "on_hint": ["thread", "activity"] }
                 },
