@@ -6085,7 +6085,8 @@ mod tests {
 
         let error = run_init(&opts).expect_err("ordinary init must not reinterpret schema 1");
         assert!(
-            format!("{error:#}").contains("unknown field `additional_patterns`"),
+            format!("{error:#}").contains("holds a `ingest_ignore` section at schema 1")
+                && format!("{error:#}").contains("ryeos node reset policy-generation"),
             "got: {error:#}"
         );
 
