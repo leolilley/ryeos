@@ -658,11 +658,11 @@ fn render(
         format!(
             "  {}                                      {}",
             theme::style("RYEOS HELP", Tone::Neutral, capabilities.color),
-            theme::style(&node_status, Tone::Secondary, capabilities.color)
+            theme::style(&node_status, Tone::Muted, capabilities.color)
         ),
         format!(
             "  {}",
-            theme::style(&verification_status, Tone::Secondary, capabilities.color)
+            theme::style(&verification_status, Tone::Muted, capabilities.color)
         ),
         String::new(),
     ];
@@ -697,7 +697,7 @@ fn render(
                     lines.push(if selected {
                         theme::style(
                             &format!("{prefix}{description}"),
-                            Tone::Active,
+                            Tone::Accent,
                             capabilities.color,
                         )
                     } else {

@@ -369,7 +369,7 @@ fn production_banner(
     report: &ProductionComposeReport,
 ) -> crate::tty::StatusBanner {
     let mut banner = crate::tty::StatusBanner::new(
-        crate::tty::Tone::Success,
+        crate::tty::Tone::Good,
         format!("SNAPSHOT PRODUCTION BINDING COMPOSED: {}", report.id),
     );
     for (key, value) in [
@@ -403,7 +403,7 @@ fn qualification_banner(
     report: &QualificationComposeReport,
 ) -> crate::tty::StatusBanner {
     let mut banner = crate::tty::StatusBanner::new(
-        crate::tty::Tone::Success,
+        crate::tty::Tone::Good,
         format!("SNAPSHOT QUALIFICATION BINDING COMPOSED: {}", report.id),
     );
     for (key, value) in [

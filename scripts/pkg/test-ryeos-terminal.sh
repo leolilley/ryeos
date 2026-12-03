@@ -139,7 +139,7 @@ if grep -q 'resuming' "$tmp/sequential"; then
     printf 'sequential phases were incorrectly treated as nested\n' >&2
     exit 1
 fi
-grep -q $'\033\[1;38;2;142;192;124m' "$tmp/sequential"
+grep -q $'\033\[1;32m' "$tmp/sequential"
 
 status=0
 TERM=xterm RYEOS_TTY=always bash -c \

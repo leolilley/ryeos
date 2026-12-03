@@ -271,10 +271,10 @@ pub(crate) fn resolve_selected_command_help(
 /// Immediate shell-native reference used by `ryeos --help` and `ryeos -h`.
 /// It deliberately avoids loading installed node state.
 pub fn print_quick_help(console: &crate::tty::Console) -> std::io::Result<()> {
-    let mut document = crate::tty::Document::titled("CLI FOR RYEOS");
+    let mut document = crate::tty::Document::titled("RYEOS HELP");
     document.sections.push(
         crate::tty::Section::named("usage")
-            .row("ryeos <command> [args...]", "Run a RyeOS command")
+            .row("ryeos <command> [args...]", "Run a ryeos command")
             .row("ryeos help", "Browse and search verified commands")
             .row("ryeos commands", "Print the exhaustive command reference"),
     );
@@ -327,7 +327,7 @@ fn build_top_level_help(
     help: &crate::help_source::HelpCommands,
     node: Option<SelectedNode<'_>>,
 ) -> (crate::tty::Document, Option<crate::tty::Diagnostic>) {
-    let mut document = crate::tty::Document::titled("CLI FOR RYEOS");
+    let mut document = crate::tty::Document::titled("RYEOS HELP");
     let mut usage = crate::tty::Section::named("usage");
     usage.rows.push(crate::tty::Row::text(
         "ryeos [-p PROJECT] [--debug] <command...> [args...]",
@@ -1109,7 +1109,7 @@ fn build_lifecycle_command_help(command_tokens: &[String]) -> crate::tty::Docume
         ),
         "sign" => (
             "ryeos sign",
-            "Sign RyeOS items by canonical ref, glob, or .ryeos path",
+            "Sign ryeos items by canonical ref, glob, or .ryeos path",
             "ryeos sign <item_ref_or_glob_or_path> [...more] [OPTIONS]",
         ),
         "external-content product publish" => (
@@ -1163,7 +1163,7 @@ fn build_lifecycle_command_help(command_tokens: &[String]) -> crate::tty::Docume
             let mut document =
                 crate::tty::Document::titled(format!("no local help available for '{command}'"));
             document.hints.push(crate::tty::Hint::new(
-                "Run `ryeos init` if RyeOS has not been initialized.",
+                "Run `ryeos init` if ryeos has not been initialized.",
             ));
             return document;
         }
@@ -1535,7 +1535,7 @@ mod tests {
             command: ryeos_runtime::CommandDef {
                 name: "web".into(),
                 tokens: vec!["web".into()],
-                description: "Open RyeOS UI".into(),
+                description: "Open ryeos UI".into(),
                 aliases: vec![],
                 help: None,
                 arguments: vec![],
@@ -1558,7 +1558,7 @@ mod tests {
                 provenance: ryeos_runtime::CommandProvenance::default(),
             },
             tokens: vec!["web".into()],
-            description: "Open RyeOS UI".into(),
+            description: "Open ryeos UI".into(),
         };
 
         assert_eq!(
