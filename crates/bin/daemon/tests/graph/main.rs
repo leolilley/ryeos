@@ -1,0 +1,13 @@
+//! ryeosd integration tests: graph execution and the goal judge.
+//!
+//! One test binary for these former test files, each kept as a module so its
+//! tests are named `<module>::<test>`. A new test file here must be declared
+//! below; `classify-merge-gate.py --check-e2e-coverage` refuses one that is not.
+
+mod goal_judge_e2e;
+mod graph_action_completes_with_permitted_cap_e2e;
+mod graph_fail_node_e2e;
+mod graph_follow_e2e;
+mod graph_native_resume_after_restart_e2e;
+mod graph_segment_continuation_e2e;
+mod graph_spawn_smoke;
