@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T23:40:12Z:6c8e562dc4024e52469bb26d780c4e7567fadc2f7f1eb235a650cbf7192ea746:+cT1tGpnZww140TD3OU0WXxkAKR49f08/Nf3425IMiv81zuMBMdpb6tQQId8Jp5/haUtjxFSfS8idNoaNyXlBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-02T11:27:30Z:e9ee445d8861519982368487b3541959ec0aff6dfab920b08053ae91cca03b3e:tT9ZfX/BRUKE2uitpbBIqklnnj94sJ2ngJazzZLpDIO14sOJ0eYNDrF+Trs1mnCLoTZ/49wRVEcQTeikjZ+6Cw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: worker-executions
 name: approvals
 kind: service
@@ -15,6 +15,8 @@ disclosure:
     - "/approvals/*/approval_id"
     - "/approvals/*/worker_boot_epoch"
     - "/approvals/*/request_digest"
+    - "/approvals/*/option_set_digest"
+    - "/approvals/*/replies"
     - "/approvals/*/operation_class"
     - "/approvals/*/requested_authority/accept_allowed"
     - "/approvals/*/state"
