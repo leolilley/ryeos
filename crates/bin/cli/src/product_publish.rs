@@ -159,7 +159,7 @@ pub(crate) async fn run(
         crate::tty::write_json(&result)?;
         return Ok(());
     }
-    let mut banner = crate::tty::StatusBanner::new(crate::tty::Tone::Success, "PRODUCT PUBLISHED");
+    let mut banner = crate::tty::StatusBanner::new(crate::tty::Tone::Good, "PRODUCT PUBLISHED");
     for key in [
         "product_name",
         "thread_id",

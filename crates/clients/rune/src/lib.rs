@@ -7,6 +7,7 @@
 //! the runtime's inbox and wake Rune, whose `poll` folds them in order.
 
 mod boot;
+// The runtime's deterministic platform, for tests that drive a running client.
 mod field;
 mod icons;
 mod launcher;
@@ -17,6 +18,9 @@ mod pictures;
 mod probe;
 mod recovery;
 mod shell;
+#[cfg(test)]
+#[path = "../../runtime/tests/common/sim.rs"]
+mod sim;
 mod theme;
 mod views;
 
