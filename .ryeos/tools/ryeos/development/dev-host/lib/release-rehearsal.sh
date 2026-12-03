@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-03T09:33:26Z:87fd2d98ed1a8d0ab87f6c2a46e5815799a95d3541993f0ce22211251dfa122d:fRJzgCtmNXuZVVszFw6XsYE23PIiFQg7Fu+yDDhH7P4rewScjruCQhGE6PfM5HiskP/WEJws2oalJ9RimaHzBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T09:35:16Z:4d5767311462a526e7aa571d8154944e47a7b66878dafcc0514edd3eef90e026:agKQS+9k6epzjtbU9L3k/e4X+yIXtdQJ37N9jxGTKjIGUGrf3ZW+TsGsU4F6K7RpN9RNEu4PebK/RkMemnxsDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -413,10 +413,13 @@ PY
 }
 
 do_down() {
+    # Only the tracks this run brought up, most recent first; a track name that
+    # is not one of this run's three is refused, never taken down.
     local t rc
-    for t in "$con" "$src" "$rel"; do
-        grep -qxF -- "$t" "$work/state/tracks-up" 2>/dev/null \
-            || die "refused: $t was not brought up by this run (no entry in $work/state/tracks-up)"
+    [[ -s $work/state/tracks-up ]] || die "no track was brought up by this run (no $work/state/tracks-up)"
+    for t in $(tac "$work/state/tracks-up" | awk '!seen[$0]++'); do
+        [[ $t == "$con" || $t == "$src" || $t == "$rel" ]] \
+            || die "refused: $t in $work/state/tracks-up is not one of this run's tracks"
         rc=0; "$here/rm-node-down.sh" "$t" --own-history-only --node-root "$node_root" --node-table "$node_table" ${scopes:+--scopes "$scopes"} || rc=$?
         logline down "rm-node-down.sh $t" "$rc" "track=$t"
         [[ $rc -eq 0 ]] || { echo "release-rehearsal: rm-node-down failed for $t" >&2; exit 1; }
