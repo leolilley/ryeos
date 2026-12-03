@@ -147,6 +147,20 @@ async function waitForIdleGpu(label) {
   return null;
 }
 
+// Every animation frame the page asks for is counted, so an idle page that
+// keeps drawing is named by a number.
+await page.addInitScript(() => {
+  window.__frames = 0;
+  const raf = window.requestAnimationFrame.bind(window);
+  window.requestAnimationFrame = (callback) => raf((time) => {
+    window.__frames += 1;
+    return callback(time);
+  });
+});
+const IDLE_FRAME_WINDOW_MS = 30000;
+// A minute boundary or a seat renewal may each draw once in the window.
+const IDLE_FRAME_LIMIT = 4;
+
 await page.goto(url);
 await settle(async () => api.some((line) => line.startsWith('200 POST /ui/api/session/seat/open')), 'seat open');
 await settle(async () => new URL(page.url()).searchParams.has('presentation_id'), 'resume address');
@@ -163,6 +177,13 @@ await settle(async () => art.ground.length > 0, 'a /ui/art picture fetch');
   if (drain && (drain.seconds > BOOT_DRAIN_SECONDS || drain.total > BOOT_DRAIN_CPU_SECONDS)) {
     failures.push(`drawing the first load cost ${drain.seconds.toFixed(0)} s of waiting and ${drain.total.toFixed(0)} CPU-s; the limits are ${BOOT_DRAIN_SECONDS} s and ${BOOT_DRAIN_CPU_SECONDS} CPU-s`);
   }
+}
+{
+  const before = await page.evaluate(() => window.__frames);
+  await page.waitForTimeout(IDLE_FRAME_WINDOW_MS);
+  const idle = (await page.evaluate(() => window.__frames)) - before;
+  console.log(`idle page: ${idle} animation frames in ${IDLE_FRAME_WINDOW_MS / 1000} s`);
+  if (idle > IDLE_FRAME_LIMIT) failures.push(`the idle page drew ${idle} frames in ${IDLE_FRAME_WINDOW_MS / 1000} s; the limit is ${IDLE_FRAME_LIMIT}`);
 }
 await page.screenshot({ path: join(shots, 'shell.png'), timeout: 90000 });
 
