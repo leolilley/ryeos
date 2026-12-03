@@ -3699,6 +3699,11 @@ fn read_admitted_direct_secrets(
         &state.secret_sources(),
         ryeos_app::vault::SecretRecipient {
             principal: &params.acting_principal,
+            lineage: if params.parent_thread_id.is_none() {
+                ryeos_app::vault::RecipientLineage::RootExecution
+            } else {
+                ryeos_app::vault::RecipientLineage::Child
+            },
         },
         &names,
         params.provenance.project_authority(),
@@ -11526,7 +11531,8 @@ async fn run_existing_recovered_thread(
                     )
                 }
                 error @ (ryeos_app::vault::VaultReadError::AuthorityViolation(_)
-                | ryeos_app::vault::VaultReadError::NameRefused(_)) => {
+                | ryeos_app::vault::VaultReadError::NameRefused(_)
+                | ryeos_app::vault::VaultReadError::PrincipalVaultUnavailable { .. }) => {
                     guard.fail_thread("vault_read_failed");
                     ResumeError::VaultRead(guard.fail_before_spawn(error.into()))
                 }

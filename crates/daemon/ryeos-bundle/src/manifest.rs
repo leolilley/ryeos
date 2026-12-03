@@ -477,6 +477,8 @@ pub struct VerifiedBundleManifest {
     pub manifest: BundleManifest,
     pub body_digest: String,
     pub signer_fingerprint: String,
+    /// SHA-256 of the whole signed manifest file, signature line included.
+    pub raw_digest: String,
 }
 
 /// Verify one historically admitted signed Bundle manifest from retained
@@ -529,6 +531,7 @@ pub fn verify_retained_manifest_bytes(
         manifest,
         body_digest: identity.body_digest,
         signer_fingerprint: identity.signer_fingerprint,
+        raw_digest: lillux::sha256_hex(signed_bytes),
     })
 }
 
@@ -655,6 +658,7 @@ pub fn load_verified_manifest(
         manifest,
         body_digest: lillux::sha256_hex(body.as_bytes()),
         signer_fingerprint: sig_header.signer_fingerprint,
+        raw_digest: lillux::sha256_hex(raw.as_bytes()),
     })
 }
 
@@ -746,7 +750,7 @@ pub fn compose_sync_include_for_roots(
     compose_sync_include(bundle_roots, trust_store, &kinds)
 }
 
-fn yaml_signature_envelope() -> SignatureEnvelope {
+pub(crate) fn yaml_signature_envelope() -> SignatureEnvelope {
     SignatureEnvelope {
         prefix: "#".into(),
         suffix: None,
