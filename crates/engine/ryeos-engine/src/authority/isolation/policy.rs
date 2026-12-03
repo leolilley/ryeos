@@ -390,6 +390,61 @@ pub fn floor_requires_outright(
         .any(|entry| matches!(entry.names(), [only] if only == name))
 }
 
+/// The floor entries a host class must require outright before a member's
+/// tool may run on it. Without quiescence and recovery a member's processes
+/// could outlive a stop or a restart; without limits and namespaces they are
+/// neither bounded nor kept apart.
+pub const MEMBER_TOOL_FLOOR: [&str; 6] = [
+    "accounting",
+    ISOLATION_NAMESPACES,
+    "limits:scope",
+    "quiescence:scope",
+    "recovery:scope",
+    "termination:scope",
+];
+
+/// Why a host class does not enforce what a member's tool needs, or `None`
+/// when it does. Judged only from the class's own signed policy: enforce
+/// mode with a backend, required process scopes, no trusted process-group
+/// lane, and every [`MEMBER_TOOL_FLOOR`] entry required outright.
+pub fn member_tool_enforcement_gap(
+    mode: IsolationMode,
+    has_backend: bool,
+    process_scopes: &IsolationProcessScopePolicy,
+    trusted_process_group_sessions: bool,
+    floor: &[lillux::process_control::CapabilityRequirement],
+) -> Option<String> {
+    if mode != IsolationMode::Enforce {
+        return Some("its isolation mode is not enforce".to_owned());
+    }
+    if !has_backend {
+        return Some("it names no isolation backend".to_owned());
+    }
+    if !matches!(process_scopes, IsolationProcessScopePolicy::Required { .. }) {
+        return Some("it does not require process scopes".to_owned());
+    }
+    if trusted_process_group_sessions {
+        return Some("it admits trusted process-group sessions".to_owned());
+    }
+    MEMBER_TOOL_FLOOR
+        .iter()
+        .find(|name| !floor_requires_outright(floor, name))
+        .map(|name| format!("its capability floor does not require `{name}` outright"))
+}
+
+impl IsolationHostClass {
+    /// [`member_tool_enforcement_gap`] of this declared class.
+    pub fn member_tool_enforcement_gap(&self) -> Option<String> {
+        member_tool_enforcement_gap(
+            self.mode,
+            self.backend.is_some(),
+            &self.process_scopes,
+            self.trusted_process_group_sessions,
+            &self.requires_capabilities,
+        )
+    }
+}
+
 /// Nested-sandbox permission as [`IsolationPolicy::nested_sandbox`] derives
 /// it, for callers holding the floor and proc ceiling apart from the policy.
 pub fn nested_sandbox_from(
