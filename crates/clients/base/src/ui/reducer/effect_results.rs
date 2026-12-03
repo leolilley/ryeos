@@ -2070,8 +2070,14 @@ mod tests {
 
     #[test]
     fn a_marker_naming_a_view_outside_the_binding_is_refused_on_the_root() {
-        for (role, refused) in [("onboarding_step", true), ("theme_preference", false)] {
+        // The role steers only when its Surface is the session's root.
+        for (role, is_root, refused) in [
+            ("onboarding_step", true, true),
+            ("onboarding_step", false, false),
+            ("theme_preference", true, false),
+        ] {
             let mut session = writable_session();
+            let surface_attachment = session.binding_attachments[0].binding_attachment_id.clone();
             let crate::presentation::UiCompositionDefinition::Surface { surface } =
                 &mut session.binding_attachments[0].presentation.definition
             else {
@@ -2082,8 +2088,11 @@ mod tests {
             }))
             .unwrap();
             let mut core = core(session);
-            let id = core
-                .initial_effects()
+            let effects = core.initial_effects();
+            if is_root {
+                core.root_attachment_id = surface_attachment;
+            }
+            let id = effects
                 .iter()
                 .find(|effect| {
                     matches!(
@@ -2113,7 +2122,7 @@ mod tests {
                     .iter()
                     .any(|notice| notice.message.starts_with("onboarding_step_unavailable")),
                 refused,
-                "{role}"
+                "{role} root={is_root}"
             );
         }
     }
