@@ -924,6 +924,7 @@ fn run_init_under_lock_on_storage(
         let profile = load_trusted_init_node_profile(&opts.source_dir, name, &bootstrap_trust)?;
         let profile = select_profile_host_class(name, &profile, opts.host_class.as_deref())?;
         require_profile_storage(name, &profile, &opts.app_root, observe_storage)?;
+        require_host_service_adapter(name, &profile, lillux::host_floor::init_system())?;
     }
 
     // ── 4. User key ──
@@ -2638,6 +2639,33 @@ fn enforced_admission_refusal(
 
 /// Refuse, before any key or identity exists, when `profile`'s capability
 /// floor requires durable app-root storage and `app_root` is not on it.
+/// A host class whose jobs need process scopes runs under a host service;
+/// where this host's init system has no adapter for one, refuse before
+/// anything is written. A class without scopes needs no host service.
+fn require_host_service_adapter(
+    name: &str,
+    profile: &ryeos_node_runtime::node_policy::generation::NodeInitProfile,
+    init: lillux::host_floor::InitSystem,
+) -> Result<()> {
+    let isolation: ryeos_engine::isolation::IsolationPolicy = profile.typed_policy(
+        &ryeos_node_runtime::node_policy::NodePolicyTable::new(),
+        Path::new("selected-node-profile"),
+    )?;
+    let needs_service = matches!(
+        isolation.process_scopes,
+        ryeos_engine::isolation::IsolationProcessScopePolicy::Required { .. }
+    );
+    if needs_service && !init.has_host_service_adapter() {
+        bail!(
+            "host_service_init_unsupported: node profile `{name}`'s selected host class needs a \
+             host service, and this host's init system ({}) has no adapter for one; only runit \
+             has. Choose a host class without process scopes, or run on a runit host",
+            init.name()
+        );
+    }
+    Ok(())
+}
+
 fn require_profile_storage(
     name: &str,
     profile: &ryeos_node_runtime::node_policy::generation::NodeInitProfile,
@@ -6074,6 +6102,36 @@ mod tests {
             fs::read(state.join(".ryeos/state/preserved-sentinel")).unwrap(),
             b"preserved"
         );
+    }
+
+    #[test]
+    fn a_host_class_needing_a_host_service_is_refused_without_an_adapter() {
+        use lillux::host_floor::InitSystem;
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join("state");
+        let user = tmp.path().join("home");
+        run_init(&make_opts(&state, &user)).expect("initial current generation");
+        let trust = TrustStore::load_node_registry(&state).unwrap();
+        let profile =
+            load_trusted_init_node_profile(&workspace_root().join("bundles"), "standard", &trust)
+                .unwrap();
+        for (class, init, admitted) in [
+            ("local", InitSystem::Runit, true),
+            ("local", InitSystem::Systemd, false),
+            ("local", InitSystem::None, false),
+            ("hosted", InitSystem::Systemd, true),
+            ("hosted", InitSystem::None, true),
+        ] {
+            let selected = select_profile_host_class("standard", &profile, Some(class)).unwrap();
+            let result = require_host_service_adapter("standard", &selected, init);
+            assert_eq!(result.is_ok(), admitted, "{class} on {}", init.name());
+            if let Err(error) = result {
+                assert!(
+                    format!("{error:#}").contains("host_service_init_unsupported"),
+                    "{error:#}"
+                );
+            }
+        }
     }
 
     #[test]

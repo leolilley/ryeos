@@ -108,6 +108,42 @@ pub fn check_kernel_floor(
     })
 }
 
+/// The init system that supervises host services here. Only runit has a
+/// host-service adapter today.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InitSystem {
+    Runit,
+    Systemd,
+    None,
+}
+
+impl InitSystem {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Runit => "runit",
+            Self::Systemd => "systemd",
+            Self::None => "none",
+        }
+    }
+
+    /// Whether a host class that needs a host service can have one here.
+    pub const fn has_host_service_adapter(self) -> bool {
+        matches!(self, Self::Runit)
+    }
+}
+
+/// Observe the init system from the directories each one keeps while it runs.
+pub fn init_system() -> InitSystem {
+    let present = |path: &str| std::path::Path::new(path).is_dir();
+    if present("/run/systemd/system") {
+        InitSystem::Systemd
+    } else if present("/etc/runit/sv") || present("/run/runit") {
+        InitSystem::Runit
+    } else {
+        InitSystem::None
+    }
+}
+
 /// What was observed of this host.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostFloorFacts {

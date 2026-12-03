@@ -6760,6 +6760,7 @@ fn host_floor_check(
         "kernel_floor": lillux::host_floor::KERNEL_FLOOR,
         "glibc_floor": lillux::host_floor::GLIBC_FLOOR.to_string(),
         "glibc": facts.glibc.map(|version| version.to_string()),
+        "init_system": lillux::host_floor::init_system().name(),
     });
     match lillux::host_floor::judge(facts) {
         Ok(()) => check("host_floor", OK, found),
