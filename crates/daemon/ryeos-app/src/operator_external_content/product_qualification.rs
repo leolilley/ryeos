@@ -5777,7 +5777,11 @@ pub fn measure_current_qualification_authority_with_project_context_resolver(
         qualification_policy: current_policy,
         qualification_verifier_effective_definition_digest: current_verifier
             .effective_definition_digest,
-        qualification_verifier_artifact_identity: current_verifier.artifact_identity,
+        // The identity the qualification attests, now proven current. It is
+        // what a publication policy records and what every later reader of
+        // this qualification compares exactly; the re-derivation differs from
+        // it by the launch's deadline-cut process timeout.
+        qualification_verifier_artifact_identity: proof.evidence.verifier.artifact_identity.clone(),
         required_qualification_claims: proof.evidence.result.claims.clone(),
     })
 }

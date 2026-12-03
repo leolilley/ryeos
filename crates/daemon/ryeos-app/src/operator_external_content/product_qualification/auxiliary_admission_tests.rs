@@ -1272,6 +1272,13 @@ fn a_verifier_launch_cut_at_a_deadline_passes_every_qualification_remeasure() ->
         measured.qualified_product_witness_hash,
         evidence.product_witness_hash
     );
+    // What calibration records for the publisher is the attested identity, so
+    // the publisher's exact comparison with the qualification holds.
+    assert_eq!(
+        measured.qualification_verifier_artifact_identity,
+        evidence.verifier.artifact_identity
+    );
+    evidence.validate_current_artifact(&measured.qualification_verifier_artifact_identity)?;
     // Any other plan change is still refused, naming the differing path.
     let mut changed = execution_plan.clone();
     let spec = changed["nodes"][0]["spec"]
