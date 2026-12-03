@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-17T22:59:57Z:08a308d2149b1e7b9da182e2afa93b42181f0e536979d1f552a2f4dea26d2f5b:O506EdwfAUnOFQ3O8FTr8MPj0IkTUIyAOPlctC0f+VPBTLQg3ivc1hGL6S0THQF6ffa1EOZndZn1sVRV/L7zBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T05:04:00Z:82eae99a3d42045f41724715b49aec84b2d2dba72730a38c64b50847d909fab9:6Rjo6AB2UX/7inuu/rraHfg7PYojaDEE+7Kfq/QI9qfm2GQGB1ak12GtSOmSqSo5RLY7XsS/Ol7OqPGgPahVBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 name: assistant-review
 title: Review
 version: "1.0.0"
@@ -57,6 +57,7 @@ affordances:
         chain_root_id: "{record.subject.chain_root_id}"
         approval_id: "{record.detail.approval_id}"
         request_digest: "{record.detail.request_digest}"
+        option_set_digest: "{record.detail.option_set_digest}"
         accept: true
       notice: Approval accepted
   - id: decline
@@ -75,6 +76,7 @@ affordances:
         chain_root_id: "{record.subject.chain_root_id}"
         approval_id: "{record.detail.approval_id}"
         request_digest: "{record.detail.request_digest}"
+        option_set_digest: "{record.detail.option_set_digest}"
         accept: false
       notice: Approval declined
   - id: acknowledge
