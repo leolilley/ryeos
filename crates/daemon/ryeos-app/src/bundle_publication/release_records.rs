@@ -47,6 +47,20 @@ pub const RELEASE_RECORD_UNREADABLE_CODE: &str = "bundle_release_record_unreadab
 /// unfinished release run to hold its outputs.
 pub const RELEASE_STEP_UNROOTED_CODE: &str = "bundle_release_step_unrooted";
 
+/// Stable code of the refusal of a second genesis release for a catalog that
+/// already holds an open or completed genesis or submission run.
+pub const GENESIS_EXISTS_CODE: &str = "bundle_release_genesis_exists";
+
+/// Operation name of the first release of a catalog.
+pub const BOOTSTRAP_RELEASE_OPERATION: &str = "bootstrap";
+
+/// Operation name of a release after the first.
+pub const SUBMIT_RELEASE_OPERATION: &str = "submit";
+
+/// Serializes the genesis check with the write of the run record it guards,
+/// so two concurrent genesis launches cannot both find the catalog empty.
+static GENESIS_GATE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// Upper bound of continuation hops followed from a run's root thread.
 const MAX_RUN_CONTINUATION_HOPS: usize = 4096;
 
@@ -103,6 +117,14 @@ impl CasOutput {
     }
 }
 
+/// The catalog a release run was launched for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReleaseCatalog {
+    pub catalog_remote: String,
+    pub catalog_namespace: String,
+}
+
 /// One stored record. A run record carries `root_thread_id` and no outputs;
 /// a step record carries no `root_thread_id`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -120,6 +142,12 @@ pub struct ReleaseOperationRecord {
     /// run, as the executor established it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub invoking_chain_root: Option<String>,
+    /// The catalog a release run was launched for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub catalog: Option<ReleaseCatalog>,
+    /// SHA-256 of the canonical JSON of the request that launched this run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_digest: Option<String>,
     /// CAS coordinates this step wrote.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub outputs: Vec<CasOutput>,
@@ -138,6 +166,8 @@ impl ReleaseOperationRecord {
             state: ReleaseRecordState::Submitted,
             root_thread_id: None,
             invoking_chain_root: None,
+            catalog: None,
+            request_digest: None,
             outputs: Vec::new(),
             result: None,
             error: None,
@@ -170,6 +200,9 @@ impl ReleaseOperationRecord {
             !self.is_run() || self.outputs.is_empty(),
             "a run record names no outputs of its own"
         );
+        if let Some(digest) = &self.request_digest {
+            validate_hash(digest)?;
+        }
         for output in &self.outputs {
             validate_hash(&output.hash)?;
         }
@@ -585,6 +618,50 @@ impl ReleaseRecordStore {
         Ok(record.operation_id)
     }
 
+    /// Record a release run launched for `catalog` by a request with
+    /// `request_digest`. A genesis run (`bootstrap`) is refused, before any
+    /// record is written, when the catalog already holds an open or completed
+    /// genesis or submission run (one that failed or was cancelled does not
+    /// count), or when any record cannot be read.
+    pub fn begin_catalog_run(
+        &self,
+        operation: &str,
+        catalog: ReleaseCatalog,
+        request_digest: String,
+        root_thread_id: &str,
+        invoking_chain_root: Option<&str>,
+    ) -> anyhow::Result<String> {
+        validate_thread_id(root_thread_id)?;
+        validate_hash(&request_digest)?;
+        let _gate = GENESIS_GATE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if operation == BOOTSTRAP_RELEASE_OPERATION {
+            // A record that cannot be read could be this catalog's genesis, so
+            // it refuses the launch rather than being skipped.
+            let records = self
+                .load_all()
+                .map_err(|refusal| {
+                    anyhow::Error::new(crate::handler_error::typed_refusal(
+                        RELEASE_RECORD_UNREADABLE_CODE,
+                        409,
+                        refusal.to_string(),
+                    ))
+                })?
+                .into_iter()
+                .map(|loaded| loaded.record)
+                .collect::<Vec<_>>();
+            require_no_genesis(&records, &catalog)?;
+        }
+        let mut record = ReleaseOperationRecord::new(uuid::Uuid::new_v4().to_string(), operation);
+        record.root_thread_id = Some(root_thread_id.to_owned());
+        record.invoking_chain_root = invoking_chain_root.map(str::to_owned);
+        record.catalog = Some(catalog);
+        record.request_digest = Some(request_digest);
+        self.write(&record)?;
+        Ok(record.operation_id)
+    }
+
     /// Close a run record. A record already terminal is left as it is.
     pub fn close_run(
         &self,
@@ -945,6 +1022,38 @@ impl ReleaseRecordStore {
         }
         Ok(inspection)
     }
+}
+
+/// Refuse a genesis release for `catalog` when `records` already hold a
+/// genesis or submission run for it that is open or completed.
+pub fn require_no_genesis(
+    records: &[ReleaseOperationRecord],
+    catalog: &ReleaseCatalog,
+) -> anyhow::Result<()> {
+    let exists = records.iter().any(|record| {
+        record.is_run()
+            && matches!(
+                record.operation.as_deref(),
+                Some(BOOTSTRAP_RELEASE_OPERATION | SUBMIT_RELEASE_OPERATION)
+            )
+            && record.catalog.as_ref() == Some(catalog)
+            && matches!(
+                record.state,
+                ReleaseRecordState::Submitted | ReleaseRecordState::Completed
+            )
+    });
+    if !exists {
+        return Ok(());
+    }
+    Err(anyhow::Error::new(crate::handler_error::typed_refusal(
+        GENESIS_EXISTS_CODE,
+        409,
+        format!(
+            "catalog `{}` in remote `{}` already holds an open or completed release run; \
+             the first release happens once per catalog, later releases go through submission",
+            catalog.catalog_namespace, catalog.catalog_remote
+        ),
+    )))
 }
 
 fn read_record_bytes(
@@ -1357,5 +1466,115 @@ mod tests {
             format!("{error:?}").contains(RELEASE_STEP_UNROOTED_CODE),
             "{error:?}"
         );
+    }
+
+    fn catalog(remote: &str, namespace: &str) -> ReleaseCatalog {
+        ReleaseCatalog {
+            catalog_remote: remote.to_owned(),
+            catalog_namespace: namespace.to_owned(),
+        }
+    }
+
+    fn begin(
+        store: &ReleaseRecordStore,
+        operation: &str,
+        catalog: ReleaseCatalog,
+        thread: &str,
+    ) -> anyhow::Result<String> {
+        store.begin_catalog_run(operation, catalog, hash('d'), thread, None)
+    }
+
+    fn assert_genesis_exists(result: anyhow::Result<String>) {
+        let error = result.unwrap_err();
+        let typed = error
+            .downcast_ref::<crate::handler_error::HandlerError>()
+            .expect("a typed refusal");
+        assert!(
+            format!("{typed:?}").contains(GENESIS_EXISTS_CODE),
+            "{typed:?}"
+        );
+    }
+
+    #[test]
+    fn a_second_genesis_is_refused_while_the_first_is_open() {
+        let (_root, store) = store();
+        let first = begin(&store, "bootstrap", catalog("r", "official"), "T-one").unwrap();
+        assert_genesis_exists(begin(
+            &store,
+            "bootstrap",
+            catalog("r", "official"),
+            "T-two",
+        ));
+        // Nothing was written for the refused launch.
+        assert_eq!(store.load_all().unwrap().len(), 1);
+        let record = store.read(&first).unwrap();
+        assert_eq!(record.operation.as_deref(), Some("bootstrap"));
+        assert_eq!(record.catalog, Some(catalog("r", "official")));
+        assert_eq!(record.request_digest, Some(hash('d')));
+    }
+
+    #[test]
+    fn a_genesis_is_refused_after_a_completed_submission() {
+        let (_root, store) = store();
+        let run = begin(&store, "submit", catalog("r", "official"), "T-sub").unwrap();
+        store
+            .close_run(&run, ReleaseRunOutcome::Completed(&serde_json::json!({})))
+            .unwrap();
+        assert_genesis_exists(begin(
+            &store,
+            "bootstrap",
+            catalog("r", "official"),
+            "T-gen",
+        ));
+        assert_eq!(store.load_all().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_genesis_is_allowed_after_a_failed_or_cancelled_one_and_for_another_catalog() {
+        let (_root, store) = store();
+        let failed = begin(&store, "bootstrap", catalog("r", "official"), "T-a").unwrap();
+        store
+            .close_run(&failed, ReleaseRunOutcome::Failed("stopped"))
+            .unwrap();
+        let cancelled = begin(&store, "bootstrap", catalog("r", "official"), "T-b").unwrap();
+        store
+            .close_run(&cancelled, ReleaseRunOutcome::Cancelled("cancelled"))
+            .unwrap();
+        // Another namespace and another remote are other catalogs.
+        begin(&store, "bootstrap", catalog("r", "other"), "T-c").unwrap();
+        begin(&store, "bootstrap", catalog("s", "official"), "T-d").unwrap();
+        // The retry on the original catalog is now the open one.
+        begin(&store, "bootstrap", catalog("r", "official"), "T-e").unwrap();
+        assert_genesis_exists(begin(&store, "bootstrap", catalog("r", "official"), "T-f"));
+    }
+
+    #[test]
+    fn an_unreadable_record_refuses_a_genesis_and_writes_nothing() {
+        let (root, store) = store();
+        let operations = root.path().join(OPERATIONS_RELATIVE);
+        begin(&store, "submit", catalog("r", "other"), "T-a").unwrap();
+        let written = std::fs::read_dir(&operations)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        std::fs::write(&written, b"not a record").unwrap();
+        let error = begin(&store, "bootstrap", catalog("r", "official"), "T-b").unwrap_err();
+        let typed = error
+            .downcast_ref::<crate::handler_error::HandlerError>()
+            .expect("a typed refusal");
+        assert!(
+            format!("{typed:?}").contains(RELEASE_RECORD_UNREADABLE_CODE),
+            "{typed:?}"
+        );
+        assert_eq!(std::fs::read_dir(&operations).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_submission_is_not_limited_to_one_per_catalog() {
+        let (_root, store) = store();
+        begin(&store, "submit", catalog("r", "official"), "T-a").unwrap();
+        begin(&store, "submit", catalog("r", "official"), "T-b").unwrap();
     }
 }
