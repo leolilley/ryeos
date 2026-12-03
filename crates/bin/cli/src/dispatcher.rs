@@ -624,6 +624,16 @@ async fn try_dispatch_client_handler(
                 .await
                 .map(ClientHandlerOutcome::json)
         }
+        "admission_claim" => {
+            authorize_exact_core_client_handler(
+                &matched.command,
+                snapshot,
+                "admission-claim.yaml",
+            )?;
+            crate::client_handlers::admission_claim(app_root, &parameters)
+                .await
+                .map(ClientHandlerOutcome::json)
+        }
         "remote_admit" => {
             authorize_exact_core_client_handler(&matched.command, snapshot, "remote-admit.yaml")?;
             crate::client_handlers::remote_admit(app_root, &parameters)

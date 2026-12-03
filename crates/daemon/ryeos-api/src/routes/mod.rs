@@ -52,6 +52,20 @@ pub struct RouteTable {
     pub fingerprint: String,
 }
 
+impl RouteTable {
+    /// The fixed principals of this table's handler routes that declare the
+    /// operator vault: what the node's route-handler registry is replaced
+    /// with each time this table is installed.
+    pub fn operator_vault_route_handlers(
+        &self,
+    ) -> Vec<ryeos_app::route_handler_principal::RouteHandlerPrincipal> {
+        self.all
+            .iter()
+            .filter_map(|route| route.response_mode.operator_vault_route_handler())
+            .collect()
+    }
+}
+
 impl std::fmt::Debug for RouteTable {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("RouteTable")

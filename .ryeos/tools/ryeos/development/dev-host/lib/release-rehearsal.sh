@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-03T12:25:16Z:2124e78ffa70b83f6c9678ddbf3275bff295ea6e30a5d9219a0e6f33d986620d:IQzOo9RJ3E3f5b51m71E9RlT39OAwJzDBMCjJQLMAXuf81QJ5G0T8FLbJFu2I4iSixovPCSOux+LCH2GdqUHCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T14:11:42Z:1be14b15a966aa75efa20c279726b4cba7179e12d8db280ba49199560e2e77fb:xNEwEXKbJud7GcDs5T4ojTB1b4/oq1+/jkkWi0CShw5xO97X6kMJ8trGTJkanLrtYsi3iIS7R+kr7CkPGf4aBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -131,6 +131,16 @@ seq_file="$work/state/.seq"
 
 # ---- plumbing -------------------------------------------------------------
 pyj() { python3 -I -c "$@"; }
+# Write the signed descriptor text of the last `remote-descriptor` answer ($LAST)
+# to state/src-descriptor.yaml; refuse an answer whose text is not signed.
+save_signed_descriptor() {
+    pyj 'import json,sys
+y = json.load(sys.stdin).get("yaml")
+if not isinstance(y, str) or not y.startswith("# ryeos:signed:"):
+    sys.exit("remote-descriptor gave no signed yaml descriptor")
+sys.stdout.write(y)' <<<"$LAST" > "$work/state/src-descriptor.yaml" \
+        || die "the registry node's remote-descriptor answer carries no signed yaml descriptor"
+}
 # Print the first value stored under KEY anywhere in the JSON on stdin ("" when absent).
 jfind() { pyj 'import json,sys
 def f(o,k):
@@ -231,8 +241,9 @@ do_up() {
     run_in "$rel" up "fingerprint public_key site_id" -- remote-descriptor --name "$rel" --url "http://$bind_rel"
     sput rel-fp "$(jfind fingerprint <<<"$LAST")"; sput rel-pub "$(jfind public_key <<<"$LAST")"; sput rel-site "$(jfind site_id <<<"$LAST")"
     run_in "$src" up "fingerprint" -- remote-descriptor --name "$remote" --url "http://$bind_src"
-    # `remote-descriptor` answers {descriptor, yaml}; `remote pin` takes the descriptor alone.
-    pyj 'import json,sys; d=json.load(sys.stdin); print(json.dumps(d.get("descriptor", d)))' <<<"$LAST" > "$work/state/src-descriptor.json"
+    # `remote-descriptor` answers {descriptor, yaml}; `remote pin` takes the signed
+    # `yaml` text (its first line is `# ryeos:signed:`), never the parsed descriptor.
+    save_signed_descriptor
     [[ -n $(sget rel-fp) && -n $(sget rel-pub) ]] || die "could not read the release node's fingerprint and public key from its descriptor"
 }
 
@@ -247,13 +258,17 @@ do_inputs() {
         : > "$work/state/imports-copied"
         logline inputs "cp -a $imports $dest" 0 "imports=$dest"
     fi
-    # A descriptor saved whole by an earlier run of up is reduced to the descriptor itself.
-    pyj 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d=d.get("descriptor", d); open(p,"w").write(json.dumps(d))' "$work/state/src-descriptor.json"
+    # A run whose up saved no signed descriptor exports it again from the registry
+    # node (a read of that node, no change to it).
+    if [[ ! -s $work/state/src-descriptor.yaml ]]; then
+        run_in "$src" inputs "" -- remote-descriptor --name "$remote" --url "http://$bind_src"
+        save_signed_descriptor
+    fi
     # Named remote on the release node and on the consumer; both pin the registry's descriptor (the consumer
     # pins now, while running: Q13).
     local t
     for t in "$rel" "$con"; do
-        run_in "$t" inputs "" -- remote pin "$remote" --descriptor "$work/state/src-descriptor.json"
+        run_in "$t" inputs "" -- remote pin "$remote" --descriptor "$work/state/src-descriptor.yaml"
     done
 }
 

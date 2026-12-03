@@ -211,6 +211,7 @@ mod tests {
                 &crate::vault::vault_only_sources(&vault),
                 crate::vault::SecretRecipient {
                     principal: "operator",
+                    lineage: crate::vault::RecipientLineage::RootExecution
                 },
                 &[name.to_owned()],
                 &ryeos_state::objects::ExecutionProjectAuthority::projectless(

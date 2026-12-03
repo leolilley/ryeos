@@ -4762,6 +4762,13 @@ async fn run(
                 (Arc::new(composed.table), composed.skipped)
             };
             tracing::info!(routes = route_table.all.len(), "route table built");
+            // The declared handler routes that may receive the node's own
+            // secrets: exactly this table's, replaced whole, read at delivery.
+            let route_handlers =
+                Arc::new(ryeos_app::route_handler_principal::RouteHandlerRegistry::default());
+            route_handlers
+                .replace(route_table.operator_vault_route_handlers())
+                .context("register the handler routes that declare the operator vault")?;
 
             // Publish the route diagnostics snapshot consumed by
             // `service:system/routes`.
@@ -5300,6 +5307,7 @@ async fn run(
                 node_policy: node_policy_snapshot,
                 vault,
                 provider_env: Arc::clone(provider_environment.environment()),
+                route_handlers: route_handlers.clone(),
                 vault_ceilings,
                 command_registry,
                 authorizer,
@@ -9589,6 +9597,7 @@ async fn run_service_standalone(
         node_policy: node_policy_snapshot.clone(),
         vault: standalone_vault,
         provider_env: Arc::clone(provider_environment.environment()),
+        route_handlers: Default::default(),
         vault_ceilings: Arc::new(ryeos_app::vault::VaultCeilings::from_node_policy(
             &node_policy_snapshot,
             &config.app_root,
