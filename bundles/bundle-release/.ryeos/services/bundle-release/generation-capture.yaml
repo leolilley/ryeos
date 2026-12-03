@@ -1,9 +1,11 @@
-# ryeos:signed:2026-11-24T20:26:04Z:5f8cfb2b42a1a55c9f0183dbcfe709c317cbbf626e893382ce0fb4dec2dcbe07:cmveNzL4Ugc6/T0FDtlK/Nk4Vqs1V/99jqLwdf4McV89S/2i0uDFdYYJnj6qlHBzQqYgeG+8KlF+TLYkez8vCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:10Z:291c7467d13fb2f9670cf22b3587e5c342ed5299b5459dbc14e86ecb0759b58e:EzBhWECKMsaL9LbF/vT7e14kcRdT7q5LltS+yhCZTkMtmscsUJHpZRi4XXEoWhKEAa7z8EyktVJT5P6OBSZUCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: generation-capture
 version: "1.0.0"
 description: Capture the exact signed output tree without authoring or authorizing a generation.
 endpoint: bundle-release.generation-capture
+class: operator_only
+issues_authority: false
 availability: daemon_only
 required_caps:
   - ryeos.execute.config.bundle-release/execution-environment-products

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-11-30T09:22:29Z:425a76bee78484d508691a6bf14ee53dfb3afc5401275d93c72aaee2c9e015df:AxNvntDImhQhC92ORmFKc+e6kr6CyLVOGjAcEwbcElmHUEAOKzkCBwv7GDT/m79IE8DOGsJvXgrNmZxGd4MlCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T00:43:27Z:cb6cf09eb8b00666283fa1b82c70f27f41d883497366ab8ff7e4b6bf076159f1:OY6wfI0LySPyhTbnOpfxKLOnIs/TFYNecvn8uUbjqU7MEKftwYW4BWeS55+OX+0zeWxofz0EMrPcLAaBi/XpBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 """Bundle-owned conformance checks for the OpenCode provider data."""
 
 from __future__ import annotations
@@ -100,7 +100,7 @@ class OpenCodeContractTests(unittest.TestCase):
                 (route["request_schema"], route["response_schema"], route["http_body_schema"])
             )
         referenced.update(rule["schema"] for rule in profile["notifications"])
-        referenced.update(profile["ignored_notifications"].values())
+        referenced.update(entry["schema"] for entry in profile["ignored_notifications"])
         referenced.update(rule["schema"] for rule in profile["server_requests"])
         present = {
             path.relative_to(SOURCE).as_posix()

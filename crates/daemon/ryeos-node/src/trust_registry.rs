@@ -276,11 +276,21 @@ fn require_authoring_scope(
 
 /// Derive the steps a change needs from the current records. An empty list is
 /// an idempotent no-op.
+///
+/// `principal_pins` are the principal records the node pinned: a key one of
+/// them retired is not registered anew, whatever the registry holds.
 fn plan(
     change: &Change,
     records: &[SignerRecord],
     node_fingerprint: &str,
+    principal_pins: &[ryeos_engine::trust::PrincipalPinEntry],
 ) -> Result<Vec<Step>, anyhow::Error> {
+    let retired_in_record = |fingerprint: &str| {
+        let named = format!("fp:{fingerprint}");
+        principal_pins.iter().any(|entry| {
+            entry.record.key_state(&named) == Some(ryeos_engine::trust::PrincipalKeyState::Retired)
+        })
+    };
     let revoked = |r: &SignerRecord| {
         anyhow!(ryeos_engine::trust::TrustError::SignerRevoked {
             fingerprint: r.fingerprint.clone(),
@@ -305,6 +315,12 @@ fn plan(
                 .into());
             }
             match find(records, &candidate.fingerprint) {
+                None if retired_in_record(&candidate.fingerprint) => {
+                    Err(TrustChangeError::Retired {
+                        fingerprint: candidate.fingerprint.clone(),
+                    }
+                    .into())
+                }
                 None => Ok(vec![Step {
                     predecessor: None,
                     kind: TrustEventKind::Pinned,
@@ -437,8 +453,53 @@ pub fn apply_change(
     let view = load_view(app_root)?;
     let node_key = load_node_verifying_key(app_root)?;
     let node_fingerprint = ryeos_engine::trust::compute_fingerprint(&node_key);
-    let steps = plan(change, &view.records, &node_fingerprint)?;
+    refuse_known_public_pin_on_mixed_node(app_root, change)?;
+    let pins = ryeos_engine::trust::load_principal_pins(app_root, &node_key)?;
+    let steps = plan(change, &view.records, &node_fingerprint, &pins)?;
     write_steps(app_root, actor, view, steps)
+}
+
+/// Pinning a known-public key (the development publisher key) on a node whose
+/// registered bundles are signed by an official publisher key would make it a
+/// mixed node: refused with the same code the start and doctor judgments use.
+/// A bundle signer that cannot be read refuses the pin too
+/// (`known_public_trust_unjudgeable`).
+fn refuse_known_public_pin_on_mixed_node(app_root: &Path, change: &Change) -> Result<()> {
+    let Change::Pin { key, .. } = change else {
+        return Ok(());
+    };
+    let fingerprint = ryeos_engine::trust::compute_fingerprint(key);
+    if !ryeos_engine::trust::is_known_public(&fingerprint) {
+        return Ok(());
+    }
+    let store = ryeos_engine::trust::TrustStore::load_node_registry(app_root)?;
+    ryeos_node_runtime::bundle_bootstrap::judge_installed_node(
+        app_root,
+        &store,
+        Some(&fingerprint),
+    )?;
+    Ok(())
+}
+
+/// [`apply_change`], running `before_write` once the change is known to be
+/// valid and before any record or event is written. A refused change runs
+/// nothing; a change that writes nothing (already in force) still runs it,
+/// so an effect that `before_write` completes converges on rerun.
+pub fn apply_change_with<T>(
+    app_root: &Path,
+    _lock: &StateLock,
+    actor: &Actor<'_>,
+    change: &Change,
+    before_write: impl FnOnce() -> Result<T>,
+) -> Result<(Outcome, T)> {
+    let view = load_view(app_root)?;
+    let node_key = load_node_verifying_key(app_root)?;
+    let node_fingerprint = ryeos_engine::trust::compute_fingerprint(&node_key);
+    refuse_known_public_pin_on_mixed_node(app_root, change)?;
+    let pins = ryeos_engine::trust::load_principal_pins(app_root, &node_key)?;
+    let steps = plan(change, &view.records, &node_fingerprint, &pins)?;
+    let effect = before_write()?;
+    Ok((write_steps(app_root, actor, view, steps)?, effect))
 }
 
 /// Record the signers a fresh or re-run `ryeos init` pins. Existing records
@@ -478,6 +539,7 @@ pub fn record_init_signers(
             },
             &view.records,
             &node_fingerprint,
+            &ryeos_engine::trust::load_principal_pins(app_root, &node_key)?,
         )?;
         let _ = lock;
         let outcome = write_steps(app_root, actor_for_init(actor), view, steps)?;
@@ -610,6 +672,190 @@ mod tests {
             kinds: vec!["*".into()],
             projects: vec![p.parse().unwrap()],
         }
+    }
+
+    #[test]
+    fn a_key_its_principal_retired_is_not_pinned_anew() {
+        use ryeos_engine::trust::{
+            PrincipalEventKind, PrincipalPinEntry, principal_record_for_tests,
+        };
+        let root_key = SigningKey::from_bytes(&[5u8; 32]);
+        let vk = SigningKey::from_bytes(&[9u8; 32]);
+        let entry_for = |later: &[PrincipalEventKind]| {
+            let mut events = vec![(PrincipalEventKind::AddKey, &root_key, &vk)];
+            events.extend(later.iter().map(|kind| (*kind, &root_key, &vk)));
+            let record = principal_record_for_tests(&root_key, &events)
+                .verify()
+                .unwrap();
+            PrincipalPinEntry {
+                principal: record.principal().clone(),
+                pin_id: "pin".into(),
+                record,
+            }
+        };
+        let change = pin(vk.verifying_key(), project_scope("own:p"));
+        let Err(refused) = plan(
+            &change,
+            &[],
+            "x",
+            &[entry_for(&[PrincipalEventKind::RetireKey])],
+        ) else {
+            panic!("a key its pinned record retired must not be pinned anew");
+        };
+        assert!(
+            refused.to_string().contains("trust_signer_retired"),
+            "{refused}"
+        );
+        // A key its record holds active is pinned as before.
+        assert_eq!(plan(&change, &[], "x", &[entry_for(&[])]).unwrap().len(), 1);
+    }
+
+    /// Install one bundle whose manifest is signed by `publisher`, registered
+    /// under the node key.
+    fn install_bundle_signed_by(
+        root: &Path,
+        node: &SigningKey,
+        name: &str,
+        publisher: &SigningKey,
+    ) {
+        let bundle = root.join(".ryeos/bundles").join(name);
+        std::fs::create_dir_all(bundle.join(".ryeos")).unwrap();
+        std::fs::write(
+            bundle.join(".ryeos/manifest.yaml"),
+            lillux::signature::sign_content(&format!("name: {name}\n"), publisher, "#", None),
+        )
+        .unwrap();
+        let registrations = root.join(".ryeos/node/bundles");
+        std::fs::create_dir_all(&registrations).unwrap();
+        let body = serde_json::json!({ "kind": "node", "path": bundle });
+        std::fs::write(
+            registrations.join(format!("{name}.yaml")),
+            lillux::signature::sign_content(
+                &serde_yaml::to_string(&body).unwrap(),
+                node,
+                "#",
+                None,
+            ),
+        )
+        .unwrap();
+    }
+
+    fn development_key() -> SigningKey {
+        lillux::crypto::load_signing_key(
+            &Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../../.dev-keys/PUBLISHER_DEV.pem")
+                .canonicalize()
+                .unwrap(),
+        )
+        .unwrap()
+    }
+
+    fn pin_publisher(vk: VerifyingKey) -> Change {
+        Change::Pin {
+            key: vk,
+            label: "development".into(),
+            role: SignerRole::Publisher,
+            scope: SignerScope::everywhere(),
+        }
+    }
+
+    #[test]
+    fn pinning_the_development_key_beside_an_official_bundle_is_refused_on_both_paths() {
+        let (root, node) = node_setup();
+        let l = lock(root.path());
+        let official = SigningKey::from_bytes(&[11u8; 32]);
+        let _official = ryeos_engine::trust::treat_as_official(
+            &ryeos_engine::trust::compute_fingerprint(&official.verifying_key()),
+        );
+        install_bundle_signed_by(root.path(), &node, "core", &official);
+        let change = pin_publisher(development_key().verifying_key());
+
+        let error = apply_change(root.path(), &l, &actor(&node, "r1"), &change).unwrap_err();
+        assert!(
+            format!("{error:#}").contains("known_public_trust_in_mixed_node"),
+            "{error:#}"
+        );
+        let mut ran = false;
+        let error = apply_change_with(root.path(), &l, &actor(&node, "r2"), &change, || {
+            ran = true;
+            Ok(())
+        })
+        .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("known_public_trust_in_mixed_node"),
+            "{error:#}"
+        );
+        assert!(!ran, "a refused pin runs nothing before the write");
+        let store = TrustStore::load_node_registry(root.path()).unwrap();
+        assert!(!store.is_trusted(&ryeos_engine::trust::compute_fingerprint(
+            &development_key().verifying_key()
+        )));
+    }
+
+    #[test]
+    fn a_broken_registration_beside_an_official_bundle_refuses_the_development_key_pin() {
+        let (root, node) = node_setup();
+        let l = lock(root.path());
+        let official = SigningKey::from_bytes(&[13u8; 32]);
+        let _official = ryeos_engine::trust::treat_as_official(
+            &ryeos_engine::trust::compute_fingerprint(&official.verifying_key()),
+        );
+        install_bundle_signed_by(root.path(), &node, "core", &official);
+        std::fs::write(
+            root.path().join(".ryeos/node/bundles/broken.yaml"),
+            "not a signed registration\n",
+        )
+        .unwrap();
+        let error = apply_change(
+            root.path(),
+            &l,
+            &actor(&node, "r1"),
+            &pin_publisher(development_key().verifying_key()),
+        )
+        .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("known_public_trust_unjudgeable"),
+            "{error:#}"
+        );
+        let store = TrustStore::load_node_registry(root.path()).unwrap();
+        assert!(!store.is_trusted(&ryeos_engine::trust::compute_fingerprint(
+            &development_key().verifying_key()
+        )));
+    }
+
+    #[test]
+    fn pinning_the_development_key_beside_a_third_party_bundle_is_allowed() {
+        let (root, node) = node_setup();
+        let l = lock(root.path());
+        install_bundle_signed_by(
+            root.path(),
+            &node,
+            "own",
+            &SigningKey::from_bytes(&[12u8; 32]),
+        );
+        let out = apply_change(
+            root.path(),
+            &l,
+            &actor(&node, "r1"),
+            &pin_publisher(development_key().verifying_key()),
+        )
+        .unwrap();
+        assert_eq!(out.events_written, 1);
+    }
+
+    #[test]
+    fn pinning_the_development_key_on_an_all_development_node_is_allowed() {
+        let (root, node) = node_setup();
+        let l = lock(root.path());
+        install_bundle_signed_by(root.path(), &node, "core", &development_key());
+        let out = apply_change(
+            root.path(),
+            &l,
+            &actor(&node, "r1"),
+            &pin_publisher(development_key().verifying_key()),
+        )
+        .unwrap();
+        assert_eq!(out.events_written, 1);
     }
 
     #[test]
@@ -812,6 +1058,7 @@ mod tests {
             },
             &view.records,
             "x",
+            &[],
         )
         .unwrap();
         let step = &steps[0];

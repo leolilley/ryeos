@@ -17,7 +17,7 @@ mod rust_source_text;
 /// after a test module counts). The seventh is a substring of the third, as the
 /// scan counts text.
 const EXPECTED: &[(&str, usize)] = &[
-    ("require_admitted_operator(", 109),
+    ("require_admitted_operator(", 111),
     ("require_admitted_operator_or_this_node(", 1),
     ("disclosure_class_for(", 12),
     ("admitted_operator_authority_digest(", 11),
@@ -205,6 +205,12 @@ const CALLERS: &[Caller] = &[
         test: "the shared narrowing test; a non-operator remote principal is refused by require_admitted_operator",
     },
     Caller {
+        files: &["crates/daemon/ryeos-api/src/handlers/threads_attestation.rs"],
+        class: "DATA",
+        unlocks: "threads/attestation: the operator, judged by key, reads any thread's job attestation on its node; any other key reads only the attestation of a thread it owns, and an unknown thread is not found",
+        test: "e2e_a_member_reads_and_verifies_only_its_own_threads_attestation (ryeosd/tests/directive_runs/directive_runtime_e2e.rs): a member reads and verifies its own thread's attestation; another member is refused it with the same answer as an unknown thread; the operator reads it and it verifies",
+    },
+    Caller {
         files: &["crates/daemon/ryeos-api/src/handlers/threads_diagnostics.rs"],
         class: "DATA",
         unlocks: "threads/diagnostics: the operator-side reason a launch ended in engine_error at spawn (redacted, bounded, kept in thread_runtime.failure_diagnostics); the thread itself carries only code and step, so the member-readable thread views never hold the reason; the operator check is the handler's first statement and an unknown thread is not found",
@@ -258,7 +264,7 @@ const CALLERS: &[Caller] = &[
     Caller {
         files: &["crates/daemon/ryeos-api/src/handlers/bundle_release.rs"],
         class: "ACT / DURABLE-OP",
-        unlocks: "the operator alone drives a bundle release (tree signing, release authorization, publication requests, finalize, set composition, remote catalog publish, status), checked before the request is parsed; a release graph's callback passes only when the operator launched it (also calls disclosure_class_for)",
+        unlocks: "the operator alone drives a bundle release (the first release of a catalog and later submissions, tree signing, release authorization, publication requests, finalize, set composition, remote catalog publish, status), checked before the request is parsed; a release graph's callback passes only when the operator launched it (also calls disclosure_class_for)",
         test: "operator_only_release_services_refuse_a_non_operator_key_before_acting; release_graph_callback_acts_for_the_launching_principal",
     },
     Caller {

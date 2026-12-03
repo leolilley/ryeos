@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-24T11:14:51Z:ed3ab2c1b0c3f41a6e89eabf3a4e837abcb6927039f2b057029b2d692c3ba840:1PeUtdBDjidJkejLjKizvePKc49q8r3avr2eTKv7gPpIqvqbJhZfItYrd+4gIToCUA11w2iKdptTjwp/1HNaBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:11Z:690acf1f8ae989a4511c7e959508b643965d41ce5711310b0fe224a461b0ec79:DkOxB20RtXz4cLQSzHGX/vFNhaL6tHC7duqRUAv8n9pJsOkXiBqbaaSF6uVY4aLsxP5OxvO9WcpuLde5lT6mDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-execution.channel-attach
+class: owner_filtered
+issues_authority: false
 availability: daemon_only
 record_thread: false
 required_caps: []

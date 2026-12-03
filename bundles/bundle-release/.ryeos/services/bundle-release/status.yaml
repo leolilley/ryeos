@@ -1,9 +1,11 @@
-# ryeos:signed:2026-11-24T20:26:04Z:d31ed71d067a0b83d7a1d0122e7955f8e9bdc3aa5ec2d5b4dd9cd7544d421611:GjuPwM74tYYDn61B1jFsI2s4jjhrMSohpunO3EXVOtrTeDXPEx4BWupy2+h1Tcx5QJ8nSASuqPnq4Kz/VIxVAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:10Z:ceff0c5b92cd312ba330974d16f52ccfabb6590937734f638388e21c2ee879eb:ioAvF5oPnwwboi7dtQvL0OZ7+Y6LmajJsIdZrs8o0Sp1kp7NPl3y5c07pPeLUJY8bGGqdQFhbbhX/SA+1VqkBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: status
 version: "1.0.0"
 description: Read bounded status and immutable product coordinates for one native release operation.
 endpoint: bundle-release.status
+class: operator_only
+issues_authority: false
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false
