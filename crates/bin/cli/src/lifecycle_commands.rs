@@ -3502,6 +3502,11 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
         initialized,
     ));
 
+    // An unfinished credential restore or rotation, and what the last ones
+    // did. Read before the initialized checks: a node mid-restore may hold no
+    // node key yet.
+    checks.push(credentials_check(&config.app_root));
+
     // Grants that have lapsed, are about to, or are of a retired schema or
     // class. Reading them needs only the node key and the signed policy.
     if initialized {
@@ -4284,6 +4289,107 @@ fn operator_grant_revoked(
 /// each with the time it entered service and its age in days. Age is a
 /// report, never a failure. The row warns when the node has no active
 /// operator or authoring key, because `ryeos init` creates both.
+/// An unfinished credential restore or rotation refuses start: FAIL, naming
+/// the command that finishes it. Otherwise the last restore's and rotation's
+/// receipts are reported, and a key the restored backup recorded as not held
+/// (so the node does not hold it now) is a WARN.
+fn credentials_check(app_root: &std::path::Path) -> ryeos_core_tools::actions::doctor::CheckResult {
+    use ryeos_core_tools::actions::doctor::{FAIL, OK, WARN};
+    let mut unfinished = Vec::new();
+    for refusal in [
+        ryeos_node::credential_restore::require_no_unfinished_restore(app_root),
+        ryeos_node::credential_rotate::require_no_unfinished_rotate(app_root),
+    ] {
+        if let Err(error) = refusal {
+            unfinished.push(format!("{error:#}"));
+        }
+    }
+    if !unfinished.is_empty() {
+        return check(
+            "credentials",
+            FAIL,
+            serde_json::json!({
+                "unfinished": unfinished,
+                "note": "the node refuses to start until the unfinished credential command is run again and finishes",
+            }),
+        );
+    }
+    let node_key =
+        ryeos_engine::roots::RuntimeRoot::new(app_root.to_path_buf()).node_signing_key_path();
+    let node = match lillux::read_optional_regular_file_bounded_no_follow(&node_key, 64 * 1024) {
+        Ok(Some(_)) => match ryeos_node_runtime::identity::NodeIdentity::load(&node_key) {
+            Ok(node) => node,
+            Err(error) => {
+                return check(
+                    "credentials",
+                    FAIL,
+                    serde_json::json!({ "error": format!("{error:#}") }),
+                );
+            }
+        },
+        Ok(None) => {
+            return check(
+                "credentials",
+                OK,
+                serde_json::json!({ "node_key": "absent" }),
+            );
+        }
+        Err(error) => {
+            return check(
+                "credentials",
+                FAIL,
+                serde_json::json!({ "error": format!("{error:#}") }),
+            );
+        }
+    };
+    let verifying = node.signing_key().verifying_key();
+    let mut detail = serde_json::json!({});
+    let mut status = OK;
+    match ryeos_node::credential_restore::read_receipt(app_root, &verifying) {
+        Ok(Some(receipt)) => {
+            let body = &receipt.body;
+            detail["last_restore"] = serde_json::json!({
+                "restored_at": body.restored_at,
+                "backup_created_at": body.backup_created_at,
+                "backup_age_secs": body.backup_age_secs,
+                "without_revocations_export": body.without_revocations_export,
+                "absent_keys": body.absent_keys,
+            });
+            if !body.absent_keys.is_empty() {
+                status = WARN;
+                detail["absent_keys_note"] = serde_json::json!(
+                    "the restored backup recorded these keys as not held on the node, so this node does not hold them; create or rotate them where they are held"
+                );
+            }
+        }
+        Ok(None) => {}
+        Err(error) => {
+            return check(
+                "credentials",
+                FAIL,
+                serde_json::json!({ "error": format!("{error:#}") }),
+            );
+        }
+    }
+    match ryeos_node::credential_rotate::read_receipt(app_root, &verifying) {
+        Ok(Some(receipt)) => {
+            detail["last_rotation"] = serde_json::json!({
+                "finished_at": receipt.body.finished_at,
+                "steps": receipt.body.steps,
+            });
+        }
+        Ok(None) => {}
+        Err(error) => {
+            return check(
+                "credentials",
+                FAIL,
+                serde_json::json!({ "error": format!("{error:#}") }),
+            );
+        }
+    }
+    check("credentials", status, detail)
+}
+
 fn key_age_check(
     app_root: &std::path::Path,
     now_unix: u64,
@@ -4315,6 +4421,7 @@ fn key_age_check(
                     "rotate": {
                         "operator": "ryeos node operator rotate",
                         "authoring": "ryeos node authoring rotate",
+                        "all": "ryeos node credentials rotate (the vault keypair, then the operator and authoring keys, resumably)",
                         "node": "not rotatable: the node key is the root of every node document",
                     },
                 }),
@@ -8094,6 +8201,40 @@ mod tests {
             activated: true,
             log_directory: Ok(()),
         })
+    }
+
+    #[test]
+    fn doctor_credentials_fails_on_an_unfinished_rotation_and_is_ok_without_one() {
+        use ryeos_core_tools::actions::doctor::{FAIL, OK};
+        let root = tempfile::tempdir().unwrap();
+        assert_eq!(credentials_check(root.path()).status, OK);
+        let journal = root
+            .path()
+            .join(ryeos_engine::AI_DIR)
+            .join("node/rotate/journal.json");
+        std::fs::create_dir_all(journal.parent().unwrap()).unwrap();
+        std::fs::write(
+            &journal,
+            serde_json::to_vec(&serde_json::json!({
+                "schema": "ryeos/node-credential-rotate-journal/v1",
+                "node_fingerprint": "f".repeat(64),
+                "started_at": "2026-12-03T00:00:00Z",
+                "done": [{
+                    "step": "vault",
+                    "old_fingerprint": "a",
+                    "new_fingerprint": "b",
+                    "skipped": null,
+                }],
+                "pending": null,
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let row = credentials_check(root.path());
+        assert_eq!(row.status, FAIL);
+        let unfinished = row.detail["unfinished"].to_string();
+        assert!(unfinished.contains("rotate_unfinished"), "{unfinished}");
+        assert!(unfinished.contains("done: vault"), "{unfinished}");
     }
 
     #[test]
