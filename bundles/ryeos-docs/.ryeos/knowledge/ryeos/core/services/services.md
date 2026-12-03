@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-02T11:32:35Z:41fc0884436df20d13cfe3300d6e0401cfbac16a71fc243d1134fd859b73cc57:abV80f22ffIu6feRhfTs1gTX3BZxGwMQvdhLGOJkPai255BEKEA2+t528LIAe01dvbkCZR/oAjtXfgbZv4oCDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-03T03:39:48Z:5feaabc8d9195c92c7b3ea8efc7dc6c9ba2c6e904050add88a2c9ed877f365cf:7JIXzefVN1YagdG/BkBB2IiCrooa5wOKej6UJKaYeOzGUjZ2Tqr5Gqe5n3sqUpfTEu358vjkg4i2Uqr96RDUAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 category: ryeos/core
@@ -240,6 +240,38 @@ Params: `limit` (1..200, default 50), `cursor`, `if_revision`, `sort`
 `listing: exact_id_only` are left out unless `include_exact_id_only` is set.
 `GET /threads`, `ryeos thread list` and `ryeos remote threads` answer the same
 envelope.
+
+## Core Thread Tree Service
+
+| Service | Endpoint | Caps Required |
+|---|---|---|
+| `threads/tree` | `threads.tree` | none |
+
+`threads/tree` reads one thread's bounded execution tree on the shared read
+envelope, schema `ryeos.read.threads.tree/v1`. Each row is a thread-list row
+plus its position, `tree: {parent_thread_id, relation, depth, has_children}`;
+a thread reached by two paths is a row per path.
+
+The tree is all or nothing. The selected thread and every member are judged by
+the caller's reader against their signed subjects, and every edge against its
+signed proof: one member the caller may not read makes the whole tree absent,
+the same not-found answer as an unreadable thread. A tree is never answered
+with a member dropped.
+
+Params: `thread_id`, `max_depth` (1..64, default 32), `max_nodes` (1..1000,
+default 500) and `if_revision`. A bound out of range is refused
+`threads_tree_max_depth_invalid` or `threads_tree_max_nodes_invalid`. The tree
+is bounded, not paged: there is no cursor and never an exact total.
+
+- A whole tree has coverage `observed` (reason
+  `projection_located_signed_edges`) and `page.total_basis` `unknown`.
+- A tree a bound cut short has coverage `partial` (reason
+  `bounded_tree_limit`) and `page.total_basis` `at_least`.
+- No `thread_id` (or a blank one) answers zero rows with coverage `complete`,
+  reason `thread_not_selected`.
+
+`coverage` also carries `root_thread_id` and `truncated`. A caller that reads
+no thread answers zero rows with coverage `complete`.
 
 ## Thread/Event/Command and Scheduler Services
 

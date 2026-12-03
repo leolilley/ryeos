@@ -29,6 +29,9 @@ pub mod network;
 pub mod platform;
 pub mod process_control;
 pub mod progress;
+/// Test support only: a spawn path without the fork barrier.
+#[cfg(all(target_os = "linux", any(test, feature = "test-support")))]
+pub mod pty;
 pub mod root_enclosure;
 pub mod sandbox;
 pub mod sealed_secret_descriptor;

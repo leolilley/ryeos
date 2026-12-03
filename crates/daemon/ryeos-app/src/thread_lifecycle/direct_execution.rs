@@ -35,6 +35,28 @@ fn persistent_session_spawn_error(error: ryeos_engine::error::EngineError) -> an
     }
 }
 
+pub const REALIZATION_MEMBER_ABSENT_CODE: &str = "realization_member_absent";
+pub const REALIZATION_MEMBER_NOT_EXECUTABLE_CODE: &str = "realization_member_not_executable";
+
+/// A `realization:` command names a member its admitted content cannot run.
+/// The command is never taken from anywhere else.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum RealizationMemberRefused {
+    #[error("realization command member `{member}` is absent from `{realization}`")]
+    Absent { member: String, realization: String },
+    #[error("realization command member `{member}` is not an executable regular file")]
+    NotExecutable { member: String },
+}
+
+impl RealizationMemberRefused {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Absent { .. } => REALIZATION_MEMBER_ABSENT_CODE,
+            Self::NotExecutable { .. } => REALIZATION_MEMBER_NOT_EXECUTABLE_CODE,
+        }
+    }
+}
+
 /// Read-only testimony from the existing item-spawn owner. Error text, an
 /// absent PID, or an arbitrary engine error never establish no process contact.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -990,20 +1012,17 @@ impl PreparedItemPlan {
                     .entries
                     .iter()
                     .find(|entry| entry.path == selector.relative_path)
-                    .ok_or_else(|| {
-                        anyhow!(
-                            "realization command member `{}` is absent from `{}`",
-                            selector.relative_path,
-                            selector.realization_id
-                        )
+                    .ok_or_else(|| RealizationMemberRefused::Absent {
+                        member: selector.relative_path.clone(),
+                        realization: selector.realization_id.clone(),
                     })?;
                 if entry.kind != ryeos_state::objects::ExternalContentManifestEntryKind::File
                     || entry.mode != Some(0o755)
                 {
-                    bail!(
-                        "realization command member `{}` is not an executable regular file",
-                        selector.relative_path
-                    );
+                    return Err(RealizationMemberRefused::NotExecutable {
+                        member: selector.relative_path.clone(),
+                    }
+                    .into());
                 }
                 require_member_size(entry.size.expect("validated ordinary file has a size"))?;
                 let blob_hash = entry
@@ -1028,20 +1047,17 @@ impl PreparedItemPlan {
                     .entries
                     .iter()
                     .find(|entry| entry.path == selector.relative_path)
-                    .ok_or_else(|| {
-                        anyhow!(
-                            "realization command member `{}` is absent from `{}`",
-                            selector.relative_path,
-                            selector.realization_id
-                        )
+                    .ok_or_else(|| RealizationMemberRefused::Absent {
+                        member: selector.relative_path.clone(),
+                        realization: selector.realization_id.clone(),
                     })?;
                 if entry.kind != ryeos_state::objects::ExternalContentManifestEntryKind::File
                     || entry.mode != Some(0o755)
                 {
-                    bail!(
-                        "realization command member `{}` is not an executable regular file",
-                        selector.relative_path
-                    );
+                    return Err(RealizationMemberRefused::NotExecutable {
+                        member: selector.relative_path.clone(),
+                    }
+                    .into());
                 }
                 require_member_size(
                     entry
@@ -1101,7 +1117,10 @@ impl PreparedItemPlan {
         logical_project_root: Option<&Path>,
         resolved: &ResolvedExecutionRequest,
         protocol: &ryeos_engine::protocols::VerifiedProtocol,
-    ) -> Result<(ryeos_state::objects::AdmittedLaunchArtifactIdentity, String)> {
+    ) -> Result<(
+        ryeos_state::objects::AdmittedLaunchArtifactIdentity,
+        ComparablePlan,
+    )> {
         authority.ensure_guard(guard)?;
         self.bind_execution_endpoint_from_bindings(endpoint_bindings, engine, resolution)?;
         if let Some(selector) = self.realization_command_selector()? {
@@ -1116,13 +1135,12 @@ impl PreparedItemPlan {
         }
         self.bind_logical_project_root(logical_project_root)?;
         let identity = self.admitted_artifact_identity(resolved, protocol)?;
-        let comparable_plan_hash =
-            plan_hash_ignoring_run_bound(&admitted_execution_plan_value_for_command(
-                &self.plan,
-                self.realization_command.is_some(),
-            )?)?;
+        let comparable_plan = ComparablePlan::of(&admitted_execution_plan_value_for_command(
+            &self.plan,
+            self.realization_command.is_some(),
+        )?)?;
         authority.ensure_guard(guard)?;
-        Ok((identity, comparable_plan_hash))
+        Ok((identity, comparable_plan))
     }
 
     /// Return the portable realization coordinate that the executor must bind
@@ -2605,6 +2623,17 @@ fn admitted_execution_plan_value(plan: &ExecutionPlan) -> Result<Value> {
 /// there. The plan itself, timeout included, stays retained and hashed as
 /// admitted; this hash is only for comparing a launch with its re-derivation.
 pub(crate) fn plan_hash_ignoring_run_bound(plan_value: &Value) -> Result<String> {
+    let plan = plan_ignoring_run_bound(plan_value);
+    let canonical = lillux::canonical_json_bounded(
+        &plan,
+        ryeos_state::objects::MAX_ADMITTED_LAUNCH_CAPSULE_BYTES,
+    )?;
+    Ok(lillux::sha256_hex(&canonical))
+}
+
+/// The plan with every node's process timeout set to zero: the form a launch
+/// and a deadline-free re-derivation are compared in.
+pub(crate) fn plan_ignoring_run_bound(plan_value: &Value) -> Value {
     let mut plan = plan_value.clone();
     if let Some(nodes) = plan.get_mut("nodes").and_then(Value::as_array_mut) {
         for node in nodes {
@@ -2615,11 +2644,75 @@ pub(crate) fn plan_hash_ignoring_run_bound(plan_value: &Value) -> Result<String>
             }
         }
     }
-    let canonical = lillux::canonical_json_bounded(
-        &plan,
-        ryeos_state::objects::MAX_ADMITTED_LAUNCH_CAPSULE_BYTES,
-    )?;
-    Ok(lillux::sha256_hex(&canonical))
+    plan
+}
+
+/// A re-derived direct plan in its comparable form (every process timeout
+/// zeroed) and that form's hash.
+#[derive(Debug, Clone)]
+pub(crate) struct ComparablePlan {
+    pub hash: String,
+    pub value: Value,
+}
+
+impl ComparablePlan {
+    pub(crate) fn of(plan_value: &Value) -> Result<Self> {
+        Ok(Self {
+            hash: plan_hash_ignoring_run_bound(plan_value)?,
+            value: plan_ignoring_run_bound(plan_value),
+        })
+    }
+}
+
+/// The JSON pointers at which two plans differ, sorted, at most
+/// [`PLAN_OUTLINE_MAX_LEAVES`] of them followed by a count of the rest. A
+/// pointer names a field path (environment variable names included, as object
+/// keys) and never a value: a leaf that differs, or a subtree present on one
+/// side only, is named by its pointer alone.
+pub(crate) fn differing_plan_paths(launch: &Value, current: &Value) -> Vec<String> {
+    fn escape(key: &str) -> String {
+        key.replace('~', "~0").replace('/', "~1")
+    }
+    fn walk(pointer: &str, launch: Option<&Value>, current: Option<&Value>, out: &mut Vec<String>) {
+        match (launch, current) {
+            (Some(Value::Object(a)), Some(Value::Object(b))) => {
+                let keys: std::collections::BTreeSet<&String> = a.keys().chain(b.keys()).collect();
+                for key in keys {
+                    walk(
+                        &format!("{pointer}/{}", escape(key)),
+                        a.get(key),
+                        b.get(key),
+                        out,
+                    );
+                }
+            }
+            (Some(Value::Array(a)), Some(Value::Array(b))) => {
+                for index in 0..a.len().max(b.len()) {
+                    walk(
+                        &format!("{pointer}/{index}"),
+                        a.get(index),
+                        b.get(index),
+                        out,
+                    );
+                }
+            }
+            (a, b) if a == b => {}
+            _ => out.push(if pointer.is_empty() {
+                "/".to_owned()
+            } else {
+                pointer.to_owned()
+            }),
+        }
+    }
+    let mut paths = Vec::new();
+    walk("", Some(launch), Some(current), &mut paths);
+    paths.sort();
+    let total = paths.len();
+    paths.truncate(PLAN_OUTLINE_MAX_LEAVES);
+    if total > PLAN_OUTLINE_MAX_LEAVES {
+        paths.push(format!("...{} more paths", total - PLAN_OUTLINE_MAX_LEAVES));
+    }
+    paths
 }
 
 /// Whether a launched verifier's retained plan and a deadline-free
@@ -6510,8 +6603,82 @@ mod captured_verifier_admission_tests {
 
 #[cfg(test)]
 mod plan_outline_tests {
-    use super::redacted_plan_outline;
+    use super::{differing_plan_paths, plan_ignoring_run_bound, redacted_plan_outline};
     use serde_json::json;
+
+    #[test]
+    fn differing_paths_name_each_changed_field_and_never_a_value() {
+        let launch = json!({"nodes":[{"spec":{
+            "cmd":"/secret/path/bin","cwd":"/work",
+            "env":{"API_TOKEN":"hunter2","KEEP":"same"},"args":["a","b"]}}]});
+        let current = json!({"nodes":[{"spec":{
+            "cmd":"/secret/path/bin","cwd":"/elsewhere",
+            "env":{"API_TOKEN":"correct-horse","KEEP":"same","NEW":"x"},"args":["a"]}}]});
+        let paths = differing_plan_paths(&launch, &current);
+        assert_eq!(
+            paths,
+            vec![
+                "/nodes/0/spec/args/1",
+                "/nodes/0/spec/cwd",
+                "/nodes/0/spec/env/API_TOKEN",
+                "/nodes/0/spec/env/NEW",
+            ]
+        );
+        let joined = paths.join("\n");
+        for value in [
+            "hunter2",
+            "correct-horse",
+            "/elsewhere",
+            "/work",
+            "/secret/path",
+        ] {
+            assert!(!joined.contains(value), "{value} leaked into {joined}");
+        }
+    }
+
+    #[test]
+    fn equal_plans_have_no_differing_paths_and_keys_are_pointer_escaped() {
+        let plan = json!({"env":{"A/B~C":"1"}});
+        assert!(differing_plan_paths(&plan, &plan).is_empty());
+        assert_eq!(
+            differing_plan_paths(&plan, &json!({"env":{"A/B~C":"2"}})),
+            vec!["/env/A~1B~0C"]
+        );
+        assert_eq!(differing_plan_paths(&json!(1), &json!(2)), vec!["/"]);
+    }
+
+    #[test]
+    fn a_process_timeout_alone_is_not_a_difference_in_comparable_form() {
+        let launch = json!({"nodes":[{"spec":{"timeout_secs":30,"cwd":"/w"}}]});
+        let current = json!({"nodes":[{"spec":{"timeout_secs":900,"cwd":"/w"}}]});
+        assert_eq!(
+            differing_plan_paths(&launch, &current),
+            vec!["/nodes/0/spec/timeout_secs"]
+        );
+        assert!(
+            differing_plan_paths(
+                &plan_ignoring_run_bound(&launch),
+                &plan_ignoring_run_bound(&current)
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn differing_paths_are_bounded_with_a_count_of_the_rest() {
+        let launch: serde_json::Map<String, serde_json::Value> = (0..600)
+            .map(|index| (format!("K{index:04}"), json!(index)))
+            .collect();
+        let current: serde_json::Map<String, serde_json::Value> = (0..600)
+            .map(|index| (format!("K{index:04}"), json!(index + 1)))
+            .collect();
+        let paths = differing_plan_paths(&launch.into(), &current.into());
+        assert_eq!(paths.len(), super::PLAN_OUTLINE_MAX_LEAVES + 1);
+        assert_eq!(
+            paths.last().unwrap(),
+            &format!("...{} more paths", 600 - super::PLAN_OUTLINE_MAX_LEAVES)
+        );
+    }
 
     #[test]
     fn an_outline_names_every_path_and_shows_no_value() {

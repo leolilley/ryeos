@@ -3514,6 +3514,17 @@ pub enum EffectivePrincipal {
     Delegated(Box<DelegatedPrincipal>),
 }
 
+impl EffectivePrincipal {
+    /// The fingerprint of the key a launch acts for: the local key, or the
+    /// delegated caller's.
+    pub fn acting_fingerprint(&self) -> &str {
+        match self {
+            Self::Local(Principal { fingerprint, .. }) => fingerprint,
+            Self::Delegated(delegated) => &delegated.caller_fingerprint,
+        }
+    }
+}
+
 // ── Execution completion ─────────────────────────────────────────────
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
