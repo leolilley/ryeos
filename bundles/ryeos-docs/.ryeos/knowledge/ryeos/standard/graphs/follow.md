@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T07:28:23Z:14f14d5eef15c065062d367cd8df88a8482fa1c12d2912f669fe528b5555fb0f:nakFi2jn6RSwzwyLkux6UCqinc2jicMMhglyp/v5CNuNXtVYjrOG9lFTCEOG2TfFuCypQF/kLpDxd23TysVhBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-03T01:30:27Z:540abd5e64b9d863c166374bdbc8c8ff91674aee4fd32269b0459656aa79e28a:IhUA2nIP0B11nyQ3FwuzkqW2K7wQ6k3h/bGBKWQ/4nU0oInZ/5CYB/t7Yb9PYXEBjSdUmxnli8pCZoRjzekADQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/standard/graphs
 tags: [graph, follow, authoring, lineage, budget]
@@ -313,12 +313,14 @@ two edge kinds).
   its limit is refused with `budget_exceeded`, and the provider is never
   contacted. The settled and reserved charges of the whole run stay within its
   limit.
-- **At exhaustion a cohort stops.** When the shared budget refuses a cohort
-  member, the cohort launches no further members. Members still waiting end
-  with outcome `budget_exhausted`, members already running stop at their next
-  turn, and the follow's result lists each member's status. This holds across
-  a daemon restart. A member refused only by its own narrower directive limit
-  fails alone, and the rest of the cohort carries on.
+- **At exhaustion a cohort stops launching.** When the shared budget refuses a
+  cohort member, the cohort launches no further members. Members still waiting
+  end with outcome `budget_exhausted`, and this still happens if the daemon
+  restarts before they are settled. Members already running are not stopped.
+  Each can still only reserve within the shared budget, so the run cannot
+  overspend. The follow's result lists each member's status. A member refused
+  only by its own narrower directive limit fails alone, and the rest of the
+  cohort carries on.
 - **Other limits stay per child.** Turns and wall time are not shared: each
   child launches under the parent's hard limits at parent depth + 1, exactly
   like a normal callback-dispatched child, and follow nesting is bounded at
