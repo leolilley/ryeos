@@ -291,6 +291,11 @@ jobs:
           python3 -I -B ./.ryeos/tools/ryeos/development/repository-validation/lib/test-node-proof-workflow-check.py
           python3 -I -B ./.ryeos/tools/ryeos/development/repository-validation/lib/node-proof-workflow-check.py check
 
+      - name: The browser smoke records only a pass and skips only on a known range
+        run: |
+          python3 -I -B ./.ryeos/tools/ryeos/development/repository-validation/lib/test-browser-smoke-record-check.py
+          python3 -I -B ./.ryeos/tools/ryeos/development/repository-validation/lib/browser-smoke-record-check.py check
+
       - name: Check signed files match their signed content hash
         # Mirrors lillux::signature::content_hash_after_signature
         # (crates/kernel/lillux/src/signature.rs): sha256 of the whole file
@@ -3351,15 +3356,27 @@ jobs:
           # The push range below is diffed against the earlier push.
           fetch-depth: 0
 
+      # next keeps one pending run and replaces older ones, so a push's own
+      # range can miss changes whose run never started. The range is instead
+      # from the last commit the smoke passed on, which only a passing smoke
+      # on a push to next records.
+      - name: Restore the last commit the smoke passed on
+        if: ${{ github.event_name == 'push' }}
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/browser-smoke-passed
+          key: browser-smoke-passed-${{ github.sha }}
+          restore-keys: browser-smoke-passed-
+
       # Whether this run exercises the client: always on a dispatch; on a push
-      # to next only when the range touched a UI path. A fault, or no earlier
-      # push to compare with, runs the smoke rather than skipping it.
+      # to next only when a UI path changed since the last passing smoke. A
+      # range that cannot be established runs the smoke rather than skipping it.
       - name: Did the push touch a UI path
         id: ui
         env:
           EVENT: ${{ github.event_name }}
-          BEFORE: ${{ github.event.before }}
           AFTER: ${{ github.sha }}
+          RECORD: ${{ runner.temp }}/browser-smoke-passed
         run: |
           set -uo pipefail
           if [[ "$EVENT" != push ]]; then
@@ -3369,12 +3386,13 @@ jobs:
           # The browser client, its daemon half, its bundle, the smoke itself,
           # and this workflow (which carries the job).
           ui_paths=(crates/clients crates/daemon/ryeos-ui bundles/ryeos-ui tests/e2e/browser-smoke .github/workflows/ci.yml)
-          if [[ "$BEFORE" =~ ^0+$ ]] || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+          passed="$(cat "$RECORD" 2>/dev/null || true)"
+          if [[ ! "$passed" =~ ^[0-9a-f]{40}$ ]] || ! git merge-base --is-ancestor "$passed" "$AFTER" 2>/dev/null; then
             echo "run=true" >> "$GITHUB_OUTPUT"
-            echo "### UI paths: no earlier push to compare with; the smoke runs" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "### UI paths: no passing smoke on an ancestor of $AFTER is recorded; the smoke runs" | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          if ! changed=$(git diff --name-only "$BEFORE" "$AFTER" -- "${ui_paths[@]}"); then
+          if ! changed=$(git diff --name-only "$passed" "$AFTER" -- "${ui_paths[@]}"); then
             echo "run=true" >> "$GITHUB_OUTPUT"
             echo "### UI paths: the diff failed; the smoke runs" | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
@@ -3382,12 +3400,12 @@ jobs:
           if [[ -z "$changed" ]]; then
             echo "run=false" >> "$GITHUB_OUTPUT"
             # This job then shows green with no smoke run: say so in words.
-            echo "### SMOKE NOT RUN: no UI path changed since the earlier push $BEFORE (compared with $AFTER). This job's green is a skip, not a pass." | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "### SMOKE NOT RUN: no UI path changed since the last passing smoke at $passed, to $AFTER. This job's green is a skip, not a pass." | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           echo "run=true" >> "$GITHUB_OUTPUT"
           {
-            echo "### UI paths touched since the earlier push $BEFORE (to $AFTER); the smoke runs"
+            echo "### UI paths changed since the last passing smoke at $passed, to $AFTER; the smoke runs"
             echo '```'
             echo "$changed"
             echo '```'
@@ -3453,6 +3471,19 @@ jobs:
           PLAYWRIGHT_ROOT: ${{ runner.temp }}/playwright
         run: |
           PATH="$RYEOS_SMOKE_PREFIX/bin:$PATH" ./tests/e2e/browser-smoke/smoke.sh
+
+      - name: Record the commit the smoke passed on
+        if: ${{ success() && github.event_name == 'push' && steps.ui.outputs.run != 'false' }}
+        env:
+          RECORD: ${{ runner.temp }}/browser-smoke-passed
+        run: echo "$GITHUB_SHA" > "$RECORD"
+
+      - name: Save the record of the passing smoke
+        if: ${{ success() && github.event_name == 'push' && steps.ui.outputs.run != 'false' }}
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/browser-smoke-passed
+          key: browser-smoke-passed-${{ github.sha }}
 
       - name: Keep the smoke screenshots
         if: ${{ always() && steps.ui.outputs.run != 'false' }}
