@@ -70,6 +70,9 @@ handler_fns = ["authority_calibrate_handler"]
 [services."bundle-release/authority-measure"]
 handler_fns = ["authority_measure_handler"]
 
+[services."bundle-release/bootstrap"]
+handler_fns = ["bootstrap_handler"]
+
 [services."bundle-release/catalog-remote-publish"]
 handler_fns = ["catalog_remote_publish_handler"]
 
