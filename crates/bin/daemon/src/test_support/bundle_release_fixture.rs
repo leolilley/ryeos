@@ -7,9 +7,9 @@
 //!   a copy made under the caller's scratch directory (the checkout is never
 //!   written to, and the node never runs out of the checkout);
 //! * plants one `bundle_publication` catalog namespace with
-//!   [`super::catalog_fixture::plant_catalog_authority`], naming the node's
-//!   own key as the namespace's publisher (a node that publishes must, see
-//!   that module) and the fixture operator as the only authorized uploader.
+//!   [`super::catalog_policy_fixture::plant_catalog_authority`], naming the node's
+//!   own key as the namespace's publisher (a node that publishes catalogs must
+//!   name its own key) and the fixture operator as the only authorized uploader.
 //!
 //! The bundle must be prepared: its `.ryeos/refs` and `.ryeos/objects` (and
 //! any binaries the populate step places) are populate outputs, present when
@@ -22,7 +22,7 @@ use std::path::Path;
 
 use anyhow::{Context as _, Result};
 
-use super::catalog_fixture::{CatalogAuthority, plant_catalog_authority};
+use super::catalog_policy_fixture::{CatalogAuthority, plant_catalog_authority};
 use super::fast_fixture::{FastFixture, register_presigned_fixture_bundle};
 
 /// The bundle that serves `service:bundle-release/*`.

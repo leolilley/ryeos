@@ -49,7 +49,7 @@
 
 pub mod bundle_release_fixture;
 pub mod callback_probe;
-pub mod catalog_fixture;
+pub mod catalog_policy_fixture;
 #[cfg(all(unix, feature = "crash-qualification-test-support"))]
 pub mod dedicated_command_cut;
 pub mod fast_fixture;
