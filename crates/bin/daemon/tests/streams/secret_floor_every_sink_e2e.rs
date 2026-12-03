@@ -48,7 +48,9 @@ use ryeos_app::execution_policy::{
 };
 use serde_json::{Value, json};
 
-const SECRET_NAME: &str = "FLOOR_SINK_API_KEY";
+// The planted provider's own key name: the directive runtime's signed
+// contract allows it, as it allows no invented name.
+const SECRET_NAME: &str = "ZEN_API_KEY";
 /// High entropy, well past the floor's minimum matched length.
 const SECRET_VALUE: &str = "zk-live-7f3a9c2e51b84d60a1e9c3d7b5f2046891ac";
 const MARKER: &str = "[withheld]";
