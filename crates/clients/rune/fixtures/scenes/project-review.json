@@ -441,6 +441,7 @@
        "approval_id": "approval-k1",
        "detail": "~/.config/example/settings.yaml",
        "headline": "Write a file outside the workspace",
+       "option_set_digest": "options-k1",
        "request_digest": "digest-k1"
       },
       "state": "pending",
