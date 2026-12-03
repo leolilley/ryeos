@@ -178,6 +178,7 @@ fn a_child_with_an_upstream_and_no_action_intent_is_refused() {
     let mut member = thread_record("T-member");
     member.chain_root_id = "T-parent".to_string();
     member.upstream_thread_id = Some("T-parent".to_string());
+    member.captured_history_policy = None;
     store.create_thread_for_test(&member).unwrap();
 
     let error = state
@@ -210,6 +211,7 @@ fn a_tree_edge_with_no_signed_parent_event_is_refused_whatever_it_claims() {
     let mut member = thread_record("T-member");
     member.chain_root_id = "T-parent".to_string();
     member.upstream_thread_id = Some("T-parent".to_string());
+    member.captured_history_policy = None;
     store.create_thread_for_test(&member).unwrap();
 
     for relation in ["continued", "spawned", "follow"] {
