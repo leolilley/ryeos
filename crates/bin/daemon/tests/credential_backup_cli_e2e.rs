@@ -359,3 +359,116 @@ async fn a_credential_rotation_needs_a_stopped_node_and_the_node_starts_on_the_n
         .await
         .expect("the node starts on the rotated keys");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_whose_credentials_were_removed_is_restored_whole_and_starts() {
+    let (mut h, _fixture) = DaemonHarness::start_fast().await.expect("start the node");
+    let node = node_fingerprint(&h);
+    let outside = tempfile::tempdir().expect("a directory outside the app root");
+    let recovery_key = outside.path().join("recovery.key");
+    let created = succeeded(
+        &ryeos(
+            &h,
+            &[
+                "node",
+                "backup",
+                "recovery-key",
+                "create",
+                "--out",
+                text(&recovery_key),
+            ],
+        ),
+        "creating the recovery key",
+    );
+    let recipient = created["recipient"]
+        .as_str()
+        .expect("public half")
+        .to_owned();
+    let export = outside.path().join("revocations.tar");
+    succeeded(
+        &ryeos(
+            &h,
+            &[
+                "node",
+                "authorization",
+                "export-revocations",
+                "--out",
+                text(&export),
+            ],
+        ),
+        "the live revocation export",
+    );
+    h.stop_gracefully().await.expect("stop the node");
+    let backup = outside.path().join("credentials.tar");
+    succeeded(
+        &ryeos(
+            &h,
+            &[
+                "node",
+                "backup",
+                "create",
+                "--recipient",
+                &recipient,
+                "--out",
+                text(&backup),
+            ],
+        ),
+        "the backup of the stopped node",
+    );
+
+    // Every credential tree goes, as a lost disk or a removed node leaves it:
+    // the node key, the vault, the key homes, the grants, the trust tree, the
+    // sealed store and the offline-operation ledger.
+    let ai = h.state_path.join(ryeos_engine::AI_DIR);
+    for tree in [
+        "node/identity",
+        "node/vault",
+        "node/operator",
+        "node/authoring",
+        "node/auth",
+        "node/trust",
+        "state/secrets",
+        "state/offline-operations/ledger",
+    ] {
+        let path = ai.join(tree);
+        if path.exists() {
+            std::fs::remove_dir_all(&path).unwrap_or_else(|error| panic!("remove {tree}: {error}"));
+        }
+    }
+    assert!(
+        !ai.join("node/identity/private_key.pem").exists(),
+        "the node key is gone before the restore"
+    );
+
+    let restored = succeeded(
+        &ryeos(
+            &h,
+            &[
+                "node",
+                "backup",
+                "restore",
+                text(&backup),
+                "--node",
+                &node,
+                "--recovery-key",
+                text(&recovery_key),
+                "--revocations",
+                text(&export),
+            ],
+        ),
+        "the restore onto the removed node",
+    );
+    assert_eq!(
+        restored["restore"]["node_fingerprint"],
+        node.trim_start_matches("fp:"),
+        "{restored}"
+    );
+    assert_eq!(node_fingerprint(&h), node, "the same identity is back");
+    assert!(
+        ai.join("node/identity/private_key.pem").is_file(),
+        "the node key is restored from its sealed copy"
+    );
+    h.respawn_with(|_| {})
+        .await
+        .expect("the node starts on the credentials it restored");
+}
