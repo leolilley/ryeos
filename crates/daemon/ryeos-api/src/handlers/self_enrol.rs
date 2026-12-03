@@ -229,8 +229,10 @@ fn member_ceilings_hold(
     scopes: &[String],
 ) -> Result<(), &'static str> {
     use ryeos_node_runtime::node_policy::sections::membership::MembershipPolicy;
+    // A snapshot with no membership policy cannot say what a member may hold:
+    // refuse, never pass.
     let Ok(policy) = state.node_policy.require::<MembershipPolicy>() else {
-        return Ok(());
+        return Err("the node's membership policy is missing");
     };
     if policy.classes.is_empty() {
         return Ok(());
@@ -740,7 +742,8 @@ mod tests {
         state.node_policy = Arc::new(
             (*state.node_policy)
                 .clone()
-                .with_test_record(Arc::new(record.clone())),
+                .with_test_record(Arc::new(record.clone()))
+                .with_test_record(crate::test_support::empty_membership_record()),
         );
         let operator_scopes = vec!["*".to_owned()];
         let gaps = ServiceGapList::default();
@@ -1162,6 +1165,25 @@ mod tests {
             .unwrap_err();
         assert_eq!(code_of(error), NOT_ELIGIBLE);
         assert!(grant_of(&node, &laptop).is_none());
+    }
+
+    #[tokio::test]
+    async fn self_enrol_refuses_when_the_membership_policy_is_missing_from_the_snapshot() {
+        let mut node = node();
+        let laptop = key(114);
+        link(&mut node, &laptop);
+        {
+            let state = Arc::get_mut(&mut node.state).unwrap();
+            state.node_policy = Arc::new(
+                ryeos_node_runtime::node_policy::NodePolicySnapshot::from_test_records(vec![
+                    Arc::new(SelfEnrolmentRecord::Absent),
+                ]),
+            );
+        }
+        let error = handle(request(&laptop), caller(&laptop), node.state.clone())
+            .await
+            .unwrap_err();
+        assert_eq!(code_of(error), NOT_ELIGIBLE);
     }
 
     #[tokio::test]
