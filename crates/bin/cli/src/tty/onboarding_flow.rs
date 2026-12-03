@@ -430,11 +430,13 @@ async fn configure_provider(
     let catalog =
         catalog_result.map_err(|error| anyhow!("provider discovery task failed: {error}"))??;
     if catalog.providers.is_empty() {
-        ui.message(
-            "No verified setup providers",
-            "Initialization is complete. Install a bundle that declares provider setup metadata, then run `ryeos setup`.",
-        )
-        .await?;
+        let mut body = "Initialization is complete. Install a bundle that declares provider setup metadata, then run `ryeos setup`.".to_string();
+        // A bundle may declare providers that all failed to verify.
+        for line in catalog_problem_lines(&catalog.warnings, usize::from(ui.width)) {
+            body.push('\n');
+            body.push_str(line.trim_start());
+        }
+        ui.message("No verified setup providers", &body).await?;
         return Ok(None);
     }
     let Some(client_result) = ui
@@ -986,7 +988,13 @@ impl FlowUi {
             "skip later",
             (usize::MAX, "finish without a provider".to_string()),
         ));
-        let mut list = ListState::new(items, usize::from(self.height).saturating_sub(8).max(1));
+        let problems = catalog_problem_lines(warnings, usize::from(self.width));
+        let mut list = ListState::new(
+            items,
+            usize::from(self.height)
+                .saturating_sub(8 + problems.len())
+                .max(1),
+        );
         loop {
             let mut lines = self.header("Connect a model provider");
             lines.push("  Options come from the verified installed provider catalog.".to_string());
@@ -1015,12 +1023,7 @@ impl FlowUi {
                 );
                 lines.push(format!("{prefix}{status}"));
             }
-            if !warnings.is_empty() {
-                lines.push(format!(
-                    "  {} invalid provider definition(s) omitted",
-                    warnings.len()
-                ));
-            }
+            lines.extend(problems.iter().cloned());
             lines.push(String::new());
             lines.push("  enter select  ·  j/k move  ·  esc skip".to_string());
             self.frame.render(&lines)?;
@@ -1666,6 +1669,35 @@ fn push_wrapped_value(lines: &mut Vec<String>, label: &str, value: &str, width: 
     }
 }
 
+/// Most wrapped lines of catalog problems the provider card shows.
+#[cfg(feature = "model-provider-setup")]
+const CATALOG_PROBLEM_LINES: usize = 6;
+
+/// What the provider catalog could not read or verify, in its own words, so
+/// the person can tell which record or file is at fault.
+#[cfg(feature = "model-provider-setup")]
+fn catalog_problem_lines(warnings: &[String], width: usize) -> Vec<String> {
+    if warnings.is_empty() {
+        return Vec::new();
+    }
+    let mut lines = vec![format!("  {} provider catalog problem(s):", warnings.len())];
+    let wrapped = warnings
+        .iter()
+        .flat_map(|warning| wrap_indented(warning, width.saturating_sub(4)))
+        .collect::<Vec<_>>();
+    let omitted = wrapped.len().saturating_sub(CATALOG_PROBLEM_LINES);
+    lines.extend(
+        wrapped
+            .into_iter()
+            .take(CATALOG_PROBLEM_LINES)
+            .map(|line| format!("  {line}")),
+    );
+    if omitted > 0 {
+        lines.push(format!("    ({omitted} more line(s) not shown)"));
+    }
+    lines
+}
+
 fn wrap_indented(value: &str, width: usize) -> Vec<String> {
     let sanitized = value
         .chars()
@@ -1943,5 +1975,32 @@ mod tests {
             "\x1b[93m\x1b[1mR\x1b[0m\x1b[0m\x1b[1myeos\x1b[0m \
              \x1b[93m\x1b[1mY\x1b[0m\x1b[0m\x1b[1mour\x1b[0m"
         );
+    }
+}
+
+#[cfg(all(test, feature = "model-provider-setup"))]
+mod catalog_problem_tests {
+    use super::*;
+
+    #[test]
+    fn a_catalog_problem_is_shown_in_its_own_words() {
+        let lines =
+            catalog_problem_lines(&["verified provider 'x' did not resolve".to_string()], 80);
+        assert_eq!(
+            lines,
+            [
+                "  1 provider catalog problem(s):",
+                "    verified provider 'x' did not resolve",
+            ]
+        );
+        assert!(catalog_problem_lines(&[], 80).is_empty());
+    }
+
+    #[test]
+    fn long_catalog_problems_are_cut_and_the_cut_is_counted() {
+        let warnings = (0..9).map(|n| format!("problem {n}")).collect::<Vec<_>>();
+        let lines = catalog_problem_lines(&warnings, 80);
+        assert_eq!(lines.len(), CATALOG_PROBLEM_LINES + 2);
+        assert_eq!(lines.last().unwrap(), "    (3 more line(s) not shown)");
     }
 }
