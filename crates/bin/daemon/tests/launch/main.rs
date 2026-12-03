@@ -7,6 +7,7 @@
 mod cancel_follow_e2e;
 mod cancel_running_tool_e2e;
 mod capability_provider_e2e;
+mod codex_session_e2e;
 mod durable_effect_unproven_ceiling_e2e;
 mod endorsement_launch_e2e;
 mod host_access_e2e;
