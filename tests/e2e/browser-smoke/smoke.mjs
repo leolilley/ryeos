@@ -52,7 +52,14 @@ page.on('console', (message) => {
   if (phase === 'flat' && message.location().url.includes('/ui/art/')) return;
   failures.push(`console error: ${message.text()}`);
 });
+// Set while the page is being reloaded: leaving a page cancels what it still
+// has open (its event stream, the seat's reads, the seat's give-back).
+let reloading = false;
 page.on('requestfailed', (request) => {
+  if (reloading && request.failure()?.errorText === 'net::ERR_ABORTED') {
+    console.log(`cancelled by the reload: ${new URL(request.url()).pathname}`);
+    return;
+  }
   failures.push(`request failed: ${new URL(request.url()).pathname} ${request.failure()?.errorText}`);
 });
 function findKey(value, key) {
@@ -255,7 +262,9 @@ phase = 'flat';
 await page.route('**/ui/art/**', (route) => route.fulfill({ status: 404, body: 'refused' }));
 await waitForIdleGpu('before the reload');
 // A reload that does not finish is one more failure, not an end to the report.
+reloading = true;
 await page.reload().catch((error) => failures.push(`the reload did not finish: ${error.message.split('\n')[0]}`));
+reloading = false;
 await settle(async () => (await page.evaluate(() => document.getElementById('ryeos-status')?.textContent || '')) === '', 'boot status cleared after reload');
 await settle(async () => art.flat.length > 0, 'a refused /ui/art fetch after reload');
 await page.waitForTimeout(4000);
