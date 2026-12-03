@@ -19,6 +19,7 @@ pub mod seat_read_policy;
 mod seat_stream_policy;
 pub mod session_authority;
 pub mod session_bus;
+pub mod session_root_policy;
 pub mod session_surface_policy;
 pub mod state;
 #[cfg(feature = "test-support")]
