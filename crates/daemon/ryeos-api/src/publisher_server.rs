@@ -8,8 +8,9 @@ use std::sync::Arc;
 
 use axum::{
     Json, Router,
-    extract::{DefaultBodyLimit, State},
+    extract::{DefaultBodyLimit, Request, State},
     http::{HeaderMap, StatusCode, header},
+    middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::post,
 };
@@ -58,7 +59,9 @@ impl PublisherServerState {
 }
 
 /// Construct the complete publisher surface. Callers cannot add a generic
-/// signing route through this API.
+/// signing route through this API. The bearer is checked by one layer that
+/// wraps every route, before any request body is read, so no handler can
+/// forget it.
 pub fn router(state: PublisherServerState) -> Router {
     Router::new()
         .route(
@@ -91,17 +94,28 @@ pub fn router(state: PublisherServerState) -> Router {
             post(authorize_substrate_build_recipe),
         )
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            require_publisher_bearer,
+        ))
         .with_state(state)
+}
+
+async fn require_publisher_bearer(
+    State(state): State<PublisherServerState>,
+    request: Request,
+    next: Next,
+) -> Response {
+    if !authorized(request.headers(), state.bearer.as_str()) {
+        return error(StatusCode::UNAUTHORIZED, "publisher authentication failed");
+    }
+    next.run(request).await
 }
 
 async fn authorize_build_recipe(
     State(state): State<PublisherServerState>,
-    headers: HeaderMap,
     Json(request): Json<ryeos_app::bundle_publication::recipe::AuthorizeBuildRecipeRequest>,
 ) -> Response {
-    if !authorized(&headers, state.bearer.as_str()) {
-        return error(StatusCode::UNAUTHORIZED, "publisher authentication failed");
-    }
     if let Err(validation_error) = request.validate() {
         return error(StatusCode::BAD_REQUEST, &validation_error.to_string());
     }
@@ -116,12 +130,8 @@ async fn authorize_build_recipe(
 
 async fn authorize_capture_recipe(
     State(state): State<PublisherServerState>,
-    headers: HeaderMap,
     Json(request): Json<ryeos_app::bundle_publication::recipe::AuthorizeCaptureRecipeRequest>,
 ) -> Response {
-    if !authorized(&headers, state.bearer.as_str()) {
-        return error(StatusCode::UNAUTHORIZED, "publisher authentication failed");
-    }
     if let Err(validation_error) = request.validate() {
         return error(StatusCode::BAD_REQUEST, &validation_error.to_string());
     }
@@ -136,12 +146,9 @@ async fn authorize_capture_recipe(
 
 async fn sign_tree(
     State(state): State<PublisherServerState>,
-    headers: HeaderMap,
     Json(request): Json<RequestTreeSigningRequest>,
 ) -> Response {
     execute(
-        &state,
-        &headers,
         BundleReleaseOperation::RequestTreeSigning(request.clone()),
         state.authority.sign_tree(request),
     )
@@ -150,12 +157,9 @@ async fn sign_tree(
 
 async fn authorize_generation(
     State(state): State<PublisherServerState>,
-    headers: HeaderMap,
     Json(request): Json<RequestAuthorizationRequest>,
 ) -> Response {
     execute(
-        &state,
-        &headers,
         BundleReleaseOperation::RequestAuthorization(request.clone()),
         state.authority.authorize_generation(request),
     )
@@ -164,12 +168,9 @@ async fn authorize_generation(
 
 async fn authorize_catalog_successor(
     State(state): State<PublisherServerState>,
-    headers: HeaderMap,
     Json(request): Json<CatalogRequestPublicationRequest>,
 ) -> Response {
     execute(
-        &state,
-        &headers,
         BundleReleaseOperation::CatalogRequestPublication(request.clone()),
         state.authority.authorize_catalog_successor(request),
     )
@@ -178,12 +179,9 @@ async fn authorize_catalog_successor(
 
 async fn authorize_substrate_release(
     State(state): State<PublisherServerState>,
-    headers: HeaderMap,
     Json(request): Json<SubstrateReleaseAuthorizationRequest>,
 ) -> Response {
     execute(
-        &state,
-        &headers,
         BundleReleaseOperation::SubstrateReleaseAuthorization(request.clone()),
         state.authority.authorize_substrate_release(request),
     )
@@ -192,12 +190,9 @@ async fn authorize_substrate_release(
 
 async fn authorize_core_seed_recipe(
     State(state): State<PublisherServerState>,
-    headers: HeaderMap,
     Json(request): Json<ryeos_app::bundle_publication::core_seed::CoreSeedRecipeRequest>,
 ) -> Response {
     execute(
-        &state,
-        &headers,
         BundleReleaseOperation::AuthorizeCoreSeedRecipe(request.clone()),
         state.authority.authorize_core_seed_recipe(request),
     )
@@ -206,14 +201,11 @@ async fn authorize_core_seed_recipe(
 
 async fn authorize_substrate_build_recipe(
     State(state): State<PublisherServerState>,
-    headers: HeaderMap,
     Json(request): Json<
         ryeos_app::bundle_publication::recipe::AuthorizeSubstrateBuildRecipeRequest,
     >,
 ) -> Response {
     execute(
-        &state,
-        &headers,
         BundleReleaseOperation::AuthorizeSubstrateBuildRecipe(request.clone()),
         state.authority.authorize_substrate_build_recipe(request),
     )
@@ -221,14 +213,9 @@ async fn authorize_substrate_build_recipe(
 }
 
 async fn execute(
-    state: &PublisherServerState,
-    headers: &HeaderMap,
     operation: BundleReleaseOperation,
     future: ryeos_app::bundle_publication::producer::ProducerFuture<'_>,
 ) -> Response {
-    if !authorized(headers, state.bearer.as_str()) {
-        return error(StatusCode::UNAUTHORIZED, "publisher authentication failed");
-    }
     if let Err(validation_error) = operation.validate() {
         return error(StatusCode::BAD_REQUEST, &validation_error.to_string());
     }

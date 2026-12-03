@@ -1,0 +1,39 @@
+# ryeos:signed:2026-12-01T23:40:12Z:515319c813672ad48b6a4269b281fdc7212322a662c0726ac034479d128075f3:grKAZhjL7aMoGq1AFCsbfx2pp3XGrPg69tMBEkYilM4DrNLyDsNCARW5brL85R4B6tyNTJJZgs4/0kSsLq0CCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: "threads"
+name: "attestation"
+kind: service
+endpoint: threads.attestation
+class: owner_filtered
+issues_authority: false
+record_thread: false
+required_caps: []
+schema:
+  thread_id: string
+description: "A launched thread's node-signed attestation (who launched it, on which backend, under which policy) with the thread facts it attests, for verification against a pinned node key"
+disclosure:
+  principal:
+    - "/thread_id"
+    - "/attested"
+    - "/attestation_hash"
+    - "/attestation/schema"
+    - "/attestation/kind"
+    - "/attestation/subject_hash"
+    - "/attestation/claim"
+    - "/attestation/policy"
+    - "/attestation/issuer"
+    - "/attestation/issued_at"
+    - "/attestation/expires_at"
+    - "/attestation/signature"
+    - "/attestation/evidence/thread_id"
+    - "/attestation/evidence/chain_root_id"
+    - "/attestation/evidence/item_ref"
+    - "/attestation/evidence/requested_by"
+    - "/attestation/evidence/backend_kind"
+    - "/attestation/evidence/admitted_launch_capsule_hash"
+    - "/attestation/evidence/node_policy_generation_digest"
+    - "/record/thread_id"
+    - "/record/chain_root_id"
+    - "/record/item_ref"
+    - "/record/requested_by"
+    - "/record/backend_kind"
+    - "/record/admitted_launch_capsule_hash"

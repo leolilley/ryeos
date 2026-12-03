@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T08:42:31Z:3dc324b1446c14b2ccab7ac1f227cd4a2e89cfb508ab952913702a281427759c:MfVTVxpwRWt1aVDchNu4qZXXKqFyO7N/3ZqLXIfgZ49BPDLOSDi1xF/IOVULV1Yh5B5dcYYzmwNfwh9G162EDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-03T00:43:59Z:e5ec2c0290874f73fe37f1fd597e5e6da5d52b51d34353ea5e68d8621ab4c470:6dv/fihT96n6LyB9QoFudWDV/6hVBaOEYi1EUw3xbTCxaCNCl9sCWZDBoRBbitCsQH8m5LFbe7H4Ix2YXpQPAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: codex
 tags: [codex, hosted-execution, structured-session, credentials, acceptance]
@@ -80,7 +80,7 @@ configured-operator forwarding route to inspect profiles on a remote node.
    HTTPS host and finite acquisition/storage ceilings:
 
    ```yaml
-   schema: 1
+   schema: 3
    roots: {}
    limits:
      max_depth: 8
@@ -105,7 +105,15 @@ configured-operator forwarding route to inspect profiles on a remote node.
        store_budget_bytes: 1073741824
        minimum_free_bytes: 1073741824
        max_attempts: 3
+       offline_only_activation_refs: []
    ```
+
+   `offline_only_activation_refs` names activation configs this node takes
+   only from an admitted offline archive root; an online activation of a
+   listed ref is refused with the stable code `managed_activation_offline_only`.
+   The shipped `hosted-controller` profile lists
+   `config:codex/checker-runtime-activation` there, because the checker
+   runtime's release host is not one it admits.
 
    ```yaml
    schema: 1

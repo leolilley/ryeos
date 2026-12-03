@@ -2606,7 +2606,7 @@ mod tests {
     fn threads_binding() -> ViewBinding {
         serde_json::from_value(json!({
             "widget": "rows",
-            "sources": { "default": { "ref": "service:ui/ryeos-ui/threads/list", "params": {"limit": 200}, "collection": "threads" } },
+            "sources": { "default": { "ref": "service:threads/list", "params": {"limit": 200}, "collection": "rows" } },
             "projections": {
                 "primary": "item_ref",
                 "meta": "status",
@@ -2620,7 +2620,7 @@ mod tests {
     fn project_table_per_column_tone_is_independent_of_row_tone() {
         let binding: ViewBinding = serde_json::from_value(json!({
             "widget": "table",
-            "sources": { "default": { "ref": "service:ui/ryeos-ui/threads/list", "collection": "threads" } },
+            "sources": { "default": { "ref": "service:threads/list", "collection": "rows" } },
             "projections": {
                 "columns": [
                     { "label": "thread", "field": "thread_id" },
@@ -2632,7 +2632,7 @@ mod tests {
             }
         }))
         .unwrap();
-        let response = json!({ "threads": [
+        let response = json!({ "schema": "ryeos.read.threads.list/v1", "coverage": { "state": "observed", "reason": "projection_locator_not_exhaustive" }, "rows": [
             { "thread_id": "T-ab", "status": "running",
               "follow": { "role": "suspended_parent", "display_state": "suspended" } },
             { "thread_id": "T-cd", "status": "failed" }
@@ -3581,7 +3581,7 @@ mod tests {
 
     #[test]
     fn rows_project_with_tone_map() {
-        let response = json!({ "threads": [
+        let response = json!({ "schema": "ryeos.read.threads.list/v1", "coverage": { "state": "observed", "reason": "projection_locator_not_exhaustive" }, "rows": [
             { "item_ref": "directive:x", "status": "failed", "thread_id": "T-1" },
             { "item_ref": "service:y", "status": "running", "thread_id": "T-2" }
         ]});

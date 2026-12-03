@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-24T20:26:07Z:8e7e99f64c65b43881a89240740e149dde45b7c3c6f7eccb1c02105fb29a2f99:/f4Qwz4sJPzgZUGXvovJ7Vrc/kUg+hLvXpuhQKdZZUcezfLLQ2XpFGAzB4b37Atux4OydINqFOawLy6JnjNdDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:12Z:07da113b064820251160177325d0b5b256fd8d62e0ede315ebe7d7624904883b:T3frUNVRXkARRMye+Zrl0kZBOSURSbSMb9V7ohmstXUfXEeXr7uQ5RNhbrGAA9DGy5Gt+cKQDEM28qkmyGgCAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: worker-placements.abort
+class: owner_filtered
+issues_authority: false
 required_caps: ["ryeos.execute.service.worker-placements/abort"]
 schema:
   operation: object

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T08:42:31Z:ab12e5c248b3a59b5b38ed580af31131ccbdfece58104acfd9073b086059df02:xcEmmPRgxnPEG70wBY/TtVH3O+2rOjZCTln0Q+oJgaqA/tsFN7DgPuuX5Y/FP8ygK+ueDx2mW6GFG/WHwGvHBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T00:43:59Z:958f0de17a337a4385c81e07b75bd72b27eced69cab9a84d7ca42b9cc29de63f:kTEiwrCxT8Tcl+NbnDdFU7gVoBJoWp1upQpf330ACISTdbZh6/uR7g8JQUJapPwQPbMzqFFdwi90bzVG6oPRAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - bundle-release
@@ -138,6 +138,7 @@ policies:
         - ryeos.execute.config.bundle-release/substrate-build-products
         - ryeos.execute.service.bundle-release/authority-calibrate
         - ryeos.execute.service.bundle-release/authority-measure
+        - ryeos.execute.service.bundle-release/bootstrap
         - ryeos.execute.service.bundle-release/catalog-remote-publish
         - ryeos.execute.service.bundle-release/catalog-request-publication
         - ryeos.execute.service.bundle-release/core-seed-build
@@ -372,7 +373,7 @@ policies:
     admission_token_ttl_secs: 600
     allow_loopback_http: true
   membership:
-    schema: 1
+    schema: 2
     classes: {}
   client_address:
     schema: 1
@@ -505,7 +506,7 @@ policies:
       - "__pycache__/"
       - "node_modules/"
   external_content:
-    schema: 2
+    schema: 3
     roots: {}
     limits:
       max_depth: 11
@@ -537,6 +538,7 @@ policies:
         store_budget_bytes: 4294967296
         minimum_free_bytes: 2147483648
         max_attempts: 3
+        offline_only_activation_refs: []
   persistent_sessions:
     schema: 1
     enabled: true
@@ -707,7 +709,6 @@ policies:
       - target: service:ui/ryeos-ui/schedules/list
       - target: service:ui/ryeos-ui/thread/inspect
       - target: service:ui/ryeos-ui/thread/tree
-      - target: service:ui/ryeos-ui/threads/list
       - target: service:ui/ryeos-ui/timeline/raw
       - target: service:ui/ryeos-ui/timeline/thread
       - target: service:ui/ryeos-ui/work/approval-history

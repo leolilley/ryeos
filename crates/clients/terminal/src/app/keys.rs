@@ -186,7 +186,7 @@ mod tests {
                 serde_json::json!({"name":"Feeds","tiles":["view:test/feed","view:test/feed"],
                     "views":{"view:test/feed":{"widget":"sections",
                         "sources":{"threads":{"ref":"service:threads/list"}},
-                        "sections":[{"title":"Threads","source_channel":"threads","collection":"threads",
+                        "sections":[{"title":"Threads","source_channel":"threads","collection":"rows",
                             "projection":{"primary":"thread_id"}}]}}})
             ).unwrap()
         })).unwrap();
@@ -290,7 +290,7 @@ mod tests {
                     "threads",
                 )
                 .encode(),
-                serde_json::json!({"threads":[{"thread_id":"T-fixture"}]}),
+                serde_json::json!({"schema":"ryeos.read.threads.list/v1","coverage":{"state":"observed","reason":"projection_locator_not_exhaustive"},"rows":[{"thread_id":"T-fixture"}]}),
             );
             core.dispatch(RyeOsEvent::Ui {
                 event: RyeOsUiEvent::SetViewCursor {

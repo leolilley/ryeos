@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T08:42:31Z:93afe7611b2f14e7703dcb7e2ce8502a2675ba9ae500ea612f4eb47ca23325e1:GDhhDLMfk59Lz1esD2i4eE4nLg17MpSRINsoaBkQSqcTdtTJVszHx+a2nUeqMbK7lxM1vaQ1Z0+/cuIkDoSpBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T00:43:59Z:a7a914840c17d49ea58244b630446931a2d7e83849ebf74d233fa7513aee57ca:m5ZFiXmmxKXwTqJ79eAvZpZiR73dRqlw30qYSLqag++OPQ9eZmYduwuyMP7qo29REyCWpO6NBSFB7/EmDfDeCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - browser
@@ -391,7 +391,7 @@ policies:
     admission_token_ttl_secs: 600
     allow_loopback_http: true
   membership:
-    schema: 1
+    schema: 2
     classes: {}
   client_address:
     schema: 1
@@ -565,7 +565,7 @@ policies:
       - "node_modules/"
       - "target/"
   external_content:
-    schema: 2
+    schema: 3
     roots: {}
     # Operator-staged trees the retained platform chain imports: the pinned
     # development platform and the authoring build-support inputs. Init
@@ -606,6 +606,7 @@ policies:
         store_budget_bytes: 4294967296
         minimum_free_bytes: 2147483648
         max_attempts: 3
+        offline_only_activation_refs: []
   persistent_sessions:
     schema: 1
     enabled: true
@@ -776,7 +777,6 @@ policies:
       - target: service:ui/ryeos-ui/schedules/list
       - target: service:ui/ryeos-ui/thread/inspect
       - target: service:ui/ryeos-ui/thread/tree
-      - target: service:ui/ryeos-ui/threads/list
       - target: service:ui/ryeos-ui/timeline/raw
       - target: service:ui/ryeos-ui/timeline/thread
       - target: service:ui/ryeos-ui/work/approval-history

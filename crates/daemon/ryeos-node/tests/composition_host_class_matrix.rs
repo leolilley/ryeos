@@ -390,6 +390,64 @@ fn core_cases() -> Vec<(&'static str, Host, Expect)> {
     ]
 }
 
+/// A plain floor entry naming exactly `name` (not inside an `any_of`).
+fn lists_plainly(floor: &[CapabilityRequirement], name: &str) -> bool {
+    floor.iter().any(|entry| match entry {
+        CapabilityRequirement::Name(entry) => entry == name,
+        CapabilityRequirement::Spec(spec) => spec.name.as_deref() == Some(name),
+    })
+}
+
+#[test]
+fn a_host_whose_scopes_cannot_be_limited_never_meets_a_limits_scope_floor() {
+    // The runit host qualifies placement, kill and recovery. When its probe
+    // could not install limits, every shipped host class whose floor lists
+    // limits:scope plainly is refused on exactly that entry; with limits
+    // proven, that entry is met.
+    let host = runit();
+    let mut unlimited = host.capabilities();
+    unlimited.withdraw(SCOPE_LIMITS);
+    unlimited.refuse(
+        SCOPE_LIMITS,
+        "the probe scope could not install its own memory.max, memory.swap.max of 0 and \
+         pids.max: open pids.max: No such file or directory",
+    );
+    let limited = host.capabilities();
+    let mut checked = 0;
+    for profile_name in profile_names() {
+        let profile = load_profile(&profile_name);
+        for class in host_classes(&profile).keys() {
+            let class = class.as_str().expect("a host class name");
+            let floor = floor(&profile, class);
+            if !lists_plainly(&floor, SCOPE_LIMITS) {
+                continue;
+            }
+            checked += 1;
+            let refused = match_floor(&floor, &unlimited);
+            assert!(!refused.admitted, "{profile_name}/{class}: {refused:?}");
+            assert!(
+                refused
+                    .unmet
+                    .iter()
+                    .any(|(label, reason)| label.contains(SCOPE_LIMITS)
+                        && reason.contains("pids.max")),
+                "{profile_name}/{class}: {:?}",
+                refused.unmet
+            );
+            let proven = match_floor(&floor, &limited);
+            assert!(
+                !proven
+                    .unmet
+                    .keys()
+                    .any(|label| label.contains(SCOPE_LIMITS)),
+                "{profile_name}/{class}: {:?}",
+                proven.unmet
+            );
+        }
+    }
+    assert!(checked > 0, "no shipped host class lists limits:scope");
+}
+
 #[test]
 fn the_core_compositions_follow_the_host_class_matrix() {
     for profile in ["core", "core-scheduling", "core-workflow", "core-knowledge"] {
