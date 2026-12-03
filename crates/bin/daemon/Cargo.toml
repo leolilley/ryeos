@@ -102,6 +102,7 @@ tempfile = { workspace = true, optional = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
+lillux = { workspace = true, features = ["test-support"] }
 ryeosd = { path = ".", features = ["test-support"] }
 ryeos-node-runtime = { workspace = true, features = ["test-support"] }
 ryeos-node = { workspace = true, features = ["test-support"] }
