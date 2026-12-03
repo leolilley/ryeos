@@ -1,8 +1,8 @@
 //! End to end: `service:bundle-release/bootstrap` over the daemon's HTTP
 //! surface, on a node that publishes a catalog namespace.
 //!
-//! The node registers the bundle-release bundle and names its own key as the
-//! publisher of the `official` namespace. These tests judge what the call does
+//! The node starts on the release-authority composition, which includes the
+//! bundle-release bundle, and names its own key as the publisher of the `official` namespace. These tests judge what the call does
 //! before the release graph starts to run: the launch record it writes, the
 //! genesis refusal, the operator check and request validation. The graph's own
 //! outcome is not asserted; a test node may fail it later.
@@ -10,10 +10,8 @@
 use ryeosd::test_support as common;
 
 use common::DaemonHarness;
-use common::bundle_release_fixture::enable_bundle_release;
-use common::fast_fixture::{
-    FastFixture, register_workflow_bundles, write_authorized_key_with_scopes,
-};
+use common::bundle_release_fixture::plant_release_catalog;
+use common::fast_fixture::{FastFixture, write_authorized_key_with_scopes};
 use lillux::crypto::SigningKey;
 use ryeos_app::bundle_publication::release_records::{
     GENESIS_EXISTS_CODE, ReleaseCatalog, ReleaseRecordStore,
@@ -29,21 +27,14 @@ fn client_key() -> SigningKey {
 }
 
 /// A node that publishes the `official` namespace and serves the
-/// bundle-release services, plus the scratch directory holding its bundle
-/// copy (kept alive for the node's lifetime).
-async fn start() -> (DaemonHarness, FastFixture, tempfile::TempDir) {
-    let scratch = tempfile::tempdir().expect("scratch directory");
-    let scratch_path = scratch.path().to_owned();
-    let (harness, fixture) = DaemonHarness::start_fast_with(
-        |state_path, _, fixture| {
-            register_workflow_bundles(state_path, fixture)?;
-            enable_bundle_release(state_path, fixture, &scratch_path, NAMESPACE)
-        },
+/// bundle-release services.
+async fn start() -> (DaemonHarness, FastFixture) {
+    DaemonHarness::start_fast_release_authority_with(
+        |state_path, _, fixture| plant_release_catalog(state_path, fixture, NAMESPACE),
         |_| {},
     )
     .await
-    .expect("start a node that serves bundle-release");
-    (harness, fixture, scratch)
+    .expect("start a node that serves bundle-release")
 }
 
 /// One service call signed by `key` (the harness itself signs only as the
@@ -106,8 +97,9 @@ fn authorize_non_operator(h: &DaemonHarness, fixture: &FastFixture) -> SigningKe
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the release-authority bundle set; run with remote-cargo bundles=branch bundle_set=release-authority"]
 async fn the_operators_bootstrap_of_a_fresh_catalog_writes_a_launch_record() {
-    let (h, _fixture, _scratch) = start().await;
+    let (h, _fixture) = start().await;
     let operator = h.user_key.clone().expect("fast fixture operator key");
 
     let (status, reply) = execute_as(&h, &operator, SERVICE, request(&h)).await;
@@ -140,8 +132,9 @@ async fn the_operators_bootstrap_of_a_fresh_catalog_writes_a_launch_record() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the release-authority bundle set; run with remote-cargo bundles=branch bundle_set=release-authority"]
 async fn the_operators_bootstrap_of_a_catalog_with_an_open_genesis_is_refused() {
-    let (h, _fixture, _scratch) = start().await;
+    let (h, _fixture) = start().await;
     let operator = h.user_key.clone().expect("fast fixture operator key");
 
     // An open genesis for the catalog, written as a first bootstrap would.
@@ -171,8 +164,9 @@ async fn the_operators_bootstrap_of_a_catalog_with_an_open_genesis_is_refused() 
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the release-authority bundle set; run with remote-cargo bundles=branch bundle_set=release-authority"]
 async fn a_non_operator_bootstrap_of_an_existing_catalog_is_refused_as_non_operator() {
-    let (h, fixture, _scratch) = start().await;
+    let (h, fixture) = start().await;
     let intruder = authorize_non_operator(&h, &fixture);
     records(&h)
         .begin_catalog_run(
@@ -206,8 +200,9 @@ async fn a_non_operator_bootstrap_of_an_existing_catalog_is_refused_as_non_opera
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the release-authority bundle set; run with remote-cargo bundles=branch bundle_set=release-authority"]
 async fn a_malformed_bootstrap_request_is_refused_and_writes_no_record() {
-    let (h, _fixture, _scratch) = start().await;
+    let (h, _fixture) = start().await;
     let operator = h.user_key.clone().expect("fast fixture operator key");
 
     let mut unknown = request(&h);

@@ -157,6 +157,12 @@ pub enum FastFixtureProfile {
     /// default Development fixture runs `local`, whose enforced isolation
     /// refuses `sessions:trusted_process_group`.
     DevelopmentHosted,
+    /// The shipped `release-authority` composition: Core, the bundle-release
+    /// bundle and the bundles its release graphs run.
+    ReleaseAuthority,
+    /// The shipped `bundle-source` composition: Core and the bundle-source
+    /// bundle.
+    BundleSource,
 }
 
 impl FastFixtureProfile {
@@ -168,6 +174,8 @@ impl FastFixtureProfile {
             Self::Standard => "standard",
             Self::StandardCentralAuth => "standard-central-auth",
             Self::Development | Self::DevelopmentHosted => "development",
+            Self::ReleaseAuthority => "release-authority",
+            Self::BundleSource => "bundle-source",
         }
     }
 
@@ -180,7 +188,9 @@ impl FastFixtureProfile {
             Self::Standard
             | Self::StandardCentralAuth
             | Self::Development
-            | Self::DevelopmentHosted => authored_exact_bundles(self.name()),
+            | Self::DevelopmentHosted
+            | Self::ReleaseAuthority
+            | Self::BundleSource => authored_exact_bundles(self.name()),
         }
     }
 
@@ -927,6 +937,27 @@ pub fn register_standard_central_auth_composition(
 /// Register every bundle selected by the authored Development profile.
 pub fn register_development_composition(state_path: &Path, fixture: &FastFixture) -> Result<()> {
     register_composition(state_path, fixture, &authored_exact_bundles("development")?)
+}
+
+/// Register every bundle selected by the authored release-authority profile.
+pub fn register_release_authority_composition(
+    state_path: &Path,
+    fixture: &FastFixture,
+) -> Result<()> {
+    register_composition(
+        state_path,
+        fixture,
+        &authored_exact_bundles("release-authority")?,
+    )
+}
+
+/// Register every bundle selected by the authored bundle-source profile.
+pub fn register_bundle_source_composition(state_path: &Path, fixture: &FastFixture) -> Result<()> {
+    register_composition(
+        state_path,
+        fixture,
+        &authored_exact_bundles("bundle-source")?,
+    )
 }
 
 fn register_composition(
