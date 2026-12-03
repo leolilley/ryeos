@@ -97,7 +97,7 @@ fn banner(app_root: &std::path::Path, report: &RetireReport) -> crate::tty::Stat
     } else {
         format!("RETIRED {}", report.binding)
     };
-    let mut banner = crate::tty::StatusBanner::new(crate::tty::Tone::Success, title);
+    let mut banner = crate::tty::StatusBanner::new(crate::tty::Tone::Good, title);
     for (key, value) in [
         ("app root", app_root.display().to_string()),
         ("file", report.file.clone()),
