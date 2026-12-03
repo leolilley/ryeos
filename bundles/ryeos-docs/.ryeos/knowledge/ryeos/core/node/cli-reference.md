@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-03T08:29:18Z:43f7d855b3127c168e2bed9f9ee2f97b9d399b6c52630fdac9318ec17c60fa92:PIPcp84I4RvsbHpyJU19QzcOogiQqmkF0lsJw7pD1gYgi8/hcNukLqll4urAT5jxChA9EogIKljBwESjVCCkAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-03T13:31:48Z:43f7d855b3127c168e2bed9f9ee2f97b9d399b6c52630fdac9318ec17c60fa92:PIPcp84I4RvsbHpyJU19QzcOogiQqmkF0lsJw7pD1gYgi8/hcNukLqll4urAT5jxChA9EogIKljBwESjVCCkAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [reference, cli, verbs, aliases, lifecycle]
