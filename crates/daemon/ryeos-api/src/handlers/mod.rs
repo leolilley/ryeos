@@ -68,6 +68,7 @@ pub mod federation_capabilities;
 pub mod federation_heads_list;
 pub(crate) mod grant_schedules;
 pub(crate) mod grant_terms;
+pub mod grants_list;
 pub mod health_status;
 pub mod identity_public_key;
 pub mod ingest_ignore;
@@ -377,6 +378,7 @@ pub const ALL: &[ServiceDescriptor] = &[
     rebuild::VERIFY_DESCRIPTOR,
     rebuild::REBUILD_DESCRIPTOR,
     authorize_key::DESCRIPTOR,
+    grants_list::DESCRIPTOR,
     renew_key::DESCRIPTOR,
     revoke_key::DESCRIPTOR,
     endorsements::RECORD,

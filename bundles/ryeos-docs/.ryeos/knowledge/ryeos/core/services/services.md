@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-03T03:39:48Z:5feaabc8d9195c92c7b3ea8efc7dc6c9ba2c6e904050add88a2c9ed877f365cf:7JIXzefVN1YagdG/BkBB2IiCrooa5wOKej6UJKaYeOzGUjZ2Tqr5Gqe5n3sqUpfTEu358vjkg4i2Uqr96RDUAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-04T06:19:09Z:64b99a5332b3084c5fd27433c979c8abefa2d452bfcbfb93d010e7d9b69e8050:kZaHRu9pGMYZsa9hG/oIKkzQYnlB7K62zjj+vppcM8mDGnQParwfM8dypKw+8jnseGGX20mInP4MyYyvG9dFCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 category: ryeos/core
@@ -48,6 +48,7 @@ hashes through CAS.
 | `health/status` | `health.status` | none |
 | `identity/public_key` | `identity.public_key` | none |
 | `identity/authorize-key` | `identity.authorize-key` | `ryeos.execute.service.identity/authorize-key` |
+| `identity/grants/list` | `identity.grants.list` | `ryeos.execute.service.identity/grants/list` |
 | `identity/renew-key` | `identity.renew-key` | `ryeos.execute.service.identity/renew-key` |
 | `identity/revoke-key` | `identity.revoke-key` | `ryeos.execute.service.identity/revoke-key` |
 | `identity/revoke-delegation` | `identity.revoke-delegation` | `ryeos.execute.service.identity/revoke-delegation` |
@@ -68,6 +69,19 @@ own public key material) back unauthenticated discovery routes;
 `system/ingest-ignore` requires signed auth. Mutating routes such as
 `identity/authorize-key` and `system/push-head` require signed auth plus
 the listed capability.
+
+`identity/grants/list` reads the node's authorized-key grants on the shared
+read envelope, ordered by fingerprint and paged with `limit` (1 to 200, default
+50) and `cursor`. Each row carries the fingerprint, label, principal class,
+scopes, creation and expiry time and a `state` of `current`, `stale`, `invalid`
+or `revoked` (a revoked grant stays listed from its revocation tombstone). A
+key admitted through an admission token also shows its `membership_class` and
+that class's `scope_ceiling`; a grant carries no ceiling of its own, so the
+class comes from the node-signed retained token record and the ceiling from the
+applied membership policy. The operator sees every grant and who granted it.
+Any other verified key sees only the grants of keys with its own owner (its own
+grant and its linked keys') and never `granted_by`; the page total counts only
+those rows.
 
 `ryeos sign` and `ryeos content pin` are not services: the daemon holds no
 operator key, so the CLI signs with the operator key in its own process.

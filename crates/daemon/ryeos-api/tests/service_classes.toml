@@ -423,6 +423,10 @@ handler_fns = ["handle"]
 handler_fns = ["handle"]
 filter = ["granted_by: ctx.fingerprint"]
 
+[services."identity/grants/list"]
+handler_fns = ["handle", "rows_for", "visible"]
+filter = ["owner_for("]
+
 [services."identity/mint-admission-token"]
 handler_fns = ["handle"]
 
