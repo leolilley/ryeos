@@ -150,3 +150,5 @@ mod tests {
         assert_eq!(canonical_path("/x", Some("")), "/x");
     }
 }
+
+// wide-change probe: a comment in every crate

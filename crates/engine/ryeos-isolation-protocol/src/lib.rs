@@ -4128,3 +4128,5 @@ mod tests {
         assert!(from_json_str_strict::<AdapterLaunchRequest>(&text).is_err());
     }
 }
+
+// wide-change probe: a comment in every crate

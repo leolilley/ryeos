@@ -108,3 +108,5 @@ pub const DEFAULT_LIVE_FANOUT_WINDOW_WIDTH: u32 = 8;
 /// action. Shared by clients and callback-capability admission so the method
 /// name cannot drift into separate string authorities.
 pub const RUNTIME_DISPATCH_ACTION_METHOD: &str = "runtime.dispatch_action";
+
+// wide-change probe: a comment in every crate

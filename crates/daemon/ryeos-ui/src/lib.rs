@@ -87,3 +87,5 @@ pub fn register_extensions(
     // for hashes the calling session's bindings (or grant set) name.
     response_modes.register(std::sync::Arc::new(art::ArtMode { ui }));
 }
+
+// wide-change probe: a comment in every crate

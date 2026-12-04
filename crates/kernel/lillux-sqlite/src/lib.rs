@@ -9320,3 +9320,5 @@ mod stopped_intake_scope_controls {
 pub(crate) fn test_file_identity(path: &std::path::Path) -> lillux::PinnedRegularFileIdentity {
     lillux::pinned_regular_file_identity(&std::fs::File::open(path).unwrap()).unwrap()
 }
+
+// wide-change probe: a comment in every crate

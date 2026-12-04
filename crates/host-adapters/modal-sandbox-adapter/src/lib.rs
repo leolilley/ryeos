@@ -691,3 +691,5 @@ mod tests {
         assert!(parse_lease_spec(b"", &digest).is_err());
     }
 }
+
+// wide-change probe: a comment in every crate

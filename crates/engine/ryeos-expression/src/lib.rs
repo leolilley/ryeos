@@ -755,3 +755,5 @@ fn append_embedded(
 
 #[cfg(test)]
 mod tests;
+
+// wide-change probe: a comment in every crate

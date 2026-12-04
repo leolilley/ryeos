@@ -374,3 +374,5 @@ mod tests {
         assert!(proxies_from(&|_| Some("  ".to_owned())).is_empty());
     }
 }
+
+// wide-change probe: a comment in every crate

@@ -33,3 +33,5 @@ pub fn run_from_inherited() -> Result<()> {
         window,
     )
 }
+
+// wide-change probe: a comment in every crate

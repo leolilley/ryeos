@@ -328,3 +328,5 @@ impl LifecycleController {
         stop::stop_with_progress(&self.env, opts, Some(observer)).await
     }
 }
+
+// wide-change probe: a comment in every crate

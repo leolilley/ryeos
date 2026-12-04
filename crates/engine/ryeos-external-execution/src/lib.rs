@@ -23,3 +23,5 @@ pub(crate) mod qualification_fixture;
 pub mod restoration_verifier_delivery;
 pub mod supervisor;
 pub mod transport;
+
+// wide-change probe: a comment in every crate

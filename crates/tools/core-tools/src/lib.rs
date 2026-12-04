@@ -59,3 +59,5 @@ mod tests {
         assert!(json.contains("\"rye_state\""));
     }
 }
+
+// wide-change probe: a comment in every crate

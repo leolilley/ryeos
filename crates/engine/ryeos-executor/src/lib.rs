@@ -651,3 +651,5 @@ pub mod test_support {
         Ok(())
     }
 }
+
+// wide-change probe: a comment in every crate
