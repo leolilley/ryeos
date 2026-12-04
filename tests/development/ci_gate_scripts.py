@@ -448,6 +448,53 @@ class E2EFamilySelection(unittest.TestCase):
                       "\n".join(classify_mod.check_e2e_coverage(root)[0]))
 
 
+class TestSharding(unittest.TestCase):
+    """A merge gate shards the changed crates' tests when their measured seconds exceed the budget."""
+
+    SECONDS = "seconds:\n  pkg-a: 100.0\n  pkg-a::one: 900.0\n  pkg-b: 3000.0\n  pkg-c: 50.0\n"
+
+    def root(self, seconds=SECONDS, merge_gate="[merge_gate]\nsharded_budget_seconds = 3600\n"):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        (root / classify_mod.TEST_SECONDS).parent.mkdir(parents=True)
+        (root / classify_mod.TEST_SECONDS).write_text(seconds)
+        (root / classify_mod.E2E_COVERAGE).parent.mkdir(parents=True)
+        (root / classify_mod.E2E_COVERAGE).write_text('[tests.x]\ncovers = []\n\n' + merge_gate)
+        return root
+
+    def test_seconds_sum_over_a_package_binaries(self):
+        self.assertEqual(classify_mod.package_test_seconds(self.root())["pkg-a"], 1000.0)
+
+    def test_a_selection_under_the_budget_keeps_the_changed_crates_job(self):
+        sharded, reason = classify_mod.test_sharding(self.root(), ["pkg-a", "pkg-c"])
+        self.assertFalse(sharded)
+        self.assertIn("1050 s of measured tests selected, budget 3600 s", reason)
+
+    def test_a_selection_over_the_budget_shards(self):
+        sharded, reason = classify_mod.test_sharding(self.root(), ["pkg-a", "pkg-b"])
+        self.assertTrue(sharded)
+        self.assertIn("4000 s of measured tests selected, budget 3600 s, 99% of the workspace's 4050 s", reason)
+
+    def test_an_unmeasured_package_counts_as_the_mean(self):
+        # the mean of the three measured packages is 4050 / 3 = 1350 s
+        sharded, reason = classify_mod.test_sharding(self.root(), ["pkg-b", "pkg-new"])
+        self.assertTrue(sharded)
+        self.assertIn("4350 s of measured tests selected, budget 3600 s, 81% of the workspace's 5400 s", reason)
+
+    def test_a_missing_or_bad_budget_is_a_fault(self):
+        for table in ("", "[merge_gate]\nsharded_budget_seconds = 0\n", "[merge_gate]\nsharded_budget_seconds = 1\nextra = 2\n"):
+            with self.assertRaises(ValueError):
+                classify_mod.test_sharding(self.root(merge_gate=table), ["pkg-a"])
+
+    def test_empty_seconds_data_is_a_fault(self):
+        with self.assertRaises(ValueError):
+            classify_mod.test_sharding(self.root(seconds="seconds:\n"), ["pkg-a"])
+
+    def test_the_shipped_budget_reads(self):
+        self.assertEqual(classify_mod.sharded_budget(TOP), 3600.0)
+
+
 class E2ERouting(unittest.TestCase):
     """Tests that need another bundle set or the process-scope job leave the ordinary shards."""
 
@@ -611,6 +658,16 @@ class WorkflowWiring(unittest.TestCase):
         self.assertIn('run-suite" handoff_crash_recovery_e2e "@$dir/plan"', half["run"])
         report = {step.get("name"): step for step in jobs["process-scope-e2e-report"]["steps"]}
         self.assertIn("tests-merge", report["Every non-matrix handoff test ran exactly once"]["run"])
+
+    def test_a_sharded_merge_gate_runs_the_archive_and_shards_instead_of_the_changed_crates_job(self):
+        import yaml
+
+        jobs = yaml.safe_load((TOP / ".github/workflows/ci.yml").read_text())["jobs"]
+        self.assertIn("steps.classify.outputs.test_sharded || 'true'", str(jobs["classify"]["outputs"]["test_sharded"]))
+        self.assertIn("needs.classify.outputs.test_sharded != 'true'", jobs["touched-tests"]["if"])
+        self.assertIn("inputs.merge_gates && needs.classify.outputs.test_sharded == 'true'", jobs["workspace-archive"]["if"])
+        self.assertIn("needs.classify.outputs.test_sharded == 'true'", jobs["bundles"]["if"])
+        self.assertIn("workspace-archive", jobs["test-shard"]["needs"])
 
     def test_classify_publishes_both_outputs(self):
         text = (TOP / ".github/workflows/ci.yml").read_text()
