@@ -1,0 +1,226 @@
+//! Retained items pinned by a key that is not the operator are listed before
+//! they are refused. A key linked into the operator's owner carries ownership,
+//! not authority, so an item it pinned fails the operator judgement when it is
+//! re-validated; the enumeration names it, with both cures, ahead of that
+//! refusal. An item pinned by an Active Operator-role signer is the operator's
+//! and is never listed.
+
+use ryeos_api::test_support as test_state;
+
+use base64::Engine as _;
+use ryeos_app::retained_operator_owners::{
+    RetainedOperatorOwnerKind, cure_for, retained_operator_owners,
+};
+use ryeos_app::state::AppState;
+use ryeos_app::state_store::{
+    DedicatedCandidateDisposition, NewCredentialProfile, NewDedicatedSession,
+};
+use ryeos_engine::trust::SignerStatus;
+use ryeos_node_runtime::identity::WildcardPolicy;
+use ryeos_state::objects::{ExternalContentBinding, ExternalContentConsumerAuthority};
+use serde_json::json;
+
+/// A node-signed local-client grant for `key`, so only the operator judgement
+/// can refuse its retained items. Returns the key's `fp:` principal.
+fn grant_for(state: &AppState, key: &lillux::crypto::SigningKey) -> String {
+    let verifying = key.verifying_key();
+    let fingerprint = lillux::signature::compute_fingerprint(&verifying);
+    ryeos_node_runtime::identity::write_authorized_key_toml(
+        &state.config.authorized_keys_dir,
+        &fingerprint,
+        &base64::engine::general_purpose::STANDARD.encode(verifying.as_bytes()),
+        &["ryeos.execute.service.external-content/import".to_owned()],
+        "retained owner test key",
+        state.identity.fingerprint(),
+        "2026-09-07T00:00:00Z",
+        &ryeos_node_runtime::identity::GrantTerms::for_tests(),
+        state.identity.signing_key(),
+        WildcardPolicy::Reject,
+    )
+    .unwrap();
+    format!("fp:{fingerprint}")
+}
+
+/// A node with one Active Operator-role signer and one key merely linked into
+/// the operator's owner, both granted. Returns `(state, signer, linked)`.
+fn node_with_signer_and_linked_key() -> (
+    tempfile::TempDir,
+    ryeos_app::test_support::TestStateStore,
+    AppState,
+    String,
+    String,
+) {
+    let (tmp, store_owner, mut state) = test_state::build_test_state();
+    let signer_key = lillux::crypto::SigningKey::from_bytes(&[61u8; 32]);
+    let linked_key = lillux::crypto::SigningKey::from_bytes(&[62u8; 32]);
+    // Signers first: a link is pinned onto the store as it then stands.
+    let signer =
+        test_state::add_operator_role_signer(&mut state, &signer_key, SignerStatus::Active);
+    let linked = test_state::link_key_into_operator_owner(&mut state, &linked_key, 3_600);
+    assert_eq!(grant_for(&state, &signer_key), signer);
+    assert_eq!(grant_for(&state, &linked_key), linked);
+    (tmp, store_owner, state, signer, linked)
+}
+
+fn plant_session(state: &AppState, thread: &str, owner: &str) {
+    let profile = format!("profile-{thread}");
+    let lock = format!("lock-{thread}");
+    state
+        .state_store
+        .create_credential_profile(NewCredentialProfile {
+            activation: ryeos_app::runtime_db::CredentialActivation::Ceremony,
+            profile_id: &profile,
+            owner_principal: owner,
+            home_id: &format!("home-{thread}"),
+        })
+        .unwrap();
+    state
+        .state_store
+        .acquire_credential_profile(&profile, owner, &lock)
+        .unwrap();
+    state
+        .state_store
+        .admit_dedicated_session(NewDedicatedSession {
+            placement_thread_id: thread,
+            chain_root_id: thread,
+            owner_principal: owner,
+            admitted_capsule_hash: &"a".repeat(64),
+            workspace_id: &format!("W-{thread}"),
+            candidate_required: false,
+            candidate_disposition: DedicatedCandidateDisposition::OwnerDecision,
+            credential_profile_id: &profile,
+            credential_generation: 1,
+            credential_lock_owner: &lock,
+        })
+        .unwrap();
+}
+
+/// Publish an active binding authorized by `owner` (an `fp:` principal) for a
+/// consumer named by `consumer_ref`. Returns the binding.
+fn plant_binding(state: &AppState, owner: &str, consumer_ref: &str) -> ExternalContentBinding {
+    let bare = owner.strip_prefix("fp:").unwrap();
+    let grant = ryeos_node_runtime::identity::load_verified_authorized_key(
+        bare,
+        &state.config.authorized_keys_dir,
+        &state.identity,
+    )
+    .unwrap()
+    .unwrap();
+    let authority = state.state_store.pinned_state_authority().unwrap();
+    let guard = authority.acquire_exclusive_guard(true).unwrap();
+    let cas = authority.cas_store().unwrap();
+    let blob = cas.store_blob(b"exact input").unwrap();
+    let manifest = cas
+        .store_object(&json!({
+            "kind": ryeos_state::objects::EXTERNAL_CONTENT_MANIFEST_KIND,
+            "schema": ryeos_state::objects::EXTERNAL_CONTENT_TREE_SCHEMA,
+            "entries": [{"path":"content", "kind":"file", "mode":420, "blob_hash":blob, "size":11}],
+            "entry_count": 1, "total_bytes": 11,
+        }))
+        .unwrap();
+    let binding = ExternalContentBinding::active(
+        manifest,
+        ryeos_state::objects::EXTERNAL_CONTENT_MANIFEST_KIND.to_owned(),
+        ExternalContentConsumerAuthority::installed_bundle(consumer_ref.to_owned(), "a".repeat(64))
+            .unwrap(),
+        state.identity.fingerprint().to_owned(),
+        bare.to_owned(),
+        grant.source_file_hash,
+    )
+    .unwrap();
+    let binding_hash = cas.store_object(&binding.to_value().unwrap()).unwrap();
+    let signer = ryeos_app::state_store::NodeIdentitySigner::from_identity(&state.identity);
+    state
+        .state_store
+        .with_state_db(|db| {
+            db.ensure_current_external_content_binding_epoch(&guard)?;
+            db.advance_generic_head_ref(
+                ryeos_state::objects::EXTERNAL_CONTENT_BINDING_HEAD_NAMESPACE,
+                &binding.binding_subject_id,
+                &binding_hash,
+                None,
+                &signer,
+                &guard,
+            )
+        })
+        .unwrap();
+    binding
+}
+
+fn assert_refused_operator_key_required(error: anyhow::Error) {
+    assert!(
+        format!("{error:#}").contains("operator_key_required"),
+        "{error:#}"
+    );
+}
+
+#[test]
+fn a_session_pinned_by_a_linked_key_is_listed_with_both_cures_then_refused() {
+    let (_tmp, _owner, state, signer, linked) = node_with_signer_and_linked_key();
+    plant_session(&state, "T-linked", &linked);
+    plant_session(&state, "T-signer", &signer);
+
+    let owners = retained_operator_owners(&state).unwrap();
+    assert_eq!(owners.len(), 1, "{owners:?}");
+    let listed = &owners[0];
+    assert_eq!(listed.kind, RetainedOperatorOwnerKind::DedicatedSession);
+    assert_eq!(listed.item_id, "T-linked");
+    assert_eq!(listed.pinning_key, linked);
+    assert_eq!(listed.cure, cure_for(&linked));
+    let preferred = listed
+        .cure
+        .find("re-pin or re-issue this item under the operator key")
+        .expect("names the preferred cure");
+    let fallback = listed
+        .cure
+        .find(&format!("ryeos trust pin --role operator {linked}"))
+        .expect("names the trust pin cure");
+    assert!(preferred < fallback, "the preferred cure comes first");
+    assert!(listed.cure.contains("full operator authority"));
+
+    // The start record accepts the observation.
+    ryeos_app::admission_events::append_retained_operator_owners_observed(
+        &state.state_store,
+        &owners,
+    )
+    .unwrap();
+
+    // Listing exempts nothing: the item is refused where it is re-validated,
+    // and the Active Operator signer's session is not.
+    let site = state.threads.site_id().to_owned();
+    assert_refused_operator_key_required(
+        ryeos_app::operator_authority::retained_admitted_operator_authority(&state, &linked, &site)
+            .expect_err("a linked key is not the operator"),
+    );
+    ryeos_app::operator_authority::retained_admitted_operator_authority(&state, &signer, &site)
+        .expect("an Active Operator signer is the operator");
+}
+
+#[test]
+fn a_binding_owner_pinned_by_a_linked_key_is_listed_and_refused() {
+    let (_tmp, _owner, state, signer, linked) = node_with_signer_and_linked_key();
+    let by_linked = plant_binding(&state, &linked, "tool:test/linked");
+    plant_binding(&state, &signer, "tool:test/signer");
+
+    let owners = retained_operator_owners(&state).unwrap();
+    assert_eq!(owners.len(), 1, "{owners:?}");
+    assert_eq!(owners[0].kind, RetainedOperatorOwnerKind::BindingOwner);
+    assert_eq!(owners[0].item_id, by_linked.binding_subject_id);
+    assert_eq!(owners[0].pinning_key, linked);
+    assert_eq!(owners[0].cure, cure_for(&linked));
+
+    assert_refused_operator_key_required(
+        ryeos_app::operator_external_content::require_current_binding_authorizer(
+            &state, &by_linked,
+        )
+        .expect_err("a linked key no longer authorizes the binding"),
+    );
+}
+
+#[test]
+fn an_item_pinned_by_an_active_operator_signer_is_not_listed() {
+    let (_tmp, _owner, state, signer, _linked) = node_with_signer_and_linked_key();
+    plant_session(&state, "T-signer", &signer);
+    plant_binding(&state, &signer, "tool:test/signer");
+    assert_eq!(retained_operator_owners(&state).unwrap(), Vec::new());
+}

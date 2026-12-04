@@ -5499,6 +5499,12 @@ async fn run(
             // node-signed execution policy before startup recovery. Per-launch
             // project execution configuration remains a separate item-resolution
             // contract and cannot alter this node-wide ceiling.
+            // Name the retained items pinned by a key that is not the operator
+            // now, once, before anything is resumed or re-validated. This is
+            // an observation only: a listed item that is due below still
+            // meets the operator judgement at its own re-validation and is
+            // refused there.
+            tokio::task::block_in_place(|| record_retained_operator_owners_at_start(app_state));
             startup.phase(
                 ryeos_node::StartupPhase::ReconcilingThreads,
                 "recovering predecessor external candidate executions",
@@ -6903,6 +6909,39 @@ async fn run_bootstrap_source_cleanup_recovery(state: AppState) -> Result<()> {
                 ),
             }
         }
+    }
+}
+
+/// Enumerate the retained items pinned by a key that is not the operator and
+/// record the count and items in the node's start record. Both steps are
+/// observations: a failure is logged and never stops the start, and no listed
+/// item is exempted from the operator judgement it meets when re-validated.
+fn record_retained_operator_owners_at_start(state: &AppState) {
+    let owners = match ryeos_app::retained_operator_owners::retained_operator_owners(state) {
+        Ok(owners) => owners,
+        Err(error) => {
+            tracing::error!(
+                error = %format!("{error:#}"),
+                "retained operator owners could not be enumerated at start"
+            );
+            return;
+        }
+    };
+    if !owners.is_empty() {
+        tracing::warn!(
+            count = owners.len(),
+            "retained items are pinned by a key that is not the operator; each is refused \
+             `operator_key_required` when re-validated (see `ryeos node doctor`)"
+        );
+    }
+    if let Err(error) = ryeos_app::admission_events::append_retained_operator_owners_observed(
+        &state.state_store,
+        &owners,
+    ) {
+        tracing::error!(
+            error = %format!("{error:#}"),
+            "the start record of retained operator owners could not be appended"
+        );
     }
 }
 

@@ -1,5 +1,7 @@
-//! Doctor rows `external_capacity` and `credential_profiles`: what the running
-//! daemon says still holds external capacity or a credential-profile lock.
+//! Doctor rows `external_capacity`, `credential_profiles` and
+//! `retained_operator_owners`: what the running daemon says still holds
+//! external capacity or a credential-profile lock, and which retained items
+//! are pinned by a key that is not the operator.
 //!
 //! The runtime store belongs to the running daemon, so these rows ask it
 //! through `service:external-execution/status` with a short deadline. A
@@ -7,6 +9,9 @@
 //! `not_checked`. A row FAILs when something waits on the operator, WARNs while
 //! the daemon's recovery is still settling something, and is OK when only
 //! live work holds capacity; `--json` lists every row either way.
+//!
+//! The `retained_operator_owners` row is OK when empty and WARN otherwise;
+//! each item names its pinning key and both cures, the preferred one first.
 //!
 //! The capacity row also lists `retained_generations`: runtime snapshot
 //! binding generations a recompose superseded while a qualification
@@ -22,6 +27,7 @@ use serde_json::{Value, json};
 
 pub(crate) const CAPACITY_ROW: &str = "external_capacity";
 pub(crate) const PROFILES_ROW: &str = "credential_profiles";
+pub(crate) const OPERATOR_OWNERS_ROW: &str = "retained_operator_owners";
 const STATUS_REF: &str = "service:external-execution/status";
 const DEADLINE: Duration = Duration::from_secs(10);
 
@@ -33,9 +39,9 @@ fn row(name: &str, status: &str, detail: Value) -> CheckResult {
     }
 }
 
-/// Both rows for a node whose daemon was not asked.
+/// Every row for a node whose daemon was not asked.
 pub(crate) fn not_checked(note: &str, fix: Option<&str>) -> Vec<CheckResult> {
-    [CAPACITY_ROW, PROFILES_ROW]
+    [CAPACITY_ROW, PROFILES_ROW, OPERATOR_OWNERS_ROW]
         .into_iter()
         .map(|name| {
             let mut detail = json!({ "state": "not_checked", "note": note });
@@ -47,7 +53,7 @@ pub(crate) fn not_checked(note: &str, fix: Option<&str>) -> Vec<CheckResult> {
         .collect()
 }
 
-/// Both rows for a running node, asked live.
+/// Every row for a running node, asked live.
 pub(crate) async fn checks(app_root: &Path) -> Vec<CheckResult> {
     match tokio::time::timeout(DEADLINE, fetch(app_root)).await {
         Ok(Ok(status)) => rows(&status),
@@ -60,7 +66,7 @@ pub(crate) async fn checks(app_root: &Path) -> Vec<CheckResult> {
 }
 
 fn unanswered(error: &str) -> Vec<CheckResult> {
-    [CAPACITY_ROW, PROFILES_ROW]
+    [CAPACITY_ROW, PROFILES_ROW, OPERATOR_OWNERS_ROW]
         .into_iter()
         .map(|name| {
             row(
@@ -102,7 +108,7 @@ fn count(attentions: impl Iterator<Item = Attention>) -> Value {
     json!({ "in_use": in_use, "settling": settling, "operator": operator })
 }
 
-/// The two rows from one status answer.
+/// The three rows from one status answer.
 pub(crate) fn rows(status: &ExternalExecutionStatus) -> Vec<CheckResult> {
     let capacity = row(
         CAPACITY_ROW,
@@ -129,7 +135,19 @@ pub(crate) fn rows(status: &ExternalExecutionStatus) -> Vec<CheckResult> {
             "held": status.credential_profiles,
         }),
     );
-    vec![capacity, profiles]
+    let owners = row(
+        OPERATOR_OWNERS_ROW,
+        if status.retained_operator_owners.is_empty() {
+            OK
+        } else {
+            WARN
+        },
+        json!({
+            "count": status.retained_operator_owners.len(),
+            "items": status.retained_operator_owners,
+        }),
+    );
+    vec![capacity, profiles, owners]
 }
 
 #[cfg(test)]
@@ -189,7 +207,7 @@ mod tests {
         let rows = not_checked("the node is not running", Some("ryeos start"));
         assert_eq!(
             rows.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(),
-            [CAPACITY_ROW, PROFILES_ROW]
+            [CAPACITY_ROW, PROFILES_ROW, OPERATOR_OWNERS_ROW]
         );
         for row in rows {
             assert_eq!(row.status, NA);
@@ -256,6 +274,25 @@ mod tests {
             "c".repeat(64)
         );
         assert_eq!(rows[1].status, OK);
+    }
+
+    #[test]
+    fn doctor_operator_owners_row_warns_and_names_both_cures() {
+        let key = format!("fp:{}", "7".repeat(64));
+        let mut value = empty();
+        value["retained_operator_owners"] = json!([{
+            "kind": "dedicated_session",
+            "item_id": "T-session",
+            "pinning_key": key,
+            "cure": ryeos_app::retained_operator_owners::cure_for(&key),
+        }]);
+        let rows = rows(&status(value));
+        assert_eq!(rows[2].name, OPERATOR_OWNERS_ROW);
+        assert_eq!(rows[2].status, WARN);
+        assert_eq!(rows[2].detail["count"], 1);
+        let cure = rows[2].detail["items"][0]["cure"].as_str().unwrap();
+        assert!(cure.starts_with("re-pin or re-issue this item under the operator key"));
+        assert!(cure.contains(&format!("ryeos trust pin --role operator {key}")));
     }
 
     #[test]
