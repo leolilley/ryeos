@@ -1,0 +1,212 @@
+#!/usr/bin/env python3
+# ryeos:signed:2026-12-04T03:46:47Z:43dd1706259fc954d6aa588ebae8ee2ff88cfbf38cdf338c4e986f31adcaf730:SqL7Q0UTRYPsQNmeXiJvuWHop7z+Vfk/hDy1B8Do1nv0sMU0x1rrCZn3xyeqaPUzcE8oB9aMt7704yRKvHmTCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# Externally invoked host helper in the development bundle; lib/ is excluded
+# from Tool resolution, so this is signed source, not an admitted Tool. It
+# grants no RyeOS authority. Run it from a checkout of this repository.
+"""Planted-repository tests for release-cuts.py. Run: python3 -I -B test-release-cuts.py"""
+
+from __future__ import annotations
+
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+HELPER = Path(__file__).resolve().parent / "release-cuts.py"
+EPOCH_FILE = "crates/daemon/ryeos-app/src/runtime_db.rs"
+EPOCH_ID = f"version {EPOCH_FILE}::RUNTIME_OPERATOR_SCHEMA_EPOCH 152->153"
+
+
+def runtime_db(epoch: int) -> str:
+    return (
+        f"const RUNTIME_OPERATOR_SCHEMA_EPOCH: u32 = {epoch};\n"
+        "pub const RETRY_LIMIT: u32 = 3;\n"
+        "#[cfg(test)]\nmod tests {\n    const PLANTED_SCHEMA_VERSION: u32 = 1;\n    fn f() { if true { } }\n}\n"
+    )
+
+
+def signed(content_hash: str, body: str) -> str:
+    return f"# ryeos:signed:2026-12-04T00:00:00Z:{content_hash}:c2ln:{'f' * 64}\n{body}"
+
+
+class Repo:
+    def __init__(self, path: Path):
+        self.path = path
+        self.git("init", "-q", "-b", "next")
+        for key, value in (("user.name", "test"), ("user.email", "test@example.invalid"), ("commit.gpgsign", "false"),
+                           ("tag.gpgsign", "false")):
+            self.git("config", key, value)
+        self.write(EPOCH_FILE, runtime_db(152))
+        self.commit("base")
+
+    def git(self, *args: str) -> str:
+        result = subprocess.run(["git", *args], cwd=self.path, capture_output=True, text=True)
+        if result.returncode != 0:
+            raise AssertionError(f"git {args}: {result.stderr}")
+        return result.stdout
+
+    def write(self, rel: str, text: str):
+        path = self.path / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    def commit(self, message: str, tag: str | None = None):
+        self.git("add", "-A")
+        self.git("commit", "-q", "--allow-empty", "-m", message)
+        if tag:
+            self.git("tag", tag)
+
+    def run(self, command: str, version: str | None):
+        args = [sys.executable, "-I", "-B", str(HELPER), command, "--to", "HEAD"]
+        if version:
+            args += ["--version", version]
+        return subprocess.run(args, cwd=self.path, capture_output=True, text=True)
+
+
+def entry(cut: str, steps: str = "Operator steps:\n- run `node reset execution-history --schema-cut-from 152 --schema-cut-to 153`\n") -> str:
+    return f"### {cut}\n{steps}\n"
+
+
+class ReleaseCuts(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.repo = Repo(self.tmp)
+        self.repo.git("tag", "v0.5.0")
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def bump_epoch(self):
+        self.repo.write(EPOCH_FILE, runtime_db(153))
+
+    def assert_refused(self, result, *needles):
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("REFUSE:", result.stdout)
+        for needle in needles:
+            self.assertIn(needle, result.stdout)
+
+    def assert_passes(self, result):
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("NO ENTRY", result.stdout)
+
+    def test_epoch_bump_without_entry_is_refused(self):
+        self.repo.commit("rc1", tag="v0.6.0-rc.1")
+        self.bump_epoch()
+        self.repo.commit("epoch")
+        self.assert_refused(self.repo.run("check", "0.6.0-rc.2"), f"{EPOCH_ID}: NO ENTRY")
+
+    def test_epoch_bump_with_entry_passes(self):
+        self.repo.commit("rc1", tag="v0.6.0-rc.1")
+        self.bump_epoch()
+        self.repo.write("release-notes-pending.md", "# Pending\n\n" + entry(EPOCH_ID))
+        self.repo.commit("epoch")
+        result = self.repo.run("check", "0.6.0-rc.2")
+        self.assert_passes(result)
+        self.assertIn(f"{EPOCH_ID}: entry", result.stdout)
+
+    def test_entry_without_operator_steps_is_refused(self):
+        self.bump_epoch()
+        self.repo.write("release-notes-pending.md", f"### {EPOCH_ID}\nThe epoch moved.\nOperator steps:\n\n")
+        self.repo.commit("epoch")
+        self.assert_refused(self.repo.run("check", "0.6.0-rc.1"), "entry has no operator steps")
+
+    def test_none_with_a_reason_is_a_step(self):
+        self.bump_epoch()
+        self.repo.write("release-notes-pending.md", entry(EPOCH_ID, "Operator steps: None: no node was issued on 152.\n"))
+        self.repo.commit("epoch")
+        self.assert_passes(self.repo.run("check", "0.6.0-rc.1"))
+
+    def test_stable_range_starts_at_previous_stable_and_reads_rc_notes(self):
+        # 0.5.0 -> (epoch) -> rc.1 -> (schema) -> 0.6.0: the stable release covers both cuts.
+        self.bump_epoch()
+        self.repo.write("release-notes/v0.6.0-rc.1.md", entry(EPOCH_ID))
+        self.repo.commit("epoch", tag="v0.6.0-rc.1")
+        self.repo.write("crates/clients/base/src/presentation.rs", "pub const SHARED_PRESENTATION_SCHEMA: u32 = 3;\n")
+        self.repo.commit("schema")
+        schema_id = "version crates/clients/base/src/presentation.rs::SHARED_PRESENTATION_SCHEMA added 3"
+        refused = self.repo.run("check", "0.6.0")
+        self.assert_refused(refused, f"cuts from v0.5.0", f"{schema_id}: NO ENTRY", f"{EPOCH_ID}: entry")
+        self.repo.write("release-notes-pending.md", entry(schema_id, "Operator steps:\n- None: a client-side format.\n"))
+        self.repo.commit("notes")
+        self.assert_passes(self.repo.run("check", "0.6.0"))
+        # Without the rc's notes file, the rc-era cut is refused again.
+        self.repo.git("rm", "-q", "release-notes/v0.6.0-rc.1.md")
+        self.repo.commit("drop rc notes")
+        self.assert_refused(self.repo.run("check", "0.6.0"), f"{EPOCH_ID}: NO ENTRY")
+
+    def test_an_rc_starts_at_the_previous_rc(self):
+        self.bump_epoch()
+        self.repo.commit("epoch", tag="v0.6.0-rc.1")
+        result = self.repo.run("check", "0.6.0-rc.2")
+        self.assert_passes(result)
+        self.assertIn("cuts from v0.6.0-rc.1", result.stdout)
+
+    def test_entry_in_the_released_notes_file_passes(self):
+        self.bump_epoch()
+        self.repo.write("release-notes/v0.6.0-rc.1.md", entry(EPOCH_ID))
+        self.repo.commit("epoch")
+        self.assert_passes(self.repo.run("check", "0.6.0-rc.1"))
+
+    def test_other_tag_suffixes_are_not_releases(self):
+        self.repo.commit("ple", tag="v0.6.0-ple.11")
+        self.bump_epoch()
+        self.repo.commit("epoch")
+        self.assert_refused(self.repo.run("check", "0.6.0-rc.1"), "cuts from v0.5.0", EPOCH_ID)
+
+    def test_integer_schema_and_string_id_bumps_are_cuts(self):
+        self.repo.write("crates/clients/base/src/ui/layout.rs",
+                        'pub const VIEW_SET_COMPOSITION_SCHEMA: u32 = 2;\nconst SCHEMA: &str = "ryeos.ui.layout-preferences.v6";\n'
+                        'const SPEC_SCHEMA: &str =\n    "ryeos/onboarding/v2";\nconst LABEL_SCHEMA: &str = "plain";\n')
+        self.repo.commit("consts", tag="v0.6.0-rc.1")
+        self.repo.write("crates/clients/base/src/ui/layout.rs",
+                        'pub const VIEW_SET_COMPOSITION_SCHEMA: u32 = 3;\nconst SCHEMA: &str = "ryeos.ui.layout-preferences.v7";\n'
+                        'const SPEC_SCHEMA: &str =\n    "ryeos/onboarding/v3";\nconst LABEL_SCHEMA: &str = "other";\n')
+        self.repo.commit("bump")
+        result = self.repo.run("report", None)
+        base = "version crates/clients/base/src/ui/layout.rs::"
+        self.assertIn(f"{base}VIEW_SET_COMPOSITION_SCHEMA 2->3: NO ENTRY", result.stdout)
+        self.assertIn(f"{base}SCHEMA ryeos.ui.layout-preferences.v6->ryeos.ui.layout-preferences.v7: NO ENTRY", result.stdout)
+        self.assertIn(f"{base}SPEC_SCHEMA ryeos/onboarding/v2->ryeos/onboarding/v3: NO ENTRY", result.stdout)
+        self.assertNotIn("LABEL_SCHEMA", result.stdout)
+        self.assertEqual(result.returncode, 0)
+
+    def test_test_code_constants_are_ignored(self):
+        self.repo.write("crates/demo/tests/planted.rs", "const PLANTED_SCHEMA_VERSION: u32 = 1;\n")
+        self.repo.write(EPOCH_FILE, runtime_db(152).replace("PLANTED_SCHEMA_VERSION: u32 = 1", "PLANTED_SCHEMA_VERSION: u32 = 2"))
+        self.repo.write("crates/demo/src/thing.rs", "pub const RETRY_LIMIT: u32 = 9;\n")
+        self.repo.commit("tests only")
+        result = self.repo.run("check", "0.6.0-rc.1")
+        self.assert_passes(result)
+        self.assertIn("  none", result.stdout)
+
+    def test_kind_schema_profile_section_and_bundle_resign_are_cuts(self):
+        self.repo.write("bundles/core/.ryeos/node/engine/kinds/tool/tool.kind-schema.yaml", signed("a" * 64, "x: 1\n"))
+        self.repo.write("bundles/.ryeos/node/init/profiles/standard.yaml", "a: 1\n")
+        self.repo.write("crates/engine/ryeos-node-runtime/src/node_policy/sections/membership.rs", "fn a() {}\n")
+        self.repo.write("bundles/codex/.ryeos/tools/codex/run.py", signed("b" * 64, "print(1)\n"))
+        self.repo.write("bundles/codex/README.md", "unsigned\n")
+        self.repo.commit("files", tag="v0.6.0-rc.1")
+        self.repo.write("bundles/core/.ryeos/node/engine/kinds/tool/tool.kind-schema.yaml", signed("c" * 64, "x: 2\n"))
+        self.repo.write("bundles/.ryeos/node/init/profiles/standard.yaml", "a: 2\n")
+        self.repo.write("crates/engine/ryeos-node-runtime/src/node_policy/sections/membership.rs", "fn b() {}\n")
+        self.repo.write("bundles/codex/.ryeos/tools/codex/run.py", signed("d" * 64, "print(2)\n"))
+        self.repo.write("bundles/web/README.md", "unsigned change\n")
+        self.repo.commit("change")
+        result = self.repo.run("check", "0.6.0-rc.2")
+        self.assert_refused(result, "kind-schema core/tool: NO ENTRY", "node-policy profile standard.yaml: NO ENTRY",
+                            "node-policy section membership.rs: NO ENTRY", "bundle-resign core: NO ENTRY",
+                            "bundle-resign codex: NO ENTRY")
+        self.assertNotIn("bundle-resign web", result.stdout)
+
+    def test_stale_entry_is_reported_not_refused(self):
+        self.repo.write("release-notes-pending.md", entry("version crates/x.rs::GONE_SCHEMA 1->2"))
+        self.repo.commit("notes")
+        result = self.repo.run("check", "0.6.0-rc.1")
+        self.assert_passes(result)
+        self.assertIn("stale entry (no such cut in this range): version crates/x.rs::GONE_SCHEMA 1->2", result.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

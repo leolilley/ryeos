@@ -288,6 +288,9 @@ jobs:
           python3 -I -B ./.ryeos/tools/ryeos/development/repository-validation/lib/test-browser-smoke-record-check.py
           python3 -I -B ./.ryeos/tools/ryeos/development/repository-validation/lib/browser-smoke-record-check.py check
 
+      - name: A release refuses cuts with no release-notes entry (planted repositories)
+        run: python3 -I -B ./.ryeos/tools/ryeos/development/repository-validation/lib/test-release-cuts.py
+
       - name: Check signed files match their signed content hash
         # Mirrors lillux::signature::content_hash_after_signature
         # (crates/kernel/lillux/src/signature.rs): sha256 of the whole file
