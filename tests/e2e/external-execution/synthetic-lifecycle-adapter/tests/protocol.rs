@@ -7286,7 +7286,14 @@ fn exercise_activation_fault(fault: &str) {
         "maximum_copy_depth": 8,
         "maximum_copy_entries": 1000,
         "schema": 1,
-        "startup_timeout_ms": 2000,
+        // The adapter waits this long for the detached occurrence server to
+        // publish ready.json. Under the whole suite's parallel load the server
+        // (which measures the unstripped fixture binaries) has taken longer
+        // than two seconds, and the late ready.json showed the wait itself
+        // had expired. The bound stays well below the 30 s operation
+        // allowance below so a real hang still fails as the adapter's own
+        // typed timeout.
+        "startup_timeout_ms": 25_000,
         "state_root": state.path(),
     });
     let settings = lillux::canonical_json(&settings_value)
