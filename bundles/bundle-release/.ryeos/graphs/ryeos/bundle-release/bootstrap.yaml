@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-04T22:16:49Z:854e05c27bb797f0ae8b635c5d140b8613c4910b63a9abc343698f53d7112909:SvHEbltW1uLFFzE9kd54/iU+DqKM4tjuq9j1wN16yzZAxo+KLjnY5y9Llw99OG3BX85SHTWQGZ/fAKfPSpqvBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T22:32:26Z:88cd2d0d1f8f46029350f72ffb9f6cc2ade8c08e42aa49e9e99e9d63af71c20a:uw1lEEpXEmnWnG6TMBFKZOZntC3ozLBEBPG0+IlRirFRPrnqa8/AmmoUvfd5kAfCoDpkzcsXuKMeu3GzAK2oAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 version: "1.1.0"
 category: ryeos/bundle-release
 description: Establish the first measured Core, substrate release, bundle set, and remote catalog head.
@@ -6,11 +6,10 @@ effects: live
 requires:
   capabilities:
     declared:
+      - ryeos.execute.config.bundle-release/execution-environment-products
       - ryeos.execute.config.release-execution/core-seed-build-products
       - ryeos.execute.config.release-execution/core-seed-capture-products
-      - ryeos.execute.config.bundle-release/execution-environment-products
       - ryeos.execute.config.release-execution/substrate-build-products
-      - ryeos.execute.service.external-content/launch-product-qualification
       - ryeos.execute.service.bundle-release/catalog-remote-publish
       - ryeos.execute.service.bundle-release/catalog-request-publication
       - ryeos.execute.service.bundle-release/core-seed-build
@@ -25,6 +24,7 @@ requires:
       - ryeos.execute.service.bundle-release/substrate-qualify
       - ryeos.execute.service.bundle-release/substrate-release-authorization
       - ryeos.execute.service.bundle-release/substrate-release-finalize
+      - ryeos.execute.service.external-content/launch-product-qualification
       - ryeos.execute.tool.ryeos/bundle-release/core-seed-build
       - ryeos.execute.tool.ryeos/bundle-release/core-seed-capture
       - ryeos.execute.tool.ryeos/bundle-release/core-seed-qualify

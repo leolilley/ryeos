@@ -532,7 +532,10 @@ class BundleReleaseExecutionClosureTests(unittest.TestCase):
             ("calibration-native-capture-products", "native-qualification"),
         ):
             with self.subTest(recipe=recipe_name):
-                recipe = load_yaml(ASSET / f"config/bundle-release/{recipe_name}.yaml")
+                # Calibration recipes are bundle-release's own; the per-release
+                # build and capture recipes are overlaid under release-execution.
+                recipe_dir = "bundle-release" if recipe_name.startswith("calibration-") else "release-execution"
+                recipe = load_yaml(ASSET / f"config/{recipe_dir}/{recipe_name}.yaml")
                 relationship = recipe["product_relationships"]["relationships"][0]
                 policy_ref = relationship["qualification"]["policy_ref"]
                 self.assertEqual(policy_ref, f"config:bundle-release/{policy_name}")
@@ -630,7 +633,10 @@ class BundleReleaseExecutionClosureTests(unittest.TestCase):
         )
         for lane, tool_name, recipe_name, policy_name, input_name, mount in lanes:
             with self.subTest(lane=lane, recipe=recipe_name):
-                recipe = load_yaml(ASSET / f"config/bundle-release/{recipe_name}.yaml")
+                # Calibration recipes are bundle-release's own; the per-release
+                # build and capture recipes are overlaid under release-execution.
+                recipe_dir = "bundle-release" if recipe_name.startswith("calibration-") else "release-execution"
+                recipe = load_yaml(ASSET / f"config/{recipe_dir}/{recipe_name}.yaml")
                 relationships = {
                     value["name"]: value
                     for value in recipe["product_relationships"]["relationships"]
@@ -658,7 +664,7 @@ class BundleReleaseExecutionClosureTests(unittest.TestCase):
                 }.get(recipe_name, recipe_name)
                 self.assertEqual(
                     slot["relationship_ref"],
-                    f"config:bundle-release/{slot_recipe}",
+                    f"config:release-execution/{slot_recipe}",
                 )
 
     def test_calibration_publishes_qualification_against_policy_relationships(self):
