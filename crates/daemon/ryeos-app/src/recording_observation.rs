@@ -114,6 +114,8 @@ pub const EXCLUDED_EVENT_TYPES: &[(&str, &str)] = &[
     ("hosted_session.turn_completed", SESSION),
     ("hosted_session.turn_abandoned", SESSION),
     ("worker_session.restored", SESSION),
+    ("worker_session.handoff_aborted", SESSION),
+    ("provider_attempt_budget_transition_v1", RECORD),
     ("hosted_bounded_execution.terminal_outcome", OUTCOME),
 ];
 
