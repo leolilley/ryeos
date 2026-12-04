@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-03T22:30:29Z:7c21999063949317dd1e66272fdf8aca6603031e5233ca06f7d746cb244cfc99:iEiIZbrW0Au60iYCArlSiAF/sy000O95EAGMgXNHUECr2KJb0i4oF6Oo46crHdlVC545M1tg+LE7GHTZXcnyCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T11:58:33Z:c5f23b7a443e43383fb731786f4ff7d0703c172f0a367ae6f9163bef8bd4b1e8:Ah5HSDTw6KAl+Kx/juEYrfSu9G6NPd5V7DAws3qdKzza5OmbdDi9XihNnK9kh4F0lVs3dALwvfLFKhqEgKArAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -47,7 +47,15 @@ fail_check() { note "FAIL $*"; failed=1; }
 
 work="$(mktemp -d)"
 ephemeral=""
-trap 'rm -rf "$work"; [[ -z "$ephemeral" ]] || rm -rf "$ephemeral"' EXIT
+# Cleanup never decides the outcome. The ephemeral init ran as the node's
+# user (root under the hosted shim), so its tree may need sudo to remove.
+cleanup() {
+    rm -rf "$work" 2>/dev/null || true
+    if [[ -n "$ephemeral" ]]; then
+        rm -rf "$ephemeral" 2>/dev/null || sudo -n rm -rf "$ephemeral" 2>/dev/null || true
+    fi
+}
+trap cleanup EXIT
 
 # The operator's CLI: the node's own app root, the operator key it holds.
 op() { RYEOS_APP_ROOT="$app_root" timeout 300 "$ryeos" "$@" </dev/null; }
