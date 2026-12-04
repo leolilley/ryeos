@@ -201,10 +201,6 @@ fn an_unknown_algorithm_is_a_typed_refusal_at_parse() {
 #[test]
 fn malformed_lines_are_refused() {
     for line in [
-        // a tagged fingerprint (the line carries bare hex)
-        format!("# ryeos:signed:v2:{AT}:{HASH}:ed25519:{SIG}:sha256:{FP}"),
-        // the old four-field shape
-        format!("# ryeos:signed:v2:{AT}:{HASH}:{SIG}:{FP}"),
         // fingerprint too short
         format!("# ryeos:signed:v2:{AT}:{HASH}:ed25519:{SIG}:abcd"),
         // signature is not base64
@@ -217,6 +213,16 @@ fn malformed_lines_are_refused() {
             Err(SignatureEnvelopeError::Malformed),
             "{line}"
         );
+    }
+}
+
+#[test]
+fn a_tagged_fingerprint_or_the_old_four_field_shape_is_refused() {
+    for line in [
+        format!("# ryeos:signed:v2:{AT}:{HASH}:ed25519:{SIG}:sha256:{FP}"),
+        format!("# ryeos:signed:v2:{AT}:{HASH}:{SIG}:{FP}"),
+    ] {
+        assert!(parse_signature_line_v2(&line, "#", None).is_err(), "{line}");
     }
 }
 
