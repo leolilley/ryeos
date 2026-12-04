@@ -79,20 +79,55 @@ fn staged_entry(
     entry
 }
 
+/// One installed bundle as the caller may see it. `last_used_ms` is the stored
+/// time an item resolved from this bundle was last launched; an operator sees
+/// it as `last_used_at` (RFC 3339, or null when never recorded), any other
+/// caller does not see the field at all.
+fn installed_entry(
+    record: &ryeos_node_runtime::node_config_source::BundleRecord,
+    last_used_ms: Option<i64>,
+    operator: bool,
+) -> Result<Value> {
+    let mut entry = serde_json::json!({
+        "name": record.name,
+        "path": record.path.display().to_string(),
+        "status": "installed",
+    });
+    if let Some(lane) = &record.lane {
+        entry["lane"] = serde_json::to_value(lane)?;
+    }
+    if operator {
+        entry["last_used_at"] = match last_used_ms {
+            Some(ms) => Value::String(lillux::time::iso8601_from_unix_secs(
+                ms.max(0) as u64 / 1000,
+            )),
+            None => Value::Null,
+        };
+    }
+    Ok(entry)
+}
+
 pub async fn handle(_req: Request, ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
     let operator = ryeos_app::operator_authority::disclosure_class_for(&state, &ctx)
         == ryeos_node_runtime::disclosure::DisclosureClass::Operator;
+    // Only installed bundles are listed, so a stored time for a bundle that
+    // has since been removed is never shown.
+    let last_used: std::collections::HashMap<String, i64> = if operator {
+        state
+            .state_store
+            .bundle_last_used_all()?
+            .into_iter()
+            .collect()
+    } else {
+        std::collections::HashMap::new()
+    };
     let mut bundles = Vec::new();
     for record in &state.node_config.bundles {
-        let mut entry = serde_json::json!({
-            "name": record.name,
-            "path": record.path.display().to_string(),
-            "status": "installed",
-        });
-        if let Some(lane) = &record.lane {
-            entry["lane"] = serde_json::to_value(lane)?;
-        }
-        bundles.push(entry);
+        bundles.push(installed_entry(
+            record,
+            last_used.get(&record.name).copied(),
+            operator,
+        )?);
     }
     let node_key = state.identity.signing_key().verifying_key();
     let staged: Vec<Value> =
@@ -184,6 +219,27 @@ mod tests {
         // A stage that is not from a publication has no prediction.
         let native = staged_entry(&stage(None), true, &lane_policy());
         assert!(native.get("predicted_lifts").is_none());
+    }
+
+    fn installed() -> ryeos_node_runtime::node_config_source::BundleRecord {
+        ryeos_node_runtime::node_config_source::BundleRecord {
+            name: "core".to_owned(),
+            lane: None,
+            path: std::path::PathBuf::from("/bundles/core"),
+            source_file: std::path::PathBuf::from("/nodes/bundles/core.yaml"),
+        }
+    }
+
+    #[test]
+    fn last_used_at_is_in_the_operator_answer_only() {
+        let record = installed();
+        let used = installed_entry(&record, Some(1_700_000_000_000), true).unwrap();
+        assert_eq!(used["last_used_at"], "2023-11-14T22:13:20Z");
+        let never = installed_entry(&record, None, true).unwrap();
+        assert!(never["last_used_at"].is_null(), "{never:#}");
+        assert!(never.as_object().unwrap().contains_key("last_used_at"));
+        let principal = installed_entry(&record, Some(1_700_000_000_000), false).unwrap();
+        assert!(principal.get("last_used_at").is_none(), "{principal:#}");
     }
 
     fn marker() -> ApplyRefusalMarker {

@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-03T20:59:56Z:2a756a2c5225c15d3adac742fb40f9e6225ab1265d05e3ad24a5441a8b5a81c9:VJ679EWZHFvaXxYoZb4aApBsKNyvHJFzIhPScwfHt76SEVMYAS1XWtL2TjTdQ4dM710+egFyVaCQNIeglE7HCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-04T06:42:00Z:8296de7df5bc35570a2d65738ee1d3f9a08bd73a72d1ca8e3863a33d18be2c40:2FM3jDJ8D3URwkH6UuUHazUja4Iz3zQH206F0W1Uk6GgdFg2EGlp9I+UgNfIf7aBPOjtZSMGuhsi855VMWF8Cw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [reference, cli, verbs, aliases, lifecycle]
@@ -437,6 +437,10 @@ Every node runs `ryeos node reset execution-history --confirm --schema-cut-from 
 Operator note for the approval replies cut, epoch 152.
 
 Every node runs `ryeos node reset execution-history --confirm --schema-cut-from 151 --schema-cut-to 152` on its next upgrade. Each pending worker approval now records, when the request arrives, the worker's three fixed replies (accept, decline and expire) as a reply digest and the worker's own name for each option, and the digest over all three. An owner's decision must name that option-set digest, and the worker is sent only the reply recorded for the chosen option; a decision naming another option set is refused with `approval_option_set_mismatch`. Stored pending worker approvals are a clean cut: approval rows from epoch 151 carry no recorded replies, so they are discarded with the execution history and are not migrated.
+
+Operator note for the bundle last-used cut, epoch 153.
+
+Every node runs `ryeos node reset execution-history --confirm --schema-cut-from 152 --schema-cut-to 153` on its next upgrade. The runtime store gains a per-bundle last-used time: when an admitted launch resolves its item from an installed bundle, the node records the time against that bundle's name, at most once an hour per bundle. `bundle.list` shows it to an operator as `last_used_at` (RFC 3339, or null when no launch has been recorded); other callers do not see it. No node policy changes in this cut.
 
 Operator note for the live root identity cut, epoch 149.
 

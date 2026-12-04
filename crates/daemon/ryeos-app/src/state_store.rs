@@ -111,6 +111,8 @@ use continuation::*;
 mod launch_planning;
 pub use launch_planning::*;
 mod chain_retirement;
+mod bundle_last_used;
+pub use bundle_last_used::*;
 mod seat_leases;
 mod thread_queries;
 use thread_queries::*;

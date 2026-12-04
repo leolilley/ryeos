@@ -2798,6 +2798,11 @@ CREATE INDEX IF NOT EXISTS idx_credential_profile_reservation_profile_state
 
 CREATE INDEX IF NOT EXISTS idx_credential_profile_reservation_project_fence
     ON credential_profile_reservation(project_principal_key, project_hash, project_fence_state);
+
+CREATE TABLE IF NOT EXISTS bundle_last_used (
+    bundle_name TEXT PRIMARY KEY,
+    last_used_at_ms INTEGER NOT NULL
+);
 "#;
 
 use ryeos_state::sqlite_schema;
@@ -2999,7 +3004,12 @@ const RUNTIME_OPERATOR_SCHEMA_EPOCH_MASK: u32 = 0x0000_00ff;
 // worker event shape: every turn id is minted by the structured-session bridge
 // and the worker's own id, where it has one, rides beside it as
 // `upstream_turn_id`, so a stored turn keyed by a worker's id is not carried.
-const RUNTIME_OPERATOR_SCHEMA_EPOCH: u32 = 152;
+//
+// Epoch 153: bundle last-used. The new `bundle_last_used` table holds, per
+// installed bundle name, the time an item resolved from that bundle was last
+// launched. A pre-153 store lacks the table, so it is a predecessor and is
+// reset without decoding: `--schema-cut-from 152 --schema-cut-to 153`.
+const RUNTIME_OPERATOR_SCHEMA_EPOCH: u32 = 153;
 
 /// Most steps up the child links a launch-lineage walk takes before it refuses
 /// to answer. Real ancestry is a handful of chains deep; a longer walk is a
@@ -7022,6 +7032,24 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
                     },
                     sqlite_schema::ColumnSpec {
                         name: "updated_at_ms",
+                        col_type: "INTEGER",
+                        pk: false,
+                        not_null: true,
+                    },
+                ],
+            },
+            sqlite_schema::TableSpec {
+                name: "bundle_last_used",
+                class: sqlite_schema::StoreClass::Work,
+                columns: &[
+                    sqlite_schema::ColumnSpec {
+                        name: "bundle_name",
+                        col_type: "TEXT",
+                        pk: true,
+                        not_null: true,
+                    },
+                    sqlite_schema::ColumnSpec {
+                        name: "last_used_at_ms",
                         col_type: "INTEGER",
                         pk: false,
                         not_null: true,
@@ -19793,6 +19821,40 @@ impl RuntimeDb {
              WHERE seat_thread_id=?1 AND reaping_at_ms IS NULL",
                 params![seat_thread_id, now],
             )? > 0)
+        })
+    }
+
+    /// Record that an item resolved from `bundle` was launched at `now_ms`,
+    /// only when no time is stored or the stored time is at least `window_ms`
+    /// older than `now_ms`. One statement, so a busy bundle costs at most one
+    /// write per window. Returns whether a row was written.
+    pub fn upsert_bundle_last_used_coalesced(
+        &self,
+        bundle: &str,
+        now_ms: i64,
+        window_ms: i64,
+    ) -> Result<bool> {
+        self.conn.with_sql(|conn| {
+            Ok(conn.execute(
+                "INSERT INTO bundle_last_used (bundle_name, last_used_at_ms)
+             VALUES (?1, ?2)
+             ON CONFLICT(bundle_name) DO UPDATE SET
+                last_used_at_ms=excluded.last_used_at_ms
+             WHERE excluded.last_used_at_ms - bundle_last_used.last_used_at_ms >= ?3",
+                params![bundle, now_ms, window_ms],
+            )? > 0)
+        })
+    }
+
+    /// Every stored bundle last-used time, as `(bundle name, milliseconds)`.
+    pub fn bundle_last_used_all(&self) -> Result<Vec<(String, i64)>> {
+        self.conn.with_sql(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT bundle_name, last_used_at_ms FROM bundle_last_used
+             ORDER BY bundle_name",
+            )?;
+            let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+            Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
         })
     }
 
@@ -37079,6 +37141,34 @@ mod tests {
         assert!(error.is::<LaunchPlanningAlreadyReserved>());
         let retained = db.launch_planning_by_id("L-one").unwrap().unwrap();
         assert_eq!(retained.reserved_thread_id, "T-one");
+    }
+
+    #[test]
+    fn bundle_last_used_is_declared_and_written_once_per_window() {
+        let (_tmp, db) = fresh_db();
+        // A fresh store passes the declared-schema check with the table.
+        assert!(db.bundle_last_used_all().unwrap().is_empty());
+        let window = 3_600_000;
+        assert!(
+            db.upsert_bundle_last_used_coalesced("core", 10_000, window)
+                .unwrap()
+        );
+        assert!(
+            !db.upsert_bundle_last_used_coalesced("core", 10_000 + window - 1, window)
+                .unwrap()
+        );
+        assert_eq!(
+            db.bundle_last_used_all().unwrap(),
+            vec![("core".to_owned(), 10_000)]
+        );
+        assert!(
+            db.upsert_bundle_last_used_coalesced("core", 10_000 + window, window)
+                .unwrap()
+        );
+        assert_eq!(
+            db.bundle_last_used_all().unwrap(),
+            vec![("core".to_owned(), 10_000 + window)]
+        );
     }
 
     #[test]

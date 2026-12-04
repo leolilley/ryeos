@@ -19,3 +19,8 @@ entry whose id is `clean-cut`, with the reinstall steps. Other sections, such
 as known issues, are free text.
 
 ## Cuts
+
+### version crates/daemon/ryeos-app/src/runtime_db.rs::RUNTIME_OPERATOR_SCHEMA_EPOCH 152->153
+
+Operator steps:
+- run `ryeos node reset execution-history --confirm --schema-cut-from 152 --schema-cut-to 153` on the stopped node
