@@ -37,7 +37,7 @@ pub fn fill_random_bytes(bytes: &mut [u8]) -> anyhow::Result<()> {
 pub use ed25519_dalek::pkcs8::{
     DecodePrivateKey, DecodePublicKey, EncodePrivateKey, EncodePublicKey,
 };
-pub use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
+pub use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 
 /// Generate an Ed25519 signing key from the platform CSPRNG. Entropy source
 /// selection stays inside Lillux rather than leaking OS mechanics to callers.
