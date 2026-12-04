@@ -25,6 +25,11 @@ pub fn generate_signing_key() -> SigningKey {
     SigningKey::generate(&mut rand::rngs::OsRng)
 }
 
+/// The Ed25519 signing key a stored 32-byte seed names.
+pub fn signing_key_from_seed(seed: &[u8; 32]) -> SigningKey {
+    SigningKey::from_bytes(seed)
+}
+
 /// Fill a fixed-size value from the platform CSPRNG.
 ///
 /// Callers consume typed random material without selecting an operating-

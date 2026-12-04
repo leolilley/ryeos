@@ -261,7 +261,7 @@ impl SecretFloorReport {
             matching: "exact".to_owned(),
             minimum_matched_bytes: minimum as u64,
             note: format!(
-                "the match is an equality match on secret values of at least {minimum} bytes, in raw, JSON-escaped or ASCII-escaped form: a reader who controls answer text can confirm a guessed secret, so the floor protects high-entropy secrets only; encoded, hashed, split or shortened values, shorter secrets and values the node does not hold are not matched; in an event or stream record every matched secret is replaced by the fixed marker {marker}; matching is per record, so a secret streamed across two records, part in each, is not matched; and a stored thread event or snapshot that holds one is refused to a raw read; the operator's own answers are never filtered"
+                "the match is an equality match on secret values of at least {minimum} bytes, in raw, JSON-escaped or ASCII-escaped form: a reader who controls answer text can confirm a guessed secret, so the floor protects high-entropy secrets only; encoded, hashed, split or shortened values, shorter secrets and values the node does not hold are not matched; in an event or stream record every matched secret is replaced by the fixed marker {marker}; matching is per record, so a secret streamed across two records, part in each, is not matched; and a stored thread event or snapshot that holds one is refused to a raw read; the operator's own answers are never filtered; a project .env overlay value is not matched: it reaches only the operator's own runs and cannot be published: no run or chain publication exists yet, and the first one refuses overlay runs"
             ),
         }
     }
@@ -1292,6 +1292,9 @@ mod tests {
             "matching is per record, so a secret streamed across two records",
             "refused to a raw read",
             "operator's own answers are never filtered",
+            "a project .env overlay value is not matched",
+            "reaches only the operator's own runs",
+            "the first one refuses overlay runs",
         ] {
             assert!(floor.note.contains(part), "{part}");
         }

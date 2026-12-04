@@ -238,7 +238,7 @@ fn finalized_current(
         &candidate,
         contract,
         &[],
-        &fixture.state.engine.launch_config_roots(&roots),
+        &fixture.state.engine.launch_config_roots(&roots)?,
         None,
         Some(admitted.finalization_evidence()),
         None,

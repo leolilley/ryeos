@@ -17,7 +17,7 @@ use ryeos_state::external_content::products::qualification::{
     ProductQualificationEvidence, ProductQualificationExecutionProof,
     ProductQualificationParticipant, ProductQualificationProjectorIdentity,
     ProductQualificationSubordinateAttemptProof, ProductQualificationVerifier,
-    VerifierProcessSettlementAuthority,
+    QualificationRefused, VerifierProcessSettlementAuthority,
 };
 use ryeos_state::external_content::qualification_execution::QualificationExecutionPurposeView;
 use ryeos_state::external_content::runtime_member::exact_runtime_member_hash;
@@ -1571,10 +1571,13 @@ fn prove_participant(
         },
         Some(resolution),
     )?;
-    if current.artifact_identity != capsule.artifact_identity
-        || current.effective_definition_digest != sealed.effective_definition_digest().as_str()
-    {
-        bail!("qualification participant no longer has its exact current execution identity");
+    // A participant launched under its parent's deadline carries a cut
+    // process timeout, as a root verifier does: the same comparison applies.
+    super::require_current_verifier_artifact(&capsule, &current, &intent.child_thread_id)?;
+    if current.effective_definition_digest != sealed.effective_definition_digest().as_str() {
+        return Err(QualificationRefused::stale(
+            "qualification participant no longer has its exact current definition",
+        ));
     }
     // This bounded lane admits one level of participants, each independently
     // proved callback-free, rather than recursively trusting omitted children.
@@ -1878,10 +1881,21 @@ pub(in crate::operator_external_content) fn verify_current(
             None,
         )?;
         require_hookless_participant(&child.resolution)?;
-        if child.artifact_identity != retained.verifier.artifact_identity
-            || child.effective_definition_digest != retained.verifier.effective_definition_digest
-        {
-            bail!("qualification participant current execution identity changed");
+        if child_capsule.artifact_identity != retained.verifier.artifact_identity {
+            bail!("qualification participant evidence contradicts its admitted capsule");
+        }
+        // The participant that ran against the one re-derived now, compared as
+        // qualify-product compares a root verifier: a deadline-cut process
+        // timeout is not a change of participant.
+        super::require_current_verifier_artifact(
+            &child_capsule,
+            &child,
+            &retained.verifier.thread_id,
+        )?;
+        if child.effective_definition_digest != retained.verifier.effective_definition_digest {
+            return Err(QualificationRefused::stale(
+                "qualification participant current definition changed",
+            ));
         }
     }
     Ok(())
