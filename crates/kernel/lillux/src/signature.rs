@@ -579,6 +579,28 @@ fn is_signature_line(line: &str, prefix: &str, suffix: Option<&str>) -> bool {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn an_item_signature_valid_only_non_strictly_is_refused_not_strict() {
+        use base64::Engine as _;
+        let body = "an item body\n";
+        let hash = content_hash(body);
+        let (public, bytes) = crate::crypto::key::tests::non_strict_only_signature(hash.as_bytes());
+        let key = public.as_ed25519().copied().unwrap();
+        let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+        let fingerprint = compute_fingerprint(&key);
+        let refused = check_signature(&hash, &encoded, &key).unwrap_err();
+        assert_eq!(refused.code(), "ed25519_signature_not_strict");
+        assert!(!verify_signature(&hash, &encoded, &key));
+        assert!(!is_valid_signature_for(
+            &hash,
+            &encoded,
+            &fingerprint,
+            body,
+            &key,
+            &fingerprint
+        ));
+    }
     use super::*;
 
     #[test]
