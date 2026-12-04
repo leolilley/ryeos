@@ -259,7 +259,7 @@ pub use scope::{
     ProcessScopeCapability, ProcessScopeConfiguration, ProcessScopeLaunchError,
     ProcessScopeProvider, ProcessScopeQualification, ProcessScopeRecovery,
     ProcessScopeResourceLimits, QuiescedProcessScope, ResourceLimitedProcessScope,
-    ScopeLimitsQualification, require_administrator,
+    ScopeLimitsQualification, ScopeMemoryEvents, require_administrator,
 };
 
 #[cfg(target_os = "linux")]
