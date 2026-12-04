@@ -2448,6 +2448,118 @@ pub(super) fn bundle_state_export(ctx: &HandlerContext<'_>) -> Result<Value> {
     }))
 }
 
+/// Write a signed backup of the node's credentials, sealed to an operator-held
+/// recovery key.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CredentialBackupArguments {
+    /// The recovery key's public half (`x25519-public:<base64>`).
+    pub recipient: String,
+    /// Absolute path of the backup to create, outside the app root; it must
+    /// not exist.
+    pub output: String,
+}
+
+impl CredentialBackupArguments {
+    pub fn validate(&self) -> Result<()> {
+        lillux::vault::decode_public_key(&self.recipient)
+            .context("the recovery recipient is not an x25519 public key")?;
+        ensure!(
+            Path::new(&self.output).is_absolute()
+                && Path::new(&self.output).file_name().is_some()
+                && !self.output.contains('\0'),
+            "the backup output must be an absolute path naming a new file"
+        );
+        Ok(())
+    }
+}
+
+/// True when `path`, resolved through its existing parent, lies inside
+/// `app_root`.
+pub fn path_is_inside_app_root(path: &Path, app_root: &Path) -> Result<bool> {
+    let parent = path.parent().context("the path has no parent directory")?;
+    let parent = std::fs::canonicalize(parent)
+        .with_context(|| format!("the directory {} does not exist", parent.display()))?;
+    let app_root = std::fs::canonicalize(app_root)
+        .with_context(|| format!("resolve the app root {}", app_root.display()))?;
+    Ok(parent.starts_with(&app_root))
+}
+
+pub(super) fn credential_backup(ctx: &HandlerContext<'_>) -> Result<Value> {
+    let arguments: CredentialBackupArguments = ctx.arguments()?;
+    arguments.validate()?;
+    let recipient = lillux::vault::decode_public_key(&arguments.recipient)?;
+    let output = Path::new(&arguments.output);
+    ensure!(
+        !path_is_inside_app_root(output, ctx.app_root)?,
+        "credential_backup_output_inside_app_root: write the backup outside the node's app root"
+    );
+    let parent = output
+        .parent()
+        .context("the backup output has no parent directory")?;
+    let name = output
+        .file_name()
+        .context("the backup output names no file")?;
+    let directory = lillux::PinnedDirectory::open(parent)?.with_context(|| {
+        format!(
+            "the backup output directory {} does not exist",
+            parent.display()
+        )
+    })?;
+    if directory.entry_no_follow(name)?.is_some() {
+        // A node that died after writing the backup and before the receipt
+        // finds its own backup here: signed by this node, to this recipient.
+        let existing = lillux::read_regular_file_bounded_no_follow(
+            output,
+            ryeos_app::credential_backup::MAX_BACKUP_BYTES,
+        )
+        .with_context(|| {
+            format!(
+                "{} already exists and is not a readable backup",
+                output.display()
+            )
+        })?;
+        let parsed = ryeos_app::credential_backup::parse_backup(&existing)?;
+        parsed.verify_signed_by(ctx.node.verifying_key())?;
+        ensure!(
+            parsed.manifest.recovery_recipient == arguments.recipient,
+            "{} already exists and is sealed to another recovery key; back up to a new path",
+            output.display()
+        );
+        return Ok(json!({
+            "source_node": parsed.manifest.source_node,
+            "created_at": parsed.manifest.created_at,
+            "absent_keys": parsed.manifest.absent_keys,
+            "files": parsed.manifest.files.len(),
+            "backup_sha256": lillux::sha256_hex(&existing),
+            "output": arguments.output,
+            "already_written": true,
+        }));
+    }
+    let (backup, summary) =
+        ryeos_app::credential_backup::create_backup(ctx.app_root, ctx.node, &recipient)?;
+    let mut file = directory
+        .open_regular_create(name, true, true, 0o600)
+        .with_context(|| {
+            format!(
+                "create the backup {}; it must not already exist",
+                output.display()
+            )
+        })?;
+    std::io::Write::write_all(&mut file, &backup)?;
+    file.sync_all()?;
+    directory.sync()?;
+    Ok(json!({
+        "source_node": summary.source_node,
+        "created_at": summary.created_at,
+        "plain_files": summary.plain_files,
+        "sealed_files": summary.sealed_files,
+        "absent_keys": summary.absent_keys,
+        "backup_sha256": summary.backup_sha256,
+        "output": arguments.output,
+    }))
+}
+
 pub(super) fn bundle_state_import(ctx: &HandlerContext<'_>) -> Result<Value> {
     let arguments: BundleStateImportArguments = ctx.arguments()?;
     arguments.validate()?;

@@ -131,6 +131,31 @@ pub enum TrustError {
     SignerRevoked { fingerprint: String, label: String },
 
     #[error(
+        "trust_signer_retired: {path} is signed by {fingerprint} ({label}), which is retired. \
+         A retired signer still verifies what this node already holds but admits nothing \
+         new. Re-sign with an active key, or pin the successor key with `ryeos trust pin`"
+    )]
+    SignerRetired {
+        fingerprint: String,
+        label: String,
+        path: String,
+    },
+
+    #[error(
+        "trust_signer_retired_unheld: {path} (sha256 {digest}) is signed by {fingerprint} \
+         ({label}), which is retired, and is not content this node held when it retired \
+         that signer. A retired key verifies only what the node held at retirement, since \
+         its private half may since have become public. Re-sign the content with an active \
+         key"
+    )]
+    SignerRetiredUnheld {
+        fingerprint: String,
+        label: String,
+        path: String,
+        digest: String,
+    },
+
+    #[error(
         "signer_out_of_scope: signer {fingerprint} ({label}) is pinned with scope {scope} \
          but signed a `{kind}` item in {space} space{project}. Widen the scope with \
          `ryeos trust scope {fingerprint} ...` or sign with a key whose scope covers this item"
@@ -276,6 +301,8 @@ impl TrustError {
             TrustError::RecordNameMismatch { .. } => "trust_record_name_mismatch",
             TrustError::RecordSchemaUnsupported { .. } => "trust_record_schema_unsupported",
             TrustError::SignerRevoked { .. } => "trust_signer_revoked",
+            TrustError::SignerRetired { .. } => "trust_signer_retired",
+            TrustError::SignerRetiredUnheld { .. } => "trust_signer_retired_unheld",
             TrustError::SignerOutOfScope { .. } => "signer_out_of_scope",
             TrustError::EventChainBroken { .. } => "trust_event_chain_broken",
             TrustError::NodeIdentityUnavailable { .. } => "trust_node_identity_unavailable",
@@ -610,6 +637,15 @@ pub struct SignerRecord {
 }
 
 impl SignerRecord {
+    /// Whether, once retired, this signer verifies only the content its
+    /// holdings record lists. A publisher key signs bundle content a node
+    /// installs, and a key whose private half is published can be used by
+    /// anyone, so both are bound to what the node held when they retired.
+    /// Other roles keep verifying what they signed.
+    pub fn retirement_binds_holdings(&self) -> bool {
+        self.role == SignerRole::Publisher || super::is_known_public(&self.fingerprint)
+    }
+
     /// Build a record for a key. `event` is filled by the writer once the
     /// event that produces the record exists.
     pub fn new(
