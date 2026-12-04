@@ -138,6 +138,32 @@ fn exec_failure_is_reported_by_release_transition() {
 
     assert_eq!(error.phase, "exec after attachment release");
     assert!(error.result.stderr.contains("Failed to spawn"));
+    // Lillux's own statement: the target never executed, at exec, ENOENT.
+    let statement = error
+        .target_not_executed()
+        .expect("a failed exec after release is a target never executed");
+    assert_eq!(statement.stage, lillux::LinuxSandboxLaunchStage::Exec);
+    assert_eq!(statement.errno, 2);
+    assert!(!statement.diagnostic.chars().any(char::is_control));
+}
+
+#[test]
+fn a_target_that_executes_and_then_fails_by_itself_is_not_a_not_executed_launch() {
+    // The shell executes; its inner command is missing, so it exits 127 by
+    // itself. That is the target's own failure, never a spawn failure.
+    let request = shell("/definitely/not/a/real/lillux-inner-command".to_string());
+    let pending = spawn_awaiting_attachment(request).expect("child reaches final pre-exec hold");
+    let running = match pending.release_after_attachment() {
+        Ok(running) => running,
+        Err(error) => panic!("an executable target must release: {error}"),
+    };
+    let result = running.wait();
+    assert_eq!(result.exit_code, 127, "{}", result.stderr);
+    assert!(
+        result.target_not_executed.is_none(),
+        "{:?}",
+        result.target_not_executed
+    );
 }
 
 #[test]
