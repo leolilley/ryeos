@@ -1,17 +1,18 @@
 //! A published directive run by another principal (a signed-in member): whose
 //! thread it is, whose spend it draws on, and whose authority it holds.
 //!
-//! `ryeos/examples/continuing_research` ships in an installed, signed bundle.
-//! Its maker declares a $4 hard limit and one capability. Another principal, a
-//! key that is not the operator, runs it on the mock priced route (the run's
-//! cost is accounting only: who pays is IH-61's and D-38's):
+//! `ryeos/standard/examples/goal-work` and `ryeos/ops/base` ship in an
+//! installed, signed bundle. Another principal, a key that is not the
+//! operator, runs them on the mock priced route (the run's cost is accounting
+//! only: who pays is IH-61's and D-38's):
 //!
 //! - the thread is the launcher's, whoever authored the directive;
-//! - the spend is the run's own execution account, limited by the maker's
-//!   declaration clamped to the node's ceiling ($1), never the maker's money;
-//! - a launcher whose grant does not cover the capability the maker declared is
-//!   refused before any thread or reservation exists: the run never holds
-//!   more than its launcher could directly.
+//! - the spend is the run's own execution account, limited by the node's
+//!   ceiling ($1) even though the maker declares no spend limit at all, and
+//!   never the maker's money;
+//! - a launcher whose grant does not cover the capabilities the maker
+//!   declared is refused before any thread or reservation exists: the run
+//!   never holds more than its launcher could directly.
 
 use crate::fanout_budget::{plant_hard_budget_mock_provider, read_fanout_ledger};
 
@@ -28,11 +29,17 @@ use common::mock_provider::{MockProvider, MockResponse};
 use lillux::crypto::SigningKey;
 use serde_json::{Value, json};
 
-const PUBLISHED: &str = "directive:ryeos/examples/continuing_research";
-const PUBLISHED_CAP: &str = "ryeos.execute.directive.ryeos/examples/continuing_research";
-const DECLARED_CAP: &str = "ryeos.execute.directive.ryeos/examples/summarize_continuation";
-/// The node's ceiling on a run's hard spend, below the maker's declared $4 and
-/// above one reservation on the mock route ($0.72768).
+/// The published directive that runs: it declares no capability and no spend
+/// limit, so the node's ceiling is the only bound on its spend.
+const PUBLISHED: &str = "directive:ryeos/standard/examples/goal-work";
+const PUBLISHED_CAP: &str = "ryeos.execute.directive.ryeos/standard/examples/goal-work";
+/// The published directive whose declared capabilities one launcher lacks.
+const DECLARING: &str = "directive:ryeos/ops/base";
+const DECLARING_CAP: &str = "ryeos.execute.directive.ryeos/ops/base";
+/// One capability `ryeos/ops/base` declares, named by the refusal.
+const DECLARED_CAP: &str = "ryeos.execute.tool.ryeos/core/fetch";
+/// The node's ceiling on a run's hard spend: above one reservation on the mock
+/// route ($0.72768), and the bound a maker's silence does not lift.
 const NODE_CEILING_NANOS: i64 = 1_000_000_000;
 
 fn fingerprint_hex(key: &SigningKey) -> String {
@@ -84,12 +91,12 @@ async fn post_json_as(
     (status, response.json().await.unwrap_or_else(|_| json!({})))
 }
 
-fn launch_body() -> Value {
+fn launch_body(item_ref: &str, parameters: Value) -> Value {
     json!({
-        "item_ref": PUBLISHED,
+        "item_ref": item_ref,
         "ref_bindings": {},
         "project_path": null,
-        "parameters": {},
+        "parameters": parameters,
         "execution_policy": ryeos_app::execution_policy::ExecutionPolicy::projectless(
             ryeos_app::execution_policy::ExecutionResponse::Wait,
         ),
@@ -100,7 +107,12 @@ fn launch_body() -> Value {
 async fn another_principal_runs_a_published_directive_as_their_own_thread_on_a_clamped_account() {
     let covered = SigningKey::from_bytes(&[0x37u8; 32]);
     let uncovered = SigningKey::from_bytes(&[0x38u8; 32]);
-    let mock = MockProvider::start(vec![MockResponse::Text("hello".into())]).await;
+    let mock = MockProvider::start(vec![MockResponse::ToolCall {
+        id: "w".to_string(),
+        name: "directive_return".to_string(),
+        arguments: json!({ "deliverable": "hello" }).to_string(),
+    }])
+    .await;
     let mock_url = mock.base_url.clone();
 
     let (covered_plant, uncovered_plant) = (covered.clone(), uncovered.clone());
@@ -120,13 +132,13 @@ async fn another_principal_runs_a_published_directive_as_their_own_thread_on_a_c
                 state_path,
                 &covered_plant,
                 &fixture.node,
-                &[PUBLISHED_CAP, DECLARED_CAP],
+                &[PUBLISHED_CAP],
             )?;
             write_authorized_key_with_scopes(
                 state_path,
                 &uncovered_plant,
                 &fixture.node,
-                &[PUBLISHED_CAP],
+                &[DECLARING_CAP],
             )
         };
     let (h, _fixture) = DaemonHarness::start_fast_with(plant, |_| {})
@@ -134,7 +146,13 @@ async fn another_principal_runs_a_published_directive_as_their_own_thread_on_a_c
         .expect("start daemon with two launchers");
 
     // A launcher whose grant covers what the maker declared runs it.
-    let (status, body) = post_json_as(&h, &covered, "/execute", &launch_body()).await;
+    let (status, body) = post_json_as(
+        &h,
+        &covered,
+        "/execute",
+        &launch_body(PUBLISHED, json!({ "goal": "say hello", "round": 1 })),
+    )
+    .await;
     assert_eq!(status, reqwest::StatusCode::OK, "body={body:#}");
     assert_eq!(
         body.pointer("/result/success").and_then(Value::as_bool),
@@ -159,8 +177,8 @@ async fn another_principal_runs_a_published_directive_as_their_own_thread_on_a_c
         run[0]
     );
 
-    // The spend is the run's own account, the maker's declared $4 clamped to
-    // the node's ceiling; every reservation fits under it.
+    // The spend is the run's own account; the maker declared no limit and the
+    // node's ceiling still binds; every reservation fits under it.
     let (attempts, accounts) = read_fanout_ledger(&h);
     assert!(!attempts.is_empty(), "the run reserved against a provider");
     let budgets: std::collections::BTreeSet<&str> = attempts
@@ -176,7 +194,7 @@ async fn another_principal_runs_a_published_directive_as_their_own_thread_on_a_c
     assert_eq!(
         execution[0].2,
         Some(NODE_CEILING_NANOS),
-        "the maker's $4 is clamped to the node's ceiling: {accounts:#?}"
+        "the maker's silence is clamped to the node's ceiling: {accounts:#?}"
     );
     assert!(
         execution[0].3 + execution[0].4 <= NODE_CEILING_NANOS,
@@ -186,7 +204,13 @@ async fn another_principal_runs_a_published_directive_as_their_own_thread_on_a_c
 
     // A launcher who does not hold what the maker declared is refused before
     // any thread or reservation exists.
-    let (status, body) = post_json_as(&h, &uncovered, "/execute", &launch_body()).await;
+    let (status, body) = post_json_as(
+        &h,
+        &uncovered,
+        "/execute",
+        &launch_body(DECLARING, json!({ "input": "hello" })),
+    )
+    .await;
     assert_eq!(status, reqwest::StatusCode::FORBIDDEN, "body={body:#}");
     assert_eq!(
         body.get("code").and_then(Value::as_str),
