@@ -267,6 +267,7 @@ jobs:
           for t in table keys members admit; do
             bash ".ryeos/tools/ryeos/development/dev-host/lib/test-rm-node-$t.sh"
           done
+          bash .ryeos/tools/ryeos/development/dev-host/lib/test-release-memory-check.sh
 
       # The container half of the same retry rule: every apt-get update in a
       # repository-root Dockerfile* is in the one retry form (the self-test
