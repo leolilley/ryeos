@@ -104,7 +104,7 @@ fn the_identity_model_names_no_live_bundle_install() {
 
 #[test]
 fn the_cli_reference_says_a_pull_stages() {
-    let doc = "node/cli/daemon-verbs.md";
+    let doc = "node/cli/operator.md";
     let text = flat(doc);
     assert_says(
         doc,
