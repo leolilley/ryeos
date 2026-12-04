@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-04T05:57:52Z:483fb63ac342c66ce1638f05b117b668a6bdb223682e478557026458371e36f4:wpU+4i+rJgQvZ/ybvhyQ+qHYIIOEXgzbfjWGpZ1UQIRhxgD1ICEu5ab+YplD2o+2CTlcVJwJz4g+Eqw0KXVyDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T06:12:33Z:feb809dad7c2aac860b195283574969703f635a967e002293fa4bdff611c76a0:OpVfSasiHZS+SXkslqzV4t+owsZusGywUEwl5gDp31xBL8YKnAiiyIEtxIW6TgPNMKJA4fSp7qYcjgI6sGDmDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -12,10 +12,13 @@
 #                        the node's app root is DIR/<track>/app
 #     --node-table PATH  the node table (required): an absolute path to a file you own
 #                        that group and others cannot write
-#     --memory-bytes N   enclosing memory ceiling for `host setup` (default 1073741824);
-#                        a release-authority node that runs cargo_vendor needs
-#                        4294967296: the vendor step peaked at 3.12 GiB with the
-#                        daemon in the same cgroup, and 1 GiB OOM-killed the daemon
+#     --memory-bytes N   enclosing memory ceiling for `host setup` (default
+#                        1073741824). This helper refuses more than 1 GiB: the
+#                        machine is shared. The standing release node needs 4 GiB
+#                        for cargo_vendor (it peaked at 3.12 GiB with the daemon in
+#                        the same cgroup; 1 GiB OOM-killed the daemon) and gets it
+#                        from `ryeos node host setup --node-memory-bytes 4294967296`
+#                        in its own install recipe, not from this helper.
 #     --processes M      task ceiling for `host setup` (default 512)
 #     --scopes yes|no    whether the host class requires process scopes, so one root
 #                        `host setup` runs (required; the node table says which)
