@@ -417,7 +417,11 @@ pub fn write_principal_pin(
     record: &PrincipalRecord,
     request_digest: &str,
 ) -> Result<PrincipalPinEntry, PrincipalPinRefusal> {
-    let verified = record.verify().map_err(PrincipalPinRefusal::Record)?;
+    let facts = super::PrincipalOwnerFacts::load(app_root, &node_key.verifying_key())
+        .map_err(|error| PrincipalPinRefusal::Store(error.to_string()))?;
+    let verified = record
+        .verify_owned(&facts)
+        .map_err(PrincipalPinRefusal::Record)?;
     if !is_digest(request_digest) {
         return Err(PrincipalPinRefusal::Malformed(
             "request_digest is not a lowercase SHA-256 digest".into(),

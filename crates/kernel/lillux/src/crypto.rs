@@ -9,7 +9,8 @@ mod signing;
 
 pub use key::{Fingerprint, KeyAlgorithm, KeySignature, PublicKey, TaggedSignature};
 pub use roles::{
-    KEY_ROLES, RoleKeyRefusal, admit_key, admit_tagged, admitted_algorithms, require_role, role,
+    KEY_ROLES, KeyRoleEntry, RoleKeyRefusal, admit_key, admit_key_in, admit_tagged,
+    admit_tagged_in, admitted_algorithms, admitted_algorithms_in, require_role, role,
 };
 pub use signing::Ed25519SigningKey;
 

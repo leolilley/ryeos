@@ -52,15 +52,6 @@ pub(crate) fn tagged(text: &str, role: &str) -> Result<PublicKey, KeyRead> {
     admit(PublicKey::parse(text).map_err(read_refusal)?, role)
 }
 
-/// An untagged standard-base64 Ed25519 key (the principal and key-link
-/// records' form).
-pub(crate) fn untagged_ed25519(encoded: &str) -> Result<PublicKey, KeyRead> {
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(encoded)
-        .map_err(|error| KeyRead::Base64(error.to_string()))?;
-    PublicKey::from_raw(KeyAlgorithm::Ed25519, &bytes).map_err(read_refusal)
-}
-
 /// A trust store's Ed25519 key as the one path's key.
 pub(crate) fn from_trusted(key: &VerifyingKey) -> Result<PublicKey, String> {
     PublicKey::from_ed25519(*key).map_err(|error| format!("{}: {error}", error.code()))
@@ -121,13 +112,6 @@ mod tests {
             }
             other => panic!("unexpected {other:?}"),
         }
-        // The untagged readers take 32 raw Ed25519 bytes; a P-256 point's 65
-        // bytes are refused by length, never read as a key.
-        let untagged = base64::engine::general_purpose::STANDARD.encode(p256_bytes());
-        assert!(matches!(
-            untagged_ed25519(&untagged),
-            Err(KeyRead::Length(65))
-        ));
     }
 
     #[test]

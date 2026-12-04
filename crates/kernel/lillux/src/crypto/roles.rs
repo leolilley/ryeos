@@ -107,7 +107,13 @@ pub const KEY_ROLES: &[KeyRoleEntry] = &[
 /// The algorithms `role` admits. An unknown role admits nothing, so a
 /// boundary naming a role missing from the table refuses every key.
 pub fn admitted_algorithms(role: &str) -> &'static [KeyAlgorithm] {
-    KEY_ROLES
+    admitted_algorithms_in(KEY_ROLES, role)
+}
+
+/// [`admitted_algorithms`] read from `table`: production passes
+/// [`KEY_ROLES`]; a test may pass a planted table.
+pub fn admitted_algorithms_in(table: &[KeyRoleEntry], role: &str) -> &'static [KeyAlgorithm] {
+    table
         .iter()
         .find(|entry| entry.role == role)
         .map_or(&[], |entry| entry.admitted)
@@ -149,13 +155,32 @@ impl std::error::Error for RoleKeyRefusal {}
 
 /// Parse a tagged `<algorithm>:<base64>` key and admit it for `role`.
 pub fn admit_tagged(text: &str, role: &str) -> Result<PublicKey, RoleKeyRefusal> {
-    let key = PublicKey::parse(text).map_err(RoleKeyRefusal::Malformed)?;
-    admit_key(key, role)
+    admit_tagged_in(KEY_ROLES, text, role)
 }
 
 /// Admit an already parsed key for `role`.
 pub fn admit_key(key: PublicKey, role: &str) -> Result<PublicKey, RoleKeyRefusal> {
-    require_role(&key, role).map_err(RoleKeyRefusal::NotAdmitted)?;
+    admit_key_in(KEY_ROLES, key, role)
+}
+
+/// [`admit_tagged`] judged against `table`.
+pub fn admit_tagged_in(
+    table: &[KeyRoleEntry],
+    text: &str,
+    role: &str,
+) -> Result<PublicKey, RoleKeyRefusal> {
+    let key = PublicKey::parse(text).map_err(RoleKeyRefusal::Malformed)?;
+    admit_key_in(table, key, role)
+}
+
+/// [`admit_key`] judged against `table`.
+pub fn admit_key_in(
+    table: &[KeyRoleEntry],
+    key: PublicKey,
+    role: &str,
+) -> Result<PublicKey, RoleKeyRefusal> {
+    key.require(admitted_algorithms_in(table, role), role)
+        .map_err(RoleKeyRefusal::NotAdmitted)?;
     Ok(key)
 }
 

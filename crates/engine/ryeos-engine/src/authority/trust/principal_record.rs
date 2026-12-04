@@ -328,39 +328,92 @@ pub enum PrincipalHeadRelation {
     Fork { seq: u64 },
 }
 
-/// A principal key from its tagged form, admitted for the principal-key role.
-/// An untagged key and an algorithm the role does not admit are refused
-/// typed; nothing is inferred from a key's length.
-pub fn principal_key(
+/// What the node knows about who owns a record: the operator's principals and
+/// key fingerprints. It decides the role a record's keys are judged under, so
+/// no caller chooses that role.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PrincipalOwnerFacts {
+    operator_principals: HashSet<String>,
+    operator_fingerprints: HashSet<String>,
+}
+
+impl PrincipalOwnerFacts {
+    /// Facts naming these operator key fingerprints (bare hex or `fp:<hex>`)
+    /// and the solo principal of each.
+    pub fn from_operator_fingerprints(fingerprints: impl IntoIterator<Item = String>) -> Self {
+        let mut facts = Self::default();
+        for fingerprint in fingerprints {
+            let bare = fingerprint
+                .strip_prefix("fp:")
+                .unwrap_or(&fingerprint)
+                .to_owned();
+            if let Ok(principal) = PrincipalId::solo(&format!("fp:{bare}")) {
+                facts.operator_principals.insert(principal.to_string());
+            }
+            facts.operator_fingerprints.insert(bare);
+        }
+        facts
+    }
+
+    /// The node's facts: every Active operator-role signer record under
+    /// `app_root`, verified under the node key.
+    pub fn load(
+        app_root: &std::path::Path,
+        node_key: &lillux::crypto::VerifyingKey,
+    ) -> Result<Self, super::TrustError> {
+        let records = super::load_signer_records(&super::signers_dir(app_root), node_key)?;
+        Ok(Self::from_operator_fingerprints(
+            records
+                .into_iter()
+                .filter(|record| {
+                    record.role == super::SignerRole::Operator
+                        && record.status == super::SignerStatus::Active
+                })
+                .map(|record| record.fingerprint),
+        ))
+    }
+
+    fn names_operator_key(&self, fingerprint: &str) -> bool {
+        self.operator_fingerprints
+            .contains(fingerprint.strip_prefix("fp:").unwrap_or(fingerprint))
+    }
+}
+
+/// A record key from its tagged form, admitted for `role` from `table`. An
+/// untagged key and an algorithm the role does not admit are refused typed;
+/// nothing is inferred from a key's length.
+fn record_key(
+    table: &[lillux::crypto::KeyRoleEntry],
+    role: &'static str,
     field: &'static str,
     text: &str,
 ) -> Result<lillux::crypto::PublicKey, PrincipalRecordRefusal> {
     use lillux::crypto::RoleKeyRefusal;
     use lillux::crypto::key::KeyParseError;
-    lillux::crypto::admit_tagged(text, lillux::crypto::role::PRINCIPAL_KEY).map_err(|refusal| {
-        match refusal {
-            RoleKeyRefusal::Malformed(KeyParseError::MissingTag) => {
-                PrincipalRecordRefusal::KeyUntagged { field }
-            }
-            RoleKeyRefusal::NotAdmitted(refusal) => {
-                PrincipalRecordRefusal::KeyNotAdmitted { field, refusal }
-            }
-            RoleKeyRefusal::Malformed(error) => {
-                PrincipalRecordRefusal::Malformed(format!("{field}: {}: {error}", error.code()))
-            }
+    lillux::crypto::admit_tagged_in(table, text, role).map_err(|refusal| match refusal {
+        RoleKeyRefusal::Malformed(KeyParseError::MissingTag) => {
+            PrincipalRecordRefusal::KeyUntagged { field }
+        }
+        RoleKeyRefusal::NotAdmitted(refusal) => {
+            PrincipalRecordRefusal::KeyNotAdmitted { field, refusal }
+        }
+        RoleKeyRefusal::Malformed(error) => {
+            PrincipalRecordRefusal::Malformed(format!("{field}: {}: {error}", error.code()))
         }
     })
 }
 
 /// The key `text` names, which must hash to `expected_fp`.
 fn event_key(
+    table: &[lillux::crypto::KeyRoleEntry],
+    role: &'static str,
     field: &'static str,
     text: &str,
     expected_fp: &str,
     seq: u64,
     mismatch: &'static str,
 ) -> Result<lillux::crypto::PublicKey, PrincipalRecordRefusal> {
-    let key = principal_key(field, text)?;
+    let key = record_key(table, role, field, text)?;
     if format!("fp:{}", key.fingerprint().to_hex()) == expected_fp {
         Ok(key)
     } else {
@@ -480,14 +533,52 @@ pub fn compare_principal_heads(
 
 impl PrincipalRecord {
     /// Check every rule and replay the events into a [`VerifiedPrincipalRecord`].
+    /// With no owner facts every key is judged under the operator row, the
+    /// strictest; a node admitting a record uses [`Self::verify_owned`].
     pub fn verify(&self) -> Result<VerifiedPrincipalRecord, PrincipalRecordRefusal> {
+        self.verify_judged(lillux::crypto::KEY_ROLES, None)
+    }
+
+    /// [`Self::verify`] judging the keys under the row the record's owner
+    /// takes: the operator row for the operator's principal or a record that
+    /// holds an operator key, the principal-key row for any other.
+    pub fn verify_owned(
+        &self,
+        facts: &PrincipalOwnerFacts,
+    ) -> Result<VerifiedPrincipalRecord, PrincipalRecordRefusal> {
+        self.verify_judged(lillux::crypto::KEY_ROLES, Some(facts))
+    }
+
+    /// The role this record's keys are judged under.
+    fn key_role(&self, facts: Option<&PrincipalOwnerFacts>) -> &'static str {
+        use lillux::crypto::role;
+        let Some(facts) = facts else {
+            return role::OPERATOR;
+        };
+        let holds_operator_key = self.events.iter().any(|event| {
+            facts.names_operator_key(&event.body.signer)
+                || facts.names_operator_key(&event.body.subject)
+        });
+        if facts.operator_principals.contains(&self.principal) || holds_operator_key {
+            role::OPERATOR
+        } else {
+            role::PRINCIPAL_KEY
+        }
+    }
+
+    fn verify_judged(
+        &self,
+        table: &[lillux::crypto::KeyRoleEntry],
+        facts: Option<&PrincipalOwnerFacts>,
+    ) -> Result<VerifiedPrincipalRecord, PrincipalRecordRefusal> {
         use PrincipalRecordRefusal as R;
+        let role = self.key_role(facts);
 
         let principal: PrincipalId = self
             .principal
             .parse()
             .map_err(|_| R::Malformed("principal is not a `pid:v1:` id".into()))?;
-        let root_key = principal_key("root_public", &self.root_public)?;
+        let root_key = record_key(table, role, "root_public", &self.root_public)?;
         let root_fp = format!("fp:{}", root_key.fingerprint().to_hex());
         let expected = PrincipalId::solo(&root_fp).map_err(|error| {
             R::RootMismatch(format!("root key has no solo principal: {error:#}"))
@@ -568,6 +659,8 @@ impl PrincipalRecord {
             let bytes = digest.as_bytes();
             let bad = |reason: &'static str| R::BadSignature { seq, reason };
             let signer_key = event_key(
+                table,
+                role,
                 "signer_public",
                 &body.signer_public,
                 &body.signer,
@@ -580,6 +673,8 @@ impl PrincipalRecord {
             match (body.kind, &body.subject_public, &event.subject_signature) {
                 (PrincipalEventKind::AddKey, Some(public), Some(signature)) => {
                     let subject_key = event_key(
+                        table,
+                        role,
                         "subject_public",
                         public,
                         &body.subject,
@@ -1508,7 +1603,13 @@ mod tests {
     fn tagging_keeps_every_fingerprint_and_the_principal_id() {
         for byte in [1u8, 2, 7, 200] {
             let signing = key(byte);
-            let parsed = principal_key("root_public", &public(&signing)).unwrap();
+            let parsed = record_key(
+                lillux::crypto::KEY_ROLES,
+                lillux::crypto::role::PRINCIPAL_KEY,
+                "root_public",
+                &public(&signing),
+            )
+            .unwrap();
             assert_eq!(
                 parsed.fingerprint().to_hex(),
                 lillux::signature::compute_fingerprint(&signing.verifying_key())
@@ -1561,7 +1662,7 @@ mod tests {
         match record.verify() {
             Err(PrincipalRecordRefusal::KeyNotAdmitted { field, refusal }) => {
                 assert_eq!(field, "root_public");
-                assert_eq!(refusal.role, lillux::crypto::role::PRINCIPAL_KEY);
+                assert_eq!(refusal.role, lillux::crypto::role::OPERATOR);
                 assert_eq!(refusal.code(), "key_algorithm_not_admitted_for_role");
             }
             other => panic!("unexpected {other:?}"),
@@ -1583,5 +1684,82 @@ mod tests {
         assert_eq!(code(&fx.record()), "principal_record_schema_retired");
         assert_eq!(RETIRED_PRINCIPAL_EVENT_SCHEMA, "ryeos/principal-event/v1");
         assert_eq!(PRINCIPAL_EVENT_SCHEMA, "ryeos/principal-event/v2");
+    }
+
+    /// A table that admits P-256 for the principal-key row, as an admitting
+    /// row would.
+    const PLANTED: &[lillux::crypto::KeyRoleEntry] = &[
+        lillux::crypto::KeyRoleEntry {
+            role: lillux::crypto::role::OPERATOR,
+            admitted: &[lillux::crypto::KeyAlgorithm::Ed25519],
+            person_held: false,
+        },
+        lillux::crypto::KeyRoleEntry {
+            role: lillux::crypto::role::PRINCIPAL_KEY,
+            admitted: &[
+                lillux::crypto::KeyAlgorithm::Ed25519,
+                lillux::crypto::KeyAlgorithm::P256,
+            ],
+            person_held: true,
+        },
+    ];
+
+    #[test]
+    fn the_role_comes_from_the_records_owner() {
+        let a = key(2);
+        let mut member = Fx::new();
+        member.add(&member.root.clone(), &a);
+        let member = member.record();
+        let none = PrincipalOwnerFacts::default();
+        assert_eq!(member.key_role(None), lillux::crypto::role::OPERATOR);
+        assert_eq!(
+            member.key_role(Some(&none)),
+            lillux::crypto::role::PRINCIPAL_KEY
+        );
+        // The operator's own principal.
+        let operator = PrincipalOwnerFacts::from_operator_fingerprints([fp(&key(1))]);
+        assert_eq!(
+            member.key_role(Some(&operator)),
+            lillux::crypto::role::OPERATOR
+        );
+        // A record holding an operator key in any event.
+        let holder = PrincipalOwnerFacts::from_operator_fingerprints([
+            lillux::signature::compute_fingerprint(&a.verifying_key()),
+        ]);
+        assert_eq!(
+            member.key_role(Some(&holder)),
+            lillux::crypto::role::OPERATOR
+        );
+        member.verify_owned(&none).unwrap();
+        member.verify_owned(&operator).unwrap();
+    }
+
+    #[test]
+    fn a_p256_add_key_to_the_operators_record_is_refused_even_when_principal_keys_admit_it() {
+        let a = key(2);
+        let mut fx = Fx::new();
+        let mut body = fx.body(PrincipalEventKind::AddKey, &fx.root.clone(), &a, Vec::new());
+        body.subject_public = Some(p256_tagged());
+        fx.push_body(body, &fx.root.clone(), &a);
+        let record = fx.record();
+        let operator = PrincipalOwnerFacts::from_operator_fingerprints([fp(&key(1))]);
+        match record.verify_judged(PLANTED, Some(&operator)) {
+            Err(PrincipalRecordRefusal::KeyNotAdmitted { field, refusal }) => {
+                assert_eq!(field, "subject_public");
+                assert_eq!(refusal.role, lillux::crypto::role::OPERATOR);
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+        // A member's record under the same planted table gets past the role
+        // check: the P-256 key is admitted and only its fingerprint, which is
+        // not the subject's, refuses it.
+        let member = PrincipalOwnerFacts::default();
+        assert_eq!(
+            record
+                .verify_judged(PLANTED, Some(&member))
+                .unwrap_err()
+                .code(),
+            "principal_record_bad_signature"
+        );
     }
 }
