@@ -55,6 +55,54 @@ pub fn sign_content_at_with_options(
     signed_at: &str,
     after_shebang: bool,
 ) -> String {
+    let fingerprint = compute_fingerprint(&signing_key.verifying_key());
+    sign_content_at_core(
+        body,
+        &|hash| signing_key.sign(hash).to_bytes(),
+        &fingerprint,
+        prefix,
+        suffix,
+        signed_at,
+        after_shebang,
+    )
+}
+
+/// [`sign_content_at`] for a key held as Lillux's opaque signing type: the
+/// same bytes, signature and fingerprint the library key of the same seed
+/// gives.
+pub fn sign_content_at_with_signing_key(
+    body: &str,
+    signing_key: &crate::crypto::Ed25519SigningKey,
+    prefix: &str,
+    suffix: Option<&str>,
+    signed_at: &str,
+) -> String {
+    let fingerprint = signing_key.fingerprint().to_hex();
+    sign_content_at_core(
+        body,
+        &|hash| {
+            let signature = signing_key.sign(hash);
+            let mut fixed = [0u8; 64];
+            fixed.copy_from_slice(signature.as_bytes());
+            fixed
+        },
+        &fingerprint,
+        prefix,
+        suffix,
+        signed_at,
+        false,
+    )
+}
+
+fn sign_content_at_core(
+    body: &str,
+    sign: &dyn Fn(&[u8]) -> [u8; 64],
+    fingerprint: &str,
+    prefix: &str,
+    suffix: Option<&str>,
+    signed_at: &str,
+    after_shebang: bool,
+) -> String {
     let (shebang, rest) = split_shebang_body(body, after_shebang);
     let newline = preferred_newline(body);
     // The signature covers every byte of the file except its own line, so a
@@ -65,9 +113,8 @@ pub fn sign_content_at_with_options(
         None => rest.to_owned(),
     };
     let hash = content_hash(&signed_content);
-    let signature: ed25519_dalek::Signature = signing_key.sign(hash.as_bytes());
-    let sig_b64 = base64::engine::general_purpose::STANDARD.encode(signature.to_bytes());
-    let fp = compute_fingerprint(&signing_key.verifying_key());
+    let sig_b64 = base64::engine::general_purpose::STANDARD.encode(sign(hash.as_bytes()));
+    let fp = fingerprint;
 
     let sig_line = match suffix {
         Some(s) => format!("{prefix} {SIGNATURE_PREFIX}{signed_at}:{hash}:{sig_b64}:{fp} {s}"),
@@ -579,6 +626,16 @@ fn is_signature_line(line: &str, prefix: &str, suffix: Option<&str>) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn opaque_key_signing_matches_the_library_key_of_the_same_seed() {
+        let library = SigningKey::from_bytes(&[5u8; 32]);
+        let opaque = crate::crypto::Ed25519SigningKey::from_seed(&[5u8; 32]);
+        let body = "an item body\n";
+        assert_eq!(
+            sign_content_at(body, &library, "#", None, "2026-01-01T00:00:00Z"),
+            sign_content_at_with_signing_key(body, &opaque, "#", None, "2026-01-01T00:00:00Z"),
+        );
+    }
 
     #[test]
     fn an_item_signature_valid_only_non_strictly_is_refused_not_strict() {

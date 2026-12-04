@@ -42,6 +42,12 @@ impl Ed25519SigningKey {
             .expect("an Ed25519 signature is 64 bytes")
     }
 
+    /// The 32-byte seed, for the one record that persists a signing key as
+    /// its seed (a supervisor's journal). Zeroed when dropped.
+    pub fn to_seed(&self) -> zeroize::Zeroizing<[u8; 32]> {
+        zeroize::Zeroizing::new(self.0.to_bytes())
+    }
+
     /// The PKCS#8 PEM text, for Lillux's private key store only.
     pub fn to_pkcs8_pem(&self) -> anyhow::Result<zeroize::Zeroizing<String>> {
         use ed25519_dalek::pkcs8::EncodePrivateKey as _;
@@ -132,6 +138,12 @@ mod tests {
         );
         let again = Ed25519SigningKey::from_pkcs8_pem(&key.to_pkcs8_pem().unwrap()).unwrap();
         assert_eq!(again.public_key(), key.public_key());
+    }
+
+    #[test]
+    fn the_seed_round_trips() {
+        let key = Ed25519SigningKey::from_seed(&[21u8; 32]);
+        assert_eq!(*key.to_seed(), [21u8; 32]);
     }
 
     #[test]
