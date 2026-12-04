@@ -138,9 +138,7 @@ mod tests {
             assert_eq!(typed.code(), "key_algorithm_not_admitted_for_role");
             assert_eq!(typed.role, role);
             match not_admitted_refusal("public_key", &typed) {
-                Some(ryeos_app::handler_error::HandlerError::Structured {
-                    code, status, ..
-                }) => {
+                ryeos_app::handler_error::HandlerError::Structured { code, status, .. } => {
                     assert_eq!(code, "key_algorithm_not_admitted_for_role");
                     assert_eq!(status, 400);
                 }
