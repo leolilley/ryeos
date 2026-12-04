@@ -1,28 +1,34 @@
-<!-- ryeos:signed:2026-11-30T09:22:28Z:341337de85c15d2202ab7489399d7869d6223a2ab78ced07936c9dd54131767f:Z6l9yts0LUvlzgf0tUtptB6m/0Wdz+gQdDZeto2xz5Lo8OZX28aIyjOp4UAHsg+Wz3bpAC3YYc8HJWZLPDV3Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-04T23:47:03Z:37018d269849d5cfc880102ba0115db706b299f330a7ca12ebcb7b3f02adf4f7:+DdRWWjSUCrMhp6YErw2rbNwl5ZCHCs4sAslIbuXOVYREMyExza1xWPpLcgikkcXYCf7hXlQjdjV7Du+La8zCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "release-process"
 title: "Release Process"
-description: "Checklist for cutting RyeOS releases from next to main without stale versions, tags, or install validation mistakes"
+description: "Runbook for cutting RyeOS releases from a release branch: freeze main, bump, dry run, release notes, Leo pushes the tag, publish runs by itself, merge back with -s ours"
 entry_type: reference
-version: "1.10.0"
+version: "2.0.0"
 ```
+
+# RyeOS Release Process
 
 # RyeOS Release Process
 
 Use this runbook when cutting a RyeOS release tag.
 
-RyeOS uses two active worktrees in the normal release flow:
+A release is cut from a release branch, not from `next` or `main` directly.
+`main` follows a green `next` through the Coordinator's daily `sync-main.sh`
+and is frozen at its last sync for the length of a release. The version bump
+is the only commit on the release branch, which is cut from main's frozen
+commit. The release is the annotated tag Leo pushes on that branch's commit;
+the tag push is the one human act, and the publish workflow then runs by
+itself. Afterwards the release branch is merged back into `next` with
+`-s ours`, and `main` is synced again.
 
-| Worktree | Branch | Purpose |
-|---|---|---|
-| `/home/leo/projects/ryeos-next` | `next` | Development, fixes, release-prep commits |
-| `/home/leo/projects/ryeos` | `main` | Release branch and tags |
+| Branch | Role |
+|---|---|
+| `next` | Integration branch; keeps its own versions; never receives the version bump |
+| `main` | Follows a green `next` by `sync-main.sh`; frozen during a release |
+| `release/X.Y.Z[-rc.N]` | Cut from main's frozen commit; holds only the version-bump commit; the tag points at it |
 
-`next` is the integration branch. `main` is the release branch. A release is
-made by committing the fix/version bump on `next`, merging `next` into `main`
-from the `main` worktree, tagging the resulting `main` release commit, then
-pushing.
 
 The active distribution channel is GHCR. The release tag and Docker/GHCR
 workflow are the shipping path. AUR files live in the repo as packaging
@@ -121,9 +127,6 @@ those stages and their exact retained evidence during operational integration.
 - The release build date is the immutable tag commit time normalized to UTC;
   it and `SOURCE_DATE_EPOCH` therefore describe one coordinate. Never inherit
   the committer's local timezone or ask a build to infer either value from Git.
-- Do **not** check out `main` in `/home/leo/projects/ryeos-next` if `main` is
-  already checked out in `/home/leo/projects/ryeos`.
-- Do **not** move a release tag that has already been pushed or consumed. Cut a
   new patch release instead.
 - Do **not** forget package version strings. The tag alone is not enough.
 - Do **not** confuse a successful long projection rebuild with a daemon startup
@@ -136,292 +139,134 @@ those stages and their exact retained evidence during operational integration.
 - Do **not** stage unrelated untracked files, especially:
   - `.ryeos/knowledge/ryeos/future/portable-execution-white-paper-thesis.md`
 
-## 0. Confirm worktrees and branches
+## 0. Who does what
+
+| Who | Does |
+|---|---|
+| Coordinator | Runs `sync-main.sh` (and stops it for the freeze); cuts the release branch and its version-bump commit; sends Leo the exact tag command; merges the release back into `next` with `-s ours`; resumes `sync-main.sh` |
+| Registry thread | Dispatches `publish-ryeosd.yml` with `dry_run=true` (the only publish dispatch anyone makes) and reports the run |
+| Leo | Pushes the annotated tag from his terminal |
+
+No thread pushes tags. No thread dispatches a publish with `dry_run=false`; a
+dispatch only ever rehearses, and `dry_run=false` by dispatch is refused in the
+first step of the workflow. A real publish comes only from the tag push.
+
+## 1. Freeze main, cut the release branch, bump versions
+
+`main` follows a green `next` through the Coordinator's daily `sync-main.sh`, a
+code sync whose merge message reads "Merge next into main: code sync to next
+<sha> after full CI <run>, no release". When a release starts, `main` is frozen
+at its last sync and is not synced again until the tag is pushed and the
+release is merged back (section 6). Example: v0.6.0-rc.1 froze main at
+62a12147e, which was next f1a75d570 after full CI 47247556563.
+
+Create `release/X.Y.Z[-rc.N]` from main's frozen commit and commit only the
+version bump on it. Example: `release/0.6.0-rc.1`, commit cb711e50a
+"Prerelease 0.6.0-rc.1: bump release manifests and lockfiles", on 62a12147e.
+`next` keeps its own versions.
+
+`scripts/release/versioned-crates.txt` is the source of truth for the bump
+list: every manifest listed there (the `Cargo.toml` files, and the lillux
+`pyproject.toml`) must carry the release version, together with the matching
+`Cargo.lock` entries. The publish workflow's `qualify` job checks the bump with
 
 ```bash
-git worktree list
-
-git -C /home/leo/projects/ryeos-next branch --show-current
-git -C /home/leo/projects/ryeos branch --show-current
+scripts/release/check-workspace-versions.py <version> --manifests scripts/release/versioned-crates.txt
 ```
 
-Expected:
+and resolves the version with `scripts/release/resolve-version.sh`. That check
+fails if any unlisted workspace crate carries a `0.X.Y` version with X >= 5, so
+a new release-versioned crate is added to `versioned-crates.txt` in the same
+change. The root `Cargo.toml` is a workspace manifest with no workspace package
+version; do not invent one.
 
-```text
-/home/leo/projects/ryeos-next  ... [next]
-/home/leo/projects/ryeos       ... [main]
-```
+Do not hand-copy binaries into bundle trees or hand-edit signed bundle YAML as
+a release fix. The release build populates and signs the bundles itself.
 
-If `main` is already checked out in `/home/leo/projects/ryeos`, do not run
-`git checkout main` in `/home/leo/projects/ryeos-next`; Git will reject it
-because a branch can only be checked out in one worktree at a time.
+## 2. Dry run
 
-**Fallback if the `/home/leo/projects/ryeos` worktree does not exist** (it may
-not — `main` is then checked out nowhere): do the merge in-place from the
-`ryeos-next` checkout instead. Create a local `main` from the remote, merge,
-tag, push, then switch back to `next`:
+Dispatch `publish-ryeosd.yml` on the release branch with `dry_run=true` and
+`version=<X.Y.Z[-rc.N]>`. The Registry thread does this. The jobs are:
+
+1. "Resolve release source" (`qualify`; this also runs the release-notes check
+   `release-cuts.py check`, section 3);
+2. "Rehearse the release with the development key";
+3. "Rehearse the rollover gate";
+4. "Verify the rehearsal archives".
+
+Plan for the length: for v0.6.0-rc.1 (dry run 47268391830, green) the
+rehearsal took about 1.5 hours and the rehearsed rollover gate about 2 hours.
+Read the result per job ("<job> job green (id)") rather than per run.
+
+## 3. Release notes
+
+Before the tag, `release-notes/pending.md` must carry, under `## Cuts`, an
+entry for every cut since the last release. `release-cuts.py report --to HEAD
+--version <version>` lists them. For a stable release crossing a minor or major
+version, one `### clean-cut` entry with the reinstall steps may cover the
+range; an rc or patch range is refused that cover and needs per-cut entries.
+The release workflow refuses a release that lacks them.
+
+At release, pending's content moves to `release-notes/v<version>.md` and
+pending starts again from its header.
+
+## 4. The tag is Leo's act
+
+Never move a tag that was pushed. Once the tag is on origin, users and
+automation may have fetched it and artifacts may have been built from it; a
+problem after publication is fixed by a new version (a new rc number or the
+next patch), not by moving the tag. A tag that is strictly local and unpushed
+may be recreated; check with `git ls-remote --tags origin vX.Y.Z`.
+
+The Coordinator sends Leo, through the watcher, the exact annotated-tag
+command on the release branch's commit. Leo pushes it from his terminal.
+Example: annotated `v0.6.0-rc.1`, tag object 5b27d0ab9 pointing at commit
+cb711e50a, pushed by Leo about 12:31 NZ on 5 December. The tag must point at
+the release branch's version-bump commit.
+
+## 5. What the tag push runs
+
+The push of a `v*` tag runs `publish-ryeosd.yml` by itself; there is no
+approval step and nothing else to start. Its jobs run in this order:
+
+1. "Resolve release source" (`qualify`, no environment);
+2. "Publish release artifacts";
+3. "Rollover gate on the staged release": one real two-hour service window of
+   a node on the staged release (timeout 180 minutes);
+4. "Publish the gated release".
+
+The publishing jobs name `environment: release`, which they use only for its
+secrets; no reviewer or approval is attached to it. They run only off the tag
+push, never on a dry run. The v0.6.0-rc.1 publish run is 47447197539.
+
+Release publication does not run repository, runtime, model or image tests;
+CI and qualification are independent evidence. If a job fails, see
+"Interrupted release recovery".
+
+## 6. Merge the release back into `next` with `-s ours`
+
+After the tag, the Coordinator merges the release branch into `next`, keeping
+next's tree and versions, so the tag is reachable from `next` and the next
+release's cut range starts at it:
 
 ```bash
-cd /home/leo/projects/ryeos-next
-git fetch origin
-git branch -f main origin/main             # create OR reset local main to the remote tip
-git checkout main                          # (don't use `checkout -b main` — it errors if a
-                                           #  stale local main from a prior release exists)
-git merge --no-ff next -m "Merge next into main for v$new release"
-# ... validate, tag, push (sections 5–7) ...
-git checkout next                          # leave this worktree on next
-git branch -D main                         # delete the local main so the next release starts clean
+git merge -s ours release/X.Y.Z[-rc.N] -m "Merge release/X.Y.Z[-rc.N] into next with -s ours: vX.Y.Z[-rc.N] (<commit>) reachable from next, next's versions and tree kept"
 ```
 
-Tag and push from the resulting `main` HEAD (the merge commit). Watch out: if
-`checkout -b main` silently fails because a local `main` already exists, the
-merge runs as a no-op on `next` and the tag lands on a `next` commit while
-`origin/main` stays stale. `git branch -f` + deleting `main` afterward avoids
-this. This was the path used for the v0.5.16 / v0.5.17 releases.
+Example: 4d6fd3acb "Merge release/0.6.0-rc.1 into next with -s ours:
+v0.6.0-rc.1 (cb711e50a) reachable from next, next's 0.6.0 versions and tree
+kept". Verify with `git merge-base --is-ancestor vX.Y.Z[-rc.N] next`.
 
-## 1. Decide whether to move a tag or cut a new patch
+## 7. Unfreeze main
 
-Use a new patch version when:
+`sync-main.sh` resumes from a green `next`. `main` is not tagged and never
+receives the version bump; the tag lives on the release branch's commit.
 
-- the previous tag was pushed;
-- users or automation may have fetched it;
-- install/runtime artifacts may have been built from it;
-- the release had runtime issues after publication.
-
-Example: if `v0.5.4` was pushed and had startup/runtime issues, do **not** move
-`v0.5.4`; release `v0.5.5`.
-
-Only move/recreate a tag when it is strictly local and unpushed:
+After the merge-back and the unfreeze:
 
 ```bash
-git tag -l vX.Y.Z
-git ls-remote --tags origin vX.Y.Z
-```
-
-If `git ls-remote` shows the tag on origin, treat it as public and immutable.
-
-## 2. Bump release versions on `next`
-
-Run from `/home/leo/projects/ryeos-next`.
-
-Set the old and new versions:
-
-```bash
-old=0.5.4
-new=0.5.5
-```
-
-Bump these exact files:
-
-```text
-crates/kernel/lillux/Cargo.toml
-crates/kernel/lillux/pyproject.toml
-crates/engine/ryeos-runtime/Cargo.toml
-crates/tools/core-tools/Cargo.toml
-crates/tools/session-exec/Cargo.toml
-crates/tools/codex-external-configuration/Cargo.toml
-crates/tools/codex-guest-runtime-producer/Cargo.toml
-crates/tools/external-candidate-connector/Cargo.toml
-crates/tools/external-candidate-launcher/Cargo.toml
-crates/tools/external-candidate-supervisor/Cargo.toml
-crates/tools/external-guest-occurrence-owner/Cargo.toml
-crates/tools/external-guest-restoration-verifier/Cargo.toml
-crates/tools/external-guest-runtime-producer/Cargo.toml
-crates/tools/codex-runtime-verifier/Cargo.toml
-crates/tools/guest-wire-verifier/Cargo.toml
-crates/host-adapters/modal-guest-launcher/Cargo.toml
-crates/bin/cli/Cargo.toml
-crates/bin/daemon/Cargo.toml
-Cargo.lock
-```
-
-`scripts/release/versioned-crates.txt` is the source of truth for this bump
-list: the publish workflow requires every manifest listed there to equal the
-release version and fails if any unlisted workspace crate carries a `0.X.Y`
-version with X >= 5. Add a new release-versioned crate to that file and to the
-list above.
-
-`Cargo.lock` carries 17 entries at the release version, one per bumped
-manifest; `rg "$old" Cargo.lock | wc -l` must drop to zero after the bump.
-
-The root `Cargo.toml` is a workspace manifest and does not currently contain a
-workspace package version. Do not invent one.
-
-Suggested bump command:
-
-```bash
-cd /home/leo/projects/ryeos-next
-
-files=(
-  crates/kernel/lillux/Cargo.toml
-  crates/kernel/lillux/pyproject.toml
-  crates/engine/ryeos-runtime/Cargo.toml
-  crates/tools/core-tools/Cargo.toml
-  crates/tools/session-exec/Cargo.toml
-  crates/tools/codex-external-configuration/Cargo.toml
-  crates/tools/codex-guest-runtime-producer/Cargo.toml
-  crates/tools/external-candidate-connector/Cargo.toml
-  crates/tools/external-candidate-launcher/Cargo.toml
-  crates/tools/external-candidate-supervisor/Cargo.toml
-  crates/tools/external-guest-occurrence-owner/Cargo.toml
-  crates/tools/external-guest-restoration-verifier/Cargo.toml
-  crates/tools/external-guest-runtime-producer/Cargo.toml
-  crates/tools/codex-runtime-verifier/Cargo.toml
-  crates/tools/guest-wire-verifier/Cargo.toml
-  crates/host-adapters/modal-guest-launcher/Cargo.toml
-  crates/bin/cli/Cargo.toml
-  crates/bin/daemon/Cargo.toml
-)
-
-perl -0pi -e "s/version = \"$old\"/version = \"$new\"/g" "${files[@]}"
-```
-
-Refresh/check `Cargo.lock` by running Cargo:
-
-```bash
-cargo check -p ryeos-node -p ryeos-cli -p ryeosd
-```
-
-Then confirm no old release package version remains in the release-version
-files or lockfile:
-
-```bash
-rg "$old" "${files[@]}" Cargo.lock
-```
-
-Expected: no matches, unless the old version is intentionally mentioned in
-prose outside these files.
-
-## 3. Review release inputs before committing on `next`
-
-Release preparation checks version and shell/workflow structure only:
-
-```bash
-cargo check -p ryeos-node -p ryeos-cli -p ryeosd
-bash -n scripts/pkg/install-local-direct.sh
-```
-
-Do not run or wait for the broader local/CI test gate during the release cut.
-CI and explicit qualification remain independent evidence streams; release
-publication does not invoke them. `populate-bundles.sh` is an artifact
-constructor and signer, not a test runner. The Codex and local-inference
-authored-contract tests run as explicit CI steps instead of being hidden inside
-population.
-
-For bundle-aware changes, ensure bundles are freshly populated/signed:
-
-```bash
-./scripts/populate-bundles.sh \
-  --key .dev-keys/PUBLISHER_DEV.pem \
-  --owner "RyeOS Development" \
-  --all
-```
-
-`--all` is REQUIRED: `populate-bundles.sh` refuses to rebuild the whole bundle
-set implicitly (it would otherwise exit 2). Pass `--all` for a full rebuild, or
-`--crates "<Cargo package ...>"` for a focused development rebuild (e.g.
-`--crates ryeosd` for a daemon-only correction). `--jobs N` caps Cargo
-parallelism if a full release build exhausts memory. The unified release
-Dockerfile passes `--all`; this builds and publishes the exact payload closure
-but does not execute repository, bundle-contract, runtime, model, or image
-tests.
-
-Do not manually copy binaries into bundle trees or hand-edit signed bundle YAML
-as a release fix.
-
-## 4. Commit on `next`
-
-Review exactly what will be committed:
-
-```bash
-git -C /home/leo/projects/ryeos-next status --short
-git -C /home/leo/projects/ryeos-next diff --stat
-```
-
-Stage only relevant files. Do not stage unrelated untracked docs or local state.
-
-Example:
-
-```bash
-git add "${files[@]}" Cargo.lock <actual-fix-files>
-
-git commit -m "Fix <release issue> for v$new"
-```
-
-## 5. Merge `next` into `main` from the main worktree
-
-Run from `/home/leo/projects/ryeos`, not from `/home/leo/projects/ryeos-next`.
-
-```bash
-cd /home/leo/projects/ryeos
-
-git branch --show-current
-git status --short
-git fetch origin
-git merge --no-ff next -m "Merge next into main for v$new release"
-```
-
-If there are conflicts in version files or `Cargo.lock`, resolve them to the
-new release version.
-
-After conflict resolution:
-
-```bash
-cargo check -p ryeos-node -p ryeos-cli -p ryeosd
-
-git status --short
-git add <resolved-files>
-git commit
-```
-
-If the merge completed without conflicts, no extra commit command is needed;
-the merge commit already exists.
-
-## 6. Tag the release on `main`
-
-Confirm `HEAD` is the intended release commit on `main`:
-
-```bash
-cd /home/leo/projects/ryeos
-
-git branch --show-current
-git log --oneline --decorate -5
-```
-
-Create an annotated tag:
-
-```bash
-git tag -a "v$new" -m "RyeOS v$new"
-git show --stat "v$new"
-```
-
-Verify the tag points at the `main` release commit, not at an older `next`
-commit.
-
-## 7. Push order
-
-Push branches first, then the tag. This avoids publishing a tag whose target
-commit is not yet reachable from the remote release branch.
-
-```bash
-git push origin next main
-git push origin "v$new"
-```
-
-A single push can work:
-
-```bash
-git push origin next main "v$new"
-```
-
-But if being careful after a broken release, prefer the two-step branch-then-tag
-push.
-
-After pushing:
-
-```bash
-git ls-remote --heads origin next main
-git ls-remote --tags origin "v$new"
+git ls-remote --heads origin next main "release/X.Y.Z[-rc.N]"
+git ls-remote --tags origin "vX.Y.Z[-rc.N]"
 ```
 
 ## Interrupted release recovery
@@ -433,6 +278,10 @@ provenance, and SBOM; an existing bundle archive and checksum are downloaded
 and verified again; and an archive-only upload may remain canonical after its
 officially signed bundle contents pass structural and cryptographic preflight.
 Mutable `latest` tags move only after every immutable output passes again.
+
+A failed publish run is re-run on the same tag (re-run its failed jobs); the
+tag is never moved or re-pushed. The rollover gate is a real service window, so
+a re-run after a gate failure repeats it.
 
 Source/build-date-scoped candidate image tags are mutable staging, not recovery
 authority. If an immutable image is absent, every retry re-exports that image to
@@ -782,34 +631,30 @@ tail -200 ~/.local/share/ryeos/.ryeos/state/ryeosd-start.stderr.log
 
 ## 13. Final release checklist
 
-Before tagging:
+Before the tag:
 
-- [ ] Fix committed on `next`.
-- [ ] Version bumped to the new release in:
-  - [ ] `crates/kernel/lillux/Cargo.toml`
-  - [ ] `crates/kernel/lillux/pyproject.toml`
-  - [ ] `crates/engine/ryeos-runtime/Cargo.toml`
-  - [ ] `crates/tools/core-tools/Cargo.toml`
-  - [ ] `crates/tools/session-exec/Cargo.toml`
-  - [ ] All `crates/tools/{codex-*,external-*}/Cargo.toml` release-version manifests
-  - [ ] `crates/tools/guest-wire-verifier/Cargo.toml`
-  - [ ] `crates/host-adapters/modal-guest-launcher/Cargo.toml`
-  - [ ] `crates/bin/cli/Cargo.toml`
-  - [ ] `crates/bin/daemon/Cargo.toml`
-  - [ ] `Cargo.lock`
-- [ ] `rg "$old" <release-version-files> Cargo.lock` has no unintended
-  matches.
-- [ ] `cargo check -p ryeos-node -p ryeos-cli -p ryeosd` passes.
-- [ ] `bash -n scripts/pkg/install-local-direct.sh` passes.
-- [ ] Bundle signing/population done if bundle contents or bundled binaries
-  changed.
-- [ ] `git status --short` does not include unrelated untracked files.
-- [ ] `next` merged into `main` from `/home/leo/projects/ryeos`.
-- [ ] Merge conflicts, if any, resolved to the new release version.
-- [ ] Annotated tag created on the `main` release commit.
-- [ ] Branches pushed before tag:
-  - [ ] `git push origin next main`
-  - [ ] `git push origin vX.Y.Z`
+- [ ] `main` frozen at a green sync; `sync-main.sh` not run since.
+- [ ] `release/X.Y.Z[-rc.N]` cut from main's frozen commit, holding only the
+      version-bump commit.
+- [ ] Every manifest in `scripts/release/versioned-crates.txt` and the matching
+      `Cargo.lock` entries carry the release version
+      (`check-workspace-versions.py` passes).
+- [ ] Dry run on the release branch green in all four jobs: "Resolve release
+      source", "Rehearse the release with the development key", "Rehearse the
+      rollover gate", "Verify the rehearsal archives".
+- [ ] `release-notes/pending.md` has an entry under `## Cuts` for every cut
+      since the last release (`release-cuts.py report --to HEAD --version <v>`)
+      and moves to `release-notes/v<version>.md` at release.
+- [ ] Leo has the exact annotated-tag command on the release branch's commit.
+
+After the tag:
+
+- [ ] Leo pushed the tag; the publish run proceeds through "Publish release
+      artifacts", "Rollover gate on the staged release" and "Publish the gated
+      release" without a further act.
+- [ ] Release branch merged into `next` with `-s ours`; the tag is reachable
+      from `next`.
+- [ ] `sync-main.sh` resumed from a green `next`.
 
 After local install validation:
 
@@ -829,11 +674,13 @@ After local install validation:
    The release tag was not enough. All package version strings and `Cargo.lock`
    must reflect the new patch release.
 
-2. **Wrong worktree checkout**
+2. **Syncing or releasing from the wrong branch**
 
-   Trying to check out `main` in `/home/leo/projects/ryeos-next` fails when
-   `main` is already checked out in `/home/leo/projects/ryeos`. Merge from the
-   existing `main` worktree instead.
+   Do not run `sync-main.sh` while a release is in progress, and do not put
+   the version bump on `next` or `main`: it lives only on the release branch.
+   A tag that is not on the release branch's bump commit, or a release
+   branch not merged back into `next` with `-s ours`, leaves the next
+   release's cut range wrong.
 
 3. **Local install status confusion**
 
