@@ -1061,13 +1061,11 @@ mod tests {
             )
         };
         assert!(
-            public
-                .verify(hash_for("/ui/invocations").as_bytes(), &sig)
+            lillux::crypto::verify_ed25519(&public, hash_for("/ui/invocations").as_bytes(), &sig)
                 .is_ok()
         );
         assert!(
-            public
-                .verify(hash_for("/ui/other").as_bytes(), &sig)
+            lillux::crypto::verify_ed25519(&public, hash_for("/ui/other").as_bytes(), &sig)
                 .is_err()
         );
     }
@@ -1196,7 +1194,8 @@ mod tests {
         for (signed_as, signed_bytes) in &acts {
             let signature = key.sign(signed_bytes.as_bytes());
             for (presented_as, presented_bytes) in &acts {
-                let verdict = public.verify(presented_bytes.as_bytes(), &signature);
+                let verdict =
+                    lillux::crypto::verify_ed25519(&public, presented_bytes.as_bytes(), &signature);
                 if signed_as == presented_as {
                     assert!(verdict.is_ok(), "{signed_as} must verify as itself");
                 } else {
