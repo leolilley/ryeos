@@ -2503,7 +2503,8 @@ pub fn load_substrate_identity_for_policy_reset(app_root: &Path) -> Result<Subst
             bail!(
                 "the substrate identity could not be verified because the policy generation \
                  does not load ({generation:#}). The node recorded, unverified: image digest \
-                 `{}`, protocol {}, profile {}, host class {}. If that is the image this node \
+                 `{}`, protocol {}, profile {}, host class {}. Compare it with the digest of \
+                 the release image you are installing; if they are the same image this node \
                  was initialized under, re-run with `--substrate-image-digest {}`",
                 recorded.image_digest,
                 recorded.protocol,
@@ -4731,6 +4732,10 @@ mod tests {
             .expect_err("an unverified recorded identity is never used unseen");
         let text = format!("{refusal:#}");
         assert!(
+            text.contains("unverified") && text.contains("release image"),
+            "the refusal labels the record unverified and names what to compare it with: {text}"
+        );
+        assert!(
             text.contains(&expected),
             "the refusal names the recorded digest"
         );
@@ -6254,7 +6259,8 @@ mod tests {
 
         let error = run_init(&opts).expect_err("ordinary init must not reinterpret schema 1");
         assert!(
-            format!("{error:#}").contains("unknown field `additional_patterns`"),
+            format!("{error:#}").contains("holds a `ingest_ignore` section at schema 1")
+                && format!("{error:#}").contains("ryeos node reset policy-generation"),
             "got: {error:#}"
         );
 

@@ -6916,11 +6916,31 @@ fn node_policy_failure_detail(
     app_root: &std::path::Path,
     error: anyhow::Error,
 ) -> serde_json::Value {
+    let error = ryeos_node::name_policy_generation_cure(app_root, error);
+    let mut detail = node_policy_cause_detail(&error);
+    // The recorded substrate identity is what a reset's refusal names. It is
+    // shown for comparison only: the reset never reads it as the digest.
+    if let (Ok(recorded), Some(object)) = (
+        ryeos_node::load_recorded_substrate_identity(app_root),
+        detail.as_object_mut(),
+    ) {
+        object.insert(
+            "recorded_substrate_identity_unverified".to_owned(),
+            serde_json::json!({
+                "image_digest": recorded.image_digest,
+                "protocol": recorded.protocol,
+                "compare_with": "the digest of the release image being installed",
+            }),
+        );
+    }
+    detail
+}
+
+fn node_policy_cause_detail(error: &anyhow::Error) -> serde_json::Value {
     use ryeos_node_runtime::node_policy::generation::{
         NodePolicySectionsMissing, POLICY_GENERATION_RESET_COMMAND,
     };
-    let error = ryeos_node::name_policy_generation_cure(app_root, error);
-    if let Some(detail) = stale_section_schema_detail(&error) {
+    if let Some(detail) = stale_section_schema_detail(error) {
         return detail;
     }
     match error

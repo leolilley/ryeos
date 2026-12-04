@@ -113,6 +113,10 @@ impl TypedNodePolicy for PersistentSessionPolicy {
 }
 
 impl NodePolicySection for PersistentSessionPolicySection {
+    fn accepted_schemas(&self) -> &'static [u32] {
+        &[1]
+    }
+
     fn name(&self) -> &'static str {
         SECTION_NAME
     }
