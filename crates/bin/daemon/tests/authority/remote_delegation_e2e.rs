@@ -667,7 +667,7 @@ async fn authorize_and_bundle_install_go_out_as_the_caller_and_pull_is_the_opera
         "remote/pull: {body}"
     );
     assert!(
-        body.to_string().contains("local_operator_required"),
+        body.to_string().contains("operator_key_required"),
         "remote/pull: {body}"
     );
     Ok(())

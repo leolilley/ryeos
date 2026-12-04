@@ -6,13 +6,14 @@
 //!
 //! * a key linked to the controller operator's owner, which resolves to that
 //!   owner but is not registered as an operator signer: an operator-only
-//!   service refuses it `operator_key_required`;
+//!   service refuses it (the execute route's generic `service_refused`, which
+//!   withholds the typed inner code from a non-operator);
 //! * a key registered in the controller's signer registry as an Active
 //!   Operator-role signer (what `ryeos trust pin --role operator` records):
 //!   the same service admits it and answers with the operator's unshaped
 //!   result;
 //! * a key registered as an Operator-role signer and then retired: refused
-//!   `operator_key_required` like the linked key.
+//!   like the linked key.
 //!
 //! `credential-profiles/list` stands for the operator-only services: it
 //! answers an operator in full and refuses any other key at the operator
@@ -275,16 +276,18 @@ impl Controller {
     }
 }
 
-fn is_operator_key_refusal(status: reqwest::StatusCode, body: &Value) -> bool {
-    status == reqwest::StatusCode::FORBIDDEN && body.to_string().contains("operator_key_required")
+fn is_not_operator_refusal(status: reqwest::StatusCode, body: &Value) -> bool {
+    status == reqwest::StatusCode::FORBIDDEN
+        && body["code"] == "service_refused"
+        && !body.to_string().contains("next_cursor")
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_key_linked_to_the_operators_owner_is_refused_operator_key_required() {
+async fn a_key_linked_to_the_operators_owner_is_refused_as_not_the_operator() {
     let controller = Controller::start().await;
     let (status, body) = controller.call_as(&linked_key()).await;
     assert!(
-        is_operator_key_refusal(status, &body),
+        is_not_operator_refusal(status, &body),
         "a linked key is not the operator: {status} {body:#}"
     );
 }
@@ -300,11 +303,11 @@ async fn an_active_operator_signer_is_admitted_as_the_forwarded_operator() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_retired_operator_signer_is_refused_operator_key_required() {
+async fn a_retired_operator_signer_is_refused_as_not_the_operator() {
     let controller = Controller::start().await;
     let (status, body) = controller.call_as(&retired_operator_key()).await;
     assert!(
-        is_operator_key_refusal(status, &body),
+        is_not_operator_refusal(status, &body),
         "a retired Operator signer is not the operator: {status} {body:#}"
     );
 }

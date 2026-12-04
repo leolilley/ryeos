@@ -988,7 +988,8 @@ async fn a_delegation_lending_less_than_the_grant_refuses_what_it_omits() {
 /// controller only because its own key is registered there as an Active
 /// Operator-role signer. A different key holding the same grant and origin,
 /// even one linked to the controller operator's owner, is a principal and is
-/// refused `operator_key_required`.
+/// refused as not the operator (the execute route's generic `service_refused`,
+/// which withholds the service's typed code and carries no answer).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_forwarded_operator_is_admitted_only_as_a_registered_operator_signer() {
     const LIST_SERVICE: &str = "credential-profiles/list";
@@ -1034,7 +1035,9 @@ async fn a_forwarded_operator_is_admitted_only_as_a_registered_operator_signer()
         !status.is_success()
             && !is_capability_refusal(status, &body)
             && status == reqwest::StatusCode::FORBIDDEN
-            && body.to_string().contains("operator_key_required"),
-        "a key linked to the controller's owner is not an operator: {status} {body:#}"
+            && body["code"] == "service_refused"
+            && !body.to_string().contains("next_cursor"),
+        "a key linked to the controller's owner is not an operator and gets \
+         the generic refusal without the answer: {status} {body:#}"
     );
 }
