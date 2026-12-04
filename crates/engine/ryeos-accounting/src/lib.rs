@@ -63,3 +63,5 @@ pub use state::{
     AccountHealth, AttemptBudgetState, AuthorityHealth, ChargeBasis, ReconciliationReason,
 };
 pub use usage_status::{InvalidUsageStatus, UsageStatus};
+
+// narrow-change probe: one leaf crate
