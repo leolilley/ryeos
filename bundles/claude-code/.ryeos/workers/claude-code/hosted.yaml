@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-04T14:21:22Z:ea20920f67c1fba841f617ffab92979e6310ef4c0ad55e7e9899eff3c32a450f:MHxZbHSuK8uumnKqK6uUt7lkfLgF8HEPcpHIxAnOyzsIwOkPHjkDsBZ+jQDJ7w2WShqKXgPG+VnYhUgKpS22DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T02:09:38Z:e03095e28a474ea5900000f558c31a3c8466ba1a91a1c48281fdda9331d5823b:3L+xBMKhyP4v7UGG5tt/vBf6q2iFifIGbJ5rGsKXAo90MKFmeCBUaZEhlq+96eMs/hPlZYALId7SL4g00LU6BA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "claude-code"
 version: "0.1.0"
 executor_id: "@subprocess"
@@ -6,7 +6,6 @@ description: "Claude Code adapter profile for one RyeOS session-bound worker exe
 execution_protocol: protocol:ryeos/core/structured_session
 recording_depths:
   - { protocol: "protocol:ryeos/core/structured_session", depth: structured }
-  - { protocol: "protocol:ryeos/core/runtime", depth: structured }
 external_product_slots: []
 supported_target:
   os: linux

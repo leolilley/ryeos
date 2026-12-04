@@ -129,16 +129,10 @@ pub fn signed_sources(
     // trusted-process-group opt-in (public_enrollment_flow::install_before_start).
     // Source authoring alone does not grant it or make login an external guest.
     worker["execution_protocol"] = json!("protocol:ryeos/core/trusted_structured_session");
-    worker["recording_depths"] = json!([
-        {
-            "protocol": "protocol:ryeos/core/trusted_structured_session",
-            "depth": "structured",
-        },
-        {
-            "protocol": "protocol:ryeos/core/runtime",
-            "depth": "structured",
-        },
-    ]);
+    worker["recording_depths"] = json!([{
+        "protocol": "protocol:ryeos/core/trusted_structured_session",
+        "depth": "structured",
+    }]);
     worker["filesystem_authority"] = json!("node_policy");
     worker["supported_target"]["resources"] = json!([]);
     let login = include_str!(

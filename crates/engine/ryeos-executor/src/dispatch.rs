@@ -345,7 +345,6 @@ pub(crate) fn require_method_runtime_protocol<'a>(
         &protocol.canonical_ref,
         &protocol.descriptor,
         &verified_runtime.yaml,
-        None,
     )
     .map_err(|error| DispatchError::RecordingDepthUnavailable {
         reason: error.to_string(),

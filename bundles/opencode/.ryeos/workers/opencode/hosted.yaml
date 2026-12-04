@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-04T14:21:22Z:8aeded6d8ce9d5317c4c2bd0c9d55cad339ce7630917a908c73039e50d989ef4:5RctXSilwp8flVgNimeu0iqFKOlHsBdN1rPmQ5JHxYMyC8gspP3FsEp2DewmsEkEl4DCCq5Jgg9BqWuwm4sbDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T02:09:39Z:99dda3f0ca90419c686855c0f2ae2e5da1c7842525edb0667b39bfd31456641a:5oKKzriZgqci1wd8+MN4QZNqyK4oCe5qoNjErtLqm5oLQxrhNIRB8zcHSCR1d2F4UNxhKon/H2FqWCnLyYzvBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "opencode"
 version: "0.1.0"
 executor_id: "@subprocess"
@@ -6,7 +6,6 @@ description: opencode server profile for one RyeOS session-bound worker executio
 execution_protocol: protocol:ryeos/core/structured_session
 recording_depths:
   - { protocol: "protocol:ryeos/core/structured_session", depth: structured }
-  - { protocol: "protocol:ryeos/core/runtime", depth: structured }
 external_product_slots: []
 supported_target:
   os: linux

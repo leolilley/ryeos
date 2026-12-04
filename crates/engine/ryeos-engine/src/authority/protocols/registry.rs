@@ -84,13 +84,27 @@ pub enum ProtocolError {
         declared: crate::protocol_vocabulary::RecordingDepth,
         provided: String,
     },
+    #[error(
+        "recording_depth_foreign_protocol: a `recording_depths` entry names `{entry}`, which \
+         is not a protocol this item runs under (it runs under {own}); an item declares depths \
+         only for the protocols it speaks itself"
+    )]
+    RecordingDepthForeignProtocol { entry: String, own: String },
+    #[error(
+        "recording_depth_unavailable: the worker this runtime delegates its recording depth to \
+         names no execution protocol, so no depth can be judged for it"
+    )]
+    RecordingDepthWorkerNamesNoProtocol,
 }
 
 impl ProtocolError {
     /// The typed code a refusal carries, where it has one.
     pub fn code(&self) -> Option<&'static str> {
         match self {
-            Self::RecordingDepthUnavailable { .. } => Some("recording_depth_unavailable"),
+            Self::RecordingDepthUnavailable { .. } | Self::RecordingDepthWorkerNamesNoProtocol => {
+                Some("recording_depth_unavailable")
+            }
+            Self::RecordingDepthForeignProtocol { .. } => Some("recording_depth_foreign_protocol"),
             _ => None,
         }
     }
@@ -543,32 +557,87 @@ pub fn admit_recording_depth(
     })
 }
 
-/// Admit a launch's depth for a runtime, by whoever judges it. A runtime
-/// judging its own depth is admitted against its own declarations. A runtime
-/// delegating to its launched worker (`recording_depth_judged_by`) is admitted
-/// against the resolved worker's declarations, passed as `worker`; with the
-/// marker and no resolved worker the launch is refused, never judged on the
-/// runtime's own declarations.
+/// Admit a launch's depth for a runtime that judges its own depth against its
+/// own declarations. A runtime delegating to its launched worker
+/// (`recording_depth_judged_by`) declares nothing here and is admitted only
+/// through `admit_delegated_worker_recording_depth`; judged on its own it is
+/// refused unless the protocol needs nothing above opaque.
 pub fn admit_runtime_recording_depth(
     canonical_ref: &str,
     descriptor: &ProtocolDescriptor,
     runtime: &crate::registry::runtime_registry::RuntimeYaml,
-    worker: Option<&serde_json::Value>,
 ) -> Result<(), ProtocolError> {
     if runtime.recording_depth_judged_by.is_none() {
         return admit_recording_depth(canonical_ref, descriptor, &runtime.recording_depths);
     }
-    let Some(worker) = worker else {
-        return admit_recording_depth(canonical_ref, descriptor, &[]);
-    };
-    let declarations = composed_recording_depths(worker).map_err(|_| {
+    admit_recording_depth(canonical_ref, descriptor, &[])
+}
+
+/// The protocols a worker's composed definition names itself: the single
+/// `execution_protocol` or the `execution_protocols` list.
+pub fn named_execution_protocols(composed: &serde_json::Value) -> Vec<String> {
+    let mut named = Vec::new();
+    if let Some(one) = composed
+        .get("execution_protocol")
+        .and_then(serde_json::Value::as_str)
+    {
+        named.push(one.to_owned());
+    }
+    if let Some(list) = composed
+        .get("execution_protocols")
+        .and_then(serde_json::Value::as_array)
+    {
+        named.extend(list.iter().filter_map(|v| v.as_str().map(str::to_owned)));
+    }
+    named
+}
+
+/// The `recording_depths` an item declares, each entry for a protocol the item
+/// runs under itself (`own`). An entry for any other protocol is refused,
+/// typed: a depth is a claim about a protocol the item speaks, never about
+/// another party's channel.
+pub fn item_recording_depths(
+    composed: &serde_json::Value,
+    own: &[String],
+) -> Result<Vec<crate::protocol_vocabulary::RecordingDepthDeclaration>, ProtocolError> {
+    let declarations = composed_recording_depths(composed).map_err(|_| {
         ProtocolError::RecordingDepthUnavailable {
-            canonical_ref: canonical_ref.to_owned(),
-            declared: descriptor.recording_depth,
-            provided: "none (the launched worker's recording_depths is malformed)".to_owned(),
+            canonical_ref: own.first().cloned().unwrap_or_default(),
+            declared: crate::protocol_vocabulary::RecordingDepth::Opaque,
+            provided: "none (the item's recording_depths is malformed)".to_owned(),
         }
     })?;
-    admit_recording_depth(canonical_ref, descriptor, &declarations)
+    if let Some(foreign) = declarations
+        .iter()
+        .find(|declaration| !own.contains(&declaration.protocol))
+    {
+        return Err(ProtocolError::RecordingDepthForeignProtocol {
+            entry: foreign.protocol.clone(),
+            own: own.join(", "),
+        });
+    }
+    Ok(declarations)
+}
+
+/// Admit the depth for a runtime that delegates to the worker it launches: the
+/// worker's own `recording_depths` entry for each protocol the worker names
+/// must provide the depth that protocol requires. A missing or lesser entry,
+/// an entry for a protocol the worker does not name, or a worker naming no
+/// protocol is refused.
+pub fn admit_delegated_worker_recording_depth(
+    registry: &ProtocolRegistry,
+    worker: &serde_json::Value,
+) -> Result<(), ProtocolError> {
+    let own = named_execution_protocols(worker);
+    if own.is_empty() {
+        return Err(ProtocolError::RecordingDepthWorkerNamesNoProtocol);
+    }
+    let declarations = item_recording_depths(worker, &own)?;
+    for reference in &own {
+        let protocol = registry.require(reference)?;
+        admit_recording_depth(&protocol.canonical_ref, &protocol.descriptor, &declarations)?;
+    }
+    Ok(())
 }
 
 /// The `recording_depths` an executor's composed descriptor declares; none if
@@ -839,5 +908,116 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    mod delegated_worker_depth {
+        use super::*;
+        use serde_json::json;
+
+        const SESSION: &str = "protocol:ryeos/core/structured_session";
+
+        fn registry(depth: &str) -> ProtocolRegistry {
+            let descriptor: ProtocolDescriptor = serde_yaml::from_str(&format!(
+                "kind: protocol\nname: structured_session\ncategory: ryeos/core\nabi_version: v1\nstdin:\n  shape: opaque\nstdout:\n  shape: opaque_bytes\n  mode: terminal\ncapabilities:\n  allows_pushed_head: false\n  allows_target_site: false\n  allows_detached: true\nlifecycle:\n  mode: detached_ok\ncallback_channel: none\nrecording_depth: {depth}\n"
+            ))
+            .unwrap();
+            ProtocolRegistry::from_verified(vec![VerifiedProtocol {
+                canonical_ref: SESSION.to_owned(),
+                raw_content_digest: "0".repeat(64),
+                signer_fingerprint: "test".to_owned(),
+                descriptor,
+                trust_class: crate::resolution::TrustClass::TrustedBundle,
+                bundle_root: PathBuf::new(),
+                descriptor_path: PathBuf::new(),
+            }])
+        }
+
+        fn worker(entries: serde_json::Value) -> serde_json::Value {
+            json!({"execution_protocol": SESSION, "recording_depths": entries})
+        }
+
+        fn code(result: Result<(), ProtocolError>) -> Option<&'static str> {
+            result.unwrap_err().code()
+        }
+
+        #[test]
+        fn a_worker_with_a_structured_session_entry_is_admitted() {
+            let worker = worker(json!([{"protocol": SESSION, "depth": "structured"}]));
+            admit_delegated_worker_recording_depth(&registry("structured"), &worker).unwrap();
+        }
+
+        #[test]
+        fn an_opaque_lesser_or_missing_entry_is_refused_typed() {
+            for entries in [
+                json!([{"protocol": SESSION, "depth": "opaque"}]),
+                json!([{"protocol": SESSION, "depth": "signalled"}]),
+                json!([]),
+            ] {
+                let result = admit_delegated_worker_recording_depth(
+                    &registry("structured"),
+                    &worker(entries),
+                );
+                assert_eq!(code(result), Some("recording_depth_unavailable"));
+            }
+            let mut none = worker(json!([]));
+            none.as_object_mut().unwrap().remove("recording_depths");
+            assert_eq!(
+                code(admit_delegated_worker_recording_depth(
+                    &registry("structured"),
+                    &none
+                )),
+                Some("recording_depth_unavailable")
+            );
+        }
+
+        #[test]
+        fn a_worker_naming_the_runtime_protocol_is_refused_typed_even_beside_its_own() {
+            let worker = worker(json!([
+                {"protocol": SESSION, "depth": "structured"},
+                {"protocol": "protocol:ryeos/core/runtime", "depth": "structured"},
+            ]));
+            assert_eq!(
+                code(admit_delegated_worker_recording_depth(
+                    &registry("structured"),
+                    &worker
+                )),
+                Some("recording_depth_foreign_protocol")
+            );
+        }
+
+        #[test]
+        fn a_worker_naming_no_protocol_is_refused_typed() {
+            let worker = json!({"recording_depths": []});
+            assert_eq!(
+                code(admit_delegated_worker_recording_depth(
+                    &registry("opaque"),
+                    &worker
+                )),
+                Some("recording_depth_unavailable")
+            );
+        }
+
+        /// Recovery re-judges the worker retained in the prepared launch, which
+        /// round-trips through its stored form: it reaches the verdict a fresh
+        /// launch reached.
+        #[test]
+        fn a_retained_worker_is_judged_as_the_fresh_one_was() {
+            let registry = registry("structured");
+            for entries in [
+                json!([{"protocol": SESSION, "depth": "structured"}]),
+                json!([{"protocol": SESSION, "depth": "opaque"}]),
+                json!([{"protocol": "protocol:ryeos/core/runtime", "depth": "structured"}]),
+            ] {
+                let fresh = worker(entries);
+                let retained: serde_json::Value =
+                    serde_json::from_slice(&serde_json::to_vec(&fresh).unwrap()).unwrap();
+                assert_eq!(
+                    admit_delegated_worker_recording_depth(&registry, &fresh)
+                        .map_err(|e| e.to_string()),
+                    admit_delegated_worker_recording_depth(&registry, &retained)
+                        .map_err(|e| e.to_string())
+                );
+            }
+        }
     }
 }

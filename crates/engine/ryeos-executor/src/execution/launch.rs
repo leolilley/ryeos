@@ -5062,8 +5062,7 @@ async fn prepare_managed_launch_authority_in_mode(
                 })?;
             super::launch_preparation::admit_prepared_worker_depth(
                 &selected_runtime.yaml,
-                protocol_ref,
-                &verified_protocol.descriptor,
+                &engine.protocols,
                 &prepared,
             )
             .map_err(BuildAndLaunchError::from)?;

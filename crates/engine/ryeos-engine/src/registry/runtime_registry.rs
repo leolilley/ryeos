@@ -1786,12 +1786,10 @@ mod tests {
         assert!(checked > 0, "no bundled runtime descriptors were checked");
     }
 
-    /// A runtime that delegates its depth to the launched worker is admitted
-    /// only against the resolved worker's own declarations: a structured worker
-    /// passes, an opaque-only worker, a malformed declaration and a missing
-    /// worker refuse typed; the runtime's own declarations never count.
+    /// A runtime that delegates its depth to the launched worker is never
+    /// admitted on its own declarations; the worker's are judged elsewhere.
     #[test]
-    fn a_delegating_runtime_is_judged_by_the_launched_workers_declaration() {
+    fn a_delegating_runtime_never_counts_its_own_declarations() {
         use crate::protocol_vocabulary::{RecordingDepth, RecordingDepthJudge};
         let reference = "protocol:ryeos/core/runtime";
         let descriptor: crate::protocols::ProtocolDescriptor = serde_yaml::from_str(
@@ -1804,36 +1802,16 @@ mod tests {
             protocol: reference.to_owned(),
             depth: RecordingDepth::Structured,
         }];
-        let admit = |worker: Option<&serde_json::Value>| {
-            crate::protocols::admit_runtime_recording_depth(
-                reference,
-                &descriptor,
-                &runtime,
-                worker,
-            )
-        };
-        let structured = serde_json::json!({
-            "recording_depths": [{"protocol": reference, "depth": "structured"}]
-        });
-        admit(Some(&structured)).unwrap();
-        for refused in [
-            admit(None),
-            admit(Some(&serde_json::json!({}))),
-            admit(Some(&serde_json::json!({
-                "recording_depths": [{"protocol": reference, "depth": "signalled"}]
-            }))),
-            admit(Some(
-                &serde_json::json!({"recording_depths": [{"protocol": "p", "depth": "deep"}]}),
-            )),
-        ] {
-            assert_eq!(
-                refused.unwrap_err().code(),
-                Some("recording_depth_unavailable")
-            );
-        }
+        // A delegating runtime judged on its own is refused for a depth above
+        // opaque: its worker is the one that judges, elsewhere.
+        assert_eq!(
+            crate::protocols::admit_runtime_recording_depth(reference, &descriptor, &runtime)
+                .unwrap_err()
+                .code(),
+            Some("recording_depth_unavailable")
+        );
         runtime.recording_depth_judged_by = None;
-        crate::protocols::admit_runtime_recording_depth(reference, &descriptor, &runtime, None)
-            .unwrap();
+        crate::protocols::admit_runtime_recording_depth(reference, &descriptor, &runtime).unwrap();
     }
 
     fn minimal_yaml() -> RuntimeYaml {

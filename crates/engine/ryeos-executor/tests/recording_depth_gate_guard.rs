@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 const PATTERNS: &[&str] = &[
     "admit_recording_depth(",
     "admit_runtime_recording_depth(",
+    "admit_delegated_worker_recording_depth(",
     "admit_prepared_worker_depth(",
     "admit_item_recording_depth(",
     "admit_retained_recording_depth(",
@@ -37,7 +38,7 @@ fn expected() -> BTreeMap<(&'static str, &'static str), (usize, &'static str)> {
             ),
             (
                 3,
-                "the admission itself and the two delegating bodies of admit_runtime_recording_depth",
+                "the two bodies of admit_runtime_recording_depth and the delegated worker judgement",
             ),
         ),
         (
@@ -97,9 +98,12 @@ fn expected() -> BTreeMap<(&'static str, &'static str), (usize, &'static str)> {
         (
             (
                 "crates/engine/ryeos-executor/src/execution/launch_preparation.rs",
-                "admit_runtime_recording_depth(",
+                "admit_delegated_worker_recording_depth(",
             ),
-            (1, "admit_worker_depth, the worker-delegated judgement"),
+            (
+                1,
+                "admit_worker_depth: the launched worker judged under its own execution protocol",
+            ),
         ),
         (
             (

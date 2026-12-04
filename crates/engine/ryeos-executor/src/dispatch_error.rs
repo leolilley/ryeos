@@ -308,6 +308,10 @@ pub enum DispatchError {
     /// executor provides; refused before anything is spawned.
     #[error("{reason}")]
     RecordingDepthUnavailable { reason: String },
+    /// An item's `recording_depths` names a protocol the item does not run
+    /// under itself; refused before anything is spawned.
+    #[error("{reason}")]
+    RecordingDepthForeignProtocol { reason: String },
     /// Streaming protocol cannot be invoked with launch_mode=detached.
     #[error("streaming protocols cannot be invoked with launch_mode=detached")]
     StreamingNotDetachable,
@@ -652,7 +656,9 @@ impl DispatchError {
             Self::ProtocolNotRegistered(_) | Self::TargetSiteForwardBadGateway { .. } => {
                 StatusCode::BAD_GATEWAY
             }
-            Self::RecordingDepthUnavailable { .. } => StatusCode::UNPROCESSABLE_ENTITY,
+            Self::RecordingDepthUnavailable { .. } | Self::RecordingDepthForeignProtocol { .. } => {
+                StatusCode::UNPROCESSABLE_ENTITY
+            }
             Self::StreamingNotDetachable => StatusCode::BAD_REQUEST,
             Self::ProcessCreationBusy { .. } | Self::ShuttingDown => {
                 StatusCode::SERVICE_UNAVAILABLE
@@ -741,6 +747,7 @@ impl DispatchError {
             Self::ProjectionInvariant { .. } => "projection_invariant",
             Self::ProtocolNotRegistered(_) => "protocol_not_registered",
             Self::RecordingDepthUnavailable { .. } => "recording_depth_unavailable",
+            Self::RecordingDepthForeignProtocol { .. } => "recording_depth_foreign_protocol",
             Self::StreamingNotDetachable => "streaming_not_detachable",
             Self::InvalidLaunchMode { .. } => "invalid_launch_mode",
             Self::ComposedValueContractViolation { .. } => "contract_violation",

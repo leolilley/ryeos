@@ -24,9 +24,9 @@ pub use descriptor::{
     validate_persistent_session_protocol, validate_protocol_holding,
 };
 pub use registry::{
-    ProtocolError, ProtocolRegistry, VerifiedProtocol, admit_recording_depth,
-    admit_runtime_recording_depth, composed_recording_depths,
-    validate_admitted_protocol_descriptor,
+    ProtocolError, ProtocolRegistry, VerifiedProtocol, admit_delegated_worker_recording_depth,
+    admit_recording_depth, admit_runtime_recording_depth, composed_recording_depths,
+    item_recording_depths, named_execution_protocols, validate_admitted_protocol_descriptor,
 };
 pub use selection::{
     SelectedProtocol, project_node_filesystem_authority_ceiling, require_holding_met,

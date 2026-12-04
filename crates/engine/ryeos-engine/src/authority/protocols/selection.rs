@@ -152,8 +152,11 @@ fn admit_item_recording_depth(
     protocol: &VerifiedProtocol,
     composed: &serde_json::Value,
 ) -> anyhow::Result<()> {
-    let declarations = super::composed_recording_depths(composed)
-        .map_err(|error| anyhow::anyhow!("malformed recording_depths: {error}"))?;
+    let mut own = super::named_execution_protocols(composed);
+    if !own.contains(&protocol.canonical_ref) {
+        own.push(protocol.canonical_ref.clone());
+    }
+    let declarations = super::item_recording_depths(composed, &own)?;
     super::admit_recording_depth(&protocol.canonical_ref, &protocol.descriptor, &declarations)?;
     Ok(())
 }

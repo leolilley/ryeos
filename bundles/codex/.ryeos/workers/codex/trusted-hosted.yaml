@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-04T14:21:22Z:10166e653bd7ae39c18bdb12afc591e0ed386a1f2d86b4f77e0086fae131cc7d:cP+9UVnglzGP6ztnA0i5I1HAISo5cwlQqqmIKhIaZJX1895MaGBWxsVg7hZOuJ1wYgtNw5akLqZ3TRGOm3CkAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T02:09:38Z:9b94ed751c7b53dd3cc2b76b842d34a989a0ed666218ed061bfb00486ae61074:wdcfo8ypNyt/UqMqtaxBGNqTkoxeKEi4jWaKE+/Jc9XEdIB1OW0D6Qf/U8008C9UX1a/DVR7qpbAJ9IsjlMmDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "codex"
 version: "1.0.0"
 executor_id: "@subprocess"
@@ -6,7 +6,6 @@ description: "Trusted disposable Codex App Server profile for credential enrollm
 execution_protocol: protocol:ryeos/core/trusted_structured_session
 recording_depths:
   - { protocol: "protocol:ryeos/core/trusted_structured_session", depth: structured }
-  - { protocol: "protocol:ryeos/core/runtime", depth: structured }
 external_product_slots: []
 supported_target:
   os: linux
