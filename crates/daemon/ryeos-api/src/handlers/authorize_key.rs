@@ -159,7 +159,7 @@ pub async fn handle(
     let _path = ryeos_node_runtime::identity::create_authorized_key_toml(
         &auth_dir,
         &fingerprint,
-        key_b64,
+        &key_b64,
         &normalized,
         &req.label,
         &ctx.fingerprint,
