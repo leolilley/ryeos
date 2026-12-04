@@ -592,6 +592,23 @@ class WorkflowWiring(unittest.TestCase):
         ]
         self.assertEqual(unbounded, [])
 
+    def test_the_non_matrix_handoff_tests_split_across_shards_one_and_seven(self):
+        import yaml
+
+        jobs = yaml.safe_load((TOP / ".github/workflows/ci.yml").read_text())["jobs"]
+        job = jobs["process-scope-e2e"]
+        self.assertIn("[1, 2, 3, 4, 5, 6, 7]", job["strategy"]["matrix"]["shard"])
+        steps = {step.get("name"): step for step in job["steps"]}
+        matrix = steps["Handoff acceptance matrix cases of this shard (real isolation)"]
+        self.assertIn("matrix.shard != 1 && matrix.shard != 7", matrix["if"])
+        self.assertIn('plan --shards "$((SHARDS - 2))"', matrix["run"])
+        half = steps["Handoff crash recovery, this shard's half of the non-matrix tests (real isolation)"]
+        self.assertIn("(matrix.shard == 1 || matrix.shard == 7)", half["if"])
+        self.assertIn("tests-plan --listing", half["run"])
+        self.assertIn('run-suite" handoff_crash_recovery_e2e "@$dir/plan"', half["run"])
+        report = {step.get("name"): step for step in jobs["process-scope-e2e-report"]["steps"]}
+        self.assertIn("tests-merge", report["Every non-matrix handoff test ran exactly once"]["run"])
+
     def test_classify_publishes_both_outputs(self):
         text = (TOP / ".github/workflows/ci.yml").read_text()
         self.assertIn("process_scope: ${{ steps.classify.outputs.process_scope || 'ERROR' }}", text)
