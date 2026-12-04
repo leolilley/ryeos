@@ -5672,6 +5672,7 @@ fn finish_root_dispatch_preflight(
             // The item's own composed descriptor must declare the depth this
             // protocol requires; checked before anything is spawned.
             let depths = ryeos_engine::protocols::item_recording_depths(
+                execution,
                 &root_admission.resolution_output().composed.composed,
             )
             .map_err(|error| match error.code() {

@@ -21,6 +21,7 @@ const PATTERNS: &[&str] = &[
     "admit_item_recording_depth(",
     "composed_recording_depths(",
     "item_recording_depths(",
+    "read_item_depths(",
     "\"recording_depths\"",
     "admit_retained_recording_depth(",
 ];
@@ -64,9 +65,12 @@ fn expected() -> BTreeMap<(&'static str, &'static str), (usize, &'static str)> {
         (
             (
                 "crates/engine/ryeos-engine/src/authority/protocols/registry.rs",
-                "item_recording_depths(",
+                "read_item_depths(",
             ),
-            (1, "admit_delegated_worker_recording_depth"),
+            (
+                2,
+                "item_recording_depths (kind-fixed and named protocols) and admit_delegated_worker_recording_depth (the worker's named protocols)",
+            ),
         ),
         (
             (

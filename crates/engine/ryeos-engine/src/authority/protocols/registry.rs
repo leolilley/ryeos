@@ -593,14 +593,34 @@ fn named_execution_protocols(composed: &serde_json::Value) -> Vec<String> {
 }
 
 /// The `recording_depths` an item declares, each entry for a protocol the item
-/// itself names (`execution_protocol` / `execution_protocols`). An entry for
-/// any other protocol is refused, typed: a depth is a claim about a protocol
-/// the item speaks, never about another party's channel. This is the only
-/// reader of an item's `recording_depths`; every admission goes through it.
+/// itself runs under: the protocols it names (`execution_protocol` /
+/// `execution_protocols`) and the protocol its kind's terminator fixes (a
+/// runtime's `core/runtime`). An entry for any other protocol is refused,
+/// typed: a depth is a claim about a protocol the item speaks, never about
+/// another party's channel. Every admission reads an item's `recording_depths`
+/// through this or through `admit_delegated_worker_recording_depth`, which
+/// share `read_item_depths`.
 pub fn item_recording_depths(
+    execution: &crate::kind_registry::ExecutionSchema,
     composed: &serde_json::Value,
 ) -> Result<Vec<crate::protocol_vocabulary::RecordingDepthDeclaration>, ProtocolError> {
-    let own = named_execution_protocols(composed);
+    let mut own = named_execution_protocols(composed);
+    if let Some(crate::kind_registry::TerminatorDecl::Subprocess { protocol }) =
+        execution.terminator.as_ref()
+    {
+        for candidate in protocol.candidates(composed).unwrap_or_default() {
+            if !own.contains(&candidate) {
+                own.push(candidate);
+            }
+        }
+    }
+    read_item_depths(composed, &own)
+}
+
+fn read_item_depths(
+    composed: &serde_json::Value,
+    own: &[String],
+) -> Result<Vec<crate::protocol_vocabulary::RecordingDepthDeclaration>, ProtocolError> {
     let declarations = composed_recording_depths(composed).map_err(|_| {
         ProtocolError::RecordingDepthUnavailable {
             canonical_ref: own.first().cloned().unwrap_or_default(),
@@ -633,7 +653,7 @@ pub fn admit_delegated_worker_recording_depth(
     if own.is_empty() {
         return Err(ProtocolError::RecordingDepthWorkerNamesNoProtocol);
     }
-    let declarations = item_recording_depths(worker)?;
+    let declarations = read_item_depths(worker, &own)?;
     for reference in &own {
         let protocol = registry.require(reference)?;
         admit_recording_depth(&protocol.canonical_ref, &protocol.descriptor, &declarations)?;

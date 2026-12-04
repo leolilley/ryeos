@@ -519,16 +519,25 @@ pub struct PreparedItemPlan {
 /// The recording depths a composed item descriptor declares, in the closed
 /// form the admitted closure retains. A malformed declaration is an error.
 fn admitted_recording_depths(
+    execution: &ryeos_engine::kind_registry::ExecutionSchema,
     composed: &Value,
 ) -> Result<Vec<ryeos_state::objects::AdmittedRecordingDepth>> {
-    Ok(ryeos_engine::protocols::item_recording_depths(composed)
-        .context("recording_depths in the composed item descriptor")?
+    Ok(retained_recording_depths(
+        ryeos_engine::protocols::item_recording_depths(execution, composed)
+            .context("recording_depths in the composed item descriptor")?,
+    ))
+}
+
+fn retained_recording_depths(
+    declarations: Vec<ryeos_engine::protocol_vocabulary::RecordingDepthDeclaration>,
+) -> Vec<ryeos_state::objects::AdmittedRecordingDepth> {
+    declarations
         .into_iter()
         .map(|declaration| ryeos_state::objects::AdmittedRecordingDepth {
             protocol: declaration.protocol,
             depth: declaration.depth.name().to_owned(),
         })
-        .collect())
+        .collect()
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -3509,7 +3518,7 @@ pub fn with_prepared_external_qualification_local_worker_plan<T>(
                 resource_policy: PersistentSessionResourcePolicy::QualificationNoResources,
                 persistent_session_capsule_hash: None,
                 captured_callback_class: false,
-                recording_depths: admitted_recording_depths(&resolution.composed.composed)?,
+                recording_depths: admitted_recording_depths(execution, &resolution.composed.composed)?,
             },
             declaration,
             signed_protocol,
@@ -3612,7 +3621,12 @@ fn prepare_item_plan_with_logical_context(
         };
         let recording_depths = match resolved.root_admission.as_ref() {
             Some(admission) => {
-                admitted_recording_depths(&admission.resolution_output().composed.composed)?
+                let execution = engine
+                    .kinds
+                    .get(&resolved.resolved_item.kind)
+                    .and_then(|schema| schema.execution.as_ref())
+                    .ok_or_else(|| anyhow!("execution kind has no execution schema"))?;
+                admitted_recording_depths(execution, &admission.resolution_output().composed.composed)?
             }
             // A fresh direct launch is admitted before it is planned, so a
             // request with no admission has no composed descriptor to record
@@ -3758,7 +3772,10 @@ fn assemble_captured_item_plan(
         resource_policy: PersistentSessionResourcePolicy::Ordinary,
         persistent_session_capsule_hash: None,
         captured_callback_class: false,
-        recording_depths: admitted_recording_depths(&program.resolution().composed.composed)?,
+        recording_depths: admitted_recording_depths(
+            execution,
+            &program.resolution().composed.composed,
+        )?,
     })
 }
 
@@ -4580,10 +4597,16 @@ mod tests {
                     "recording_depths": [{"protocol": reference, "depth": "captured"}],
                 }),
             ] {
+                let declarations: Vec<
+                    ryeos_engine::protocol_vocabulary::RecordingDepthDeclaration,
+                > = composed
+                    .get("recording_depths")
+                    .map(|value| serde_json::from_value(value.clone()).unwrap())
+                    .unwrap_or_default();
                 let fresh = ryeos_engine::protocols::admit_recording_depth(
                     reference,
                     &descriptor,
-                    &ryeos_engine::protocols::item_recording_depths(&composed).unwrap(),
+                    &declarations,
                 )
                 .is_ok();
                 let closure = ryeos_state::objects::AdmittedExecutionClosure::DirectItemExecutor {
@@ -4591,7 +4614,7 @@ mod tests {
                     protocol_descriptor_document: String::new(),
                     command: ryeos_state::objects::AdmittedDirectCommandClosure::NodePolicy,
                     admitted_project_root: None,
-                    recording_depths: admitted_recording_depths(&composed).unwrap(),
+                    recording_depths: retained_recording_depths(declarations),
                 };
                 let recovered =
                     crate::persistent_session_admission::admit_retained_recording_depth(
