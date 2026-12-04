@@ -374,7 +374,7 @@ fn init_phase_label(phase: InitPhase) -> &'static str {
         InitPhase::PinningTrust => "pinning publisher trust",
         InitPhase::DiscoveringBundles => "discovering bundle sources",
         InitPhase::VerifyingBundles => "verifying bundle signatures",
-        InitPhase::InstallingBundles => "installing verified bundles",
+        InitPhase::InstallingBundles => "installing and checking signed bundles",
         InitPhase::InitializingVault => "initializing vault identity",
         InitPhase::Finalizing => "verifying initialized state",
     }
@@ -1486,7 +1486,7 @@ fn progress_lines(
         caps.color,
     );
     for done in step.done {
-        lines.push(format!("  {finished}  {done}"));
+        push_step(&mut lines, &finished, done, |line| line.to_string(), caps);
         lines.push(format!("  {rail}"));
     }
     let glyph = if step.cancelling {
@@ -1502,10 +1502,13 @@ fn progress_lines(
             caps.color,
         )
     };
-    lines.push(format!(
-        "  {glyph}  {}",
-        theme::strong(step.current, caps.color)
-    ));
+    push_step(
+        &mut lines,
+        &glyph,
+        step.current,
+        |line| theme::strong(line, caps.color),
+        caps,
+    );
     if let Some(detail) = step.detail {
         for line in wrap_indented(detail, caps.width.saturating_sub(8)) {
             lines.push(format!("   {}", muted(&line, caps)));
@@ -1696,6 +1699,29 @@ fn catalog_problem_lines(warnings: &[String], width: usize) -> Vec<String> {
         lines.push(format!("    ({omitted} more line(s) not shown)"));
     }
     lines
+}
+
+/// One step of the progress list: its glyph, then its name wrapped to the
+/// terminal, the later lines under the name. The widest glyph is the ASCII
+/// `WARN`, so the name keeps clear of it at any width.
+fn push_step(
+    lines: &mut Vec<String>,
+    glyph: &str,
+    name: &str,
+    ink: impl Fn(&str) -> String,
+    caps: TerminalCapabilities,
+) {
+    for (index, line) in wrap_indented(name, caps.width.saturating_sub(9))
+        .iter()
+        .enumerate()
+    {
+        let line = line.trim_start();
+        if index == 0 {
+            lines.push(format!("  {glyph}  {}", ink(line)));
+        } else {
+            lines.push(format!("     {}", ink(line)));
+        }
+    }
 }
 
 fn wrap_indented(value: &str, width: usize) -> Vec<String> {
@@ -1908,6 +1934,31 @@ mod tests {
         let lines = progress_lines("Initialize ryeos", &current, 0, caps(40, true));
         assert!(lines.len() > 6);
         assert!(lines[3].starts_with("     "));
+        assert_fits(&lines, 40);
+    }
+
+    #[test]
+    fn a_long_step_name_wraps_under_itself_at_forty_columns() {
+        let done = vec!["installing and checking signed bundles".to_string()];
+        let current = Step {
+            done: &done,
+            current: "installing and checking signed bundles",
+            detail: None,
+            cancelling: false,
+        };
+        let lines = progress_lines("Initialize ryeos", &current, 0, caps(40, false));
+        assert_eq!(
+            &lines[2..],
+            [
+                "  OK  installing and checking signed",
+                "     bundles",
+                "  |",
+                "  .  installing and checking signed",
+                "     bundles",
+                "",
+                "  ctrl+c cancel at a safe boundary",
+            ]
+        );
         assert_fits(&lines, 40);
     }
 
