@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-01T03:41:24Z:885a8136eefe82b85856b405fc42397979ae4f6bbbb54d96a5efaf67da9d8488:XQgdU4Wvlne63votSKHB+kdol9yJTWRte1zYHx1DlUGuNKrp1l2MXQqfXRt5/PIRwrxJIu63M4oZIkZMz2/ZCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T18:30:48Z:bae658184ab14dc3ebb23aa9acf6d5b30e46eaafb8f89536c0845bcaaf52ed1e:IqXe46vjdHoJJTzPECB16SoRN+Py19P+svzKNbItNz1yQxPFICSATCqSgyjkpEXJFcd3Vq/a4EqW8tQ8sv6FAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -133,7 +133,10 @@ class Selection(unittest.TestCase):
             guards, excluded = pr.guard_binaries(root, DATA)
             self.assertGreater(len(guards), 5)
             self.assertIn(("ryeos-api", "service_disclosure_inventory"), guards)
-            self.assertTrue(any("loop_guards_e2e" in e for e in excluded))
+            # loop_guards_e2e is a module of the directive_context family binary,
+            # so it is neither a guard binary nor an exclusion.
+            self.assertFalse(any(b == "loop_guards_e2e" for _, b in guards))
+            self.assertFalse(any("loop_guards_e2e" in e for e in excluded))
 
     def test_bundle_items_and_their_keys(self):
         paths = ["crates/a/src/lib.rs", "bundles/core/.ryeos/kinds/tool.yaml", ".ryeos/config/x.yaml", "docs/a.md"]

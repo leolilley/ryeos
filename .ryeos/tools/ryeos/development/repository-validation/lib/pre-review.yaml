@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T03:41:24Z:2676dfd5fe2fa53257cdae0c60f26d3092b36e5f61b5d84f4b2aef7bbceada45:eBUJveXzKcZnA5zkDvG+Kh5giFSYX9O3upY0NEp8quTe0UdljrOk0bxMx9p+xXwASAtWE4Qc4SNHNxAOAFs8Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T18:30:48Z:c7ce41a474abbeb393b21bbaa163e134e9be6f54360a784756b7c362c1e2179c:XBGhXbIdtnZ2klxMYpGICdcxImL+iEysinpMSAeF2t46LAb4E2oB/GHdN+T/A96SUWEv8riyYTGQn4MUl7bQBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # What pre-review.py looks for. Data, read by the helper; the helper names no
 # plan ids itself.
 #
@@ -37,9 +37,10 @@ exempt:
 guard_glob: '*guard*.rs'
 guard_extras:
   - crates/daemon/ryeos-api/tests/service_disclosure_inventory.rs
-guard_exclusions:
-  - name: loop_guards_e2e
-    runs_in: the merge gate (daemon e2e, selected by e2e-coverage.toml)
+# A guard inside a daemon test family (tests/<family>/*.rs) is a module of that
+# family's binary, not a binary of its own, so it is never found here; the
+# merge gate runs it with its family.
+guard_exclusions: []
 guard_exclude_suffix: _e2e
 guard_exclude_suffix_runs_in: the merge gate (daemon e2e binaries)
 # The operator check whose new callers need the callers guard's entry.
