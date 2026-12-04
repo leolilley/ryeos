@@ -234,6 +234,7 @@ mod tests {
             },
             "lifecycle": {"mode": "managed"},
             "callback_channel": "none",
+            "recording_depth": "opaque",
         });
         if let Some(holding) = holding {
             value["holding"] = holding;

@@ -6884,6 +6884,7 @@ execution:
                 },
                 "lifecycle": {"mode": "managed"},
                 "callback_channel": "none",
+                "recording_depth": "opaque",
                 "holding": {
                     "requires_guarantees": ["isolation:enforced"],
                     "filesystem_authority": "captured_execution",
