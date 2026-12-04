@@ -1642,6 +1642,37 @@ pub struct ProcessCgroup {
     freeze_owned: AtomicBool,
 }
 
+/// The `oom_score_adj` every job starts at: the kernel's first choice.
+pub const JOB_OOM_SCORE_ADJ: i16 = 1000;
+
+/// Write [`JOB_OOM_SCORE_ADJ`] to the calling process's own score. Only
+/// async-signal-safe calls, for use between fork and exec.
+fn raise_own_oom_score_to_job() -> io::Result<()> {
+    const PATH: &std::ffi::CStr = c"/proc/self/oom_score_adj";
+    const VALUE: &[u8] = b"1000";
+    let descriptor = unsafe { libc::open(PATH.as_ptr(), libc::O_WRONLY | libc::O_CLOEXEC) };
+    if descriptor < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let outcome = loop {
+        let result = unsafe { libc::write(descriptor, VALUE.as_ptr().cast(), VALUE.len()) };
+        if result == VALUE.len() as isize {
+            break Ok(());
+        }
+        let error = io::Error::last_os_error();
+        if result < 0 && error.raw_os_error() == Some(libc::EINTR) {
+            continue;
+        }
+        break Err(if result < 0 {
+            error
+        } else {
+            io::Error::from_raw_os_error(libc::EIO)
+        });
+    };
+    unsafe { libc::close(descriptor) };
+    outcome
+}
+
 impl ProcessCgroup {
     /// Configure only the already-reserved empty leaf. The parent must have
     /// delegated both controllers; absent or unwritable controls fail closed.
@@ -1950,7 +1981,7 @@ impl ProcessCgroup {
                 loop {
                     let result = libc::write(placement.as_raw_fd(), b"0".as_ptr().cast(), 1);
                     if result == 1 {
-                        return Ok(());
+                        break;
                     }
                     let error = io::Error::last_os_error();
                     if result < 0 && error.raw_os_error() == Some(libc::EINTR) {
@@ -1962,6 +1993,10 @@ impl ProcessCgroup {
                         io::Error::from_raw_os_error(libc::EIO)
                     });
                 }
+                // A job is the kernel's first OOM choice: raising its own
+                // score needs no privilege. It can lower itself again only
+                // to the floor the daemon was started at.
+                raise_own_oom_score_to_job()
             });
         }
         Ok(())
@@ -3268,6 +3303,13 @@ pub(super) mod tests {
             "ready\n"
         );
         reader.join().unwrap();
+        // A job starts at the kernel's first OOM choice.
+        assert_eq!(
+            std::fs::read_to_string(format!("/proc/{}/oom_score_adj", fixture.child.id()))
+                .unwrap()
+                .trim(),
+            JOB_OOM_SCORE_ADJ.to_string()
+        );
 
         let mut command = Command::new("sleep");
         command.arg("60").stdin(Stdio::null()).stdout(Stdio::null());
