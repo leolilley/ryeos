@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-04T03:52:18Z:2ee9d244278be3417e3adc3fd72a438dfdb87e9bd35ffa2fe23f9321edc0d844:ZuWghcUxVpifr9AAXNSeG0zPAR4A6U/3AIBz6/7PMXPXCzVLDGSlb4asntuWPRbTEQ41421vTe19FDszuSTgBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T07:58:43Z:a5b41590acc4c4c59e82237e791dd1e90936e13fcdb4a40d927129824809d37b:ue9w5NW+ObKhc3i22G8n6V79TuE8Civ5cu1QsJgwa4exu4nOHt1RD8CPD1lgivSBllPM3SI9XwaMP/CtPkRhCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -40,8 +40,9 @@ Entries naming no current cut are listed as stale (never refused).
 A clean-cut release (every node reinstalls fresh; no upgrade path) may carry
 one `### clean-cut` entry with the reinstall steps in place of per-id entries,
 and only for a stable version whose major or minor differs from the start
-tag's (0.5.19 to 0.6.0). For an rc or a patch range a clean-cut entry is
-refused, and every cut still needs its own entry.
+tag's (0.5.19 to 0.6.0). For a release candidate the clean-cut entry is
+ignored (reported as applying at the stable release) and every cut needs its
+own entry; for a patch range a clean-cut entry is refused.
 """
 
 from __future__ import annotations
@@ -203,6 +204,10 @@ def cuts(start: str, to: str) -> dict[str, list[str]]:
     return found
 
 
+def is_rc(version: str | None) -> bool:
+    return version is not None and "-rc." in version
+
+
 def crosses_minor(start: str, version: str | None) -> bool:
     """A stable version whose major or minor differs from the start tag's."""
     if version is None:
@@ -270,7 +275,9 @@ def main() -> int:
     clean_cut, refusals = False, []
     if CLEAN_CUT in have:
         allowed = crosses_minor(start, args.version)
-        if not have[CLEAN_CUT]:
+        if is_rc(args.version):
+            print(f"  {CLEAN_CUT}: applies at the stable release, not to {args.version}; every cut below needs its own entry")
+        elif not have[CLEAN_CUT]:
             refusals.append(f"the `### {CLEAN_CUT}` entry has no operator steps")
         elif not allowed:
             refusals.append(f"a `### {CLEAN_CUT}` entry covers only a stable release crossing a minor or major "
