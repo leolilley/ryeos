@@ -38,6 +38,8 @@ const DECLARING: &str = "directive:ryeos/ops/base";
 const DECLARING_CAP: &str = "ryeos.execute.directive.ryeos/ops/base";
 /// One capability `ryeos/ops/base` declares, named by the refusal.
 const DECLARED_CAP: &str = "ryeos.execute.tool.ryeos/core/fetch";
+/// What each launcher also holds: to read its own thread list.
+const LIST_CAP: &str = "ryeos.execute.service.threads/list";
 /// The node's ceiling on a run's hard spend: above one reservation on the mock
 /// route ($0.72768), and the bound a maker's silence does not lift.
 const NODE_CEILING_NANOS: i64 = 1_000_000_000;
@@ -91,6 +93,24 @@ async fn post_json_as(
     (status, response.json().await.unwrap_or_else(|_| json!({})))
 }
 
+/// The threads `key` may read: its own. A principal does not list another's.
+async fn threads_listed_to(h: &DaemonHarness, key: &SigningKey) -> Vec<common::ListedThread> {
+    let (status, body) = post_json_as(
+        h,
+        key,
+        "/execute",
+        &launch_body("service:threads/list", json!({ "limit": 200 })),
+    )
+    .await;
+    assert_eq!(status, reqwest::StatusCode::OK, "body={body:#}");
+    serde_json::from_value(
+        body.pointer("/result/rows")
+            .cloned()
+            .unwrap_or_else(|| panic!("threads/list returned no rows: {body:#}")),
+    )
+    .expect("decode listed threads")
+}
+
 fn launch_body(item_ref: &str, parameters: Value) -> Value {
     json!({
         "item_ref": item_ref,
@@ -132,13 +152,13 @@ async fn another_principal_runs_a_published_directive_as_their_own_thread_on_a_c
                 state_path,
                 &covered_plant,
                 &fixture.node,
-                &[PUBLISHED_CAP],
+                &[PUBLISHED_CAP, LIST_CAP],
             )?;
             write_authorized_key_with_scopes(
                 state_path,
                 &uncovered_plant,
                 &fixture.node,
-                &[DECLARING_CAP],
+                &[DECLARING_CAP, LIST_CAP],
             )
         };
     let (h, _fixture) = DaemonHarness::start_fast_with(plant, |_| {})
@@ -161,7 +181,7 @@ async fn another_principal_runs_a_published_directive_as_their_own_thread_on_a_c
     );
 
     // The thread is the launcher's.
-    let threads = h.list_threads(200).await.expect("list threads");
+    let threads = threads_listed_to(&h, &covered).await;
     let run: Vec<_> = threads
         .iter()
         .filter(|thread| thread.item_ref == PUBLISHED)
@@ -224,14 +244,21 @@ async fn another_principal_runs_a_published_directive_as_their_own_thread_on_a_c
             .contains(DECLARED_CAP),
         "the refusal names the capability the launcher lacks: {body:#}"
     );
-    let threads = h.list_threads(200).await.expect("list threads");
+    let threads = threads_listed_to(&h, &uncovered).await;
+    assert!(
+        threads
+            .iter()
+            .all(|thread| thread.item_ref != PUBLISHED && thread.item_ref != DECLARING),
+        "the refused launcher has no run: {threads:#?}"
+    );
+    let threads = threads_listed_to(&h, &covered).await;
     assert_eq!(
         threads
             .iter()
             .filter(|thread| thread.item_ref == PUBLISHED)
             .count(),
         1,
-        "the refused launcher has no thread: {threads:#?}"
+        "the refused launch added no thread: {threads:#?}"
     );
     let (attempts, _) = read_fanout_ledger(&h);
     assert_eq!(attempts.len(), attempts_before, "and no reservation");
