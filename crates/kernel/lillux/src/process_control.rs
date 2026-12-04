@@ -223,6 +223,33 @@ pub fn group_presence(pgid: i64, retained_leader: Option<u32>, owned: &[u32]) ->
 pub fn group_presence(_pgid: i64, _retained_leader: Option<u32>, _owned: &[u32]) -> GroupPresence {
     GroupPresence::Undecidable
 }
+
+/// The executables of the live members of the process group `pid` belongs
+/// to, as `/proc/<member>/exe` resolves them: the file each member is running,
+/// however it was exec'd (a process exec'd from a file descriptor carries the
+/// descriptor number as its command name, so names do not identify it). A
+/// finished (zombie) member, or one whose executable cannot be read, is left
+/// out. `None` when `pid` is gone or the namespace cannot be read.
+#[cfg(target_os = "linux")]
+pub fn process_group_executables(pid: u32) -> Option<Vec<std::path::PathBuf>> {
+    let (_, _, pgid) = parse_proc_stat(&std::fs::read(format!("/proc/{pid}/stat")).ok()?).ok()?;
+    let mut executables = Vec::new();
+    for member in scan_group_members(pgid, None)? {
+        if is_finished_state(member.state) {
+            continue;
+        }
+        if let Ok(path) = std::fs::read_link(format!("/proc/{}/exe", member.pid)) {
+            executables.push(path);
+        }
+    }
+    Some(executables)
+}
+
+/// Process groups are only readable through the Linux pid namespace.
+#[cfg(not(target_os = "linux"))]
+pub fn process_group_executables(_pid: u32) -> Option<Vec<std::path::PathBuf>> {
+    None
+}
 mod oci_lifecycle;
 // Descendant containment by retained PID-namespace init: termination,
 // recovery and settlement without a cgroup, and explicitly no quiescence.
@@ -2229,6 +2256,33 @@ mod contained_identity_tests {
 
 #[cfg(test)]
 mod tests {
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_process_groups_executables_include_an_execd_member() {
+        use std::os::unix::process::CommandExt as _;
+        let sleep = ["/usr/bin/sleep", "/bin/sleep"]
+            .into_iter()
+            .find(|path| std::path::Path::new(path).exists())
+            .expect("a sleep binary");
+        let expected = std::fs::canonicalize(sleep).unwrap();
+        let mut child = std::process::Command::new(sleep)
+            .arg("30")
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let executables = loop {
+            let executables = process_group_executables(child.id()).unwrap_or_default();
+            if executables.contains(&expected) || std::time::Instant::now() > deadline {
+                break executables;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(executables.contains(&expected), "{executables:?}");
+    }
     /// A reaped child's pid answers neither `/proc/<pid>/stat` nor
     /// `/proc/<pid>/status`; both reads report absence, never a procfs error.
     #[cfg(target_os = "linux")]
