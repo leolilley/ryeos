@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-04T04:57:25Z:6c7a587e4a76426a4ac997e14e760bf942b4e4a79a99ac65af78543d87bc9a34:s71/zrmz9DMQ+UEbyI9Hio+Bkk+zxtUJ2kreIMIM+mjowwQPhoMpca/QxygB+uS4uxlsA7MorG5Qrt9i1VoyCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-04T10:30:26Z:cf029606977bcdd1ffd4845ec17b1c6f54b0f1b0ee7bb827aea6a1c28d733764:cGrX9oqtX3qqhDwFe0UVhBSMX2CueOk/J1Y4kBHVH0fAeIjJLobCxXNeOFAP/D/Zwjd62PpCuP9PKU93u/aYAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, lifecycle, init, start, stop, status]
@@ -113,11 +113,15 @@ repaired before authenticated shutdown can proceed.
 ### `ryeos node host setup`
 
 ```bash
-ryeos node host setup --confirm --node-memory-bytes <size> --node-processes <count> [--app-root <dir>] [--bind <addr>] [--uds-path <path>]
+ryeos node host setup --confirm --node-memory-bytes <size> --node-processes <count> --controller-reserve-bytes <size> --controller-oom-score-adj <score> [--app-root <dir>] [--bind <addr>] [--uds-path <path>]
 ```
 
-Both ceilings are required. `--node-memory-bytes` takes bytes or a whole
-number with a unit (`8GiB`, `512 MiB`, `2GB`).
+All four values are required; none has a default.
+- `--node-memory-bytes` and `--node-processes` are the node's enclosing ceilings, shared by the daemon and every job. The memory value takes bytes or a whole number with a unit (`8GiB`, `512 MiB`, `2GB`).
+- `--controller-reserve-bytes` is memory kept for the daemon inside that ceiling, with the same units. It must be positive and below the memory ceiling. No job is given more than the ceiling less the reserve.
+- `--controller-oom-score-adj` is the daemon's `oom_score_adj`, from -999 to -1, set while the service start is still privileged. Jobs start at +1000 and can lower themselves no further than this value, so a job can at most tie the daemon. At a tie the kernel chooses by memory use. -1000 is refused: jobs inherit the floor, so it would let a job make itself unkillable. The install recipes use -500.
+
+Out-of-range values are refused, typed (`node_resources_reserve_outside_envelope`, `node_resources_oom_score_outside_range`), both by this command and by the administrator step.
 
 One-time administrator-maintenance setup for an existing initialized node that
 will host dedicated workers requiring an OS delegation. It records an exact
@@ -156,10 +160,10 @@ what was found and the remedy. Setup never changes an existing directory's
 owner or mode. `ryeos node doctor` reports a missing or wrong log directory in
 its `host_services` row.
 
-A host set up by an earlier release records the previous runit integration
-version. `ryeos start` and `ryeos node host setup` refuse that association. With
-the node stopped, run `ryeos node host retire --confirm`, then
-`ryeos node host setup --confirm`.
+A host set up by an earlier release records an earlier host association. `ryeos start` and `ryeos node host setup` refuse it: an association without the daemon reserve and OOM score is refused as `host_service_binding_stale`, and the refusal prints the three commands to run, with the node's own app root.
+1. `ryeos stop --app-root <app>`
+2. `ryeos node host retire --confirm --app-root <app>`
+3. `ryeos node host setup --confirm --app-root <app>` with all four values.
 
 Setup intentionally leaves the native service inert across host boot. Running
 the node remains an explicit `ryeos start` decision, rather than an implicit

@@ -143,7 +143,7 @@ root_owned_tree() {
 }
 if root_owned_tree "$prefix/bin" && [[ "$(stat -c %u "$prefix/bin/ryeosd")" == 0 ]]; then
     printf 'ryeos-install: then, once, associate the node with a host service (as the account that runs it):\n'
-    printf '  %s/bin/ryeos node host setup --confirm --node-memory-bytes <bytes> --node-processes <count>\n' "$prefix"
+    printf '  %s/bin/ryeos node host setup --confirm --node-memory-bytes <bytes> --node-processes <count> --controller-reserve-bytes <bytes> --controller-oom-score-adj -500\n' "$prefix"
 else
     printf 'ryeos-install: %s/bin is not a root-owned tree, so a node installed here cannot run under a host service\n' "$prefix"
     printf 'ryeos-install: (ryeos node host setup refuses it); the standard profile needs one on a bare machine.\n'
