@@ -3,6 +3,9 @@
 use anyhow::Context;
 use rand::RngCore as _;
 pub mod agreement;
+pub mod key;
+
+pub use key::{Fingerprint, KeyAlgorithm, KeySignature, PublicKey, TaggedSignature};
 
 /// Fallible entropy acquisition for protocol-library integrations.
 pub fn fill_random_bytes(bytes: &mut [u8]) -> anyhow::Result<()> {
