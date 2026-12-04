@@ -472,6 +472,15 @@ class WorkflowWiring(unittest.TestCase):
         self.assertNotIn("!inputs.merge_gates && (!inputs.process_scope_suite", job)
         self.assertIn("SUITES: ${{ env.PS_FULL != 'true' && join(", job)
 
+    def test_the_release_path_never_brings_a_node_up_in_hosted_mode(self):
+        # node-up.sh's hosted mode (an enclosure, the node as root) is for runner
+        # proofs only; the release rollover check keeps the local host service.
+        text = (TOP / ".ryeos/tools/ryeos/development/release-rollover/lib/rollover-check.sh").read_text()
+        classes = re.findall(r"--host-class\s+(\S+)", text)
+        self.assertTrue(classes, "rollover-check.sh no longer names its host class")
+        self.assertTrue(all(c in ("local", "local_unconfined") for c in classes), classes)
+        self.assertNotIn("NODE_UP_PLANT_NO_ENCLOSURE", text)
+
     def test_every_artifact_download_has_a_time_limit(self):
         # A stalled download otherwise holds its job until the job's own limit
         # (a daemon e2e shard sat 120 minutes in one); each attempt is bounded and

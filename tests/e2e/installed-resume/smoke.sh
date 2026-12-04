@@ -362,6 +362,27 @@ if [[ -n "$TRUST_FILE" ]]; then
   }
   init_args+=(--trust-file "$TRUST_FILE")
 fi
+# The installed binaries need no glibc newer than the node's floor, so the
+# floor named to a stranger is the floor the build really has.
+glibc_floor_check() {
+  local floor_file glibc_floor binary needed bin_dir
+  floor_file="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)/crates/kernel/lillux/src/host_floor.rs"
+  glibc_floor="$(sed -n '/^pub const GLIBC_FLOOR/,/^};/p' "$floor_file" | tr -d ' \n' | sed 's/.*major:\([0-9]*\),minor:\([0-9]*\),.*/\1.\2/')"
+  [[ "$glibc_floor" =~ ^[0-9]+\.[0-9]+$ ]] || {
+    ryeos_term_fail "cannot read the glibc floor from $floor_file"
+    return 1
+  }
+  bin_dir="$(dirname "$(readlink -f "$(command -v ryeos)")")"
+  for binary in "$bin_dir"/ryeos "$bin_dir"/ryeosd; do
+    needed="$(objdump -T "$binary" | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -uV | tail -n1)"
+    [[ -n "$needed" && "$(printf '%s\n%s\n' "$needed" "$glibc_floor" | sort -V | tail -n1)" == "$glibc_floor" ]] || {
+      ryeos_term_fail "$binary needs glibc ${needed:-unknown}, newer than the floor $glibc_floor"
+      return 1
+    }
+    ryeos_term_info "$(basename "$binary") needs glibc $needed (floor $glibc_floor)"
+  done
+}
+glibc_floor_check
 bounded_for "$INIT_TIMEOUT" ryeos "${init_args[@]}"
 host_service_setup
 ryeos_term_info "signing resumable fixture"

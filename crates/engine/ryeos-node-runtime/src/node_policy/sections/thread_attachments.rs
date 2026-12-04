@@ -128,6 +128,10 @@ impl TypedNodePolicy for ThreadAttachmentsPolicy {
 pub struct ThreadAttachmentsPolicySection;
 
 impl NodePolicySection for ThreadAttachmentsPolicySection {
+    fn accepted_schemas(&self) -> &'static [u32] {
+        &[1]
+    }
+
     fn name(&self) -> &'static str {
         SECTION_NAME
     }
