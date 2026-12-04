@@ -52,6 +52,16 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/engine/ryeos-engine/src/authority/trust/registry.rs",
         "new_verifying_key",
     ),
+    // The node identity and authorized-key grants hand out VerifyingKey
+    // until their records hold PublicKey.
+    (
+        "crates/engine/ryeos-node-runtime/src/identity.rs",
+        "verified_key",
+    ),
+    (
+        "crates/engine/ryeos-node-runtime/src/identity.rs",
+        "load_grant_ignoring_revocation",
+    ),
 ];
 
 fn repository_root() -> PathBuf {

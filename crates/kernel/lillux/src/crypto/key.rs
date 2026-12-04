@@ -532,6 +532,19 @@ impl KeySignature {
     pub fn as_bytes(&self) -> &[u8] {
         &self.0
     }
+
+    /// A signature carried as standard padded base64, untagged.
+    pub fn from_base64(encoded: &str) -> Result<Self, SignatureParseError> {
+        if encoded.len() > MAX_SIGNATURE_BYTES.div_ceil(3) * 4 {
+            return Err(SignatureParseError::Length {
+                found: encoded.len() / 4 * 3,
+            });
+        }
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(encoded)
+            .map_err(|_| SignatureParseError::Base64)?;
+        Self::from_bytes(&bytes)
+    }
 }
 
 impl fmt::Debug for KeySignature {
@@ -1007,6 +1020,23 @@ mod tests {
         );
         assert!(KeySignature::from_bytes(&[]).is_err());
         assert!(KeySignature::from_bytes(&vec![1u8; MAX_SIGNATURE_BYTES + 1]).is_err());
+    }
+
+    #[test]
+    fn an_untagged_base64_signature_reads_and_bad_base64_is_refused() {
+        let encoded = b64(&[3u8; 64]);
+        assert_eq!(
+            KeySignature::from_base64(&encoded).unwrap().as_bytes(),
+            &[3u8; 64]
+        );
+        assert_eq!(
+            KeySignature::from_base64("not base64!").unwrap_err(),
+            SignatureParseError::Base64
+        );
+        assert!(matches!(
+            KeySignature::from_base64(&"A".repeat(MAX_SIGNATURE_BYTES * 2)),
+            Err(SignatureParseError::Length { .. })
+        ));
     }
 
     #[test]
