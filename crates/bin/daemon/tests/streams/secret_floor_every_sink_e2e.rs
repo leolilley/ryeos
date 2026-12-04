@@ -605,7 +605,11 @@ async fn secret_floor_holds_at_every_sink_for_a_non_operator_key() {
         Some(&launch_body(READER_ITEM_REF, project.path())),
     )
     .await;
-    assert!(stream_status.is_success(), "launch stream: {stream_status}");
+    assert!(
+        stream_status.is_success(),
+        "launch stream: {stream_status} {}",
+        clipped(&stream_frames)
+    );
     let thread_id = frame_data(&stream_frames, "stream_started")
         .and_then(|data| data.get("thread_id")?.as_str().map(str::to_owned))
         .unwrap_or_else(|| panic!("no stream_started thread id: {}", clipped(&stream_frames)));
