@@ -1236,11 +1236,11 @@ mod tests {
         // The act signs the hex digest of `"{domain}\n{body}"`: the digest
         // the builder returns must be exactly that, so the domain is in the
         // hashed bytes.
-        let hashed = |domain: &str, body: &impl serde::Serialize| {
+        fn hashed<T: serde::Serialize>(domain: &str, body: &T) -> String {
             lillux::sha256_hex(
                 format!("{domain}\n{}", serde_json::to_string(body).unwrap()).as_bytes(),
             )
-        };
+        }
 
         let key_link = KeyLinkBody {
             schema: KEY_LINK_SCHEMA.to_owned(),
