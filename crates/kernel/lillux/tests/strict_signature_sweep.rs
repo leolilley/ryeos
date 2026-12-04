@@ -10,7 +10,9 @@
 // - every `ryeos:signed:` line. Each line whose signer is one of the collected
 //   keys is verified over its content hash through `PublicKey::verify`, and a
 //   signature that verifies only under the non-strict rules
-//   (`ed25519_signature_not_strict`) fails the sweep.
+//   (`ed25519_signature_not_strict`) fails the sweep, and so does one that
+//   does not verify at all: a signed file whose signer is known must carry a
+//   signature that verifies.
 //
 // Signers with no key anywhere in the tree are counted by fingerprint and
 // reported; nothing can pin them, so nothing can trust them. Run with
@@ -194,6 +196,10 @@ fn every_signature_in_the_tree_that_verifies_today_verifies_strictly() {
     assert!(
         not_strict.is_empty(),
         "signatures valid only under the non-strict rules: {not_strict:#?}"
+    );
+    assert!(
+        invalid.is_empty(),
+        "signatures by a known signer that do not verify: {invalid:#?}"
     );
     assert!(
         strict >= 1000,
