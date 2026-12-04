@@ -2,7 +2,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
 #[cfg(feature = "model-provider-setup")]
@@ -22,15 +22,23 @@ use super::interaction::{
 #[cfg(feature = "model-provider-setup")]
 use super::interaction::{ListItem, ListState};
 use super::onboarding_journal::{Journal, Phase};
-use super::onboarding_spec::{self, ArtVariant, PageSpec};
-use super::{Console, Row, StatusBanner, Tone};
+use super::onboarding_spec::{self, ArtVariant, PageSpec, TitleStyle};
+use super::{Console, Row, StatusBanner, TerminalCapabilities, Tone, brand, theme};
 
 const EVENT_TICK: Duration = Duration::from_millis(100);
+/// Keys that reach the completion card within this long of its first draw were
+/// typed for an earlier screen (a held or repeated Enter or Escape, or a
+/// terminal's reply): the card ignores them, so it cannot be dismissed before
+/// the person has seen it.
+const CARD_SETTLE: Duration = Duration::from_millis(400);
 const MINIMUM_WIDTH: u16 = 40;
 const MINIMUM_HEIGHT: u16 = 12;
 
 pub(crate) struct OnboardingOptions {
     pub init: InitOptions,
+    /// Why no default bundle source resolved; `init.source_dir` is then
+    /// empty and nothing may initialise from it.
+    pub source_unresolved: Option<anyhow::Error>,
 }
 
 pub(crate) fn supported_geometry() -> bool {
@@ -44,6 +52,9 @@ pub(crate) async fn run(console: &Console, options: OnboardingOptions) -> Result
     let mut journal = Journal::load(&options.init.app_root)?;
     let reconciliation = journal.reconcile(&options.init.app_root)?;
     let already_initialized = journal.contains(Phase::CoreInitialized);
+    if !already_initialized && let Some(error) = options.source_unresolved {
+        return Err(error);
+    }
     let mut ui = FlowUi::enter(console)?;
 
     if !already_initialized {
@@ -167,7 +178,7 @@ pub(crate) async fn run_setup(console: &Console, app_root: PathBuf) -> Result<()
     journal.reconcile(&app_root)?;
     if !journal.contains(Phase::CoreInitialized) {
         bail!(
-            "RyeOS initialization has no valid signed completion record\nRun: ryeos init --non-interactive"
+            "ryeos initialization has no valid signed completion record\nRun: ryeos init --non-interactive"
         );
     }
     journal.save(&app_root)?;
@@ -175,7 +186,7 @@ pub(crate) async fn run_setup(console: &Console, app_root: PathBuf) -> Result<()
     let setup = configure_provider(&mut ui, &app_root, &mut journal).await?;
     ui.finish()?;
     if let Some(setup) = setup {
-        let mut status = StatusBanner::new(Tone::Success, "SETUP COMPLETE");
+        let mut status = StatusBanner::new(Tone::Good, "SETUP COMPLETE");
         status.rows.push(Row::key_value("provider", setup.provider));
         status.rows.push(Row::key_value(
             "model",
@@ -300,12 +311,15 @@ async fn run_core_initialization(
             Ok(())
         })
     });
-    let mut current = "preparing initialization".to_string();
+    const STARTING: &str = "preparing initialization";
+    let mut done: Vec<String> = Vec::new();
+    let mut current = STARTING.to_string();
     let mut detail = None;
     let mut terminated = false;
     loop {
         ui.progress(
-            "Initialize RyeOS",
+            "Initialize ryeos",
+            &done,
             &current,
             detail.as_deref(),
             cancelled.load(Ordering::Acquire),
@@ -324,7 +338,13 @@ async fn run_core_initialization(
             }
             progress = receive.recv() => {
                 if let Some(progress) = progress {
-                    current = init_phase_label(progress.phase).to_string();
+                    let label = init_phase_label(progress.phase);
+                    if current != label && !cancelled.load(Ordering::Acquire) {
+                        let finished = std::mem::replace(&mut current, label.to_string());
+                        if finished != STARTING {
+                            done.push(finished);
+                        }
+                    }
                     detail = progress.detail;
                 }
             }
@@ -383,7 +403,7 @@ async fn configure_provider(
     app_root: &Path,
     journal: &mut Journal,
 ) -> Result<Option<SetupOutcome>> {
-    ui.progress("Provider setup", "starting local node", None, false)?;
+    ui.progress("Provider setup", &[], "starting local node", None, false)?;
     let env = LocalLifecycleEnv::load(Some(app_root.to_path_buf()))?;
     let controller = LifecycleController::from_env(env);
     let Some(started) = ui.await_cancellable(controller.start()).await? else {
@@ -395,6 +415,7 @@ async fn configure_provider(
 
     ui.progress(
         "Provider setup",
+        &[],
         "loading verified provider catalog",
         None,
         false,
@@ -409,11 +430,13 @@ async fn configure_provider(
     let catalog =
         catalog_result.map_err(|error| anyhow!("provider discovery task failed: {error}"))??;
     if catalog.providers.is_empty() {
-        ui.message(
-            "No verified setup providers",
-            "Initialization is complete. Install a bundle that declares provider setup metadata, then run `ryeos setup`.",
-        )
-        .await?;
+        let mut body = "Initialization is complete. Install a bundle that declares provider setup metadata, then run `ryeos setup`.".to_string();
+        // A bundle may declare providers that all failed to verify.
+        for line in catalog_problem_lines(&catalog.warnings, usize::from(ui.width)) {
+            body.push('\n');
+            body.push_str(line.trim_start());
+        }
+        ui.message("No verified setup providers", &body).await?;
         return Ok(None);
     }
     let Some(client_result) = ui
@@ -521,6 +544,7 @@ async fn configure_provider(
         loop {
             ui.progress(
                 "Provider validation",
+                &[],
                 &format!("checking {}", provider.display_name),
                 provider.validation.as_ref().map(|validation| {
                     if validation.may_incur_cost {
@@ -675,6 +699,7 @@ async fn persist_model_selection(
     };
     ui.progress(
         "Default model",
+        &[],
         "saving signed operator route at a safe mutation boundary",
         None,
         false,
@@ -700,12 +725,14 @@ struct FlowUi {
     guard: TerminalGuard,
     frame: Frame<std::io::Stdout>,
     events: EventReader,
+    capabilities: TerminalCapabilities,
+    started: std::time::Instant,
     width: u16,
     height: u16,
 }
 
 impl FlowUi {
-    fn enter(_console: &Console) -> Result<Self> {
+    fn enter(console: &Console) -> Result<Self> {
         let (width, height) = crossterm::terminal::size().unwrap_or((80, 24));
         let events = EventReader::new(EVENT_TICK)?;
         let guard = TerminalGuard::enter()?;
@@ -713,6 +740,8 @@ impl FlowUi {
             guard,
             frame: Frame::stdout(),
             events,
+            capabilities: console.capabilities(),
+            started: std::time::Instant::now(),
             width,
             height,
         })
@@ -757,7 +786,7 @@ impl FlowUi {
         diagnostics: &[String],
     ) -> Result<bool> {
         loop {
-            let mut lines = self.header(&page.title, page.art);
+            let mut lines = self.page_header(page);
             lines.extend(wrap_indented(
                 &page.body,
                 usize::from(self.width).saturating_sub(6),
@@ -765,11 +794,13 @@ impl FlowUi {
             if let Some(init) = init {
                 lines.push(String::new());
                 lines.push(format!(
-                    "  app root      {}",
+                    "  {}      {}",
+                    self.muted("app root"),
                     super::sanitize_terminal_inline(&init.app_root.display().to_string())
                 ));
                 lines.push(format!(
-                    "  bundle source {}",
+                    "  {} {}",
+                    self.muted("bundle source"),
                     super::sanitize_terminal_inline(&init.source_dir.display().to_string())
                 ));
             }
@@ -780,7 +811,7 @@ impl FlowUi {
                 ));
             }
             lines.push(String::new());
-            lines.push("  enter continue  ·  esc cancel".to_string());
+            lines.push(format!("  {}", self.muted("enter continue  ·  esc cancel")));
             self.frame.render(&lines)?;
             match self.events.next().await? {
                 Event::Key(key) if key.key == Key::Enter => return Ok(true),
@@ -797,7 +828,7 @@ impl FlowUi {
     async fn text_field(&mut self, title: &str, help: &str, max: usize) -> Result<Option<String>> {
         let mut input = TextInput::new(max);
         loop {
-            let mut lines = self.header(title, None);
+            let mut lines = self.header(title);
             lines.extend(wrap_indented(
                 help,
                 usize::from(self.width).saturating_sub(6),
@@ -833,7 +864,7 @@ impl FlowUi {
     ) -> Result<Option<SecretInput>> {
         let mut input = SecretInput::new(max);
         loop {
-            let mut lines = self.header(title, None);
+            let mut lines = self.header(title);
             lines.extend(wrap_indented(
                 help,
                 usize::from(self.width).saturating_sub(6),
@@ -868,7 +899,7 @@ impl FlowUi {
 
     async fn confirm(&mut self, title: &str, body: &str) -> Result<bool> {
         loop {
-            let mut lines = self.header(title, None);
+            let mut lines = self.header(title);
             lines.extend(wrap_indented(
                 body,
                 usize::from(self.width).saturating_sub(6),
@@ -893,36 +924,17 @@ impl FlowUi {
     }
 
     async fn identity_reveal(&mut self, journal: &Journal) -> Result<bool> {
+        let mut full = false;
         loop {
-            let mut lines = self.header("Identity reveal", Some(ArtVariant::PrismCompact));
-            push_wrapped_value(
-                &mut lines,
-                "operator",
-                &fingerprint(journal.operator_fingerprint.as_deref()),
-                self.width,
-            );
-            push_wrapped_value(
-                &mut lines,
-                "node",
-                &fingerprint(journal.node_fingerprint.as_deref()),
-                self.width,
-            );
-            push_wrapped_value(
-                &mut lines,
-                "vault",
-                &fingerprint(journal.vault_fingerprint.as_deref()),
-                self.width,
-            );
-            lines.push(String::new());
-            lines.push("  These keys have distinct roles and are not interchangeable.".to_string());
-            lines.push(String::new());
             #[cfg(feature = "model-provider-setup")]
-            lines.push("  enter continue to optional provider setup  ·  esc cancel".to_string());
+            let next = "enter continue to optional provider setup";
             #[cfg(not(feature = "model-provider-setup"))]
-            lines.push("  enter complete initialization  ·  esc cancel".to_string());
+            let next = "enter complete initialization";
+            let lines = identity_reveal_lines(&Identities::of(journal), full, next, self.sized());
             self.frame.render(&lines)?;
             match self.events.next().await? {
                 Event::Key(key) if key.key == Key::Enter => return Ok(true),
+                Event::Key(key) if key.key == Key::Char('f') => full = !full,
                 Event::Key(key) if key.key == Key::Escape || key.is_control('c') => {
                     return Ok(false);
                 }
@@ -976,9 +988,15 @@ impl FlowUi {
             "skip later",
             (usize::MAX, "finish without a provider".to_string()),
         ));
-        let mut list = ListState::new(items, usize::from(self.height).saturating_sub(8).max(1));
+        let problems = catalog_problem_lines(warnings, usize::from(self.width));
+        let mut list = ListState::new(
+            items,
+            usize::from(self.height)
+                .saturating_sub(8 + problems.len())
+                .max(1),
+        );
         loop {
-            let mut lines = self.header("Connect a model provider", None);
+            let mut lines = self.header("Connect a model provider");
             lines.push("  Options come from the verified installed provider catalog.".to_string());
             lines.push(String::new());
             for (visible, item) in list.visible_window() {
@@ -1005,12 +1023,7 @@ impl FlowUi {
                 );
                 lines.push(format!("{prefix}{status}"));
             }
-            if !warnings.is_empty() {
-                lines.push(format!(
-                    "  {} invalid provider definition(s) omitted",
-                    warnings.len()
-                ));
-            }
+            lines.extend(problems.iter().cloned());
             lines.push(String::new());
             lines.push("  enter select  ·  j/k move  ·  esc skip".to_string());
             self.frame.render(&lines)?;
@@ -1063,7 +1076,7 @@ impl FlowUi {
         items.push(ListItem::new("skip", "skip no model", usize::MAX));
         let mut list = ListState::new(items, usize::from(self.height).saturating_sub(8).max(1));
         loop {
-            let mut lines = self.header(&format!("Choose a {} model", provider.display_name), None);
+            let mut lines = self.header(&format!("Choose a {} model", provider.display_name));
             lines.push(String::new());
             for (visible, item) in list.visible_window() {
                 let selected = Some(visible) == list.selected_visible_index();
@@ -1144,7 +1157,7 @@ impl FlowUi {
             usize::from(self.height).saturating_sub(8).max(1),
         );
         loop {
-            let mut lines = self.header("Provider validation failed", None);
+            let mut lines = self.header("Provider validation failed");
             lines.extend(
                 pager
                     .visible_lines()
@@ -1193,49 +1206,20 @@ impl FlowUi {
         journal: &Journal,
         #[cfg(feature = "model-provider-setup")] setup: Option<&SetupOutcome>,
     ) -> Result<bool> {
+        #[cfg(feature = "model-provider-setup")]
+        let facts = completion_facts(journal, setup);
+        #[cfg(not(feature = "model-provider-setup"))]
+        let facts = completion_facts(journal);
+        let mut full = false;
+        let mut drawn_at: Option<Instant> = None;
         loop {
-            let mut lines = self.header("RyeOS initialized", Some(ArtVariant::PrismCompact));
-            push_wrapped_value(
-                &mut lines,
-                "operator",
-                &fingerprint(journal.operator_fingerprint.as_deref()),
-                self.width,
-            );
-            push_wrapped_value(
-                &mut lines,
-                "node",
-                &fingerprint(journal.node_fingerprint.as_deref()),
-                self.width,
-            );
-            push_wrapped_value(
-                &mut lines,
-                "vault",
-                &fingerprint(journal.vault_fingerprint.as_deref()),
-                self.width,
-            );
-            #[cfg(feature = "model-provider-setup")]
-            lines.push(format!(
-                "  provider  {}",
-                setup
-                    .map(|setup| setup.provider.as_str())
-                    .unwrap_or("not configured")
-            ));
-            lines.push(format!(
-                "  bundles   {} verified",
-                journal.bundles_verified.unwrap_or_default()
-            ));
-            #[cfg(feature = "model-provider-setup")]
-            lines.push(format!(
-                "  model     {}",
-                setup
-                    .and_then(|setup| setup.model.as_deref())
-                    .unwrap_or("not selected")
-            ));
-            lines.push(String::new());
-            lines.push("  t open RyeOS TUI  ·  enter return to shell".to_string());
+            let lines = completion_lines(&Identities::of(journal), &facts, full, self.sized());
             self.frame.render(&lines)?;
+            let drawn_at = *drawn_at.get_or_insert_with(Instant::now);
             match self.events.next().await? {
+                Event::Key(_) if drawn_at.elapsed() < CARD_SETTLE => {}
                 Event::Key(key) if key.key == Key::Char('t') => return Ok(true),
+                Event::Key(key) if key.key == Key::Char('f') => full = !full,
                 Event::Key(key)
                     if key.key == Key::Enter || key.key == Key::Escape || key.is_control('c') =>
                 {
@@ -1251,7 +1235,7 @@ impl FlowUi {
     #[cfg(feature = "model-provider-setup")]
     async fn message(&mut self, title: &str, body: &str) -> Result<()> {
         loop {
-            let mut lines = self.header(title, None);
+            let mut lines = self.header(title);
             lines.extend(wrap_indented(
                 body,
                 usize::from(self.width).saturating_sub(6),
@@ -1272,45 +1256,330 @@ impl FlowUi {
         }
     }
 
+    /// A progress screen: the steps already finished, then the current one.
     fn progress(
         &mut self,
         title: &str,
+        done: &[String],
         status: &str,
         detail: Option<&str>,
         cancelling: bool,
     ) -> Result<()> {
-        let mut lines = self.header(title, None);
-        lines.push(format!("  {} {status}", if cancelling { "▲" } else { "◆" }));
-        if let Some(detail) = detail {
-            lines.extend(wrap_indented(
-                detail,
-                usize::from(self.width).saturating_sub(6),
-            ));
-        }
-        lines.push(String::new());
-        lines.push(if cancelling {
-            "  waiting for a safe mutation boundary…".to_string()
-        } else {
-            "  ctrl+c cancel at the next safe boundary".to_string()
-        });
+        let step = Step {
+            done,
+            current: status,
+            detail,
+            cancelling,
+        };
+        let lines = progress_lines(title, &step, self.spin_frame(), self.sized());
         self.frame.render(&lines)?;
         Ok(())
     }
 
-    fn header(&self, title: &str, art: Option<ArtVariant>) -> Vec<String> {
-        let mut lines = Vec::new();
-        if let Some(art) = art {
-            let source = if self.width < 60 || art == ArtVariant::PrismCompact {
-                onboarding_spec::PRISM_COMPACT
-            } else {
-                onboarding_spec::PRISM_WIDE
-            };
-            lines.extend(source.lines().map(|line| format!("  {line}")));
+    /// The capabilities at the terminal's current size.
+    fn sized(&self) -> TerminalCapabilities {
+        TerminalCapabilities {
+            width: usize::from(self.width),
+            ..self.capabilities
         }
-        lines.push(format!("  RYEOS  {title}"));
-        lines.push(String::new());
-        lines
     }
+
+    fn muted(&self, value: &str) -> String {
+        theme::style(value, Tone::Muted, self.capabilities.color)
+    }
+
+    fn header(&self, title: &str) -> Vec<String> {
+        title_lines(title, self.sized())
+    }
+
+    /// The spinner frame for now, advancing with the event tick.
+    fn spin_frame(&self) -> usize {
+        (self.started.elapsed().as_millis() / EVENT_TICK.as_millis()) as usize
+    }
+
+    fn page_header(&self, page: &PageSpec) -> Vec<String> {
+        page_header_lines(page, self.sized())
+    }
+}
+
+// The cards, as plain functions of their data and the terminal, so each one
+// can be checked as text. `caps.width` is the terminal's current width.
+
+/// How many leading characters of a fingerprint the cards show; `f` reveals
+/// the whole value.
+const SHORT_FINGERPRINT: usize = 8;
+
+/// The three identities the cards show, from the journal.
+struct Identities<'a> {
+    operator: Option<&'a str>,
+    node: Option<&'a str>,
+    vault: Option<&'a str>,
+}
+
+impl<'a> Identities<'a> {
+    fn of(journal: &'a Journal) -> Self {
+        Self {
+            operator: journal.operator_fingerprint.as_deref(),
+            node: journal.node_fingerprint.as_deref(),
+            vault: journal.vault_fingerprint.as_deref(),
+        }
+    }
+}
+
+/// A progress screen's state: what finished, what is running now.
+struct Step<'a> {
+    done: &'a [String],
+    current: &'a str,
+    detail: Option<&'a str>,
+    cancelling: bool,
+}
+
+fn muted(value: &str, caps: TerminalCapabilities) -> String {
+    theme::style(value, Tone::Muted, caps.color)
+}
+
+/// A key the operator can press, drawn as a label that stands out.
+fn key_label(key: &str, caps: TerminalCapabilities) -> String {
+    if caps.color {
+        format!("\x1b[30;103m {key} \x1b[0m")
+    } else {
+        format!("[{key}]")
+    }
+}
+
+/// A page's own title, under its art when it has some.
+fn page_header_lines(page: &PageSpec, caps: TerminalCapabilities) -> Vec<String> {
+    let mut lines = Vec::new();
+    if let Some(ArtVariant::Wordmark) = page.art {
+        lines.extend(brand::wordmark(caps));
+        lines.push(String::new());
+    }
+    match page.title_style {
+        TitleStyle::Plain if page.art.is_some() => {
+            lines.push(format!("  {}", theme::strong(&page.title, caps.color)));
+            lines.push(String::new());
+        }
+        TitleStyle::Plain => lines.extend(title_lines(&page.title, caps)),
+        TitleStyle::Acronym => {
+            lines.push(format!("  {}", acronym(&page.title, caps.color)));
+            lines.push(String::new());
+        }
+    }
+    lines
+}
+
+/// A screen title: the brand mark, then the title in bold.
+fn title_lines(title: &str, caps: TerminalCapabilities) -> Vec<String> {
+    let mark = theme::style(brand::mark(caps.unicode), Tone::Accent, caps.color);
+    vec![
+        format!("  {mark} {}", theme::strong(title, caps.color)),
+        String::new(),
+    ]
+}
+
+/// A card that reports an outcome: its glyph and heading in the outcome's tone.
+fn outcome_lines(tone: Tone, heading: &str, caps: TerminalCapabilities) -> Vec<String> {
+    let glyph = theme::style(theme::glyph(tone, caps.unicode), tone, caps.color);
+    vec![
+        format!("  {glyph} {}", theme::style(heading, tone, caps.color)),
+        String::new(),
+    ]
+}
+
+fn short_fingerprint(value: Option<&str>) -> String {
+    match value {
+        Some(value) => value.chars().take(SHORT_FINGERPRINT).collect(),
+        None => "not available".to_string(),
+    }
+}
+
+fn fact_row(label: &str, value: &str, caps: TerminalCapabilities) -> String {
+    format!("  {}  {value}", muted(&format!("{label:<8}"), caps))
+}
+
+fn identity_rows(identities: &Identities, full: bool, caps: TerminalCapabilities) -> Vec<String> {
+    let mut lines = Vec::new();
+    for (label, value) in [
+        ("operator", identities.operator),
+        ("node", identities.node),
+        ("vault", identities.vault),
+    ] {
+        if full {
+            push_wrapped_value(
+                &mut lines,
+                &muted(&format!("{label:<8}"), caps),
+                value.unwrap_or("not available"),
+                u16::try_from(caps.width).unwrap_or(u16::MAX),
+            );
+        } else {
+            lines.push(fact_row(label, &short_fingerprint(value), caps));
+        }
+    }
+    lines
+}
+
+fn identity_reveal_lines(
+    identities: &Identities,
+    full: bool,
+    next: &str,
+    caps: TerminalCapabilities,
+) -> Vec<String> {
+    let mut lines = title_lines("Identity reveal", caps);
+    lines.extend(identity_rows(identities, full, caps));
+    lines.push(String::new());
+    lines.extend(wrap_indented(
+        "These keys have distinct roles and are not interchangeable.",
+        caps.width.saturating_sub(4),
+    ));
+    lines.push(String::new());
+    let ids = if full { "f short ids" } else { "f full ids" };
+    lines.push(format!(
+        "  {}",
+        muted(&format!("{next}  ·  {ids}  ·  esc cancel"), caps)
+    ));
+    lines
+}
+
+fn completion_lines(
+    identities: &Identities,
+    facts: &[(&'static str, String)],
+    full: bool,
+    caps: TerminalCapabilities,
+) -> Vec<String> {
+    let mut lines = outcome_lines(Tone::Good, "INITIALIZED", caps);
+    lines.extend(identity_rows(identities, full, caps));
+    for (label, value) in facts {
+        lines.push(fact_row(label, value, caps));
+    }
+    lines.push(String::new());
+    // The hand-off into the workspace leads, marked by the accent bar, so it
+    // is not passed over on the way to enter.
+    let bar = theme::style(
+        if caps.unicode { "┃" } else { "|" },
+        Tone::Accent,
+        caps.color,
+    );
+    lines.push(format!(
+        "  {bar} {}  {}  {}",
+        key_label("t", caps),
+        theme::strong("open the workspace", caps.color),
+        muted("ryeos tui", caps)
+    ));
+    lines.push(format!("    {}  finish", key_label("enter", caps)));
+    lines.push(String::new());
+    let ids = if full { "f short ids" } else { "f full ids" };
+    lines.push(format!("  {}", muted(ids, caps)));
+    lines
+}
+
+fn progress_lines(
+    title: &str,
+    step: &Step,
+    spin_frame: usize,
+    caps: TerminalCapabilities,
+) -> Vec<String> {
+    let mut lines = title_lines(title, caps);
+    let rail = muted(if caps.unicode { "│" } else { "|" }, caps);
+    let finished = theme::style(
+        theme::glyph(Tone::Good, caps.unicode),
+        Tone::Good,
+        caps.color,
+    );
+    for done in step.done {
+        lines.push(format!("  {finished}  {done}"));
+        lines.push(format!("  {rail}"));
+    }
+    let glyph = if step.cancelling {
+        theme::style(
+            theme::glyph(Tone::Warn, caps.unicode),
+            Tone::Warn,
+            caps.color,
+        )
+    } else {
+        theme::style(
+            theme::spinner(spin_frame, caps.unicode),
+            Tone::Accent,
+            caps.color,
+        )
+    };
+    lines.push(format!(
+        "  {glyph}  {}",
+        theme::strong(step.current, caps.color)
+    ));
+    if let Some(detail) = step.detail {
+        for line in wrap_indented(detail, caps.width.saturating_sub(8)) {
+            lines.push(format!("   {}", muted(&line, caps)));
+        }
+    }
+    lines.push(String::new());
+    lines.push(format!(
+        "  {}",
+        muted(
+            if step.cancelling {
+                "waiting for a safe mutation boundary…"
+            } else {
+                "ctrl+c cancel at a safe boundary"
+            },
+            caps
+        )
+    ));
+    lines
+}
+
+/// The rows after the identities on the completion card and summary.
+fn completion_facts(
+    journal: &Journal,
+    #[cfg(feature = "model-provider-setup")] setup: Option<&SetupOutcome>,
+) -> Vec<(&'static str, String)> {
+    #[allow(unused_mut)]
+    let mut facts = vec![(
+        "bundles",
+        format!("{} verified", journal.bundles_verified.unwrap_or_default()),
+    )];
+    #[cfg(feature = "model-provider-setup")]
+    {
+        facts.push((
+            "provider",
+            setup
+                .map(|setup| {
+                    format!(
+                        "{} · {}",
+                        setup.provider,
+                        if setup.connected {
+                            "connected"
+                        } else {
+                            "not validated"
+                        }
+                    )
+                })
+                .unwrap_or_else(|| "not configured".to_string()),
+        ));
+        facts.push((
+            "model",
+            setup
+                .and_then(|setup| setup.model.clone())
+                .unwrap_or_else(|| "not selected".to_string()),
+        ));
+    }
+    facts
+}
+
+/// A title whose words each start in the accent, so the initials read as a
+/// word of their own; the rest is bold.
+fn acronym(title: &str, color: bool) -> String {
+    title
+        .split_whitespace()
+        .map(|word| {
+            let split = word.chars().next().map_or(0, char::len_utf8);
+            let (initial, rest) = word.split_at(split);
+            format!(
+                "{}{}",
+                theme::style(&theme::strong(initial, color), Tone::Accent, color),
+                theme::strong(rest, color)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 impl Drop for FlowUi {
@@ -1322,7 +1591,7 @@ impl Drop for FlowUi {
 
 fn cancelled(ui: FlowUi, console: &Console, journal: &Journal, detail: &str) -> Result<()> {
     ui.finish()?;
-    let mut status = StatusBanner::new(Tone::Warning, "INITIALIZATION CANCELLED");
+    let mut status = StatusBanner::new(Tone::Warn, "INITIALIZATION CANCELLED");
     status.detail = Some(detail.to_string());
     if let Some(fingerprint) = &journal.operator_fingerprint {
         status
@@ -1338,50 +1607,46 @@ fn render_completion(
     journal: &Journal,
     #[cfg(feature = "model-provider-setup")] setup: Option<&SetupOutcome>,
 ) -> Result<()> {
-    let mut status = StatusBanner::new(Tone::Success, "RYEOS INITIALIZED");
-    status.rows = vec![
-        Row::key_value(
-            "operator",
-            fingerprint(journal.operator_fingerprint.as_deref()),
-        ),
-        Row::key_value("node", fingerprint(journal.node_fingerprint.as_deref())),
-        Row::key_value("vault", fingerprint(journal.vault_fingerprint.as_deref())),
-        Row::key_value(
-            "bundles",
-            format!("{} verified", journal.bundles_verified.unwrap_or_default()),
-        ),
-        #[cfg(feature = "model-provider-setup")]
-        Row::key_value(
-            "provider",
-            setup
-                .map(|setup| {
-                    format!(
-                        "{} · {}",
-                        setup.provider,
-                        if setup.connected {
-                            "connected"
-                        } else {
-                            "not validated"
-                        }
-                    )
-                })
-                .unwrap_or_else(|| "not configured".to_string()),
-        ),
-        #[cfg(feature = "model-provider-setup")]
-        Row::key_value(
-            "model",
-            setup
-                .and_then(|setup| setup.model.clone())
-                .unwrap_or_else(|| "not selected".to_string()),
-        ),
-    ];
+    let identities = Identities::of(journal);
+    let mut status = StatusBanner::new(Tone::Good, "INITIALIZED");
+    status.rows = [
+        ("operator", identities.operator),
+        ("node", identities.node),
+        ("vault", identities.vault),
+    ]
+    .into_iter()
+    .map(|(label, value)| Row::key_value(label, short_fingerprint(value)))
+    .collect();
+    #[cfg(feature = "model-provider-setup")]
+    let facts = completion_facts(journal, setup);
+    #[cfg(not(feature = "model-provider-setup"))]
+    let facts = completion_facts(journal);
+    status.rows.extend(
+        facts
+            .into_iter()
+            .map(|(label, value)| Row::key_value(label, value)),
+    );
     console.success(&status)?;
-    console.text("ryeos tui          open the RyeOS workspace\nryeos help         browse commands\nryeos node doctor  verify node health")?;
+    console.text(&next_steps(console.capabilities()).join("\n"))?;
     Ok(())
 }
 
-fn fingerprint(value: Option<&str>) -> String {
-    value.unwrap_or("not available").to_string()
+/// What to run next, commands in bold and their purpose muted.
+fn next_steps(caps: TerminalCapabilities) -> Vec<String> {
+    [
+        ("ryeos tui", "open the workspace"),
+        ("ryeos help", "browse commands"),
+        ("ryeos node doctor", "check node health"),
+    ]
+    .into_iter()
+    .map(|(command, purpose)| {
+        format!(
+            "{}  {}",
+            theme::strong(&format!("{command:<17}"), caps.color),
+            muted(purpose, caps)
+        )
+    })
+    .collect()
 }
 
 fn nonempty(value: String) -> Option<String> {
@@ -1404,6 +1669,35 @@ fn push_wrapped_value(lines: &mut Vec<String>, label: &str, value: &str, width: 
     }
 }
 
+/// Most wrapped lines of catalog problems the provider card shows.
+#[cfg(feature = "model-provider-setup")]
+const CATALOG_PROBLEM_LINES: usize = 6;
+
+/// What the provider catalog could not read or verify, in its own words, so
+/// the person can tell which record or file is at fault.
+#[cfg(feature = "model-provider-setup")]
+fn catalog_problem_lines(warnings: &[String], width: usize) -> Vec<String> {
+    if warnings.is_empty() {
+        return Vec::new();
+    }
+    let mut lines = vec![format!("  {} provider catalog problem(s):", warnings.len())];
+    let wrapped = warnings
+        .iter()
+        .flat_map(|warning| wrap_indented(warning, width.saturating_sub(4)))
+        .collect::<Vec<_>>();
+    let omitted = wrapped.len().saturating_sub(CATALOG_PROBLEM_LINES);
+    lines.extend(
+        wrapped
+            .into_iter()
+            .take(CATALOG_PROBLEM_LINES)
+            .map(|line| format!("  {line}")),
+    );
+    if omitted > 0 {
+        lines.push(format!("    ({omitted} more line(s) not shown)"));
+    }
+    lines
+}
+
 fn wrap_indented(value: &str, width: usize) -> Vec<String> {
     let sanitized = value
         .chars()
@@ -1424,4 +1718,289 @@ fn wrap_indented(value: &str, width: usize) -> Vec<String> {
 
 fn terminal_terminated() -> anyhow::Error {
     anyhow!("interactive onboarding terminated by signal")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tty::capabilities::HumanOutputMode;
+
+    const OPERATOR: &str = "72ba441d9c0e4f1a8b2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b";
+    const NODE: &str = "9544d6961b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e";
+    const VAULT: &str = "82f5831f0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d";
+
+    fn caps(width: usize, unicode: bool) -> TerminalCapabilities {
+        TerminalCapabilities {
+            mode: HumanOutputMode::Tty,
+            color: false,
+            unicode,
+            width,
+        }
+    }
+
+    fn identities() -> Identities<'static> {
+        Identities {
+            operator: Some(OPERATOR),
+            node: Some(NODE),
+            vault: Some(VAULT),
+        }
+    }
+
+    fn facts() -> Vec<(&'static str, String)> {
+        vec![("bundles", "15 verified".to_string())]
+    }
+
+    fn assert_fits(lines: &[String], width: usize) {
+        for line in lines {
+            assert!(
+                crate::tty::visible_width(line) <= width,
+                "line wider than {width}: {line:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn completion_card_unicode() {
+        assert_eq!(
+            completion_lines(&identities(), &facts(), false, caps(80, true)),
+            [
+                "  ✓ INITIALIZED",
+                "",
+                "  operator  72ba441d",
+                "  node      9544d696",
+                "  vault     82f5831f",
+                "  bundles   15 verified",
+                "",
+                "  ┃ [t]  open the workspace  ryeos tui",
+                "    [enter]  finish",
+                "",
+                "  f full ids",
+            ]
+        );
+    }
+
+    #[test]
+    fn completion_card_ascii() {
+        assert_eq!(
+            completion_lines(&identities(), &facts(), false, caps(80, false)),
+            [
+                "  OK INITIALIZED",
+                "",
+                "  operator  72ba441d",
+                "  node      9544d696",
+                "  vault     82f5831f",
+                "  bundles   15 verified",
+                "",
+                "  | [t]  open the workspace  ryeos tui",
+                "    [enter]  finish",
+                "",
+                "  f full ids",
+            ]
+        );
+    }
+
+    #[test]
+    fn completion_card_reveals_full_fingerprints() {
+        let lines = completion_lines(&identities(), &facts(), true, caps(80, true));
+        assert_eq!(lines[2], format!("  operator  {OPERATOR}"));
+        assert_eq!(lines[3], format!("  node      {NODE}"));
+        assert_eq!(lines[4], format!("  vault     {VAULT}"));
+        assert_eq!(lines.last().unwrap(), "  f short ids");
+    }
+
+    #[test]
+    fn completion_card_marks_the_workspace_key_in_colour() {
+        let coloured = TerminalCapabilities {
+            color: true,
+            ..caps(80, true)
+        };
+        let lines = completion_lines(&identities(), &facts(), false, coloured);
+        assert!(lines[7].contains("\x1b[30;103m t \x1b[0m"));
+        assert!(lines[7].contains("\x1b[93m┃\x1b[0m"));
+    }
+
+    #[test]
+    fn identity_reveal_card() {
+        assert_eq!(
+            identity_reveal_lines(
+                &identities(),
+                false,
+                "enter complete initialization",
+                caps(80, true)
+            ),
+            [
+                "  ◆ Identity reveal",
+                "",
+                "  operator  72ba441d",
+                "  node      9544d696",
+                "  vault     82f5831f",
+                "",
+                "  These keys have distinct roles and are not interchangeable.",
+                "",
+                "  enter complete initialization  ·  f full ids  ·  esc cancel",
+            ]
+        );
+    }
+
+    #[test]
+    fn missing_identities_say_so() {
+        let none = Identities {
+            operator: None,
+            node: None,
+            vault: None,
+        };
+        let lines = completion_lines(&none, &[], false, caps(80, true));
+        assert_eq!(lines[2], "  operator  not available");
+    }
+
+    fn step<'a>(done: &'a [String], cancelling: bool) -> Step<'a> {
+        Step {
+            done,
+            current: "pinning publisher trust",
+            detail: None,
+            cancelling,
+        }
+    }
+
+    #[test]
+    fn progress_card_unicode() {
+        let done = vec!["preparing node layout".to_string()];
+        assert_eq!(
+            progress_lines("Initialize ryeos", &step(&done, false), 0, caps(80, true)),
+            [
+                "  ◆ Initialize ryeos",
+                "",
+                "  ✓  preparing node layout",
+                "  │",
+                "  ⠋  pinning publisher trust",
+                "",
+                "  ctrl+c cancel at a safe boundary",
+            ]
+        );
+    }
+
+    #[test]
+    fn progress_card_ascii_while_cancelling() {
+        let done = vec!["preparing node layout".to_string()];
+        assert_eq!(
+            progress_lines("Initialize ryeos", &step(&done, true), 0, caps(80, false)),
+            [
+                "  * Initialize ryeos",
+                "",
+                "  OK  preparing node layout",
+                "  |",
+                "  WARN  pinning publisher trust",
+                "",
+                "  waiting for a safe mutation boundary…",
+            ]
+        );
+    }
+
+    #[test]
+    fn progress_detail_wraps_under_the_current_step() {
+        let detail = "verifying signatures for every bundle in the source directory before install";
+        let current = Step {
+            done: &[],
+            current: "verifying bundle signatures",
+            detail: Some(detail),
+            cancelling: false,
+        };
+        let lines = progress_lines("Initialize ryeos", &current, 0, caps(40, true));
+        assert!(lines.len() > 6);
+        assert!(lines[3].starts_with("     "));
+        assert_fits(&lines, 40);
+    }
+
+    #[test]
+    fn next_steps_align_commands() {
+        assert_eq!(
+            next_steps(caps(80, true)),
+            [
+                "ryeos tui          open the workspace",
+                "ryeos help         browse commands",
+                "ryeos node doctor  check node health",
+            ]
+        );
+    }
+
+    #[test]
+    fn the_welcome_header_draws_the_wordmark_then_the_acronym() {
+        let spec = onboarding_spec::load().unwrap();
+        let welcome = &spec.pages[0];
+        for (width, unicode) in [(120, true), (50, true), (120, false), (50, false)] {
+            let lines = page_header_lines(welcome, caps(width, unicode));
+            let art = brand::wordmark(caps(width, unicode));
+            assert_eq!(&lines[..art.len()], &art[..]);
+            assert_eq!(lines[art.len()], "");
+            assert_eq!(
+                lines[art.len() + 1],
+                "  Ryeos Your Execution Operating System"
+            );
+            assert_fits(&lines, width);
+        }
+    }
+
+    #[test]
+    fn every_card_fits_a_narrow_terminal() {
+        let narrow = caps(48, true);
+        let done = vec!["preparing node layout".to_string()];
+        assert_fits(
+            &completion_lines(&identities(), &facts(), false, narrow),
+            48,
+        );
+        assert_fits(&completion_lines(&identities(), &facts(), true, narrow), 48);
+        assert_fits(
+            &identity_reveal_lines(&identities(), true, "enter continue", narrow),
+            48,
+        );
+        assert_fits(
+            &progress_lines("Initialize ryeos", &step(&done, false), 0, narrow),
+            48,
+        );
+    }
+
+    #[test]
+    fn an_acronym_title_prints_plain_without_colour() {
+        assert_eq!(
+            acronym("Ryeos Your Execution Operating System", false),
+            "Ryeos Your Execution Operating System"
+        );
+    }
+
+    #[test]
+    fn an_acronym_title_inks_each_initial_in_the_accent() {
+        let inked = acronym("Ryeos Your", true);
+        assert_eq!(
+            inked,
+            "\x1b[93m\x1b[1mR\x1b[0m\x1b[0m\x1b[1myeos\x1b[0m \
+             \x1b[93m\x1b[1mY\x1b[0m\x1b[0m\x1b[1mour\x1b[0m"
+        );
+    }
+}
+
+#[cfg(all(test, feature = "model-provider-setup"))]
+mod catalog_problem_tests {
+    use super::*;
+
+    #[test]
+    fn a_catalog_problem_is_shown_in_its_own_words() {
+        let lines =
+            catalog_problem_lines(&["verified provider 'x' did not resolve".to_string()], 80);
+        assert_eq!(
+            lines,
+            [
+                "  1 provider catalog problem(s):",
+                "    verified provider 'x' did not resolve",
+            ]
+        );
+        assert!(catalog_problem_lines(&[], 80).is_empty());
+    }
+
+    #[test]
+    fn long_catalog_problems_are_cut_and_the_cut_is_counted() {
+        let warnings = (0..9).map(|n| format!("problem {n}")).collect::<Vec<_>>();
+        let lines = catalog_problem_lines(&warnings, 80);
+        assert_eq!(lines.len(), CATALOG_PROBLEM_LINES + 2);
+        assert_eq!(lines.last().unwrap(), "    (3 more line(s) not shown)");
+    }
 }

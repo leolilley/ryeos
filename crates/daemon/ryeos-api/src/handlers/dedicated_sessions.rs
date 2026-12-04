@@ -6301,7 +6301,7 @@ async fn command(
         json!({"route_id":req.route_id,"payload":req.payload}),
     )
     .await
-    .map_err(|error| HandlerError::BadRequest(format!("{error:#}")))?;
+    .map_err(command_refusal)?;
     let object = result
         .as_object_mut()
         .ok_or_else(|| internal("worker command result is not an object"))?;
@@ -6353,6 +6353,8 @@ async fn approvals(
                 "approval_id":approval.approval_id,
                 "worker_boot_epoch":approval.worker_boot_epoch,
                 "request_digest":approval.request_digest,
+                "option_set_digest":approval.option_set_digest,
+                "replies":approval.replies,
                 "operation_class":approval.operation_class,
                 "requested_authority":public,
                 "state":approval.state,
@@ -6405,11 +6407,17 @@ fn repair_approval_outbox_for_session(
                 "reserved approval token differs from retained decision",
             ));
         }
-        let semantic_decision = decision
+        if !decision
             .get("decision")
             .and_then(Value::as_str)
-            .filter(|value| matches!(*value, "accept" | "decline"))
-            .ok_or_else(|| internal("reserved approval has no valid semantic decision"))?;
+            .is_some_and(|value| matches!(value, "accept" | "decline"))
+        {
+            return Err(internal("reserved approval has no valid semantic decision"));
+        }
+        let decision_principal = approval
+            .decision_principal
+            .as_deref()
+            .ok_or_else(|| internal("reserved approval has no decision principal"))?;
         if find_authoritative_approval_delivery_settlement(
             state,
             session,
@@ -6482,18 +6490,13 @@ fn repair_approval_outbox_for_session(
             session,
             "hosted_approval.decision_reserved",
             &decision_operation_id,
-            json!({
-                "schema":1,
-                "origin":"owner_authorized",
-                "chain_root_id":session.chain_root_id,
-                "placement_thread_id":session.placement_thread_id,
-                "approval_id":approval.approval_id,
-                "worker_boot_epoch":approval.worker_boot_epoch,
-                "request_digest":approval.request_digest,
-                "decision_digest":decision_digest,
-                "decision_principal":approval.decision_principal,
-                "decision":semantic_decision,
-            }),
+            decision_reserved_fact_payload(
+                &session.chain_root_id,
+                &approval,
+                decision,
+                decision_digest,
+                decision_principal,
+            )?,
         )?;
         // No worker contact was possible yet. Retain the reservation until
         // worker fencing classifies it as a stale old-epoch decision; calling
@@ -6953,12 +6956,164 @@ pub async fn reconcile_candidate_publications(state: Arc<AppState>) -> anyhow::R
     Ok(())
 }
 
+/// The typed refusal for an owner's accept that is not taken.
+pub fn accept_refusal_error(
+    refusal: ryeos_app::dedicated_session_service::AcceptRefusal,
+) -> HandlerError {
+    match refusal {
+        ryeos_app::dedicated_session_service::AcceptRefusal::NotOffered => {
+            HandlerError::Structured {
+                code: "approval_not_offered".to_owned(),
+                status: 403,
+                body: json!({
+                    "code": "approval_not_offered",
+                    "error": "the worker did not offer this request as acceptable (it carries a filesystem, network or policy delta, or no reviewable command); decline it",
+                }),
+            }
+        }
+        ryeos_app::dedicated_session_service::AcceptRefusal::RefusedByNodePolicy {
+            operation_class,
+        } => HandlerError::Structured {
+            code: "approval_accept_refused_by_node_policy".to_owned(),
+            status: 403,
+            body: json!({
+                "code": "approval_accept_refused_by_node_policy",
+                "error": "this node's approval ceiling does not list this class of request `allow`; decline it, or have the node operator list the class",
+                "operation_class": operation_class,
+            }),
+        },
+        ryeos_app::dedicated_session_service::AcceptRefusal::UnnamedMethod => {
+            HandlerError::Structured {
+                code: "approval_method_unnamed".to_owned(),
+                status: 403,
+                body: json!({
+                    "code": "approval_method_unnamed",
+                    "error": "the admitted profile names no rule for this request's method; decline it",
+                }),
+            }
+        }
+        ryeos_app::dedicated_session_service::AcceptRefusal::ClassMismatch { profile_class } => {
+            HandlerError::Structured {
+                code: "approval_class_mismatch".to_owned(),
+                status: 403,
+                body: json!({
+                    "code": "approval_class_mismatch",
+                    "error": "the request's operation class is not the class of the admitted profile's rule for its method; decline it",
+                    "profile_class": profile_class,
+                }),
+            }
+        }
+        ryeos_app::dedicated_session_service::AcceptRefusal::RefusedByProfile {
+            operation_class,
+        } => HandlerError::Structured {
+            code: "approval_accept_refused_by_profile".to_owned(),
+            status: 403,
+            body: json!({
+                "code": "approval_accept_refused_by_profile",
+                "error": "the admitted profile does not let this class of request be accepted \
+                          (its rule is deny-only, or the profile names no rule for it); decline it",
+                "operation_class": operation_class,
+            }),
+        },
+    }
+}
+
+/// The typed refusal for a decision naming an option set other than the one
+/// the approval recorded when it arrived, or `None` when they agree.
+pub fn approval_option_set_refusal(
+    approval: &ryeos_app::runtime_db::DedicatedSessionApprovalRecord,
+    named_option_set_digest: &str,
+) -> Option<HandlerError> {
+    (approval.option_set_digest != named_option_set_digest).then(|| HandlerError::Structured {
+        code: "approval_option_set_mismatch".to_owned(),
+        status: 409,
+        body: json!({
+            "code": "approval_option_set_mismatch",
+            "error": "the decision names an option set other than the replies this approval recorded when it arrived; read the approval again and decide on what it records",
+        }),
+    })
+}
+
+/// The decision object sent to the worker for one owner choice. The reply the
+/// worker is sent is the one it fixed for that choice when the request
+/// arrived; the decision names it, the worker's label and scope for it and the
+/// option set it came from, so the decision digest covers all of them.
+pub fn approval_decision_control(
+    approval: &ryeos_app::runtime_db::DedicatedSessionApprovalRecord,
+    accept: bool,
+    reservation_token: &str,
+) -> Result<Value, HandlerError> {
+    let request_id = approval
+        .requested_authority
+        .get("request_id")
+        .cloned()
+        .ok_or_else(|| internal("pending approval has no upstream request id"))?;
+    let decision = if accept { "accept" } else { "decline" };
+    let chosen =
+        ryeos_app::dedicated_session_service::approval_reply_choice(&approval.replies, decision)
+            .map_err(internal)?;
+    Ok(json!({
+        "kind":"approval_decision",
+        "request_id":request_id,
+        "request_digest":approval.request_digest,
+        "decision":decision,
+        "reservation_token":reservation_token,
+        "option_set_digest":approval.option_set_digest,
+        "reply_digest":chosen.reply_digest,
+        "worker_option_label":chosen.worker_option_label,
+        "worker_option_scope":chosen.worker_option_scope,
+    }))
+}
+
+/// The `hosted_approval.decision_reserved` payload for a retained decision
+/// object: RyeOS's own decision, and beside it the option set, the chosen
+/// reply's digest, the worker's label for that option and its scope.
+pub fn decision_reserved_fact_payload(
+    chain_root_id: &str,
+    approval: &ryeos_app::runtime_db::DedicatedSessionApprovalRecord,
+    decision: &Value,
+    decision_digest: &str,
+    decision_principal: &str,
+) -> Result<Value, HandlerError> {
+    let field = |key: &str| {
+        decision
+            .get(key)
+            .and_then(Value::as_str)
+            .ok_or_else(|| internal(format!("approval decision has no `{key}`")))
+    };
+    let semantic_decision = field("decision")?;
+    if !matches!(semantic_decision, "accept" | "decline") {
+        return Err(internal(
+            "approval decision is outside its fixed vocabulary",
+        ));
+    }
+    Ok(json!({
+        "schema":1,
+        "origin":"owner_authorized",
+        "chain_root_id":chain_root_id,
+        "placement_thread_id":approval.placement_thread_id,
+        "approval_id":approval.approval_id,
+        "worker_boot_epoch":approval.worker_boot_epoch,
+        "request_digest":approval.request_digest,
+        "decision_digest":decision_digest,
+        "decision_principal":decision_principal,
+        "decision":semantic_decision,
+        "option_set_digest":field("option_set_digest")?,
+        "reply_digest":field("reply_digest")?,
+        "worker_option_label":field("worker_option_label")?,
+        "worker_option_scope":field("worker_option_scope")?,
+    }))
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ApprovalResolveRequest {
     chain_root_id: String,
     approval_id: String,
     request_digest: String,
+    /// The digest of the worker's fixed replies the decider was shown, as the
+    /// approval's request fact records it.
+    option_set_digest: String,
     accept: bool,
 }
 
@@ -7007,6 +7162,9 @@ async fn resolve_approval(
             "approval request digest does not match pending authority".into(),
         ));
     }
+    if let Some(refusal) = approval_option_set_refusal(&approval, &req.option_set_digest) {
+        return Err(refusal);
+    }
     // The worker's report is not the ceiling: whether this class of request may
     // be accepted at all is the admitted, frozen profile's rule, and the
     // worker's own report can only narrow it.
@@ -7019,72 +7177,15 @@ async fn resolve_approval(
         )
         .map_err(internal)?
     {
-        return Err(match refusal {
-            ryeos_app::dedicated_session_service::AcceptRefusal::NotOffered => {
-                HandlerError::BadRequest(
-                    "the admitted structured-session contract does not allow accepting this authority delta".into(),
-                )
-            }
-            ryeos_app::dedicated_session_service::AcceptRefusal::RefusedByNodePolicy {
-                operation_class,
-            } => HandlerError::Structured {
-                code: "approval_accept_refused_by_node_policy".to_owned(),
-                status: 403,
-                body: json!({
-                    "code": "approval_accept_refused_by_node_policy",
-                    "error": "this node's approval ceiling does not list this class of request `allow`; decline it, or have the node operator list the class",
-                    "operation_class": operation_class,
-                }),
-            },
-            ryeos_app::dedicated_session_service::AcceptRefusal::UnnamedMethod => {
-                HandlerError::Structured {
-                    code: "approval_method_unnamed".to_owned(),
-                    status: 403,
-                    body: json!({
-                        "code": "approval_method_unnamed",
-                        "error": "the admitted profile names no rule for this request's method; decline it",
-                    }),
-                }
-            }
-            ryeos_app::dedicated_session_service::AcceptRefusal::ClassMismatch {
-                profile_class,
-            } => HandlerError::Structured {
-                code: "approval_class_mismatch".to_owned(),
-                status: 403,
-                body: json!({
-                    "code": "approval_class_mismatch",
-                    "error": "the request's operation class is not the class of the admitted profile's rule for its method; decline it",
-                    "profile_class": profile_class,
-                }),
-            },
-            ryeos_app::dedicated_session_service::AcceptRefusal::RefusedByProfile {
-                operation_class,
-            } => HandlerError::Structured {
-                code: "approval_accept_refused_by_profile".to_owned(),
-                status: 403,
-                body: json!({
-                    "code": "approval_accept_refused_by_profile",
-                    "error": "the admitted profile does not let this class of request be accepted \
-                              (its rule is deny-only, or the profile names no rule for it); decline it",
-                    "operation_class": operation_class,
-                }),
-            },
-        });
+        return Err(accept_refusal_error(refusal));
     }
     let request_id = approval
         .requested_authority
         .get("request_id")
         .cloned()
         .ok_or_else(|| internal("pending approval has no upstream request id"))?;
-    let adapter_decision = if req.accept { "accept" } else { "decline" };
     let reservation_token = ryeos_app::thread_lifecycle::new_thread_id();
-    let decision = json!({
-        "kind":"approval_decision",
-        "request_id":request_id,
-        "request_digest":req.request_digest,
-        "decision":adapter_decision,
-        "reservation_token":reservation_token,
-    });
+    let decision = approval_decision_control(&approval, req.accept, &reservation_token)?;
     let decision_digest =
         ryeos_state::objects::canonical_value_digest(&decision).map_err(internal)?;
     state
@@ -7114,18 +7215,13 @@ async fn resolve_approval(
         &session,
         "hosted_approval.decision_reserved",
         &decision_operation_id,
-        json!({
-            "schema":1,
-            "origin":"owner_authorized",
-            "chain_root_id":session.chain_root_id,
-            "placement_thread_id":placement_thread_id,
-            "approval_id":req.approval_id,
-            "worker_boot_epoch":approval.worker_boot_epoch,
-            "request_digest":req.request_digest,
-            "decision_digest":decision_digest,
-            "decision_principal":ctx.fingerprint,
-            "decision":if req.accept { "accept" } else { "decline" },
-        }),
+        decision_reserved_fact_payload(
+            &session.chain_root_id,
+            &approval,
+            &decision,
+            &decision_digest,
+            &ctx.fingerprint,
+        )?,
     )?;
     let contacting_operation_id = ryeos_state::objects::canonical_value_digest(&json!({
         "schema":"ryeos.hosted_approval_delivery_fact.v1",
@@ -7296,6 +7392,9 @@ async fn resolve_approval(
                         "first_sequence":observed.first_sequence,
                         "through_sequence":observed.through_sequence,
                         "event_sequence":observed.event_sequence,
+                        "reply_digest":observed.reply_digest,
+                        "worker_option_label":observed.worker_option_label,
+                        "worker_option_scope":observed.worker_option_scope,
                     },
                 }),
             )?;
@@ -7484,7 +7583,7 @@ async fn terminate(
         req.completion.as_ref(),
     )
     .await
-    .map_err(|error| HandlerError::BadRequest(format!("{error:#}")))
+    .map_err(command_refusal)
 }
 
 #[derive(Debug, Deserialize)]
@@ -7636,6 +7735,111 @@ fn authorize_candidate_operation_refs(
             })?;
     }
     Ok(())
+}
+
+const BOUNDED_CANDIDATE_NOT_COMPLETED: &str = "bounded_candidate_not_completed";
+
+/// The structured refusal of a bounded candidate whose root records a command
+/// past its completion fence that may have contacted the provider.
+fn contact_after_bounded_terminal(command_sequence: u64, contact: &str) -> HandlerError {
+    HandlerError::Structured {
+        code: CONTACT_AFTER_BOUNDED_TERMINAL.to_owned(),
+        status: 409,
+        body: json!({
+            "code": CONTACT_AFTER_BOUNDED_TERMINAL,
+            "error": "a command past the bounded turn's completion fence may have contacted the provider; the candidate is kept for review and is never evaluated, integrated or qualified",
+            "command_sequence": command_sequence,
+            "contact": contact,
+        }),
+    }
+}
+
+/// Map a command's refusal: a new bounded route on a session that is not idle
+/// is a structured refusal carrying its stable code and the session's state;
+/// any other failure keeps its text.
+fn command_refusal(error: anyhow::Error) -> HandlerError {
+    if let Some(refusal) =
+        error.downcast_ref::<ryeos_app::dedicated_session_service::WorkerCleanupUnproved>()
+    {
+        return HandlerError::Structured {
+            code: ryeos_app::dedicated_session_service::WORKER_CLEANUP_UNPROVED.to_owned(),
+            status: 409,
+            body: json!({
+                "code": ryeos_app::dedicated_session_service::WORKER_CLEANUP_UNPROVED,
+                "error": refusal.to_string(),
+                "session_state": refusal.session_state,
+                "worker_instance_id": refusal.worker_instance_id,
+                "missing_proof": refusal.missing_proof,
+            }),
+        };
+    }
+    match error.downcast_ref::<ryeos_app::dedicated_session_service::BoundedRouteSessionNotIdle>() {
+        Some(refusal) => HandlerError::Structured {
+            code: ryeos_app::dedicated_session_service::BOUNDED_ROUTE_SESSION_NOT_IDLE.to_owned(),
+            status: 409,
+            body: json!({
+                "code": ryeos_app::dedicated_session_service::BOUNDED_ROUTE_SESSION_NOT_IDLE,
+                "error": "a bounded worker route needs an approval-free idle session, and no provider contact was claimed",
+                "session_state": refusal.session_state,
+            }),
+        },
+        None => HandlerError::BadRequest(format!("{error:#}")),
+    }
+}
+const CONTACT_AFTER_BOUNDED_TERMINAL: &str = "contact_after_bounded_terminal";
+
+/// Refuse, with a stable code, a bounded worker's candidate whose turn did not
+/// end `completed` with a completion fence: a turn that failed, ran out of
+/// budget, or whose provider contact is unknown after a restart keeps its
+/// candidate for review, but that candidate is never evaluated, integrated or
+/// qualified. A completed turn whose root records a provider contact past its
+/// completion fence is refused the same way, and the contact stays recorded.
+/// Any other session is left to the caller's own refusal.
+fn refuse_bounded_candidate_unqualifiable(
+    state: &AppState,
+    session: &ryeos_app::state_store::DedicatedSessionRecord,
+) -> Result<(), HandlerError> {
+    refuse_bounded_candidate_not_completed(session)?;
+    if session.candidate_disposition
+        != ryeos_app::runtime_db::DedicatedCandidateDisposition::RetainedForReview
+    {
+        return Ok(());
+    }
+    if let Some((command_sequence, contact)) =
+        ryeos_app::dedicated_session_service::bounded_contact_after_completion_fence(state, session)
+            .map_err(internal)?
+    {
+        return Err(contact_after_bounded_terminal(command_sequence, contact));
+    }
+    Ok(())
+}
+
+fn refuse_bounded_candidate_not_completed(
+    session: &ryeos_app::state_store::DedicatedSessionRecord,
+) -> Result<(), HandlerError> {
+    if session.candidate_disposition
+        != ryeos_app::runtime_db::DedicatedCandidateDisposition::RetainedForReview
+        || (session.terminal_reason.as_deref() == Some("completed")
+            && session.completion_fence.is_some())
+    {
+        return Ok(());
+    }
+    let outcome = session
+        .bounded_outcome
+        .as_ref()
+        .and_then(|outcome| serde_json::to_value(outcome.kind).ok())
+        .and_then(|kind| kind.as_str().map(str::to_owned))
+        .unwrap_or_else(|| "none".to_owned());
+    Err(HandlerError::Structured {
+        code: BOUNDED_CANDIDATE_NOT_COMPLETED.to_owned(),
+        status: 409,
+        body: json!({
+            "code": BOUNDED_CANDIDATE_NOT_COMPLETED,
+            "error": "the bounded turn did not complete; its candidate is kept for review and is never evaluated, integrated or qualified",
+            "terminal_reason": session.terminal_reason,
+            "bounded_outcome": outcome,
+        }),
+    })
 }
 
 fn candidate_evaluation_source_ready(
@@ -8323,6 +8527,7 @@ async fn start_candidate_operation(
         ryeos_app::thread_lifecycle::CandidateOperationPurpose::Integrate {
             accepted_evaluation_hash,
         } => {
+            refuse_bounded_candidate_unqualifiable(&state, &session)?;
             if req.integration.is_some()
                 || !candidate_evaluation_source_ready(
                     &session,
@@ -10006,6 +10211,7 @@ fn verified_candidate_source(
     let direct = session.candidate_snapshot_hash.as_deref() == Some(candidate_snapshot_hash)
         && session.candidate_validation_hash.as_deref() == Some(candidate_validation_hash);
     if integration.is_none() && direct {
+        refuse_bounded_candidate_unqualifiable(state, session)?;
         if !candidate_evaluation_source_ready(
             session,
             candidate_snapshot_hash,
@@ -10035,6 +10241,7 @@ fn verified_candidate_source(
         .candidate_validation_hash
         .as_deref()
         .ok_or_else(|| internal("retained source candidate has no validation identity"))?;
+    refuse_bounded_candidate_unqualifiable(state, session)?;
     if !candidate_evaluation_source_ready(session, source_candidate, source_validation) {
         return Err(HandlerError::BadRequest(
             "integration source is no longer an exact retained candidate".into(),
@@ -10526,6 +10733,7 @@ async fn validate_candidate_closure_and_base(
     state: Arc<AppState>,
 ) -> Result<Value, HandlerError> {
     let session = owned_session(&state, &ctx, &req.chain_root_id)?;
+    refuse_bounded_candidate_unqualifiable(&state, &session)?;
     if !candidate_evaluation_source_ready(
         &session,
         &req.candidate_snapshot_hash,
@@ -12866,12 +13074,12 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::{
-        CandidatePublicationRecovery, CheckpointRequest, CommandObservationRequest, CommandRequest,
-        HandoffPreflightRequest, HandoffRequest, QualifyCandidateRequest, ResumeRequest,
-        StartCandidateIntegrationRequest, classify_candidate_publication_recovery,
-        decode_worker_handoff_service_response, exact_reaped_source_worker_authority,
-        handoff_status_value, latest_handoff_job_for_chain,
-        validate_source_handoff_job_coordinates,
+        BOUNDED_CANDIDATE_NOT_COMPLETED, CandidatePublicationRecovery, CheckpointRequest,
+        CommandObservationRequest, CommandRequest, HandlerError, HandoffPreflightRequest,
+        HandoffRequest, QualifyCandidateRequest, ResumeRequest, StartCandidateIntegrationRequest,
+        classify_candidate_publication_recovery, decode_worker_handoff_service_response,
+        exact_reaped_source_worker_authority, handoff_status_value, latest_handoff_job_for_chain,
+        refuse_bounded_candidate_not_completed, validate_source_handoff_job_coordinates,
     };
     use ryeos_app::worker_handoff::{
         WORKER_SESSION_HANDOFF_OPERATION, WorkerHandoffJobRole, WorkerSessionHandoffJobOperation,
@@ -13672,6 +13880,77 @@ mod tests {
             "qualification must not accept an incomplete integration coordinate"
         );
     }
+
+    fn bounded_session_for_refusal(
+        disposition: ryeos_app::runtime_db::DedicatedCandidateDisposition,
+        terminal_reason: &str,
+        outcome: Option<ryeos_runtime::callback::DedicatedSessionBoundedOutcomeKind>,
+    ) -> ryeos_app::runtime_db::DedicatedSessionRecord {
+        ryeos_app::runtime_db::DedicatedSessionRecord {
+            placement_thread_id: "T-placement".to_owned(),
+            chain_root_id: "T-root".to_owned(),
+            owner_principal: "fp:owner".to_owned(),
+            admitted_capsule_hash: "a".repeat(64),
+            worker_instance_id: None,
+            worker_boot_epoch: None,
+            workspace_id: "workspace:bounded".to_owned(),
+            candidate_required: true,
+            candidate_disposition: disposition,
+            credential_profile_id: "credential:bounded".to_owned(),
+            credential_generation: 1,
+            remote_thread_id: None,
+            current_turn_id: None,
+            state: "terminal".to_owned(),
+            send_boundary: "outcome_unknown".to_owned(),
+            candidate_snapshot_hash: Some("b".repeat(64)),
+            candidate_validation_hash: Some("c".repeat(64)),
+            candidate_evaluation_hash: None,
+            candidate_evaluation: None,
+            candidate_qualification: None,
+            candidate_disposition_root_id: None,
+            candidate_disposition_operation_id: None,
+            publication_result: Some("retained_for_review".to_owned()),
+            completion_fence: None,
+            bounded_outcome: outcome.map(|kind| {
+                ryeos_runtime::callback::DedicatedSessionBoundedOutcome {
+                    kind,
+                    dimension: None,
+                    approval: None,
+                }
+            }),
+            terminal_reason: Some(terminal_reason.to_owned()),
+            created_at_ms: 1,
+            updated_at_ms: 2,
+        }
+    }
+
+    #[test]
+    fn a_bounded_candidate_whose_turn_did_not_complete_is_refused_with_its_code() {
+        use ryeos_app::runtime_db::DedicatedCandidateDisposition::{
+            OwnerDecision, RetainedForReview,
+        };
+        use ryeos_runtime::callback::DedicatedSessionBoundedOutcomeKind::OutcomeUnknown;
+
+        let unknown =
+            bounded_session_for_refusal(RetainedForReview, "failed", Some(OutcomeUnknown));
+        let error = refuse_bounded_candidate_not_completed(&unknown).unwrap_err();
+        let HandlerError::Structured { code, status, body } = error else {
+            panic!("expected a structured refusal, got {error:?}");
+        };
+        assert_eq!(code, BOUNDED_CANDIDATE_NOT_COMPLETED);
+        assert_eq!(status, 409);
+        assert_eq!(body["code"], BOUNDED_CANDIDATE_NOT_COMPLETED);
+        assert_eq!(body["terminal_reason"], "failed");
+        assert_eq!(body["bounded_outcome"], "outcome_unknown");
+
+        // `completed` without its completion fence is not a completed turn.
+        let unfenced = bounded_session_for_refusal(RetainedForReview, "completed", None);
+        assert!(refuse_bounded_candidate_not_completed(&unfenced).is_err());
+
+        // An owner-decided session is left to the caller's own refusal.
+        let owner = bounded_session_for_refusal(OwnerDecision, "failed", Some(OutcomeUnknown));
+        assert!(refuse_bounded_candidate_not_completed(&owner).is_ok());
+    }
 }
 
 #[cfg(test)]
@@ -13679,7 +13958,8 @@ mod integration_admission_tests {
     use super::{
         CANDIDATE_INTEGRATION_EVALUATOR_DIFFERS, CANDIDATE_INTEGRATION_PATHS_REFUSED,
         CANDIDATE_INTEGRATION_REFUSED_NEXT, CANDIDATE_INTEGRATION_RESULT_DIFFERS,
-        CANDIDATE_INTEGRATION_WRAPPER_EXCEEDS_CEILING, integration_path_refusal,
+        CANDIDATE_INTEGRATION_WRAPPER_EXCEEDS_CEILING, CONTACT_AFTER_BOUNDED_TERMINAL,
+        command_refusal, contact_after_bounded_terminal, integration_path_refusal,
         integration_wrapper_excess, refuse_integrated_evaluator_differs,
         refuse_integration_caller_content, refuse_integration_result_differs,
         refuse_integration_wrapper_beyond_ceiling, refuse_unadmissible_integration_paths,
@@ -13932,5 +14212,69 @@ mod integration_admission_tests {
             assert_eq!(code, CANDIDATE_INTEGRATION_EVALUATOR_DIFFERS);
             assert_eq!(status, 409);
         }
+    }
+
+    #[test]
+    fn a_contact_past_the_fence_is_a_structured_refusal_with_its_fields() {
+        let HandlerError::Structured { code, status, body } =
+            contact_after_bounded_terminal(4, "outcome_unknown")
+        else {
+            panic!("expected a structured refusal");
+        };
+        assert_eq!(code, CONTACT_AFTER_BOUNDED_TERMINAL);
+        assert_eq!(status, 409);
+        assert_eq!(body["code"], CONTACT_AFTER_BOUNDED_TERMINAL);
+        assert_eq!(body["command_sequence"], 4);
+        assert_eq!(body["contact"], "outcome_unknown");
+    }
+
+    #[test]
+    fn a_busy_session_refusal_maps_to_its_code_and_other_failures_keep_their_text() {
+        let typed = anyhow::Error::new(
+            ryeos_app::dedicated_session_service::BoundedRouteSessionNotIdle {
+                session_state: "turn_running".to_owned(),
+            },
+        )
+        .context("command refused");
+        let HandlerError::Structured { code, status, body } = command_refusal(typed) else {
+            panic!("expected a structured refusal");
+        };
+        assert_eq!(
+            code,
+            ryeos_app::dedicated_session_service::BOUNDED_ROUTE_SESSION_NOT_IDLE
+        );
+        assert_eq!(status, 409);
+        assert_eq!(body["code"], code);
+        assert_eq!(body["session_state"], "turn_running");
+
+        let HandlerError::BadRequest(message) = command_refusal(anyhow::anyhow!("something else"))
+        else {
+            panic!("an untyped failure keeps its text");
+        };
+        assert_eq!(message, "something else");
+    }
+
+    #[test]
+    fn an_unproved_worker_refusal_maps_to_its_code_with_the_proof_it_lacks() {
+        let typed = anyhow::Error::new(
+            ryeos_app::dedicated_session_service::WorkerCleanupUnproved {
+                session_state: "outcome_unknown".to_owned(),
+                worker_instance_id: "T-worker".to_owned(),
+                missing_proof: "its process identity cannot be read".to_owned(),
+            },
+        )
+        .context("terminate refused");
+        let HandlerError::Structured { code, status, body } = command_refusal(typed) else {
+            panic!("expected a structured refusal");
+        };
+        assert_eq!(
+            code,
+            ryeos_app::dedicated_session_service::WORKER_CLEANUP_UNPROVED
+        );
+        assert_eq!(status, 409);
+        assert_eq!(body["code"], code);
+        assert_eq!(body["session_state"], "outcome_unknown");
+        assert_eq!(body["worker_instance_id"], "T-worker");
+        assert_eq!(body["missing_proof"], "its process identity cannot be read");
     }
 }

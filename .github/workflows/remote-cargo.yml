@@ -15,6 +15,10 @@ name: Remote cargo
 #   gh workflow run remote-cargo.yml --ref work/<branch> \
 #     -f command=test -f bundles=next -f args="-p ryeosd --test <name>"
 #
+# A daemon test file is either its own binary (tests/<name>.rs: --test <name>)
+# or a module of a family binary (tests/<family>/<name>.rs: --test <family>,
+# and with command=gate add -E 'test(/^<name>::/)' to run that module only).
+#
 # bundles=next restores the bundle state of the newest next CI run whose bundles
 # job succeeded and whose artifact is unexpired (1 day retention), and prints
 # the next sha and run id. It fails if none is available, and refuses if the
@@ -60,7 +64,7 @@ on:
           - fmt
           - browser-package
       args:
-        description: "Arguments after the subcommand, e.g. -p ryeos-ui --lib, or -p ryeosd --all-targets -- -D warnings. gate passes them to scripts/gate.sh (nextest, one process per test, the merge gate's composition features), e.g. -p ryeosd --test node_journal_e2e; plain test is cargo test, all tests as threads of one process, so suites sharing the in-process TestNativeHost lock need -- --test-threads 1 there"
+        description: "Arguments after the subcommand, e.g. -p ryeos-ui --lib, or -p ryeosd --all-targets -- -D warnings. gate passes them to scripts/gate.sh (nextest, one process per test, the merge gate's composition features), e.g. -p ryeosd --test node_misc -E 'test(/^node_journal_e2e::/)'; plain test is cargo test, all tests as threads of one process, so suites sharing the in-process TestNativeHost lock need -- --test-threads 1 there"
         required: true
         type: string
       bundles:
@@ -72,6 +76,11 @@ on:
           - none
           - next
           - branch
+      bundle_set:
+        description: "with bundles=branch, the bundle set to populate (scripts/pkg/bundle-sets.sh), e.g. release-authority or bundle-source for a fixture node of that profile; next's bundle state is the development set only"
+        required: false
+        default: development
+        type: string
       workspace:
         description: "root for the main workspace; rune for the browser renderer's own workspace (crates/clients/rune)"
         required: false
@@ -137,8 +146,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
-          sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-install.sh libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@fa04a1451ff1842e2626ccb99004d0195b455a88 # master, pinned
@@ -185,6 +193,7 @@ jobs:
         if: ${{ inputs.bundles == 'next' }}
         env:
           GH_TOKEN: ${{ github.token }}
+          BUNDLE_SET: ${{ inputs.bundle_set }}
         # Restores the bundle state of a recent next CI run, refusing when that would hide branch changes.
         # Restore the refreshed bundle state of a recent `next` CI run into this
         # checkout (a branch under test), refusing when that would hide branch changes.
@@ -207,6 +216,7 @@ jobs:
         # Branch changes to crate sources can make the prebuilt bundle bins stale
         # relative to the branch; that only warns.
         run: |
+          [[ "$BUNDLE_SET" == development ]] || { echo "::error::bundles=next restores the development set only; use bundles=branch with bundle_set=$BUNDLE_SET"; exit 1; }
           set -euo pipefail
 
           repo="${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}"
@@ -273,9 +283,12 @@ jobs:
       # state is refused.
       - name: Refresh the bundles from this branch
         if: ${{ inputs.bundles == 'branch' }}
-        env:
-          GATE_BUNDLE_TARGET_DIR: ${{ runner.temp }}/ryeos-bundle-target
-        run: ./scripts/gate.sh --refresh-bundles --no-tests
+        uses: ./.github/actions/restore-bundle-state
+        with:
+          bundles-changed: "true"
+          github-token: ${{ github.token }}
+          bin-cache: "true"
+          bundle-set: ${{ inputs.bundle_set }}
 
       - name: Install the wasm-bindgen CLI the renderer's lock names
         if: ${{ inputs.command == 'browser-package' }}

@@ -924,6 +924,8 @@ fn list_in(
             name: name.to_owned(),
             launch,
             activated,
+            // Output goes to the journal; there is no log directory to check.
+            log_directory: Ok(()),
         });
     }
     Ok(Some(associations))

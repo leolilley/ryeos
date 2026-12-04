@@ -56,8 +56,8 @@ mod validation;
 pub(crate) use direct_execution::external_direct_program_test_fixture;
 pub use direct_execution::{
     ADMITTED_DIRECT_PROJECT_ROOT, ItemReleaseError, PreparedExternalDirectProjectFile,
-    PreparedItemPlan, ProcessContainmentRequirement, RunningItem, SpawnItemFailure,
-    SpawnItemFailureDisposition, SpawnItemParams, SpawnedItemAwaitingAttachment,
+    PreparedItemPlan, ProcessContainmentRequirement, RealizationMemberRefused, RunningItem,
+    SpawnItemFailure, SpawnItemFailureDisposition, SpawnItemParams, SpawnedItemAwaitingAttachment,
     SpawnedPersistentSessionAwaitingAttachment, capsule_requires_external_direct,
     effective_child_external_content_declarations, external_direct_environment,
     prepare_bundle_item_plan_for_qualification, prepare_captured_item_plan,
@@ -66,8 +66,9 @@ pub use direct_execution::{
     with_prepared_external_qualification_local_worker_plan,
 };
 pub(crate) use direct_execution::{
-    CompiledExternalDirectProgram, compile_external_direct_program,
-    retained_plan_matches_rederivation, validate_retained_external_direct_program,
+    ComparablePlan, CompiledExternalDirectProgram, compile_external_direct_program,
+    differing_plan_paths, plan_ignoring_run_bound, retained_plan_matches_rederivation,
+    validate_retained_external_direct_program,
 };
 #[cfg(test)]
 use sealed_request::SEALED_ROOT_EXECUTION_REQUEST_SCHEMA_VERSION;
@@ -1223,6 +1224,7 @@ impl CandidateIntegrationProcessCompletionFact {
             bail!("candidate integration result snapshot hash is not canonical");
         }
         Ok(ExecutionCompletion {
+            launch_failure_diagnostic: None,
             status: ThreadTerminalStatus::Completed,
             outcome_code: Some("success".to_owned()),
             result: Some(json!({
@@ -6457,8 +6459,11 @@ impl ThreadLifecycleService {
         if filter.exclude_kinds.contains(&item.kind) {
             return false;
         }
-        if let Some(project_root) = &filter.project_root
-            && item.project_root.as_deref().map(Path::new) != Some(project_root.as_path())
+        if let Some(project_roots) = &filter.project_roots
+            && !item
+                .project_root
+                .as_deref()
+                .is_some_and(|root| project_roots.iter().any(|scope| Path::new(root) == scope))
         {
             return false;
         }
@@ -7008,7 +7013,7 @@ impl ThreadLifecycleService {
         sort: ryeos_state::queries::ThreadSort,
     ) -> Result<Vec<ThreadListView>> {
         let mut items = self.state_store.list_threads_query(limit, filter, sort)?;
-        if filter.active_only || filter.project_root.is_some() {
+        if filter.active_only || filter.project_roots.is_some() {
             let crate::state_store::FollowParentListSnapshot { waiters, parents } =
                 self.state_store.follow_parent_list_snapshot()?;
             let mut enrichment_ids = items

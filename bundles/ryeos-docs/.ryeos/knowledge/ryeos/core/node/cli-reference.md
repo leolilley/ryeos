@@ -1,8 +1,8 @@
-<!-- ryeos:signed:2026-12-01T17:44:29Z:76205f0e83d3d64e0801720c6b79cd8347f5ef427b06bc33a2d427a7e7037e61:j9pAva2oeDadiP1ktpCow/xJgMLr3BapQXxMomU/ipy9OKhvKTCH4CQ6eFI6AqGO8Cvzn0Qv6OHTB/W7CkJFAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-04T04:47:39Z:a3e41f95378b0e546c6e7d9f2df75123f3a312abda348faf49105d52d955f9ba:pYmM7vhqW1766HNhlU/MYjkxO+rhB+Wn7J0rV7HYH+V5r/+yv177WabpBU16hMxunN+zVR87J/SjOLsJRNLZCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [reference, cli, verbs, aliases, lifecycle]
-version: "3.8.0"
+version: "3.9.0"
 description: >
   Complete reference for the ryeos CLI: local lifecycle verbs, local
   operator verbs, daemon-backed verbs, aliases, and arguments.
@@ -12,11 +12,27 @@ description: >
 
 The `ryeos` CLI has two execution paths:
 
-1. Local verbs that run without daemon dispatch: `init`, `start`, `stop`,
-   `node status`, `node doctor`, the `node reset ...` family, the `trust ...` verbs,
-   `authorize-key`, `publish`, and local vault maintenance verbs.
+1. Verbs the CLI handles itself, not dispatched to the daemon:
+   <!-- local-verbs -->`init`, `start`, `stop`, `identity`, `node status`,
+   `node doctor`, `node reset ...`, `node offline-operation sign`,
+   `node offline-operation facts`, `node offline-operation list`,
+   `node offline-operation submit`, `node external-execution ...`,
+   `trust pin`, `trust scope`, `trust retire`, `trust revoke`,
+   `trust succeed`, `publish`<!-- /local-verbs -->.
+   They are built into the CLI, or are bundle commands whose handler runs in
+   the CLI or whose availability is `local` or `stopped_node`. Some of them
+   still need a running node: `publish` calls the node's publication service,
+   `node offline-operation submit` posts to the running node's
+   offline-operations endpoint, and `node offline-operation facts` and `list`
+   do the same with `--remote` or `--url`.
 2. Daemon-backed verbs declared by signed bundle YAML and dispatched over
-   HTTP to a running daemon.
+   HTTP to a running daemon, such as `authorize-key` and `commit`. With the
+   node stopped, `authorize-key` refuses "initialized but not running".
+   `ryeos help <verb>` prints each verb's dispatch mode.
+
+A daemon-backed verb takes the node app root only from `RYEOS_APP_ROOT`; a
+trailing `--app-root` is passed to the service as a parameter, not used to
+locate the node.
 
 Daemon-backed dispatch is preflighted with local lifecycle status unless
 `RYEOSD_URL` is set. Lifecycle verbs ignore `RYEOSD_URL`.
@@ -30,6 +46,26 @@ resolved service declares `availability: both` uses the live daemon when that
 node is running. Otherwise, its standalone service must prove stopped-node
 ownership and independently admit the service. Standalone services do not
 acquire the supervised worker controller's scope authority.
+
+## Exit statuses
+
+A program that runs `ryeos` can tell these apart without reading the message.
+
+| Status | Meaning |
+|---|---|
+| 0 | Success. |
+| 1 | A failure with no more specific status. |
+| 64 | Usage: the project could not be resolved, or the command requires one. |
+| 69 | The node is initialized and not running (stopped, stale lifecycle metadata, or a failed startup). Run `ryeos start`. |
+| 70 | Internal: local input or output failed, or a response could not be decoded. |
+| 75 | Try again: the node is starting or not answering, it could not be reached, a key it needs is not there yet, or it answered HTTP 429, 502, 503 or 504. |
+| 77 | The node refused the caller (HTTP 401 or 403). |
+| 78 | Configuration: the node is not initialized, or a file or key the CLI reads is malformed. |
+
+The node-state statuses are those of daemon-backed commands. The local node's
+state is checked first: when it is not running, nothing is sent and the status
+is the node state's, whatever might answer at its address. With `RYEOSD_URL`
+set there is no local check, and the HTTP status decides.
 
 ## Minimal lifecycle surface
 
@@ -56,7 +92,9 @@ Signed command aliases still use their declared selector-to-service mappings.
 ryeos init [--node-profile <name> --host-class <class>] [--source <dir>] [--app-root <dir>] [--trust-file <file>]... [--invalidate-binding <section>/<id>]...
 ```
 
-Packaged installs use `/usr/share/ryeos` by default. The standard package selects
+Without `--source`, init reads the bundle tree beside the running binary
+(`<prefix>/share/ryeos` for `<prefix>/bin/ryeos`; `/usr/share/ryeos` for the
+package) and refuses, naming the path, when it is absent. The standard package selects
 its exact complete seed explicitly:
 
 ```bash
@@ -131,8 +169,11 @@ repaired before authenticated shutdown can proceed.
 ### `ryeos node host setup`
 
 ```bash
-ryeos node host setup --confirm [--app-root <dir>] [--bind <addr>] [--uds-path <path>]
+ryeos node host setup --confirm --node-memory-bytes <size> --node-processes <count> [--app-root <dir>] [--bind <addr>] [--uds-path <path>]
 ```
+
+Both ceilings are required. `--node-memory-bytes` takes bytes or a whole
+number with a unit (`8GiB`, `512 MiB`, `2GB`).
 
 One-time administrator-maintenance setup for an existing initialized node that
 will host dedicated workers requiring an OS delegation. It records an exact
@@ -157,6 +198,24 @@ required". For an unattended setup the operator provides that rule, for the
 root-owned `ryeosd` beside `ryeos` with the arguments setup passes:
 `host-provision --app-root <root> --controller-account-json <json>
 --node-resources-json <json>`.
+
+Setup also creates the service's log directories itself: the log root
+`/var/log/lillux-host-service` (root, mode 0755) and the service's own
+directory under it (the node's account and group, mode 0750). It works through
+descriptors only, with no external directory tool, so it behaves the same where
+`/usr/bin/install` is a multi-call link (Ubuntu 26.04). `/var/log` must be a
+directory owned by root and not writable by others; a group-writable one, as
+Ubuntu and Debian ship (root:syslog 0775), is accepted. An existing log
+directory is used only if it already has exactly that owner and mode. Anything
+else is refused with `host_service_log_directory_refused`, naming the path,
+what was found and the remedy. Setup never changes an existing directory's
+owner or mode. `ryeos node doctor` reports a missing or wrong log directory in
+its `host_services` row.
+
+A host set up by an earlier release records the previous runit integration
+version. `ryeos start` and `ryeos node host setup` refuse that association. With
+the node stopped, run `ryeos node host retire --confirm`, then
+`ryeos node host setup --confirm`.
 
 Setup intentionally leaves the native service inert across host boot. Running
 the node remains an explicit `ryeos start` decision, rather than an implicit
@@ -197,8 +256,10 @@ retires only those still missing. A service whose app root exists is never
 touched by the sweep. `ryeos node doctor` reports such services in its
 `host_services` row.
 
-Retirement needs root and a live service manager, so it has no automated
-end-to-end test. A manual check on a runit host: set up a throwaway node with
+Retirement needs root and a live service manager. CI's dispatch-only
+`host_service_setup` job runs setup, a standard node start, doctor and retire
+on ubuntu-24.04 and ubuntu-26.04 runners. A manual check on a runit host: set
+up a throwaway node with
 `ryeos node host setup --confirm --app-root <dir>`, confirm
 `/etc/runit/runsvdir/default/ryeos-<digest>` exists, run
 `ryeos node host retire --confirm --app-root <dir>`, and confirm the link, the
@@ -377,6 +438,10 @@ cure; see [`retire`](#ryeos-node-external-execution-retire).
 Operator note for the session spend cut, epoch 151.
 
 Every node runs `ryeos node reset execution-history --confirm --schema-cut-from 150 --schema-cut-to 151` on its next upgrade. A detached child's link no longer records any spend: the unused draw, release and session-key columns are gone, and the link keeps only its settlement time. No node policy changes in this cut.
+
+Operator note for the approval replies cut, epoch 152.
+
+Every node runs `ryeos node reset execution-history --confirm --schema-cut-from 151 --schema-cut-to 152` on its next upgrade. Each pending worker approval now records, when the request arrives, the worker's three fixed replies (accept, decline and expire) as a reply digest and the worker's own name for each option, and the digest over all three. An owner's decision must name that option-set digest, and the worker is sent only the reply recorded for the chosen option; a decision naming another option set is refused with `approval_option_set_mismatch`. Stored pending worker approvals are a clean cut: approval rows from epoch 151 carry no recorded replies, so they are discarded with the execution history and are not migrated.
 
 Operator note for the live root identity cut, epoch 149.
 
@@ -683,6 +748,12 @@ ryeos node reset policy-generation --node-profile <name> --host-class <class> --
 
 Each reset names one authority/schema epoch. None is a storage-reclamation
 shortcut, and none broadens into another reset scope implicitly.
+
+A `policy-generation` reset on a node whose policy generation no longer loads
+takes `--substrate-image-digest` from you. The refusal prints the identity the
+node recorded, labelled unverified, and `ryeos node doctor` shows it the same
+way: compare it with the digest of the release image you are installing, and
+pass that digest. The reset never reads the node's record as the digest.
 
 A bundle's node-owned state (see `ryeos/standard/bundle-state-home`) moves
 and is deleted only through three signed offline operations, local operator
@@ -1061,19 +1132,22 @@ verify against a sandbox the provider is still creating no longer spends it.
 operator-named `source_occurrence_id` instead of a `bootstrap_operation_id`
 until the external snapshot driver is retired.
 
-## Other local operator verbs
+## Other operator verbs
 
 - `ryeos trust ...` — manage the node's signer registry (table below).
-- `ryeos authorize-key --public-key <ed25519:...> --label <label> --scopes <scope,...>` — authorize a caller locally.
+- `ryeos authorize-key --public-key <ed25519:...> --label <label> --scopes <scope,...>` — authorize a caller. Daemon-backed: the node must be running.
 - `ryeos remote-descriptor --name <name> --url <url>` — ask the running daemon for this node's signed remote descriptor (a trust pin signed by the node key inside the daemon). The reply carries the descriptor and its signed `yaml`.
 - `ryeos admission-token --class <local_client|remote_node|remote_principal> --membership-class <class id> --scopes <scope,...> [--origin-site-id <site:id>] [--label <label>] [--ttl-secs <seconds>] [--grant-lifetime-secs <seconds>]` — mint a one-time local admission token file that admits one grant class into one membership class. `--membership-class` is required and must name a class of the node's membership policy, or the mint is refused `membership_class_unknown`. `--origin-site-id` is required for `remote_principal` and refused otherwise.
+- `RYEOS_CLIENT_KEY=<key> ryeos admission claim --token-file <minted-token.json>` — claim a `local_client` admission token as the person being admitted. The token file is the minted result the operator handed over; the claim carries exactly its token, class, scopes and label, signed by the key `RYEOS_CLIENT_KEY` names, and is posted to `/admission/claim`. With no key selected it is refused `client_key_required`, never signed by the operator key; a remote-class token is refused `admission_claim_class_not_local` (claim those with `ryeos remote admit`).
 - `ryeos bundle publish <source>` — the full bundle release pipeline (sign, manifest, trust doc).
-- `ryeos publish <bundle> --not-after <YYYY-MM-DD or RFC 3339 UTC instant>` — publish an installed bundle to anyone holding the link, signing the record with your operator key in this CLI.
+- `ryeos publish <bundle> --not-after <YYYY-MM-DD or RFC 3339 UTC instant>` — publish an installed bundle to anyone holding the link, signing the record with your operator key in this CLI. The handler runs in the CLI and calls the node's publication service, so the node must be running.
   The node also serves `GET /published/index` with no credential: a node-signed list of its live publications by name and version, with each entry's record hash and the bundle's `requires_bundles`. Its sequence moves up only when the list changes and is kept in `<app root>/.ryeos/state/publication-index.state`. If that file becomes unreadable, the index answers 503 and the sequence is not reset, because pullers refuse a lower sequence than one they have seen: restore the file, or write `{"sequence": N, "entries_digest": ""}` with N above the last sequence the node served.
 - `ryeos pull <https://host/published/id> --node fp:<node key fingerprint> --expect <record hash> [--allow-internal true]` — fetch, verify and stage a published bundle. It is staged, not installed; it takes effect at the next start by a signed operation (`ryeos node bundle-staging apply`).
 - `ryeos registry add <name> <url> --node fp:<key>` and `ryeos registry remove <name>` — queue the signed request that pins, or unpins, a registry: a node whose signed `/published/index` names resolve through. Nothing changes until the node's next start applies it; the receipt is read with `ryeos node offline-operation list`. A pin grants nothing: the publisher pin and the node key still bind every pulled byte.
-- `ryeos pull <bundle>@<version> [--from <registry>] [--allow-internal true]` — stage that exact bundle through a pinned registry. `--from` may be left out only when exactly one registry is pinned (`registry_choice_required` lists them otherwise), and a version is always required. The node fetches the registry's index, verifies it under the pinned key, refuses one older than (`index_rollback_refused`) or forked from (`index_equivocation_refused`) the last it saw, resolves the entry, then plans the pull before fetching anything: each bundle the entry requires is met by an installed bundle at a satisfying version or by the highest satisfying index entry, dependencies first, one version per name, every publisher pinned (refusals: `missing_dependency`, `dependency_unsatisfiable`, `dependency_cycle`, `lane_mixed_plan`, `dependency_plan_too_large`, `publisher_unpinned`, which names every unpinned publisher at once). Each planned bundle is then pulled by the link pull on its entry's record hash, in order, each entry compared with what was verified before staging, and a later bundle counts the earlier ones as present. The answer lists the `plan`, the requirements met by installed bundles (`met_by_installed`), and one entry in `stages` per bundle staged. A refusal part-way leaves the stages already made staged and names them (`staged_before_refusal`).
-- `ryeos node bundle-staging apply-plan --stage <name>:<tree digest>:<record hash> ...` — queue the signed request that applies a pull's stages in the plan's order at the node's next start, one `--stage` per bundle, dependencies first. The request pins the bundle set the whole plan leaves. A refused stage stops the plan: earlier stages stay installed, it and later ones stay staged, and the receipt is `partially_applied`.
+- `ryeos pull <bundle>@<version> [--from <registry>] [--replace true [--allow-rollback true]] [--allow-internal true]` — stage that exact bundle through a pinned registry. `--from` may be left out only when exactly one registry is pinned (`registry_choice_required` lists them otherwise), and a version is always required. The node fetches the registry's index, verifies it under the pinned key, refuses one older than (`index_rollback_refused`) or forked from (`index_equivocation_refused`) the last it saw, resolves the entry, then plans the pull before fetching anything: each bundle the entry requires is met by an installed bundle at a satisfying version or by the highest satisfying index entry, dependencies first, one version per name, every publisher pinned (refusals: `missing_dependency`, `dependency_unsatisfiable`, `dependency_cycle`, `lane_mixed_plan`, `dependency_plan_too_large`, `publisher_unpinned`, which names every unpinned publisher at once). Each planned bundle is then pulled by the link pull on its entry's record hash, in order, each entry compared with what was verified before staging, and a later bundle counts the earlier ones as present. The answer lists the `plan`, the requirements met by installed bundles (`met_by_installed`), and one entry in `stages` per bundle staged. A refusal part-way leaves the stages already made staged and names them (`staged_before_refusal`).
+
+  `--replace true` makes the pull an update of the publication-lane bundle this node already holds under that name; without it an installed name is still refused. Before any payload is fetched the node reads the installed bundle's lane marker and judges the target, taken from the verified record and the index entry, against it: the publisher key must be the same (`publication_publisher_changed`), the serving node must be the same (`publication_node_changed`), the index sequence must not be below the marker's (`update_index_rollback_refused`), one version must be one record (`update_equivocation_refused`), and the version must order above the installed one (`update_rollback_refused`; versions that cannot be ordered are `update_version_not_comparable`). `--allow-rollback true`, valid only with `--replace`, lifts that last rule alone. An update that would leave another installed bundle's `requires_bundles` unmet is refused naming the dependent (`update_strands_dependent`). The target's requirements and kinds are checked as for a first pull, and its manifest signer must still be one the node admits (`publication_publisher_unpinned`). A name held by a native install is refused (`bundle_name_held_by_native_lane`), and so is a name that is not installed (`bundle_not_installed`). A target that is exactly the installed record answers `update.status` `already_current` and stages nothing. Otherwise the bundle is staged and the answer's `update` says it replaces version X with Y; the receipt says the installed bundle is unchanged and the update takes effect only through a signed apply-plan stage with replace, at the next start.
+- `ryeos node bundle-staging apply-plan --stage <name>:<tree digest>:<record hash> ...` — queue the signed request that applies a pull's stages in the plan's order at the node's next start, one `--stage` per bundle, dependencies first. The request pins the bundle set the whole plan leaves. A refused stage stops the plan: earlier stages stay installed, it and later ones stay staged, and the receipt is `partially_applied`. Each stage is signed stating `replace` and `allow_rollback`, both false unless named: `--replace <name>` signs the stage of that name as an update of the installed publication-lane bundle (the stage of a pull made with `--replace true`), and `--allow-rollback <name>`, which needs `--replace` for the same name, lets its version order below the installed one. A name that is not one of the `--stage` bundles is refused.
 
 ## Endorsement verbs
 
@@ -1096,13 +1170,13 @@ The signer registry lives in `<app_root>/.ryeos/node/trust/`. See
 
 | Verb | Effect |
 |---|---|
-| `ryeos trust pin --from <PUBLISHER_TRUST.toml> --role publisher\|project_author\|authoring [--project pid:v1:<owner>/<name>\|own:<name>]... [--space <space>] [--kind <kind>]` | Pin a signer with the given role and scope; project entries are owner+name identities, never paths |
+| `ryeos trust pin --from <PUBLISHER_TRUST.toml> --role publisher\|operator\|project_author\|authoring [--project pid:v1:<owner>/<name>\|own:<name>]... [--space <space>] [--kind <kind>]` | Pin a signer with the given role and scope; project entries are owner+name identities, never paths |
 | `ryeos trust scope <fp> [--space <space>] [--kind <kind>] [--project pid:v1:<owner>/<name>\|own:<name>]... [--any-project]` | Replace a signer's scope. Adding the project space needs `--project` or `--any-project`; leaving it drops the projects. For an authoring key it takes no flags and restores the authoring scope; endorsements, not scope, trust what it signs |
 | `ryeos trust retire <fp>` | Retire a signer; it still verifies existing items |
 | `ryeos trust revoke <fp>` | Revoke a signer; it verifies nothing and cannot be pinned again |
-| `ryeos trust succeed --from <succession.toml>` | Apply a signed succession statement |
+| `ryeos trust succeed --from <succession.toml> --old <fp>` | Apply a signed succession statement; the new key takes over the old record's role and scope and the old record is retired |
 | `ryeos trust list` | List signer records (read-only) |
-| `ryeos trust show <fp>` | Show one signer record and its key events (read-only) |
+| `ryeos trust show --fingerprint <hex>` | Show one signer record and its key events (read-only) |
 
 `list` and `show` work on a running or stopped node. The five mutating
 verbs are signed offline operations (`node.trust.pin`, `node.trust.scope`,
@@ -1113,6 +1187,10 @@ by stopping the node, or by `ryeos node offline-operation submit --stop`
 separate from queueing; the node's local operator needs no grant for it).
 Each change appends a node-signed, hash-chained key event under
 `<app_root>/.ryeos/node/trust/events/`.
+
+### The development key on a node that holds official bundles
+
+The repository's development publisher key (`741a8bc6…`) has a published private half, so anyone can sign with it. A node whose profile or an installed bundle verifies under an official publisher key (current or retired) is mixed if it also trusts a known-public key: anything signed with the public key would load beside the official set. That is refused with `known_public_trust_in_mixed_node` at `ryeos init` (a `--trust-file` naming the key beside an official-signed profile or bundle), at every start, by a `ryeos trust pin` of the key on such a node, and by `ryeos node doctor`, whose `known_public_trust` row fails and names the key. A development node, signed under the development key, with bundles of your own or of a third party beside it, is not refused; doctor's `known_public_trust` row warns, with the key's label, that anything signed with the public key loads beside those bundles. A retired known-public key is refused the same way until a build refuses every new registration under a retired signer; doctor then warns instead, until the key is revoked. Initialise an official-signed set without the development trust file; on a node that keeps state, replace its dev-signed bundles with official-signed ones, then retire and revoke the key.
 
 ### Project registrations
 

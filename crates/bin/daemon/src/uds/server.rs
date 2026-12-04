@@ -1353,6 +1353,7 @@ async fn handle_finalize(
         &params.warnings,
     );
     let completion = ryeos_engine::contracts::ExecutionCompletion {
+        launch_failure_diagnostic: None,
         status: params.status,
         outcome_code: params.outcome_code,
         result: params.result,
@@ -2743,6 +2744,7 @@ mod tests {
                         supports_continuation: true,
                         supports_operator_followup: false,
                         retirement_fence: false,
+                        listing: Default::default(),
                     },
                 )
                 .with_test_profile(
@@ -2753,6 +2755,7 @@ mod tests {
                         supports_continuation: true,
                         supports_operator_followup: true,
                         retirement_fence: false,
+                        listing: Default::default(),
                     },
                 ),
         );
@@ -2846,6 +2849,7 @@ mod tests {
                 ]),
             ),
             provider_env: Arc::new(ryeos_app::vault::ProviderEnvironment::none()),
+            route_handlers: Default::default(),
             vault_ceilings: std::sync::Arc::new(ryeos_app::vault::VaultCeilings::operator_only(
                 "fp:test-operator",
             )),
@@ -3459,6 +3463,7 @@ mod tests {
             "threads.list",
             "threads.children",
             "threads.chain",
+            "threads.run_chains",
             // V5.2 cleanup: all runtime-internal bare methods removed
             "threads.create",
             "threads.mark_running",
@@ -3777,6 +3782,7 @@ mod tests {
             .finalize_from_completion_with_project_snapshot(
                 "T-project",
                 &ryeos_engine::contracts::ExecutionCompletion {
+                    launch_failure_diagnostic: None,
                     status: ryeos_engine::contracts::ThreadTerminalStatus::Completed,
                     outcome_code: Some("success".to_string()),
                     result: Some(json!({"ok": true})),

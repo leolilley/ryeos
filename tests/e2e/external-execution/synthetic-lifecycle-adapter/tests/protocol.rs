@@ -411,7 +411,7 @@ fn install_live_engine(
         },
     };
     let import_policy = ExternalContentImportPolicyRecord {
-        schema: 2,
+        schema: ryeos_node_runtime::node_policy::sections::external_content::EXTERNAL_CONTENT_POLICY_SCHEMA,
         roots,
         declared_roots: std::collections::BTreeMap::new(),
         limits: ExternalContentImportLimits {
@@ -960,6 +960,9 @@ fn bind_external_runtimes_to_qualification_verifier(
     let consumer = ryeos_app::external_content_admission::derive_consumer_authority_for_test(
         &resolution,
         &SubjectResolutionAuthority::Projectless,
+        &ryeos_engine::contracts::LogicalProject::Absent(
+            ryeos_engine::contracts::LogicalProjectAbsence::Projectless,
+        ),
     )
     .unwrap();
     let operator =
@@ -1299,9 +1302,13 @@ async fn prepare_external_worker_program_and_binding(
             admitted_placement(state),
         )
         .unwrap();
+    // The selected bundle consumer does not consult a project identity.
     let consumer = ryeos_app::external_content_admission::derive_consumer_authority_for_test(
         &resolution,
         subject,
+        &ryeos_engine::contracts::LogicalProject::Absent(
+            ryeos_engine::contracts::LogicalProjectAbsence::NotStated,
+        ),
     )
     .unwrap();
     let selected_digest =
@@ -2094,6 +2101,7 @@ fn dispatch_pinned_public_worker(
                         &state,
                         &prepared,
                         &context.plan_ctx.subject_resolution_authority,
+                        context.plan_ctx.signer_project(),
                         manifest_hash,
                     )
                     .unwrap();
@@ -2703,6 +2711,81 @@ fn supervisor_terminal_evidence(provider_state_root: &Path) -> String {
     } else {
         lines.join("; ")
     }
+}
+
+/// Name the synthetic lifecycle adapter's own error. A failed adapter
+/// operation writes its error to `adapter-failure-<operation>-<pid>.txt`
+/// directly under the provider state root and exits 126; the daemon reports
+/// only that exit, so these files are the one place the cause survives. Lists
+/// every such file, sorted by name, with its text capped at
+/// `ADAPTER_FAILURE_TEXT_BYTES` bytes (the end is kept, where the root cause
+/// of a chained error sits). Read-only; every failure to read is itself
+/// reported as text.
+fn adapter_failure_evidence(provider_state_root: &Path) -> String {
+    const ADAPTER_FAILURE_TEXT_BYTES: usize = 4096;
+    let entries = match std::fs::read_dir(provider_state_root) {
+        Ok(entries) => entries,
+        Err(error) => return format!("provider state unreadable: {error}"),
+    };
+    let mut names = entries
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with("adapter-failure-") && name.ends_with(".txt"))
+        .collect::<Vec<_>>();
+    if names.is_empty() {
+        return "no adapter-failure-*.txt files written".to_owned();
+    }
+    names.sort();
+    names
+        .iter()
+        .map(|name| match std::fs::read(provider_state_root.join(name)) {
+            Err(error) => format!("{name}: unreadable: {error}"),
+            Ok(bytes) => {
+                let text = String::from_utf8_lossy(&bytes);
+                if text.len() <= ADAPTER_FAILURE_TEXT_BYTES {
+                    return format!("{name}: {text:?}");
+                }
+                let mut start = text.len() - ADAPTER_FAILURE_TEXT_BYTES;
+                while !text.is_char_boundary(start) {
+                    start += 1;
+                }
+                format!(
+                    "{name}: (last {ADAPTER_FAILURE_TEXT_BYTES} of {} bytes) {:?}",
+                    text.len(),
+                    &text[start..]
+                )
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+#[test]
+fn adapter_failure_evidence_names_each_planted_failure() {
+    let root = tempfile::tempdir().unwrap();
+    assert_eq!(
+        adapter_failure_evidence(root.path()),
+        "no adapter-failure-*.txt files written"
+    );
+    std::fs::create_dir(root.path().join("occurrence")).unwrap();
+    std::fs::write(root.path().join("terminal.txt"), "not an adapter failure").unwrap();
+    let error = "operate failed: guest turn refused: candidate exited";
+    std::fs::write(root.path().join("adapter-failure-operate-4242.txt"), error).unwrap();
+    let long = format!("{}root cause", "x".repeat(10_000));
+    std::fs::write(root.path().join("adapter-failure-inspect-7.txt"), &long).unwrap();
+
+    let evidence = adapter_failure_evidence(root.path());
+    let operate = format!("adapter-failure-operate-4242.txt: {error:?}");
+    let inspect = "adapter-failure-inspect-7.txt: (last 4096 of 10010 bytes) \"";
+    assert!(evidence.contains(&operate), "{evidence}");
+    assert!(evidence.contains(inspect), "{evidence}");
+    assert!(evidence.contains("root cause"), "{evidence}");
+    assert!(!evidence.contains(&"x".repeat(4097)), "{evidence}");
+    assert!(!evidence.contains("not an adapter failure"), "{evidence}");
+    assert!(
+        evidence.find(inspect) < evidence.find(&operate),
+        "files are listed in name order: {evidence}"
+    );
 }
 
 fn serve_candidate_controller_tls(
@@ -5110,6 +5193,7 @@ async fn run_production_tls_candidate(
                 // or recover a lost activation observation. Print paths only,
                 // never the private bootstrap/adapter document contents.
                 let terminal_evidence = supervisor_terminal_evidence(provider_state.path());
+                let adapter_failures = adapter_failure_evidence(provider_state.path());
                 let retained_provider_state = provider_state.keep();
                 // The dispatch error leads the report: the store reads below
                 // can themselves be refused (an expired runtime deadline is
@@ -5119,6 +5203,7 @@ async fn run_production_tls_candidate(
                     "public worker dispatch failed: {error:#}; placement={placement}; \
                      retained_node={}; retained_provider_state={}; \
                      supervisor_terminal={terminal_evidence}; \
+                     adapter_failures={adapter_failures}; \
                      base_snapshot={base_snapshot_hash}; \
                      controller_evidence={:#?}; \
                      thread={:#?}; session={:#?}; commands={:#?}; \
@@ -5138,10 +5223,12 @@ async fn run_production_tls_candidate(
         if public["thread"]["status"] != "completed" {
             let retained_node = retain_failed_node(root);
             let terminal_evidence = supervisor_terminal_evidence(provider_state.path());
+            let adapter_failures = adapter_failure_evidence(provider_state.path());
             let retained_provider_state = provider_state.keep();
             panic!(
                 "public worker terminal failed; retained_node={}; retained_provider_state={}; \
-                 supervisor_terminal={terminal_evidence}; dispatch={public:#}; controller_evidence={:#?}; commands={:#?}",
+                 supervisor_terminal={terminal_evidence}; adapter_failures={adapter_failures}; \
+                 dispatch={public:#}; controller_evidence={:#?}; commands={:#?}",
                 retained_node.display(),
                 retained_provider_state.display(),
                 controller_evidence.lock(),
@@ -5636,8 +5723,9 @@ async fn run_production_tls_candidate(
     started.unwrap_or_else(|error| {
         panic!(
             "exclusive capsule start failed: {error:#}; supervisor_terminal={}; \
-             controller evidence: {:?}",
+             adapter_failures={}; controller evidence: {:?}",
             supervisor_terminal_evidence(provider_state.path()),
+            adapter_failure_evidence(provider_state.path()),
             controller_evidence.lock(),
         )
     });
@@ -5726,8 +5814,9 @@ async fn run_production_tls_candidate(
     .unwrap_or_else(|error| {
         panic!(
             "joined session start failed: {error:#}; supervisor_terminal={}; \
-             controller evidence: {:?}; retained commands: {:#?}",
+             adapter_failures={}; controller evidence: {:?}; retained commands: {:#?}",
             supervisor_terminal_evidence(provider_state.path()),
+            adapter_failure_evidence(provider_state.path()),
             controller_evidence.lock(),
             state.state_store.dedicated_session_commands(&placement),
         )

@@ -367,7 +367,7 @@ fn collect_raised(
                     MAX_PROJECT_THREADS,
                     &ryeos_app::thread_lifecycle::ThreadListFilter {
                         principal: Some(owner.to_owned()),
-                        project_root: Some(root.to_path_buf()),
+                        project_roots: Some(vec![root.to_path_buf()]),
                         // A seat is the UI's own session thread, not attention.
                         exclude_kinds: vec![crate::handlers::ui_seat::seat_kind(state)?],
                         ..Default::default()
@@ -647,6 +647,7 @@ fn approval_item(
             "approval_id": approval.approval_id,
             "worker_boot_epoch": approval.worker_boot_epoch,
             "request_digest": approval.request_digest,
+            "option_set_digest": approval.option_set_digest,
             "operation_class": approval.operation_class,
             "requested_authority": authority,
         }),
@@ -787,6 +788,8 @@ mod tests {
                     "display": {"title": "run"},
                     "request_id": "secret-upstream-id",
                 }),
+                replies: json!({}),
+                option_set_digest: "0".repeat(64),
                 state: state.into(),
                 decision_principal: None,
                 decision: None,

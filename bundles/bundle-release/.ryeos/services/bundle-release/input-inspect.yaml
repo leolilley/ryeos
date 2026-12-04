@@ -1,9 +1,11 @@
-# ryeos:signed:2026-11-24T20:26:04Z:9cc2e856b8493c6dbf8d47d22c49733671cc85770e5592fc5dd3605850d2cade:UVUVeDOyBBLQ8ibdHlmFyP2WLbtJ55oDD+g/QEF5/B+MbokXlaYavxDxRUfe98MsYAsgSMQT+JLJ9xyzlfzxDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:10Z:45ca5d4822e6ba16ceb5c494e39443383352d7dcd916278afa8acc2d1bae8a99:b9rrcWFvPNSX601Ldr3tRAV6aCehkh+S8J1oqFPSPu6kuHdOryLU95sEuIFGo9u2dJNVHTrO5FhHiYiMWU8rDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: input-inspect
 version: "1.0.0"
 description: Resolve one exact native bundle release input and its owned payloads without mutation.
 endpoint: bundle-release.input-inspect
+class: operator_only
+issues_authority: false
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false

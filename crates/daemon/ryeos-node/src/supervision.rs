@@ -897,6 +897,9 @@ pub struct NodeHostService {
     pub activated: bool,
     /// Why this association is not a RyeOS node service, when it is not.
     pub problem: Option<String>,
+    /// What is wrong with the association's log directory, when it is
+    /// absent or not exactly as host setup creates it.
+    pub log_problem: Option<String>,
     launch: Option<lillux::HostServiceLaunch>,
 }
 
@@ -907,7 +910,9 @@ impl NodeHostService {
             name,
             launch,
             activated,
+            log_directory,
         } = association;
+        let log_problem = log_directory.err();
         let classified = launch.map_err(anyhow::Error::msg).and_then(|launch| {
             let (kind, app_root) = recorded_app_root(&name, &launch)?;
             Ok((kind, app_root, launch))
@@ -919,6 +924,7 @@ impl NodeHostService {
                 app_root: Some(app_root),
                 activated,
                 problem: None,
+                log_problem,
                 launch: Some(launch),
             },
             Err(error) => Self {
@@ -927,6 +933,7 @@ impl NodeHostService {
                 app_root: None,
                 activated,
                 problem: Some(format!("{error:#}")),
+                log_problem,
                 launch: None,
             },
         }
@@ -2028,6 +2035,7 @@ mod tests {
                 root.to_str().unwrap(),
             ])),
             activated: true,
+            log_directory: Ok(()),
         }
     }
 
@@ -2328,6 +2336,7 @@ mod tests {
             name: publisher_name.clone(),
             launch: Ok(publisher.clone()),
             activated: true,
+            log_directory: Ok(()),
         });
         assert_eq!(classified.kind, Some(HostServiceKind::Publisher));
         assert_eq!(classified.problem, None);
@@ -2337,6 +2346,7 @@ mod tests {
             name: other,
             launch: Ok(publisher),
             activated: true,
+            log_directory: Ok(()),
         });
         assert_eq!(misnamed.kind, None);
         assert!(misnamed.problem.is_some());

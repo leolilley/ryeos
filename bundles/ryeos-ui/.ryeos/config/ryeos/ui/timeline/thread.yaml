@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T05:05:42Z:5ec86de72e6efbc5e6240c3c5bebeee0460240af9e37638da7dfe1f69865e79c:tG9HYOsSTdcrrhVvWkwacBdxP+TtmEzqYpjhZuZK3HQ8z9BrP7GAN1gwqfKotE2KYzFXQeEBmdg33mDgGMXABQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T00:43:27Z:e932d4346959691874eb4401b493ef0ef95c347c58fa32de071d5c31546bf697:KYqkJZn5o8yN/c2GvSEkDhw3RQNQWCz6FYnWso0TBEaEQZOJBeANZlQKDbAcnmqah3UeuTRR9mrBei2CWkbvCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Thread timeline definition: how a chain's events fold into timeline items.
 # Declarative data read by the timeline service; the fold engine names no event type itself.
 category: ryeos/ui/timeline
@@ -510,6 +510,11 @@ events:
         - type: marker
           tone: [{default: good}]
           project: {headline: {join: [{path: payload.turn_id, prefix: "hosted turn completed "}]}}
+  hosted_session.turn_abandoned:
+    - emit:
+        - type: marker
+          tone: [{default: danger}]
+          project: {headline: {join: [{path: payload.turn_id, prefix: "hosted turn ended without completing "}]}, reason: payload.reason}
   hosted_session.approval_requested:
     - emit:
         - type: ask
@@ -522,6 +527,7 @@ events:
             headline: {join: [{path: payload.observation.operation_class, prefix: "approval requested: "}]}
             approval_id: payload.approval_id
             request_digest: payload.request_digest
+            option_set_digest: payload.option_set_digest
             accept_allowed: payload.observation.accept_allowed
   hosted_session.approval_expired:
     - emit:
@@ -530,7 +536,7 @@ events:
     - emit:
         - type: ask
           key: [payload.approval_id]
-          state: {from: payload.decision, map: {approve: approved, approved: approved, deny: denied, denied: denied}, default: decided}
+          state: {from: payload.decision, map: {accept: accepted, decline: declined}, default: decided}
           tone: [{default: accent}]
           project: {decision: payload.decision}
   hosted_approval.delivery_contacting:

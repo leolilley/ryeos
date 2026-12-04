@@ -1,9 +1,11 @@
-# ryeos:signed:2026-11-24T20:26:04Z:352e853e9a2bbb0fdde8d3925bce88da59d6bcb0448197ee46e1697050c0475e:E5/6iza62ZtlVNvzwtDFPnQKTi6sBAvW24WKazHXVSWJqHa2z+xzKhldRXSygVxElmIZigvPfRo6Hse86obYCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:10Z:8d14cebbfe20fd0aed40d98f1b2ddade8958e517db9313513e2ecbd660c6ea45:RqS6OuIGAvAIFO1Ug706+nNpl0DSl50D0DEFd65aVk6UtrSv1bNJCN1IFnLs4XxYg987Hu5E1Unkhec8HP1lAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: core-seed-qualify
 version: "1.1.0"
 description: Independently qualify the exact signed Core seed before substrate assembly.
 endpoint: bundle-release.core-seed-qualify
+class: operator_only
+issues_authority: false
 ui_read_only: false
 state_access: read_write
 record_thread: true

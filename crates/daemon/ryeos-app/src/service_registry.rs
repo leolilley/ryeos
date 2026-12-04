@@ -180,6 +180,51 @@ pub fn requires_compiled_service_handler(composed: &Value) -> Result<bool> {
     }
 }
 
+/// The bounds a signed service item declares for its own handler under
+/// `limits`: each a name and a positive integer. The executor hands them to
+/// the handler with its context, so a bound is part of the signed definition
+/// and no request can raise it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ServiceLimits(std::collections::BTreeMap<String, u64>);
+
+impl ServiceLimits {
+    /// Limits holding exactly `bounds`, for handler tests that call a handler
+    /// without its signed item.
+    pub fn from_bounds<'a>(bounds: impl IntoIterator<Item = (&'a str, u64)>) -> Self {
+        Self(
+            bounds
+                .into_iter()
+                .map(|(name, bound)| (name.to_owned(), bound))
+                .collect(),
+        )
+    }
+
+    /// The named bound, or `None` when the item declares no such bound.
+    pub fn get(&self, name: &str) -> Option<u64> {
+        self.0.get(name).copied()
+    }
+}
+
+/// Extract `limits` from a verified service item's metadata. Absent means the
+/// item declares no bound; anything other than a mapping of positive
+/// integers is refused.
+pub fn extract_service_limits(metadata_extra: &HashMap<String, Value>) -> Result<ServiceLimits> {
+    let Some(value) = metadata_extra.get("limits") else {
+        return Ok(ServiceLimits::default());
+    };
+    let Value::Object(map) = value else {
+        anyhow::bail!("service YAML field 'limits' must be a mapping");
+    };
+    let mut limits = std::collections::BTreeMap::new();
+    for (name, bound) in map {
+        let bound = bound.as_u64().filter(|bound| *bound > 0).ok_or_else(|| {
+            anyhow::anyhow!("service YAML limit '{name}' must be a positive integer")
+        })?;
+        limits.insert(name.clone(), bound);
+    }
+    Ok(ServiceLimits(limits))
+}
+
 /// Whether a verified service invocation should create a durable lifecycle
 /// thread. Auditability remains the secure default.
 pub fn extract_record_thread(metadata_extra: &HashMap<String, Value>) -> Result<bool> {
@@ -187,6 +232,101 @@ pub fn extract_record_thread(metadata_extra: &HashMap<String, Value>) -> Result<
         None => Ok(true),
         Some(Value::Bool(value)) => Ok(*value),
         Some(_) => anyhow::bail!("service YAML field 'record_thread' must be a boolean"),
+    }
+}
+
+/// Who may be shown a service's answer. Declared by every signed service
+/// item; it confers nothing at runtime, each handler keeps its own checks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServiceClass {
+    OperatorOnly,
+    OwnerFiltered,
+    NodePublic,
+}
+
+impl ServiceClass {
+    /// The spelling an item authors.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::OperatorOnly => "operator_only",
+            Self::OwnerFiltered => "owner_filtered",
+            Self::NodePublic => "node_public",
+        }
+    }
+}
+
+/// A refusal of a service item's `class` or `issues_authority` field. There
+/// is no default for either: an item that omits or misspells one is refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ServiceClassRefusal {
+    ClassMissing,
+    ClassUnknown(String),
+    IssuesAuthorityMissing,
+    IssuesAuthorityInvalid,
+}
+
+impl ServiceClassRefusal {
+    /// Stable machine-readable refusal code.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::ClassMissing => "service_class_missing",
+            Self::ClassUnknown(_) => "service_class_unknown",
+            Self::IssuesAuthorityMissing => "service_issues_authority_missing",
+            Self::IssuesAuthorityInvalid => "service_issues_authority_invalid",
+        }
+    }
+}
+
+impl std::fmt::Display for ServiceClassRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::ClassMissing => write!(
+                f,
+                "service item must declare `class: operator_only | owner_filtered | node_public`"
+            ),
+            Self::ClassUnknown(value) => write!(
+                f,
+                "service field 'class' has invalid value '{value}'; expected operator_only | owner_filtered | node_public"
+            ),
+            Self::IssuesAuthorityMissing => write!(
+                f,
+                "service item must declare `issues_authority: true | false`"
+            ),
+            Self::IssuesAuthorityInvalid => {
+                write!(f, "service field 'issues_authority' must be a boolean")
+            }
+        }
+    }
+}
+
+impl std::error::Error for ServiceClassRefusal {}
+
+/// The service's declared class. Absent or unrecognised values are refused;
+/// nothing is assumed.
+pub fn extract_service_class(
+    metadata_extra: &HashMap<String, Value>,
+) -> Result<ServiceClass, ServiceClassRefusal> {
+    match metadata_extra.get("class") {
+        None | Some(Value::Null) => Err(ServiceClassRefusal::ClassMissing),
+        Some(Value::String(value)) => match value.as_str() {
+            "operator_only" => Ok(ServiceClass::OperatorOnly),
+            "owner_filtered" => Ok(ServiceClass::OwnerFiltered),
+            "node_public" => Ok(ServiceClass::NodePublic),
+            other => Err(ServiceClassRefusal::ClassUnknown(other.to_owned())),
+        },
+        Some(other) => Err(ServiceClassRefusal::ClassUnknown(other.to_string())),
+    }
+}
+
+/// Whether the service's handler can write authority (grants, pins, trust
+/// records, policy, enrolment, endorsement). Absent values are refused.
+pub fn extract_issues_authority(
+    metadata_extra: &HashMap<String, Value>,
+) -> Result<bool, ServiceClassRefusal> {
+    match metadata_extra.get("issues_authority") {
+        None | Some(Value::Null) => Err(ServiceClassRefusal::IssuesAuthorityMissing),
+        Some(Value::Bool(value)) => Ok(*value),
+        Some(_) => Err(ServiceClassRefusal::IssuesAuthorityInvalid),
     }
 }
 
@@ -324,6 +464,60 @@ mod tests {
             }))
             .is_err()
         );
+    }
+
+    fn class_metadata(entries: &[(&str, Value)]) -> HashMap<String, Value> {
+        entries
+            .iter()
+            .map(|(key, value)| ((*key).to_owned(), value.clone()))
+            .collect()
+    }
+
+    #[test]
+    fn service_class_parses_the_three_classes() {
+        for (value, expected) in [
+            ("operator_only", ServiceClass::OperatorOnly),
+            ("owner_filtered", ServiceClass::OwnerFiltered),
+            ("node_public", ServiceClass::NodePublic),
+        ] {
+            let metadata = class_metadata(&[("class", serde_json::json!(value))]);
+            assert_eq!(extract_service_class(&metadata), Ok(expected));
+            assert_eq!(expected.as_str(), value);
+        }
+    }
+
+    #[test]
+    fn service_class_missing_is_refused() {
+        let refusal = extract_service_class(&HashMap::new()).unwrap_err();
+        assert_eq!(refusal, ServiceClassRefusal::ClassMissing);
+        assert_eq!(refusal.code(), "service_class_missing");
+    }
+
+    #[test]
+    fn service_class_unknown_is_refused() {
+        for value in [serde_json::json!("public"), serde_json::json!(3)] {
+            let metadata = class_metadata(&[("class", value)]);
+            let refusal = extract_service_class(&metadata).unwrap_err();
+            assert_eq!(refusal.code(), "service_class_unknown");
+        }
+    }
+
+    #[test]
+    fn service_issues_authority_missing_is_refused() {
+        let refusal = extract_issues_authority(&HashMap::new()).unwrap_err();
+        assert_eq!(refusal, ServiceClassRefusal::IssuesAuthorityMissing);
+        assert_eq!(refusal.code(), "service_issues_authority_missing");
+    }
+
+    #[test]
+    fn service_issues_authority_parses_booleans_and_refuses_other_types() {
+        for value in [true, false] {
+            let metadata = class_metadata(&[("issues_authority", serde_json::json!(value))]);
+            assert_eq!(extract_issues_authority(&metadata), Ok(value));
+        }
+        let metadata = class_metadata(&[("issues_authority", serde_json::json!("true"))]);
+        let refusal = extract_issues_authority(&metadata).unwrap_err();
+        assert_eq!(refusal.code(), "service_issues_authority_invalid");
     }
 
     #[test]

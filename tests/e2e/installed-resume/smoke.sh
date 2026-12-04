@@ -236,6 +236,95 @@ bounded() {
   bounded_for "$COMMAND_TIMEOUT" "$@"
 }
 
+# Under the host service, a start whose daemon fails to bind is refused with
+# that failure, and a second start against the same held port is refused as
+# promptly: the readiness timeout is never what ends it. Run before any thread
+# exists, so the stop is clean; the node's own endpoint is restored after.
+held_port_starts() {
+  [[ "$HOST_SERVICE" == "1" ]] || return 0
+  ryeos_term_begin VERIFY "repeated supervised start against a held port"
+  local original_bind port_file holder_pid held_port attempt output status
+  original_bind="$(timeout 5 ryeos node status --json | python3 -c '
+import json, sys
+def find(node):
+    if isinstance(node, dict):
+        if isinstance(node.get("bind"), str):
+            return node["bind"]
+        for value in node.values():
+            found = find(value)
+            if found:
+                return found
+    elif isinstance(node, list):
+        for value in node:
+            found = find(value)
+            if found:
+                return found
+    return None
+print(find(json.load(sys.stdin)) or "")
+')"
+  [[ -n "$original_bind" ]] || {
+    ryeos_term_fail "the running node reports no bind address"
+    return 1
+  }
+  bounded ryeos stop
+  port_file="$WORK_ROOT/held-port"
+  python3 -c '
+import socket, sys, time
+held = socket.socket()
+held.bind(("127.0.0.1", 0))
+held.listen()
+with open(sys.argv[1], "w") as port_file:
+    port_file.write(str(held.getsockname()[1]))
+time.sleep(600)
+' "$port_file" &
+  holder_pid=$!
+  for _ in $(seq 1 50); do
+    [[ -s "$port_file" ]] && break
+    sleep 0.1
+  done
+  held_port="$(cat "$port_file")"
+  for attempt in first second; do
+    start_log="$WORK_ROOT/held-port-start-$attempt.log"
+    set +e
+    timeout 120 ryeos start --bind "127.0.0.1:$held_port" >"$start_log" 2>&1 &
+    start_pid=$!
+    wait "$start_pid"
+    status=$?
+    set -e
+    output="$(cat "$start_log")"
+    if [[ "$status" != "0" ]] && ! grep -Fq "failed to bind" <<<"$output"; then
+      echo "--- the $attempt start's own output ($status)" >&2
+      cat "$start_log" >&2
+      echo "--- node status after the $attempt start" >&2
+      timeout 20 ryeos node status --json 2>&1 | head -c 1500 >&2 || true
+      echo "--- host service log tail" >&2
+      sudo -n sh -c 'for f in /var/log/lillux-host-service/*/current; do tail -n 25 "$f"; done' >&2 2>&1 || true
+    fi
+    if [[ "$status" == "0" ]]; then
+      ryeos_term_fail "the $attempt supervised start against a held port succeeded"
+      printf '%s\n' "$output" >&2
+      kill "$holder_pid" 2>/dev/null || true
+      return 1
+    fi
+    if [[ "$status" == "124" ]] || grep -Fq "timed out waiting for RyeOS daemon lifecycle readiness" <<<"$output"; then
+      ryeos_term_fail "the $attempt supervised start waited instead of reporting the bind failure"
+      printf '%s\n' "$output" >&2
+      kill "$holder_pid" 2>/dev/null || true
+      return 1
+    fi
+    if ! grep -Fq "failed to bind" <<<"$output"; then
+      ryeos_term_fail "the $attempt supervised start did not name the bind failure"
+      printf '%s\n' "$output" >&2
+      kill "$holder_pid" 2>/dev/null || true
+      return 1
+    fi
+  done
+  kill "$holder_pid" 2>/dev/null || true
+  bounded ryeos start --bind "$original_bind"
+  wait_ready
+  ryeos_term_end success VERIFY "both supervised starts were refused with the bind failure"
+}
+
 mkdir -p "$PROJECT_ROOT/.ryeos/tools/smoke" "$PROJECT_ROOT/.ryeos/graphs/smoke"
 # The tool's wrapper runtime declares native_resume, so a daemon restart
 # respawns the process under the resumed graph instead of failing it.
@@ -394,12 +483,34 @@ if [[ -n "$TRUST_FILE" ]]; then
   }
   init_args+=(--trust-file "$TRUST_FILE")
 fi
+# The installed binaries need no glibc newer than the node's floor, so the
+# floor named to a stranger is the floor the build really has.
+glibc_floor_check() {
+  local floor_file glibc_floor binary needed bin_dir
+  floor_file="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)/crates/kernel/lillux/src/host_floor.rs"
+  glibc_floor="$(sed -n '/^pub const GLIBC_FLOOR/,/^};/p' "$floor_file" | tr -d ' \n' | sed 's/.*major:\([0-9]*\),minor:\([0-9]*\),.*/\1.\2/')"
+  [[ "$glibc_floor" =~ ^[0-9]+\.[0-9]+$ ]] || {
+    ryeos_term_fail "cannot read the glibc floor from $floor_file"
+    return 1
+  }
+  bin_dir="$(dirname "$(readlink -f "$(command -v ryeos)")")"
+  for binary in "$bin_dir"/ryeos "$bin_dir"/ryeosd; do
+    needed="$(objdump -T "$binary" | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -uV | tail -n1)"
+    [[ -n "$needed" && "$(printf '%s\n%s\n' "$needed" "$glibc_floor" | sort -V | tail -n1)" == "$glibc_floor" ]] || {
+      ryeos_term_fail "$binary needs glibc ${needed:-unknown}, newer than the floor $glibc_floor"
+      return 1
+    }
+    ryeos_term_info "$(basename "$binary") needs glibc $needed (floor $glibc_floor)"
+  done
+}
+glibc_floor_check
 bounded_for "$INIT_TIMEOUT" ryeos "${init_args[@]}"
 host_service_setup
 ryeos_term_info "signing resumable fixture"
 bounded ryeos --project "$PROJECT_ROOT" sign tool:smoke/resume_runtime tool:smoke/resume graph:smoke/resume
 bounded ryeos start
 wait_ready
+held_port_starts
 
 ryeos_term_begin VERIFY "launching resumable fixture"
 LAUNCH_JSON="$(bounded ryeos --project "$PROJECT_ROOT" execute --async graph:smoke/resume --json)"

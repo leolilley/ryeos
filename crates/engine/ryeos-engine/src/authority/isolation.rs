@@ -24,6 +24,10 @@ use ryeos_isolation_protocol::{
     WorkspaceLifecycleOperation,
 };
 
+/// Modes a realization-member command may have on disk: a content tree's
+/// executable, or the large-object store's shared read-only executable.
+const REALIZATION_COMMAND_MODES: [u32; 2] = [0o755, 0o555];
+
 mod authority;
 mod backend;
 mod generation_scope;
@@ -62,8 +66,8 @@ pub use policy::{
     IsolationLimitsPolicy, IsolationLiveProjectPolicy, IsolationMode, IsolationNetworkMode,
     IsolationNetworkPolicy, IsolationNetworkRuntimeFile, IsolationPolicy, IsolationPolicyDocument,
     IsolationProcessScopePolicy, IsolationSharedFilesystemPolicy, MAX_HOST_CLASSES,
-    MAX_PROCESS_SCOPE_CONTROL_TIMEOUT_MS, floor_requires_outright, nested_sandbox_from,
-    valid_host_class_name,
+    MAX_PROCESS_SCOPE_CONTROL_TIMEOUT_MS, MEMBER_TOOL_FLOOR, floor_requires_outright,
+    member_tool_enforcement_gap, nested_sandbox_from, valid_host_class_name,
 };
 use provenance::redacted_plan_digest;
 pub use provenance::{
@@ -2680,12 +2684,17 @@ impl IsolationRuntime {
                 "realization command member is {size} bytes, exceeding configured per-file limit {max_bytes}"
             )));
         }
-        let mode = observed.permission_mode().map_err(|error| {
+        let mode = observed.full_permission_mode().map_err(|error| {
             refused(format!("inspect realization command member mode: {error}"))
         })?;
-        if mode != 0o755 {
+        // A content tree keeps an executable at 0o755; the large-object
+        // store publishes one shared read-only inode at 0o555. The full mode
+        // is read, set-id and sticky bits included, so any other mode (a
+        // write bit for group or other, setuid, setgid, sticky, partial
+        // execute) is refused. The content hash below is checked either way.
+        if !REALIZATION_COMMAND_MODES.contains(&mode) {
             return Err(refused(format!(
-                "realization command member mode is {mode:#o}, expected 0o755"
+                "realization command member mode is {mode:#o}, expected 0o755 or 0o555"
             )));
         }
         let observed_hash = member
@@ -4827,7 +4836,7 @@ impl IsolationRuntime {
             .as_ref()
             .map(lillux::time::OriginalNamespaceOccupancyHandoff::original_deadline);
         let (
-            supervised_status,
+            mut supervised_status,
             status_writer,
             status_fd,
             adapter_lifecycle,
@@ -4905,6 +4914,14 @@ impl IsolationRuntime {
                 )
             }
         };
+        // Every adapter launch reads the adapter's not-executed document: a
+        // target Lillux never executed is a spawn failure, never a run failure.
+        supervised_status
+            .accept_target_not_executed(
+                ryeos_isolation_protocol::ISOLATION_TARGET_NOT_EXECUTED_STATUS_SCHEMA,
+                ryeos_isolation_protocol::MAX_NOT_EXECUTED_DIAGNOSTIC_BYTES,
+            )
+            .map_err(|reason| refused(format!("accept not-executed status: {reason}")))?;
         inherited_fds.push(status_writer);
         let mut authorities = Vec::new();
         let mut mounts = Vec::new();
@@ -5788,13 +5805,24 @@ impl IsolationRuntime {
         } else {
             Vec::new()
         };
-        let (process_scope_provider, process_scope_capabilities) =
+        let not_probed = |reason: &str| lillux::ScopeLimitsQualification::Refused {
+            reason: reason.to_owned(),
+        };
+        let (process_scope_provider, process_scope_capabilities, process_scope_resource_limits) =
             match (&policy.process_scopes, scope_admission) {
-                (_, ProcessScopeAdmission::DefinitionValidation)
-                | (
+                (_, ProcessScopeAdmission::DefinitionValidation) => (
+                    None,
+                    BTreeSet::new(),
+                    not_probed("not probed: this runtime validates definitions only"),
+                ),
+                (
                     IsolationProcessScopePolicy::Unconfigured {},
                     ProcessScopeAdmission::Execution,
-                ) => (None, BTreeSet::new()),
+                ) => (
+                    None,
+                    BTreeSet::new(),
+                    not_probed("not probed: node policy configures no process scopes"),
+                ),
                 (
                     IsolationProcessScopePolicy::Required { control_timeout_ms },
                     ProcessScopeAdmission::Execution,
@@ -5805,10 +5833,18 @@ impl IsolationRuntime {
                         // floor asks of it; a freeze the floor does not name
                         // is neither exercised nor reported.
                         let wanted = policy.required_process_scope_capabilities();
-                        let capabilities = provider.qualify(timeout, &wanted).map_err(refused)?;
-                        (Some(provider), capabilities)
+                        let qualification = provider.qualify(timeout, &wanted).map_err(refused)?;
+                        (
+                            Some(provider),
+                            qualification.capabilities,
+                            qualification.resource_limits,
+                        )
                     }
-                    None => (None, BTreeSet::new()),
+                    None => (
+                        None,
+                        BTreeSet::new(),
+                        not_probed("not probed: no process-scope provider was delegated"),
+                    ),
                 },
             };
         let process_scope_readiness = ProcessScopeReadiness::classify(
@@ -5843,6 +5879,7 @@ impl IsolationRuntime {
                 host_lifetime_bound: policy.host_lifetime_bound,
                 host_direct: policy.host_direct,
                 process_scope_capabilities,
+                process_scope_resource_limits,
                 process_scope_readiness,
                 backend: IsolationBackendInspection {
                     selection: policy.backend,
@@ -8878,8 +8915,68 @@ mod tests {
                 .bind_admitted_realization_member_command(&mount, Path::new("codex"), &expected)
                 .unwrap_err()
                 .to_string()
-                .contains("expected 0o755")
+                .contains("expected 0o755 or 0o555")
         );
+    }
+
+    #[test]
+    fn a_realization_command_binds_at_0o755_or_0o555_and_no_other_full_mode() {
+        use lillux::tree_entry::test_support::set_mode;
+
+        let app_root = tempfile::tempdir().unwrap();
+        let backend = resolved_backend();
+        let mut policy = IsolationPolicy::disabled_for_authoring();
+        policy.mode = IsolationMode::Enforce;
+        policy.backend = Some(backend.selection.clone());
+        write_policy(app_root.path(), &policy);
+        let runtime =
+            IsolationRuntime::load_with_backend(app_root.path(), Some(Arc::new(backend))).unwrap();
+
+        let source = app_root.path().join("platform");
+        std::fs::create_dir_all(source.join("rust/bin")).unwrap();
+        let cargo = source.join("rust/bin/cargo");
+        std::fs::write(&cargo, b"exact-cargo").unwrap();
+        let pinned = lillux::PinnedDirectory::open(&source).unwrap().unwrap();
+        let mount = IsolationReadOnlyMountAuthority::new_execution_runtime(
+            source.clone(),
+            PathBuf::from("/ryeos/realizations/platform"),
+            pinned.inherited_descriptor_authority().unwrap(),
+        );
+        let expected = lillux::sha256_hex(b"exact-cargo");
+        let member = Path::new("rust/bin/cargo");
+
+        // The large-object store's shared executable inode.
+        set_mode(&cargo, 0o555).unwrap();
+        let promoted = runtime
+            .bind_admitted_realization_member_command(&mount, member, &expected)
+            .unwrap();
+        assert_eq!(promoted.command().identity().content_hash, expected);
+        // Read-only, but not the exact pinned bytes: still refused.
+        assert!(
+            runtime
+                .bind_admitted_realization_member_command(&mount, member, &"0".repeat(64))
+                .is_err()
+        );
+
+        // A content tree's executable.
+        set_mode(&cargo, 0o755).unwrap();
+        runtime
+            .bind_admitted_realization_member_command(&mount, member, &expected)
+            .unwrap();
+
+        // The set-id and sticky modes read as 0o755 once masked to 0o777, so
+        // they are refused only because the full mode is checked.
+        for mode in [0o775, 0o757, 0o4755, 0o2755, 0o1755, 0o554] {
+            set_mode(&cargo, mode).unwrap();
+            let refusal = runtime
+                .bind_admitted_realization_member_command(&mount, member, &expected)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                refusal.contains("expected 0o755 or 0o555"),
+                "{mode:#o}: {refusal}"
+            );
+        }
     }
 
     #[cfg(unix)]

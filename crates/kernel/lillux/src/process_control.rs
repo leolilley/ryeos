@@ -257,8 +257,9 @@ pub use oci_lifecycle::{
 pub use scope::{
     ControllerAccount, ProbeBarrier, ProcessHostLifetime, ProcessScope, ProcessScopeAllocation,
     ProcessScopeCapability, ProcessScopeConfiguration, ProcessScopeLaunchError,
-    ProcessScopeProvider, ProcessScopeRecovery, ProcessScopeResourceLimits, QuiescedProcessScope,
-    ResourceLimitedProcessScope, require_administrator,
+    ProcessScopeProvider, ProcessScopeQualification, ProcessScopeRecovery,
+    ProcessScopeResourceLimits, QuiescedProcessScope, ResourceLimitedProcessScope,
+    ScopeLimitsQualification, require_administrator,
 };
 
 #[cfg(target_os = "linux")]
@@ -1417,6 +1418,31 @@ pub fn prepare_process_group_controller() -> Result<(), String> {
         let pidfd = linux::open_pidfd(pid as u32)?;
         linux::pidfd_signal(pidfd.as_raw_fd(), 0, libc::PIDFD_SIGNAL_PROCESS_GROUP)
             .map_err(|error| format!("exact process-group signaling is unavailable: {error}"))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        Err("exact process-group control is unavailable on this OS".to_owned())
+    }
+}
+
+/// Whether the kernel delivers a process-group signal through a pidfd,
+/// probed with signal zero on this process's own group. Nothing is delivered
+/// and the process is not moved, so it is safe before anything else is done.
+/// A process that does not lead a group answers ESRCH, which still shows the
+/// kernel knows the flag.
+pub fn probe_process_group_signal() -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::fd::AsRawFd as _;
+        let pid = unsafe { libc::getpid() };
+        let pidfd = linux::open_pidfd(pid as u32)?;
+        match linux::pidfd_signal(pidfd.as_raw_fd(), 0, libc::PIDFD_SIGNAL_PROCESS_GROUP) {
+            Ok(()) => Ok(()),
+            Err(error) if error.raw_os_error() == Some(libc::ESRCH) => Ok(()),
+            Err(error) => Err(format!(
+                "exact process-group signaling is unavailable: {error}"
+            )),
+        }
     }
     #[cfg(not(target_os = "linux"))]
     {

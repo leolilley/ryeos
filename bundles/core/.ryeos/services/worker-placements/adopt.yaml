@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-26T00:42:38Z:9f6f2a143ee01fc675b4b67e3d8f44231210955aa405089e74f0dd7379050229:NLd3jaVdE9TdYMCHlhAlvYhbxHr7o69aT1QDUlHwZVnl5Wzh5Jm7TbRvx7axWzPzasD8qemy9hjJYMk2WuF5Cw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:12Z:36c72f33849aaf9fe3575bc36c79c89ec7de233d65c1879c231db8e5188178da:IpfsGr+f2TtldxU46v4LL6FE33LcFcfK/VvjnlghkjiC0TSAdAcKrkUmMTNTjRbdFh+WA/HKQEzKcQhef9ppBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: worker-placements.adopt
+class: owner_filtered
+issues_authority: false
 required_caps: ["ryeos.execute.service.worker-placements/adopt"]
 schema:
   operation_id: string

@@ -1,8 +1,10 @@
-# ryeos:signed:2026-11-29T22:50:32Z:bdcf007af7c4ae0aa71d41aff1fd663609c8e4bc3a9369fd7adf7187218d6983:wxh1hK83e/hH/Wcpv7v6TfYomq6dn0QkSm2dHBesIo4n7OtHHengCP3+HVDwSg1DENg9pznpscRQVeDSxzrwDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-02T11:27:30Z:caee094013aa960b639a8e998e04b5ec20400fa23e0119e9e10593e3f56ac252:R5FMeGXdMxzNWAKWcUog/Bm1kH08Zzvq4mJlxAwkFKEbo3DOs7fiNwdBTPElK8iIMwiDciRQXT22XsEdW/9zBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: worker-executions
 name: start-candidate-evaluation
 kind: service
 endpoint: worker-executions.start-candidate-evaluation
+class: operator_only
+issues_authority: false
 required_caps: ["ryeos.execute.service.worker-executions/start-candidate-evaluation"]
 schema: {chain_root_id: string, candidate_snapshot_hash: string, candidate_validation_hash: string, evaluator_item_ref: string, evaluator_parameters: object?, evaluator_ref_bindings: object?, evaluator_base_config_ref: string?, integration: object?, launch_id: string}
 description: Launch an evaluator resolved from the exact immutable base against one exact retained candidate view without publication authority.

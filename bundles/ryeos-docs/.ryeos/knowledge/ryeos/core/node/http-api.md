@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T17:50:24Z:c453b01f27076582faa5586f346e71ac8d063ddcddac50b511ade79e03397843:BY7glkvaL+Tsh5X2KSXZN5AqewGfMxK0Ssm7bFd7gUDAJqHnY74qFiAJILK5tR4DylkeMADNvQo2M3qMfVxMAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T07:50:50Z:0710711c8462ce651020921d3e8181456fa8fc31773983154ca79ca7e3b91048:Lj8QYvO5OFquCruw5VGPEp5UlPv+UGkog3e8E5xKn6s+wDpqCQO14tN+780YbgPCQopzLzhagWRHuxsgAt6PDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [reference, api, http, routes, remote]
@@ -253,10 +253,21 @@ being admitted.
 
 ### `GET /threads`
 
-List threads. Authenticated.
+List the threads the caller may read. Authenticated.
 
 - **Source:** `service:threads/list`
-- **Query:** `limit` optional
+- **Query:** all optional: `limit` (1..200, default 50), `cursor`,
+  `if_revision`, `sort` (`default` | `newest` | `watch`), `status`, `kind`,
+  `requested_by`, `active`, `facet_key` with `facet_value`,
+  `exclude_item_prefixes`, `project` (a `pid:v1:<hex>/<name>` identity; a
+  path is refused `thread_list_project_not_identity`), `include_exact_id_only`
+- **Response:** the shared read envelope: `schema`
+  (`ryeos.read.threads.list/v1`), `as_of`, `revision`, `coverage`
+  (`observed`, reason `projection_locator_not_exhaustive`), `rows`, `page`
+  (`next_cursor`, `total`, `total_basis`), `signers`. A row's `project` is
+  `{identity, name}` or null. Rows are only threads the caller may read: a
+  project's threads to the keys of its owner, a projectless thread to the key
+  that launched it.
 - **Used by:** `ryeos remote threads`
 
 ### `GET /threads/{thread_id}`

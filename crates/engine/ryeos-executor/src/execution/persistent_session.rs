@@ -960,6 +960,7 @@ pub(crate) fn admit_or_verify_prepared_sessions(
             state,
             prepared,
             subject_resolution_authority,
+            roots.signer_project(),
             recovered,
         )?;
     let environment_by_target = resolve_target_environments(
@@ -1079,20 +1080,37 @@ pub(crate) fn admit_or_verify_prepared_sessions(
 pub(crate) fn classify_prepared_session_admission_error(
     error: &anyhow::Error,
 ) -> Option<crate::dispatch_error::DispatchError> {
-    if let Some(quarantined) = super::external_content::classify_quarantined_large_object(error) {
-        return Some(quarantined);
-    }
-    let unavailable = error
-        .downcast_ref::<ryeos_app::external_content_admission::ExternalContentBindingUnavailable>(
-    )?;
+    // The shared launch classifier also keeps the content binding refusals
+    // typed, so a session admission names the same code a launch does.
+    super::external_content::classify_quarantined_large_object(error)
+        .or_else(|| classify_executor_identity_refusal(error))
+}
+
+/// The stable code of a launch refused because a worker executable's bytes or
+/// its signed item-source sidecar no longer match what the bundle declared.
+pub(crate) const EXECUTOR_IDENTITY_CHANGED_CODE: &str = "executor_identity_changed";
+
+/// Keep the executor-identity refusals typed across the opaque admission
+/// boundary. The match is on the engine's own typed errors found in the cause
+/// chain, never on message text; the engine's error types are unchanged and
+/// their text stays as the refusal's detail.
+fn classify_executor_identity_refusal(
+    error: &anyhow::Error,
+) -> Option<crate::dispatch_error::DispatchError> {
+    use ryeos_engine::error::EngineError;
+    let identity =
+        error
+            .chain()
+            .find_map(|cause| match cause.downcast_ref::<EngineError>()? {
+                changed @ (EngineError::BinHashMismatch { .. }
+                | EngineError::BinSidecarInvalid { .. }) => Some(changed),
+                _ => None,
+            })?;
     Some(
-        crate::dispatch_error::DispatchError::LaunchResourceNotFound {
-            code: "external_content_binding_unavailable".to_owned(),
-            message: format!(
-                "no active operator binding for manifest {} and consumer {}; run `ryeos external-content bindings {} <installed_bundle|pinned_project> [project-snapshot-hash]` to list its bindings, and `ryeos external-content rebind` to renew one made at an earlier generation",
-                unavailable.manifest_hash, unavailable.consumer_ref, unavailable.consumer_ref
-            ),
-            binding: Some(unavailable.consumer_ref.clone()),
+        crate::dispatch_error::DispatchError::LaunchPolicyForbidden {
+            code: EXECUTOR_IDENTITY_CHANGED_CODE.to_owned(),
+            message: identity.to_string(),
+            binding: None,
         },
     )
 }
@@ -1230,6 +1248,7 @@ pub(crate) fn preview_prepared_dependencies(
                 &resolution,
                 &dependency.external_content_policy,
                 subject_resolution_authority,
+                resolution_roots.signer_project(),
             )?;
         let ready = preview.validation.ready_for_admission;
         if let Some(realized) = preview.realizations.as_ref() {
@@ -1543,10 +1562,13 @@ fn prepare_product_selections(
     Ok(())
 }
 
+/// `logical_project` is the outer launch's established project identity: a
+/// project-dependent content dependency binds to it.
 fn admit_or_verify_content_dependencies(
     state: &AppState,
     prepared: &mut PreparedRuntimeLaunch,
     subject_resolution_authority: &SubjectResolutionAuthority,
+    logical_project: &LogicalProject,
     recovered: bool,
 ) -> Result<(
     TargetContentSets,
@@ -1580,6 +1602,7 @@ fn admit_or_verify_content_dependencies(
                 &mut resolution,
                 &dependency.external_content_policy,
                 subject_resolution_authority,
+                logical_project,
                 None,
                 &mut publication,
             )?;
@@ -5741,19 +5764,57 @@ mod tests {
             ryeos_app::external_content_admission::ExternalContentBindingUnavailable {
                 manifest_hash: "a".repeat(64),
                 consumer_ref: "worker:fixture/exact".to_owned(),
+                project: None,
             },
         )
         .context("admit prepared content dependency");
         let dispatch = classify_prepared_session_admission_error(&error).unwrap();
+        assert_eq!(dispatch.code(), "external_content_binding_unavailable");
         assert!(matches!(
             dispatch,
-            crate::dispatch_error::DispatchError::LaunchResourceNotFound {
-                ref code,
+            crate::dispatch_error::DispatchError::LaunchContentBindingRefused {
                 ref binding,
                 ..
-            } if code == "external_content_binding_unavailable"
-                && binding.as_deref() == Some("worker:fixture/exact")
+            } if binding.as_deref() == Some("worker:fixture/exact")
         ));
+    }
+
+    #[test]
+    fn a_changed_executor_payload_or_sidecar_keeps_its_typed_launch_classification() {
+        use ryeos_engine::error::EngineError;
+        let payload = anyhow::Error::new(EngineError::BinHashMismatch {
+            bin: "worker-adapter".to_owned(),
+            declared: "a".repeat(64),
+            computed: "b".repeat(64),
+        })
+        .context("admit persistent-session dependency `session_worker`")
+        .context("admit persistent-session dependency `session_worker`");
+        let dispatch = classify_prepared_session_admission_error(&payload).unwrap();
+        assert_eq!(dispatch.code(), EXECUTOR_IDENTITY_CHANGED_CODE);
+        assert!(dispatch.to_string().contains("hash mismatch"), "{dispatch}");
+
+        let sidecar = anyhow::Error::new(EngineError::BinSidecarInvalid {
+            bin: "worker-adapter".to_owned(),
+            reason: "signature verification failed".to_owned(),
+        })
+        .context("admit persistent-session dependency `session_worker`");
+        let dispatch = classify_prepared_session_admission_error(&sidecar).unwrap();
+        assert_eq!(dispatch.code(), EXECUTOR_IDENTITY_CHANGED_CODE);
+        assert!(
+            dispatch.to_string().contains("sidecar invalid"),
+            "{dispatch}"
+        );
+
+        // Text that only looks like the engine's message is not classified.
+        let text_only = anyhow::anyhow!(
+            "binary `worker-adapter` hash mismatch: manifest declares x, on-disk computed y"
+        );
+        assert!(classify_prepared_session_admission_error(&text_only).is_none());
+        // Another engine error is left unclassified.
+        let other = anyhow::Error::new(EngineError::BinNotRegularFile {
+            bin: "worker-adapter".to_owned(),
+        });
+        assert!(classify_prepared_session_admission_error(&other).is_none());
     }
 
     #[test]

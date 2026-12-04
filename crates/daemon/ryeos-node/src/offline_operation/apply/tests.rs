@@ -2525,6 +2525,280 @@ fn no_grant_path_links_a_key_without_the_operators_own_signature_or_a_constraint
     assert_eq!(refusal.reason, RefusalReason::KeyLinkGrantNotOperatorIssued);
 }
 
+// ── Pinned principal records ─────────────────────────────────────────────
+
+mod principal_pins {
+    use ryeos_engine::trust::{
+        OwnerVia, PrincipalEventKind, PrincipalRecord, TrustStore, load_node_verifying_key,
+        load_principal_pins, principal_pins_dir, principal_record_for_tests,
+    };
+
+    use super::*;
+
+    fn key(byte: u8) -> SigningKey {
+        SigningKey::from_bytes(&[byte; 32])
+    }
+
+    /// A record rooted at `key(1)` that adds each of `added`, in order.
+    fn record_adding(added: &[u8]) -> PrincipalRecord {
+        let root = key(1);
+        let keys: Vec<SigningKey> = added.iter().map(|byte| key(*byte)).collect();
+        let events: Vec<(PrincipalEventKind, &SigningKey, &SigningKey)> = keys
+            .iter()
+            .map(|subject| (PrincipalEventKind::AddKey, &root, subject))
+            .collect();
+        principal_record_for_tests(&root, &events)
+    }
+
+    fn head_of(record: &PrincipalRecord) -> String {
+        record.verify().unwrap().head_digest().to_owned()
+    }
+
+    fn pin_request(fx: &Fixture, record: &PrincipalRecord, expected: &str) -> SignedRequest {
+        let bytes = serde_json::to_vec(record).unwrap();
+        let mut body = fx.body(
+            "node.principal.pin",
+            json!({ "expected_head_digest": expected }),
+        );
+        body.inputs
+            .insert("record".into(), lillux::sha256_hex(&bytes));
+        fx.drop_input(&bytes);
+        fx.sign(body)
+    }
+
+    /// Pin `record` and run the apply.
+    fn pin(fx: &Fixture, record: &PrincipalRecord) -> (SignedRequest, ApplyReport) {
+        pin_expecting(fx, record, &head_of(record))
+    }
+
+    fn pin_expecting(
+        fx: &Fixture,
+        record: &PrincipalRecord,
+        expected: &str,
+    ) -> (SignedRequest, ApplyReport) {
+        let request = pin_request(fx, record, expected);
+        fx.drop_request(&request);
+        let report = fx.run();
+        (request, report)
+    }
+
+    fn receipt_result(fx: &Fixture, request: &SignedRequest) -> Value {
+        Ledger::new(&fx.store, &fx.node)
+            .find_receipt(&fx.ledger(), &request.digest().unwrap())
+            .unwrap()
+            .expect("the request has a receipt")
+            .body
+            .result
+    }
+
+    fn pins_on_disk(fx: &Fixture) -> Vec<ryeos_engine::trust::PrincipalPinEntry> {
+        let node_key = load_node_verifying_key(fx.path()).unwrap();
+        load_principal_pins(fx.path(), &node_key).unwrap()
+    }
+
+    #[test]
+    fn principal_pin_applies_and_owner_resolves() {
+        let fx = fixture();
+        let record = record_adding(&[2]);
+        let (request, report) = pin(&fx, &record);
+        assert_eq!(report.applied.len(), 1, "{:?}", report.stopped);
+        let result = receipt_result(&fx, &request);
+        assert_eq!(result["principal"], record.principal);
+        assert_eq!(result["head_seq"], 1);
+        assert_eq!(result["head_digest"], head_of(&record));
+        assert_eq!(result["added_events"][0]["kind"], "add_key");
+        assert_eq!(result["keys"].as_array().unwrap().len(), 2);
+
+        let registry = TrustStore::load_node_registry(fx.path()).unwrap();
+        let owner = registry.owner_for(&fingerprint(&key(2))).unwrap();
+        assert_eq!(owner.principal.to_string(), record.principal);
+        assert!(
+            matches!(owner.via, OwnerVia::Record { .. }),
+            "{:?}",
+            owner.via
+        );
+    }
+
+    #[test]
+    fn principal_pin_refuses_a_head_mismatch() {
+        let fx = fixture();
+        let record = record_adding(&[2]);
+        let (_, report) = pin_expecting(&fx, &record, &"a".repeat(64));
+        assert!(report.applied.is_empty());
+        let stopped = format!("{:?}", report.stopped);
+        assert!(stopped.contains("principal_pin_head_mismatch"), "{stopped}");
+        // The refusal never offers the record's own head as the one to expect.
+        let head = record.verify().unwrap().head_digest().to_owned();
+        assert!(!stopped.contains(&head), "{stopped}");
+        assert!(
+            !principal_pins_dir(fx.path()).exists(),
+            "nothing is written"
+        );
+    }
+
+    #[test]
+    fn principal_repin_that_forks_is_refused_and_keeps_the_old_pin() {
+        let fx = fixture();
+        let first = record_adding(&[2]);
+        assert_eq!(pin(&fx, &first).1.applied.len(), 1);
+        let forked = record_adding(&[3]);
+        let (_, report) = pin(&fx, &forked);
+        assert!(report.applied.is_empty());
+        assert!(
+            format!("{:?}", report.stopped).contains("principal_record_fork"),
+            "{:?}",
+            report.stopped
+        );
+        let pins = pins_on_disk(&fx);
+        assert_eq!(pins.len(), 1);
+        assert_eq!(pins[0].record.head_digest(), head_of(&first));
+    }
+
+    #[test]
+    fn principal_pin_reports_revokes_first() {
+        let fx = fixture();
+        let first = record_adding(&[2, 3]);
+        assert_eq!(pin(&fx, &first).1.applied.len(), 1);
+
+        let root = key(1);
+        let (k2, k3, k4) = (key(2), key(3), key(4));
+        let extended = principal_record_for_tests(
+            &root,
+            &[
+                (PrincipalEventKind::AddKey, &root, &k2),
+                (PrincipalEventKind::AddKey, &root, &k3),
+                (PrincipalEventKind::AddKey, &root, &k4),
+                (PrincipalEventKind::RevokeKey, &root, &k2),
+            ],
+        );
+        let (request, report) = pin(&fx, &extended);
+        assert_eq!(report.applied.len(), 1, "{:?}", report.stopped);
+        let result = receipt_result(&fx, &request);
+        let added = result["added_events"].as_array().unwrap();
+        assert_eq!(added.len(), 2);
+        assert_eq!(added[0]["kind"], "revoke_key");
+        assert_eq!(added[0]["seq"], 4);
+        assert_eq!(added[0]["subject"], format!("fp:{}", fingerprint(&k2)));
+        assert_eq!(added[1]["kind"], "add_key");
+        assert_eq!(added[1]["seq"], 3);
+        let state_of = |key: &SigningKey| {
+            let fp = format!("fp:{}", fingerprint(key));
+            result["keys"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|entry| entry["fp"] == fp)
+                .map(|entry| entry["state"].clone())
+        };
+        assert_eq!(state_of(&k2), Some(json!("revoked")));
+        assert_eq!(state_of(&k4), Some(json!("active")));
+    }
+
+    fn pinned_stop_receipt(stop: PrincipalEventKind) -> (Fixture, Value, String) {
+        let fx = fixture();
+        let (root, k2) = (key(1), key(2));
+        let grant = fx.write_grant(&k2, &[RESTART_SCOPE], SITE, WildcardPolicy::Reject);
+        let first = record_adding(&[2]);
+        assert_eq!(pin(&fx, &first).1.applied.len(), 1);
+        assert!(
+            !tombstoned(&fx, &grant),
+            "an active key keeps its grant when pinned"
+        );
+        let extended = principal_record_for_tests(
+            &root,
+            &[(PrincipalEventKind::AddKey, &root, &k2), (stop, &root, &k2)],
+        );
+        let (request, report) = pin(&fx, &extended);
+        assert_eq!(report.applied.len(), 1, "{:?}", report.stopped);
+        let result = receipt_result(&fx, &request);
+        (fx, result, grant)
+    }
+
+    #[test]
+    fn pinning_a_revoke_ends_the_keys_grants() {
+        let (fx, result, grant) = pinned_stop_receipt(PrincipalEventKind::RevokeKey);
+        assert!(tombstoned(&fx, &grant), "the revoked key's grant is ended");
+        assert!(grant_state(&fx, &fingerprint(&key(2))).is_none());
+        let ended = result["grants_revoked"].as_array().unwrap();
+        assert_eq!(ended.len(), 1, "{result}");
+        assert_eq!(ended[0]["grant_digest"], grant);
+        assert_eq!(ended[0]["fingerprint"], fingerprint(&key(2)));
+    }
+
+    #[test]
+    fn pinning_a_retire_ends_the_keys_grants() {
+        let (fx, result, grant) = pinned_stop_receipt(PrincipalEventKind::RetireKey);
+        assert!(tombstoned(&fx, &grant), "the retired key's grant is ended");
+        let ended = result["grants_revoked"].as_array().unwrap();
+        assert_eq!(ended.len(), 1, "{result}");
+        assert_eq!(ended[0]["grant_digest"], grant);
+    }
+
+    #[test]
+    fn principal_pin_survives_restart() {
+        let fx = fixture();
+        let record = record_adding(&[2]);
+        assert_eq!(pin(&fx, &record).1.applied.len(), 1);
+        // A new process holds nothing in memory: it reads the volume.
+        let pins = pins_on_disk(&fx);
+        assert_eq!(pins.len(), 1);
+        assert_eq!(pins[0].principal.to_string(), record.principal);
+        assert_eq!(pins[0].record.head_digest(), head_of(&record));
+        let registry = TrustStore::load_node_registry(fx.path()).unwrap();
+        let owner = registry.owner_for(&fingerprint(&key(2))).unwrap();
+        assert_eq!(owner.principal.to_string(), record.principal);
+    }
+
+    #[test]
+    fn principal_unpin_tombstone_survives_put_back() {
+        let fx = fixture();
+        let record = record_adding(&[2]);
+        assert_eq!(pin(&fx, &record).1.applied.len(), 1);
+        let hex = record.principal.strip_prefix("pid:v1:").unwrap().to_owned();
+        let pin_file = principal_pins_dir(fx.path()).join(format!("{hex}.pin.json"));
+        let saved = std::fs::read(&pin_file).unwrap();
+
+        let body = fx.body(
+            "node.principal.unpin",
+            json!({ "principal": record.principal, "reason": "withdrawn in a test" }),
+        );
+        let request = fx.sign(body);
+        fx.drop_request(&request);
+        assert_eq!(fx.run().applied.len(), 1);
+        let result = receipt_result(&fx, &request);
+        assert_eq!(result["principal"], record.principal);
+        assert!(pins_on_disk(&fx).is_empty());
+
+        // The withdrawn pin file is put back byte for byte: it stays dead.
+        std::fs::write(&pin_file, &saved).unwrap();
+        assert!(pins_on_disk(&fx).is_empty());
+        let registry = TrustStore::load_node_registry(fx.path()).unwrap();
+        // The key no longer speaks for the withdrawn principal; with no pin or
+        // link it is its own solo principal again.
+        let owner = registry.owner_for(&fingerprint(&key(2))).unwrap();
+        assert_ne!(owner.principal.to_string(), record.principal);
+        assert_eq!(owner.via, ryeos_engine::trust::OwnerVia::Solo);
+    }
+
+    #[test]
+    fn principal_pin_is_local_signer_only() {
+        let fx = fixture();
+        let record = record_adding(&[2]);
+        let scope = "ryeos.offline.node.principal.pin";
+        let (remote, grant) = fx.remote_principal(&[scope], SITE, WildcardPolicy::Reject);
+        let bytes = serde_json::to_vec(&record).unwrap();
+        let mut body = fx.remote_body(&remote, &grant, SITE, "node.principal.pin");
+        body.arguments = json!({ "expected_head_digest": head_of(&record) });
+        body.inputs
+            .insert("record".into(), lillux::sha256_hex(&bytes));
+        fx.drop_input(&bytes);
+        fx.drop_request(&SignedRequest::sign(body, &remote).unwrap());
+        fx.run();
+        assert_eq!(fx.only_refusal(), RefusalReason::LocalSignerOnly);
+        assert!(!principal_pins_dir(fx.path()).exists());
+    }
+}
+
 // ── Applying a staged bundle ─────────────────────────────────────────────
 
 mod apply_staged {
@@ -2539,7 +2813,7 @@ mod apply_staged {
     use crate::offline_operation::bundle_apply::{
         bundle_set_after, bundle_set_after_plan, installed_bundle_names,
     };
-    use crate::offline_operation::host::StagedBundleApply;
+    use crate::offline_operation::host::{StageReplace, StagedBundleApply};
 
     const OPERATION: &str = "node.bundle.apply-staged";
     const PLAN_OPERATION: &str = "node.bundle.apply-staged-plan";
@@ -2566,6 +2840,8 @@ mod apply_staged {
         behaviour: Behaviour,
         calls: Cell<usize>,
         seen: RefCell<Vec<(String, String, bool)>>,
+        /// What each call was asked to do about an installed bundle.
+        modes: RefCell<Vec<StageReplace>>,
     }
 
     impl StagingHost {
@@ -2574,6 +2850,7 @@ mod apply_staged {
                 behaviour,
                 calls: Cell::new(0),
                 seen: RefCell::new(Vec::new()),
+                modes: RefCell::new(Vec::new()),
             }
         }
     }
@@ -2604,8 +2881,9 @@ mod apply_staged {
             self.seen.borrow_mut().push((
                 request.staged.record.bundle_name.clone(),
                 request.staged.record.tree_digest.clone(),
-                request.replace,
+                request.replace.replaces(),
             ));
+            self.modes.borrow_mut().push(request.replace);
             let install = || -> anyhow::Result<Value> {
                 let registrations = request.app_root.join(".ryeos/node/bundles");
                 std::fs::create_dir_all(&registrations)?;
@@ -2614,7 +2892,7 @@ mod apply_staged {
                     b"kind: node\n",
                 )?;
                 Ok(
-                    json!({ "name": request.staged.record.bundle_name, "replaced": request.replace }),
+                    json!({ "name": request.staged.record.bundle_name, "replaced": request.replace.replaces() }),
                 )
             };
             match &self.behaviour {
@@ -3148,6 +3426,8 @@ mod apply_staged {
                     "name": name,
                     "staged_digest": digest,
                     "record_hash": RECORD_HASH,
+                    "replace": false,
+                    "allow_rollback": false,
                 }))
                 .collect::<Vec<_>>(),
             "expected_bundle_set": expected,
@@ -3273,6 +3553,101 @@ mod apply_staged {
         assert_eq!(result["outcome"], "refused");
         assert_eq!(result["code"], "bundle_already_installed");
         assert_eq!(stages_left(&fx), 2);
+    }
+
+    /// Mark stage `index` of a plan as a replacement.
+    fn mark_replace(arguments: &mut Value, index: usize, allow_rollback: bool) {
+        arguments["bundles"][index]["replace"] = json!(true);
+        arguments["bundles"][index]["allow_rollback"] = json!(allow_rollback);
+    }
+
+    #[test]
+    fn a_replace_stage_over_an_installed_bundle_reaches_the_host_as_a_lane_update() {
+        let fx = fixture();
+        let stages = stage_plan(&fx, &["base", "site"]);
+        // `base` is installed with another tree, which a plain stage refuses
+        // and a replacement stage does not.
+        install_like_the_host(&fx, "base", b"an older base");
+        let mut arguments = plan_arguments(&fx, &stages, None);
+        mark_replace(&mut arguments, 0, true);
+        let request = fx.sign(fx.body(PLAN_OPERATION, arguments));
+        fx.drop_request(&request);
+        let host = StagingHost::new(Behaviour::Install);
+        let report = run_with(&fx, &host);
+        assert_eq!(report.applied.len(), 1, "{:?}", report.stopped);
+        assert_eq!(
+            *host.modes.borrow(),
+            [
+                StageReplace::LaneUpdate {
+                    allow_rollback: true
+                },
+                StageReplace::No
+            ]
+        );
+        let result = receipt_result(&fx, &request);
+        assert_eq!(result["outcome"], "applied", "{result}");
+        assert_eq!(result["applied"][0]["replaced"], true);
+        assert_eq!(result["applied"][1]["replaced"], false);
+    }
+
+    #[test]
+    fn a_replace_stage_without_allow_rollback_asks_for_no_rollback() {
+        let fx = fixture();
+        let stages = stage_plan(&fx, &["base"]);
+        install_like_the_host(&fx, "base", b"an older base");
+        let mut arguments = plan_arguments(&fx, &stages, None);
+        mark_replace(&mut arguments, 0, false);
+        let request = fx.sign(fx.body(PLAN_OPERATION, arguments));
+        fx.drop_request(&request);
+        let host = StagingHost::new(Behaviour::Install);
+        run_with(&fx, &host);
+        assert_eq!(
+            *host.modes.borrow(),
+            [StageReplace::LaneUpdate {
+                allow_rollback: false
+            }]
+        );
+    }
+
+    #[test]
+    fn a_replace_stage_for_a_bundle_that_is_not_installed_is_refused_before_any_install() {
+        let fx = fixture();
+        let stages = stage_plan(&fx, &["base", "site"]);
+        let mut arguments = plan_arguments(&fx, &stages, None);
+        mark_replace(&mut arguments, 1, false);
+        let request = fx.sign(fx.body(PLAN_OPERATION, arguments));
+        fx.drop_request(&request);
+        let host = StagingHost::new(Behaviour::Install);
+        let report = run_with(&fx, &host);
+        assert_eq!(report.applied.len(), 1, "{:?}", report.stopped);
+        assert_eq!(host.calls.get(), 0);
+        let result = receipt_result(&fx, &request);
+        assert_eq!(result["outcome"], "refused");
+        assert_eq!(result["code"], "bundle_not_installed");
+        assert!(installed_bundle_names(fx.path()).unwrap().is_empty());
+        assert_eq!(stages_left(&fx), 2);
+    }
+
+    #[test]
+    fn a_refused_update_stops_the_plan_and_names_the_refusal() {
+        let fx = fixture();
+        let stages = stage_plan(&fx, &["base", "site"]);
+        install_like_the_host(&fx, "site", b"an older site");
+        let mut arguments = plan_arguments(&fx, &stages, None);
+        mark_replace(&mut arguments, 1, false);
+        let request = fx.sign(fx.body(PLAN_OPERATION, arguments));
+        fx.drop_request(&request);
+        let host = StagingHost::new(Behaviour::RefuseName(
+            "site".to_owned(),
+            ApplyRefusalCode::UpdateRollbackRefused,
+        ));
+        run_with(&fx, &host);
+        let result = receipt_result(&fx, &request);
+        assert_eq!(result["outcome"], "partially_applied");
+        assert_eq!(result["applied"], json!(["base"]));
+        assert_eq!(result["refused"]["name"], "site");
+        assert_eq!(result["refused"]["code"], "update_rollback_refused");
+        assert_eq!(result["still_staged"], json!(["site"]));
     }
 
     #[test]
@@ -3626,5 +4001,175 @@ fn every_stop_reason_has_a_typed_log_line() {
             error: "boom".to_owned(),
         }),
         "offline-operations: stopped: handler failed: node.x request abc: boom"
+    );
+}
+
+// ── The credential backup ────────────────────────────────────────────────
+
+fn backup_request(
+    fx: &Fixture,
+    recipient: &lillux::vault::VaultSecretKey,
+    output: &Path,
+) -> SignedRequest {
+    fx.sign(fx.body(
+        "node.credentials.backup",
+        json!({
+            "recipient": lillux::vault::encode_public_key(&recipient.public_key()),
+            "output": output.to_str().unwrap(),
+        }),
+    ))
+}
+
+#[test]
+fn a_credential_backup_is_written_once_and_verifies_against_the_node() {
+    let fx = fixture();
+    let outside = tempfile::tempdir().unwrap();
+    let output = outside.path().join("credentials.backup");
+    let recovery = lillux::vault::VaultSecretKey::generate();
+    fx.drop_request(&backup_request(&fx, &recovery, &output));
+    let report = fx.run();
+    assert_eq!(report.applied.len(), 1, "{:?}", report.stopped);
+    let bytes = std::fs::read(&output).unwrap();
+    let staging = tempfile::tempdir().unwrap();
+    let verified = crate::credential_backup::verify(
+        &bytes,
+        Some(fx.node.fingerprint()),
+        Some(&recovery),
+        staging.path(),
+    )
+    .unwrap();
+    assert!(verified.sealed_files_opened);
+    assert!(verified.absent_keys.contains(&"authoring".to_owned()));
+    assert!(!verified.absent_keys.contains(&"operator".to_owned()));
+
+    // A later backup carries the offline-operation ledger, including the
+    // receipt of the first backup, so a restore never starts it empty.
+    let second = outside.path().join("second.backup");
+    fx.drop_request(&backup_request(&fx, &recovery, &second));
+    assert_eq!(fx.run().applied.len(), 1);
+    let parsed =
+        ryeos_app::credential_backup::parse_backup(&std::fs::read(&second).unwrap()).unwrap();
+    let receipts: Vec<&str> = parsed
+        .manifest
+        .files
+        .iter()
+        .map(|file| file.path.as_str())
+        .filter(|path| path.starts_with("state/offline-operations/ledger/"))
+        .collect();
+    assert!(!receipts.is_empty(), "the ledger is carried");
+    let staging = tempfile::tempdir().unwrap();
+    let verified = crate::credential_backup::verify(
+        &std::fs::read(&second).unwrap(),
+        Some(fx.node.fingerprint()),
+        None,
+        staging.path(),
+    )
+    .unwrap();
+    assert_eq!(verified.ledger_last_sequence, Some(1));
+}
+
+#[test]
+fn a_backed_up_ledger_with_a_bad_receipt_signature_is_refused_without_the_recovery_key() {
+    let fx = fixture();
+    let outside = tempfile::tempdir().unwrap();
+    let recovery = lillux::vault::VaultSecretKey::generate();
+    fx.drop_request(&backup_request(
+        &fx,
+        &recovery,
+        &outside.path().join("first.backup"),
+    ));
+    assert_eq!(fx.run().applied.len(), 1);
+    // Damage the one receipt's signature; the backup's manifest then signs
+    // over the damaged bytes, so only the ledger check can catch it.
+    let receipt_path = fx.store.ledger_dir().join(format!("{:020}.json", 1));
+    let mut receipt: Value =
+        serde_json::from_slice(&std::fs::read(&receipt_path).unwrap()).unwrap();
+    let signature = receipt["signature"].as_str().unwrap().to_owned();
+    let flipped = if signature.starts_with('A') { "B" } else { "A" };
+    receipt["signature"] = Value::String(format!("{flipped}{}", &signature[1..]));
+    std::fs::write(&receipt_path, serde_json::to_vec(&receipt).unwrap()).unwrap();
+    let (backup, _) =
+        ryeos_app::credential_backup::create_backup(fx.path(), &fx.node, &recovery.public_key())
+            .unwrap();
+    let staging = tempfile::tempdir().unwrap();
+    ryeos_app::credential_backup::verify_backup(
+        &backup,
+        Some(fx.node.fingerprint()),
+        None,
+        staging.path(),
+    )
+    .expect("the backup's own checks pass: the manifest signs the damaged bytes");
+    let staging = tempfile::tempdir().unwrap();
+    let error = crate::credential_backup::verify(
+        &backup,
+        Some(fx.node.fingerprint()),
+        None,
+        staging.path(),
+    )
+    .unwrap_err();
+    assert!(
+        format!("{error:#}").contains("credential_backup_record_invalid"),
+        "{error:#}"
+    );
+}
+
+#[test]
+fn a_credential_backup_inside_the_app_root_or_over_a_file_is_refused() {
+    let fx = fixture();
+    let recovery = lillux::vault::VaultSecretKey::generate();
+    let inside = fx.path().join("credentials.backup");
+    fx.drop_request(&backup_request(&fx, &recovery, &inside));
+    assert!(fx.run().applied.is_empty());
+    assert!(!inside.exists());
+
+    let outside = tempfile::tempdir().unwrap();
+    let occupied = outside.path().join("occupied.backup");
+    std::fs::write(&occupied, b"not a backup").unwrap();
+    fx.drop_request(&backup_request(&fx, &recovery, &occupied));
+    assert!(fx.run().applied.is_empty());
+    assert_eq!(std::fs::read(&occupied).unwrap(), b"not a backup");
+}
+
+#[test]
+fn a_backup_signed_whole_by_another_node_is_refused_against_the_original_pin() {
+    // Another node signs everything itself: identity, ledger and manifest. It
+    // verifies under its own key, and never against the original node's pin,
+    // which is checked before the ledger is walked.
+    let original = fixture();
+    let other = fixture();
+    let outside = tempfile::tempdir().unwrap();
+    let recovery = lillux::vault::VaultSecretKey::generate();
+    for (index, fx) in [&other, &other].into_iter().enumerate() {
+        let output = outside.path().join(format!("other-{index}.backup"));
+        fx.drop_request(&backup_request(fx, &recovery, &output));
+        assert_eq!(fx.run().applied.len(), 1);
+    }
+    let bytes = std::fs::read(outside.path().join("other-1.backup")).unwrap();
+    let staging = tempfile::tempdir().unwrap();
+    let own = crate::credential_backup::verify(
+        &bytes,
+        Some(other.node.fingerprint()),
+        None,
+        staging.path(),
+    )
+    .unwrap();
+    assert_eq!(own.ledger_last_sequence, Some(1));
+    let staging = tempfile::tempdir().unwrap();
+    let error = crate::credential_backup::verify(
+        &bytes,
+        Some(original.node.fingerprint()),
+        None,
+        staging.path(),
+    )
+    .unwrap_err();
+    assert!(
+        format!("{error:#}").contains("credential_backup_pin_mismatch"),
+        "{error:#}"
+    );
+    let staging = tempfile::tempdir().unwrap();
+    let unpinned = crate::credential_backup::verify(&bytes, None, None, staging.path()).unwrap();
+    assert!(
+        !unpinned.node_pinned,
+        "without a pin the ledger result is consistency only"
     );
 }
