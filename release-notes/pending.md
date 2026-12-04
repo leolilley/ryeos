@@ -64,14 +64,21 @@ Operator steps:
 The admitted launch capsule is schema 43: a direct item's closure keeps the recording depths its executor declared, so a recovered or restored run is judged against what it was admitted with.
 
 Operator steps:
-- Together with the runtime operator epoch cut below: run `ryeos node reset execution-history --confirm --schema-cut-from 152 --schema-cut-to 153` on the next upgrade. Nothing is migrated; older capsules are cleared, not read.
+- Covered by the single runtime operator epoch reset in the epoch entry below. Nothing is migrated; older capsules are cleared, not read.
 
-### version crates/daemon/ryeos-app/src/runtime_db.rs::RUNTIME_OPERATOR_SCHEMA_EPOCH added 153
+### version crates/state/ryeos-state/src/objects/thread_snapshot.rs::THREAD_SNAPSHOT_SCHEMA_VERSION added 15
 
-Runtime operator epoch 153 pairs with launch capsule schema 43 above.
+The thread snapshot is schema 15: a terminal snapshot records the recording depth its protocol declared and what the daemon observed among the run's stored events when it settled. Snapshots without it are refused, not read.
 
 Operator steps:
-- `ryeos node reset execution-history --confirm --schema-cut-from 152 --schema-cut-to 153` (the same single step as the capsule entry above). If another change takes 153 first, the numbers in this entry move to the next free epoch.
+- Covered by the single runtime operator epoch reset in the epoch entry below. Nothing is migrated; older snapshots are cleared.
+
+### version crates/daemon/ryeos-app/src/runtime_db.rs::RUNTIME_OPERATOR_SCHEMA_EPOCH added 154
+
+Runtime operator epoch 154 covers launch capsule schema 43 and thread snapshot schema 15 above.
+
+Operator steps:
+- Run `ryeos node reset execution-history --confirm --schema-cut-from <the node's current epoch> --schema-cut-to 154` once on the next upgrade (a node at epoch 153 uses `--schema-cut-from 153`; a node at 152 uses `--schema-cut-from 152`). If another change takes 154 first, the numbers in this entry move to the next free epoch.
 
 ### version crates/daemon/ryeos-node/src/supervision.rs::HOST_SERVICE_BINDING_SCHEMA_VERSION added 5
 
