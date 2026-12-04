@@ -69,8 +69,19 @@ impl ReceivedProductEvidence {
     }
 
     pub fn origin_key(&self) -> anyhow::Result<lillux::crypto::VerifyingKey> {
-        lillux::crypto::VerifyingKey::from_bytes(&self.origin_verifying_key)
-            .context("received product origin key is invalid")
+        lillux::crypto::PublicKey::from_raw(
+            lillux::crypto::KeyAlgorithm::Ed25519,
+            &self.origin_verifying_key,
+        )
+        .map_err(|error| {
+            anyhow::anyhow!(
+                "received product origin key is invalid: {}: {error}",
+                error.code()
+            )
+        })?
+        .as_ed25519()
+        .copied()
+        .context("received product origin key is invalid")
     }
 
     pub fn from_value(value: &Value) -> anyhow::Result<Self> {
