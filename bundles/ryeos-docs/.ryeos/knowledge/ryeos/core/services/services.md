@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-03T03:39:48Z:5feaabc8d9195c92c7b3ea8efc7dc6c9ba2c6e904050add88a2c9ed877f365cf:7JIXzefVN1YagdG/BkBB2IiCrooa5wOKej6UJKaYeOzGUjZ2Tqr5Gqe5n3sqUpfTEu358vjkg4i2Uqr96RDUAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-04T04:35:10Z:967c9736139ea891965203cd68db67f36927bd235acaca17bd1eb65d47f17129:rH1GmtNuG05W7tuJIOCbHHN8fIt9mmBZzZTI8pKHSh6hBiSAgDEYb+7wAC8Sf5oiCeL9Kx4gwvZQapg+CFeoAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 category: ryeos/core
@@ -120,7 +120,9 @@ membership policy); the claimed token file keeps it, and request
 authentication reads it back through the grant's `granted_by`. A token grant
 whose retained record is missing, altered or classless, or whose class the
 policy no longer names, is refused `membership_class_unknown`; a key that
-speaks for the operator's owner is never judged by membership.
+is the operator (the configured operator key, or an Active Operator-role
+signer) is never judged by membership. A key linked to the operator's owner
+holds no operator authority and is judged by membership like any other.
 
 The claim signature covers:
 

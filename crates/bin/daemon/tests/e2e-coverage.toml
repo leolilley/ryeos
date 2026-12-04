@@ -574,6 +574,11 @@ covers = ["ryeos-executor", "ryeos-expression", "ryeos-graph-definition", "ryeos
 paths = ["crates/daemon/ryeos-app/src/admission_events.rs", "crates/daemon/ryeos-app/src/prospective_admission.rs"]
 authority = true
 
+[tests.remote_principal_operator_key_e2e]
+covers = ["ryeos-api", "ryeos-app", "ryeos-node-runtime"]
+paths = ["crates/daemon/ryeos-app/src/operator_authority.rs", "crates/daemon/ryeos-api/src/auth.rs"]
+authority = true
+
 [tests.route_principal_authority_e2e]
 covers = ["ryeos-executor", "ryeos-graph-definition", "ryeos-graph-runtime", "ryeos-runtime", "ryeos-vault"]
 paths = ["crates/daemon/ryeos-app/src/operator_authority.rs"]

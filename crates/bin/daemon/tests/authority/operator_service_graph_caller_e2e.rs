@@ -44,7 +44,7 @@ const OPERATOR_REFUSAL_CODES: &[&str] = &[
 const OPERATOR_REFUSAL_SENTENCES: &[&str] = &[
     "action requires a local_client configured operator",
     "local action requires the configured local operator",
-    "a remote_principal is an operator only if its key speaks for the node operator's owner",
+    "a remote_principal is an operator only if its own key is the configured operator key or an active operator signer here",
     "action requires an authenticated admitted-operator class",
     "operator actions reject remote_node grants",
 ];

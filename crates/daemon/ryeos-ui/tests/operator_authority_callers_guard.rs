@@ -195,7 +195,7 @@ const CALLERS: &[Caller] = &[
         files: &["crates/daemon/ryeos-api/src/handlers/endorsements.rs"],
         class: "DATA",
         unlocks: "endorsements list and get: the operator reads every endorsement; any other key reads only those whose project it speaks for",
-        test: "a_forwarded_operator_is_admitted_only_by_speaking_for_the_controllers_owner (the gate); endorsement_e2e's non-operator cases (the filtered read)",
+        test: "a_forwarded_operator_is_admitted_only_as_a_registered_operator_signer (the gate); endorsement_e2e's non-operator cases (the filtered read)",
     },
     Caller {
         files: &[

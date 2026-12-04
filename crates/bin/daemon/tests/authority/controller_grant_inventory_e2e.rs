@@ -293,14 +293,33 @@ fn authorize_remote_principal(
     Ok(())
 }
 
-/// The controller's own operator is the key that holds its owner; an origin
-/// operator arriving as a remote principal is an operator there only by
-/// speaking for that owner. Pin a link from the controller's operator to
-/// `origin_operator`, before the controller daemon loads its registry.
-fn link_origin_operator(
+/// The key the controller's operator links to its owner. It is granted like
+/// the origin operator but never registered as an operator signer.
+fn linked_stranger_key() -> SigningKey {
+    SigningKey::from_bytes(&[73_u8; 32])
+}
+
+/// The controller's own operator is its configured operator key. An origin
+/// operator arriving as a remote principal is an operator there only as an
+/// Active Operator-role signer of the controller's registry (what
+/// `ryeos trust pin --role operator` records). Register `origin_operator`
+/// before the controller daemon loads its registry.
+fn register_origin_operator(state_path: &Path, origin_operator: &SigningKey) {
+    common::pin_signer(
+        state_path,
+        &origin_operator.verifying_key(),
+        ryeos_engine::trust::SignerRole::Operator,
+        ryeos_engine::trust::SignerScope::operator_default(),
+    );
+}
+
+/// Link `added` to the owner the controller's operator acts for, before the
+/// controller daemon loads its registry. A linked key resolves to that owner
+/// but holds no operator standing.
+fn link_to_controller_owner(
     state_path: &Path,
     fixture: &FastFixture,
-    origin_operator: &SigningKey,
+    added: &SigningKey,
 ) -> Result<()> {
     let trust = ryeos_engine::trust::TrustStore::load_node_registry(state_path)?;
     let owner = trust
@@ -312,11 +331,11 @@ fn link_origin_operator(
         state_path,
         &fixture.node,
         &fixture.user,
-        origin_operator,
+        added,
         &owner,
         3600,
     )
-    .map_err(|error| anyhow::anyhow!("pin the origin operator link: {error}"))?;
+    .map_err(|error| anyhow::anyhow!("pin the key link: {error}"))?;
     Ok(())
 }
 
@@ -433,7 +452,8 @@ impl Controller {
                         origin_node,
                     } => {
                         authorize_forwarding_node(state_path, fixture, origin_node)?;
-                        link_origin_operator(state_path, fixture, operator)?;
+                        register_origin_operator(state_path, operator);
+                        link_to_controller_owner(state_path, fixture, &linked_stranger_key())?;
                         authorize_remote_principal(
                             state_path,
                             fixture,
@@ -965,10 +985,12 @@ async fn a_delegation_lending_less_than_the_grant_refuses_what_it_omits() {
 }
 
 /// An origin operator forwarded as a remote principal is an operator on the
-/// controller only because its key is linked to the controller operator's
-/// owner. A different key holding the same grant and origin is a principal.
+/// controller only because its own key is registered there as an Active
+/// Operator-role signer. A different key holding the same grant and origin,
+/// even one linked to the controller operator's owner, is a principal and is
+/// refused `operator_key_required`.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_forwarded_operator_is_admitted_only_by_speaking_for_the_controllers_owner() {
+async fn a_forwarded_operator_is_admitted_only_as_a_registered_operator_signer() {
     const LIST_SERVICE: &str = "credential-profiles/list";
     let controller = Controller::start(Lane::forwarded()).await;
     let mut grant = derived_grant();
@@ -979,13 +1001,13 @@ async fn a_forwarded_operator_is_admitted_only_by_speaking_for_the_controllers_o
     let (status, body) = controller.call_service(&service_ref).await;
     assert!(
         status.is_success() && body.to_string().contains("next_cursor"),
-        "the linked origin operator must get the operator's unshaped answer: {status} {body:#}"
+        "the registered origin operator must get the operator's unshaped answer: {status} {body:#}"
     );
 
     let Lane::Forwarded { origin_node, .. } = &controller.lane else {
         unreachable!("the controller was started on the forwarded lane");
     };
-    let stranger = SigningKey::from_bytes(&[73_u8; 32]);
+    let stranger = linked_stranger_key();
     let scopes: Vec<&str> = grant.iter().map(String::as_str).collect();
     authorize_remote_principal(
         &controller.harness.state_path,
@@ -994,7 +1016,7 @@ async fn a_forwarded_operator_is_admitted_only_by_speaking_for_the_controllers_o
         &site_of(origin_node),
         &scopes,
     )
-    .expect("grant the unlinked key the same scopes");
+    .expect("grant the linked key the same scopes");
     let mut body = controller.service_body(&service_ref);
     body["required_origin_site_id"] = Value::String(site_of(origin_node));
     let (status, body) = post_forwarded(
@@ -1007,12 +1029,12 @@ async fn a_forwarded_operator_is_admitted_only_by_speaking_for_the_controllers_o
         &body,
     )
     .await
-    .expect("post the unlinked key's request");
+    .expect("post the linked key's request");
     assert!(
         !status.is_success()
             && !is_capability_refusal(status, &body)
             && status == reqwest::StatusCode::FORBIDDEN
-            && body["code"] == "service_refused",
-        "a key that does not speak for the controller's owner is not an operator: {status} {body:#}"
+            && body.to_string().contains("operator_key_required"),
+        "a key linked to the controller's owner is not an operator: {status} {body:#}"
     );
 }
