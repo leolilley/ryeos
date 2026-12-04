@@ -2503,7 +2503,8 @@ pub fn load_substrate_identity_for_policy_reset(app_root: &Path) -> Result<Subst
             bail!(
                 "the substrate identity could not be verified because the policy generation \
                  does not load ({generation:#}). The node recorded, unverified: image digest \
-                 `{}`, protocol {}, profile {}, host class {}. If that is the image this node \
+                 `{}`, protocol {}, profile {}, host class {}. Compare it with the digest of \
+                 the release image you are installing; if they are the same image this node \
                  was initialized under, re-run with `--substrate-image-digest {}`",
                 recorded.image_digest,
                 recorded.protocol,
@@ -2638,6 +2639,61 @@ fn enforced_admission_refusal(
 
 /// Refuse, before any key or identity exists, when `profile`'s capability
 /// floor requires durable app-root storage and `app_root` is not on it.
+/// Whether the selected host class can have the host service it needs on a
+/// host with this init system, judged from the options alone, before anything
+/// is written.
+pub fn preflight_host_service_adapter(
+    opts: &InitOptions,
+    init: lillux::host_floor::InitSystem,
+) -> Result<()> {
+    let Some(name) = opts.node_profile.as_deref() else {
+        return Ok(());
+    };
+    require_source_dir(opts)?;
+    let mut publisher_pins = vec![(
+        decode_official_publisher_pubkey()?,
+        "ryeos-official".to_owned(),
+    )];
+    for trust_file in &opts.trust_files {
+        publisher_pins.push(
+            read_trust_file(trust_file)
+                .with_context(|| format!("read trust file {}", trust_file.display()))?,
+        );
+    }
+    let existing_registry = load_existing_registry(&opts.app_root)?;
+    let trust = bootstrap_trust_store(existing_registry.as_ref(), &publisher_pins)?;
+    let profile = load_trusted_init_node_profile(&opts.source_dir, name, &trust)?;
+    let profile = select_profile_host_class(name, &profile, opts.host_class.as_deref())?;
+    require_host_service_adapter(name, &profile, init)
+}
+
+/// A host class whose jobs need process scopes runs under a host service;
+/// where this host's init system has no adapter for one, refuse before
+/// anything is written. A class without scopes needs no host service.
+fn require_host_service_adapter(
+    name: &str,
+    profile: &ryeos_node_runtime::node_policy::generation::NodeInitProfile,
+    init: lillux::host_floor::InitSystem,
+) -> Result<()> {
+    let isolation: ryeos_engine::isolation::IsolationPolicy = profile.typed_policy(
+        &ryeos_node_runtime::node_policy::NodePolicyTable::new(),
+        Path::new("selected-node-profile"),
+    )?;
+    let needs_service = matches!(
+        isolation.process_scopes,
+        ryeos_engine::isolation::IsolationProcessScopePolicy::Required { .. }
+    );
+    if needs_service && !init.has_host_service_adapter() {
+        bail!(
+            "host_service_init_unsupported: node profile `{name}`'s selected host class needs a \
+             host service, and this host's init system ({}) has no adapter for one; only runit \
+             has. Choose a host class without process scopes, or run on a runit host",
+            init.name()
+        );
+    }
+    Ok(())
+}
+
 fn require_profile_storage(
     name: &str,
     profile: &ryeos_node_runtime::node_policy::generation::NodeInitProfile,
@@ -4731,6 +4787,10 @@ mod tests {
             .expect_err("an unverified recorded identity is never used unseen");
         let text = format!("{refusal:#}");
         assert!(
+            text.contains("unverified") && text.contains("release image"),
+            "the refusal labels the record unverified and names what to compare it with: {text}"
+        );
+        assert!(
             text.contains(&expected),
             "the refusal names the recorded digest"
         );
@@ -6067,6 +6127,36 @@ mod tests {
     }
 
     #[test]
+    fn a_host_class_needing_a_host_service_is_refused_without_an_adapter() {
+        use lillux::host_floor::InitSystem;
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join("state");
+        let user = tmp.path().join("home");
+        run_init(&make_opts(&state, &user)).expect("initial current generation");
+        let trust = TrustStore::load_node_registry(&state).unwrap();
+        let profile =
+            load_trusted_init_node_profile(&workspace_root().join("bundles"), "standard", &trust)
+                .unwrap();
+        for (class, init, admitted) in [
+            ("local", InitSystem::Runit, true),
+            ("local", InitSystem::Systemd, false),
+            ("local", InitSystem::None, false),
+            ("hosted", InitSystem::Systemd, true),
+            ("hosted", InitSystem::None, true),
+        ] {
+            let selected = select_profile_host_class("standard", &profile, Some(class)).unwrap();
+            let result = require_host_service_adapter("standard", &selected, init);
+            assert_eq!(result.is_ok(), admitted, "{class} on {}", init.name());
+            if let Err(error) = result {
+                assert!(
+                    format!("{error:#}").contains("host_service_init_unsupported"),
+                    "{error:#}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn explicit_policy_cut_records_each_selected_node_profile_in_the_substrate_identity() {
         let tmp = tempfile::tempdir().unwrap();
         let state = tmp.path().join("state");
@@ -6254,7 +6344,8 @@ mod tests {
 
         let error = run_init(&opts).expect_err("ordinary init must not reinterpret schema 1");
         assert!(
-            format!("{error:#}").contains("unknown field `additional_patterns`"),
+            format!("{error:#}").contains("holds a `ingest_ignore` section at schema 1")
+                && format!("{error:#}").contains("ryeos node reset policy-generation"),
             "got: {error:#}"
         );
 
