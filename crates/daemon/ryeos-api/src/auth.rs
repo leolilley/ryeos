@@ -2688,7 +2688,7 @@ mod tests {
         let error = verify_as(&state, &linked, &fp, "nonce-member-linked")
             .expect_err("a linked key is judged by membership");
         assert_eq!(membership_code(&error), Some("membership_class_unknown"));
-        let linked_member = SigningKey::from_bytes(&[108u8; 32]);
+        let linked_member = SigningKey::from_bytes(&[109u8; 32]);
         crate::test_support::link_key_into_operator_owner(&mut state, &linked_member, 3600);
         let fp = grant_issued_by(&state, &linked_member, &MEMBER_SCOPES, &guest);
         let principal = verify_as(&state, &linked_member, &fp, "nonce-member-linked-guest")
