@@ -73,6 +73,10 @@ impl TypedNodePolicy for UiInspectionPolicy {
 pub struct UiInspectionPolicySection;
 
 impl NodePolicySection for UiInspectionPolicySection {
+    fn accepted_schemas(&self) -> &'static [u32] {
+        &[1]
+    }
+
     fn name(&self) -> &'static str {
         SECTION_NAME
     }

@@ -306,6 +306,7 @@ impl IsolationRequestAwaitingAttachment {
                 timed_out: false,
                 launcher_refusal: None,
                 aborted_before_attachment: None,
+                target_not_executed: None,
                 output_limit_exceeded: None,
                 stdout_truncated: false,
                 stderr_truncated: false,
