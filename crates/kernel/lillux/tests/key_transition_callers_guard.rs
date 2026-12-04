@@ -30,6 +30,28 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/state/ryeos-state/src/external_content/products/transfer.rs",
         "origin_key",
     ),
+    // Trust-store signers and the node key are stored typed VerifyingKey
+    // until the trust store holds PublicKey.
+    (
+        "crates/engine/ryeos-engine/src/authority/trust.rs",
+        "decode_verifying_key",
+    ),
+    (
+        "crates/engine/ryeos-engine/src/authority/trust.rs",
+        "from_signer_entries",
+    ),
+    (
+        "crates/engine/ryeos-engine/src/authority/trust/registry.rs",
+        "verifying_key",
+    ),
+    (
+        "crates/engine/ryeos-engine/src/authority/trust/registry.rs",
+        "load_node_verifying_key",
+    ),
+    (
+        "crates/engine/ryeos-engine/src/authority/trust/registry.rs",
+        "new_verifying_key",
+    ),
 ];
 
 fn repository_root() -> PathBuf {
