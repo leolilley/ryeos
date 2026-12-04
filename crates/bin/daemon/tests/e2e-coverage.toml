@@ -183,6 +183,10 @@ paths = ["crates/daemon/ryeos-app/src/cascade.rs"]
 covers = ["ryeos-cli", "ryeos-client-transport", "ryeos-http-egress"]
 paths = ["crates/daemon/ryeos-api/src/routes/**"]
 
+[tests.codex_session_e2e]
+covers = ["lillux", "ryeos-session-exec", "ryeos-structured-session"]
+paths = ["bundles/codex/.ryeos/config/codex/environments/default.yaml", "bundles/codex/.ryeos/worker-executions/codex/session.yaml", "bundles/codex/.ryeos/workers/codex/**", "crates/bin/daemon/tests/launch/codex_app_server_double.py", "crates/daemon/ryeos-api/src/handlers/dedicated_sessions.rs", "crates/daemon/ryeos-app/src/dedicated_session_service.rs", "crates/daemon/ryeos-app/src/source_closure_admission.rs"]
+
 [tests.compiled_service_handlers_guard]
 covers = []
 paths = ["bundles/*/.ryeos/services/**", "crates/bin/daemon/src/route_composition.rs", "crates/daemon/ryeos-api/src/handlers/mod.rs", "crates/daemon/ryeos-app/src/service_registry.rs", "crates/daemon/ryeos-ui/src/handlers/**"]
