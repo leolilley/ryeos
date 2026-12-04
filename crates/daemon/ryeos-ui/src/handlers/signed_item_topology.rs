@@ -915,7 +915,6 @@ pub(crate) fn classify_trust_of_source(
         });
     };
 
-    let signer = Some(header.signer_fingerprint.clone());
     let ctx = ryeos_engine::trust::SignerContext::new(space, kind, project);
     let class = match verify_item_signature(raw, &header, envelope, trust_store, &ctx) {
         Ok((TrustClass::Trusted, _)) => "trusted",
@@ -924,6 +923,9 @@ pub(crate) fn classify_trust_of_source(
         Err(_) => "untrusted",
     };
 
+    // The fingerprint of an item that did not verify under a pinned key is only
+    // what its header claims, so it is shown for a trusted item alone.
+    let signer = (class == "trusted").then(|| header.signer_fingerprint.clone());
     let reason = (class == "untrusted"
         && space == ItemSpace::Project
         && matches!(

@@ -100,11 +100,17 @@ fn authorship_fact(
         .find(|member| member.source_space == ryeos_engine::contracts::ItemSpace::Project)
         .and_then(|member| member.signer_fingerprint.clone());
     if let Some(fingerprint) = signer {
-        let mut signer = serde_json::json!({ "fingerprint": fingerprint });
-        if let Some(name) = signer_label(&fingerprint) {
-            signer["name"] = Value::String(name);
+        let name = signer_label(&fingerprint);
+        // An item no pinned key vouches for carries only the fingerprint its
+        // header claims, which nothing verified: it is dropped, so the view
+        // leads with the trust word alone.
+        if item.trust_class == TrustClass::TrustedProject || name.is_some() {
+            let mut signer = serde_json::json!({ "fingerprint": fingerprint });
+            if let Some(name) = name {
+                signer["name"] = Value::String(name);
+            }
+            fact["signer"] = signer;
         }
-        fact["signer"] = signer;
     }
     Some(fact)
 }

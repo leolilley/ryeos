@@ -850,7 +850,15 @@ pub(crate) fn admit_host_direct_execution(
     .map_err(ryeos_executor::dispatch_error::DispatchError::Internal)?;
     let subject = HostAccessSubject {
         item: &output.root.resolved_ref,
-        signer: output.root.signer_fingerprint.as_deref(),
+        // An untrusted item's fingerprint is only what its header claims; a
+        // grant pinned to a signer matches a verified one alone.
+        signer: output.root.signer_fingerprint.as_deref().filter(|_| {
+            !matches!(
+                output.root.trust_class,
+                ryeos_engine::resolution::TrustClass::UntrustedProject
+                    | ryeos_engine::resolution::TrustClass::Unsigned
+            )
+        }),
         source_closure: source_closure.as_deref(),
         runtime: None,
     };

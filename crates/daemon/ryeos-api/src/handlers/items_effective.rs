@@ -244,10 +244,24 @@ fn authorship_row(roles: &SignerRoles<'_>, position: &str, item: &ResolvedAncest
         && ryeos_engine::identity::authored_provenance::has_runtime_provenance_line(
             &item.raw_content,
         );
+    // A fingerprint no pinned key vouches for is only what the item's header
+    // claims; it is reported under its own name, never as the signer.
+    let unverified = signer_role == "other"
+        && matches!(
+            item.trust_class,
+            ryeos_engine::resolution::TrustClass::UntrustedProject
+                | ryeos_engine::resolution::TrustClass::Unsigned
+        );
+    let (verified_signer, claimed_signer) = if unverified {
+        (None, item.signer_fingerprint.as_deref())
+    } else {
+        (item.signer_fingerprint.as_deref(), None)
+    };
     json!({
         "position": position,
         "resolved_ref": item.resolved_ref,
-        "signer_fingerprint": item.signer_fingerprint,
+        "signer_fingerprint": verified_signer,
+        "claimed_signer_fingerprint": claimed_signer,
         "signer_role": signer_role,
         "runtime_authored": runtime_authored,
     })
