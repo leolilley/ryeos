@@ -10,7 +10,11 @@
 // * a Cargo `[lints]` or `[workspace.lints]` table that names the lint or
 //   either group;
 // * any clippy.toml or .clippy.toml besides the repository root's, which would
-//   replace the root configuration for its crate.
+//   replace the root configuration for its crate;
+// * a flag that lowers lints from outside the manifests: `--cap-lints`, or
+//   `-A`/`--allow` naming a clippy lint or `warnings`, in a .cargo config's
+//   rustflags or in a workflow's command lines.
+// An attribute is read whole, so one rustfmt spreads over lines is caught.
 // The listed allowances are one in production, inside the strict wrapper,
 // where the plain check tells a non-strict-only signature from an invalid
 // one, and one test that shows the library's plain check accepting what the
@@ -93,26 +97,82 @@ fn owning_function(text: &str, offset: usize) -> String {
 }
 
 /// Every allow or expect of the lint or its groups in Rust source, as
-/// (owning function, lint).
+/// (owning function, lint). Each `#[..]` or `#![..]` attribute is read whole,
+/// up to its matching bracket and with its whitespace removed, so one rustfmt
+/// spreads over several lines is read as one.
 fn rust_liftings(text: &str) -> Vec<(String, String)> {
     let mut found = Vec::new();
-    let mut offset = 0;
-    for line in text.split_inclusive('\n') {
-        let lifts = line.contains("allow(") || line.contains("expect(");
-        if lifts {
-            for name in LINT_NAMES {
-                let mut from = 0;
-                while let Some(at) = line[from..].find(name) {
-                    let end = from + at + name.len();
-                    let whole = !line[end..].starts_with(|c: char| c.is_alphanumeric() || c == '_');
-                    if whole {
-                        found.push((owning_function(text, offset + from + at), name.to_string()));
+    let mut from = 0;
+    while let Some(at) = text[from..].find('#') {
+        let start = from + at;
+        from = start + 1;
+        let rest = &text[start + 1..];
+        let open = if rest.starts_with('[') {
+            1
+        } else if rest.starts_with("![") {
+            2
+        } else {
+            continue;
+        };
+        let mut depth = 0_i32;
+        let mut end = None;
+        for (index, character) in rest[open - 1..].char_indices() {
+            match character {
+                '[' => depth += 1,
+                ']' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = Some(start + open + index + 1);
+                        break;
                     }
-                    from = end;
                 }
+                _ => {}
             }
         }
-        offset += line.len();
+        let Some(end) = end else {
+            continue;
+        };
+        let attribute: String = text[start..end]
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect();
+        if !(attribute.contains("allow(") || attribute.contains("expect(")) {
+            continue;
+        }
+        for name in LINT_NAMES {
+            let mut search = 0;
+            while let Some(position) = attribute[search..].find(name) {
+                let after = search + position + name.len();
+                let whole =
+                    !attribute[after..].starts_with(|c: char| c.is_alphanumeric() || c == '_');
+                if whole {
+                    found.push((owning_function(text, start), name.to_string()));
+                }
+                search = after;
+            }
+        }
+    }
+    found
+}
+
+/// Every flag that lowers lints from outside the manifests: `--cap-lints`,
+/// or `-A`/`--allow` naming a clippy lint or `warnings`, in a cargo config's
+/// rustflags or a workflow's command lines.
+fn flag_liftings(text: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    for line in text.lines() {
+        let compact: String = line.split_whitespace().collect::<Vec<_>>().join(" ");
+        let lowers = compact.contains("--cap-lints")
+            || ["-A", "--allow", "--allow="].iter().any(|flag| {
+                ["clippy::", "warnings"].iter().any(|lint| {
+                    compact.contains(&format!("{flag} {lint}"))
+                        || compact.contains(&format!("{flag}{lint}"))
+                        || compact.contains(&format!("\"{flag}\", \"{lint}"))
+                })
+            });
+        if lowers {
+            found.push(compact);
+        }
     }
     found
 }
@@ -174,6 +234,11 @@ fn the_plain_ed25519_check_is_lifted_only_where_listed() {
     let mut found = BTreeSet::new();
     let mut manifests = Vec::new();
     let mut configs = Vec::new();
+    let mut flags = Vec::new();
+    // Cargo configs anywhere in the scanned trees or at the root, and the
+    // workflows, may lower lints by flag.
+    files(&root.join(".cargo"), &mut all);
+    files(&root.join(".github/workflows"), &mut all);
     for path in all {
         let relative = path
             .strip_prefix(&root)
@@ -186,6 +251,18 @@ fn the_plain_ed25519_check_is_lifted_only_where_listed() {
             .unwrap_or("");
         if is_clippy_config(&path) {
             configs.push(relative.clone());
+        }
+        let in_cargo_config = path
+            .parent()
+            .and_then(|parent| parent.file_name())
+            .is_some_and(|parent| parent == ".cargo");
+        let is_workflow = relative.starts_with(".github/workflows/");
+        if in_cargo_config || is_workflow {
+            if let Ok(text) = std::fs::read_to_string(&path) {
+                for line in flag_liftings(&text) {
+                    flags.push(format!("{relative}: {line}"));
+                }
+            }
         }
         if name == "Cargo.toml" {
             let text = std::fs::read_to_string(&path).expect("read manifest");
@@ -214,11 +291,15 @@ fn the_plain_ed25519_check_is_lifted_only_where_listed() {
     let unlisted: Vec<_> = found.difference(&expected).collect();
     let stale: Vec<_> = expected.difference(&found).collect();
     assert!(
-        unlisted.is_empty() && stale.is_empty() && manifests.is_empty() && configs.is_empty(),
+        unlisted.is_empty()
+            && stale.is_empty()
+            && manifests.is_empty()
+            && configs.is_empty()
+            && flags.is_empty(),
         "the ban on the plain Ed25519 check is lifted unseen.\n  new allow/expect (verify \
          through lillux::crypto::PublicKey::verify instead): {unlisted:#?}\n  listed but gone: \
          {stale:#?}\n  lint tables naming it: {manifests:#?}\n  extra clippy configs: \
-         {configs:#?}"
+         {configs:#?}\n  lint-lowering flags: {flags:#?}"
     );
 }
 
@@ -288,4 +369,39 @@ fn an_allowance_is_attributed_to_its_function() {
         owning_function(inside, inside.find("allow(").unwrap()),
         "verify"
     );
+}
+
+#[test]
+fn a_planted_multi_line_allow_is_found() {
+    let planted = "fn quiet() {\n    #[allow(\n        clippy::too_many_lines,\n        clippy::disallowed_methods,\n    )]\n    let x = 1;\n}\n";
+    assert_eq!(
+        rust_liftings(planted),
+        [("quiet".to_owned(), "clippy::disallowed_methods".to_owned())]
+    );
+    let item = "#[expect(\n    clippy::style\n)]\nfn styled() {}\n";
+    assert_eq!(
+        rust_liftings(item),
+        [("styled".to_owned(), "clippy::style".to_owned())]
+    );
+}
+
+#[test]
+fn a_planted_lint_lowering_flag_is_found_and_unrelated_flags_are_not() {
+    for planted in [
+        "rustflags = [\"-A\", \"clippy::disallowed_methods\"]",
+        "        run: cargo clippy --workspace -- -A clippy::disallowed_methods",
+        "          RUSTFLAGS=\"--cap-lints allow\" cargo clippy",
+        "        run: cargo clippy -- -Awarnings",
+        "        run: cargo clippy -- --allow clippy::style",
+    ] {
+        assert_eq!(flag_liftings(planted).len(), 1, "{planted}");
+    }
+    for unrelated in [
+        "          RUSTFLAGS='-C target-feature=+crt-static' cargo build \\",
+        "          RUSTFLAGS=\"-W rust-2024-compatibility\" \\",
+        "              --allow-draft \\",
+        "        run: cargo clippy --workspace --all-targets --all-features -- -D warnings",
+    ] {
+        assert!(flag_liftings(unrelated).is_empty(), "{unrelated}");
+    }
 }
