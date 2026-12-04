@@ -163,7 +163,6 @@ fn trust_document(key: &SigningKey) -> String {
         ),
         fingerprint: fingerprint(key),
         owner: "e2e-signer".to_owned(),
-        recovery_key: None,
     }
     .to_toml()
 }

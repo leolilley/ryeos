@@ -248,7 +248,6 @@ mod tests {
             ),
             fingerprint: ryeos_engine::trust::compute_fingerprint(&verifying),
             owner: "test-publisher".to_string(),
-            recovery_key: None,
         };
         doc.to_toml()
     }

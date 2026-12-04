@@ -888,7 +888,6 @@ fn trust_pin_body(fx: &Fixture, key: &SigningKey) -> (RequestBody, Vec<u8>) {
         ),
         fingerprint: fingerprint(key),
         owner: "stale-registry-test".to_owned(),
-        recovery_key: None,
     }
     .to_toml()
     .into_bytes();
