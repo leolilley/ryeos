@@ -555,7 +555,10 @@ class WorkflowWiring(unittest.TestCase):
         jobs = yaml.safe_load((TOP / ".github/workflows/ci.yml").read_text())["jobs"]
         script = next(s["run"] for s in jobs["classify"]["steps"] if s.get("id") == "classify")
         full = script.split('if [[ "$EVENT" != workflow_dispatch || "$MERGE_GATES" != true ]]; then', 1)[1]
-        full = full.split("\n          fi\n", 1)[0]
+        # yaml.safe_load strips the run block's indentation, so the full-run branch ends
+        # at the first unindented `fi`; the slice must stop there.
+        full = full.split("\nfi\n", 1)[0]
+        self.assertNotIn("Gate: full (classifier failed)", full, "the slice reached the merge-gate branch")
         self.assertIn("classify-merge-gate.py --base-ref origin/next --rule wide", full)
         want = 'grep -E \'^(e2e_routed_all|e2e_exclude)=\' "$RUNNER_TEMP/classification" >> "$GITHUB_OUTPUT"'
         self.assertIn(want, full)
@@ -1351,6 +1354,9 @@ class UnsignedItems(unittest.TestCase):
         ITEM_ROOT + "/tools/ryeos/development/runner-host/lib/handoff-matrix-case-seconds.yaml":
             "data under the tool kind's excluded lib/; its only reader, handoff-matrix-shards.py beside it, "
             "reads its case lines without a YAML library and verifies no signature",
+        ITEM_ROOT + "/tools/ryeos/development/repository-validation/lib/pre-review.yaml":
+            "data under the tool kind's excluded lib/; its only reader, pre-review.py beside it, "
+            "loads it with yaml.safe_load and verifies no signature",
         ITEM_ROOT + "/tools/ryeos/development/runner-host/lib/handoff-test-seconds.yaml":
             "data under the tool kind's excluded lib/; its only reader, handoff-matrix-shards.py beside it, "
             "reads its test lines without a YAML library and verifies no signature",

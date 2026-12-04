@@ -572,6 +572,11 @@ jobs:
       - name: Check the browser asset registry matches the code
         run: python3 -I -B crates/daemon/ryeos-ui/generate_asset_registry.py --check
 
+      # The pre-review helper threads run before asking for review: its
+      # parsing, citation scan, refusals and guard selection.
+      - name: Test the pre-review helper
+        run: python3 -I -B .ryeos/tools/ryeos/development/repository-validation/lib/test-pre-review.py
+
       # Every daemon e2e test binary must have an entry in the coverage map the merge gate selects
       # from, naming real packages and globs that match files. Packages no test covers are listed.
       - name: Check the daemon e2e coverage map

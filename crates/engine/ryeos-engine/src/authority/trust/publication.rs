@@ -380,6 +380,18 @@ impl PublicationRecord {
         signature: &str,
         key: &VerifyingKey,
     ) -> Result<(), PublicationRefusal> {
+        // The ledger keys on the signature's text (its digest is
+        // countersigned, and a republish compares it), so one signature
+        // has one text: standard padded base64, exactly as sign_operator
+        // writes it.
+        let canonical = base64::engine::general_purpose::STANDARD
+            .decode(signature)
+            .map(|bytes| base64::engine::general_purpose::STANDARD.encode(bytes));
+        if canonical.as_deref() != Ok(signature) {
+            return Err(PublicationRefusal::Malformed(
+                "operator_signature is not standard padded base64".into(),
+            ));
+        }
         if lillux::signature::verify_signature(&self.operator_signing_text()?, signature, key) {
             Ok(())
         } else {
