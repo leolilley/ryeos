@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-04T03:46:47Z:74dcaaf83a9bf58ea1656b91887e321d65ded1d12aa95bd52b0c845c942fc9f2:Ah+C/b/6inAZml9tJqZpS9sxdyD2u8Ap/t+tSN2Jgpj0dQqm8fDL8EKUWcs7DBkPasqf3+XvcyVdmAsZ7b1/CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T03:48:35Z:de9077feada6d0a35329e676d9338f6ae4706319751850b9fc656abb045bc581:JOzQ7kGA8iAgso0zObn8U+z5rKZ3Bk3XSt+ZNtWMOFx2ok0SLQtKckBDvZfQPmDwL5luHgSpafbwcm4QqQj3Ag==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -34,6 +34,12 @@ Each cut id needs an entry in the notes at REF: `release-notes-pending.md`,
 text on the same line). "None: <reason>" is a valid step. `check` exits 1
 naming each cut with no entry or no steps; `report` lists the same and exits 0.
 Entries naming no current cut are listed as stale (never refused).
+
+A clean-cut release (every node reinstalls fresh; no upgrade path) may carry
+one `### clean-cut` entry with the reinstall steps in place of per-id entries,
+and only for a stable version whose major or minor differs from the start
+tag's (0.5.19 to 0.6.0). For an rc or a patch range a clean-cut entry is
+refused, and every cut still needs its own entry.
 """
 
 from __future__ import annotations
@@ -55,6 +61,7 @@ PROFILES = re.compile(r"^bundles/\.ryeos/node/init/profiles/(.+)$")
 SECTIONS = re.compile(r"(?:^|/)node_policy/sections/(.+)$")
 BUNDLE = re.compile(r"^bundles/([^/]+)/")
 PENDING = "release-notes-pending.md"
+CLEAN_CUT = "clean-cut"
 NOTES_DIR = "release-notes"
 
 
@@ -193,6 +200,16 @@ def cuts(start: str, to: str) -> dict[str, list[str]]:
     return found
 
 
+def crosses_minor(start: str, version: str | None) -> bool:
+    """A stable version whose major or minor differs from the start tag's."""
+    if version is None:
+        return False
+    target, begin = VERSION_ARG.match(version), RELEASE_TAG.match(start)
+    if target.group(4) is not None:
+        return False
+    return target.group(1, 2) != begin.group(1, 2)
+
+
 # ---------------------------------------------------------------------- notes
 
 def notes_files(to: str, version: str | None) -> dict[str, str]:
@@ -245,19 +262,36 @@ def main() -> int:
     files = notes_files(to, args.version)
     have = entries(files)
     print(f"cuts from {start} to {to[:12]} (notes read: {', '.join(files) or 'none'}):")
+    clean_cut, refusals = False, []
+    if CLEAN_CUT in have:
+        allowed = crosses_minor(start, args.version)
+        if not have[CLEAN_CUT]:
+            refusals.append(f"the `### {CLEAN_CUT}` entry has no operator steps")
+        elif not allowed:
+            refusals.append(f"a `### {CLEAN_CUT}` entry covers only a stable release crossing a minor or major "
+                            f"version; {start} to {args.version or 'this commit'} is not one")
+        else:
+            clean_cut = True
+            print(f"  {CLEAN_CUT}: entry covers every cut below (stable {args.version} after {start}, every node reinstalls)")
     missing = []
     for cut in sorted(found):
+        if clean_cut and not have.get(cut):
+            print(f"  {cut}: covered by {CLEAN_CUT}")
+            continue
         state = "entry" if have.get(cut) else ("entry has no operator steps" if cut in have else "NO ENTRY")
         print(f"  {cut}: {state}")
         if not have.get(cut):
             missing.append(cut)
     if not found:
         print("  none")
-    for stale in sorted(set(have) - set(found)):
+    for stale in sorted(set(have) - set(found) - {CLEAN_CUT}):
         print(f"  stale entry (no such cut in this range): {stale}")
-    if missing and args.command == "check":
-        print(f"REFUSE: {len(missing)} cut(s) since {start} lack a release-notes entry with operator steps; "
-              f"add a `### <id>` entry with `Operator steps:` to {PENDING}")
+    if missing:
+        refusals.append(f"{len(missing)} cut(s) since {start} lack a release-notes entry with operator steps; "
+                        f"add a `### <id>` entry with `Operator steps:` to {PENDING}")
+    for refusal in refusals:
+        print(f"{'REFUSE' if args.command == 'check' else 'would refuse'}: {refusal}")
+    if refusals and args.command == "check":
         return 1
     return 0
 

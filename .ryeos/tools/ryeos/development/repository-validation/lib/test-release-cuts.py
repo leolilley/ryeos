@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-04T03:46:47Z:43dd1706259fc954d6aa588ebae8ee2ff88cfbf38cdf338c4e986f31adcaf730:SqL7Q0UTRYPsQNmeXiJvuWHop7z+Vfk/hDy1B8Do1nv0sMU0x1rrCZn3xyeqaPUzcE8oB9aMt7704yRKvHmTCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T03:48:35Z:17ea1351b30f915346b204ef80daa5ca72199e5cce0f7c414cdf63c361042c55:YK7+oYEkb8nxGc6sutokzCN7JMrMnmTyBwy3aSQF/xRmh/1ekzw0iREiLjWCx76uIs2vX06fnF+2lwbHE0BoBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -199,6 +199,35 @@ class ReleaseCuts(unittest.TestCase):
                             "node-policy section membership.rs: NO ENTRY", "bundle-resign core: NO ENTRY",
                             "bundle-resign codex: NO ENTRY")
         self.assertNotIn("bundle-resign web", result.stdout)
+
+    CLEAN = "### clean-cut\nOperator steps:\n- retire the node and install 0.6.0 fresh (ryeos init)\n"
+
+    def test_clean_cut_covers_a_stable_minor_crossing(self):
+        self.bump_epoch()
+        self.repo.commit("epoch", tag="v0.6.0-rc.1")
+        self.repo.write("crates/clients/base/src/presentation.rs", "pub const SHARED_PRESENTATION_SCHEMA: u32 = 3;\n")
+        self.repo.write("release-notes-pending.md", self.CLEAN)
+        self.repo.commit("schema + clean cut")
+        result = self.repo.run("check", "0.6.0")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("clean-cut: entry covers every cut below", result.stdout)
+        self.assertIn(f"{EPOCH_ID}: covered by clean-cut", result.stdout)
+
+    def test_clean_cut_is_refused_for_an_rc_range(self):
+        self.repo.commit("rc1", tag="v0.6.0-rc.1")
+        self.bump_epoch()
+        self.repo.write("release-notes-pending.md", self.CLEAN)
+        self.repo.commit("epoch + clean cut")
+        self.assert_refused(self.repo.run("check", "0.6.0-rc.2"), "covers only a stable release crossing",
+                            f"{EPOCH_ID}: NO ENTRY")
+
+    def test_clean_cut_is_refused_for_a_patch_range(self):
+        self.repo.commit("0.6.0", tag="v0.6.0")
+        self.bump_epoch()
+        self.repo.write("release-notes-pending.md", self.CLEAN)
+        self.repo.commit("epoch + clean cut")
+        self.assert_refused(self.repo.run("check", "0.6.1"), "covers only a stable release crossing",
+                            f"{EPOCH_ID}: NO ENTRY")
 
     def test_stale_entry_is_reported_not_refused(self):
         self.repo.write("release-notes-pending.md", entry("version crates/x.rs::GONE_SCHEMA 1->2"))
