@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-03T18:01:35Z:771ebfc3a4b0e9008a827eb6e10ebf1f3c9fa6e1c1b8cae3d43958f4bb0cc985:bOzxa2XTP5iEWM+aiL8Gxa/dFe20yGwbgD6tHe/YntDXKimOgdZw2qC0RM3ifpPAbwQw6TqF0I1JcJKS6XSLBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T08:33:45Z:5e484993cc7c1737673bf839e8f33077b169a05a11f761772154cc527ea9eb69:gtMo7yRsJB0FzPggNfcViGTFgiXQ25CDIOHHuxruSZfW25rCLHtkwKVulMtEPxir1QRwLvsaE9D/gINUXdqsCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI helper in the development bundle; lib/ is excluded from
 # Tool resolution, so this is signed source, not an admitted Tool. It grants no
 # RyeOS authority.
@@ -73,6 +73,9 @@ work=""
 ready_seconds=300
 node_memory_bytes=8589934592
 node_processes=8192
+# Memory kept for the daemon inside the ceiling, and its oom_score_adj.
+controller_reserve_bytes=1073741824
+controller_oom_score_adj=-500
 service_log_root=/var/log/lillux-host-service
 
 fail() {
@@ -359,6 +362,7 @@ associated=1
 save_state
 timeout 180 "$ryeos_bin" node host setup --confirm --app-root "$app_root" \
     --node-memory-bytes "$node_memory_bytes" --node-processes "$node_processes" \
+    --controller-reserve-bytes "$controller_reserve_bytes" --controller-oom-score-adj "$controller_oom_score_adj" \
     >"$work/host-setup.log" 2>&1 || {
     sed 's/^/    /' "$work/host-setup.log" >&2
     fail "host setup failed"
