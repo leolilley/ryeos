@@ -556,6 +556,484 @@ fn is_signature_line(line: &str, prefix: &str, suffix: Option<&str>) -> bool {
         || payload_area.starts_with("ryeos:signed ")
 }
 
+// ── v2 envelope ──────────────────────────────────────────────────────────
+//
+// A v2 line is `<prefix> ryeos:signed:v2:<signed_at>:<content_hash>:<sig_b64>:<fp> <suffix?>`.
+// The signature covers a domain-separated payload (see [`signed_payload_v2`])
+// rather than the bare content hash, so the same bytes signed for one purpose
+// cannot be replayed as another, and the signer fingerprint and `signed_at`
+// claim are bound into the signed bytes. The domain is not written on the
+// line: the verifier states which domain it expects.
+
+/// Marker that opens a v2 signature line's payload area.
+pub const SIGNATURE_PREFIX_V2: &str = "ryeos:signed:v2:";
+
+/// Marker that opens a witness stamp line's payload area.
+pub const WITNESS_PREFIX_V2: &str = "ryeos:witness:v2:";
+
+const SIGNED_PAYLOAD_V2_HEADER: &str = "ryeos-signed-v2";
+const SIGNED_PAYLOAD_V2_ALGORITHM: &str = "ed25519-sha256";
+const WITNESS_PAYLOAD_V2_HEADER: &str = "ryeos-witness-v2";
+
+/// Message of the refusal for a line signed before the v2 envelope.
+pub const SIGNATURE_ENVELOPE_V1_MESSAGE: &str = "this file was signed before the v2 envelope; re-sign it with the current tools, or reinstall from a current build";
+
+/// What a signature is for. A signature made under one domain never verifies
+/// under another. This is a closed list of mechanisms; it carries no
+/// consumer policy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Domain {
+    Item,
+    BundleManifest,
+    TrustDocument,
+    NodePolicy,
+    AuthorizedKeyGrant,
+    ReleaseRecord,
+    PublicationIndex,
+    RuntimeSnapshot,
+    Evidence,
+    OwnerHeadStatement,
+    ExportHeadAttestation,
+}
+
+impl Domain {
+    /// Every domain, for exhaustive iteration.
+    pub const ALL: [Domain; 11] = [
+        Domain::Item,
+        Domain::BundleManifest,
+        Domain::TrustDocument,
+        Domain::NodePolicy,
+        Domain::AuthorizedKeyGrant,
+        Domain::ReleaseRecord,
+        Domain::PublicationIndex,
+        Domain::RuntimeSnapshot,
+        Domain::Evidence,
+        Domain::OwnerHeadStatement,
+        Domain::ExportHeadAttestation,
+    ];
+
+    /// The stable string bound into the signed payload.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Domain::Item => "item",
+            Domain::BundleManifest => "bundle-manifest",
+            Domain::TrustDocument => "trust-document",
+            Domain::NodePolicy => "node-policy",
+            Domain::AuthorizedKeyGrant => "authorized-key-grant",
+            Domain::ReleaseRecord => "release-record",
+            Domain::PublicationIndex => "publication-index",
+            Domain::RuntimeSnapshot => "runtime-snapshot",
+            Domain::Evidence => "evidence",
+            Domain::OwnerHeadStatement => "owner-head-statement",
+            Domain::ExportHeadAttestation => "export-head-attestation",
+        }
+    }
+}
+
+/// Typed refusal from the v2 envelope readers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SignatureEnvelopeError {
+    /// The line is signed with the pre-v2 envelope. There is no fallback reader.
+    V1,
+    /// The line carries the signature marker but its fields are malformed.
+    Malformed,
+    /// The line does not carry a signature in the expected comment envelope.
+    NotASignatureLine,
+    /// A signature line sits outside its canonical position.
+    OutOfPosition,
+    /// More than one signature line is present.
+    Duplicate,
+}
+
+impl SignatureEnvelopeError {
+    /// Stable machine-readable code.
+    pub const fn code(&self) -> &'static str {
+        match self {
+            SignatureEnvelopeError::V1 => "signature_envelope_v1",
+            SignatureEnvelopeError::Malformed => "signature_envelope_malformed",
+            SignatureEnvelopeError::NotASignatureLine => "signature_envelope_absent",
+            SignatureEnvelopeError::OutOfPosition => "signature_envelope_out_of_position",
+            SignatureEnvelopeError::Duplicate => "signature_envelope_duplicate",
+        }
+    }
+}
+
+impl std::fmt::Display for SignatureEnvelopeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            SignatureEnvelopeError::V1 => f.write_str(SIGNATURE_ENVELOPE_V1_MESSAGE),
+            SignatureEnvelopeError::Malformed => {
+                f.write_str("item contains a malformed signature envelope")
+            }
+            SignatureEnvelopeError::NotASignatureLine => {
+                f.write_str("line is not a signature envelope")
+            }
+            SignatureEnvelopeError::OutOfPosition => {
+                f.write_str("item contains a signature envelope outside its canonical position")
+            }
+            SignatureEnvelopeError::Duplicate => {
+                f.write_str("item contains more than one signature envelope")
+            }
+        }
+    }
+}
+
+impl std::error::Error for SignatureEnvelopeError {}
+
+/// Fields of a parsed v2 signature line. `signed_at` is the signer's claim:
+/// it is covered by the signature but is not independently attested.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignatureHeaderV2 {
+    pub signed_at: String,
+    pub content_hash: String,
+    pub signature_b64: String,
+    pub signer_fingerprint: String,
+}
+
+/// The exact bytes a v2 signature covers:
+/// `"ryeos-signed-v2\n" + domain + "\n" + signed_at + "\n" + content_hash + "\n" + fp + "\n" + "ed25519-sha256"`.
+pub fn signed_payload_v2(
+    domain: Domain,
+    signed_at: &str,
+    content_hash: &str,
+    signer_fingerprint: &str,
+) -> Vec<u8> {
+    format!(
+        "{SIGNED_PAYLOAD_V2_HEADER}\n{}\n{signed_at}\n{content_hash}\n{signer_fingerprint}\n{SIGNED_PAYLOAD_V2_ALGORITHM}",
+        domain.as_str()
+    )
+    .into_bytes()
+}
+
+/// Like [`sign_content_v2`] but takes the signed-at claim explicitly, for
+/// byte-deterministic fixtures and golden vectors.
+pub fn sign_content_v2_at(
+    body: &str,
+    domain: Domain,
+    signing_key: &SigningKey,
+    prefix: &str,
+    suffix: Option<&str>,
+    signed_at: &str,
+) -> String {
+    sign_content_v2_at_with_options(body, domain, signing_key, prefix, suffix, signed_at, false)
+}
+
+pub fn sign_content_v2_at_with_options(
+    body: &str,
+    domain: Domain,
+    signing_key: &SigningKey,
+    prefix: &str,
+    suffix: Option<&str>,
+    signed_at: &str,
+    after_shebang: bool,
+) -> String {
+    let (shebang, rest) = split_shebang_body(body, after_shebang);
+    let newline = preferred_newline(body);
+    // As in v1, the signature covers every byte except its own line; a
+    // shebang is signed like the rest, and `after_shebang` only places the line.
+    let signed_content = match shebang {
+        Some(shebang) => format!("{shebang}{newline}{rest}"),
+        None => rest.to_owned(),
+    };
+    let hash = content_hash(&signed_content);
+    let fp = compute_fingerprint(&signing_key.verifying_key());
+    let payload = signed_payload_v2(domain, signed_at, &hash, &fp);
+    let signature: ed25519_dalek::Signature = signing_key.sign(&payload);
+    let sig_b64 = base64::engine::general_purpose::STANDARD.encode(signature.to_bytes());
+
+    let sig_line = match suffix {
+        Some(s) => {
+            format!("{prefix} {SIGNATURE_PREFIX_V2}{signed_at}:{hash}:{sig_b64}:{fp} {s}")
+        }
+        None => format!("{prefix} {SIGNATURE_PREFIX_V2}{signed_at}:{hash}:{sig_b64}:{fp}"),
+    };
+
+    match shebang {
+        Some(shebang) => format!("{shebang}{newline}{sig_line}{newline}{rest}"),
+        None => format!("{sig_line}{newline}{rest}"),
+    }
+}
+
+pub fn sign_content_v2(
+    body: &str,
+    domain: Domain,
+    signing_key: &SigningKey,
+    prefix: &str,
+    suffix: Option<&str>,
+) -> String {
+    sign_content_v2_with_options(body, domain, signing_key, prefix, suffix, false)
+}
+
+pub fn sign_content_v2_with_options(
+    body: &str,
+    domain: Domain,
+    signing_key: &SigningKey,
+    prefix: &str,
+    suffix: Option<&str>,
+    after_shebang: bool,
+) -> String {
+    sign_content_v2_at_with_options(
+        body,
+        domain,
+        signing_key,
+        prefix,
+        suffix,
+        &crate::time::iso8601_now(),
+        after_shebang,
+    )
+}
+
+/// Parse one v2 signature line. A v1 line is refused with
+/// [`SignatureEnvelopeError::V1`]; a line without the signature marker is
+/// [`SignatureEnvelopeError::NotASignatureLine`].
+pub fn parse_signature_line_v2(
+    line: &str,
+    prefix: &str,
+    suffix: Option<&str>,
+) -> Result<SignatureHeaderV2, SignatureEnvelopeError> {
+    let trimmed = line.trim();
+    let after_prefix = trimmed
+        .strip_prefix(prefix)
+        .ok_or(SignatureEnvelopeError::NotASignatureLine)?
+        .trim_start();
+    let payload_area = after_prefix
+        .strip_prefix(SIGNATURE_PREFIX)
+        .ok_or(SignatureEnvelopeError::NotASignatureLine)?;
+    let payload_area = match suffix {
+        Some(s) => payload_area
+            .trim_end()
+            .strip_suffix(s)
+            .ok_or(SignatureEnvelopeError::Malformed)?
+            .trim_end(),
+        None => payload_area.trim_end(),
+    };
+    let payload = payload_area
+        .strip_prefix("v2:")
+        .ok_or(SignatureEnvelopeError::V1)?;
+    let parts: Vec<&str> = payload.rsplitn(4, ':').collect();
+    if parts.len() != 4 || parts.iter().any(|part| part.is_empty()) {
+        return Err(SignatureEnvelopeError::Malformed);
+    }
+    Ok(SignatureHeaderV2 {
+        signed_at: parts[3].to_string(),
+        content_hash: parts[2].to_string(),
+        signature_b64: parts[1].to_string(),
+        signer_fingerprint: parts[0].to_string(),
+    })
+}
+
+/// v2 counterpart of [`strip_canonical_signature_with_envelope`]: remove the one
+/// accepted signature line and return the exact remaining bytes and the parsed
+/// header. A v1 line is refused with [`SignatureEnvelopeError::V1`].
+pub fn strip_canonical_signature_v2(
+    content: &str,
+    prefix: &str,
+    suffix: Option<&str>,
+    after_shebang: bool,
+) -> Result<(String, Option<SignatureHeaderV2>), SignatureEnvelopeError> {
+    let has_shebang = after_shebang
+        && content
+            .lines()
+            .next()
+            .is_some_and(|line| line.starts_with("#!"));
+    let mut header = None;
+    for (index, line) in content.lines().enumerate() {
+        if is_signature_line(line, prefix, suffix) {
+            let parsed = parse_signature_line_v2(line, prefix, suffix).map_err(|e| match e {
+                SignatureEnvelopeError::NotASignatureLine => SignatureEnvelopeError::Malformed,
+                other => other,
+            })?;
+            if index != 0 && !(has_shebang && index == 1) {
+                return Err(SignatureEnvelopeError::OutOfPosition);
+            }
+            if header.replace(parsed).is_some() {
+                return Err(SignatureEnvelopeError::Duplicate);
+            }
+        }
+    }
+    Ok((
+        strip_signature_lines_with_envelope(content, prefix, suffix),
+        header,
+    ))
+}
+
+fn decode_signature_b64(signature_b64: &str) -> Option<ed25519_dalek::Signature> {
+    let mut bytes = [0u8; 66];
+    let decoded = base64::engine::general_purpose::STANDARD
+        .decode_slice(signature_b64, &mut bytes)
+        .or_else(|_| {
+            let stripped = signature_b64.trim_end_matches('=');
+            base64::engine::general_purpose::URL_SAFE_NO_PAD.decode_slice(stripped, &mut bytes)
+        })
+        .or_else(|_| {
+            base64::engine::general_purpose::URL_SAFE.decode_slice(signature_b64, &mut bytes)
+        });
+    match decoded {
+        Ok(64) => ed25519_dalek::Signature::from_slice(&bytes[..64]).ok(),
+        _ => None,
+    }
+}
+
+/// Verify a v2 signature over its payload under the expected `domain`.
+pub fn verify_signature_v2(
+    domain: Domain,
+    signed_at: &str,
+    content_hash: &str,
+    signature_b64: &str,
+    signer_fingerprint: &str,
+    verifying_key: &VerifyingKey,
+) -> bool {
+    let Some(signature) = decode_signature_b64(signature_b64) else {
+        return false;
+    };
+    let payload = signed_payload_v2(domain, signed_at, content_hash, signer_fingerprint);
+    verifying_key.verify(&payload, &signature).is_ok()
+}
+
+/// The single v2 validity check. True only when the header's content hash
+/// matches `body`, `verifying_key` hashes to the header's fingerprint, and the
+/// signature verifies under `domain`.
+pub fn is_valid_signature_v2_for(
+    domain: Domain,
+    header: &SignatureHeaderV2,
+    body: &str,
+    verifying_key: &VerifyingKey,
+) -> bool {
+    let expected_hash = fixed_hex_digest(body.as_bytes());
+    if header.content_hash.as_bytes() != expected_hash.as_slice() {
+        return false;
+    }
+    if header.signer_fingerprint != compute_fingerprint(verifying_key) {
+        return false;
+    }
+    verify_signature_v2(
+        domain,
+        &header.signed_at,
+        &header.content_hash,
+        &header.signature_b64,
+        &header.signer_fingerprint,
+        verifying_key,
+    )
+}
+
+/// Like [`is_valid_signature_v2_for`] but resolves the key from the header's
+/// fingerprint. A fingerprint the lookup does not know is a failure.
+pub fn is_valid_signature_v2_with_lookup(
+    domain: Domain,
+    header: &SignatureHeaderV2,
+    body: &str,
+    lookup: impl FnOnce(&str) -> Option<VerifyingKey>,
+) -> bool {
+    match lookup(&header.signer_fingerprint) {
+        Some(key) => is_valid_signature_v2_for(domain, header, body, &key),
+        None => false,
+    }
+}
+
+/// Fields of a parsed witness stamp line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WitnessHeaderV2 {
+    pub witnessed_at: String,
+    pub witness_seq: u64,
+    pub envelope_digest: String,
+    pub signature_b64: String,
+    pub node_fingerprint: String,
+}
+
+/// The exact bytes a witness stamp covers:
+/// `"ryeos-witness-v2\n" + envelope_digest + "\n" + witnessed_at + "\n" + witness_seq + "\n" + node_fp`.
+pub fn witness_payload_v2(
+    envelope_digest: &str,
+    witnessed_at: &str,
+    witness_seq: u64,
+    node_fingerprint: &str,
+) -> Vec<u8> {
+    format!(
+        "{WITNESS_PAYLOAD_V2_HEADER}\n{envelope_digest}\n{witnessed_at}\n{witness_seq}\n{node_fingerprint}"
+    )
+    .into_bytes()
+}
+
+/// Build a witness stamp line:
+/// `<prefix> ryeos:witness:v2:<witnessed_at>:<witness_seq>:<envelope_digest>:<sig_b64>:<node_fp> <suffix?>`.
+/// The result has no trailing newline. Nothing is persisted here.
+pub fn sign_witness_v2(
+    envelope_digest: &str,
+    witnessed_at: &str,
+    witness_seq: u64,
+    node_key: &SigningKey,
+    prefix: &str,
+    suffix: Option<&str>,
+) -> String {
+    let fp = compute_fingerprint(&node_key.verifying_key());
+    let payload = witness_payload_v2(envelope_digest, witnessed_at, witness_seq, &fp);
+    let signature: ed25519_dalek::Signature = node_key.sign(&payload);
+    let sig_b64 = base64::engine::general_purpose::STANDARD.encode(signature.to_bytes());
+    let body = format!(
+        "{prefix} {WITNESS_PREFIX_V2}{witnessed_at}:{witness_seq}:{envelope_digest}:{sig_b64}:{fp}"
+    );
+    match suffix {
+        Some(s) => format!("{body} {s}"),
+        None => body,
+    }
+}
+
+/// Parse a witness stamp line.
+pub fn parse_witness_line_v2(
+    line: &str,
+    prefix: &str,
+    suffix: Option<&str>,
+) -> Result<WitnessHeaderV2, SignatureEnvelopeError> {
+    let after_prefix = line
+        .trim()
+        .strip_prefix(prefix)
+        .ok_or(SignatureEnvelopeError::NotASignatureLine)?
+        .trim_start();
+    let payload = after_prefix
+        .strip_prefix(WITNESS_PREFIX_V2)
+        .ok_or(SignatureEnvelopeError::NotASignatureLine)?;
+    let payload = match suffix {
+        Some(s) => payload
+            .trim_end()
+            .strip_suffix(s)
+            .ok_or(SignatureEnvelopeError::Malformed)?
+            .trim_end(),
+        None => payload.trim_end(),
+    };
+    let parts: Vec<&str> = payload.rsplitn(5, ':').collect();
+    if parts.len() != 5 || parts.iter().any(|part| part.is_empty()) {
+        return Err(SignatureEnvelopeError::Malformed);
+    }
+    let witness_seq = parts[3]
+        .parse::<u64>()
+        .map_err(|_| SignatureEnvelopeError::Malformed)?;
+    Ok(WitnessHeaderV2 {
+        witnessed_at: parts[4].to_string(),
+        witness_seq,
+        envelope_digest: parts[2].to_string(),
+        signature_b64: parts[1].to_string(),
+        node_fingerprint: parts[0].to_string(),
+    })
+}
+
+/// Verify a witness stamp against the node's verifying key. The key must hash
+/// to the stamp's node fingerprint.
+pub fn verify_witness_v2(header: &WitnessHeaderV2, node_key: &VerifyingKey) -> bool {
+    if header.node_fingerprint != compute_fingerprint(node_key) {
+        return false;
+    }
+    let Some(signature) = decode_signature_b64(&header.signature_b64) else {
+        return false;
+    };
+    let payload = witness_payload_v2(
+        &header.envelope_digest,
+        &header.witnessed_at,
+        header.witness_seq,
+        &header.node_fingerprint,
+    );
+    node_key.verify(&payload, &signature).is_ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1042,5 +1520,297 @@ mod tests {
         // truncated envelope and must not parse into a header.
         let truncated = "# ryeos:signed:onlytwo:fields";
         assert!(parse_signature_line(truncated, "#", None).is_none());
+    }
+
+    // ── v2 envelope ──
+
+    const V2_SEED: [u8; 32] = [42u8; 32];
+    const V2_AT: &str = "2026-01-01T00:00:00Z";
+    const V2_BODY: &str = "golden body\n";
+    const V2_FP: &str = "b600306cfa76723fdec395e53a9b3d9fdb78b1e2d7a23c32fcbcd2dc6d0c4092";
+    const V2_HASH: &str = "00dfb2400a25348356dd2b948577f75fd3b9e77535864ba636f02699fcb6a6ed";
+    const V2_PAYLOAD_DIGEST: &str =
+        "bcbb8bae0fbf151cc15e3891081a5a119bdb5f9f6196bf11fb6f15fa497224f5";
+    const V2_SIG: &str =
+        "Mq0mrRMKF7N7x8/C63jXYHCqvgXJJDSJjjwgnpuQ8vsGmXmWnBNzKo1XqM01FozoHGrDv5ah+FiTL/8PuuVmCw==";
+
+    fn v2_key() -> SigningKey {
+        SigningKey::from_bytes(&V2_SEED)
+    }
+
+    fn v2_signed(domain: Domain) -> (String, SignatureHeaderV2) {
+        let signed = sign_content_v2_at(V2_BODY, domain, &v2_key(), "#", None, V2_AT);
+        let header = parse_signature_line_v2(signed.lines().next().unwrap(), "#", None).unwrap();
+        (signed, header)
+    }
+
+    #[test]
+    fn v2_golden_vector_matches_independent_ed25519() {
+        // Vectors computed with python3 `cryptography` (Ed25519 is deterministic).
+        let payload = signed_payload_v2(Domain::Item, V2_AT, V2_HASH, V2_FP);
+        assert_eq!(
+            payload,
+            format!("ryeos-signed-v2\nitem\n{V2_AT}\n{V2_HASH}\n{V2_FP}\ned25519-sha256")
+                .into_bytes()
+        );
+        assert_eq!(crate::cas::sha256_hex(&payload), V2_PAYLOAD_DIGEST);
+        assert_eq!(compute_fingerprint(&v2_key().verifying_key()), V2_FP);
+        assert_eq!(content_hash(V2_BODY), V2_HASH);
+        let signed = sign_content_v2_at(V2_BODY, Domain::Item, &v2_key(), "#", None, V2_AT);
+        assert_eq!(
+            signed,
+            format!("# ryeos:signed:v2:{V2_AT}:{V2_HASH}:{V2_SIG}:{V2_FP}\n{V2_BODY}")
+        );
+    }
+
+    #[test]
+    fn v2_domain_strings_are_stable_and_distinct() {
+        let expected = [
+            "item",
+            "bundle-manifest",
+            "trust-document",
+            "node-policy",
+            "authorized-key-grant",
+            "release-record",
+            "publication-index",
+            "runtime-snapshot",
+            "evidence",
+            "owner-head-statement",
+            "export-head-attestation",
+        ];
+        let actual: Vec<&str> = Domain::ALL.iter().map(|d| d.as_str()).collect();
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn v2_round_trip_validates_under_the_signing_domain() {
+        let (signed, header) = v2_signed(Domain::Item);
+        assert_eq!(header.signed_at, V2_AT);
+        let (body, parsed) = strip_canonical_signature_v2(&signed, "#", None, false).unwrap();
+        assert_eq!(body, V2_BODY);
+        assert_eq!(parsed.unwrap(), header);
+        assert!(is_valid_signature_v2_for(
+            Domain::Item,
+            &header,
+            &body,
+            &v2_key().verifying_key()
+        ));
+        let key = v2_key().verifying_key();
+        assert!(is_valid_signature_v2_with_lookup(
+            Domain::Item,
+            &header,
+            V2_BODY,
+            |fp| (fp == V2_FP).then_some(key)
+        ));
+        assert!(!is_valid_signature_v2_with_lookup(
+            Domain::Item,
+            &header,
+            V2_BODY,
+            |_| None
+        ));
+    }
+
+    #[test]
+    fn v2_an_edited_field_fails_verification() {
+        let (_, header) = v2_signed(Domain::Item);
+        let key = v2_key().verifying_key();
+        assert!(is_valid_signature_v2_for(
+            Domain::Item,
+            &header,
+            V2_BODY,
+            &key
+        ));
+
+        let mut edited = header.clone();
+        edited.signed_at = "2026-01-02T00:00:00Z".into();
+        assert!(!is_valid_signature_v2_for(
+            Domain::Item,
+            &edited,
+            V2_BODY,
+            &key
+        ));
+
+        let mut edited = header.clone();
+        edited.content_hash = content_hash("other\n");
+        assert!(!is_valid_signature_v2_for(
+            Domain::Item,
+            &edited,
+            "other\n",
+            &key
+        ));
+        assert!(!is_valid_signature_v2_for(
+            Domain::Item,
+            &edited,
+            V2_BODY,
+            &key
+        ));
+
+        let mut edited = header.clone();
+        edited.signer_fingerprint = "0".repeat(64);
+        assert!(!is_valid_signature_v2_for(
+            Domain::Item,
+            &edited,
+            V2_BODY,
+            &key
+        ));
+        // The signature itself rejects a changed fingerprint even when the
+        // key check is bypassed.
+        assert!(!verify_signature_v2(
+            Domain::Item,
+            &edited.signed_at,
+            &edited.content_hash,
+            &edited.signature_b64,
+            &edited.signer_fingerprint,
+            &key
+        ));
+
+        assert!(!is_valid_signature_v2_for(
+            Domain::Evidence,
+            &header,
+            V2_BODY,
+            &key
+        ));
+        assert!(!is_valid_signature_v2_for(
+            Domain::Item,
+            &header,
+            "edited\n",
+            &key
+        ));
+    }
+
+    #[test]
+    fn v2_signature_never_verifies_under_another_domain() {
+        let key = v2_key().verifying_key();
+        for signed_under in Domain::ALL {
+            let (_, header) = v2_signed(signed_under);
+            for verified_under in Domain::ALL {
+                let ok = is_valid_signature_v2_for(verified_under, &header, V2_BODY, &key);
+                assert_eq!(
+                    ok,
+                    signed_under == verified_under,
+                    "signed under {signed_under:?}, verified under {verified_under:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn v2_refuses_a_v1_line_with_a_typed_error() {
+        let signed = sign_content_at("body\n", &v2_key(), "#", None, V2_AT);
+        let err = parse_signature_line_v2(signed.lines().next().unwrap(), "#", None).unwrap_err();
+        assert_eq!(err, SignatureEnvelopeError::V1);
+        assert_eq!(err.code(), "signature_envelope_v1");
+        assert_eq!(
+            err.to_string(),
+            "this file was signed before the v2 envelope; re-sign it with the current tools, or reinstall from a current build"
+        );
+        let err = strip_canonical_signature_v2(&signed, "#", None, false).unwrap_err();
+        assert_eq!(err, SignatureEnvelopeError::V1);
+    }
+
+    #[test]
+    fn v2_round_trips_in_every_envelope() {
+        let key = v2_key().verifying_key();
+        for (prefix, suffix) in [
+            ("#", None),
+            ("<!--", Some("-->")),
+            ("//", None),
+            ("/*", Some("*/")),
+        ] {
+            for body in ["plain body\n", "crlf one\r\ncrlf two\r\n"] {
+                let signed =
+                    sign_content_v2_at(body, Domain::Item, &v2_key(), prefix, suffix, V2_AT);
+                let line = signed.lines().next().unwrap();
+                assert!(line.starts_with(&format!("{prefix} ryeos:signed:v2:")));
+                if let Some(s) = suffix {
+                    assert!(line.ends_with(s));
+                }
+                let (stripped, header) =
+                    strip_canonical_signature_v2(&signed, prefix, suffix, false).unwrap();
+                assert_eq!(stripped, body);
+                let header = header.unwrap();
+                assert!(is_valid_signature_v2_for(
+                    Domain::Item,
+                    &header,
+                    &stripped,
+                    &key
+                ));
+                assert_eq!(
+                    content_hash_after_signature(&signed, prefix, suffix, false).unwrap(),
+                    header.content_hash
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn v2_shebang_placement_round_trips() {
+        let key = v2_key().verifying_key();
+        let body = "#!/usr/bin/env python3\nprint('ok')\n";
+        let signed =
+            sign_content_v2_at_with_options(body, Domain::Item, &v2_key(), "#", None, V2_AT, true);
+        let mut lines = signed.lines();
+        assert_eq!(lines.next().unwrap(), "#!/usr/bin/env python3");
+        assert!(lines.next().unwrap().starts_with("# ryeos:signed:v2:"));
+        let (stripped, header) = strip_canonical_signature_v2(&signed, "#", None, true).unwrap();
+        assert_eq!(stripped, body);
+        let header = header.unwrap();
+        assert!(is_valid_signature_v2_for(
+            Domain::Item,
+            &header,
+            &stripped,
+            &key
+        ));
+        assert_eq!(
+            content_hash_after_signature(&signed, "#", None, true).unwrap(),
+            header.content_hash
+        );
+        // Without after_shebang the line at index 1 is out of position.
+        assert_eq!(
+            strip_canonical_signature_v2(&signed, "#", None, false).unwrap_err(),
+            SignatureEnvelopeError::OutOfPosition
+        );
+    }
+
+    #[test]
+    fn v2_witness_signs_and_verifies_and_an_edited_field_fails() {
+        let node = SigningKey::from_bytes(&V2_SEED);
+        let digest = "ab".repeat(32);
+        let at = "2026-01-02T03:04:05Z";
+        let line = sign_witness_v2(&digest, at, 7, &node, "#", None);
+        // Golden vector computed with python3 `cryptography`.
+        assert_eq!(
+            line,
+            format!(
+                "# ryeos:witness:v2:{at}:7:{digest}:dt80D0UzS7wpA6B+eqAW7saBRb42G5Xvon+NwScOfrJLyEOs9TW7qYHV2PKLeLpUGFED0cfzejpP4FtE/uGtBw==:{V2_FP}"
+            )
+        );
+        assert_eq!(
+            crate::cas::sha256_hex(&witness_payload_v2(&digest, at, 7, V2_FP)),
+            "63de31f2c3fb7994e9e38f4f26c554c7936410c51f62ebe2650a3fa7b8c5b547"
+        );
+        let header = parse_witness_line_v2(&line, "#", None).unwrap();
+        assert_eq!(header.witness_seq, 7);
+        let key = node.verifying_key();
+        assert!(verify_witness_v2(&header, &key));
+
+        let mut edited = header.clone();
+        edited.witnessed_at = "2026-01-02T03:04:06Z".into();
+        assert!(!verify_witness_v2(&edited, &key));
+        let mut edited = header.clone();
+        edited.witness_seq = 8;
+        assert!(!verify_witness_v2(&edited, &key));
+        let mut edited = header.clone();
+        edited.envelope_digest = "cd".repeat(32);
+        assert!(!verify_witness_v2(&edited, &key));
+        let mut edited = header.clone();
+        edited.node_fingerprint = "0".repeat(64);
+        assert!(!verify_witness_v2(&edited, &key));
+        let other = SigningKey::from_bytes(&[43u8; 32]).verifying_key();
+        assert!(!verify_witness_v2(&header, &other));
+
+        let html = sign_witness_v2(&digest, at, 7, &node, "<!--", Some("-->"));
+        let parsed = parse_witness_line_v2(&html, "<!--", Some("-->")).unwrap();
+        assert_eq!(parsed, header);
     }
 }
