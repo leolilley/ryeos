@@ -18,4 +18,21 @@ version as a clean cut (every node reinstalls fresh) may instead carry one
 entry whose id is `clean-cut`, with the reinstall steps. Other sections, such
 as known issues, are free text.
 
+## Operator authority
+
+Keys linked to your operator identity no longer act as the operator. The
+node's operator is its configured operator key or an Active Operator-role
+signer; a linked device acts on its own grant. To give a key on another of
+your nodes operator authority here, re-pin or re-issue the work under your
+operator key (preferred), or register the key with
+`ryeos trust pin --role operator <key>`, which gives that key full operator
+authority on this node. `ryeos node doctor` lists Active Operator signers
+(`operator_signers`) and the retained sessions, requests, allocations and
+bindings whose key no longer qualifies (`retained_operator_owners`), each
+with its cure; other retained owners fail closed when used. Known limit
+until revocation ends a running thread's callbacks: a thread a linked key
+launched as operator before the upgrade keeps its callback capabilities
+until it ends. The bundle id `ryeos-node` is reserved and is refused at
+install, stage and pull (`bundle_id_reserved`).
+
 ## Cuts
