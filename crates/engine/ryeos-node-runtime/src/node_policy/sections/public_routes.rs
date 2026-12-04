@@ -99,6 +99,10 @@ impl TypedNodePolicy for PublicRoutesPolicy {
 pub struct PublicRoutesPolicySection;
 
 impl NodePolicySection for PublicRoutesPolicySection {
+    fn accepted_schemas(&self) -> &'static [u32] {
+        &[CURRENT_SCHEMA]
+    }
+
     fn name(&self) -> &'static str {
         SECTION_NAME
     }

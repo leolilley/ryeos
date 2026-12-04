@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-01T06:56:17Z:3b4bbbb04e7dbb41b174a4b41fcc048fafc7559a585d780df24fb31cdd694262:DDHhSuhIgL8xndyk9KTLZMR+i2BfdwAYnGjUXGIymrbs/sY5DwhGp+hFf7c82gsu05FreloWNPLgv8AtQNVPAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-02T14:11:45Z:b4a7d1482f0a816a0601428867c24ee1950f2c613307a3016669a4043ab06f5a:nhJpIdTQKH28BkBW0JD1qWxiQ4Yl0uyv4RNIEksLMqIGLJkTveeQZpondt757mu2CpuGCWLDQqxiNvg6l61FDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -8,7 +8,7 @@
 # order. Removing first deletes the daemon image `host retire` needs and
 # strands the node's runit service, which no sudo rule can clear.
 #
-#   rm-node-down.sh <track> --own-history-only --node-root DIR --node-table PATH [--scopes yes|no]
+#   rm-node-down.sh <track> --own-history-only --node-root DIR --node-table PATH [--key-registry PATH] [--scopes yes|no]
 #
 # --node-root DIR is the directory that holds each track's folder (required);
 # the node's app root is DIR/<track>/app. --node-table PATH is the node table
@@ -22,6 +22,15 @@
 # only one. Once the owner column exists on a node the stored owner ids are
 # read instead (not built yet).
 #
+# A node whose row says `discard-test-members` may also be removed when it holds
+# admission-token grants, but only if every key a token admitted is on the
+# registered test keys list (--key-registry PATH, required for that value:
+# an absolute file you own, not writable by group or others; the checked-in
+# list of the Cross-cutting thread's roadmap operator, test person and test
+# stranger keys). The node's authorized keys are read before anything is
+# stopped; each token's hash prefix, class and key fingerprint are logged first,
+# and any key not on the list refuses the removal whatever the row says.
+#
 # --scopes yes (the default when the lifecycle log shows a provisioned node)
 # runs `host retire`; `no` skips it for a node that was never provisioned. After
 # a removal the app root is deleted and the lifecycle log archived, so the track
@@ -31,13 +40,14 @@ set -euo pipefail
 usage() { sed -n '/^#   rm-node-down.sh/,/^# --scopes/p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 [[ $# -ge 2 ]] || usage
 track=$1; shift
-confirm=0 scopes=auto node_root= node_table=
+confirm=0 scopes=auto node_root= node_table= key_registry=
 while [[ $# -gt 0 ]]; do
     case $1 in
         --own-history-only) confirm=1; shift ;;
         --scopes) scopes=${2:?}; shift 2 ;;
         --node-root) node_root=${2:?}; shift 2 ;;
         --node-table) node_table=${2:?}; shift 2 ;;
+        --key-registry) key_registry=${2:?}; shift 2 ;;
         *) usage ;;
     esac
 done
@@ -52,10 +62,16 @@ root_mode="$(stat -c %a -- "$node_root")"
 here="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=rm-node-table.sh
 . "$here/rm-node-table.sh"
+# shellcheck source=rm-node-members.sh
+. "$here/rm-node-members.sh"
 [[ -n $node_table ]] || { echo "rm-node-down: --node-table PATH is required: the node table that records each track" >&2; exit 2; }
 private_file "rm-node-down: --node-table" "$node_table" || exit 2
 removal="$(node_table_cell "$node_table" "$track" "Removal (rulings 1.37, 1.39)")" || { echo "rm-node-down: refusing: no usable row for track $track in the node table ($node_table)" >&2; exit 3; }
-[[ $removal == own-history-only ]] || { echo "rm-node-down: refusing: the Removal cell of the node table row for $track is '$removal', not own-history-only; removal needs the per-principal export first" >&2; exit 3; }
+case $removal in
+    own-history-only) ;;
+    discard-test-members) ;;
+    *) echo "rm-node-down: refusing: the Removal cell of the node table row for $track is '$removal', not own-history-only or discard-test-members; removal needs the per-principal export first" >&2; exit 3 ;;
+esac
 
 prefix="/opt/ryeos-rm-$track"
 base="$node_root/$track"
@@ -65,6 +81,19 @@ ryeos="$prefix/bin/ryeos"
 [[ -x $ryeos ]] || { echo "rm-node-down: $ryeos is missing: nothing installed, or already removed" >&2; exit 2; }
 mark() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$1" >> "$log"; echo "rm-node-down[$track]: $1"; }
 
+if [[ $removal == discard-test-members ]]; then
+    [[ -n $key_registry ]] || { echo "rm-node-down: a discard-test-members row needs --key-registry PATH: the registered test keys list" >&2; exit 2; }
+    private_file "rm-node-down: --key-registry" "$key_registry" || exit 2
+    rc=0
+    members_check "$app_root/.ryeos/node/auth/authorized_keys" "$key_registry" || rc=$?
+    if (( rc == 5 )); then
+        echo "rm-node-down: refusing: a key admitted by a token is not on the registered test keys list; nothing was stopped or removed" >&2
+        exit 3
+    elif (( rc != 0 )); then
+        echo "rm-node-down: refusing: the registered-key check failed (exit $rc); nothing was stopped or removed" >&2
+        exit 3
+    fi
+fi
 export RYEOS_APP_ROOT="$app_root"
 unset RYEOS_CLIENT_KEY || true
 if [[ $scopes == auto ]]; then

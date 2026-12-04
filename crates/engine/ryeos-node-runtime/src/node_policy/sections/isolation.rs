@@ -110,6 +110,10 @@ impl TypedNodePolicy for ryeos_engine::isolation::IsolationPolicy {
 }
 
 impl NodePolicySection for IsolationPolicySection {
+    fn accepted_schemas(&self) -> &'static [u32] {
+        &[POLICY_SCHEMA]
+    }
+
     fn name(&self) -> &'static str {
         SECTION_NAME
     }

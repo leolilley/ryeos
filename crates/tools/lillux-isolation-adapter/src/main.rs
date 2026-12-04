@@ -12,10 +12,11 @@ use std::path::PathBuf;
 use ryeos_isolation_protocol::{
     AdapterInspectionRequest, AdapterInspectionResponse, AdapterLaunchLifecycle,
     AdapterLaunchRequest, AdapterWorkspaceRequest, AdapterWorkspaceResponse,
-    ISOLATION_APPLIED_LAUNCH_STATUS_SCHEMA, IsolationAdapterProtocolVersion,
-    IsolationAuthorityPurpose, IsolationCapability, IsolationDiagnostic, IsolationDiagnosticCode,
-    IsolationMountAccess, IsolationNetwork, IsolationTargetTriple, LauncherRefusalDocument,
-    LoopbackListenerTransferReceipt, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES,
+    ISOLATION_APPLIED_LAUNCH_STATUS_SCHEMA, ISOLATION_TARGET_NOT_EXECUTED_STATUS_SCHEMA,
+    IsolationAdapterProtocolVersion, IsolationAuthorityPurpose, IsolationCapability,
+    IsolationDiagnostic, IsolationDiagnosticCode, IsolationMountAccess, IsolationNetwork,
+    IsolationTargetTriple, LauncherRefusalDocument, LoopbackListenerTransferReceipt,
+    MAX_NOT_EXECUTED_DIAGNOSTIC_BYTES, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES,
     MAX_WORKSPACE_MUTATIONS, MAX_WORKSPACE_RESPONSE_BYTES, MAX_WORKSPACE_VIEW_RECEIPT_BYTES,
     WorkspaceLifecycleOperation, WorkspaceMutation, WorkspaceMutationKind,
     WorkspaceUnrepresentableReason, WorkspaceViewTransferReceipt, from_json_slice_strict,
@@ -427,6 +428,28 @@ fn launch(request_fd: u32) -> ! {
             format!("publish applied-launch receipt: {error}"),
         );
     }
+    // The applied-launch receipt is written immediately before execve. Read
+    // Lillux's close-on-exec launch-failure channel before closing the fence:
+    // only a decoded record is "not executed" and becomes a third document.
+    // EOF (executed, or killed before writing), an expired deadline or an
+    // observation error writes nothing, and the terminal status decides.
+    if let Ok(lillux::LinuxSandboxExecOutcome::NotExecuted(failure)) = process.observe_exec_outcome(
+        lillux::time::MonotonicDeadline::after(lillux::time::Duration::from_secs(30)),
+    ) {
+        let document = not_executed_document(
+            failure.stage().as_str(),
+            failure.errno(),
+            failure.diagnostic(),
+        );
+        let mut line = match serde_json::to_vec(&document) {
+            Ok(bytes) => bytes,
+            Err(error) => fail(&format!("serialize not-executed status: {error}")),
+        };
+        line.push(b'\n');
+        if let Err(error) = lillux::write_inherited_descriptor(status_fd, &line) {
+            fail(&format!("publish not-executed status: {error}"));
+        }
+    }
     // SAFETY: the launcher alone owns this inherited status coordinate. It
     // has no Rust owner, and Lillux's target closes it before untrusted exec.
     // Closing now gives the parent an exact two-document EOF fence while the
@@ -468,6 +491,36 @@ fn launch(request_fd: u32) -> ! {
             Err(error) => fail(&error),
         }
     }
+}
+
+/// The third status document: Lillux's stage and errno, and its diagnostic
+/// with control characters replaced and cut to the protocol's bound.
+fn not_executed_document(stage: &str, errno: u32, diagnostic: &str) -> serde_json::Value {
+    let mut diagnostic: String = diagnostic
+        .chars()
+        .map(|character| {
+            if character.is_control() {
+                ' '
+            } else {
+                character
+            }
+        })
+        .collect();
+    if diagnostic.len() > MAX_NOT_EXECUTED_DIAGNOSTIC_BYTES {
+        let mut end = MAX_NOT_EXECUTED_DIAGNOSTIC_BYTES;
+        while !diagnostic.is_char_boundary(end) {
+            end -= 1;
+        }
+        diagnostic.truncate(end);
+    }
+    serde_json::json!({
+        "schema": ISOLATION_TARGET_NOT_EXECUTED_STATUS_SCHEMA,
+        "not-executed": {
+            "stage": stage,
+            "errno": errno,
+            "diagnostic": diagnostic,
+        },
+    })
 }
 
 fn applied_receipt_matches_held(
@@ -1223,6 +1276,23 @@ fn fail(message: &str) -> ! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_not_executed_document_is_bounded_and_free_of_control_characters() {
+        let document = not_executed_document("exec", 2, "target=/x\n\u{1b}[31mred\t");
+        assert_eq!(
+            document,
+            serde_json::json!({
+                "schema": ISOLATION_TARGET_NOT_EXECUTED_STATUS_SCHEMA,
+                "not-executed": {"stage": "exec", "errno": 2, "diagnostic": "target=/x  [31mred "},
+            })
+        );
+        let long = "é".repeat(MAX_NOT_EXECUTED_DIAGNOSTIC_BYTES);
+        let document = not_executed_document("setup", 0, &long);
+        let diagnostic = document["not-executed"]["diagnostic"].as_str().unwrap();
+        assert!(diagnostic.len() <= MAX_NOT_EXECUTED_DIAGNOSTIC_BYTES);
+        assert!(diagnostic.len() > MAX_NOT_EXECUTED_DIAGNOSTIC_BYTES - 2);
+    }
 
     #[test]
     fn a_placeholder_refusal_becomes_a_typed_workspace_refusal_document() {
