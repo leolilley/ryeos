@@ -74,9 +74,9 @@ enum Expect {
 /// What a service row names as its argument.
 #[derive(Clone, Copy, Debug)]
 enum Arg {
-    ThreadId,
-    ChainRootId,
-    LaunchId,
+    Thread,
+    ChainRoot,
+    Launch,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -122,42 +122,42 @@ const SINKS: &[Sink] = &[
     },
     Sink {
         name: "service threads/result",
-        read: Read::Service("service:threads/result", Arg::ThreadId),
+        read: Read::Service("service:threads/result", Arg::Thread),
         expect: Expect::Withheld,
     },
     Sink {
         name: "service threads/get",
-        read: Read::Service("service:threads/get", Arg::ThreadId),
+        read: Read::Service("service:threads/get", Arg::Thread),
         expect: Expect::Clean,
     },
     Sink {
         name: "service threads/timeline",
-        read: Read::Service("service:threads/timeline", Arg::ChainRootId),
+        read: Read::Service("service:threads/timeline", Arg::ChainRoot),
         expect: Expect::Clean,
     },
     Sink {
         name: "service threads/tail",
-        read: Read::Service("service:threads/tail", Arg::ThreadId),
+        read: Read::Service("service:threads/tail", Arg::Thread),
         expect: Expect::Clean,
     },
     Sink {
         name: "service threads/chain",
-        read: Read::Service("service:threads/chain", Arg::ThreadId),
+        read: Read::Service("service:threads/chain", Arg::Thread),
         expect: Expect::Clean,
     },
     Sink {
         name: "service events/replay",
-        read: Read::Service("service:events/replay", Arg::ThreadId),
+        read: Read::Service("service:events/replay", Arg::Thread),
         expect: Expect::Clean,
     },
     Sink {
         name: "service events/chain_replay",
-        read: Read::Service("service:events/chain_replay", Arg::ChainRootId),
+        read: Read::Service("service:events/chain_replay", Arg::ChainRoot),
         expect: Expect::Clean,
     },
     Sink {
         name: "service launch/status",
-        read: Read::Service("service:launch/status", Arg::LaunchId),
+        read: Read::Service("service:launch/status", Arg::Launch),
         expect: Expect::Clean,
     },
     Sink {
@@ -500,9 +500,9 @@ async fn read_sink(
         }
         Read::Service(service, arg) => {
             let parameters = match arg {
-                Arg::ThreadId => json!({"thread_id": run.thread_id}),
-                Arg::ChainRootId => json!({"chain_root_id": run.thread_id}),
-                Arg::LaunchId => json!({"launch_id": run.launch_id}),
+                Arg::Thread => json!({"thread_id": run.thread_id}),
+                Arg::ChainRoot => json!({"chain_root_id": run.thread_id}),
+                Arg::Launch => json!({"launch_id": run.launch_id}),
             };
             service_as(h, signer, service, parameters).await
         }
