@@ -339,6 +339,17 @@ pub(crate) fn require_method_runtime_protocol<'a>(
         .require(protocol_ref)
         .map_err(|_| DispatchError::ProtocolNotRegistered(protocol_ref.to_string()))?;
     subprocess_execution::validate_method_protocol_contract(protocol, kind)?;
+    // The method wire runs at the depth its protocol declares, judged against
+    // the method runtime's own declarations like any other launch.
+    ryeos_engine::protocols::admit_runtime_recording_depth(
+        &protocol.canonical_ref,
+        &protocol.descriptor,
+        &verified_runtime.yaml,
+        None,
+    )
+    .map_err(|error| DispatchError::RecordingDepthUnavailable {
+        reason: error.to_string(),
+    })?;
     Ok(protocol)
 }
 
