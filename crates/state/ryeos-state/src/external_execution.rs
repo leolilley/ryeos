@@ -9,7 +9,7 @@ use anyhow::{Context as _, Result, bail, ensure};
 use std::collections::BTreeMap;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use lillux::crypto::{Signature, Signer as _, SigningKey, VerifyingKey};
+use lillux::crypto::{PublicKey, Signer as _, SigningKey, VerifyingKey};
 use lillux::process_control::CapabilityEvidence;
 pub use ryeos_external_execution_contract::{
     ExternalCommandOutputCommitment, ExternalCommandOutputStream, ExternalCommandTermination,
@@ -878,9 +878,12 @@ impl SignedExecutionFrame {
             STANDARD.encode(&signature_bytes) == signed.signature,
             "noncanonical signature"
         );
-        let signature = Signature::from_slice(&signature_bytes)?;
-        key_for(binding, signed.frame.direction)?
-            .verify_strict(&signing_bytes(&signed.frame)?, &signature)?;
+        crate::keys::verify_bytes(
+            &key_for(binding, signed.frame.direction)?,
+            &signing_bytes(&signed.frame)?,
+            &signature_bytes,
+            "external frame signature does not verify",
+        )?;
         Ok(AuthenticatedExecutionFrame {
             digest: lillux::sha256_hex(bytes),
             signed,
@@ -1062,7 +1065,7 @@ fn signing_bytes(frame: &ExecutionFrame) -> Result<Vec<u8>> {
     bytes.extend_from_slice(lillux::canonical_json(&serde_json::to_value(frame)?)?.as_bytes());
     Ok(bytes)
 }
-fn key_for(binding: &ExecutionChannelBinding, direction: ChannelDirection) -> Result<VerifyingKey> {
+fn key_for(binding: &ExecutionChannelBinding, direction: ChannelDirection) -> Result<PublicKey> {
     public_key(match direction {
         ChannelDirection::OwnerToSupervisor => &binding.owner_public_key,
         ChannelDirection::SupervisorToOwner => &binding.supervisor_public_key,
@@ -1082,19 +1085,17 @@ pub fn encode_channel_public_key(value: &VerifyingKey) -> Result<String> {
     Ok(STANDARD.encode(value.to_bytes()))
 }
 
-fn public_key(value: &str) -> Result<VerifyingKey> {
+fn public_key(value: &str) -> Result<PublicKey> {
     ensure!(value.len() == 44, "external channel key has wrong length");
-    let bytes: [u8; 32] = STANDARD
-        .decode(value)?
-        .try_into()
-        .map_err(|_| anyhow::anyhow!("external channel key has wrong size"))?;
-    ensure!(
-        STANDARD.encode(bytes) == value,
-        "noncanonical external channel key"
-    );
-    let key = VerifyingKey::from_bytes(&bytes)?;
-    ensure!(!key.is_weak(), "weak external channel key");
-    Ok(key)
+    crate::keys::untagged_ed25519_key(
+        value,
+        &crate::keys::KeyRefusals {
+            not_ed25519: "external channel key is not Ed25519",
+            wrong_length: "external channel key has wrong size",
+            differs: "noncanonical external channel key",
+            small_order: "weak external channel key",
+        },
+    )
 }
 fn chunk(value: &str, allow_empty: bool) -> Result<Vec<u8>> {
     ensure!(
