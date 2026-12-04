@@ -35,4 +35,10 @@ launched as operator before the upgrade keeps its callback capabilities
 until it ends. The bundle id `ryeos-node` is reserved and is refused at
 install, stage and pull (`bundle_id_reserved`).
 
+An Active Operator-role signer is a full operator everywhere, including a
+signer registered only so it can endorse; there is no narrower endorsing key.
+Endorsing needs the configured operator key or an Active Operator signer, and
+the cure for a refused endorser is to register its key as an Operator signer
+(`ryeos trust pin --role operator <key>`).
+
 ## Cuts

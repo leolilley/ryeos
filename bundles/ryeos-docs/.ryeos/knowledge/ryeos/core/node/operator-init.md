@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-04T04:46:50Z:10562e73fe2127f8d20f1cfb18235a5a35ef6fdba7eeff8ad05a53bb30811428:wBQFL0i3cOlK28mMFD80lYYWQ861Tn0DHA6HP8aZ08xJAfpomAhDWEFxNurpGpo6PrGcTjZVXZjTLry3CfE7DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-04T11:57:18Z:730632b33e3b5fa9016cc0487bad3d7318ddbcac16603c18870c22143fa694a4:1hb1mGl/UJM7ZHimJNYL02dZqka7K/9kmKuQZGeIzWWvlKFgo4UZp9CFpRV8FIf0rnDcgHNWQpjWWHOTMZPCBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [node, init, setup, bundles, trust, publisher, ryeos-node]
@@ -99,6 +99,9 @@ acts on its own grant. To give a key on another of your nodes operator
 authority here, re-pin or re-issue the work under your operator key
 (preferred), or register the key with `ryeos trust pin --role operator <key>`,
 which gives that key full operator authority on this node.
+A signer registered so that it can endorse is no exception: an Active
+Operator-role signer is a full operator everywhere, and there is no narrower
+endorsing key.
 
 `ryeos node doctor` lists every Active Operator-role signer in its
 `operator_signers` row, and its `retained_operator_owners` row lists the

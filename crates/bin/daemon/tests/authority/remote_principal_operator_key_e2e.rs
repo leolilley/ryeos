@@ -280,6 +280,7 @@ fn is_not_operator_refusal(status: reqwest::StatusCode, body: &Value) -> bool {
     status == reqwest::StatusCode::FORBIDDEN
         && body["code"] == "service_refused"
         && !body.to_string().contains("next_cursor")
+        && !body.to_string().contains("operator_key_required")
 }
 
 #[tokio::test(flavor = "multi_thread")]

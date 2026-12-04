@@ -1036,7 +1036,8 @@ async fn a_forwarded_operator_is_admitted_only_as_a_registered_operator_signer()
             && !is_capability_refusal(status, &body)
             && status == reqwest::StatusCode::FORBIDDEN
             && body["code"] == "service_refused"
-            && !body.to_string().contains("next_cursor"),
+            && !body.to_string().contains("next_cursor")
+            && !body.to_string().contains("operator_key_required"),
         "a key linked to the controller's owner is not an operator and gets \
          the generic refusal without the answer: {status} {body:#}"
     );
