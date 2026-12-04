@@ -2147,10 +2147,6 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  # G-11: the 21 capacity rollovers are `#[ignore]` and return early unless
-  # RYEOS_LONG_E2E=1, so no other job ever ran them. This runs them on request
-  # (a dispatch with long_e2e=true), sets the variable, passes `--ignored`, and
-  # fails unless exactly that one test passed and nothing skipped.
   e2e-routed:
     # Daemon tests whose e2e-coverage.toml entry names a bundle_set or an isolation: each
     # group (bundle set, isolation) runs here on a runner that populates that set, and,
@@ -2258,6 +2254,27 @@ jobs:
           path: ${{ runner.temp }}/daemon-stderr
           if-no-files-found: ignore
 
+  e2e-routed-classification:
+    # The routed job's matrix cannot be built from a classification that failed, so a
+    # classifier fault (e2e_routed or e2e_routed_all = ERROR) fails here instead of
+    # skipping the routed tests.
+    name: Routed daemon e2e (classification failed)
+    needs: [reuse, classify]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    if: ${{ needs.reuse.outputs.skip != 'true' && (needs.classify.outputs.e2e_routed_all == 'ERROR' || needs.classify.outputs.e2e_routed == 'ERROR') }}
+    steps:
+      - name: The classifier could not compute the routed groups
+        run: |
+          echo "::error::classification failed (e2e_routed or e2e_routed_all is ERROR): the routed daemon tests did not run"
+          exit 1
+
+  # G-11: the 21 capacity rollovers are `#[ignore]` and return early unless
+  # RYEOS_LONG_E2E=1, so no other job ever ran them. This runs them on request
+  # (a dispatch with long_e2e=true), sets the variable, passes `--ignored`, and
+  # fails unless exactly that one test passed and nothing skipped.
   long-e2e:
     name: Long daemon e2e (21 capacity rollovers)
     needs: [reuse]

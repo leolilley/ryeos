@@ -537,6 +537,15 @@ class WorkflowWiring(unittest.TestCase):
         self.assertNotIn("!inputs.merge_gates && (!inputs.process_scope_suite", job)
         self.assertIn("SUITES: ${{ env.PS_FULL != 'true' && join(", job)
 
+    def test_a_routed_classification_fault_fails_a_job(self):
+        import yaml
+
+        jobs = yaml.safe_load((TOP / ".github/workflows/ci.yml").read_text())["jobs"]
+        job = jobs["e2e-routed-classification"]
+        self.assertIn("needs.classify.outputs.e2e_routed_all == 'ERROR'", job["if"])
+        self.assertIn("needs.classify.outputs.e2e_routed == 'ERROR'", job["if"])
+        self.assertIn("exit 1", job["steps"][-1]["run"])
+
     def test_routed_tests_have_their_own_job_and_leave_the_workspace_shards(self):
         text = (TOP / ".github/workflows/ci.yml").read_text()
         self.assertIn("  e2e-routed:\n", text)
