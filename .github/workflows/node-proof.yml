@@ -47,6 +47,16 @@ on:
         type: choice
         options: [debug, release]
         default: debug
+      runner:
+        description: Runner image the nodes run on
+        type: choice
+        options: [ubuntu-24.04, ubuntu-26.04]
+        default: ubuntu-24.04
+      userns_restriction:
+        description: AppArmor's unprivileged user namespace restriction (lift as the proofs need it, or keep the image's default to record what an enforced node does on a stock Ubuntu host)
+        type: choice
+        options: [lift, image-default]
+        default: lift
 
 # The inputs, read in one place: every step uses these.
 env:
@@ -58,20 +68,22 @@ env:
   NODE_PROOF_HOLD_FIRST_BIND: ${{ inputs.hold_first_bind }}
   NODE_PROOF_BUILD: ${{ inputs.build }}
   NODE_PROOF_HOST_CLASS: ${{ inputs.host_class }}
+  NODE_PROOF_USERNS_RESTRICTION: ${{ inputs.userns_restriction }}
 
 permissions:
   contents: read
 
 concurrency:
-  group: node-proof-${{ github.ref }}-${{ inputs.proof }}
+  group: node-proof-${{ github.ref }}-${{ inputs.proof }}-${{ inputs.runner }}-${{ inputs.userns_restriction }}
   cancel-in-progress: false
 
 jobs:
   node-proof:
     name: Node proof
-    # Pinned like release-rollover: ubuntu-latest's Rust coreutils `install` is
-    # a multi-call link that host setup's root-owned executable check refuses.
-    runs-on: ubuntu-24.04
+    # ubuntu-24.04 by default, like release-rollover: 26.04's Rust coreutils
+    # `install` is a multi-call link that host setup's root-owned executable
+    # check refuses. 26.04 is offered to record what a node does there.
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 150
     steps:
       - name: Check out repository
@@ -106,10 +118,38 @@ jobs:
         with:
           toolchain: 1.95.0
 
+      - name: Record the image's user namespace restriction
+        # Read before prepare-runner.sh lifts it, so image-default restores
+        # this image's own value and assumes none.
+        run: |
+          value="$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || echo absent)"
+          echo "kernel.apparmor_restrict_unprivileged_userns on this image: $value"
+          echo "NODE_PROOF_USERNS_IMAGE_VALUE=$value" >> "$GITHUB_ENV"
+
       - name: Prepare the runner
         # Disk, a loop-mounted volume for the nodes' durable roots, user
         # namespaces and runit: each node runs as a native host service.
         run: ./.ryeos/tools/ryeos/development/release-rollover/lib/prepare-runner.sh
+
+      - name: Restore the image's user namespace restriction
+        # prepare-runner.sh lifts the restriction. With image-default the
+        # nodes come up as on a stock host of this image, and the host's own
+        # answer is printed first so the node's behaviour can be read against it.
+        if: env.NODE_PROOF_USERNS_RESTRICTION == 'image-default'
+        run: |
+          if [[ "$NODE_PROOF_USERNS_IMAGE_VALUE" != absent ]]; then
+            sudo -n sysctl -w kernel.apparmor_restrict_unprivileged_userns="$NODE_PROOF_USERNS_IMAGE_VALUE"
+          fi
+          echo "== os-release"; grep -E '^(PRETTY_NAME|VERSION_ID)=' /etc/os-release
+          echo "== kernel"; uname -r; cat /proc/version_signature 2>/dev/null || true
+          echo "== AppArmor user namespace sysctls"
+          sysctl kernel.apparmor_restrict_unprivileged_userns kernel.apparmor_restrict_unprivileged_unconfined user.max_user_namespaces 2>&1 || true
+          echo "== unprivileged user namespace from an unconfined shell"
+          if unshare -Ur true 2>&1; then echo "unshare -Ur: allowed"; else echo "unshare -Ur: refused (exit $?)"; fi
+          {
+            echo "- runner: \`$(grep -E '^VERSION_ID=' /etc/os-release)\` kernel \`$(uname -r)\`"
+            echo "- userns restriction: image default (\`$NODE_PROOF_USERNS_IMAGE_VALUE\`)"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Refresh the bundles from this ref
         # Always a refresh from this ref: another run's bundle state is never
