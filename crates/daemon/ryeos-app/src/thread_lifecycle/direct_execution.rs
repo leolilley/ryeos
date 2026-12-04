@@ -3614,7 +3614,13 @@ fn prepare_item_plan_with_logical_context(
             Some(admission) => {
                 admitted_recording_depths(&admission.resolution_output().composed.composed)?
             }
-            None => Vec::new(),
+            // A fresh direct launch is admitted before it is planned, so a
+            // request with no admission has no composed descriptor to record
+            // the executor's depths from. Refuse it here rather than seal a
+            // launch whose depth cannot be judged again on recovery.
+            None => bail!(
+                "fresh direct launch has no admitted root to record the executor's recording depths from"
+            ),
         };
         Ok(PreparedItemPlan {
             plan,
@@ -4546,6 +4552,55 @@ mod process_containment_requirement_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    fn depth_descriptor(depth: &str) -> ryeos_engine::protocols::ProtocolDescriptor {
+        serde_yaml::from_str(&format!(
+            "kind: protocol\nname: depth_fixture\ncategory: ryeos/core\nabi_version: v1\nstdin:\n  shape: opaque\nstdout:\n  shape: opaque_bytes\n  mode: terminal\nenv_injections: []\ncapabilities:\n  allows_pushed_head: false\n  allows_target_site: false\n  allows_detached: false\nlifecycle:\n  mode: managed\ncallback_channel: none\nrecording_depth: {depth}\n"
+        ))
+        .unwrap()
+    }
+
+    /// What a fresh launch judges from the item's composed descriptor is what
+    /// recovery judges again from the declarations the closure retained from
+    /// that same descriptor: both admit, or both refuse.
+    #[test]
+    fn what_a_fresh_launch_judges_is_what_recovery_rejudges() {
+        let reference = "protocol:ryeos/core/depth_fixture";
+        for depth in ["opaque", "captured", "signalled", "structured"] {
+            let descriptor = depth_descriptor(depth);
+            for composed in [
+                json!({}),
+                json!({"recording_depths": [{"protocol": reference, "depth": depth}]}),
+                json!({"recording_depths": [
+                    {"protocol": "protocol:ryeos/core/other", "depth": depth}
+                ]}),
+                json!({"recording_depths": [{"protocol": reference, "depth": "captured"}]}),
+            ] {
+                let fresh = ryeos_engine::protocols::admit_recording_depth(
+                    reference,
+                    &descriptor,
+                    &ryeos_engine::protocols::composed_recording_depths(&composed).unwrap(),
+                )
+                .is_ok();
+                let closure = ryeos_state::objects::AdmittedExecutionClosure::DirectItemExecutor {
+                    execution_plan: json!({}),
+                    protocol_descriptor_document: String::new(),
+                    command: ryeos_state::objects::AdmittedDirectCommandClosure::NodePolicy,
+                    admitted_project_root: None,
+                    recording_depths: admitted_recording_depths(&composed).unwrap(),
+                };
+                let recovered =
+                    crate::persistent_session_admission::admit_retained_recording_depth(
+                        reference,
+                        &descriptor,
+                        &closure,
+                    )
+                    .is_ok();
+                assert_eq!(fresh, recovered, "{depth} against {composed}");
+            }
+        }
+    }
 
     fn captured_callback_protocol(
         digest: &str,

@@ -12866,3 +12866,220 @@ mod member_recovery_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod recording_depth_recovery_tests {
+    use super::*;
+
+    const PROTOCOL_REF: &str = "protocol:ryeos/core/depth_fixture";
+
+    fn depth_body(depth: &str) -> String {
+        format!(
+            "kind: protocol\nname: depth_fixture\ncategory: ryeos/core\nabi_version: v1\n\
+stdin: {{ shape: opaque }}\nstdout: {{ shape: opaque_bytes, mode: terminal }}\n\
+env_injections: []\ncapabilities:\n  allows_pushed_head: false\n  allows_target_site: false\n  \
+allows_detached: false\nlifecycle: {{ mode: managed }}\ncallback_channel: none\n\
+recording_depth: {depth}\n"
+        )
+    }
+
+    /// A direct-item capsule whose retained protocol document is signed by
+    /// `key` and requires `required`, retaining `depths` as the executor's
+    /// declarations. Only the fields recovery reads for the protocol are real.
+    fn direct_capsule(
+        key: &lillux::crypto::SigningKey,
+        required: &str,
+        depths: &[(&str, &str)],
+    ) -> ryeos_state::objects::AdmittedLaunchCapsule {
+        use ryeos_state::objects::{
+            AdmittedDirectCommandClosure, AdmittedExecutionClosure, AdmittedLaunchArtifactIdentity,
+            DirectExecutableIdentity, DirectRootSourceIdentity, DirectRuntimeIdentity,
+            DirectRuntimeSourceSpace,
+        };
+        let body = depth_body(required);
+        let document = lillux::signature::sign_content(&body, key, "#", None);
+        let fingerprint = lillux::signature::compute_fingerprint(&key.verifying_key());
+        ryeos_state::objects::AdmittedLaunchCapsule {
+            schema: ryeos_state::objects::ADMITTED_LAUNCH_CAPSULE_SCHEMA_VERSION,
+            kind: "admitted_launch_capsule".to_owned(),
+            exact_program: json!({}),
+            exact_program_hash: "a".repeat(64),
+            sealed_invocation: json!({}),
+            project_authority: ryeos_state::objects::ExecutionProjectAuthority::PROJECTLESS,
+            lifecycle_authority:
+                ryeos_state::objects::ExecutionLifecycleAuthority::DAEMON_RESTARTABLE,
+            launch_driver: ryeos_state::objects::ExecutionLaunchDriver::DirectItemExecutor,
+            artifact_identity: AdmittedLaunchArtifactIdentity::DirectItemExecutor {
+                executor_ref: "tool:test/executor".to_owned(),
+                root_subject_source_content_digest: "b".repeat(64),
+                root_subject_signer_fingerprint: None,
+                root_subject_source_identity: DirectRootSourceIdentity::Project,
+                protocol_ref: PROTOCOL_REF.to_owned(),
+                protocol_content_hash: lillux::signature::content_hash(&body),
+                protocol_signer_fingerprint: fingerprint.clone(),
+                execution_plan_hash: "c".repeat(64),
+                executable_identity: DirectExecutableIdentity::NodePolicy,
+                runtime_identity: DirectRuntimeIdentity {
+                    runtime_ref: "tool:test/runtime".to_owned(),
+                    runtime_source_space: DirectRuntimeSourceSpace::Project,
+                    runtime_content_hash: "d".repeat(64),
+                    runtime_signer_fingerprint: fingerprint,
+                    runtime_bundle_manifest_hash: None,
+                    runtime_bundle_signer_fingerprint: None,
+                },
+            },
+            execution_closure: AdmittedExecutionClosure::DirectItemExecutor {
+                execution_plan: json!({}),
+                protocol_descriptor_document: document,
+                command: AdmittedDirectCommandClosure::NodePolicy,
+                admitted_project_root: None,
+                recording_depths: depths
+                    .iter()
+                    .map(
+                        |(protocol, depth)| ryeos_state::objects::AdmittedRecordingDepth {
+                            protocol: (*protocol).to_owned(),
+                            depth: (*depth).to_owned(),
+                        },
+                    )
+                    .collect(),
+            },
+            execution_realization_hash: "e".repeat(64),
+            source_binding_hash: None,
+            accounting_scope: None,
+            thread_ceiling: ryeos_state::objects::ThreadWorkloadCeiling::node_root(),
+            workspace_input: None,
+            evaluator_origin_chain: None,
+            effective_caps: Vec::new(),
+            parent_delegation_caps: None,
+            runtime_ref: "tool:test/runtime".to_owned(),
+            executor_ref: "tool:test/executor".to_owned(),
+        }
+    }
+
+    fn engine_trusting(
+        state: &AppState,
+        key: Option<&lillux::crypto::SigningKey>,
+    ) -> ryeos_engine::engine::Engine {
+        let signers = key
+            .map(|key| ryeos_engine::trust::TrustedSigner {
+                fingerprint: lillux::signature::compute_fingerprint(&key.verifying_key()),
+                verifying_key: key.verifying_key(),
+                label: None,
+            })
+            .into_iter()
+            .collect();
+        (*state.engine)
+            .clone()
+            .with_node_trust_store(ryeos_engine::trust::TrustStore::from_signers(signers))
+    }
+
+    fn is_depth_refusal(error: &anyhow::Error) -> bool {
+        error.chain().any(|cause| {
+            matches!(
+                cause.downcast_ref::<crate::dispatch_error::DispatchError>(),
+                Some(crate::dispatch_error::DispatchError::RecordingDepthUnavailable { .. })
+            )
+        })
+    }
+
+    /// A recovered direct item whose signed protocol requires a depth the
+    /// retained executor declarations do not cover ends its own row with the
+    /// typed code, before any process is attached; a covering declaration
+    /// passes the same judgement; and the signer refusals still come first.
+    #[test]
+    fn a_recovered_direct_item_without_the_required_depth_ends_with_the_typed_code() {
+        let key = lillux::crypto::SigningKey::from_bytes(&[91u8; 32]);
+        let root = tempfile::tempdir().unwrap();
+        let (_store, state) = ryeos_app::state::test_support::build(root.path()).unwrap();
+        let engine = engine_trusting(&state, Some(&key));
+
+        let uncovered: [&[(&str, &str)]; 3] = [
+            &[],
+            &[("protocol:ryeos/core/other", "structured")],
+            &[(PROTOCOL_REF, "captured")],
+        ];
+        for (index, depths) in uncovered.into_iter().enumerate() {
+            let thread_id = format!("T-recovered-depth-{index}");
+            state
+                .state_store
+                .create_thread_for_test(
+                    &crate::augmentations::compose_context_positions::tests::augmentation_child_record(
+                        &thread_id,
+                    ),
+                )
+                .unwrap();
+            let ThreadLaunchClaimOutcome::Claimed(claim) =
+                ThreadLaunchClaim::acquire(&state, &thread_id).unwrap()
+            else {
+                panic!("fixture row was already claimed");
+            };
+            let owner = state
+                .state_store
+                .get_launch_claim(&thread_id)
+                .unwrap()
+                .unwrap()
+                .claimed_by;
+            let mut guard = ExecutionGuard::new(state.clone());
+            guard.track_thread(&thread_id);
+            guard.track_launch_owner(owner);
+
+            let capsule = direct_capsule(&key, "structured", depths);
+            let refused = recovered_direct_protocol(&engine, &capsule, "tool")
+                .expect_err("an uncovered depth was admitted");
+            assert!(is_depth_refusal(&refused), "{refused:#}");
+            let error = fail_recovered_protocol_before_spawn(&mut guard, refused);
+            assert!(is_depth_refusal(&error), "{error:#}");
+            assert!(guard.thread_finalized);
+            drop(guard);
+            drop(claim);
+
+            let ended = state.threads.get_thread(&thread_id).unwrap().unwrap();
+            assert_eq!(ended.status, "failed");
+            let terminal = state
+                .threads
+                .get_thread_terminal_authority(&thread_id)
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                terminal
+                    .error
+                    .as_ref()
+                    .and_then(|error| error.get("code"))
+                    .and_then(serde_json::Value::as_str),
+                Some("recording_depth_unavailable")
+            );
+            // Nothing was attached or spawned for the refused row.
+            assert!(
+                state
+                    .state_store
+                    .thread_process_scope_reservations()
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+
+        // The covering declaration passes the depth judgement; whatever the
+        // fixture then fails on is not the depth.
+        let covered = direct_capsule(&key, "structured", &[(PROTOCOL_REF, "structured")]);
+        if let Err(error) = recovered_direct_protocol(&engine, &covered, "tool") {
+            assert!(!is_depth_refusal(&error), "{error:#}");
+        }
+        // Opaque needs no declaration at all.
+        let opaque = direct_capsule(&key, "opaque", &[]);
+        if let Err(error) = recovered_direct_protocol(&engine, &opaque, "tool") {
+            assert!(!is_depth_refusal(&error), "{error:#}");
+        }
+
+        // The trust refusal precedes the depth judgement: an untrusted signer
+        // on an uncovered capsule is not reported as a missing depth.
+        let distrusting = engine_trusting(&state, None);
+        let error = recovered_direct_protocol(
+            &distrusting,
+            &direct_capsule(&key, "structured", &[]),
+            "tool",
+        )
+        .expect_err("an untrusted protocol signer was admitted");
+        assert!(!is_depth_refusal(&error), "{error:#}");
+        assert!(error.to_string().contains("no longer trusted"), "{error:#}");
+    }
+}
