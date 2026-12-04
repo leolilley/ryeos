@@ -2761,6 +2761,27 @@ fn adapter_failure_evidence(provider_state_root: &Path) -> String {
 }
 
 #[test]
+fn adapter_failure_evidence_follows_the_settings_state_root() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        root.path().join("adapter-failure-operate-9.txt"),
+        "operate failed: planted",
+    )
+    .unwrap();
+    let settings = serde_json::json!({ "state_root": root.path() });
+    let evidence = adapter_failure_evidence_for_settings(settings.to_string().as_bytes());
+    assert!(evidence.contains("operate failed: planted"), "{evidence}");
+    assert_eq!(
+        adapter_failure_evidence_for_settings(b"{}"),
+        "settings name no state_root"
+    );
+    assert_eq!(
+        adapter_failure_evidence_for_settings(b"not json"),
+        "settings name no state_root"
+    );
+}
+
+#[test]
 fn adapter_failure_evidence_names_each_planted_failure() {
     let root = tempfile::tempdir().unwrap();
     assert_eq!(
@@ -3072,7 +3093,26 @@ fn invoke_operation(
         inherited,
         lillux::time::MonotonicDeadline::after(ADAPTER_OPERATION_CEILING),
     )
-    .unwrap()
+    .unwrap_or_else(|error| {
+        // The daemon-side error carries only the adapter's exit code (126 for
+        // every adapter error); the adapter's own message is in its state root.
+        panic!(
+            "{error:#}; adapter_failures={}",
+            adapter_failure_evidence_for_settings(settings)
+        )
+    })
+}
+
+/// The adapter failure files under the `state_root` a synthetic settings
+/// document names; every way that can fail is reported as text.
+fn adapter_failure_evidence_for_settings(settings: &[u8]) -> String {
+    let named = serde_json::from_slice::<serde_json::Value>(settings)
+        .ok()
+        .and_then(|value| value.get("state_root")?.as_str().map(PathBuf::from));
+    match named {
+        Some(root) => adapter_failure_evidence(&root),
+        None => "settings name no state_root".to_owned(),
+    }
 }
 
 fn try_invoke_operation(
