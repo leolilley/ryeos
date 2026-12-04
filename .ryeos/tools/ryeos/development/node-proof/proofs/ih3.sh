@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-04T11:26:05Z:f3392c59463f0e47742563d81fdeef25399dce30d191b548fa9fb6473af60344:I+dkRwXtvMe8fEM2Cr04b2XvErngxsVr0q6RDthx2f33EWuJHmhn9wgW2q4Q8oNWHYL+BPEyqgDp/4n+T/gwDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T11:27:55Z:cc44ddf2b1ef5249335ee50e9599dd9fc17722b0bb838b47f6d1d41d88348c63:SNGACN70uRIl62o9Badi+p0YTcxqA1t3AaA/Vj/n5TAX6ObpR9HEWnYFD5ZKiljYwZHkZjuhaD/i8B8ZNQGLAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -15,8 +15,9 @@
 #              checkout; the other member's answer there is byte-identical to
 #              its answer for a path that does not exist;
 #   revisions  revisions/list the same way;
-#   vault      each member writes and lists only its own name; the other's
-#              write is refused; the operator lists both;
+#   vault      ceilings name principals explicitly: each member writes and
+#              lists only its own name, the operator writes and lists only
+#              the name listed for it, and every other write is refused;
 #   publications refused to both members;
 #   threads, results  L1 and L2 each read their own; L2, A and B are refused
 #              NotFound on L1's thread and result, byte-identical to a thread
@@ -99,13 +100,22 @@ for who in a b; do
     mkdir -p "$work/$who-project/.ryeos"
     printf 'name: ih3-%s-project\n' "$who" >"$work/$who-project/.ryeos/manifest.yaml"
 done
-python3 -I - "$fp_a" "$fp_b" >"$work/vault-names.json" <<'PY'
+# The operator's own key, as init recorded it, for a ceiling that lists the
+# operator (the positive control: a name listed for the operator is the
+# operator's, and still no member's).
+genesis="$app_root/.ryeos/node/operator/genesis.json"
+fp_op="$( { sudo -n cat "$genesis" 2>/dev/null || cat "$genesis"; } \
+    | python3 -I -c 'import json,sys; f=json.load(sys.stdin)["operator_fingerprint"]; print(f[3:] if f.startswith("fp:") else f)')"
+note "operator: fp:$fp_op"
+python3 -I - "$fp_a" "$fp_b" "$fp_op" >"$work/vault-names.json" <<'PY'
 import json, sys
 a, b = sys.argv[1], sys.argv[2]
 def entry(name, fp):
     who = {"principals": ["fp:" + fp], "capabilities": []}
     return {"name": name, "recipients": who, "writers": who}
-print(json.dumps({"schema": 1, "names": [entry("IH3_A_NAME", a), entry("IH3_B_NAME", b)]}, sort_keys=True))
+op = sys.argv[3]
+print(json.dumps({"schema": 1, "names": [entry("IH3_A_NAME", a), entry("IH3_B_NAME", b),
+                                         entry("IH3_OP_NAME", op)]}, sort_keys=True))
 PY
 register_both() {
     local who owner
@@ -163,12 +173,20 @@ expect_prefix "vault: b may not write A's name" "403 " \
     "$(as_key b vault/set "$(json_of name IH3_A_NAME value ih3-overwrite-attempt-0123456789)")"
 expect_prefix "vault: a may not write B's name" "403 " \
     "$(as_key a vault/set "$(json_of name IH3_B_NAME value ih3-overwrite-attempt-0123456789)")"
+# The operator's name is stored before anyone lists, so each member's list
+# below shows it is not visible to them.
+expect_prefix "vault: the operator writes the name listed for it, IH3_OP_NAME" "200 " \
+    "$(as_key operator vault/set "$(json_of name IH3_OP_NAME value ih3-value-for-operator-0123456789ab)")"
+expect_prefix "vault: a may not write the operator's name" "403 " \
+    "$(as_key a vault/set "$(json_of name IH3_OP_NAME value ih3-overwrite-attempt-0123456789)")"
 names_of() { python3 -I -c 'import json,sys; s,_,b=sys.argv[1].partition(" "); print(",".join(sorted(n for n in json.loads(b)["secrets"] if n.startswith("IH3_"))) if s=="200" else "refused " + sys.argv[1][:200])' "$(as_key "$1" vault/list '{}')"; }
 expect_same "vault: A lists only its own name" "IH3_A_NAME" "$(names_of a)"
 expect_same "vault: B lists only its own name" "IH3_B_NAME" "$(names_of b)"
 # The ceiling names principals explicitly: the operator is not implied inside
 # a name listed only for the members, so it lists neither.
-expect_same "vault: the operator lists neither member-only name" "" "$(names_of operator)"
+# Listed names are judged only by their own ceilings: the operator lists the
+# one name listed for it and neither member-only name.
+expect_same "vault: the operator lists only the name listed for it" "IH3_OP_NAME" "$(names_of operator)"
 
 # publications
 for who in a b; do
