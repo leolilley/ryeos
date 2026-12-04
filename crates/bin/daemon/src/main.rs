@@ -3926,6 +3926,11 @@ fn main() -> Result<()> {
             Err(error) => Err(error),
         };
     }
+    // The OOM probe writes this process's own score for a moment, so it runs
+    // here, before the async runtime, any worker thread or any job exists.
+    bootstrap::record_daemon_oom_protection(lillux::process_control::probe_daemon_oom_protection(
+        cli.controller_oom_score_adj,
+    ));
     // A supervisor that started this node from a descriptor-bound image left
     // that descriptor inheritable. No worker or tool this node spawns may
     // receive it, so it becomes close-on-exec before anything is spawned.

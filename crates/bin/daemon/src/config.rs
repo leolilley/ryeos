@@ -64,6 +64,13 @@ pub struct Cli {
     #[arg(long, requires = "bundle_publisher_bind")]
     pub bundle_publisher_bearer_file: Option<PathBuf>,
 
+    /// The oom_score_adj the host service record names for this daemon,
+    /// passed by the host-service entry. The daemon proves at start that it
+    /// runs at it with the floor pinned (`oom:daemon_protected`); absent when
+    /// the node runs outside a host service.
+    #[arg(long, allow_hyphen_values = true)]
+    pub controller_oom_score_adj: Option<i16>,
+
     /// Test-only selection paired with a Lillux-owned inherited channel.
     #[cfg(feature = "handoff-test-support")]
     #[arg(long, hide = true)]

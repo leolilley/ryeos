@@ -361,6 +361,26 @@ pub fn load_node_config_two_phase_with_host_runtime(
     .map(|(engine, snapshot, policy, isolation, _report)| (engine, snapshot, policy, isolation))
 }
 
+static DAEMON_OOM_PROTECTION: std::sync::OnceLock<lillux::process_control::OomProtection> =
+    std::sync::OnceLock::new();
+
+/// Record the daemon's OOM protection. `main` probes it once, before any
+/// thread or job exists, because the probe briefly writes the daemon's own
+/// score.
+pub fn record_daemon_oom_protection(protection: lillux::process_control::OomProtection) {
+    let _ = DAEMON_OOM_PROTECTION.set(protection);
+}
+
+fn daemon_oom_protection() -> lillux::process_control::OomProtection {
+    DAEMON_OOM_PROTECTION.get().cloned().unwrap_or_else(|| {
+        lillux::process_control::OomProtection::Missing(
+            lillux::process_control::OomUnprotected::Unreadable(
+                "the daemon did not probe its OOM protection at start".to_owned(),
+            ),
+        )
+    })
+}
+
 /// Standalone service execution has no daemon callback listener to capture.
 /// Its isolation snapshot must therefore omit callback-socket authority rather
 /// than attempting to pin the configured-but-unbound daemon socket path.
@@ -638,8 +658,10 @@ fn load_node_config_two_phase_with_socket(
         }
     }
     ryeos_state::install_reference_roots(Arc::new(in_place_roots));
+    let oom_protection = daemon_oom_protection();
     let report = ryeos_node::capability_report::NodeCapabilityReport::assemble(
         ryeos_node::capability_report::ReportInputs {
+            oom_protection: &oom_protection,
             in_place_roots: in_place_reports,
             app_root,
             node_fingerprint: node_identity.fingerprint(),

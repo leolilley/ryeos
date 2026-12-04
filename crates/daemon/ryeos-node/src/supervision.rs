@@ -659,6 +659,12 @@ fn node_daemon_arguments(binding: &HostServiceBinding) -> Result<Vec<String>> {
     let mut arguments = vec![
         "--app-root".to_owned(),
         utf8_argument(&binding.runtime.app_root, "host app root")?,
+        // The score the run script set while still privileged: the daemon
+        // proves at start that it runs at it with the floor pinned.
+        format!(
+            "--controller-oom-score-adj={}",
+            binding.controller_oom_score_adj
+        ),
     ];
     if let Some(publisher) = &binding.bundle_publisher {
         arguments.extend([
@@ -2329,13 +2335,14 @@ mod tests {
 
         assert_eq!(
             node_daemon_arguments(&current_host_binding()).unwrap(),
-            ["--app-root", "/node"]
+            ["--app-root", "/node", "--controller-oom-score-adj=-500"]
         );
         assert_eq!(
             node_daemon_arguments(&binding).unwrap(),
             [
                 "--app-root",
                 "/node",
+                "--controller-oom-score-adj=-500",
                 "--bundle-publisher-bind",
                 "127.0.0.1:7411",
                 "--bundle-publisher-bearer-file",

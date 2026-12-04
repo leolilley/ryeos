@@ -34,6 +34,11 @@ pub const PROVIDER_ENV_PROVIDER: &str = "provider_env";
 /// that enrolls or uses a credential profile names it when its credential
 /// must survive the node process with no deadline the host provider imposes.
 pub const CREDENTIAL_PRIVATE_HOME: &str = "credential:private_home";
+/// The daemon runs at its host service record's negative oom_score_adj and
+/// the kernel refuses it a lower one, so no job it starts can go below it. A
+/// job may still tie that score; at a tie the kernel picks by memory, and a
+/// job's own memory ceiling stays the main guarantee.
+pub const OOM_DAEMON_PROTECTED: &str = "oom:daemon_protected";
 const REPORT_FILE: &str = "node-capability-report.json";
 const MAX_REPORT_BYTES: u64 = 1024 * 1024;
 
@@ -437,6 +442,8 @@ use lillux::process_control::{
 
 /// Inputs from the running node that the host facts cannot know.
 pub struct ReportInputs<'a> {
+    /// The daemon's OOM protection, probed once at start.
+    pub oom_protection: &'a lillux::process_control::OomProtection,
     pub app_root: &'a Path,
     pub node_fingerprint: &'a str,
     /// Digest of the running daemon executable.
@@ -512,6 +519,7 @@ impl NodeCapabilityReport {
         );
         add_provider_environment(&mut view, inputs.provider_environment);
         add_credential_home(&mut view, &credential_home, established.as_deref());
+        add_oom_protection(&mut view, inputs.oom_protection);
         let mut capacity = BTreeMap::new();
         if let Some(limit) = &host.cgroup.memory_max
             && let Ok(bytes) = limit.value.parse::<u64>()
@@ -1027,6 +1035,27 @@ fn add_provider_environment(
     );
 }
 
+/// Report the daemon's OOM protection as probed at start.
+fn add_oom_protection(
+    view: &mut HostCapabilities,
+    protection: &lillux::process_control::OomProtection,
+) {
+    match protection {
+        lillux::process_control::OomProtection::Protected { score } => view.provide(
+            OOM_DAEMON_PROTECTED,
+            ProofSource::Measured,
+            HOST_PROVIDER,
+            format!(
+                "the daemon runs at oom_score_adj {score} and the kernel refused it a lower \
+                 score; a job may tie it, and at a tie the kernel picks by memory"
+            ),
+        ),
+        lillux::process_control::OomProtection::Missing(reason) => {
+            view.refuse(OOM_DAEMON_PROTECTED, reason.to_string())
+        }
+    }
+}
+
 /// Grade the credential home this node holds, from what it observes. It
 /// needs the credential home root, walked from the app root, to be private
 /// to the node's account, and the app root to hold durable state. Its grade
@@ -1216,6 +1245,34 @@ pub fn report_policy_generation(generation_digest: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn oom_protection_is_measured_when_protected_and_refused_with_its_reason_otherwise() {
+        use lillux::process_control::{OomProtection, OomUnprotected};
+        let mut view = HostCapabilities::default();
+        add_oom_protection(&mut view, &OomProtection::Protected { score: -500 });
+        let evidence = &view.provided[OOM_DAEMON_PROTECTED];
+        assert_eq!(evidence.source, ProofSource::Measured);
+        assert!(evidence.basis.contains("-500"), "{}", evidence.basis);
+        for reason in [
+            OomUnprotected::NoHostService,
+            OomUnprotected::Privileged,
+            OomUnprotected::FloorNotPinned { score: -500 },
+            OomUnprotected::Mismatch {
+                expected: -500,
+                found: 0,
+            },
+        ] {
+            let mut view = HostCapabilities::default();
+            add_oom_protection(&mut view, &OomProtection::Missing(reason.clone()));
+            assert!(!view.provided.contains_key(OOM_DAEMON_PROTECTED));
+            assert!(
+                view.missing[OOM_DAEMON_PROTECTED].starts_with(reason.code()),
+                "{}",
+                view.missing[OOM_DAEMON_PROTECTED]
+            );
+        }
+    }
     use super::*;
 
     #[test]
