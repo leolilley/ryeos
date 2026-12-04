@@ -639,6 +639,80 @@ async fn scheduler_explain_fire_reports_the_recorded_fire() {
     }
 }
 
+/// A boundary missed while the daemon was stopped is recorded as a skipped
+/// fire when it starts again, and `explain_fire` names it as a misfire skip
+/// with a durable terminal entry and no thread.
+#[tokio::test(flavor = "multi_thread")]
+async fn scheduler_explain_fire_names_a_misfire_after_a_stop() {
+    let (mut h, _fixture) = DaemonHarness::start_fast_core_scheduling()
+        .await
+        .expect("start daemon");
+    let (status, body) = exec(
+        &h,
+        "service:scheduler/register",
+        json!({
+            "schedule_id": "explain-misfire",
+            "item_ref": "directive:test/hello",
+            "ref_bindings": {"model": "directive:test/hello"},
+            "schedule_type": "interval",
+            "expression": "2",
+            "params": {},
+            "timezone": "UTC",
+            "misfire_policy": "skip",
+            "overlap_policy": "skip",
+            "lateness_grace_secs": 1,
+            "enabled": true,
+        }),
+    )
+    .await;
+    unwrap_result(status, &body, "scheduler.register interval");
+    poll_for_fires(&h, "explain-misfire", 1, Duration::from_secs(10))
+        .await
+        .expect("a fire before the stop");
+
+    h.stop_gracefully().await.expect("stop the daemon");
+    tokio::time::sleep(Duration::from_secs(8)).await;
+    h.respawn_with(|_| {})
+        .await
+        .expect("start the daemon again");
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    let skipped = loop {
+        let (status, body) = exec(
+            &h,
+            "service:scheduler/show_fires",
+            json!({"schedule_id": "explain-misfire", "limit": 100}),
+        )
+        .await;
+        let listed = unwrap_result(status, &body, "show_fires after the restart");
+        if let Some(fire) = listed["fires"].as_array().and_then(|fires| {
+            fires
+                .iter()
+                .find(|fire| fire["trigger_reason"] == "misfire_skip")
+        }) {
+            break fire.clone();
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "no misfire skip was recorded after the restart: {listed:#}"
+        );
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    };
+
+    let (status, body) = exec(
+        &h,
+        "service:scheduler/explain_fire",
+        json!({"fire_id": skipped["fire_id"]}),
+    )
+    .await;
+    let explained = unwrap_result(status, &body, "scheduler.explain_fire on a misfire skip");
+    assert_eq!(explained["path_class"], "misfire_skip", "{explained:#}");
+    assert_eq!(explained["what_happened"]["status"], "skipped");
+    assert_eq!(explained["thread_id"], "not_recorded", "{explained:#}");
+    assert_eq!(explained["terminal"]["durable"], true, "{explained:#}");
+    assert_eq!(explained["terminal"]["status"], "skipped");
+}
+
 // ── Timer dispatch: interval schedule fires ────────────────────────────────
 //
 // Register a 2-second interval. Poll for the first fire within 5 seconds.
