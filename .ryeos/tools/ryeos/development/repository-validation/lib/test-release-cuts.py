@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-04T03:52:18Z:fad01f21aca242350d5ff89874aa3c519eab46473e5d31eb33e0f2d04f862ef5:VP0DIjrz4+zQcD2V2OAT7DPE5c80eSlDi1qTRbl3HYNt4cD14MQx61mK/PpjiHIiVLviJxWIab1yf6kzi4JsBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T07:57:24Z:424fc7cc06c16540ca523e74614c589d851ec65652e93280e3a4270598b16137:5xhGO6RIS253naMw9D+3M/hER2mKaB4T0EIHC7+l2DyvQzVwrNs3L6o49AHeAjDCLU3R01c2THpi3S1fhI/XAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -239,11 +239,14 @@ class ReleaseCuts(unittest.TestCase):
         self.assert_refused(result, f"{EPOCH_ID}: NO ENTRY")
         self.assertNotIn("stale entry", result.stdout)
 
-    def test_the_shipped_pending_file_parses_with_no_entries(self):
+    def test_the_shipped_pending_file_parses_and_passes_its_stable_release(self):
+        # The shipped notes may carry entries (the 0.6.0 clean-cut entry), so
+        # they are checked against the stable minor crossing they are written
+        # for, which a clean-cut entry is allowed to cover.
         shipped = (Path(__file__).resolve().parents[6] / "release-notes/pending.md").read_text()
         self.repo.write("release-notes/pending.md", shipped)
-        self.repo.commit("shipped header")
-        result = self.repo.run("check", "0.6.0-rc.1")
+        self.repo.commit("shipped notes")
+        result = self.repo.run("check", "0.6.0")
         self.assert_passes(result)
         self.assertNotIn("stale entry", result.stdout)
 
