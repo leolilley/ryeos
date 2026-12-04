@@ -2200,13 +2200,29 @@ async fn a_fan_out_resumes_its_cohort_after_a_restart() {
     )
     .await;
     mock.release_response_permits(WIDTH);
-    let before = wait_for_fanout_progress(
+    wait_for_fanout_progress(
         &mut h,
         &mock,
         CHILDREN,
         2 * WIDTH,
         WIDTH,
         "the second window never reached the provider",
+    )
+    .await;
+    // A request can reach the provider before its child is listed as running,
+    // so wait for the listing itself to show the split before the kill.
+    let before = wait_for_fanout_children(
+        &mut h,
+        CHILDREN,
+        "the second window was never listed as eight running children",
+        |listed| {
+            listed.iter().filter(|t| t.status == "running").count() == WIDTH
+                && listed
+                    .iter()
+                    .filter(|t| is_terminal_status(&t.status))
+                    .count()
+                    == WIDTH
+        },
     )
     .await;
     let settled_before: std::collections::BTreeMap<String, String> = before
