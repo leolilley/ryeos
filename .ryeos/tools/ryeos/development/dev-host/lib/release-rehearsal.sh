@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-03T14:11:42Z:1be14b15a966aa75efa20c279726b4cba7179e12d8db280ba49199560e2e77fb:xNEwEXKbJud7GcDs5T4ojTB1b4/oq1+/jkkWi0CShw5xO97X6kMJ8trGTJkanLrtYsi3iIS7R+kr7CkPGf4aBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T02:04:36Z:87e5dd626558099540938c18cd72f15ab34ca56ff09eccb7f6575c5dc312b04d:BX3S+JHmr5agOYF05HyKlJXDUe/Qc8z5nf6Tf7H2tmHI9p6hXkI5caKqi3qeuEdNk2rpkm1s/wRdRm+RPCCtAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -30,7 +30,8 @@
 #     --members a,b       successor bundles, in order (no default)
 #     --update-member M --update-snapshot-hash H   one extra single-bundle successor
 #     --older-coordinate F  JSON with the five hashes of an older set, for the rollback check (consumer)
-#     --catalog-namespace official  --channel stable  --set-name bundle-source  --remote-name bundle-source
+#     --catalog-namespace rehearsal  --channel rehearsal  --set-name bundle-source  --remote-name bundle-source
+#                         (a dev-keyed rehearsal never uses the name `official`: refused)
 #     --target-json '{"kind":"portable"}'  --protocol 1  --trust-epoch 1
 #     --publisher-key F --publisher-bearer-file F --publisher-bundle-release-root D --publisher-bind ADDR
 #     --publisher-exe P   absolute path of the publisher executable (default /usr/bin/ryeos-bundle-publisher)
@@ -80,7 +81,7 @@ blocked() { echo "BLOCKED: $*" >&2; exit 3; }
 step=$1; shift
 rel=rr-rel src=rr-src con=rr-con bind_rel=127.0.0.1:18781 bind_src=127.0.0.1:18782 bind_con=127.0.0.1:18783
 node_root= node_table= work= run= run_rel= run_src= run_con= scopes= imports= envjson= project= snap= members= upd_member= upd_snap= older=
-ns=official channel=stable set_name=bundle-source remote=bundle-source target='{"kind":"portable"}' protocol=1 epoch=1
+ns=rehearsal channel=rehearsal set_name=bundle-source remote=bundle-source target='{"kind":"portable"}' protocol=1 epoch=1
 pkey= pbearer= proot= pbind=127.0.0.1:18790 pexe=/usr/bin/ryeos-bundle-publisher timeout=7200 force=0 grant=0 up_flags=()
 while [[ $# -gt 0 ]]; do
     case $1 in
@@ -106,6 +107,9 @@ while [[ $# -gt 0 ]]; do
 done
 case $step in up|inputs|calibrate|genesis|successor|consumer|down|all) ;; *) usage ;; esac
 for v in node_root node_table work; do [[ -n ${!v} ]] || die "--${v//_/-} is required"; done
+# The official channel accepts only the compiled official publishers; a release
+# signed with the dev key is never published under that name.
+[[ $ns != official && $channel != official ]] || die "refused: a dev-key rehearsal never uses the catalog namespace or channel \`official\`"
 [[ $node_root == /* && $node_table == /* && $work == /* ]] || die "--node-root, --node-table and --work must be absolute"
 # Never a node root, or a track's app root, that is an operator's own node: the
 # default app roots, system node state, or the app root this shell was started

@@ -158,6 +158,10 @@ impl TypedNodePolicy for ExternalContentImportPolicyRecord {
 }
 
 impl NodePolicySection for ExternalContentImportPolicySection {
+    fn accepted_schemas(&self) -> &'static [u32] {
+        &[EXTERNAL_CONTENT_POLICY_SCHEMA]
+    }
+
     fn name(&self) -> &'static str {
         SECTION_NAME
     }
