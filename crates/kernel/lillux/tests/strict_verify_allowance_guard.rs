@@ -257,11 +257,11 @@ fn the_plain_ed25519_check_is_lifted_only_where_listed() {
             .and_then(|parent| parent.file_name())
             .is_some_and(|parent| parent == ".cargo");
         let is_workflow = relative.starts_with(".github/workflows/");
-        if in_cargo_config || is_workflow {
-            if let Ok(text) = std::fs::read_to_string(&path) {
-                for line in flag_liftings(&text) {
-                    flags.push(format!("{relative}: {line}"));
-                }
+        if (in_cargo_config || is_workflow)
+            && let Ok(text) = std::fs::read_to_string(&path)
+        {
+            for line in flag_liftings(&text) {
+                flags.push(format!("{relative}: {line}"));
             }
         }
         if name == "Cargo.toml" {
