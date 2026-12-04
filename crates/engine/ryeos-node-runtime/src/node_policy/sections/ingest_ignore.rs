@@ -40,6 +40,10 @@ impl TypedNodePolicy for CompiledIngestIgnorePolicy {
 }
 
 impl NodePolicySection for IngestIgnorePolicySection {
+    fn accepted_schemas(&self) -> &'static [u32] {
+        &[POLICY_SCHEMA]
+    }
+
     fn name(&self) -> &'static str {
         SECTION_NAME
     }

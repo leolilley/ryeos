@@ -83,6 +83,10 @@ impl TypedNodePolicy for ProviderEnvironmentPolicy {
 pub struct ProviderEnvironmentPolicySection;
 
 impl NodePolicySection for ProviderEnvironmentPolicySection {
+    fn accepted_schemas(&self) -> &'static [u32] {
+        &[PROVIDER_ENVIRONMENT_POLICY_SCHEMA]
+    }
+
     fn name(&self) -> &'static str {
         SECTION_NAME
     }

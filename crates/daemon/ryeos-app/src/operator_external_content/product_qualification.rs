@@ -5053,7 +5053,8 @@ fn resolve_current_bundle_verifier_identity_in_generation(
             &request_engine.trust_store,
             None,
             project_mint,
-        )?;
+        )
+        .map_err(crate::effective_program_preparation::code_config_roots_refusal)?;
     if let Some(admitted) = admitted_resolution
         && resolution
             .composed
@@ -5125,7 +5126,7 @@ fn resolve_current_bundle_verifier_identity_in_generation(
         validation,
         semantic_projection,
     )?;
-    let config_roots = request_engine.launch_config_roots(&roots);
+    let config_roots = request_engine.launch_config_roots(&roots)?;
     let config_proofs = preselection_snapshots
         .as_ref()
         .map(|snapshots| std::slice::from_ref(&snapshots.dependency_proof))

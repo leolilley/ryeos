@@ -8,12 +8,20 @@ use serde::de::{DeserializeOwned, DeserializeSeed, Error as _, MapAccess, SeqAcc
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
-pub const ISOLATION_ADAPTER_PROTOCOL: &str = "ryeos.isolation-adapter/v17";
+pub const ISOLATION_ADAPTER_PROTOCOL: &str = "ryeos.isolation-adapter/v18";
 /// Second PID-first status document. The adapter may publish this only after
 /// Lillux's child-owned pre-exec observation; the parent requires EOF after
 /// exactly one document before accepting it.
 pub const ISOLATION_APPLIED_LAUNCH_STATUS_SCHEMA: &str =
     "ryeos.isolation-adapter.applied-launch/v2";
+/// Optional third status document, after the applied-launch receipt and only
+/// when Lillux's close-on-exec launch-failure channel recorded that the
+/// target was never executed. Its absence classifies nothing.
+pub const ISOLATION_TARGET_NOT_EXECUTED_STATUS_SCHEMA: &str =
+    "ryeos.isolation-adapter.target-not-executed/v1";
+/// Bound on the not-executed document's diagnostic, in bytes after control
+/// characters are replaced.
+pub const MAX_NOT_EXECUTED_DIAGNOSTIC_BYTES: usize = 4096;
 pub const MAX_REQUEST_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_RESPONSE_BYTES: usize = 256 * 1024;
 pub const MAX_WORKSPACE_RESPONSE_BYTES: usize = 32 * 1024 * 1024;
@@ -162,7 +170,7 @@ impl<'de> Visitor<'de> for StrictJsonValueVisitor {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum IsolationAdapterProtocolVersion {
-    #[serde(rename = "ryeos.isolation-adapter/v17")]
+    #[serde(rename = "ryeos.isolation-adapter/v18")]
     Current,
 }
 
@@ -2342,18 +2350,18 @@ mod tests {
 
     #[test]
     fn previous_protocol_version_requests_and_responses_are_refused() {
-        assert_eq!(ISOLATION_ADAPTER_PROTOCOL, "ryeos.isolation-adapter/v17");
+        assert_eq!(ISOLATION_ADAPTER_PROTOCOL, "ryeos.isolation-adapter/v18");
         let request = workspace_request(WorkspaceLifecycleOperation::FreezeAndDiff);
         let response = workspace_response(&request);
         let mut old_request = serde_json::to_value(&request).unwrap();
-        old_request["protocol"] = serde_json::json!("ryeos.isolation-adapter/v16");
+        old_request["protocol"] = serde_json::json!("ryeos.isolation-adapter/v17");
         assert!(serde_json::from_value::<AdapterWorkspaceRequest>(old_request).is_err());
         let mut old_response = serde_json::to_value(&response).unwrap();
-        old_response["protocol"] = serde_json::json!("ryeos.isolation-adapter/v16");
+        old_response["protocol"] = serde_json::json!("ryeos.isolation-adapter/v17");
         assert!(serde_json::from_value::<AdapterWorkspaceResponse>(old_response).is_err());
         assert!(
             serde_json::from_str::<IsolationAdapterProtocolVersion>(
-                r#""ryeos.isolation-adapter/v16""#
+                r#""ryeos.isolation-adapter/v17""#
             )
             .is_err()
         );
@@ -2716,8 +2724,8 @@ mod tests {
 
     #[test]
     fn strict_json_rejects_duplicate_keys_at_every_depth() {
-        let top_level = r#"{"protocol":"ryeos.isolation-adapter/v17","protocol":"ryeos.isolation-adapter/v17","target":"x86_64-unknown-linux-gnu","backend_id":"example","artifacts":{"launcher":3}}"#;
-        let nested = r#"{"protocol":"ryeos.isolation-adapter/v17","target":"x86_64-unknown-linux-gnu","backend_id":"example","artifacts":{"launcher":3,"launcher":4}}"#;
+        let top_level = r#"{"protocol":"ryeos.isolation-adapter/v18","protocol":"ryeos.isolation-adapter/v17","target":"x86_64-unknown-linux-gnu","backend_id":"example","artifacts":{"launcher":3}}"#;
+        let nested = r#"{"protocol":"ryeos.isolation-adapter/v18","target":"x86_64-unknown-linux-gnu","backend_id":"example","artifacts":{"launcher":3,"launcher":4}}"#;
         for document in [top_level, nested] {
             let error = from_json_str_strict::<AdapterInspectionRequest>(document).unwrap_err();
             assert!(error.to_string().contains("duplicate JSON object key"));
@@ -2726,7 +2734,7 @@ mod tests {
 
     #[test]
     fn strict_json_rejects_unknown_fields_trailing_data_and_excessive_depth() {
-        let unknown = r#"{"protocol":"ryeos.isolation-adapter/v17","target":"x86_64-unknown-linux-gnu","backend_id":"example","artifacts":{"launcher":3},"extra":true}"#;
+        let unknown = r#"{"protocol":"ryeos.isolation-adapter/v18","target":"x86_64-unknown-linux-gnu","backend_id":"example","artifacts":{"launcher":3},"extra":true}"#;
         assert!(
             from_json_str_strict::<AdapterInspectionRequest>(unknown)
                 .unwrap_err()
@@ -2734,7 +2742,7 @@ mod tests {
                 .contains("unknown field")
         );
 
-        let valid = r#"{"protocol":"ryeos.isolation-adapter/v17","target":"x86_64-unknown-linux-gnu","backend_id":"example","artifacts":{"launcher":3}}"#;
+        let valid = r#"{"protocol":"ryeos.isolation-adapter/v18","target":"x86_64-unknown-linux-gnu","backend_id":"example","artifacts":{"launcher":3}}"#;
         assert!(
             from_json_str_strict::<AdapterInspectionRequest>(&format!("{valid} true"))
                 .unwrap_err()
@@ -3561,7 +3569,7 @@ mod tests {
         let request = workspace_request(WorkspaceLifecycleOperation::Create);
         request.validate().unwrap();
         let encoded = serde_json::to_value(&request).unwrap();
-        assert_eq!(encoded["protocol"], "ryeos.isolation-adapter/v17");
+        assert_eq!(encoded["protocol"], "ryeos.isolation-adapter/v18");
         let purposes = encoded["authorities"]
             .as_array()
             .unwrap()
@@ -3972,6 +3980,8 @@ mod tests {
             "ryeos.isolation-adapter/v13",
             "ryeos.isolation-adapter/v14",
             "ryeos.isolation-adapter/v15",
+            "ryeos.isolation-adapter/v16",
+            "ryeos.isolation-adapter/v17",
         ] {
             let mut altered = value.clone();
             altered["protocol"] = serde_json::json!(old);
@@ -4052,7 +4062,7 @@ mod tests {
         let request = original_occupancy_request();
         request.validate().unwrap();
         let value = serde_json::to_value(&request).unwrap();
-        assert_eq!(value["protocol"], "ryeos.isolation-adapter/v17");
+        assert_eq!(value["protocol"], "ryeos.isolation-adapter/v18");
         let mut missing = value.clone();
         missing
             .as_object_mut()
