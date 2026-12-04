@@ -14,7 +14,7 @@ use common::bundle_release_fixture::plant_release_catalog;
 use common::fast_fixture::{FastFixture, write_authorized_key_with_scopes};
 use lillux::crypto::SigningKey;
 use ryeos_app::bundle_publication::release_records::{
-    GENESIS_EXISTS_CODE, ReleaseCatalog, ReleaseRecordStore,
+    GENESIS_EXISTS_CODE, ReleaseCatalog, ReleaseRecordStore, ReleaseRunOutcome,
 };
 use serde_json::{Value, json};
 
@@ -83,14 +83,17 @@ fn request(h: &DaemonHarness) -> Value {
     })
 }
 
-/// A node whose catalog already has an open genesis, written as a first
-/// bootstrap would, before the node starts: planted then, the record is the
-/// node's own like the rest of its state, as on a real node.
-async fn start_with_open_genesis() -> (DaemonHarness, FastFixture) {
+/// A node whose catalog already had its genesis: a bootstrap run record,
+/// completed, planted before the node starts so it is the node's own like the
+/// rest of its state. A completed run survives the start's reconciliation,
+/// which closes any open run whose root thread has ended (a planted open run
+/// names no real thread, so a start would close it).
+async fn start_with_completed_genesis() -> (DaemonHarness, FastFixture) {
     DaemonHarness::start_fast_release_authority_with(
         |state_path, _, fixture| {
             plant_release_catalog(state_path, fixture, NAMESPACE)?;
-            ReleaseRecordStore::for_app_root(state_path).begin_catalog_run(
+            let store = ReleaseRecordStore::for_app_root(state_path);
+            let genesis = store.begin_catalog_run(
                 "bootstrap",
                 ReleaseCatalog {
                     catalog_remote: REMOTE.to_owned(),
@@ -100,12 +103,16 @@ async fn start_with_open_genesis() -> (DaemonHarness, FastFixture) {
                 "T-planted-genesis",
                 None,
             )?;
+            store.close_run(
+                &genesis,
+                ReleaseRunOutcome::Completed(&json!({"planted": "a completed genesis"})),
+            )?;
             Ok(())
         },
         |_| {},
     )
     .await
-    .expect("start a node that serves bundle-release, with an open genesis")
+    .expect("start a node that serves bundle-release, with a completed genesis")
 }
 
 fn records(h: &DaemonHarness) -> ReleaseRecordStore {
@@ -156,8 +163,8 @@ async fn the_operators_bootstrap_of_a_fresh_catalog_writes_a_launch_record() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_operators_bootstrap_of_a_catalog_with_an_open_genesis_is_refused() {
-    let (h, _fixture) = start_with_open_genesis().await;
+async fn the_operators_bootstrap_of_a_catalog_with_a_completed_genesis_is_refused() {
+    let (h, _fixture) = start_with_completed_genesis().await;
     let operator = h.user_key.clone().expect("fast fixture operator key");
     let before = records(&h).load_all().expect("load").len();
     assert_eq!(before, 1);
@@ -174,7 +181,7 @@ async fn the_operators_bootstrap_of_a_catalog_with_an_open_genesis_is_refused() 
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_non_operator_bootstrap_of_an_existing_catalog_is_refused_as_non_operator() {
-    let (h, fixture) = start_with_open_genesis().await;
+    let (h, fixture) = start_with_completed_genesis().await;
     let intruder = authorize_non_operator(&h, &fixture);
     let before = records(&h).load_all().expect("load").len();
 
