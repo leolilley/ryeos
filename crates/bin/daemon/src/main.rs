@@ -3751,9 +3751,7 @@ fn main() -> Result<()> {
         lillux::require_administrator()?;
         let account: lillux::ControllerAccount = serde_json::from_str(controller_account_json)
             .context("parse explicit host controller account")?;
-        let node_resources: lillux::ProcessScopeResourceLimits =
-            serde_json::from_str(node_resources_json)
-                .context("parse explicit host node resource envelope")?;
+        let node_resources = config::parse_node_resources(node_resources_json)?;
         let bundle_publisher =
             config::parse_bundle_publisher_declaration(bundle_publisher_json.as_deref())?;
         let desired = ryeos_node::supervision::provision_host_service(

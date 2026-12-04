@@ -894,7 +894,7 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
-    use lillux::crypto::{Signature, Verifier};
+    use lillux::crypto::Signature;
     use ryeos_node_runtime::identity::NodeIdentity;
 
     fn make_node_identity(sk: &SigningKey, dir: &std::path::Path) -> NodeIdentity {
@@ -1603,13 +1603,12 @@ mod tests {
         let signature = base64::engine::general_purpose::STANDARD
             .decode(headers.get("x-ryeos-signature").unwrap().to_str().unwrap())
             .unwrap();
-        client_key
-            .verifying_key()
-            .verify(
-                digest.as_bytes(),
-                &Signature::from_slice(&signature).unwrap(),
-            )
-            .expect("the request digest is exactly what the caller signed");
+        lillux::crypto::verify_ed25519(
+            &client_key.verifying_key(),
+            digest.as_bytes(),
+            &Signature::from_slice(&signature).unwrap(),
+        )
+        .expect("the request digest is exactly what the caller signed");
         assert_ne!(
             signed_request_digest("fp:audience", "POST", &uri, &headers, b"{}"),
             Some(digest),

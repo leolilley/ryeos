@@ -1,6 +1,6 @@
-# ryeos:signed:2026-11-17T03:46:31Z:c39adee6cc572f4773f33c2ad1768b9034772162e5ff2560e3f127c7e8024356:pdt9FN7MdRrDopK9Izqfl8HZ5mahKtr2NGutOAQwuobY+nhZ8Fyypu6Tg6XFF2dT9CKbWqHXrKUDsMU5hirXBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T02:09:38Z:c450621369120bbb316493552b95533bc1f123914524598f5e63d02a56110e01://nX8mfGfzFaiFOH0+n/ibHvaQifiAQUfsdxhKiMW+ctCO8zSP+V1lfkNOf/HCoTZDs+enKvDn3w2hm7STT/Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "engine/kinds/worker"
-version: "1.6.0"
+version: "1.7.0"
 location:
   directory: workers
   excluded_directories: [lib]
@@ -103,6 +103,7 @@ composed_value_contract:
     # protocols, never both; the node picks the one whose holding it meets.
     execution_protocol: {type: single, prim: string}
     execution_protocols: {type: single, prim: sequence}
+    recording_depths: {type: single, prim: sequence}
     filesystem_authority: {type: single, prim: string}
     resource_authority: {type: single, prim: string}
 runtime:
@@ -118,6 +119,7 @@ runtime:
     - executor_id
     - execution_protocol
     - execution_protocols
+    - recording_depths
     - external_content
     - external_product_slots
     - source

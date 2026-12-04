@@ -339,6 +339,16 @@ pub(crate) fn require_method_runtime_protocol<'a>(
         .require(protocol_ref)
         .map_err(|_| DispatchError::ProtocolNotRegistered(protocol_ref.to_string()))?;
     subprocess_execution::validate_method_protocol_contract(protocol, kind)?;
+    // The method wire runs at the depth its protocol declares, judged against
+    // the method runtime's own declarations like any other launch.
+    ryeos_engine::protocols::admit_runtime_recording_depth(
+        &protocol.canonical_ref,
+        &protocol.descriptor,
+        &verified_runtime.yaml,
+    )
+    .map_err(|error| DispatchError::RecordingDepthUnavailable {
+        reason: error.to_string(),
+    })?;
     Ok(protocol)
 }
 
@@ -5659,6 +5669,30 @@ fn finish_root_dispatch_preflight(
                 .protocols
                 .require(&protocol_ref)
                 .map_err(|_| DispatchError::ProtocolNotRegistered(protocol_ref))?;
+            // The item's own composed descriptor must declare the depth this
+            // protocol requires; checked before anything is spawned.
+            let depths = ryeos_engine::protocols::item_recording_depths(
+                execution,
+                &root_admission.resolution_output().composed.composed,
+            )
+            .map_err(|error| match error.code() {
+                Some("recording_depth_foreign_protocol") => {
+                    DispatchError::RecordingDepthForeignProtocol {
+                        reason: error.to_string(),
+                    }
+                }
+                _ => DispatchError::RecordingDepthUnavailable {
+                    reason: error.to_string(),
+                },
+            })?;
+            ryeos_engine::protocols::admit_recording_depth(
+                &selected.canonical_ref,
+                &selected.descriptor,
+                &depths,
+            )
+            .map_err(|error| DispatchError::RecordingDepthUnavailable {
+                reason: error.to_string(),
+            })?;
             validate_direct_result_retention(
                 selected,
                 root_admission.resolved_result_policy().retention,
