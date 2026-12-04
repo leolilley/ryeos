@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-03T22:30:29Z:0fab608dcbc8f2b094f30e0320383f21b8f4e556b60c714f7ae6e870bdb370be:ebfMpue1i7myYixg59FUruvw0KaVBTzPefoPBbWaX7xdvraP6Gl6/OYSHDwWTb9qhYpkds0kZW575DWhx1unBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T11:26:05Z:f3392c59463f0e47742563d81fdeef25399dce30d191b548fa9fb6473af60344:I+dkRwXtvMe8fEM2Cr04b2XvErngxsVr0q6RDthx2f33EWuJHmhn9wgW2q4Q8oNWHYL+BPEyqgDp/4n+T/gwDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -166,7 +166,9 @@ expect_prefix "vault: a may not write B's name" "403 " \
 names_of() { python3 -I -c 'import json,sys; s,_,b=sys.argv[1].partition(" "); print(",".join(sorted(n for n in json.loads(b)["secrets"] if n.startswith("IH3_"))) if s=="200" else "refused " + sys.argv[1][:200])' "$(as_key "$1" vault/list '{}')"; }
 expect_same "vault: A lists only its own name" "IH3_A_NAME" "$(names_of a)"
 expect_same "vault: B lists only its own name" "IH3_B_NAME" "$(names_of b)"
-expect_same "vault: the operator lists both names" "IH3_A_NAME,IH3_B_NAME" "$(names_of operator)"
+# The ceiling names principals explicitly: the operator is not implied inside
+# a name listed only for the members, so it lists neither.
+expect_same "vault: the operator lists neither member-only name" "" "$(names_of operator)"
 
 # publications
 for who in a b; do
@@ -187,9 +189,17 @@ for who in l1 l2; do
     note "launcher $who granted: $(cat "$work/$who.grant.json")"
 done
 thread_of() {
+    # Launch asynchronously: the accepted answer names the thread. Then wait
+    # until the launcher's own read of it is terminal, so its result exists.
     RYEOS_APP_ROOT="$app_root" RYEOS_CLIENT_KEY="$work/$1.pem" timeout 300 "$ryeos" execute \
-        tool:ryeos/core/identity/public_key --no-project --no-stream </dev/null >"$work/$1.launch.json"
-    python3 -I - "$work/$1.launch.json" <<'PY'
+        tool:ryeos/core/identity/public_key --no-project --async --no-stream \
+        </dev/null >"$work/$1.launch.json" 2>"$work/$1.launch.err" || true
+    {
+        printf 'launch %s stdout: %s\n' "$1" "$(head -c 2000 "$work/$1.launch.json")"
+        printf 'launch %s stderr: %s\n' "$1" "$(tail -c 2000 "$work/$1.launch.err")"
+    } >>"$transcript"
+    local thread
+    thread="$(python3 -I - "$work/$1.launch.json" <<'PY'
 import json, sys
 def find(value):
     if isinstance(value, dict):
@@ -205,8 +215,21 @@ def find(value):
             if found:
                 return found
     return None
-print(find(json.load(open(sys.argv[1]))) or "")
+try:
+    print(find(json.load(open(sys.argv[1]))) or "")
+except Exception:
+    print("")
 PY
+)"
+    [[ -n "$thread" ]] || { printf ''; return 0; }
+    local deadline=$((SECONDS + 120)) status=""
+    while ((SECONDS < deadline)); do
+        status="$(python3 -I -c 'import json,sys; s,_,b=sys.argv[1].partition(" "); d=json.loads(b) if s=="200" else {}; t=d.get("thread", d); print(t.get("status",""))' "$(as_key "$1" threads/get "$(json_of thread_id "$thread")")" 2>/dev/null || true)"
+        case "$status" in completed|failed|killed|cancelled|canceled) break ;; esac
+        sleep 2
+    done
+    printf 'launch %s thread %s status %s\n' "$1" "$thread" "${status:-unknown}" >>"$transcript"
+    printf '%s' "$thread"
 }
 t1="$(thread_of l1)"
 t2="$(thread_of l2)"
