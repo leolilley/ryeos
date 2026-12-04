@@ -1070,6 +1070,124 @@ mod tests {
         );
     }
 
+    /// Every act one person key signs puts its own fixed domain prefix in
+    /// the bytes the key signs. One key signs each act's bytes; each
+    /// signature verifies only as its own act and is refused as every other.
+    #[test]
+    fn a_signature_made_for_one_act_is_refused_as_every_other_act() {
+        use lillux::crypto::Signer;
+        use ryeos_engine::authority::trust::{
+            KEY_LINK_SCHEMA, KeyLinkBody, PRINCIPAL_EVENT_SCHEMA, PrincipalEventBody,
+            PrincipalEventKind,
+        };
+        use ryeos_engine::principal_contract::AuthorizedKeyPrincipalClass;
+        use ryeos_node_runtime::remote_delegation::{DelegationBody, DelegationParties};
+
+        let key = SigningKey::from_bytes(&[9u8; 32]);
+        let public = key.verifying_key();
+        let hex64 = |c: char| c.to_string().repeat(64);
+        let fp = format!("fp:{}", hex64('a'));
+        let pid = format!("pid:v1:{}", hex64('b'));
+        let body_hash = lillux::cas::sha256_hex(b"{}");
+
+        let request = request_content_hash("POST", "/x", &body_hash, "1700000000", "n1", &fp);
+        let forwarded = forwarding_request_content_hash(
+            "POST",
+            "/x",
+            &body_hash,
+            "1700000000",
+            "n1",
+            &fp,
+            &fp,
+            "sig",
+            &fp,
+            "site",
+        );
+        let claim = lillux::cas::sha256_hex(
+            crate::handlers::admission_claim::claim_string(
+                &fp,
+                &hex64('c'),
+                AuthorizedKeyPrincipalClass::RemotePrincipal,
+                "pub",
+                None,
+                &["s".to_owned()],
+                1_700_000_000,
+                "n1",
+            )
+            .as_bytes(),
+        );
+        let key_link = String::from_utf8(
+            KeyLinkBody {
+                schema: KEY_LINK_SCHEMA.to_owned(),
+                nonce: "0".repeat(32),
+                principal: pid.clone(),
+                key: fp.clone(),
+                key_public: "pub".to_owned(),
+                linked_by: fp.clone(),
+                linked_by_public: "pub".to_owned(),
+                created_at: "2026-01-01T00:00:00Z".to_owned(),
+                not_after: "2027-01-01T00:00:00Z".to_owned(),
+                request_digest: hex64('d'),
+            }
+            .signing_bytes()
+            .unwrap(),
+        )
+        .unwrap();
+        let principal_event = PrincipalEventBody {
+            schema: PRINCIPAL_EVENT_SCHEMA.to_owned(),
+            principal: pid.clone(),
+            seq: 1,
+            previous: hex64('e'),
+            kind: PrincipalEventKind::RetireKey,
+            subject: fp.clone(),
+            subject_public: None,
+            vouched: Vec::new(),
+            signer: fp.clone(),
+            signer_public: "pub".to_owned(),
+        }
+        .digest()
+        .unwrap();
+        let delegation = String::from_utf8(
+            DelegationBody::new(
+                &fp,
+                DelegationParties {
+                    delegate_site: "a",
+                    delegate_node: "fp:b",
+                    audience_site: "c",
+                    audience_node: "fp:d",
+                },
+                &["s".to_owned()],
+                1_800_000_000,
+            )
+            .signing_bytes()
+            .unwrap(),
+        )
+        .unwrap();
+
+        let acts = [
+            ("request", request),
+            ("forwarded request", forwarded),
+            ("admission claim", claim),
+            ("key link", key_link),
+            ("principal event", principal_event),
+            ("remote delegation", delegation),
+        ];
+        for (signed_as, signed_bytes) in &acts {
+            let signature = key.sign(signed_bytes.as_bytes());
+            for (presented_as, presented_bytes) in &acts {
+                let verdict = public.verify(presented_bytes.as_bytes(), &signature);
+                if signed_as == presented_as {
+                    assert!(verdict.is_ok(), "{signed_as} must verify as itself");
+                } else {
+                    assert!(
+                        verdict.is_err(),
+                        "a {signed_as} signature must be refused as a {presented_as}"
+                    );
+                }
+            }
+        }
+    }
+
     use base64::Engine;
     use lillux::crypto::{EncodePrivateKey, SigningKey};
     use tempfile::TempDir;
