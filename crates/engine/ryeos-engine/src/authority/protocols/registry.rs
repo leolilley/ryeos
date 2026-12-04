@@ -543,6 +543,34 @@ pub fn admit_recording_depth(
     })
 }
 
+/// Admit a launch's depth for a runtime, by whoever judges it. A runtime
+/// judging its own depth is admitted against its own declarations. A runtime
+/// delegating to its launched worker (`recording_depth_judged_by`) is admitted
+/// against the resolved worker's declarations, passed as `worker`; with the
+/// marker and no resolved worker the launch is refused, never judged on the
+/// runtime's own declarations.
+pub fn admit_runtime_recording_depth(
+    canonical_ref: &str,
+    descriptor: &ProtocolDescriptor,
+    runtime: &crate::registry::runtime_registry::RuntimeYaml,
+    worker: Option<&serde_json::Value>,
+) -> Result<(), ProtocolError> {
+    if runtime.recording_depth_judged_by.is_none() {
+        return admit_recording_depth(canonical_ref, descriptor, &runtime.recording_depths);
+    }
+    let Some(worker) = worker else {
+        return admit_recording_depth(canonical_ref, descriptor, &[]);
+    };
+    let declarations = composed_recording_depths(worker).map_err(|_| {
+        ProtocolError::RecordingDepthUnavailable {
+            canonical_ref: canonical_ref.to_owned(),
+            declared: descriptor.recording_depth,
+            provided: "none (the launched worker's recording_depths is malformed)".to_owned(),
+        }
+    })?;
+    admit_recording_depth(canonical_ref, descriptor, &declarations)
+}
+
 /// The `recording_depths` an executor's composed descriptor declares; none if
 /// it declares none. A malformed declaration is an error, never ignored.
 pub fn composed_recording_depths(

@@ -27,7 +27,7 @@ mod callback_channel;
 pub use callback_channel::CallbackChannel;
 
 mod recording_depth;
-pub use recording_depth::{RecordingDepth, RecordingDepthDeclaration};
+pub use recording_depth::{RecordingDepth, RecordingDepthDeclaration, RecordingDepthJudge};
 
 mod capabilities;
 pub use capabilities::ProtocolCapabilities;

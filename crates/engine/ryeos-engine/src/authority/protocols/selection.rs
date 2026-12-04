@@ -128,6 +128,7 @@ pub fn select_subprocess_protocol<'a>(
     if !protocol.selects_from_set(composed) {
         let protocol_ref = protocol.resolve(composed).map_err(anyhow::Error::msg)?;
         let protocol = registry.require(&protocol_ref)?;
+        admit_item_recording_depth(protocol, composed)?;
         return Ok(Some(SelectedProtocol {
             protocol,
             holding: protocol.descriptor.holding.as_ref(),
@@ -135,12 +136,26 @@ pub fn select_subprocess_protocol<'a>(
     }
     let candidates = protocol.candidates(composed).map_err(anyhow::Error::msg)?;
     let reported = isolation.reported_guarantees();
-    select_protocol(
+    let selected = select_protocol(
         &candidates,
         registry,
         NodeGuarantees::new(&reported, isolation.capability_floor()),
-    )
-    .map(Some)
+    )?;
+    admit_item_recording_depth(selected.protocol, composed)?;
+    Ok(Some(selected))
+}
+
+/// The depth the selected protocol requires must be one the item itself (a
+/// worker, for a worker execution) declares for that protocol in its own
+/// `recording_depths`; opaque needs no declaration.
+fn admit_item_recording_depth(
+    protocol: &VerifiedProtocol,
+    composed: &serde_json::Value,
+) -> anyhow::Result<()> {
+    let declarations = super::composed_recording_depths(composed)
+        .map_err(|error| anyhow::anyhow!("malformed recording_depths: {error}"))?;
+    super::admit_recording_depth(&protocol.canonical_ref, &protocol.descriptor, &declarations)?;
+    Ok(())
 }
 
 /// Whether `node` still holds what a retained protocol's holding requires.

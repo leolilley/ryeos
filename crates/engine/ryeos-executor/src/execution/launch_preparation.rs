@@ -681,6 +681,57 @@ pub async fn prepare_runtime_launch_cached(
     request: PrepareRuntimeLaunchRequest<'_>,
     authority: PreparedLaunchSkeletonAuthority<'_>,
 ) -> Result<PreparedRuntimeLaunch, DispatchError> {
+    let runtime = request.runtime;
+    let protocol = authority.protocol;
+    let prepared = prepare_runtime_launch_cached_inner(request, authority).await?;
+    admit_prepared_worker_depth(
+        &runtime.yaml,
+        &protocol.canonical_ref,
+        &protocol.descriptor,
+        &prepared,
+    )?;
+    Ok(prepared)
+}
+
+/// For a runtime that delegates its recording depth to the worker it launches,
+/// admit the depth against the resolved worker's own signed declarations.
+/// Runs on every fresh launch and again on recovery from the retained
+/// prepared launch; a runtime that judges its own depth is admitted earlier
+/// and is untouched here.
+pub(crate) fn admit_prepared_worker_depth(
+    runtime: &ryeos_engine::runtime_registry::RuntimeYaml,
+    protocol_ref: &str,
+    descriptor: &ryeos_engine::protocols::ProtocolDescriptor,
+    prepared: &PreparedRuntimeLaunch,
+) -> Result<(), DispatchError> {
+    if runtime.recording_depth_judged_by.is_none() {
+        return Ok(());
+    }
+    let mut workers = prepared
+        .execution_dependencies
+        .values()
+        .filter(|dependency| dependency.canonical_ref.starts_with("worker:"));
+    let worker = workers.next();
+    if workers.next().is_some() {
+        return Err(DispatchError::RecordingDepthUnavailable {
+            reason: "the launch resolved more than one worker".to_owned(),
+        });
+    }
+    ryeos_engine::protocols::admit_runtime_recording_depth(
+        protocol_ref,
+        descriptor,
+        runtime,
+        worker.map(|dependency| &dependency.resolution.composed.composed),
+    )
+    .map_err(|error| DispatchError::RecordingDepthUnavailable {
+        reason: error.to_string(),
+    })
+}
+
+async fn prepare_runtime_launch_cached_inner(
+    request: PrepareRuntimeLaunchRequest<'_>,
+    authority: PreparedLaunchSkeletonAuthority<'_>,
+) -> Result<PreparedRuntimeLaunch, DispatchError> {
     let mut owned_request = OwnedPrepareRuntimeLaunchRequest::capture(&request);
     validate_prepared_skeleton_authority_pair(&authority)?;
     let mut authority_retries = 0_usize;

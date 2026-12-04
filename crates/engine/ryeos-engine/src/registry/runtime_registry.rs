@@ -116,6 +116,10 @@ pub struct RuntimeYaml {
     /// launch's protocol; none listed means opaque only.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub recording_depths: Vec<crate::protocol_vocabulary::RecordingDepthDeclaration>,
+    /// Names whose declaration judges the depth this runtime's protocol
+    /// requires, when it is not the runtime's own (see `RecordingDepthJudge`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recording_depth_judged_by: Option<crate::protocol_vocabulary::RecordingDepthJudge>,
     /// Replay-aware resume policy for this runtime. Presence ⇒ this runtime
     /// owns its own checkpoint/resume: the daemon allocates a per-thread
     /// checkpoint dir and injects `RYEOS_CHECKPOINT_DIR` for runtime-registry
@@ -1782,11 +1786,62 @@ mod tests {
         assert!(checked > 0, "no bundled runtime descriptors were checked");
     }
 
+    /// A runtime that delegates its depth to the launched worker is admitted
+    /// only against the resolved worker's own declarations: a structured worker
+    /// passes, an opaque-only worker, a malformed declaration and a missing
+    /// worker refuse typed; the runtime's own declarations never count.
+    #[test]
+    fn a_delegating_runtime_is_judged_by_the_launched_workers_declaration() {
+        use crate::protocol_vocabulary::{RecordingDepth, RecordingDepthJudge};
+        let reference = "protocol:ryeos/core/runtime";
+        let descriptor: crate::protocols::ProtocolDescriptor = serde_yaml::from_str(
+            "kind: protocol\nname: runtime\ncategory: ryeos/core\nabi_version: v1\nstdin:\n  shape: opaque\nstdout:\n  shape: opaque_bytes\n  mode: terminal\nenv_injections:\n  - { name: TEST_VAR, source: thread_id }\ncapabilities:\n  allows_pushed_head: false\n  allows_target_site: false\n  allows_detached: true\nlifecycle:\n  mode: detached_ok\ncallback_channel: none\nrecording_depth: structured\n",
+        )
+        .unwrap();
+        let mut runtime = minimal_yaml();
+        runtime.recording_depth_judged_by = Some(RecordingDepthJudge::LaunchedWorker);
+        runtime.recording_depths = vec![crate::protocol_vocabulary::RecordingDepthDeclaration {
+            protocol: reference.to_owned(),
+            depth: RecordingDepth::Structured,
+        }];
+        let admit = |worker: Option<&serde_json::Value>| {
+            crate::protocols::admit_runtime_recording_depth(
+                reference,
+                &descriptor,
+                &runtime,
+                worker,
+            )
+        };
+        let structured = serde_json::json!({
+            "recording_depths": [{"protocol": reference, "depth": "structured"}]
+        });
+        admit(Some(&structured)).unwrap();
+        for refused in [
+            admit(None),
+            admit(Some(&serde_json::json!({}))),
+            admit(Some(&serde_json::json!({
+                "recording_depths": [{"protocol": reference, "depth": "signalled"}]
+            }))),
+            admit(Some(
+                &serde_json::json!({"recording_depths": [{"protocol": "p", "depth": "deep"}]}),
+            )),
+        ] {
+            assert_eq!(
+                refused.unwrap_err().code(),
+                Some("recording_depth_unavailable")
+            );
+        }
+        runtime.recording_depth_judged_by = None;
+        crate::protocols::admit_runtime_recording_depth(reference, &descriptor, &runtime, None)
+            .unwrap();
+    }
+
     fn minimal_yaml() -> RuntimeYaml {
         RuntimeYaml {
             kind: "runtime".to_owned(),
             serves: "test_kind".to_owned(),
             recording_depths: Vec::new(),
+            recording_depth_judged_by: None,
             replay_continuation: false,
             default: None,
             binary_ref: "bin/x86_64-unknown-linux-gnu/test-runtime".to_owned(),

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-04T02:09:38Z:f96f8805c0cbc76fda25eceae015df6e964dcffd2b1ec7bab4425354520190a5:LaCKW0O/OwjDkicxO4QyrVLhO6ETKgWg/vKeI8zkg0Fwobz9q5Wl2fR184AlMsinEBZlcWgPcU2yEixoGNATCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T02:15:21Z:a06ffb8625a8962333bfd69b7f94ef34384b3a8f4456c4cd9fa5665125e757ba:jwElR2MXPDisHgTd+5sLTWhzjzb3eJN8YGnwwQS7QVTiWp1SMZIpux2BoezaoDTxHenmRiRVjwQcSxdGK0jDDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "engine/kinds/runtime"
 inventory_policy:
   admission:
@@ -93,6 +93,7 @@ composed_value_contract:
       elements: { type: single, prim: string }
     description: { type: single, prim: string }
     recording_depths: { type: single, prim: sequence }
+    recording_depth_judged_by: { type: single, prim: string }
 metadata:
   rules:
     version:

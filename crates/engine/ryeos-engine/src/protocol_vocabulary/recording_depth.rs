@@ -109,3 +109,14 @@ mod tests {
         assert_eq!(sorted, RecordingDepth::ALL);
     }
 }
+
+/// Whose declaration judges the depth a runtime's protocol requires. A runtime
+/// that launches another item as its worker names the worker here, as data in
+/// its own signed descriptor; the runtime-level admission then requires the
+/// resolved worker's own `recording_depths` to declare the depth, and refuses
+/// when there is no resolved worker or it does not.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum RecordingDepthJudge {
+    LaunchedWorker,
+}

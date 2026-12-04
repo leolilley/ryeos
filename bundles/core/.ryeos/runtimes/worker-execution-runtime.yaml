@@ -1,11 +1,10 @@
-# ryeos:signed:2026-12-04T02:09:38Z:f1cc5d3a3afaf028733ac6560ca4c4d079077c602399d87e58ebe33186533d5f:ZqiFu7HBX2ptHY7w/Ugli18WyZEEWpUnZRZnBgPvZT+0jJrGqPBJH3iZCnb7hXJv62+W8V9BbB9WQdTixBPtDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T02:15:21Z:67f9cfd51b3677bc5196ce7b259e61a3f64bb5ee0ca3b3b076726e3324a965e1:VJVRMnH6DLUQXtVSItUxW/8NZgrdO3fXOMmQRUWX3E625VFl5YPnLpgCrRCbNIxDCXDflJ9IkaJmEMOPlVq5Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: runtime
 serves: worker_execution
 default: true
 binary_ref: bin/x86_64-unknown-linux-gnu/ryeos-worker-execution-runtime
 abi_version: "v3"
-recording_depths:
-  - { protocol: "protocol:ryeos/core/runtime", depth: structured }
+recording_depth_judged_by: launched_worker
 native_resume: true
 required_caps:
   - ryeos.runtime.dedicated_session.start
