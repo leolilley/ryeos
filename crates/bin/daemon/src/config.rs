@@ -250,6 +250,14 @@ pub enum DaemonCommand {
 /// Decode the declared publisher handed to `host-provision`. Only the exact
 /// compact canonical JSON of a complete declaration is accepted, so the
 /// administrator boundary sees one spelling of each declaration.
+/// The administrator's node resources: the envelope, the daemon's reserve
+/// and its OOM score. Refusals carry their typed code.
+pub fn parse_node_resources(json: &str) -> anyhow::Result<lillux::NodeHostResources> {
+    lillux::NodeHostResources::from_json(json)
+        .map_err(anyhow::Error::msg)
+        .map_err(|error| error.context("parse explicit host node resources"))
+}
+
 pub fn parse_bundle_publisher_declaration(
     json: Option<&str>,
 ) -> anyhow::Result<Option<ryeos_node::supervision::BundlePublisherDeclaration>> {
@@ -463,9 +471,33 @@ mod bundle_publisher_launch_tests {
     }
 
     #[test]
+    fn host_provision_parses_node_resources_and_refuses_them_typed() {
+        let good = r#"{"maximum_memory_bytes":268435456,"maximum_processes":64,"controller_reserve_bytes":67108864,"controller_oom_score_adj":-500}"#;
+        assert_eq!(
+            parse_node_resources(good).unwrap().controller_oom_score_adj,
+            -500
+        );
+        let unkillable = good.replace("-500", "-1000");
+        assert!(
+            format!("{:#}", parse_node_resources(&unkillable).unwrap_err())
+                .contains("node_resources_oom_score_outside_range")
+        );
+        let whole_envelope = good.replace("67108864", "268435456");
+        assert!(
+            format!("{:#}", parse_node_resources(&whole_envelope).unwrap_err())
+                .contains("node_resources_reserve_outside_envelope")
+        );
+        let old_shape = r#"{"maximum_memory_bytes":268435456,"maximum_processes":64}"#;
+        assert!(
+            format!("{:#}", parse_node_resources(old_shape).unwrap_err())
+                .contains("node_resources_malformed")
+        );
+    }
+
+    #[test]
     fn host_provision_takes_the_declared_publisher_as_its_last_argument() {
         let account = r#"{"implementation":"unix","uid":1000,"gid":1000}"#;
-        let resources = r#"{"maximum_memory_bytes":268435456,"maximum_processes":64}"#;
+        let resources = r#"{"maximum_memory_bytes":268435456,"maximum_processes":64,"controller_reserve_bytes":67108864,"controller_oom_score_adj":-500}"#;
         let json = declaration_json();
         let cli = Cli::try_parse_from([
             "ryeosd",
