@@ -1,5 +1,5 @@
 use base64::Engine as _;
-use ed25519_dalek::{Signer, SigningKey, Verifier, VerifyingKey};
+use ed25519_dalek::{Signer, SigningKey, VerifyingKey};
 use sha2::{Digest, Sha256};
 
 /// Canonical prefix for the Ed25519 signature envelope.
@@ -415,11 +415,25 @@ pub fn verified_leading_body<'a>(
     Ok(body)
 }
 
+/// [`check_signature`] as a yes or no.
 pub fn verify_signature(
     content_hash: &str,
     signature_b64: &str,
     verifying_key: &VerifyingKey,
 ) -> bool {
+    check_signature(content_hash, signature_b64, verifying_key).is_ok()
+}
+
+/// Check a base64 Ed25519 signature over `content_hash` through Lillux's one
+/// strict path ([`crate::crypto::PublicKey::verify`]). The refusal keeps its
+/// code: `ed25519_signature_not_strict` for a signature only the non-strict
+/// rules accept, `signature_invalid`, or `signature_malformed`.
+pub fn check_signature(
+    content_hash: &str,
+    signature_b64: &str,
+    verifying_key: &VerifyingKey,
+) -> Result<(), crate::crypto::key::VerifyError> {
+    use crate::crypto::key::{KeyAlgorithm, KeySignature, PublicKey, VerifyError};
     // Ed25519 signatures decode to exactly 64 bytes. Base64 decode_slice may
     // conservatively require 66 slots for an 88-character padded encoding;
     // retain that fixed scratch on the stack rather than allocating a Vec.
@@ -434,12 +448,19 @@ pub fn verify_signature(
         .or_else(|_| {
             base64::engine::general_purpose::URL_SAFE.decode_slice(signature_b64, &mut bytes)
         });
+    let malformed = |found: usize| VerifyError::Malformed {
+        algorithm: KeyAlgorithm::Ed25519,
+        expected: 64,
+        found,
+    };
     match decoded {
-        Ok(64) => match ed25519_dalek::Signature::from_slice(&bytes[..64]) {
-            Ok(sig) => verifying_key.verify(content_hash.as_bytes(), &sig).is_ok(),
-            Err(_) => false,
-        },
-        _ => false,
+        Ok(64) => {
+            let key = PublicKey::from_ed25519(*verifying_key).map_err(|_| VerifyError::Invalid)?;
+            let signature = KeySignature::from_bytes(&bytes[..64]).map_err(|_| malformed(64))?;
+            key.verify(content_hash.as_bytes(), &signature)
+        }
+        Ok(found) => Err(malformed(found)),
+        Err(_) => Err(malformed(0)),
     }
 }
 
