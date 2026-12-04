@@ -8,6 +8,7 @@ pub mod descriptor_budget;
 pub mod environment;
 pub mod exec;
 pub mod guest_account;
+pub mod host_floor;
 pub mod host_service;
 pub mod identity;
 pub mod inherited_pipes;
