@@ -396,9 +396,11 @@ fn build_top_level_help(
                     .collect::<Vec<_>>(),
             ),
             Err(err) => {
-                warning = Some(crate::tty::Diagnostic::warning(format!(
-                    "installed node config failed verification: {err:#}"
-                )));
+                warning = Some(crate::tty::Diagnostic::warning(
+                    format!("installed node config failed verification: {err:#}"),
+                    "help lists the installed commands instead; run `ryeos node doctor` to see \
+                     what failed",
+                ));
                 None
             }
         }

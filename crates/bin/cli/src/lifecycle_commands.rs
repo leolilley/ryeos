@@ -7075,9 +7075,11 @@ fn apply_offline_operations_before_start(app_root: Option<PathBuf>, console: &cr
             }
         }
         Err(error) => {
-            let _ = console.warning(&crate::tty::Diagnostic::warning(format!(
-                "offline-operations: not applied: {error:#}"
-            )));
+            let _ = console.warning(&crate::tty::Diagnostic::warning(
+                format!("offline-operations: not applied: {error:#}"),
+                "the start goes ahead and the operations stay queued for the next one; run \
+                 `ryeos node doctor` if this repeats",
+            ));
         }
     }
 }
@@ -7147,13 +7149,13 @@ fn warn_if_last_capacity_incarnation(
     if capacity.incarnations_remaining != 0 {
         return Ok(());
     }
-    let mut diagnostic = crate::tty::Diagnostic::warning(format!(
-        "this start used the last native capacity incarnation of epoch {}",
-        capacity.epoch
-    ));
-    diagnostic.hint = Some(crate::tty::Hint::new(
+    let diagnostic = crate::tty::Diagnostic::warning(
+        format!(
+            "this start used the last native capacity incarnation of epoch {}",
+            capacity.epoch
+        ),
         "the next start is refused with native_capacity_exhausted; run `ryeos node capacity reissue --reason \"...\"` first",
-    ));
+    );
     console.warning(&diagnostic)?;
     Ok(())
 }
@@ -7190,6 +7192,7 @@ fn warn_if_stale_daemon(console: &crate::tty::Console, status: &LifecycleStatus)
     }
     let mut diagnostic = crate::tty::Diagnostic::warning(
         "the running daemon does not match the installed daemon binary",
+        "run `ryeos stop && ryeos start`",
     );
     diagnostic.context = vec![
         format!(
@@ -7203,7 +7206,6 @@ fn warn_if_stale_daemon(console: &crate::tty::Console, status: &LifecycleStatus)
         "newly installed changes do not take effect while the old daemon holds the state lock"
             .to_string(),
     ];
-    diagnostic.hint = Some(crate::tty::Hint::new("run `ryeos stop && ryeos start`"));
     console.warning(&diagnostic)?;
     Ok(())
 }

@@ -47,6 +47,13 @@ fi
 
 # An existing bundle tree is refused without --replace and replaced with it.
 must_fail "$installer" --version "$version" --prefix "$tmp/prefix" --base-url "file://$tmp/release"
+# The refusal is one line: the headline, the cause, then the fix.
+if "$installer" --version "$version" --prefix "$tmp/prefix" --base-url "file://$tmp/release" 2> "$tmp/refusal.log"; then
+    echo "expected a refusal for an existing bundle tree" >&2
+    exit 1
+fi
+[[ "$(wc -l < "$tmp/refusal.log")" -eq 1 ]]
+grep -Fxq "ERROR INSTALL REFUSED: $tmp/prefix/share/ryeos exists - pass --replace to replace it, or choose another --prefix" "$tmp/refusal.log"
 "$installer" --version "$version" --prefix "$tmp/prefix" --base-url "file://$tmp/release" --replace >/dev/null
 
 # A checksum mismatch installs nothing.
@@ -59,5 +66,8 @@ must_fail "$installer" --version "$version" --prefix "$tmp/prefix-bad" --base-ur
 must_fail "$installer" --version 9.9.9 --prefix "$tmp/prefix-missing" --base-url "file://$tmp/release"
 [[ ! -e "$tmp/prefix-missing" ]]
 must_fail "$installer" --version 'v1.2' --prefix "$tmp/prefix-missing" --base-url "file://$tmp/release"
+# A tampered archive's refusal names the fix too.
+"$installer" --version "$version" --prefix "$tmp/prefix-bad" --base-url "file://$tmp/bad" 2> "$tmp/refusal.log" || true
+grep -Eq '^ERROR CHECKSUM FAILED: .+ - nothing was installed; ' "$tmp/refusal.log"
 
 echo "ryeos-install cases passed"

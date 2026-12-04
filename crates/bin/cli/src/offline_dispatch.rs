@@ -1158,6 +1158,7 @@ async fn prefer_live_daemon_for_dual_mode(app_root: &Path) -> Result<bool, CliEr
                 "dual-mode command refused because node lifecycle ownership is stale: {}",
                 diagnostics.message
             ),
+            fix: "run `ryeos start` to take ownership again, then retry".into(),
         }),
         ryeos_node::LifecycleStatus::Failed { startup, .. } => Err(CliError::NodeState {
             state: crate::error::NodeUnready::NotRunning,
@@ -1169,6 +1170,7 @@ async fn prefer_live_daemon_for_dual_mode(app_root: &Path) -> Result<bool, CliEr
                     .as_deref()
                     .unwrap_or("unknown startup failure")
             ),
+            fix: "run `ryeos node doctor` for the cause, then `ryeos start`".into(),
         }),
     }
 }
