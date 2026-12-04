@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T23:40:10Z:6289884a1fe8c2f28e89a88b7d8f95bd654fcaf52b15af8ba83ba92dd9cde003:YmstFRVGEqIh3tXpsObi/2yxLI9SSUxE8FaTgEh67Nu79JF2e+Yk7GTwgOWhNpMB8M00dwwsCm87/Nv/d8M2Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T22:16:49Z:a17e28e78f1043c09ee63246ce70fdafee90e8cea0e6bf508c2bf7a65480f442:W0eIzl5y6VSaTHl3RrZbo63Tlh8MGjoBqqVp85YpVD88/5PPWL7pTmVHu+31XEqeYXOIY82F7cN2WitqeuwEAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: authority-calibrate
 version: "1.1.0"
@@ -11,17 +11,17 @@ state_access: read_write
 record_thread: true
 availability: daemon_only
 required_caps:
-  - ryeos.execute.config.bundle-release/core-seed-build-products
-  - ryeos.execute.config.bundle-release/core-seed-capture-products
+  - ryeos.execute.config.release-execution/core-seed-build-products
+  - ryeos.execute.config.release-execution/core-seed-capture-products
   - ryeos.execute.config.bundle-release/execution-environment-products
   - ryeos.execute.config.bundle-release/execution-tool-products
-  - ryeos.execute.config.bundle-release/native-build-products
+  - ryeos.execute.config.release-execution/native-build-products
   - ryeos.execute.config.bundle-release/native-qualification
-  - ryeos.execute.config.bundle-release/portable-build-products
+  - ryeos.execute.config.release-execution/portable-build-products
   - ryeos.execute.config.bundle-release/portable-qualification
-  - ryeos.execute.config.bundle-release/portable-signed-capture-products
-  - ryeos.execute.config.bundle-release/signed-capture-products
-  - ryeos.execute.config.bundle-release/substrate-build-products
+  - ryeos.execute.config.release-execution/portable-signed-capture-products
+  - ryeos.execute.config.release-execution/signed-capture-products
+  - ryeos.execute.config.release-execution/substrate-build-products
   - ryeos.execute.service.bundle-release/authority-calibrate
   - ryeos.execute.service.external-content/launch-product-qualification
   - ryeos.execute.tool.ryeos/bundle-release/core-seed-build

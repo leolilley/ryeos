@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T23:40:10Z:10c0b316613bf6fa908bdbf81f92784a32750c0a8d772c5314ee3acc5fc42a31:g6tmcbPa0aLiP+wKLJBujDYivF7Ppaz2xsnZxu6ZZlmycfhIqNdmC+w8u0RnXFkrrBpUmDHzQzGmulBSbWOYAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T22:16:49Z:bc53c2e7fae8bb10b7f799008a40704c46750707840a2673e335d02d735217f9:znpIit43rs29b1+DlJtHtxEBFwU4TBqsyH1IqpVAEVqTVKkZ8cAo+TEA+CYvFuNjZ3OEHDdosZZsElKb5CMxCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: core-seed-capture
 version: "1.0.0"
@@ -11,7 +11,7 @@ state_access: read_write
 record_thread: true
 availability: daemon_only
 required_caps:
-  - ryeos.execute.config.bundle-release/core-seed-capture-products
+  - ryeos.execute.config.release-execution/core-seed-capture-products
   - ryeos.execute.config.bundle-release/execution-environment-products
   - ryeos.execute.config.bundle-release/execution-tool-products
   - ryeos.execute.service.bundle-release/core-seed-capture

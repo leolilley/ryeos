@@ -1,4 +1,4 @@
-# ryeos:signed:2026-10-16T10:45:18Z:f69bf1ede36158219dee1c13972ab84d437e93d298ac8b3e2b67f9463edd8bfd:R6m1vh8HvvK68LucL1WpGfBM2H9nj1kr1UDB3x0PQYGaCaf0Vpp9GfHvGNtzvx8sWtrhRDHCdiAfJQ21UQCpCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T22:16:49Z:9de8a7c8d9f2124139a99dca05373ef01f9ab369977226b5bc42e6b922cbb81e:ZMVAQuEhnb76Z0cowlOzSSu2xAORSeTszoR4/FcpJY1YcA5GVFZk8EiXOEE0BAwhMRAFivHzzSxlxyfhjuNMBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 version: "1.1.0"
 category: ryeos/bundle-release
 description: Build, qualify, authorize, compose, and publish one exact native bundle generation.
@@ -8,12 +8,12 @@ requires:
     declared:
       - ryeos.execute.config.bundle-release/execution-environment-products
       - ryeos.execute.config.bundle-release/execution-tool-products
-      - ryeos.execute.config.bundle-release/native-build-products
+      - ryeos.execute.config.release-execution/native-build-products
       - ryeos.execute.config.bundle-release/native-qualification
-      - ryeos.execute.config.bundle-release/portable-build-products
+      - ryeos.execute.config.release-execution/portable-build-products
       - ryeos.execute.config.bundle-release/portable-qualification
-      - ryeos.execute.config.bundle-release/portable-signed-capture-products
-      - ryeos.execute.config.bundle-release/signed-capture-products
+      - ryeos.execute.config.release-execution/portable-signed-capture-products
+      - ryeos.execute.config.release-execution/signed-capture-products
       - ryeos.execute.service.bundle-release/catalog-remote-publish
       - ryeos.execute.service.bundle-release/catalog-request-publication
       - ryeos.execute.service.bundle-release/generation-build

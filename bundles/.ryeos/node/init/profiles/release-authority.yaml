@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-03T08:22:12Z:0fac0aa7b64f793ae8a84779ec6089f46a890db9e52fd330ab4c4f6b33c7a351:xx7UdK9busGM4SWi/6QNaT+nRRLsLSIqqoBfqYUQetgB06ylxR0p6ERefAAAXmmiBmKxjANVu7MuJtCpZXbTDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T22:16:49Z:4f90f9b875dda6b5c28fb281e0087cbacb0e408f2582ec1afb0e1acdbf1fb4a1:PysdxapUg5QPCKFPCyYC0Tx9Dp/W0IKRLlFyJ+IuavXRxuoM/JX6Zn3w8t4APqE4jGdLNBNbHSJEBBxqf0bEAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - bundle-release
@@ -125,17 +125,17 @@ policies:
       - ryeos.register.command.root.system
     bundle_source_caps:
       bundle-release:
-        - ryeos.execute.config.bundle-release/core-seed-build-products
-        - ryeos.execute.config.bundle-release/core-seed-capture-products
+        - ryeos.execute.config.release-execution/core-seed-build-products
+        - ryeos.execute.config.release-execution/core-seed-capture-products
         - ryeos.execute.config.bundle-release/execution-environment-products
         - ryeos.execute.config.bundle-release/execution-tool-products
-        - ryeos.execute.config.bundle-release/native-build-products
+        - ryeos.execute.config.release-execution/native-build-products
         - ryeos.execute.config.bundle-release/native-qualification
-        - ryeos.execute.config.bundle-release/portable-build-products
+        - ryeos.execute.config.release-execution/portable-build-products
         - ryeos.execute.config.bundle-release/portable-qualification
-        - ryeos.execute.config.bundle-release/portable-signed-capture-products
-        - ryeos.execute.config.bundle-release/signed-capture-products
-        - ryeos.execute.config.bundle-release/substrate-build-products
+        - ryeos.execute.config.release-execution/portable-signed-capture-products
+        - ryeos.execute.config.release-execution/signed-capture-products
+        - ryeos.execute.config.release-execution/substrate-build-products
         - ryeos.execute.service.bundle-release/authority-calibrate
         - ryeos.execute.service.bundle-release/authority-measure
         - ryeos.execute.service.bundle-release/bootstrap

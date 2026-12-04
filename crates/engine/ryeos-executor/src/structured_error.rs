@@ -352,11 +352,11 @@ mod tests {
             project_path: ".ryeos/tools/ryeos/core/runtimes/python/function.yaml".to_string(),
         };
         assert_eq!(error.http_status(), axum::http::StatusCode::CONFLICT);
-        assert_eq!(error.code(), "reserved_namespace_shadow");
+        assert_eq!(error.code(), "project_item_shadows_installed_bundle");
         assert!(!error.retryable());
 
         let v = dispatch_error_value(&error);
-        assert_eq!(v["code"], "reserved_namespace_shadow");
+        assert_eq!(v["code"], "project_item_shadows_installed_bundle");
         assert_eq!(v["item_ref"], "tool:ryeos/core/runtimes/python/function");
         assert_eq!(v["details"]["namespace"], "ryeos/core");
         assert_eq!(v["details"]["owning_bundle"], "core");

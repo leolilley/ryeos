@@ -468,7 +468,7 @@ class BundleReleaseExecutionClosureTests(unittest.TestCase):
                 self.assertNotIn("static-link-inputs", slots)
 
     def test_portable_lane_never_aliases_native_release_relationships(self):
-        build = load_yaml(ASSET / "config/bundle-release/portable-build-products.yaml")
+        build = load_yaml(ASSET / "config/release-execution/portable-build-products.yaml")
         build_relationship = build["product_relationships"]["relationships"][0]
         self.assertEqual(build["build_products"]["products"][0]["name"], "portable_bundle")
         self.assertEqual(build_relationship["name"], "portable_bundle_to_signed_capture")
@@ -480,7 +480,7 @@ class BundleReleaseExecutionClosureTests(unittest.TestCase):
         capture = load_yaml(GRAPHS / "portable-signed-capture.yaml")
         self.assertEqual(
             capture["product_recipe"],
-            "config:bundle-release/portable-signed-capture-products",
+            "config:release-execution/portable-signed-capture-products",
         )
         capture_slots = slots_by_mount(capture)
         self.assertEqual(
@@ -489,7 +489,7 @@ class BundleReleaseExecutionClosureTests(unittest.TestCase):
         )
 
         capture_recipe = load_yaml(
-            ASSET / "config/bundle-release/portable-signed-capture-products.yaml"
+            ASSET / "config/release-execution/portable-signed-capture-products.yaml"
         )
         self.assertEqual(capture_recipe["recipe_purpose"], "bundle_release_v1")
         self.assertEqual(
@@ -556,11 +556,11 @@ class BundleReleaseExecutionClosureTests(unittest.TestCase):
         )
         self.assertEqual(
             qualifier_slots["native-bundle"]["relationship_ref"],
-            "config:bundle-release/portable-signed-capture-products",
+            "config:release-execution/portable-signed-capture-products",
         )
 
         portable = load_yaml(GRAPHS / "portable-build.yaml")
-        self.assertEqual(portable["product_recipe"], "config:bundle-release/portable-build-products")
+        self.assertEqual(portable["product_recipe"], "config:release-execution/portable-build-products")
         self.assertEqual(set(slots_by_mount(portable)), {"python-gnu"})
         for tool_name in ("native-qualify", "portable-qualify", "core-seed-qualify", "substrate-qualify"):
             with self.subTest(tool=tool_name):

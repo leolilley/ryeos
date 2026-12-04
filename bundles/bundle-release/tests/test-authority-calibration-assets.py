@@ -28,11 +28,11 @@ class AuthorityCalibrationAssets(unittest.TestCase):
         self.assertIn("execution_environment: object", service)
         for capability in (
             "ryeos.execute.config.bundle-release/execution-environment-products",
-            "ryeos.execute.config.bundle-release/native-build-products",
+            "ryeos.execute.config.release-execution/native-build-products",
             "ryeos.execute.config.bundle-release/native-qualification",
-            "ryeos.execute.config.bundle-release/portable-build-products",
+            "ryeos.execute.config.release-execution/portable-build-products",
             "ryeos.execute.config.bundle-release/portable-qualification",
-            "ryeos.execute.config.bundle-release/portable-signed-capture-products",
+            "ryeos.execute.config.release-execution/portable-signed-capture-products",
             "ryeos.execute.tool.ryeos/bundle-release/portable-qualify",
         ):
             self.assertIn(capability, profile)
