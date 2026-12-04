@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-02T01:38:58Z:7cce11b6cd9ee8f73b3fb367b9cc295eabe979f47fee33503d38e54e0097fdb8:HyJbH36nLk+JofZe9oejZW7iVb/gCnpBkk4dXn+HeEYBw8w9jVochXdGBpDS0glvJiyZJ4ZlqI8ZLWwo4l2+Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T06:12:33Z:feb809dad7c2aac860b195283574969703f635a967e002293fa4bdff611c76a0:OpVfSasiHZS+SXkslqzV4t+owsZusGywUEwl5gDp31xBL8YKnAiiyIEtxIW6TgPNMKJA4fSp7qYcjgI6sGDmDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -12,7 +12,13 @@
 #                        the node's app root is DIR/<track>/app
 #     --node-table PATH  the node table (required): an absolute path to a file you own
 #                        that group and others cannot write
-#     --memory-bytes N   enclosing memory ceiling for `host setup` (default 1073741824)
+#     --memory-bytes N   enclosing memory ceiling for `host setup` (default
+#                        1073741824). This helper refuses more than 1 GiB: the
+#                        machine is shared. The standing release node needs 4 GiB
+#                        for cargo_vendor (it peaked at 3.12 GiB with the daemon in
+#                        the same cgroup; 1 GiB OOM-killed the daemon) and gets it
+#                        from `ryeos node host setup --node-memory-bytes 4294967296`
+#                        in its own install recipe, not from this helper.
 #     --processes M      task ceiling for `host setup` (default 512)
 #     --scopes yes|no    whether the host class requires process scopes, so one root
 #                        `host setup` runs (required; the node table says which)
