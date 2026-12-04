@@ -34,12 +34,6 @@ fn digest(label: &str) -> String {
     lillux::sha256_hex(label.as_bytes())
 }
 
-fn object_hash(value: &Value) -> Result<String> {
-    Ok(lillux::sha256_hex(
-        lillux::canonical_json(value)?.as_bytes(),
-    ))
-}
-
 fn qualification_source(
     policy_ref: &str,
     verifier_ref: &str,
