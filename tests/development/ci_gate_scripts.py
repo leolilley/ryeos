@@ -1351,6 +1351,9 @@ class UnsignedItems(unittest.TestCase):
         ITEM_ROOT + "/tools/ryeos/development/runner-host/lib/handoff-matrix-case-seconds.yaml":
             "data under the tool kind's excluded lib/; its only reader, handoff-matrix-shards.py beside it, "
             "reads its case lines without a YAML library and verifies no signature",
+        ITEM_ROOT + "/tools/ryeos/development/runner-host/lib/handoff-test-seconds.yaml":
+            "data under the tool kind's excluded lib/; its only reader, handoff-matrix-shards.py beside it, "
+            "reads its test lines without a YAML library and verifies no signature",
     }
 
     # path -> owner (and the row that decides it).
