@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-04T08:54:54Z:c4a733b4f092e1005df35db27c51489062b38d475218f273c714af85940468ca:RH+CVflKPojIRuxr7hnFy8SHesWCWBPyXqViumEE0XBGh7OWeTUCFxUsEebeDRaro3TNL5ldYeYXzbLSRHmDDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T10:32:40Z:431c3f7c3fe62adaabefde47f57115ccb78fe0fb3c99b5efdb01ee0877ee4640:L8N02YLWLzkkRUgscnJtlBCCUjB4yoFQu+5mOMtRlABNG1Dt/xRcXTW0grIJ1d8h676UnF5eBBmMxw1W8xk2AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -263,12 +263,26 @@ class ReleaseCuts(unittest.TestCase):
         # The shipped notes may carry entries (the 0.6.0 clean-cut entry), so
         # they are checked against the stable minor crossing they are written
         # for, which a clean-cut entry is allowed to cover.
+        # Per-id entries for real cuts are expected beside it: in this small
+        # planted repository none of those cuts exist, so they are reported
+        # stale here (a report, never a refusal) and must not fail the test.
         shipped = (Path(__file__).resolve().parents[6] / "release-notes/pending.md").read_text()
         self.repo.write("release-notes/pending.md", shipped)
         self.repo.commit("shipped notes")
         result = self.repo.run("check", "0.6.0")
         self.assert_passes(result)
-        self.assertNotIn("stale entry", result.stdout)
+        self.assertIn("clean-cut: entry covers every cut below", result.stdout)
+        self.assertNotIn("REFUSE", result.stdout)
+
+    def test_a_per_id_entry_beside_the_clean_cut_never_fails_the_shipped_file(self):
+        shipped = (Path(__file__).resolve().parents[6] / "release-notes/pending.md").read_text()
+        planted = "version crates/elsewhere/src/lib.rs::REAL_CUT_SCHEMA 3->4"
+        self.repo.write("release-notes/pending.md", shipped.rstrip("\n") + "\n\n" +
+                        entry(planted).replace("## Cuts\n\n", ""))
+        self.repo.commit("shipped notes + a per-id entry for a cut this fixture lacks")
+        result = self.repo.run("check", "0.6.0")
+        self.assert_passes(result)
+        self.assertIn(f"stale entry (no such cut in this range): {planted}", result.stdout)
 
     def test_stale_entry_is_reported_not_refused(self):
         self.repo.write("release-notes/pending.md", entry("version crates/x.rs::GONE_SCHEMA 1->2"))
