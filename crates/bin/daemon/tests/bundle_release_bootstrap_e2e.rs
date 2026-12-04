@@ -88,10 +88,17 @@ fn request(h: &DaemonHarness) -> Value {
 /// rest of its state. A completed run survives the start's reconciliation,
 /// which closes any open run whose root thread has ended (a planted open run
 /// names no real thread, so a start would close it).
-async fn start_with_completed_genesis() -> (DaemonHarness, FastFixture) {
+async fn start_with_completed_genesis(
+    authorize_non_operator: bool,
+) -> (DaemonHarness, FastFixture) {
     DaemonHarness::start_fast_release_authority_with(
-        |state_path, _, fixture| {
+        move |state_path, _, fixture| {
             plant_release_catalog(state_path, fixture, NAMESPACE)?;
+            if authorize_non_operator {
+                // A local client that is not the operator, admitted with every
+                // scope, written before the start like the rest of the state.
+                write_authorized_key_with_scopes(state_path, &client_key(), &fixture.node, &["*"])?;
+            }
             let store = ReleaseRecordStore::for_app_root(state_path);
             let genesis = store.begin_catalog_run(
                 "bootstrap",
@@ -117,15 +124,6 @@ async fn start_with_completed_genesis() -> (DaemonHarness, FastFixture) {
 
 fn records(h: &DaemonHarness) -> ReleaseRecordStore {
     ReleaseRecordStore::for_app_root(&h.state_path)
-}
-
-/// A principal the node authorizes for every capability that is not the
-/// node's operator.
-fn authorize_non_operator(h: &DaemonHarness, fixture: &FastFixture) -> SigningKey {
-    let key = client_key();
-    write_authorized_key_with_scopes(&h.state_path, &key, &fixture.node, &["*"])
-        .expect("authorize a local client that is not the operator");
-    key
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -164,7 +162,7 @@ async fn the_operators_bootstrap_of_a_fresh_catalog_writes_a_launch_record() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_operators_bootstrap_of_a_catalog_with_a_completed_genesis_is_refused() {
-    let (h, _fixture) = start_with_completed_genesis().await;
+    let (h, _fixture) = start_with_completed_genesis(false).await;
     let operator = h.user_key.clone().expect("fast fixture operator key");
     let before = records(&h).load_all().expect("load").len();
     assert_eq!(before, 1);
@@ -181,15 +179,17 @@ async fn the_operators_bootstrap_of_a_catalog_with_a_completed_genesis_is_refuse
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_non_operator_bootstrap_of_an_existing_catalog_is_refused_as_non_operator() {
-    let (h, fixture) = start_with_completed_genesis().await;
-    let intruder = authorize_non_operator(&h, &fixture);
+    let (h, _fixture) = start_with_completed_genesis(true).await;
+    let intruder = client_key();
     let before = records(&h).load_all().expect("load").len();
 
     let (status, reply) = execute_as(&h, &intruder, SERVICE, request(&h)).await;
-    assert_ne!(status, 200, "{reply:#}");
-    assert_ne!(
-        status, 409,
-        "the genesis answer reached a non-operator: {reply:#}"
+    // The operator check's own refusal: a key that reached it was verified
+    // and admitted as a local client (an unknown key is refused before it).
+    assert_eq!(status, 403, "{reply:#}");
+    assert!(
+        reply.to_string().contains("\"local_operator_required\""),
+        "the refusal is not the operator check's: {reply:#}"
     );
     assert!(
         !reply.to_string().contains(GENESIS_EXISTS_CODE),
