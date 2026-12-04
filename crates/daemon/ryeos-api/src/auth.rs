@@ -573,14 +573,12 @@ pub fn verify_request_by_bound_key(
         nonce,
         &audience,
     );
-    let sig_bytes = base64::engine::general_purpose::STANDARD
-        .decode(signature)
-        .map_err(|_| BoundKeyRefusal::InvalidSignature)?;
-    let sig = Signature::from_slice(&sig_bytes).map_err(|_| BoundKeyRefusal::InvalidSignature)?;
-    auth_key
-        .public_key
-        .verify(content_hash.as_bytes(), &sig)
-        .map_err(|_| BoundKeyRefusal::InvalidSignature)?;
+    crate::signature_check::verify_ed25519_base64(
+        &auth_key.public_key,
+        content_hash.as_bytes(),
+        signature,
+    )
+    .map_err(|_| BoundKeyRefusal::InvalidSignature)?;
     auth_key
         .grant
         .ensure_unexpired(lillux::time::unix_secs_now())
