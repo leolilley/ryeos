@@ -257,3 +257,31 @@ fn a_key_that_is_not_an_operator_key_is_refused_with_the_typed_code() {
         );
     }
 }
+
+#[test]
+fn the_narrow_judge_names_a_key_with_or_without_its_fp_prefix() {
+    let (_tmp, _owner, mut state) = test_state::build_test_state();
+    let operator = key_id(&operator_signing_key(&state));
+    let signer = lillux::crypto::SigningKey::from_bytes(&[61u8; 32]);
+    let signer_key = key_id(&signer);
+    test_state::add_operator_role_signer(&mut state, &signer, SignerStatus::Active);
+    let judge = |key: &str| {
+        ryeos_app::operator_authority::is_operator_key(
+            &state.config.app_root,
+            &state.engine.trust_store,
+            key,
+        )
+    };
+    // Request authentication passes the bare fingerprint; other callers pass
+    // `fp:<hex>`. Both forms of the same key are judged alike.
+    for key in [&operator, &signer_key] {
+        let bare = key.strip_prefix("fp:").unwrap();
+        assert!(judge(key), "{key}");
+        assert!(judge(bare), "{bare}");
+    }
+    let stranger = format!("fp:{}", "b".repeat(64));
+    assert!(!judge(&stranger));
+    assert!(!judge(stranger.strip_prefix("fp:").unwrap()));
+    assert!(!judge(""));
+    assert!(!judge("fp:"));
+}

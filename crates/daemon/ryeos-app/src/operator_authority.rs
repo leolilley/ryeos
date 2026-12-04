@@ -134,14 +134,18 @@ pub fn is_operator_key(
     trust_store: &ryeos_engine::trust::TrustStore,
     key: &str,
 ) -> bool {
+    // Callers pass a key as `fp:<hex>` or as the bare fingerprint (request
+    // authentication strips the prefix); both name the same key.
+    let bare = key.strip_prefix("fp:").unwrap_or(key);
+    if bare.is_empty() {
+        return false;
+    }
+    let canonical = format!("fp:{bare}");
     if ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(app_root)
-        .is_ok_and(|operator| operator.is_key(key))
+        .is_ok_and(|operator| operator.is_key(&canonical))
     {
         return true;
     }
-    let Some(bare) = key.strip_prefix("fp:") else {
-        return false;
-    };
     trust_store.signer(bare).is_some_and(|record| {
         record.role == ryeos_engine::trust::SignerRole::Operator
             && record.status == ryeos_engine::trust::SignerStatus::Active
