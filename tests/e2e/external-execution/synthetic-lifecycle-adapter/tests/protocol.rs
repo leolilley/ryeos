@@ -7653,6 +7653,7 @@ fn exercise_activation_fault(fault: &str) {
     )
     .unwrap_err();
     package.discard().unwrap();
+    let activation_error = format!("{error:#}");
     assert!(
         error
             .to_string()
@@ -7781,16 +7782,53 @@ fn exercise_activation_fault(fault: &str) {
         assert!(!occurrence_path.join("terminal.json").exists());
         return;
     }
-    let marker: serde_json::Value = serde_json::from_slice(
-        &std::fs::read(
-            state
-                .path()
-                .join(&occurrence.occurrence_id)
-                .join("fault-activation-response-lost.json"),
-        )
-        .unwrap(),
-    )
-    .unwrap();
+    let occurrence_dir = state.path().join(&occurrence.occurrence_id);
+    // The adapter process has exited, so the marker is either there or the
+    // activation failed before the fault point. Name the state it stopped in.
+    let marker_bytes = std::fs::read(occurrence_dir.join("fault-activation-response-lost.json"))
+        .unwrap_or_else(|error| {
+            let mut entries: Vec<String> = std::fs::read_dir(&occurrence_dir)
+                .map(|dir| {
+                    dir.flatten()
+                        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                        .collect()
+                })
+                .unwrap_or_default();
+            entries.sort();
+            let phase = std::fs::read(occurrence_dir.join("activation.json"))
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+                .map(|document| document["phase"].to_string());
+            // The fixture adapter records its own failure text beside the
+            // state root on every non-zero exit (one file per process); the
+            // first is the displaced-input refusal, the rest are this call.
+            let mut failures: Vec<String> = std::fs::read_dir(state.path())
+                .map(|dir| {
+                    dir.flatten()
+                        .filter(|entry| {
+                            entry
+                                .file_name()
+                                .to_string_lossy()
+                                .starts_with("adapter-failure-")
+                        })
+                        .map(|entry| {
+                            format!(
+                                "{}: {}",
+                                entry.file_name().to_string_lossy(),
+                                std::fs::read_to_string(entry.path()).unwrap_or_default()
+                            )
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            failures.sort();
+            panic!(
+                "activation exited without the response-loss marker ({error}); \
+                 occurrence entries {entries:?}, activation phase {phase:?}, \
+                 harness error {activation_error}, adapter failure records {failures:#?}"
+            )
+        });
+    let marker: serde_json::Value = serde_json::from_slice(&marker_bytes).unwrap();
     assert_eq!(marker["fault"], "lose_first_activation_response");
     assert_eq!(
         marker["request_digest"],
