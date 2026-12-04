@@ -3,7 +3,9 @@
 //! through `vault::authorize_secret_delivery` and its siblings, which judge who
 //! may receive the node's own secrets first; the readers below are the node's
 //! own (the output floor, node maintenance credentials, startup and config, the
-//! operator's vault verbs) and deliver nothing to a run. A new call site of any
+//! operator's vault verbs, and the offline credential backup's verify, which
+//! opens a backup's sealed vault store with the operator-held recovery key on a
+//! stopped node) and deliver nothing to a run. A new call site of any
 //! of these readers fails this guard until it is listed with its reason. The
 //! sweep reads non-test source the way the callers guards do.
 
@@ -338,6 +340,11 @@ const EXPECTED: &[(&str, &str, &str)] = &[
         "read_node_secret_for",
         "crates/daemon/ryeos-api/src/handlers/model_providers_validate.rs",
         "handle",
+    ),
+    (
+        "read_sealed_secrets",
+        "crates/daemon/ryeos-app/src/credential_backup.rs",
+        "open_sealed_files",
     ),
     (
         "read_sealed_secrets",
