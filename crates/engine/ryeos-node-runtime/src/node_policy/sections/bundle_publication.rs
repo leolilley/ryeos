@@ -293,6 +293,10 @@ impl BundlePublicationPolicy {
 pub struct BundlePublicationPolicySection;
 
 impl NodePolicySection for BundlePublicationPolicySection {
+    fn accepted_schemas(&self) -> &'static [u32] {
+        &[2]
+    }
+
     fn name(&self) -> &'static str {
         SECTION_NAME
     }

@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T09:22:30Z:e9b2541170fab6f7cb552777e6678096a95e9cac4c85e4daf71d8d38169c71ff:H1TVqbgJDTROUrOs/uCi4LnPf86nQCcjt/+BCXM0MXKwyfjIv2mvbA1bzzmcsRwqe8A5sl0xGatPbWf9whHEDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-03T21:31:33Z:1912545412754c1ab9bf0b50da547e45056f7c5552874dd8899c095cd0cfc365:VLt8t+mlj+b0WldY0r1Kgt22HBWJowKDfOXCtvUcC6wkW6TfI9fgE6nzUWefCRm6tsm8l7mt4+6BGvyW3kDOCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 category: ryeos/core/node
@@ -92,6 +92,11 @@ route that declares `response.source` or static fields — it's a
 dedicated pipeline. The `json` mode requires `response.source` and
 rejects `execute` fields. You can't accidentally wire the wrong handler
 type to the wrong mode.
+
+The `execute` mode refuses a caller whose scopes do not hold the named
+item's execute capability (`ryeos.execute.<kind>.<id>`) with HTTP 403 and
+`error_code: missing_required_capability`; the body also carries the
+`required_capability` and the message text.
 
 ### Handler mode
 

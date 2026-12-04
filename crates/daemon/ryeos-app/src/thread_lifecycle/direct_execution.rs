@@ -309,6 +309,16 @@ impl ItemReleaseError {
                 if source.cleanup_is_settled()
         )
     }
+
+    /// Lillux's own statement that the released target was never executed.
+    pub fn target_not_executed(&self) -> Option<&lillux::TargetNotExecuted> {
+        match self {
+            Self::Release(ryeos_engine::error::EngineError::AttachmentReleaseFailed { source }) => {
+                source.target_not_executed()
+            }
+            _ => None,
+        }
+    }
 }
 
 impl SpawnedItemAwaitingAttachment {
