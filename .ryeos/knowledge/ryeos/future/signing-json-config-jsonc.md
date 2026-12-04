@@ -1,4 +1,3 @@
-<!-- ryeos:signed:2026-12-04T01:14:34Z:38854a084407ef32ff3ecbecbfec13f15345102b8397b72e0bcb402edf6d01d6:ltdiUipiRD1fPHegMRwBgXmCIxm2Jt2Qh2sPTm/eNLjgNHaBQTFJnpbYW+I8/QDmKGynbm4ZBycVvHEjuZkfDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/future
 name: signing-json-config-jsonc
