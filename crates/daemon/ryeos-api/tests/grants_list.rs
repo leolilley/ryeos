@@ -337,6 +337,78 @@ async fn a_token_admitted_member_row_names_its_class_and_scope_ceiling() {
 }
 
 #[tokio::test]
+async fn a_key_linked_to_the_operators_owner_and_its_forwarded_remote_get_the_principal_tier() {
+    let (_tmp, _owner, mut state) = test_state::build_test_state();
+    let operator =
+        ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
+            .unwrap()
+            .signing_key()
+            .clone();
+    let (linked, member) = (key(66), key(67));
+    grant(&state, &linked, "linked");
+    grant(&state, &member, "member");
+    link_into_owner_of(&mut state, &operator, &linked);
+    let state = Arc::new(state);
+
+    let item: Value = serde_yaml::from_str(SERVICE_ITEM).unwrap();
+    let declared = ServiceDisclosure::parse(&item["disclosure"]).unwrap();
+    // The answer as the caller receives it: the handler's rows shaped by the
+    // tier the node's own disclosure judge gives that caller.
+    let answer_for = |ctx: HandlerContext| {
+        let state = Arc::clone(&state);
+        let declared = declared.clone();
+        async move {
+            let class = ryeos_app::operator_authority::disclosure_class_for(&state, &ctx);
+            let rows = list(&state, ctx, json!({})).await.unwrap();
+            let shaped = ryeos_node_runtime::disclosure::shape_result(
+                class,
+                Some(&declared),
+                rows,
+                declared.bounds(),
+            )
+            .unwrap();
+            (class, shaped)
+        }
+    };
+
+    // The configured operator key still lists every grant, with who granted it.
+    let (class, everything) = answer_for(operator_context(&state)).await;
+    assert!(class.is_operator());
+    assert_eq!(row(&everything, &member)["granted_by"], "operator-test");
+    assert_eq!(row(&everything, &linked)["granted_by"], "operator-test");
+
+    let forwarded = HandlerContext::new_with_authority(
+        typed(&linked),
+        vec![LIST_CAP.to_owned()],
+        true,
+        Some(AuthorizedKeyPrincipalClass::RemotePrincipal),
+        Some(format!("site:{}", "c".repeat(64))),
+    );
+    for (who, ctx) in [
+        ("the linked key", member_context(&linked)),
+        ("the linked key forwarded as a remote principal", forwarded),
+    ] {
+        let (class, answer) = answer_for(ctx).await;
+        assert_eq!(class, DisclosureClass::Principal, "{who}");
+        let listed = fingerprints(&answer);
+        assert!(listed.contains(&typed(&linked)), "{who}: {answer}");
+        assert!(
+            !listed.contains(&typed(&member)),
+            "{who} saw another owner's grant: {answer}"
+        );
+        assert!(
+            listed.len() < fingerprints(&everything).len(),
+            "{who} got every grant: {answer}"
+        );
+        assert_eq!(answer["page"]["total"], json!(listed.len()), "{who}");
+        assert!(
+            !answer.to_string().contains("granted_by"),
+            "{who} was shown who granted: {answer}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn the_principal_answer_leaves_out_the_granting_authority_and_the_key() {
     let (_tmp, _owner, state) = test_state::build_test_state();
     let member = key(61);
