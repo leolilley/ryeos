@@ -351,6 +351,20 @@ pub fn reclaim_for_test(state_path: &Path) -> Result<()> {
     chown_tree(&owned, 0, 0)
 }
 
+/// Hand the node's trees to the node account while it runs. A file the test
+/// process plants in the node's state is the test's own, which in the real
+/// mode is an administrator, so the running node could not open it; this
+/// gives it to the node, as [`launch_command`] does at a start. A node not in
+/// the real mode is untouched.
+pub fn give_to_node(state_path: &Path) -> Result<()> {
+    let owned = match registry().lock().unwrap().get(state_path) {
+        Some(registration) => registration.owned.clone(),
+        None => return Ok(()),
+    };
+    let (uid, gid) = account()?;
+    chown_tree(&owned, uid, gid)
+}
+
 /// Fail with the cause when the node's own capability report does not show
 /// every per-scope floor entry provided. The report is the node's record of
 /// what its host proved at start, so this judges the real qualification, not

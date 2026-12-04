@@ -148,6 +148,9 @@ async fn the_operators_bootstrap_of_a_catalog_with_an_open_genesis_is_refused() 
             None,
         )
         .expect("plant an open genesis record");
+    // The record the test wrote is the test's own; the running node reads it.
+    common::process_scopes::give_to_node(&h.state_path)
+        .expect("hand the planted record to the node");
     let before = records(&h).load_all().expect("load").len();
     assert_eq!(before, 1);
 
@@ -177,6 +180,9 @@ async fn a_non_operator_bootstrap_of_an_existing_catalog_is_refused_as_non_opera
             None,
         )
         .expect("plant an open genesis record");
+    // The record the test wrote is the test's own; the running node reads it.
+    common::process_scopes::give_to_node(&h.state_path)
+        .expect("hand the planted record to the node");
     let before = records(&h).load_all().expect("load").len();
 
     let (status, reply) = execute_as(&h, &intruder, SERVICE, request(&h)).await;
