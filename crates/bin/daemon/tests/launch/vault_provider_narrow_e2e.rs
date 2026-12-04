@@ -697,6 +697,29 @@ async fn generic_tool_resume_does_not_require_provider_secret() {
         tokio::time::sleep(Duration::from_millis(100)).await;
     };
 
+    // ── Phase 2a: Wait until the tool's own process runs in the group ──
+    //
+    // The pid appears as soon as the launcher has spawned; the group holds
+    // the tool's `sleep` only once it has exec'd. Killing the daemon before
+    // then can take the group down with the launcher, which is not the
+    // orphan this test resumes.
+    let tool_pid = u32::try_from(pid).expect("the thread's pid is a process id");
+    let exec_deadline = std::time::Instant::now() + Duration::from_secs(15);
+    loop {
+        let names = lillux::process_control::process_group_command_names(tool_pid);
+        if names
+            .as_ref()
+            .is_some_and(|names| names.iter().any(|name| name == "sleep"))
+        {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < exec_deadline,
+            "the tool's sleep never ran in the group of pid {pid}: {names:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
     // ── Phase 2b: Kill only the daemon, retaining an exact live orphan ──
     //
     // Startup recovery may terminate and clear an exact still-live orphan

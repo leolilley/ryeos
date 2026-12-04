@@ -223,6 +223,38 @@ pub fn group_presence(pgid: i64, retained_leader: Option<u32>, owned: &[u32]) ->
 pub fn group_presence(_pgid: i64, _retained_leader: Option<u32>, _owned: &[u32]) -> GroupPresence {
     GroupPresence::Undecidable
 }
+
+/// The command names of the live members of the process group `pid` belongs
+/// to, as the kernel records them (`/proc/<pid>/stat`'s name, at most 15
+/// bytes; lossy where not UTF-8). A finished (zombie) member is not live.
+/// `None` when `pid` is gone or the namespace cannot be read.
+#[cfg(target_os = "linux")]
+pub fn process_group_command_names(pid: u32) -> Option<Vec<String>> {
+    let (_, _, pgid) = parse_proc_stat(&std::fs::read(format!("/proc/{pid}/stat")).ok()?).ok()?;
+    let mut names = Vec::new();
+    for member in scan_group_members(pgid, None)? {
+        if is_finished_state(member.state) {
+            continue;
+        }
+        let Ok(raw) = std::fs::read(format!("/proc/{}/stat", member.pid)) else {
+            continue;
+        };
+        let open = raw.iter().position(|byte| *byte == b'(');
+        let close = raw.iter().rposition(|byte| *byte == b')');
+        if let (Some(open), Some(close)) = (open, close)
+            && close > open
+        {
+            names.push(String::from_utf8_lossy(&raw[open + 1..close]).into_owned());
+        }
+    }
+    Some(names)
+}
+
+/// Process groups are only readable through the Linux pid namespace.
+#[cfg(not(target_os = "linux"))]
+pub fn process_group_command_names(_pid: u32) -> Option<Vec<String>> {
+    None
+}
 mod oci_lifecycle;
 // Descendant containment by retained PID-namespace init: termination,
 // recovery and settlement without a cgroup, and explicitly no quiescence.
@@ -2204,6 +2236,28 @@ mod contained_identity_tests {
 
 #[cfg(test)]
 mod tests {
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_process_groups_command_names_include_an_execd_member() {
+        use std::os::unix::process::CommandExt as _;
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let names = loop {
+            let names = process_group_command_names(child.id()).unwrap_or_default();
+            if names.iter().any(|name| name == "sleep") || std::time::Instant::now() > deadline {
+                break names;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(names.iter().any(|name| name == "sleep"), "{names:?}");
+    }
     /// A reaped child's pid answers neither `/proc/<pid>/stat` nor
     /// `/proc/<pid>/status`; both reads report absence, never a procfs error.
     #[cfg(target_os = "linux")]
