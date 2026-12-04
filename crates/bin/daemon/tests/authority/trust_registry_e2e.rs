@@ -649,7 +649,7 @@ fn rotating_a_publisher_keeps_held_content_and_refuses_fresh_old_key_content() {
     );
     let (fresh_old, fresh_old_header) = signed_by(&a);
     let error = verify(&store, &fresh_old, &fresh_old_header, &context).unwrap_err();
-    assert_eq!(trust_code(&error), "trust_signer_retired");
+    assert_eq!(trust_code(&error), "trust_signer_retired_unheld");
     let (fresh_new, fresh_new_header) = signed_by(&b);
     assert_eq!(
         verify(&store, &fresh_new, &fresh_new_header, &context).unwrap(),
