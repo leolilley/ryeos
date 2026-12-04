@@ -922,6 +922,17 @@ jobs:
         run: ./scripts/ci/prepare-runner.sh
 
       - name: Download the refreshed bundle state
+        id: download_attempt_1
+        timeout-minutes: 10
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: bundle-state-${{ github.sha }}
+          path: ${{ runner.temp }}/bundle-state
+
+      - name: Download the refreshed bundle state (second attempt)
+        if: ${{ steps.download_attempt_1.outcome != 'success' }}
+        timeout-minutes: 10
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: bundle-state-${{ github.sha }}
@@ -1319,18 +1330,51 @@ jobs:
         run: ./scripts/ci/prepare-runner.sh --free-more
 
       - name: Download the refreshed bundle state
+        id: download_attempt_2
+        timeout-minutes: 10
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: bundle-state-${{ github.sha }}
+          path: ${{ runner.temp }}/bundle-state
+
+      - name: Download the refreshed bundle state (second attempt)
+        if: ${{ steps.download_attempt_2.outcome != 'success' }}
+        timeout-minutes: 10
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: bundle-state-${{ github.sha }}
           path: ${{ runner.temp }}/bundle-state
 
       - name: Download the test archive that holds the ryeos-ui binaries
+        id: download_attempt_3
+        timeout-minutes: 10
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: workspace-test-archive-${{ github.sha }}-shard-${{ needs.workspace-archive.outputs.ui_ignored_shard }}
+          path: ${{ runner.temp }}/test-archive
+
+      - name: Download the test archive that holds the ryeos-ui binaries (second attempt)
+        if: ${{ steps.download_attempt_3.outcome != 'success' }}
+        timeout-minutes: 10
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: workspace-test-archive-${{ github.sha }}-shard-${{ needs.workspace-archive.outputs.ui_ignored_shard }}
           path: ${{ runner.temp }}/test-archive
 
       - name: Download the shared executables beside it
+        id: download_attempt_4
+        timeout-minutes: 10
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: workspace-test-extras-${{ github.sha }}
+          path: ${{ runner.temp }}/test-archive
+
+      - name: Download the shared executables beside it (second attempt)
+        if: ${{ steps.download_attempt_4.outcome != 'success' }}
+        timeout-minutes: 10
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: workspace-test-extras-${{ github.sha }}
@@ -1402,18 +1446,51 @@ jobs:
         run: ./scripts/ci/prepare-runner.sh --free-more
 
       - name: Download the refreshed bundle state
+        id: download_attempt_5
+        timeout-minutes: 10
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: bundle-state-${{ github.sha }}
+          path: ${{ runner.temp }}/bundle-state
+
+      - name: Download the refreshed bundle state (second attempt)
+        if: ${{ steps.download_attempt_5.outcome != 'success' }}
+        timeout-minutes: 10
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: bundle-state-${{ github.sha }}
           path: ${{ runner.temp }}/bundle-state
 
       - name: Download the test archive that holds the multi-call coreutils test binaries
+        id: download_attempt_6
+        timeout-minutes: 10
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: workspace-test-archive-${{ github.sha }}-shard-${{ needs.workspace-archive.outputs.multicall_coreutils_shard }}
+          path: ${{ runner.temp }}/test-archive
+
+      - name: Download the test archive that holds the multi-call coreutils test binaries (second attempt)
+        if: ${{ steps.download_attempt_6.outcome != 'success' }}
+        timeout-minutes: 10
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: workspace-test-archive-${{ github.sha }}-shard-${{ needs.workspace-archive.outputs.multicall_coreutils_shard }}
           path: ${{ runner.temp }}/test-archive
 
       - name: Download the shared executables beside it
+        id: download_attempt_7
+        timeout-minutes: 10
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: workspace-test-extras-${{ github.sha }}
+          path: ${{ runner.temp }}/test-archive
+
+      - name: Download the shared executables beside it (second attempt)
+        if: ${{ steps.download_attempt_7.outcome != 'success' }}
+        timeout-minutes: 10
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: workspace-test-extras-${{ github.sha }}
@@ -2002,6 +2079,17 @@ jobs:
           bin-cache: "true"
 
       - name: Download the daemon e2e archive
+        id: download_attempt_8
+        timeout-minutes: 10
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: e2e-test-archive-${{ github.sha }}
+          path: ${{ runner.temp }}/e2e-archive
+
+      - name: Download the daemon e2e archive (second attempt)
+        if: ${{ steps.download_attempt_8.outcome != 'success' }}
+        timeout-minutes: 10
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: e2e-test-archive-${{ github.sha }}
@@ -2331,12 +2419,34 @@ jobs:
         run: ./scripts/ci/prepare-runner.sh
 
       - name: Download the refreshed bundle state
+        id: download_attempt_9
+        timeout-minutes: 10
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: bundle-state-${{ github.sha }}
+          path: ${{ runner.temp }}/bundle-state
+
+      - name: Download the refreshed bundle state (second attempt)
+        if: ${{ steps.download_attempt_9.outcome != 'success' }}
+        timeout-minutes: 10
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: bundle-state-${{ github.sha }}
           path: ${{ runner.temp }}/bundle-state
 
       - name: Download the crash qualification archive
+        id: download_attempt_10
+        timeout-minutes: 10
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: crash-qualification-archive-${{ github.sha }}
+          path: ${{ runner.temp }}/crash-archive
+
+      - name: Download the crash qualification archive (second attempt)
+        if: ${{ steps.download_attempt_10.outcome != 'success' }}
+        timeout-minutes: 10
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: crash-qualification-archive-${{ github.sha }}
@@ -2797,7 +2907,18 @@ jobs:
           bin-cache: "true"
 
       - name: Download the refreshed bundle state
+        id: download_attempt_11
+        timeout-minutes: 10
+        continue-on-error: true
         if: ${{ needs.bundles.result == 'success' && env.PS_FULL == 'true' }}
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: bundle-state-${{ github.sha }}
+          path: ${{ runner.temp }}/bundle-state
+
+      - name: Download the refreshed bundle state (second attempt)
+        if: ${{ (needs.bundles.result == 'success' && env.PS_FULL == 'true') && steps.download_attempt_11.outcome != 'success' }}
+        timeout-minutes: 10
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: bundle-state-${{ github.sha }}
@@ -3082,7 +3203,18 @@ jobs:
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
 
       - name: Download the matrix case reports
+        id: download_attempt_12
+        timeout-minutes: 10
+        continue-on-error: true
         if: ${{ env.PS_FULL == 'true' && env.MATRIX_RAN == 'true' }}
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: handoff-matrix-cases-*
+          path: ${{ runner.temp }}/handoff-cases
+
+      - name: Download the matrix case reports (second attempt)
+        if: ${{ (env.PS_FULL == 'true' && env.MATRIX_RAN == 'true') && steps.download_attempt_12.outcome != 'success' }}
+        timeout-minutes: 10
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           pattern: handoff-matrix-cases-*
