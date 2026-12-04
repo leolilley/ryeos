@@ -704,15 +704,27 @@ pub(crate) fn admit_prepared_worker_depth(
     descriptor: &ryeos_engine::protocols::ProtocolDescriptor,
     prepared: &PreparedRuntimeLaunch,
 ) -> Result<(), DispatchError> {
+    let workers: Vec<&Value> = prepared
+        .execution_dependencies
+        .values()
+        .filter(|dependency| dependency.canonical_ref.starts_with("worker:"))
+        .map(|dependency| &dependency.resolution.composed.composed)
+        .collect();
+    admit_worker_depth(runtime, protocol_ref, descriptor, &workers)
+}
+
+/// The judgement itself, over the composed descriptors of the launch's
+/// resolved workers.
+fn admit_worker_depth(
+    runtime: &ryeos_engine::runtime_registry::RuntimeYaml,
+    protocol_ref: &str,
+    descriptor: &ryeos_engine::protocols::ProtocolDescriptor,
+    workers: &[&Value],
+) -> Result<(), DispatchError> {
     if runtime.recording_depth_judged_by.is_none() {
         return Ok(());
     }
-    let mut workers = prepared
-        .execution_dependencies
-        .values()
-        .filter(|dependency| dependency.canonical_ref.starts_with("worker:"));
-    let worker = workers.next();
-    if workers.next().is_some() {
+    if workers.len() > 1 {
         return Err(DispatchError::RecordingDepthUnavailable {
             reason: "the launch resolved more than one worker".to_owned(),
         });
@@ -721,7 +733,7 @@ pub(crate) fn admit_prepared_worker_depth(
         protocol_ref,
         descriptor,
         runtime,
-        worker.map(|dependency| &dependency.resolution.composed.composed),
+        workers.first().copied(),
     )
     .map_err(|error| DispatchError::RecordingDepthUnavailable {
         reason: error.to_string(),
@@ -4429,5 +4441,128 @@ mod rebound_continuation_classification_tests {
             .chain(std::iter::once("binding_records"))
             .collect();
         assert_eq!(fields, classified);
+    }
+}
+
+#[cfg(test)]
+mod recording_depth_delegation_tests {
+    use super::*;
+    use serde_json::json;
+
+    const PROTOCOL: &str = "protocol:ryeos/core/runtime";
+
+    fn runtime(source: &str) -> ryeos_engine::runtime_registry::RuntimeYaml {
+        serde_yaml::from_str(source).unwrap()
+    }
+
+    fn delegating_runtime() -> ryeos_engine::runtime_registry::RuntimeYaml {
+        runtime(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../bundles/core/.ryeos/runtimes/worker-execution-runtime.yaml",
+        )))
+    }
+
+    fn protocol_at(depth: &str) -> ryeos_engine::protocols::ProtocolDescriptor {
+        let source = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../bundles/core/.ryeos/protocols/ryeos/core/runtime.yaml",
+        ));
+        assert_eq!(source.matches("recording_depth: structured").count(), 1);
+        serde_yaml::from_str(&source.replace(
+            "recording_depth: structured",
+            &format!("recording_depth: {depth}"),
+        ))
+        .unwrap()
+    }
+
+    fn worker_declaring(protocol: &str, depth: &str) -> Value {
+        json!({"recording_depths": [{"protocol": protocol, "depth": depth}]})
+    }
+
+    fn refusal_code(result: Result<(), DispatchError>) -> String {
+        match result.unwrap_err() {
+            error @ DispatchError::RecordingDepthUnavailable { .. } => error.code().to_owned(),
+            other => panic!("not the typed depth refusal: {other}"),
+        }
+    }
+
+    #[test]
+    fn the_shipped_worker_execution_runtime_delegates_and_declares_nothing_itself() {
+        let runtime = delegating_runtime();
+        assert!(runtime.recording_depth_judged_by.is_some());
+        assert!(runtime.recording_depths.is_empty());
+    }
+
+    #[test]
+    fn a_worker_declaring_the_required_depth_is_admitted() {
+        let worker = worker_declaring(PROTOCOL, "structured");
+        admit_worker_depth(
+            &delegating_runtime(),
+            PROTOCOL,
+            &protocol_at("structured"),
+            &[&worker],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn an_opaque_only_or_lesser_worker_is_refused_typed() {
+        for worker in [
+            json!({}),
+            worker_declaring(PROTOCOL, "signalled"),
+            worker_declaring("protocol:ryeos/core/structured_session", "structured"),
+        ] {
+            let result = admit_worker_depth(
+                &delegating_runtime(),
+                PROTOCOL,
+                &protocol_at("structured"),
+                &[&worker],
+            );
+            assert_eq!(refusal_code(result), "recording_depth_unavailable");
+        }
+    }
+
+    #[test]
+    fn a_marker_with_no_worker_or_with_two_workers_is_refused_typed() {
+        let worker = worker_declaring(PROTOCOL, "structured");
+        for workers in [Vec::new(), vec![&worker, &worker]] {
+            let result = admit_worker_depth(
+                &delegating_runtime(),
+                PROTOCOL,
+                &protocol_at("structured"),
+                &workers,
+            );
+            assert_eq!(refusal_code(result), "recording_depth_unavailable");
+        }
+    }
+
+    #[test]
+    fn a_signalled_worker_is_recorded_signalled_and_never_judged_structured() {
+        let acp = "protocol:ryeos/core/acp_session";
+        let worker = worker_declaring(acp, "signalled");
+        admit_worker_depth(
+            &delegating_runtime(),
+            acp,
+            &protocol_at("signalled"),
+            &[&worker],
+        )
+        .unwrap();
+        let result = admit_worker_depth(
+            &delegating_runtime(),
+            acp,
+            &protocol_at("structured"),
+            &[&worker],
+        );
+        assert_eq!(refusal_code(result), "recording_depth_unavailable");
+    }
+
+    #[test]
+    fn a_runtime_without_the_marker_is_not_judged_here() {
+        let own = runtime(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../bundles/graph/.ryeos/runtimes/graph-runtime.yaml",
+        )));
+        assert!(own.recording_depth_judged_by.is_none());
+        admit_worker_depth(&own, PROTOCOL, &protocol_at("structured"), &[]).unwrap();
     }
 }
