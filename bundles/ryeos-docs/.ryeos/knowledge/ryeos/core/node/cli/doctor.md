@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-04T04:57:25Z:1e8c2edb2bc72625defd40a155c735c48baca0a766e8fd34f790cd1609ac1769:0c3egLC/TJUB013y6BrSD+qkgHP+MiDBPmX07JkXr3aH8x08W/yraGCUFub93ZUiUSLrCw1VIFv0IVHWrPKKDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-04T09:54:50Z:2c853805bb834fd13413463c4c26e1389d669eee824dd381dacd799b8f827c9d:Alxz1i+mzt3ngqWjIX7rFnKMFRD6oOR2X9c+UG+r/ClXehBBguAOiAA4P5/zUf0fDGL/Ochpu/JPFTQOOPmFAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, doctor]
@@ -138,6 +138,10 @@ cure; see [`retire`](external-execution.md#ryeos-node-external-execution-retire)
 Operator note for the session spend cut, epoch 151.
 
 Every node runs `ryeos node reset execution-history --confirm --schema-cut-from 150 --schema-cut-to 151` on its next upgrade. A detached child's link no longer records any spend: the unused draw, release and session-key columns are gone, and the link keeps only its settlement time. No node policy changes in this cut.
+
+Operator note for the retained recording depth cut, epoch 153.
+
+Every node runs `ryeos node reset execution-history --confirm --schema-cut-from 152 --schema-cut-to 153` on its next upgrade. The admitted launch capsule is now schema 43: a direct item's closure keeps the recording depths its executor declared, so a recovered or restored run is judged against what it was admitted with. An epoch-152 store holds direct capsules without them and is reset without decoding; nothing older is read.
 
 Operator note for the approval replies cut, epoch 152.
 
