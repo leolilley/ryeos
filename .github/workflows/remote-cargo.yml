@@ -141,6 +141,14 @@ jobs:
     environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     timeout-minutes: 150
     steps:
+      - name: Refuse a bundle set with no bundles to populate
+        if: ${{ inputs.bundles == 'none' && inputs.bundle_set != 'development' }}
+        env:
+          BUNDLE_SET: ${{ inputs.bundle_set }}
+        run: |
+          echo "::error::bundle_set=$BUNDLE_SET needs bundles=branch (bundles=none populates nothing)"
+          exit 1
+
       - name: Check out repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
 
