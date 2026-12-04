@@ -110,6 +110,12 @@ pub struct RuntimeYaml {
     pub execution_evidence: Option<ryeos_handler_protocol::ExecutionEvidenceProjectorDeclWire>,
     #[serde(default)]
     pub description: Option<String>,
+    /// The recording depths this runtime provides, each for one protocol, as
+    /// data in its own signed descriptor. A launch that resolves this runtime
+    /// is admitted at a depth above opaque only if it is listed here for the
+    /// launch's protocol; none listed means opaque only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recording_depths: Vec<crate::protocol_vocabulary::RecordingDepthDeclaration>,
     /// Replay-aware resume policy for this runtime. Presence ⇒ this runtime
     /// owns its own checkpoint/resume: the daemon allocates a per-thread
     /// checkpoint dir and injects `RYEOS_CHECKPOINT_DIR` for runtime-registry
@@ -1780,6 +1786,7 @@ mod tests {
         RuntimeYaml {
             kind: "runtime".to_owned(),
             serves: "test_kind".to_owned(),
+            recording_depths: Vec::new(),
             replay_continuation: false,
             default: None,
             binary_ref: "bin/x86_64-unknown-linux-gnu/test-runtime".to_owned(),

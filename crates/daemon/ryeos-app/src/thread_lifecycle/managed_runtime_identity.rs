@@ -121,6 +121,12 @@ fn resolve_selection_in_generation(
         .require(protocol_ref)
         .with_context(|| format!("resolve managed runtime protocol '{protocol_ref}'"))?
         .clone();
+    // The depth the protocol declares must be one this runtime provides for it.
+    ryeos_engine::protocols::admit_recording_depth(
+        &protocol.canonical_ref,
+        &protocol.descriptor,
+        &runtime.yaml.recording_depths,
+    )?;
     if protocol.trust_class != TrustClass::TrustedBundle {
         bail!(
             "managed runtime protocol '{}' does not have installed TrustedBundle provenance",

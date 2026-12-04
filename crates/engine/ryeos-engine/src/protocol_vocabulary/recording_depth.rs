@@ -35,15 +35,30 @@ impl RecordingDepth {
     }
 }
 
-/// The depths this node can record. A computed fact of the build, never
-/// policy: no configuration can claim a depth the node cannot provide.
-pub const PROVIDED_RECORDING_DEPTHS: [RecordingDepth; 2] =
-    [RecordingDepth::Opaque, RecordingDepth::Structured];
+/// One depth an executor provides for one protocol, declared as data in the
+/// executor's own signed descriptor (a runtime's, a worker's). The node counts
+/// it only for the launch that resolves that executor, and only while the
+/// executor's bundle is installed and admitted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RecordingDepthDeclaration {
+    /// The protocol's canonical ref, e.g. `protocol:ryeos/core/runtime`.
+    pub protocol: String,
+    pub depth: RecordingDepth,
+}
 
 impl RecordingDepth {
-    /// Whether this node can record a run at this depth.
-    pub fn is_provided(self) -> bool {
-        PROVIDED_RECORDING_DEPTHS.contains(&self)
+    /// Whether an executor's declarations provide this depth for this
+    /// protocol. `Opaque` is the floor: anything runs, so it needs none.
+    pub fn is_provided_by(
+        self,
+        protocol: &str,
+        declarations: &[RecordingDepthDeclaration],
+    ) -> bool {
+        self == Self::Opaque
+            || declarations
+                .iter()
+                .any(|declaration| declaration.depth == self && declaration.protocol == protocol)
     }
 }
 
@@ -71,11 +86,20 @@ mod tests {
     }
 
     #[test]
-    fn this_node_provides_opaque_and_structured_only() {
-        assert!(RecordingDepth::Opaque.is_provided());
-        assert!(RecordingDepth::Structured.is_provided());
-        assert!(!RecordingDepth::Captured.is_provided());
-        assert!(!RecordingDepth::Signalled.is_provided());
+    fn only_a_declaration_for_that_protocol_provides_a_non_opaque_depth() {
+        let declarations = [RecordingDepthDeclaration {
+            protocol: "protocol:ryeos/core/runtime".to_owned(),
+            depth: RecordingDepth::Structured,
+        }];
+        let runtime = "protocol:ryeos/core/runtime";
+        let other = "protocol:ryeos/core/tool_callback";
+        assert!(RecordingDepth::Opaque.is_provided_by(other, &[]));
+        assert!(RecordingDepth::Structured.is_provided_by(runtime, &declarations));
+        // Pairing: another protocol, another depth, or no declaration is not provided.
+        assert!(!RecordingDepth::Structured.is_provided_by(other, &declarations));
+        assert!(!RecordingDepth::Signalled.is_provided_by(runtime, &declarations));
+        assert!(!RecordingDepth::Structured.is_provided_by(runtime, &[]));
+        assert!(!RecordingDepth::Captured.is_provided_by(runtime, &declarations));
     }
 
     #[test]

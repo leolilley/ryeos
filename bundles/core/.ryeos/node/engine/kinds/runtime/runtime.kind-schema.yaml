@@ -1,9 +1,9 @@
-# ryeos:signed:2026-11-25T07:03:21Z:de794085b8d1f7b9abda2134c73bf78eb5a2243f715f245d68fc740b596e4b63:qpAalNn5uF0woKbawNMrDcY8zhPWMAi+FTYWkouoWsgBwR5jjf2zSUfxjxhLnbcmd4Wy1KckvUFhgtefMe0CCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T02:09:38Z:f96f8805c0cbc76fda25eceae015df6e964dcffd2b1ec7bab4425354520190a5:LaCKW0O/OwjDkicxO4QyrVLhO6ETKgWg/vKeI8zkg0Fwobz9q5Wl2fR184AlMsinEBZlcWgPcU2yEixoGNATCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "engine/kinds/runtime"
 inventory_policy:
   admission:
     capability_template: "ryeos.execute.{kind}.{bare_id}"
-version: "1.1.0"
+version: "1.2.0"
 location:
   directory: runtimes
 effective_trust:
@@ -92,6 +92,7 @@ composed_value_contract:
       prim: sequence
       elements: { type: single, prim: string }
     description: { type: single, prim: string }
+    recording_depths: { type: single, prim: sequence }
 metadata:
   rules:
     version:

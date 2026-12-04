@@ -5021,6 +5021,14 @@ async fn prepare_managed_launch_authority_in_mode(
                     "validate admitted protocol descriptor: {error}"
                 ))
             })?;
+            // A resume, continuation or recovery re-admits the depth against the
+            // runtime retained in the same closure, before anything is spawned.
+            ryeos_engine::protocols::admit_recording_depth(
+                protocol_ref,
+                &descriptor,
+                &selected_runtime.yaml.recording_depths,
+            )
+            .map_err(|error| BuildAndLaunchError::Internal(anyhow::anyhow!("{error}")))?;
             let verified_protocol = ryeos_engine::protocols::VerifiedProtocol {
                 canonical_ref: protocol_ref.clone(),
                 raw_content_digest: protocol_content_hash.clone(),
