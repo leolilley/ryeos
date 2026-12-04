@@ -3429,7 +3429,7 @@ jobs:
           timeout 120 ryeos init --non-interactive --source "$SOURCE" --node-profile standard \
             --host-class local --trust-file "$TRUST_FILE" \
             --substrate-image-digest "sha256:${digest%% *}" --substrate-protocol 1
-          setup=(ryeos node host setup --confirm --node-memory-bytes 8589934592 --node-processes 8192)
+          setup=(ryeos node host setup --confirm --node-memory-bytes 8589934592 --node-processes 8192 --controller-reserve-bytes 1073741824 --controller-oom-score-adj -500)
           if [ "$PLANT" = "wrong-log-owner" ]; then
             if out="$(timeout 120 "${setup[@]}" 2>&1)"; then
               echo "$out"; echo "host setup accepted a wrongly owned log directory" >&2; exit 1
