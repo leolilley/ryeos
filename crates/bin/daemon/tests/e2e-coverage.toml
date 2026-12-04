@@ -398,6 +398,10 @@ paths = ["crates/daemon/ryeos-api/src/routes/response_modes/static_mode.rs"]
 covers = ["ryeos-core-tools", "ryeos-state"]
 paths = ["crates/daemon/ryeos-app/src/state_store/**", "crates/state/ryeos-state/src/large_object_store.rs"]
 
+[tests.launch_trust_directive_e2e]
+covers = ["ryeos-engine", "ryeos-executor", "ryeos-node-runtime"]
+paths = ["crates/engine/ryeos-engine/src/authority/trust.rs", "crates/engine/ryeos-node-runtime/src/node_policy/sections/launch_trust.rs"]
+
 [tests.launch_trust_floor_e2e]
 covers = ["ryeos-engine", "ryeos-executor", "ryeos-vault"]
 paths = ["crates/daemon/ryeos-app/src/admitted_program_trust.rs"]
