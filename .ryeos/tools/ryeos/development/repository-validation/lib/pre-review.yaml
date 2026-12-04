@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-04T18:30:48Z:c7ce41a474abbeb393b21bbaa163e134e9be6f54360a784756b7c362c1e2179c:XBGhXbIdtnZ2klxMYpGICdcxImL+iEysinpMSAeF2t46LAb4E2oB/GHdN+T/A96SUWEv8riyYTGQn4MUl7bQBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T18:54:01Z:b22554405cae61de1069e7125895321c40d59314f1e58c1e93a946809697ecca:G5crBr/DFU9MntSucCrwXKn+XXZnQJU/jMni6m/QKeb0qXKQNJhrDUZxRJY4g+FG1d9X66l+tb3e3RGwKOBWCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # What pre-review.py looks for. Data, read by the helper; the helper names no
 # plan ids itself.
 #
@@ -41,6 +41,10 @@ guard_extras:
 # family's binary, not a binary of its own, so it is never found here; the
 # merge gate runs it with its family.
 guard_exclusions: []
+# Features a package's guard tests are built with, as CI builds that package's
+# tests (ryeosd: ci.yml's E2E_FEATURES; a unit test refuses drift).
+guard_features:
+  ryeosd: scheduling,model-provider-setup,crash-qualification-test-support,handoff-test-support
 guard_exclude_suffix: _e2e
 guard_exclude_suffix_runs_in: the merge gate (daemon e2e binaries)
 # The operator check whose new callers need the callers guard's entry.

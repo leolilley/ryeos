@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-04T18:30:48Z:bae658184ab14dc3ebb23aa9acf6d5b30e46eaafb8f89536c0845bcaaf52ed1e:IqXe46vjdHoJJTzPECB16SoRN+Py19P+svzKNbItNz1yQxPFICSATCqSgyjkpEXJFcd3Vq/a4EqW8tQ8sv6FAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T18:54:01Z:a2f9313d7e02f5cde5a10e83ad1e7171fbbb52ec05a080be49d3399c085c2649:FuYjQJzS/Bxx0/vT6BeeubVecCXHUGVsitHRz5pafT2Je6JxJrUud55LTJ53HwK2WRC5ahON7t3l5/tv37SaCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -119,6 +119,10 @@ class Selection(unittest.TestCase):
             self.assertTrue(any(e.startswith("excluded guard loop_guards_e2e: runs in the merge gate") for e in excluded))
             self.assertTrue(any(e.startswith("excluded guard new_guard_e2e: runs in") for e in excluded), "a new *guard*_e2e is reported, not silently skipped")
             self.assertEqual(pr.guard_args([("pkg-a", "x_guard"), ("pkg-b", "y")]), "-p pkg-a -p pkg-b --test x_guard --test y")
+            self.assertEqual(
+                pr.guard_args([("pkg-a", "x_guard"), ("pkg-b", "y")], {"pkg-b": "f1,f2", "pkg-c": "f3"}),
+                "-p pkg-a -p pkg-b --test x_guard --test y --features pkg-b/f1,pkg-b/f2",
+            )
 
     def test_a_missing_named_extra_is_an_error(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -137,6 +141,14 @@ class Selection(unittest.TestCase):
             # so it is neither a guard binary nor an exclusion.
             self.assertFalse(any(b == "loop_guards_e2e" for _, b in guards))
             self.assertFalse(any("loop_guards_e2e" in e for e in excluded))
+
+    def test_the_daemon_guard_features_match_ci(self):
+        import yaml as _yaml
+        root = HERE.parents[5]
+        workflow = root / ".github/workflows/ci.yml"
+        if workflow.is_file():
+            env = _yaml.safe_load(workflow.read_text())["jobs"]["e2e-routed"]["env"]
+            self.assertEqual(DATA["guard_features"]["ryeosd"], env["E2E_FEATURES"])
 
     def test_bundle_items_and_their_keys(self):
         paths = ["crates/a/src/lib.rs", "bundles/core/.ryeos/kinds/tool.yaml", ".ryeos/config/x.yaml", "docs/a.md"]

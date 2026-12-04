@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-01T03:41:24Z:9b7b7460b8442fd0bd02df93e34e715467aac180ee8e74e75912c58854982104:Zi1AdR5Vx9zC6k7gBjgjnl1o55oPOTGbA8b22+gKVBUw+5+MgoAmb184F1guqlBIU3FtRD0bItsZpmS6Dc7KDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T18:54:00Z:62a70cf27ecccaf92507cc7516a92f7ab5ae74e1de25397dff47f74b8b3a6e8c:2/Ah+ej0DROOpAhyASk65wrFITVpNaVP+3R4NH413jpECCgX0bjpNTrtj8PUk4eliGML3DFwy4nX7Vtl+BXJDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -202,9 +202,15 @@ def package_name(manifest: Path) -> str | None:
     return None
 
 
-def guard_args(guards: list[tuple[str, str]]) -> str:
+def guard_args(guards: list[tuple[str, str]], features: dict[str, str] | None = None) -> str:
+    """remote-cargo test arguments; a package listed in `features` is built with
+    those features, as CI builds it (ryeosd's guards read the composition its
+    features select)."""
     packages = sorted({p for p, _ in guards})
     args = [f"-p {p}" for p in packages] + [f"--test {b}" for _, b in guards]
+    wanted = [f"{p}/{f}" for p in packages for f in (features or {}).get(p, "").split(",") if f]
+    if wanted:
+        args.append(f"--features {','.join(wanted)}")
     return " ".join(args)
 
 
@@ -346,7 +352,7 @@ def remote_checks(branch: str, sha: str, tree: Path, base: str, data: dict) -> t
     lines.append(f"RUN carry-over {rid}")
     ids.append(rid)
     guards, excluded = guard_binaries(tree, data)
-    rid = dispatch_remote_cargo(branch, "test", f"pr-guards-{short}", "none", guard_args(guards))
+    rid = dispatch_remote_cargo(branch, "test", f"pr-guards-{short}", "none", guard_args(guards, data.get("guard_features")))
     lines.append(f"RUN guards {rid} ({len(guards)} binaries)")
     lines += [f"  {e}" for e in excluded]
     ids.append(rid)
