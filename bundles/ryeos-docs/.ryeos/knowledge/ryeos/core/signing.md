@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-04T01:14:52Z:0df2df30210ff6640e2204c636aac07db2558b525d600236265bbe096f34096c:ymr40HJAWwEraDLRiIAMStnL8J7VrU8l6r0OGzSsx7L41xIgpfJHKbZsPvwEC2j9ZCREwNmBvqSPnJh7NEM0Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-04T21:35:58Z:3f0280b1e37fc4e238117c73e3176a48643da0d2e46b30d0a0e1c746e5cfbd01:rf/3bCMWlEUovbq7I9qvSlLkez7iMjY/hCdJCkQDlbYz+irVtBQDcTeOEN2hxlIcYiaciIKodQ3ORrZ0YsWjDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 category: ryeos/core
@@ -126,8 +126,12 @@ that class may run:
 |---|---|---|
 | `trusted_bundle` | Signed by a pinned publisher key, from an installed bundle | Yes |
 | `trusted_project` | Signed by a pinned key, from the project | Where the kind admits projects |
-| `untrusted_project` | Signed, but by a key that is not pinned | **No** — only if node policy admits it |
-| `unsigned` | No signature, or one that does not verify | **Never** |
+| `untrusted_project` | A well-formed signature line whose content hash matches the body, naming a key that is not pinned. The signature itself is checked only for a pinned key, so this class also covers a signature that would not verify | **No** — only if node policy admits it |
+| `unsigned` | No signature line | **Never** |
+
+An item whose content hash does not match its signature line, or whose
+signature under a pinned key does not verify, gets no class: it is refused
+outright.
 
 The rule holds on every path that runs something: direct tools, executor
 hops, in-process services, method dispatch (knowledge), compose, managed
@@ -166,8 +170,9 @@ admit:
 
 Apply it to a stopped node with `ryeos node policy-apply launch_trust
 <file>`. Admission is by class, not by signer: admitting
-`untrusted_project` for a kind admits every item of that kind signed by
-any key, in every project on the node. Withdrawing it also stops work
+`untrusted_project` for a kind admits every item of that kind whose
+signature line names a key the node has not pinned and whose hash matches,
+whether or not that signature would verify, in every project on the node. Withdrawing it also stops work
 admitted under it from resuming.
 
 **Projects cannot pin keys.** Trust is held only by the node, in

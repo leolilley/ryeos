@@ -6,7 +6,14 @@
 //! operator admits them, per kind, in the node-signed policy generation. It can
 //! only widen within what each kind allows: the gates intersect it with the
 //! kind's `operator_may_admit`, and a kind that does not list a class gains
-//! nothing from it. Unsigned work is never admissible.
+//! nothing from it. Unsigned work (no signature line) is never
+//! admissible.
+//!
+//! `untrusted_project` means only that the item's signature line is well
+//! formed and its content hash matches the body. The signature is checked
+//! for a pinned key alone, so under a fingerprint the node does not pin, a
+//! signature that would not verify is still `untrusted_project`, not
+//! unsigned; admitting the class admits such items.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
