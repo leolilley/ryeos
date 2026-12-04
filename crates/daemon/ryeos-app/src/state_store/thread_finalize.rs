@@ -785,6 +785,8 @@ impl StateStore {
         });
         updated_snapshot.artifacts = artifacts_json;
         updated_snapshot.managed_runtime_terminal = managed_runtime_terminal;
+        updated_snapshot.recording_depth =
+            settled_recording_depth(g, &self.state_authority.cas_store()?, &updated_snapshot)?;
         updated_snapshot.facets = facets;
         updated_snapshot
             .result_project_snapshot_hash
@@ -1262,4 +1264,40 @@ pub(super) fn terminal_event_type(status: &str) -> Result<&'static str> {
         "continued" => Ok("thread_continued"),
         other => bail!("invalid terminal event status: {other}"),
     }
+}
+
+/// The depth the run's admitted protocol declared, against what the daemon
+/// counted among the thread's stored events. `declared` comes from the signed
+/// descriptor in the admitted launch capsule, never from the live registry
+/// (a bundle change after launch cannot change what a run declared) and
+/// `observed` from the daemon's own stored events, never from the runtime's
+/// report. A run with no admitted capsule has no protocol and records none.
+fn settled_recording_depth(
+    g: &Inner,
+    cas: &lillux::CasStore,
+    snapshot: &ThreadSnapshot,
+) -> Result<Option<ryeos_state::objects::RecordingDepthRecord>> {
+    let Some(capsule_hash) = snapshot.admitted_launch_capsule_hash.as_deref() else {
+        return Ok(None);
+    };
+    let value = cas
+        .get_object_bounded(
+            capsule_hash,
+            ryeos_state::objects::MAX_ADMITTED_LAUNCH_CAPSULE_BYTES as u64,
+        )?
+        .ok_or_else(|| anyhow!("admitted launch capsule {capsule_hash} is absent at settle"))?;
+    let capsule = ryeos_state::objects::AdmittedLaunchCapsule::from_current_value(value)?;
+    let document = capsule.execution_closure.protocol_descriptor_document();
+    let descriptor: ryeos_engine::protocols::ProtocolDescriptor =
+        serde_yaml::from_str(&lillux::signature::strip_signature_lines(document))
+            .context("decode the admitted protocol descriptor at settle")?;
+    let counts = ryeos_state::queries::count_thread_events_by_type(
+        g.state_db.projection(),
+        &snapshot.chain_root_id,
+        &snapshot.thread_id,
+    )?;
+    Ok(Some(ryeos_state::objects::RecordingDepthRecord {
+        declared: descriptor.recording_depth.name().to_owned(),
+        observed: crate::recording_observation::observe(&counts),
+    }))
 }
