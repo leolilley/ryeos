@@ -806,7 +806,7 @@ impl SignedExecutionFrame {
         validate_frame(&frame, binding)?;
         let expected = key_for(binding, frame.direction)?;
         ensure!(
-            key.verifying_key() == expected,
+            expected.raw_bytes() == key.verifying_key().as_bytes(),
             "wrong external channel signing role"
         );
         let signature = STANDARD.encode(key.sign(&signing_bytes(&frame)?).to_bytes());
