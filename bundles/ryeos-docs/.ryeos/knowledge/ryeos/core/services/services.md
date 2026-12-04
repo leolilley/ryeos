@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-04T06:19:09Z:64b99a5332b3084c5fd27433c979c8abefa2d452bfcbfb93d010e7d9b69e8050:kZaHRu9pGMYZsa9hG/oIKkzQYnlB7K62zjj+vppcM8mDGnQParwfM8dypKw+8jnseGGX20mInP4MyYyvG9dFCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-04T18:59:41Z:2a20e4bdaaab5c72db6092549d855226ccb10778e401796278829168186b7714:qzympwyEmA996/E3FqMPPxb9sD8bla4RtBzdSWsdKscVi3NwI1MKM5xq2sgKpRoVyr2y59vq+h8brqqHONHDBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 category: ryeos/core
@@ -81,7 +81,11 @@ class comes from the node-signed retained token record and the ceiling from the
 applied membership policy. The operator sees every grant and who granted it.
 Any other verified key sees only the grants of keys with its own owner (its own
 grant and its linked keys') and never `granted_by`; the page total counts only
-those rows.
+those rows. Coverage is `partial` with reason `revocation_ledger_unreadable`
+for every caller when any revocation tombstone on the node fails to verify:
+that is a fact about the node, and it names no grant and no count. A label
+holding a value the node keeps secret withholds the whole answer from a caller
+that is not the operator (`secret_floor_withheld`).
 
 `ryeos sign` and `ryeos content pin` are not services: the daemon holds no
 operator key, so the CLI signs with the operator key in its own process.

@@ -249,6 +249,47 @@ async fn another_members_grant_never_appears_and_never_moves_the_count() {
 }
 
 #[tokio::test]
+async fn another_owners_revoked_grant_never_appears_and_never_moves_the_count() {
+    let (_tmp, _owner, state) = test_state::build_test_state();
+    let (member, second) = (key(36), key(37));
+    grant(&state, &member, "member");
+    let state = Arc::new(state);
+
+    let before = list(&state, member_context(&member), json!({}))
+        .await
+        .unwrap();
+    assert_eq!(before["page"]["total"], 1);
+
+    // The second owner's grant is revoked, so only its tombstone in the
+    // revocation ledger remains: the ledger path judges it on its own.
+    grant(&state, &second, "second");
+    ryeos_node_runtime::identity::revoke_authorized_key(
+        &state.config.authorized_keys_dir,
+        &bare(&second),
+        "retired",
+        "fp:operator-test",
+        &state.identity,
+    )
+    .unwrap();
+
+    let after = list(&state, member_context(&member), json!({}))
+        .await
+        .unwrap();
+    assert_eq!(fingerprints(&after), vec![typed(&member)]);
+    assert_eq!(after["page"]["total"], before["page"]["total"]);
+    assert_eq!(after["revision"], before["revision"]);
+    assert!(
+        !after.to_string().contains(&bare(&second)),
+        "the revoked grant of another owner reached the member: {after}"
+    );
+
+    let operator = list(&state, operator_context(&state), json!({}))
+        .await
+        .unwrap();
+    assert_eq!(row(&operator, &second)["state"], "revoked");
+}
+
+#[tokio::test]
 async fn a_remote_node_grant_is_listed_to_the_operator_only() {
     let (_tmp, _owner, state) = test_state::build_test_state();
     let (member, peer) = (key(41), key(42));
