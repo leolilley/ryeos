@@ -83,11 +83,13 @@ fn owning_function(text: &str, offset: usize) -> String {
     let rest = &text[line_end..];
     let next_fn = rest.find("fn ").map(|n| line_end + n);
     let next_brace = rest.find(['{', ';']).map(|n| line_end + n);
-    if text[line_start..offset].trim_start().starts_with("#![") {
+    // The line the attribute starts on, read from its first character.
+    let head = text[line_start..].trim_start();
+    if head.starts_with("#![") {
         // An inner attribute lifts the lint for its whole module or crate.
         return String::from("<module>");
     }
-    let on_item = text[line_start..offset].trim_start().starts_with("#");
+    let on_item = head.starts_with('#');
     match (on_item, next_fn, next_brace) {
         (true, Some(at), Some(brace)) if at < brace => name_after(at),
         _ => text[..offset]
