@@ -4,7 +4,6 @@
 //! testimony. The node-signed attestation separately joins their hashes to an
 //! authenticated operator, checked source generation and materializer policy.
 
-use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -71,19 +70,17 @@ impl GuestRuntimeMaterializationSourceEvidence {
                 anyhow::bail!("guest-runtime materialization signer keys are not strictly ordered");
             }
             previous_signer = Some(&signer.signer_fingerprint);
-            let encoded = signer
-                .verifying_key
-                .strip_prefix("ed25519:")
-                .ok_or_else(|| anyhow::anyhow!("materialization signer key is not Ed25519"))?;
-            let bytes = base64::engine::general_purpose::STANDARD.decode(encoded)?;
-            let key_bytes: [u8; 32] = bytes
-                .try_into()
-                .map_err(|_| anyhow::anyhow!("materialization signer key has wrong length"))?;
-            let key = lillux::crypto::VerifyingKey::from_bytes(&key_bytes)?;
-            if key.is_weak()
-                || base64::engine::general_purpose::STANDARD.encode(key_bytes) != encoded
-                || lillux::crypto::fingerprint(&key) != signer.signer_fingerprint
-            {
+            let key = crate::keys::tagged_signer_key(
+                &signer.verifying_key,
+                "guest-runtime materialization signer",
+                &crate::keys::KeyRefusals {
+                    not_ed25519: "materialization signer key is not Ed25519",
+                    wrong_length: "materialization signer key has wrong length",
+                    differs: "materialization signer key differs from fingerprint",
+                    small_order: "materialization signer key differs from fingerprint",
+                },
+            )?;
+            if key.fingerprint().to_hex() != signer.signer_fingerprint {
                 anyhow::bail!("materialization signer key differs from fingerprint");
             }
         }
@@ -309,6 +306,7 @@ fn require_label(label: &str, value: &str, maximum_bytes: usize) -> anyhow::Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+    use base64::Engine as _;
 
     fn hash(byte: char) -> String {
         byte.to_string().repeat(64)

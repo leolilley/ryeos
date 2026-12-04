@@ -15,7 +15,114 @@ mod rust_source_text;
 const HATCH: &str = ".as_ed25519(";
 
 /// (repository-relative file, enclosing function) of every allowed caller.
-const ALLOWED: &[(&str, &str)] = &[];
+const ALLOWED: &[(&str, &str)] = &[
+    // Stored [u8; 32] evidence keys handed to callers typed VerifyingKey until
+    // the return type moves onto PublicKey.
+    (
+        "crates/state/ryeos-state/src/external_content/products/qualification_testimony.rs",
+        "attester_key",
+    ),
+    (
+        "crates/state/ryeos-state/src/external_content/products/qualification_testimony.rs",
+        "origin_node_key",
+    ),
+    (
+        "crates/state/ryeos-state/src/external_content/products/transfer.rs",
+        "origin_key",
+    ),
+    // Trust-store signers and the node key are stored typed VerifyingKey
+    // until the trust store holds PublicKey.
+    (
+        "crates/engine/ryeos-engine/src/authority/trust.rs",
+        "decode_verifying_key",
+    ),
+    (
+        "crates/engine/ryeos-engine/src/authority/trust.rs",
+        "from_signer_entries",
+    ),
+    (
+        "crates/engine/ryeos-engine/src/authority/trust/registry.rs",
+        "verifying_key",
+    ),
+    (
+        "crates/engine/ryeos-engine/src/authority/trust/registry.rs",
+        "load_node_verifying_key",
+    ),
+    (
+        "crates/engine/ryeos-engine/src/authority/trust/registry.rs",
+        "new_verifying_key",
+    ),
+    // The node identity and authorized-key grants hand out VerifyingKey
+    // until their records hold PublicKey.
+    (
+        "crates/engine/ryeos-node-runtime/src/identity.rs",
+        "verified_key",
+    ),
+    (
+        "crates/engine/ryeos-node-runtime/src/identity.rs",
+        "load_grant_ignoring_revocation",
+    ),
+    // Remote node keys decoded for pins and descriptors, still typed
+    // VerifyingKey by their many callers.
+    (
+        "crates/daemon/ryeos-api/src/remote/config.rs",
+        "decode_signing_key",
+    ),
+    (
+        "crates/daemon/ryeos-api/src/remote/descriptor.rs",
+        "decode_node_key",
+    ),
+    // ryeos-app keys handed to callees in other crates that still take
+    // VerifyingKey (trusted signers, retained manifests, attestations).
+    (
+        "crates/daemon/ryeos-app/src/bundle_publication/standalone_publisher.rs",
+        "new",
+    ),
+    (
+        "crates/daemon/ryeos-app/src/bundle_publication/standalone_publisher.rs",
+        "new_resolving",
+    ),
+    (
+        "crates/daemon/ryeos-app/src/bundle_publication/standalone_publisher.rs",
+        "verify_release_evidence",
+    ),
+    (
+        "crates/daemon/ryeos-app/src/bundle_publication/standalone_publisher.rs",
+        "verify_substrate_release_evidence",
+    ),
+    (
+        "crates/daemon/ryeos-app/src/external_artifacts.rs",
+        "publish_retained_lifecycle_artifacts",
+    ),
+    (
+        "crates/daemon/ryeos-app/src/external_artifacts.rs",
+        "verify_retained_lifecycle_closure",
+    ),
+    (
+        "crates/daemon/ryeos-app/src/external_artifacts.rs",
+        "verify_retained_lifecycle_declaration",
+    ),
+    (
+        "crates/daemon/ryeos-app/src/node_config/sections/external_execution.rs",
+        "validate",
+    ),
+    (
+        "crates/daemon/ryeos-app/src/node_config/sections/runtime_snapshot_production/mod.rs",
+        "validate",
+    ),
+    (
+        "crates/daemon/ryeos-app/src/node_config/sections/runtime_snapshot_qualification/mod.rs",
+        "validate",
+    ),
+    (
+        "crates/daemon/ryeos-app/src/operator_external_content/remote_testimony_inspection.rs",
+        "node_public_key",
+    ),
+    (
+        "crates/daemon/ryeos-app/src/retained_bundle_evidence.rs",
+        "retained_verifier",
+    ),
+];
 
 fn repository_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))

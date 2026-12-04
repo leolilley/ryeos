@@ -5,7 +5,6 @@
 //! or worker qualification. The reader must verify every retained signature
 //! and join the object to a protected operation before using it.
 
-use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -103,19 +102,18 @@ impl RetainedLifecycleArtifacts {
         ] {
             require_hash(label, hash)?;
         }
-        let encoded = self
-            .signer_verifying_key
-            .strip_prefix("ed25519:")
-            .ok_or_else(|| anyhow::anyhow!("historical Bundle verifier is not Ed25519"))?;
-        let key_bytes: [u8; 32] = base64::engine::general_purpose::STANDARD
-            .decode(encoded)?
-            .try_into()
-            .map_err(|_| anyhow::anyhow!("historical Bundle verifier has wrong length"))?;
-        let verifier = lillux::crypto::VerifyingKey::from_bytes(&key_bytes)?;
+        let verifier = crate::keys::tagged_signer_key(
+            &self.signer_verifying_key,
+            "historical Bundle verifier",
+            &crate::keys::KeyRefusals {
+                not_ed25519: "historical Bundle verifier is not Ed25519",
+                wrong_length: "historical Bundle verifier has wrong length",
+                differs: "historical Bundle verifier differs from signer",
+                small_order: "historical Bundle verifier differs from signer",
+            },
+        )?;
         anyhow::ensure!(
-            !verifier.is_weak()
-                && base64::engine::general_purpose::STANDARD.encode(key_bytes) == encoded
-                && lillux::crypto::fingerprint(&verifier) == self.signer_fingerprint,
+            verifier.fingerprint().to_hex() == self.signer_fingerprint,
             "historical Bundle verifier differs from signer"
         );
         let roles = self
@@ -235,6 +233,7 @@ fn require_target(value: &str) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use base64::Engine as _;
 
     fn hash(byte: char) -> String {
         byte.to_string().repeat(64)
