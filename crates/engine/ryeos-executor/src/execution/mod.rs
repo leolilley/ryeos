@@ -2162,6 +2162,7 @@ impl HeadAdvanceNotApplied {
                 serde_json::Value::String(reported.status.as_str().to_owned()),
             );
         ryeos_engine::contracts::ExecutionCompletion {
+            launch_failure_diagnostic: None,
             status: ryeos_engine::contracts::ThreadTerminalStatus::Failed,
             outcome_code: Some(HEAD_ADVANCE_NOT_APPLIED.to_owned()),
             result: None,
@@ -3720,6 +3721,7 @@ mod head_advance_not_applied_tests {
     #[test]
     fn failed_completion_replaces_a_reported_success_with_the_typed_failure() {
         let reported = ryeos_engine::contracts::ExecutionCompletion {
+            launch_failure_diagnostic: None,
             status: ryeos_engine::contracts::ThreadTerminalStatus::Completed,
             outcome_code: Some("success".into()),
             result: Some(serde_json::json!({"answer": 42})),

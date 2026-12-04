@@ -121,6 +121,10 @@ impl TypedNodePolicy for EventStoragePolicy {
 pub struct EventStoragePolicySection;
 
 impl NodePolicySection for EventStoragePolicySection {
+    fn accepted_schemas(&self) -> &'static [u32] {
+        &[1]
+    }
+
     fn name(&self) -> &'static str {
         SECTION_NAME
     }
