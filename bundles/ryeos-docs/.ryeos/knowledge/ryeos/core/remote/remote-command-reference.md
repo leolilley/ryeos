@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-03T23:42:00Z:81738f189bdc2f4b6b8ba43269e3c3e5c23113d3f28bed479d1bcd0622178c16:VdnFbBo/gidmXpNNMxJWhrZ9noctHGIUlxP2RsOXKe+AhMsj7HnOCNAl0O7Un5t5HQfgZc2cSKnWj20zZpx0Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-04T00:21:03Z:267eaf07a6b392cb14edd397a3ca63bb2a14000b4b1754f06f56574aaa594d23:gY944Ydu9+14j1/QyaKbfM/V9g2S5CvVCQdtGZowySSPH3gZKSawbR4BuNy/CB6SQrWmwXuj13TdK0gXIVMzCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/remote
 tags: [remote, cli, reference, manpage, capabilities]
@@ -248,8 +248,10 @@ publication`) and the time it was issued, signs it with the node key it
 holds, and returns it: the signed document is the `yaml` field of the reply,
 and `descriptor_id` is its content hash (`sha256:<hex>` of the signed text).
 With `--issue` the daemon also keeps the document as the one `GET
-/published/node` serves to anyone without a key (`node_descriptor_not_issued`
-until one is issued). That route only reads the stored document; it never
+/published/node` serves to anyone without a key. The route is off unless the
+node's signed `public_routes` policy names `published/node` (off, it answers as
+a path that is not a route), and answers `node_descriptor_not_issued` until a
+descriptor is issued. That route only reads the stored document; it never
 signs. A descriptor grants nothing: a reader still verifies every signature
 itself, and `serves` and `protocol_versions` are advice.
 
@@ -264,7 +266,7 @@ ryeos remote-descriptor \
 
 The daemon fetches `GET /published/node` without a key, verifies the signature
 under the node key the document pins, and requires that key's fingerprint to be
-the one you gave. A valid descriptor of another node is refused with
+the one you gave, and that the document's `site_id` is that node's site. A valid descriptor of another node is refused with
 `remote_descriptor_fingerprint_unpinned`; a missing fingerprint with
 `remote_descriptor_fingerprint_required`. The fetch keeps nothing and pins
 nothing: the reply carries the verified descriptor, its `yaml` and its

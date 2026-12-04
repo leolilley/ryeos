@@ -242,6 +242,15 @@ impl RemoteDescriptor {
     /// another node.
     pub fn parse_signed_pinned(text: &str, expected: &str) -> Result<Self, RemoteDescriptorError> {
         let descriptor = Self::parse_signed(text)?;
+        // The body names the node it describes: its site is the site of the
+        // key that signed it, so one node cannot serve another's descriptor
+        // as its own.
+        if descriptor.site_id != format!("site:{}", descriptor.node.fingerprint) {
+            return Err(RemoteDescriptorError::Malformed(format!(
+                "site_id {} is not the site of node {}",
+                descriptor.site_id, descriptor.node.fingerprint
+            )));
+        }
         let expected = expected.strip_prefix("fp:").unwrap_or(expected);
         if descriptor.node.fingerprint != expected {
             return Err(RemoteDescriptorError::FingerprintUnpinned {
@@ -602,6 +611,18 @@ mod tests {
         let edited = yaml.replace("https://node.example.com", "https://evil.example.com");
         let err = RemoteDescriptor::parse_signed_pinned(&edited, &"0".repeat(64)).unwrap_err();
         assert_eq!(err.code(), "remote_descriptor_tampered");
+    }
+
+    #[test]
+    fn a_descriptor_whose_site_is_another_nodes_is_refused() {
+        let (_dir, identity) = identity();
+        let (mut descriptor, _) = build("https://node.example.com", &identity);
+        descriptor.site_id = format!("site:{}", "0".repeat(64));
+        let forged = descriptor.render_signed(identity.signing_key()).unwrap();
+        let fp = descriptor.node.fingerprint.clone();
+        let err = RemoteDescriptor::parse_signed_pinned(&forged, &fp).unwrap_err();
+        assert_eq!(err.code(), "remote_descriptor_malformed");
+        assert!(err.to_string().contains("is not the site of node"), "{err}");
     }
 
     #[test]

@@ -745,6 +745,11 @@ pub async fn serve(app: Arc<AppState>, request: Request) -> Response {
     let Some((route, captures)) = match_route(&path) else {
         return Refused::new(StatusCode::NOT_FOUND, "not_found").into_response();
     };
+    // The node descriptor route is off unless the signed `public_routes`
+    // policy names it; off, it answers exactly as a path that is not a route.
+    if route == PublishedRoute::Node && !node::enabled(&app) {
+        return Refused::new(StatusCode::NOT_FOUND, "not_found").into_response();
+    }
     let outcome = tokio::task::spawn_blocking(move || {
         let _slot = slot;
         handle(&app, route, &captures)

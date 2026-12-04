@@ -1,9 +1,35 @@
 //! `GET /published/node`: a stranger fetches the descriptor the operator
 //! issued, and only that. The route reads a stored document and never signs.
 
+use lillux::crypto::SigningKey;
 use ryeos_api::remote::descriptor::{RemoteDescriptor, descriptor_id};
 use ryeosd::test_support::DaemonHarness;
+use ryeosd::test_support::fast_fixture::FastFixture;
 use serde_json::{Value, json};
+
+/// Name `published/node` in the node-signed `public_routes` policy, before the
+/// init completion seals the generation.
+fn name_node_route(state_path: &std::path::Path, node: &SigningKey) -> anyhow::Result<()> {
+    let body = serde_yaml::to_string(&json!({
+        "schema": 1,
+        "routes": { "published/node": { "daily_bytes": 1_048_576, "concurrent_max": 4 } },
+    }))?;
+    std::fs::write(
+        state_path.join(".ryeos/node/policies/public_routes.yaml"),
+        lillux::signature::sign_content(&body, node, "#", None),
+    )?;
+    Ok(())
+}
+
+/// A daemon whose policy names the node descriptor route.
+async fn start_serving() -> (DaemonHarness, FastFixture) {
+    DaemonHarness::start_fast_with(
+        |state_path, _, fixture| name_node_route(state_path, &fixture.node),
+        |_| {},
+    )
+    .await
+    .expect("start daemon")
+}
 
 async fn get(h: &DaemonHarness, path: &str) -> (u16, Vec<u8>) {
     let (status, _, body) = h
@@ -15,7 +41,7 @@ async fn get(h: &DaemonHarness, path: &str) -> (u16, Vec<u8>) {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_stranger_fetches_the_issued_descriptor_and_nothing_before_it_is_issued() {
-    let (h, _fixture) = DaemonHarness::start_fast().await.expect("start daemon");
+    let (h, _fixture) = start_serving().await;
 
     // Nothing is issued: the route answers one typed refusal and signs nothing.
     let (status, body) = get(&h, "/published/node").await;
@@ -81,7 +107,7 @@ async fn a_stranger_fetches_the_issued_descriptor_and_nothing_before_it_is_issue
 
 #[tokio::test(flavor = "multi_thread")]
 async fn another_node_fetches_the_descriptor_and_checks_the_pinned_fingerprint_and_keeps_nothing() {
-    let (a, _a_fixture) = DaemonHarness::start_fast().await.expect("start A");
+    let (a, _a_fixture) = start_serving().await;
     let (b, _b_fixture) = DaemonHarness::start_fast().await.expect("start B");
     let origin = format!("http://{}", a.bind);
     let fetch = |fingerprint: String, url: String| {
@@ -162,4 +188,24 @@ async fn another_node_fetches_the_descriptor_and_checks_the_pinned_fingerprint_a
     // Nothing was kept on B: it serves no descriptor of its own.
     let (status, _) = get(&b, "/published/node").await;
     assert_eq!(status, 404);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_route_is_off_unless_the_public_routes_policy_names_it() {
+    let (h, _fixture) = DaemonHarness::start_fast().await.expect("start daemon");
+    // Issued, but the policy does not name the route.
+    let (status, issued) = h
+        .post_execute(
+            "service:remote/descriptor",
+            ".",
+            json!({ "name": "home", "serves": ["publication"], "issue": true }),
+        )
+        .await
+        .expect("post /execute");
+    assert_eq!(status.as_u16(), 200, "{issued:#}");
+    // Off, it answers byte for byte as a path that is not a route.
+    let (off_status, off_body) = get(&h, "/published/node").await;
+    let (none_status, none_body) = get(&h, "/published/node/extra").await;
+    assert_eq!(off_status, 404);
+    assert_eq!((off_status, off_body), (none_status, none_body));
 }
