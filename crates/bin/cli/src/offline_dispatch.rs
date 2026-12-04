@@ -1152,13 +1152,15 @@ async fn prefer_live_daemon_for_dual_mode(app_root: &Path) -> Result<bool, CliEr
         | ryeos_node::LifecycleStatus::Unresponsive { .. } => Ok(true),
         ryeos_node::LifecycleStatus::Stopped { .. }
         | ryeos_node::LifecycleStatus::NotInitialized { .. } => Ok(false),
-        ryeos_node::LifecycleStatus::Stale { diagnostics, .. } => Err(CliError::Local {
+        ryeos_node::LifecycleStatus::Stale { diagnostics, .. } => Err(CliError::NodeState {
+            state: crate::error::NodeUnready::NotRunning,
             detail: format!(
                 "dual-mode command refused because node lifecycle ownership is stale: {}",
                 diagnostics.message
             ),
         }),
-        ryeos_node::LifecycleStatus::Failed { startup, .. } => Err(CliError::Local {
+        ryeos_node::LifecycleStatus::Failed { startup, .. } => Err(CliError::NodeState {
+            state: crate::error::NodeUnready::NotRunning,
             detail: format!(
                 "dual-mode command refused because node startup failed during {}: {}",
                 startup.phase.as_str(),
@@ -1965,6 +1967,45 @@ else:
         .unwrap();
 
         assert!(outcome.is_none(), "daemon-only command ran offline");
+    }
+
+    #[test]
+    fn a_registered_engine_refuses_a_project_at_the_node_config_directory() {
+        let fixture = Fixture::new();
+        let roots: Vec<PathBuf> = crate::node_descriptors::load_verified_snapshot(&fixture.system)
+            .unwrap()
+            .bundles
+            .iter()
+            .map(|record| record.path.clone())
+            .collect();
+        let build = |project: &Path| {
+            crate::effective_metadata::build_effective_item_engine(
+                &fixture.system,
+                Some(project),
+                &roots,
+            )
+        };
+
+        let refused =
+            build(&fixture.system).expect_err("a project at the node-config directory must refuse");
+        assert!(
+            matches!(
+                refused.downcast_ref::<ryeos_engine::error::EngineError>(),
+                Some(ryeos_engine::error::EngineError::ConfigRootAmbiguous { spaces, .. })
+                    if spaces == "node, project"
+            ),
+            "{refused:#}"
+        );
+
+        // A project under the node's `.ryeos` is not the node-config
+        // directory: the daemon's workspaces are such projects.
+        let under = fixture
+            .system
+            .join(ryeos_engine::AI_DIR)
+            .join("state/cache/executions/one");
+        std::fs::create_dir_all(under.join(ryeos_engine::AI_DIR)).unwrap();
+        build(&under).unwrap();
+        build(&fixture.project).unwrap();
     }
 
     #[test]

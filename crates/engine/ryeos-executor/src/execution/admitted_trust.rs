@@ -34,6 +34,7 @@ fn validate_digest_node(policy: &CurrentTrust<'_>, node: &ResolutionDigestNode) 
         node.source_space,
         node.trust_class,
         node.signer_fingerprint.as_deref(),
+        &node.raw_content_digest,
     )
 }
 
@@ -68,6 +69,7 @@ fn validate_resolution_node(policy: &CurrentTrust<'_>, node: &ResolvedAncestor) 
         node.source_space,
         node.trust_class,
         node.signer_fingerprint.as_deref(),
+        &node.source_content_digest,
     )
 }
 
@@ -117,6 +119,7 @@ fn validate_config_contributor(
         config_space(contributor.space),
         config_trust(contributor.trust_class),
         Some(&contributor.signer_fingerprint),
+        &contributor.content_digest,
     )
 }
 
@@ -302,6 +305,7 @@ fn validate_plan_authority(
         authority.source_space,
         authority.trust_class,
         authority.signer_fingerprint.as_deref(),
+        &authority.content_hash,
     )
 }
 
@@ -366,6 +370,7 @@ mod tests {
                 ItemSpace::Project,
                 TrustClass::TrustedProject,
                 Some(&fingerprint),
+                &"a".repeat(64),
             )
             .unwrap();
 
@@ -376,6 +381,7 @@ mod tests {
                 ItemSpace::Project,
                 TrustClass::TrustedProject,
                 Some(&fingerprint),
+                &"a".repeat(64),
             )
             .unwrap_err();
         assert!(error.to_string().contains("no longer project-trusted"));
@@ -392,6 +398,7 @@ mod tests {
                 ItemSpace::Project,
                 TrustClass::UntrustedProject,
                 Some(&fingerprint),
+                &"a".repeat(64),
             )
             .unwrap();
     }

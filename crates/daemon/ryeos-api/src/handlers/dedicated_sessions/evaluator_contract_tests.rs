@@ -255,7 +255,7 @@ config_schema: {type: object, properties: {}, additionalProperties: false}
             &candidate,
             engine.kinds.get(kind).unwrap().external_content_contract(),
             config_proofs,
-            &engine.launch_config_roots(&roots),
+            &engine.launch_config_roots(&roots)?,
             None,
             None,
             None,
