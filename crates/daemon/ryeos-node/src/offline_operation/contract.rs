@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 
 use anyhow::{Context, Result, bail, ensure};
 use base64::Engine as _;
-use lillux::crypto::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
+use lillux::crypto::{Signature, Signer, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -260,7 +260,8 @@ impl SignedRequest {
     }
 
     pub fn verify_signature(&self, key: &VerifyingKey) -> Result<()> {
-        key.verify(
+        lillux::crypto::verify_ed25519(
+            key,
             &canonical_bytes(&self.body)?,
             &decode_signature(&self.signature)?,
         )
@@ -319,12 +320,12 @@ impl SignedReceipt {
     }
 
     pub fn verify(&self, node_key: &VerifyingKey) -> Result<()> {
-        node_key
-            .verify(
-                &canonical_bytes(&self.body)?,
-                &decode_signature(&self.signature)?,
-            )
-            .context("receipt signature does not verify")
+        lillux::crypto::verify_ed25519(
+            node_key,
+            &canonical_bytes(&self.body)?,
+            &decode_signature(&self.signature)?,
+        )
+        .context("receipt signature does not verify")
     }
 }
 
@@ -360,12 +361,12 @@ impl SignedCheckpoint {
     }
 
     pub fn verify(&self, node_key: &VerifyingKey) -> Result<()> {
-        node_key
-            .verify(
-                &canonical_bytes(&self.body)?,
-                &decode_signature(&self.signature)?,
-            )
-            .context("checkpoint signature does not verify")
+        lillux::crypto::verify_ed25519(
+            node_key,
+            &canonical_bytes(&self.body)?,
+            &decode_signature(&self.signature)?,
+        )
+        .context("checkpoint signature does not verify")
     }
 }
 
@@ -564,12 +565,12 @@ impl SignedRefusal {
     }
 
     pub fn verify(&self, node_key: &VerifyingKey) -> Result<()> {
-        node_key
-            .verify(
-                &canonical_bytes(&self.body)?,
-                &decode_signature(&self.signature)?,
-            )
-            .context("refusal signature does not verify")
+        lillux::crypto::verify_ed25519(
+            node_key,
+            &canonical_bytes(&self.body)?,
+            &decode_signature(&self.signature)?,
+        )
+        .context("refusal signature does not verify")
     }
 }
 
