@@ -187,6 +187,9 @@ jobs:
       e2e_shards: ${{ steps.classify.outputs.e2e_shards || '[1]' }}
       e2e_binaries: ${{ steps.classify.outputs.e2e_binaries || 'ERROR' }}
       e2e_filter: ${{ steps.classify.outputs.e2e_filter || 'ERROR' }}
+      e2e_routed: ${{ steps.classify.outputs.e2e_routed || 'ERROR' }}
+      e2e_routed_all: ${{ steps.classify.outputs.e2e_routed_all || 'ERROR' }}
+      e2e_exclude: ${{ steps.classify.outputs.e2e_exclude }}
       # `true` or `false` per full-CI-only suite, from [full_ci.<suite>] in the same map: a gate
       # runs the process-scope jobs or the crash qualification chain only when the branch
       # changes a path the suite declares. Unset or ERROR (a fault) runs the suite; only
@@ -216,6 +219,15 @@ jobs:
               echo "bundles_changed=true"
             } >> "$GITHUB_OUTPUT"
             echo "### Gate: full (not a merge_gates dispatch)" | tee -a "$GITHUB_STEP_SUMMARY"
+            # A full run still needs the routed groups (every routed test runs in the
+            # Routed daemon e2e job) and the exclusion the workspace shards apply. A
+            # classifier fault leaves them unset, which fails the run, never skips it.
+            if python3 -I .ryeos/tools/ryeos/development/repository-validation/lib/classify-merge-gate.py --base-ref origin/next --rule wide > "$RUNNER_TEMP/classification"; then
+              grep -E '^(e2e_routed_all|e2e_exclude)=' "$RUNNER_TEMP/classification" >> "$GITHUB_OUTPUT"
+              grep -E '^(e2e_routed_all|e2e_exclude)=' "$RUNNER_TEMP/classification" | tee -a "$GITHUB_STEP_SUMMARY"
+            else
+              echo "### Routed groups: classifier failed" | tee -a "$GITHUB_STEP_SUMMARY"
+            fi
             exit 0
           fi
           # A classifier fault must leave the output unset (the job defaults it to full).
@@ -223,7 +235,7 @@ jobs:
             echo "### Gate: full (classifier failed)" | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          grep -E '^(mode|bundles_changed|test_packages|e2e_tests|e2e_shards|e2e_binaries|e2e_filter|process_scope_suites|process_scope|crash)=' "$RUNNER_TEMP/classification" >> "$GITHUB_OUTPUT"
+          grep -E '^(mode|bundles_changed|test_packages|e2e_tests|e2e_shards|e2e_binaries|e2e_filter|e2e_routed|e2e_routed_all|e2e_exclude|process_scope_suites|process_scope|crash)=' "$RUNNER_TEMP/classification" >> "$GITHUB_OUTPUT"
           # A changed package no coverage-map entry names runs no daemon e2e test; say so.
           sed -n 's/^e2e_uncovered=//p' "$RUNNER_TEMP/classification" | jq -r '.[]?' | while IFS= read -r package; do
             echo "::warning title=No daemon e2e coverage::$package changed, but no entry in crates/bin/daemon/tests/e2e-coverage.toml covers it, so no daemon e2e test runs for it."
@@ -1173,7 +1185,7 @@ jobs:
   test-shard:
     name: Workspace tests shard ${{ matrix.shard }}/8
     if: ${{ needs.reuse.outputs.skip != 'true' }}
-    needs: [reuse, bundles, workspace-archive]
+    needs: [reuse, bundles, workspace-archive, classify]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
@@ -1274,10 +1286,15 @@ jobs:
           # Each daemon a test starts writes its stderr here, so a failed shard can
           # upload the files the test's own failure message only quotes a tail of.
           RYEOSD_TEST_STDERR_DIR: ${{ runner.temp }}/daemon-stderr
+          # Tests whose coverage entry routes them elsewhere (another bundle set or the
+          # process-scope job) run in e2e-routed, never here.
+          E2E_EXCLUDE: ${{ needs.classify.outputs.e2e_exclude }}
         run: |
           set -o pipefail
+          exclude=()
+          if [[ -n "$E2E_EXCLUDE" ]]; then exclude=(-E "not ($E2E_EXCLUDE)" --no-tests=pass); fi
           ./scripts/gate.sh --nextest-run-archive "$RUNNER_TEMP/test-archive/workspace.tar.zst" \
-            2>&1 | tee "$RUNNER_TEMP/shard.log"
+            "${exclude[@]}" 2>&1 | tee "$RUNNER_TEMP/shard.log"
 
       - name: Report this shard's seconds per test binary
         # Refresh runner-host/lib/workspace-test-binary-seconds.json from these
@@ -2138,6 +2155,131 @@ jobs:
           path: ${{ runner.temp }}/daemon-stderr
           if-no-files-found: ignore
           retention-days: 7
+
+  e2e-routed:
+    # Daemon tests whose e2e-coverage.toml entry names a bundle_set or an isolation: each
+    # group (bundle set, isolation) runs here on a runner that populates that set, and,
+    # for isolation "process_scope", prepares the host the way process-scope-e2e does and
+    # runs the tests as the administrator under the real process-scope mode. A merge gate
+    # runs the groups its classification selected; every full run runs all of them.
+    name: Routed daemon e2e (${{ matrix.group.bundle_set }}, ${{ matrix.group.isolation }})
+    needs: [reuse, classify]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    if: ${{ needs.reuse.outputs.skip != 'true' && needs.classify.outputs.e2e_routed_all != '[]' && needs.classify.outputs.e2e_routed_all != 'ERROR' && ((github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.e2e_routed != '[]') || github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates)) }}
+    strategy:
+      fail-fast: false
+      matrix:
+        group: ${{ fromJSON((github.event_name == 'workflow_dispatch' && inputs.merge_gates) && needs.classify.outputs.e2e_routed || needs.classify.outputs.e2e_routed_all) }}
+    env:
+      RUST_MIN_STACK: 8388608
+      E2E_FEATURES: scheduling,model-provider-setup,crash-qualification-test-support,handoff-test-support
+      BUNDLE_SET: ${{ matrix.group.bundle_set }}
+      ISOLATION: ${{ matrix.group.isolation }}
+      TESTS: ${{ join(matrix.group.tests, ' ') }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Install system dependencies
+        run: |
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-install.sh libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@fa04a1451ff1842e2626ccb99004d0195b455a88 # master, pinned
+        with:
+          toolchain: 1.95.0
+
+      - name: Prepare the runner
+        run: ./scripts/ci/prepare-runner.sh
+
+      - name: Allow the administrator an identity id map
+        if: ${{ matrix.group.isolation == 'process_scope' }}
+        run: |
+          echo 'root:0:65536' | sudo -n tee -a /etc/subuid /etc/subgid >/dev/null
+
+      - name: Install the enclosure init
+        if: ${{ matrix.group.isolation == 'process_scope' }}
+        run: |
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-install.sh --runtime-only tini
+          test -x /usr/bin/tini
+
+      - name: Check the cgroup host
+        if: ${{ matrix.group.isolation == 'process_scope' }}
+        run: |
+          set -euo pipefail
+          [[ "$(stat -fc %T /sys/fs/cgroup)" == cgroup2fs ]] || { echo "FAIL: /sys/fs/cgroup is not unified cgroup v2" >&2; exit 1; }
+          controllers="$(cat /sys/fs/cgroup/cgroup.controllers)"
+          for controller in memory pids; do
+            [[ " $controllers " == *" $controller "* ]] || { echo "FAIL: root cgroup has no $controller controller" >&2; exit 1; }
+          done
+
+      - name: Populate the bundle set
+        uses: ./.github/actions/restore-bundle-state
+        with:
+          bundles-changed: "true"
+          github-token: ${{ github.token }}
+          bundle-set: ${{ matrix.group.bundle_set }}
+
+      - name: Run the routed tests
+        env:
+          RYEOSD_TEST_STDERR_DIR: ${{ runner.temp }}/daemon-stderr
+        run: |
+          set -euo pipefail
+          mkdir -p "$RYEOSD_TEST_STDERR_DIR"
+          for t in $TESTS; do
+            build_json="$RUNNER_TEMP/build-$t.jsonl"
+            cargo test -p ryeosd --locked --features "$E2E_FEATURES" --test "$t" --no-run --message-format=json > "$build_json"
+            exe="$(jq -r --arg t "$t" 'select(.profile.test == true and .target.name == $t and .executable != null) | .executable' "$build_json")"
+            [[ "$(printf '%s\n' "$exe" | wc -l)" == 1 && -x "$exe" ]] || { echo "FAIL: expected exactly one $t executable, got: $exe" >&2; exit 1; }
+            log="$RUNNER_TEMP/$t.log"
+            set +e
+            if [[ "$ISOLATION" == process_scope ]]; then
+              sudo -n -E env "PATH=$PATH" "HOME=$HOME" "TMPDIR=$TMPDIR" "RUST_MIN_STACK=$RUST_MIN_STACK" \
+                "RYEOSD_TEST_STDERR_DIR=$RYEOSD_TEST_STDERR_DIR" \
+                "RYEOS_TEST_REQUIRE_PROCESS_SCOPES=1" "RYEOS_TEST_SCOPE_ACCOUNT=$(id -u):$(id -g)" \
+                "$exe" --test-threads=1 2>&1 | tee "$log"
+            else
+              "$exe" --test-threads=1 2>&1 | tee "$log"
+            fi
+            status="${PIPESTATUS[0]}"
+            set -e
+            result="$(grep -E '^test result: ' "$log" | tail -n 1)"
+            echo "== $t ($BUNDLE_SET, $ISOLATION): exit $status; $result"
+            [[ "$status" == 0 ]] || { echo "FAIL: $t exited $status" >&2; exit 1; }
+            if ! [[ "$result" =~ ^test\ result:\ ok\.\ ([0-9]+)\ passed\;\ 0\ failed\;\ 0\ ignored ]] || (( BASH_REMATCH[1] == 0 )); then
+              echo "FAIL: $t must pass at least one test with none failed or ignored: $result" >&2; exit 1
+            fi
+            if grep -Eiq 'suite skipped|: skipped:' "$log"; then echo "FAIL: $t reported a skip" >&2; exit 1; fi
+          done
+
+      - name: Upload daemon stderr of a failed run
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: routed-e2e-stderr-${{ matrix.group.bundle_set }}-${{ matrix.group.isolation }}
+          path: ${{ runner.temp }}/daemon-stderr
+          if-no-files-found: ignore
+
+  e2e-routed-classification:
+    # The routed job's matrix cannot be built from a classification that failed, so a
+    # classifier fault (e2e_routed_all = ERROR, or e2e_routed = ERROR in a merge gate) fails
+    # here instead of
+    # skipping the routed tests.
+    name: Routed daemon e2e (classification failed)
+    needs: [reuse, classify]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    if: ${{ needs.reuse.outputs.skip != 'true' && (needs.classify.outputs.e2e_routed_all == 'ERROR' || (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.e2e_routed == 'ERROR')) }}
+    steps:
+      - name: The classifier could not compute the routed groups
+        run: |
+          echo "::error::classification failed (e2e_routed or e2e_routed_all is ERROR): the routed daemon tests did not run"
+          exit 1
 
   # G-11: the 21 capacity rollovers are `#[ignore]` and return early unless
   # RYEOS_LONG_E2E=1, so no other job ever ran them. This runs them on request

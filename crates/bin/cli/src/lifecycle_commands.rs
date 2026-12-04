@@ -346,6 +346,11 @@ const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
         category: "maintenance",
     },
     LocalCommandDescriptor {
+        tokens: &["trust", "succession-statement"],
+        summary: "Write the statement that replaces a publisher key by a new one, signed by the old key you name by path; touches no node",
+        category: "meta",
+    },
+    LocalCommandDescriptor {
         tokens: &["trust", "principal", "pin"],
         summary: "Pin a principal record on a stopped node, showing its keys and the events the pin adds",
         category: "maintenance",
@@ -651,7 +656,12 @@ pub async fn try_dispatch(
                 .map_err(map_local_err)?;
             Ok(true)
         }
-        ("trust", Some(verb @ ("pin" | "scope" | "retire" | "revoke" | "succeed"))) => {
+        (
+            "trust",
+            Some(
+                verb @ ("pin" | "scope" | "retire" | "revoke" | "succeed" | "succession-statement"),
+            ),
+        ) => {
             crate::lifecycle_trust::run(verb, &argv[2..], console).map_err(map_local_err)?;
             Ok(true)
         }
