@@ -3756,7 +3756,8 @@ impl PinnedDirectory {
         if depth > max_depth {
             anyhow::bail!("recursive removal exceeds its directory depth bound");
         }
-        let entries = self.entries_no_follow_with_limit_and_deadline(Some(*remaining), deadline)?;
+        let entries =
+            self.entries_no_follow_with_limit_and_deadline(Some(*remaining), deadline, false)?;
         *remaining = remaining
             .checked_sub(entries.len())
             .ok_or_else(|| anyhow::anyhow!("recursive removal entry budget underflow"))?;
@@ -4446,6 +4447,15 @@ impl PinnedDirectory {
         self.entries_no_follow_with_limit(None)
     }
 
+    /// [`Self::entries_no_follow`] for a directory other writers change while
+    /// it is read: an entry removed between enumeration and inspection (a
+    /// rename temporary renamed into place, say) is left out, as it is no
+    /// longer there. Every other inspection failure is still an error.
+    #[cfg(unix)]
+    pub fn entries_no_follow_present(&self) -> Result<Vec<PinnedDirectoryEntryMetadata>> {
+        self.entries_no_follow_with_limit_and_deadline(None, None, true)
+    }
+
     /// Inventory this tree without following any link: each entry's kind and
     /// permission bits, a regular file's size and SHA-256, a symlink's target.
     /// It fails closed: an entry other than a directory, regular file or
@@ -4542,7 +4552,7 @@ impl PinnedDirectory {
         &self,
         max_entries: Option<usize>,
     ) -> Result<Vec<PinnedDirectoryEntryMetadata>> {
-        self.entries_no_follow_with_limit_and_deadline(max_entries, None)
+        self.entries_no_follow_with_limit_and_deadline(max_entries, None, false)
     }
 
     #[cfg(unix)]
@@ -4550,6 +4560,7 @@ impl PinnedDirectory {
         &self,
         max_entries: Option<usize>,
         deadline: Option<crate::time::MonotonicDeadline>,
+        skip_vanished: bool,
     ) -> Result<Vec<PinnedDirectoryEntryMetadata>> {
         check_original_traversal_deadline(deadline)?;
         let mut entries = Vec::new();
@@ -4577,7 +4588,11 @@ impl PinnedDirectory {
                 )
             } != 0
             {
-                return Err(std::io::Error::last_os_error()).with_context(|| {
+                let error = std::io::Error::last_os_error();
+                if skip_vanished && error.kind() == std::io::ErrorKind::NotFound {
+                    continue;
+                }
+                return Err(error).with_context(|| {
                     format!(
                         "inspect pinned directory entry {}",
                         self.path.join(&name).display()

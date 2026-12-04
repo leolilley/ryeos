@@ -130,12 +130,18 @@ impl RetainedRuntimeSnapshotProductionBinding {
             "retained snapshot producer identity is invalid"
         );
         self.document.validate()?;
-        let key = lillux::crypto::VerifyingKey::from_bytes(&self.signer_verifying_key)
-            .context("retained snapshot producer key is invalid")?;
+        let signer_key = crate::keys::raw_key(
+            &self.signer_verifying_key,
+            "retained snapshot producer key is invalid",
+        )?;
         ensure!(
-            lillux::signature::compute_fingerprint(&key) == self.signer,
+            signer_key.fingerprint().to_hex() == self.signer,
             "retained snapshot producer signer changed"
         );
+        let key = signer_key
+            .as_ed25519()
+            .copied()
+            .ok_or_else(|| anyhow::anyhow!("key is not an Ed25519 key"))?;
         ensure!(
             !self.signed_source.is_empty()
                 && self.signed_source.len()

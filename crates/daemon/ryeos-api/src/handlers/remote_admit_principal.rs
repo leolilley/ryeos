@@ -9,7 +9,7 @@
 use std::sync::Arc;
 
 use base64::Engine as _;
-use lillux::crypto::{Signature, Signer as _, Verifier as _};
+use lillux::crypto::Signer as _;
 use serde_json::{Value, json};
 
 use crate::handler_context::HandlerContext;
@@ -108,21 +108,21 @@ fn cosigned_claim_body(
         claim.nonce,
     );
     let claim_digest = lillux::cas::sha256_hex(claim_text.as_bytes());
-    let signature_bytes = base64::engine::general_purpose::STANDARD
-        .decode(claim.signature)
-        .map_err(|_| HandlerError::BadRequest("invalid signature encoding".into()))?;
-    let signature = Signature::from_slice(&signature_bytes)
-        .map_err(|_| HandlerError::BadRequest("invalid signature".into()))?;
-    grant
-        .public_key
-        .verify(claim_digest.as_bytes(), &signature)
-        .map_err(|_| {
-            HandlerError::Forbidden(
-                "the claim is not signed by the calling principal's key; a principal can only \
+    crate::signature_check::verify_ed25519_base64(
+        &grant.public_key,
+        claim_digest.as_bytes(),
+        claim.signature,
+    )
+    .map_err(|refusal| match refusal {
+        crate::signature_check::SignatureCheck::Encoding => {
+            HandlerError::BadRequest("invalid signature encoding".into())
+        }
+        _ => HandlerError::Forbidden(
+            "the claim is not signed by the calling principal's key; a principal can only \
                  admit itself"
-                    .into(),
-            )
-        })?;
+                .into(),
+        ),
+    })?;
 
     let key_id = state.identity.principal_id();
     let content_hash = cosignature_content_hash(
