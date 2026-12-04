@@ -489,3 +489,68 @@ fn probe_evidence_must_report_exactly_the_retained_member_digests() {
     require_evidence_member_digests(&json!({ field: {} }), &none).unwrap();
     assert!(require_evidence_member_digests(&matching, &none).is_err());
 }
+
+/// Participants come only from a verifier that is a graph, and no test yet
+/// proves that a participant launched under its parent's deadline (its process
+/// timeout cut) qualifies and re-measures. This guard keeps every shipped
+/// qualification verifier a non-graph item until that test exists: the first
+/// graph verifier builds a participant fixture with
+/// `a_participant_launched_under_a_deadline_cut_qualifies_and_remeasures`
+/// beside it and removes this guard.
+#[test]
+fn no_shipped_qualification_verifier_is_a_graph_until_participants_are_proven() {
+    fn yaml_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = entry.file_name();
+            if path.is_dir() {
+                if !matches!(name.to_str(), Some("target" | "node_modules" | ".git")) {
+                    yaml_files(&path, out);
+                }
+            } else if matches!(
+                path.extension().and_then(|extension| extension.to_str()),
+                Some("yaml" | "yml")
+            ) {
+                out.push(path);
+            }
+        }
+    }
+    let repository = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../..")
+        .canonicalize()
+        .expect("repository root");
+    let mut files = Vec::new();
+    for root in ["bundles", ".ryeos"] {
+        yaml_files(&repository.join(root), &mut files);
+    }
+    let mut verifiers = Vec::new();
+    for file in &files {
+        let Ok(text) = std::fs::read_to_string(file) else {
+            continue;
+        };
+        for line in text.lines() {
+            let Some(value) = line.trim_start().strip_prefix("verifier_ref:") else {
+                continue;
+            };
+            let value = value.trim().trim_matches(|c| c == '"' || c == '\'');
+            verifiers.push((file.clone(), value.to_owned()));
+        }
+    }
+    assert!(
+        verifiers.len() >= 10,
+        "found only {} verifier_ref entries under bundles/ and .ryeos/; the scan no longer sees them",
+        verifiers.len()
+    );
+    let graphs: Vec<_> = verifiers
+        .iter()
+        .filter(|(_, verifier)| verifier.starts_with("graph:"))
+        .collect();
+    assert!(
+        graphs.is_empty(),
+        "a qualification verifier is a graph ({graphs:?}): ship it with a participant fixture and \
+         a_participant_launched_under_a_deadline_cut_qualifies_and_remeasures, then remove this guard"
+    );
+}
