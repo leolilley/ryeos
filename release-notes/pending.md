@@ -37,3 +37,38 @@ Operator steps:
 7. Run `ryeos`. The first run checks what the machine can enforce, creates your new node and key, sets up the host service and opens the workbench (`ryeos tui` for the terminal).
 8. Re-create on the 0.6.0 node: secrets with `ryeos vault set`; remotes with `ryeos remote pin <name> --descriptor <file>` from each operator's new signed descriptor; your own bundles again with `ryeos bundle install` (the first run already installed the official bundle set); schedules with `ryeos scheduler register`.
 9. Anyone who granted your old node a key or a scope grants the new node again: its key is new.
+
+### kind-schema core/protocol
+
+A protocol now declares a required `recording_depth` (opaque, captured, signalled or structured): how much of a run the node can record under it. A protocol file without one no longer loads.
+
+Operator steps:
+- None: the shipped protocols already declare it. If you ship your own protocol files in a bundle, add `recording_depth: opaque` (or the depth that protocol really provides) and re-sign them.
+
+### kind-schema core/runtime
+
+A runtime may declare `recording_depths`, the depth it provides for each protocol, and `recording_depth_judged_by: launched_worker` when the worker it launches judges the depth instead.
+
+Operator steps:
+- If you install a runtime from outside the official set that serves the runtime protocol (`protocol:ryeos/core/runtime`), add `recording_depths: [{protocol: "protocol:ryeos/core/runtime", depth: structured}]` to it and re-sign. Without it a launch is refused `recording_depth_unavailable`, before anything starts.
+
+### kind-schema core/worker
+
+A worker may declare `recording_depths`, the depth it provides for each session protocol it names.
+
+Operator steps:
+- If you install a worker from outside the official set that names `structured_session`, `trusted_structured_session` or `contained_structured_session`, add a `recording_depths` entry for that protocol, for example `recording_depths: [{protocol: "protocol:ryeos/core/structured_session", depth: structured}]`, and re-sign. Without it a launch is refused `recording_depth_unavailable`, before anything starts. Opaque needs no declaration.
+
+### version crates/state/ryeos-state/src/objects/admitted_launch_capsule.rs::ADMITTED_LAUNCH_CAPSULE_SCHEMA_VERSION added 43
+
+The admitted launch capsule is schema 43: a direct item's closure keeps the recording depths its executor declared, so a recovered or restored run is judged against what it was admitted with.
+
+Operator steps:
+- Together with the runtime operator epoch cut below: run `ryeos node reset execution-history --confirm --schema-cut-from 152 --schema-cut-to 153` on the next upgrade. Nothing is migrated; older capsules are cleared, not read.
+
+### version crates/daemon/ryeos-app/src/runtime_db.rs::RUNTIME_OPERATOR_SCHEMA_EPOCH added 153
+
+Runtime operator epoch 153 pairs with launch capsule schema 43 above.
+
+Operator steps:
+- `ryeos node reset execution-history --confirm --schema-cut-from 152 --schema-cut-to 153` (the same single step as the capsule entry above). If another change takes 153 first, the numbers in this entry move to the next free epoch.
