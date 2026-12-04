@@ -66,6 +66,7 @@ pub mod ignore;
 #[path = "io/mod.rs"]
 pub mod io;
 pub mod item_revised;
+pub(crate) mod keys;
 pub mod kind_profiles;
 pub mod launch_metadata;
 pub mod launch_stage_timings;

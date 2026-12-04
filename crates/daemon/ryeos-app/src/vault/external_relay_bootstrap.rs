@@ -6,7 +6,6 @@ use std::ffi::OsStr;
 
 use anyhow::{Context as _, Result, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use lillux::crypto::Verifier as _;
 use ryeos_external_execution_contract::guest_import_authorization::SignedGuestImportAuthorization;
 use ryeos_state::external_execution::transport::{
     ExternalSupervisorBootstrap, MAX_EXTERNAL_SUPERVISOR_BOOTSTRAP_BYTES,
@@ -166,14 +165,20 @@ fn validate_signed_import(
         .decode(&bootstrap.owner_public_key)?
         .try_into()
         .map_err(|_| anyhow::anyhow!("original relay owner key changed length"))?;
-    let owner_key = lillux::crypto::VerifyingKey::from_bytes(&owner_bytes)?;
+    let owner_key = crate::keys::raw_key(&owner_bytes, "original relay owner key is invalid")?;
     let signature_bytes: [u8; 64] = hex::decode(&signed.signature_hex)?
         .try_into()
         .map_err(|_| anyhow::anyhow!("original signed import signature changed length"))?;
+    let signature = crate::keys::signature(
+        &signature_bytes,
+        "original signed import signature is malformed",
+    )?;
     let signing_bytes = Zeroizing::new(authorization.signing_bytes()?);
-    owner_key.verify(
+    crate::keys::verify(
+        &owner_key,
         &signing_bytes,
-        &lillux::crypto::Signature::from_bytes(&signature_bytes),
+        &signature,
+        "original signed import signature does not verify",
     )?;
     ensure!(
         authorization.placement_thread_id == bootstrap.placement_thread_id

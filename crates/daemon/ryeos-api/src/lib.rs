@@ -31,6 +31,7 @@ pub mod route_error;
 pub mod routes;
 pub mod schedule_admission;
 pub mod scheduler_selection;
+pub(crate) mod signature_check;
 pub mod surface_views;
 #[cfg(feature = "test-support")]
 pub mod test_support;
