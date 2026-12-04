@@ -19,3 +19,13 @@ entry whose id is `clean-cut`, with the reinstall steps. Other sections, such
 as known issues, are free text.
 
 ## Cuts
+
+### version crates/daemon/ryeos-node/src/supervision.rs::HOST_SERVICE_BINDING_SCHEMA_VERSION added 5
+
+The host-service association now records the memory kept for the daemon (`controller_reserve_bytes`) and the daemon's `oom_score_adj` (`controller_oom_score_adj`), and `ryeos node host setup` requires both: `--controller-reserve-bytes <size>` (positive, below `--node-memory-bytes`; no job is given more than the ceiling less it) and `--controller-oom-score-adj <score>` (-999 to -1; the recipes use -500). A node set up by an earlier release is refused with `host_service_binding_stale` by `ryeos start` and `ryeos node host setup` until it is set up again.
+
+Operator steps:
+1. Stop the node: `ryeos stop`.
+2. Retire its host association: `ryeos node host retire --confirm`.
+3. Set it up again with all four values, for example `ryeos node host setup --confirm --node-memory-bytes 8GiB --node-processes 512 --controller-reserve-bytes 1GiB --controller-oom-score-adj -500`.
+4. Start it: `ryeos start`. Nodes that never ran host setup need nothing.
