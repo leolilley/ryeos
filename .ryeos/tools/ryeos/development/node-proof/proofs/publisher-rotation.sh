@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-04T15:12:28Z:ceeffc79f4f4ebf8f3a9b6dcac9f193f671c4d83afc6a16354caac9ea927d379:NaRHeiy6vIYvwH1T+OJfwx3WyswUVQuxD1aQcv8b9DMqpeot6FOuVked9rjjsqRQwAR0Y9RWVxFJxkFu3+VMDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T15:13:19Z:c854b3c6c3fa978367113699d4aa973755584080fcf5464dc2fa6d701902dccb:fje2nimp+WtDyRaTcm8mVeJDGOdGyUX+YxNpJEG3hhfXLXw2xAO9K5g4CucFUsWK9jJzrPrIh40jJ9hNWTqaDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -15,8 +15,11 @@
 #      `ryeos trust succeed`), and the node is restarted, the bundle installed
 #      before the rotation is still listed, and the signer list shows A
 #      retired and B active.
-#   2. A bundle signed by B installs and is listed: the successor takes over
-#      A's standing.
+#   2. The successor takes over A's standing. A bundle signed by B installs
+#      natively and is listed. A second node, which pins B, publishes another
+#      B-signed bundle; node 1 pins it as a registry, pulls it by name, the
+#      pull stages it, one apply-plan activates it at the next start, and it
+#      is listed.
 #   3. A fresh bundle signed by A is refused at install with a typed code,
 #      trust_signer_retired (the item-level trust_signer_retired_unheld is
 #      accepted too, and the exact code seen is printed), and it is not listed
@@ -25,11 +28,9 @@
 #      written, the registry digest is unchanged, and the CLI says the
 #      registry already holds the requested state.
 #
-# The install here is the native `bundle install` on a stopped node. The
-# stage and apply path (`ryeos pull`, then `ryeos node bundle-staging
-# apply-plan`) needs a publishing node and a pulling node, and a pull never
-# takes a name a native install holds; it ends in the same install path and
-# the same signer check, so this proof exercises that check directly.
+# Node 1 is the rotated node and the puller; node 2 is the publisher. A pull
+# never takes a name a native install holds, so the pulled bundle has a name
+# node 1 does not hold.
 #
 # The workflow has already brought the node up (initialised, host setup,
 # started, doctor clean). This script does not bring nodes up or down and uses
@@ -37,8 +38,8 @@
 # bundle install both need it stopped. Cleanup removes only the proof's
 # temporary directory and never decides the exit status.
 #
-# Reads NODE_PROOF_NODES (at least 1), NODE_PROOF_1_APP_ROOT and
-# NODE_PROOF_RYEOS, which the workflow sets. It must run from the repository
+# Reads NODE_PROOF_NODES (at least 2), NODE_PROOF_1_BIND, NODE_PROOF_2_BIND,
+# NODE_PROOF_1_APP_ROOT, NODE_PROOF_2_APP_ROOT and NODE_PROOF_RYEOS, which the workflow sets. It must run from the repository
 # root, as the workflow does.
 
 set -euo pipefail
@@ -47,7 +48,10 @@ export LC_ALL=C
 nodes="${NODE_PROOF_NODES:?NODE_PROOF_NODES is not set}"
 ryeos="${NODE_PROOF_RYEOS:?NODE_PROOF_RYEOS is not set}"
 [[ "$nodes" =~ ^[1-9][0-9]*$ ]] || { printf 'NODE_PROOF_NODES must be a whole number\n' >&2; exit 2; }
+((nodes >= 2)) || { printf 'this proof needs two nodes; NODE_PROOF_NODES is %s\n' "$nodes" >&2; exit 2; }
 [[ -x "$ryeos" ]] || { printf 'no ryeos binary at %s\n' "$ryeos" >&2; exit 2; }
+bind2="${NODE_PROOF_2_BIND:?NODE_PROOF_2_BIND is not set}"
+root2="${NODE_PROOF_2_APP_ROOT:?NODE_PROOF_2_APP_ROOT is not set}"
 root1="${NODE_PROOF_1_APP_ROOT:?NODE_PROOF_1_APP_ROOT is not set}"
 
 repo_root="$(cd "$(dirname "$0")/../../../../../.." && pwd)"
@@ -57,6 +61,8 @@ sign_dev="$repo_root/.ryeos/tools/ryeos/development/maintainer/lib/sign-dev.sh"
 # Names no shipped bundle uses.
 held=rotation-held
 successor=rotation-new
+pulled=rotation-pulled
+registry=np-rotation-registry
 stale=rotation-stale
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/publisher-rotation.XXXXXX")"
@@ -245,7 +251,7 @@ printf 'PASS claim 1: %s, signed by A and installed before the rotation, is stil
 # ---------------------------------------------------------------------------
 # Claim 2: a bundle signed by B installs and is listed.
 # ---------------------------------------------------------------------------
-claim2="claim 2 (B-signed bundle installs)"
+claim2="claim 2 (B-signed bundles install, stage and apply)"
 make_bundle "$successor" b
 node_cli_ok "$claim2" "$root1" stop
 node_cli_ok "$claim2" "$root1" bundle install "$successor" "$work/bundles/$successor"
@@ -254,7 +260,63 @@ wait_ready "$claim2" "$root1"
 node_cli_ok "$claim2" "$root1" bundle list
 [[ "$(listed "$successor")" == yes ]] || fail "$claim2" "$successor, signed by B, is not listed after install"
 [[ "$(listed "$held")" == yes ]] || fail "$claim2" "$held is no longer listed"
-printf 'PASS claim 2: %s, signed by B %s, installed and is listed beside %s\n' "$successor" "$fp_b" "$held"
+
+# Node 2 pins B, installs a B-signed bundle and publishes it; node 1 pins node
+# 2 as a registry and pulls the bundle by name.
+make_bundle "$pulled" b
+node_cli_ok "$claim2" "$root2" stop
+node_cli_ok "$claim2" "$root2" trust pin --from "$work/b.trust.toml" --role publisher
+node_cli_ok "$claim2" "$root2" bundle install "$pulled" "$work/bundles/$pulled"
+node_cli_ok "$claim2" "$root2" start
+wait_ready "$claim2" "$root2"
+not_after="$(date -u -d '+1 hour' +%Y-%m-%dT%H:%M:%SZ)"
+node_cli_ok "$claim2" "$root2" publish "$pulled" --not-after "$not_after" --json
+share="$(require_field "$claim2" share)"
+node_fp="$(printf '%s' "$share" | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("node",""))')"
+[[ -n "$node_fp" ]] || fail "$claim2" "publish of $pulled printed no node fingerprint"
+
+node_cli_ok "$claim2" "$root1" registry add "$registry" "http://$bind2" --node "$node_fp" --json
+[[ "$(require_field "$claim2" status)" == queued ]] || fail "$claim2" "registry add did not queue the pin"
+# The pin takes effect at the next start.
+node_cli_ok "$claim2" "$root1" stop
+node_cli_ok "$claim2" "$root1" start
+wait_ready "$claim2" "$root1"
+
+node_cli_ok "$claim2" "$root1" pull "$pulled@1.0.0" --from "$registry"
+stage_flags=()
+mapfile -t stage_flags < <(python3 -I -c '
+import json, sys
+doc = json.load(open(sys.argv[1]))
+body = doc if "plan" in doc else doc.get("result", {})
+plan = [entry["name"] for entry in body["plan"]]
+if plan != [sys.argv[2]]:
+    sys.exit("the plan is %r, expected %r" % (plan, [sys.argv[2]]))
+for stage in body["stages"]:
+    if stage["status"] != "staged":
+        sys.exit("stage %s has status %r" % (stage["bundle_name"], stage["status"]))
+    print("%s:%s:%s" % (stage["bundle_name"], stage["tree_digest"], stage["record_hash"]))
+' "$out" "$pulled" 2>"$err") || fail "$claim2" "the pull did not plan and stage $pulled"
+((${#stage_flags[@]} == 1)) || fail "$claim2" "expected one stage, got ${#stage_flags[@]}"
+[[ ! -e "$root1/.ryeos/bundles/$pulled" ]] || fail "$claim2" "the pull put $pulled in the bundle root before any apply"
+
+node_cli_ok "$claim2" "$root1" node bundle-staging apply-plan --stage "${stage_flags[0]}" --json
+[[ "$(require_field "$claim2" status)" == queued ]] || fail "$claim2" "apply-plan did not queue"
+node_cli_ok "$claim2" "$root1" stop
+node_cli_ok "$claim2" "$root1" start
+wait_ready "$claim2" "$root1"
+node_cli_ok "$claim2" "$root1" bundle list
+python3 -I -c '
+import json, sys
+doc = json.load(open(sys.argv[1]))
+body = doc if "bundles" in doc else doc.get("result", {})
+installed = [entry["name"] for entry in body["bundles"]]
+staged = [entry["name"] for entry in body.get("staged", [])]
+if sys.argv[2] not in installed:
+    sys.exit("%s is not installed (installed: %s)" % (sys.argv[2], installed))
+if sys.argv[2] in staged:
+    sys.exit("%s is still staged" % sys.argv[2])
+' "$out" "$pulled" 2>"$err" || fail "$claim2" "bundle list does not show $pulled applied"
+printf 'PASS claim 2: %s, signed by B %s, installed natively; %s, signed by B and published by node 2, was pulled, staged, applied at the next start and is listed\n' "$successor" "$fp_b" "$pulled"
 
 # ---------------------------------------------------------------------------
 # Claim 3: a fresh bundle signed by A is refused with a typed retirement code.
