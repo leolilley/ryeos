@@ -78,20 +78,6 @@ pub(crate) fn from_trusted(key: &lillux::crypto::VerifyingKey) -> anyhow::Result
         .map_err(|error| anyhow::anyhow!("trusted key refused: {}: {error}", error.code()))
 }
 
-/// Verify a standard-base64 signature over `message`. `refusal` is the site's
-/// own text; the typed reason follows it.
-pub(crate) fn verify_base64(
-    key: &PublicKey,
-    message: &[u8],
-    signature_b64: &str,
-    refusal: &str,
-) -> anyhow::Result<()> {
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(signature_b64)
-        .map_err(|error| anyhow::anyhow!("{refusal}: signature is not base64: {error}"))?;
-    verify_bytes(key, message, &bytes, refusal)
-}
-
 /// Verify raw signature bytes over `message`.
 pub(crate) fn verify_bytes(
     key: &PublicKey,
