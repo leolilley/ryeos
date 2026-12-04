@@ -4206,15 +4206,20 @@ fn recover_external_relay_bootstrap(
         .decode(&allocation.reservation.channel_owner_public_key)?
         .try_into()
         .map_err(|_| anyhow::anyhow!("original relay owner key changed length"))?;
-    let owner_key = lillux::crypto::VerifyingKey::from_bytes(&owner_bytes)?;
+    let owner_key = crate::keys::raw_key(&owner_bytes, "original relay owner key is invalid")?;
     let signature_bytes: [u8; 64] = hex::decode(&signed_import.signature_hex)?
         .try_into()
         .map_err(|_| anyhow::anyhow!("original signed import signature changed length"))?;
-    use lillux::crypto::Verifier as _;
+    let signature = crate::keys::signature(
+        &signature_bytes,
+        "original signed import signature is malformed",
+    )?;
     let signing_bytes = zeroize::Zeroizing::new(signed_import.authorization.signing_bytes()?);
-    owner_key.verify(
+    crate::keys::verify(
+        &owner_key,
         &signing_bytes,
-        &lillux::crypto::Signature::from_bytes(&signature_bytes),
+        &signature,
+        "original signed import signature does not verify",
     )?;
     let ticket = &signed_import.authorization.ticket;
     ensure!(
