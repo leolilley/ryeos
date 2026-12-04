@@ -83,6 +83,31 @@ fn request(h: &DaemonHarness) -> Value {
     })
 }
 
+/// A node whose catalog already has an open genesis, written as a first
+/// bootstrap would, before the node starts: planted then, the record is the
+/// node's own like the rest of its state, as on a real node.
+async fn start_with_open_genesis() -> (DaemonHarness, FastFixture) {
+    DaemonHarness::start_fast_release_authority_with(
+        |state_path, _, fixture| {
+            plant_release_catalog(state_path, fixture, NAMESPACE)?;
+            ReleaseRecordStore::for_app_root(state_path).begin_catalog_run(
+                "bootstrap",
+                ReleaseCatalog {
+                    catalog_remote: REMOTE.to_owned(),
+                    catalog_namespace: NAMESPACE.to_owned(),
+                },
+                "c".repeat(64),
+                "T-planted-genesis",
+                None,
+            )?;
+            Ok(())
+        },
+        |_| {},
+    )
+    .await
+    .expect("start a node that serves bundle-release, with an open genesis")
+}
+
 fn records(h: &DaemonHarness) -> ReleaseRecordStore {
     ReleaseRecordStore::for_app_root(&h.state_path)
 }
@@ -132,25 +157,8 @@ async fn the_operators_bootstrap_of_a_fresh_catalog_writes_a_launch_record() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_operators_bootstrap_of_a_catalog_with_an_open_genesis_is_refused() {
-    let (h, _fixture) = start().await;
+    let (h, _fixture) = start_with_open_genesis().await;
     let operator = h.user_key.clone().expect("fast fixture operator key");
-
-    // An open genesis for the catalog, written as a first bootstrap would.
-    records(&h)
-        .begin_catalog_run(
-            "bootstrap",
-            ReleaseCatalog {
-                catalog_remote: REMOTE.to_owned(),
-                catalog_namespace: NAMESPACE.to_owned(),
-            },
-            "c".repeat(64),
-            "T-planted-genesis",
-            None,
-        )
-        .expect("plant an open genesis record");
-    // The record the test wrote is the test's own; the running node reads it.
-    common::process_scopes::give_to_node(&h.state_path)
-        .expect("hand the planted record to the node");
     let before = records(&h).load_all().expect("load").len();
     assert_eq!(before, 1);
 
@@ -166,23 +174,8 @@ async fn the_operators_bootstrap_of_a_catalog_with_an_open_genesis_is_refused() 
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_non_operator_bootstrap_of_an_existing_catalog_is_refused_as_non_operator() {
-    let (h, fixture) = start().await;
+    let (h, fixture) = start_with_open_genesis().await;
     let intruder = authorize_non_operator(&h, &fixture);
-    records(&h)
-        .begin_catalog_run(
-            "bootstrap",
-            ReleaseCatalog {
-                catalog_remote: REMOTE.to_owned(),
-                catalog_namespace: NAMESPACE.to_owned(),
-            },
-            "c".repeat(64),
-            "T-planted-genesis",
-            None,
-        )
-        .expect("plant an open genesis record");
-    // The record the test wrote is the test's own; the running node reads it.
-    common::process_scopes::give_to_node(&h.state_path)
-        .expect("hand the planted record to the node");
     let before = records(&h).load_all().expect("load").len();
 
     let (status, reply) = execute_as(&h, &intruder, SERVICE, request(&h)).await;
