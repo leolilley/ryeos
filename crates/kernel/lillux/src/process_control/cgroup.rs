@@ -1642,14 +1642,15 @@ pub struct ProcessCgroup {
     freeze_owned: AtomicBool,
 }
 
-/// The `oom_score_adj` every job starts at: the kernel's first choice.
-pub const JOB_OOM_SCORE_ADJ: i16 = 1000;
+/// The `oom_score_adj` every job starts at, as written: the kernel's first
+/// choice.
+const JOB_OOM_SCORE_ADJ: &[u8] = b"1000";
 
 /// Write [`JOB_OOM_SCORE_ADJ`] to the calling process's own score. Only
 /// async-signal-safe calls, for use between fork and exec.
 fn raise_own_oom_score_to_job() -> io::Result<()> {
     const PATH: &std::ffi::CStr = c"/proc/self/oom_score_adj";
-    const VALUE: &[u8] = b"1000";
+    const VALUE: &[u8] = JOB_OOM_SCORE_ADJ;
     let descriptor = unsafe { libc::open(PATH.as_ptr(), libc::O_WRONLY | libc::O_CLOEXEC) };
     if descriptor < 0 {
         return Err(io::Error::last_os_error());
@@ -3308,7 +3309,7 @@ pub(super) mod tests {
             std::fs::read_to_string(format!("/proc/{}/oom_score_adj", fixture.child.id()))
                 .unwrap()
                 .trim(),
-            JOB_OOM_SCORE_ADJ.to_string()
+            std::str::from_utf8(JOB_OOM_SCORE_ADJ).unwrap()
         );
 
         let mut command = Command::new("sleep");
