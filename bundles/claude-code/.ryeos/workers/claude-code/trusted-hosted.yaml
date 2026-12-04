@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-04T02:09:38Z:8c256edd89052e86113593bd95872f9aea1606c9f4c22e6c81667536fd8c657f:3S15EbWcJCzKORLob/9UKwmxxhh7TzTktQSSxzTp19czWSbJMCN1bYt3sSsdDAzOf2Xx55VUd8lAvhTp5+1iAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T14:21:22Z:2d35d0e247ba98e4685cdfccf8f31e5f76c4a24edf2218e815190fd87a609e18:4UHlfgWspwyRFEd+lsjq8ZnwP1W2j/UVR+XWKEgjaXY/iwOBRQmvgD2M3qGNOhkAdUUj336XShUyyCRcKTTUAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "claude-code"
 version: "0.1.0"
 executor_id: "@subprocess"
@@ -6,6 +6,7 @@ description: "Trusted disposable Claude Code adapter profile for nodes that expl
 execution_protocol: protocol:ryeos/core/trusted_structured_session
 recording_depths:
   - { protocol: "protocol:ryeos/core/trusted_structured_session", depth: structured }
+  - { protocol: "protocol:ryeos/core/runtime", depth: structured }
 external_product_slots: []
 supported_target:
   os: linux

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-04T02:09:38Z:b96e517f6865284c2560fa3805154022ac3d769892b49b46d5c7c9d70940b786:jcCBsIW3fzfpW/An5PIqkohSF7EGy6Whvlp19+3F/6b5Z5bUoo5YM9fHDt9+inhLw310y6G9MXo+KNbgdWZnCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T14:21:22Z:c3d2e898925bf9fd99c0c5a1a553f58ce54c178b92155633659112ef7d0abdb9:1NSjcdeAGIjAkPRvmuBhGl85+B0+AIH65DNzP6K+6KMkI6LqzfZei0PNWQAo6VJPQ62VosBd1AS+eq3jw6/2Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "codex"
 version: "1.0.3"
 executor_id: "@subprocess"
@@ -6,6 +6,7 @@ description: "Codex authoring profile; select through config:codex/environments/
 execution_protocol: protocol:ryeos/core/structured_session
 recording_depths:
   - { protocol: "protocol:ryeos/core/structured_session", depth: structured }
+  - { protocol: "protocol:ryeos/core/runtime", depth: structured }
 external_product_slots: []
 filesystem_authority: captured_execution
 supported_target:

@@ -1,3 +1,4 @@
+# ryeos:signed:2026-12-04T14:21:22Z:c46d5e815302effc4c0e132cd57205db7548ccb3e53ed171ac8a9f032eb3ee41:at4JUoUHIeQkuLJazCUfoqJyrNq7kLsz9AQULPYk1/Pxil5pYdHOR1gkDW/2avFkL0OZi4fxrtoGJ73S++c4Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: fixture
 version: "1.0.0"
 executor_id: "@subprocess"
@@ -5,6 +6,7 @@ description: Offline structured-session adapter for the selected runtime fixture
 execution_protocol: protocol:ryeos/core/structured_session
 recording_depths:
   - { protocol: "protocol:ryeos/core/structured_session", depth: structured }
+  - { protocol: "protocol:ryeos/core/runtime", depth: structured }
 session_resources:
   real_uid_process_limit: 4096
 supported_target:

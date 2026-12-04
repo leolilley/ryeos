@@ -525,6 +525,7 @@ description: "Portable handoff qualification worker."
 execution_protocol: {execution_protocol}
 recording_depths:
   - {{ protocol: "{execution_protocol}", depth: structured }}
+  - {{ protocol: "protocol:ryeos/core/runtime", depth: structured }}
 external_product_slots: []
 supported_target:
   os: linux

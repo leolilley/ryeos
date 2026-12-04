@@ -54,10 +54,10 @@ Operator steps:
 
 ### kind-schema core/worker
 
-A worker may declare `recording_depths`, the depth it provides for each session protocol it names.
+A worker may declare `recording_depths`, the depth it provides for each session protocol it names and for the runtime protocol it is launched through.
 
 Operator steps:
-- If you install a worker from outside the official set that names `structured_session`, `trusted_structured_session` or `contained_structured_session`, add a `recording_depths` entry for that protocol, for example `recording_depths: [{protocol: "protocol:ryeos/core/structured_session", depth: structured}]`, and re-sign. Without it a launch is refused `recording_depth_unavailable`, before anything starts. Opaque needs no declaration.
+- If you install a worker from outside the official set that names `structured_session`, `trusted_structured_session` or `contained_structured_session`, add a `recording_depths` entry for that protocol, and one for `protocol:ryeos/core/runtime` (the worker-execution runtime judges the depth by the worker it launches), for example `recording_depths: [{protocol: "protocol:ryeos/core/structured_session", depth: structured}, {protocol: "protocol:ryeos/core/runtime", depth: structured}]`, and re-sign. Without it a launch is refused `recording_depth_unavailable`, before anything starts. Opaque needs no declaration.
 
 ### version crates/state/ryeos-state/src/objects/admitted_launch_capsule.rs::ADMITTED_LAUNCH_CAPSULE_SCHEMA_VERSION added 43
 
