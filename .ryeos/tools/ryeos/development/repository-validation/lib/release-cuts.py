@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-04T03:48:35Z:de9077feada6d0a35329e676d9338f6ae4706319751850b9fc656abb045bc581:JOzQ7kGA8iAgso0zObn8U+z5rKZ3Bk3XSt+ZNtWMOFx2ok0SLQtKckBDvZfQPmDwL5luHgSpafbwcm4QqQj3Ag==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T03:52:18Z:2ee9d244278be3417e3adc3fd72a438dfdb87e9bd35ffa2fe23f9321edc0d844:ZuWghcUxVpifr9AAXNSeG0zPAR4A6U/3AIBz6/7PMXPXCzVLDGSlb4asntuWPRbTEQ41421vTe19FDszuSTgBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -27,9 +27,11 @@ own start. Cut ids:
 - `bundle-resign <bundle>`: a signed file under bundles/<bundle>/ whose signed
   content hash changed, or that was added or removed (one id per bundle).
 
-Each cut id needs an entry in the notes at REF: `release-notes-pending.md`,
-`release-notes/v<version>.md`, and for a stable version also every
-`release-notes/v<version>-rc.<n>.md`. An entry is a heading `### <id>` with an
+Each cut id needs an entry in the notes at REF: `release-notes/pending.md`,
+`release-notes/v<version>.md` (pending's content moves there at release), and
+for a stable version also every `release-notes/v<version>-rc.<n>.md`. Entries
+live under the `## Cuts` heading of those files (other sections, such as known
+issues, are free text and never read as entries). An entry is a heading `### <id>` with an
 `Operator steps:` line followed by at least one step (`- ...` or `1. ...`, or
 text on the same line). "None: <reason>" is a valid step. `check` exits 1
 naming each cut with no entry or no steps; `report` lists the same and exits 0.
@@ -60,7 +62,8 @@ KINDS = re.compile(r"^bundles/([^/]+)/\.ryeos/node/engine/kinds/([^/]+)/")
 PROFILES = re.compile(r"^bundles/\.ryeos/node/init/profiles/(.+)$")
 SECTIONS = re.compile(r"(?:^|/)node_policy/sections/(.+)$")
 BUNDLE = re.compile(r"^bundles/([^/]+)/")
-PENDING = "release-notes-pending.md"
+PENDING = "release-notes/pending.md"
+CUTS_SECTION = "Cuts"
 CLEAN_CUT = "clean-cut"
 NOTES_DIR = "release-notes"
 
@@ -228,13 +231,15 @@ def entries(files: dict[str, str]) -> dict[str, bool]:
     """Entry id -> whether it carries operator steps."""
     found: dict[str, bool] = {}
     for text in files.values():
-        current, steps, awaiting = None, False, False
+        current, steps, awaiting, in_cuts = None, False, False, False
         for line in text.splitlines() + ["### "]:
             heading = re.match(r"^(#{1,3})\s+(.*?)\s*$", line)
             if heading:
                 if current is not None:
                     found[current] = found.get(current, False) or steps
-                current = heading.group(2) if heading.group(1) == "###" and heading.group(2) else None
+                if heading.group(1) != "###":
+                    in_cuts = heading.group(1) == "##" and heading.group(2) == CUTS_SECTION
+                current = heading.group(2) if heading.group(1) == "###" and heading.group(2) and in_cuts else None
                 steps = awaiting = False
                 continue
             if current is None:
@@ -288,7 +293,7 @@ def main() -> int:
         print(f"  stale entry (no such cut in this range): {stale}")
     if missing:
         refusals.append(f"{len(missing)} cut(s) since {start} lack a release-notes entry with operator steps; "
-                        f"add a `### <id>` entry with `Operator steps:` to {PENDING}")
+                        f"add a `### <id>` entry with `Operator steps:` under `## {CUTS_SECTION}` in {PENDING}")
     for refusal in refusals:
         print(f"{'REFUSE' if args.command == 'check' else 'would refuse'}: {refusal}")
     if refusals and args.command == "check":

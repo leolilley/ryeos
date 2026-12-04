@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-04T03:48:35Z:17ea1351b30f915346b204ef80daa5ca72199e5cce0f7c414cdf63c361042c55:YK7+oYEkb8nxGc6sutokzCN7JMrMnmTyBwy3aSQF/xRmh/1ekzw0iREiLjWCx76uIs2vX06fnF+2lwbHE0BoBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T03:52:18Z:fad01f21aca242350d5ff89874aa3c519eab46473e5d31eb33e0f2d04f862ef5:VP0DIjrz4+zQcD2V2OAT7DPE5c80eSlDi1qTRbl3HYNt4cD14MQx61mK/PpjiHIiVLviJxWIab1yf6kzi4JsBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -66,7 +66,7 @@ class Repo:
 
 
 def entry(cut: str, steps: str = "Operator steps:\n- run `node reset execution-history --schema-cut-from 152 --schema-cut-to 153`\n") -> str:
-    return f"### {cut}\n{steps}\n"
+    return f"## Cuts\n\n### {cut}\n{steps}\n"
 
 
 class ReleaseCuts(unittest.TestCase):
@@ -100,7 +100,7 @@ class ReleaseCuts(unittest.TestCase):
     def test_epoch_bump_with_entry_passes(self):
         self.repo.commit("rc1", tag="v0.6.0-rc.1")
         self.bump_epoch()
-        self.repo.write("release-notes-pending.md", "# Pending\n\n" + entry(EPOCH_ID))
+        self.repo.write("release-notes/pending.md", "# Pending\n\n" + entry(EPOCH_ID))
         self.repo.commit("epoch")
         result = self.repo.run("check", "0.6.0-rc.2")
         self.assert_passes(result)
@@ -108,13 +108,13 @@ class ReleaseCuts(unittest.TestCase):
 
     def test_entry_without_operator_steps_is_refused(self):
         self.bump_epoch()
-        self.repo.write("release-notes-pending.md", f"### {EPOCH_ID}\nThe epoch moved.\nOperator steps:\n\n")
+        self.repo.write("release-notes/pending.md", f"## Cuts\n\n### {EPOCH_ID}\nThe epoch moved.\nOperator steps:\n\n")
         self.repo.commit("epoch")
         self.assert_refused(self.repo.run("check", "0.6.0-rc.1"), "entry has no operator steps")
 
     def test_none_with_a_reason_is_a_step(self):
         self.bump_epoch()
-        self.repo.write("release-notes-pending.md", entry(EPOCH_ID, "Operator steps: None: no node was issued on 152.\n"))
+        self.repo.write("release-notes/pending.md", entry(EPOCH_ID, "Operator steps: None: no node was issued on 152.\n"))
         self.repo.commit("epoch")
         self.assert_passes(self.repo.run("check", "0.6.0-rc.1"))
 
@@ -128,7 +128,7 @@ class ReleaseCuts(unittest.TestCase):
         schema_id = "version crates/clients/base/src/presentation.rs::SHARED_PRESENTATION_SCHEMA added 3"
         refused = self.repo.run("check", "0.6.0")
         self.assert_refused(refused, f"cuts from v0.5.0", f"{schema_id}: NO ENTRY", f"{EPOCH_ID}: entry")
-        self.repo.write("release-notes-pending.md", entry(schema_id, "Operator steps:\n- None: a client-side format.\n"))
+        self.repo.write("release-notes/pending.md", entry(schema_id, "Operator steps:\n- None: a client-side format.\n"))
         self.repo.commit("notes")
         self.assert_passes(self.repo.run("check", "0.6.0"))
         # Without the rc's notes file, the rc-era cut is refused again.
@@ -200,13 +200,13 @@ class ReleaseCuts(unittest.TestCase):
                             "bundle-resign codex: NO ENTRY")
         self.assertNotIn("bundle-resign web", result.stdout)
 
-    CLEAN = "### clean-cut\nOperator steps:\n- retire the node and install 0.6.0 fresh (ryeos init)\n"
+    CLEAN = "## Cuts\n\n### clean-cut\nOperator steps:\n- retire the node and install 0.6.0 fresh (ryeos init)\n"
 
     def test_clean_cut_covers_a_stable_minor_crossing(self):
         self.bump_epoch()
         self.repo.commit("epoch", tag="v0.6.0-rc.1")
         self.repo.write("crates/clients/base/src/presentation.rs", "pub const SHARED_PRESENTATION_SCHEMA: u32 = 3;\n")
-        self.repo.write("release-notes-pending.md", self.CLEAN)
+        self.repo.write("release-notes/pending.md", self.CLEAN)
         self.repo.commit("schema + clean cut")
         result = self.repo.run("check", "0.6.0")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -216,7 +216,7 @@ class ReleaseCuts(unittest.TestCase):
     def test_clean_cut_is_refused_for_an_rc_range(self):
         self.repo.commit("rc1", tag="v0.6.0-rc.1")
         self.bump_epoch()
-        self.repo.write("release-notes-pending.md", self.CLEAN)
+        self.repo.write("release-notes/pending.md", self.CLEAN)
         self.repo.commit("epoch + clean cut")
         self.assert_refused(self.repo.run("check", "0.6.0-rc.2"), "covers only a stable release crossing",
                             f"{EPOCH_ID}: NO ENTRY")
@@ -224,13 +224,31 @@ class ReleaseCuts(unittest.TestCase):
     def test_clean_cut_is_refused_for_a_patch_range(self):
         self.repo.commit("0.6.0", tag="v0.6.0")
         self.bump_epoch()
-        self.repo.write("release-notes-pending.md", self.CLEAN)
+        self.repo.write("release-notes/pending.md", self.CLEAN)
         self.repo.commit("epoch + clean cut")
         self.assert_refused(self.repo.run("check", "0.6.1"), "covers only a stable release crossing",
                             f"{EPOCH_ID}: NO ENTRY")
 
+    def test_headings_outside_the_cuts_section_are_not_entries(self):
+        self.bump_epoch()
+        self.repo.write("release-notes/pending.md",
+                        f"# Pending release notes\n\n## Known issues\n\n### {EPOCH_ID}\nOperator steps:\n- not an entry here\n\n"
+                        "### rc.1 known issue\nText.\n")
+        self.repo.commit("epoch")
+        result = self.repo.run("check", "0.6.0-rc.1")
+        self.assert_refused(result, f"{EPOCH_ID}: NO ENTRY")
+        self.assertNotIn("stale entry", result.stdout)
+
+    def test_the_shipped_pending_file_parses_with_no_entries(self):
+        shipped = (Path(__file__).resolve().parents[6] / "release-notes/pending.md").read_text()
+        self.repo.write("release-notes/pending.md", shipped)
+        self.repo.commit("shipped header")
+        result = self.repo.run("check", "0.6.0-rc.1")
+        self.assert_passes(result)
+        self.assertNotIn("stale entry", result.stdout)
+
     def test_stale_entry_is_reported_not_refused(self):
-        self.repo.write("release-notes-pending.md", entry("version crates/x.rs::GONE_SCHEMA 1->2"))
+        self.repo.write("release-notes/pending.md", entry("version crates/x.rs::GONE_SCHEMA 1->2"))
         self.repo.commit("notes")
         result = self.repo.run("check", "0.6.0-rc.1")
         self.assert_passes(result)
