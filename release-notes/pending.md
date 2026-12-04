@@ -31,3 +31,13 @@ Operator steps:
 2. Retire its host association: `ryeos node host retire --confirm --app-root <app>`.
 3. Set it up again with all four values: `ryeos node host setup --confirm --app-root <app> --node-memory-bytes <n> --node-processes <n> --controller-reserve-bytes <n> --controller-oom-score-adj <n>`. For example, an 8 GiB node: `--node-memory-bytes 8GiB --node-processes 512 --controller-reserve-bytes 1GiB --controller-oom-score-adj -500`.
 4. Start it: `ryeos start --app-root <app>`. Nodes that never ran host setup need nothing.
+
+### version crates/kernel/lillux/src/host_service/mod.rs::HOST_SERVICE_LAUNCH_SCHEMA_VERSION added 2
+
+The host service's launch record now carries the daemon's `oom_score_adj`, written as root before the daemon starts. A service set up by an earlier release is refused (its launch record is not current) until it is set up again. This is the same adoption as the host-service binding's schema 5: one retire and setup covers both.
+
+Operator steps:
+1. Stop the node: `ryeos stop --app-root <app>`.
+2. Retire its host association: `ryeos node host retire --confirm --app-root <app>`.
+3. Set it up again with all four values: `ryeos node host setup --confirm --app-root <app> --node-memory-bytes <n> --node-processes <n> --controller-reserve-bytes <n> --controller-oom-score-adj <n>`.
+4. Start it: `ryeos start --app-root <app>`. Nodes that never ran host setup need nothing.
