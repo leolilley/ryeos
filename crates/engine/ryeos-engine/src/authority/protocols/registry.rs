@@ -195,18 +195,7 @@ impl ProtocolRegistry {
                 .ok_or_else(|| ProtocolError::NotRegistered {
                     canonical_ref: canonical_ref.to_owned(),
                 })?;
-        let declared = protocol.descriptor.recording_depth;
-        if !declared.is_provided() {
-            return Err(ProtocolError::RecordingDepthUnavailable {
-                canonical_ref: canonical_ref.to_owned(),
-                declared,
-                provided: crate::protocol_vocabulary::PROVIDED_RECORDING_DEPTHS
-                    .iter()
-                    .map(|depth| depth.name())
-                    .collect::<Vec<_>>()
-                    .join(", "),
-            });
-        }
+        require_provided_recording_depth(canonical_ref, &protocol.descriptor)?;
         Ok(protocol)
     }
 }
@@ -524,7 +513,30 @@ pub fn validate_admitted_protocol_descriptor(
     validate_protocol_descriptor(
         &PathBuf::from(format!("{}.yaml", descriptor.name)),
         descriptor,
-    )
+    )?;
+    // A resume, continuation or recovery rebuilds its protocol from the
+    // admitted closure and never resolves the registry, so the depth the node
+    // can provide is refused here too, before anything is spawned.
+    require_provided_recording_depth(canonical_ref, descriptor)
+}
+
+fn require_provided_recording_depth(
+    canonical_ref: &str,
+    descriptor: &ProtocolDescriptor,
+) -> Result<(), ProtocolError> {
+    let declared = descriptor.recording_depth;
+    if declared.is_provided() {
+        return Ok(());
+    }
+    Err(ProtocolError::RecordingDepthUnavailable {
+        canonical_ref: canonical_ref.to_owned(),
+        declared,
+        provided: crate::protocol_vocabulary::PROVIDED_RECORDING_DEPTHS
+            .iter()
+            .map(|depth| depth.name())
+            .collect::<Vec<_>>()
+            .join(", "),
+    })
 }
 
 #[cfg(test)]
@@ -578,6 +590,18 @@ mod tests {
                 assert_eq!(error.code(), Some("recording_depth_unavailable"));
                 assert!(error.to_string().contains(depth.name()), "{error}");
                 assert!(error.to_string().contains("never started at another depth"));
+            }
+            // The admitted-closure path used by resume, continuation and
+            // recovery refuses the same depths without the registry.
+            let descriptor = &registry.get(&reference).unwrap().descriptor;
+            let admitted = validate_admitted_protocol_descriptor(&reference, descriptor);
+            assert_eq!(
+                admitted.is_ok(),
+                depth.is_provided(),
+                "{reference}: {admitted:?}"
+            );
+            if let Err(error) = admitted {
+                assert_eq!(error.code(), Some("recording_depth_unavailable"));
             }
         }
     }
