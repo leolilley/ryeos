@@ -2519,7 +2519,7 @@ checksum = "9c4482d912d7671a7cd2089794f90ef3bb5f5f8c738230fb0fcd50fa020f0ed3"
 [[package]]
 name = "parley_engine"
 version = "0.12.0"
-source = "git+https://github.com/leolilley/rune?rev=db75d680feab8ff8c7fdd02bb2c574f201ff18b3#db75d680feab8ff8c7fdd02bb2c574f201ff18b3"
+source = "git+https://github.com/leolilley/rune?rev=9782cf22db014421e5d90ef5a74e80086472e53f#9782cf22db014421e5d90ef5a74e80086472e53f"
 dependencies = [
  "fontique",
  "harfrust",
@@ -3071,7 +3071,7 @@ dependencies = [
 [[package]]
 name = "rune"
 version = "0.0.1"
-source = "git+https://github.com/leolilley/rune?rev=db75d680feab8ff8c7fdd02bb2c574f201ff18b3#db75d680feab8ff8c7fdd02bb2c574f201ff18b3"
+source = "git+https://github.com/leolilley/rune?rev=9782cf22db014421e5d90ef5a74e80086472e53f#9782cf22db014421e5d90ef5a74e80086472e53f"
 dependencies = [
  "accesskit",
  "arboard",
@@ -3134,7 +3134,7 @@ dependencies = [
 [[package]]
 name = "rune-core"
 version = "0.0.1"
-source = "git+https://github.com/leolilley/rune?rev=db75d680feab8ff8c7fdd02bb2c574f201ff18b3#db75d680feab8ff8c7fdd02bb2c574f201ff18b3"
+source = "git+https://github.com/leolilley/rune?rev=9782cf22db014421e5d90ef5a74e80086472e53f#9782cf22db014421e5d90ef5a74e80086472e53f"
 dependencies = [
  "js-sys",
  "libc",
@@ -3153,7 +3153,7 @@ dependencies = [
 [[package]]
 name = "rune-edit"
 version = "0.0.1"
-source = "git+https://github.com/leolilley/rune?rev=db75d680feab8ff8c7fdd02bb2c574f201ff18b3#db75d680feab8ff8c7fdd02bb2c574f201ff18b3"
+source = "git+https://github.com/leolilley/rune?rev=9782cf22db014421e5d90ef5a74e80086472e53f#9782cf22db014421e5d90ef5a74e80086472e53f"
 dependencies = [
  "js-sys",
  "parley",
@@ -3167,7 +3167,7 @@ dependencies = [
 [[package]]
 name = "rune-gpu"
 version = "0.0.1"
-source = "git+https://github.com/leolilley/rune?rev=db75d680feab8ff8c7fdd02bb2c574f201ff18b3#db75d680feab8ff8c7fdd02bb2c574f201ff18b3"
+source = "git+https://github.com/leolilley/rune?rev=9782cf22db014421e5d90ef5a74e80086472e53f#9782cf22db014421e5d90ef5a74e80086472e53f"
 dependencies = [
  "bytemuck",
  "objc2 0.6.5",
@@ -3185,7 +3185,7 @@ dependencies = [
 [[package]]
 name = "rune-image"
 version = "0.0.1"
-source = "git+https://github.com/leolilley/rune?rev=db75d680feab8ff8c7fdd02bb2c574f201ff18b3#db75d680feab8ff8c7fdd02bb2c574f201ff18b3"
+source = "git+https://github.com/leolilley/rune?rev=9782cf22db014421e5d90ef5a74e80086472e53f#9782cf22db014421e5d90ef5a74e80086472e53f"
 dependencies = [
  "blake3",
  "image",
@@ -3202,7 +3202,7 @@ dependencies = [
 [[package]]
 name = "rune-media"
 version = "0.0.1"
-source = "git+https://github.com/leolilley/rune?rev=db75d680feab8ff8c7fdd02bb2c574f201ff18b3#db75d680feab8ff8c7fdd02bb2c574f201ff18b3"
+source = "git+https://github.com/leolilley/rune?rev=9782cf22db014421e5d90ef5a74e80086472e53f#9782cf22db014421e5d90ef5a74e80086472e53f"
 dependencies = [
  "ash",
  "blake3",
@@ -3231,12 +3231,12 @@ dependencies = [
 [[package]]
 name = "rune-motion"
 version = "0.1.0"
-source = "git+https://github.com/leolilley/rune?rev=db75d680feab8ff8c7fdd02bb2c574f201ff18b3#db75d680feab8ff8c7fdd02bb2c574f201ff18b3"
+source = "git+https://github.com/leolilley/rune?rev=9782cf22db014421e5d90ef5a74e80086472e53f#9782cf22db014421e5d90ef5a74e80086472e53f"
 
 [[package]]
 name = "rune-spell"
 version = "0.0.1"
-source = "git+https://github.com/leolilley/rune?rev=db75d680feab8ff8c7fdd02bb2c574f201ff18b3#db75d680feab8ff8c7fdd02bb2c574f201ff18b3"
+source = "git+https://github.com/leolilley/rune?rev=9782cf22db014421e5d90ef5a74e80086472e53f#9782cf22db014421e5d90ef5a74e80086472e53f"
 dependencies = [
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
@@ -3249,7 +3249,7 @@ dependencies = [
 [[package]]
 name = "rune-staging"
 version = "0.0.1"
-source = "git+https://github.com/leolilley/rune?rev=db75d680feab8ff8c7fdd02bb2c574f201ff18b3#db75d680feab8ff8c7fdd02bb2c574f201ff18b3"
+source = "git+https://github.com/leolilley/rune?rev=9782cf22db014421e5d90ef5a74e80086472e53f#9782cf22db014421e5d90ef5a74e80086472e53f"
 dependencies = [
  "wgpu",
  "windows",
@@ -3258,7 +3258,7 @@ dependencies = [
 [[package]]
 name = "rune-taffy"
 version = "0.0.1"
-source = "git+https://github.com/leolilley/rune?rev=db75d680feab8ff8c7fdd02bb2c574f201ff18b3#db75d680feab8ff8c7fdd02bb2c574f201ff18b3"
+source = "git+https://github.com/leolilley/rune?rev=9782cf22db014421e5d90ef5a74e80086472e53f#9782cf22db014421e5d90ef5a74e80086472e53f"
 dependencies = [
  "stacker",
  "taffy",
@@ -3267,7 +3267,7 @@ dependencies = [
 [[package]]
 name = "rune-text"
 version = "0.0.1"
-source = "git+https://github.com/leolilley/rune?rev=db75d680feab8ff8c7fdd02bb2c574f201ff18b3#db75d680feab8ff8c7fdd02bb2c574f201ff18b3"
+source = "git+https://github.com/leolilley/rune?rev=9782cf22db014421e5d90ef5a74e80086472e53f#9782cf22db014421e5d90ef5a74e80086472e53f"
 dependencies = [
  "bytemuck",
  "fontique",
@@ -3296,7 +3296,7 @@ dependencies = [
 [[package]]
 name = "rune-tiny-skia-path"
 version = "0.11.4"
-source = "git+https://github.com/leolilley/rune?rev=db75d680feab8ff8c7fdd02bb2c574f201ff18b3#db75d680feab8ff8c7fdd02bb2c574f201ff18b3"
+source = "git+https://github.com/leolilley/rune?rev=9782cf22db014421e5d90ef5a74e80086472e53f#9782cf22db014421e5d90ef5a74e80086472e53f"
 dependencies = [
  "arrayref",
  "bytemuck",
@@ -3528,7 +3528,7 @@ checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 [[package]]
 name = "sctk-adwaita"
 version = "0.10.1"
-source = "git+https://github.com/leolilley/rune?rev=db75d680feab8ff8c7fdd02bb2c574f201ff18b3#db75d680feab8ff8c7fdd02bb2c574f201ff18b3"
+source = "git+https://github.com/leolilley/rune?rev=9782cf22db014421e5d90ef5a74e80086472e53f#9782cf22db014421e5d90ef5a74e80086472e53f"
 dependencies = [
  "log",
  "smithay-client-toolkit",
@@ -4699,7 +4699,7 @@ dependencies = [
 [[package]]
 name = "wgpu-hal"
 version = "30.0.1"
-source = "git+https://github.com/leolilley/rune?rev=db75d680feab8ff8c7fdd02bb2c574f201ff18b3#db75d680feab8ff8c7fdd02bb2c574f201ff18b3"
+source = "git+https://github.com/leolilley/rune?rev=9782cf22db014421e5d90ef5a74e80086472e53f#9782cf22db014421e5d90ef5a74e80086472e53f"
 dependencies = [
  "android_system_properties",
  "arrayvec",
@@ -5081,7 +5081,7 @@ checksum = "d6bbff5f0aada427a1e5a6da5f1f98158182f26556f345ac9e04d36d0ebed650"
 [[package]]
 name = "winit"
 version = "0.30.13"
-source = "git+https://github.com/leolilley/rune?rev=db75d680feab8ff8c7fdd02bb2c574f201ff18b3#db75d680feab8ff8c7fdd02bb2c574f201ff18b3"
+source = "git+https://github.com/leolilley/rune?rev=9782cf22db014421e5d90ef5a74e80086472e53f#9782cf22db014421e5d90ef5a74e80086472e53f"
 dependencies = [
  "ahash",
  "android-activity",
