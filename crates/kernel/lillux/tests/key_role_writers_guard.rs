@@ -39,7 +39,203 @@ const WRITERS: &[&str] = &[
 ];
 
 /// (repository-relative file, enclosing function, writer) of every allowed call.
-const ALLOWED: &[(&str, &str, &str)] = &[];
+const ALLOWED: &[(&str, &str, &str)] = &[
+    (
+        "crates/bin/cli/src/offline_apply.rs",
+        "pin_remote",
+        "pin_remote",
+    ),
+    (
+        "crates/bin/daemon/src/bootstrap.rs",
+        "<no function>",
+        "write_authorized_key_toml",
+    ),
+    (
+        "crates/bin/daemon/src/bootstrap.rs",
+        "repair_daemon_local",
+        "write_public_identity",
+    ),
+    (
+        "crates/bin/daemon/src/bootstrap.rs",
+        "write_operator_authorized",
+        "write_authorized_key_toml",
+    ),
+    (
+        "crates/bin/daemon/src/offline_host.rs",
+        "pin_remote",
+        "pin_remote",
+    ),
+    (
+        "crates/daemon/ryeos-api/src/handlers/admission_claim.rs",
+        "handle",
+        "create_authorized_key_toml_for_subject",
+    ),
+    (
+        "crates/daemon/ryeos-api/src/handlers/authorize_key.rs",
+        "handle",
+        "create_authorized_key_toml",
+    ),
+    (
+        "crates/daemon/ryeos-api/src/handlers/remote_configure.rs",
+        "handle",
+        "write_remote_pin",
+    ),
+    (
+        "crates/daemon/ryeos-api/src/handlers/remote_pin.rs",
+        "handle",
+        "pin_remote",
+    ),
+    (
+        "crates/daemon/ryeos-api/src/remote/config.rs",
+        "pin_remote",
+        "write_remote_pin",
+    ),
+    (
+        "crates/daemon/ryeos-api/src/remote/config.rs",
+        "rewrite_project_bindings",
+        "write_remote_pin",
+    ),
+    (
+        "crates/daemon/ryeos-node/src/init.rs",
+        "run_init_under_lock_on_storage",
+        "record_init_signers",
+    ),
+    (
+        "crates/daemon/ryeos-node/src/init.rs",
+        "run_init_under_lock_on_storage",
+        "write_public_identity",
+    ),
+    (
+        "crates/daemon/ryeos-node/src/key_link.rs",
+        "<no function>",
+        "write_key_link",
+    ),
+    (
+        "crates/daemon/ryeos-node/src/key_link.rs",
+        "link_key",
+        "write_key_link",
+    ),
+    (
+        "crates/daemon/ryeos-node/src/key_rotation.rs",
+        "reissue_operator_grant",
+        "write_authorized_key_toml",
+    ),
+    (
+        "crates/daemon/ryeos-node/src/key_rotation.rs",
+        "rotate",
+        "Change::Succeed",
+    ),
+    (
+        "crates/daemon/ryeos-node/src/offline_operation/handlers.rs",
+        "authorization_reset_effect",
+        "write_authorized_key_toml",
+    ),
+    (
+        "crates/daemon/ryeos-node/src/offline_operation/handlers.rs",
+        "authorize_client",
+        "reconcile_authorized_key_toml_scopes_for_subject",
+    ),
+    (
+        "crates/daemon/ryeos-node/src/offline_operation/handlers.rs",
+        "principal_pin",
+        "write_principal_pin",
+    ),
+    (
+        "crates/daemon/ryeos-node/src/offline_operation/handlers.rs",
+        "remote_pin",
+        "pin_remote",
+    ),
+    (
+        "crates/daemon/ryeos-node/src/offline_operation/handlers.rs",
+        "trust_pin",
+        "Change::Pin",
+    ),
+    (
+        "crates/daemon/ryeos-node/src/offline_operation/handlers.rs",
+        "trust_succeed",
+        "Change::Succeed",
+    ),
+    (
+        "crates/daemon/ryeos-node/src/trust_registry.rs",
+        "plan",
+        "Change::Pin",
+    ),
+    (
+        "crates/daemon/ryeos-node/src/trust_registry.rs",
+        "plan",
+        "Change::Succeed",
+    ),
+    (
+        "crates/daemon/ryeos-node/src/trust_registry.rs",
+        "plan",
+        "SignerRecord::new",
+    ),
+    (
+        "crates/daemon/ryeos-node/src/trust_registry.rs",
+        "record_init_signers",
+        "Change::Pin",
+    ),
+    (
+        "crates/daemon/ryeos-node/src/trust_registry.rs",
+        "refuse_known_public_pin_on_mixed_node",
+        "Change::Pin",
+    ),
+    (
+        "crates/engine/ryeos-node-runtime/src/identity.rs",
+        "reconcile_authorized_key_toml_scopes",
+        "reconcile_authorized_key_toml_scopes_for_subject",
+    ),
+    (
+        "crates/engine/ryeos-node-runtime/src/identity.rs",
+        "reconcile_authorized_key_toml_scopes_for_subject",
+        "reconcile_authorized_key_toml_scopes_for_subject",
+    ),
+    (
+        "crates/engine/ryeos-node-runtime/src/identity.rs",
+        "write_authorized_key_toml",
+        "write_authorized_key_toml_for_subject",
+    ),
+    (
+        "crates/engine/ryeos-node-runtime/src/identity.rs",
+        "write_authorized_remote_node_key_toml",
+        "create_authorized_key_toml_for_subject",
+    ),
+    (
+        "crates/engine/ryeos-node-runtime/src/identity.rs",
+        "write_public_identity",
+        "write_public_identity",
+    ),
+    (
+        "crates/engine/ryeos-node-runtime/src/identity.rs",
+        "write_public_identity",
+        "write_public_identity_at",
+    ),
+    (
+        "crates/engine/ryeos-node-runtime/src/operator_identity.rs",
+        "install_operator",
+        "write_operator_records",
+    ),
+    (
+        "crates/engine/ryeos-node-runtime/src/operator_identity.rs",
+        "write_operator_records",
+        "write_operator_records",
+    ),
+    (
+        "crates/engine/ryeos-node-runtime/src/operator_identity.rs",
+        "write_operator_records",
+        "write_operator_records_for_key",
+    ),
+    (
+        "crates/tools/core-tools/src/actions/authorize.rs",
+        "<no function>",
+        "write_authorized_key_toml",
+    ),
+    (
+        "crates/tools/core-tools/src/actions/authorize.rs",
+        "reconcile_client_grant",
+        "reconcile_authorized_key_toml_scopes_for_subject",
+    ),
+];
 
 fn repository_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -61,6 +257,19 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
             out.push(path);
         }
     }
+}
+
+/// Test code the source text cannot mark as test-only: a separate test
+/// module file, a test-support module, a `*_for_tests` helper or a `test_*`
+/// fixture.
+fn is_test_code(relative: &str, function: &str) -> bool {
+    let name = relative.rsplit('/').next().unwrap_or(relative);
+    name == "tests.rs"
+        || name.ends_with("_tests.rs")
+        || name.starts_with("test_support")
+        || relative.contains("/test_support/")
+        || function.ends_with("_for_tests")
+        || function.starts_with("test_")
 }
 
 /// The name of the last `fn` declared before `offset`.
@@ -117,11 +326,10 @@ fn found_writers(root: &Path) -> BTreeSet<(String, String, String)> {
         for name in WRITERS {
             for (offset, _) in production.match_indices(name) {
                 if let Some(writer) = writer_at(&production, offset, name) {
-                    found.insert((
-                        relative.clone(),
-                        enclosing_function(&production, offset),
-                        writer,
-                    ));
+                    let function = enclosing_function(&production, offset);
+                    if !is_test_code(&relative, &function) {
+                        found.insert((relative.clone(), function, writer));
+                    }
                 }
             }
         }

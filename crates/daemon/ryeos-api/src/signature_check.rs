@@ -3,7 +3,7 @@
 //! under the non-strict Ed25519 rules is told apart by its code.
 
 use lillux::crypto::key::{KeyParseError, MalformedKey, VerifyError};
-use lillux::crypto::{KeyAlgorithm, KeySignature, PublicKey, VerifyingKey};
+use lillux::crypto::{KeySignature, PublicKey, VerifyingKey};
 
 /// Why a signature was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
