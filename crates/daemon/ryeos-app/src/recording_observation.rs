@@ -128,6 +128,30 @@ pub fn is_typed_effect(event_type: &str) -> bool {
 
 /// What the daemon observed, from the thread's stored events counted by type.
 /// An event type in neither list counts as stored and not typed.
+/// The settle path writes a run's recording depth exactly once. A snapshot
+/// that already carries one is refused with this typed error, never
+/// overwritten.
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "recording_depth_already_recorded: the thread snapshot already records its recording depth; \
+     it is written once, at terminal settle"
+)]
+pub struct RecordingDepthAlreadyRecorded;
+
+impl RecordingDepthAlreadyRecorded {
+    pub const CODE: &'static str = "recording_depth_already_recorded";
+}
+
+/// Refuse a second write of the recording depth.
+pub fn require_unrecorded(
+    existing: Option<&ryeos_state::objects::RecordingDepthRecord>,
+) -> Result<(), RecordingDepthAlreadyRecorded> {
+    match existing {
+        None => Ok(()),
+        Some(_) => Err(RecordingDepthAlreadyRecorded),
+    }
+}
+
 pub fn observe(counts: &BTreeMap<String, u64>) -> RecordingObservation {
     let stored_events = counts.values().sum();
     let typed_events = counts
@@ -143,6 +167,21 @@ pub fn observe(counts: &BTreeMap<String, u64>) -> RecordingObservation {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_recording_depth_is_written_once() {
+        let record = ryeos_state::objects::RecordingDepthRecord {
+            declared: "structured".to_owned(),
+            observed: observe(&BTreeMap::new()),
+        };
+        require_unrecorded(None).unwrap();
+        let error = require_unrecorded(Some(&record)).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .starts_with(RecordingDepthAlreadyRecorded::CODE)
+        );
+    }
+
     use super::*;
     use std::collections::BTreeSet;
     use std::path::{Path, PathBuf};
