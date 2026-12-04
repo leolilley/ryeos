@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-04T23:04:12Z:8ad1b452b6267890ea9b26e7a61cc2ed8ed1518a8f7ac8255f4fb5f8fd5e1373:HRZXfbyJiXtL3t3Q8SFC1MgPNkyW6/+tPgO433LUE6/c5nNrVlDBOS0eE2BVx1qFpd9zE4gTFNXkbNJMkU3qBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T23:05:46Z:41576d8058b733ad2be18a9549df231085cdf5102d1480a99867faa032b85e7d:0Mq0+Y97yFUBlZD5n1vfAEz8bgXumjZG2ZWWhpkthhCrY6zq48jG5mdMIo5IXxWmnwI8aXiSsuKHWilS5PN/CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -1105,17 +1105,41 @@ def bundles_reason(root: str, paths: list[str]) -> str | None:
 TEST_SECONDS = ".ryeos/tools/ryeos/development/runner-host/lib/workspace-test-binary-seconds.yaml"
 
 
-def package_test_seconds(root: Path) -> dict[str, float]:
-    """Measured test seconds per package, summed over its binaries (`<pkg>` and `<pkg>::<binary>`)."""
+def binary_test_seconds(root: Path) -> dict[str, float]:
+    """Measured test seconds per test binary key: `<pkg>` (lib unit tests),
+    `<pkg>::<test binary>` and `<pkg>::bin/<binary>`."""
     seconds: dict[str, float] = {}
     for line in (root / TEST_SECONDS).read_text().splitlines():
         m = re.fullmatch(r"\s+([A-Za-z0-9_.:/-]+):\s*([0-9]+(?:\.[0-9]+)?)\s*", line)
         if m:
-            package = m.group(1).split("::", 1)[0]
-            seconds[package] = seconds.get(package, 0.0) + float(m.group(2))
+            seconds[m.group(1)] = float(m.group(2))
     if not seconds:
         raise ValueError(f"{TEST_SECONDS} holds no measured seconds")
     return seconds
+
+
+def selected_keys(entry: dict, keys: list[str]) -> list[str] | None:
+    """The measured keys one test_packages entry runs, or None when its whole
+    package runs (no args, or an argument this does not narrow by)."""
+    package, args = entry["package"], list(entry.get("args") or [])
+    if not args:
+        return None
+    chosen: list[str] = []
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if arg == "--test" and i + 1 < len(args):
+            chosen.append(f"{package}::{args[i + 1]}")
+            i += 2
+            continue
+        if arg == "--lib":
+            chosen.append(package)
+        elif arg == "--bins":
+            chosen += [k for k in keys if k.startswith(f"{package}::bin/")]
+        elif arg != "--no-tests=pass":
+            return None
+        i += 1
+    return chosen
 
 
 def sharded_budget(root: Path) -> float:
@@ -1129,15 +1153,37 @@ def sharded_budget(root: Path) -> float:
     return float(budget)
 
 
-def test_sharding(root: Path, packages: list[str]) -> tuple[bool, str]:
+def test_sharding(root: Path, entries: list[dict]) -> tuple[bool, str]:
     """Whether the merge gate runs the workspace archive and shards instead of the
-    changed-crates job: the selected packages' measured test seconds (an unmeasured
-    package counts as the mean) above the budget. Returns the decision and its reason."""
-    seconds = package_test_seconds(root)
+    changed-crates job: the measured seconds of the test binaries the entries select
+    above the budget. An entry with no args (or an argument this does not narrow by)
+    counts its whole package; a selected binary, or a package, with no measurement
+    counts as the mean measured package. Returns the decision and its reason."""
+    seconds = binary_test_seconds(root)
+    keys = list(seconds)
     budget = sharded_budget(root)
-    mean = sum(seconds.values()) / len(seconds)
-    selected = sum(seconds.get(p, mean) for p in packages)
-    total = sum(seconds.values()) + mean * len([p for p in set(packages) if p not in seconds])
+    packages: dict[str, float] = {}
+    for key, value in seconds.items():
+        name = key.split("::", 1)[0]
+        packages[name] = packages.get(name, 0.0) + value
+    mean = sum(packages.values()) / len(packages)
+    selected, unmeasured = 0.0, 0
+    for entry in entries:
+        chosen = selected_keys(entry, keys)
+        if chosen is None:
+            if entry["package"] in packages:
+                selected += packages[entry["package"]]
+            else:
+                selected += mean
+                unmeasured += 1
+            continue
+        for key in chosen:
+            if key in seconds:
+                selected += seconds[key]
+            else:
+                selected += mean
+                unmeasured += 1
+    total = sum(packages.values()) + mean * unmeasured
     sharded = selected > budget
     reason = (f"{selected:.0f} s of measured tests selected, budget {budget:.0f} s, "
               f"{100 * selected / total:.0f}% of the workspace's {total:.0f} s: "
@@ -1205,7 +1251,7 @@ def main() -> None:
     try:
         if test_packages == "ERROR":
             raise RuntimeError("no package list")
-        on, sharding_reason = test_sharding(Path(args.root).resolve(), [p["package"] for p in json.loads(test_packages)])
+        on, sharding_reason = test_sharding(Path(args.root).resolve(), json.loads(test_packages))
         test_sharded = "true" if on else "false"
     except BaseException as error:  # a fault shards, never the single job that runs past its limit
         test_sharded, sharding_reason = "true", f"sharding decision failed ({error}): the workspace archive and shards"

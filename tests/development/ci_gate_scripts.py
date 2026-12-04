@@ -451,7 +451,8 @@ class E2EFamilySelection(unittest.TestCase):
 class TestSharding(unittest.TestCase):
     """A merge gate shards the changed crates' tests when their measured seconds exceed the budget."""
 
-    SECONDS = "seconds:\n  pkg-a: 100.0\n  pkg-a::one: 900.0\n  pkg-b: 3000.0\n  pkg-c: 50.0\n"
+    SECONDS = ("seconds:\n  pkg-a: 100.0\n  pkg-a::one: 900.0\n  pkg-a::bin/tool: 10.0\n"
+               "  pkg-b: 3000.0\n  pkg-c: 50.0\n")
 
     def root(self, seconds=SECONDS, merge_gate="[merge_gate]\nsharded_budget_seconds = 3600\n"):
         tmp = tempfile.TemporaryDirectory()
@@ -463,33 +464,50 @@ class TestSharding(unittest.TestCase):
         (root / classify_mod.E2E_COVERAGE).write_text('[tests.x]\ncovers = []\n\n' + merge_gate)
         return root
 
-    def test_seconds_sum_over_a_package_binaries(self):
-        self.assertEqual(classify_mod.package_test_seconds(self.root())["pkg-a"], 1000.0)
+    @staticmethod
+    def entry(package, *args):
+        return {"package": package, "manifest": None, "args": list(args)}
+
+    def test_a_whole_package_counts_all_its_binaries(self):
+        _, reason = classify_mod.test_sharding(self.root(), [self.entry("pkg-a")])
+        self.assertIn("1010 s of measured tests selected", reason)
+
+    def test_named_test_binaries_count_only_themselves(self):
+        _, reason = classify_mod.test_sharding(self.root(), [self.entry("pkg-a", "--test", "one")])
+        self.assertIn("900 s of measured tests selected", reason)
+
+    def test_lib_and_bins_count_the_unit_tests_only(self):
+        _, reason = classify_mod.test_sharding(self.root(), [self.entry("pkg-a", "--lib", "--bins", "--no-tests=pass")])
+        self.assertIn("110 s of measured tests selected", reason)
+
+    def test_an_argument_it_cannot_narrow_by_counts_the_whole_package(self):
+        _, reason = classify_mod.test_sharding(self.root(), [self.entry("pkg-a", "--features", "x")])
+        self.assertIn("1010 s of measured tests selected", reason)
 
     def test_a_selection_under_the_budget_keeps_the_changed_crates_job(self):
-        sharded, reason = classify_mod.test_sharding(self.root(), ["pkg-a", "pkg-c"])
+        sharded, reason = classify_mod.test_sharding(self.root(), [self.entry("pkg-a"), self.entry("pkg-c")])
         self.assertFalse(sharded)
-        self.assertIn("1050 s of measured tests selected, budget 3600 s", reason)
+        self.assertIn("1060 s of measured tests selected, budget 3600 s", reason)
 
     def test_a_selection_over_the_budget_shards(self):
-        sharded, reason = classify_mod.test_sharding(self.root(), ["pkg-a", "pkg-b"])
+        sharded, reason = classify_mod.test_sharding(self.root(), [self.entry("pkg-a"), self.entry("pkg-b")])
         self.assertTrue(sharded)
-        self.assertIn("4000 s of measured tests selected, budget 3600 s, 99% of the workspace's 4050 s", reason)
+        self.assertIn("4010 s of measured tests selected, budget 3600 s, 99% of the workspace's 4060 s", reason)
 
     def test_an_unmeasured_package_counts_as_the_mean(self):
-        # the mean of the three measured packages is 4050 / 3 = 1350 s
-        sharded, reason = classify_mod.test_sharding(self.root(), ["pkg-b", "pkg-new"])
+        # the mean measured package is 4060 / 3 s
+        sharded, reason = classify_mod.test_sharding(self.root(), [self.entry("pkg-b"), self.entry("pkg-new")])
         self.assertTrue(sharded)
-        self.assertIn("4350 s of measured tests selected, budget 3600 s, 81% of the workspace's 5400 s", reason)
+        self.assertIn("4353 s of measured tests selected", reason)
 
     def test_a_missing_or_bad_budget_is_a_fault(self):
         for table in ("", "[merge_gate]\nsharded_budget_seconds = 0\n", "[merge_gate]\nsharded_budget_seconds = 1\nextra = 2\n"):
             with self.assertRaises(ValueError):
-                classify_mod.test_sharding(self.root(merge_gate=table), ["pkg-a"])
+                classify_mod.test_sharding(self.root(merge_gate=table), [self.entry("pkg-a")])
 
     def test_empty_seconds_data_is_a_fault(self):
         with self.assertRaises(ValueError):
-            classify_mod.test_sharding(self.root(seconds="seconds:\n"), ["pkg-a"])
+            classify_mod.test_sharding(self.root(seconds="seconds:\n"), [self.entry("pkg-a")])
 
     def test_the_shipped_budget_reads(self):
         self.assertEqual(classify_mod.sharded_budget(TOP), 3600.0)
