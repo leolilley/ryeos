@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-04T02:04:36Z:87e5dd626558099540938c18cd72f15ab34ca56ff09eccb7f6575c5dc312b04d:BX3S+JHmr5agOYF05HyKlJXDUe/Qc8z5nf6Tf7H2tmHI9p6hXkI5caKqi3qeuEdNk2rpkm1s/wRdRm+RPCCtAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T05:57:52Z:322f09d40f63a0c972b19f954e2823b8a67d0c17458d0240544babdd47dbe97b:shD9KGWr+AJv2Z82835EmD9vI5a40YJ+9dkA8mgy86cmTPRlZ0rNH6YhropnunRP5TEYGMEeN9mKlwzRU8fyAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -334,7 +334,11 @@ prepare_nodes() { # policy to all three, grants, publisher, restart
     fi
     "$pexe" --prepare-policy "$work/state/section.yaml" --catalog-namespace "$ns" > "$work/state/publisher-policy.json"
     logline genesis-prepare "$pexe --prepare-policy" 0 "publisher_policy=$work/state/publisher-policy.json"
-    local rc=0 cmd=(node host setup --confirm --app-root "$(app "$rel")" --node-memory-bytes 1073741824 --node-processes 512
+    # 4 GiB: a cargo_vendor step on a release-authority node peaked at 3.12 GiB
+    # (memory.peak 3349053440, mostly page cache of the platform and vendor
+    # trees, charged to the node's one cgroup with the daemon); at 1 GiB the
+    # kernel killed the daemon mid-vendor.
+    local rc=0 cmd=(node host setup --confirm --app-root "$(app "$rel")" --node-memory-bytes 4294967296 --node-processes 512
         --publisher-key "$pkey" --publisher-bearer-file "$pbearer" --publisher-policy "$work/state/publisher-policy.json"
         --publisher-bundle-release-root "$proot" --publisher-bind "$pbind")
     ( cd "$work" && RYEOS_APP_ROOT="$(app "$rel")" timeout 180 "$(bin "$rel")" "${cmd[@]}" ) </dev/null >"$work/out/publisher-setup.out" 2>&1 || rc=$?
