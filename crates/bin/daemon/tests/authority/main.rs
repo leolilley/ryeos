@@ -5,6 +5,7 @@
 //! below; `classify-merge-gate.py --check-e2e-coverage` refuses one that is not.
 
 mod acting_principal_e2e;
+mod browser_key_session_e2e;
 mod controller_grant_inventory_e2e;
 mod credential_backup_cli_e2e;
 mod endorsement_e2e;
