@@ -1,7 +1,11 @@
-# Maps each daemon end-to-end test binary (crates/bin/daemon/tests/*.rs) to the
-# workspace packages whose changes can break it. A merge gate compiles and runs
-# every test whose `covers` list names a changed package, or whose `paths`
-# globs match a changed file, before a branch merges.
+# Maps each daemon end-to-end test file to the workspace packages whose
+# changes can break it. A test file is either its own binary
+# (crates/bin/daemon/tests/<name>.rs) or a module of a family binary
+# (crates/bin/daemon/tests/<family>/<name>.rs, declared `mod <name>;` in that
+# family's main.rs); the table key is the file name either way. A merge gate
+# compiles and runs every test whose `covers` list names a changed package, or
+# whose `paths` globs match a changed file, before a branch merges; for a
+# family module it builds the family binary and runs only that module's tests.
 #
 # covers: cargo package names the test genuinely drives through the daemon it
 #         spawns (endpoints, services, runtimes, adapters, state stores).
@@ -60,6 +64,7 @@ markers = ["node/init/profiles"]
 [authority]
 paths = [
     "crates/bin/daemon/tests/e2e-coverage.toml",
+    "crates/bin/cli/src/lifecycle_credential_backup.rs",
     "crates/bin/cli/src/lifecycle_key_link.rs",
     "crates/bin/cli/src/lifecycle_offline_operation.rs",
     "crates/bin/cli/src/lifecycle_trust.rs",
@@ -69,6 +74,7 @@ paths = [
     "crates/daemon/ryeos-api/src/handlers/remote_offline_operations.rs",
     "crates/daemon/ryeos-api/src/handlers/trust_list.rs",
     "crates/daemon/ryeos-app/src/bundle_transaction.rs",
+    "crates/daemon/ryeos-app/src/credential_backup.rs",
     "crates/daemon/ryeos-app/src/live_project_path.rs",
     "crates/daemon/ryeos-app/src/operator_authority.rs",
     "crates/daemon/ryeos-app/src/principal.rs",
@@ -187,6 +193,11 @@ covers = ["ryeos-engine", "ryeos-executor"]
 [tests.controller_grant_inventory_e2e]
 covers = ["ryeos-codex-external-configuration", "ryeos-node-runtime"]
 paths = ["crates/daemon/ryeos-api/src/auth.rs", "crates/daemon/ryeos-app/src/runtime_vault_service.rs", "crates/daemon/ryeos-app/src/vault/**", "crates/kernel/lillux/src/vault.rs"]
+authority = true
+
+[tests.credential_backup_cli_e2e]
+covers = ["ryeos-cli", "ryeos-node"]
+paths = ["crates/daemon/ryeos-app/src/credential_backup.rs", "crates/daemon/ryeos-app/src/credential_backup_tests.rs", "crates/engine/ryeos-node-runtime/src/grant_revocation.rs", "crates/engine/ryeos-node-runtime/src/identity.rs", "crates/kernel/lillux/src/vault.rs"]
 authority = true
 
 [tests.delegate_e2e]
@@ -548,6 +559,11 @@ paths = ["crates/daemon/ryeos-app/src/accounting_anchor.rs", "crates/daemon/ryeo
 [tests.resume_grant_revoked_e2e]
 covers = ["ryeos-accounting", "ryeos-chat-stub", "ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-executor", "ryeos-http-egress", "ryeos-node-runtime", "ryeos-provider-contract", "ryeos-runtime"]
 
+[tests.retired_publisher_e2e]
+covers = ["ryeos-bundle", "ryeos-node", "ryeos-node-runtime"]
+paths = ["crates/daemon/ryeos-app/src/bundle_transaction.rs", "crates/engine/ryeos-engine/src/authority/**"]
+authority = true
+
 [tests.revoked_bundle_signer_e2e]
 covers = ["ryeos-api", "ryeos-bundle", "ryeos-engine", "ryeos-node", "ryeos-node-runtime"]
 paths = ["crates/daemon/ryeos-api/src/handlers/bundle_pull.rs", "crates/daemon/ryeos-api/src/handlers/stage_lane.rs", "crates/engine/ryeos-node-runtime/src/bundle_bootstrap.rs"]
@@ -644,6 +660,11 @@ paths = ["crates/daemon/ryeos-app/src/event_stream.rs"]
 [tests.threads_list_read_e2e]
 covers = []
 paths = ["bundles/core/.ryeos/services/threads/list.yaml", "crates/daemon/ryeos-api/src/handlers/threads_list.rs", "crates/daemon/ryeos-api/src/read_envelope.rs", "crates/daemon/ryeos-app/src/handler_context.rs", "crates/daemon/ryeos-app/src/kind_profiles.rs", "crates/daemon/ryeos-app/src/seat_authority.rs", "crates/daemon/ryeos-app/src/thread_list_read.rs", "crates/state/ryeos-state/src/queries.rs"]
+authority = true
+
+[tests.threads_tree_read_e2e]
+covers = []
+paths = ["bundles/core/.ryeos/services/threads/tree.yaml", "crates/daemon/ryeos-api/src/handlers/threads_tree.rs", "crates/daemon/ryeos-api/src/read_envelope.rs", "crates/daemon/ryeos-app/src/handler_context.rs", "crates/daemon/ryeos-app/src/seat_authority.rs", "crates/daemon/ryeos-app/src/thread_tree_read.rs"]
 authority = true
 
 [tests.tool_spill_e2e]

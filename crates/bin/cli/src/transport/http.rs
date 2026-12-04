@@ -20,6 +20,11 @@ pub async fn post_json(
     Ok(ryeos_client_transport::http::post_json(url, headers, body).await?)
 }
 
+/// POST JSON to a keyless route whose authority is in the body.
+pub async fn post_json_keyless(url: &str, body: &[u8]) -> Result<Value, CliDispatchError> {
+    Ok(ryeos_client_transport::http::post_json_keyless(url, body).await?)
+}
+
 /// Signed GET to the daemon, returning the response body as `Value`.
 pub async fn get_json(url: &str, headers: &SignHeaders) -> Result<Value, CliDispatchError> {
     Ok(ryeos_client_transport::http::get_json(url, headers).await?)

@@ -1394,4 +1394,94 @@ mod tests {
         assert!(result.is_err());
         assert!(!outside.join("nested").exists());
     }
+
+    /// The node's state lock proves the previous daemon exited only if no
+    /// worker can keep it open: its descriptor must not survive an exec. On
+    /// every way the exact lock is taken, each descriptor of this process that
+    /// names the lock file is close-on-exec, and a child started by exec holds
+    /// none.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_exact_lock_descriptor_is_close_on_exec_on_every_acquisition_path() {
+        use std::os::unix::fs::MetadataExt as _;
+
+        /// Every descriptor of this process that refers to `path`, with
+        /// whether it is close-on-exec.
+        fn descriptors_naming(path: &Path) -> Vec<(i32, bool)> {
+            let target = fs::metadata(path).unwrap();
+            let mut found = Vec::new();
+            for entry in fs::read_dir("/proc/self/fd").unwrap().flatten() {
+                let Ok(fd) = entry.file_name().to_string_lossy().parse::<i32>() else {
+                    continue;
+                };
+                let Ok(opened) = fs::metadata(entry.path()) else {
+                    continue;
+                };
+                if opened.dev() != target.dev() || opened.ino() != target.ino() {
+                    continue;
+                }
+                let info = fs::read_to_string(format!("/proc/self/fdinfo/{fd}")).unwrap();
+                let flags = info
+                    .lines()
+                    .find_map(|line| line.strip_prefix("flags:"))
+                    .map(str::trim)
+                    .and_then(|octal| i64::from_str_radix(octal, 8).ok())
+                    .expect("fdinfo carries the descriptor flags");
+                found.push((fd, flags & i64::from(libc::O_CLOEXEC) != 0));
+            }
+            found
+        }
+
+        /// The paths a child started by exec holds open, as the child reads them.
+        fn child_descriptor_targets() -> Vec<String> {
+            let output = std::process::Command::new("/bin/sh")
+                .arg("-c")
+                .arg("for f in /proc/self/fd/*; do readlink \"$f\"; done; exit 0")
+                .output()
+                .unwrap();
+            assert!(output.status.success());
+            String::from_utf8_lossy(&output.stdout)
+                .lines()
+                .map(str::to_owned)
+                .collect()
+        }
+
+        for way in [
+            "acquire",
+            "acquire_with_timeout",
+            "acquire_existing_read_only",
+        ] {
+            let directory = tempfile::tempdir().unwrap();
+            let path = directory.path().join("operator.lock");
+            if way == "acquire_existing_read_only" {
+                drop(ExactExclusiveFileLock::acquire(&path).unwrap());
+            }
+            let lock = match way {
+                "acquire" => ExactExclusiveFileLock::acquire(&path).unwrap(),
+                "acquire_with_timeout" => ExactExclusiveFileLock::acquire_with_timeout(
+                    &path,
+                    std::time::Duration::from_secs(5),
+                )
+                .unwrap(),
+                _ => ExactExclusiveFileLock::acquire_existing_read_only(&path).unwrap(),
+            };
+            let named = descriptors_naming(&path);
+            assert!(
+                !named.is_empty(),
+                "{way}: the held lock has no descriptor on its file"
+            );
+            assert!(
+                named.iter().all(|(_, close_on_exec)| *close_on_exec),
+                "{way}: a descriptor of the lock file survives exec: {named:?}"
+            );
+            let canonical = fs::canonicalize(&path).unwrap();
+            assert!(
+                !child_descriptor_targets()
+                    .iter()
+                    .any(|target| Path::new(target) == canonical),
+                "{way}: a child started by exec holds the lock file open"
+            );
+            drop(lock);
+        }
+    }
 }

@@ -658,11 +658,11 @@ fn render(
         format!(
             "  {}                                      {}",
             theme::style("RYEOS HELP", Tone::Neutral, capabilities.color),
-            theme::style(&node_status, Tone::Secondary, capabilities.color)
+            theme::style(&node_status, Tone::Muted, capabilities.color)
         ),
         format!(
             "  {}",
-            theme::style(&verification_status, Tone::Secondary, capabilities.color)
+            theme::style(&verification_status, Tone::Muted, capabilities.color)
         ),
         String::new(),
     ];
@@ -697,7 +697,7 @@ fn render(
                     lines.push(if selected {
                         theme::style(
                             &format!("{prefix}{description}"),
-                            Tone::Active,
+                            Tone::Accent,
                             capabilities.color,
                         )
                     } else {
@@ -877,8 +877,8 @@ fn local_detail(tokens: &str, description: &str) -> String {
             "--json            emit structured status\n--app-root <DIR>  application root",
         ),
         "node host setup" => (
-            "ryeos node host setup --confirm [--app-root <DIR>] [--bind <ADDR>] [--uds-path <PATH>]",
-            "--confirm         confirm administrator-owned host-service provisioning\n--app-root <DIR>  existing initialized application root\n--bind <ADDR>      replace the stopped node's persisted TCP endpoint\n--uds-path <PATH>  replace the stopped node's persisted lifecycle endpoint",
+            "ryeos node host setup --confirm --node-memory-bytes <SIZE> --node-processes <N> [--app-root <DIR>] [--bind <ADDR>] [--uds-path <PATH>]",
+            "--confirm         confirm administrator-owned host-service provisioning\n--node-memory-bytes <SIZE>  required: memory ceiling, in bytes or with a unit (8GiB)\n--node-processes <N>        required: task ceiling\n--app-root <DIR>  existing initialized application root\n--bind <ADDR>      replace the stopped node's persisted TCP endpoint\n--uds-path <PATH>  replace the stopped node's persisted lifecycle endpoint",
         ),
         "node host retire" => (
             "ryeos node host retire --confirm [--app-root <DIR> | --orphaned]",
