@@ -35,7 +35,14 @@ pub struct HostServiceLaunch {
     pub arguments: Vec<String>,
     pub environment: BTreeMap<String, String>,
     pub account: ControllerAccount,
+    /// The service's oom_score_adj, applied while its start is still
+    /// privileged; -999 to -1. Every process it starts inherits it as a floor.
+    pub controller_oom_score_adj: i16,
 }
+
+/// The launch contract version this release writes and reads. An older
+/// association is refused, never converted: retire it and set it up again.
+pub const HOST_SERVICE_LAUNCH_SCHEMA_VERSION: u32 = 2;
 
 /// Native supervision operations expressed without manager-specific terms.
 pub trait HostServiceController: Send + Sync {

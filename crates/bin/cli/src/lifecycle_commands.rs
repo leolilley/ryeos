@@ -8462,11 +8462,12 @@ mod tests {
 
     fn host_service_for(root: &std::path::Path) -> ryeos_node::supervision::NodeHostService {
         let launch: lillux::HostServiceLaunch = serde_json::from_value(serde_json::json!({
-            "schema_version": 1,
+            "schema_version": 2,
             "executable": "/usr/bin/ryeosd",
             "arguments": ["host-service", "--app-root", root],
             "environment": {},
-            "account": {"implementation": "unix", "uid": 1000, "gid": 1000}
+            "account": {"implementation": "unix", "uid": 1000, "gid": 1000},
+            "controller_oom_score_adj": -500
         }))
         .unwrap();
         // The association name is the digest host setup derives from the root.

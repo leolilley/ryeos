@@ -611,7 +611,7 @@ fn require_current_binding(
 
 fn expected_native_launch(binding: &HostServiceBinding) -> lillux::HostServiceLaunch {
     lillux::HostServiceLaunch {
-        schema_version: 1,
+        schema_version: lillux::HOST_SERVICE_LAUNCH_SCHEMA_VERSION,
         executable: binding.daemon_executable.clone(),
         arguments: vec![
             "host-service".to_owned(),
@@ -624,6 +624,7 @@ fn expected_native_launch(binding: &HostServiceBinding) -> lillux::HostServiceLa
         // generic native-service boundary.
         environment: Default::default(),
         account: binding.runtime.account.clone(),
+        controller_oom_score_adj: binding.controller_oom_score_adj,
     }
 }
 
@@ -633,7 +634,7 @@ fn expected_native_launch(binding: &HostServiceBinding) -> lillux::HostServiceLa
 /// launch arguments.
 fn expected_publisher_launch(binding: &HostServiceBinding) -> lillux::HostServiceLaunch {
     lillux::HostServiceLaunch {
-        schema_version: 1,
+        schema_version: lillux::HOST_SERVICE_LAUNCH_SCHEMA_VERSION,
         executable: binding.daemon_executable.clone(),
         arguments: vec![
             "publisher-service".to_owned(),
@@ -642,6 +643,7 @@ fn expected_publisher_launch(binding: &HostServiceBinding) -> lillux::HostServic
         ],
         environment: Default::default(),
         account: binding.runtime.account.clone(),
+        controller_oom_score_adj: binding.controller_oom_score_adj,
     }
 }
 
@@ -2067,11 +2069,12 @@ mod tests {
 
     fn node_launch(arguments: &[&str]) -> lillux::HostServiceLaunch {
         serde_json::from_value(serde_json::json!({
-            "schema_version": 1,
+            "schema_version": 2,
             "executable": "/usr/bin/ryeosd",
             "arguments": arguments,
             "environment": {},
-            "account": {"implementation": "unix", "uid": 1000, "gid": 1000}
+            "account": {"implementation": "unix", "uid": 1000, "gid": 1000},
+            "controller_oom_score_adj": -500
         }))
         .unwrap()
     }

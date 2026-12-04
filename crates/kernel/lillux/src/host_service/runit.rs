@@ -368,7 +368,7 @@ impl HostServiceController for RunitService {
 }
 
 fn canonical_launch(launch: &HostServiceLaunch) -> Result<Vec<u8>> {
-    if launch.schema_version != 1 {
+    if launch.schema_version != super::HOST_SERVICE_LAUNCH_SCHEMA_VERSION {
         bail!("host service launch contract is not current");
     }
     launch.account.validate().map_err(anyhow::Error::msg)?;
@@ -460,6 +460,14 @@ fn shell_quote(value: &str) -> Result<String> {
     Ok(format!("'{}'", value.replace('\'', "'\"'\"'")))
 }
 
+/// The run script's root line that sets the service's oom_score_adj.
+fn oom_score_line(score: i16) -> String {
+    format!(
+        "if ! printf '%s\\n' {score} > /proc/self/oom_score_adj; then \
+         echo 'host service: could not set oom_score_adj {score}; starting unprotected' >&2; fi\n"
+    )
+}
+
 fn run_program(launch: &HostServiceLaunch) -> Result<Vec<u8>> {
     let executable = launch
         .executable
@@ -482,6 +490,17 @@ fn run_program(launch: &HostServiceLaunch) -> Result<Vec<u8>> {
         body.push_str(&shell_quote(value)?);
         body.push('\n');
     }
+    // The OOM score is written as root, before the exec, from a typed and
+    // range-checked integer: no record text reaches this line. A refused write
+    // is reported and the service still starts; the daemon reports its own
+    // protection from what it reads.
+    let score = launch.controller_oom_score_adj;
+    if !(super::MINIMUM_CONTROLLER_OOM_SCORE_ADJ..=super::MAXIMUM_CONTROLLER_OOM_SCORE_ADJ)
+        .contains(&score)
+    {
+        bail!("host launch oom_score_adj {score} is outside -999..-1");
+    }
+    body.push_str(&oom_score_line(score));
     body.push_str("exec ");
     body.push_str(&shell_quote(executable)?);
     for argument in &launch.arguments {
@@ -902,12 +921,27 @@ fn read_recorded_launch(directory: &PinnedDirectory, owner: u32) -> Result<HostS
         .open_pinned_regular(OsStr::new(LAUNCH_RECORD), false)?
         .context("host-service association has no launch record")?;
     file.require_owner(owner)?;
-    let launch: HostServiceLaunch =
-        serde_json::from_slice(&file.read_stable_bounded(&file.observation()?, 64 * 1024)?)
-            .context("host-service launch record is invalid")?;
-    if launch.schema_version != 1 {
-        bail!("host-service launch record contract is not current");
+    let raw = file.read_stable_bounded(&file.observation()?, 64 * 1024)?;
+    // The version is judged before the record is parsed, so an association
+    // written by an older release is refused with its cure rather than a
+    // missing-field error.
+    let version = serde_json::from_slice::<serde_json::Value>(&raw)
+        .ok()
+        .and_then(|value| {
+            value
+                .get("schema_version")
+                .and_then(serde_json::Value::as_u64)
+        });
+    if version != Some(u64::from(super::HOST_SERVICE_LAUNCH_SCHEMA_VERSION)) {
+        bail!(
+            "host-service launch record contract is not current (schema {}; this release \
+             reads {}): retire the service and set it up again",
+            version.map_or_else(|| "none".to_owned(), |v| v.to_string()),
+            super::HOST_SERVICE_LAUNCH_SCHEMA_VERSION
+        );
     }
+    let launch: HostServiceLaunch =
+        serde_json::from_slice(&raw).context("host-service launch record is invalid")?;
     Ok(launch)
 }
 
@@ -1505,7 +1539,7 @@ mod tests {
 
     fn launch(environment: serde_json::Value) -> HostServiceLaunch {
         serde_json::from_value(serde_json::json!({
-            "schema_version": 1,
+            "schema_version": 2,
             "executable": "/usr/bin/ryeosd",
             "arguments": ["host-service", "--app-root", "/home/example/.local/share/ryeos"],
             "environment": environment,
@@ -1513,7 +1547,8 @@ mod tests {
                 "implementation": "unix",
                 "uid": 1000,
                 "gid": 1000
-            }
+            },
+            "controller_oom_score_adj": -500
         }))
         .unwrap()
     }
@@ -1638,8 +1673,25 @@ mod tests {
         .unwrap();
         assert_eq!(
             rendered,
-            "#!/bin/sh\nexec 2>&1\nexport HOME='/home/example/it'\"'\"'s-safe'\nexport PATH='/usr/bin:/bin'\nexec '/usr/bin/ryeosd' 'host-service' '--app-root' '/home/example/.local/share/ryeos'\n"
+            "#!/bin/sh\nexec 2>&1\nexport HOME='/home/example/it'\"'\"'s-safe'\nexport PATH='/usr/bin:/bin'\nif ! printf '%s\\n' -500 > /proc/self/oom_score_adj; then echo 'host service: could not set oom_score_adj -500; starting unprotected' >&2; fi\nexec '/usr/bin/ryeosd' 'host-service' '--app-root' '/home/example/.local/share/ryeos'\n"
         );
+    }
+
+    #[test]
+    fn run_program_sets_the_oom_score_as_root_before_the_exec_from_the_typed_value() {
+        let rendered =
+            String::from_utf8(run_program(&launch(serde_json::json!({}))).unwrap()).unwrap();
+        let line = "if ! printf '%s\\n' -500 > /proc/self/oom_score_adj; then echo 'host service: could not set oom_score_adj -500; starting unprotected' >&2; fi\n";
+        let at = rendered.find(line).expect("the oom line is rendered");
+        assert!(
+            at < rendered.find("\nexec '/usr/bin/ryeosd'").unwrap(),
+            "before the exec"
+        );
+        for refused in [-1000_i16, 0, 1] {
+            let mut out_of_range = launch(serde_json::json!({}));
+            out_of_range.controller_oom_score_adj = refused;
+            assert!(run_program(&out_of_range).is_err(), "{refused}");
+        }
     }
 
     #[test]
