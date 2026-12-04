@@ -72,6 +72,56 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/daemon/ryeos-api/src/remote/descriptor.rs",
         "decode_node_key",
     ),
+    // ryeos-app keys handed to callees in other crates that still take
+    // VerifyingKey (trusted signers, retained manifests, attestations).
+    (
+        "crates/daemon/ryeos-app/src/bundle_publication/standalone_publisher.rs",
+        "new",
+    ),
+    (
+        "crates/daemon/ryeos-app/src/bundle_publication/standalone_publisher.rs",
+        "new_resolving",
+    ),
+    (
+        "crates/daemon/ryeos-app/src/bundle_publication/standalone_publisher.rs",
+        "verify_release_evidence",
+    ),
+    (
+        "crates/daemon/ryeos-app/src/bundle_publication/standalone_publisher.rs",
+        "verify_substrate_release_evidence",
+    ),
+    (
+        "crates/daemon/ryeos-app/src/external_artifacts.rs",
+        "publish_retained_lifecycle_artifacts",
+    ),
+    (
+        "crates/daemon/ryeos-app/src/external_artifacts.rs",
+        "verify_retained_lifecycle_closure",
+    ),
+    (
+        "crates/daemon/ryeos-app/src/external_artifacts.rs",
+        "verify_retained_lifecycle_declaration",
+    ),
+    (
+        "crates/daemon/ryeos-app/src/node_config/sections/external_execution.rs",
+        "validate",
+    ),
+    (
+        "crates/daemon/ryeos-app/src/node_config/sections/runtime_snapshot_production/mod.rs",
+        "validate",
+    ),
+    (
+        "crates/daemon/ryeos-app/src/node_config/sections/runtime_snapshot_qualification/mod.rs",
+        "validate",
+    ),
+    (
+        "crates/daemon/ryeos-app/src/operator_external_content/remote_testimony_inspection.rs",
+        "node_public_key",
+    ),
+    (
+        "crates/daemon/ryeos-app/src/retained_bundle_evidence.rs",
+        "retained_verifier",
+    ),
 ];
 
 fn repository_root() -> PathBuf {
