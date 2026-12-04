@@ -521,8 +521,8 @@ pub struct PreparedItemPlan {
 fn admitted_recording_depths(
     composed: &Value,
 ) -> Result<Vec<ryeos_state::objects::AdmittedRecordingDepth>> {
-    Ok(ryeos_engine::protocols::composed_recording_depths(composed)
-        .context("malformed recording_depths in the composed item descriptor")?
+    Ok(ryeos_engine::protocols::item_recording_depths(composed)
+        .context("recording_depths in the composed item descriptor")?
         .into_iter()
         .map(|declaration| ryeos_state::objects::AdmittedRecordingDepth {
             protocol: declaration.protocol,
@@ -4571,16 +4571,19 @@ mod tests {
             let descriptor = depth_descriptor(depth);
             for composed in [
                 json!({}),
-                json!({"recording_depths": [{"protocol": reference, "depth": depth}]}),
-                json!({"recording_depths": [
-                    {"protocol": "protocol:ryeos/core/other", "depth": depth}
-                ]}),
-                json!({"recording_depths": [{"protocol": reference, "depth": "captured"}]}),
+                json!({
+                    "execution_protocol": reference,
+                    "recording_depths": [{"protocol": reference, "depth": depth}],
+                }),
+                json!({
+                    "execution_protocol": reference,
+                    "recording_depths": [{"protocol": reference, "depth": "captured"}],
+                }),
             ] {
                 let fresh = ryeos_engine::protocols::admit_recording_depth(
                     reference,
                     &descriptor,
-                    &ryeos_engine::protocols::composed_recording_depths(&composed).unwrap(),
+                    &ryeos_engine::protocols::item_recording_depths(&composed).unwrap(),
                 )
                 .is_ok();
                 let closure = ryeos_state::objects::AdmittedExecutionClosure::DirectItemExecutor {

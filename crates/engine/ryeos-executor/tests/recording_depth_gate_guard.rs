@@ -19,6 +19,9 @@ const PATTERNS: &[&str] = &[
     "admit_delegated_worker_recording_depth(",
     "admit_prepared_worker_depth(",
     "admit_item_recording_depth(",
+    "composed_recording_depths(",
+    "item_recording_depths(",
+    "\"recording_depths\"",
     "admit_retained_recording_depth(",
 ];
 
@@ -40,6 +43,51 @@ fn expected() -> BTreeMap<(&'static str, &'static str), (usize, &'static str)> {
                 3,
                 "the two bodies of admit_runtime_recording_depth and the delegated worker judgement",
             ),
+        ),
+        (
+            (
+                "crates/engine/ryeos-engine/src/authority/protocols/registry.rs",
+                "composed_recording_depths(",
+            ),
+            (
+                1,
+                "the one raw read of an item's recording_depths, inside item_recording_depths, which refuses an entry for a protocol the item does not name",
+            ),
+        ),
+        (
+            (
+                "crates/engine/ryeos-engine/src/authority/protocols/registry.rs",
+                "\"recording_depths\"",
+            ),
+            (1, "the key read, inside composed_recording_depths"),
+        ),
+        (
+            (
+                "crates/engine/ryeos-engine/src/authority/protocols/registry.rs",
+                "item_recording_depths(",
+            ),
+            (1, "admit_delegated_worker_recording_depth"),
+        ),
+        (
+            (
+                "crates/engine/ryeos-engine/src/authority/protocols/selection.rs",
+                "item_recording_depths(",
+            ),
+            (1, "admit_item_recording_depth: every item launch"),
+        ),
+        (
+            (
+                "crates/engine/ryeos-executor/src/dispatch.rs",
+                "item_recording_depths(",
+            ),
+            (1, "direct-fresh preflight"),
+        ),
+        (
+            (
+                "crates/daemon/ryeos-app/src/thread_lifecycle/direct_execution.rs",
+                "item_recording_depths(",
+            ),
+            (1, "the declarations retained into the admitted closure"),
         ),
         (
             (

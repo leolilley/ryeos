@@ -5671,12 +5671,18 @@ fn finish_root_dispatch_preflight(
                 .map_err(|_| DispatchError::ProtocolNotRegistered(protocol_ref))?;
             // The item's own composed descriptor must declare the depth this
             // protocol requires; checked before anything is spawned.
-            let depths = ryeos_engine::protocols::composed_recording_depths(
+            let depths = ryeos_engine::protocols::item_recording_depths(
                 &root_admission.resolution_output().composed.composed,
             )
-            .map_err(|error| DispatchError::SchemaMisconfigured {
-                kind: kind.clone(),
-                detail: format!("malformed recording_depths: {error}"),
+            .map_err(|error| match error.code() {
+                Some("recording_depth_foreign_protocol") => {
+                    DispatchError::RecordingDepthForeignProtocol {
+                        reason: error.to_string(),
+                    }
+                }
+                _ => DispatchError::RecordingDepthUnavailable {
+                    reason: error.to_string(),
+                },
             })?;
             ryeos_engine::protocols::admit_recording_depth(
                 &selected.canonical_ref,

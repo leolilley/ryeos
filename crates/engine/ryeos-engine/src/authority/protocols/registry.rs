@@ -575,7 +575,7 @@ pub fn admit_runtime_recording_depth(
 
 /// The protocols a worker's composed definition names itself: the single
 /// `execution_protocol` or the `execution_protocols` list.
-pub fn named_execution_protocols(composed: &serde_json::Value) -> Vec<String> {
+fn named_execution_protocols(composed: &serde_json::Value) -> Vec<String> {
     let mut named = Vec::new();
     if let Some(one) = composed
         .get("execution_protocol")
@@ -593,13 +593,14 @@ pub fn named_execution_protocols(composed: &serde_json::Value) -> Vec<String> {
 }
 
 /// The `recording_depths` an item declares, each entry for a protocol the item
-/// runs under itself (`own`). An entry for any other protocol is refused,
-/// typed: a depth is a claim about a protocol the item speaks, never about
-/// another party's channel.
+/// itself names (`execution_protocol` / `execution_protocols`). An entry for
+/// any other protocol is refused, typed: a depth is a claim about a protocol
+/// the item speaks, never about another party's channel. This is the only
+/// reader of an item's `recording_depths`; every admission goes through it.
 pub fn item_recording_depths(
     composed: &serde_json::Value,
-    own: &[String],
 ) -> Result<Vec<crate::protocol_vocabulary::RecordingDepthDeclaration>, ProtocolError> {
+    let own = named_execution_protocols(composed);
     let declarations = composed_recording_depths(composed).map_err(|_| {
         ProtocolError::RecordingDepthUnavailable {
             canonical_ref: own.first().cloned().unwrap_or_default(),
@@ -632,7 +633,7 @@ pub fn admit_delegated_worker_recording_depth(
     if own.is_empty() {
         return Err(ProtocolError::RecordingDepthWorkerNamesNoProtocol);
     }
-    let declarations = item_recording_depths(worker, &own)?;
+    let declarations = item_recording_depths(worker)?;
     for reference in &own {
         let protocol = registry.require(reference)?;
         admit_recording_depth(&protocol.canonical_ref, &protocol.descriptor, &declarations)?;
@@ -642,7 +643,7 @@ pub fn admit_delegated_worker_recording_depth(
 
 /// The `recording_depths` an executor's composed descriptor declares; none if
 /// it declares none. A malformed declaration is an error, never ignored.
-pub fn composed_recording_depths(
+fn composed_recording_depths(
     composed: &serde_json::Value,
 ) -> Result<Vec<crate::protocol_vocabulary::RecordingDepthDeclaration>, serde_json::Error> {
     match composed.get("recording_depths") {
