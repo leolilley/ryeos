@@ -164,9 +164,37 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-fn non_test_source(text: &str) -> &str {
-    text.find("#[cfg(test)]\nmod ")
-        .map_or(text, |index| &text[..index])
+/// The lines outside inline test modules: a `#[cfg(test)]` (with any
+/// attributes after it) on a `mod name {` line, closed by the next line that is
+/// exactly `}`. A `mod name;` that points at a file is not skipped. Source is
+/// rustfmt-formatted, so an inline module closes at column zero.
+fn non_test_lines(text: &str) -> Vec<&str> {
+    let mut kept = Vec::new();
+    let mut pending = false;
+    let mut in_test = false;
+    for line in text.lines() {
+        if in_test {
+            if line == "}" {
+                in_test = false;
+            }
+            continue;
+        }
+        if line == "#[cfg(test)]" {
+            pending = true;
+            continue;
+        }
+        if pending && line.starts_with("#[") {
+            continue;
+        }
+        if pending && line.starts_with("mod ") && line.trim_end().ends_with('{') {
+            in_test = true;
+            pending = false;
+            continue;
+        }
+        pending = false;
+        kept.push(line);
+    }
+    kept
 }
 
 #[test]
@@ -183,7 +211,7 @@ fn every_admission_call_site_is_classified() {
                 .to_string_lossy()
                 .into_owned();
             let text = std::fs::read_to_string(&file).expect("read source");
-            for line in non_test_source(&text).lines() {
+            for line in non_test_lines(&text) {
                 let trimmed = line.trim_start();
                 let is_definition = trimmed.starts_with("fn ")
                     || trimmed.starts_with("pub fn ")
