@@ -28,6 +28,15 @@ for JSON. We want a signing story for JSON that keeps the existing
 envelope machinery intact and removes the reason to steer authors away
 from their default format.
 
+## Where this stands
+
+No kind accepts `.json` today: the tool kind used to declare it, parsed by
+the YAML parser and signed with a `#` line (so a signed `.json` was not strict
+JSON), and that extension was removed. A worker authors configuration and
+tools as YAML. Everything below is what a real JSON configuration format
+would need, and it is new scope: it applies only if a consumer is shown to
+need strict JSON configuration with in-band signatures.
+
 ## The constraint our model imposes
 
 The entire RyeOS signing scheme is **in-band comment signatures**:

@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T05:06:25Z:065fa4bc4ba24f9ee054d8e92d3602ab3e2b0ebe041e9b04c4faa500ddb4361e:oldSH93Cg/JJp65XmBfgfbHu7PVWgStxlvaH2gnzKq0rPF61EHdWYbGiO/jAmfEz90iLVJKp3VDTWDuLIq/qDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-04T00:58:51Z:2e84f4df37b7ccea9eac06b6c26a9466910ee6e1a2159026b9482775c02ce61f:wdESYtqre4XuP7klJSQmp1CWhyj9EAhogHt74HWnLUCEPEW32XCYk+tfLVzn62AGvCEN6o/omnZUwrTBJKBlAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/standard
 tags: [item-authoring, runtime-authority, manifest, capabilities, author_item]
@@ -122,7 +122,10 @@ Request params:
   (replaces the existing file, or creates it when there is none) or `remove`
   (removes a runtime-authored item; takes no `content`).
 - `format_ext` — the file extension (e.g. `.md`); required when creating a new
-  item.
+  item. It must be one the item's kind declares: tools take `.yaml`, `.yml`,
+  `.py`, `.sh`, `.js`, `.ts`, `.mjs` or `.cjs`; there is no `.json` for any
+  kind, so a worker writes configuration as YAML. An undeclared extension is
+  refused with the kind's declared extensions named.
 - `expected_digest` — compare-and-swap guard for `upsert` and `remove`.
   **Required when the item already exists**: the write commits only if the incumbent's authored
   `content_digest` (from its provenance, and from the response that wrote it)

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-29T08:12:50Z:48c9a66a0a3cdfffa46c6504e9043cca8bf2f8a10005824321c078a11a11b821:XuyDk2t8ANwVwDH+Xkh+YZjM42hjZLcYndBkY/eawrWjUEFIGT9l50xfSeGP51aBBG4GT3STNOesqp5TBVLICw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T00:58:08Z:4f62d588a5e0ee15cfd6833a5f3b361dade75d326ea233c84c0e4381e8a7326f:pmQGq3d7/ugqSLRX/k9VIx/ot2QFxqk9ToFNzqn4sQqf8myoBd3xRHUsJz095VKpTECQwiOBMjtQuM0AlxYxBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "engine/kinds/tool"
 # Items of this kind act only when a caller invokes them, under that caller's own grants.
 activation: invoked
@@ -159,10 +159,6 @@ formats:
     parser: parser:ryeos/core/javascript/javascript
     signature:
       prefix: "//"
-  - extensions: [".json"]
-    parser: parser:ryeos/core/yaml/yaml
-    signature:
-      prefix: "#"
 # Empty by design — tool fields (executor_id, tool_type, etc.) are
 # extracted via metadata.rules from kind-specific keys in parser_config,
 # not enforced at the kind-level shape.

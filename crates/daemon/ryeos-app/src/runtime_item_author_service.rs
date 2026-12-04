@@ -1579,6 +1579,28 @@ mod tests {
     }
 
     #[test]
+    fn a_tool_is_authored_as_yaml_and_never_as_json() {
+        let kinds = ryeos_engine::test_support::load_live_kind_registry();
+        let tool = kinds.get("tool").expect("the tool kind is loaded");
+        for ext in [".yaml", ".yml"] {
+            validate_extension(tool, ext).unwrap();
+        }
+        let err = validate_extension(tool, ".json").unwrap_err();
+        let msg = format!("{err:#}");
+        assert!(
+            msg.contains("`.json` is not declared") && msg.contains(".yaml"),
+            "{msg}"
+        );
+        for kind in ["config", "knowledge", "directive", "graph"] {
+            let schema = kinds.get(kind).expect("the kind is loaded");
+            assert!(
+                validate_extension(schema, ".json").is_err(),
+                "kind {kind} must not declare .json"
+            );
+        }
+    }
+
+    #[test]
     fn remove_params_parse_without_content() {
         let params: RuntimeAuthorItemParams = serde_json::from_value(json!({
             "thread_id": "T-1",
