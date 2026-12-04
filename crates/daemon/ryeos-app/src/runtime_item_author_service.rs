@@ -1556,6 +1556,41 @@ fn require_no_incumbent(target: &Path, prefix: &str, suffix: Option<&str>) -> Re
 mod tests {
     use super::*;
 
+    /// The kind registry the shipped bundles declare, signed and trusted as a
+    /// node would load it.
+    fn shipped_kinds() -> ryeos_engine::kind_registry::KindRegistry {
+        let trust = ryeos_engine::test_support::live_trust_store();
+        let roots: Vec<PathBuf> = std::iter::once(ryeos_engine::test_support::core_bundle_root())
+            .chain(ryeos_engine::test_support::workflow_bundle_roots())
+            .map(|root| root.join(ryeos_engine::AI_DIR).join("node/engine/kinds"))
+            .collect();
+        ryeos_engine::kind_registry::KindRegistry::load_base(&roots, &trust).unwrap()
+    }
+
+    /// A signed `.json` is not JSON (its signature line is a `#` comment), so
+    /// no kind a worker authors configuration or tools in accepts it: a worker
+    /// writes YAML.
+    #[test]
+    fn a_tool_or_config_cannot_be_authored_as_json_but_can_as_yaml() {
+        let kinds = shipped_kinds();
+        for kind in ["tool", "config"] {
+            let schema = kinds
+                .get(kind)
+                .unwrap_or_else(|| panic!("no `{kind}` kind"));
+            let refused = validate_extension(schema, ".json").unwrap_err().to_string();
+            assert!(
+                refused.contains("`.json` is not declared for kind"),
+                "{kind}: {refused}"
+            );
+            assert!(
+                refused.contains("\".yaml\""),
+                "{kind}: the refusal names the declared extensions: {refused}"
+            );
+            assert!(!schema.extension_strs().contains(&".json"), "{kind}");
+            validate_extension(schema, ".yaml").unwrap();
+        }
+    }
+
     #[test]
     fn item_file_name_cap_is_enforced_at_authoring() {
         let canonical = CanonicalRef::parse("graph:a/b").unwrap();

@@ -263,6 +263,15 @@ jobs:
           ./.ryeos/tools/ryeos/development/runner-host/lib/test-apt-update.sh
           ./.ryeos/tools/ryeos/development/runner-host/lib/test-apt-install.sh
 
+      # The roadmap-node helpers' offline cases: they need only openssl, git,
+      # python3 and a temporary directory, and install no node.
+      - name: Check the roadmap-node helpers
+        run: |
+          for t in table keys members admit; do
+            bash ".ryeos/tools/ryeos/development/dev-host/lib/test-rm-node-$t.sh"
+          done
+          bash .ryeos/tools/ryeos/development/dev-host/lib/test-release-memory-check.sh
+
       # The container half of the same retry rule: every apt-get update in a
       # repository-root Dockerfile* is in the one retry form (the self-test
       # shows the check refuses a bare site). The sites run in their pinned
@@ -285,6 +294,17 @@ jobs:
         run: |
           python3 -I -B ./.ryeos/tools/ryeos/development/repository-validation/lib/test-node-proof-workflow-check.py
           python3 -I -B ./.ryeos/tools/ryeos/development/repository-validation/lib/node-proof-workflow-check.py check
+
+      - name: The browser smoke records only a pass and skips only on a known range
+        run: |
+          python3 -I -B ./.ryeos/tools/ryeos/development/repository-validation/lib/test-browser-smoke-record-check.py
+          python3 -I -B ./.ryeos/tools/ryeos/development/repository-validation/lib/browser-smoke-record-check.py check
+
+      - name: A release refuses cuts with no release-notes entry (planted repositories)
+        run: python3 -I -B ./.ryeos/tools/ryeos/development/repository-validation/lib/test-release-cuts.py
+
+      - name: The signed-merge helper re-signs only dev-signed signature-only conflicts
+        run: python3 -I -B ./.ryeos/tools/ryeos/development/repository-validation/lib/test-signed-merge.py
 
       - name: Check signed files match their signed content hash
         # Mirrors lillux::signature::content_hash_after_signature
@@ -920,6 +940,17 @@ jobs:
         run: ./scripts/ci/prepare-runner.sh
 
       - name: Download the refreshed bundle state
+        id: download_attempt_1
+        timeout-minutes: 10
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: bundle-state-${{ github.sha }}
+          path: ${{ runner.temp }}/bundle-state
+
+      - name: Download the refreshed bundle state (second attempt)
+        if: ${{ steps.download_attempt_1.outcome != 'success' }}
+        timeout-minutes: 10
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: bundle-state-${{ github.sha }}
@@ -1322,18 +1353,51 @@ jobs:
         run: ./scripts/ci/prepare-runner.sh --free-more
 
       - name: Download the refreshed bundle state
+        id: download_attempt_2
+        timeout-minutes: 10
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: bundle-state-${{ github.sha }}
+          path: ${{ runner.temp }}/bundle-state
+
+      - name: Download the refreshed bundle state (second attempt)
+        if: ${{ steps.download_attempt_2.outcome != 'success' }}
+        timeout-minutes: 10
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: bundle-state-${{ github.sha }}
           path: ${{ runner.temp }}/bundle-state
 
       - name: Download the test archive that holds the ryeos-ui binaries
+        id: download_attempt_3
+        timeout-minutes: 10
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: workspace-test-archive-${{ github.sha }}-shard-${{ needs.workspace-archive.outputs.ui_ignored_shard }}
+          path: ${{ runner.temp }}/test-archive
+
+      - name: Download the test archive that holds the ryeos-ui binaries (second attempt)
+        if: ${{ steps.download_attempt_3.outcome != 'success' }}
+        timeout-minutes: 10
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: workspace-test-archive-${{ github.sha }}-shard-${{ needs.workspace-archive.outputs.ui_ignored_shard }}
           path: ${{ runner.temp }}/test-archive
 
       - name: Download the shared executables beside it
+        id: download_attempt_4
+        timeout-minutes: 10
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: workspace-test-extras-${{ github.sha }}
+          path: ${{ runner.temp }}/test-archive
+
+      - name: Download the shared executables beside it (second attempt)
+        if: ${{ steps.download_attempt_4.outcome != 'success' }}
+        timeout-minutes: 10
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: workspace-test-extras-${{ github.sha }}
@@ -1405,18 +1469,51 @@ jobs:
         run: ./scripts/ci/prepare-runner.sh --free-more
 
       - name: Download the refreshed bundle state
+        id: download_attempt_5
+        timeout-minutes: 10
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: bundle-state-${{ github.sha }}
+          path: ${{ runner.temp }}/bundle-state
+
+      - name: Download the refreshed bundle state (second attempt)
+        if: ${{ steps.download_attempt_5.outcome != 'success' }}
+        timeout-minutes: 10
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: bundle-state-${{ github.sha }}
           path: ${{ runner.temp }}/bundle-state
 
       - name: Download the test archive that holds the multi-call coreutils test binaries
+        id: download_attempt_6
+        timeout-minutes: 10
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: workspace-test-archive-${{ github.sha }}-shard-${{ needs.workspace-archive.outputs.multicall_coreutils_shard }}
+          path: ${{ runner.temp }}/test-archive
+
+      - name: Download the test archive that holds the multi-call coreutils test binaries (second attempt)
+        if: ${{ steps.download_attempt_6.outcome != 'success' }}
+        timeout-minutes: 10
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: workspace-test-archive-${{ github.sha }}-shard-${{ needs.workspace-archive.outputs.multicall_coreutils_shard }}
           path: ${{ runner.temp }}/test-archive
 
       - name: Download the shared executables beside it
+        id: download_attempt_7
+        timeout-minutes: 10
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: workspace-test-extras-${{ github.sha }}
+          path: ${{ runner.temp }}/test-archive
+
+      - name: Download the shared executables beside it (second attempt)
+        if: ${{ steps.download_attempt_7.outcome != 'success' }}
+        timeout-minutes: 10
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: workspace-test-extras-${{ github.sha }}
@@ -2005,6 +2102,17 @@ jobs:
           bin-cache: "true"
 
       - name: Download the daemon e2e archive
+        id: download_attempt_8
+        timeout-minutes: 10
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: e2e-test-archive-${{ github.sha }}
+          path: ${{ runner.temp }}/e2e-archive
+
+      - name: Download the daemon e2e archive (second attempt)
+        if: ${{ steps.download_attempt_8.outcome != 'success' }}
+        timeout-minutes: 10
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: e2e-test-archive-${{ github.sha }}
@@ -2441,12 +2549,34 @@ jobs:
         run: ./scripts/ci/prepare-runner.sh
 
       - name: Download the refreshed bundle state
+        id: download_attempt_9
+        timeout-minutes: 10
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: bundle-state-${{ github.sha }}
+          path: ${{ runner.temp }}/bundle-state
+
+      - name: Download the refreshed bundle state (second attempt)
+        if: ${{ steps.download_attempt_9.outcome != 'success' }}
+        timeout-minutes: 10
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: bundle-state-${{ github.sha }}
           path: ${{ runner.temp }}/bundle-state
 
       - name: Download the crash qualification archive
+        id: download_attempt_10
+        timeout-minutes: 10
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: crash-qualification-archive-${{ github.sha }}
+          path: ${{ runner.temp }}/crash-archive
+
+      - name: Download the crash qualification archive (second attempt)
+        if: ${{ steps.download_attempt_10.outcome != 'success' }}
+        timeout-minutes: 10
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: crash-qualification-archive-${{ github.sha }}
@@ -2907,7 +3037,18 @@ jobs:
           bin-cache: "true"
 
       - name: Download the refreshed bundle state
+        id: download_attempt_11
+        timeout-minutes: 10
+        continue-on-error: true
         if: ${{ needs.bundles.result == 'success' && env.PS_FULL == 'true' }}
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: bundle-state-${{ github.sha }}
+          path: ${{ runner.temp }}/bundle-state
+
+      - name: Download the refreshed bundle state (second attempt)
+        if: ${{ (needs.bundles.result == 'success' && env.PS_FULL == 'true') && steps.download_attempt_11.outcome != 'success' }}
+        timeout-minutes: 10
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: bundle-state-${{ github.sha }}
@@ -3122,7 +3263,7 @@ jobs:
         # pid 1 of their own user, pid, mount and cgroup namespace (the
         # enclosure placement, the shipped image's shape).
         run: |
-          "$RUNNER_TEMP/run-suite" claude_code_worker_follow_e2e 8 0
+          "$RUNNER_TEMP/run-suite" claude_code_worker_follow_e2e 12 0
 
       - name: No suite skips on its own
         run: |
@@ -3192,7 +3333,18 @@ jobs:
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
 
       - name: Download the matrix case reports
+        id: download_attempt_12
+        timeout-minutes: 10
+        continue-on-error: true
         if: ${{ env.PS_FULL == 'true' && env.MATRIX_RAN == 'true' }}
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: handoff-matrix-cases-*
+          path: ${{ runner.temp }}/handoff-cases
+
+      - name: Download the matrix case reports (second attempt)
+        if: ${{ (env.PS_FULL == 'true' && env.MATRIX_RAN == 'true') && steps.download_attempt_12.outcome != 'success' }}
+        timeout-minutes: 10
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           pattern: handoff-matrix-cases-*
@@ -3424,14 +3576,23 @@ jobs:
 
   browser-smoke:
     name: Installed browser client smoke
+    # On request, and on every push to next whose range touched a UI path. It
+    # runs after the merge (merges never wait for it); back-to-back UI merges
+    # run one smoke, on the newest push.
     needs: [reuse]
     runs-on: ubuntu-24.04
     environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     # Lillux now resolves a root-owned /usr/bin/sudo symlink hop by hop (sudo-rs
     # on ubuntu-26.04). Move this job to `ubuntu-26.04` once a dispatched run
     # there has shown the elevation path working end to end.
-    timeout-minutes: 120
-    if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name == 'workflow_dispatch' && inputs.browser_smoke) }}
+    timeout-minutes: 75
+    concurrency:
+      group: browser-smoke-${{ github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'push' }}
+    # A push to next ignores reuse's skip (decision 53 a): the reused full-suite
+    # dispatch did not run this job. On a push, the job's first step decides
+    # whether the range touched a UI path and every later step follows it.
+    if: ${{ (github.event_name == 'workflow_dispatch' && inputs.browser_smoke && needs.reuse.outputs.skip != 'true') || (github.event_name == 'push' && github.ref == 'refs/heads/next') }}
     env:
       RYEOS_SMOKE_PREFIX: /ryeos-ci
       # Playwright 1.58 refuses ubuntu-26.04 as a host. Resolve its Chromium
@@ -3445,17 +3606,78 @@ jobs:
           id
       - name: Check out repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          # The push range below is diffed against the earlier push.
+          fetch-depth: 0
+
+      # next keeps one pending run and replaces older ones, so a push's own
+      # range can miss changes whose run never started. The range is instead
+      # from the last commit the smoke passed on, which only a passing smoke
+      # on a push to next records.
+      - name: Restore the last commit the smoke passed on
+        if: ${{ github.event_name == 'push' }}
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/browser-smoke-passed
+          key: browser-smoke-passed-${{ github.sha }}
+          restore-keys: browser-smoke-passed-
+
+      # Whether this run exercises the client: always on a dispatch; on a push
+      # to next only when a UI path changed since the last passing smoke. A
+      # range that cannot be established runs the smoke rather than skipping it.
+      - name: Did the push touch a UI path
+        id: ui
+        env:
+          EVENT: ${{ github.event_name }}
+          AFTER: ${{ github.sha }}
+          RECORD: ${{ runner.temp }}/browser-smoke-passed
+        run: |
+          set -uo pipefail
+          if [[ "$EVENT" != push ]]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # The browser client, its daemon half, its bundle, the smoke itself,
+          # and this workflow (which carries the job).
+          ui_paths=(crates/clients crates/daemon/ryeos-ui bundles/ryeos-ui tests/e2e/browser-smoke .github/workflows/ci.yml)
+          passed="$(cat "$RECORD" 2>/dev/null || true)"
+          if [[ ! "$passed" =~ ^[0-9a-f]{40}$ ]] || ! git merge-base --is-ancestor "$passed" "$AFTER" 2>/dev/null; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "### UI paths: no passing smoke on an ancestor of $AFTER is recorded; the smoke runs" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if ! changed=$(git diff --name-only "$passed" "$AFTER" -- "${ui_paths[@]}"); then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "### UI paths: the diff failed; the smoke runs" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [[ -z "$changed" ]]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            # This job then shows green with no smoke run: say so in words.
+            echo "### SMOKE NOT RUN: no UI path changed since the last passing smoke at $passed, to $AFTER. This job's green is a skip, not a pass." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "run=true" >> "$GITHUB_OUTPUT"
+          {
+            echo "### UI paths changed since the last passing smoke at $passed, to $AFTER; the smoke runs"
+            echo '```'
+            echo "$changed"
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Install system dependencies
+        if: ${{ steps.ui.outputs.run != 'false' }}
         run: |
           ./.ryeos/tools/ryeos/development/runner-host/lib/apt-install.sh libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3
 
       - name: Install Rust toolchain
+        if: ${{ steps.ui.outputs.run != 'false' }}
         uses: dtolnay/rust-toolchain@fa04a1451ff1842e2626ccb99004d0195b455a88 # master, pinned
         with:
           toolchain: 1.95.0
 
       - name: Set up sccache (plain rustc if it is down)
+        if: ${{ steps.ui.outputs.run != 'false' }}
         uses: ./.github/actions/sccache-or-plain
         with:
           off: ${{ vars.SCCACHE_OFF == 'true' }}
@@ -3467,9 +3689,11 @@ jobs:
           r2-write-secret-access-key: ${{ secrets.SCCACHE_R2_WRITE_SECRET_ACCESS_KEY }}
 
       - name: Cache cargo artifacts
+        if: ${{ steps.ui.outputs.run != 'false' }}
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
 
       - name: Build and install standard distribution
+        if: ${{ steps.ui.outputs.run != 'false' }}
         run: |
           # The runner makes /usr/share and /opt world-writable (mode 777), so
           # Lillux rightly refuses them as a package namespace. Install under a
@@ -3480,16 +3704,19 @@ jobs:
             --populate --all --bundle-set standard --no-init --no-daemon-restart
 
       - name: Install headless Chromium for the smoke driver
+        if: ${{ steps.ui.outputs.run != 'false' }}
         run: |
           npm install --no-save --prefix "$RUNNER_TEMP/playwright" @playwright/test@1.58.2
           "$RUNNER_TEMP/playwright/node_modules/.bin/playwright" install --with-deps chromium
 
       - name: Prepare the runner
+        if: ${{ steps.ui.outputs.run != 'false' }}
         # The durable-root probe refuses an app root on the VM's root disk, so
         # this places TMPDIR on a loop-mounted volume.
         run: ./scripts/ci/prepare-runner.sh --host-service
 
       - name: Exercise the browser client
+        if: ${{ steps.ui.outputs.run != 'false' }}
         env:
           RYEOS_SMOKE_HOST_SERVICE: "1"
           RYEOS_SMOKE_TRUST_FILE: ${{ env.RYEOS_SMOKE_PREFIX }}/share/ryeos/.ryeos/PUBLISHER_TRUST.toml
@@ -3499,8 +3726,21 @@ jobs:
         run: |
           PATH="$RYEOS_SMOKE_PREFIX/bin:$PATH" ./tests/e2e/browser-smoke/smoke.sh
 
+      - name: Record the commit the smoke passed on
+        if: ${{ success() && github.event_name == 'push' && steps.ui.outputs.run != 'false' }}
+        env:
+          RECORD: ${{ runner.temp }}/browser-smoke-passed
+        run: echo "$GITHUB_SHA" > "$RECORD"
+
+      - name: Save the record of the passing smoke
+        if: ${{ success() && github.event_name == 'push' && steps.ui.outputs.run != 'false' }}
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/browser-smoke-passed
+          key: browser-smoke-passed-${{ github.sha }}
+
       - name: Keep the smoke screenshots
-        if: always()
+        if: ${{ always() && steps.ui.outputs.run != 'false' }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: browser-smoke-${{ github.sha }}
