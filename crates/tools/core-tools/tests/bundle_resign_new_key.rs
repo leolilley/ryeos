@@ -155,7 +155,12 @@ fn a_tree_resigned_under_a_new_key_verifies_under_it_and_carries_no_old_signatur
     std::fs::write(&item, "version: \"1\"\n").unwrap();
     let bin = ai.join("bin").join(host_triple());
     std::fs::create_dir_all(&bin).unwrap();
-    std::fs::write(bin.join("fixture-tool"), "#!/bin/sh\necho fixture\n").unwrap();
+    lillux::atomic_fs::atomic_write_with_mode(
+        &bin.join("fixture-tool"),
+        b"#!/bin/sh\necho fixture\n",
+        0o755,
+    )
+    .unwrap();
 
     let app_root = tmp.path().join("app");
     std::fs::create_dir_all(&app_root).unwrap();
