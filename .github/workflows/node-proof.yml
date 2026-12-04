@@ -187,6 +187,9 @@ jobs:
               echo "NODE_PROOF_${n}_APP_ROOT=$up_app_root"
               echo "NODE_PROOF_${n}_WORK=$root/$n"
               [[ -z "$cli" || "$NODE_PROOF_HOST_CLASS" != hosted ]] || echo "NODE_PROOF_RYEOS=$cli"
+              # The real binaries under test (in hosted mode NODE_PROOF_RYEOS is the shim).
+              echo "NODE_PROOF_RYEOS_BIN=$(sed -n 's/^ryeos_bin=//p' "$root/$n/node-up.state")"
+              echo "NODE_PROOF_RYEOSD_BIN=$(sed -n 's/^ryeosd_bin=//p' "$root/$n/node-up.state")"
             } >> "$GITHUB_ENV"
             echo "$line"
           done
