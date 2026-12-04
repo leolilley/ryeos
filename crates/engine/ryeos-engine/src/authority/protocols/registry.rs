@@ -74,6 +74,26 @@ pub enum ProtocolError {
     },
     #[error("protocol `{canonical_ref}` not registered")]
     NotRegistered { canonical_ref: String },
+    #[error(
+        "recording_depth_unavailable: protocol `{canonical_ref}` declares recording depth \
+         `{declared}`, which this node cannot provide (it provides {provided}); the run is \
+         refused and is never started at another depth"
+    )]
+    RecordingDepthUnavailable {
+        canonical_ref: String,
+        declared: crate::protocol_vocabulary::RecordingDepth,
+        provided: String,
+    },
+}
+
+impl ProtocolError {
+    /// The typed code a refusal carries, where it has one.
+    pub fn code(&self) -> Option<&'static str> {
+        match self {
+            Self::RecordingDepthUnavailable { .. } => Some("recording_depth_unavailable"),
+            _ => None,
+        }
+    }
 }
 
 impl ProtocolRegistry {
@@ -162,13 +182,32 @@ impl ProtocolRegistry {
         &self.fingerprint
     }
 
-    /// Look up a protocol; return NotRegistered if missing.
+    /// Look up a protocol to run it: NotRegistered if missing, and
+    /// `RecordingDepthUnavailable` if it declares a depth this node cannot
+    /// record. Every launch, resume and continuation resolves its protocol
+    /// here before anything is spawned, so a depth the node cannot provide is
+    /// refused up front and never downgraded. `get` is the inspection path
+    /// and does not refuse.
     pub fn require(&self, canonical_ref: &str) -> Result<&VerifiedProtocol, ProtocolError> {
-        self.entries
-            .get(canonical_ref)
-            .ok_or_else(|| ProtocolError::NotRegistered {
+        let protocol =
+            self.entries
+                .get(canonical_ref)
+                .ok_or_else(|| ProtocolError::NotRegistered {
+                    canonical_ref: canonical_ref.to_owned(),
+                })?;
+        let declared = protocol.descriptor.recording_depth;
+        if !declared.is_provided() {
+            return Err(ProtocolError::RecordingDepthUnavailable {
                 canonical_ref: canonical_ref.to_owned(),
-            })
+                declared,
+                provided: crate::protocol_vocabulary::PROVIDED_RECORDING_DEPTHS
+                    .iter()
+                    .map(|depth| depth.name())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            });
+        }
+        Ok(protocol)
     }
 }
 
@@ -497,6 +536,50 @@ mod tests {
             "kind: protocol\nname: test\ncategory: ryeos/core\nabi_version: v1\nstdin:\n  shape: opaque\nstdout:\n  shape: opaque_bytes\n  mode: terminal\nenv_injections:\n{env_injections}capabilities:\n  allows_pushed_head: false\n  allows_target_site: false\n  allows_detached: true\nlifecycle:\n  mode: detached_ok\ncallback_channel: {callback_channel}\nrecording_depth: opaque\n"
         ))
         .unwrap()
+    }
+
+    /// A depth the node cannot record is refused where a protocol is
+    /// resolved to run, with its typed code, while inspection still sees it;
+    /// a depth it can record resolves.
+    #[test]
+    fn a_protocol_declaring_an_unavailable_depth_is_refused_to_run_never_downgraded() {
+        let verified = |name: &str, depth: crate::protocol_vocabulary::RecordingDepth| {
+            let mut descriptor = descriptor("none", "  - { name: TEST_VAR, source: thread_id }\n");
+            descriptor.name = name.to_owned();
+            descriptor.recording_depth = depth;
+            VerifiedProtocol {
+                canonical_ref: format!("protocol:ryeos/core/{name}"),
+                raw_content_digest: "0".repeat(64),
+                signer_fingerprint: "test".to_owned(),
+                descriptor,
+                trust_class: crate::resolution::TrustClass::TrustedBundle,
+                bundle_root: PathBuf::new(),
+                descriptor_path: PathBuf::new(),
+            }
+        };
+        use crate::protocol_vocabulary::RecordingDepth;
+        let registry = ProtocolRegistry::from_verified(
+            RecordingDepth::ALL
+                .iter()
+                .map(|depth| verified(depth.name(), *depth))
+                .collect(),
+        );
+        for depth in RecordingDepth::ALL {
+            let reference = format!("protocol:ryeos/core/{}", depth.name());
+            assert!(
+                registry.get(&reference).is_some(),
+                "{reference} is inspectable"
+            );
+            let resolved = registry.require(&reference);
+            if depth.is_provided() {
+                resolved.unwrap();
+            } else {
+                let error = resolved.unwrap_err();
+                assert_eq!(error.code(), Some("recording_depth_unavailable"));
+                assert!(error.to_string().contains(depth.name()), "{error}");
+                assert!(error.to_string().contains("never started at another depth"));
+            }
+        }
     }
 
     #[test]

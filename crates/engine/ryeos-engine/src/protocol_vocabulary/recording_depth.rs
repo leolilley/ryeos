@@ -35,6 +35,18 @@ impl RecordingDepth {
     }
 }
 
+/// The depths this node can record. A computed fact of the build, never
+/// policy: no configuration can claim a depth the node cannot provide.
+pub const PROVIDED_RECORDING_DEPTHS: [RecordingDepth; 2] =
+    [RecordingDepth::Opaque, RecordingDepth::Structured];
+
+impl RecordingDepth {
+    /// Whether this node can record a run at this depth.
+    pub fn is_provided(self) -> bool {
+        PROVIDED_RECORDING_DEPTHS.contains(&self)
+    }
+}
+
 impl std::fmt::Display for RecordingDepth {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(self.name())
@@ -56,6 +68,14 @@ mod tests {
             );
         }
         assert!(serde_json::from_str::<RecordingDepth>("\"deep\"").is_err());
+    }
+
+    #[test]
+    fn this_node_provides_opaque_and_structured_only() {
+        assert!(RecordingDepth::Opaque.is_provided());
+        assert!(RecordingDepth::Structured.is_provided());
+        assert!(!RecordingDepth::Captured.is_provided());
+        assert!(!RecordingDepth::Signalled.is_provided());
     }
 
     #[test]
