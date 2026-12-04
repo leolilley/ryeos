@@ -10,9 +10,9 @@ const AT: &str = "2026-01-01T00:00:00Z";
 const BODY: &str = "golden body\n";
 const FP: &str = "b600306cfa76723fdec395e53a9b3d9fdb78b1e2d7a23c32fcbcd2dc6d0c4092";
 const HASH: &str = "00dfb2400a25348356dd2b948577f75fd3b9e77535864ba636f02699fcb6a6ed";
-const PAYLOAD_DIGEST: &str = "26e340b449eb3bbd859e1690313834832e27f2683c82d731d028920d20b30c1b";
+const PAYLOAD_DIGEST: &str = "39ab7f9f67de9fffeed619240402814ac257cd6146f9544c88ed01988aed3c10";
 const SIG: &str =
-    "sq2Pa8iKDP88EL5Q27I+1ECFVvczs/CmuLRgIE/P0VYGDWEsW3mU7cGb4JAzduFcq0DIaRghUoJConsuk+HEDw==";
+    "8C790t/GmXZgRb74HmRsNVr4oWrd4OBZwKT65oOLdHH9GvM6KkU14v1Rx/xIhCVw9fUAODrM1a/qeUtues/KDA==";
 
 fn key() -> SigningKey {
     SigningKey::from_bytes(&SEED)
@@ -39,7 +39,7 @@ fn golden_vector_matches_independent_ed25519() {
     let payload = signed_payload_v2(Domain::Item, AT, HASH, &fingerprint, KeyAlgorithm::Ed25519);
     assert_eq!(
         payload,
-        format!("ryeos-signed-v2\nitem\n{AT}\n{HASH}\nsha256:{FP}\ned25519").into_bytes()
+        format!("ryeos-signed-v2\nitem\n{AT}\n{HASH}\n{FP}\ned25519").into_bytes()
     );
     assert_eq!(crate::cas::sha256_hex(&payload), PAYLOAD_DIGEST);
     assert_eq!(public().fingerprint(), fingerprint);
@@ -47,7 +47,7 @@ fn golden_vector_matches_independent_ed25519() {
     let line = sign_content_v2_at(BODY, Domain::Item, &key(), "#", None, AT).unwrap();
     assert_eq!(
         line,
-        format!("# ryeos:signed:v2:{AT}:{HASH}:ed25519:{SIG}:sha256:{FP}\n{BODY}")
+        format!("# ryeos:signed:v2:{AT}:{HASH}:ed25519:{SIG}:{FP}\n{BODY}")
     );
 }
 
@@ -187,7 +187,7 @@ fn a_v1_line_is_refused_with_a_typed_error() {
 
 #[test]
 fn an_unknown_algorithm_is_a_typed_refusal_at_parse() {
-    let line = format!("# ryeos:signed:v2:{AT}:{HASH}:rsa4096:{SIG}:sha256:{FP}");
+    let line = format!("# ryeos:signed:v2:{AT}:{HASH}:rsa4096:{SIG}:{FP}");
     let err = parse_signature_line_v2(&line, "#", None).unwrap_err();
     assert_eq!(
         err,
@@ -201,16 +201,16 @@ fn an_unknown_algorithm_is_a_typed_refusal_at_parse() {
 #[test]
 fn malformed_lines_are_refused() {
     for line in [
-        // bare fingerprint (no sha256 tag)
-        format!("# ryeos:signed:v2:{AT}:{HASH}:ed25519:{SIG}:{FP}"),
+        // a tagged fingerprint (the line carries bare hex)
+        format!("# ryeos:signed:v2:{AT}:{HASH}:ed25519:{SIG}:sha256:{FP}"),
         // the old four-field shape
         format!("# ryeos:signed:v2:{AT}:{HASH}:{SIG}:{FP}"),
         // fingerprint too short
-        format!("# ryeos:signed:v2:{AT}:{HASH}:ed25519:{SIG}:sha256:abcd"),
+        format!("# ryeos:signed:v2:{AT}:{HASH}:ed25519:{SIG}:abcd"),
         // signature is not base64
-        format!("# ryeos:signed:v2:{AT}:{HASH}:ed25519:!!!:sha256:{FP}"),
+        format!("# ryeos:signed:v2:{AT}:{HASH}:ed25519:!!!:{FP}"),
         // an empty field
-        format!("# ryeos:signed:v2:{AT}::ed25519:{SIG}:sha256:{FP}"),
+        format!("# ryeos:signed:v2:{AT}::ed25519:{SIG}:{FP}"),
     ] {
         assert_eq!(
             parse_signature_line_v2(&line, "#", None),
@@ -264,7 +264,7 @@ fn a_p256_line_verifies_by_its_key_without_assuming_a_length() {
         signature = pair.sign(&rng, &payload).unwrap().as_ref().to_vec();
     }
     let line = format!(
-        "# ryeos:signed:v2:{AT}:{HASH}:p256:{}:sha256:{fingerprint}",
+        "# ryeos:signed:v2:{AT}:{HASH}:p256:{}:{fingerprint}",
         b64(&signature)
     );
     let header = parse_signature_line_v2(&line, "#", None).unwrap();
@@ -345,17 +345,6 @@ fn a_second_signature_line_is_out_of_position() {
 }
 
 #[test]
-fn tagged_fingerprints_round_trip_and_bare_hex_is_refused() {
-    let fingerprint = public().fingerprint();
-    let tagged = tagged_fingerprint(&fingerprint);
-    assert_eq!(tagged, format!("sha256:{FP}"));
-    assert_eq!(parse_tagged_fingerprint(&tagged), Some(fingerprint));
-    assert_eq!(parse_tagged_fingerprint(FP), None);
-    assert_eq!(parse_tagged_fingerprint("sha256:abc"), None);
-    assert_eq!(parse_tagged_fingerprint(&format!("sha512:{FP}")), None);
-}
-
-#[test]
 fn witness_signs_and_verifies_and_an_edited_field_fails() {
     let digest = "ab".repeat(32);
     let at = "2026-01-02T03:04:05Z";
@@ -364,7 +353,7 @@ fn witness_signs_and_verifies_and_an_edited_field_fails() {
     assert_eq!(
         line,
         format!(
-            "# ryeos:witness:v2:{at}:7:{digest}:ed25519:pX5YCCdkx7p5VbrSTfMH54ZCU7jOEvf0w7ilBFYmLQetXn0JZWBqHWUaFS9Fjvdg7R9XFuWq0zmIF/cN4aaQAA==:sha256:{FP}"
+            "# ryeos:witness:v2:{at}:7:{digest}:ed25519:830fobWqzFS1AHoaQnJTWkMHh4Ss/77OkImfTr0YATiRGChkdFqMSlgGBAs6pV6rVHkMVFzwwJ8paepGnZi7Bw==:{FP}"
         )
     );
     let fingerprint = Fingerprint::parse(FP).unwrap();
@@ -376,7 +365,7 @@ fn witness_signs_and_verifies_and_an_edited_field_fails() {
             &fingerprint,
             KeyAlgorithm::Ed25519
         )),
-        "125f7b3d182ac7e03751f24462f65294ed902ee2f5c7451bae54ecbda1c836c5"
+        "5e30e36678f5af2d1518711a8d28a1e68bd7d82b61e100bb8c953aac1ea9d34a"
     );
     let header = parse_witness_line_v2(&line, "#", None).unwrap();
     assert_eq!(header.witness_seq, 7);

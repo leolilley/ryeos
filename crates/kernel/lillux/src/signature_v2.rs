@@ -1,11 +1,11 @@
 //! The v2 signature envelope.
 //!
 //! A v2 line is
-//! `<prefix> ryeos:signed:v2:<signed_at>:<content_hash>:<algorithm>:<sig_b64>:sha256:<fp> <suffix?>`.
+//! `<prefix> ryeos:signed:v2:<signed_at>:<content_hash>:<algorithm>:<sig_b64>:<fp> <suffix?>`.
 //!
 //! The signature covers a domain-separated payload (see [`signed_payload_v2`])
 //! rather than the bare content hash, so the same bytes signed for one purpose
-//! cannot be replayed as another. The signer's tagged fingerprint, the
+//! cannot be replayed as another. The signer's fingerprint (64 lowercase hex, the same for every algorithm), the
 //! `signed_at` claim and the signature's own algorithm tag are bound into the
 //! signed bytes. The domain is not written on the line: the verifier states
 //! which domain it expects.
@@ -30,7 +30,6 @@ pub const WITNESS_PREFIX_V2: &str = "ryeos:witness:v2:";
 
 const SIGNED_PAYLOAD_V2_HEADER: &str = "ryeos-signed-v2";
 const WITNESS_PAYLOAD_V2_HEADER: &str = "ryeos-witness-v2";
-const FINGERPRINT_TAG: &str = "sha256";
 
 /// Message of the refusal for a line signed before the v2 envelope.
 pub const SIGNATURE_ENVELOPE_V1_MESSAGE: &str = "this file was signed before the v2 envelope; re-sign it with the current tools, or reinstall from a current build";
@@ -149,17 +148,6 @@ impl std::fmt::Display for SignatureEnvelopeError {
 
 impl std::error::Error for SignatureEnvelopeError {}
 
-/// The tagged form of a fingerprint: `sha256:<64 lowercase hex>`.
-pub fn tagged_fingerprint(fingerprint: &Fingerprint) -> String {
-    format!("{FINGERPRINT_TAG}:{}", fingerprint.to_hex())
-}
-
-/// Parse `sha256:<64 lowercase hex>`; a bare hex string is refused.
-pub fn parse_tagged_fingerprint(text: &str) -> Option<Fingerprint> {
-    let hex = text.strip_prefix(FINGERPRINT_TAG)?.strip_prefix(':')?;
-    Fingerprint::parse(hex).ok()
-}
-
 fn signer_public_key(key: &SigningKey) -> Result<PublicKey, SignatureEnvelopeError> {
     PublicKey::from_ed25519(key.verifying_key())
         .map_err(|_| SignatureEnvelopeError::SigningKeyRefused)
@@ -178,7 +166,7 @@ pub struct SignatureHeaderV2 {
 }
 
 /// The exact bytes a v2 signature covers:
-/// `"ryeos-signed-v2\n" + domain + "\n" + signed_at + "\n" + content_hash + "\n" + "sha256:" + fp + "\n" + algorithm`.
+/// `"ryeos-signed-v2\n" + domain + "\n" + signed_at + "\n" + content_hash + "\n" + fp + "\n" + algorithm`.
 pub fn signed_payload_v2(
     domain: Domain,
     signed_at: &str,
@@ -189,7 +177,7 @@ pub fn signed_payload_v2(
     format!(
         "{SIGNED_PAYLOAD_V2_HEADER}\n{}\n{signed_at}\n{content_hash}\n{}\n{}",
         domain.as_str(),
-        tagged_fingerprint(signer_fingerprint),
+        signer_fingerprint.to_hex(),
         algorithm.tag()
     )
     .into_bytes()
@@ -237,7 +225,7 @@ pub fn sign_content_v2_at_with_options(
             .map_err(|_| SignatureEnvelopeError::Malformed)?,
     }
     .to_tagged_string();
-    let fp = tagged_fingerprint(&fingerprint);
+    let fp = fingerprint.to_hex();
 
     let sig_line = match suffix {
         Some(s) => format!("{prefix} {SIGNATURE_PREFIX_V2}{signed_at}:{hash}:{tagged}:{fp} {s}"),
@@ -320,21 +308,18 @@ pub fn parse_signature_line_v2(
     let payload = payload_area
         .strip_prefix("v2:")
         .ok_or(SignatureEnvelopeError::V1)?;
-    // Right to left: fp hex, "sha256", sig_b64, algorithm, content_hash, then
-    // whatever remains is `signed_at` (an ISO time with colons of its own).
-    let parts: Vec<&str> = payload.rsplitn(6, ':').collect();
-    if parts.len() != 6 || parts.iter().any(|part| part.is_empty()) {
-        return Err(SignatureEnvelopeError::Malformed);
-    }
-    if parts[1] != FINGERPRINT_TAG {
+    // Right to left: fp hex, sig_b64, algorithm, content_hash, then whatever
+    // remains is `signed_at` (an ISO time with colons of its own).
+    let parts: Vec<&str> = payload.rsplitn(5, ':').collect();
+    if parts.len() != 5 || parts.iter().any(|part| part.is_empty()) {
         return Err(SignatureEnvelopeError::Malformed);
     }
     let signer_fingerprint =
         Fingerprint::parse(parts[0]).map_err(|_| SignatureEnvelopeError::Malformed)?;
-    let signature = envelope_signature(parts[3], parts[2])?;
+    let signature = envelope_signature(parts[2], parts[1])?;
     Ok(SignatureHeaderV2 {
-        signed_at: parts[5].to_string(),
-        content_hash: parts[4].to_string(),
+        signed_at: parts[4].to_string(),
+        content_hash: parts[3].to_string(),
         signature,
         signer_fingerprint,
     })
@@ -437,7 +422,7 @@ pub struct WitnessHeaderV2 {
 }
 
 /// The exact bytes a witness stamp covers:
-/// `"ryeos-witness-v2\n" + envelope_digest + "\n" + witnessed_at + "\n" + witness_seq + "\n" + "sha256:" + node_fp + "\n" + algorithm`.
+/// `"ryeos-witness-v2\n" + envelope_digest + "\n" + witnessed_at + "\n" + witness_seq + "\n" + node_fp + "\n" + algorithm`.
 pub fn witness_payload_v2(
     envelope_digest: &str,
     witnessed_at: &str,
@@ -447,14 +432,14 @@ pub fn witness_payload_v2(
 ) -> Vec<u8> {
     format!(
         "{WITNESS_PAYLOAD_V2_HEADER}\n{envelope_digest}\n{witnessed_at}\n{witness_seq}\n{}\n{}",
-        tagged_fingerprint(node_fingerprint),
+        node_fingerprint.to_hex(),
         algorithm.tag()
     )
     .into_bytes()
 }
 
 /// Build a witness stamp line:
-/// `<prefix> ryeos:witness:v2:<witnessed_at>:<witness_seq>:<envelope_digest>:<algorithm>:<sig_b64>:sha256:<node_fp> <suffix?>`.
+/// `<prefix> ryeos:witness:v2:<witnessed_at>:<witness_seq>:<envelope_digest>:<algorithm>:<sig_b64>:<node_fp> <suffix?>`.
 /// The result has no trailing newline. Nothing is persisted here.
 pub fn sign_witness_v2(
     envelope_digest: &str,
@@ -481,7 +466,7 @@ pub fn sign_witness_v2(
             .map_err(|_| SignatureEnvelopeError::Malformed)?,
     }
     .to_tagged_string();
-    let fp = tagged_fingerprint(&fingerprint);
+    let fp = fingerprint.to_hex();
     let body = format!(
         "{prefix} {WITNESS_PREFIX_V2}{witnessed_at}:{witness_seq}:{envelope_digest}:{tagged}:{fp}"
     );
@@ -513,25 +498,22 @@ pub fn parse_witness_line_v2(
             .trim_end(),
         None => payload.trim_end(),
     };
-    // Right to left: fp hex, "sha256", sig_b64, algorithm, envelope_digest,
-    // witness_seq, then the rest is `witnessed_at`.
-    let parts: Vec<&str> = payload.rsplitn(7, ':').collect();
-    if parts.len() != 7 || parts.iter().any(|part| part.is_empty()) {
+    // Right to left: fp hex, sig_b64, algorithm, envelope_digest, witness_seq,
+    // then the rest is `witnessed_at`.
+    let parts: Vec<&str> = payload.rsplitn(6, ':').collect();
+    if parts.len() != 6 || parts.iter().any(|part| part.is_empty()) {
         return Err(SignatureEnvelopeError::Malformed);
     }
-    if parts[1] != FINGERPRINT_TAG {
-        return Err(SignatureEnvelopeError::Malformed);
-    }
-    let witness_seq = parts[5]
+    let witness_seq = parts[4]
         .parse::<u64>()
         .map_err(|_| SignatureEnvelopeError::Malformed)?;
     let node_fingerprint =
         Fingerprint::parse(parts[0]).map_err(|_| SignatureEnvelopeError::Malformed)?;
-    let signature = envelope_signature(parts[3], parts[2])?;
+    let signature = envelope_signature(parts[2], parts[1])?;
     Ok(WitnessHeaderV2 {
-        witnessed_at: parts[6].to_string(),
+        witnessed_at: parts[5].to_string(),
         witness_seq,
-        envelope_digest: parts[4].to_string(),
+        envelope_digest: parts[3].to_string(),
         signature,
         node_fingerprint,
     })
