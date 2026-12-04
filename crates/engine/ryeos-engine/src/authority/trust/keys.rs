@@ -5,10 +5,7 @@
 
 use base64::Engine as _;
 use lillux::crypto::key::{KeyParseError, MalformedKey};
-use lillux::crypto::{KeyAlgorithm, KeySignature, PublicKey, VerifyingKey};
-
-/// The algorithms a trust record's key may have.
-pub(crate) const TRUST_ALGORITHMS: &[KeyAlgorithm] = &[KeyAlgorithm::Ed25519];
+use lillux::crypto::{KeySignature, PublicKey, VerifyingKey};
 
 /// Why a carried key was refused. Each string is `<code>: <detail>`.
 #[derive(Debug)]
@@ -42,7 +39,7 @@ fn read_refusal(error: KeyParseError) -> KeyRead {
 }
 
 fn admit(key: PublicKey, role: &str) -> Result<PublicKey, KeyRead> {
-    key.require(TRUST_ALGORITHMS, role)
+    lillux::crypto::require_role(&key, role)
         .map_err(|error| KeyRead::NotAdmitted(format!("{}: {error}", error.code())))?;
     Ok(key)
 }
@@ -102,7 +99,7 @@ mod tests {
             "p256:{}",
             base64::engine::general_purpose::STANDARD.encode(p256_bytes())
         );
-        match tagged(&text, "trusted signer") {
+        match tagged(&text, lillux::crypto::role::TRUSTED_SIGNER) {
             Err(KeyRead::NotAdmitted(detail)) => {
                 assert!(
                     detail.starts_with("key_algorithm_not_admitted_for_role"),
@@ -122,7 +119,7 @@ mod tests {
             "ed25519:{}",
             base64::engine::general_purpose::STANDARD.encode(signing.verifying_key().as_bytes())
         );
-        let key = tagged(&text, "trusted signer").unwrap();
+        let key = tagged(&text, lillux::crypto::role::TRUSTED_SIGNER).unwrap();
         let signature = signing.sign(b"message").to_bytes();
         let encoded = base64::engine::general_purpose::STANDARD.encode(signature);
         assert_eq!(verify_base64(&key, b"message", &encoded), Ok(()));

@@ -680,23 +680,19 @@ impl SignerRecord {
 
     /// Decode `public_key` and check it hashes to `fingerprint`.
     pub fn verifying_key(&self) -> Result<VerifyingKey, String> {
-        let key =
-            super::keys::tagged(&self.public_key, "trusted signer").map_err(
-                |error| match error {
-                    super::keys::KeyRead::NotAdmitted(d) => {
-                        format!("public_key must be ed25519:<base64>: {d}")
-                    }
-                    super::keys::KeyRead::Base64(d) => {
-                        format!("public_key is not valid base64: {d}")
-                    }
-                    super::keys::KeyRead::Length(_) => {
-                        "public_key must decode to 32 bytes".to_string()
-                    }
-                    super::keys::KeyRead::Invalid(d) => {
-                        format!("public_key is not an Ed25519 key: {d}")
-                    }
-                },
-            )?;
+        let key = super::keys::tagged(&self.public_key, lillux::crypto::role::TRUSTED_SIGNER)
+            .map_err(|error| match error {
+                super::keys::KeyRead::NotAdmitted(d) => {
+                    format!("public_key must be ed25519:<base64>: {d}")
+                }
+                super::keys::KeyRead::Base64(d) => {
+                    format!("public_key is not valid base64: {d}")
+                }
+                super::keys::KeyRead::Length(_) => "public_key must decode to 32 bytes".to_string(),
+                super::keys::KeyRead::Invalid(d) => {
+                    format!("public_key is not an Ed25519 key: {d}")
+                }
+            })?;
         let key = *key
             .as_ed25519()
             .ok_or_else(|| "public_key is not an Ed25519 key".to_string())?;
@@ -952,7 +948,7 @@ pub fn load_node_verifying_key(app_root: &Path) -> Result<VerifyingKey, TrustErr
         .get("signing_key")
         .and_then(|v| v.as_str())
         .ok_or_else(|| unavailable("missing `signing_key` (ed25519:<base64>)".to_string()))?;
-    let key = super::keys::tagged(encoded, "node").map_err(|error| {
+    let key = super::keys::tagged(encoded, lillux::crypto::role::NODE).map_err(|error| {
         unavailable(match error {
             super::keys::KeyRead::NotAdmitted(d) => {
                 format!("missing `signing_key` (ed25519:<base64>): {d}")
@@ -1384,20 +1380,18 @@ impl SuccessionStatement {
     }
 
     pub fn new_verifying_key(&self) -> Result<VerifyingKey, String> {
-        let key =
-            super::keys::tagged(&self.new_public_key, "successor signer").map_err(|error| {
-                match error {
-                    super::keys::KeyRead::NotAdmitted(d) => {
-                        format!("new_public_key must be ed25519:<base64>: {d}")
-                    }
-                    super::keys::KeyRead::Base64(d) => {
-                        format!("new_public_key is not valid base64: {d}")
-                    }
-                    super::keys::KeyRead::Length(_) => {
-                        "new_public_key must decode to 32 bytes".to_string()
-                    }
-                    super::keys::KeyRead::Invalid(d) => format!("invalid new public key: {d}"),
+        let key = super::keys::tagged(&self.new_public_key, lillux::crypto::role::SUCCESSOR_SIGNER)
+            .map_err(|error| match error {
+                super::keys::KeyRead::NotAdmitted(d) => {
+                    format!("new_public_key must be ed25519:<base64>: {d}")
                 }
+                super::keys::KeyRead::Base64(d) => {
+                    format!("new_public_key is not valid base64: {d}")
+                }
+                super::keys::KeyRead::Length(_) => {
+                    "new_public_key must decode to 32 bytes".to_string()
+                }
+                super::keys::KeyRead::Invalid(d) => format!("invalid new public key: {d}"),
             })?;
         key.as_ed25519()
             .copied()

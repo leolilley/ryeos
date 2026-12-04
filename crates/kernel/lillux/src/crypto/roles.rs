@@ -290,6 +290,37 @@ mod tests {
         assert_eq!(admitted.fingerprint(), ed.fingerprint());
     }
 
+    /// Every role name a call site passes is one of these constants, and
+    /// each names a row: an unknown role would admit nothing.
+    #[test]
+    fn every_role_constant_names_a_row_and_every_row_has_a_constant() {
+        let constants = [
+            role::OPERATOR,
+            role::NODE,
+            role::REMOTE_NODE,
+            role::TRUSTED_SIGNER,
+            role::SUCCESSOR_SIGNER,
+            role::ITEM_SIGNER,
+            role::VAULT,
+            role::RECOVERY,
+            role::PRINCIPAL_KEY,
+            role::ADMITTED_MEMBER,
+            role::AUTHORIZED_KEY,
+            role::DEVICE,
+        ];
+        for name in constants {
+            assert!(
+                !admitted_algorithms(name).is_empty(),
+                "{name} has no row in KEY_ROLES"
+            );
+        }
+        let rows: Vec<&str> = KEY_ROLES.iter().map(|entry| entry.role).collect();
+        assert_eq!(rows.len(), constants.len());
+        for row in rows {
+            assert!(constants.contains(&row), "{row} has no constant");
+        }
+    }
+
     #[test]
     fn an_unknown_role_admits_nothing() {
         let ed = super::super::Ed25519SigningKey::from_seed(&[1u8; 32]).public_key();
