@@ -610,10 +610,43 @@ pub fn load_gap_list(
         })
         .collect::<Vec<_>>();
     let path = select_gap_item(&candidates)?;
+    // The item must be signed by the key that signs the core bundle itself.
+    let core_ai_root = roots
+        .ordered
+        .iter()
+        .find(|root| root.ai_root.join("config").join(GAP_ITEM_PATH) == path)
+        .map(|root| root.ai_root.clone())
+        .ok_or_else(|| anyhow::anyhow!("the gap item's root is not a resolution root"))?;
+    let manifest = ryeos_bundle::manifest::load_verified_manifest(
+        &core_ai_root,
+        GAP_ITEM_BUNDLE,
+        &engine.node_trust_store,
+    )
+    .map_err(|error| anyhow::anyhow!("the core bundle's manifest is not verified: {error:#}"))?;
+    let raw = std::fs::read_to_string(&path)
+        .map_err(|error| anyhow::anyhow!("read the gap item: {error}"))?;
+    require_publisher(&raw, &manifest.signer_fingerprint)?;
     let value =
         ryeos_engine::config_loading::load_and_verify_trusted_config_file(&path, &load_context)
             .map_err(|error| anyhow::anyhow!("the gap item is untrusted: {error}"))?;
     ryeos_node_runtime::node_policy::sections::self_enrolment::ServiceGapList::from_value(&value)
+}
+
+/// Refuse a gap item whose signer is not `publisher`, the key that signs the
+/// core bundle's manifest. Trust in the signer is judged separately when the
+/// item is loaded; this pins whose signature the list must carry.
+fn require_publisher(raw: &str, publisher: &str) -> anyhow::Result<()> {
+    let (_, header) =
+        lillux::signature::strip_canonical_signature_with_envelope(raw, "#", None, false)
+            .map_err(|error| anyhow::anyhow!("the gap item's signature is unreadable: {error}"))?;
+    let header = header.ok_or_else(|| anyhow::anyhow!("the gap item is unsigned"))?;
+    if header.signer_fingerprint != publisher {
+        anyhow::bail!(
+            "the gap item is signed by {}, not by the core bundle's publisher {publisher}",
+            header.signer_fingerprint
+        );
+    }
+    Ok(())
 }
 
 /// The bundle that owns the service-class gap item.
@@ -1242,6 +1275,19 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(code_of(error), NOT_ELIGIBLE);
+    }
+
+    #[test]
+    fn self_enrol_gap_item_signed_by_another_signer_than_the_core_publisher_is_refused() {
+        let core = lillux::crypto::SigningKey::from_bytes(&[120u8; 32]);
+        let other = lillux::crypto::SigningKey::from_bytes(&[121u8; 32]);
+        let core_fp = lillux::signature::compute_fingerprint(&core.verifying_key());
+        let sign = |key: &lillux::crypto::SigningKey| {
+            lillux::signature::sign_content_at("gaps: []\n", key, "#", None, "2026-01-01T00:00:00Z")
+        };
+        require_publisher(&sign(&core), &core_fp).expect("core's own signature");
+        assert!(require_publisher(&sign(&other), &core_fp).is_err());
+        assert!(require_publisher("gaps: []\n", &core_fp).is_err());
     }
 
     #[test]
