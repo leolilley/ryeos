@@ -1,5 +1,6 @@
 pub use ryeos_client_transport::signing::{
-    CLIENT_KEY_ENV, SignHeaders, Signer, client_signing_key_path, operator_signing_key_path,
+    CLIENT_KEY_ENV, SignHeaders, Signer, client_signing_key_path, explicit_signing_key_path,
+    operator_signing_key_path,
 };
 
 #[cfg(test)]

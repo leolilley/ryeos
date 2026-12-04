@@ -36,6 +36,14 @@ pub fn client_signing_key_path(app_root: &Path) -> Result<PathBuf, TransportErro
     client_key_from(std::env::var_os(CLIENT_KEY_ENV).as_deref(), app_root)
 }
 
+/// The key file an explicit `--signing-key` names, under the same rules a
+/// selected client key meets: an absolute path to a regular file readable by
+/// its owner only, outside the node's own state under `app_root`. It never
+/// falls back to the operator key and never consults `RYEOS_CLIENT_KEY`.
+pub fn explicit_signing_key_path(path: &Path, app_root: &Path) -> Result<PathBuf, TransportError> {
+    client_key_from(Some(path.as_os_str()), app_root)
+}
+
 fn client_key_from(
     selected: Option<&std::ffi::OsStr>,
     app_root: &Path,

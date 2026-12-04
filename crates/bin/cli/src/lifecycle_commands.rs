@@ -336,6 +336,11 @@ const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
         category: "maintenance",
     },
     LocalCommandDescriptor {
+        tokens: &["bundle", "resign"],
+        summary: "Re-sign every item of a bundle source tree under a replacement publisher key given by path",
+        category: "maintenance",
+    },
+    LocalCommandDescriptor {
         tokens: &["key", "link-body"],
         summary: "Build the body of a key link from the two public keys",
         category: "maintenance",
@@ -633,6 +638,10 @@ pub async fn try_dispatch(
         }
         ("trust", Some(verb @ ("pin" | "scope" | "retire" | "revoke" | "succeed"))) => {
             crate::lifecycle_trust::run(verb, &argv[2..], console).map_err(map_local_err)?;
+            Ok(true)
+        }
+        ("bundle", Some("resign")) => {
+            crate::lifecycle_bundle_resign::run(&argv[2..], console).map_err(map_local_err)?;
             Ok(true)
         }
         ("key", Some(verb @ ("link-body" | "link-sign" | "link" | "unlink"))) => {

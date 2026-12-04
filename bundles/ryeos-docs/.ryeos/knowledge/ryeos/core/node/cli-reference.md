@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-03T13:28:02Z:aed4c8718050396163074043a1386d0a9cec25d6616d924e396673562894b045:+2wuSRfXTStYsYBbl5GoI0zmGVszXiJeSma+aJ4KcgFr8tyUSNeY6TniP8t40rbJ6FZEwZVli69Opu6pIuwYCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-04T03:34:56Z:c16dc044d8ab04efaa7db3dd1b36a9a55b055bf82ce24173cd92fff14282c78c:UxksaKtj+OHCPu0kjont75pm8Uk8Bathw+PKTbJ9XrJ8Yl/HvBXz1FiNcHjMAeIUhQ3v0qCYW0Tqb6EMKae6CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [reference, cli, verbs, aliases, lifecycle]
@@ -1139,6 +1139,7 @@ The signer registry lives in `<app_root>/.ryeos/node/trust/`. See
 | `ryeos trust retire <fp>` | Retire a signer; it still verifies existing items |
 | `ryeos trust revoke <fp>` | Revoke a signer; it verifies nothing and cannot be pinned again |
 | `ryeos trust succeed --from <succession.toml> --old <fp>` | Apply a signed succession statement; the new key takes over the old record's role and scope and the old record is retired |
+| `ryeos bundle resign --source <dir> --signing-key <path> --fingerprint <hex> [--registry-root <dir>]...` | Re-sign every item of a bundle source tree and rebuild its manifest under a replacement publisher key; the key comes only from the explicit absolute `--signing-key` path (mode 0600, outside the node's state), and a key whose fingerprint is not the one named is refused with nothing written |
 | `ryeos trust list` | List signer records (read-only) |
 | `ryeos trust show --fingerprint <hex>` | Show one signer record and its key events (read-only) |
 
