@@ -79,6 +79,10 @@ fn owning_function(text: &str, offset: usize) -> String {
     let rest = &text[line_end..];
     let next_fn = rest.find("fn ").map(|n| line_end + n);
     let next_brace = rest.find(['{', ';']).map(|n| line_end + n);
+    if text[line_start..offset].trim_start().starts_with("#![") {
+        // An inner attribute lifts the lint for its whole module or crate.
+        return String::from("<module>");
+    }
     let on_item = text[line_start..offset].trim_start().starts_with("#");
     match (on_item, next_fn, next_brace) {
         (true, Some(at), Some(brace)) if at < brace => name_after(at),
@@ -230,7 +234,7 @@ fn a_planted_expect_a_group_allow_and_a_cfg_attr_allow_are_found() {
         [
             ("one".to_owned(), "clippy::disallowed_methods".to_owned()),
             ("two".to_owned(), "clippy::all".to_owned()),
-            ("two".to_owned(), "clippy::style".to_owned()),
+            ("<module>".to_owned(), "clippy::style".to_owned()),
             ("three".to_owned(), "clippy::disallowed_methods".to_owned()),
         ]
     );
