@@ -6000,6 +6000,25 @@ pub(crate) fn finalize_direct_effective_program(
     })
 }
 
+/// End a recovered launch whose retained protocol closure no longer admits.
+/// A recording depth the retained executor does not provide keeps its typed
+/// code; every other refusal is an invalid protocol closure.
+fn fail_recovered_protocol_before_spawn(
+    guard: &mut ExecutionGuard,
+    error: anyhow::Error,
+) -> anyhow::Error {
+    let depth_refusal = error.chain().any(|cause| {
+        matches!(
+            cause.downcast_ref::<crate::dispatch_error::DispatchError>(),
+            Some(crate::dispatch_error::DispatchError::RecordingDepthUnavailable { .. })
+        )
+    });
+    if depth_refusal {
+        return guard.fail_before_spawn_as("recording_depth_unavailable", error);
+    }
+    guard.fail_before_spawn(error.context("admitted_protocol_closure_invalid"))
+}
+
 fn recovered_direct_protocol(
     engine: &ryeos_engine::engine::Engine,
     capsule: &ryeos_state::objects::AdmittedLaunchCapsule,
@@ -6093,6 +6112,19 @@ fn recovered_direct_protocol(
             .context("decode admitted direct protocol descriptor")?;
     ryeos_engine::protocols::validate_admitted_protocol_descriptor(protocol_ref, &descriptor)
         .context("validate admitted direct protocol descriptor")?;
+    // Judged after the signer and signature refusals, from the closure alone.
+    ryeos_app::persistent_session_admission::admit_retained_recording_depth(
+        protocol_ref,
+        &descriptor,
+        &capsule.execution_closure,
+    )
+    .map_err(|refusal| {
+        anyhow::Error::new(
+            crate::dispatch_error::DispatchError::RecordingDepthUnavailable {
+                reason: refusal.reason,
+            },
+        )
+    })?;
     let protocol = ryeos_engine::protocols::VerifiedProtocol {
         canonical_ref: protocol_ref.clone(),
         raw_content_digest: protocol_content_hash.clone(),
@@ -11359,7 +11391,7 @@ async fn run_existing_recovered_thread(
             state.isolation.as_ref(),
         )
     })
-    .map_err(|error| guard.fail_before_spawn(error.context("admitted_protocol_closure_invalid")))?;
+    .map_err(|error| fail_recovered_protocol_before_spawn(&mut guard, error))?;
     let PreparedProcessInputs {
         path: process_path,
         default_input_cwd,
@@ -11451,7 +11483,7 @@ async fn run_existing_recovered_thread(
         &admitted_capsule,
         &params.resolved.resolved_item.kind,
     )
-    .map_err(|error| guard.fail_before_spawn(error.context("admitted_protocol_closure_invalid")))?;
+    .map_err(|error| fail_recovered_protocol_before_spawn(&mut guard, error))?;
     crate::dispatch::validate_direct_result_retention(
         &protocol,
         params

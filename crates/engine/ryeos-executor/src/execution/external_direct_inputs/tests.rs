@@ -203,6 +203,7 @@ fn retained_inputs_capsule(
         admitted_project_root,
         execution_plan,
         protocol_descriptor_document,
+        ..
     } = &mut capsule.execution_closure
     else {
         unreachable!()

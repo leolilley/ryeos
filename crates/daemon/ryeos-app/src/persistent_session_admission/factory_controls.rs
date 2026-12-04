@@ -330,6 +330,7 @@ session:
                 host_origin: None,
             },
             admitted_project_root: Some(PathBuf::from("/workspace")),
+            recording_depths: Vec::new(),
         },
         execution_realization_hash: "0".repeat(64),
         source_binding_hash: None,

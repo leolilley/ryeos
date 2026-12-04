@@ -511,6 +511,24 @@ pub struct PreparedItemPlan {
     /// Set by closure admission when a captured plan's callback authority was
     /// admitted through the captured-compatible protocol class.
     captured_callback_class: bool,
+    /// The recording depths the item's resolved executor declared, retained
+    /// into the admitted closure so recovery can re-judge without a registry.
+    recording_depths: Vec<ryeos_state::objects::AdmittedRecordingDepth>,
+}
+
+/// The recording depths a composed item descriptor declares, in the closed
+/// form the admitted closure retains. A malformed declaration is an error.
+fn admitted_recording_depths(
+    composed: &Value,
+) -> Result<Vec<ryeos_state::objects::AdmittedRecordingDepth>> {
+    Ok(ryeos_engine::protocols::composed_recording_depths(composed)
+        .context("malformed recording_depths in the composed item descriptor")?
+        .into_iter()
+        .map(|declaration| ryeos_state::objects::AdmittedRecordingDepth {
+            protocol: declaration.protocol,
+            depth: declaration.depth.name().to_owned(),
+        })
+        .collect())
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1618,6 +1636,7 @@ impl PreparedItemPlan {
                     protocol_descriptor_document,
                     command: ryeos_state::objects::AdmittedDirectCommandClosure::NodePolicy,
                     admitted_project_root: admitted_project_root.map(Path::to_path_buf),
+                    recording_depths: self.recording_depths.clone(),
                 },
             );
         };
@@ -1660,6 +1679,7 @@ impl PreparedItemPlan {
                             execution_path,
                         },
                     admitted_project_root: admitted_project_root.map(Path::to_path_buf),
+                    recording_depths: self.recording_depths.clone(),
                 },
             );
         }
@@ -1740,6 +1760,7 @@ impl PreparedItemPlan {
                     host_origin,
                 },
                 admitted_project_root: admitted_project_root.map(Path::to_path_buf),
+                recording_depths: self.recording_depths.clone(),
             },
         )
     }
@@ -1817,6 +1838,7 @@ impl PreparedItemPlan {
         let ryeos_state::objects::AdmittedExecutionClosure::DirectItemExecutor {
             command,
             admitted_project_root,
+            recording_depths,
             ..
         } = execution_closure
         else {
@@ -1920,6 +1942,7 @@ impl PreparedItemPlan {
             resource_policy: PersistentSessionResourcePolicy::Ordinary,
             persistent_session_capsule_hash: None,
             captured_callback_class: false,
+            recording_depths: recording_depths.clone(),
         })
     }
 
@@ -3486,6 +3509,7 @@ pub fn with_prepared_external_qualification_local_worker_plan<T>(
                 resource_policy: PersistentSessionResourcePolicy::QualificationNoResources,
                 persistent_session_capsule_hash: None,
                 captured_callback_class: false,
+                recording_depths: admitted_recording_depths(&resolution.composed.composed)?,
             },
             declaration,
             signed_protocol,
@@ -3586,6 +3610,12 @@ fn prepare_item_plan_with_logical_context(
             }
             None => bail!("item plan is empty"),
         };
+        let recording_depths = match resolved.root_admission.as_ref() {
+            Some(admission) => {
+                admitted_recording_depths(&admission.resolution_output().composed.composed)?
+            }
+            None => Vec::new(),
+        };
         Ok(PreparedItemPlan {
             plan,
             timeout_secs,
@@ -3595,6 +3625,7 @@ fn prepare_item_plan_with_logical_context(
             resource_policy: PersistentSessionResourcePolicy::Ordinary,
             persistent_session_capsule_hash: None,
             captured_callback_class: false,
+            recording_depths,
         })
     })
 }
@@ -3721,6 +3752,7 @@ fn assemble_captured_item_plan(
         resource_policy: PersistentSessionResourcePolicy::Ordinary,
         persistent_session_capsule_hash: None,
         captured_callback_class: false,
+        recording_depths: admitted_recording_depths(&program.resolution().composed.composed)?,
     })
 }
 
@@ -5049,6 +5081,7 @@ mod tests {
             resource_policy: PersistentSessionResourcePolicy::Ordinary,
             persistent_session_capsule_hash: None,
             captured_callback_class: false,
+            recording_depths: Vec::new(),
         }
     }
 
@@ -6054,6 +6087,7 @@ execution:
                 resource_policy: PersistentSessionResourcePolicy::Ordinary,
                 persistent_session_capsule_hash: None,
                 captured_callback_class: false,
+                recording_depths: Vec::new(),
             }
         };
         let admit = |prepared: &mut PreparedItemPlan| {

@@ -2782,6 +2782,20 @@ fn validate_retained_session_process_control(
         &state.engine,
         capsule,
     )?;
+    // The retained executor must still provide the depth this protocol
+    // requires; judged from the closure alone, after the signer refusals above.
+    ryeos_app::persistent_session_admission::admit_retained_recording_depth(
+        capsule_protocol_identity(capsule)?.0,
+        &descriptor,
+        &capsule.execution_closure,
+    )
+    .map_err(|refusal| {
+        anyhow::Error::new(
+            crate::dispatch_error::DispatchError::RecordingDepthUnavailable {
+                reason: refusal.reason,
+            },
+        )
+    })?;
     if let Some(holding) = descriptor.holding.as_ref() {
         let reported = state.isolation.reported_guarantees();
         ryeos_engine::protocols::require_holding_met(
@@ -6238,6 +6252,7 @@ mod tests {
                     host_origin: None,
                 },
                 admitted_project_root: Some(logical_admission_workspace()),
+                recording_depths: Vec::new(),
             },
             execution_realization_hash: "8".repeat(64),
             source_binding_hash: None,

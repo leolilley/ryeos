@@ -18,6 +18,7 @@ const PATTERNS: &[&str] = &[
     "admit_runtime_recording_depth(",
     "admit_prepared_worker_depth(",
     "admit_item_recording_depth(",
+    "admit_retained_recording_depth(",
 ];
 
 const ROOTS: &[&str] = &[
@@ -99,6 +100,33 @@ fn expected() -> BTreeMap<(&'static str, &'static str), (usize, &'static str)> {
                 "admit_runtime_recording_depth(",
             ),
             (1, "admit_worker_depth, the worker-delegated judgement"),
+        ),
+        (
+            (
+                "crates/daemon/ryeos-app/src/persistent_session_admission.rs",
+                "admit_recording_depth(",
+            ),
+            (1, "admit_retained_recording_depth's body"),
+        ),
+        (
+            (
+                "crates/engine/ryeos-executor/src/execution/runner.rs",
+                "admit_retained_recording_depth(",
+            ),
+            (
+                1,
+                "recovery of a direct item, from the declarations its capsule retained",
+            ),
+        ),
+        (
+            (
+                "crates/engine/ryeos-executor/src/execution/persistent_session.rs",
+                "admit_retained_recording_depth(",
+            ),
+            (
+                1,
+                "restore of a persistent session, from the declarations its capsule retained",
+            ),
         ),
         (
             (

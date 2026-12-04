@@ -201,6 +201,7 @@ fn ordinary_direct_preflight_two_node_plan_reaches_endpoint_admission() {
         resource_policy: super::super::PersistentSessionResourcePolicy::Ordinary,
         persistent_session_capsule_hash: None,
         captured_callback_class: false,
+        recording_depths: Vec::new(),
         timeout_secs: 30,
         plan: fixture.plan,
         root_subject_source_identity: ryeos_state::objects::DirectRootSourceIdentity::Project,
@@ -375,6 +376,7 @@ impl Fixture {
         let closure = AdmittedExecutionClosure::DirectItemExecutor {
             execution_plan,
             admitted_project_root: Some(PathBuf::from(PROJECT)),
+            recording_depths: Vec::new(),
             protocol_descriptor_document: lillux::signature::sign_content_at(
                 &body,
                 &key,
@@ -783,6 +785,7 @@ fn external_closure_capture_is_portable_and_rechecks_final_authority() {
             resource_policy: super::super::PersistentSessionResourcePolicy::Ordinary,
             persistent_session_capsule_hash: None,
             captured_callback_class: false,
+            recording_depths: Vec::new(),
             timeout_secs: 30,
             plan: fixture.plan,
             root_subject_source_identity: DirectRootSourceIdentity::Project,
