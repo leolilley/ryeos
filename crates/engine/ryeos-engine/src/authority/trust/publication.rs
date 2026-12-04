@@ -84,7 +84,8 @@ pub const PUBLICATION_RETIREMENT_NOTE: &str = "version 1 does not record which o
 /// What the capability report states about node key rotation.
 pub const PUBLICATION_KEY_ROTATION_NOTE: &str = "a node key rotation invalidates every printed node pin: existing publication links stop verifying; re-share them";
 
-const OPERATOR_DOMAIN: &str = "ryeos-publication-v1";
+/// Domain prefix of the bytes the key signs for an operator publication signature; no other act uses it.
+pub const PUBLICATION_OPERATOR_DOMAIN: &str = "ryeos-publication-v1";
 /// Domain the node countersignature is signed under. It is the countersignature's
 /// format identifier: a different domain is a different format, and such a
 /// countersignature does not verify.
@@ -362,7 +363,10 @@ impl PublicationRecord {
 
     /// The text the operator signs.
     pub fn operator_signing_text(&self) -> Result<String, PublicationRefusal> {
-        Ok(format!("{OPERATOR_DOMAIN}\n{}", self.body_hash()?))
+        Ok(format!(
+            "{PUBLICATION_OPERATOR_DOMAIN}\n{}",
+            self.body_hash()?
+        ))
     }
 
     /// Sign with the operator's own key; the signature is base64.

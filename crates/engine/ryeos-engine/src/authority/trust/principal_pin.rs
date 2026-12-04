@@ -56,7 +56,8 @@ use super::{
 /// Schema tag of the signed pin body.
 pub const PRINCIPAL_PIN_SCHEMA: &str = "ryeos/principal-pin/v1";
 /// Domain separator of the pin id.
-const SIGNING_DOMAIN: &str = "ryeos-principal-pin-v1";
+/// Domain prefix of the bytes the key signs for a principal pin; no other act uses it.
+pub const PRINCIPAL_PIN_DOMAIN: &str = "ryeos-principal-pin-v1";
 const STORE_SCHEMA_VERSION: u32 = 1;
 /// Directory of pinned records below `<app_root>/.ryeos/node/trust`.
 pub const PRINCIPAL_PINS_DIR: &str = "principals";
@@ -147,7 +148,7 @@ impl PrincipalPinBody {
     fn signing_string(&self) -> Result<String, PrincipalPinRefusal> {
         let body = serde_json::to_string(self)
             .map_err(|error| PrincipalPinRefusal::Malformed(format!("serialize pin: {error}")))?;
-        Ok(format!("{SIGNING_DOMAIN}\n{body}"))
+        Ok(format!("{PRINCIPAL_PIN_DOMAIN}\n{body}"))
     }
 
     /// The pin id: the digest of the body. It names the unpin tombstone.

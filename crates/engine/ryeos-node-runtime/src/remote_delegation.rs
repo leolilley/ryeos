@@ -33,7 +33,9 @@ pub const MAX_DELEGATION_LIFETIME_SECS: u64 = 30 * 24 * 60 * 60;
 /// Capability a principal needs on node A to store a delegation.
 pub const DELEGATE_CAP: &str = "ryeos.execute.service.remote/delegate";
 
-const SIGNING_DOMAIN: &str = "ryeos-remote-delegation-v1";
+/// Domain prefix of the bytes a delegator signs for a remote delegation; no other
+/// act uses it.
+pub const REMOTE_DELEGATION_DOMAIN: &str = "ryeos-remote-delegation-v1";
 const STORE_SCHEMA_VERSION: u32 = 1;
 const MAX_RECORD_BYTES: u64 = 64 * 1024;
 
@@ -172,7 +174,7 @@ impl DelegationBody {
 
     fn signing_string(&self) -> Result<String> {
         let body = serde_json::to_string(self).context("serialize delegation body")?;
-        Ok(format!("{SIGNING_DOMAIN}\n{body}"))
+        Ok(format!("{REMOTE_DELEGATION_DOMAIN}\n{body}"))
     }
 
     /// The bytes the delegator signs: the hex digest of the signing string.

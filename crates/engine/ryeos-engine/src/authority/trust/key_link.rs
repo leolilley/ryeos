@@ -41,7 +41,8 @@ use super::{
 /// Schema tag of the signed link body.
 pub const KEY_LINK_SCHEMA: &str = "ryeos/key-link/v1";
 /// Domain separator of the signed bytes.
-const SIGNING_DOMAIN: &str = "ryeos-key-link-v1";
+/// Domain prefix of the bytes the key signs for a key link; no other act uses it.
+pub const KEY_LINK_DOMAIN: &str = "ryeos-key-link-v1";
 const STORE_SCHEMA_VERSION: u32 = 1;
 /// Directory of links below `<app_root>/.ryeos/node/trust`.
 pub const KEY_LINKS_DIR: &str = "links";
@@ -118,7 +119,7 @@ impl KeyLinkBody {
     fn signing_string(&self) -> Result<String, KeyLinkRefusal> {
         let body = serde_json::to_string(self)
             .map_err(|error| KeyLinkRefusal::Malformed(format!("serialize body: {error}")))?;
-        Ok(format!("{SIGNING_DOMAIN}\n{body}"))
+        Ok(format!("{KEY_LINK_DOMAIN}\n{body}"))
     }
 
     /// The link id: the digest of the body. It names the file and the tombstone.

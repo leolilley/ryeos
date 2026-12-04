@@ -54,7 +54,8 @@ use crate::roots::RuntimeRoot;
 /// Schema tag of the signed endorsement body.
 pub const ENDORSEMENT_SCHEMA: &str = "ryeos.endorsement.v2";
 /// Domain separator of the signed bytes.
-const SIGNING_DOMAIN: &str = "ryeos-endorsement-v2";
+/// Domain prefix of the bytes the key signs for an endorsement; no other act uses it.
+pub const ENDORSEMENT_DOMAIN: &str = "ryeos-endorsement-v2";
 const STORE_SCHEMA_VERSION: u32 = 2;
 /// Name of the directory below the state directory.
 pub const ENDORSEMENTS_DIR: &str = "endorsements";
@@ -426,7 +427,7 @@ impl EndorsementBody {
     fn signing_string(&self) -> Result<String, EndorsementRefusal> {
         let body = serde_json::to_string(self)
             .map_err(|error| EndorsementRefusal::Malformed(format!("serialize body: {error}")))?;
-        Ok(format!("{SIGNING_DOMAIN}\n{body}"))
+        Ok(format!("{ENDORSEMENT_DOMAIN}\n{body}"))
     }
 
     /// Content digest of the endorsement. It names the endorsement in the

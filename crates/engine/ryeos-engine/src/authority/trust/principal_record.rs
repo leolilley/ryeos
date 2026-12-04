@@ -34,7 +34,8 @@ use serde::{Deserialize, Serialize};
 /// Schema tag of the signed event body.
 pub const PRINCIPAL_EVENT_SCHEMA: &str = "ryeos/principal-event/v1";
 /// Domain separator of the event digest.
-const SIGNING_DOMAIN: &str = "ryeos-principal-event-v1";
+/// Domain prefix of the bytes the key signs for a principal record event; no other act uses it.
+pub const PRINCIPAL_EVENT_DOMAIN: &str = "ryeos-principal-event-v1";
 /// Most events one record may hold.
 pub const MAX_PRINCIPAL_EVENTS: usize = 256;
 /// Most vouched digests one record may hold in total.
@@ -158,7 +159,7 @@ impl PrincipalEventBody {
         let body = serde_json::to_string(self).map_err(|error| {
             PrincipalRecordRefusal::Malformed(format!("serialize body: {error}"))
         })?;
-        Ok(format!("{SIGNING_DOMAIN}\n{body}"))
+        Ok(format!("{PRINCIPAL_EVENT_DOMAIN}\n{body}"))
     }
 
     /// The event digest, 64 lowercase hex characters.
