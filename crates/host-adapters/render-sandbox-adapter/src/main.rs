@@ -948,7 +948,7 @@ fn verify_signed_assignment_handoff(
             && assignment.attachment_deadline_ms == authorization.attachment_deadline_ms,
         "signed guest assignment changed the exact import coordinates"
     );
-    use lillux::crypto::{Signature, Verifier as _, VerifyingKey};
+    use lillux::crypto::{Signature, VerifyingKey};
     let owner_bytes: [u8; 32] = hex::decode(&assignment.owner_public_key_hex)?
         .try_into()
         .map_err(|_| anyhow::anyhow!("signed guest assignment owner key changed length"))?;
@@ -960,12 +960,12 @@ fn verify_signed_assignment_handoff(
     let signature_bytes: [u8; 64] = hex::decode(&import.signature_hex)?
         .try_into()
         .map_err(|_| anyhow::anyhow!("signed guest import signature changed length"))?;
-    owner_key
-        .verify(
-            &authorization.signing_bytes()?,
-            &Signature::from_bytes(&signature_bytes),
-        )
-        .context("signed guest import differs from the assigned occurrence owner")?;
+    lillux::crypto::verify_ed25519(
+        &owner_key,
+        &authorization.signing_bytes()?,
+        &Signature::from_bytes(&signature_bytes),
+    )
+    .context("signed guest import differs from the assigned occurrence owner")?;
     Ok(())
 }
 
