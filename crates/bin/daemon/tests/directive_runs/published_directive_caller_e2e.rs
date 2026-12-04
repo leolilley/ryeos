@@ -1,0 +1,215 @@
+//! A published directive run by another principal: whose thread it is, whose
+//! spend it draws on, and whose authority it holds.
+//!
+//! `ryeos/examples/continuing_research` ships in an installed, signed bundle.
+//! Its maker declares a $4 hard limit and one capability. A visitor, a key that
+//! is not the operator, runs it on the mock priced route:
+//!
+//! - the thread is the visitor's, whoever authored the directive;
+//! - the spend is the run's own execution account, limited by the maker's
+//!   declaration clamped to the node's ceiling ($1), never the maker's money;
+//! - a visitor whose grant does not cover the capability the maker declared is
+//!   refused before any thread or reservation exists: the run never holds
+//!   more than its launcher could directly.
+
+use crate::fanout_budget::{plant_hard_budget_mock_provider, read_fanout_ledger};
+
+use ryeosd::test_support as common;
+
+use std::path::Path;
+
+use common::DaemonHarness;
+use common::fast_fixture::{
+    FastFixture, register_config_fixture_bundle, register_workflow_bundles,
+    write_authorized_key_with_scopes,
+};
+use common::mock_provider::{MockProvider, MockResponse};
+use lillux::crypto::SigningKey;
+use serde_json::{Value, json};
+
+const PUBLISHED: &str = "directive:ryeos/examples/continuing_research";
+const PUBLISHED_CAP: &str = "ryeos.execute.directive.ryeos/examples/continuing_research";
+const DECLARED_CAP: &str = "ryeos.execute.directive.ryeos/examples/summarize_continuation";
+/// The node's ceiling on a run's hard spend, below the maker's declared $4 and
+/// above one reservation on the mock route ($0.72768).
+const NODE_CEILING_NANOS: i64 = 1_000_000_000;
+
+fn fingerprint_hex(key: &SigningKey) -> String {
+    lillux::signature::compute_fingerprint(&key.verifying_key())
+        .trim_start_matches("fp:")
+        .to_owned()
+}
+
+/// The node's own config: the route the mock provider answers, and the ceiling
+/// no directive's declared limit may pass.
+fn plant_node_config(state_path: &Path, node: &SigningKey) -> anyhow::Result<()> {
+    let runtime = state_path.join(".ryeos/config/ryeos-runtime");
+    std::fs::create_dir_all(&runtime)?;
+    let routing = "tiers:\n  general:\n    provider: mock\n    model: mock-model\n    context_window: 200000\n";
+    std::fs::write(
+        runtime.join("model_routing.yaml"),
+        lillux::signature::sign_content(routing, node, "#", None),
+    )?;
+    let limits = state_path.join(".ryeos/config/directive-runtime");
+    std::fs::create_dir_all(&limits)?;
+    let caps = "category: \"directive-runtime\"\ncaps:\n  spend_usd: \"1\"\n";
+    std::fs::write(
+        limits.join("limits.yaml"),
+        lillux::signature::sign_content(caps, node, "#", None),
+    )?;
+    Ok(())
+}
+
+/// A request signed by `key` instead of the harness's own client key.
+async fn post_json_as(
+    h: &DaemonHarness,
+    key: &SigningKey,
+    route: &str,
+    body: &Value,
+) -> (reqwest::StatusCode, Value) {
+    let bytes = serde_json::to_vec(body).expect("encode request");
+    let node_key = h.node_key.as_ref().expect("fast fixture node key");
+    let mut request = reqwest::Client::new()
+        .post(format!("http://{}{}", h.bind, route))
+        .header("content-type", "application/json")
+        .body(bytes.clone());
+    for (name, value) in
+        common::build_signed_headers_for_bytes(key, node_key, "POST", route, &bytes)
+    {
+        request = request.header(name, value);
+    }
+    let response = request.send().await.expect("send request");
+    let status = response.status();
+    (status, response.json().await.unwrap_or_else(|_| json!({})))
+}
+
+fn launch_body() -> Value {
+    json!({
+        "item_ref": PUBLISHED,
+        "ref_bindings": {},
+        "project_path": null,
+        "parameters": {},
+        "execution_policy": ryeos_app::execution_policy::ExecutionPolicy::projectless(
+            ryeos_app::execution_policy::ExecutionResponse::Wait,
+        ),
+    })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_visitor_runs_a_published_directive_as_their_own_thread_on_a_clamped_account() {
+    let covered = SigningKey::from_bytes(&[0x37u8; 32]);
+    let uncovered = SigningKey::from_bytes(&[0x38u8; 32]);
+    let mock = MockProvider::start(vec![MockResponse::Text("hello".into())]).await;
+    let mock_url = mock.base_url.clone();
+
+    let (covered_plant, uncovered_plant) = (covered.clone(), uncovered.clone());
+    let plant =
+        move |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
+            register_workflow_bundles(state_path, fixture)?;
+            register_config_fixture_bundle(
+                state_path,
+                "fixture-published-directive-model-config",
+                fixture,
+                |bundle_root| {
+                    plant_hard_budget_mock_provider(bundle_root, &mock_url, &fixture.publisher)
+                },
+            )?;
+            plant_node_config(state_path, &fixture.node)?;
+            write_authorized_key_with_scopes(
+                state_path,
+                &covered_plant,
+                &fixture.node,
+                &[PUBLISHED_CAP, DECLARED_CAP],
+            )?;
+            write_authorized_key_with_scopes(
+                state_path,
+                &uncovered_plant,
+                &fixture.node,
+                &[PUBLISHED_CAP],
+            )
+        };
+    let (h, _fixture) = DaemonHarness::start_fast_with(plant, |_| {})
+        .await
+        .expect("start daemon with two visitors");
+
+    // A visitor whose grant covers what the maker declared runs it.
+    let (status, body) = post_json_as(&h, &covered, "/execute", &launch_body()).await;
+    assert_eq!(status, reqwest::StatusCode::OK, "body={body:#}");
+    assert_eq!(
+        body.pointer("/result/success").and_then(Value::as_bool),
+        Some(true),
+        "the published directive runs for the visitor: {body:#}"
+    );
+
+    // The thread is the visitor's.
+    let threads = h.list_threads(200).await.expect("list threads");
+    let run: Vec<_> = threads
+        .iter()
+        .filter(|thread| thread.item_ref == PUBLISHED)
+        .collect();
+    assert_eq!(run.len(), 1, "{threads:#?}");
+    assert_eq!(
+        run[0]
+            .requested_by
+            .as_deref()
+            .map(|by| by.trim_start_matches("fp:")),
+        Some(fingerprint_hex(&covered).as_str()),
+        "the run belongs to the visitor, not to the directive's maker or the operator: {:#?}",
+        run[0]
+    );
+
+    // The spend is the run's own account, the maker's declared $4 clamped to
+    // the node's ceiling; every reservation fits under it.
+    let (attempts, accounts) = read_fanout_ledger(&h);
+    assert!(!attempts.is_empty(), "the run reserved against a provider");
+    let budgets: std::collections::BTreeSet<&str> = attempts
+        .iter()
+        .map(|attempt| attempt.execution_budget_id.as_str())
+        .collect();
+    assert_eq!(budgets.len(), 1, "one execution account: {attempts:#?}");
+    let execution: Vec<_> = accounts
+        .iter()
+        .filter(|(kind, _, _, _, _)| kind == "execution")
+        .collect();
+    assert_eq!(execution.len(), 1, "{accounts:#?}");
+    assert_eq!(
+        execution[0].2,
+        Some(NODE_CEILING_NANOS),
+        "the maker's $4 is clamped to the node's ceiling: {accounts:#?}"
+    );
+    assert!(
+        execution[0].3 + execution[0].4 <= NODE_CEILING_NANOS,
+        "settled plus held stays within the ceiling: {accounts:#?}"
+    );
+    let attempts_before = attempts.len();
+
+    // A visitor who does not hold what the maker declared is refused before
+    // any thread or reservation exists.
+    let (status, body) = post_json_as(&h, &uncovered, "/execute", &launch_body()).await;
+    assert_eq!(status, reqwest::StatusCode::FORBIDDEN, "body={body:#}");
+    assert_eq!(
+        body.get("code").and_then(Value::as_str),
+        Some("caller_capability_not_covered"),
+        "body={body:#}"
+    );
+    assert!(
+        body.get("error")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .contains(DECLARED_CAP),
+        "the refusal names the capability the visitor lacks: {body:#}"
+    );
+    let threads = h.list_threads(200).await.expect("list threads");
+    assert_eq!(
+        threads
+            .iter()
+            .filter(|thread| thread.item_ref == PUBLISHED)
+            .count(),
+        1,
+        "the refused visitor has no thread: {threads:#?}"
+    );
+    let (attempts, _) = read_fanout_ledger(&h);
+    assert_eq!(attempts.len(), attempts_before, "and no reservation");
+
+    drop(mock);
+}
