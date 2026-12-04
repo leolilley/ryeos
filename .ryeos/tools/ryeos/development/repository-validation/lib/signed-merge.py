@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-04T01:30:47Z:7b3f17318d6a0fd00b47f79fedd411eb4cc9cbfd5e0f05a70677d096c3d78bb8:5QVyQCIy2mSA7SpNJP+rNtyJ5GZhjSU3geMJcuosgW2IRo92DG9lvdtdNCKlaojUw9gPJEob9aNfSvcvndaBBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T02:46:20Z:3a1f60d7bf64b545a05084fb958db1b1a93f4eac6d70a3eb9029d93fa15a196c:ue9q7GnKs9vl0xffP9/ufSr5Ue4JTPJdcEXKiJYqljRCOfIp2VvajIXwXAnZ2LeCx4aBXaQVz2KfCBKu2lwmAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -29,7 +29,8 @@ A conflicted path is resolved only when all of these hold, otherwise refused:
   handles;
 - on every side its signature line verifies over that side's own body and
   names exactly the dev key's fingerprint (the key in the target's
-  .dev-keys/PUBLISHER_DEV_TRUST.toml), so an official, third-party or
+  .dev-keys/PUBLISHER_DEV_TRUST.toml, which must itself be the pinned
+  development key DEV_FINGERPRINT or the merge refuses), so an official, third-party or
   node-signed file, an invalid signature, a stale line, or a file signed on
   only some sides refuses and is never re-signed;
 - its bodies (each side minus its signature line) merge with no conflict.
@@ -70,6 +71,9 @@ from pathlib import Path
 HEADER = re.compile(r"^\s*(?:#|<!--)\s*ryeos:signed:(.*?)(?:-->)?\s*$")
 SPKI_ED25519_PREFIX = bytes.fromhex("302a300506032b6570032100")
 TRUST = ".dev-keys/PUBLISHER_DEV_TRUST.toml"
+# The known-public development key. The trust file must name exactly this key, so
+# an edit to that file can never widen what this helper re-signs.
+DEV_FINGERPRINT = "741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea"
 SIGNER = ".ryeos/tools/ryeos/development/maintainer/lib/sign-dev.sh"
 WEB_DIGEST = ".ryeos/tools/ryeos/development/browser-assets-production/lib/web-package-source-digest.py"
 SIGNABLE = (".md", ".sh", ".py", ".yaml", ".yml", ".toml")
@@ -132,6 +136,11 @@ class DevKey:
         self.fingerprint = fp.group(1)
         if len(self.raw) != 32 or hashlib.sha256(self.raw).hexdigest() != self.fingerprint:
             raise RuntimeError(f"{TRUST}: the fingerprint is not the sha256 of the public key")
+        if self.fingerprint != DEV_FINGERPRINT:
+            raise Refused(
+                f"{TRUST} names key {self.fingerprint}, not the development key {DEV_FINGERPRINT}; "
+                "this helper re-signs only with the development key"
+            )
 
     def verifies(self, content_hash: str, signature_b64: str) -> bool:
         try:

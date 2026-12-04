@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-04T01:30:47Z:83c75f7d8c533597bf5ccef1df8e684aff1fae4cea9509abe5f4c1f8148d7087:d/0LpOIjV+ozVG++2UlR4df8LUPjRUJ4rNMStpMDQnkZ8HeTO2zngzyHwGcLs4EeREKD0EKrgE15mPfQezK5Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T02:46:20Z:e2edf47245810077ba0830f89f06bba392698cf4d88dce59a357642145f35de5:JNILwymueX5TX11WHNfMI2Qc49vCg7jpz3UUrxiV2yYsOt2VjGytBod8gunUCU8DYHC/aT+kTqVJVIVgeZ7CCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -12,6 +12,7 @@ file, and runs the helper on them. Run: python3 -I -B test-signed-merge.py
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import os
 import shutil
@@ -204,6 +205,20 @@ class SignedMerge(unittest.TestCase):
             path.write_text(path.read_text().replace("a: 1", "a: 2"))
         self.fork(on_next=stale_elsewhere)
         self.assert_refused(self.repo.helper(), "do not match their signed content hash", "other.yaml")
+
+    def test_trust_file_naming_another_key_refuses(self):
+        # The target's trust file is rewritten to another key, and every side is
+        # signed with that key: the pinned development fingerprint still refuses.
+        def retrust(r):
+            raw = subprocess.run(["openssl", "pkey", "-in", str(r.other_key), "-pubout", "-outform", "DER"],
+                                 capture_output=True, check=True).stdout[-32:]
+            (r.path / ".dev-keys/PUBLISHER_DEV_TRUST.toml").write_text(
+                f'public_key = "ed25519:{base64.b64encode(raw).decode()}"\n'
+                f'fingerprint = "{hashlib.sha256(raw).hexdigest()}"\n'
+                'owner = "planted"\n'
+            )
+        self.fork(sign_base="other", sign_ours="other", sign_theirs="other", on_next=retrust)
+        self.assert_refused(self.repo.helper(), "PUBLISHER_DEV_TRUST.toml names key", "not the development key")
 
     def test_no_conflict_exits_three(self):
         r = self.repo
