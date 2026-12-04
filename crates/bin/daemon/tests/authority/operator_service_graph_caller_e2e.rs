@@ -34,7 +34,7 @@ const GRAPH_CAP: &str = "ryeos.execute.graph.operator_service_probe";
 /// Every refusal an operator-only handler can answer a non-operator with.
 const OPERATOR_REFUSAL_CODES: &[&str] = &[
     "local_operator_required",
-    "operator_owner_not_spoken_for",
+    "operator_key_required",
     "operator_class_required",
     "operator_rejects_remote_node",
 ];

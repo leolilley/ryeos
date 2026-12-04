@@ -25,6 +25,8 @@ const EXPECTED: &[(&str, usize)] = &[
     ("admitted_binding_owner_authority_for_principal(", 1),
     ("retained_admitted_operator_authority(", 5),
     ("retained_admitted_operator_authority_digest(", 1),
+    ("is_operator_key(", 4),
+    ("disclosure_class_for_key(", 1),
 ];
 
 /// What operator class unlocks at a caller, and the test that shows a key
@@ -291,6 +293,36 @@ const CALLERS: &[Caller] = &[
         class: "ACT",
         unlocks: "remote/pull creates and writes a host output directory, so it is the operator's alone, judged before the request is read",
         test: "remote_pull_is_the_operators_alone_and_touches_no_path_for_anyone_else (path_services_admission.rs)",
+    },
+    Caller {
+        files: &["crates/daemon/ryeos-app/src/membership_judgement.rs"],
+        class: "ACT",
+        unlocks: "whether a grant is judged by membership: the operator key and an active Operator-role signer are not, so they hold their grant's whole scopes with no class ceiling and no launch-capability refusal; every other key, a linked device included, is cut by its class",
+        test: "a_key_linked_into_the_operator_owner_is_judged_by_membership (ryeos-api/src/auth.rs)",
+    },
+    Caller {
+        files: &["crates/daemon/ryeos-app/src/runtime_capability_admission.rs"],
+        class: "ACT",
+        unlocks: "project-space minting of runtime callback capabilities from a project's own signed manifest is the operator key's or an active Operator-role signer's alone",
+        test: "only_the_operator_key_and_an_active_operator_signer_mint (ryeos-api/tests/project_mint_judgement.rs)",
+    },
+    Caller {
+        files: &["crates/daemon/ryeos-ui/src/session_surface_policy.rs"],
+        class: "ACT",
+        unlocks: "which Surfaces a seat opens: the operator key and an active Operator-role signer open any Surface; every other key opens only the Surfaces its membership class names",
+        test: "a_linked_device_opens_only_what_its_own_class_names (ryeos-ui/tests/session_surface_policy.rs)",
+    },
+    Caller {
+        files: &["crates/engine/ryeos-executor/src/execution/runner.rs"],
+        class: "ACT",
+        unlocks: "which live directory a resumed run may name: the operator key and an active Operator-role signer name any directory the node allows; every other key needs a checkout registered to an owner it speaks for",
+        test: "a_linked_key_naming_an_unregistered_directory_is_refused_but_an_operator_key_is_not (ryeos-ui/tests/resume_readmission.rs)",
+    },
+    Caller {
+        files: &["crates/bin/daemon/src/main.rs"],
+        class: "DATA",
+        unlocks: "the disclosure class of a live session that holds only a key: the operator key and an active Operator-role signer see the operator tier, every other key the principal tier; this agrees with disclosure_class_for for every key",
+        test: "the_two_disclosure_judges_agree_on_linked_signer_and_retired_keys (ryeos-api/tests/disclosure_class.rs)",
     },
 ];
 
