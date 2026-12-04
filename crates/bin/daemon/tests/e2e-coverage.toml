@@ -305,7 +305,7 @@ authority = true
 
 [tests.grants_list_e2e]
 covers = ["ryeos-node-runtime"]
-paths = ["bundles/core/.ryeos/services/identity/**", "crates/daemon/ryeos-api/src/handlers/grant*.rs", "crates/daemon/ryeos-api/src/read_envelope/**", "crates/daemon/ryeos-app/src/membership_judgement.rs"]
+paths = ["bundles/core/.ryeos/services/identity/**", "crates/daemon/ryeos-api/src/handlers/grants_list.rs", "crates/daemon/ryeos-api/src/read_envelope/**", "crates/daemon/ryeos-app/src/membership_judgement.rs"]
 authority = true
 
 [tests.graph_action_completes_with_permitted_cap_e2e]
