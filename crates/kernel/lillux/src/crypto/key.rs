@@ -15,8 +15,7 @@
 //! - P-256 is ECDSA with SHA-256 over a fixed-length `r || s` signature. A
 //!   signature whose `s` is above half the group order is refused as
 //!   non-canonical before the curve check, so a signature is never malleable.
-//!   The point's on-curve check happens at verification: a key that is not on
-//!   the curve verifies nothing.
+//!   The key is checked to be a point on the curve when it is parsed.
 //!
 //! Fingerprints:
 //! - Ed25519: SHA-256 of the raw 32-byte key, the value every existing pin,
@@ -56,6 +55,13 @@ impl KeyAlgorithm {
         }
     }
 
+    const fn signature_len(self) -> usize {
+        match self {
+            KeyAlgorithm::Ed25519 => ED25519_SIGNATURE_LEN,
+            KeyAlgorithm::P256 => P256_SIGNATURE_LEN,
+        }
+    }
+
     const fn key_len(self) -> usize {
         match self {
             KeyAlgorithm::Ed25519 => ED25519_KEY_LEN,
@@ -74,7 +80,11 @@ const ED25519_KEY_LEN: usize = 32;
 const P256_KEY_LEN: usize = 65;
 const P256_COMPRESSED_LEN: usize = 33;
 const SEC1_UNCOMPRESSED: u8 = 0x04;
-const SIGNATURE_LEN: usize = 64;
+const ED25519_SIGNATURE_LEN: usize = 64;
+const P256_SIGNATURE_LEN: usize = 64;
+/// The longest signature this path reads. A signature's length is judged
+/// against its key's algorithm at verification, so no caller assumes one size.
+const MAX_SIGNATURE_BYTES: usize = 16 * 1024;
 /// Longest unknown tag echoed back in a refusal.
 const MAX_ECHOED_TAG: usize = 32;
 
@@ -96,7 +106,7 @@ pub enum MalformedKey {
     CompressedPoint,
     /// A 65-byte P-256 key whose first byte is not the uncompressed marker.
     NotUncompressedPoint,
-    /// An Ed25519 key that is not a valid curve point.
+    /// A key that is not a valid point on its curve.
     NotAPoint,
     /// An Ed25519 key of small order.
     SmallOrder,
@@ -131,6 +141,8 @@ pub enum KeyParseError {
         algorithm: KeyAlgorithm,
         reason: MalformedKey,
     },
+    /// The point check could not run (no entropy for its ephemeral key).
+    CheckUnavailable { algorithm: KeyAlgorithm },
 }
 
 impl KeyParseError {
@@ -139,6 +151,7 @@ impl KeyParseError {
         match self {
             KeyParseError::MissingTag | KeyParseError::Malformed { .. } => "key_malformed",
             KeyParseError::UnknownAlgorithm { .. } => "key_algorithm_unknown",
+            KeyParseError::CheckUnavailable { .. } => "key_check_unavailable",
         }
     }
 }
@@ -152,6 +165,9 @@ impl fmt::Display for KeyParseError {
             }
             KeyParseError::Malformed { algorithm, reason } => {
                 write!(f, "{algorithm} key is malformed: {reason}")
+            }
+            KeyParseError::CheckUnavailable { algorithm } => {
+                write!(f, "{algorithm} key could not be checked: no entropy")
             }
         }
     }
@@ -193,6 +209,12 @@ pub enum VerifyError {
         key: KeyAlgorithm,
         signature: KeyAlgorithm,
     },
+    /// The signature's length is not its key's algorithm's length.
+    Malformed {
+        algorithm: KeyAlgorithm,
+        expected: usize,
+        found: usize,
+    },
     /// A P-256 signature with a high `s`.
     NonCanonical,
     /// An Ed25519 signature that verifies only under the non-strict rules
@@ -207,6 +229,7 @@ impl VerifyError {
     pub const fn code(&self) -> &'static str {
         match self {
             VerifyError::AlgorithmMismatch { .. } => "signature_algorithm_mismatch",
+            VerifyError::Malformed { .. } => "signature_malformed",
             VerifyError::NonCanonical => "signature_non_canonical",
             VerifyError::Ed25519NotStrict => "ed25519_signature_not_strict",
             VerifyError::Invalid => "signature_invalid",
@@ -220,6 +243,14 @@ impl fmt::Display for VerifyError {
             VerifyError::AlgorithmMismatch { key, signature } => {
                 write!(f, "a {signature} signature cannot verify with a {key} key")
             }
+            VerifyError::Malformed {
+                algorithm,
+                expected,
+                found,
+            } => write!(
+                f,
+                "a {algorithm} signature is {expected} bytes, this one is {found}"
+            ),
             VerifyError::NonCanonical => f.write_str("signature is not canonical (high S)"),
             VerifyError::Ed25519NotStrict => {
                 f.write_str("Ed25519 signature verifies only under the non-strict rules")
@@ -261,7 +292,7 @@ impl fmt::Display for SignatureParseError {
             SignatureParseError::Length { found } => {
                 write!(
                     f,
-                    "signature is {found} bytes where {SIGNATURE_LEN} are required"
+                    "signature is {found} bytes; between 1 and {MAX_SIGNATURE_BYTES} are read"
                 )
             }
         }
@@ -325,7 +356,11 @@ impl PublicKey {
                 if raw[0] != SEC1_UNCOMPRESSED {
                     return Err(malformed(MalformedKey::NotUncompressedPoint));
                 }
-                Ok(PublicKey(KeyInner::P256(raw)))
+                match p256_point_is_valid(&raw) {
+                    Some(true) => Ok(PublicKey(KeyInner::P256(raw))),
+                    Some(false) => Err(malformed(MalformedKey::NotAPoint)),
+                    None => Err(KeyParseError::CheckUnavailable { algorithm }),
+                }
             }
         }
     }
@@ -401,9 +436,20 @@ impl PublicKey {
 
     /// Verify `signature` over `message` with this key's algorithm.
     pub fn verify(&self, message: &[u8], signature: &KeySignature) -> Result<(), VerifyError> {
+        let algorithm = self.algorithm();
+        let bytes = signature.as_bytes();
+        if bytes.len() != algorithm.signature_len() {
+            return Err(VerifyError::Malformed {
+                algorithm,
+                expected: algorithm.signature_len(),
+                found: bytes.len(),
+            });
+        }
         match &self.0 {
             KeyInner::Ed25519(key) => {
-                let signature = ed25519_dalek::Signature::from_bytes(&signature.0);
+                let mut fixed = [0u8; ED25519_SIGNATURE_LEN];
+                fixed.copy_from_slice(bytes);
+                let signature = ed25519_dalek::Signature::from_bytes(&fixed);
                 if key.verify_strict(message, &signature).is_ok() {
                     return Ok(());
                 }
@@ -415,14 +461,14 @@ impl PublicKey {
                 })
             }
             KeyInner::P256(raw) => {
-                if signature.0[32..] > P256_HALF_ORDER[..] {
+                if bytes[32..] > P256_HALF_ORDER[..] {
                     return Err(VerifyError::NonCanonical);
                 }
                 ring::signature::UnparsedPublicKey::new(
                     &ring::signature::ECDSA_P256_SHA256_FIXED,
                     &raw[..],
                 )
-                .verify(message, &signature.0)
+                .verify(message, bytes)
                 .map_err(|_| VerifyError::Invalid)
             }
         }
@@ -457,21 +503,34 @@ impl fmt::Display for PublicKey {
     }
 }
 
-/// A 64-byte signature: Ed25519, or P-256 as fixed-length `r || s`. It does
-/// not say which; the key it is verified with does.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub struct KeySignature([u8; SIGNATURE_LEN]);
+/// Whether 65 uncompressed bytes are a point on P-256, by ring's own public
+/// key validation (an ephemeral ECDH against the point, whose result is
+/// discarded): ring offers no other public check, and no curve arithmetic is
+/// written here. `None` when no ephemeral key could be drawn.
+fn p256_point_is_valid(raw: &[u8; P256_KEY_LEN]) -> Option<bool> {
+    use ring::agreement;
+    let rng = ring::rand::SystemRandom::new();
+    let ephemeral = agreement::EphemeralPrivateKey::generate(&agreement::ECDH_P256, &rng).ok()?;
+    let peer = agreement::UnparsedPublicKey::new(&agreement::ECDH_P256, &raw[..]);
+    Some(agreement::agree_ephemeral(ephemeral, &peer, |_| ()).is_ok())
+}
+
+/// A signature's bytes: Ed25519, or P-256 as fixed-length `r || s`. It does
+/// not say which algorithm or how long it must be; the key it is verified
+/// with does.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub struct KeySignature(Vec<u8>);
 
 impl KeySignature {
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, SignatureParseError> {
-        bytes
-            .try_into()
-            .map(KeySignature)
-            .map_err(|_| SignatureParseError::Length { found: bytes.len() })
+        if bytes.is_empty() || bytes.len() > MAX_SIGNATURE_BYTES {
+            return Err(SignatureParseError::Length { found: bytes.len() });
+        }
+        Ok(KeySignature(bytes.to_vec()))
     }
 
-    pub fn to_bytes(&self) -> [u8; SIGNATURE_LEN] {
-        self.0
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.0
     }
 }
 
@@ -480,13 +539,13 @@ impl fmt::Debug for KeySignature {
         write!(
             f,
             "KeySignature({})",
-            base64::engine::general_purpose::STANDARD.encode(self.0)
+            base64::engine::general_purpose::STANDARD.encode(&self.0)
         )
     }
 }
 
 /// A signature carried as `<algorithm>:<base64>`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TaggedSignature {
     pub algorithm: KeyAlgorithm,
     pub signature: KeySignature,
@@ -501,6 +560,11 @@ impl TaggedSignature {
             KeyAlgorithm::from_tag(tag).ok_or_else(|| SignatureParseError::UnknownAlgorithm {
                 tag: tag.chars().take(MAX_ECHOED_TAG).collect(),
             })?;
+        if encoded.len() > MAX_SIGNATURE_BYTES.div_ceil(3) * 4 {
+            return Err(SignatureParseError::Length {
+                found: encoded.len() / 4 * 3,
+            });
+        }
         let bytes = base64::engine::general_purpose::STANDARD
             .decode(encoded)
             .map_err(|_| SignatureParseError::Base64)?;
@@ -514,7 +578,7 @@ impl TaggedSignature {
         format!(
             "{}:{}",
             self.algorithm.tag(),
-            base64::engine::general_purpose::STANDARD.encode(self.signature.0)
+            base64::engine::general_purpose::STANDARD.encode(self.signature.as_bytes())
         )
     }
 }
@@ -620,7 +684,7 @@ mod tests {
     }
 
     fn negate_s(signature: &KeySignature) -> KeySignature {
-        let mut bytes = signature.to_bytes();
+        let mut bytes: [u8; 64] = signature.as_bytes().try_into().unwrap();
         let mut borrow = 0i16;
         for i in (0..32).rev() {
             let mut digit = P256_ORDER[i] as i16 - bytes[32 + i] as i16 - borrow;
@@ -882,7 +946,7 @@ mod tests {
         let rng = SystemRandom::new();
         let (pair, public) = p256_pair(&rng);
         let signature = p256_sign(&pair, &rng);
-        let canonical = if signature.to_bytes()[32..] > P256_HALF_ORDER[..] {
+        let canonical = if signature.as_bytes()[32..] > P256_HALF_ORDER[..] {
             negate_s(&signature)
         } else {
             signature
@@ -899,7 +963,7 @@ mod tests {
         let rng = SystemRandom::new();
         let (pair, public) = p256_pair(&rng);
         let signature = p256_sign(&pair, &rng);
-        let high = if signature.to_bytes()[32..] > P256_HALF_ORDER[..] {
+        let high = if signature.as_bytes()[32..] > P256_HALF_ORDER[..] {
             signature
         } else {
             negate_s(&signature)
@@ -910,17 +974,56 @@ mod tests {
     }
 
     #[test]
-    fn a_der_signature_is_refused() {
+    fn a_der_signature_is_refused_by_length_at_verify() {
         let rng = SystemRandom::new();
         let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &rng).unwrap();
         let pair = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, pkcs8.as_ref(), &rng)
             .unwrap();
-        let der = pair.sign(&rng, MESSAGE).unwrap();
-        // DER is 70 to 72 bytes: never a signature this path reads.
+        let public = PublicKey::from_raw(KeyAlgorithm::P256, pair.public_key().as_ref()).unwrap();
+        let der = KeySignature::from_bytes(pair.sign(&rng, MESSAGE).unwrap().as_ref()).unwrap();
+        let refused = public.verify(MESSAGE, &der).unwrap_err();
         assert!(matches!(
-            KeySignature::from_bytes(der.as_ref()),
-            Err(SignatureParseError::Length { .. })
+            refused,
+            VerifyError::Malformed {
+                algorithm: KeyAlgorithm::P256,
+                expected: 64,
+                ..
+            }
         ));
+        assert_eq!(refused.code(), "signature_malformed");
+    }
+
+    #[test]
+    fn signatures_of_any_bounded_length_parse_and_are_judged_by_the_key() {
+        let (_, ed) = ed25519_pair();
+        let long = KeySignature::from_bytes(&[1u8; 3309]).unwrap();
+        assert_eq!(long.as_bytes().len(), 3309);
+        assert_eq!(
+            ed.verify(MESSAGE, &long),
+            Err(VerifyError::Malformed {
+                algorithm: KeyAlgorithm::Ed25519,
+                expected: 64,
+                found: 3309
+            })
+        );
+        assert!(KeySignature::from_bytes(&[]).is_err());
+        assert!(KeySignature::from_bytes(&vec![1u8; MAX_SIGNATURE_BYTES + 1]).is_err());
+    }
+
+    #[test]
+    fn a_65_byte_p256_key_that_is_not_a_curve_point_is_refused_at_parse() {
+        let mut not_a_point = [0u8; 65];
+        not_a_point[0] = 0x04;
+        not_a_point[64] = 1;
+        let refused = PublicKey::parse(&format!("p256:{}", b64(&not_a_point))).unwrap_err();
+        assert_eq!(
+            refused,
+            KeyParseError::Malformed {
+                algorithm: KeyAlgorithm::P256,
+                reason: MalformedKey::NotAPoint
+            }
+        );
+        assert_eq!(refused.code(), "key_malformed");
     }
 
     #[test]
