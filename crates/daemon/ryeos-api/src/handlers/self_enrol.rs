@@ -180,41 +180,30 @@ fn operator_scopes(state: &AppState, now: u64) -> Option<Vec<String>> {
     Some(grant.scopes)
 }
 
-/// The membership classes `principal` holds: the class retained on the
-/// admission grant of each key that currently speaks for it. `Err` names why
-/// a class could not be established, which refuses the enrolment.
+/// The membership classes `principal` holds or ever held: the class of every
+/// key an admission token ever admitted whose owner is now `principal`, read
+/// from the durable admitted-member records, never from the key's current
+/// grant. A grant that was revoked, removed or can no longer be read leaves
+/// the class in force. `Err` when the records cannot be judged, or a member
+/// key's owner is ambiguous; either refuses the enrolment.
 fn member_classes_of(state: &AppState, principal: &str) -> Result<Vec<String>, String> {
-    use ryeos_node_runtime::identity::{AuthorizedKeyPrincipalClass, GrantFileState};
-    let grants = ryeos_node_runtime::identity::inspect_authorized_keys(
-        &state.config.authorized_keys_dir,
+    use ryeos_engine::trust::OwnerRefusal;
+    let members = ryeos_node_runtime::admission_token::admitted_members(
+        &state.config.app_root,
         &state.identity,
-    )
-    .map_err(|error| format!("read the grants: {error:#}"))?;
+    )?;
     let mut classes = Vec::new();
-    for inspection in grants {
-        let GrantFileState::Current(grant) = inspection.state else {
-            continue;
-        };
-        if !grant.granted_by.starts_with("admission:")
-            || grant.principal_class == AuthorizedKeyPrincipalClass::RemoteNode
-        {
-            continue;
-        }
-        let owned = state
-            .engine
-            .trust_store
-            .owner_for(&grant.fingerprint)
-            .is_ok_and(|owner| owner.principal.to_string() == principal);
-        if !owned {
-            continue;
-        }
-        let class = ryeos_node_runtime::admission_token::retained_membership_class(
-            &state.config.app_root,
-            &grant.granted_by,
-            &state.identity,
-        )?;
-        if !classes.contains(&class) {
-            classes.push(class);
+    for (fingerprint, class) in members {
+        match state.engine.trust_store.owner_for(&fingerprint) {
+            Ok(owner) if owner.principal.to_string() == principal => {
+                if !classes.contains(&class) {
+                    classes.push(class);
+                }
+            }
+            Ok(_) => {}
+            // A stopped key owns nothing, so it holds nothing for anyone.
+            Err(OwnerRefusal::KeyNotActive { .. }) => {}
+            Err(other) => return Err(other.code().to_owned()),
         }
     }
     Ok(classes)
@@ -234,9 +223,6 @@ fn member_ceilings_hold(
     let Ok(policy) = state.node_policy.require::<MembershipPolicy>() else {
         return Err("the node's membership policy is missing");
     };
-    if policy.classes.is_empty() {
-        return Ok(());
-    }
     let classes = member_classes_of(state, principal)
         .map_err(|_| "the owner's membership class cannot be established")?;
     let authorizer = ryeos_runtime::authorizer::Authorizer::new();
@@ -591,8 +577,7 @@ const GAP_ITEM_PATH: &str = "ryeos/core/service-class-gaps.yaml";
 pub fn load_gap_list(
     state: &AppState,
 ) -> anyhow::Result<ryeos_node_runtime::node_policy::sections::self_enrolment::ServiceGapList> {
-    use anyhow::Context as _;
-    use ryeos_engine::config_loading::{ConfigLoadContext, ConfigSpec, ResolveMode};
+    use ryeos_engine::config_loading::ConfigLoadContext;
     let engine = &state.engine;
     let roots = engine.resolution_roots(
         None,
@@ -607,24 +592,57 @@ pub fn load_gap_list(
         trust_store: &engine.trust_store,
         project_authority: None,
     };
-    let resolved = ryeos_engine::config_loading::resolve_config_spec(
-        &ConfigSpec {
-            path: GAP_ITEM_PATH.to_owned(),
-            mode: ResolveMode::FirstMatch,
-        },
-        &load_context,
-    )
-    .map_err(|error| anyhow::anyhow!("resolve the gap item: {error}"))?;
-    let layer = resolved
-        .layers
-        .first()
-        .context("the gap item is not installed")?;
-    let value = ryeos_engine::config_loading::load_and_verify_trusted_config_file(
-        &layer.path,
-        &load_context,
-    )
-    .map_err(|error| anyhow::anyhow!("the gap item is untrusted: {error}"))?;
+    let candidates = roots
+        .ordered
+        .iter()
+        .map(|root| {
+            let path = root.ai_root.join("config").join(GAP_ITEM_PATH);
+            let bundle = root
+                .content_root
+                .as_ref()
+                .and_then(|content| content.canonicalize().ok())
+                .and_then(|content| {
+                    engine
+                        .registered_bundle_name_at(&content)
+                        .map(str::to_owned)
+                });
+            (path, bundle)
+        })
+        .collect::<Vec<_>>();
+    let path = select_gap_item(&candidates)?;
+    let value =
+        ryeos_engine::config_loading::load_and_verify_trusted_config_file(&path, &load_context)
+            .map_err(|error| anyhow::anyhow!("the gap item is untrusted: {error}"))?;
     ryeos_node_runtime::node_policy::sections::self_enrolment::ServiceGapList::from_value(&value)
+}
+
+/// The bundle that owns the service-class gap item.
+const GAP_ITEM_BUNDLE: &str = "core";
+
+/// Pick the gap item from the roots that could supply it: each candidate is
+/// the item's path under one root, with the name of the registered bundle that
+/// root is, if it is one. The item is accepted only from the core bundle, and
+/// only when no other root provides the same path, so no other bundle,
+/// project or user root can shadow or stand in for core's list.
+fn select_gap_item(
+    candidates: &[(std::path::PathBuf, Option<String>)],
+) -> anyhow::Result<std::path::PathBuf> {
+    let present: Vec<_> = candidates
+        .iter()
+        .filter(|(path, _)| std::fs::symlink_metadata(path).is_ok())
+        .collect();
+    match present.as_slice() {
+        [] => anyhow::bail!("the gap item is not installed"),
+        [(path, Some(bundle))] if bundle == GAP_ITEM_BUNDLE => Ok(path.clone()),
+        [(path, _)] => anyhow::bail!(
+            "the gap item at {} is not from the {GAP_ITEM_BUNDLE} bundle",
+            path.display()
+        ),
+        several => anyhow::bail!(
+            "{} roots provide the gap item; only the {GAP_ITEM_BUNDLE} bundle may",
+            several.len()
+        ),
+    }
 }
 
 /// Judge the record against the node's facts and the gap list (`None` when it
@@ -1184,6 +1202,88 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(code_of(error), NOT_ELIGIBLE);
+    }
+
+    #[tokio::test]
+    async fn self_enrol_a_former_member_keeps_its_class_ceiling_after_its_admission_is_revoked() {
+        let mut node = node();
+        let laptop = key(115);
+        link(&mut node, &laptop);
+        make_member_owner(&mut node, &["ryeos.fetch.item.*"]);
+        // The member's admission grant is revoked and removed.
+        let member = key(110);
+        ryeos_node_runtime::identity::revoke_authorized_key(
+            &node.state.config.authorized_keys_dir,
+            &fingerprint(&member),
+            "membership ended",
+            node.operator.fingerprint(),
+            &node.state.identity,
+        )
+        .unwrap();
+        assert!(grant_of(&node, &member).is_none());
+        // The durable admission record still names the class.
+        let error = handle(request(&laptop), caller(&laptop), node.state.clone())
+            .await
+            .unwrap_err();
+        assert_eq!(code_of(error), NOT_ELIGIBLE);
+        assert!(grant_of(&node, &laptop).is_none());
+    }
+
+    #[tokio::test]
+    async fn self_enrol_an_unreadable_admission_record_refuses_eligibility() {
+        let mut node = node();
+        let laptop = key(116);
+        link(&mut node, &laptop);
+        let dir =
+            ryeos_node_runtime::admission_token::admission_members_dir(&node.state.config.app_root);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(format!("{}.toml", "a".repeat(64))), "garbage").unwrap();
+        let error = handle(request(&laptop), caller(&laptop), node.state.clone())
+            .await
+            .unwrap_err();
+        assert_eq!(code_of(error), NOT_ELIGIBLE);
+    }
+
+    #[test]
+    fn self_enrol_gap_item_is_accepted_only_from_the_core_bundle_alone() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let item = |name: &str| {
+            let path = tmp.path().join(name).join("service-class-gaps.yaml");
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, "gaps: []\n").unwrap();
+            path
+        };
+        let core = item("core");
+        let other = item("other");
+        let absent = tmp.path().join("absent").join("service-class-gaps.yaml");
+
+        // Core alone governs.
+        let picked = select_gap_item(&[
+            (core.clone(), Some("core".to_owned())),
+            (absent.clone(), Some("other".to_owned())),
+        ])
+        .unwrap();
+        assert_eq!(picked, core);
+
+        // A second bundle carrying its own (empty) list is refused, whichever
+        // root resolves first.
+        for order in [
+            vec![
+                (other.clone(), Some("other".to_owned())),
+                (core.clone(), Some("core".to_owned())),
+            ],
+            vec![
+                (core.clone(), Some("core".to_owned())),
+                (other.clone(), Some("other".to_owned())),
+            ],
+        ] {
+            assert!(select_gap_item(&order).is_err());
+        }
+        // A list from a non-core root alone, or from a root that is no
+        // registered bundle, or no list at all, is refused.
+        assert!(select_gap_item(&[(other.clone(), Some("other".to_owned()))]).is_err());
+        assert!(select_gap_item(&[(core.clone(), None)]).is_err());
+        assert!(select_gap_item(&[(absent, Some("core".to_owned()))]).is_err());
     }
 
     #[tokio::test]
