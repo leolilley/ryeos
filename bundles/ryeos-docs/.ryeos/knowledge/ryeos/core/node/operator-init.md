@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-03T08:29:18Z:fd665490379233454fced38433e3fd941656e6721e681894d579b1375c231ee3:1OtNq19hCzYhPqxT+fs9friMyENKX3vXwBfGVNfr3AsFvYwT6inuy6zS4M6dUZ4Ds8xz+jLJ9nSN+g6ogPKlBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-04T04:46:50Z:10562e73fe2127f8d20f1cfb18235a5a35ef6fdba7eeff8ad05a53bb30811428:wBQFL0i3cOlK28mMFD80lYYWQ861Tn0DHA6HP8aZ08xJAfpomAhDWEFxNurpGpo6PrGcTjZVXZjTLry3CfE7DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [node, init, setup, bundles, trust, publisher, ryeos-node]
@@ -89,6 +89,22 @@ The init report includes the app root, operator/node key fingerprints,
 official publisher fingerprint, vault public-key fingerprint, and
 installed bundle names. It also names the explicitly selected node init profile,
 when present.
+
+## Who the operator is
+
+The node's operator is its configured operator key or an Active Operator-role
+signer in the node's signer registry. A key linked to your operator identity
+(a key link or a pinned principal record) is not the operator: a linked device
+acts on its own grant. To give a key on another of your nodes operator
+authority here, re-pin or re-issue the work under your operator key
+(preferred), or register the key with `ryeos trust pin --role operator <key>`,
+which gives that key full operator authority on this node.
+
+`ryeos node doctor` lists every Active Operator-role signer in its
+`operator_signers` row, and its `retained_operator_owners` row lists the
+retained sessions, requests, allocations and bindings whose pinning key is no
+longer the operator, each with its cure; other retained owners fail closed
+when used.
 
 ## Official publisher trust
 
