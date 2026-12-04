@@ -39,10 +39,14 @@ use super::{
 };
 
 /// Schema tag of the signed link body.
-pub const KEY_LINK_SCHEMA: &str = "ryeos/key-link/v1";
+pub const KEY_LINK_SCHEMA: &str = "ryeos/key-link/v2";
+/// The retired schema whose keys were untagged base64; refused typed.
+pub const RETIRED_KEY_LINK_SCHEMA: &str = "ryeos/key-link/v1";
 /// Domain separator of the signed bytes.
 const SIGNING_DOMAIN: &str = "ryeos-key-link-v1";
-const STORE_SCHEMA_VERSION: u32 = 1;
+const STORE_SCHEMA_VERSION: u32 = 2;
+/// The retired store version, whose links carried untagged keys.
+const RETIRED_STORE_SCHEMA_VERSION: u32 = 1;
 /// Directory of links below `<app_root>/.ryeos/node/trust`.
 pub const KEY_LINKS_DIR: &str = "links";
 /// Directory of tombstones inside it.
@@ -85,8 +89,37 @@ pub enum KeyLinkRefusal {
          link names"
     )]
     BadSignature { side: &'static str },
+    #[error(
+        "key_link_key_untagged: {field} is not a tagged <algorithm>:<base64> key; the link \
+         was written before keys were tagged and must be made again on this release"
+    )]
+    KeyUntagged { field: &'static str },
+    #[error("key_algorithm_not_admitted_for_role: {field}: {refusal}")]
+    KeyNotAdmitted {
+        field: &'static str,
+        refusal: lillux::crypto::key::KeyNotAdmitted,
+    },
+    #[error(
+        "key_link_schema_retired: the link has the retired schema {found}; link the key \
+         again on this release"
+    )]
+    SchemaRetired { found: String },
     #[error("key_link_store: {0}")]
     Store(String),
+}
+
+impl KeyLinkRefusal {
+    /// The stable machine code.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Malformed(_) => "key_link_malformed",
+            Self::BadSignature { .. } => "key_link_bad_signature",
+            Self::KeyUntagged { .. } => "key_link_key_untagged",
+            Self::KeyNotAdmitted { refusal, .. } => refusal.code(),
+            Self::SchemaRetired { .. } => "key_link_schema_retired",
+            Self::Store(_) => "key_link_store",
+        }
+    }
 }
 
 /// The signed body of one link.
@@ -100,11 +133,11 @@ pub struct KeyLinkBody {
     pub principal: String,
     /// `fp:<hex>` of the key being added.
     pub key: String,
-    /// Base64 Ed25519 public key of `key`.
+    /// Tagged `<algorithm>:<base64>` public key of `key`.
     pub key_public: String,
     /// `fp:<hex>` of the principal's own key that vouches for the link.
     pub linked_by: String,
-    /// Base64 Ed25519 public key of `linked_by`.
+    /// Tagged `<algorithm>:<base64>` public key of `linked_by`.
     pub linked_by_public: String,
     /// RFC 3339 UTC.
     pub created_at: String,
@@ -165,6 +198,11 @@ impl KeyLinkBody {
     /// Shape checks that need no key: schema, canonical fields, lifetime.
     pub fn validate_shape(&self) -> Result<(), KeyLinkRefusal> {
         let malformed = |reason: &str| Err(KeyLinkRefusal::Malformed(reason.to_owned()));
+        if self.schema == RETIRED_KEY_LINK_SCHEMA {
+            return Err(KeyLinkRefusal::SchemaRetired {
+                found: self.schema.clone(),
+            });
+        }
         if self.schema != KEY_LINK_SCHEMA {
             return malformed("unknown schema");
         }
@@ -202,9 +240,43 @@ pub struct SignedKeyLink {
     pub key_signature: String,
 }
 
-fn verifying_key(encoded: &str, expected_fp: &str) -> Option<lillux::crypto::PublicKey> {
-    let key = super::keys::untagged_ed25519(encoded).ok()?;
-    (key.fingerprint().to_hex() == expected_fp).then_some(key)
+/// A link's key from its tagged form, admitted for the principal-key role.
+/// An untagged key and an algorithm the role does not admit are refused
+/// typed; nothing is inferred from a key's length.
+pub fn link_key(
+    field: &'static str,
+    text: &str,
+) -> Result<lillux::crypto::PublicKey, KeyLinkRefusal> {
+    use lillux::crypto::RoleKeyRefusal;
+    use lillux::crypto::key::KeyParseError;
+    lillux::crypto::admit_tagged(text, lillux::crypto::role::PRINCIPAL_KEY).map_err(|refusal| {
+        match refusal {
+            RoleKeyRefusal::Malformed(KeyParseError::MissingTag) => {
+                KeyLinkRefusal::KeyUntagged { field }
+            }
+            RoleKeyRefusal::NotAdmitted(refusal) => {
+                KeyLinkRefusal::KeyNotAdmitted { field, refusal }
+            }
+            RoleKeyRefusal::Malformed(error) => {
+                KeyLinkRefusal::Malformed(format!("{field}: {}: {error}", error.code()))
+            }
+        }
+    })
+}
+
+/// The key `text` names, which must hash to `expected_fp`.
+fn side_key(
+    field: &'static str,
+    text: &str,
+    expected_fp: &str,
+    side: &'static str,
+) -> Result<lillux::crypto::PublicKey, KeyLinkRefusal> {
+    let key = link_key(field, text)?;
+    if key.fingerprint().to_hex() == expected_fp {
+        Ok(key)
+    } else {
+        Err(KeyLinkRefusal::BadSignature { side })
+    }
 }
 
 fn check_signature(
@@ -252,13 +324,18 @@ impl SignedKeyLink {
     pub fn verify(&self) -> Result<(), KeyLinkRefusal> {
         self.body.validate_shape()?;
         let bytes = self.body.signing_bytes()?;
-        let key = verifying_key(&self.body.key_public, self.body.key_fingerprint()?)
-            .ok_or(KeyLinkRefusal::BadSignature { side: "key" })?;
-        let by = verifying_key(
+        let key = side_key(
+            "key_public",
+            &self.body.key_public,
+            self.body.key_fingerprint()?,
+            "key",
+        )?;
+        let by = side_key(
+            "linked_by_public",
             &self.body.linked_by_public,
             self.body.linked_by_fingerprint()?,
-        )
-        .ok_or(KeyLinkRefusal::BadSignature { side: "linked_by" })?;
+            "linked_by",
+        )?;
         check_signature(&by, &self.linked_by_signature, &bytes, "linked_by")?;
         check_signature(&key, &self.key_signature, &bytes, "key")
     }
@@ -378,6 +455,9 @@ impl KeyLinkLedger {
             if parent == KEY_LINK_REVOKED_DIR {
                 let tombstone: KeyLinkTombstone = serde_json::from_str(&body)
                     .map_err(|e| refusal(&path, format!("is not a tombstone: {e}")))?;
+                if tombstone.schema_version == RETIRED_STORE_SCHEMA_VERSION {
+                    return Err(TrustError::KeyLinkSchemaRetired { path });
+                }
                 if tombstone.schema_version != STORE_SCHEMA_VERSION || tombstone.link_id != id {
                     return Err(refusal(
                         &path,
@@ -394,6 +474,9 @@ impl KeyLinkLedger {
                 }
                 let stored: StoredKeyLink = serde_json::from_str(&body)
                     .map_err(|e| refusal(&path, format!("is not a key link: {e}")))?;
+                if stored.schema_version == RETIRED_STORE_SCHEMA_VERSION {
+                    return Err(TrustError::KeyLinkSchemaRetired { path });
+                }
                 let computed = stored
                     .link
                     .id()
@@ -567,7 +650,10 @@ pub fn pin_link_for_tests(
 ) -> Result<KeyLinkEntry, KeyLinkRefusal> {
     let now = lillux::time::unix_secs_now();
     let encode = |key: &SigningKey| {
-        base64::engine::general_purpose::STANDARD.encode(key.verifying_key().to_bytes())
+        format!(
+            "ed25519:{}",
+            base64::engine::general_purpose::STANDARD.encode(key.verifying_key().to_bytes())
+        )
     };
     let fingerprint = |key: &SigningKey| {
         format!(
@@ -619,7 +705,10 @@ mod tests {
     }
 
     fn public(key: &SigningKey) -> String {
-        base64::engine::general_purpose::STANDARD.encode(key.verifying_key().to_bytes())
+        format!(
+            "ed25519:{}",
+            base64::engine::general_purpose::STANDARD.encode(key.verifying_key().to_bytes())
+        )
     }
 
     fn body(by: &SigningKey, added: &SigningKey, created: u64, lifetime: u64) -> KeyLinkBody {
@@ -802,5 +891,97 @@ mod tests {
             std::fs::write(dir.join("stray.json"), b"not a link").unwrap();
             assert!(KeyLinkLedger::load(app_root.path(), &node.verifying_key()).is_err());
         }
+    }
+
+    fn untagged(key: &SigningKey) -> String {
+        base64::engine::general_purpose::STANDARD.encode(key.verifying_key().to_bytes())
+    }
+
+    fn p256_tagged() -> String {
+        const GENERATOR: &str = "046b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c2964fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5";
+        let bytes: Vec<u8> = (0..GENERATOR.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&GENERATOR[i..i + 2], 16).unwrap())
+            .collect();
+        format!(
+            "p256:{}",
+            base64::engine::general_purpose::STANDARD.encode(bytes)
+        )
+    }
+
+    fn signed_with(edit: impl FnOnce(&mut KeyLinkBody)) -> SignedKeyLink {
+        let (operator, laptop) = (key(1), key(2));
+        let mut body = body(&operator, &laptop, 1_800_000_000, 86_400);
+        edit(&mut body);
+        SignedKeyLink::sign(body, &operator, &laptop).unwrap()
+    }
+
+    #[test]
+    fn tagging_keeps_each_key_and_its_fingerprint() {
+        for byte in [1u8, 2, 200] {
+            let signing = key(byte);
+            let parsed = link_key("key_public", &public(&signing)).unwrap();
+            assert_eq!(parsed.raw_bytes(), signing.verifying_key().as_bytes());
+            assert_eq!(
+                format!("fp:{}", parsed.fingerprint().to_hex()),
+                fp(&signing)
+            );
+        }
+        signed_with(|_| {}).verify().unwrap();
+    }
+
+    #[test]
+    fn an_untagged_key_is_refused_typed_without_reading_its_length() {
+        let link = signed_with(|body| body.key_public = untagged(&key(2)));
+        assert_eq!(link.verify().unwrap_err().code(), "key_link_key_untagged");
+        let link = signed_with(|body| body.linked_by_public = untagged(&key(1)));
+        assert!(matches!(
+            link.verify(),
+            Err(KeyLinkRefusal::KeyUntagged {
+                field: "linked_by_public"
+            })
+        ));
+    }
+
+    #[test]
+    fn a_p256_key_is_refused_for_both_sides_today() {
+        let link = signed_with(|body| body.key_public = p256_tagged());
+        match link.verify() {
+            Err(KeyLinkRefusal::KeyNotAdmitted { field, refusal }) => {
+                assert_eq!(field, "key_public");
+                assert_eq!(refusal.role, lillux::crypto::role::PRINCIPAL_KEY);
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+        let link = signed_with(|body| body.linked_by_public = p256_tagged());
+        assert_eq!(
+            link.verify().unwrap_err().code(),
+            "key_algorithm_not_admitted_for_role"
+        );
+    }
+
+    #[test]
+    fn a_retired_v1_link_is_refused_typed_in_the_body_and_in_the_store() {
+        let link = signed_with(|body| body.schema = RETIRED_KEY_LINK_SCHEMA.to_owned());
+        assert_eq!(link.verify().unwrap_err().code(), "key_link_schema_retired");
+        assert_eq!(RETIRED_KEY_LINK_SCHEMA, "ryeos/key-link/v1");
+        assert_eq!(KEY_LINK_SCHEMA, "ryeos/key-link/v2");
+
+        let node = key(9);
+        let app_root = tempfile::TempDir::new().unwrap();
+        let mut stored =
+            StoredKeyLink::new(signed_with(|_| {}), "2026-11-26T00:00:00Z".to_owned()).unwrap();
+        stored.schema_version = RETIRED_STORE_SCHEMA_VERSION;
+        let directory =
+            lillux::PinnedDirectory::open_or_create(&key_links_dir(app_root.path())).unwrap();
+        write_node_signed(
+            &directory,
+            &format!("{}.json", stored.id),
+            &serde_json::to_string(&stored).unwrap(),
+            &node,
+        )
+        .unwrap();
+        let refused = KeyLinkLedger::load(app_root.path(), &node.verifying_key()).unwrap_err();
+        assert_eq!(refused.code(), "key_link_schema_retired");
     }
 }

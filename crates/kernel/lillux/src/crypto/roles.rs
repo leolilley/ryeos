@@ -4,10 +4,30 @@
 //!
 //! Roles held by the node, the operator, the trust registry and the vault and
 //! recovery paths, and every item signature, admit Ed25519 only, always.
-//! Person-held member and device keys are the only roles whose set may grow,
-//! when the path admitting them is built; until then they admit Ed25519 only.
+//! Person-held keys (a member principal's keys, member client keys, device
+//! keys) are the only roles whose set may grow, when the path admitting them
+//! is built; until then they admit Ed25519 only. The operator principal's keys
+//! enter through the operator role, which never grows.
 
-use super::key::{KeyAlgorithm, KeyNotAdmitted, PublicKey};
+use std::fmt;
+
+use super::key::{KeyAlgorithm, KeyNotAdmitted, KeyParseError, PublicKey};
+
+/// The role names a boundary passes; each is a row of [`KEY_ROLES`].
+pub mod role {
+    pub const OPERATOR: &str = "operator";
+    pub const NODE: &str = "node";
+    pub const REMOTE_NODE: &str = "remote node";
+    pub const TRUSTED_SIGNER: &str = "trusted signer";
+    pub const SUCCESSOR_SIGNER: &str = "successor signer";
+    pub const ITEM_SIGNER: &str = "item signer";
+    pub const VAULT: &str = "vault";
+    pub const RECOVERY: &str = "recovery";
+    pub const PRINCIPAL_KEY: &str = "principal key";
+    pub const ADMITTED_MEMBER: &str = "admitted member";
+    pub const AUTHORIZED_KEY: &str = "authorized key";
+    pub const DEVICE: &str = "device";
+}
 
 const ED25519: &[KeyAlgorithm] = &[KeyAlgorithm::Ed25519];
 
@@ -23,62 +43,62 @@ pub struct KeyRoleEntry {
 /// Every key role a boundary names.
 pub const KEY_ROLES: &[KeyRoleEntry] = &[
     KeyRoleEntry {
-        role: "operator",
+        role: role::OPERATOR,
         admitted: ED25519,
         person_held: false,
     },
     KeyRoleEntry {
-        role: "node",
+        role: role::NODE,
         admitted: ED25519,
         person_held: false,
     },
     KeyRoleEntry {
-        role: "remote node",
+        role: role::REMOTE_NODE,
         admitted: ED25519,
         person_held: false,
     },
     KeyRoleEntry {
-        role: "trusted signer",
+        role: role::TRUSTED_SIGNER,
         admitted: ED25519,
         person_held: false,
     },
     KeyRoleEntry {
-        role: "successor signer",
+        role: role::SUCCESSOR_SIGNER,
         admitted: ED25519,
         person_held: false,
     },
     KeyRoleEntry {
-        role: "item signer",
+        role: role::ITEM_SIGNER,
         admitted: ED25519,
         person_held: false,
     },
     KeyRoleEntry {
-        role: "vault",
+        role: role::VAULT,
         admitted: ED25519,
         person_held: false,
     },
     KeyRoleEntry {
-        role: "recovery",
+        role: role::RECOVERY,
         admitted: ED25519,
         person_held: false,
     },
     KeyRoleEntry {
-        role: "principal record",
-        admitted: ED25519,
-        person_held: false,
-    },
-    KeyRoleEntry {
-        role: "admitted member",
+        role: role::PRINCIPAL_KEY,
         admitted: ED25519,
         person_held: true,
     },
     KeyRoleEntry {
-        role: "authorized key",
+        role: role::ADMITTED_MEMBER,
         admitted: ED25519,
         person_held: true,
     },
     KeyRoleEntry {
-        role: "device",
+        role: role::AUTHORIZED_KEY,
+        admitted: ED25519,
+        person_held: true,
+    },
+    KeyRoleEntry {
+        role: role::DEVICE,
         admitted: ED25519,
         person_held: true,
     },
@@ -96,6 +116,47 @@ pub fn admitted_algorithms(role: &str) -> &'static [KeyAlgorithm] {
 /// Admit `key` for `role` from the table.
 pub fn require_role<'k>(key: &'k PublicKey, role: &str) -> Result<&'k PublicKey, KeyNotAdmitted> {
     key.require(admitted_algorithms(role), role)
+}
+
+/// Why a key offered for a role was refused: it did not parse, or the role
+/// does not admit its algorithm. Both carry their stable code.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RoleKeyRefusal {
+    Malformed(KeyParseError),
+    NotAdmitted(KeyNotAdmitted),
+}
+
+impl RoleKeyRefusal {
+    /// The stable refusal code.
+    pub const fn code(&self) -> &'static str {
+        match self {
+            RoleKeyRefusal::Malformed(error) => error.code(),
+            RoleKeyRefusal::NotAdmitted(error) => error.code(),
+        }
+    }
+}
+
+impl fmt::Display for RoleKeyRefusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            RoleKeyRefusal::Malformed(error) => write!(f, "{}: {error}", error.code()),
+            RoleKeyRefusal::NotAdmitted(error) => write!(f, "{}: {error}", error.code()),
+        }
+    }
+}
+
+impl std::error::Error for RoleKeyRefusal {}
+
+/// Parse a tagged `<algorithm>:<base64>` key and admit it for `role`.
+pub fn admit_tagged(text: &str, role: &str) -> Result<PublicKey, RoleKeyRefusal> {
+    let key = PublicKey::parse(text).map_err(RoleKeyRefusal::Malformed)?;
+    admit_key(key, role)
+}
+
+/// Admit an already parsed key for `role`.
+pub fn admit_key(key: PublicKey, role: &str) -> Result<PublicKey, RoleKeyRefusal> {
+    require_role(&key, role).map_err(RoleKeyRefusal::NotAdmitted)?;
+    Ok(key)
 }
 
 #[cfg(test)]
@@ -135,12 +196,14 @@ mod tests {
             .map(|e| e.role)
             .collect();
         for role in [
-            "operator",
-            "node",
-            "trusted signer",
-            "item signer",
-            "vault",
-            "recovery",
+            role::OPERATOR,
+            role::NODE,
+            role::REMOTE_NODE,
+            role::TRUSTED_SIGNER,
+            role::SUCCESSOR_SIGNER,
+            role::ITEM_SIGNER,
+            role::VAULT,
+            role::RECOVERY,
         ] {
             assert!(never.contains(&role), "{role} is a never-P-256 role");
         }
@@ -149,7 +212,15 @@ mod tests {
             .filter(|e| e.person_held)
             .map(|e| e.role)
             .collect();
-        assert_eq!(flippable, ["admitted member", "authorized key", "device"]);
+        assert_eq!(
+            flippable,
+            [
+                role::PRINCIPAL_KEY,
+                role::ADMITTED_MEMBER,
+                role::AUTHORIZED_KEY,
+                role::DEVICE
+            ]
+        );
     }
 
     #[test]
@@ -168,9 +239,36 @@ mod tests {
     }
 
     #[test]
+    fn admit_tagged_refuses_typed_and_admits_ed25519_unchanged() {
+        use base64::Engine as _;
+        let tagged = format!(
+            "p256:{}",
+            base64::engine::general_purpose::STANDARD.encode(p256_key().raw_bytes())
+        );
+        for entry in KEY_ROLES {
+            let refused = admit_tagged(&tagged, entry.role).unwrap_err();
+            assert_eq!(refused.code(), "key_algorithm_not_admitted_for_role");
+            assert!(
+                refused
+                    .to_string()
+                    .starts_with("key_algorithm_not_admitted_for_role: ")
+            );
+        }
+        let untagged = base64::engine::general_purpose::STANDARD.encode([9u8; 32]);
+        assert!(matches!(
+            admit_tagged(&untagged, role::PRINCIPAL_KEY),
+            Err(RoleKeyRefusal::Malformed(KeyParseError::MissingTag))
+        ));
+        let ed = super::super::Ed25519SigningKey::from_seed(&[4u8; 32]).public_key();
+        let admitted = admit_tagged(&ed.to_tagged_string(), role::PRINCIPAL_KEY).unwrap();
+        assert_eq!(admitted, ed);
+        assert_eq!(admitted.fingerprint(), ed.fingerprint());
+    }
+
+    #[test]
     fn an_unknown_role_admits_nothing() {
         let ed = super::super::Ed25519SigningKey::from_seed(&[1u8; 32]).public_key();
         assert!(require_role(&ed, "not a role").is_err());
-        assert!(require_role(&ed, "operator").is_ok());
+        assert!(require_role(&ed, role::OPERATOR).is_ok());
     }
 }

@@ -32,7 +32,9 @@ use ryeos_state::principal_id::PrincipalId;
 use serde::{Deserialize, Serialize};
 
 /// Schema tag of the signed event body.
-pub const PRINCIPAL_EVENT_SCHEMA: &str = "ryeos/principal-event/v1";
+pub const PRINCIPAL_EVENT_SCHEMA: &str = "ryeos/principal-event/v2";
+/// The retired schema whose keys were untagged base64; refused typed.
+pub const RETIRED_PRINCIPAL_EVENT_SCHEMA: &str = "ryeos/principal-event/v1";
 /// Domain separator of the event digest.
 const SIGNING_DOMAIN: &str = "ryeos-principal-event-v1";
 /// Most events one record may hold.
@@ -82,6 +84,21 @@ pub enum PrincipalRecordRefusal {
         "principal_record_vouch_subject_not_revoked: event {seq} vouches for a key that is not revoked"
     )]
     VouchSubjectNotRevoked { seq: u64 },
+    #[error(
+        "principal_record_key_untagged: {field} is not a tagged <algorithm>:<base64> key; the \
+         record was written before keys were tagged and must be issued again on this release"
+    )]
+    KeyUntagged { field: &'static str },
+    #[error("key_algorithm_not_admitted_for_role: {field}: {refusal}")]
+    KeyNotAdmitted {
+        field: &'static str,
+        refusal: lillux::crypto::key::KeyNotAdmitted,
+    },
+    #[error(
+        "principal_record_schema_retired: event {seq} has the retired schema {found}; the \
+         record must be issued again on this release"
+    )]
+    SchemaRetired { seq: u64, found: String },
     #[error("principal_record_malformed: {0}")]
     Malformed(String),
     #[error("principal_record_too_large: {0}")]
@@ -103,6 +120,9 @@ impl PrincipalRecordRefusal {
             Self::KeyAlreadyPresent { .. } => "principal_record_key_already_present",
             Self::SubjectNotEligible { .. } => "principal_record_subject_not_eligible",
             Self::VouchSubjectNotRevoked { .. } => "principal_record_vouch_subject_not_revoked",
+            Self::KeyUntagged { .. } => "principal_record_key_untagged",
+            Self::KeyNotAdmitted { refusal, .. } => refusal.code(),
+            Self::SchemaRetired { .. } => "principal_record_schema_retired",
             Self::Malformed(_) => "principal_record_malformed",
             Self::TooLarge(_) => "principal_record_too_large",
         }
@@ -139,8 +159,8 @@ pub struct PrincipalEventBody {
     pub kind: PrincipalEventKind,
     /// `fp:<hex>` of the key the event is about.
     pub subject: String,
-    /// Base64 public key of `subject`; required for `add_key`, forbidden
-    /// otherwise.
+    /// Tagged `<algorithm>:<base64>` public key of `subject`; required for
+    /// `add_key`, forbidden otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subject_public: Option<String>,
     /// Statement digests, sorted and unique. Allowed on `revoke_key`,
@@ -149,7 +169,7 @@ pub struct PrincipalEventBody {
     pub vouched: Vec<String>,
     /// `fp:<hex>` of the principal key that signs the event.
     pub signer: String,
-    /// Base64 public key of `signer`.
+    /// Tagged `<algorithm>:<base64>` public key of `signer`.
     pub signer_public: String,
 }
 
@@ -168,6 +188,12 @@ impl PrincipalEventBody {
 
     fn shape_check(&self) -> Result<(), PrincipalRecordRefusal> {
         let malformed = |reason: &str| Err(PrincipalRecordRefusal::Malformed(reason.to_owned()));
+        if self.schema == RETIRED_PRINCIPAL_EVENT_SCHEMA {
+            return Err(PrincipalRecordRefusal::SchemaRetired {
+                seq: self.seq,
+                found: self.schema.clone(),
+            });
+        }
         if self.schema != PRINCIPAL_EVENT_SCHEMA {
             return malformed("unknown schema");
         }
@@ -268,7 +294,7 @@ impl SignedPrincipalEvent {
 pub struct PrincipalRecord {
     /// `pid:v1:<hex>`; must be the solo principal of the root key.
     pub principal: String,
-    /// Base64 Ed25519 public key of the root.
+    /// Tagged `<algorithm>:<base64>` public key of the root.
     pub root_public: String,
     pub events: Vec<SignedPrincipalEvent>,
 }
@@ -302,9 +328,47 @@ pub enum PrincipalHeadRelation {
     Fork { seq: u64 },
 }
 
-fn verifying_key(encoded: &str, expected_fp: &str) -> Option<lillux::crypto::PublicKey> {
-    let key = super::keys::untagged_ed25519(encoded).ok()?;
-    (format!("fp:{}", key.fingerprint().to_hex()) == expected_fp).then_some(key)
+/// A principal key from its tagged form, admitted for the principal-key role.
+/// An untagged key and an algorithm the role does not admit are refused
+/// typed; nothing is inferred from a key's length.
+pub fn principal_key(
+    field: &'static str,
+    text: &str,
+) -> Result<lillux::crypto::PublicKey, PrincipalRecordRefusal> {
+    use lillux::crypto::RoleKeyRefusal;
+    use lillux::crypto::key::KeyParseError;
+    lillux::crypto::admit_tagged(text, lillux::crypto::role::PRINCIPAL_KEY).map_err(|refusal| {
+        match refusal {
+            RoleKeyRefusal::Malformed(KeyParseError::MissingTag) => {
+                PrincipalRecordRefusal::KeyUntagged { field }
+            }
+            RoleKeyRefusal::NotAdmitted(refusal) => {
+                PrincipalRecordRefusal::KeyNotAdmitted { field, refusal }
+            }
+            RoleKeyRefusal::Malformed(error) => {
+                PrincipalRecordRefusal::Malformed(format!("{field}: {}: {error}", error.code()))
+            }
+        }
+    })
+}
+
+/// The key `text` names, which must hash to `expected_fp`.
+fn event_key(
+    field: &'static str,
+    text: &str,
+    expected_fp: &str,
+    seq: u64,
+    mismatch: &'static str,
+) -> Result<lillux::crypto::PublicKey, PrincipalRecordRefusal> {
+    let key = principal_key(field, text)?;
+    if format!("fp:{}", key.fingerprint().to_hex()) == expected_fp {
+        Ok(key)
+    } else {
+        Err(PrincipalRecordRefusal::BadSignature {
+            seq,
+            reason: mismatch,
+        })
+    }
 }
 
 fn check_signature(key: &lillux::crypto::PublicKey, signature: &str, bytes: &[u8]) -> bool {
@@ -423,13 +487,7 @@ impl PrincipalRecord {
             .principal
             .parse()
             .map_err(|_| R::Malformed("principal is not a `pid:v1:` id".into()))?;
-        let root_key =
-            super::keys::untagged_ed25519(&self.root_public).map_err(|error| match error {
-                super::keys::KeyRead::Base64(_) | super::keys::KeyRead::Length(_) => {
-                    R::Malformed("root_public is not a base64 Ed25519 key".into())
-                }
-                _ => R::Malformed("root_public is not a valid Ed25519 key".into()),
-            })?;
+        let root_key = principal_key("root_public", &self.root_public)?;
         let root_fp = format!("fp:{}", root_key.fingerprint().to_hex());
         let expected = PrincipalId::solo(&root_fp).map_err(|error| {
             R::RootMismatch(format!("root key has no solo principal: {error:#}"))
@@ -509,15 +567,25 @@ impl PrincipalRecord {
             let digest = body.digest()?;
             let bytes = digest.as_bytes();
             let bad = |reason: &'static str| R::BadSignature { seq, reason };
-            let signer_key = verifying_key(&body.signer_public, &body.signer)
-                .ok_or_else(|| bad("signer_public does not hash to the signer"))?;
+            let signer_key = event_key(
+                "signer_public",
+                &body.signer_public,
+                &body.signer,
+                seq,
+                "signer_public does not hash to the signer",
+            )?;
             if !check_signature(&signer_key, &event.signature, bytes) {
                 return Err(bad("the signer signature does not verify"));
             }
             match (body.kind, &body.subject_public, &event.subject_signature) {
                 (PrincipalEventKind::AddKey, Some(public), Some(signature)) => {
-                    let subject_key = verifying_key(public, &body.subject)
-                        .ok_or_else(|| bad("subject_public does not hash to the subject"))?;
+                    let subject_key = event_key(
+                        "subject_public",
+                        public,
+                        &body.subject,
+                        seq,
+                        "subject_public does not hash to the subject",
+                    )?;
                     if !check_signature(&subject_key, signature, bytes) {
                         return Err(bad("the subject signature does not verify"));
                     }
@@ -630,7 +698,10 @@ pub fn principal_record_vouching_for_tests(
         )
     };
     let public = |key: &SigningKey| {
-        base64::engine::general_purpose::STANDARD.encode(key.verifying_key().to_bytes())
+        format!(
+            "ed25519:{}",
+            base64::engine::general_purpose::STANDARD.encode(key.verifying_key().to_bytes())
+        )
     };
     let principal = PrincipalId::solo(&fingerprint(root))
         .expect("a root fingerprint has a solo principal")
@@ -686,7 +757,10 @@ mod tests {
     }
 
     fn public(key: &SigningKey) -> String {
-        base64::engine::general_purpose::STANDARD.encode(key.verifying_key().to_bytes())
+        format!(
+            "ed25519:{}",
+            base64::engine::general_purpose::STANDARD.encode(key.verifying_key().to_bytes())
+        )
     }
 
     /// The statement digest numbered `n`.
@@ -806,14 +880,14 @@ mod tests {
             previous: "22".repeat(32),
             kind: PrincipalEventKind::AddKey,
             subject: format!("fp:{}", "33".repeat(32)),
-            subject_public: Some("c3ViamVjdA==".to_owned()),
+            subject_public: Some("ed25519:c3ViamVjdA==".to_owned()),
             vouched: Vec::new(),
             signer: format!("fp:{}", "44".repeat(32)),
-            signer_public: "c2lnbmVy".to_owned(),
+            signer_public: "ed25519:c2lnbmVy".to_owned(),
         };
         assert_eq!(
             body.digest().unwrap(),
-            "0b72fcb2331c19f0c0a29ad6ff7a8034bb242196055cd588e8a9c2387cc30394"
+            "81f6ff241eaadd4b49ac51b158ea7da67d741de82105b0c333a70c38ce36435b"
         );
     }
 
@@ -1411,5 +1485,103 @@ mod tests {
             compare_principal_heads(&empty, &old),
             PrincipalHeadRelation::Extends
         );
+    }
+
+    /// The P-256 base point, uncompressed and tagged: a valid P-256 key.
+    fn p256_tagged() -> String {
+        const GENERATOR: &str = "046b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c2964fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5";
+        let bytes: Vec<u8> = (0..GENERATOR.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&GENERATOR[i..i + 2], 16).unwrap())
+            .collect();
+        format!(
+            "p256:{}",
+            base64::engine::general_purpose::STANDARD.encode(bytes)
+        )
+    }
+
+    fn untagged(key: &SigningKey) -> String {
+        base64::engine::general_purpose::STANDARD.encode(key.verifying_key().to_bytes())
+    }
+
+    #[test]
+    fn tagging_keeps_every_fingerprint_and_the_principal_id() {
+        for byte in [1u8, 2, 7, 200] {
+            let signing = key(byte);
+            let parsed = principal_key("root_public", &public(&signing)).unwrap();
+            assert_eq!(
+                parsed.fingerprint().to_hex(),
+                lillux::signature::compute_fingerprint(&signing.verifying_key())
+            );
+            assert_eq!(parsed.raw_bytes(), signing.verifying_key().as_bytes());
+            let before = PrincipalId::solo(&fp(&signing)).unwrap();
+            let after =
+                PrincipalId::solo(&format!("fp:{}", parsed.fingerprint().to_hex())).unwrap();
+            assert_eq!(before, after);
+        }
+        let mut fx = Fx::new();
+        fx.add(&fx.root.clone(), &key(2));
+        assert_eq!(
+            fx.verified().principal().as_text(),
+            PrincipalId::solo(&fp(&key(1))).unwrap().as_text()
+        );
+    }
+
+    #[test]
+    fn an_untagged_key_is_refused_typed_without_reading_its_length() {
+        let a = key(2);
+        let mut fx = Fx::new();
+        fx.add(&fx.root.clone(), &a);
+        let mut record = fx.record();
+        record.root_public = untagged(&fx.root);
+        assert_eq!(code(&record), "principal_record_key_untagged");
+        assert!(matches!(
+            record.verify(),
+            Err(PrincipalRecordRefusal::KeyUntagged {
+                field: "root_public"
+            })
+        ));
+        let mut fx = Fx::new();
+        let mut body = fx.body(PrincipalEventKind::AddKey, &fx.root.clone(), &a, Vec::new());
+        body.signer_public = untagged(&fx.root);
+        fx.push_body(body, &fx.root.clone(), &a);
+        assert_eq!(code(&fx.record()), "principal_record_key_untagged");
+        let mut fx = Fx::new();
+        let mut body = fx.body(PrincipalEventKind::AddKey, &fx.root.clone(), &a, Vec::new());
+        body.subject_public = Some(untagged(&a));
+        fx.push_body(body, &fx.root.clone(), &a);
+        assert_eq!(code(&fx.record()), "principal_record_key_untagged");
+    }
+
+    #[test]
+    fn a_p256_key_is_refused_at_inception_and_add_key_today() {
+        let a = key(2);
+        let mut record = Fx::new().record();
+        record.root_public = p256_tagged();
+        match record.verify() {
+            Err(PrincipalRecordRefusal::KeyNotAdmitted { field, refusal }) => {
+                assert_eq!(field, "root_public");
+                assert_eq!(refusal.role, lillux::crypto::role::PRINCIPAL_KEY);
+                assert_eq!(refusal.code(), "key_algorithm_not_admitted_for_role");
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+        let mut fx = Fx::new();
+        let mut body = fx.body(PrincipalEventKind::AddKey, &fx.root.clone(), &a, Vec::new());
+        body.subject_public = Some(p256_tagged());
+        fx.push_body(body, &fx.root.clone(), &a);
+        assert_eq!(code(&fx.record()), "key_algorithm_not_admitted_for_role");
+    }
+
+    #[test]
+    fn a_retired_v1_event_is_refused_typed() {
+        let a = key(2);
+        let mut fx = Fx::new();
+        let mut body = fx.body(PrincipalEventKind::AddKey, &fx.root.clone(), &a, Vec::new());
+        body.schema = RETIRED_PRINCIPAL_EVENT_SCHEMA.to_owned();
+        fx.push_body(body, &fx.root.clone(), &a);
+        assert_eq!(code(&fx.record()), "principal_record_schema_retired");
+        assert_eq!(RETIRED_PRINCIPAL_EVENT_SCHEMA, "ryeos/principal-event/v1");
+        assert_eq!(PRINCIPAL_EVENT_SCHEMA, "ryeos/principal-event/v2");
     }
 }

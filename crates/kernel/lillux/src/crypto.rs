@@ -8,7 +8,9 @@ pub mod roles;
 mod signing;
 
 pub use key::{Fingerprint, KeyAlgorithm, KeySignature, PublicKey, TaggedSignature};
-pub use roles::{KEY_ROLES, admitted_algorithms, require_role};
+pub use roles::{
+    KEY_ROLES, RoleKeyRefusal, admit_key, admit_tagged, admitted_algorithms, require_role, role,
+};
 pub use signing::Ed25519SigningKey;
 
 /// Fallible entropy acquisition for protocol-library integrations.

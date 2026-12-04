@@ -18,7 +18,6 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail, ensure};
-use base64::Engine as _;
 use clap::Parser;
 use serde_json::json;
 
@@ -38,11 +37,11 @@ struct BodyArgs {
     principal: Option<String>,
 
     /// The principal's own key whose signature vouches for the link: a key
-    /// file, or `fp:<hex>:<base64 public key>` when the file is elsewhere.
+    /// file, or `fp:<hex>:<algorithm>:<base64>` when the file is elsewhere.
     #[arg(long)]
     linked_by: String,
 
-    /// The key being added: a key file, or `fp:<hex>:<base64 public key>`.
+    /// The key being added: a key file, or `fp:<hex>:<algorithm>:<base64>`.
     #[arg(long)]
     key: String,
 
@@ -115,32 +114,30 @@ struct UnlinkArgs {
     json: bool,
 }
 
-/// A key named on the command line: its fingerprint and base64 public key.
+/// A key named on the command line: its fingerprint and tagged public key,
+/// admitted for the principal-key role. A refusal is the typed
+/// [`lillux::crypto::RoleKeyRefusal`] itself.
 fn public_half(spec: &str) -> Result<(String, String)> {
     if let Some(rest) = spec.strip_prefix("fp:") {
         let (hex, public) = rest
             .split_once(':')
-            .context("expected `fp:<hex>:<base64 public key>` or a key file")?;
-        let bytes = base64::engine::general_purpose::STANDARD
-            .decode(public)
-            .context("the public key is not base64")?;
-        let array: [u8; 32] = bytes
-            .try_into()
-            .map_err(|_| anyhow::anyhow!("the public key is not 32 bytes"))?;
-        let verifying = lillux::crypto::VerifyingKey::from_bytes(&array)?;
-        let fingerprint = lillux::signature::compute_fingerprint(&verifying);
+            .context("expected `fp:<hex>:<algorithm>:<base64>` or a key file")?;
+        let key = lillux::crypto::admit_tagged(public, lillux::crypto::role::PRINCIPAL_KEY)?;
         ensure!(
-            fingerprint == hex,
+            key.fingerprint().to_hex() == hex,
             "the public key does not hash to the fingerprint {hex}"
         );
-        return Ok((format!("fp:{hex}"), public.to_owned()));
+        return Ok((format!("fp:{hex}"), key.to_tagged_string()));
     }
     let key = lillux::crypto::load_signing_key(std::path::Path::new(spec))
         .with_context(|| format!("read the key file {spec}"))?;
-    let verifying = key.verifying_key();
+    let public = lillux::crypto::admit_key(
+        lillux::crypto::PublicKey::from_ed25519(key.verifying_key())?,
+        lillux::crypto::role::PRINCIPAL_KEY,
+    )?;
     Ok((
-        format!("fp:{}", lillux::signature::compute_fingerprint(&verifying)),
-        base64::engine::general_purpose::STANDARD.encode(verifying.to_bytes()),
+        format!("fp:{}", public.fingerprint().to_hex()),
+        public.to_tagged_string(),
     ))
 }
 
@@ -323,13 +320,46 @@ mod tests {
 
     #[test]
     fn a_public_half_must_hash_to_its_fingerprint() {
+        use base64::Engine as _;
         let key = lillux::crypto::SigningKey::from_bytes(&[3; 32]);
         let verifying = key.verifying_key();
         let hex = lillux::signature::compute_fingerprint(&verifying);
-        let public = base64::engine::general_purpose::STANDARD.encode(verifying.to_bytes());
+        let public = format!(
+            "ed25519:{}",
+            base64::engine::general_purpose::STANDARD.encode(verifying.to_bytes())
+        );
         let (fingerprint, encoded) = public_half(&format!("fp:{hex}:{public}")).unwrap();
         assert_eq!(fingerprint, format!("fp:{hex}"));
         assert_eq!(encoded, public);
         assert!(public_half(&format!("fp:{}:{public}", "0".repeat(64))).is_err());
+    }
+
+    #[test]
+    fn an_untagged_or_p256_public_half_is_refused_typed() {
+        use base64::Engine as _;
+        let key = lillux::crypto::SigningKey::from_bytes(&[3; 32]);
+        let verifying = key.verifying_key();
+        let hex = lillux::signature::compute_fingerprint(&verifying);
+        let untagged = base64::engine::general_purpose::STANDARD.encode(verifying.to_bytes());
+        let refused = public_half(&format!("fp:{hex}:{untagged}")).unwrap_err();
+        let typed = refused
+            .downcast_ref::<lillux::crypto::RoleKeyRefusal>()
+            .expect("the typed refusal");
+        assert_eq!(typed.code(), "key_malformed");
+
+        const GENERATOR: &str = "046b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c2964fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5";
+        let bytes: Vec<u8> = (0..GENERATOR.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&GENERATOR[i..i + 2], 16).unwrap())
+            .collect();
+        let p256 = format!(
+            "p256:{}",
+            base64::engine::general_purpose::STANDARD.encode(bytes)
+        );
+        let refused = public_half(&format!("fp:{hex}:{p256}")).unwrap_err();
+        let typed = refused
+            .downcast_ref::<lillux::crypto::RoleKeyRefusal>()
+            .expect("the typed refusal");
+        assert_eq!(typed.code(), "key_algorithm_not_admitted_for_role");
     }
 }
