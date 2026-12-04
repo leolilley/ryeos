@@ -5,7 +5,6 @@ use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Result, bail};
-use base64::Engine;
 use lillux::crypto::VerifyingKey;
 
 use ryeos_app::state::AppState;

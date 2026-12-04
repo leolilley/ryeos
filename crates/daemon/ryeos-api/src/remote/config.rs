@@ -12,6 +12,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
+#[cfg(test)]
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 
