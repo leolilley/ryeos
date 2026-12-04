@@ -413,6 +413,30 @@ fn an_untrusted_publisher_is_refused_with_the_pin_command() {
     assert!(check_publisher_pinned(&publisher, &manifest).is_ok());
 }
 
+#[test]
+fn a_retired_publisher_is_refused_before_any_blob_moves() {
+    let publisher = SigningKey::from_bytes(&[11; 32]).verifying_key();
+    let mut record = ryeos_engine::trust::SignerRecord::new(
+        &publisher,
+        "retired-publisher",
+        ryeos_engine::trust::SignerRole::Publisher,
+        ryeos_engine::trust::SignerScope::publisher_default(),
+        ryeos_engine::trust::SignerStatus::Retired,
+    );
+    record.event = "e".repeat(64);
+    let trust = TrustStore::from_registry(node_key().verifying_key(), vec![record]).unwrap();
+    let mut manifest = manifest_for("demo", BODY);
+    let publisher_fp = compute_fingerprint(&publisher);
+    manifest.publisher_fingerprint = format!("fp:{publisher_fp}");
+    let refusal = check_publisher_pinned(&trust, &manifest).unwrap_err();
+    assert_eq!(refusal.code(), "trust_signer_retired");
+    assert!(
+        refusal.to_string().starts_with("trust_signer_retired:"),
+        "{refusal}"
+    );
+    assert!(refusal.to_string().contains(&publisher_fp), "{refusal}");
+}
+
 // ── Signer standing ─────────────────────────────────────────────────
 
 fn publisher_key() -> SigningKey {
