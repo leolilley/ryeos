@@ -654,7 +654,6 @@ mod tests {
     use ring::signature::{
         ECDSA_P256_SHA256_ASN1_SIGNING, ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair as _,
     };
-    use sha2::Digest as _;
 
     const MESSAGE: &[u8] = b"one key path";
 
