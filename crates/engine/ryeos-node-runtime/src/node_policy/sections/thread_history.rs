@@ -17,6 +17,10 @@ impl TypedNodePolicy for ryeos_engine::history_policy::ResolvedNodeThreadHistory
 pub struct ThreadHistoryPolicySection;
 
 impl NodePolicySection for ThreadHistoryPolicySection {
+    fn accepted_schemas(&self) -> &'static [u32] {
+        &[1]
+    }
+
     fn name(&self) -> &'static str {
         SECTION_NAME
     }

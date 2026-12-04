@@ -447,6 +447,10 @@ covers = ["ryeos-api", "ryeos-effect-contract", "ryeos-node", "ryeos-node-runtim
 paths = ["crates/daemon/ryeos-app/src/remote_consumer_launch.rs"]
 authority = true
 
+[tests.not_executed_spawn_e2e]
+covers = ["lillux", "ryeos-executor", "ryeos-isolation-protocol", "ryeos-lillux-isolation-adapter"]
+paths = ["crates/engine/ryeos-engine/src/dispatch.rs", "crates/engine/ryeos-executor/src/execution/runner.rs"]
+
 [tests.objects_read_scope_e2e]
 covers = ["ryeos-api", "ryeos-knowledge-runtime", "ryeos-project-capture"]
 paths = ["crates/state/ryeos-state/src/object_closure/**", "crates/state/ryeos-state/src/objects/**"]

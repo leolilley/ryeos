@@ -57,6 +57,10 @@ struct CommandRegistrationPolicyDocument {
 pub struct CommandRegistrationPolicySection;
 
 impl NodePolicySection for CommandRegistrationPolicySection {
+    fn accepted_schemas(&self) -> &'static [u32] {
+        &[1]
+    }
+
     fn name(&self) -> &'static str {
         SECTION_NAME
     }
