@@ -356,6 +356,10 @@ impl TypedNodePolicy for NodeObjectClosurePolicy {
 pub struct NodeObjectClosurePolicySection;
 
 impl NodePolicySection for NodeObjectClosurePolicySection {
+    fn accepted_schemas(&self) -> &'static [u32] {
+        &[1]
+    }
+
     fn name(&self) -> &'static str {
         SECTION_NAME
     }

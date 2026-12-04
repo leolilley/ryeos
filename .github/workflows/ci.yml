@@ -260,6 +260,15 @@ jobs:
           ./.ryeos/tools/ryeos/development/runner-host/lib/test-apt-update.sh
           ./.ryeos/tools/ryeos/development/runner-host/lib/test-apt-install.sh
 
+      # The roadmap-node helpers' offline cases: they need only openssl, git,
+      # python3 and a temporary directory, and install no node.
+      - name: Check the roadmap-node helpers
+        run: |
+          for t in table keys members admit; do
+            bash ".ryeos/tools/ryeos/development/dev-host/lib/test-rm-node-$t.sh"
+          done
+          bash .ryeos/tools/ryeos/development/dev-host/lib/test-release-memory-check.sh
+
       # The container half of the same retry rule: every apt-get update in a
       # repository-root Dockerfile* is in the one retry form (the self-test
       # shows the check refuses a bare site). The sites run in their pinned
@@ -287,6 +296,12 @@ jobs:
         run: |
           python3 -I -B ./.ryeos/tools/ryeos/development/repository-validation/lib/test-browser-smoke-record-check.py
           python3 -I -B ./.ryeos/tools/ryeos/development/repository-validation/lib/browser-smoke-record-check.py check
+
+      - name: A release refuses cuts with no release-notes entry (planted repositories)
+        run: python3 -I -B ./.ryeos/tools/ryeos/development/repository-validation/lib/test-release-cuts.py
+
+      - name: The signed-merge helper re-signs only dev-signed signature-only conflicts
+        run: python3 -I -B ./.ryeos/tools/ryeos/development/repository-validation/lib/test-signed-merge.py
 
       - name: Check signed files match their signed content hash
         # Mirrors lillux::signature::content_hash_after_signature

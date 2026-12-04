@@ -2136,6 +2136,32 @@ fn settle_direct_launch_failure(
     })
 }
 
+/// A settled release whose target Lillux never executed is a spawn failure:
+/// the thread ends `engine_error` with step `spawn` (code and step only, as
+/// for a spawn that returned an error), and `reason` goes only to the
+/// operator's diagnostics record, redacted, before the thread is finalized.
+fn settle_not_executed_release(
+    state: &AppState,
+    thread_id: &str,
+    launch_owner: &str,
+    reason: &str,
+    failure: LaunchFailure,
+) -> ExecutionCleanupFailure {
+    record_failure_reason(state, thread_id, "spawn", redacted_reason(reason));
+    let LaunchFailure { error, stage, .. } = failure;
+    ExecutionCleanupFailure {
+        operation: stage.label(),
+        operation_error: error,
+        cleanup: fail_settled_unattached_thread_with_error(
+            state,
+            thread_id,
+            "engine_error",
+            engine_error_terminal("spawn"),
+            launch_owner,
+        ),
+    }
+}
+
 /// Outcome code for a class C launch failure. Attachment and release
 /// transitions carry their own codes; `step_code` names the caller's step.
 fn direct_outcome_code<'a>(
@@ -2272,6 +2298,12 @@ fn finalize_completion(
     result_generation: Option<&ryeos_state::objects::WorkspaceGenerationPair>,
     launch_owner: &str,
 ) -> std::result::Result<ThreadDetail, ExecutionCleanupFailure> {
+    // A target the adapter never executed is engine_error/spawn; its reason
+    // is recorded operator-side before the thread is finalized, as for a
+    // spawn that returned an error.
+    if let Some(reason) = completion.launch_failure_diagnostic.as_deref() {
+        record_failure_reason(state, thread_id, "spawn", redacted_reason(reason));
+    }
     let finalized = state.threads.finalize_from_completion_owned(
         thread_id,
         launch_owner,
@@ -4680,6 +4712,7 @@ mod process_input_selection_tests {
             final_cost: None,
             continuation_request: None,
             metadata: None,
+            launch_failure_diagnostic: None,
         };
         let completion_facts = || {
             state
@@ -7107,6 +7140,32 @@ pub async fn run_and_wait(
     {
         Ok(released) => released,
         Err(failure) => {
+            if let Some(reason) = failure.target_not_executed_reason().map(str::to_owned) {
+                // The thread is terminal with code and step only; the caller
+                // gets that thread, never the launch error's text.
+                let failure = settle_not_executed_release(
+                    &state,
+                    &created.thread_id,
+                    &wait_launch_owner,
+                    &reason,
+                    failure,
+                );
+                if !failure.cleanup_disarms_guard() {
+                    return Err(wait_launch_failure(
+                        &mut guard,
+                        DirectLaunchFailure::Settled(failure),
+                    ));
+                }
+                guard.mark_finalized();
+                guard.cleanup();
+                let thread = state
+                    .threads
+                    .get_thread(&created.thread_id)?
+                    .context("the thread whose target was not executed disappeared")?;
+                let result =
+                    build_wait_result(&state, thread, None, None, dispatch_effect_identity)?;
+                return Ok(WaitOutcome::Executed(result));
+            }
             let code = direct_outcome_code(
                 failure.stage,
                 "attach_failed",
@@ -8684,6 +8743,22 @@ async fn dispatch_detached_bg_task(
                 error = %failure,
                 "detached execution was not released after attachment"
             );
+            if let Some(reason) = failure.target_not_executed_reason().map(str::to_owned) {
+                let failure = settle_not_executed_release(
+                    &bg_state,
+                    &bg_thread_id,
+                    &launch_owner,
+                    &reason,
+                    failure,
+                );
+                report_detached_launch_failure(
+                    &bg_state,
+                    &bg_thread_id,
+                    DirectLaunchFailure::Settled(failure),
+                    bg_temp_dir.take(),
+                );
+                return;
+            }
             let code = direct_outcome_code(
                 failure.stage,
                 attach_outcome_code,
@@ -9373,7 +9448,13 @@ fn engine_error_reason(error: &(dyn std::error::Error + 'static)) -> String {
         }
         current = link.source();
     }
-    let reason = redact_url_userinfo(&parts.join(": "));
+    redacted_reason(&parts.join(": "))
+}
+
+/// Redact environment values, authorization credentials, URL userinfo and
+/// secret-looking query values from a reason, then bound it.
+fn redacted_reason(text: &str) -> String {
+    let reason = redact_url_userinfo(text);
     let reason = redact_authorization_credentials(&reason);
     let reason = redact_environment_assignments(&reason);
     let reason = redact_secret_query_values(&reason);
@@ -9402,7 +9483,12 @@ fn record_engine_error_diagnostics(
     step: &str,
     error: &(dyn std::error::Error + 'static),
 ) {
-    let reason = engine_error_reason(error);
+    record_failure_reason(state, thread_id, step, engine_error_reason(error));
+}
+
+/// Store an already-redacted operator-side reason for `step`. A failed write
+/// is logged and never fails the failure path it describes.
+fn record_failure_reason(state: &AppState, thread_id: &str, step: &str, reason: String) {
     // The stored document is bounded again at its own constructor, so the
     // trailing marker of an over-long reason is cut with it.
     let diagnostics = ryeos_app::runtime_db::ThreadFailureDiagnostics::new(step, &reason);
@@ -11637,6 +11723,7 @@ mod tests {
 
     fn timed_out_completion() -> ExecutionCompletion {
         ExecutionCompletion {
+            launch_failure_diagnostic: None,
             status: ryeos_engine::contracts::ThreadTerminalStatus::Killed,
             outcome_code: Some("timeout".to_owned()),
             result: None,
