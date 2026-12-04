@@ -139,12 +139,10 @@ pub fn link_remote_operator(
         ryeos_engine::trust::SignerStatus::Active,
     );
     signer.event = "e".repeat(64);
-    let node_key = *state.identity.verifying_key();
     let engine = std::sync::Arc::make_mut(&mut state.engine);
-    let mut records: Vec<_> = engine.trust_store.records().cloned().collect();
-    records.push(signer);
-    engine.trust_store = ryeos_engine::trust::TrustStore::from_registry(node_key, records)
-        .unwrap()
+    engine.trust_store = engine
+        .trust_store
+        .with_registry_record_for_tests(signer)
         .with_succession_chain(&[]);
     let owner = engine
         .trust_store
