@@ -176,6 +176,32 @@ pub fn read_issued_descriptor(app_root: &std::path::Path) -> std::io::Result<Opt
     }
 }
 
+const VAULT_FINGERPRINT_TAG: &str = "sha256:";
+
+/// A vault fingerprint in the tagged form a descriptor carries
+/// (`sha256:<hex>`, decision 101). A value already tagged is kept.
+pub fn tagged_vault_fingerprint(fingerprint: &str) -> String {
+    if fingerprint.starts_with(VAULT_FINGERPRINT_TAG) {
+        fingerprint.to_owned()
+    } else {
+        format!("{VAULT_FINGERPRINT_TAG}{fingerprint}")
+    }
+}
+
+/// Whether two vault fingerprints name the same key, whether each is written
+/// bare (the live `/public-key` answer today) or tagged (a v3 descriptor).
+/// The one comparison every site that checks a pinned vault against a live or
+/// described one goes through.
+pub fn vault_fingerprints_match(a: &str, b: &str) -> bool {
+    let bare = |fingerprint: &str| -> String {
+        fingerprint
+            .strip_prefix(VAULT_FINGERPRINT_TAG)
+            .unwrap_or(fingerprint)
+            .to_owned()
+    };
+    bare(a) == bare(b)
+}
+
 /// The content-hash identity of a signed descriptor document: the tagged
 /// SHA-256 of its exact text.
 pub fn descriptor_id(signed_text: &str) -> String {
@@ -380,7 +406,7 @@ pub fn build_signed_descriptor(
         name: name.to_string(),
         url,
         site_id: identity.site_id(),
-        vault_fingerprint: vault_fingerprint.to_string(),
+        vault_fingerprint: tagged_vault_fingerprint(vault_fingerprint),
         ingest_ignore: Some(ryeos_app::ignore::IgnoreConfig {
             patterns: hosted_policy.ingest_ignore_patterns.clone(),
         }),
@@ -623,6 +649,27 @@ mod tests {
         let err = RemoteDescriptor::parse_signed_pinned(&forged, &fp).unwrap_err();
         assert_eq!(err.code(), "remote_descriptor_malformed");
         assert!(err.to_string().contains("is not the site of node"), "{err}");
+    }
+
+    #[test]
+    fn the_vault_fingerprint_is_tagged_and_compared_tagged_or_bare() {
+        assert_eq!(tagged_vault_fingerprint("abc"), "sha256:abc");
+        assert_eq!(tagged_vault_fingerprint("sha256:abc"), "sha256:abc");
+        assert!(vault_fingerprints_match("abc", "sha256:abc"));
+        assert!(vault_fingerprints_match("sha256:abc", "sha256:abc"));
+        assert!(!vault_fingerprints_match("abc", "sha256:abd"));
+        let (_dir, identity) = identity();
+        let (descriptor, _) = build_signed_descriptor(
+            request("https://node.example.com"),
+            &identity,
+            &"a".repeat(64),
+            &policy(true, true),
+        )
+        .unwrap();
+        assert_eq!(
+            descriptor.vault_fingerprint,
+            format!("sha256:{}", "a".repeat(64))
+        );
     }
 
     #[test]

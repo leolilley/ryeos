@@ -233,7 +233,10 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
                 ),
             ));
         }
-        if pubkey.vault_fingerprint != descriptor.vault_fingerprint {
+        if !crate::remote::descriptor::vault_fingerprints_match(
+            &pubkey.vault_fingerprint,
+            &descriptor.vault_fingerprint,
+        ) {
             return Err(refuse(
                 "remote_descriptor_vault_fingerprint_mismatch",
                 409,
