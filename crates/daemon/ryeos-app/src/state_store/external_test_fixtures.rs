@@ -133,7 +133,7 @@ pub(crate) fn external_fixture_launch_metadata(
     .expect("runtime signature header");
     let protocol_key = lillux::crypto::SigningKey::from_bytes(&[22; 32]);
     let protocol_document =
-        lillux::signature::sign_content(FIXTURE_PROTOCOL_BODY, &protocol_key, "#", None);
+        lillux::signature::sign_content("protocol fixture\n", &protocol_key, "#", None);
     let protocol_header = lillux::signature::parse_signature_line(
         protocol_document
             .lines()
@@ -182,11 +182,6 @@ pub(crate) fn external_fixture_launch_metadata(
         .expect("valid external fixture launch metadata");
     metadata
 }
-
-#[cfg(any(test, feature = "test-support"))]
-/// A valid opaque protocol descriptor: settle decodes the admitted protocol to
-/// record the depth it declared.
-const FIXTURE_PROTOCOL_BODY: &str = "kind: protocol\nname: fixture\ncategory: test\nabi_version: v1\nstdin:\n  shape: opaque\nstdout:\n  shape: opaque_bytes\n  mode: terminal\ncapabilities:\n  allows_pushed_head: false\n  allows_target_site: false\n  allows_detached: true\nlifecycle:\n  mode: detached_ok\ncallback_channel: none\nrecording_depth: opaque\n";
 
 /// The allocation reservation and retained binding every dedicated-session
 /// test fixture installs for `placement_thread_id`.
