@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-03T08:29:18Z:2e7cfe3f55fd55966e994781ee1847fd5be8a20035ac50dc7f28ac7b396c5c2b:fw+jf3MVF5X3IBCijdefhRjnJeWt+pY4KRISPsbucguhLzehlQ1xxOwVy+LtmltdHAjbYZUBX0bxnVzDVV4zBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-04T08:34:09Z:b5cf6834ae8e54d485d2f9cfc866f0e5ae71991f9054f5fdd419b7036eeb4ada:NmkdehQnelYhZTX55FjqOUmJt9kT0y4s9YBxfboELkBzpD1fdiyk7GI0nNBJYIDG1/yrQLy0Yz/PQXb+PkF2Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [fundamentals, install, setup, init, bundles, getting-started]
@@ -19,7 +19,8 @@ description: >
 yay -S ryeos
 ryeos init --node-profile standard --host-class local
 # Once: a standard node on a bare machine runs under a host service
-ryeos node host setup --confirm --node-memory-bytes <size> --node-processes <count>
+ryeos node host setup --confirm --node-memory-bytes <size> --node-processes <count> \
+  --controller-reserve-bytes <size> --controller-oom-score-adj -500
 ryeos start
 ryeos node status
 ```

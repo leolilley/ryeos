@@ -14,6 +14,26 @@ pub use roles::{
 };
 pub use signing::Ed25519SigningKey;
 
+/// Verify a library Ed25519 signature with a library key through the one
+/// strict path, [`PublicKey::verify`]: a small-order key, a small-order or
+/// non-canonical R and a non-canonical s are refused, and a signature only
+/// the non-strict rules accept is refused `ed25519_signature_not_strict`.
+pub fn verify_ed25519(
+    verifying_key: &VerifyingKey,
+    message: &[u8],
+    signature: &Signature,
+) -> Result<(), key::VerifyError> {
+    let public = PublicKey::from_ed25519(*verifying_key).map_err(|_| key::VerifyError::Invalid)?;
+    let signature = KeySignature::from_bytes(&signature.to_bytes()).map_err(|_| {
+        key::VerifyError::Malformed {
+            algorithm: KeyAlgorithm::Ed25519,
+            expected: 64,
+            found: 64,
+        }
+    })?;
+    public.verify(message, &signature)
+}
+
 /// Fallible entropy acquisition for protocol-library integrations.
 pub fn fill_random_bytes(bytes: &mut [u8]) -> anyhow::Result<()> {
     rand::rngs::OsRng
@@ -24,7 +44,7 @@ pub fn fill_random_bytes(bytes: &mut [u8]) -> anyhow::Result<()> {
 pub use ed25519_dalek::pkcs8::{
     DecodePrivateKey, DecodePublicKey, EncodePrivateKey, EncodePublicKey,
 };
-pub use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
+pub use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 
 /// Generate an Ed25519 signing key from the platform CSPRNG. Entropy source
 /// selection stays inside Lillux rather than leaking OS mechanics to callers.
@@ -117,6 +137,49 @@ pub fn hmac_sha256_hex(key: &[u8], message: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::key::tests::non_strict_only_signature;
+    use super::*;
+
+    #[test]
+    fn verify_ed25519_refuses_a_small_order_key() {
+        let mut identity = [0u8; 32];
+        identity[0] = 1;
+        let small = VerifyingKey::from_bytes(&identity).expect("the identity point decodes");
+        let signature = Signature::from_bytes(&[0u8; 64]);
+        assert!(verify_ed25519(&small, b"message", &signature).is_err());
+    }
+
+    #[test]
+    fn verify_ed25519_refuses_a_non_strict_only_signature_typed() {
+        let (public, bytes) = non_strict_only_signature(b"message");
+        let library = public.as_ed25519().copied().unwrap();
+        let refused =
+            verify_ed25519(&library, b"message", &Signature::from_bytes(&bytes)).unwrap_err();
+        assert_eq!(refused.code(), "ed25519_signature_not_strict");
+    }
+
+    #[test]
+    fn verify_ed25519_refuses_a_non_canonical_r() {
+        // R as y = p + 1, the non-canonical encoding of y = 1 (the identity).
+        let (public, mut bytes) = non_strict_only_signature(b"message");
+        bytes[0] = 0xee;
+        for byte in &mut bytes[1..31] {
+            *byte = 0xff;
+        }
+        bytes[31] = 0x7f;
+        let library = public.as_ed25519().copied().unwrap();
+        assert!(verify_ed25519(&library, b"message", &Signature::from_bytes(&bytes)).is_err());
+    }
+
+    #[test]
+    fn verify_ed25519_accepts_an_honest_signature() {
+        let signing = SigningKey::from_bytes(&[9u8; 32]);
+        let signature = signing.sign(b"message");
+        assert_eq!(
+            verify_ed25519(&signing.verifying_key(), b"message", &signature),
+            Ok(())
+        );
+    }
     #[test]
     fn hmac_sha256_hex_matches_rfc_4231_test_case_2() {
         assert_eq!(

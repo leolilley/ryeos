@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T05:07:04Z:331e74c2c4893d426cf605c7aa7c3cb7abf4bac24c1200fd92cd209dc44b5dd8:m5LN1EG+SKaJbDIdYKqLY3g2uYL5m6ji3Bx3yfl9mCPy5+z3aouiPx+rUCHKYCKvNl99FxaBrrW3gJOx0uklCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T02:09:38Z:05eb180f2661fdecab5a30edbe8ae6d1700f4db2582f59ade158ef5a10f1ec70:VtzIe+K/2s8wwPCrQksIY0jUlSKOR4VrLfaVkTK8xv6m3c6yEcOrquWYqr3SfRIQjUKldipsusRdr9I3ajGYCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: codex
 version: "1.0.0"
 executor_id: "@subprocess"
@@ -10,6 +10,9 @@ description: >-
 execution_protocols:
   - protocol:ryeos/core/contained_structured_session
   - protocol:ryeos/core/trusted_structured_session
+recording_depths:
+  - { protocol: "protocol:ryeos/core/contained_structured_session", depth: structured }
+  - { protocol: "protocol:ryeos/core/trusted_structured_session", depth: structured }
 external_product_slots:
   - id: guest-runtime
     relationship_ref: config:codex/guest-runtime-products

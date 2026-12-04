@@ -574,3 +574,139 @@ fn a_record_edited_after_signing_is_refused_when_the_registry_loads() {
 
     assert_eq!(error.code(), "trust_record_tampered");
 }
+
+/// Register a bundle holding one manifest signed by `publisher`; returns the
+/// manifest text, which is what the node holds for that publisher.
+fn register_held_bundle(node: &StoppedNode, name: &str, publisher: &SigningKey) -> String {
+    let bundle = node.path().join("bundles").join(name);
+    let manifest = lillux::signature::sign_content(
+        &format!("name: {name}\nversion: '1.0'\n"),
+        publisher,
+        "#",
+        None,
+    );
+    let manifest_path = bundle.join(".ryeos/manifest.yaml");
+    std::fs::create_dir_all(manifest_path.parent().unwrap()).unwrap();
+    std::fs::write(&manifest_path, &manifest).unwrap();
+    let registrations = node.path().join(".ryeos/node/bundles");
+    std::fs::create_dir_all(&registrations).unwrap();
+    let body =
+        serde_yaml::to_string(&json!({ "kind": "node", "path": bundle.canonicalize().unwrap() }))
+            .unwrap();
+    std::fs::write(
+        registrations.join(format!("{name}.yaml")),
+        lillux::signature::sign_content(&body, node.identity.signing_key(), "#", None),
+    )
+    .unwrap();
+    manifest
+}
+
+fn succession(old: &SigningKey, new: &SigningKey) -> String {
+    SuccessionStatement::new(
+        &fingerprint(old),
+        &new.verifying_key(),
+        &lillux::time::iso8601_now(),
+    )
+    .render_signed(old)
+    .expect("statement signed by the old key")
+}
+
+#[test]
+fn rotating_a_publisher_keeps_held_content_and_refuses_fresh_old_key_content() {
+    let node = StoppedNode::new();
+    let (a, b, c) = (author_key(), author_key(), author_key());
+    node.pin(&a, "publisher", &[], &[]).expect("pin A");
+    let held = register_held_bundle(&node, "held", &a);
+    // Both statements are signed while A is still active.
+    let to_b = succession(&a, &b);
+    let to_c = succession(&a, &c);
+
+    let to_b_again = to_b.clone();
+    node.apply(
+        "node.trust.succeed",
+        json!({ "old_fingerprint": fingerprint(&a) }),
+        &[("succession", to_b.into_bytes())],
+    );
+
+    // A fresh registry load is what the next start reads.
+    let store = node.registry();
+    assert_eq!(
+        store.signer(&fingerprint(&a)).unwrap().status,
+        SignerStatus::Retired
+    );
+    let new_record = store.signer(&fingerprint(&b)).unwrap();
+    assert_eq!(new_record.status, SignerStatus::Active);
+    assert_eq!(new_record.role, SignerRole::Publisher);
+
+    let context = SignerContext::bundle("tool");
+    let held_header =
+        ryeos_engine::item_resolution::parse_signature_header(&held, &envelope()).unwrap();
+    assert_eq!(
+        verify(&store, &held, &held_header, &context).unwrap(),
+        TrustClass::Trusted,
+        "content the node held under the old key still verifies"
+    );
+    let (fresh_old, fresh_old_header) = signed_by(&a);
+    let error = verify(&store, &fresh_old, &fresh_old_header, &context).unwrap_err();
+    assert_eq!(trust_code(&error), "trust_signer_retired_unheld");
+    let (fresh_new, fresh_new_header) = signed_by(&b);
+    assert_eq!(
+        verify(&store, &fresh_new, &fresh_new_header, &context).unwrap(),
+        TrustClass::Trusted
+    );
+
+    // Applying the same statement again converges and writes nothing.
+    let events = node.event_count();
+    let rerun = node.apply(
+        "node.trust.succeed",
+        json!({ "old_fingerprint": fingerprint(&a) }),
+        &[("succession", to_b_again.into_bytes())],
+    );
+    assert_eq!(rerun["events_written"], 0);
+    assert_eq!(node.event_count(), events);
+
+    // The old key was succeeded once; a different successor is refused and
+    // writes nothing.
+    let refusal = node
+        .try_apply(
+            "node.trust.succeed",
+            json!({ "old_fingerprint": fingerprint(&a) }),
+            &[("succession", to_c.into_bytes())],
+        )
+        .expect_err("a retired key is not succeeded again");
+    assert!(
+        format!("{refusal:#}").contains("trust_succession_old_key_not_active"),
+        "{refusal:#}"
+    );
+    assert_eq!(node.event_count(), events);
+    assert!(node.registry().signer(&fingerprint(&c)).is_none());
+}
+
+#[test]
+fn a_succession_statement_from_a_revoked_publisher_is_refused_writing_nothing() {
+    let node = StoppedNode::new();
+    let (a, b) = (author_key(), author_key());
+    node.pin(&a, "publisher", &[], &[]).expect("pin A");
+    let statement = succession(&a, &b);
+    node.apply(
+        "node.trust.revoke",
+        json!({ "fingerprint": fingerprint(&a) }),
+        &[],
+    );
+    let events = node.event_count();
+
+    let refusal = node
+        .try_apply(
+            "node.trust.succeed",
+            json!({ "old_fingerprint": fingerprint(&a) }),
+            &[("succession", statement.into_bytes())],
+        )
+        .expect_err("a revoked key signs no succession");
+
+    assert!(
+        format!("{refusal:#}").contains("trust_signer_revoked"),
+        "{refusal:#}"
+    );
+    assert_eq!(node.event_count(), events);
+    assert!(node.registry().signer(&fingerprint(&b)).is_none());
+}

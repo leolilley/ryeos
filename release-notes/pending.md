@@ -63,3 +63,50 @@ The key-link store version that holds `ryeos/key-link/v2` links; a version 1 lin
 Operator steps:
 1. The steps of the `KEY_LINK_SCHEMA` entry above; nothing more.
 
+
+### kind-schema core/protocol
+
+A protocol now declares a required `recording_depth` (opaque, captured, signalled or structured): how much of a run the node can record under it. A protocol file without one no longer loads.
+
+Operator steps:
+- None: the shipped protocols already declare it. If you ship your own protocol files in a bundle, add `recording_depth: opaque` (or the depth that protocol really provides) and re-sign them.
+
+### kind-schema core/runtime
+
+A runtime may declare `recording_depths`, the depth it provides for each protocol, and `recording_depth_judged_by: launched_worker` when the worker it launches judges the depth instead.
+
+Operator steps:
+- If you install a runtime from outside the official set that serves the runtime protocol (`protocol:ryeos/core/runtime`), add `recording_depths: [{protocol: "protocol:ryeos/core/runtime", depth: structured}]` to it and re-sign. Without it a launch is refused `recording_depth_unavailable`, before anything starts.
+
+### kind-schema core/worker
+
+A worker may declare `recording_depths`, the depth it provides for each session protocol it names. An entry for any other protocol is refused with `recording_depth_foreign_protocol`.
+
+Operator steps:
+- If you install a worker from outside the official set that names `structured_session`, `trusted_structured_session` or `contained_structured_session`, add a `recording_depths` entry for that protocol, for example `recording_depths: [{protocol: "protocol:ryeos/core/structured_session", depth: structured}]`, and re-sign. Without it a launch is refused `recording_depth_unavailable`, before anything starts. Opaque needs no declaration.
+
+### version crates/state/ryeos-state/src/objects/admitted_launch_capsule.rs::ADMITTED_LAUNCH_CAPSULE_SCHEMA_VERSION added 43
+
+The admitted launch capsule is schema 43: a direct item's closure keeps the recording depths its executor declared, so a recovered or restored run is judged against what it was admitted with.
+
+Operator steps:
+- Together with the runtime operator epoch cut below: run `ryeos node reset execution-history --confirm --schema-cut-from 152 --schema-cut-to 153` on the next upgrade. Nothing is migrated; older capsules are cleared, not read.
+
+### version crates/daemon/ryeos-app/src/runtime_db.rs::RUNTIME_OPERATOR_SCHEMA_EPOCH added 153
+
+Runtime operator epoch 153 pairs with launch capsule schema 43 above.
+
+Operator steps:
+- `ryeos node reset execution-history --confirm --schema-cut-from 152 --schema-cut-to 153` (the same single step as the capsule entry above). If another change takes 153 first, the numbers in this entry move to the next free epoch.
+
+### version crates/daemon/ryeos-node/src/supervision.rs::HOST_SERVICE_BINDING_SCHEMA_VERSION added 5
+
+The host-service association now records the memory kept for the daemon (`controller_reserve_bytes`) and the daemon's `oom_score_adj` (`controller_oom_score_adj`), and `ryeos node host setup` requires both: `--controller-reserve-bytes <size>` (positive, below `--node-memory-bytes`; no job is given more than the ceiling less it) and `--controller-oom-score-adj <score>` (-999 to -1; the recipes use -500). A node set up by an earlier release is refused with `host_service_binding_stale` by `ryeos start` and `ryeos node host setup` until it is set up again.
+
+These are the node upgrade steps for this cut; the refusal prints the same three commands with the node's own app root.
+
+Operator steps:
+1. Stop the node: `ryeos stop --app-root <app>`.
+2. Retire its host association: `ryeos node host retire --confirm --app-root <app>`.
+3. Set it up again with all four values: `ryeos node host setup --confirm --app-root <app> --node-memory-bytes <n> --node-processes <n> --controller-reserve-bytes <n> --controller-oom-score-adj <n>`. For example, an 8 GiB node: `--node-memory-bytes 8GiB --node-processes 512 --controller-reserve-bytes 1GiB --controller-oom-score-adj -500`.
+4. Start it: `ryeos start --app-root <app>`. Nodes that never ran host setup need nothing.
