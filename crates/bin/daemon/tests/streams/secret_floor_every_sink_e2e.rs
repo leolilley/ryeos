@@ -417,13 +417,22 @@ fn frame_data(frames: &str, event: &str) -> Option<Value> {
     })
 }
 
+/// A live launch of `item_ref`. The reader holds no operator-vault
+/// capability, so its launches leave the operator vault out of their
+/// environment; the operator's control launch keeps the standard one.
 fn launch_body(item_ref: &str, project: &Path) -> Value {
+    let policy = ExecutionPolicy::local_live(ExecutionResponse::Wait);
+    let policy = if item_ref == READER_ITEM_REF {
+        policy.exclude_operator_vault()
+    } else {
+        policy
+    };
     json!({
         "item_ref": item_ref,
         "ref_bindings": {"model": item_ref},
         "project_path": project.to_str().unwrap(),
         "parameters": {"name": "World"},
-        "execution_policy": ExecutionPolicy::local_live(ExecutionResponse::Wait),
+        "execution_policy": policy,
     })
 }
 
