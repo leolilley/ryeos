@@ -62,6 +62,16 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/engine/ryeos-node-runtime/src/identity.rs",
         "load_grant_ignoring_revocation",
     ),
+    // Remote node keys decoded for pins and descriptors, still typed
+    // VerifyingKey by their many callers.
+    (
+        "crates/daemon/ryeos-api/src/remote/config.rs",
+        "decode_signing_key",
+    ),
+    (
+        "crates/daemon/ryeos-api/src/remote/descriptor.rs",
+        "decode_node_key",
+    ),
 ];
 
 fn repository_root() -> PathBuf {

@@ -57,22 +57,23 @@ pub async fn handle(
     ctx.require_verified()?;
 
     // 1. Parse public_key: must be "ed25519:<b64>"
-    let key_b64 = req.public_key.strip_prefix("ed25519:").ok_or_else(|| {
-        HandlerError::BadRequest("public_key must be in 'ed25519:<base64>' format".into())
-    })?;
-
-    let key_bytes = base64::engine::general_purpose::STANDARD
-        .decode(key_b64)
-        .map_err(|e| HandlerError::BadRequest(format!("invalid base64 in public_key: {e}")))?;
-
-    if key_bytes.len() != 32 {
-        return Err(HandlerError::BadRequest(
-            "ed25519 public key must be 32 bytes".into(),
-        ));
-    }
+    use crate::signature_check::KeyRefusal;
+    let key = crate::signature_check::tagged_ed25519(&req.public_key, "authorized key").map_err(
+        |refusal| {
+            HandlerError::BadRequest(match refusal {
+                KeyRefusal::NotAdmitted(detail) => {
+                    format!("public_key must be in 'ed25519:<base64>' format: {detail}")
+                }
+                KeyRefusal::Base64 => "invalid base64 in public_key".to_string(),
+                KeyRefusal::Length => "ed25519 public key must be 32 bytes".to_string(),
+                KeyRefusal::Invalid(detail) => format!("invalid ed25519 public key: {detail}"),
+            })
+        },
+    )?;
+    let key_b64 = base64::engine::general_purpose::STANDARD.encode(key.raw_bytes());
 
     // 2. Compute fingerprint from the public key bytes.
-    let fingerprint = lillux::sha256_hex(&key_bytes);
+    let fingerprint = key.fingerprint().to_hex();
     let configured_operator =
         ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(&state.config.app_root)
             .map_err(|error| {
