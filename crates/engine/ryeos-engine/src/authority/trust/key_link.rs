@@ -40,13 +40,11 @@ use super::{
 
 /// Schema tag of the signed link body.
 pub const KEY_LINK_SCHEMA: &str = "ryeos/key-link/v2";
-/// The retired schema whose keys were untagged base64; refused typed.
-pub const RETIRED_KEY_LINK_SCHEMA: &str = "ryeos/key-link/v1";
 /// Domain separator of the signed bytes.
 const SIGNING_DOMAIN: &str = "ryeos-key-link-v1";
 const STORE_SCHEMA_VERSION: u32 = 2;
 /// The retired store version, whose links carried untagged keys.
-const RETIRED_STORE_SCHEMA_VERSION: u32 = 1;
+const RETIRED_STORE: u32 = 1;
 /// Directory of links below `<app_root>/.ryeos/node/trust`.
 pub const KEY_LINKS_DIR: &str = "links";
 /// Directory of tombstones inside it.
@@ -198,7 +196,8 @@ impl KeyLinkBody {
     /// Shape checks that need no key: schema, canonical fields, lifetime.
     pub fn validate_shape(&self) -> Result<(), KeyLinkRefusal> {
         let malformed = |reason: &str| Err(KeyLinkRefusal::Malformed(reason.to_owned()));
-        if self.schema == RETIRED_KEY_LINK_SCHEMA {
+        // The retired schema, whose keys were untagged base64.
+        if self.schema == "ryeos/key-link/v1" {
             return Err(KeyLinkRefusal::SchemaRetired {
                 found: self.schema.clone(),
             });
@@ -455,7 +454,7 @@ impl KeyLinkLedger {
             if parent == KEY_LINK_REVOKED_DIR {
                 let tombstone: KeyLinkTombstone = serde_json::from_str(&body)
                     .map_err(|e| refusal(&path, format!("is not a tombstone: {e}")))?;
-                if tombstone.schema_version == RETIRED_STORE_SCHEMA_VERSION {
+                if tombstone.schema_version == RETIRED_STORE {
                     return Err(TrustError::KeyLinkSchemaRetired { path });
                 }
                 if tombstone.schema_version != STORE_SCHEMA_VERSION || tombstone.link_id != id {
@@ -474,7 +473,7 @@ impl KeyLinkLedger {
                 }
                 let stored: StoredKeyLink = serde_json::from_str(&body)
                     .map_err(|e| refusal(&path, format!("is not a key link: {e}")))?;
-                if stored.schema_version == RETIRED_STORE_SCHEMA_VERSION {
+                if stored.schema_version == RETIRED_STORE {
                     return Err(TrustError::KeyLinkSchemaRetired { path });
                 }
                 let computed = stored
@@ -962,16 +961,15 @@ mod tests {
 
     #[test]
     fn a_retired_v1_link_is_refused_typed_in_the_body_and_in_the_store() {
-        let link = signed_with(|body| body.schema = RETIRED_KEY_LINK_SCHEMA.to_owned());
+        let link = signed_with(|body| body.schema = "ryeos/key-link/v1".to_owned());
         assert_eq!(link.verify().unwrap_err().code(), "key_link_schema_retired");
-        assert_eq!(RETIRED_KEY_LINK_SCHEMA, "ryeos/key-link/v1");
         assert_eq!(KEY_LINK_SCHEMA, "ryeos/key-link/v2");
 
         let node = key(9);
         let app_root = tempfile::TempDir::new().unwrap();
         let mut stored =
             StoredKeyLink::new(signed_with(|_| {}), "2026-11-26T00:00:00Z".to_owned()).unwrap();
-        stored.schema_version = RETIRED_STORE_SCHEMA_VERSION;
+        stored.schema_version = RETIRED_STORE;
         let directory =
             lillux::PinnedDirectory::open_or_create(&key_links_dir(app_root.path())).unwrap();
         write_node_signed(

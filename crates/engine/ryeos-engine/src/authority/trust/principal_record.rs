@@ -33,8 +33,6 @@ use serde::{Deserialize, Serialize};
 
 /// Schema tag of the signed event body.
 pub const PRINCIPAL_EVENT_SCHEMA: &str = "ryeos/principal-event/v2";
-/// The retired schema whose keys were untagged base64; refused typed.
-pub const RETIRED_PRINCIPAL_EVENT_SCHEMA: &str = "ryeos/principal-event/v1";
 /// Domain separator of the event digest.
 const SIGNING_DOMAIN: &str = "ryeos-principal-event-v1";
 /// Most events one record may hold.
@@ -188,7 +186,8 @@ impl PrincipalEventBody {
 
     fn shape_check(&self) -> Result<(), PrincipalRecordRefusal> {
         let malformed = |reason: &str| Err(PrincipalRecordRefusal::Malformed(reason.to_owned()));
-        if self.schema == RETIRED_PRINCIPAL_EVENT_SCHEMA {
+        // The retired schema, whose keys were untagged base64.
+        if self.schema == "ryeos/principal-event/v1" {
             return Err(PrincipalRecordRefusal::SchemaRetired {
                 seq: self.seq,
                 found: self.schema.clone(),
@@ -1679,10 +1678,9 @@ mod tests {
         let a = key(2);
         let mut fx = Fx::new();
         let mut body = fx.body(PrincipalEventKind::AddKey, &fx.root.clone(), &a, Vec::new());
-        body.schema = RETIRED_PRINCIPAL_EVENT_SCHEMA.to_owned();
+        body.schema = "ryeos/principal-event/v1".to_owned();
         fx.push_body(body, &fx.root.clone(), &a);
         assert_eq!(code(&fx.record()), "principal_record_schema_retired");
-        assert_eq!(RETIRED_PRINCIPAL_EVENT_SCHEMA, "ryeos/principal-event/v1");
         assert_eq!(PRINCIPAL_EVENT_SCHEMA, "ryeos/principal-event/v2");
     }
 

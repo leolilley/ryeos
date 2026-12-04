@@ -37,3 +37,29 @@ Operator steps:
 7. Run `ryeos`. The first run checks what the machine can enforce, creates your new node and key, sets up the host service and opens the workbench (`ryeos tui` for the terminal).
 8. Re-create on the 0.6.0 node: secrets with `ryeos vault set`; remotes with `ryeos remote pin <name> --descriptor <file>` from each operator's new signed descriptor; your own bundles again with `ryeos bundle install` (the first run already installed the official bundle set); schedules with `ryeos scheduler register`.
 9. Anyone who granted your old node a key or a scope grants the new node again: its key is new.
+### version crates/engine/ryeos-engine/src/authority/trust/principal_record.rs::PRINCIPAL_EVENT_SCHEMA added ryeos/principal-event/v2
+
+Principal records now carry tagged keys: `root_public`, `signer_public` and `subject_public` are `ed25519:<base64>` (`ryeos/principal-event/v2`). A record written by an earlier release is refused, never read or converted: `principal_record_key_untagged` for an untagged key and `principal_record_schema_retired` for a v1 event. No fingerprint or principal id changes. Nodes that never pinned a principal record need nothing.
+
+Operator steps:
+1. Stop the node: `ryeos stop --app-root <app>`.
+2. Move the pinned records aside: `<app>/.ryeos/node/trust/principals/`.
+3. Start the node, then have each person issue their principal record again with this release and pin it with `ryeos trust principal pin`.
+
+### version crates/engine/ryeos-engine/src/authority/trust/key_link.rs::KEY_LINK_SCHEMA added ryeos/key-link/v2
+
+Key links now carry tagged keys: `key_public` and `linked_by_public` are `ed25519:<base64>` (`ryeos/key-link/v2`, stored at store version 2). A link written by an earlier release is refused with `key_link_schema_retired`, and the node's links load fails closed until it is removed, so no link applies. No fingerprint changes. Nodes with no key links need nothing.
+
+Operator steps:
+1. Stop the node: `ryeos stop --app-root <app>`.
+2. Move the links aside: `<app>/.ryeos/node/trust/links/`.
+3. Link each key again on this release: `ryeos key link-body`, then `ryeos key link-sign` with each of the two keys, then `ryeos key link` on the stopped node.
+4. Start the node: `ryeos start --app-root <app>`.
+
+### version crates/engine/ryeos-engine/src/authority/trust/key_link.rs::STORE_SCHEMA_VERSION added 2
+
+The key-link store version that holds `ryeos/key-link/v2` links; a version 1 link or tombstone is refused with `key_link_schema_retired`.
+
+Operator steps:
+1. The steps of the `KEY_LINK_SCHEMA` entry above; nothing more.
+

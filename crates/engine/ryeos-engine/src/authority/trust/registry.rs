@@ -216,8 +216,8 @@ pub enum TrustError {
 
     #[error(
         "key_link_schema_retired: {path} was written before key links carried tagged keys. \
-         Remove the links directory with the node stopped and link each key again with \
-         `ryeos node key link` on this release"
+         Remove the links directory with the node stopped and link each key again on this \
+         release with `ryeos key link-body`, `ryeos key link-sign` and `ryeos key link`"
     )]
     KeyLinkSchemaRetired { path: PathBuf },
 
