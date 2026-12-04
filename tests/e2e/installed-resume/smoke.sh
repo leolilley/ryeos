@@ -373,14 +373,39 @@ glibc_floor_check() {
     return 1
   }
   bin_dir="$(dirname "$(readlink -f "$(command -v ryeos)")")"
-  for binary in "$bin_dir"/ryeos "$bin_dir"/ryeosd; do
-    needed="$(objdump -T "$binary" | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -uV | tail -n1)"
-    [[ -n "$needed" && "$(printf '%s\n%s\n' "$needed" "$glibc_floor" | sort -V | tail -n1)" == "$glibc_floor" ]] || {
-      ryeos_term_fail "$binary needs glibc ${needed:-unknown}, newer than the floor $glibc_floor"
-      return 1
-    }
-    ryeos_term_info "$(basename "$binary") needs glibc $needed (floor $glibc_floor)"
+  # Every ELF the install ships: the two node binaries and each executable
+  # under an installed bundle's .ryeos/bin/<triple>/. The check reports the
+  # highest GLIBC version over all of them.
+  local -a binaries=("$bin_dir"/ryeos "$bin_dir"/ryeosd)
+  while IFS= read -r -d '' binary; do
+    binaries+=("$binary")
+  done < <(find "$BUNDLE_SOURCE" -path '*/.ryeos/bin/*' -type f -perm /111 -print0 | sort -z)
+  local highest="" highest_binary="" shipped=0
+  for binary in "${binaries[@]}"; do
+    needed="$(objdump -T "$binary" 2>/dev/null | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -uV | tail -n1)"
+    if [[ -z "$needed" ]]; then
+      # Statically linked or non-ELF payloads need no glibc; node binaries must.
+      [[ "$binary" == "$bin_dir"/ryeos || "$binary" == "$bin_dir"/ryeosd ]] && {
+        ryeos_term_fail "$binary names no GLIBC version"
+        return 1
+      }
+      continue
+    fi
+    shipped=$((shipped + 1))
+    if [[ -z "$highest" || "$(printf '%s\n%s\n' "$needed" "$highest" | sort -V | tail -n1)" == "$needed" ]]; then
+      highest="$needed"
+      highest_binary="$binary"
+    fi
   done
+  [[ -n "$highest" ]] || {
+    ryeos_term_fail "no installed binary names a GLIBC version"
+    return 1
+  }
+  [[ "$(printf '%s\n%s\n' "$highest" "$glibc_floor" | sort -V | tail -n1)" == "$glibc_floor" ]] || {
+    ryeos_term_fail "$highest_binary needs glibc $highest, newer than the floor $glibc_floor"
+    return 1
+  }
+  ryeos_term_info "$shipped installed binaries need at most glibc $highest ($(basename "$highest_binary"); floor $glibc_floor)"
 }
 glibc_floor_check
 bounded_for "$INIT_TIMEOUT" ryeos "${init_args[@]}"
