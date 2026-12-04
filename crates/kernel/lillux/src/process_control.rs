@@ -260,6 +260,7 @@ pub use pid_namespace::{
     PidNamespaceIdentity, PinnedPidNamespace, cached_pid_namespace_containment_probe,
     pid_namespace_proof_source, probe_pid_namespace_containment,
 };
+mod oom;
 mod scope;
 pub use host_capability::{
     ACCOUNTING, CapabilityEvidence, CapabilityRequirement, CapabilityRequirementSpec, CgroupFacts,
@@ -280,6 +281,10 @@ pub use host_capability::{
 pub use oci_lifecycle::{
     OciHookState, OciLifecycleGeneration, OciLifecycleIntent, OciPreparationPhase,
     OciPreparationProgress,
+};
+pub use oom::{
+    OomProtection, OomUnprotected, judge_oom_protection, probe_daemon_oom_protection,
+    status_grants_cap_sys_resource,
 };
 pub use scope::{
     ControllerAccount, ProbeBarrier, ProcessHostLifetime, ProcessScope, ProcessScopeAllocation,
