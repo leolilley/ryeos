@@ -84,3 +84,19 @@ Operator steps:
 2. Retire its host association: `ryeos node host retire --confirm --app-root <app>`.
 3. Set it up again with all four values: `ryeos node host setup --confirm --app-root <app> --node-memory-bytes <n> --node-processes <n> --controller-reserve-bytes <n> --controller-oom-score-adj <n>`. For example, an 8 GiB node: `--node-memory-bytes 8GiB --node-processes 512 --controller-reserve-bytes 1GiB --controller-oom-score-adj -500`.
 4. Start it: `ryeos start --app-root <app>`. Nodes that never ran host setup need nothing.
+
+### node-policy profile release-authority.yaml
+The release-authority profile's seven release-build recipe grants move from
+`ryeos.execute.config.bundle-release/<recipe>` to `ryeos.execute.config.release-execution/<recipe>`;
+a release-authority node keeps the old grants until its policy generation is rebuilt from the new profile.
+Operator steps:
+1. On each release-authority node, after installing this release: `ryeos stop`, then `ryeos node reset policy-generation --node-profile release-authority --host-class <the class the node recorded> --confirm`, then `ryeos start`.
+2. `ryeos node doctor` passes. Nodes on other profiles do nothing.
+
+### bundle-resign bundle-release
+Operator steps:
+- None: the release's bundle set carries the re-signed bundle-release (its recipe templates now under `config/release-execution/`); a release-authority node also follows the release-authority.yaml entry.
+
+### bundle-resign ryeos-docs
+Operator steps:
+- None: documentation only, carried by the release's bundle set.
