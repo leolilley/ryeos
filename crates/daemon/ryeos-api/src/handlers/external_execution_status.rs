@@ -27,6 +27,8 @@ async fn status(
     let mut status =
         ryeos_app::external_execution_status::read(&state.state_store, &state.node_config)
             .map_err(|error| HandlerError::Internal(format!("{error:#}")))?;
+    status.retained_operator_owners_start_failure =
+        ryeos_app::retained_operator_owners::start_listing_failure();
     status.retained_operator_owners =
         ryeos_app::retained_operator_owners::retained_operator_owners(&state)
             .map_err(|error| HandlerError::Internal(format!("{error:#}")))?;

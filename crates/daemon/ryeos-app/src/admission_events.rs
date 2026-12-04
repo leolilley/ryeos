@@ -27,6 +27,25 @@ use crate::state_store::StateStore;
 /// Reserved pseudo-bundle for daemon-authored admission history. The
 /// capability lane refuses this id for every bundle-event operation.
 pub const ADMISSION_BUNDLE_ID: &str = "ryeos-node";
+/// Typed refusal code for a bundle that claims [`ADMISSION_BUNDLE_ID`].
+pub const BUNDLE_ID_RESERVED_CODE: &str = "bundle_id_reserved";
+
+/// Refuse a bundle name that is reserved for the daemon's own event chains.
+/// Install, stage and pull all name a bundle through this check, so no
+/// installed bundle can share an id with node-authored history.
+pub fn refuse_reserved_bundle_id(name: &str) -> Result<(), crate::handler_error::HandlerError> {
+    if name == ADMISSION_BUNDLE_ID {
+        return Err(crate::handler_error::typed_refusal(
+            BUNDLE_ID_RESERVED_CODE,
+            422,
+            format!(
+                "bundle id `{name}` is reserved for the node's own admission and start records; \
+                 choose another bundle name"
+            ),
+        ));
+    }
+    Ok(())
+}
 pub const ADMISSION_EVENT_KIND: &str = "admission";
 pub const ADMISSION_RECORDED_EVENT_TYPE: &str = "admission_recorded";
 pub const ADMISSION_REFUSED_EVENT_TYPE: &str = "admission_refused";

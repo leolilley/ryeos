@@ -30,6 +30,21 @@ use serde::{Deserialize, Serialize};
 use crate::operator_authority::is_operator_key;
 use crate::state::AppState;
 
+static START_LISTING_FAILURE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// Note, for this daemon process, that the start-time listing or its start
+/// record could not be made. Only the first reason is kept. The external
+/// status reads it back so doctor can say the start listing is missing rather
+/// than leave it to a log line.
+pub fn record_start_listing_failure(reason: impl Into<String>) {
+    let _ = START_LISTING_FAILURE.set(reason.into());
+}
+
+/// The reason the start-time listing failed in this process, if it did.
+pub fn start_listing_failure() -> Option<String> {
+    START_LISTING_FAILURE.get().cloned()
+}
+
 /// Which retained record set an item came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

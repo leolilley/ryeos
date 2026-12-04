@@ -28,6 +28,11 @@ use serde_json::{Value, json};
 pub(crate) const CAPACITY_ROW: &str = "external_capacity";
 pub(crate) const PROFILES_ROW: &str = "credential_profiles";
 pub(crate) const OPERATOR_OWNERS_ROW: &str = "retained_operator_owners";
+/// What the row lists, stated every time so an empty row never reads as a
+/// statement about owners it does not enumerate.
+const OPERATOR_OWNERS_SCOPE: &str = "listed: dedicated sessions, sealed root requests, \
+    qualification allocations, external-content bindings; other retained owners fail closed \
+    when used";
 const STATUS_REF: &str = "service:external-execution/status";
 const DEADLINE: Duration = Duration::from_secs(10);
 
@@ -137,12 +142,19 @@ pub(crate) fn rows(status: &ExternalExecutionStatus) -> Vec<CheckResult> {
     );
     let owners = row(
         OPERATOR_OWNERS_ROW,
-        if status.retained_operator_owners.is_empty() {
+        if status.retained_operator_owners.is_empty()
+            && status.retained_operator_owners_start_failure.is_none()
+        {
             OK
         } else {
             WARN
         },
         json!({
+            "scope": OPERATOR_OWNERS_SCOPE,
+            "start_listing": status
+                .retained_operator_owners_start_failure
+                .as_ref()
+                .map(|reason| format!("retained-owner listing unavailable at start: {reason}")),
             "count": status.retained_operator_owners.len(),
             "items": status.retained_operator_owners,
         }),
@@ -293,6 +305,38 @@ mod tests {
         let cure = rows[2].detail["items"][0]["cure"].as_str().unwrap();
         assert!(cure.starts_with("re-pin or re-issue this item under the operator key"));
         assert!(cure.contains(&format!("ryeos trust pin --role operator {key}")));
+        assert_eq!(rows[2].detail["scope"], OPERATOR_OWNERS_SCOPE);
+        assert_eq!(
+            rows[2].detail["scope"],
+            "listed: dedicated sessions, sealed root requests, qualification allocations, \
+             external-content bindings; other retained owners fail closed when used"
+        );
+    }
+
+    #[test]
+    fn doctor_operator_owners_row_warns_when_the_start_listing_failed() {
+        let mut value = empty();
+        value["retained_operator_owners_start_failure"] = json!("state store busy");
+        let rows = rows(&status(value));
+        assert_eq!(rows[2].status, WARN);
+        assert_eq!(
+            rows[2].detail["start_listing"],
+            "retained-owner listing unavailable at start: state store busy"
+        );
+        assert!(
+            rows[2].detail["scope"]
+                .as_str()
+                .unwrap()
+                .starts_with("listed:")
+        );
+    }
+
+    #[test]
+    fn doctor_operator_owners_row_states_its_scope_when_empty() {
+        let rows = rows(&status(empty()));
+        assert_eq!(rows[2].status, OK);
+        assert_eq!(rows[2].detail["scope"], OPERATOR_OWNERS_SCOPE);
+        assert!(rows[2].detail["start_listing"].is_null());
     }
 
     #[test]

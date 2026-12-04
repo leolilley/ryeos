@@ -6920,10 +6920,12 @@ fn record_retained_operator_owners_at_start(state: &AppState) {
     let owners = match ryeos_app::retained_operator_owners::retained_operator_owners(state) {
         Ok(owners) => owners,
         Err(error) => {
+            let reason = format!("{error:#}");
             tracing::error!(
-                error = %format!("{error:#}"),
+                error = %reason,
                 "retained operator owners could not be enumerated at start"
             );
+            ryeos_app::retained_operator_owners::record_start_listing_failure(reason);
             return;
         }
     };
@@ -6938,10 +6940,12 @@ fn record_retained_operator_owners_at_start(state: &AppState) {
         &state.state_store,
         &owners,
     ) {
+        let reason = format!("start record not appended: {error:#}");
         tracing::error!(
-            error = %format!("{error:#}"),
+            error = %reason,
             "the start record of retained operator owners could not be appended"
         );
+        ryeos_app::retained_operator_owners::record_start_listing_failure(reason);
     }
 }
 

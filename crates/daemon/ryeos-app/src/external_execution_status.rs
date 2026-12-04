@@ -153,6 +153,10 @@ pub struct ExternalExecutionStatus {
     /// node's start record lists the same items as of its start.
     #[serde(default)]
     pub retained_operator_owners: Vec<crate::retained_operator_owners::RetainedOperatorOwner>,
+    /// Why the start-time listing of those items (or its start record) could
+    /// not be made, when it could not. Absent when the start listing worked.
+    #[serde(default)]
+    pub retained_operator_owners_start_failure: Option<String>,
 }
 
 impl ExternalExecutionStatus {
@@ -569,6 +573,7 @@ pub fn classify(
         retained_generations: retained_generations(&rows.snapshot_references, current_bindings),
         stale_bindings: Vec::new(),
         retained_operator_owners: Vec::new(),
+        retained_operator_owners_start_failure: None,
     }
 }
 
