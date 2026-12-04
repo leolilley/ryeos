@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-04T06:11:10Z:58dd5e1196b32e5921a298597944d735242358c23e7d424869e5a9f664cb6c14:9XTx0H7176lp77qlbBtPo+KH4pj4cGvdRCvCYfVGxg7SO2UvDR36KecAGb7TicxBers72CSIWzmXx9M6H6fUAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T06:12:33Z:feb809dad7c2aac860b195283574969703f635a967e002293fa4bdff611c76a0:OpVfSasiHZS+SXkslqzV4t+owsZusGywUEwl5gDp31xBL8YKnAiiyIEtxIW6TgPNMKJA4fSp7qYcjgI6sGDmDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -12,14 +12,13 @@
 #                        the node's app root is DIR/<track>/app
 #     --node-table PATH  the node table (required): an absolute path to a file you own
 #                        that group and others cannot write
-#     --memory-bytes N   enclosing memory ceiling for `host setup` (default and
-#                        maximum 1073741824: the machine is shared). A release-
-#                        authority node that runs cargo_vendor needs 4294967296 (the
-#                        vendor step peaked at 3.12 GiB with the daemon in the same
-#                        cgroup; 1 GiB OOM-killed the daemon). This script does not
-#                        set it: install here, then `ryeos node host retire --confirm`
-#                        and `ryeos node host setup --confirm --node-memory-bytes
-#                        4294967296` with the node stopped.
+#     --memory-bytes N   enclosing memory ceiling for `host setup` (default
+#                        1073741824). This helper refuses more than 1 GiB: the
+#                        machine is shared. The standing release node needs 4 GiB
+#                        for cargo_vendor (it peaked at 3.12 GiB with the daemon in
+#                        the same cgroup; 1 GiB OOM-killed the daemon) and gets it
+#                        from `ryeos node host setup --node-memory-bytes 4294967296`
+#                        in its own install recipe, not from this helper.
 #     --processes M      task ceiling for `host setup` (default 512)
 #     --scopes yes|no    whether the host class requires process scopes, so one root
 #                        `host setup` runs (required; the node table says which)
