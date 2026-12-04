@@ -785,7 +785,9 @@ impl StateStore {
         });
         updated_snapshot.artifacts = artifacts_json;
         updated_snapshot.managed_runtime_terminal = managed_runtime_terminal;
-        crate::recording_observation::require_unrecorded(updated_snapshot.recording_depth.as_ref())?;
+        crate::recording_observation::require_unrecorded(
+            updated_snapshot.recording_depth.as_ref(),
+        )?;
         updated_snapshot.recording_depth =
             settled_recording_depth(g, &self.state_authority.cas_store()?, &updated_snapshot)?;
         updated_snapshot.facets = facets;
