@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-04T21:35:58Z:3f0280b1e37fc4e238117c73e3176a48643da0d2e46b30d0a0e1c746e5cfbd01:rf/3bCMWlEUovbq7I9qvSlLkez7iMjY/hCdJCkQDlbYz+irVtBQDcTeOEN2hxlIcYiaciIKodQ3ORrZ0YsWjDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-04T23:03:21Z:8af055be96be2be896ed54d49d5420c7713f4e30d3fdc2ec5f27f87dfda2ab06:FqIngnloypFU3irUje+yDafRXJCDNlmssriN8cJHMn9iwz92f3zGjP8J/O5BZQceFcGeTZjpAfdS5NfiC5KAAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 category: ryeos/core
@@ -126,12 +126,14 @@ that class may run:
 |---|---|---|
 | `trusted_bundle` | Signed by a pinned publisher key, from an installed bundle | Yes |
 | `trusted_project` | Signed by a pinned key, from the project | Where the kind admits projects |
-| `untrusted_project` | A well-formed signature line whose content hash matches the body, naming a key that is not pinned. The signature itself is checked only for a pinned key, so this class also covers a signature that would not verify | **No** — only if node policy admits it |
+| `untrusted_project` | A well-formed signature line whose content hash matches the body, naming a key that is not pinned; the signature itself is checked only for a pinned key, so this class also covers a signature that would not verify. Also an item in project space signed by a pinned key outside its scope: that signature is verified, and the item is still `untrusted_project` | **No** — only if node policy admits it |
 | `unsigned` | No signature line | **Never** |
 
-An item whose content hash does not match its signature line, or whose
-signature under a pinned key does not verify, gets no class: it is refused
-outright.
+An item gets no class and is refused outright when its content hash does
+not match its signature line; when the signature on the line is not valid
+base64 or not 64 bytes; when its signature under a pinned key does not
+verify; or when its signer is revoked, under any fingerprint (a revoked
+signer verifies nothing; see Trust Store below).
 
 The rule holds on every path that runs something: direct tools, executor
 hops, in-process services, method dispatch (knowledge), compose, managed
