@@ -367,16 +367,19 @@ pub(crate) fn configure_host_endpoints_while_locked(
 /// Refuse a host association written by an older daemon before its record is
 /// parsed, so the operator is told the cure rather than a field error. A
 /// binding of another schema is never read or converted.
-fn require_current_binding_schema(raw: &[u8]) -> Result<()> {
+fn require_current_binding_schema(raw: &[u8], app_root: &Path) -> Result<()> {
     let version = serde_json::from_slice::<serde_json::Value>(raw)?
         .get("schema_version")
         .and_then(serde_json::Value::as_u64);
     if version != Some(u64::from(HOST_SERVICE_BINDING_SCHEMA_VERSION)) {
+        let app = app_root.display();
         bail!(
             "host_service_binding_stale: this node's host association has schema {} and this \
-             daemon reads {HOST_SERVICE_BINDING_SCHEMA_VERSION}; with the node stopped, run \
-             `ryeos node host retire --confirm` and then `ryeos node host setup --confirm` \
-             with --controller-reserve-bytes and --controller-oom-score-adj",
+             daemon reads {HOST_SERVICE_BINDING_SCHEMA_VERSION}. Set it up again, in order: \
+             (1) `ryeos stop --app-root {app}`; \
+             (2) `ryeos node host retire --confirm --app-root {app}`; \
+             (3) `ryeos node host setup --confirm --app-root {app} --node-memory-bytes <n> \
+             --node-processes <n> --controller-reserve-bytes <n> --controller-oom-score-adj <n>`",
             version.map_or_else(|| "none".to_owned(), |v| v.to_string())
         );
     }
@@ -1282,7 +1285,7 @@ impl InstalledService {
         description.require_owner(0)?;
         let observation = description.observation()?;
         let raw = description.read_stable_bounded(&observation, MAX_HOST_DOCUMENT_BYTES)?;
-        require_current_binding_schema(&raw)?;
+        require_current_binding_schema(&raw, expected_root)?;
         let binding: HostServiceBinding = serde_json::from_slice(&raw)?;
         let app_root = binding.runtime.validate(expected_root)?;
         if launch != expected_native_launch(&binding) {
@@ -1991,21 +1994,26 @@ mod tests {
         object.remove("controller_reserve_bytes");
         object.remove("controller_oom_score_adj");
         let raw = serde_json::to_vec(&stale).unwrap();
-        let error = require_current_binding_schema(&raw)
+        let app = Path::new("/home/op/.local/share/ryeos");
+        let error = require_current_binding_schema(&raw, app)
             .unwrap_err()
             .to_string();
         assert!(error.starts_with("host_service_binding_stale"), "{error}");
         assert!(error.contains("schema 4"), "{error}");
-        assert!(
-            error.contains("ryeos node host retire --confirm"),
-            "{error}"
-        );
-        assert!(error.contains("--controller-reserve-bytes"), "{error}");
+        for step in [
+            "`ryeos stop --app-root /home/op/.local/share/ryeos`",
+            "`ryeos node host retire --confirm --app-root /home/op/.local/share/ryeos`",
+            "`ryeos node host setup --confirm --app-root /home/op/.local/share/ryeos \
+             --node-memory-bytes <n> --node-processes <n> --controller-reserve-bytes <n> \
+             --controller-oom-score-adj <n>`",
+        ] {
+            assert!(error.contains(step), "missing {step} in {error}");
+        }
         let current = serde_json::to_vec(&current_host_binding()).unwrap();
-        assert!(require_current_binding_schema(&current).is_ok());
+        assert!(require_current_binding_schema(&current, app).is_ok());
         let unversioned = br#"{"runtime":{}}"#;
         assert!(
-            require_current_binding_schema(unversioned)
+            require_current_binding_schema(unversioned, app)
                 .unwrap_err()
                 .to_string()
                 .contains("schema none")
