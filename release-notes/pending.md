@@ -20,9 +20,13 @@ as known issues, are free text.
 
 ## Operator authority
 
-Keys linked to your operator identity no longer act as the operator. The
-node's operator is its configured operator key or an Active Operator-role
-signer; a linked device acts on its own grant. To give a key on another of
+Keys linked to your operator identity (`ryeos key link`), or listed in a
+principal record pinned for it, no longer act as the operator, locally or
+when another node forwards them as a remote principal. The node's operator
+is its configured operator key or an Active Operator-role signer; a linked
+device acts on its own grant. Nothing in remote pinning or delegation made a
+key the operator by itself, so only keys you linked or listed this way are
+affected. To give a key on another of
 your nodes operator authority here, re-pin or re-issue the work under your
 operator key (preferred), or register the key with
 `ryeos trust pin --role operator <key>`, which gives that key full operator
