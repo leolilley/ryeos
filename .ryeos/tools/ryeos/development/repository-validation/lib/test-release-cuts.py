@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-04T07:58:43Z:9a97e58576a2f97ede9c7d18f83abffc3e02b559223f9b06fa40d9bb1202d7b6:4tCl0hP9zz5pcm7YLFVh78QqtnLF77wOztK7/wKpDlQ0+A75h19cKnQBARWC2Q7YPJOvQ+KgoLbGKA3VMS8RCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T07:59:28Z:72dff9967535d18330713fee60577258878b5b53f54fcbbae2abd5aacbd61c0a:0PgTGuRBVTPOnDOVOu/MR/qRbk8Ps92bLX+/ohIWQZZJc72M+R+OsEGRNIL8SJw47xcQDFUq0bb3AHdD/w3MBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -220,7 +220,7 @@ class ReleaseCuts(unittest.TestCase):
         self.repo.commit("epoch + clean cut + per-cut entry")
         result = self.repo.run("check", "0.6.0-rc.2")
         self.assert_passes(result)
-        self.assertIn("clean-cut: applies at the stable release, not to 0.6.0-rc.2", result.stdout)
+        self.assertIn("clean-cut: not applicable to this range (v0.6.0-rc.1 to 0.6.0-rc.2)", result.stdout)
         self.assertIn(f"{EPOCH_ID}: entry", result.stdout)
         self.assertNotIn("covered by clean-cut", result.stdout)
 
@@ -235,13 +235,19 @@ class ReleaseCuts(unittest.TestCase):
         self.assert_refused(result, f"version {schema}::SHARED_PRESENTATION_SCHEMA added 3: NO ENTRY", "1 cut(s)")
         self.assertIn(f"{EPOCH_ID}: entry", result.stdout)
 
-    def test_clean_cut_is_refused_for_a_patch_range(self):
+    def test_clean_cut_is_not_applicable_to_a_patch_range(self):
         self.repo.commit("0.6.0", tag="v0.6.0")
         self.bump_epoch()
         self.repo.write("release-notes/pending.md", self.CLEAN)
         self.repo.commit("epoch + clean cut")
-        self.assert_refused(self.repo.run("check", "0.6.1"), "covers only a stable release crossing",
-                            f"{EPOCH_ID}: NO ENTRY")
+        result = self.repo.run("check", "0.6.1")
+        self.assert_refused(result, f"{EPOCH_ID}: NO ENTRY")
+        self.assertIn("clean-cut: not applicable to this range (v0.6.0 to 0.6.1)", result.stdout)
+        self.assertNotIn("covers only", result.stdout)
+        self.repo.write("release-notes/pending.md", self.CLEAN + "\n" + entry(EPOCH_ID).replace("## Cuts\n\n", ""))
+        self.repo.commit("per-cut entry")
+        self.assert_passes(self.repo.run("check", "0.6.1"))
+
 
     def test_headings_outside_the_cuts_section_are_not_entries(self):
         self.bump_epoch()
