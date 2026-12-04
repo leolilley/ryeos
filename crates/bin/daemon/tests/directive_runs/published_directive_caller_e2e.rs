@@ -1,14 +1,15 @@
-//! A published directive run by another principal: whose thread it is, whose
-//! spend it draws on, and whose authority it holds.
+//! A published directive run by another principal (a signed-in member): whose
+//! thread it is, whose spend it draws on, and whose authority it holds.
 //!
 //! `ryeos/examples/continuing_research` ships in an installed, signed bundle.
-//! Its maker declares a $4 hard limit and one capability. A visitor, a key that
-//! is not the operator, runs it on the mock priced route:
+//! Its maker declares a $4 hard limit and one capability. Another principal, a
+//! key that is not the operator, runs it on the mock priced route (the run's
+//! cost is accounting only: who pays is IH-61's and D-38's):
 //!
-//! - the thread is the visitor's, whoever authored the directive;
+//! - the thread is the launcher's, whoever authored the directive;
 //! - the spend is the run's own execution account, limited by the maker's
 //!   declaration clamped to the node's ceiling ($1), never the maker's money;
-//! - a visitor whose grant does not cover the capability the maker declared is
+//! - a launcher whose grant does not cover the capability the maker declared is
 //!   refused before any thread or reservation exists: the run never holds
 //!   more than its launcher could directly.
 
@@ -96,7 +97,7 @@ fn launch_body() -> Value {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_visitor_runs_a_published_directive_as_their_own_thread_on_a_clamped_account() {
+async fn another_principal_runs_a_published_directive_as_their_own_thread_on_a_clamped_account() {
     let covered = SigningKey::from_bytes(&[0x37u8; 32]);
     let uncovered = SigningKey::from_bytes(&[0x38u8; 32]);
     let mock = MockProvider::start(vec![MockResponse::Text("hello".into())]).await;
@@ -130,18 +131,18 @@ async fn a_visitor_runs_a_published_directive_as_their_own_thread_on_a_clamped_a
         };
     let (h, _fixture) = DaemonHarness::start_fast_with(plant, |_| {})
         .await
-        .expect("start daemon with two visitors");
+        .expect("start daemon with two launchers");
 
-    // A visitor whose grant covers what the maker declared runs it.
+    // A launcher whose grant covers what the maker declared runs it.
     let (status, body) = post_json_as(&h, &covered, "/execute", &launch_body()).await;
     assert_eq!(status, reqwest::StatusCode::OK, "body={body:#}");
     assert_eq!(
         body.pointer("/result/success").and_then(Value::as_bool),
         Some(true),
-        "the published directive runs for the visitor: {body:#}"
+        "the published directive runs for the launcher: {body:#}"
     );
 
-    // The thread is the visitor's.
+    // The thread is the launcher's.
     let threads = h.list_threads(200).await.expect("list threads");
     let run: Vec<_> = threads
         .iter()
@@ -154,7 +155,7 @@ async fn a_visitor_runs_a_published_directive_as_their_own_thread_on_a_clamped_a
             .as_deref()
             .map(|by| by.trim_start_matches("fp:")),
         Some(fingerprint_hex(&covered).as_str()),
-        "the run belongs to the visitor, not to the directive's maker or the operator: {:#?}",
+        "the run belongs to its launcher, not to the directive's maker or the operator: {:#?}",
         run[0]
     );
 
@@ -183,7 +184,7 @@ async fn a_visitor_runs_a_published_directive_as_their_own_thread_on_a_clamped_a
     );
     let attempts_before = attempts.len();
 
-    // A visitor who does not hold what the maker declared is refused before
+    // A launcher who does not hold what the maker declared is refused before
     // any thread or reservation exists.
     let (status, body) = post_json_as(&h, &uncovered, "/execute", &launch_body()).await;
     assert_eq!(status, reqwest::StatusCode::FORBIDDEN, "body={body:#}");
@@ -197,7 +198,7 @@ async fn a_visitor_runs_a_published_directive_as_their_own_thread_on_a_clamped_a
             .and_then(Value::as_str)
             .unwrap_or_default()
             .contains(DECLARED_CAP),
-        "the refusal names the capability the visitor lacks: {body:#}"
+        "the refusal names the capability the launcher lacks: {body:#}"
     );
     let threads = h.list_threads(200).await.expect("list threads");
     assert_eq!(
@@ -206,7 +207,7 @@ async fn a_visitor_runs_a_published_directive_as_their_own_thread_on_a_clamped_a
             .filter(|thread| thread.item_ref == PUBLISHED)
             .count(),
         1,
-        "the refused visitor has no thread: {threads:#?}"
+        "the refused launcher has no thread: {threads:#?}"
     );
     let (attempts, _) = read_fanout_ledger(&h);
     assert_eq!(attempts.len(), attempts_before, "and no reservation");
