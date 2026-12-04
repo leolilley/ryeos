@@ -65,6 +65,11 @@ impl PublicIdentityDoc {
     /// principal-id text. This proves the self-signature, not possession by a
     /// running process; live node authentication remains a separate boundary.
     pub fn verified_fingerprint(&self) -> Result<String> {
+        Ok(self.verified_key()?.0)
+    }
+
+    /// [`Self::verified_fingerprint`] with the verifying key it proved.
+    pub fn verified_key(&self) -> Result<(String, VerifyingKey)> {
         if self.kind != "identity/v1" {
             bail!("public node identity has an unsupported kind");
         }
@@ -94,7 +99,7 @@ impl PublicIdentityDoc {
         .into_bytes();
         key.verify_strict(&payload, &signature)
             .context("invalid public node identity self-signature")?;
-        Ok(fingerprint)
+        Ok((fingerprint, key))
     }
 }
 
@@ -1354,10 +1359,24 @@ pub fn sign_node_toml(body: &str, node_identity: &NodeIdentity) -> String {
 /// unsigned record, one signed by any other key, and one whose body was
 /// altered are all refused.
 pub fn verify_node_signed_toml(raw: &str, node_identity: &NodeIdentity) -> Result<String> {
+    verify_node_signed_toml_with_key(
+        raw,
+        node_identity.fingerprint(),
+        node_identity.verifying_key(),
+    )
+}
+
+/// [`verify_node_signed_toml`] for a reader that holds only the node's public
+/// key and fingerprint, such as a backup verified away from its node.
+pub fn verify_node_signed_toml_with_key(
+    raw: &str,
+    node_fingerprint: &str,
+    node_key: &VerifyingKey,
+) -> Result<String> {
     let (body, header) =
         lillux::signature::strip_canonical_signature_with_envelope(raw, "#", None, false)?;
     let header = header.ok_or_else(|| anyhow::anyhow!("unsigned record"))?;
-    if header.signer_fingerprint != node_identity.fingerprint() {
+    if header.signer_fingerprint != node_fingerprint {
         bail!("wrong signer");
     }
     if lillux::sha256_hex(body.as_bytes()) != header.content_hash {
@@ -1367,7 +1386,9 @@ pub fn verify_node_signed_toml(raw: &str, node_identity: &NodeIdentity) -> Resul
         .decode(&header.signature_b64)
         .context("record signature is not valid base64")?;
     let signature = Signature::from_slice(&sig_bytes)?;
-    node_identity.verify_hash(&header.content_hash, &signature)?;
+    node_key
+        .verify(header.content_hash.as_bytes(), &signature)
+        .context("signature verification failed")?;
     Ok(body.to_string())
 }
 

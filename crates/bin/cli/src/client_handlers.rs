@@ -1407,6 +1407,8 @@ pub(crate) async fn thread_verify_attestation(
         None => {
             let trust = ryeos_engine::trust::TrustStore::load_node_registry(app_root)
                 .map_err(|error| local(format!("load the node signer registry: {error}")))?;
+            // The full signer list, retired signers included: a pin names a
+            // key the node's registry holds, not what a runtime receives.
             trust
                 .signer_entries()
                 .iter()
