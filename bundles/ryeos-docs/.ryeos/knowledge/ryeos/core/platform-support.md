@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-04T04:47:39Z:827ccac4800459d8f6afa0cf8d161efcecc8e6663f755bac0946e9c8ca98eb68:oSau4GM/hS3bJ4kkJvsqKTL+Dj2EMoMLTT08zoZfIwbLzPkFxnmQ4WIoXhYKM/p08dFnF0Vn9XuV2H3k2JrjCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-04T07:41:22Z:69a752a9ae1f864d82150f5ec05a426d5dce89b72c8d3eef4c3c8a5285f6ee42:K2Ffi8KIJaJqcF/cy/0wRAuB7WvvdQymS0K50RqxnNI5SbyrazLOUM8pIX2VjGjhYsYUVL2OpoOkQsJvwDOkBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [platform, linux, containers, compatibility, portability, support]
@@ -37,10 +37,10 @@ glibc is older than the binaries need is stopped by the dynamic loader before
 `ryeos` runs, which is why the installer checks first.
 
 The init system is reported as found (runit, systemd or none) in the
-`host_floor` doctor row. Only runit has a host-service adapter today: where a
+`host_floor` doctor row. runit and systemd each have a host-service adapter: where a
 host class needs a host service on another init system, `ryeos init` warns,
 and `ryeos node host setup` and `ryeos start` refuse it with
-`host_service_init_unsupported`. This holds until systemd has an adapter.
+`host_service_init_unsupported`.
 
 The supported Linux node requires kernel 6.9 or newer, including
 `PIDFD_SIGNAL_PROCESS_GROUP` (Linux 6.9) and `SO_PEERPIDFD` (Linux 6.5). Node

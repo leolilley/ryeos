@@ -6921,7 +6921,7 @@ const SUPPORTED_DISTROS: &str = "Debian 13 or newer, Ubuntu 26.04, Ubuntu 24.04 
     kernel, Fedora, Arch and Void";
 
 /// A node whose host class needs process scopes runs under a host service, and
-/// only runit has an adapter: refuse where that service is about to be used.
+/// only runit and systemd have an adapter: refuse where that service is about to be used.
 fn require_host_service_adapter_for_node(app_root: &std::path::Path) -> Result<()> {
     let init = lillux::host_floor::init_system();
     if init.has_host_service_adapter() {
@@ -6940,7 +6940,7 @@ fn require_host_service_adapter_for_node(app_root: &std::path::Path) -> Result<(
 fn host_service_init_unsupported(init: lillux::host_floor::InitSystem) -> anyhow::Error {
     anyhow::anyhow!(
         "host_service_init_unsupported: this host's init system ({}) has no host-service adapter; \
-         only runit has one. Use a host class without process scopes, or a runit host",
+         only runit and systemd have one. Use a host class without process scopes, or a runit or systemd host",
         init.name()
     )
 }

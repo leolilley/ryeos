@@ -108,8 +108,8 @@ pub fn check_kernel_floor(
     })
 }
 
-/// The init system that supervises host services here. Only runit has a
-/// host-service adapter today.
+/// The init system that supervises host services here. runit and systemd
+/// each have a host-service adapter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InitSystem {
     Runit,
@@ -128,7 +128,7 @@ impl InitSystem {
 
     /// Whether a host class that needs a host service can have one here.
     pub const fn has_host_service_adapter(self) -> bool {
-        matches!(self, Self::Runit)
+        matches!(self, Self::Runit | Self::Systemd)
     }
 }
 
