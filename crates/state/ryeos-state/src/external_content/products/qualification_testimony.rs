@@ -181,7 +181,7 @@ impl RemoteQualificationEvidence {
     fn verify_for_owner(
         lane: QualificationLane,
         attestation: &Attestation,
-        node_key: &lillux::crypto::VerifyingKey,
+        node_key: &lillux::crypto::PublicKey,
         owner_principal: &str,
     ) -> anyhow::Result<Self> {
         Ok(match lane {
@@ -456,8 +456,8 @@ impl RemoteQualificationTestimonyBody {
     pub fn finish(
         prepared: Attestation,
         signature: &[u8],
-        operator_key: &lillux::crypto::VerifyingKey,
-        origin_node_key: &lillux::crypto::VerifyingKey,
+        operator_key: &lillux::crypto::PublicKey,
+        origin_node_key: &lillux::crypto::PublicKey,
     ) -> anyhow::Result<Attestation> {
         let testimony = prepared.with_signature(signature)?;
         verify_remote_qualification_testimony(&testimony, operator_key, origin_node_key)?;
@@ -470,7 +470,7 @@ impl RemoteQualificationTestimonyBody {
     pub fn sign(
         &self,
         signer: &dyn Signer,
-        origin_node_key: &lillux::crypto::VerifyingKey,
+        origin_node_key: &lillux::crypto::PublicKey,
         issued_at: String,
         expires_at: String,
     ) -> anyhow::Result<Attestation> {
@@ -508,8 +508,8 @@ impl VerifiedRemoteQualificationTestimony {
 /// clock is an admission duty, not checked here.
 pub fn verify_remote_qualification_testimony(
     testimony: &Attestation,
-    attester_key: &lillux::crypto::VerifyingKey,
-    origin_node_key: &lillux::crypto::VerifyingKey,
+    attester_key: &lillux::crypto::PublicKey,
+    origin_node_key: &lillux::crypto::PublicKey,
 ) -> anyhow::Result<VerifiedRemoteQualificationTestimony> {
     testimony.verify_with_key(attester_key)?;
     if testimony.claim != REMOTE_QUALIFICATION_TESTIMONY_CLAIM
@@ -699,7 +699,7 @@ impl RemoteQualificationAcceptanceEvidence {
         )
     }
 
-    pub fn attester_key(&self) -> anyhow::Result<lillux::crypto::VerifyingKey> {
+    pub fn attester_key(&self) -> anyhow::Result<lillux::crypto::PublicKey> {
         lillux::crypto::PublicKey::from_raw(
             lillux::crypto::KeyAlgorithm::Ed25519,
             &self.attester_verifying_key,
@@ -709,13 +709,10 @@ impl RemoteQualificationAcceptanceEvidence {
                 "remote qualification attester key is invalid: {}: {error}",
                 error.code()
             )
-        })?
-        .as_ed25519()
-        .copied()
-        .context("remote qualification attester key is invalid")
+        })
     }
 
-    pub fn origin_node_key(&self) -> anyhow::Result<lillux::crypto::VerifyingKey> {
+    pub fn origin_node_key(&self) -> anyhow::Result<lillux::crypto::PublicKey> {
         lillux::crypto::PublicKey::from_raw(
             lillux::crypto::KeyAlgorithm::Ed25519,
             &self.origin_node_verifying_key,
@@ -725,10 +722,7 @@ impl RemoteQualificationAcceptanceEvidence {
                 "remote qualification origin node key is invalid: {}: {error}",
                 error.code()
             )
-        })?
-        .as_ed25519()
-        .copied()
-        .context("remote qualification origin node key is invalid")
+        })
     }
 
     /// Re-verify the retained testimony with the retained keys. This consults
@@ -1084,34 +1078,33 @@ pub(crate) mod tests {
             }),
             acceptance_policy_ref: ACCEPTANCE_REF.into(),
             acceptance_policy_digest: f.policy.digest().unwrap(),
-            attester_verifying_key: f.attester.verifying_key().to_bytes(),
-            origin_node_verifying_key: f.node.verifying_key().to_bytes(),
+            attester_verifying_key: f.attester.verifying_key().raw_bytes().try_into().unwrap(),
+            origin_node_verifying_key: f.node.verifying_key().raw_bytes().try_into().unwrap(),
             accepted_claims: f.body.asserted_claims.clone(),
             rederived: QualificationLane::Product.rederived(),
             asserted: QualificationLane::Product.asserted(),
         }
     }
 
-    struct KeySigner(lillux::crypto::SigningKey, String);
+    struct KeySigner(lillux::crypto::Ed25519SigningKey, String);
 
     impl KeySigner {
         fn new(seed: u8) -> Self {
-            let key = lillux::crypto::SigningKey::from_bytes(&[seed; 32]);
-            let fingerprint = lillux::crypto::fingerprint(&key.verifying_key());
+            let key = lillux::crypto::Ed25519SigningKey::from_seed(&[seed; 32]);
+            let fingerprint = key.public_key().fingerprint().to_hex();
             Self(key, fingerprint)
         }
     }
 
     impl Signer for KeySigner {
         fn sign(&self, bytes: &[u8]) -> Vec<u8> {
-            use lillux::crypto::Signer as _;
-            self.0.sign(bytes).to_bytes().to_vec()
+            self.0.sign(bytes).as_bytes().to_vec()
         }
         fn fingerprint(&self) -> &str {
             &self.1
         }
-        fn verifying_key(&self) -> lillux::crypto::VerifyingKey {
-            self.0.verifying_key()
+        fn verifying_key(&self) -> lillux::crypto::PublicKey {
+            self.0.public_key()
         }
     }
 
@@ -1565,8 +1558,8 @@ pub(crate) mod tests {
             }),
             acceptance_policy_ref: ACCEPTANCE_REF.into(),
             acceptance_policy_digest: f.policy.digest().unwrap(),
-            attester_verifying_key: f.attester.verifying_key().to_bytes(),
-            origin_node_verifying_key: f.node.verifying_key().to_bytes(),
+            attester_verifying_key: f.attester.verifying_key().raw_bytes().try_into().unwrap(),
+            origin_node_verifying_key: f.node.verifying_key().raw_bytes().try_into().unwrap(),
             accepted_claims: f.body.asserted_claims.clone(),
             rederived: QualificationLane::Product.rederived(),
             asserted: QualificationLane::Product.asserted(),
@@ -1597,7 +1590,7 @@ pub(crate) mod tests {
         wrong_lane.lane = QualificationLane::Content;
         assert!(wrong_lane.validate().is_err());
         let mut wrong_key = evidence.clone();
-        wrong_key.attester_verifying_key = f.node.verifying_key().to_bytes();
+        wrong_key.attester_verifying_key = f.node.verifying_key().raw_bytes().try_into().unwrap();
         assert!(wrong_key.verify().is_err());
         let mut wrong_claims = evidence;
         wrong_claims.accepted_claims = vec!["command_probe".into()];
@@ -1837,8 +1830,8 @@ pub(crate) mod tests {
             product_source: None,
             acceptance_policy_ref: ACCEPTANCE_REF.into(),
             acceptance_policy_digest: f.policy.digest().unwrap(),
-            attester_verifying_key: f.attester.verifying_key().to_bytes(),
-            origin_node_verifying_key: f.node.verifying_key().to_bytes(),
+            attester_verifying_key: f.attester.verifying_key().raw_bytes().try_into().unwrap(),
+            origin_node_verifying_key: f.node.verifying_key().raw_bytes().try_into().unwrap(),
             accepted_claims: f.body.asserted_claims.clone(),
             rederived: QualificationLane::Content.rederived(),
             asserted: QualificationLane::Content.asserted(),
@@ -1887,8 +1880,8 @@ pub(crate) mod tests {
             product_source: None,
             acceptance_policy_ref: ACCEPTANCE_REF.into(),
             acceptance_policy_digest: f.policy.digest().unwrap(),
-            attester_verifying_key: f.attester.verifying_key().to_bytes(),
-            origin_node_verifying_key: f.node.verifying_key().to_bytes(),
+            attester_verifying_key: f.attester.verifying_key().raw_bytes().try_into().unwrap(),
+            origin_node_verifying_key: f.node.verifying_key().raw_bytes().try_into().unwrap(),
             accepted_claims: f.body.asserted_claims.clone(),
             rederived: QualificationLane::Content.rederived(),
             asserted: QualificationLane::Content.asserted(),

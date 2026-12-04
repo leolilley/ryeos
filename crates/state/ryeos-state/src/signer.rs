@@ -18,7 +18,7 @@ pub trait Signer: Send + Sync {
     /// Return the public key corresponding to the private signing authority.
     /// Authoritative writers use this to prove both fingerprint consistency
     /// and membership in the StateDb-owned trust store before publication.
-    fn verifying_key(&self) -> lillux::crypto::VerifyingKey;
+    fn verifying_key(&self) -> lillux::crypto::PublicKey;
 }
 
 /// Prove that a prospective authoritative writer owns the exact key admitted
@@ -29,7 +29,7 @@ pub fn ensure_signer_trusted(
     trust_store: &crate::refs::TrustStore,
 ) -> anyhow::Result<()> {
     let verifying_key = signer.verifying_key();
-    let actual_fingerprint = lillux::crypto::fingerprint(&verifying_key);
+    let actual_fingerprint = verifying_key.fingerprint().to_hex();
     if signer.fingerprint() != actual_fingerprint {
         anyhow::bail!(
             "signer fingerprint/key mismatch: declared {}, actual {}",
@@ -40,7 +40,7 @@ pub fn ensure_signer_trusted(
     let trusted = trust_store
         .get(signer.fingerprint())
         .ok_or_else(|| anyhow::anyhow!("signer {} is not trusted", signer.fingerprint()))?;
-    if trusted.as_bytes() != verifying_key.as_bytes() {
+    if *trusted != verifying_key {
         anyhow::bail!(
             "signer key does not match trusted key for {}",
             signer.fingerprint()
@@ -57,7 +57,7 @@ pub fn ensure_signer_trusted(
 /// public key.
 #[cfg(any(test, feature = "test-support"))]
 pub struct TestSigner {
-    signing_key: lillux::crypto::SigningKey,
+    signing_key: lillux::crypto::Ed25519SigningKey,
     fingerprint: String,
 }
 
@@ -67,9 +67,8 @@ impl TestSigner {
     pub fn new() -> Self {
         // Deterministic seed: 32 bytes of 42
         let seed = [42u8; 32];
-        let signing_key = lillux::crypto::SigningKey::from_bytes(&seed);
-        let verifying_key = signing_key.verifying_key();
-        let fingerprint = lillux::sha256_hex(verifying_key.as_bytes());
+        let signing_key = lillux::crypto::Ed25519SigningKey::from_seed(&seed);
+        let fingerprint = signing_key.fingerprint().to_hex();
 
         Self {
             signing_key,
@@ -78,8 +77,8 @@ impl TestSigner {
     }
 
     /// Get the verifying key for signature verification.
-    pub fn verifying_key(&self) -> lillux::crypto::VerifyingKey {
-        self.signing_key.verifying_key()
+    pub fn verifying_key(&self) -> lillux::crypto::PublicKey {
+        self.signing_key.public_key()
     }
 
     /// Create a test signer with a custom fingerprint (for testing fingerprint mismatches).
@@ -93,16 +92,15 @@ impl TestSigner {
 #[cfg(any(test, feature = "test-support"))]
 impl Signer for TestSigner {
     fn sign(&self, data: &[u8]) -> Vec<u8> {
-        use lillux::crypto::Signer as Ed25519Signer;
-        self.signing_key.sign(data).to_bytes().to_vec()
+        self.signing_key.sign(data).as_bytes().to_vec()
     }
 
     fn fingerprint(&self) -> &str {
         &self.fingerprint
     }
 
-    fn verifying_key(&self) -> lillux::crypto::VerifyingKey {
-        self.signing_key.verifying_key()
+    fn verifying_key(&self) -> lillux::crypto::PublicKey {
+        self.signing_key.public_key()
     }
 }
 
@@ -125,10 +123,9 @@ mod tests {
 
         // Verify the signature using the public key
         let verifying_key = signer.verifying_key();
-        let signature =
-            lillux::crypto::Signature::from_bytes(&sig.as_slice()[..64].try_into().unwrap());
+        let signature = lillux::crypto::KeySignature::from_bytes(&sig).unwrap();
         assert!(
-            lillux::crypto::verify_ed25519(&verifying_key, data, &signature).is_ok(),
+            verifying_key.verify(data, &signature).is_ok(),
             "Signature must be valid"
         );
     }

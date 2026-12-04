@@ -9,7 +9,7 @@ use anyhow::{Context as _, Result, bail, ensure};
 use std::collections::BTreeMap;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use lillux::crypto::{PublicKey, Signer as _, SigningKey, VerifyingKey};
+use lillux::crypto::{Ed25519SigningKey, PublicKey};
 use lillux::process_control::CapabilityEvidence;
 pub use ryeos_external_execution_contract::{
     ExternalCommandOutputCommitment, ExternalCommandOutputStream, ExternalCommandTermination,
@@ -801,15 +801,15 @@ impl SignedExecutionFrame {
     pub fn sign(
         frame: ExecutionFrame,
         binding: &ExecutionChannelBinding,
-        key: &SigningKey,
+        key: &Ed25519SigningKey,
     ) -> Result<Self> {
         validate_frame(&frame, binding)?;
         let expected = key_for(binding, frame.direction)?;
         ensure!(
-            expected.raw_bytes() == key.verifying_key().as_bytes(),
+            expected.raw_bytes() == key.public_key().raw_bytes(),
             "wrong external channel signing role"
         );
-        let signature = STANDARD.encode(key.sign(&signing_bytes(&frame)?).to_bytes());
+        let signature = STANDARD.encode(key.sign(&signing_bytes(&frame)?).as_bytes());
         Ok(Self { frame, signature })
     }
 
@@ -1080,9 +1080,12 @@ pub fn validate_channel_public_key(value: &str) -> Result<()> {
 }
 
 /// Canonical spelling for an already-generated channel role key.
-pub fn encode_channel_public_key(value: &VerifyingKey) -> Result<String> {
-    ensure!(!value.is_weak(), "weak external channel key");
-    Ok(STANDARD.encode(value.to_bytes()))
+pub fn encode_channel_public_key(value: &PublicKey) -> Result<String> {
+    ensure!(
+        value.algorithm() == lillux::crypto::KeyAlgorithm::Ed25519,
+        "external channel key is not Ed25519"
+    );
+    Ok(STANDARD.encode(value.raw_bytes()))
 }
 
 fn public_key(value: &str) -> Result<PublicKey> {
@@ -1339,9 +1342,13 @@ mod tests {
         .unwrap();
     }
 
-    pub(super) fn binding() -> (ExecutionChannelBinding, SigningKey, SigningKey) {
-        let owner = lillux::crypto::generate_signing_key();
-        let supervisor = lillux::crypto::generate_signing_key();
+    pub(super) fn binding() -> (
+        ExecutionChannelBinding,
+        Ed25519SigningKey,
+        Ed25519SigningKey,
+    ) {
+        let owner = lillux::crypto::Ed25519SigningKey::generate();
+        let supervisor = lillux::crypto::Ed25519SigningKey::generate();
         (
             ExecutionChannelBinding {
                 schema: EXECUTION_CHANNEL_BINDING_SCHEMA,
@@ -1355,8 +1362,8 @@ mod tests {
                 supervisor_runtime_hash: "e".repeat(64),
                 candidate_program_digest: "0".repeat(64),
                 channel_nonce: "f".repeat(64),
-                owner_public_key: STANDARD.encode(owner.verifying_key().as_bytes()),
-                supervisor_public_key: STANDARD.encode(supervisor.verifying_key().as_bytes()),
+                owner_public_key: STANDARD.encode(owner.public_key().raw_bytes()),
+                supervisor_public_key: STANDARD.encode(supervisor.public_key().raw_bytes()),
                 issued_at_ms: 1,
                 execution_deadline_ms: 100,
                 expires_at_ms: 200,
@@ -1533,7 +1540,11 @@ mod tests {
         }
     }
 
-    fn direct_binding() -> (ExecutionChannelBinding, SigningKey, SigningKey) {
+    fn direct_binding() -> (
+        ExecutionChannelBinding,
+        Ed25519SigningKey,
+        Ed25519SigningKey,
+    ) {
         let (mut binding, owner, supervisor) = binding();
         binding.execution_mode = ExternalExecutionMode::DirectCommand {
             stdout_max_bytes: 4,
@@ -2075,7 +2086,13 @@ mod tests {
 
     /// A binding as the controller issued it at `issued_at_ms` on its own
     /// clock, with the usual execution and cleanup window lengths.
-    fn binding_issued_at(issued_at_ms: i64) -> (ExecutionChannelBinding, SigningKey, SigningKey) {
+    fn binding_issued_at(
+        issued_at_ms: i64,
+    ) -> (
+        ExecutionChannelBinding,
+        Ed25519SigningKey,
+        Ed25519SigningKey,
+    ) {
         let (mut binding, owner, supervisor) = binding();
         binding.issued_at_ms = issued_at_ms;
         binding.execution_deadline_ms = issued_at_ms + 100_000;
@@ -2083,7 +2100,7 @@ mod tests {
         (binding, owner, supervisor)
     }
 
-    fn owner_release_wire(binding: &ExecutionChannelBinding, owner: &SigningKey) -> String {
+    fn owner_release_wire(binding: &ExecutionChannelBinding, owner: &Ed25519SigningKey) -> String {
         let signed = SignedExecutionFrame::sign(frame(binding), binding, owner).unwrap();
         lillux::canonical_json(&serde_json::to_value(signed).unwrap()).unwrap()
     }

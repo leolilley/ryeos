@@ -737,7 +737,7 @@ mod tests {
 
     fn authenticated(
         binding: &ExecutionChannelBinding,
-        key: &SigningKey,
+        key: &Ed25519SigningKey,
         direction: ChannelDirection,
         payload: ExecutionChannelPayload,
     ) -> AuthenticatedExecutionFrame {

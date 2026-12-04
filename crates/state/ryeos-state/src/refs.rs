@@ -614,7 +614,7 @@ pub fn verify_signed_ref(
 }
 
 /// Trust store — map of fingerprint → public key.
-pub type TrustStore = std::collections::HashMap<String, lillux::crypto::VerifyingKey>;
+pub type TrustStore = std::collections::HashMap<String, lillux::crypto::PublicKey>;
 
 /// Prove that every top-level entry in the authoritative refs root belongs to
 /// one of the closed, traversed namespaces. GC/reachability must fail closed on

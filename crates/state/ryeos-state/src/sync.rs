@@ -74,9 +74,9 @@ pub struct AdmittedChainWriterTransition {
     pub target_chain_head_hash: String,
     /// Exact currently configured source-node key. This is transport/admission
     /// evidence, not a new trust-store member and not durable chain authority.
-    pub source_node_verifying_key: lillux::crypto::VerifyingKey,
+    pub source_node_verifying_key: lillux::crypto::PublicKey,
     /// Exact local target-node key that must match the publishing signer.
-    pub target_node_verifying_key: lillux::crypto::VerifyingKey,
+    pub target_node_verifying_key: lillux::crypto::PublicKey,
 }
 
 impl AdmittedChainWriterTransition {
@@ -90,9 +90,9 @@ impl AdmittedChainWriterTransition {
             "transferred chain head",
             &self.target_chain_head_hash,
         )?;
-        if lillux::crypto::fingerprint(&self.source_node_verifying_key)
+        if self.source_node_verifying_key.fingerprint().to_hex()
             != self.evidence.source_node_signer_fingerprint
-            || lillux::crypto::fingerprint(&self.target_node_verifying_key)
+            || self.target_node_verifying_key.fingerprint().to_hex()
                 != self.evidence.target_node_signer_fingerprint
         {
             anyhow::bail!("chain writer transition verification keys differ from its signers");
@@ -958,11 +958,11 @@ mod tests {
 
     fn admitted_writer_transition() -> (
         AdmittedChainWriterTransition,
-        lillux::crypto::SigningKey,
-        lillux::crypto::SigningKey,
+        lillux::crypto::Ed25519SigningKey,
+        lillux::crypto::Ed25519SigningKey,
     ) {
-        let source = lillux::crypto::SigningKey::from_bytes(&[1_u8; 32]);
-        let target = lillux::crypto::SigningKey::from_bytes(&[2_u8; 32]);
+        let source = lillux::crypto::Ed25519SigningKey::from_seed(&[1_u8; 32]);
+        let target = lillux::crypto::Ed25519SigningKey::from_seed(&[2_u8; 32]);
         let evidence = crate::objects::ChainWriterTransitionEvidence {
             schema: crate::objects::CHAIN_WRITER_TRANSITION_SCHEMA,
             operation_id: "1".repeat(64),
@@ -972,22 +972,22 @@ mod tests {
             source_site_id: "site:a".into(),
             target_site_id: "site:b".into(),
             source_chain_head_hash: "2".repeat(64),
-            source_node_signer_fingerprint: lillux::crypto::fingerprint(&source.verifying_key()),
+            source_node_signer_fingerprint: source.public_key().fingerprint().to_hex(),
             source_placement_thread_id: "T-source".into(),
             source_last_event_hash: "3".repeat(64),
             successor_placement_thread_id: "T-target".into(),
             placement_attestation_hash: "4".repeat(64),
             source_accounting_transfer_hash: None,
             transition_subject_hash: "5".repeat(64),
-            target_node_signer_fingerprint: lillux::crypto::fingerprint(&target.verifying_key()),
+            target_node_signer_fingerprint: target.public_key().fingerprint().to_hex(),
         };
         (
             AdmittedChainWriterTransition {
                 evidence,
                 writer_grant_hash: "6".repeat(64),
                 target_chain_head_hash: "7".repeat(64),
-                source_node_verifying_key: source.verifying_key(),
-                target_node_verifying_key: target.verifying_key(),
+                source_node_verifying_key: source.public_key(),
+                target_node_verifying_key: target.public_key(),
             },
             source,
             target,
@@ -999,9 +999,9 @@ mod tests {
         let (transition, source, target) = admitted_writer_transition();
         transition.validate().unwrap();
 
-        let unrelated = lillux::crypto::SigningKey::from_bytes(&[3_u8; 32]);
+        let unrelated = lillux::crypto::Ed25519SigningKey::from_seed(&[3_u8; 32]);
         let mut wrong_source = transition.clone();
-        wrong_source.source_node_verifying_key = unrelated.verifying_key();
+        wrong_source.source_node_verifying_key = unrelated.public_key();
         assert!(
             wrong_source
                 .validate()
@@ -1011,7 +1011,7 @@ mod tests {
         );
 
         let mut wrong_target = transition;
-        wrong_target.target_node_verifying_key = unrelated.verifying_key();
+        wrong_target.target_node_verifying_key = unrelated.public_key();
         assert!(
             wrong_target
                 .validate()
@@ -1020,8 +1020,8 @@ mod tests {
                 .contains("verification keys differ")
         );
         assert_ne!(
-            lillux::crypto::fingerprint(&source.verifying_key()),
-            lillux::crypto::fingerprint(&target.verifying_key())
+            source.public_key().fingerprint().to_hex(),
+            target.public_key().fingerprint().to_hex()
         );
     }
 

@@ -240,7 +240,7 @@ mod tests {
     }
 
     fn fixture() -> RetainedLifecycleArtifacts {
-        let verifier = lillux::crypto::SigningKey::from_bytes(&[23u8; 32]).verifying_key();
+        let verifier = lillux::crypto::Ed25519SigningKey::from_seed(&[23u8; 32]).public_key();
         let target = "x86_64-unknown-linux-gnu";
         let executable = |role, name: &str, item_hash: char| RetainedLifecycleExecutable {
             role,
@@ -260,10 +260,10 @@ mod tests {
             bundle_name: "test-bundle".to_owned(),
             signed_bundle_manifest_blob_hash: hash('f'),
             bundle_manifest_body_digest: hash('a'),
-            signer_fingerprint: lillux::crypto::fingerprint(&verifier),
+            signer_fingerprint: verifier.fingerprint().to_hex(),
             signer_verifying_key: format!(
                 "ed25519:{}",
-                base64::engine::general_purpose::STANDARD.encode(verifier.to_bytes())
+                base64::engine::general_purpose::STANDARD.encode(verifier.raw_bytes())
             ),
             declaration_id: "test-backend".to_owned(),
             executables: vec![

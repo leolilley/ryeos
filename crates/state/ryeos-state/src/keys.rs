@@ -1,15 +1,13 @@
 //! Signer keys and signatures that state records carry, read through Lillux's
-//! one key path. Every site here admits Ed25519 only: a key of another
-//! algorithm is refused `key_algorithm_not_admitted_for_role`, never read as a
-//! malformed Ed25519 key. Each site keeps its own refusal text and gains the
+//! one key path. Each site admits the algorithms its role row names in
+//! Lillux's role table (Ed25519 only today): a key of another algorithm is
+//! refused `key_algorithm_not_admitted_for_role`, never read as a malformed
+//! Ed25519 key. Each site keeps its own refusal text and gains the
 //! typed reason after it.
 
 use base64::Engine as _;
 use lillux::crypto::key::KeyParseError;
-use lillux::crypto::{KeyAlgorithm, KeySignature, PublicKey};
-
-/// The algorithms a state record's signer key may have.
-pub(crate) const SIGNER_ALGORITHMS: &[KeyAlgorithm] = &[KeyAlgorithm::Ed25519];
+use lillux::crypto::{KeyAlgorithm, KeySignature, PublicKey, admitted_algorithms};
 
 /// The refusal texts a site uses for each way a carried key can be wrong.
 pub(crate) struct KeyRefusals<'a> {
@@ -40,15 +38,16 @@ fn parse_refusal(error: &KeyParseError, refusals: &KeyRefusals<'_>) -> anyhow::E
     anyhow::anyhow!("{text}: {}: {error}", error.code())
 }
 
-/// A tagged `ed25519:<base64>` signer key, admitted for `role`, whose text is
-/// the key's canonical tagged form.
+/// A tagged `<algorithm>:<base64>` signer key, admitted by the item-signer
+/// role row and named `role` in refusals, whose text is the key's canonical
+/// tagged form.
 pub(crate) fn tagged_signer_key(
     text: &str,
     role: &str,
     refusals: &KeyRefusals<'_>,
 ) -> anyhow::Result<PublicKey> {
     let key = PublicKey::parse(text).map_err(|error| parse_refusal(&error, refusals))?;
-    key.require(SIGNER_ALGORITHMS, role)
+    key.require(admitted_algorithms(lillux::crypto::role::ITEM_SIGNER), role)
         .map_err(|error| anyhow::anyhow!("{}: {}: {error}", refusals.not_ed25519, error.code()))?;
     anyhow::ensure!(key.to_tagged_string() == text, "{}", refusals.differs);
     Ok(key)
@@ -72,9 +71,10 @@ pub(crate) fn untagged_ed25519_key(
         .map_err(|error| parse_refusal(&error, refusals))
 }
 
-/// A trust store's Ed25519 key as the one path's key.
-pub(crate) fn from_trusted(key: &lillux::crypto::VerifyingKey) -> anyhow::Result<PublicKey> {
-    PublicKey::from_ed25519(*key)
+/// A trust store's key, refused unless the trusted-signer role admits its
+/// algorithm.
+pub(crate) fn from_trusted(key: &PublicKey) -> anyhow::Result<&PublicKey> {
+    lillux::crypto::require_role(key, lillux::crypto::role::TRUSTED_SIGNER)
         .map_err(|error| anyhow::anyhow!("trusted key refused: {}: {error}", error.code()))
 }
 
@@ -135,16 +135,14 @@ mod tests {
 
     #[test]
     fn an_ed25519_signer_key_reads_and_keeps_its_fingerprint() {
-        let signing = lillux::crypto::signing_key_from_seed(&[9u8; 32]);
-        let verifying = signing.verifying_key();
-        let text = format!(
-            "ed25519:{}",
-            base64::engine::general_purpose::STANDARD.encode(verifying.as_bytes())
-        );
+        let signing = lillux::crypto::Ed25519SigningKey::from_seed(&[9u8; 32]);
+        let verifying = signing.public_key();
+        let text = verifying.to_tagged_string();
         let key = tagged_signer_key(&text, "signer", &REFUSALS).unwrap();
+        assert_eq!(key.fingerprint(), signing.fingerprint());
         assert_eq!(
             key.fingerprint().to_hex(),
-            lillux::crypto::fingerprint(&verifying)
+            lillux::sha256_hex(verifying.raw_bytes())
         );
     }
 

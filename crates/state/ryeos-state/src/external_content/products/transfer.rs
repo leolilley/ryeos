@@ -68,7 +68,7 @@ impl ReceivedProductEvidence {
         Ok(())
     }
 
-    pub fn origin_key(&self) -> anyhow::Result<lillux::crypto::VerifyingKey> {
+    pub fn origin_key(&self) -> anyhow::Result<lillux::crypto::PublicKey> {
         lillux::crypto::PublicKey::from_raw(
             lillux::crypto::KeyAlgorithm::Ed25519,
             &self.origin_verifying_key,
@@ -78,10 +78,7 @@ impl ReceivedProductEvidence {
                 "received product origin key is invalid: {}: {error}",
                 error.code()
             )
-        })?
-        .as_ed25519()
-        .copied()
-        .context("received product origin key is invalid")
+        })
     }
 
     pub fn from_value(value: &Value) -> anyhow::Result<Self> {
@@ -98,7 +95,7 @@ impl ReceivedProductEvidence {
 
     pub fn verify_attestation(
         attestation: &Attestation,
-        receiver_key: &lillux::crypto::VerifyingKey,
+        receiver_key: &lillux::crypto::PublicKey,
         owner_principal: &str,
     ) -> anyhow::Result<Self> {
         let evidence = Self::from_attestation(attestation)?;
@@ -150,7 +147,7 @@ pub fn verify_admitted_product_guarded(
     guard: &CasMutationGuard,
     limits: ObjectClosureLimits,
     admission: &Attestation,
-    origin_key: &lillux::crypto::VerifyingKey,
+    origin_key: &lillux::crypto::PublicKey,
     owner_principal: &str,
 ) -> anyhow::Result<VerifiedAdmittedProduct> {
     authority.ensure_guard(guard)?;
@@ -193,7 +190,7 @@ pub fn verify_received_product_guarded(
     guard: &CasMutationGuard,
     limits: ObjectClosureLimits,
     acceptance: &Attestation,
-    receiver_key: &lillux::crypto::VerifyingKey,
+    receiver_key: &lillux::crypto::PublicKey,
     owner_principal: &str,
 ) -> anyhow::Result<VerifiedReceivedProduct> {
     authority.ensure_guard(guard)?;
@@ -293,7 +290,7 @@ fn bound_evidence(value: &Value) -> anyhow::Result<()> {
 
 fn verify_origin_admission(
     admission: &Attestation,
-    origin_key: &lillux::crypto::VerifyingKey,
+    origin_key: &lillux::crypto::PublicKey,
 ) -> anyhow::Result<()> {
     // Attestation is the existing generic admission envelope/decoder. Its
     // evidence has no additional product authority and is not reinterpreted
@@ -350,28 +347,27 @@ mod tests {
     use crate::signer::TestSigner;
     use serde_json::json;
 
-    struct ReceiverSigner(lillux::crypto::SigningKey, String);
+    struct ReceiverSigner(lillux::crypto::Ed25519SigningKey, String);
 
     impl ReceiverSigner {
         fn new() -> Self {
-            let key = lillux::crypto::SigningKey::from_bytes(&[7; 32]);
-            let fingerprint = lillux::crypto::fingerprint(&key.verifying_key());
+            let key = lillux::crypto::Ed25519SigningKey::from_seed(&[7; 32]);
+            let fingerprint = key.public_key().fingerprint().to_hex();
             Self(key, fingerprint)
         }
     }
 
     impl Signer for ReceiverSigner {
         fn sign(&self, bytes: &[u8]) -> Vec<u8> {
-            use lillux::crypto::Signer as _;
-            self.0.sign(bytes).to_bytes().to_vec()
+            self.0.sign(bytes).as_bytes().to_vec()
         }
 
         fn fingerprint(&self) -> &str {
             &self.1
         }
 
-        fn verifying_key(&self) -> lillux::crypto::VerifyingKey {
-            self.0.verifying_key()
+        fn verifying_key(&self) -> lillux::crypto::PublicKey {
+            self.0.public_key()
         }
     }
 
@@ -379,7 +375,11 @@ mod tests {
         ReceivedProductEvidence {
             schema: RECEIVED_PRODUCT_SCHEMA.into(),
             owner_principal: format!("fp:{}", "a".repeat(64)),
-            origin_verifying_key: *TestSigner::new().verifying_key().as_bytes(),
+            origin_verifying_key: TestSigner::new()
+                .verifying_key()
+                .raw_bytes()
+                .try_into()
+                .unwrap(),
         }
     }
 

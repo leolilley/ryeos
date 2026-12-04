@@ -93,7 +93,7 @@ pub fn lookup_exact(
     coordinate: &str,
     attestation_hash: &str,
     owner: &str,
-    node_key: &lillux::crypto::VerifyingKey,
+    node_key: &lillux::crypto::PublicKey,
     limits: ObjectClosureLimits,
     guard: &CasMutationGuard,
 ) -> anyhow::Result<Option<PublishedContentQualification>> {
@@ -108,8 +108,7 @@ pub fn lookup_exact(
     else {
         return Ok(None);
     };
-    if head.signer != lillux::crypto::fingerprint(node_key) || head.target_hash != attestation_hash
-    {
+    if head.signer != node_key.fingerprint().to_hex() || head.target_hash != attestation_hash {
         bail!("content qualification is not the exact owning node-signed head");
     }
     let value = load_exact_cas_object_with_cas(
@@ -134,7 +133,7 @@ fn verify(
     attestation: &Attestation,
     owner: &str,
     coordinate: &str,
-    node_key: &lillux::crypto::VerifyingKey,
+    node_key: &lillux::crypto::PublicKey,
     limits: ObjectClosureLimits,
     guard: &CasMutationGuard,
 ) -> anyhow::Result<PublishedContentQualification> {
@@ -197,7 +196,7 @@ pub fn verify_retained(
     attestation: &Attestation,
     owner: &str,
     coordinate: &str,
-    node_key: &lillux::crypto::VerifyingKey,
+    node_key: &lillux::crypto::PublicKey,
     limits: ObjectClosureLimits,
     guard: &CasMutationGuard,
 ) -> anyhow::Result<PublishedContentQualification> {

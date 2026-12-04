@@ -65,7 +65,7 @@ impl ContentQualificationEvidence {
     /// authority and current-source eligibility are separate admission checks.
     pub fn verify_attestation_for_owner(
         attestation: &crate::objects::Attestation,
-        node_key: &lillux::crypto::VerifyingKey,
+        node_key: &lillux::crypto::PublicKey,
         owner_fingerprint: &str,
     ) -> anyhow::Result<Self> {
         attestation.verify_with_key(node_key)?;

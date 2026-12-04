@@ -2648,7 +2648,7 @@ fn attestation_authentication_requires_exact_node_owner_subject_and_contract() {
     assert!(
         ProductQualificationEvidence::verify_attestation_for_owner(
             &signed,
-            &lillux::crypto::SigningKey::from_bytes(&[7u8; 32]).verifying_key(),
+            &lillux::crypto::Ed25519SigningKey::from_seed(&[7u8; 32]).public_key(),
             &evidence.product_coordinate.owner_principal
         )
         .is_err()

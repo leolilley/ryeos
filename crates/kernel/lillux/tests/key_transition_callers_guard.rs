@@ -16,20 +16,6 @@ const HATCH: &str = ".as_ed25519(";
 
 /// (repository-relative file, enclosing function) of every allowed caller.
 const ALLOWED: &[(&str, &str)] = &[
-    // Stored [u8; 32] evidence keys handed to callers typed VerifyingKey until
-    // the return type moves onto PublicKey.
-    (
-        "crates/state/ryeos-state/src/external_content/products/qualification_testimony.rs",
-        "attester_key",
-    ),
-    (
-        "crates/state/ryeos-state/src/external_content/products/qualification_testimony.rs",
-        "origin_node_key",
-    ),
-    (
-        "crates/state/ryeos-state/src/external_content/products/transfer.rs",
-        "origin_key",
-    ),
     // Trust-store signers and the node key are stored typed VerifyingKey
     // until the trust store holds PublicKey.
     (

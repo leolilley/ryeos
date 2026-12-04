@@ -1106,7 +1106,7 @@ impl LiveGuestJournal {
     /// retained frame; it never polls or relaunches the executable again.
     pub fn ensure_runtime_applied_frame(
         &self,
-        signing_key: &lillux::crypto::SigningKey,
+        signing_key: &lillux::crypto::Ed25519SigningKey,
     ) -> Result<Option<AuthenticatedExecutionFrame>> {
         self.0.require_database_identity()?;
         let binding_digest = self.0.binding.digest()?;
@@ -1452,7 +1452,7 @@ impl LiveGuestJournal {
         &self,
         authority: &PinnedStateAuthority,
         program: &super::qualification_session::AdmittedExternalQualificationSessionProgram,
-        signing_key: &lillux::crypto::SigningKey,
+        signing_key: &lillux::crypto::Ed25519SigningKey,
         completion: &AuthenticatedExecutionFrame,
     ) -> Result<Option<AuthenticatedExecutionFrame>> {
         let observation = self
@@ -1728,7 +1728,7 @@ impl LiveGuestJournal {
     /// successor; recovery reads the journal instead.
     pub fn author_supervisor_frame(
         &self,
-        signing_key: &lillux::crypto::SigningKey,
+        signing_key: &lillux::crypto::Ed25519SigningKey,
         payload: ExecutionChannelPayload,
     ) -> Result<AuthenticatedExecutionFrame> {
         ensure!(
@@ -1760,7 +1760,7 @@ impl LiveGuestJournal {
     /// failure cannot retain a prefix without its exact sealed terminator.
     pub fn author_supervisor_frames(
         &self,
-        signing_key: &lillux::crypto::SigningKey,
+        signing_key: &lillux::crypto::Ed25519SigningKey,
         payloads: impl IntoIterator<Item = ExecutionChannelPayload>,
     ) -> Result<Vec<AuthenticatedExecutionFrame>> {
         self.0.require_database_identity()?;
@@ -1801,7 +1801,7 @@ impl LiveGuestJournal {
     /// as the reconnect poll.
     pub fn ensure_supervisor_acknowledgement(
         &self,
-        signing_key: &lillux::crypto::SigningKey,
+        signing_key: &lillux::crypto::Ed25519SigningKey,
         peer_sequence: u64,
         peer_digest: &str,
     ) -> Result<Option<AuthenticatedExecutionFrame>> {
@@ -3488,12 +3488,16 @@ mod tests {
     use crate::objects::{ProjectFile, ProjectSnapshot, ProjectSnapshotPolicy, ProjectTree};
     use crate::test_support::shared_test_host;
     use base64::{Engine as _, engine::general_purpose::STANDARD};
-    use lillux::crypto::SigningKey;
+    use lillux::crypto::Ed25519SigningKey;
     use lillux_sqlite::test_host::TestNativeHost;
 
-    fn binding() -> (ExecutionChannelBinding, SigningKey, SigningKey) {
-        let owner = lillux::crypto::generate_signing_key();
-        let supervisor = lillux::crypto::generate_signing_key();
+    fn binding() -> (
+        ExecutionChannelBinding,
+        Ed25519SigningKey,
+        Ed25519SigningKey,
+    ) {
+        let owner = lillux::crypto::Ed25519SigningKey::generate();
+        let supervisor = lillux::crypto::Ed25519SigningKey::generate();
         let now = lillux::time::timestamp_millis();
         (
             ExecutionChannelBinding {
@@ -3509,8 +3513,8 @@ mod tests {
                 supervisor_runtime_hash: "e".repeat(64),
                 candidate_program_digest: "0".repeat(64),
                 channel_nonce: "f".repeat(64),
-                owner_public_key: STANDARD.encode(owner.verifying_key().as_bytes()),
-                supervisor_public_key: STANDARD.encode(supervisor.verifying_key().as_bytes()),
+                owner_public_key: STANDARD.encode(owner.public_key().raw_bytes()),
+                supervisor_public_key: STANDARD.encode(supervisor.public_key().raw_bytes()),
                 issued_at_ms: now - 1_000,
                 execution_deadline_ms: now + 60_000,
                 expires_at_ms: now + 120_000,
@@ -3525,7 +3529,7 @@ mod tests {
 
     fn wire(
         binding: &ExecutionChannelBinding,
-        key: &SigningKey,
+        key: &Ed25519SigningKey,
         direction: ChannelDirection,
         sequence: u64,
         previous_frame_digest: Option<String>,
@@ -3560,8 +3564,8 @@ mod tests {
     ) -> (
         LiveGuestJournal,
         ExecutionChannelBinding,
-        SigningKey,
-        SigningKey,
+        Ed25519SigningKey,
+        Ed25519SigningKey,
         String,
         GuestJournalStoreIdentity,
     ) {
@@ -3572,12 +3576,16 @@ mod tests {
         host: &TestNativeHost,
         root: &tempfile::TempDir,
         authority: &PinnedStateAuthority,
-        (binding, owner, supervisor): (ExecutionChannelBinding, SigningKey, SigningKey),
+        (binding, owner, supervisor): (
+            ExecutionChannelBinding,
+            Ed25519SigningKey,
+            Ed25519SigningKey,
+        ),
     ) -> (
         LiveGuestJournal,
         ExecutionChannelBinding,
-        SigningKey,
-        SigningKey,
+        Ed25519SigningKey,
+        Ed25519SigningKey,
         String,
         GuestJournalStoreIdentity,
     ) {

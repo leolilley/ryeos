@@ -313,8 +313,8 @@ mod tests {
     }
 
     fn source() -> GuestRuntimeMaterializationSourceEvidence {
-        let key = lillux::crypto::SigningKey::from_bytes(&[17u8; 32]).verifying_key();
-        let fingerprint = lillux::crypto::fingerprint(&key);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[17u8; 32]).public_key();
+        let fingerprint = key.fingerprint().to_hex();
         GuestRuntimeMaterializationSourceEvidence {
             schema: GUEST_RUNTIME_MATERIALIZATION_SCHEMA,
             kind: GUEST_RUNTIME_MATERIALIZATION_SOURCE_KIND.to_owned(),
@@ -340,7 +340,7 @@ mod tests {
                 signer_fingerprint: fingerprint.clone(),
                 verifying_key: format!(
                     "ed25519:{}",
-                    base64::engine::general_purpose::STANDARD.encode(key.to_bytes())
+                    base64::engine::general_purpose::STANDARD.encode(key.raw_bytes())
                 ),
             }],
             executor: RetainedBundleExecutorSource {
@@ -436,19 +436,19 @@ mod tests {
         substituted.signer_keys[0].verifying_key = format!(
             "ed25519:{}",
             base64::engine::general_purpose::STANDARD.encode(
-                lillux::crypto::SigningKey::from_bytes(&[18u8; 32])
-                    .verifying_key()
-                    .to_bytes()
+                lillux::crypto::Ed25519SigningKey::from_seed(&[18u8; 32])
+                    .public_key()
+                    .raw_bytes()
             )
         );
         assert!(substituted.validate().is_err());
         let mut unrelated = source();
-        let key = lillux::crypto::SigningKey::from_bytes(&[19u8; 32]).verifying_key();
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[19u8; 32]).public_key();
         unrelated.signer_keys.push(RetainedBundleSignerKey {
-            signer_fingerprint: lillux::crypto::fingerprint(&key),
+            signer_fingerprint: key.fingerprint().to_hex(),
             verifying_key: format!(
                 "ed25519:{}",
-                base64::engine::general_purpose::STANDARD.encode(key.to_bytes())
+                base64::engine::general_purpose::STANDARD.encode(key.raw_bytes())
             ),
         });
         unrelated

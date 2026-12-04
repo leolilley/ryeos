@@ -15,7 +15,7 @@ use super::{
     TERMINAL_CONTROL_BYTES,
 };
 use anyhow::{Context as _, Result, bail, ensure};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
 /// Common tables and immutable transitions. Each owner additionally protects
@@ -911,7 +911,7 @@ pub fn author_frame(
     owner: &impl JournalOwner,
     placement: &str,
     direction: ChannelDirection,
-    signing_key: &SigningKey,
+    signing_key: &Ed25519SigningKey,
     payload: ExecutionChannelPayload,
 ) -> Result<AuthenticatedExecutionFrame> {
     let prepared = prepare_frame(tx, owner, placement, direction, signing_key, payload)?;
@@ -929,7 +929,7 @@ pub fn prepare_frame(
     owner: &impl JournalOwner,
     placement: &str,
     direction: ChannelDirection,
-    signing_key: &SigningKey,
+    signing_key: &Ed25519SigningKey,
     payload: ExecutionChannelPayload,
 ) -> Result<AuthenticatedExecutionFrame> {
     let binding = load_binding(tx, placement)?;
@@ -987,7 +987,7 @@ pub fn ensure_application_acknowledgement(
     acknowledgement_direction: ChannelDirection,
     peer_sequence: u64,
     peer_digest: &str,
-    signing_key: &SigningKey,
+    signing_key: &Ed25519SigningKey,
     acknowledge_acknowledgement: bool,
 ) -> Result<Option<AuthenticatedExecutionFrame>> {
     let binding = load_binding(tx, placement)?;
@@ -1040,7 +1040,7 @@ pub fn ensure_application_acknowledgement_for_state(
     peer_sequence: u64,
     peer_digest: &str,
     application: ExecutionFrameApplication,
-    signing_key: &SigningKey,
+    signing_key: &Ed25519SigningKey,
 ) -> Result<Option<AuthenticatedExecutionFrame>> {
     let binding = load_binding(tx, placement)?;
     owner.require_owner(tx, &binding)?;
@@ -2156,7 +2156,7 @@ mod tests {
     use crate::external_execution::{ExecutionFrame, ExternalStopReason};
     use anyhow::ensure;
     use base64::{Engine as _, engine::general_purpose::STANDARD};
-    use lillux::crypto::SigningKey;
+    use lillux::crypto::Ed25519SigningKey;
     use rusqlite::TransactionBehavior;
 
     #[test]
@@ -2789,9 +2789,13 @@ mod tests {
         issued_at_ms: i64,
         execution_deadline_ms: i64,
         expires_at_ms: i64,
-    ) -> (ExecutionChannelBinding, SigningKey, SigningKey) {
-        let owner = lillux::crypto::generate_signing_key();
-        let supervisor = lillux::crypto::generate_signing_key();
+    ) -> (
+        ExecutionChannelBinding,
+        Ed25519SigningKey,
+        Ed25519SigningKey,
+    ) {
+        let owner = lillux::crypto::Ed25519SigningKey::generate();
+        let supervisor = lillux::crypto::Ed25519SigningKey::generate();
         let binding = ExecutionChannelBinding {
             schema: crate::external_execution::EXECUTION_CHANNEL_BINDING_SCHEMA,
             execution_mode:
@@ -2805,8 +2809,8 @@ mod tests {
             supervisor_runtime_hash: "e".repeat(64),
             candidate_program_digest: "0".repeat(64),
             channel_nonce: "f".repeat(64),
-            owner_public_key: STANDARD.encode(owner.verifying_key().as_bytes()),
-            supervisor_public_key: STANDARD.encode(supervisor.verifying_key().as_bytes()),
+            owner_public_key: STANDARD.encode(owner.public_key().raw_bytes()),
+            supervisor_public_key: STANDARD.encode(supervisor.public_key().raw_bytes()),
             issued_at_ms,
             execution_deadline_ms,
             expires_at_ms,
@@ -2818,7 +2822,12 @@ mod tests {
         (binding, owner, supervisor)
     }
 
-    fn setup() -> (TestJournal, ExecutionChannelBinding, SigningKey, SigningKey) {
+    fn setup() -> (
+        TestJournal,
+        ExecutionChannelBinding,
+        Ed25519SigningKey,
+        Ed25519SigningKey,
+    ) {
         let now = lillux::time::timestamp_millis();
         setup_with_window(now - 1_000, now + 60_000, now + 120_000)
     }
@@ -2827,7 +2836,12 @@ mod tests {
         issued_at_ms: i64,
         execution_deadline_ms: i64,
         expires_at_ms: i64,
-    ) -> (TestJournal, ExecutionChannelBinding, SigningKey, SigningKey) {
+    ) -> (
+        TestJournal,
+        ExecutionChannelBinding,
+        Ed25519SigningKey,
+        Ed25519SigningKey,
+    ) {
         setup_with_journal(
             TestJournal::transient(),
             issued_at_ms,
@@ -2841,7 +2855,12 @@ mod tests {
         issued_at_ms: i64,
         execution_deadline_ms: i64,
         expires_at_ms: i64,
-    ) -> (TestJournal, ExecutionChannelBinding, SigningKey, SigningKey) {
+    ) -> (
+        TestJournal,
+        ExecutionChannelBinding,
+        Ed25519SigningKey,
+        Ed25519SigningKey,
+    ) {
         let (binding, owner, supervisor) =
             channel_binding(issued_at_ms, execution_deadline_ms, expires_at_ms);
         journal.sql(|conn| {
@@ -2877,7 +2896,7 @@ mod tests {
 
     fn wire(
         binding: &ExecutionChannelBinding,
-        key: &SigningKey,
+        key: &Ed25519SigningKey,
         direction: ChannelDirection,
         sequence: u64,
         previous: Option<String>,
@@ -2975,7 +2994,7 @@ mod tests {
     fn ready(
         conn: &Connection,
         binding: &ExecutionChannelBinding,
-        supervisor: &SigningKey,
+        supervisor: &Ed25519SigningKey,
     ) -> String {
         let (wire, digest) = wire(
             binding,
@@ -3013,7 +3032,12 @@ mod tests {
     /// A direct-command channel installed in `journal`.
     fn direct_setup(
         journal: TestJournal,
-    ) -> (TestJournal, ExecutionChannelBinding, SigningKey, SigningKey) {
+    ) -> (
+        TestJournal,
+        ExecutionChannelBinding,
+        Ed25519SigningKey,
+        Ed25519SigningKey,
+    ) {
         let now = lillux::time::timestamp_millis();
         let (mut binding, owner, supervisor) =
             channel_binding(now - 1_000, now + 60_000, now + 120_000);
@@ -3044,7 +3068,7 @@ mod tests {
     fn author_direct(
         conn: &Connection,
         binding: &ExecutionChannelBinding,
-        key: &SigningKey,
+        key: &Ed25519SigningKey,
         direction: ChannelDirection,
         payload: ExecutionChannelPayload,
     ) -> Result<AuthenticatedExecutionFrame> {
@@ -3089,8 +3113,8 @@ mod tests {
     fn start_direct(
         conn: &Connection,
         binding: &ExecutionChannelBinding,
-        owner: &SigningKey,
-        supervisor: &SigningKey,
+        owner: &Ed25519SigningKey,
+        supervisor: &Ed25519SigningKey,
     ) {
         ready(conn, binding, supervisor);
         let release = author_direct(
@@ -3315,7 +3339,7 @@ mod tests {
     fn booted_ready(
         conn: &Connection,
         binding: &ExecutionChannelBinding,
-        supervisor: &SigningKey,
+        supervisor: &Ed25519SigningKey,
         boot_id: &str,
     ) -> String {
         let (wire, digest) = wire(

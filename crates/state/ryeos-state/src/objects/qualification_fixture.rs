@@ -324,8 +324,8 @@ mod tests {
         QFixtureCaptureMetadata,
         QFixtureCaptureReference,
     ) {
-        let owner = lillux::crypto::generate_signing_key();
-        let supervisor = lillux::crypto::generate_signing_key();
+        let owner = lillux::crypto::Ed25519SigningKey::generate();
+        let supervisor = lillux::crypto::Ed25519SigningKey::generate();
         let binding = ExecutionChannelBinding {
             schema: EXECUTION_CHANNEL_BINDING_SCHEMA,
             execution_mode: ExternalExecutionMode::QualificationStructuredSession {},
@@ -338,8 +338,8 @@ mod tests {
             supervisor_runtime_hash: "e".repeat(64),
             candidate_program_digest: "f".repeat(64),
             channel_nonce: "0".repeat(64),
-            owner_public_key: STANDARD.encode(owner.verifying_key().as_bytes()),
-            supervisor_public_key: STANDARD.encode(supervisor.verifying_key().as_bytes()),
+            owner_public_key: STANDARD.encode(owner.public_key().raw_bytes()),
+            supervisor_public_key: STANDARD.encode(supervisor.public_key().raw_bytes()),
             issued_at_ms: 1,
             execution_deadline_ms: 100,
             expires_at_ms: 200,

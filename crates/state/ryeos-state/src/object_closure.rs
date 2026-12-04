@@ -2397,8 +2397,8 @@ mod tests {
 
     #[test]
     fn guest_runtime_materialization_closure_is_narrow_and_typed() {
-        let key = lillux::crypto::SigningKey::from_bytes(&[17u8; 32]).verifying_key();
-        let signer = lillux::crypto::fingerprint(&key);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[17u8; 32]).public_key();
+        let signer = key.fingerprint().to_hex();
         let tmp = tempfile::tempdir().unwrap();
         let cas_root = tmp.path().join("objects");
         let signed_item = write_blob(&cas_root, b"signed recipe");
@@ -2438,7 +2438,7 @@ mod tests {
             }],
             "signer_keys": [{
                 "signer_fingerprint": signer,
-                "verifying_key": format!("ed25519:{}", base64::engine::general_purpose::STANDARD.encode(key.to_bytes()))
+                "verifying_key": format!("ed25519:{}", base64::engine::general_purpose::STANDARD.encode(key.raw_bytes()))
             }],
             "executor": {
                 "bundle_name": "codex",

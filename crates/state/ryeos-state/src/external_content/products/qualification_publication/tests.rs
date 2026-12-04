@@ -39,23 +39,22 @@ fn receiver_local_qualification_retains_and_authenticates_origin_receipt_chain()
     use crate::external_content::products::transfer::{
         ProductWitnessSource, RECEIVED_PRODUCT_SCHEMA, ReceivedProductEvidence,
     };
-    struct OriginSigner(lillux::crypto::SigningKey, String);
+    struct OriginSigner(lillux::crypto::Ed25519SigningKey, String);
     impl Signer for OriginSigner {
         fn sign(&self, bytes: &[u8]) -> Vec<u8> {
-            use lillux::crypto::Signer as _;
-            self.0.sign(bytes).to_bytes().to_vec()
+            self.0.sign(bytes).as_bytes().to_vec()
         }
         fn fingerprint(&self) -> &str {
             &self.1
         }
-        fn verifying_key(&self) -> lillux::crypto::VerifyingKey {
-            self.0.verifying_key()
+        fn verifying_key(&self) -> lillux::crypto::PublicKey {
+            self.0.public_key()
         }
     }
-    let origin_key = lillux::crypto::SigningKey::from_bytes(&[17; 32]);
+    let origin_key = lillux::crypto::Ed25519SigningKey::from_seed(&[17; 32]);
     let origin = OriginSigner(
-        origin_key.clone(),
-        lillux::crypto::fingerprint(&origin_key.verifying_key()),
+        lillux::crypto::Ed25519SigningKey::from_seed(&[17; 32]),
+        origin_key.public_key().fingerprint().to_hex(),
     );
     let receiver = TestSigner::new();
     let temp = tempfile::tempdir().unwrap();
@@ -94,7 +93,7 @@ fn receiver_local_qualification_retains_and_authenticates_origin_receipt_chain()
     let receipt = ReceivedProductEvidence {
         schema: RECEIVED_PRODUCT_SCHEMA.into(),
         owner_principal: evidence.product_coordinate.owner_principal.clone(),
-        origin_verifying_key: *origin.verifying_key().as_bytes(),
+        origin_verifying_key: origin.verifying_key().raw_bytes().try_into().unwrap(),
     }
     .sign_attestation(&admission_hash, &receiver, "2026-09-08T01:00:02Z".into())
     .unwrap();
@@ -555,7 +554,7 @@ fn qualification_lookup_checks_owner_node_subject_and_published_heads() {
         &guard,
     )
     .unwrap();
-    let wrong_node = lillux::crypto::SigningKey::from_bytes(&[7u8; 32]).verifying_key();
+    let wrong_node = lillux::crypto::Ed25519SigningKey::from_seed(&[7u8; 32]).public_key();
     assert!(
         lookup_qualification_witness_guarded(
             &authority,

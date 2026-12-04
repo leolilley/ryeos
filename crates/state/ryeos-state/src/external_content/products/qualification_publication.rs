@@ -169,7 +169,7 @@ pub fn publish_qualification_witness(
 pub fn lookup_qualification_witness(
     authority: &PinnedStateAuthority,
     coordinate: &QualificationCoordinate,
-    node_key: &lillux::crypto::VerifyingKey,
+    node_key: &lillux::crypto::PublicKey,
     limits: ObjectClosureLimits,
 ) -> anyhow::Result<QualificationWitnessLookup> {
     let guard = authority.acquire_shared_guard()?;
@@ -179,7 +179,7 @@ pub fn lookup_qualification_witness(
 pub fn lookup_qualification_witness_guarded(
     authority: &PinnedStateAuthority,
     coordinate: &QualificationCoordinate,
-    node_key: &lillux::crypto::VerifyingKey,
+    node_key: &lillux::crypto::PublicKey,
     limits: ObjectClosureLimits,
     guard: &CasMutationGuard,
 ) -> anyhow::Result<QualificationWitnessLookup> {
@@ -199,7 +199,7 @@ pub fn lookup_qualification_witness_hash_guarded(
     authority: &PinnedStateAuthority,
     coordinate: &QualificationCoordinate,
     attestation_hash: &str,
-    node_key: &lillux::crypto::VerifyingKey,
+    node_key: &lillux::crypto::PublicKey,
     limits: ObjectClosureLimits,
     guard: &CasMutationGuard,
 ) -> anyhow::Result<QualificationWitnessLookup> {
@@ -226,7 +226,7 @@ pub fn lookup_qualification_witness_hash_guarded(
 fn current_head(
     authority: &PinnedStateAuthority,
     coordinate: &QualificationCoordinate,
-    node_key: &lillux::crypto::VerifyingKey,
+    node_key: &lillux::crypto::PublicKey,
 ) -> anyhow::Result<Option<String>> {
     let Some(head) = crate::refs::read_verified_generic_head_ref_in_directory(
         authority.refs_directory(),
@@ -237,7 +237,7 @@ fn current_head(
     else {
         return Ok(None);
     };
-    if head.signer != lillux::crypto::fingerprint(node_key) {
+    if head.signer != node_key.fingerprint().to_hex() {
         bail!("qualification head is not signed by the requested node");
     }
     Ok(Some(head.target_hash))
@@ -247,7 +247,7 @@ fn load_witness(
     authority: &PinnedStateAuthority,
     coordinate: &QualificationCoordinate,
     hash: &str,
-    node_key: &lillux::crypto::VerifyingKey,
+    node_key: &lillux::crypto::PublicKey,
     limits: ObjectClosureLimits,
     guard: &CasMutationGuard,
 ) -> anyhow::Result<Option<VerifiedQualificationWitness>> {
@@ -266,7 +266,7 @@ fn verify_attestation(
     authority: &PinnedStateAuthority,
     coordinate: &QualificationCoordinate,
     attestation: &Attestation,
-    node_key: &lillux::crypto::VerifyingKey,
+    node_key: &lillux::crypto::PublicKey,
     limits: ObjectClosureLimits,
     guard: &CasMutationGuard,
 ) -> anyhow::Result<VerifiedQualificationWitness> {
