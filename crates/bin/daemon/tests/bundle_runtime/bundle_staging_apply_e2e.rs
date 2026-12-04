@@ -31,7 +31,7 @@ use lillux::crypto::SigningKey;
 use ryeos_engine::roots::RuntimeRoot;
 use ryeos_engine::trust::PublicationRecord;
 use ryeos_node::offline_operation::bundle_apply::{
-    BundleApplyStagedArguments, bundle_set_after, installed_bundle_names,
+    ApplyMode, BundleApplyStagedArguments, bundle_set_after, installed_bundle_names,
 };
 use ryeos_node::offline_operation::sign::{Delivery, SignDraft, sign_request_now};
 use serde_json::{Value, json};
@@ -234,6 +234,7 @@ async fn get_signed(b: &DaemonHarness, path: &str) -> (u16, Value) {
 fn arguments(b: &DaemonHarness, name: &str, digest: &str) -> BundleApplyStagedArguments {
     let installed = installed_bundle_names(app_root(b)).expect("installed names");
     BundleApplyStagedArguments {
+        mode: ApplyMode::NextStart,
         name: name.to_owned(),
         staged_digest: digest.to_owned(),
         replace: false,

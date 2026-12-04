@@ -2086,6 +2086,7 @@ mod tests {
             not_after: String::new(),
         };
         let good = serde_json::json!({
+            "mode": "next_start",
             "name": "site",
             "staged_digest": "a".repeat(64),
             "expected_bundle_set": "b".repeat(64),

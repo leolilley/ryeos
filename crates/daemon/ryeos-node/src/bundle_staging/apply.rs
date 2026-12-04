@@ -96,11 +96,15 @@ pub enum ApplyRefusalCode {
     /// The stage is exactly what is installed: the same version from the
     /// same publication record. There is nothing to apply.
     UpdateAlreadyCurrent,
+    /// The request's `mode` is not the one this delivery path applies: a
+    /// `live` request offered to the start-time applier, or a `next_start`
+    /// request offered to a running node.
+    ApplyModeMismatch,
 }
 
 impl ApplyRefusalCode {
     /// Every code, in the order the documentation lists them.
-    pub const ALL: [Self; 26] = [
+    pub const ALL: [Self; 27] = [
         Self::StageNotFound,
         Self::StageRecordUnverified,
         Self::StageEvidenceMismatch,
@@ -127,6 +131,7 @@ impl ApplyRefusalCode {
         Self::UpdateVersionNotComparable,
         Self::UpdateStrandsDependent,
         Self::UpdateAlreadyCurrent,
+        Self::ApplyModeMismatch,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -157,6 +162,7 @@ impl ApplyRefusalCode {
             Self::UpdateVersionNotComparable => "update_version_not_comparable",
             Self::UpdateStrandsDependent => "update_strands_dependent",
             Self::UpdateAlreadyCurrent => "update_already_current",
+            Self::ApplyModeMismatch => "apply_mode_mismatch",
         }
     }
 

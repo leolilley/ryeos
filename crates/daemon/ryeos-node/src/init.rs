@@ -66,7 +66,11 @@ use ryeos_engine::contracts::{SignatureEnvelope, TrustClass};
 use ryeos_engine::trust::{TrustStore, compute_fingerprint};
 
 mod bundle_install;
+mod completion_chain;
 mod derived_views;
+
+#[cfg(feature = "test-support")]
+pub use completion_chain::write_test_fixture_successor;
 
 #[cfg(test)]
 pub(crate) use bundle_install::copy_dir_recursive;
@@ -226,7 +230,7 @@ pub struct SubstrateImageReplacement {
     pub new_image_digest: String,
 }
 
-const INIT_COMPLETION_SCHEMA: &str = "ryeos/init-completion/v5";
+const INIT_COMPLETION_SCHEMA: &str = "ryeos/init-completion/v6";
 /// Offline operations whose operator-signed request may authorize a reseal of
 /// the completion.
 const COMPLETION_OPERATIONS: &[&str] = &[
@@ -252,6 +256,10 @@ struct InitCompletionBody {
     capacity_account: crate::native_capacity::NativeCapacityAccountBinding,
     /// Which key signed the completion and what vouches for the operator.
     authority: crate::apply_authority::Authority,
+    /// The digest (`sha256:<hex>`) of the completion this one succeeds, or
+    /// `null` on a root completion. Present on the wire either way: the
+    /// signature covers it, so a document that omits it does not verify.
+    previous_completion_digest: Option<String>,
 }
 
 /// Immutable deployment identity used when admitting independently published
@@ -1931,6 +1939,7 @@ fn write_init_completion(
         registration_digests: registration_digests(app_root)?,
         capacity_account,
         authority: signer.authority()?,
+        previous_completion_digest: None,
     };
     let canonical = lillux::canonical_json(&serde_json::to_value(&body)?)?;
     let document = InitCompletionDocument {
@@ -1944,6 +1953,10 @@ fn write_init_completion(
     }
     let path = init_completion_path(app_root);
     lillux::with_exclusive_file_lock(&path, || {
+        // A root completion ends the successor chain before it.
+        if let Some(onboarding) = path.parent() {
+            completion_chain::end_chain(onboarding)?;
+        }
         lillux::atomic_write(&path, &bytes)
             .map_err(|error| anyhow!("write init completion {}: {error}", path.display()))
     })
@@ -1986,6 +1999,7 @@ pub fn prepare_prospective_init_completion(
         registration_digests: input.registration_digests,
         capacity_account: input.capacity_account,
         authority: crate::apply_authority::Authority::Operator,
+        previous_completion_digest: None,
     };
     let canonical = lillux::canonical_json(&serde_json::to_value(&body)?)?;
     let signature = signer.signing_key.sign(canonical.as_bytes());
@@ -2345,20 +2359,31 @@ fn verify_init_completion_checking_capacity(
             .resolve(fingerprint)
             .copied()
     };
-    crate::apply_authority::verify(
-        canonical.as_bytes(),
-        &document.signature,
-        &document.body.authority,
-        document.request.as_ref(),
-        &crate::apply_authority::Acceptance {
-            node_key: &node_key,
-            operator_key: &lineage_lookup,
-            operations: COMPLETION_OPERATIONS,
-            allow_node_alone: true,
-            claimed_operator: &document.body.operator_fingerprint,
-        },
-    )
-    .context("verify init completion signature")?;
+    if document.body.previous_completion_digest.is_none() {
+        crate::apply_authority::verify(
+            canonical.as_bytes(),
+            &document.signature,
+            &document.body.authority,
+            document.request.as_ref(),
+            &crate::apply_authority::Acceptance {
+                node_key: &node_key,
+                operator_key: &lineage_lookup,
+                operations: COMPLETION_OPERATIONS,
+                allow_node_alone: true,
+                claimed_operator: &document.body.operator_fingerprint,
+            },
+        )
+        .context("verify init completion signature")?;
+    } else {
+        completion_chain::verify_head_chain(
+            app_root,
+            &path,
+            &bytes,
+            &node_key,
+            &lineage_lookup,
+            COMPLETION_OPERATIONS,
+        )?;
+    }
 
     let node_identity_path = app_root
         .join(ryeos_engine::AI_DIR)
