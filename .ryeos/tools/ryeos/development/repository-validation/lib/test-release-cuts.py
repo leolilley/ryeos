@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-04T10:29:18Z:333bb1d4b581ddb492541078962a29583753ff2dc1a7abe4070111d9582c3d66:a/w7/BR4Ef7BxZlRjv7/GiII4UHAEW+sLcCX8jr330BDq/wzgOJjmF0xq4tpWw4eMyiVCWrLzyJPq77cdohaCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T08:54:54Z:c4a733b4f092e1005df35db27c51489062b38d475218f273c714af85940468ca:RH+CVflKPojIRuxr7hnFy8SHesWCWBPyXqViumEE0XBGh7OWeTUCFxUsEebeDRaro3TNL5ldYeYXzbLSRHmDDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -213,21 +213,41 @@ class ReleaseCuts(unittest.TestCase):
         self.assertIn("clean-cut: entry covers every cut below", result.stdout)
         self.assertIn(f"{EPOCH_ID}: covered by clean-cut", result.stdout)
 
-    def test_clean_cut_is_refused_for_an_rc_range(self):
+    def test_clean_cut_is_ignored_for_an_rc_with_its_per_cut_entries(self):
         self.repo.commit("rc1", tag="v0.6.0-rc.1")
         self.bump_epoch()
-        self.repo.write("release-notes/pending.md", self.CLEAN)
-        self.repo.commit("epoch + clean cut")
-        self.assert_refused(self.repo.run("check", "0.6.0-rc.2"), "covers only a stable release crossing",
-                            f"{EPOCH_ID}: NO ENTRY")
+        self.repo.write("release-notes/pending.md", self.CLEAN + "\n" + entry(EPOCH_ID).replace("## Cuts\n\n", ""))
+        self.repo.commit("epoch + clean cut + per-cut entry")
+        result = self.repo.run("check", "0.6.0-rc.2")
+        self.assert_passes(result)
+        self.assertIn("clean-cut: not applicable to this range (v0.6.0-rc.1 to 0.6.0-rc.2)", result.stdout)
+        self.assertIn(f"{EPOCH_ID}: entry", result.stdout)
+        self.assertNotIn("covered by clean-cut", result.stdout)
 
-    def test_clean_cut_is_refused_for_a_patch_range(self):
+    def test_clean_cut_does_not_cover_a_missing_per_cut_entry_for_an_rc(self):
+        self.repo.commit("rc1", tag="v0.6.0-rc.1")
+        self.bump_epoch()
+        schema = "crates/clients/base/src/presentation.rs"
+        self.repo.write(schema, "pub const SHARED_PRESENTATION_SCHEMA: u32 = 3;\n")
+        self.repo.write("release-notes/pending.md", self.CLEAN + "\n" + entry(EPOCH_ID).replace("## Cuts\n\n", ""))
+        self.repo.commit("epoch + schema, one entry")
+        result = self.repo.run("check", "0.6.0-rc.2")
+        self.assert_refused(result, f"version {schema}::SHARED_PRESENTATION_SCHEMA added 3: NO ENTRY", "1 cut(s)")
+        self.assertIn(f"{EPOCH_ID}: entry", result.stdout)
+
+    def test_clean_cut_is_not_applicable_to_a_patch_range(self):
         self.repo.commit("0.6.0", tag="v0.6.0")
         self.bump_epoch()
         self.repo.write("release-notes/pending.md", self.CLEAN)
         self.repo.commit("epoch + clean cut")
-        self.assert_refused(self.repo.run("check", "0.6.1"), "covers only a stable release crossing",
-                            f"{EPOCH_ID}: NO ENTRY")
+        result = self.repo.run("check", "0.6.1")
+        self.assert_refused(result, f"{EPOCH_ID}: NO ENTRY")
+        self.assertIn("clean-cut: not applicable to this range (v0.6.0 to 0.6.1)", result.stdout)
+        self.assertNotIn("covers only", result.stdout)
+        self.repo.write("release-notes/pending.md", self.CLEAN + "\n" + entry(EPOCH_ID).replace("## Cuts\n\n", ""))
+        self.repo.commit("per-cut entry")
+        self.assert_passes(self.repo.run("check", "0.6.1"))
+
 
     def test_headings_outside_the_cuts_section_are_not_entries(self):
         self.bump_epoch()
@@ -239,14 +259,14 @@ class ReleaseCuts(unittest.TestCase):
         self.assert_refused(result, f"{EPOCH_ID}: NO ENTRY")
         self.assertNotIn("stale entry", result.stdout)
 
-    def test_the_shipped_pending_header_parses_with_no_entries(self):
-        # The header and the Cuts heading only: the live file carries real
-        # entries for this repository's cuts, which a fixture history lacks.
+    def test_the_shipped_pending_file_parses_and_passes_its_stable_release(self):
+        # The shipped notes may carry entries (the 0.6.0 clean-cut entry), so
+        # they are checked against the stable minor crossing they are written
+        # for, which a clean-cut entry is allowed to cover.
         shipped = (Path(__file__).resolve().parents[6] / "release-notes/pending.md").read_text()
-        header = shipped.split("\n## Cuts\n", 1)[0] + "\n## Cuts\n"
-        self.repo.write("release-notes/pending.md", header)
-        self.repo.commit("shipped header")
-        result = self.repo.run("check", "0.6.0-rc.1")
+        self.repo.write("release-notes/pending.md", shipped)
+        self.repo.commit("shipped notes")
+        result = self.repo.run("check", "0.6.0")
         self.assert_passes(result)
         self.assertNotIn("stale entry", result.stdout)
 
