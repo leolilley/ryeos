@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-04T18:54:01Z:a2f9313d7e02f5cde5a10e83ad1e7171fbbb52ec05a080be49d3399c085c2649:FuYjQJzS/Bxx0/vT6BeeubVecCXHUGVsitHRz5pafT2Je6JxJrUud55LTJ53HwK2WRC5ahON7t3l5/tv37SaCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T21:26:50Z:7228417da366de4fc5a4b4558cf1a32536df70eb808bbaffcf886a411c2eb4bb:9q1iof8in7imI5g38SuP2cR6wNvM3mpIXPIgqiDfv+cMCX5WcVhGddUmDagytLr5oSENyDefAZqTR/KfuY/2Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -143,12 +143,16 @@ class Selection(unittest.TestCase):
             self.assertFalse(any("loop_guards_e2e" in e for e in excluded))
 
     def test_the_daemon_guard_features_match_ci(self):
+        # Every job in ci.yml that sets E2E_FEATURES (the features daemon tests are
+        # built with) must match the guards' features; a missing ci.yml fails.
         import yaml as _yaml
-        root = HERE.parents[5]
-        workflow = root / ".github/workflows/ci.yml"
-        if workflow.is_file():
-            env = _yaml.safe_load(workflow.read_text())["jobs"]["e2e-routed"]["env"]
-            self.assertEqual(DATA["guard_features"]["ryeosd"], env["E2E_FEATURES"])
+        workflow = HERE.parents[5] / ".github/workflows/ci.yml"
+        self.assertTrue(workflow.is_file(), f"{workflow} is missing")
+        jobs = _yaml.safe_load(workflow.read_text())["jobs"]
+        copies = {name: job["env"]["E2E_FEATURES"] for name, job in jobs.items() if "E2E_FEATURES" in (job.get("env") or {})}
+        self.assertGreaterEqual(len(copies), 2, copies)
+        for name, value in copies.items():
+            self.assertEqual(DATA["guard_features"]["ryeosd"], value, name)
 
     def test_bundle_items_and_their_keys(self):
         paths = ["crates/a/src/lib.rs", "bundles/core/.ryeos/kinds/tool.yaml", ".ryeos/config/x.yaml", "docs/a.md"]
