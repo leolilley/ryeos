@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-04T04:57:25Z:f8eccc3430c8d8cf77fd7330f7d46dae39a0a7fd53769a31bd215c81ae3d2998:lGeudV5OmQk9IOVWPhOJwfx05UTpjmVppW6oWVP4L42VTGwjz61T9IPTbWBMpoU9waDnc2u4KvzjMHdvtvN1Cw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-04T08:39:16Z:1063ba370af05f0b0ddad1f3dc4a7a15f86c4728967219924a602fc47417e85e:cSzw4osZ3PX9ku5/lx8XAQxZlCij43iPQb4q6ZQX5dioVGQviS74eW/0AZNwlwVAca2edXGMNgQaO/2/gYbkCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [reference, cli, verbs, aliases, lifecycle]
@@ -31,6 +31,7 @@ The `ryeos` CLI has two execution paths:
    `trust retire`,
    `trust revoke`,
    `trust succeed`,
+   `trust succession-statement`,
    `publish`
    <!-- /local-verbs -->.
    They are built into the CLI, or are bundle commands whose handler runs in
