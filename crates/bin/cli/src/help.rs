@@ -1025,7 +1025,7 @@ fn build_lifecycle_command_help(command_tokens: &[String]) -> crate::tty::Docume
         "node host setup" => (
             "ryeos node host setup",
             "Provision one administrator-owned local hosted-worker service",
-            "ryeos node host setup --confirm [--app-root <DIR>] [--bind <ADDR>] [--uds-path <PATH>]",
+            "ryeos node host setup --confirm --node-memory-bytes <SIZE> --node-processes <N> --controller-reserve-bytes <SIZE> --controller-oom-score-adj <SCORE> [--app-root <DIR>] [--bind <ADDR>] [--uds-path <PATH>]",
         ),
         "node host retire" => (
             "ryeos node host retire",
@@ -1185,7 +1185,7 @@ fn build_lifecycle_command_help(command_tokens: &[String]) -> crate::tty::Docume
             ("--json", "Emit the structured non-interactive report"),
             (
                 "--source <DIR>",
-                "Bundle source directory (default: /usr/share/ryeos)",
+                "Bundle source directory (default: <prefix>/share/ryeos beside the running binary)",
             ),
             (
                 "--trust-file <FILE>",
@@ -1250,7 +1250,28 @@ fn build_lifecycle_command_help(command_tokens: &[String]) -> crate::tty::Docume
                 "--confirm",
                 "Confirm provisioning the administrator-owned host association",
             ),
+            (
+                "--node-memory-bytes <SIZE>",
+                "Required: memory ceiling for the node and its worker scopes, in bytes or with a unit (8GiB, 512MiB, 2GB)",
+            ),
+            (
+                "--node-processes <N>",
+                "Required: task ceiling for the node and its worker scopes",
+            ),
+            (
+                "--controller-reserve-bytes <SIZE>",
+                "Required: memory kept for the daemon inside the ceiling; no job gets more than the ceiling less this",
+            ),
+            (
+                "--controller-oom-score-adj <SCORE>",
+                "Required: the daemon's oom_score_adj, -999 to -1 (recipes use -500); jobs can lower themselves no further",
+            ),
             ("--app-root <DIR>", "Existing initialized application root"),
+            ("--bind <ADDR>", "TCP endpoint persisted before supervision"),
+            (
+                "--uds-path <PATH>",
+                "Local lifecycle endpoint persisted before supervision",
+            ),
         ],
         "node host retire" => &[
             (
@@ -1338,6 +1359,18 @@ mod tests {
         }
         let apply = build_lifecycle_command_help(&["node".to_owned(), "policy-apply".to_owned()]);
         assert_eq!(apply.title.as_deref(), Some("ryeos node policy-apply"));
+    }
+
+    #[test]
+    fn host_setup_help_lists_its_required_ceilings() {
+        let tokens = ["node", "host", "setup"].map(str::to_owned);
+        let rendered = format!("{:?}", build_lifecycle_command_help(&tokens));
+        for flag in ["--node-memory-bytes <SIZE>", "--node-processes <N>"] {
+            assert!(
+                rendered.matches(flag).count() >= 2,
+                "host setup help must show {flag} in its usage and its options: {rendered}"
+            );
+        }
     }
 
     use ryeos_app::node_config::NodeConfigSnapshot;

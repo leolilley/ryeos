@@ -329,6 +329,10 @@ fn validate_parameter_name(name: &str) -> Result<()> {
 pub struct ReadDisclosurePolicySection;
 
 impl NodePolicySection for ReadDisclosurePolicySection {
+    fn accepted_schemas(&self) -> &'static [u32] {
+        &[CURRENT_SCHEMA]
+    }
+
     fn name(&self) -> &'static str {
         SECTION_NAME
     }

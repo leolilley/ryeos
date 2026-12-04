@@ -641,7 +641,10 @@ fn deliver_session_secrets(
     };
     let delivered = ryeos_app::vault::authorize_secret_delivery(
         &state.secret_sources(),
-        ryeos_app::vault::SecretRecipient { principal: owner },
+        ryeos_app::vault::SecretRecipient {
+            principal: owner,
+            lineage: ryeos_app::vault::RecipientLineage::ServiceCall,
+        },
         &names,
         cap.provenance.project_authority(),
     )
@@ -656,6 +659,12 @@ fn deliver_session_secrets(
         }
         ryeos_app::vault::VaultReadError::NameRefused(refusal) => {
             anyhow!("{refused_code}: {} ({})", refusal, refusal.code())
+        }
+        error @ ryeos_app::vault::VaultReadError::PrincipalVaultUnavailable { .. } => {
+            anyhow!(
+                "{refused_code}: {error} ({})",
+                ryeos_app::vault::PRINCIPAL_VAULT_UNAVAILABLE
+            )
         }
         ryeos_app::vault::VaultReadError::Internal(error) => {
             error.context("session secret delivery failed")

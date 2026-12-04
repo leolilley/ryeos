@@ -700,13 +700,35 @@ impl RemoteQualificationAcceptanceEvidence {
     }
 
     pub fn attester_key(&self) -> anyhow::Result<lillux::crypto::VerifyingKey> {
-        lillux::crypto::VerifyingKey::from_bytes(&self.attester_verifying_key)
-            .context("remote qualification attester key is invalid")
+        lillux::crypto::PublicKey::from_raw(
+            lillux::crypto::KeyAlgorithm::Ed25519,
+            &self.attester_verifying_key,
+        )
+        .map_err(|error| {
+            anyhow::anyhow!(
+                "remote qualification attester key is invalid: {}: {error}",
+                error.code()
+            )
+        })?
+        .as_ed25519()
+        .copied()
+        .context("remote qualification attester key is invalid")
     }
 
     pub fn origin_node_key(&self) -> anyhow::Result<lillux::crypto::VerifyingKey> {
-        lillux::crypto::VerifyingKey::from_bytes(&self.origin_node_verifying_key)
-            .context("remote qualification origin node key is invalid")
+        lillux::crypto::PublicKey::from_raw(
+            lillux::crypto::KeyAlgorithm::Ed25519,
+            &self.origin_node_verifying_key,
+        )
+        .map_err(|error| {
+            anyhow::anyhow!(
+                "remote qualification origin node key is invalid: {}: {error}",
+                error.code()
+            )
+        })?
+        .as_ed25519()
+        .copied()
+        .context("remote qualification origin node key is invalid")
     }
 
     /// Re-verify the retained testimony with the retained keys. This consults

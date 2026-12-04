@@ -3751,9 +3751,7 @@ fn main() -> Result<()> {
         lillux::require_administrator()?;
         let account: lillux::ControllerAccount = serde_json::from_str(controller_account_json)
             .context("parse explicit host controller account")?;
-        let node_resources: lillux::ProcessScopeResourceLimits =
-            serde_json::from_str(node_resources_json)
-                .context("parse explicit host node resource envelope")?;
+        let node_resources = config::parse_node_resources(node_resources_json)?;
         let bundle_publisher =
             config::parse_bundle_publisher_declaration(bundle_publisher_json.as_deref())?;
         let desired = ryeos_node::supervision::provision_host_service(
@@ -4757,6 +4755,13 @@ async fn run(
                 (Arc::new(composed.table), composed.skipped)
             };
             tracing::info!(routes = route_table.all.len(), "route table built");
+            // The declared handler routes that may receive the node's own
+            // secrets: exactly this table's, replaced whole, read at delivery.
+            let route_handlers =
+                Arc::new(ryeos_app::route_handler_principal::RouteHandlerRegistry::default());
+            route_handlers
+                .replace(route_table.operator_vault_route_handlers())
+                .context("register the handler routes that declare the operator vault")?;
 
             // Publish the route diagnostics snapshot consumed by
             // `service:system/routes`.
@@ -5295,6 +5300,7 @@ async fn run(
                 node_policy: node_policy_snapshot,
                 vault,
                 provider_env: Arc::clone(provider_environment.environment()),
+                route_handlers: route_handlers.clone(),
                 vault_ceilings,
                 command_registry,
                 authorizer,
@@ -9584,6 +9590,7 @@ async fn run_service_standalone(
         node_policy: node_policy_snapshot.clone(),
         vault: standalone_vault,
         provider_env: Arc::clone(provider_environment.environment()),
+        route_handlers: Default::default(),
         vault_ceilings: Arc::new(ryeos_app::vault::VaultCeilings::from_node_policy(
             &node_policy_snapshot,
             &config.app_root,

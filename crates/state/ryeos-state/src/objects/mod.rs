@@ -71,12 +71,13 @@ pub use admitted_launch_capsule::{
     ADMITTED_DIRECT_COMMAND_ROOT, ADMITTED_DIRECT_PROJECT_ROOT,
     ADMITTED_LAUNCH_CAPSULE_SCHEMA_VERSION, AdmittedAccountingScope, AdmittedDirectCommandClosure,
     AdmittedExecutionClosure, AdmittedLaunchArtifactIdentity, AdmittedLaunchAuthority,
-    AdmittedLaunchCapsule, BundleExecutorMemberSourceProofV1, BundleExecutorRequestOriginV1,
-    DirectExecutableIdentity, DirectRootSourceIdentity, DirectRuntimeIdentity,
-    DirectRuntimeSourceSpace, MAX_ADMITTED_LAUNCH_CAPSULE_BYTES, REBOUND_PREPARED_LAUNCH_FIELDS,
-    RetainedItemSpaceV1, RetainedRuntimeBinarySelectionV1, RetainedRuntimeDefinitionOwnerV1,
-    RetainedTrustClassV1, SelectedBundleIdentityV1, ThreadEffectCeiling, ThreadWorkloadCeiling,
-    ThreadWorkspaceCeiling, admitted_direct_command_execution_path,
+    AdmittedLaunchCapsule, AdmittedRecordingDepth, BundleExecutorMemberSourceProofV1,
+    BundleExecutorRequestOriginV1, DirectExecutableIdentity, DirectRootSourceIdentity,
+    DirectRuntimeIdentity, DirectRuntimeSourceSpace, MAX_ADMITTED_LAUNCH_CAPSULE_BYTES,
+    REBOUND_PREPARED_LAUNCH_FIELDS, RetainedItemSpaceV1, RetainedRuntimeBinarySelectionV1,
+    RetainedRuntimeDefinitionOwnerV1, RetainedTrustClassV1, SelectedBundleIdentityV1,
+    ThreadEffectCeiling, ThreadWorkloadCeiling, ThreadWorkspaceCeiling,
+    admitted_direct_command_execution_path,
 };
 pub use attestation::Attestation;
 pub use bundle_event::{

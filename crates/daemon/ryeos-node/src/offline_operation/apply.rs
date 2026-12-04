@@ -216,6 +216,26 @@ impl ApplyReport {
     }
 }
 
+/// Read and verify the offline-operation ledger under `app_root` with only the
+/// node's fingerprint and public key: every receipt's signature, sequence,
+/// link and node. Returns the last sequence (0 for an empty ledger). A backup
+/// verified away from its node, and a restore before it writes, both judge
+/// the ledger this way.
+pub fn verify_ledger_with_key(
+    app_root: &Path,
+    node_fingerprint: &str,
+    node_key: &lillux::crypto::VerifyingKey,
+) -> Result<u64> {
+    let store = Store::for_app_root(app_root);
+    let tip = crate::signed_chain::Chain::<SignedReceipt>::reader(
+        store.ledger_dir(),
+        node_fingerprint,
+        node_key,
+    )
+    .walk(|_, _| {})?;
+    Ok(tip.last_sequence)
+}
+
 pub(super) fn node_identity(app_root: &Path) -> Result<Option<NodeIdentity>, String> {
     let path = RuntimeRoot::new(app_root.to_path_buf()).node_signing_key_path();
     match lillux::read_optional_regular_file_bounded_no_follow(&path, 64 * 1024) {
