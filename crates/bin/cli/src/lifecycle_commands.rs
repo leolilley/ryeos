@@ -972,6 +972,10 @@ fn run_node_host_setup_command(argv: &[String], _console: &crate::tty::Console) 
     if !args.confirm {
         anyhow::bail!("host setup requires --confirm");
     }
+    let init = lillux::host_floor::init_system();
+    if !init.has_host_service_adapter() {
+        return Err(host_service_init_unsupported(init));
+    }
     let node_resources = lillux::ProcessScopeResourceLimits {
         maximum_memory_bytes: args.node_memory_bytes,
         maximum_processes: args.node_processes,
@@ -2418,6 +2422,9 @@ async fn run_init_command(argv: &[String], console: &crate::tty::Console) -> Res
     };
     let app_root = args.app_root.unwrap_or_else(default_app_root);
 
+    // Before anything is written: a host below the floor is refused by name.
+    require_host_floor()?;
+
     let substrate_identity = match (args.substrate_image_digest, args.substrate_protocol) {
         (Some(digest), Some(protocol)) => Some(ryeos_node::SubstrateIdentity::new(
             digest,
@@ -2450,6 +2457,17 @@ async fn run_init_command(argv: &[String], console: &crate::tty::Console) -> Res
         invalidate_bindings: args.invalidate_bindings,
         skip_preflight: false,
     };
+
+    // Init itself needs no host service: a class that will need one where this
+    // init system has no adapter is only told so here.
+    if let Err(error) =
+        ryeos_node::preflight_host_service_adapter(&opts, lillux::host_floor::init_system())
+        && format!("{error:#}").starts_with("host_service_init_unsupported")
+    {
+        console.warning(&crate::tty::Diagnostic::warning(format!(
+            "{error:#}. `ryeos node host setup` and `ryeos start` refuse it with that code"
+        )))?;
+    }
 
     if !args.json
         && !args.non_interactive
@@ -3436,6 +3454,8 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
             serde_json::json!({ "note": "not initialized" }),
         ));
     }
+
+    checks.push(host_floor_check(&lillux::host_floor::observe()));
 
     // The complete signed policy generation, compiled as the daemon compiles
     // it. A section this release newly requires is named with its cure.
@@ -6882,6 +6902,64 @@ struct IsolationPolicyInspection {
     status: &'static str,
 }
 
+/// The distributions the host floor is met on, for the refusal's words.
+const SUPPORTED_DISTROS: &str = "Debian 13 or newer, Ubuntu 26.04, Ubuntu 24.04 with the HWE \
+    kernel, Fedora, Arch and Void";
+
+/// A node whose host class needs process scopes runs under a host service, and
+/// only runit has an adapter: refuse where that service is about to be used.
+fn require_host_service_adapter_for_node(app_root: &std::path::Path) -> Result<()> {
+    let init = lillux::host_floor::init_system();
+    if init.has_host_service_adapter() {
+        return Ok(());
+    }
+    let runtime = ryeos_node_runtime::engine_init::load_locked_registered_isolation(app_root)?;
+    if matches!(
+        runtime.inspection().process_scopes,
+        ryeos_engine::isolation::IsolationProcessScopePolicy::Required { .. }
+    ) {
+        return Err(host_service_init_unsupported(init));
+    }
+    Ok(())
+}
+
+fn host_service_init_unsupported(init: lillux::host_floor::InitSystem) -> anyhow::Error {
+    anyhow::anyhow!(
+        "host_service_init_unsupported: this host's init system ({}) has no host-service adapter; \
+         only runit has one. Use a host class without process scopes, or a runit host",
+        init.name()
+    )
+}
+
+fn require_host_floor() -> Result<()> {
+    lillux::host_floor::judge(&lillux::host_floor::observe())
+        .map_err(|refused| anyhow::anyhow!("{refused}\nsupported: {SUPPORTED_DISTROS}"))
+}
+
+/// The doctor row for the host floor: what was found, and the refusal if the
+/// host is below it.
+fn host_floor_check(
+    facts: &lillux::host_floor::HostFloorFacts,
+) -> ryeos_core_tools::actions::doctor::CheckResult {
+    use ryeos_core_tools::actions::doctor::{FAIL, OK};
+    let found = serde_json::json!({
+        "kernel_floor": lillux::host_floor::KERNEL_FLOOR,
+        "glibc_floor": lillux::host_floor::GLIBC_FLOOR.to_string(),
+        "glibc": facts.glibc.map(|version| version.to_string()),
+        "init_system": lillux::host_floor::init_system().name(),
+    });
+    match lillux::host_floor::judge(facts) {
+        Ok(()) => check("host_floor", OK, found),
+        Err(refused) => {
+            let mut detail = found;
+            detail["code"] = refused.code().into();
+            detail["error"] = refused.to_string().into();
+            detail["fix"] = format!("run the node on a supported host: {SUPPORTED_DISTROS}").into();
+            check("host_floor", FAIL, detail)
+        }
+    }
+}
+
 /// Compile the node's signed policy generation as the daemon does.
 fn node_policy_check(app_root: &std::path::Path) -> ryeos_core_tools::actions::doctor::CheckResult {
     use ryeos_core_tools::actions::doctor::{FAIL, OK};
@@ -6926,11 +7004,31 @@ fn node_policy_failure_detail(
     app_root: &std::path::Path,
     error: anyhow::Error,
 ) -> serde_json::Value {
+    let error = ryeos_node::name_policy_generation_cure(app_root, error);
+    let mut detail = node_policy_cause_detail(&error);
+    // The recorded substrate identity is what a reset's refusal names. It is
+    // shown for comparison only: the reset never reads it as the digest.
+    if let (Ok(recorded), Some(object)) = (
+        ryeos_node::load_recorded_substrate_identity(app_root),
+        detail.as_object_mut(),
+    ) {
+        object.insert(
+            "recorded_substrate_identity_unverified".to_owned(),
+            serde_json::json!({
+                "image_digest": recorded.image_digest,
+                "protocol": recorded.protocol,
+                "compare_with": "the digest of the release image being installed",
+            }),
+        );
+    }
+    detail
+}
+
+fn node_policy_cause_detail(error: &anyhow::Error) -> serde_json::Value {
     use ryeos_node_runtime::node_policy::generation::{
         NodePolicySectionsMissing, POLICY_GENERATION_RESET_COMMAND,
     };
-    let error = ryeos_node::name_policy_generation_cure(app_root, error);
-    if let Some(detail) = stale_section_schema_detail(&error) {
+    if let Some(detail) = stale_section_schema_detail(error) {
         return detail;
     }
     match error
@@ -7098,6 +7196,7 @@ async fn run_start_command(argv: &[String], console: &crate::tty::Console) -> Re
     };
     apply_offline_operations_before_start(args.app_root.clone(), console);
     let env = LocalLifecycleEnv::load(args.app_root)?;
+    require_host_service_adapter_for_node(&env.config().app_root)?;
     let controller = LifecycleController::from_env(env);
     let endpoints = ryeos_node::StartEndpointConfiguration {
         bind: args.bind,
