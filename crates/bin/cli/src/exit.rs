@@ -1,8 +1,16 @@
-use crate::error::{CliDispatchError, CliError, CliTransportError};
+//! The CLI's exit statuses. A program embedding `ryeos` branches on these, so
+//! an existing value never changes meaning; the shipped CLI reference lists
+//! them.
+
+use crate::error::{CliDispatchError, CliError, CliTransportError, NodeUnready};
 
 pub const EX_USAGE: i32 = 64;
+/// The node is initialized and not running.
+pub const EX_UNAVAILABLE: i32 = 69;
 pub const EX_SOFTWARE: i32 = 70;
 pub const EX_TEMPFAIL: i32 = 75;
+/// The node refused the caller (HTTP 401 or 403).
+pub const EX_NOPERM: i32 = 77;
 pub const EX_CONFIG: i32 = 78;
 
 impl CliError {
@@ -13,6 +21,7 @@ impl CliError {
             CliError::Transport(t) => transport_exit_code(t),
             CliError::Io(_) => EX_SOFTWARE,
             CliError::Local { .. } => 1,
+            CliError::NodeState { state, .. } => node_state_exit_code(*state),
             CliError::Reported { .. } => 1,
             CliError::ProjectResolution(_) | CliError::ProjectRequired(_) => EX_USAGE,
         }
@@ -28,6 +37,14 @@ impl CliDispatchError {
     }
 }
 
+fn node_state_exit_code(state: NodeUnready) -> i32 {
+    match state {
+        NodeUnready::NotInitialized => EX_CONFIG,
+        NodeUnready::NotRunning => EX_UNAVAILABLE,
+        NodeUnready::Starting | NodeUnready::Unresponsive => EX_TEMPFAIL,
+    }
+}
+
 /// Exit code for a transport failure. The transport error type belongs to the
 /// shared client transport; its process exit policy stays with the CLI.
 pub fn transport_exit_code(error: &CliTransportError) -> i32 {
@@ -35,11 +52,58 @@ pub fn transport_exit_code(error: &CliTransportError) -> i32 {
         CliTransportError::DaemonJsonMissing { .. } => EX_TEMPFAIL,
         CliTransportError::DaemonJsonMalformed { .. } => EX_CONFIG,
         CliTransportError::Unreachable { .. } => EX_TEMPFAIL,
-        CliTransportError::HttpError { .. } => 1,
+        CliTransportError::HttpError { status, .. } => match status {
+            401 | 403 => EX_NOPERM,
+            429 | 502 | 503 | 504 => EX_TEMPFAIL,
+            _ => 1,
+        },
         CliTransportError::BodyDecode { .. } => EX_SOFTWARE,
         CliTransportError::SigningKeyMissing { .. } => EX_TEMPFAIL,
         CliTransportError::SigningKeyUnloadable { .. } => EX_CONFIG,
         CliTransportError::ClientKeyUnreadable { .. } => EX_CONFIG,
         CliTransportError::AudienceDiscoveryFailed { .. } => EX_TEMPFAIL,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn node_states_have_their_own_exit_statuses() {
+        for (state, code) in [
+            (NodeUnready::NotInitialized, 78),
+            (NodeUnready::NotRunning, 69),
+            (NodeUnready::Starting, 75),
+            (NodeUnready::Unresponsive, 75),
+        ] {
+            let error = CliError::NodeState {
+                state,
+                detail: String::new(),
+            };
+            assert_eq!(error.exit_code(), code, "{state:?}");
+        }
+    }
+
+    #[test]
+    fn http_statuses_separate_refusal_and_retry_from_other_failures() {
+        for (status, code) in [
+            (400, 1),
+            (401, 77),
+            (403, 77),
+            (404, 1),
+            (409, 1),
+            (429, 75),
+            (500, 1),
+            (502, 75),
+            (503, 75),
+            (504, 75),
+        ] {
+            let error = CliTransportError::HttpError {
+                status,
+                body: String::new(),
+            };
+            assert_eq!(transport_exit_code(&error), code, "HTTP {status}");
+        }
     }
 }
