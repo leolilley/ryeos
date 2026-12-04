@@ -12,6 +12,7 @@ pub async fn lifecycle_preflight(app_root: &Path) -> Result<(), CliError> {
     let env = ryeos_node::LocalLifecycleEnv::load(Some(app_root.to_path_buf())).map_err(|e| {
         CliError::Local {
             detail: format!("resolve local node lifecycle env: {e:#}"),
+            fix: crate::error::fix::NODE.into(),
         }
     })?;
     let controller = ryeos_node::LifecycleController::from_env(env);
@@ -24,6 +25,7 @@ pub async fn lifecycle_preflight(app_root: &Path) -> Result<(), CliError> {
     for attempt in 1..=BUSY_ATTEMPTS {
         match controller.status().await.map_err(|e| CliError::Local {
             detail: format!("read lifecycle status: {e:#}"),
+            fix: crate::error::fix::NODE.into(),
         })? {
             ryeos_node::LifecycleStatus::Running { .. } => return Ok(()),
             ryeos_node::LifecycleStatus::NotInitialized { diagnostics } => {

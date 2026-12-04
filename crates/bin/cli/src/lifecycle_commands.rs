@@ -68,6 +68,11 @@ use crate::error::CliError;
 #[error("{0}")]
 struct ReportedLocalFailure(String);
 
+/// The arguments did not parse for the lifecycle command.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+struct LifecycleUsage(String);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LocalCommandDescriptor {
     pub tokens: &'static [&'static str],
@@ -451,7 +456,9 @@ pub async fn try_dispatch(
         ("init", _) => {
             run_init_command(&argv[1..], console)
                 .await
-                .map_err(map_local_err)?;
+                .map_err(map_local_err_with(
+                    "fix the cause it names, then run `ryeos init` again",
+                ))?;
             Ok(true)
         }
         #[cfg(feature = "model-provider-setup")]
@@ -464,13 +471,13 @@ pub async fn try_dispatch(
         ("node", Some("status")) => {
             run_status_command(&argv[2..], console)
                 .await
-                .map_err(map_local_err)?;
+                .map_err(map_local_err_with(APP_ROOT_FIX))?;
             Ok(true)
         }
         ("node", Some("doctor")) => {
             run_node_doctor_command(&argv[2..], console)
                 .await
-                .map_err(map_local_err)?;
+                .map_err(map_local_err_with(APP_ROOT_FIX))?;
             Ok(true)
         }
         ("node", Some("offline-operation")) if argv.get(2).map(String::as_str) == Some("facts") => {
@@ -721,7 +728,9 @@ pub async fn try_dispatch(
             Ok(true)
         }
         ("node", Some("host")) if argv.get(2).map(String::as_str) == Some("setup") => {
-            run_node_host_setup_command(&argv[3..], console).map_err(map_local_err)?;
+            run_node_host_setup_command(&argv[3..], console).map_err(map_local_err_with(
+                "fix the cause it names, then run `ryeos node host setup --confirm` again",
+            ))?;
             Ok(true)
         }
         ("node", Some("host")) if argv.get(2).map(String::as_str) == Some("retire") => {
@@ -731,13 +740,17 @@ pub async fn try_dispatch(
         ("start", _) => {
             run_start_command(&argv[1..], console)
                 .await
-                .map_err(map_local_err)?;
+                .map_err(map_local_err_with(
+                    "run `ryeos node doctor` for the cause, then `ryeos start`",
+                ))?;
             Ok(true)
         }
         ("stop", _) => {
             run_stop_command(&argv[1..], console)
                 .await
-                .map_err(map_local_err)?;
+                .map_err(map_local_err_with(
+                    "run `ryeos node status`; if the node is still running, retry `ryeos stop`",
+                ))?;
             Ok(true)
         }
         _ => Ok(false),
@@ -2216,17 +2229,32 @@ fn run_execution_history_reset_command(
     Ok(())
 }
 
+/// A lifecycle command's failure. Its messages come from the node libraries,
+/// so the fix is the command's own: the node-doctor route unless the verb
+/// names a better one with `map_local_err_with`.
 fn map_local_err(e: anyhow::Error) -> CliError {
-    if let Some(error) = e.downcast_ref::<ReportedLocalFailure>() {
-        return CliError::Reported {
-            detail: error.to_string(),
+    map_local_err_with(crate::error::fix::NODE)(e)
+}
+
+fn map_local_err_with(fix: &'static str) -> impl Fn(anyhow::Error) -> CliError {
+    move |e| {
+        if let Some(error) = e.downcast_ref::<ReportedLocalFailure>() {
+            return CliError::Reported {
+                detail: error.to_string(),
+            };
+        }
+        if let Some(error) = e.downcast_ref::<std::io::Error>() {
+            return CliError::Io(std::io::Error::new(error.kind(), error.to_string()));
+        }
+        let fix = if e.downcast_ref::<LifecycleUsage>().is_some() {
+            crate::error::fix::USAGE
+        } else {
+            fix
         };
-    }
-    if let Some(error) = e.downcast_ref::<std::io::Error>() {
-        return CliError::Io(std::io::Error::new(error.kind(), error.to_string()));
-    }
-    CliError::Local {
-        detail: format!("{e:#}"),
+        CliError::Local {
+            detail: format!("{e:#}"),
+            fix: fix.to_string(),
+        }
     }
 }
 
@@ -7530,10 +7558,14 @@ pub(crate) fn parse_or_render_help<P: Parser>(
                 console.text(&s)?;
                 Ok(None)
             }
-            _ => Err(anyhow::anyhow!("{e}")),
+            _ => Err(LifecycleUsage(e.to_string()).into()),
         },
     }
 }
+
+/// The fix when a command that reads the node's own health cannot run.
+const APP_ROOT_FIX: &str = "check that the app root names the node you mean (RYEOS_APP_ROOT or \
+                            --app-root), then retry";
 
 /// Lifecycle commands act directly on a node's files, with no daemon to check
 /// the caller, so they need the node's operator key. With another key selected

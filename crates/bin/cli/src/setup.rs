@@ -31,6 +31,7 @@ pub(crate) fn discover_verified_providers(app_root: &Path) -> Result<ProviderCat
     let snapshot = crate::node_descriptors::load_verified_snapshot(app_root).map_err(|error| {
         CliError::Local {
             detail: format!("load verified provider registrations: {error:#}"),
+            fix: crate::error::fix::NODE.into(),
         }
     })?;
     let bundle_roots = crate::effective_metadata::snapshot_bundle_roots(&snapshot);
@@ -38,6 +39,7 @@ pub(crate) fn discover_verified_providers(app_root: &Path) -> Result<ProviderCat
         crate::effective_metadata::build_effective_item_engine(app_root, None, &bundle_roots)
             .map_err(|error| CliError::Local {
                 detail: format!("build verified provider projection: {error:#}"),
+                fix: crate::error::fix::NODE.into(),
             })?;
     let mut ids = BTreeSet::new();
     let mut warnings = Vec::new();
@@ -393,6 +395,7 @@ impl LocalSetupClient {
                     "provider '{}' does not declare a validation operation",
                     projection.display_name
                 ),
+                fix: crate::error::fix::BUNDLE.into(),
             })?;
         let validation_ref = ryeos_engine::canonical_ref::CanonicalRef::parse(&validation.r#ref)
             .map_err(|error| CliError::Local {
@@ -400,6 +403,7 @@ impl LocalSetupClient {
                     "provider '{}' declares invalid validation ref '{}': {error}",
                     projection.display_name, validation.r#ref
                 ),
+                fix: crate::error::fix::BUNDLE.into(),
             })?;
         if validation_ref.to_string() != SUPPORTED_PROVIDER_VALIDATION_REF {
             return Err(CliError::Local {
@@ -407,6 +411,7 @@ impl LocalSetupClient {
                     "provider '{}' declares unsupported validation operation '{}'",
                     projection.display_name, validation.r#ref
                 ),
+                fix: crate::error::fix::BUNDLE.into(),
             });
         }
         self.post(

@@ -68,6 +68,7 @@ pub async fn try_offline_dispatch(
     )
     .map_err(|error| CliError::Local {
         detail: format!("load node isolation policy: {error:#}"),
+        fix: crate::error::fix::NODE.into(),
     })?;
     // One generation operation spans descriptor resolution, binary capture,
     // and any direct client/tool exec handoff. A TUI/help launch must never
@@ -83,6 +84,7 @@ pub async fn try_offline_dispatch(
         .registered_generation_node_trust()
         .ok_or_else(|| CliError::Local {
             detail: "retained isolation generation omitted node trust".to_string(),
+            fix: crate::error::fix::BUG.into(),
         })?;
     let snapshot = crate::node_descriptors::load_verified_snapshot_with_trust(app_root, node_trust)
         .map_err(local_err)?;
@@ -108,6 +110,7 @@ pub async fn try_offline_dispatch(
         CommandRegistry::from_records(&snapshot.commands, &command_registration.runtime_policy())
             .map_err(|error| CliError::Local {
             detail: format!("load verified node commands: {error:#}"),
+            fix: crate::error::fix::NODE.into(),
         })?;
     let Ok(matched) = registry.resolve(argv) else {
         return Ok(None);
@@ -135,6 +138,7 @@ pub async fn try_offline_dispatch(
             "command '{}' has invalid execute ref '{}': {e}",
             matched.command.name, execute_ref
         ),
+        fix: crate::error::fix::BUNDLE.into(),
     })?;
 
     // 4. Boot engine (lazy — only reached when we know we have a match)
@@ -164,7 +168,10 @@ pub async fn try_offline_dispatch(
         &mut stripped_tail,
         &live_flags,
     )
-    .map_err(|detail| CliError::Local { detail })?
+    .map_err(|detail| CliError::Local {
+        detail,
+        fix: crate::error::fix::USAGE.into(),
+    })?
     .live_project;
     let tail = &stripped_tail[..];
 
@@ -209,7 +216,10 @@ pub async fn try_offline_dispatch(
         let execution_item = effective_item(
             &execution_engine,
             app_root,
-            CanonicalRef::parse(execute_ref).map_err(|error| local_err(error.into()))?,
+            CanonicalRef::parse(execute_ref).map_err(|error| CliError::Local {
+                detail: format!("invalid execute ref '{execute_ref}': {error}"),
+                fix: crate::error::fix::BUNDLE.into(),
+            })?,
             project_path,
             execute_ref,
         )?;
@@ -224,6 +234,7 @@ pub async fn try_offline_dispatch(
                 detail: format!(
                     "--live-project is enforced only for offline tool execution; {what} cannot honour it"
                 ),
+                fix: "run it without --live-project".into(),
             });
         }
         Ok(())
@@ -391,6 +402,7 @@ fn effective_item_from_project_root(
 
     engine.effective_item(request).map_err(|e| CliError::Local {
         detail: format!("resolve '{execute_ref}': {e}"),
+        fix: crate::error::fix::NODE.into(),
     })
 }
 
@@ -453,6 +465,7 @@ async fn exec_client(
         .get("launch")
         .ok_or_else(|| CliError::Local {
             detail: format!("item '{item_ref}' composed value missing launch block"),
+            fix: crate::error::fix::BUNDLE.into(),
         })?;
 
     let mode = launch
@@ -464,6 +477,7 @@ async fn exec_client(
             detail: format!(
                 "offline launch for '{item_ref}' only supports cli_exec mode, got {mode:?}"
             ),
+            fix: crate::error::fix::BUNDLE.into(),
         });
     }
 
@@ -473,6 +487,7 @@ async fn exec_client(
         .and_then(|v| v.as_str())
         .ok_or_else(|| CliError::Local {
             detail: format!("item '{item_ref}' composed value missing launch.binary_ref"),
+            fix: crate::error::fix::BUNDLE.into(),
         })?;
 
     // Resolve binary via engine's binary resolver
@@ -482,6 +497,7 @@ async fn exec_client(
         .as_ref()
         .ok_or_else(|| CliError::Local {
             detail: format!("item '{item_ref}' not from an installed bundle"),
+            fix: "offline commands run only items from installed bundles: install its bundle, or start the node with `ryeos start` and run it there".into(),
         })?;
 
     let captured = ryeos_engine::binary_resolver::capture_bundle_binary_ref(
@@ -491,6 +507,7 @@ async fn exec_client(
     )
     .map_err(|e| CliError::Local {
         detail: format!("resolve client binary '{binary_ref}': {e}"),
+        fix: crate::error::fix::BUNDLE.into(),
     })?;
 
     let args = client_args_from_launch(launch, command_def, tail, project_path)?;
@@ -512,10 +529,12 @@ async fn exec_client(
     )
     .map_err(|error| CliError::Local {
         detail: format!("retain captured client executable: {error}"),
+        fix: crate::error::fix::NODE.into(),
     })?;
     let error = lillux::replace_current_process(&mut command);
     Err(CliError::Local {
         detail: format!("exec client '{item_ref}' from verified descriptor: {error}"),
+        fix: crate::error::fix::NODE.into(),
     })
 }
 
@@ -607,6 +626,7 @@ fn resolve_offline_project_isolation_authority(
         )
         .map_err(|error| CliError::Local {
             detail: format!("resolve offline project authority: {error:#}"),
+            fix: crate::error::fix::NODE.into(),
         })?;
     let project = ryeos_app::execution_provenance::isolation_project_authority_for_project(
         &project_authority,
@@ -616,6 +636,7 @@ fn resolve_offline_project_isolation_authority(
     )
     .map_err(|error| CliError::Local {
         detail: format!("compile offline project confinement: {error:#}"),
+        fix: crate::error::fix::NODE.into(),
     })?;
     Ok(OfflineProjectIsolationAuthority {
         _project_authority: project_authority,
@@ -640,6 +661,7 @@ fn enforce_live_demand(
     };
     let root = if derived_has_filesystem_bindings(derived).map_err(|error| CliError::Local {
         detail: format!("offline tool `{tool_ref}`: {error:#}"),
+        fix: crate::error::fix::BUNDLE.into(),
     })? {
         ProcessInputRootSelection::SparsePrivate
     } else {
@@ -654,6 +676,7 @@ fn enforce_live_demand(
                 "read_write",
             )
             .to_string(),
+            fix: "run it with `--pin-project` instead of --live-project, or without either".into(),
         });
     }
     Ok(())
@@ -681,12 +704,14 @@ fn exec_tool(
         .transpose()
         .map_err(|error| CliError::Local {
             detail: format!("offline tool `{tool_ref_str}`: {error}"),
+            fix: crate::error::fix::BUNDLE.into(),
         })?;
     if posture.is_some_and(|posture| posture.is_host_direct()) {
         return Err(CliError::Local {
             detail: format!(
-                "offline tool `{tool_ref_str}` declares host_authority: required; start the node and run it as the configured operator under a host_access grant"
+                "offline tool `{tool_ref_str}` declares host_authority: required, so it cannot run offline"
             ),
+            fix: "start the node with `ryeos start` and run it as the configured operator under a host_access grant".into(),
         });
     }
     // Check executor_id
@@ -702,6 +727,7 @@ fn exec_tool(
                 detail: format!(
                     "offline tool `{tool_ref_str}` must use @subprocess executor, got {other:?}"
                 ),
+                fix: crate::error::fix::BUNDLE.into(),
             });
         }
     }
@@ -712,6 +738,7 @@ fn exec_tool(
     let project_path_buf =
         std::fs::canonicalize(project_path).map_err(|error| CliError::Local {
             detail: format!("resolve offline project path `{project_path}`: {error}"),
+            fix: format!("check that the project directory `{project_path}` exists and is readable, then retry"),
         })?;
     let project_path_owned = project_path_buf.to_string_lossy().into_owned();
     let project_path = project_path_owned.as_str();
@@ -731,6 +758,7 @@ fn exec_tool(
         .get("config")
         .ok_or_else(|| CliError::Local {
             detail: format!("offline tool `{tool_ref_str}` missing config block"),
+            fix: crate::error::fix::BUNDLE.into(),
         })?;
 
     let command_template = config
@@ -738,6 +766,7 @@ fn exec_tool(
         .and_then(|v| v.as_str())
         .ok_or_else(|| CliError::Local {
             detail: format!("offline tool `{tool_ref_str}` missing config.command"),
+            fix: crate::error::fix::BUNDLE.into(),
         })?;
 
     if !command_template.starts_with("bin:") && !command_template.starts_with("bin/") {
@@ -745,6 +774,7 @@ fn exec_tool(
             detail: format!(
                 "offline subprocess tools may only execute trusted `bin:` or `bin/` commands, got `{command_template}`"
             ),
+            fix: crate::error::fix::BUNDLE.into(),
         });
     }
 
@@ -754,10 +784,12 @@ fn exec_tool(
         .as_ref()
         .ok_or_else(|| CliError::Local {
             detail: format!("tool '{tool_ref_str}' not from an installed bundle"),
+            fix: "offline commands run only items from installed bundles: install its bundle, or start the node with `ryeos start` and run it there".into(),
         })?;
 
     let params_json = serde_json::to_string(&params).map_err(|e| CliError::Local {
         detail: e.to_string(),
+        fix: crate::error::fix::BUG.into(),
     })?;
 
     // Resolve binary
@@ -769,6 +801,7 @@ fn exec_tool(
     )
     .map_err(|e| CliError::Local {
         detail: format!("resolve offline binary `{cmd}`: {e}"),
+        fix: crate::error::fix::BUNDLE.into(),
     })?;
 
     // Build args
@@ -779,6 +812,7 @@ fn exec_tool(
         .transpose()
         .map_err(|error| CliError::Local {
             detail: format!("offline tool `{tool_ref_str}` has invalid config.args: {error}"),
+            fix: crate::error::fix::BUNDLE.into(),
         })?
         .unwrap_or_default();
     let args = authored_args
@@ -793,6 +827,7 @@ fn exec_tool(
                 Err(CliError::Local {
                     detail: "offline execution cannot redeem admitted source member arguments"
                         .to_owned(),
+                    fix: "start the node with `ryeos start` and run it there".into(),
                 })
             }
         })
@@ -918,6 +953,7 @@ fn exec_tool(
         )
         .map_err(|error| CliError::Local {
             detail: format!("offline tool isolation refused execution: {error}"),
+            fix: crate::error::fix::NODE.into(),
         })?;
 
     if inherit_stdio {
@@ -936,6 +972,7 @@ fn exec_tool(
                     "offline tool `{tool_ref_str}` failed with exit {:?}: {}",
                     result.exit_code, result.stderr
                 ),
+                fix: crate::error::fix::RESULT.into(),
             });
         }
         return Ok(Some(serde_json::json!({ "status": "ok" })));
@@ -949,6 +986,7 @@ fn exec_tool(
                 "offline tool `{tool_ref_str}` failed with exit {:?}\nstdout:\n{}\nstderr:\n{}",
                 result.exit_code, result.stdout, result.stderr
             ),
+            fix: crate::error::fix::RESULT.into(),
         });
     }
 
@@ -994,10 +1032,12 @@ fn dispatch_service(
             return Err(CliError::Local {
                 detail: format!(
                     "service '{}' declares local_execute but availability is \
-                     '{availability}'; set availability to local or drop \
-                     local_execute",
+                     '{availability}'",
                     item.canonical_ref
                 ),
+                fix: "its bundle must set availability to local or drop local_execute: update \
+                      the bundle, or report it to its publisher"
+                    .into(),
             });
         }
         return Ok(ServiceDispatchOutcome::Handled(None));
@@ -1046,6 +1086,7 @@ fn dispatch_service(
     // Dispatch tool
     let canonical = CanonicalRef::parse(&tool_ref).map_err(|e| CliError::Local {
         detail: format!("invalid offline tool ref '{tool_ref}': {e}"),
+        fix: crate::error::fix::BUNDLE.into(),
     })?;
     let tool_item = effective_item(engine, app_root, canonical, project_path, &tool_ref)?;
     exec_tool(
@@ -1070,6 +1111,7 @@ fn run_standalone_service(
 
     let params_json = serde_json::to_string(&params).map_err(|error| CliError::Local {
         detail: format!("encode standalone service params: {error}"),
+        fix: crate::error::fix::BUG.into(),
     })?;
     let ryeosd = resolve_ryeosd_binary();
     let output = std::process::Command::new(&ryeosd)
@@ -1097,6 +1139,7 @@ fn run_standalone_service(
                 "standalone service `{service_ref}` failed with exit {:?}: {detail}",
                 output.status.code()
             ),
+            fix: crate::error::fix::RESULT.into(),
         });
     }
 
@@ -1122,8 +1165,9 @@ fn ensure_daemon_stopped_for_standalone(app_root: &Path) -> Result<(), CliError>
         }
         Err(error) => Err(CliError::Local {
             detail: format!(
-                "this command requires stopped-node authority and the daemon appears to be running. Run `ryeos stop`, then retry. ({error:#})"
+                "this command requires stopped-node authority and the daemon appears to be running ({error:#})"
             ),
+            fix: "run `ryeos stop`, then retry".into(),
         }),
     }
 }
@@ -1141,11 +1185,13 @@ async fn prefer_live_daemon_for_dual_mode(app_root: &Path) -> Result<bool, CliEr
         ryeos_node::LocalLifecycleEnv::load(Some(app_root.to_path_buf())).map_err(|error| {
             CliError::Local {
                 detail: format!("resolve local node lifecycle state: {error:#}"),
+                fix: crate::error::fix::NODE.into(),
             }
         })?;
     let controller = ryeos_node::LifecycleController::from_env(env);
     match controller.status().await.map_err(|error| CliError::Local {
         detail: format!("read local node lifecycle state: {error:#}"),
+        fix: crate::error::fix::NODE.into(),
     })? {
         ryeos_node::LifecycleStatus::Running { .. }
         | ryeos_node::LifecycleStatus::Starting { .. }
@@ -1191,9 +1237,11 @@ fn resolve_ryeosd_binary() -> PathBuf {
 // Helpers
 // ---------------------------------------------------------------------------
 
+/// A failure loading or using the node's own registered state.
 fn local_err(error: anyhow::Error) -> CliError {
     CliError::Local {
         detail: format!("{error:#}"),
+        fix: crate::error::fix::NODE.into(),
     }
 }
 
@@ -1211,20 +1259,20 @@ fn resolve_offline_cwd(
     let canonical = std::fs::canonicalize(&candidate).map_err(|error| CliError::Local {
         detail: format!(
             "offline tool `{tool_ref}` cwd `{expanded_cwd}` does not resolve to an existing directory: {error}"
-        ),
+        ), fix: "run it from a project that holds the directory the tool's cwd names, or correct the tool's cwd in its bundle".into(),
     })?;
     let metadata = std::fs::metadata(&canonical).map_err(|error| CliError::Local {
         detail: format!(
             "inspect offline tool `{tool_ref}` cwd `{}`: {error}",
             canonical.display()
-        ),
+        ), fix: "run it from a project that holds the directory the tool's cwd names, or correct the tool's cwd in its bundle".into(),
     })?;
     if !metadata.is_dir() {
         return Err(CliError::Local {
             detail: format!(
                 "offline tool `{tool_ref}` cwd `{expanded_cwd}` resolves to `{}`, which is not a directory",
                 canonical.display()
-            ),
+            ), fix: "run it from a project that holds the directory the tool's cwd names, or correct the tool's cwd in its bundle".into(),
         });
     }
 
@@ -1935,7 +1983,7 @@ else:
         let plain = HashMap::new();
 
         let err = enforce_live_demand(&sourced, "tool:acme/sweep", "tool:py", true).unwrap_err();
-        let CliError::Local { detail } = err else {
+        let CliError::Local { detail, .. } = err else {
             panic!("typed local refusal")
         };
         assert!(
@@ -2039,7 +2087,7 @@ else:
         .unwrap_err();
 
         match err {
-            CliError::Local { detail } => {
+            CliError::Local { detail, .. } => {
                 assert!(
                     detail.contains("standalone service `service:custom`"),
                     "{detail}"
@@ -2119,7 +2167,7 @@ else:
         let err = try_offline_dispatch_for_test(&["custom".to_string()], &fixture.system, ".")
             .unwrap_err();
         match err {
-            CliError::Local { detail } => {
+            CliError::Local { detail, .. } => {
                 assert!(detail.contains("command token collision"), "{detail}");
             }
             other => panic!("unexpected error: {other:?}"),
@@ -2146,7 +2194,7 @@ else:
         )
         .unwrap_err();
         match err {
-            CliError::Local { detail } => {
+            CliError::Local { detail, .. } => {
                 assert!(
                     detail.contains("trusted `bin:` or `bin/` commands"),
                     "{detail}"
@@ -2202,7 +2250,7 @@ else:
         )
         .unwrap_err();
         match error {
-            CliError::Local { detail } => {
+            CliError::Local { detail, .. } => {
                 assert!(detail.contains("removed"), "{detail}");
                 assert!(detail.contains("${params_json}"), "{detail}");
             }
@@ -2230,7 +2278,7 @@ else:
         )
         .unwrap_err();
         match error {
-            CliError::Local { detail } => {
+            CliError::Local { detail, .. } => {
                 assert!(detail.contains("invalid config.args"), "{detail}");
             }
             other => panic!("unexpected error: {other:?}"),

@@ -50,10 +50,10 @@ pub enum CliError {
     #[error(transparent)]
     Io(#[from] std::io::Error),
 
-    /// Failure inside a hardcoded lifecycle/bootstrap command.
-    /// These run in-process without daemon dispatch.
+    /// A refusal or failure the CLI itself found, in-process. `detail` is the
+    /// cause and `fix` what to do about it; the site that refuses names both.
     #[error("{detail}")]
-    Local { detail: String },
+    Local { detail: String, fix: String },
 
     /// The local node cannot serve a daemon-backed command, and why. The exit
     /// status carries `state`, so a calling program need not read the text.
@@ -80,6 +80,26 @@ pub enum CliError {
     /// valid recovery choice.
     #[error("project resolution: {0}")]
     ProjectRequired(String),
+}
+
+/// Fixes shared by many refusals. A refusal with a more particular remedy
+/// names its own.
+pub mod fix {
+    /// The arguments did not fit the command.
+    pub const USAGE: &str = "check the arguments with `ryeos help <command>`, then retry";
+    /// Something the CLI relies on was not as it must be: not the person's to
+    /// repair.
+    pub const BUG: &str = "this is a ryeos bug: report it with the command and this message";
+    /// An installed bundle declares something this CLI cannot run.
+    pub const BUNDLE: &str = "the command's bundle declares something this ryeos cannot run: \
+                              update the bundle, or report it to its publisher";
+    /// The local node's own files or state could not be read or used.
+    pub const NODE: &str = "run `ryeos node doctor` for the cause, then retry";
+    /// The command ran and its result is a failure that names its own cause.
+    pub const RESULT: &str = "the command ran and reported this failure: correct what it names, \
+                              then retry";
+    /// The terminal session ended under the command.
+    pub const TERMINAL: &str = "run the command again in a terminal that stays open";
 }
 
 /// Why the local node cannot serve a daemon-backed command.
@@ -111,12 +131,7 @@ impl CliError {
                 "COMMAND FAILED",
                 "check that the path it names exists and is readable, then retry".to_string(),
             ),
-            Self::Local { .. } => (
-                "COMMAND FAILED",
-                "run `ryeos help <command>` for its usage; if the message names a cause, \
-                 fix that and retry"
-                    .to_string(),
-            ),
+            Self::Local { fix, .. } => ("COMMAND FAILED", fix.clone()),
             Self::NodeState { state, fix, .. } => (node_state_heading(*state), fix.clone()),
             Self::Reported { .. } => ("COMMAND FAILED", "see the report above".to_string()),
             Self::ProjectResolution(_) => (
