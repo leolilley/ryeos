@@ -258,6 +258,117 @@ fn every_profile_lets_a_session_hold_the_record_read_capabilities() {
     }
 }
 
+/// Every shipped profile states the records reads a seat holds in exactly one
+/// shape: a session may hold the get and kinds capabilities and never list's,
+/// get answers only the capability report with its keying and unverified
+/// parameters denied, kinds is bounded, and no entry reaches list. A changed
+/// or widened entry in any profile fails here, naming the profile and field.
+#[test]
+fn every_profile_pins_the_records_seat_entries_exactly() {
+    let mut checked = 0;
+    for path in profile_paths() {
+        let name = path.display().to_string();
+        let profile = profile(&path);
+
+        let scopes: Vec<&str> = profile["policies"]["ui_browser_sessions"]["session_scopes"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{name}: ui_browser_sessions.session_scopes is not a list"))
+            .iter()
+            .map(|scope| scope.as_str().unwrap())
+            .filter(|scope| scope.contains("records/"))
+            .collect();
+        let mut sorted_scopes = scopes.clone();
+        sorted_scopes.sort_unstable();
+        assert_eq!(
+            sorted_scopes,
+            [
+                "ryeos.execute.service.records/get",
+                "ryeos.execute.service.records/kinds"
+            ],
+            "{name}: ui_browser_sessions.session_scopes records entries"
+        );
+
+        let reads = profile["policies"][SECTION_NAME]["reads"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{name}: {SECTION_NAME}.reads is not a list"));
+        let entries_for = |target: &str| -> Vec<&Value> {
+            reads
+                .iter()
+                .filter(|entry| entry["target"] == target)
+                .collect()
+        };
+        assert!(
+            entries_for("service:records/list").is_empty(),
+            "{name}: {SECTION_NAME}.reads has an entry targeting service:records/list"
+        );
+
+        let get = entries_for(GET);
+        assert_eq!(
+            get.len(),
+            1,
+            "{name}: {SECTION_NAME}.reads entries for {GET}"
+        );
+        let get = get[0];
+        assert_eq!(
+            get["when"],
+            json!({"record_kind": ["capability_report"]}),
+            "{name}: {GET} when"
+        );
+        let mut denied: Vec<&str> = get["deny_params"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{name}: {GET} deny_params is not a list"))
+            .iter()
+            .map(|param| param.as_str().unwrap())
+            .collect();
+        denied.sort_unstable();
+        assert_eq!(
+            denied,
+            ["hash", "holder", "include_unverified", "key"],
+            "{name}: {GET} deny_params"
+        );
+        let mut get_fields: Vec<&str> = get
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        get_fields.sort_unstable();
+        assert_eq!(
+            get_fields,
+            ["deny_params", "target", "when"],
+            "{name}: {GET} fields"
+        );
+
+        let kinds = entries_for(KINDS);
+        assert_eq!(
+            kinds.len(),
+            1,
+            "{name}: {SECTION_NAME}.reads entries for {KINDS}"
+        );
+        let kinds = kinds[0];
+        assert_eq!(
+            kinds["max_result_bytes"],
+            json!(16384),
+            "{name}: {KINDS} max_result_bytes"
+        );
+        assert_eq!(kinds["max_items"], json!(64), "{name}: {KINDS} max_items");
+        let mut kinds_fields: Vec<&str> = kinds
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        kinds_fields.sort_unstable();
+        assert_eq!(
+            kinds_fields,
+            ["max_items", "max_result_bytes", "target"],
+            "{name}: {KINDS} fields"
+        );
+        checked += 1;
+    }
+    assert!(checked > 0, "no shipped profile was checked");
+}
+
 #[test]
 fn a_principal_sees_names_grades_and_providers_and_no_free_text() {
     let shown = shown();

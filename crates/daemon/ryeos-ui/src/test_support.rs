@@ -59,19 +59,9 @@ pub fn fixture_project_root(state: &AppState) -> std::path::PathBuf {
     project
 }
 
-/// The presentation fixture bound to the project `spelling` names, launched
-/// by the node operator. Its signed shared Config is an item of the state's
-/// fixture bundle. `spelling` may be any equivalent path of the canonical root.
-async fn live_presentation_in_project(
-    state: &AppState,
-    spelling: &std::path::Path,
-    initial_surface: Option<&str>,
-) -> (
-    String,
-    ryeos_app::handler_context::HandlerContext,
-    ryeos_client_base::ui::UiPresentationProducer,
-    crate::browser_session::BindingAttachmentCoordinate,
-) {
+/// Write the fixture shared-presentation Config as a bundle item and return
+/// its name. `initial_surface`, when given, is the one initial Surface.
+fn write_presentation_config(state: &AppState, initial_surface: Option<&str>) -> String {
     let mut body = String::from(
         "category: test\nversion: '1'\nshared_presentation:\n  schema: 2\n  title: Test presentation\n  launcher: launch\n  dialogs:\n    - id: launch\n      title: Launch\n      view: 'view:ryeos/ui/launcher'\n  capabilities:\n    sources: []\n    affordances: []\n",
     );
@@ -88,6 +78,23 @@ async fn live_presentation_in_project(
     let fixture_id = NEXT_FIXTURE_CONFIG.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let config_name = format!("test/presentation-{fixture_id}");
     write_fixture_bundle_item(state, &format!("config/{config_name}.yaml"), &body);
+    config_name
+}
+
+/// The presentation fixture bound to the project `spelling` names, launched
+/// by the node operator. Its signed shared Config is an item of the state's
+/// fixture bundle. `spelling` may be any equivalent path of the canonical root.
+async fn live_presentation_in_project(
+    state: &AppState,
+    spelling: &std::path::Path,
+    initial_surface: Option<&str>,
+) -> (
+    String,
+    ryeos_app::handler_context::HandlerContext,
+    ryeos_client_base::ui::UiPresentationProducer,
+    crate::browser_session::BindingAttachmentCoordinate,
+) {
+    let config_name = write_presentation_config(state, initial_surface);
     let operator = operator_launch_context(state);
     let principal = operator.fingerprint.clone();
     let minted = crate::handlers::ui_launch_mint::handle(
@@ -399,6 +406,52 @@ pub async fn live_presentation_with_surface_in_project(
 ) {
     let (id, ctx, producer, _) =
         live_presentation_in_project(state, spelling, Some(surface_ref)).await;
+    let session = crate::state::get_ui_state(state)
+        .unwrap()
+        .browser_sessions
+        .get_session(&id)
+        .unwrap();
+    let membership = &session.presentations[&producer.presentation_id];
+    assert_eq!(membership.surfaces.len(), 1, "one authored initial Surface");
+    let coordinate = membership
+        .surfaces
+        .values()
+        .next()
+        .unwrap()
+        .coordinate
+        .clone();
+    (id, ctx, producer, coordinate)
+}
+
+/// A projectless presentation for the verified non-operator member
+/// ([`test_member_principal`]) whose one authored initial Surface is
+/// `surface_ref`. The member's class must admit that Surface. Returns the
+/// session, its context, the claimed producer and the Surface's coordinate.
+pub async fn live_member_presentation_with_surface(
+    state: &AppState,
+    surface_ref: &str,
+) -> (
+    String,
+    ryeos_app::handler_context::HandlerContext,
+    ryeos_client_base::ui::UiPresentationProducer,
+    crate::browser_session::BindingAttachmentCoordinate,
+) {
+    let config_name = write_presentation_config(state, Some(surface_ref));
+    let principal = test_member_principal();
+    let minted = crate::handlers::ui_launch_mint::handle(
+        crate::handlers::ui_launch_mint::Request {
+            ui_binding_contract_revision: crate::UI_BINDING_CONTRACT_REVISION.into(),
+            root_ref: format!("config:{config_name}"),
+            project_path: None,
+            user_principal_id: Some(principal.clone()),
+            scopes: None,
+        },
+        ryeos_app::handler_context::HandlerContext::new(principal, vec!["*".into()], true),
+        Arc::new(state.clone()),
+    )
+    .await
+    .expect("compile the member's fixture Config");
+    let (id, ctx, producer, _) = claim_minted_presentation(state, &minted).await;
     let session = crate::state::get_ui_state(state)
         .unwrap()
         .browser_sessions
