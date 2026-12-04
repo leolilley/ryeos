@@ -1412,7 +1412,7 @@ mod tests {
         // Unknown schema.
         let mut fx = Fx::new();
         let mut body = fx.body(PrincipalEventKind::AddKey, &fx.root.clone(), &a, Vec::new());
-        body.schema = "ryeos/principal-event/v2".into();
+        body.schema = "ryeos/principal-event/v3".into();
         fx.push_body(body, &fx.root.clone(), &a);
         assert_eq!(code(&fx.record()), malformed);
         // subject_signature on a kind that takes none.
