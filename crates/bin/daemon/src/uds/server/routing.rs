@@ -242,6 +242,21 @@ fn rpc_result(request_id: u64, result: Result<serde_json::Value>) -> RpcResponse
                     json!({ "code": dispatch.code() }),
                 );
             }
+            // A launch refused while preparing carries its typed refusal inside
+            // the launch error a handler propagates with `?`; the code must
+            // survive that wrapper, not fall to `request_failed` text.
+            if let Some(
+                ryeos_executor::execution::launch::BuildAndLaunchError::LaunchPreparation(dispatch),
+            ) = err.downcast_ref::<ryeos_executor::execution::launch::BuildAndLaunchError>()
+            {
+                return RpcResponse::classified_err(
+                    request_id,
+                    dispatch.code(),
+                    dispatch.to_string(),
+                    dispatch.retryable(),
+                    json!({ "code": dispatch.code() }),
+                );
+            }
             if let Some(refusal) =
                 err.downcast_ref::<ryeos_app::runtime_item_author_service::AuthorItemRefusal>()
             {
@@ -322,6 +337,26 @@ mod tests {
             "{}",
             error.message
         );
+    }
+
+    #[test]
+    fn a_launch_preparation_refusal_keeps_its_code_through_the_launch_error_wrapper() {
+        use ryeos_executor::dispatch_error::DispatchError;
+        use ryeos_executor::execution::launch::BuildAndLaunchError;
+        let launch_error = BuildAndLaunchError::from(DispatchError::LaunchPolicyForbidden {
+            code: "executor_identity_changed".to_owned(),
+            message: "binary `worker` hash mismatch".to_owned(),
+            binding: None,
+        });
+        let error = anyhow::Error::new(launch_error).context("follow child preparation");
+        let response = rpc_result(9, Err(error));
+        let error = response.error.expect("typed refusal");
+        assert_eq!(error.code, "executor_identity_changed");
+        assert!(error.message.contains("hash mismatch"), "{}", error.message);
+        // Any other launch error stays an ordinary request failure.
+        let internal = anyhow::Error::new(BuildAndLaunchError::Internal(anyhow::anyhow!("boom")));
+        let response = rpc_result(10, Err(internal));
+        assert_eq!(response.error.expect("failure").code, "request_failed");
     }
 
     #[test]

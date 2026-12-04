@@ -113,6 +113,7 @@ fn store_capsule_with_contract(
                 host_origin: None,
             },
             admitted_project_root: None,
+            recording_depths: Vec::new(),
         },
         execution_realization_hash: "8".repeat(64),
         source_binding_hash: None,
@@ -2633,17 +2634,43 @@ struct ReservedApproval {
     decision_digest: String,
 }
 
-/// Reserve an owner decision on one pending approval of the fixture's running
-/// turn, exactly as the resolver does before contacting the worker.
-fn reserve_approval(
+/// The worker's fixed replies for every fixture approval: a reply digest and
+/// the worker's own label per choice.
+fn fixture_approval_replies() -> Value {
+    let digest = |decision: &str| {
+        ryeos_state::objects::canonical_value_digest(&json!({"decision":decision})).unwrap()
+    };
+    json!({
+        "accept":{
+            "reply_digest":digest("accept"),
+            "worker_option_label":"accept",
+            "worker_option_scope":"once",
+        },
+        "decline":{
+            "reply_digest":digest("decline"),
+            "worker_option_label":"decline",
+            "worker_option_scope":"once",
+        },
+        "expire":{
+            "reply_digest":digest("decline"),
+            "worker_option_label":"decline",
+            "worker_option_scope":"once",
+        },
+    })
+}
+
+/// Admit one pending approval on the fixture's running turn and return its
+/// projection.
+fn create_pending_approval(
     state: &ryeos_app::state::AppState,
     root: &str,
     pending: &PendingTurnFixture,
     request: &str,
-) -> ReservedApproval {
+) -> ryeos_app::runtime_db::DedicatedSessionApprovalRecord {
     let upstream_request_id = json!(request);
     let request_digest =
         ryeos_state::objects::canonical_value_digest(&json!({"fixture_request":request})).unwrap();
+    let replies = fixture_approval_replies();
     let approval_id = ryeos_state::objects::canonical_value_digest(&json!({
         "worker_boot_epoch":1,
         "upstream_request_id":upstream_request_id,
@@ -2660,25 +2687,45 @@ fn reserve_approval(
             request_digest: &request_digest,
             operation_class: "command_execution",
             requested_authority: &json!({"request_id":upstream_request_id}),
+            replies: &replies,
+            option_set_digest: &ryeos_app::dedicated_session_service::approval_option_set_digest(
+                &replies,
+            )
+            .unwrap(),
             expires_at_ms: lillux::time::timestamp_millis() as i64 + 60_000,
         })
         .unwrap();
+    state
+        .state_store
+        .dedicated_session_approval(root, &approval_id)
+        .unwrap()
+        .unwrap()
+}
+
+/// Reserve an owner decision on one pending approval of the fixture's running
+/// turn, exactly as the resolver does before contacting the worker.
+fn reserve_approval(
+    state: &ryeos_app::state::AppState,
+    root: &str,
+    pending: &PendingTurnFixture,
+    request: &str,
+) -> ReservedApproval {
+    let approval = create_pending_approval(state, root, pending, request);
     let reservation_token = format!("reservation-{request}");
-    let decision = json!({
-        "kind":"approval_decision",
-        "request_id":upstream_request_id,
-        "request_digest":request_digest,
-        "decision":"decline",
-        "reservation_token":reservation_token,
-    });
+    let decision = ryeos_api::handlers::dedicated_sessions::approval_decision_control(
+        &approval,
+        false,
+        &reservation_token,
+    )
+    .unwrap();
     let decision_digest = ryeos_state::objects::canonical_value_digest(&decision).unwrap();
     state
         .state_store
         .reserve_dedicated_session_approval_decision(
             root,
-            &approval_id,
+            &approval.approval_id,
             1,
-            &request_digest,
+            &approval.request_digest,
             "fp:test-operator",
             &decision,
             &decision_digest,
@@ -2686,9 +2733,9 @@ fn reserve_approval(
         )
         .unwrap();
     ReservedApproval {
-        approval_id,
-        upstream_request_id,
-        request_digest,
+        approval_id: approval.approval_id,
+        upstream_request_id: json!(request),
+        request_digest: approval.request_digest,
         reservation_token,
         decision_digest,
     }
@@ -2715,6 +2762,9 @@ fn ingest_approval_expiry(
             "upstream_session_id":"upstream-thread",
             "operation_id":turn_id,
             "request_digest":request_digest,
+            "reply_digest":fixture_approval_replies()["expire"]["reply_digest"],
+            "worker_option_label":"decline",
+            "worker_option_scope":"once",
         }}],
         "session_observations":[],
     });
@@ -2798,6 +2848,12 @@ async fn absent_delivery_after_an_acknowledged_expiry_settles_as_expired() {
                 first_sequence: 1,
                 through_sequence: 1,
                 event_sequence: 1,
+                reply_digest: fixture_approval_replies()["expire"]["reply_digest"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned(),
+                worker_option_label: "decline".to_owned(),
+                worker_option_scope: "once".to_owned(),
             }
         )
     );
@@ -2846,4 +2902,152 @@ async fn absent_delivery_without_its_own_recorded_expiry_stays_unexplained() {
         None
     );
     assert!(explain_absent(&state, root, &other, 1, &other.upstream_request_id).is_some());
+}
+
+fn structured_refusal(error: &ryeos_app::handler_error::HandlerError) -> (&str, u16) {
+    match error {
+        ryeos_app::handler_error::HandlerError::Structured { code, status, .. } => {
+            (code.as_str(), *status)
+        }
+        other => panic!("expected a typed refusal, got {other:?}"),
+    }
+}
+
+/// A decision must name the option set the approval recorded when it
+/// arrived; one naming any other set is refused, typed, before anything is
+/// reserved.
+#[tokio::test]
+async fn a_decision_naming_a_different_option_set_is_refused() {
+    let (_tmp, _state_owner, state) = test_state::build_test_state();
+    let root = "T-approval-option-set";
+    let pending = seed_pending_turn_fixture(&state, root, false);
+    project_turn_start(&state, root, &pending.turn_id);
+    let approval = create_pending_approval(&state, root, &pending, "approval-one");
+    assert_eq!(
+        approval.option_set_digest,
+        ryeos_app::dedicated_session_service::approval_option_set_digest(&approval.replies)
+            .unwrap()
+    );
+    assert!(
+        ryeos_api::handlers::dedicated_sessions::approval_option_set_refusal(
+            &approval,
+            &approval.option_set_digest,
+        )
+        .is_none()
+    );
+    let refusal = ryeos_api::handlers::dedicated_sessions::approval_option_set_refusal(
+        &approval,
+        &"e".repeat(64),
+    )
+    .expect("a different option set is refused");
+    assert_eq!(
+        structured_refusal(&refusal),
+        ("approval_option_set_mismatch", 409)
+    );
+    assert_eq!(
+        state
+            .state_store
+            .dedicated_session_approval(root, &approval.approval_id)
+            .unwrap()
+            .unwrap()
+            .state,
+        "pending"
+    );
+}
+
+/// The decision sent to the worker and the decision fact both carry the
+/// option set, the digest of the reply fixed for the chosen option when the
+/// request arrived, and the worker's own label for it.
+#[tokio::test]
+async fn the_decision_fact_records_the_chosen_reply_digest_and_the_worker_label() {
+    let (_tmp, _state_owner, state) = test_state::build_test_state();
+    let root = "T-approval-decision-reply";
+    let pending = seed_pending_turn_fixture(&state, root, false);
+    project_turn_start(&state, root, &pending.turn_id);
+    let approval = create_pending_approval(&state, root, &pending, "approval-one");
+    let replies = fixture_approval_replies();
+    for (accept, choice) in [(true, "accept"), (false, "decline")] {
+        let decision = ryeos_api::handlers::dedicated_sessions::approval_decision_control(
+            &approval,
+            accept,
+            "reservation-one",
+        )
+        .unwrap();
+        assert_eq!(decision["decision"], choice);
+        assert_eq!(decision["option_set_digest"], approval.option_set_digest);
+        assert_eq!(decision["reply_digest"], replies[choice]["reply_digest"]);
+        assert_eq!(
+            decision["worker_option_label"],
+            replies[choice]["worker_option_label"]
+        );
+        assert_eq!(
+            decision["worker_option_scope"],
+            replies[choice]["worker_option_scope"]
+        );
+        let decision_digest = ryeos_state::objects::canonical_value_digest(&decision).unwrap();
+        let fact = ryeos_api::handlers::dedicated_sessions::decision_reserved_fact_payload(
+            root,
+            &approval,
+            &decision,
+            &decision_digest,
+            "fp:test-operator",
+        )
+        .unwrap();
+        assert_eq!(fact["decision"], choice);
+        assert_eq!(fact["decision_digest"], decision_digest);
+        assert_eq!(fact["option_set_digest"], approval.option_set_digest);
+        assert_eq!(fact["reply_digest"], replies[choice]["reply_digest"]);
+        assert_eq!(
+            fact["worker_option_label"],
+            replies[choice]["worker_option_label"]
+        );
+        assert_eq!(
+            fact["worker_option_scope"],
+            replies[choice]["worker_option_scope"]
+        );
+    }
+
+    // The reserved decision the store retains carries the same binding.
+    let reserved = reserve_approval(&state, root, &pending, "approval-two");
+    let retained = state
+        .state_store
+        .dedicated_session_approval(root, &reserved.approval_id)
+        .unwrap()
+        .unwrap();
+    let decision = retained.decision.unwrap();
+    assert_eq!(decision["reply_digest"], replies["decline"]["reply_digest"]);
+    assert_eq!(decision["worker_option_label"], "decline");
+    assert_eq!(decision["worker_option_scope"], "once");
+    assert_eq!(decision["option_set_digest"], retained.option_set_digest);
+}
+
+/// An accept of a request the worker did not offer as acceptable is refused
+/// with a stable code, like every other accept refusal.
+#[test]
+fn a_decision_for_an_approval_not_offered_is_refused_typed() {
+    use ryeos_app::dedicated_session_service::{AcceptRefusal, check_accept};
+    let (_tmp, _state_owner, state) = test_state::build_test_state();
+    let (capsule, _profile, _schemas) = store_capsule_with_contract(
+        &state,
+        json!(ryeos_state::objects::PERSISTENT_SESSION_CAPSULE_SCHEMA_VERSION),
+        json!({"server_requests": [
+            {"method": "item/fileChange/requestApproval",
+             "operation_class": "file_change"},
+        ]}),
+    );
+    let refusal = check_accept(
+        &state,
+        &capsule,
+        "file_change",
+        &json!({
+            "request_id": "r",
+            "method": "item/fileChange/requestApproval",
+            "accept_allowed": false,
+        }),
+    )
+    .unwrap()
+    .expect("an accept the worker did not offer is refused");
+    assert_eq!(refusal, AcceptRefusal::NotOffered);
+    let error = ryeos_api::handlers::dedicated_sessions::accept_refusal_error(refusal);
+    assert_eq!(structured_refusal(&error), ("approval_not_offered", 403));
 }

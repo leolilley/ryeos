@@ -312,6 +312,29 @@ pub struct CapacityArguments {
     pub reason: String,
 }
 
+/// Move one bundle-release operation record aside, named by its operation
+/// id, its file name, or its path inside the operations directory.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AbandonReleaseRecordArguments {
+    pub record: String,
+    pub reason: String,
+}
+
+impl AbandonReleaseRecordArguments {
+    pub fn validate(&self) -> Result<()> {
+        ensure!(
+            !self.record.is_empty() && self.record.len() <= 4096 && !self.record.contains('\0'),
+            "the record to abandon is empty or not a name"
+        );
+        ensure!(
+            !self.reason.trim().is_empty() && self.reason.len() <= 1024,
+            "abandoning a bundle release record needs a reason of at most 1024 bytes"
+        );
+        Ok(())
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExecutionHistoryResetArguments {
@@ -749,6 +772,44 @@ fn run_trust_change(
     }))
 }
 
+/// A registry change that stops a key (retire or revoke): the key's grants
+/// end first, then the registry event is written, and the receipt carries
+/// both.
+fn run_trust_stop(
+    ctx: &HandlerContext<'_>,
+    change: crate::trust_registry::Change,
+    fingerprint: &str,
+    stop: crate::signer_grants::SignerStop,
+) -> Result<Value> {
+    let operator_fp = operator_public(ctx)?.fingerprint().to_owned();
+    let auth_dir = super::authorized_keys_dir(ctx.app_root);
+    let (outcome, ended) = crate::trust_registry::apply_change_with(
+        ctx.app_root,
+        ctx.state_lock,
+        &trust_actor(ctx, &operator_fp),
+        &change,
+        || {
+            crate::signer_grants::end_signer_grants(
+                &auth_dir,
+                ctx.node,
+                fingerprint,
+                stop,
+                &operator_fp,
+                ctx.request_digest,
+            )
+        },
+    )?;
+    let mut receipt = json!({
+        "records": outcome.records,
+        "events_written": outcome.events_written,
+        "registry_digest": outcome.registry_digest,
+    });
+    if let (Some(receipt), Value::Object(grants)) = (receipt.as_object_mut(), ended.to_receipt()) {
+        receipt.extend(grants);
+    }
+    Ok(receipt)
+}
+
 pub(super) fn trust_pin(ctx: &HandlerContext<'_>) -> Result<Value> {
     let arguments: TrustPinArguments = ctx.arguments()?;
     arguments.validate()?;
@@ -805,22 +866,28 @@ pub(super) fn trust_scope_change(ctx: &HandlerContext<'_>) -> Result<Value> {
 pub(super) fn trust_retire(ctx: &HandlerContext<'_>) -> Result<Value> {
     let arguments: TrustFingerprintArguments = ctx.arguments()?;
     arguments.validate()?;
-    run_trust_change(
+    let fingerprint = arguments.fingerprint.clone();
+    run_trust_stop(
         ctx,
         crate::trust_registry::Change::Retire {
             fingerprint: arguments.fingerprint,
         },
+        &fingerprint,
+        crate::signer_grants::SignerStop::Retired,
     )
 }
 
 pub(super) fn trust_revoke(ctx: &HandlerContext<'_>) -> Result<Value> {
     let arguments: TrustFingerprintArguments = ctx.arguments()?;
     arguments.validate()?;
-    run_trust_change(
+    let fingerprint = arguments.fingerprint.clone();
+    run_trust_stop(
         ctx,
         crate::trust_registry::Change::Revoke {
             fingerprint: arguments.fingerprint,
         },
+        &fingerprint,
+        crate::signer_grants::SignerStop::Revoked,
     )
 }
 
@@ -1345,6 +1412,30 @@ pub(super) fn retire(ctx: &HandlerContext<'_>) -> Result<Value> {
     Ok(serde_json::to_value(report)?)
 }
 
+// ── Bundle-release records ───────────────────────────────────────────────
+
+pub(super) fn validate_abandon_release_record(
+    request: &super::contract::RequestBody,
+) -> Result<()> {
+    let arguments: AbandonReleaseRecordArguments =
+        serde_json::from_value(request.arguments.clone())?;
+    arguments.validate()
+}
+
+/// The record is moved, never deleted; what it named is no longer rooted.
+pub(super) fn abandon_release_record(ctx: &HandlerContext<'_>) -> Result<Value> {
+    let arguments: AbandonReleaseRecordArguments = ctx.arguments()?;
+    arguments.validate()?;
+    ctx.operator_authorized()?;
+    let report = ryeos_app::bundle_publication::release_records::ReleaseRecordStore::for_app_root(
+        ctx.app_root,
+    )
+    .abandon(&arguments.record)?;
+    let mut value = serde_json::to_value(report)?;
+    value["reason"] = Value::String(arguments.reason);
+    Ok(value)
+}
+
 // ── Capacity and restart ─────────────────────────────────────────────────
 
 pub(super) fn capacity_reissue(ctx: &HandlerContext<'_>) -> Result<Value> {
@@ -1722,7 +1813,7 @@ fn registration_owner(
         .filter_map(|record| {
             trust.succession().and_then(|graph| {
                 graph
-                    .signing_principal_of(&record.fingerprint)
+                    .signing_principal_of(&record.fingerprint, None)
                     .ok()
                     .flatten()
             })
@@ -1905,6 +1996,205 @@ pub(super) fn key_unlink(ctx: &HandlerContext<'_>) -> Result<Value> {
         lillux::time::unix_secs_now(),
     )?;
     Ok(serde_json::to_value(outcome)?)
+}
+
+// ── Pinned principal records ─────────────────────────────────────────────
+
+/// The head a principal record must have for `node.principal.pin` to pin it.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PrincipalPinArguments {
+    pub expected_head_digest: String,
+}
+
+impl PrincipalPinArguments {
+    pub fn validate(&self) -> Result<()> {
+        ensure!(
+            is_digest(&self.expected_head_digest),
+            "expected_head_digest is not a lowercase SHA-256 digest"
+        );
+        Ok(())
+    }
+}
+
+/// Which principal's pin `node.principal.unpin` withdraws, and why.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PrincipalUnpinArguments {
+    /// `pid:v1:<hex>`.
+    pub principal: String,
+    pub reason: String,
+}
+
+impl PrincipalUnpinArguments {
+    pub fn validate(&self) -> Result<()> {
+        ensure!(
+            self.principal
+                .strip_prefix("pid:v1:")
+                .is_some_and(is_digest),
+            "principal is not a `pid:v1:` id"
+        );
+        ensure!(
+            !self.reason.trim().is_empty()
+                && self.reason.len() <= ryeos_engine::trust::MAX_PIN_REVOCATION_REASON_BYTES
+                && !self.reason.contains('\0'),
+            "a reason of 1 to 1024 bytes is required"
+        );
+        Ok(())
+    }
+}
+
+/// The name a key state is reported under.
+pub fn principal_key_state_name(state: ryeos_engine::trust::PrincipalKeyState) -> &'static str {
+    use ryeos_engine::trust::PrincipalKeyState;
+    match state {
+        PrincipalKeyState::Active => "active",
+        PrincipalKeyState::Retired => "retired",
+        PrincipalKeyState::Revoked => "revoked",
+    }
+}
+
+/// A principal record read from request input: bounded JSON, verified.
+pub fn parse_principal_record(
+    bytes: &[u8],
+) -> Result<(
+    ryeos_engine::trust::PrincipalRecord,
+    ryeos_engine::trust::VerifiedPrincipalRecord,
+)> {
+    let record: ryeos_engine::trust::PrincipalRecord = read_json(bytes, "principal record")?;
+    let verified = record.verify()?;
+    Ok((record, verified))
+}
+
+/// What pinning `verified` would change on the node at `app_root`: the pin
+/// already in force for its principal, if any, compared with the new record.
+pub fn principal_pin_plan(
+    app_root: &Path,
+    verified: &ryeos_engine::trust::VerifiedPrincipalRecord,
+) -> Result<ryeos_engine::trust::PinReport> {
+    let node_key = ryeos_engine::trust::load_node_verifying_key(app_root)
+        .map_err(|error| anyhow::anyhow!("load the node key: {error}"))?;
+    let pins = ryeos_engine::trust::load_principal_pins(app_root, &node_key)?;
+    let old = pins
+        .iter()
+        .find(|entry| entry.principal == *verified.principal());
+    Ok(ryeos_engine::trust::pin_report(
+        old.map(|entry| &entry.record),
+        verified,
+    ))
+}
+
+pub(super) fn principal_pin(ctx: &HandlerContext<'_>) -> Result<Value> {
+    let arguments: PrincipalPinArguments = ctx.arguments()?;
+    arguments.validate()?;
+    let (record, verified) = parse_principal_record(ctx.inputs.require("record")?)?;
+    ensure!(
+        verified.head_digest() == arguments.expected_head_digest,
+        // The record's own head is not shown, so it is never copied into a
+        // retried request as the expected head.
+        "principal_pin_head_mismatch: the record's head is not the expected head {}; confirm \
+         the head with the person whose record this is, out of band",
+        arguments.expected_head_digest
+    );
+    let report = principal_pin_plan(ctx.app_root, &verified)?;
+    let node_key = ryeos_engine::trust::load_node_verifying_key(ctx.app_root)
+        .map_err(|error| anyhow::anyhow!("load the node key: {error}"))?;
+    let previous = ryeos_engine::trust::load_principal_pins(ctx.app_root, &node_key)?
+        .into_iter()
+        .find(|entry| entry.principal == *verified.principal())
+        .map(|entry| entry.record);
+    ryeos_engine::trust::write_principal_pin(
+        ctx.app_root,
+        ctx.node.signing_key(),
+        &record,
+        ctx.request_digest,
+    )?;
+    let added: Vec<Value> = report
+        .added_events
+        .iter()
+        .map(|event| {
+            Ok(json!({
+                "kind": serde_json::to_value(event.kind)?,
+                "seq": event.seq,
+                "subject": event.subject,
+            }))
+        })
+        .collect::<Result<_>>()?;
+    let keys: Vec<Value> = report
+        .keys
+        .iter()
+        .map(|(fp, state)| json!({ "fp": fp, "state": principal_key_state_name(*state) }))
+        .collect();
+    let ended = end_pinned_stops(ctx, previous.as_ref(), &verified)?;
+    let mut receipt = json!({
+        "principal": verified.principal().to_string(),
+        "head_seq": verified.head_seq(),
+        "head_digest": verified.head_digest(),
+        "added_events": added,
+        "keys": keys,
+    });
+    if let (Some(receipt), Value::Object(grants)) = (receipt.as_object_mut(), ended.to_receipt()) {
+        receipt.extend(grants);
+    }
+    Ok(receipt)
+}
+
+/// End the authorized-key grants of every key a freshly pinned record stops:
+/// revoked keys as revoked, retired keys as retired. A key counts when the
+/// previously pinned record did not already stop it the same way; a repeat of
+/// the pinned head compares against nothing, so a rerun after an interrupted
+/// pin ends any grant left standing. Grants already ended are skipped.
+fn end_pinned_stops(
+    ctx: &HandlerContext<'_>,
+    previous: Option<&ryeos_engine::trust::VerifiedPrincipalRecord>,
+    pinned: &ryeos_engine::trust::VerifiedPrincipalRecord,
+) -> Result<crate::signer_grants::SignerGrantsEnded> {
+    use ryeos_engine::trust::PrincipalKeyState;
+    let previous = previous.filter(|old| old.head_digest() != pinned.head_digest());
+    let state_before = |fp: &str| {
+        previous.and_then(|old| old.keys().find(|(old_fp, _)| *old_fp == fp).map(|(_, s)| s))
+    };
+    let operator_fp = operator_public(ctx)?.fingerprint().to_owned();
+    let auth_dir = super::authorized_keys_dir(ctx.app_root);
+    let mut combined = crate::signer_grants::SignerGrantsEnded {
+        revoked: Vec::new(),
+        operator_grant_ended: false,
+    };
+    for (fp, state) in pinned.keys() {
+        let stop = match state {
+            PrincipalKeyState::Active => continue,
+            PrincipalKeyState::Retired => crate::signer_grants::SignerStop::Retired,
+            PrincipalKeyState::Revoked => crate::signer_grants::SignerStop::Revoked,
+        };
+        if state_before(fp) == Some(state) {
+            continue;
+        }
+        let fingerprint = fp.strip_prefix("fp:").unwrap_or(fp);
+        let ended = crate::signer_grants::end_signer_grants(
+            &auth_dir,
+            ctx.node,
+            fingerprint,
+            stop,
+            &operator_fp,
+            ctx.request_digest,
+        )?;
+        combined.revoked.extend(ended.revoked);
+        combined.operator_grant_ended |= ended.operator_grant_ended;
+    }
+    Ok(combined)
+}
+
+pub(super) fn principal_unpin(ctx: &HandlerContext<'_>) -> Result<Value> {
+    let arguments: PrincipalUnpinArguments = ctx.arguments()?;
+    arguments.validate()?;
+    let pin_id = ryeos_engine::trust::revoke_principal_pin(
+        ctx.app_root,
+        ctx.node.signing_key(),
+        &arguments.principal,
+        &arguments.reason,
+        ctx.request_digest,
+    )?;
+    Ok(json!({ "principal": arguments.principal, "pin_id": pin_id }))
 }
 
 pub(super) fn remote_pin(ctx: &HandlerContext<'_>) -> Result<Value> {
@@ -2119,6 +2409,118 @@ pub(super) fn bundle_state_export(ctx: &HandlerContext<'_>) -> Result<Value> {
         "files": summary.files,
         "bytes": summary.bytes,
         "archive_sha256": summary.archive_sha256,
+        "output": arguments.output,
+    }))
+}
+
+/// Write a signed backup of the node's credentials, sealed to an operator-held
+/// recovery key.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CredentialBackupArguments {
+    /// The recovery key's public half (`x25519-public:<base64>`).
+    pub recipient: String,
+    /// Absolute path of the backup to create, outside the app root; it must
+    /// not exist.
+    pub output: String,
+}
+
+impl CredentialBackupArguments {
+    pub fn validate(&self) -> Result<()> {
+        lillux::vault::decode_public_key(&self.recipient)
+            .context("the recovery recipient is not an x25519 public key")?;
+        ensure!(
+            Path::new(&self.output).is_absolute()
+                && Path::new(&self.output).file_name().is_some()
+                && !self.output.contains('\0'),
+            "the backup output must be an absolute path naming a new file"
+        );
+        Ok(())
+    }
+}
+
+/// True when `path`, resolved through its existing parent, lies inside
+/// `app_root`.
+pub fn path_is_inside_app_root(path: &Path, app_root: &Path) -> Result<bool> {
+    let parent = path.parent().context("the path has no parent directory")?;
+    let parent = std::fs::canonicalize(parent)
+        .with_context(|| format!("the directory {} does not exist", parent.display()))?;
+    let app_root = std::fs::canonicalize(app_root)
+        .with_context(|| format!("resolve the app root {}", app_root.display()))?;
+    Ok(parent.starts_with(&app_root))
+}
+
+pub(super) fn credential_backup(ctx: &HandlerContext<'_>) -> Result<Value> {
+    let arguments: CredentialBackupArguments = ctx.arguments()?;
+    arguments.validate()?;
+    let recipient = lillux::vault::decode_public_key(&arguments.recipient)?;
+    let output = Path::new(&arguments.output);
+    ensure!(
+        !path_is_inside_app_root(output, ctx.app_root)?,
+        "credential_backup_output_inside_app_root: write the backup outside the node's app root"
+    );
+    let parent = output
+        .parent()
+        .context("the backup output has no parent directory")?;
+    let name = output
+        .file_name()
+        .context("the backup output names no file")?;
+    let directory = lillux::PinnedDirectory::open(parent)?.with_context(|| {
+        format!(
+            "the backup output directory {} does not exist",
+            parent.display()
+        )
+    })?;
+    if directory.entry_no_follow(name)?.is_some() {
+        // A node that died after writing the backup and before the receipt
+        // finds its own backup here: signed by this node, to this recipient.
+        let existing = lillux::read_regular_file_bounded_no_follow(
+            output,
+            ryeos_app::credential_backup::MAX_BACKUP_BYTES,
+        )
+        .with_context(|| {
+            format!(
+                "{} already exists and is not a readable backup",
+                output.display()
+            )
+        })?;
+        let parsed = ryeos_app::credential_backup::parse_backup(&existing)?;
+        parsed.verify_signed_by(ctx.node.verifying_key())?;
+        ensure!(
+            parsed.manifest.recovery_recipient == arguments.recipient,
+            "{} already exists and is sealed to another recovery key; back up to a new path",
+            output.display()
+        );
+        return Ok(json!({
+            "source_node": parsed.manifest.source_node,
+            "created_at": parsed.manifest.created_at,
+            "absent_keys": parsed.manifest.absent_keys,
+            "files": parsed.manifest.files.len(),
+            "backup_sha256": lillux::sha256_hex(&existing),
+            "output": arguments.output,
+            "already_written": true,
+        }));
+    }
+    let (backup, summary) =
+        ryeos_app::credential_backup::create_backup(ctx.app_root, ctx.node, &recipient)?;
+    let mut file = directory
+        .open_regular_create(name, true, true, 0o600)
+        .with_context(|| {
+            format!(
+                "create the backup {}; it must not already exist",
+                output.display()
+            )
+        })?;
+    std::io::Write::write_all(&mut file, &backup)?;
+    file.sync_all()?;
+    directory.sync()?;
+    Ok(json!({
+        "source_node": summary.source_node,
+        "created_at": summary.created_at,
+        "plain_files": summary.plain_files,
+        "sealed_files": summary.sealed_files,
+        "absent_keys": summary.absent_keys,
+        "backup_sha256": summary.backup_sha256,
         "output": arguments.output,
     }))
 }
@@ -2472,7 +2874,7 @@ mod tests {
         std::fs::create_dir_all(&imports).unwrap();
         let body: Value = serde_yaml::from_str(&format!(
             r#"
-schema: 2
+schema: {}
 roots: {{}}
 declared_roots:
   release-imports:
@@ -2487,6 +2889,7 @@ limits:
 managed_activation:
   enabled: false
 "#,
+            ryeos_node_runtime::node_policy::sections::external_content::EXTERNAL_CONTENT_POLICY_SCHEMA,
             imports.display()
         ))
         .unwrap();

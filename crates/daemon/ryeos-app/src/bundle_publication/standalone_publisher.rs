@@ -52,6 +52,14 @@ pub fn observe_publisher_tool(
 ) -> anyhow::Result<ObservedPublisherToolIdentity> {
     let pinned = lillux::open_pinned_regular_file_no_follow(executable)
         .with_context(|| format!("pin publisher executable {}", executable.display()))?;
+    observe_pinned_publisher_tool(&pinned)
+}
+
+/// Measure an already pinned publisher executable, so the bytes measured are
+/// those of the file whose ownership the caller checked.
+pub fn observe_pinned_publisher_tool(
+    pinned: &lillux::PinnedRegularFile,
+) -> anyhow::Result<ObservedPublisherToolIdentity> {
     let observation = pinned.observation()?;
     anyhow::ensure!(
         observation.size() > 0 && observation.size() <= 256 * 1024 * 1024,
@@ -99,6 +107,170 @@ pub fn observe_current_publisher_tool() -> anyhow::Result<ObservedPublisherToolI
     {
         observe_publisher_tool(&std::env::current_exe()?)
     }
+}
+
+/// The only mode a publisher secret (its signing key or the bearer it shares
+/// with the release node's daemon) may carry: readable and writable by its
+/// owning account alone, with no set-id or sticky bits.
+const PRIVATE_SECRET_MODE: u32 = 0o600;
+
+/// Bound on a bearer file. The publisher server separately requires 1 to 4096
+/// bytes once line endings are trimmed.
+pub const MAX_BEARER_FILE_BYTES: u64 = 8 * 1024;
+
+/// Bound on a standalone publisher policy file.
+const MAX_PUBLISHER_POLICY_BYTES: u64 = 1024 * 1024;
+
+/// Open one secret of the constrained publisher boundary: an absolute path
+/// pinned without following any component, a single-link regular file owned
+/// by the reading account, with mode exactly 0600. The caller reads the bytes
+/// through the returned descriptor, so what was checked is what is read.
+pub fn open_private_secret_file(
+    path: &std::path::Path,
+    what: &str,
+) -> anyhow::Result<lillux::PinnedRegularFile> {
+    anyhow::ensure!(path.is_absolute(), "{what} path must be absolute");
+    let file = lillux::open_pinned_regular_file_no_follow(path)
+        .with_context(|| format!("open {what} {}", path.display()))?;
+    file.require_owner(lillux::effective_uid()?)
+        .with_context(|| format!("{what} must be a single-link file owned by this account"))?;
+    let mode = file.observation()?.full_permission_mode()?;
+    anyhow::ensure!(
+        mode == PRIVATE_SECRET_MODE,
+        "{what} must have mode exactly 0600, found {mode:o}"
+    );
+    Ok(file)
+}
+
+/// Read a bearer file through `open_private_secret_file`, trimming one
+/// trailing line ending as the publisher server expects.
+pub fn read_private_bearer_file(
+    path: &std::path::Path,
+) -> anyhow::Result<zeroize::Zeroizing<String>> {
+    let file = open_private_secret_file(path, "publisher bearer file")?;
+    let bytes = zeroize::Zeroizing::new(
+        file.read_stable_bounded(&file.observation()?, MAX_BEARER_FILE_BYTES)
+            .context("read publisher bearer file")?,
+    );
+    let text = std::str::from_utf8(&bytes).context("publisher bearer file is not UTF-8")?;
+    Ok(zeroize::Zeroizing::new(
+        text.trim_end_matches(['\r', '\n']).to_owned(),
+    ))
+}
+
+/// A measured publisher executable proves what runs only when its bytes
+/// cannot change between measurement and exec. The file and every directory
+/// above it must be owned by the administrator and writable by nobody else,
+/// so the node's own account cannot replace it.
+pub fn open_administrator_owned_executable(
+    path: &std::path::Path,
+) -> anyhow::Result<lillux::PinnedRegularFile> {
+    anyhow::ensure!(
+        path.is_absolute(),
+        "publisher executable path must be absolute"
+    );
+    let parent = path
+        .parent()
+        .context("publisher executable path has no parent directory")?;
+    let name = path
+        .file_name()
+        .context("publisher executable path has no file name")?;
+    let directory = lillux::PinnedDirectory::open_owned_hierarchy(parent, 0)
+        .with_context(|| {
+            format!(
+                "publisher executable directory {} and every directory above it must be \
+                 administrator-owned and not group- or other-writable",
+                parent.display()
+            )
+        })?
+        .context("publisher executable directory is absent")?;
+    let file = directory
+        .open_pinned_regular(name, false)?
+        .context("publisher executable is absent")?;
+    file.require_owner(0)
+        .context("publisher executable must be administrator-owned and not writable by others")?;
+    file.require_executable()?;
+    Ok(file)
+}
+
+/// Read a standalone publisher policy without following any path component.
+/// The file must be owned by this account and not writable by others.
+pub fn read_standalone_publisher_policy(
+    path: &std::path::Path,
+) -> anyhow::Result<StandalonePublisherPolicy> {
+    anyhow::ensure!(path.is_absolute(), "publisher policy path must be absolute");
+    let file = lillux::open_pinned_regular_file_no_follow(path)
+        .with_context(|| format!("open standalone publisher policy {}", path.display()))?;
+    file.require_owner(lillux::effective_uid()?)
+        .context("standalone publisher policy must be owned by this account")?;
+    let bytes = file.read_stable_bounded(&file.observation()?, MAX_PUBLISHER_POLICY_BYTES)?;
+    let policy: StandalonePublisherPolicy =
+        serde_json::from_slice(&bytes).context("decode standalone publisher policy")?;
+    policy.validate()?;
+    Ok(policy)
+}
+
+/// The one catalog a node's declared constrained publisher serves.
+pub const DECLARED_PUBLISHER_CATALOG: &str = "official";
+
+/// Check a node's declared publisher against the applied `bundle_publication`
+/// section, unprivileged, as the node's account: at host setup and at each
+/// daemon start. `executable` is the publisher the caller already opened
+/// through its administrator-owned hierarchy, beside the caller's own binary;
+/// it is measured from that pinned file. The key is opened as a node-owned
+/// 0600 secret; the prepared policy is read without following links. Any
+/// mismatch is refused, naming what differs.
+pub fn verify_declared_publisher(
+    section: &ryeos_node_runtime::node_policy::sections::bundle_publication::BundlePublicationPolicy,
+    executable: &lillux::PinnedRegularFile,
+    key_file: &std::path::Path,
+    policy_file: &std::path::Path,
+) -> anyhow::Result<()> {
+    let observed = observe_pinned_publisher_tool(executable)?;
+    let key = open_private_secret_file(key_file, "publisher signing key")?;
+    let identity = ryeos_node_runtime::identity::NodeIdentity::load_from_pinned_file(&key)
+        .context("load publisher signing key")?;
+    drop(key);
+    let prepared = read_standalone_publisher_policy(policy_file)?;
+    require_declared_publisher(section, identity.fingerprint(), &observed, &prepared)
+}
+
+/// The comparisons of `verify_declared_publisher`, over values already read.
+pub fn require_declared_publisher(
+    section: &ryeos_node_runtime::node_policy::sections::bundle_publication::BundlePublicationPolicy,
+    key_fingerprint: &str,
+    observed: &ObservedPublisherToolIdentity,
+    prepared: &StandalonePublisherPolicy,
+) -> anyhow::Result<()> {
+    section.validate()?;
+    observed.validate()?;
+    let catalog = section
+        .require_catalog(DECLARED_PUBLISHER_CATALOG)
+        .context("the applied bundle_publication section has no `official` catalog")?;
+    anyhow::ensure!(
+        catalog.publisher_fingerprint == key_fingerprint,
+        "publisher key fingerprint {key_fingerprint} is not the `official` catalog's \
+         publisher_fingerprint {}",
+        catalog.publisher_fingerprint
+    );
+    anyhow::ensure!(
+        catalog.publisher_tool_artifact_identity_hash == observed.artifact_identity_hash
+            && catalog.publisher_tool_effective_definition_digest
+                == observed.effective_definition_digest,
+        "publisher executable bytes {} are not the `official` catalog's measured \
+         publisher_tool_artifact_identity_hash {}",
+        observed.artifact_identity_hash,
+        catalog.publisher_tool_artifact_identity_hash
+    );
+    let expected =
+        StandalonePublisherPolicy::from_node_policy(section, DECLARED_PUBLISHER_CATALOG)?;
+    anyhow::ensure!(
+        lillux::canonical_json(&serde_json::to_value(&expected)?)?
+            == lillux::canonical_json(&serde_json::to_value(prepared)?)?,
+        "the prepared publisher policy file is not the policy derived from the applied \
+         `official` catalog; prepare it again with `ryeos-bundle-publisher --prepare-policy`"
+    );
+    Ok(())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -306,18 +478,20 @@ impl StandalonePublisherPolicy {
             &self.core_seed_qualification_policy.policy.verifier_ref,
             &self.substrate_qualification_policy.policy.verifier_ref,
         )?;
-        let qualification_key =
-            lillux::crypto::VerifyingKey::from_bytes(&self.qualification_signer_public_key)?;
+        let qualification_key = crate::keys::raw_key(
+            &self.qualification_signer_public_key,
+            "qualification signer public key is invalid",
+        )?;
         anyhow::ensure!(
-            lillux::crypto::fingerprint(&qualification_key)
-                == self.qualification_signer_fingerprint,
+            qualification_key.fingerprint().to_hex() == self.qualification_signer_fingerprint,
             "qualification signer key and fingerprint disagree"
         );
-        let substrate_build_key =
-            lillux::crypto::VerifyingKey::from_bytes(&self.substrate_build_signer_public_key)?;
+        let substrate_build_key = crate::keys::raw_key(
+            &self.substrate_build_signer_public_key,
+            "substrate build signer public key is invalid",
+        )?;
         anyhow::ensure!(
-            lillux::crypto::fingerprint(&substrate_build_key)
-                == self.substrate_build_signer_fingerprint,
+            substrate_build_key.fingerprint().to_hex() == self.substrate_build_signer_fingerprint,
             "substrate build signer key and fingerprint disagree"
         );
         self.portable_qualification_verifier_artifact_identity
@@ -786,8 +960,13 @@ impl StandalonePublisherProof {
         policy: StandalonePublisherPolicy,
     ) -> anyhow::Result<Self> {
         policy.validate()?;
-        let qualification_key =
-            lillux::crypto::VerifyingKey::from_bytes(&policy.qualification_signer_public_key)?;
+        let qualification_key = crate::keys::raw_key(
+            &policy.qualification_signer_public_key,
+            "qualification signer public key is invalid",
+        )?
+        .as_ed25519()
+        .copied()
+        .ok_or_else(|| anyhow::anyhow!("key is not an Ed25519 key"))?;
         Ok(Self {
             cas,
             policy,
@@ -805,8 +984,13 @@ impl StandalonePublisherProof {
     ) -> anyhow::Result<Self> {
         policy.validate()?;
         ownership.validate()?;
-        let qualification_key =
-            lillux::crypto::VerifyingKey::from_bytes(&policy.qualification_signer_public_key)?;
+        let qualification_key = crate::keys::raw_key(
+            &policy.qualification_signer_public_key,
+            "qualification signer public key is invalid",
+        )?
+        .as_ed25519()
+        .copied()
+        .ok_or_else(|| anyhow::anyhow!("key is not an Ed25519 key"))?;
         Ok(Self {
             cas,
             policy,
@@ -887,9 +1071,13 @@ impl BundleReleaseEvidenceProof for StandalonePublisherProof {
             self.cas.as_ref(),
             &selected.witness_hash,
         )?)?;
-        let build_key = lillux::crypto::VerifyingKey::from_bytes(
+        let build_key = crate::keys::raw_key(
             &self.policy.substrate_build_signer_public_key,
-        )?;
+            "substrate build signer public key is invalid",
+        )?
+        .as_ed25519()
+        .copied()
+        .ok_or_else(|| anyhow::anyhow!("key is not an Ed25519 key"))?;
         anyhow::ensure!(
             lillux::crypto::fingerprint(&build_key)
                 == self.policy.substrate_build_signer_fingerprint,
@@ -1068,9 +1256,13 @@ impl BundleReleaseEvidenceProof for StandalonePublisherProof {
             evidence.product_coordinate.owner_principal == accepted_capture.owner_principal,
             "qualification belongs to another product owner"
         );
-        let build_key = lillux::crypto::VerifyingKey::from_bytes(
+        let build_key = crate::keys::raw_key(
             &self.policy.substrate_build_signer_public_key,
-        )?;
+            "substrate build signer public key is invalid",
+        )?
+        .as_ed25519()
+        .copied()
+        .ok_or_else(|| anyhow::anyhow!("key is not an Ed25519 key"))?;
         for (result, witness_hash) in [
             (accepted, &generation.selected_product_witness),
             (
@@ -1742,5 +1934,372 @@ mod observed_tool_tests {
         std::fs::write(&executable, b"publisher").unwrap();
         symlink(&executable, &alias).unwrap();
         assert!(observe_publisher_tool(&alias).is_err());
+    }
+}
+
+#[cfg(test)]
+mod publisher_custody_tests {
+    use super::*;
+
+    /// Write `bytes` at `path` with exactly `mode`, through Lillux.
+    fn write_with_mode(path: &std::path::Path, bytes: &[u8], mode: u32) {
+        std::fs::write(path, bytes).unwrap();
+        let file = std::fs::File::open(path).unwrap();
+        lillux::set_open_regular_file_mode(&file, mode).unwrap();
+    }
+
+    #[test]
+    fn a_private_secret_is_accepted_only_at_mode_0600() {
+        let root = tempfile::tempdir().unwrap();
+        let secret = root.path().join("bearer");
+        write_with_mode(&secret, b"token\n", 0o600);
+        assert_eq!(read_private_bearer_file(&secret).unwrap().as_str(), "token");
+        for mode in [0o640, 0o644, 0o400, 0o700, 0o660] {
+            let file = std::fs::File::open(&secret).unwrap();
+            lillux::set_open_regular_file_mode(&file, mode).unwrap();
+            let error = open_private_secret_file(&secret, "publisher bearer file")
+                .unwrap_err()
+                .to_string();
+            assert!(!error.is_empty(), "mode {mode:o} must be refused");
+        }
+    }
+
+    #[test]
+    fn a_private_secret_must_be_named_by_an_absolute_path() {
+        let error =
+            open_private_secret_file(std::path::Path::new("bearer"), "publisher bearer file")
+                .unwrap_err()
+                .to_string();
+        assert!(error.contains("must be absolute"), "{error}");
+    }
+
+    #[test]
+    fn a_private_secret_is_never_read_through_a_symlink() {
+        let root = tempfile::tempdir().unwrap();
+        let secret = root.path().join("key");
+        write_with_mode(&secret, b"secret", 0o600);
+        let directory = lillux::PinnedDirectory::open(root.path()).unwrap().unwrap();
+        directory
+            .create_symlink(
+                std::ffi::OsStr::new("alias"),
+                secret.as_os_str().as_encoded_bytes(),
+            )
+            .unwrap();
+        assert!(
+            open_private_secret_file(&root.path().join("alias"), "publisher signing key").is_err()
+        );
+    }
+
+    #[test]
+    fn a_publisher_executable_the_node_account_can_write_is_refused() {
+        // A test runs as an ordinary account, so its temporary directory is
+        // exactly a node-writable place an executable must never come from.
+        let root = tempfile::tempdir().unwrap();
+        let executable = root.path().join("ryeos-bundle-publisher");
+        write_with_mode(&executable, b"publisher", 0o755);
+        let error = open_administrator_owned_executable(&executable)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("administrator-owned"), "{error}");
+    }
+
+    #[test]
+    fn a_publisher_executable_must_be_named_by_an_absolute_path() {
+        assert!(
+            open_administrator_owned_executable(std::path::Path::new("bin/publisher")).is_err()
+        );
+    }
+
+    #[test]
+    fn a_publisher_policy_file_is_read_without_following_links() {
+        let root = tempfile::tempdir().unwrap();
+        let policy = root.path().join("policy.json");
+        write_with_mode(&policy, b"{}", 0o644);
+        let directory = lillux::PinnedDirectory::open(root.path()).unwrap().unwrap();
+        directory
+            .create_symlink(
+                std::ffi::OsStr::new("alias.json"),
+                policy.as_os_str().as_encoded_bytes(),
+            )
+            .unwrap();
+        assert!(read_standalone_publisher_policy(&root.path().join("alias.json")).is_err());
+        assert!(read_standalone_publisher_policy(std::path::Path::new("policy.json")).is_err());
+    }
+}
+
+#[cfg(test)]
+mod declared_publisher_tests {
+    use super::*;
+    use ryeos_node_runtime::calibration_policy::{
+        CalibrationEnvironmentEvidence, CalibrationEnvironmentKind, CalibrationEnvironmentProduct,
+        CalibrationEnvironmentUse, CalibrationProductSelection, CalibrationTerminal,
+    };
+    use ryeos_node_runtime::identity::NodeIdentity;
+    use ryeos_node_runtime::node_policy::sections::bundle_publication::{
+        BundleCatalogPolicy, BundlePublicationPolicy,
+    };
+    use ryeos_state::external_content::products::qualification::{
+        PRODUCT_QUALIFICATION_POLICY_SCHEMA, ProductQualificationPolicy,
+        VerifierProcessSettlementAuthority,
+    };
+
+    fn hash(byte: char) -> String {
+        std::iter::repeat_n(byte, 64).collect()
+    }
+
+    fn environment() -> CalibrationEnvironmentEvidence {
+        let product = CalibrationEnvironmentProduct {
+            selection: CalibrationProductSelection {
+                product_witness_hash: hash('a'),
+                qualification_attestation_hash: hash('b'),
+            },
+            owner_principal: format!("fp:{}", hash('c')),
+            producer: ryeos_state::external_content::products::ProductProducerAdmission {
+                canonical_ref: "graph:test/producer".into(),
+                effective_definition_digest: hash('d'),
+                exact_program_hash: hash('e'),
+                producer_project_snapshot_hash: hash('4'),
+                launch_authority_digest: hash('5'),
+                admitted_parameters_digest: hash('6'),
+            },
+            recipe_ref: "config:test/products".into(),
+            recipe_raw_content_digest: hash('7'),
+            qualification_policy_item_hash: hash('f'),
+            verifier_artifact_hash: hash('1'),
+            qualification_probe_evidence: serde_json::json!({"schema":"test.v1"}),
+        };
+        use CalibrationEnvironmentKind::*;
+        use CalibrationTerminal::*;
+        let terminal_uses = [
+            PortableBuild,
+            PortableCapture,
+            PortableQualification,
+            NativeBuild,
+            NativeCapture,
+            NativeQualification,
+            CoreSeedBuild,
+            CoreSeedCapture,
+            CoreSeedQualification,
+            SubstrateBuild,
+            SubstrateQualification,
+        ]
+        .into_iter()
+        .map(|terminal| (terminal, PythonRuntime))
+        .chain(
+            [NativeBuild, CoreSeedBuild]
+                .into_iter()
+                .flat_map(|terminal| {
+                    [Platform, CargoVendor, StaticLinkInputs]
+                        .into_iter()
+                        .map(move |kind| (terminal, kind))
+                }),
+        )
+        .map(|(terminal, environment)| CalibrationEnvironmentUse {
+            relationship_name: match (terminal, environment) {
+                (PortableBuild, PythonRuntime) => "python_to_portable_build",
+                (PortableCapture, PythonRuntime) => "python_to_portable_signed_capture",
+                (PortableQualification, PythonRuntime) => "python_to_portable_qualify",
+                (NativeBuild, PythonRuntime) => "python_to_native_build",
+                (NativeBuild, Platform) => "platform_to_native_build",
+                (NativeBuild, CargoVendor) => "cargo_vendor_to_native_build",
+                (NativeBuild, StaticLinkInputs) => "static_link_inputs_to_native_build",
+                (NativeCapture, PythonRuntime) => "python_to_signed_capture",
+                (NativeQualification, PythonRuntime) => "python_to_native_qualify",
+                (CoreSeedBuild, PythonRuntime) => "python_to_core_seed_build",
+                (CoreSeedBuild, Platform) => "platform_to_core_seed_build",
+                (CoreSeedBuild, CargoVendor) => "cargo_vendor_to_core_seed_build",
+                (CoreSeedBuild, StaticLinkInputs) => "static_link_inputs_to_core_seed_build",
+                (CoreSeedCapture, PythonRuntime) => "python_to_core_seed_capture",
+                (CoreSeedQualification, PythonRuntime) => "python_to_core_seed_qualify",
+                (SubstrateBuild, PythonRuntime) => "python_to_substrate_build",
+                (SubstrateQualification, PythonRuntime) => "python_to_substrate_qualify",
+                _ => unreachable!(),
+            }
+            .into(),
+            terminal,
+            environment,
+            relationship_config_item_hash: hash('2'),
+        })
+        .collect();
+        CalibrationEnvironmentEvidence {
+            node_policy_generation_hash: hash('3'),
+            python_runtime: product.clone(),
+            platform: product.clone(),
+            cargo_vendor: product.clone(),
+            static_link_inputs: product,
+            terminal_uses,
+        }
+    }
+
+    fn qualification(
+        policy_ref: &str,
+        verifier_ref: &str,
+        claim: &str,
+    ) -> ProductQualificationPolicySource {
+        ProductQualificationPolicySource {
+            canonical_ref: policy_ref.to_owned(),
+            raw_content_digest: hash('a'),
+            effective_definition_digest: hash('b'),
+            publisher_fingerprint: hash('c'),
+            policy: ProductQualificationPolicy {
+                schema: PRODUCT_QUALIFICATION_POLICY_SCHEMA.to_owned(),
+                verifier_ref: verifier_ref.to_owned(),
+                subject_declaration_id: "subject".to_owned(),
+                allowed_claims: vec![claim.to_owned()],
+                minimum_verifier_process_settlement: Some(
+                    VerifierProcessSettlementAuthority::ScopeEmpty,
+                ),
+                verifier_parameters: serde_json::json!({}),
+                consumer_execution_context: None,
+                producer_scenarios: Default::default(),
+                launch_shape: None,
+            },
+        }
+    }
+
+    fn artifact(seed: char) -> AdmittedLaunchArtifactIdentity {
+        AdmittedLaunchArtifactIdentity::ManagedRuntime {
+            runtime_ref: "runtime:test/runtime".into(),
+            runtime_content_hash: hash(seed),
+            runtime_signer_fingerprint: hash('1'),
+            protocol_ref: "protocol:test/protocol".into(),
+            protocol_content_hash: hash(seed),
+            protocol_signer_fingerprint: hash('2'),
+            executor_ref: "tool:test/executor".into(),
+            executor_content_hash: hash(seed),
+            executor_bundle_manifest_hash: hash(seed),
+            executor_bundle_signer_fingerprint: hash('3'),
+        }
+    }
+
+    /// A complete, valid section with one `official` catalog whose publisher
+    /// is `publisher` and whose measured tool is `tool`.
+    fn section(
+        publisher: &NodeIdentity,
+        tool: &ObservedPublisherToolIdentity,
+    ) -> BundlePublicationPolicy {
+        use ryeos_bundle_publication_contract as contract;
+        let signer_key = publisher.verifying_key().to_bytes();
+        let signer_fingerprint = lillux::crypto::fingerprint(publisher.verifying_key());
+        BundlePublicationPolicy {
+            schema: 2,
+            catalogs: vec![BundleCatalogPolicy {
+                namespace: DECLARED_PUBLISHER_CATALOG.to_owned(),
+                publisher_fingerprint: publisher.fingerprint().to_owned(),
+                authorized_uploaders: vec![],
+                generation_claim: contract::BUNDLE_GENERATION_RELEASE_CLAIM.to_owned(),
+                set_claim: contract::BUNDLE_SET_RELEASE_CLAIM.to_owned(),
+                catalog_publication_claim: contract::BUNDLE_CATALOG_RELEASE_CLAIM.to_owned(),
+                policy: contract::BUNDLE_PUBLICATION_POLICY.to_owned(),
+                trust_epoch: 1,
+                frozen: false,
+                calibration_run_attestation_hash: hash('9'),
+                calibration_execution_environment: environment(),
+                qualification_signer_public_key: signer_key,
+                qualification_signer_fingerprint: signer_fingerprint.clone(),
+                portable_qualification_policy: qualification(
+                    "config:bundle-release/portable-qualification",
+                    contract::PORTABLE_QUALIFIER,
+                    "portable_bundle_release_checks_v1",
+                ),
+                portable_qualification_verifier_effective_definition_digest: hash('4'),
+                portable_qualification_verifier_artifact_identity: artifact('a'),
+                required_portable_qualification_claims: vec![
+                    "portable_bundle_release_checks_v1".to_owned(),
+                ],
+                native_qualification_policy: qualification(
+                    "config:bundle-release/native-qualification",
+                    "tool:ryeos/bundle-release/native-qualify",
+                    "native_bundle_release_checks_v1",
+                ),
+                native_qualification_verifier_effective_definition_digest: hash('5'),
+                native_qualification_verifier_artifact_identity: artifact('b'),
+                required_native_qualification_claims: vec![
+                    "native_bundle_release_checks_v1".to_owned(),
+                ],
+                substrate_qualification_policy: qualification(
+                    "config:bundle-release/substrate-qualification",
+                    contract::SUBSTRATE_QUALIFIER,
+                    "substrate_release_checks_v1",
+                ),
+                substrate_qualification_verifier_effective_definition_digest: hash('6'),
+                substrate_qualification_verifier_artifact_identity: artifact('c'),
+                required_substrate_qualification_claims: vec![
+                    "substrate_release_checks_v1".to_owned(),
+                ],
+                core_seed_qualification_policy: qualification(
+                    contract::CORE_SEED_QUALIFICATION_POLICY,
+                    contract::CORE_SEED_QUALIFIER,
+                    contract::CORE_SEED_QUALIFICATION_CLAIM,
+                ),
+                core_seed_qualification_verifier_effective_definition_digest: hash('7'),
+                core_seed_qualification_verifier_artifact_identity: artifact('d'),
+                required_core_seed_qualification_claims: vec![
+                    contract::CORE_SEED_QUALIFICATION_CLAIM.to_owned(),
+                ],
+                substrate_build_signer_public_key: signer_key,
+                substrate_build_signer_fingerprint: signer_fingerprint,
+                publisher_tool_effective_definition_digest: tool
+                    .effective_definition_digest
+                    .clone(),
+                publisher_tool_artifact_identity_hash: tool.artifact_identity_hash.clone(),
+            }],
+        }
+    }
+
+    #[test]
+    fn a_declared_publisher_must_match_the_official_catalog_in_every_pin() {
+        let root = tempfile::tempdir().unwrap();
+        let publisher = NodeIdentity::create(&root.path().join("publisher.pem")).unwrap();
+        let other = NodeIdentity::create(&root.path().join("other.pem")).unwrap();
+        let executable = root.path().join("ryeos-bundle-publisher");
+        std::fs::write(&executable, b"publisher-one").unwrap();
+        let tool = observe_publisher_tool(&executable).unwrap();
+        let section = section(&publisher, &tool);
+        section.validate().unwrap();
+        let prepared =
+            StandalonePublisherPolicy::from_node_policy(&section, DECLARED_PUBLISHER_CATALOG)
+                .unwrap();
+        require_declared_publisher(&section, publisher.fingerprint(), &tool, &prepared).unwrap();
+
+        // Another key than the catalog's publisher.
+        let error = require_declared_publisher(&section, other.fingerprint(), &tool, &prepared)
+            .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("publisher_fingerprint"),
+            "{error:#}"
+        );
+
+        // Other executable bytes than the measured ones.
+        std::fs::write(&executable, b"publisher-two").unwrap();
+        let rebuilt = observe_publisher_tool(&executable).unwrap();
+        let error =
+            require_declared_publisher(&section, publisher.fingerprint(), &rebuilt, &prepared)
+                .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("publisher_tool_artifact_identity_hash"),
+            "{error:#}"
+        );
+
+        // A prepared policy that is not the one derived from the section.
+        let mut stale = prepared.clone();
+        stale.trust_epoch += 1;
+        let error = require_declared_publisher(&section, publisher.fingerprint(), &tool, &stale)
+            .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("prepared publisher policy"),
+            "{error:#}"
+        );
+
+        // No `official` catalog at all.
+        let mut renamed = section.clone();
+        renamed.catalogs[0].namespace = "community".to_owned();
+        renamed.validate().unwrap();
+        let error = require_declared_publisher(&renamed, publisher.fingerprint(), &tool, &prepared)
+            .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("no `official` catalog"),
+            "{error:#}"
+        );
     }
 }

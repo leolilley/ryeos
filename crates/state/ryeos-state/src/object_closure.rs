@@ -1939,6 +1939,101 @@ mod tests {
         assert!(!report.is_complete(), "{report:?}");
     }
 
+    fn job_attested_event_naming(cas_root: &Path, attestation_hash: &str) -> String {
+        write_object(
+            cas_root,
+            &json!({
+                "schema": 1,
+                "kind": "thread_event",
+                "chain_root_id": "chain",
+                "chain_seq": 2,
+                "thread_id": "thread",
+                "thread_seq": 2,
+                "event_type": "job_attested",
+                "durability": "durable",
+                "ts": "2026-01-01T00:00:00Z",
+                "prev_chain_event_hash": null,
+                "prev_thread_event_hash": null,
+                "payload": {"attestation_hash": attestation_hash},
+            }),
+        )
+    }
+
+    #[test]
+    fn a_job_attested_event_keeps_its_attestation_in_the_closure() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cas_root = tmp.path().join("objects");
+        let attestation = crate::job_attestation::sign_job_attestation(
+            &crate::signer::TestSigner::new(),
+            &crate::job_attestation::JobEvidence {
+                thread_id: "thread".to_owned(),
+                chain_root_id: "chain".to_owned(),
+                item_ref: "directive:test/hello".to_owned(),
+                requested_by: None,
+                backend_kind: crate::objects::ExecutionLaunchDriver::ManagedRuntime,
+                admitted_launch_capsule_hash: h("cc"),
+                node_policy_generation_digest: format!("sha256:{}", h("dd")),
+            },
+            "2026-01-01T00:00:00Z".to_owned(),
+        )
+        .unwrap();
+        let attestation = write_object(&cas_root, &attestation.to_value());
+        let event = job_attested_event_naming(&cas_root, &attestation);
+        let report = collect_object_closure(&cas_root, [event]).unwrap();
+        assert!(report.object_hashes.contains(&attestation), "{report:?}");
+        assert!(
+            report
+                .malformed_objects
+                .iter()
+                .all(|object| object.hash != attestation),
+            "{report:?}"
+        );
+    }
+
+    #[test]
+    fn a_job_attested_event_naming_another_kind_is_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cas_root = tmp.path().join("objects");
+        let blob_hash = write_blob(&cas_root, b"inventory");
+        let attachment = write_object(
+            &cas_root,
+            &crate::objects::ThreadAttachment {
+                media_type: "application/json".to_owned(),
+                byte_length: b"inventory".len() as u64,
+                blob_hash,
+            }
+            .to_value(),
+        );
+        let event = job_attested_event_naming(&cas_root, &attachment);
+        let report = collect_object_closure(&cas_root, [event]).unwrap();
+        assert!(!report.is_complete(), "{report:?}");
+    }
+
+    #[test]
+    fn a_job_attested_event_naming_no_attestation_is_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cas_root = tmp.path().join("objects");
+        let event = write_object(
+            &cas_root,
+            &json!({
+                "schema": 1,
+                "kind": "thread_event",
+                "chain_root_id": "chain",
+                "chain_seq": 2,
+                "thread_id": "thread",
+                "thread_seq": 2,
+                "event_type": "job_attested",
+                "durability": "durable",
+                "ts": "2026-01-01T00:00:00Z",
+                "prev_chain_event_hash": null,
+                "prev_thread_event_hash": null,
+                "payload": {},
+            }),
+        );
+        let report = collect_object_closure(&cas_root, [event]).unwrap();
+        assert!(!report.is_complete(), "{report:?}");
+    }
+
     #[test]
     fn missing_blob_makes_closure_incomplete() {
         let tmp = tempfile::tempdir().unwrap();

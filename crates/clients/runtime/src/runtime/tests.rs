@@ -83,6 +83,48 @@ fn presence_is_renewed_only_for_the_active_seats_own_producer() {
     assert_eq!(platform.transport.calls_to(SEAT_TOUCH_PATH).len(), 1);
 }
 
+/// The host sleeps until this instant, so it names exactly the time-driven
+/// work: nothing a renewal that cannot start would only wake for.
+#[test]
+fn the_next_due_instant_is_the_renewal_or_an_earlier_layout_save() {
+    let platform = FakePlatform::new();
+    platform.clock.set_now(1_000);
+    let seat = producer('a');
+    let mut runtime = runtime(&platform);
+    assert_eq!(runtime.next_due_ms(), None, "no seat");
+
+    runtime.seat = Some(active_seat(&seat));
+    *runtime.shared.producer.borrow_mut() = Some(seat.clone());
+    runtime.last_touch_ms = 1_000;
+    let renewal = 1_000 + TOUCH_INTERVAL_MS;
+    assert_eq!(runtime.next_due_ms(), Some(renewal));
+
+    runtime.touch_inflight = true;
+    assert_eq!(runtime.next_due_ms(), None, "a renewal in flight");
+    runtime.touch_inflight = false;
+    *runtime.shared.producer.borrow_mut() = Some(producer('b'));
+    assert_eq!(runtime.next_due_ms(), None, "another producer");
+    *runtime.shared.producer.borrow_mut() = Some(seat);
+
+    let key = Some("scope".to_owned());
+    for export in ["first", "second"] {
+        runtime.layout.observe(
+            1_000,
+            key.clone(),
+            || Ok(export.to_owned()),
+            platform.store(),
+        );
+    }
+    let save = runtime.layout.next_due_ms().expect("a debounced save");
+    assert!(save < renewal);
+    assert_eq!(runtime.next_due_ms(), Some(save));
+
+    runtime.closing = true;
+    assert_eq!(runtime.next_due_ms(), Some(save), "closing renews nothing");
+    runtime.layout = crate::layout::LayoutPersistence::default();
+    assert_eq!(runtime.next_due_ms(), None);
+}
+
 /// Hint and tail messages that were queued before the close started belong to
 /// streams that no longer run; the close drain must not fold them.
 #[test]

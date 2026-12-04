@@ -138,6 +138,32 @@ fn exec_failure_is_reported_by_release_transition() {
 
     assert_eq!(error.phase, "exec after attachment release");
     assert!(error.result.stderr.contains("Failed to spawn"));
+    // Lillux's own statement: the target never executed, at exec, ENOENT.
+    let statement = error
+        .target_not_executed()
+        .expect("a failed exec after release is a target never executed");
+    assert_eq!(statement.stage, lillux::LinuxSandboxLaunchStage::Exec);
+    assert_eq!(statement.errno, 2);
+    assert!(!statement.diagnostic.chars().any(char::is_control));
+}
+
+#[test]
+fn a_target_that_executes_and_then_fails_by_itself_is_not_a_not_executed_launch() {
+    // The shell executes; its inner command is missing, so it exits 127 by
+    // itself. That is the target's own failure, never a spawn failure.
+    let request = shell("/definitely/not/a/real/lillux-inner-command".to_string());
+    let pending = spawn_awaiting_attachment(request).expect("child reaches final pre-exec hold");
+    let running = match pending.release_after_attachment() {
+        Ok(running) => running,
+        Err(error) => panic!("an executable target must release: {error}"),
+    };
+    let result = running.wait();
+    assert_eq!(result.exit_code, 127, "{}", result.stderr);
+    assert!(
+        result.target_not_executed.is_none(),
+        "{:?}",
+        result.target_not_executed
+    );
 }
 
 #[test]
@@ -478,9 +504,37 @@ fn released_target_timeout_still_terminates_its_process_group() {
         .parse::<u32>()
         .expect("numeric background pid");
     assert!(
-        !is_alive(child_pid),
+        has_ended_within(child_pid, MEMBER_END_DEADLINE),
         "timed-out group member survived cleanup"
     );
+}
+
+/// A killed group member whose shell parent died is reparented and stays a
+/// zombie until its new parent reaps it, and a signal-0 probe still finds a
+/// zombie. Its end is therefore observed by a bounded poll, not one probe.
+const MEMBER_END_DEADLINE: Duration = Duration::from_secs(2);
+
+fn has_ended_within(pid: u32, deadline: Duration) -> bool {
+    let deadline = std::time::Instant::now() + deadline;
+    while is_alive(pid) {
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    true
+}
+
+#[test]
+fn a_member_that_outlives_cleanup_is_still_reported_alive() {
+    let mut survivor = std::process::Command::new("/bin/sleep")
+        .arg("30")
+        .spawn()
+        .expect("spawn survivor");
+    let ended = has_ended_within(survivor.id(), Duration::from_millis(300));
+    survivor.kill().expect("kill survivor");
+    survivor.wait().expect("reap survivor");
+    assert!(!ended, "a running process was reported ended");
 }
 
 #[test]
@@ -512,7 +566,16 @@ fn supervised_output_overflow_before_release_fails_closed() {
 
     let pending = spawn_awaiting_attachment(request).expect("supervised pending target");
     let pid = pending.pid();
-    std::thread::sleep(Duration::from_millis(100));
+    // Release only once the launcher's overflow has been captured: the claim
+    // is that an overflow seen before release refuses it.
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while !pending.launcher_output_exceeded() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the launcher's output overflow was never captured"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
     let error = match pending.release_after_attachment() {
         Ok(running) => {
             running.abort();

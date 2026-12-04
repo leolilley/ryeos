@@ -166,6 +166,25 @@ pub fn vault_name_handler_error(refusal: &crate::vault::VaultNameRefusal) -> Han
     }
 }
 
+/// The structured response for a delivery refused because the recipient may
+/// not receive the node's own secrets and its principal has no envelope yet:
+/// 403, the stable code, and the names asked for.
+pub fn principal_vault_unavailable_error(error: &crate::vault::VaultReadError) -> HandlerError {
+    let names = match error {
+        crate::vault::VaultReadError::PrincipalVaultUnavailable { names, .. } => names.clone(),
+        _ => Vec::new(),
+    };
+    HandlerError::Structured {
+        code: crate::vault::PRINCIPAL_VAULT_UNAVAILABLE.to_owned(),
+        status: 403,
+        body: serde_json::json!({
+            "code": crate::vault::PRINCIPAL_VAULT_UNAVAILABLE,
+            "error": error.to_string(),
+            "names": names,
+        }),
+    }
+}
+
 /// The structured response for a selection that disagrees with the remote
 /// testimony: 409 because the request is well formed and conflicts with the
 /// testimony the node holds; only a different selection cures it.
@@ -206,11 +225,19 @@ pub fn qualification_refusal_handler_error(
     HandlerError::Structured {
         code: refusal.code().to_owned(),
         status: qualification_refusal_status(refusal),
-        body: serde_json::json!({
-            "code": refusal.code(),
-            "error": refusal.to_string(),
-            "retryable": false,
-        }),
+        body: {
+            let mut body = serde_json::json!({
+                "code": refusal.code(),
+                "error": refusal.to_string(),
+                "retryable": false,
+            });
+            // A stale verifier plan names the plan fields that differ (JSON
+            // pointers, never values) for the operator to compare.
+            if let Some(details) = refusal.details() {
+                body["details"] = details;
+            }
+            body
+        },
     }
 }
 
@@ -357,6 +384,34 @@ mod project_shadow_tests {
             other => panic!("expected the typed refusal, got {other:?}"),
         }
         assert!(extract_handler_error(&anyhow::anyhow!("boom")).is_none());
+    }
+
+    #[test]
+    fn a_stale_plan_refusal_keeps_its_plan_paths_in_the_structured_body() {
+        use ryeos_state::external_content::products::qualification::QualificationRefused;
+        let paths = vec!["/nodes/0/spec/env/API_TOKEN".to_owned()];
+        let wrapped = QualificationRefused::stale_with_plan_paths(
+            "qualification verifier consistency failed: current.artifact_identity",
+            paths.clone(),
+        )
+        .context("qualify the product");
+        match extract_handler_error(&wrapped) {
+            Some(HandlerError::Structured { code, status, body }) => {
+                assert_eq!(code, "qualification_stale");
+                assert_eq!(status, 409);
+                assert_eq!(
+                    body["details"],
+                    serde_json::json!({ "differing_plan_paths": paths })
+                );
+            }
+            other => panic!("expected the typed refusal, got {other:?}"),
+        }
+        match extract_handler_error(&QualificationRefused::stale("policy changed")) {
+            Some(HandlerError::Structured { body, .. }) => {
+                assert!(body.get("details").is_none(), "{body}");
+            }
+            other => panic!("expected the typed refusal, got {other:?}"),
+        }
     }
 
     #[test]

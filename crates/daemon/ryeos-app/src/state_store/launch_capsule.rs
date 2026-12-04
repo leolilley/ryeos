@@ -61,6 +61,82 @@ pub(super) fn attach_admitted_launch_capsule(
     Ok(snapshot)
 }
 
+/// The node's signed statement about a launched thread, stored in CAS, and
+/// the `job_attested` event that names it, for the commit that attaches the
+/// thread's admitted launch capsule. A snapshot with no capsule was not
+/// launched and gets none. Any failure is returned before the commit, so a
+/// thread that cannot be attested is never born.
+pub(super) fn job_attestation_event(
+    state_authority: &ryeos_state::PinnedStateAuthority,
+    cas_guard: &ryeos_state::CasMutationGuard,
+    signer: &dyn Signer,
+    snapshot: &ThreadSnapshot,
+    launch_metadata: Option<&crate::launch_metadata::RuntimeLaunchMetadata>,
+) -> Result<Option<NewEventRecord>> {
+    let Some(capsule_hash) = snapshot.admitted_launch_capsule_hash.clone() else {
+        return Ok(None);
+    };
+    let metadata = launch_metadata.ok_or_else(|| {
+        anyhow!(
+            "thread {} carries an admitted launch capsule but no launch metadata to attest",
+            snapshot.thread_id
+        )
+    })?;
+    let backend_kind = metadata.launch_driver.ok_or_else(|| {
+        anyhow!(
+            "thread {} carries an admitted launch capsule but no launch driver to attest",
+            snapshot.thread_id
+        )
+    })?;
+    let evidence = ryeos_state::job_attestation::JobEvidence {
+        thread_id: snapshot.thread_id.clone(),
+        chain_root_id: snapshot.chain_root_id.clone(),
+        item_ref: snapshot.item_ref.clone(),
+        requested_by: snapshot.requested_by.clone(),
+        backend_kind,
+        admitted_launch_capsule_hash: capsule_hash,
+        node_policy_generation_digest: metadata.admitted_policy_generation.clone(),
+    };
+    let attestation = ryeos_state::job_attestation::sign_job_attestation(
+        signer,
+        &evidence,
+        lillux::time::iso8601_now(),
+    )
+    .with_context(|| format!("sign the attestation of thread {}", snapshot.thread_id))?;
+    state_authority.ensure_guard(cas_guard)?;
+    let hash = state_authority
+        .cas_store()?
+        .store_object(&attestation.to_value())
+        .with_context(|| format!("store the attestation of thread {}", snapshot.thread_id))?;
+    let event_type = ryeos_runtime::RuntimeEventType::JobAttested;
+    Ok(Some(NewEventRecord {
+        event_type: event_type.as_str().to_owned(),
+        storage_class: event_type.storage_class().as_str().to_owned(),
+        payload: Value::Object(serde_json::Map::from_iter([(
+            ryeos_state::job_attestation::ATTESTATION_HASH_PAYLOAD_KEY.to_owned(),
+            Value::String(hash),
+        )])),
+    }))
+}
+
+/// Whether `thread_id` already carries its `job_attested` event.
+pub(super) fn thread_has_job_attestation(
+    inner: &Inner,
+    chain_root_id: &str,
+    thread_id: &str,
+) -> Result<bool> {
+    let page = queries::replay_events_of_types_bounded(
+        inner.state_db.projection(),
+        chain_root_id,
+        Some(thread_id),
+        None,
+        1,
+        64 * 1024,
+        Some(&[ryeos_state::event_types::JOB_ATTESTED.to_owned()]),
+    )?;
+    Ok(!page.rows.is_empty())
+}
+
 pub(super) fn load_admitted_launch_capsule(
     state_authority: &ryeos_state::PinnedStateAuthority,
     bundle_admission_trust: &BundleAdmissionTrust,
@@ -177,7 +253,7 @@ pub(super) fn attach_continuation_launch_capsule(
     inner: &Inner,
     snapshot: ThreadSnapshot,
     transition: ContinuationCapsuleTransition<'_>,
-) -> Result<(ThreadSnapshot, ThreadSnapshot)> {
+) -> Result<AttachedContinuation> {
     let ContinuationCapsuleTransition {
         chain_root_id,
         source_thread_id,
@@ -322,7 +398,27 @@ pub(super) fn attach_continuation_launch_capsule(
     }
     let snapshot =
         attach_admitted_launch_capsule(state_authority, cas_guard, snapshot, launch_metadata)?;
-    Ok((snapshot, source_snapshot))
+    let attested = job_attestation_event(
+        state_authority,
+        cas_guard,
+        inner.signer.as_ref(),
+        &snapshot,
+        launch_metadata,
+    )?;
+    Ok(AttachedContinuation {
+        successor: snapshot,
+        source: source_snapshot,
+        attested,
+    })
+}
+
+/// A continuation successor with its capsule attached: the successor's
+/// snapshot, the source's snapshot before the transition, and the
+/// `job_attested` event the successor's batch ends with when it was launched.
+pub(super) struct AttachedContinuation {
+    pub(super) successor: ThreadSnapshot,
+    pub(super) source: ThreadSnapshot,
+    pub(super) attested: Option<NewEventRecord>,
 }
 
 /// Whether `successor` is a capsule the typed transition `kind` may commit
@@ -457,7 +553,82 @@ pub(super) fn verify_admitted_launch_capsule(
     }
 }
 
+/// A launched thread's attestation and the thread facts it attests, read from
+/// the authoritative snapshot and the thread's own events.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct JobAttestationRecord {
+    pub attestation_hash: String,
+    pub attestation: ryeos_state::objects::Attestation,
+    pub thread_id: String,
+    pub chain_root_id: String,
+    pub item_ref: String,
+    pub requested_by: Option<String>,
+    pub backend_kind: Option<ryeos_state::objects::ExecutionLaunchDriver>,
+    pub admitted_launch_capsule_hash: Option<String>,
+}
+
 impl StateStore {
+    /// The attestation of `thread_id` with the facts it attests, or `None`
+    /// for a thread that does not exist or carries no attestation.
+    pub fn job_attestation_record(&self, thread_id: &str) -> Result<Option<JobAttestationRecord>> {
+        let g = self.lock()?;
+        let Some(row) = g.state_db.get_thread(thread_id)? else {
+            return Ok(None);
+        };
+        let snapshot = g
+            .state_db
+            .read_authoritative_thread_snapshot(&row.chain_root_id, thread_id)?
+            .ok_or_else(|| anyhow!("thread {thread_id} has no authoritative snapshot"))?;
+        let events_of = |event_type: &str| {
+            queries::replay_events_of_types_bounded(
+                g.state_db.projection(),
+                &row.chain_root_id,
+                Some(thread_id),
+                None,
+                1,
+                64 * 1024,
+                Some(&[event_type.to_owned()]),
+            )
+        };
+        let attested = events_of(ryeos_state::event_types::JOB_ATTESTED)?;
+        let Some(attested) = attested.rows.into_iter().next() else {
+            return Ok(None);
+        };
+        let attested = persisted_event_from_projection_row(attested)?;
+        let attestation_hash = attested
+            .payload
+            .get(ryeos_state::job_attestation::ATTESTATION_HASH_PAYLOAD_KEY)
+            .and_then(Value::as_str)
+            .ok_or_else(|| anyhow!("job_attested event of {thread_id} names no attestation"))?
+            .to_owned();
+        let created = events_of(ryeos_state::event_types::THREAD_CREATED)?;
+        let backend_kind = match created.rows.into_iter().next() {
+            Some(row) => {
+                let created = persisted_event_from_projection_row(row)?;
+                ryeos_state::backend_stamp::read(&created.payload)
+                    .map_err(|error| anyhow!("thread {thread_id} backend stamp: {error}"))?
+            }
+            None => None,
+        };
+        drop(g);
+        let value = self
+            .state_authority
+            .cas_store()?
+            .get_object(&attestation_hash)?
+            .ok_or_else(|| anyhow!("attestation {attestation_hash} of {thread_id} is absent"))?;
+        let attestation = ryeos_state::objects::Attestation::from_value(&value)?;
+        Ok(Some(JobAttestationRecord {
+            attestation_hash,
+            attestation,
+            thread_id: snapshot.thread_id,
+            chain_root_id: snapshot.chain_root_id,
+            item_ref: snapshot.item_ref,
+            requested_by: snapshot.requested_by,
+            backend_kind,
+            admitted_launch_capsule_hash: snapshot.admitted_launch_capsule_hash,
+        }))
+    }
+
     pub fn admitted_launch_capsule_hash(&self, thread_id: &str) -> Result<Option<String>> {
         let g = self.lock()?;
         Ok(g.state_db

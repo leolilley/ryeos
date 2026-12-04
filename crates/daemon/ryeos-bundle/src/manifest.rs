@@ -302,6 +302,19 @@ pub struct BundleManifest {
         Vec<ryeos_external_execution_contract::ExternalLifecycleAdapterDeclaration>,
 }
 
+impl BundleManifest {
+    /// The kind names this bundle requires or uses, in manifest order, with
+    /// any `@<version requirement>` left off. A kind requirement's version is
+    /// checked only where the node's kind schemas are at hand
+    /// ([`crate::requirements::refuse_unmet_requirements`]).
+    pub fn needed_kind_names(&self) -> impl Iterator<Item = &str> + Clone {
+        self.requires_kinds
+            .iter()
+            .chain(self.uses_kinds.iter())
+            .map(|entry| ryeos_engine::bundle_requirement::kind_requirement_name(entry))
+    }
+}
+
 fn validate_external_execution_declarations(
     providers: &[ryeos_external_execution_contract::ExternalProviderDeclaration],
     lifecycle_adapters: &[ryeos_external_execution_contract::ExternalLifecycleAdapterDeclaration],
@@ -420,6 +433,10 @@ pub fn materialize_manifest(
         .map_err(|e| anyhow::anyhow!("invalid `runtime_authority` declaration: {e}"))?;
     ryeos_engine::bundle_requirement::validate_requirements(&source.requires_bundles)
         .map_err(|e| anyhow::anyhow!("invalid `requires_bundles` declaration: {e}"))?;
+    ryeos_engine::bundle_requirement::validate_kind_requirements(
+        source.requires_kinds.iter().chain(source.uses_kinds.iter()),
+    )
+    .map_err(|e| anyhow::anyhow!("invalid `requires_kinds` or `uses_kinds` declaration: {e}"))?;
     validate_smoke_decls(&source.smoke)
         .map_err(|e| anyhow::anyhow!("invalid `smoke` declaration: {e}"))?;
     validate_shadow_decls(&source.shadows)
@@ -460,6 +477,8 @@ pub struct VerifiedBundleManifest {
     pub manifest: BundleManifest,
     pub body_digest: String,
     pub signer_fingerprint: String,
+    /// SHA-256 of the whole signed manifest file, signature line included.
+    pub raw_digest: String,
 }
 
 /// Verify one historically admitted signed Bundle manifest from retained
@@ -491,6 +510,13 @@ pub fn verify_retained_manifest_bytes(
     ryeos_state::project_sync::validate_sync_include_decls(&manifest.sync_include)?;
     ryeos_engine::bundle_requirement::validate_requirements(&manifest.requires_bundles)
         .map_err(anyhow::Error::msg)?;
+    ryeos_engine::bundle_requirement::validate_kind_requirements(
+        manifest
+            .requires_kinds
+            .iter()
+            .chain(manifest.uses_kinds.iter()),
+    )
+    .map_err(anyhow::Error::msg)?;
     validate_isolation_backends(&manifest.isolation_backends).map_err(anyhow::Error::msg)?;
     validate_external_execution_declarations(
         &manifest.external_providers,
@@ -505,6 +531,7 @@ pub fn verify_retained_manifest_bytes(
         manifest,
         body_digest: identity.body_digest,
         signer_fingerprint: identity.signer_fingerprint,
+        raw_digest: lillux::sha256_hex(signed_bytes),
     })
 }
 
@@ -592,6 +619,18 @@ pub fn load_verified_manifest(
             )
         },
     )?;
+    ryeos_engine::bundle_requirement::validate_kind_requirements(
+        manifest
+            .requires_kinds
+            .iter()
+            .chain(manifest.uses_kinds.iter()),
+    )
+    .map_err(|error| {
+        anyhow::anyhow!(
+            "invalid `requires_kinds` or `uses_kinds` declaration in {}: {error}",
+            manifest_path.display()
+        )
+    })?;
     validate_isolation_backends(&manifest.isolation_backends).map_err(|error| {
         anyhow::anyhow!(
             "invalid `isolation_backends` declaration in {}: {error}",
@@ -619,6 +658,7 @@ pub fn load_verified_manifest(
         manifest,
         body_digest: lillux::sha256_hex(body.as_bytes()),
         signer_fingerprint: sig_header.signer_fingerprint,
+        raw_digest: lillux::sha256_hex(raw.as_bytes()),
     })
 }
 
@@ -710,7 +750,7 @@ pub fn compose_sync_include_for_roots(
     compose_sync_include(bundle_roots, trust_store, &kinds)
 }
 
-fn yaml_signature_envelope() -> SignatureEnvelope {
+pub(crate) fn yaml_signature_envelope() -> SignatureEnvelope {
     SignatureEnvelope {
         prefix: "#".into(),
         suffix: None,
@@ -791,6 +831,18 @@ pub fn parse_manifest_text(
             )
         },
     )?;
+    ryeos_engine::bundle_requirement::validate_kind_requirements(
+        manifest
+            .requires_kinds
+            .iter()
+            .chain(manifest.uses_kinds.iter()),
+    )
+    .map_err(|error| {
+        anyhow::anyhow!(
+            "invalid `requires_kinds` or `uses_kinds` declaration in {}: {error}",
+            manifest_path.display()
+        )
+    })?;
     validate_isolation_backends(&manifest.isolation_backends).map_err(|error| {
         anyhow::anyhow!(
             "invalid `isolation_backends` declaration in {}: {error}",
@@ -869,16 +921,16 @@ pub fn validate_manifest_dependencies(bundles: &[(String, PathBuf)]) -> Result<(
     let mut missing: Vec<(String, Vec<String>)> = Vec::new();
     for (name, manifest) in &manifests {
         let mut unsatisfied: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-        for req in manifest
-            .requires_kinds
-            .iter()
-            .chain(manifest.uses_kinds.iter())
-        {
-            if manifest.provides_kinds.contains(req) {
+        for req in manifest.needed_kind_names() {
+            if manifest
+                .provides_kinds
+                .iter()
+                .any(|provided| provided == req)
+            {
                 continue;
             }
             if !all_provides.contains(req) {
-                unsatisfied.insert(req.clone());
+                unsatisfied.insert(req.to_owned());
             }
         }
         if !unsatisfied.is_empty() {
@@ -922,11 +974,14 @@ pub fn sort_bundles_by_dependency(bundles: &[(String, PathBuf)]) -> Result<Vec<(
     let mut bundle_deps: Vec<(String, Vec<String>, Vec<String>)> = Vec::new();
     for (name, manifest) in &manifests {
         let external_kinds: Vec<String> = manifest
-            .requires_kinds
-            .iter()
-            .chain(manifest.uses_kinds.iter())
-            .filter(|kind| !manifest.provides_kinds.contains(kind))
-            .cloned()
+            .needed_kind_names()
+            .filter(|kind| {
+                !manifest
+                    .provides_kinds
+                    .iter()
+                    .any(|provided| provided == kind)
+            })
+            .map(str::to_owned)
             .collect::<std::collections::BTreeSet<_>>()
             .into_iter()
             .collect();
@@ -1949,7 +2004,7 @@ name: isolation
 version: "1.0"
 isolation_backends:
   - id: linux
-    protocol: ryeos.isolation-adapter/v16
+    protocol: ryeos.isolation-adapter/v18
     targets: [x86_64-unknown-linux-gnu]
     adapter: adapter
     artifacts: {}

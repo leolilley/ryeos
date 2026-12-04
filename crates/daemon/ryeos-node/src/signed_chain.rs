@@ -70,7 +70,12 @@ pub struct ChainTip {
 
 pub struct Chain<'a, E: ChainEntry> {
     dir: PathBuf,
-    node: &'a NodeIdentity,
+    /// The node the chain belongs to, and the key its entries verify under.
+    fingerprint: &'a str,
+    key: &'a VerifyingKey,
+    /// The node identity that signs new entries; absent on a reader that holds
+    /// only the public key.
+    signer: Option<&'a NodeIdentity>,
     entry: PhantomData<E>,
 }
 
@@ -82,9 +87,29 @@ impl<'a, E: ChainEntry> Chain<'a, E> {
     pub fn new(dir: PathBuf, node: &'a NodeIdentity) -> Self {
         Self {
             dir,
-            node,
+            fingerprint: node.fingerprint(),
+            key: node.verifying_key(),
+            signer: Some(node),
             entry: PhantomData,
         }
+    }
+
+    /// A chain that can be read and verified, never written, with only the
+    /// node's fingerprint and public key: a backup verified away from its
+    /// node reads its ledger this way.
+    pub fn reader(dir: PathBuf, fingerprint: &'a str, key: &'a VerifyingKey) -> Self {
+        Self {
+            dir,
+            fingerprint,
+            key,
+            signer: None,
+            entry: PhantomData,
+        }
+    }
+
+    fn signer(&self) -> Result<&'a NodeIdentity> {
+        self.signer
+            .with_context(|| format!("the {} is open read-only", E::LEDGER_NAME))
     }
 
     fn checkpoint(&self) -> Result<Option<SignedCheckpoint>> {
@@ -96,10 +121,10 @@ impl<'a, E: ChainEntry> Chain<'a, E> {
         };
         let checkpoint: SignedCheckpoint =
             serde_json::from_slice(&bytes).context("parse ledger checkpoint")?;
-        checkpoint.verify(self.node.verifying_key())?;
+        checkpoint.verify(self.key)?;
         ensure!(
             checkpoint.body.schema == E::CHECKPOINT_SCHEMA
-                && checkpoint.body.node_fingerprint == self.node.fingerprint(),
+                && checkpoint.body.node_fingerprint == self.fingerprint,
             "ledger checkpoint is not this node's"
         );
         Ok(Some(checkpoint))
@@ -157,7 +182,7 @@ impl<'a, E: ChainEntry> Chain<'a, E> {
                 checkpoint.body.sequence,
                 checkpoint.body.dropped_receipts,
             ),
-            None => (E::genesis_head(self.node.fingerprint()), 0, 0),
+            None => (E::genesis_head(self.fingerprint), 0, 0),
         };
         let mut head = start_head.clone();
         let mut retained = 0;
@@ -174,11 +199,11 @@ impl<'a, E: ChainEntry> Chain<'a, E> {
                 E::NOUN
             );
             let entry = self.read_entry(sequence)?;
-            entry.verify(self.node.verifying_key())?;
+            entry.verify(self.key)?;
             ensure!(
                 entry.schema() == E::SCHEMA
                     && entry.sequence() == sequence
-                    && entry.node_fingerprint() == self.node.fingerprint(),
+                    && entry.node_fingerprint() == self.fingerprint,
                 "{} {sequence} is not this ledger's",
                 E::NOUN
             );
@@ -223,6 +248,7 @@ impl<'a, E: ChainEntry> Chain<'a, E> {
 
     /// Durably write `entry` as `sequence`, refusing to overwrite.
     pub fn write_entry(&self, sequence: u64, entry: &E) -> Result<()> {
+        self.signer()?;
         let path = self.dir.join(entry_name(sequence));
         ensure!(
             lillux::inspect_optional_entry_no_follow(&path)?.is_none(),
@@ -249,14 +275,14 @@ impl<'a, E: ChainEntry> Chain<'a, E> {
         let signed = SignedCheckpoint::sign(
             CheckpointBody {
                 schema: E::CHECKPOINT_SCHEMA.to_owned(),
-                node_fingerprint: self.node.fingerprint().to_owned(),
+                node_fingerprint: self.fingerprint.to_owned(),
                 sequence: drop_through,
                 tip,
                 dropped_receipts: checkpoint.as_ref().map_or(0, |c| c.body.dropped_receipts)
                     + dropped_now,
                 recorded_at: lillux::time::iso8601_now(),
             },
-            self.node.signing_key(),
+            self.signer()?.signing_key(),
         )?;
         write_private(
             &self.dir.join(CHECKPOINT_FILE),

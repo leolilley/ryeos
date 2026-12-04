@@ -238,7 +238,7 @@ fn finalized_current(
         &candidate,
         contract,
         &[],
-        &fixture.state.engine.launch_config_roots(&roots),
+        &fixture.state.engine.launch_config_roots(&roots)?,
         None,
         Some(admitted.finalization_evidence()),
         None,
@@ -252,12 +252,16 @@ fn finalized_current(
 fn seed_auxiliary_qualification(
     fixture: &Fixture,
 ) -> Result<(String, ProductQualificationEvidence)> {
-    seed_auxiliary_qualification_in_context(fixture, None)
+    seed_auxiliary_qualification_in_context(fixture, None, false)
 }
 
+/// `deadline_cut`: the verifier launch's process timeout is cut to a caller's
+/// near deadline by the real bound before its artifact identity and closure
+/// are admitted, as a launch under a deadline does.
 fn seed_auxiliary_qualification_in_context(
     fixture: &Fixture,
     pinned: Option<&QualificationPinnedAdmissionContext<'_>>,
+    deadline_cut: bool,
 ) -> Result<(String, ProductQualificationEvidence)> {
     use ryeos_state::external_content::products::qualification::*;
     use ryeos_state::external_content::qualification_purpose::{
@@ -390,6 +394,13 @@ fn seed_auxiliary_qualification_in_context(
     )
     .context("prepare auxiliary direct plan")?;
     prepared.bind_logical_project_root(logical_project_root)?;
+    if deadline_cut {
+        let now_ms = 1_000_000_i64;
+        anyhow::ensure!(
+            prepared.bound_timeout_at_deadline(Some(now_ms + 5_000), now_ms)?,
+            "the fixture deadline is nearer than the checker's own timeout"
+        );
+    }
     let runtime_ref = prepared.runtime_ref()?.to_owned();
     let protocol = crate::thread_lifecycle::resolve_direct_terminator_protocol(
         &fixture.state.engine,
@@ -399,8 +410,8 @@ fn seed_auxiliary_qualification_in_context(
     .context("resolve auxiliary direct protocol")?;
     let artifact = prepared.admitted_artifact_identity(&request, protocol)?;
     anyhow::ensure!(
-        artifact == current.artifact_identity,
-        "fixture capsule artifact differs from current verifier"
+        (artifact == current.artifact_identity) != deadline_cut,
+        "fixture capsule artifact equals the current verifier exactly unless its launch was cut"
     );
     let cas = authority.cas_store()?;
     let closure = prepared
@@ -928,6 +939,9 @@ product_qualification_policy:
     let consumer = crate::external_content_admission::consumer_authority(
         &resolution,
         &SubjectResolutionAuthority::Projectless,
+        &ryeos_engine::contracts::LogicalProject::Absent(
+            ryeos_engine::contracts::LogicalProjectAbsence::Projectless,
+        ),
     )?;
     let grant = crate::operator_authority::admitted_operator_authority_digest(
         &state,
@@ -1174,6 +1188,134 @@ fn published_auxiliary_fixture_passes_current_qualification_consumption() -> Res
         &current,
         None,
     )?;
+    Ok(())
+}
+
+#[test]
+fn a_verifier_launch_cut_at_a_deadline_passes_every_qualification_remeasure() -> Result<()> {
+    let fixture = fixture()?;
+    let (hash, evidence) = seed_auxiliary_qualification_in_context(&fixture, None, true)?;
+    let authority = fixture.state.state_store.pinned_state_authority()?;
+    let limits = fixture
+        .state
+        .node_policy
+        .require::<NodeObjectClosurePolicy>()?
+        .closure_limits()?;
+    // The shared re-measure resolution (every later reader of a qualification
+    // goes through it) admits the deadline-cut launch.
+    let mut current = resolve_current_bundle_verifier_identity_for_evidence(
+        &fixture.state,
+        &authority,
+        limits,
+        &fixture.context,
+        AUX_VERIFIER,
+        &json!({}),
+        &evidence,
+        None,
+    )?;
+    // The exact comparison the re-measures used refuses it with the text
+    // calibration reported, and the identities differ only in the plan hash.
+    let exact = evidence
+        .validate_current_artifact(&current.artifact_identity)
+        .unwrap_err();
+    let typed = QualificationRefused::find(&exact).expect("typed refusal");
+    assert_eq!(typed.code(), QualificationRefused::STALE_CODE);
+    assert!(
+        exact.to_string().contains(
+            "qualification no longer matches the exact current verifier runtime artifact"
+        )
+    );
+    assert_eq!(
+        differing_artifact_fields(
+            &serde_json::to_value(&evidence.verifier.artifact_identity)?,
+            &serde_json::to_value(&current.artifact_identity)?,
+        ),
+        "execution_plan_hash"
+    );
+    // The plans differ only in the process timeout the launch cut.
+    let capsule = with_state_guard(&authority, |_guard| {
+        AdmittedLaunchCapsule::from_current_value(
+            ryeos_state::object_closure::load_exact_capsule_object_with_cas(
+                &authority.cas_store()?,
+                &evidence.verifier.admitted_launch_capsule_hash,
+            )?,
+        )
+    })?;
+    let AdmittedExecutionClosure::DirectItemExecutor { execution_plan, .. } =
+        &capsule.execution_closure
+    else {
+        anyhow::bail!("fixture checker retained no direct plan");
+    };
+    let comparable = current
+        .comparable_plan
+        .clone()
+        .expect("direct comparable plan");
+    let paths = crate::thread_lifecycle::differing_plan_paths(execution_plan, &comparable.value);
+    assert!(!paths.is_empty());
+    assert!(
+        paths
+            .iter()
+            .all(|path| path.ends_with("/spec/timeout_secs")),
+        "{paths:?}"
+    );
+    // Calibration's re-measure admits it.
+    let measured = measure_current_qualification_authority_with_project_context_resolver(
+        &fixture.state,
+        &fixture.context,
+        &authority,
+        limits,
+        &fixture.context.fingerprint,
+        &hash,
+        None,
+    )?;
+    assert_eq!(
+        measured.qualified_product_witness_hash,
+        evidence.product_witness_hash
+    );
+    // What calibration records for the publisher is the attested identity, so
+    // the publisher's exact comparison with the qualification holds.
+    assert_eq!(
+        measured.qualification_verifier_artifact_identity,
+        evidence.verifier.artifact_identity
+    );
+    evidence.validate_current_artifact(&measured.qualification_verifier_artifact_identity)?;
+    // Any other plan change is still refused, naming the differing path.
+    let mut changed = execution_plan.clone();
+    let spec = changed["nodes"][0]["spec"]
+        .as_object_mut()
+        .expect("subprocess spec");
+    spec.insert("cwd".into(), json!("/elsewhere"));
+    current.comparable_plan = Some(crate::thread_lifecycle::ComparablePlan::of(&changed)?);
+    let refused =
+        require_current_verifier_artifact(&capsule, &current, &evidence.verifier.thread_id)
+            .unwrap_err();
+    let typed = QualificationRefused::find(&refused).expect("typed refusal");
+    assert_eq!(typed.code(), QualificationRefused::STALE_CODE);
+    assert!(
+        typed
+            .differing_plan_paths()
+            .iter()
+            .any(|path| path.ends_with("/spec/cwd")),
+        "{:?}",
+        typed.differing_plan_paths()
+    );
+    // A retained plan that is not the one its capsule recorded is refused.
+    current.comparable_plan = Some(comparable);
+    let mut tampered = capsule.clone();
+    if let AdmittedExecutionClosure::DirectItemExecutor { execution_plan, .. } =
+        &mut tampered.execution_closure
+    {
+        *execution_plan = changed;
+    }
+    let refused =
+        require_current_verifier_artifact(&tampered, &current, &evidence.verifier.thread_id)
+            .unwrap_err();
+    assert_eq!(
+        QualificationRefused::find(&refused)
+            .expect("typed refusal")
+            .code(),
+        QualificationRefused::STALE_CODE
+    );
     Ok(())
 }
 
@@ -1454,6 +1596,7 @@ fn pinned_fixture(fixture: &Fixture) -> Result<PinnedFixture> {
             project_root: &snapshot.path,
             project_authority: binding.exact_authority(),
         }),
+        false,
     )?;
     let request = launch::ProductQualificationLaunchRequest {
         consumer_invocation: None,
@@ -1550,7 +1693,10 @@ fn bind_selected_inputs(
     subject: &SubjectResolutionAuthority,
     retained: &ResolvedExternalProductSelections,
 ) -> Result<()> {
-    let consumer = crate::external_content_admission::consumer_authority(resolution, subject)?;
+    // Selected inputs keep their consumer generation-scoped.
+    let consumer = crate::external_content_admission::generation_scoped_consumer_authority(
+        resolution, subject,
+    )?;
     let operator =
         crate::operator_authority::require_admitted_operator(&fixture.state, &fixture.context)
             .context("authenticate selected-input binding operator")?;

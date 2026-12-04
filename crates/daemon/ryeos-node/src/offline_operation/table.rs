@@ -539,6 +539,32 @@ static OPERATIONS: &[OperationSpec] = &[
         },
     },
     OperationSpec {
+        id: "node.bundle-release.abandon-record",
+        // Local operator only: it releases CAS roots a release run holds, so
+        // no delegation can cover it.
+        authority_bearing: true,
+        local_signer_only: true,
+        requires_grant_constraint: false,
+        bindable_arguments: NO_BINDABLE_ARGUMENTS,
+        signer_bound_argument: None,
+        single_use_grant: false,
+        operator_issued_grant: false,
+        alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
+        inputs: NO_INPUTS,
+        preconditions: &[],
+        expected_result: &[],
+        required_expected_result: &[],
+        validate_request: handlers::validate_abandon_release_record,
+        handler: Handler::EffectThenReceipt(handlers::abandon_release_record),
+        recovery: Recovery {
+            record: "the abandoned bundle-release records directory, which keeps the moved record under its own name",
+            rerun: Rerun::ConvergesOverEffect,
+            why: "a rerun after the move finds the record already kept in the abandoned directory and reports it without moving anything; a rerun before the move moves the same record",
+        },
+    },
+    OperationSpec {
         id: "node.capacity.reissue",
         authority_bearing: true,
         local_signer_only: true,
@@ -1127,6 +1153,34 @@ static OPERATIONS: &[OperationSpec] = &[
         },
     },
     OperationSpec {
+        id: "node.credentials.backup",
+        authority_bearing: true,
+        local_signer_only: true,
+        requires_grant_constraint: false,
+        bindable_arguments: NO_BINDABLE_ARGUMENTS,
+        signer_bound_argument: None,
+        single_use_grant: false,
+        operator_issued_grant: false,
+        alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
+        inputs: NO_INPUTS,
+        preconditions: &[],
+        expected_result: &[],
+        required_expected_result: &[],
+        validate_request: |request| {
+            let arguments: handlers::CredentialBackupArguments =
+                serde_json::from_value(request.arguments.clone())?;
+            arguments.validate()
+        },
+        handler: Handler::EffectThenReceipt(handlers::credential_backup),
+        recovery: Recovery {
+            record: "the backup at the output path, which the operation creates exclusively",
+            rerun: Rerun::ConvergesOverEffect,
+            why: "a rerun that finds a backup at the output path signed by this node and sealed to the same recovery recipient reports it instead of writing again; the node's credentials are only read",
+        },
+    },
+    OperationSpec {
         id: "node.trust.pin",
         authority_bearing: true,
         local_signer_only: true,
@@ -1447,6 +1501,66 @@ static OPERATIONS: &[OperationSpec] = &[
             why: "a link that already has a tombstone is reported and not rewritten, so a request that stopped part way finishes the rest",
         },
     },
+    OperationSpec {
+        id: "node.principal.pin",
+        authority_bearing: true,
+        local_signer_only: true,
+        requires_grant_constraint: false,
+        bindable_arguments: NO_BINDABLE_ARGUMENTS,
+        signer_bound_argument: None,
+        single_use_grant: false,
+        operator_issued_grant: false,
+        alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
+        inputs: &[InputSlot {
+            name: "record",
+            max_bytes: MIB,
+            required: true,
+        }],
+        preconditions: &[FACT_TRUST_REGISTRY],
+        expected_result: &[],
+        required_expected_result: &[],
+        validate_request: |request| {
+            let arguments: handlers::PrincipalPinArguments =
+                serde_json::from_value(request.arguments.clone())?;
+            arguments.validate()
+        },
+        handler: Handler::EffectThenReceipt(handlers::principal_pin),
+        recovery: Recovery {
+            record: "the node-signed pin whose body carries the request's digest, beside the principal's record file",
+            rerun: Rerun::RecognisesRecordedDigest,
+            why: "pinning the same record again, or one that extends it, rewrites the record file and the pin from the same request, so a rerun after an interruption converges on the pin the first run began",
+        },
+    },
+    OperationSpec {
+        id: "node.principal.unpin",
+        authority_bearing: true,
+        local_signer_only: true,
+        requires_grant_constraint: false,
+        bindable_arguments: NO_BINDABLE_ARGUMENTS,
+        signer_bound_argument: None,
+        single_use_grant: false,
+        operator_issued_grant: false,
+        alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
+        inputs: NO_INPUTS,
+        preconditions: &[FACT_TRUST_REGISTRY],
+        expected_result: &[],
+        required_expected_result: &[],
+        validate_request: |request| {
+            let arguments: handlers::PrincipalUnpinArguments =
+                serde_json::from_value(request.arguments.clone())?;
+            arguments.validate()
+        },
+        handler: Handler::EffectThenReceipt(handlers::principal_unpin),
+        recovery: Recovery {
+            record: "the node-signed tombstone named by the pin id under the principal pins revoked directory",
+            rerun: Rerun::ConvergesOverEffect,
+            why: "a tombstone is keyed by the pin id, so writing it again rewrites the same file; once it stands the pin is no longer in force and the principal is reported unknown",
+        },
+    },
 ];
 
 /// Every operation this binary can apply.
@@ -1761,6 +1875,7 @@ mod tests {
             "node.bundle-state.remove",
             "node.reset.authorization",
             "node.authorization.revoke",
+            "node.credentials.backup",
             "node.trust.pin",
             "node.trust.scope",
             "node.trust.retire",
@@ -1772,10 +1887,13 @@ mod tests {
             "node.project.unregister",
             "node.key.link",
             "node.key.unlink",
+            "node.principal.pin",
+            "node.principal.unpin",
+            "node.bundle-release.abandon-record",
         ] {
             assert!(lookup(id).is_some(), "{id}");
         }
-        assert_eq!(operations().len(), 40);
+        assert_eq!(operations().len(), 44);
     }
 
     #[test]
@@ -1812,6 +1930,7 @@ mod tests {
                 "node.external-execution.snapshot-qualification-compose",
                 "node.external-execution.recompose",
                 "node.external-execution.retire",
+                "node.bundle-release.abandon-record",
                 "node.capacity.reissue",
                 "node.capacity.repair-account",
                 "node.capacity.reanchor",
@@ -1827,6 +1946,7 @@ mod tests {
                 "node.bundle-state.remove",
                 "node.reset.authorization",
                 "node.authorization.revoke",
+                "node.credentials.backup",
                 "node.trust.pin",
                 "node.trust.scope",
                 "node.trust.retire",
@@ -1838,6 +1958,8 @@ mod tests {
                 "node.project.unregister",
                 "node.key.link",
                 "node.key.unlink",
+                "node.principal.pin",
+                "node.principal.unpin",
             ]
         );
     }
@@ -1855,6 +1977,22 @@ mod tests {
             assert!(spec.local_signer_only && spec.authority_bearing, "{id}");
             assert!(spec.preconditions.contains(&FACT_TRUST_REGISTRY), "{id}");
         }
+    }
+
+    #[test]
+    fn principal_pin_operations_are_local_signer_only_and_authority_bearing() {
+        for id in ["node.principal.pin", "node.principal.unpin"] {
+            let spec = lookup(id).unwrap();
+            assert!(spec.local_signer_only && spec.authority_bearing, "{id}");
+            assert!(!spec.requires_grant_constraint, "{id}");
+            assert!(spec.preconditions.contains(&FACT_TRUST_REGISTRY), "{id}");
+        }
+        assert!(
+            lookup("node.principal.pin")
+                .unwrap()
+                .slot("record")
+                .is_some_and(|slot| slot.required)
+        );
     }
 
     #[test]
@@ -1916,7 +2054,7 @@ mod tests {
     fn the_authorization_reset_is_local_only_and_alone() {
         let spec = lookup("node.reset.authorization").unwrap();
         assert!(spec.local_signer_only && spec.alone && spec.authority_bearing);
-        assert!(operations().iter().filter(|s| s.local_signer_only).count() == 20);
+        assert!(operations().iter().filter(|s| s.local_signer_only).count() == 24);
     }
 
     #[test]

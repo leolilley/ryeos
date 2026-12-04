@@ -84,7 +84,7 @@ pub async fn handle(params: Value, ctx: HandlerContext, state: Arc<AppState>) ->
     };
     let filter = ryeos_app::thread_lifecycle::ThreadListFilter {
         principal: Some(caller.principal_id().to_string()),
-        project_root: project_root.clone(),
+        project_roots: project_root.clone().map(|root| vec![root]),
         // A seat is the UI's own session thread, not work.
         exclude_kinds: vec![crate::handlers::ui_seat::seat_kind(&state)?],
         ..Default::default()
@@ -289,7 +289,7 @@ pub async fn handle_approval_history(
                     MAX_SOURCE_THREADS,
                     &ryeos_app::thread_lifecycle::ThreadListFilter {
                         principal: Some(caller.principal_id().to_string()),
-                        project_root,
+                        project_roots: project_root.map(|root| vec![root]),
                         exclude_kinds: vec![crate::handlers::ui_seat::seat_kind(&state)?],
                         ..Default::default()
                     },
@@ -330,6 +330,7 @@ pub async fn handle_approval_history(
                 "approval_id":entry.approval_id,
                 "worker_boot_epoch":entry.worker_boot_epoch,
                 "request_digest":entry.request_digest,
+                "option_set_digest":entry.option_set_digest,
                 "operation_class":entry.operation_class,
                 "requested_authority":public,
                 "state":entry.state,

@@ -87,8 +87,6 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
-  SCCACHE_GHA_ENABLED: "true"
-  RUSTC_WRAPPER: sccache
   # A compile whose sccache server dies mid-job runs rustc directly instead
   # of failing; .github/actions/sccache-or-plain covers a server that never starts.
   SCCACHE_IGNORE_SERVER_IO_ERROR: "1"
@@ -117,6 +115,10 @@ jobs:
         uses: ./.github/actions/sccache-or-plain
         with:
           off: ${{ vars.SCCACHE_OFF == 'true' }}
+          r2-endpoint: ${{ vars.SCCACHE_R2_ENDPOINT }}
+          r2-bucket: ${{ vars.SCCACHE_R2_BUCKET }}
+          r2-read-access-key-id: ${{ secrets.SCCACHE_R2_READ_ACCESS_KEY_ID }}
+          r2-read-secret-access-key: ${{ secrets.SCCACHE_R2_READ_SECRET_ACCESS_KEY }}
 
       - name: Prepare the runner
         run: ./scripts/ci/prepare-runner.sh

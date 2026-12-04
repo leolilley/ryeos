@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-24T20:26:05Z:29eb5e1377fa50bcdc9cc9a4a52f5d138c7123f9a047991befcfae662e60d9b9:cSsMl/6oYG6DPe7g3DjpEijx4cw9VRQj03N9XQVN51kplvxbTvdqDvxP0YRGAsEXwZBphd7vbljBVD9FDKBUAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:10Z:ac533b2dfd14307941c32ce789cc11568a1568f427c1a186419466e462f89b53:zpdJq5iq8FwEVYqZSqk0P0kGaP9/dDzBgrqeYSY8RQhbXapOL/6GWL8MViVyh6eN5ARDmCKxXmUOlq5C7GJVAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: endorsements.revoke
+class: owner_filtered
+issues_authority: true
 required_caps: ["ryeos.execute.service.endorsements/revoke"]
 schema:
   endorsement: string

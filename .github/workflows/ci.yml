@@ -17,7 +17,7 @@ on:
         default: true
         type: boolean
       merge_gates:
-        description: "Branch pre-merge mode: run the gate jobs only. Always: classify, static policy, rust-policy, browser-policy, secrets, ui-assets and dockerfile-apt-retry. By what the branch changes: ui-gate (a UI-only branch), or touched-tests (the changed crates' tests) and e2e-archive with e2e-shard (the daemon e2e binaries crates/bin/daemon/tests/e2e-coverage.toml selects), and, when a changed path matches a [full_ci.<suite>] list in that map, the process-scope jobs (bundles, process-scope-native, process-scope-e2e) or the crash qualification chain (bundles, crash-archive, crash-phase), which take hours. Skipped: bundle refresh, the workspace test archive and shards, the scheduler compositions. Full tests run on next after merge."
+        description: "Branch pre-merge mode: run the gate jobs only. Always: classify, static policy, rust-policy, browser-policy, secrets, ui-assets and dockerfile-apt-retry. By what the branch changes: ui-gate (a UI-only branch), or touched-tests (the changed crates' tests) with touched-ui-ignored (ryeos-ui's ignored tests, when ryeos-ui is selected) and e2e-archive with e2e-shard (the daemon e2e binaries crates/bin/daemon/tests/e2e-coverage.toml selects), and, when a changed path matches a [full_ci.<suite>] list in that map, the process-scope jobs (bundles, process-scope-native, process-scope-e2e) or the crash qualification chain (bundles, crash-archive, crash-phase), which take hours. Skipped: bundle refresh, the workspace test archive and shards, the scheduler compositions. Full tests run on next after merge."
         required: true
         default: false
         type: boolean
@@ -31,6 +31,17 @@ on:
         required: true
         default: false
         type: boolean
+      host_service_setup:
+        description: "Run node host setup, a standard node start, doctor and host retire on ubuntu-24.04 and ubuntu-26.04"
+        required: true
+        default: false
+        type: boolean
+      host_service_plant:
+        description: "For host_service_setup: plant a wrongly owned log directory first (setup must then refuse it, typed)"
+        required: false
+        default: "none"
+        type: choice
+        options: ["none", "wrong-log-owner"]
       browser_smoke:
         description: "Run the installed browser client smoke in headless Chromium (expensive)"
         required: true
@@ -57,6 +68,11 @@ on:
         default: none
         type: choice
         options: [none, green, red]
+      bundle_bin_cache_branch:
+        description: "Bundle refresh reuses and saves payload binaries from this branch's own runs instead of next's (the cache's staleness proof); never next's entries"
+        required: true
+        default: false
+        type: boolean
       rust_2024_audit:
         description: "Inventory Rust 2024 compatibility diagnostics"
         required: true
@@ -86,12 +102,10 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
-  # Every rustc invocation goes through sccache backed by the Actions cache, so
-  # compilation units are shared across jobs, build profiles and lockfile
-  # changes instead of being rebuilt whenever the artifact cache key moves.
-  # Incremental compilation is off because its artifacts cannot be shared.
-  SCCACHE_GHA_ENABLED: "true"
-  RUSTC_WRAPPER: sccache
+  # A job that compiles calls .github/actions/sccache-or-plain, which sets
+  # RUSTC_WRAPPER to sccache on the R2 bucket when the R2 settings are passed,
+  # and leaves plain rustc otherwise. Incremental compilation is off because
+  # its artifacts cannot be shared.
   # A compile whose sccache server dies mid-job runs rustc directly instead
   # of failing; .github/actions/sccache-or-plain covers a server that never starts.
   SCCACHE_IGNORE_SERVER_IO_ERROR: "1"
@@ -171,6 +185,11 @@ jobs:
       # crates/bin/daemon/tests/e2e-coverage.toml; ERROR fails the e2e archive job.
       e2e_tests: ${{ steps.classify.outputs.e2e_tests || 'ERROR' }}
       e2e_shards: ${{ steps.classify.outputs.e2e_shards || '[1]' }}
+      e2e_binaries: ${{ steps.classify.outputs.e2e_binaries || 'ERROR' }}
+      e2e_filter: ${{ steps.classify.outputs.e2e_filter || 'ERROR' }}
+      e2e_routed: ${{ steps.classify.outputs.e2e_routed || 'ERROR' }}
+      e2e_routed_all: ${{ steps.classify.outputs.e2e_routed_all || 'ERROR' }}
+      e2e_exclude: ${{ steps.classify.outputs.e2e_exclude }}
       # `true` or `false` per full-CI-only suite, from [full_ci.<suite>] in the same map: a gate
       # runs the process-scope jobs or the crash qualification chain only when the branch
       # changes a path the suite declares. Unset or ERROR (a fault) runs the suite; only
@@ -200,6 +219,15 @@ jobs:
               echo "bundles_changed=true"
             } >> "$GITHUB_OUTPUT"
             echo "### Gate: full (not a merge_gates dispatch)" | tee -a "$GITHUB_STEP_SUMMARY"
+            # A full run still needs the routed groups (every routed test runs in the
+            # Routed daemon e2e job) and the exclusion the workspace shards apply. A
+            # classifier fault leaves them unset, which fails the run, never skips it.
+            if python3 -I .ryeos/tools/ryeos/development/repository-validation/lib/classify-merge-gate.py --base-ref origin/next --rule wide > "$RUNNER_TEMP/classification"; then
+              grep -E '^(e2e_routed_all|e2e_exclude)=' "$RUNNER_TEMP/classification" >> "$GITHUB_OUTPUT"
+              grep -E '^(e2e_routed_all|e2e_exclude)=' "$RUNNER_TEMP/classification" | tee -a "$GITHUB_STEP_SUMMARY"
+            else
+              echo "### Routed groups: classifier failed" | tee -a "$GITHUB_STEP_SUMMARY"
+            fi
             exit 0
           fi
           # A classifier fault must leave the output unset (the job defaults it to full).
@@ -207,7 +235,7 @@ jobs:
             echo "### Gate: full (classifier failed)" | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          grep -E '^(mode|bundles_changed|test_packages|e2e_tests|e2e_shards|process_scope_suites|process_scope|crash)=' "$RUNNER_TEMP/classification" >> "$GITHUB_OUTPUT"
+          grep -E '^(mode|bundles_changed|test_packages|e2e_tests|e2e_shards|e2e_binaries|e2e_filter|e2e_routed|e2e_routed_all|e2e_exclude|process_scope_suites|process_scope|crash)=' "$RUNNER_TEMP/classification" >> "$GITHUB_OUTPUT"
           # A changed package no coverage-map entry names runs no daemon e2e test; say so.
           sed -n 's/^e2e_uncovered=//p' "$RUNNER_TEMP/classification" | jq -r '.[]?' | while IFS= read -r package; do
             echo "::warning title=No daemon e2e coverage::$package changed, but no entry in crates/bin/daemon/tests/e2e-coverage.toml covers it, so no daemon e2e test runs for it."
@@ -240,7 +268,18 @@ jobs:
       # runner, so they run here against a stub apt-get and a temporary
       # sources directory.
       - name: Check the apt-update helper's failure and removal paths
-        run: ./.ryeos/tools/ryeos/development/runner-host/lib/test-apt-update.sh
+        run: |
+          ./.ryeos/tools/ryeos/development/runner-host/lib/test-apt-update.sh
+          ./.ryeos/tools/ryeos/development/runner-host/lib/test-apt-install.sh
+
+      # The roadmap-node helpers' offline cases: they need only openssl, git,
+      # python3 and a temporary directory, and install no node.
+      - name: Check the roadmap-node helpers
+        run: |
+          for t in table keys members admit; do
+            bash ".ryeos/tools/ryeos/development/dev-host/lib/test-rm-node-$t.sh"
+          done
+          bash .ryeos/tools/ryeos/development/dev-host/lib/test-release-memory-check.sh
 
       # The container half of the same retry rule: every apt-get update in a
       # repository-root Dockerfile* is in the one retry form (the self-test
@@ -250,6 +289,31 @@ jobs:
         run: |
           python3 -I -B ./.ryeos/tools/ryeos/development/runner-host/lib/dockerfile-apt-retry.py self-test
           python3 -I -B ./.ryeos/tools/ryeos/development/runner-host/lib/dockerfile-apt-retry.py check
+
+      - name: The compile cache stays out of release and publish builds
+        # Only the listed workflows and refs may use sccache, R2 settings
+        # appear only as the action's inputs, and the action's backend choice
+        # (off, none, partial, all, probe failure, a plain ref) holds.
+        run: |
+          python3 -I -B ./.ryeos/tools/ryeos/development/runner-host/lib/sccache-scope.py self-test
+          python3 -I -B ./.ryeos/tools/ryeos/development/runner-host/lib/sccache-scope.py check
+          ./.ryeos/tools/ryeos/development/runner-host/lib/test-sccache-or-plain.sh
+
+      - name: The node-proof workflow stays dispatch-only, read-only and logs-only
+        run: |
+          python3 -I -B ./.ryeos/tools/ryeos/development/repository-validation/lib/test-node-proof-workflow-check.py
+          python3 -I -B ./.ryeos/tools/ryeos/development/repository-validation/lib/node-proof-workflow-check.py check
+
+      - name: The browser smoke records only a pass and skips only on a known range
+        run: |
+          python3 -I -B ./.ryeos/tools/ryeos/development/repository-validation/lib/test-browser-smoke-record-check.py
+          python3 -I -B ./.ryeos/tools/ryeos/development/repository-validation/lib/browser-smoke-record-check.py check
+
+      - name: A release refuses cuts with no release-notes entry (planted repositories)
+        run: python3 -I -B ./.ryeos/tools/ryeos/development/repository-validation/lib/test-release-cuts.py
+
+      - name: The signed-merge helper re-signs only dev-signed signature-only conflicts
+        run: python3 -I -B ./.ryeos/tools/ryeos/development/repository-validation/lib/test-signed-merge.py
 
       - name: Check signed files match their signed content hash
         # Mirrors lillux::signature::content_hash_after_signature
@@ -359,6 +423,9 @@ jobs:
       - name: Check the declared-checks candidate evaluator
         run: python3 -B tests/development/test_declared_evaluator.py
 
+      - name: Check the shipped candidate integration wrapper
+        run: python3 -B tests/development/test_accept_candidate_tree.py
+
       - name: Check that a profile admits the hosts its bundles' activation recipes use
         run: python3 -B tests/development/test_activation_hosts.py
 
@@ -402,6 +469,14 @@ jobs:
       - name: Check build-support input rebuild planning
         run: python3 -B tests/e2e/authoring-environment/test_rebuild_build_support_inputs.py
 
+      - name: Check the handoff acceptance matrix sharding
+        run: python3 -I -B .ryeos/tools/ryeos/development/runner-host/lib/test-handoff-matrix-shards.py
+
+      - name: Check the bundle payload binary cache
+        run: |
+          python3 -I -B .ryeos/tools/ryeos/development/runner-host/lib/test-bundle-bin-cache.py
+          python3 -I -B .ryeos/tools/ryeos/development/runner-host/lib/bundle-bin-cache.py --root . check-scope
+
       - name: Check development host tools
         run: python3 tests/development/dev_host_tools.py
 
@@ -428,6 +503,8 @@ jobs:
 
       - name: Check gate package selection
         run: python3 -B scripts/test-gate-package-selection.py
+      - name: Check the workspace test archive shard planner
+        run: python3 -B .ryeos/tools/ryeos/development/runner-host/lib/test-test-archive-shards.py
 
       - name: Check development registry bootstrap entry
         run: python3 -B scripts/release/test-development-registry.py
@@ -524,6 +601,8 @@ jobs:
         run: |
           python3 -I .ryeos/tools/ryeos/development/repository-validation/release-dry-run-default.py --check --project-path "$PWD"
           python3 -I .ryeos/tools/ryeos/development/repository-validation/release-dry-run-default.py --self-test --project-path "$PWD"
+          python3 -I -B .ryeos/tools/ryeos/development/repository-validation/lib/release-environment-check.py self-test
+          python3 -I -B .ryeos/tools/ryeos/development/repository-validation/lib/release-environment-check.py check
 
   dockerfile-apt-retry:
     name: Dockerfile apt-get update retries
@@ -551,6 +630,7 @@ jobs:
     name: Rust formatting, lint, and dependency policy
     needs: [reuse]
     runs-on: ubuntu-latest
+    environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     timeout-minutes: 45
     if: ${{ needs.reuse.outputs.skip != 'true' && (!(github.event_name == 'workflow_dispatch' && inputs.process_scope_probe && !inputs.run_tests && !inputs.merge_gates)) }}
     steps:
@@ -559,8 +639,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
-          sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-install.sh libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@fa04a1451ff1842e2626ccb99004d0195b455a88 # master, pinned
@@ -576,6 +655,12 @@ jobs:
         uses: ./.github/actions/sccache-or-plain
         with:
           off: ${{ vars.SCCACHE_OFF == 'true' }}
+          r2-endpoint: ${{ vars.SCCACHE_R2_ENDPOINT }}
+          r2-bucket: ${{ vars.SCCACHE_R2_BUCKET }}
+          r2-read-access-key-id: ${{ secrets.SCCACHE_R2_READ_ACCESS_KEY_ID }}
+          r2-read-secret-access-key: ${{ secrets.SCCACHE_R2_READ_SECRET_ACCESS_KEY }}
+          r2-write-access-key-id: ${{ secrets.SCCACHE_R2_WRITE_ACCESS_KEY_ID }}
+          r2-write-secret-access-key: ${{ secrets.SCCACHE_R2_WRITE_SECRET_ACCESS_KEY }}
 
       - name: Cache cargo artifacts
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
@@ -617,6 +702,7 @@ jobs:
     name: Browser renderer lint and tests
     needs: [reuse]
     runs-on: ubuntu-latest
+    environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     timeout-minutes: 45
     if: ${{ needs.reuse.outputs.skip != 'true' && (!(github.event_name == 'workflow_dispatch' && inputs.process_scope_probe && !inputs.run_tests && !inputs.merge_gates)) }}
     steps:
@@ -625,8 +711,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
-          sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-install.sh libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@fa04a1451ff1842e2626ccb99004d0195b455a88 # master, pinned
@@ -639,6 +724,12 @@ jobs:
         uses: ./.github/actions/sccache-or-plain
         with:
           off: ${{ vars.SCCACHE_OFF == 'true' }}
+          r2-endpoint: ${{ vars.SCCACHE_R2_ENDPOINT }}
+          r2-bucket: ${{ vars.SCCACHE_R2_BUCKET }}
+          r2-read-access-key-id: ${{ secrets.SCCACHE_R2_READ_ACCESS_KEY_ID }}
+          r2-read-secret-access-key: ${{ secrets.SCCACHE_R2_READ_SECRET_ACCESS_KEY }}
+          r2-write-access-key-id: ${{ secrets.SCCACHE_R2_WRITE_ACCESS_KEY_ID }}
+          r2-write-secret-access-key: ${{ secrets.SCCACHE_R2_WRITE_SECRET_ACCESS_KEY }}
 
       - name: Cache cargo artifacts
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
@@ -669,6 +760,11 @@ jobs:
       # drops one fails here instead of at the next manual package build.
       - name: Check Rune JS snippets match the declared list
         run: python3 -I .ryeos/tools/ryeos/development/browser-assets-production/lib/check-rune-snippets.py
+
+      # The packaged bridge sets link targets in the page's mirror: drive the real
+      # `syncA11y` with hostile targets and fail on any that is set or followed.
+      - name: Check the Rune bridge refuses hostile link targets
+        run: python3 -I .ryeos/tools/ryeos/development/browser-assets-production/lib/check-bridge-links.py
 
   secrets:
     name: Secret scan
@@ -728,16 +824,19 @@ jobs:
     name: Bundle refresh for tests
     needs: [reuse, classify]
     runs-on: ubuntu-latest
+    environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
+    permissions:
+      actions: read
+      contents: read
     timeout-minutes: 90
-    if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates) || inputs.process_scope_probe || (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.mode != 'ui-only' && (needs.classify.outputs.process_scope != 'false' || needs.classify.outputs.crash != 'false'))) }}
+    if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates) || inputs.process_scope_probe || inputs.bundle_bin_cache_branch || (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.mode != 'ui-only' && (needs.classify.outputs.process_scope != 'false' || needs.classify.outputs.crash != 'false'))) }}
     steps:
       - name: Check out repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
 
       - name: Install system dependencies
         run: |
-          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
-          sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-install.sh libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@fa04a1451ff1842e2626ccb99004d0195b455a88 # master, pinned
@@ -748,17 +847,56 @@ jobs:
         uses: ./.github/actions/sccache-or-plain
         with:
           off: ${{ vars.SCCACHE_OFF == 'true' }}
+          r2-endpoint: ${{ vars.SCCACHE_R2_ENDPOINT }}
+          r2-bucket: ${{ vars.SCCACHE_R2_BUCKET }}
+          r2-read-access-key-id: ${{ secrets.SCCACHE_R2_READ_ACCESS_KEY_ID }}
+          r2-read-secret-access-key: ${{ secrets.SCCACHE_R2_READ_SECRET_ACCESS_KEY }}
+          r2-write-access-key-id: ${{ secrets.SCCACHE_R2_WRITE_ACCESS_KEY_ID }}
+          r2-write-secret-access-key: ${{ secrets.SCCACHE_R2_WRITE_SECRET_ACCESS_KEY }}
 
       - name: Prepare the runner
         run: ./scripts/ci/prepare-runner.sh
 
+      # Payload binaries whose recorded build inputs are unchanged are reused
+      # from an earlier run's entries, each verified first; the rest are built.
+      # Every bundle is signed fresh either way. The job summary lists each
+      # package as hit (with its entry key) or rebuilt (with the reason).
+      - name: Reuse verified payload binaries
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE: ${{ inputs.bundle_bin_cache_branch && github.ref != 'refs/heads/next' && 'branch' || 'next' }}
+        run: |
+          python3 -I -B .ryeos/tools/ryeos/development/runner-host/lib/bundle-bin-cache.py --root . restore \
+            --bundle-set development --profile test --plan "$RUNNER_TEMP/bundle-bin-plan" --source "$SOURCE"
+
       - name: Refresh and sign the bundle sources
         # --refresh-bundles populates + dev-key-signs the bundle bin trees the
         # live-registry tests load from. The release build graph lives in a
-        # disposable target that the gate removes afterwards.
+        # disposable target, kept until the next step has read its dep-info.
         env:
           GATE_BUNDLE_TARGET_DIR: ${{ runner.temp }}/ryeos-bundle-target
-        run: ./scripts/gate.sh --refresh-bundles --no-tests
+          GATE_BUNDLE_KEEP_TARGET: "1"
+        run: |
+          GATE_BUNDLE_SELECTION="$(cat "$RUNNER_TEMP/bundle-bin-plan/selection")" ./scripts/gate.sh --refresh-bundles --no-tests
+
+      - name: Record the payload binary entries
+        run: |
+          python3 -I -B .ryeos/tools/ryeos/development/runner-host/lib/bundle-bin-cache.py --root . record \
+            --bundle-set development --profile test --plan "$RUNNER_TEMP/bundle-bin-plan" \
+            --target "$RUNNER_TEMP/ryeos-bundle-target" --out "$RUNNER_TEMP/bundle-bins"
+          rm -rf "$RUNNER_TEMP/ryeos-bundle-target"
+
+      # Entries are saved only by runs on next, or by a branch's own proof
+      # dispatch; lookups take next's entries only from runs on next.
+      - name: Upload the payload binary entries
+        if: ${{ github.ref == 'refs/heads/next' || inputs.bundle_bin_cache_branch }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: bundle-bins-${{ github.sha }}
+          path: ${{ runner.temp }}/bundle-bins
+          if-no-files-found: error
+          compression-level: 6
+          retention-days: 7
 
       - name: Pack the refreshed bundle state
         run: |
@@ -783,6 +921,7 @@ jobs:
     # that gate cannot stop being exercised until release day.
     needs: [reuse, bundles]
     runs-on: ubuntu-latest
+    environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     timeout-minutes: 60
     if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates)) }}
     steps:
@@ -791,8 +930,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
-          sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-install.sh libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@fa04a1451ff1842e2626ccb99004d0195b455a88 # master, pinned
@@ -803,6 +941,12 @@ jobs:
         uses: ./.github/actions/sccache-or-plain
         with:
           off: ${{ vars.SCCACHE_OFF == 'true' }}
+          r2-endpoint: ${{ vars.SCCACHE_R2_ENDPOINT }}
+          r2-bucket: ${{ vars.SCCACHE_R2_BUCKET }}
+          r2-read-access-key-id: ${{ secrets.SCCACHE_R2_READ_ACCESS_KEY_ID }}
+          r2-read-secret-access-key: ${{ secrets.SCCACHE_R2_READ_SECRET_ACCESS_KEY }}
+          r2-write-access-key-id: ${{ secrets.SCCACHE_R2_WRITE_ACCESS_KEY_ID }}
+          r2-write-secret-access-key: ${{ secrets.SCCACHE_R2_WRITE_SECRET_ACCESS_KEY }}
 
       - name: Prepare the runner
         # Places TMPDIR on a loop-mounted volume: a mount distinct from the
@@ -810,6 +954,17 @@ jobs:
         run: ./scripts/ci/prepare-runner.sh
 
       - name: Download the refreshed bundle state
+        id: download_attempt_1
+        timeout-minutes: 10
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: bundle-state-${{ github.sha }}
+          path: ${{ runner.temp }}/bundle-state
+
+      - name: Download the refreshed bundle state (second attempt)
+        if: ${{ steps.download_attempt_1.outcome != 'success' }}
+        timeout-minutes: 10
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: bundle-state-${{ github.sha }}
@@ -833,17 +988,22 @@ jobs:
   workspace-archive:
     name: Workspace test archive
     runs-on: ubuntu-latest
+    environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     timeout-minutes: 60
     needs: [reuse, classify]
     if: ${{ needs.reuse.outputs.skip != 'true' && ((github.event_name != 'workflow_dispatch' || inputs.run_tests) && needs.classify.outputs.mode != 'ui-only') }}
+    outputs:
+      # The shard whose archive holds each consumer group's binaries
+      # (runner-host/lib/workspace-archive-groups.json).
+      ui_ignored_shard: ${{ steps.groups.outputs.ui-ignored }}
+      multicall_coreutils_shard: ${{ steps.groups.outputs.multicall-coreutils }}
     steps:
       - name: Check out repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
 
       - name: Install system dependencies
         run: |
-          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
-          sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-install.sh libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@fa04a1451ff1842e2626ccb99004d0195b455a88 # master, pinned
@@ -857,6 +1017,12 @@ jobs:
         uses: ./.github/actions/sccache-or-plain
         with:
           off: ${{ vars.SCCACHE_OFF == 'true' }}
+          r2-endpoint: ${{ vars.SCCACHE_R2_ENDPOINT }}
+          r2-bucket: ${{ vars.SCCACHE_R2_BUCKET }}
+          r2-read-access-key-id: ${{ secrets.SCCACHE_R2_READ_ACCESS_KEY_ID }}
+          r2-read-secret-access-key: ${{ secrets.SCCACHE_R2_READ_SECRET_ACCESS_KEY }}
+          r2-write-access-key-id: ${{ secrets.SCCACHE_R2_WRITE_ACCESS_KEY_ID }}
+          r2-write-secret-access-key: ${{ secrets.SCCACHE_R2_WRITE_SECRET_ACCESS_KEY }}
 
       - name: Cache cargo artifacts
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
@@ -875,15 +1041,35 @@ jobs:
       - name: Prepare the runner
         # The gate links one large debug test binary per crate; the hosted
         # image's preinstalled SDKs take the space those binaries need.
-        run: ./scripts/ci/prepare-runner.sh --no-scratch
+        run: ./scripts/ci/prepare-runner.sh --no-scratch --free-more
 
-      - name: Build the workspace test archive
+      - name: Build the workspace test archives, one per shard
         # Compiles every test binary once, exactly as the single-runner gate
         # did (same workspace, features and profile), and runs the Core
-        # reporter unit tests that no cargo target covers.
+        # reporter unit tests that no cargo target covers. Shards are cut by
+        # test binary, balanced on measured seconds: each shard downloads only
+        # its own binaries, and the last shard takes every binary the others
+        # do not name, so a new test binary always runs somewhere.
         run: |
           mkdir -p "$RUNNER_TEMP/test-archive"
-          ./scripts/gate.sh --nextest-archive "$RUNNER_TEMP/test-archive/workspace.tar.zst"
+          ./scripts/gate.sh --nextest-archive-shards "$RUNNER_TEMP/test-archive" --archive-shards 8
+          du -sh "$RUNNER_TEMP"/test-archive/shard-*/workspace.tar.zst
+
+      - name: Disk left after building the archives
+        # Pass or fail: the build target and the per-shard archives on /, for
+        # sizing the job's headroom.
+        if: ${{ always() }}
+        run: |
+          df -h /
+          du -sh "${CARGO_TARGET_DIR:-target}" "$RUNNER_TEMP/test-archive" 2>/dev/null || true
+          { echo "### Disk after the workspace test archives"; echo '```'; df -h /; du -sh "${CARGO_TARGET_DIR:-target}" "$RUNNER_TEMP/test-archive" 2>/dev/null || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Name the shard each consumer group's binaries are on
+        id: groups
+        run: |
+          python3 -I -c 'import json,sys
+          for name, shard in sorted(json.load(open(sys.argv[1])).items()):
+              print(f"{name}={shard}")' "$RUNNER_TEMP/test-archive/plan/groups.json" | tee -a "$GITHUB_OUTPUT"
 
       - name: Build the static guest executables and carry them with the archive
         # The remote-lease scenario runs the real guest owner in an enclosure
@@ -907,14 +1093,96 @@ jobs:
               ryeos-synthetic-external-candidate-connector; do
               test -f "x86_64-unknown-linux-gnu/debug/$guest"
               printf '%s\0' "x86_64-unknown-linux-gnu/debug/$guest"
-            done | tar --null --files-from=- -rf "$RUNNER_TEMP/test-archive/workspace.tar.zst.extras.tar"
+            done | tar --null --files-from=- -rf "$RUNNER_TEMP/test-archive/extras/workspace.tar.zst.extras.tar"
           )
+          zstd -q -T0 --rm -f "$RUNNER_TEMP/test-archive/extras/workspace.tar.zst.extras.tar"
+          du -sh "$RUNNER_TEMP/test-archive/extras/workspace.tar.zst.extras.tar.zst"
 
-      - name: Upload the workspace test archive
+      - name: Upload the shared executables
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: workspace-test-archive-${{ github.sha }}
-          path: ${{ runner.temp }}/test-archive
+          name: workspace-test-extras-${{ github.sha }}
+          path: ${{ runner.temp }}/test-archive/extras
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - name: Upload the shard plan
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: workspace-test-plan-${{ github.sha }}
+          path: ${{ runner.temp }}/test-archive/plan
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload the shard 1 test archive
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: workspace-test-archive-${{ github.sha }}-shard-1
+          path: ${{ runner.temp }}/test-archive/shard-1
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - name: Upload the shard 2 test archive
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: workspace-test-archive-${{ github.sha }}-shard-2
+          path: ${{ runner.temp }}/test-archive/shard-2
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - name: Upload the shard 3 test archive
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: workspace-test-archive-${{ github.sha }}-shard-3
+          path: ${{ runner.temp }}/test-archive/shard-3
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - name: Upload the shard 4 test archive
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: workspace-test-archive-${{ github.sha }}-shard-4
+          path: ${{ runner.temp }}/test-archive/shard-4
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - name: Upload the shard 5 test archive
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: workspace-test-archive-${{ github.sha }}-shard-5
+          path: ${{ runner.temp }}/test-archive/shard-5
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - name: Upload the shard 6 test archive
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: workspace-test-archive-${{ github.sha }}-shard-6
+          path: ${{ runner.temp }}/test-archive/shard-6
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - name: Upload the shard 7 test archive
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: workspace-test-archive-${{ github.sha }}-shard-7
+          path: ${{ runner.temp }}/test-archive/shard-7
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - name: Upload the shard 8 test archive
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: workspace-test-archive-${{ github.sha }}-shard-8
+          path: ${{ runner.temp }}/test-archive/shard-8
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
@@ -922,7 +1190,7 @@ jobs:
   test-shard:
     name: Workspace tests shard ${{ matrix.shard }}/8
     if: ${{ needs.reuse.outputs.skip != 'true' }}
-    needs: [reuse, bundles, workspace-archive]
+    needs: [reuse, bundles, workspace-archive, classify]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
@@ -937,9 +1205,10 @@ jobs:
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
 
       - name: Install system dependencies
-        run: |
-          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
-          sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
+        # The list refresh and the install retried together: a mirror once
+        # failed the install with a 503, another left the lists without
+        # libcap-dev, each failing a shard before any test.
+        run: ./.ryeos/tools/ryeos/development/runner-host/lib/apt-install.sh libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@fa04a1451ff1842e2626ccb99004d0195b455a88 # master, pinned
@@ -952,18 +1221,59 @@ jobs:
       - name: Prepare the runner
         # The durable-root probe refuses an app root on the root disk, so this
         # also places TMPDIR on a loop-mounted volume.
-        run: ./scripts/ci/prepare-runner.sh
+        run: ./scripts/ci/prepare-runner.sh --free-more
 
+      # A slow transfer from the artifact store on one runner once took 35 min;
+      # each download gets 10 min and one fresh attempt.
       - name: Download the refreshed bundle state
+        id: download1
+        timeout-minutes: 10
+        continue-on-error: true
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: bundle-state-${{ github.sha }}
           path: ${{ runner.temp }}/bundle-state
 
-      - name: Download the workspace test archive
+      - name: Download the refreshed bundle state (second attempt)
+        if: ${{ steps.download1.outcome != 'success' }}
+        timeout-minutes: 10
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
-          name: workspace-test-archive-${{ github.sha }}
+          name: bundle-state-${{ github.sha }}
+          path: ${{ runner.temp }}/bundle-state
+
+      - name: Download this shard's test archive
+        id: download2
+        timeout-minutes: 10
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: workspace-test-archive-${{ github.sha }}-shard-${{ matrix.shard }}
+          path: ${{ runner.temp }}/test-archive
+
+      - name: Download this shard's test archive (second attempt)
+        if: ${{ steps.download2.outcome != 'success' }}
+        timeout-minutes: 10
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: workspace-test-archive-${{ github.sha }}-shard-${{ matrix.shard }}
+          path: ${{ runner.temp }}/test-archive
+
+      - name: Download the shared executables beside it
+        id: download3
+        timeout-minutes: 10
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: workspace-test-extras-${{ github.sha }}
+          path: ${{ runner.temp }}/test-archive
+
+      - name: Download the shared executables beside it (second attempt)
+        if: ${{ steps.download3.outcome != 'success' }}
+        timeout-minutes: 10
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: workspace-test-extras-${{ github.sha }}
           path: ${{ runner.temp }}/test-archive
 
       - name: Restore the refreshed bundles
@@ -971,6 +1281,7 @@ jobs:
 
       - name: Run this shard of the workspace tests
         env:
+          GATE_REQUIRE_ARCHIVE_PLAN: "1"
           # The follow-child admission future retains several complete sealed
           # launch-authority maps across awaits. Libtest's default 2 MiB worker
           # stack aborts while polling its deep rejection-path tests in debug
@@ -980,10 +1291,36 @@ jobs:
           # Each daemon a test starts writes its stderr here, so a failed shard can
           # upload the files the test's own failure message only quotes a tail of.
           RYEOSD_TEST_STDERR_DIR: ${{ runner.temp }}/daemon-stderr
-        run: >-
-          ./scripts/gate.sh
-          --nextest-run-archive "$RUNNER_TEMP/test-archive/workspace.tar.zst"
-          --partition "hash:${{ matrix.shard }}/8"
+          # Tests whose coverage entry routes them elsewhere (another bundle set or the
+          # process-scope job) run in e2e-routed, never here.
+          E2E_EXCLUDE: ${{ needs.classify.outputs.e2e_exclude }}
+        run: |
+          set -o pipefail
+          exclude=()
+          if [[ -n "$E2E_EXCLUDE" ]]; then exclude=(-E "not ($E2E_EXCLUDE)" --no-tests=pass); fi
+          ./scripts/gate.sh --nextest-run-archive "$RUNNER_TEMP/test-archive/workspace.tar.zst" \
+            "${exclude[@]}" 2>&1 | tee "$RUNNER_TEMP/shard.log"
+
+      - name: Report this shard's seconds per test binary
+        # Refresh runner-host/lib/workspace-test-binary-seconds.json from these
+        # tables when the shards drift out of balance.
+        if: ${{ always() }}
+        run: |
+          {
+            echo '### Shard ${{ matrix.shard }}: test seconds per binary'
+            echo '```yaml'
+            python3 -I -B .ryeos/tools/ryeos/development/runner-host/lib/test-archive-shards.py seconds "$RUNNER_TEMP/shard.log" || true
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"
+
+      - name: Disk left at the end of the shard
+        # Pass or fail: what the extracted archive and the tests' bundle
+        # writes left on /, for sizing the per-shard archives.
+        if: ${{ always() }}
+        run: |
+          df -h /
+          du -sh target target/test-bundles "$RUNNER_TEMP/test-archive" 2>/dev/null || true
+          { echo "### Disk at the end of shard ${{ matrix.shard }}"; echo '```'; df -h /; du -sh target target/test-bundles 2>/dev/null || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload the daemon stderr files of a failed shard
         if: ${{ failure() }}
@@ -1016,8 +1353,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
-          sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-install.sh libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@fa04a1451ff1842e2626ccb99004d0195b455a88 # master, pinned
@@ -1028,18 +1364,57 @@ jobs:
         uses: taiki-e/install-action@e658debeddbabf20b2b866d9235eb08a2375b1ad # nextest
 
       - name: Prepare the runner
-        run: ./scripts/ci/prepare-runner.sh
+        run: ./scripts/ci/prepare-runner.sh --free-more
 
       - name: Download the refreshed bundle state
+        id: download_attempt_2
+        timeout-minutes: 10
+        continue-on-error: true
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: bundle-state-${{ github.sha }}
           path: ${{ runner.temp }}/bundle-state
 
-      - name: Download the workspace test archive
+      - name: Download the refreshed bundle state (second attempt)
+        if: ${{ steps.download_attempt_2.outcome != 'success' }}
+        timeout-minutes: 10
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
-          name: workspace-test-archive-${{ github.sha }}
+          name: bundle-state-${{ github.sha }}
+          path: ${{ runner.temp }}/bundle-state
+
+      - name: Download the test archive that holds the ryeos-ui binaries
+        id: download_attempt_3
+        timeout-minutes: 10
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: workspace-test-archive-${{ github.sha }}-shard-${{ needs.workspace-archive.outputs.ui_ignored_shard }}
+          path: ${{ runner.temp }}/test-archive
+
+      - name: Download the test archive that holds the ryeos-ui binaries (second attempt)
+        if: ${{ steps.download_attempt_3.outcome != 'success' }}
+        timeout-minutes: 10
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: workspace-test-archive-${{ github.sha }}-shard-${{ needs.workspace-archive.outputs.ui_ignored_shard }}
+          path: ${{ runner.temp }}/test-archive
+
+      - name: Download the shared executables beside it
+        id: download_attempt_4
+        timeout-minutes: 10
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: workspace-test-extras-${{ github.sha }}
+          path: ${{ runner.temp }}/test-archive
+
+      - name: Download the shared executables beside it (second attempt)
+        if: ${{ steps.download_attempt_4.outcome != 'success' }}
+        timeout-minutes: 10
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: workspace-test-extras-${{ github.sha }}
           path: ${{ runner.temp }}/test-archive
 
       - name: Restore the refreshed bundles
@@ -1047,6 +1422,7 @@ jobs:
 
       - name: Run the ignored ryeos-ui tests and require the exact count
         env:
+          GATE_REQUIRE_ARCHIVE_PLAN: "1"
           RUST_MIN_STACK: 8388608
         run: |
           set -o pipefail
@@ -1057,9 +1433,12 @@ jobs:
             export RYEOS_TEST_HANDLER_BIN_DIR="$staged"
           fi
           log="$(mktemp)"
+          # The filterset and mode are the ui-ignored consumer group's, the
+          # same the archive job used to place these binaries on one shard.
+          group="$(python3 -I -B .ryeos/tools/ryeos/development/runner-host/lib/test-archive-shards.py group ui-ignored)"
           ./scripts/gate.sh \
             --nextest-run-archive "$RUNNER_TEMP/test-archive/workspace.tar.zst" \
-            -E 'package(ryeos-ui)' --run-ignored only 2>&1 | tee "$log"
+            -E "${group%%$'\t'*}" --run-ignored "${group##*$'\t'}" 2>&1 | tee "$log"
           summary="$(sed -E 's/\x1b\[[0-9;]*m//g' "$log" | grep -E 'Summary .* tests run:' | tail -n 1)"
           echo "summary: $summary"
           # nextest leaves a zero count out of its summary, so a clean run has
@@ -1085,8 +1464,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
-          sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-install.sh libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
 
       - name: Show the coreutils under test
         run: |
@@ -1102,18 +1480,57 @@ jobs:
         uses: taiki-e/install-action@e658debeddbabf20b2b866d9235eb08a2375b1ad # nextest
 
       - name: Prepare the runner
-        run: ./scripts/ci/prepare-runner.sh
+        run: ./scripts/ci/prepare-runner.sh --free-more
 
       - name: Download the refreshed bundle state
+        id: download_attempt_5
+        timeout-minutes: 10
+        continue-on-error: true
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: bundle-state-${{ github.sha }}
           path: ${{ runner.temp }}/bundle-state
 
-      - name: Download the workspace test archive
+      - name: Download the refreshed bundle state (second attempt)
+        if: ${{ steps.download_attempt_5.outcome != 'success' }}
+        timeout-minutes: 10
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
-          name: workspace-test-archive-${{ github.sha }}
+          name: bundle-state-${{ github.sha }}
+          path: ${{ runner.temp }}/bundle-state
+
+      - name: Download the test archive that holds the multi-call coreutils test binaries
+        id: download_attempt_6
+        timeout-minutes: 10
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: workspace-test-archive-${{ github.sha }}-shard-${{ needs.workspace-archive.outputs.multicall_coreutils_shard }}
+          path: ${{ runner.temp }}/test-archive
+
+      - name: Download the test archive that holds the multi-call coreutils test binaries (second attempt)
+        if: ${{ steps.download_attempt_6.outcome != 'success' }}
+        timeout-minutes: 10
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: workspace-test-archive-${{ github.sha }}-shard-${{ needs.workspace-archive.outputs.multicall_coreutils_shard }}
+          path: ${{ runner.temp }}/test-archive
+
+      - name: Download the shared executables beside it
+        id: download_attempt_7
+        timeout-minutes: 10
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: workspace-test-extras-${{ github.sha }}
+          path: ${{ runner.temp }}/test-archive
+
+      - name: Download the shared executables beside it (second attempt)
+        if: ${{ steps.download_attempt_7.outcome != 'success' }}
+        timeout-minutes: 10
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: workspace-test-extras-${{ github.sha }}
           path: ${{ runner.temp }}/test-archive
 
       - name: Restore the refreshed bundles
@@ -1121,15 +1538,20 @@ jobs:
 
       - name: Run the multi-call coreutils tests
         env:
+          GATE_REQUIRE_ARCHIVE_PLAN: "1"
           RUST_MIN_STACK: 8388608
-        run: >-
-          ./scripts/gate.sh
-          --nextest-run-archive "$RUNNER_TEMP/test-archive/workspace.tar.zst"
-          -E 'test(/authority::isolation::tests::disabled_/) | test(/unwritable/) | binary(launch_trust_floor_e2e) | binary(vault_provider_narrow_e2e) | binary(launch_trust_scheduler_e2e) | binary(launch_trust_hook_e2e) | test(/host_service::installation::tests::the_hosts_own_sudo/)'
+        # The filterset and mode are the multicall-coreutils consumer group's,
+        # the same the archive job used to place these binaries on one shard.
+        run: |
+          group="$(python3 -I -B .ryeos/tools/ryeos/development/runner-host/lib/test-archive-shards.py group multicall-coreutils)"
+          ./scripts/gate.sh \
+            --nextest-run-archive "$RUNNER_TEMP/test-archive/workspace.tar.zst" \
+            -E "${group%%$'\t'*}" --run-ignored "${group##*$'\t'}"
 
   scheduler-compositions:
     name: Scheduler composition checks
     runs-on: ubuntu-latest
+    environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     # Three no-default-features checks at -j 1 take 20-30 minutes on a runner; the
     # job ceiling, not a step, bounds a stuck compilation.
     timeout-minutes: 60
@@ -1141,8 +1563,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
-          sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-install.sh libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@fa04a1451ff1842e2626ccb99004d0195b455a88 # master, pinned
@@ -1153,6 +1574,12 @@ jobs:
         uses: ./.github/actions/sccache-or-plain
         with:
           off: ${{ vars.SCCACHE_OFF == 'true' }}
+          r2-endpoint: ${{ vars.SCCACHE_R2_ENDPOINT }}
+          r2-bucket: ${{ vars.SCCACHE_R2_BUCKET }}
+          r2-read-access-key-id: ${{ secrets.SCCACHE_R2_READ_ACCESS_KEY_ID }}
+          r2-read-secret-access-key: ${{ secrets.SCCACHE_R2_READ_SECRET_ACCESS_KEY }}
+          r2-write-access-key-id: ${{ secrets.SCCACHE_R2_WRITE_ACCESS_KEY_ID }}
+          r2-write-secret-access-key: ${{ secrets.SCCACHE_R2_WRITE_SECRET_ACCESS_KEY }}
 
       - name: Cache cargo artifacts
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
@@ -1225,6 +1652,7 @@ jobs:
     name: Browser asset registry tests
     needs: [reuse]
     runs-on: ubuntu-latest
+    environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     timeout-minutes: 45
     if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name == 'workflow_dispatch' && inputs.merge_gates) }}
     steps:
@@ -1233,8 +1661,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
-          sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-install.sh libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@fa04a1451ff1842e2626ccb99004d0195b455a88 # master, pinned
@@ -1245,6 +1672,12 @@ jobs:
         uses: ./.github/actions/sccache-or-plain
         with:
           off: ${{ vars.SCCACHE_OFF == 'true' }}
+          r2-endpoint: ${{ vars.SCCACHE_R2_ENDPOINT }}
+          r2-bucket: ${{ vars.SCCACHE_R2_BUCKET }}
+          r2-read-access-key-id: ${{ secrets.SCCACHE_R2_READ_ACCESS_KEY_ID }}
+          r2-read-secret-access-key: ${{ secrets.SCCACHE_R2_READ_SECRET_ACCESS_KEY }}
+          r2-write-access-key-id: ${{ secrets.SCCACHE_R2_WRITE_ACCESS_KEY_ID }}
+          r2-write-secret-access-key: ${{ secrets.SCCACHE_R2_WRITE_SECRET_ACCESS_KEY }}
 
       # Read the crate cache the other jobs save; never save from here.
       - name: Restore cargo artifacts
@@ -1267,6 +1700,7 @@ jobs:
     name: UI targeted tests
     needs: [reuse, classify]
     runs-on: ubuntu-latest
+    environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     timeout-minutes: 90
     if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.mode == 'ui-only') }}
     steps:
@@ -1275,8 +1709,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
-          sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-install.sh libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@fa04a1451ff1842e2626ccb99004d0195b455a88 # master, pinned
@@ -1287,6 +1720,12 @@ jobs:
         uses: ./.github/actions/sccache-or-plain
         with:
           off: ${{ vars.SCCACHE_OFF == 'true' }}
+          r2-endpoint: ${{ vars.SCCACHE_R2_ENDPOINT }}
+          r2-bucket: ${{ vars.SCCACHE_R2_BUCKET }}
+          r2-read-access-key-id: ${{ secrets.SCCACHE_R2_READ_ACCESS_KEY_ID }}
+          r2-read-secret-access-key: ${{ secrets.SCCACHE_R2_READ_SECRET_ACCESS_KEY }}
+          r2-write-access-key-id: ${{ secrets.SCCACHE_R2_WRITE_ACCESS_KEY_ID }}
+          r2-write-secret-access-key: ${{ secrets.SCCACHE_R2_WRITE_SECRET_ACCESS_KEY }}
 
       # Read the crate cache the other jobs save; never save from here.
       - name: Restore cargo artifacts
@@ -1307,6 +1746,7 @@ jobs:
         with:
           bundles-changed: ${{ needs.classify.outputs.bundles_changed }}
           github-token: ${{ github.token }}
+          bin-cache: "true"
 
       - name: Test the client crates and the UI crate
         env:
@@ -1326,6 +1766,7 @@ jobs:
     name: Changed crates' tests
     needs: [reuse, classify]
     runs-on: ubuntu-latest
+    environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     timeout-minutes: 120
     if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.test_packages != '[]') }}
     steps:
@@ -1344,8 +1785,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
-          sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-install.sh libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@fa04a1451ff1842e2626ccb99004d0195b455a88 # master, pinned
@@ -1359,6 +1799,12 @@ jobs:
         uses: ./.github/actions/sccache-or-plain
         with:
           off: ${{ vars.SCCACHE_OFF == 'true' }}
+          r2-endpoint: ${{ vars.SCCACHE_R2_ENDPOINT }}
+          r2-bucket: ${{ vars.SCCACHE_R2_BUCKET }}
+          r2-read-access-key-id: ${{ secrets.SCCACHE_R2_READ_ACCESS_KEY_ID }}
+          r2-read-secret-access-key: ${{ secrets.SCCACHE_R2_READ_SECRET_ACCESS_KEY }}
+          r2-write-access-key-id: ${{ secrets.SCCACHE_R2_WRITE_ACCESS_KEY_ID }}
+          r2-write-secret-access-key: ${{ secrets.SCCACHE_R2_WRITE_SECRET_ACCESS_KEY }}
 
       # Read the crate cache the other jobs save; never save from here.
       - name: Restore cargo artifacts
@@ -1379,6 +1825,7 @@ jobs:
         with:
           bundles-changed: ${{ needs.classify.outputs.bundles_changed }}
           github-token: ${{ github.token }}
+          bin-cache: "true"
 
       # The synthetic lifecycle adapter's remote-lease test runs real guests in an enclosure with
       # no host libraries, so it needs the statically linked guest executables the workspace
@@ -1423,12 +1870,69 @@ jobs:
           done < <(printf '%s\n' "$PACKAGES" | jq -r '.[] | select(.manifest != null) | .manifest' | sort -u)
           exit "$failed"
 
+  # The ryeos-ui tests marked #[ignore] for a merge_gates run that touches ryeos-ui, in their own
+  # job so they run beside the changed crates' tests instead of after them.
+  touched-ui-ignored:
+    name: Ignored ryeos-ui tests (merge gate)
+    needs: [reuse, classify]
+    runs-on: ubuntu-latest
+    environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
+    timeout-minutes: 120
+    if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name == 'workflow_dispatch' && inputs.merge_gates && contains(needs.classify.outputs.test_packages, '"ryeos-ui"')) }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Install system dependencies
+        run: |
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-install.sh libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@fa04a1451ff1842e2626ccb99004d0195b455a88 # master, pinned
+        with:
+          toolchain: 1.95.0
+
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@e658debeddbabf20b2b866d9235eb08a2375b1ad # nextest
+
+      - name: Set up sccache (plain rustc if it is down)
+        uses: ./.github/actions/sccache-or-plain
+        with:
+          off: ${{ vars.SCCACHE_OFF == 'true' }}
+          r2-endpoint: ${{ vars.SCCACHE_R2_ENDPOINT }}
+          r2-bucket: ${{ vars.SCCACHE_R2_BUCKET }}
+          r2-read-access-key-id: ${{ secrets.SCCACHE_R2_READ_ACCESS_KEY_ID }}
+          r2-read-secret-access-key: ${{ secrets.SCCACHE_R2_READ_SECRET_ACCESS_KEY }}
+          r2-write-access-key-id: ${{ secrets.SCCACHE_R2_WRITE_ACCESS_KEY_ID }}
+          r2-write-secret-access-key: ${{ secrets.SCCACHE_R2_WRITE_SECRET_ACCESS_KEY }}
+
+      # Read the crate cache the other jobs save; never save from here.
+      - name: Restore cargo artifacts
+        uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+        with:
+          key: workspace-crates-v1
+          cache-workspace-crates: false
+          save-if: false
+
+      - name: Prepare the runner
+        run: ./scripts/ci/prepare-runner.sh
+
+      # A branch that changes bundle sources tests against its own refresh. Otherwise next's
+      # bundle state is restored (it refuses when it would hide a branch change); if no usable
+      # state exists the branch refresh runs instead.
+      - name: Restore or refresh the bundle state
+        uses: ./.github/actions/restore-bundle-state
+        with:
+          bundles-changed: ${{ needs.classify.outputs.bundles_changed }}
+          github-token: ${{ github.token }}
+          bin-cache: "true"
+
       # The ryeos-ui tests marked #[ignore] need populated handler binaries, which this job
-      # has from the bundle state. They run when the change touches ryeos-ui, so a branch
+      # restores or refreshes. They run when the change touches ryeos-ui, in their own job beside
+      # the changed crates' tests (after them, a whole-repository change ran past the limit), so a branch
       # cannot merge a broken seat read, dispatch or authority test that only the next full CI
       # would catch. The count is exact, as in the full CI's ui-ignored-tests job.
       - name: Run the ignored ryeos-ui tests and require the exact count
-        if: ${{ contains(needs.classify.outputs.test_packages, '"ryeos-ui"') }}
         env:
           RUST_MIN_STACK: 8388608
           EXPECTED: "15"
@@ -1454,6 +1958,7 @@ jobs:
     name: Daemon e2e archive
     needs: [reuse, classify]
     runs-on: ubuntu-latest
+    environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     timeout-minutes: 90
     if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.e2e_tests != '[]') }}
     steps:
@@ -1472,8 +1977,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
-          sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-install.sh libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@fa04a1451ff1842e2626ccb99004d0195b455a88 # master, pinned
@@ -1487,6 +1991,12 @@ jobs:
         uses: ./.github/actions/sccache-or-plain
         with:
           off: ${{ vars.SCCACHE_OFF == 'true' }}
+          r2-endpoint: ${{ vars.SCCACHE_R2_ENDPOINT }}
+          r2-bucket: ${{ vars.SCCACHE_R2_BUCKET }}
+          r2-read-access-key-id: ${{ secrets.SCCACHE_R2_READ_ACCESS_KEY_ID }}
+          r2-read-secret-access-key: ${{ secrets.SCCACHE_R2_READ_SECRET_ACCESS_KEY }}
+          r2-write-access-key-id: ${{ secrets.SCCACHE_R2_WRITE_ACCESS_KEY_ID }}
+          r2-write-secret-access-key: ${{ secrets.SCCACHE_R2_WRITE_SECRET_ACCESS_KEY }}
 
       # Read the crate cache the workspace archive saves; never save from here.
       - name: Restore cargo artifacts
@@ -1502,12 +2012,15 @@ jobs:
       # Same features and profile as the workspace archive. Every workspace binary is built
       # first so the archive's companion carries the CLI and the sibling binaries the tests
       # run from beside ryeosd.
+      # A test in a family binary builds the whole family; the shards run only the
+      # selected tests through the classifier's filterset.
       - name: Build the selected daemon e2e binaries
         env:
-          E2E_TESTS: ${{ needs.classify.outputs.e2e_tests }}
+          E2E_BINARIES: ${{ needs.classify.outputs.e2e_binaries }}
         run: |
           set -euo pipefail
-          mapfile -t selected < <(printf '%s\n' "$E2E_TESTS" | jq -r '.[] | "--test", .')
+          [[ "$E2E_BINARIES" != ERROR ]] || { echo "::error::the classifier could not select the e2e binaries"; exit 1; }
+          mapfile -t selected < <(printf '%s\n' "$E2E_BINARIES" | jq -r '.[] | "--test", .')
           mkdir -p "$RUNNER_TEMP/e2e-archive"
           ./scripts/gate.sh --nextest-archive "$RUNNER_TEMP/e2e-archive/e2e.tar.zst" \
             --with-workspace-bins -p ryeosd "${selected[@]}"
@@ -1533,6 +2046,7 @@ jobs:
               printf '%s\0' "x86_64-unknown-linux-gnu/debug/$guest"
             done | tar --null --files-from=- -rf "$RUNNER_TEMP/e2e-archive/e2e.tar.zst.extras.tar"
           )
+          zstd -q -T0 --rm -f "$RUNNER_TEMP/e2e-archive/e2e.tar.zst.extras.tar"
 
       - name: Upload the daemon e2e archive
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
@@ -1547,6 +2061,7 @@ jobs:
     name: Daemon e2e shard ${{ matrix.shard }}/${{ strategy.job-total }}
     needs: [reuse, classify, e2e-archive]
     runs-on: ubuntu-latest
+    environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     timeout-minutes: 120
     if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.e2e_tests != '[]') }}
     strategy:
@@ -1559,8 +2074,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
-          sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-install.sh libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@fa04a1451ff1842e2626ccb99004d0195b455a88 # master, pinned
@@ -1575,6 +2089,12 @@ jobs:
         uses: ./.github/actions/sccache-or-plain
         with:
           off: ${{ vars.SCCACHE_OFF == 'true' }}
+          r2-endpoint: ${{ vars.SCCACHE_R2_ENDPOINT }}
+          r2-bucket: ${{ vars.SCCACHE_R2_BUCKET }}
+          r2-read-access-key-id: ${{ secrets.SCCACHE_R2_READ_ACCESS_KEY_ID }}
+          r2-read-secret-access-key: ${{ secrets.SCCACHE_R2_READ_SECRET_ACCESS_KEY }}
+          r2-write-access-key-id: ${{ secrets.SCCACHE_R2_WRITE_ACCESS_KEY_ID }}
+          r2-write-secret-access-key: ${{ secrets.SCCACHE_R2_WRITE_SECRET_ACCESS_KEY }}
 
       - name: Restore cargo artifacts
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
@@ -1593,8 +2113,20 @@ jobs:
         with:
           bundles-changed: ${{ needs.classify.outputs.bundles_changed }}
           github-token: ${{ github.token }}
+          bin-cache: "true"
 
       - name: Download the daemon e2e archive
+        id: download_attempt_8
+        timeout-minutes: 10
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: e2e-test-archive-${{ github.sha }}
+          path: ${{ runner.temp }}/e2e-archive
+
+      - name: Download the daemon e2e archive (second attempt)
+        if: ${{ steps.download_attempt_8.outcome != 'success' }}
+        timeout-minutes: 10
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: e2e-test-archive-${{ github.sha }}
@@ -1610,9 +2142,13 @@ jobs:
           # Each daemon a test starts writes its stderr here, so a failed shard can
           # upload the files the test's own failure message only quotes a tail of.
           RYEOSD_TEST_STDERR_DIR: ${{ runner.temp }}/daemon-stderr
+          # Only the selected tests: a family binary also holds tests the branch cannot reach.
+          E2E_FILTER: ${{ needs.classify.outputs.e2e_filter }}
         run: >-
+          [[ "$E2E_FILTER" != ERROR && -n "$E2E_FILTER" ]] || { echo "::error::no e2e filterset from the classifier"; exit 1; };
           ./scripts/gate.sh
           --nextest-run-archive "$RUNNER_TEMP/e2e-archive/e2e.tar.zst"
+          -E "$E2E_FILTER"
           --partition "hash:${{ matrix.shard }}/$SHARDS"
           --no-tests=pass
 
@@ -1625,6 +2161,131 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  e2e-routed:
+    # Daemon tests whose e2e-coverage.toml entry names a bundle_set or an isolation: each
+    # group (bundle set, isolation) runs here on a runner that populates that set, and,
+    # for isolation "process_scope", prepares the host the way process-scope-e2e does and
+    # runs the tests as the administrator under the real process-scope mode. A merge gate
+    # runs the groups its classification selected; every full run runs all of them.
+    name: Routed daemon e2e (${{ matrix.group.bundle_set }}, ${{ matrix.group.isolation }})
+    needs: [reuse, classify]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    if: ${{ needs.reuse.outputs.skip != 'true' && needs.classify.outputs.e2e_routed_all != '[]' && needs.classify.outputs.e2e_routed_all != 'ERROR' && ((github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.e2e_routed != '[]') || github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates)) }}
+    strategy:
+      fail-fast: false
+      matrix:
+        group: ${{ fromJSON((github.event_name == 'workflow_dispatch' && inputs.merge_gates) && needs.classify.outputs.e2e_routed || needs.classify.outputs.e2e_routed_all) }}
+    env:
+      RUST_MIN_STACK: 8388608
+      E2E_FEATURES: scheduling,model-provider-setup,crash-qualification-test-support,handoff-test-support
+      BUNDLE_SET: ${{ matrix.group.bundle_set }}
+      ISOLATION: ${{ matrix.group.isolation }}
+      TESTS: ${{ join(matrix.group.tests, ' ') }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Install system dependencies
+        run: |
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-install.sh libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@fa04a1451ff1842e2626ccb99004d0195b455a88 # master, pinned
+        with:
+          toolchain: 1.95.0
+
+      - name: Prepare the runner
+        run: ./scripts/ci/prepare-runner.sh
+
+      - name: Allow the administrator an identity id map
+        if: ${{ matrix.group.isolation == 'process_scope' }}
+        run: |
+          echo 'root:0:65536' | sudo -n tee -a /etc/subuid /etc/subgid >/dev/null
+
+      - name: Install the enclosure init
+        if: ${{ matrix.group.isolation == 'process_scope' }}
+        run: |
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-install.sh --runtime-only tini
+          test -x /usr/bin/tini
+
+      - name: Check the cgroup host
+        if: ${{ matrix.group.isolation == 'process_scope' }}
+        run: |
+          set -euo pipefail
+          [[ "$(stat -fc %T /sys/fs/cgroup)" == cgroup2fs ]] || { echo "FAIL: /sys/fs/cgroup is not unified cgroup v2" >&2; exit 1; }
+          controllers="$(cat /sys/fs/cgroup/cgroup.controllers)"
+          for controller in memory pids; do
+            [[ " $controllers " == *" $controller "* ]] || { echo "FAIL: root cgroup has no $controller controller" >&2; exit 1; }
+          done
+
+      - name: Populate the bundle set
+        uses: ./.github/actions/restore-bundle-state
+        with:
+          bundles-changed: "true"
+          github-token: ${{ github.token }}
+          bundle-set: ${{ matrix.group.bundle_set }}
+
+      - name: Run the routed tests
+        env:
+          RYEOSD_TEST_STDERR_DIR: ${{ runner.temp }}/daemon-stderr
+        run: |
+          set -euo pipefail
+          mkdir -p "$RYEOSD_TEST_STDERR_DIR"
+          for t in $TESTS; do
+            build_json="$RUNNER_TEMP/build-$t.jsonl"
+            cargo test -p ryeosd --locked --features "$E2E_FEATURES" --test "$t" --no-run --message-format=json > "$build_json"
+            exe="$(jq -r --arg t "$t" 'select(.profile.test == true and .target.name == $t and .executable != null) | .executable' "$build_json")"
+            [[ "$(printf '%s\n' "$exe" | wc -l)" == 1 && -x "$exe" ]] || { echo "FAIL: expected exactly one $t executable, got: $exe" >&2; exit 1; }
+            log="$RUNNER_TEMP/$t.log"
+            set +e
+            if [[ "$ISOLATION" == process_scope ]]; then
+              sudo -n -E env "PATH=$PATH" "HOME=$HOME" "TMPDIR=$TMPDIR" "RUST_MIN_STACK=$RUST_MIN_STACK" \
+                "RYEOSD_TEST_STDERR_DIR=$RYEOSD_TEST_STDERR_DIR" \
+                "RYEOS_TEST_REQUIRE_PROCESS_SCOPES=1" "RYEOS_TEST_SCOPE_ACCOUNT=$(id -u):$(id -g)" \
+                "$exe" --test-threads=1 2>&1 | tee "$log"
+            else
+              "$exe" --test-threads=1 2>&1 | tee "$log"
+            fi
+            status="${PIPESTATUS[0]}"
+            set -e
+            result="$(grep -E '^test result: ' "$log" | tail -n 1)"
+            echo "== $t ($BUNDLE_SET, $ISOLATION): exit $status; $result"
+            [[ "$status" == 0 ]] || { echo "FAIL: $t exited $status" >&2; exit 1; }
+            if ! [[ "$result" =~ ^test\ result:\ ok\.\ ([0-9]+)\ passed\;\ 0\ failed\;\ 0\ ignored ]] || (( BASH_REMATCH[1] == 0 )); then
+              echo "FAIL: $t must pass at least one test with none failed or ignored: $result" >&2; exit 1
+            fi
+            if grep -Eiq 'suite skipped|: skipped:' "$log"; then echo "FAIL: $t reported a skip" >&2; exit 1; fi
+          done
+
+      - name: Upload daemon stderr of a failed run
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: routed-e2e-stderr-${{ matrix.group.bundle_set }}-${{ matrix.group.isolation }}
+          path: ${{ runner.temp }}/daemon-stderr
+          if-no-files-found: ignore
+
+  e2e-routed-classification:
+    # The routed job's matrix cannot be built from a classification that failed, so a
+    # classifier fault (e2e_routed_all = ERROR, or e2e_routed = ERROR in a merge gate) fails
+    # here instead of
+    # skipping the routed tests.
+    name: Routed daemon e2e (classification failed)
+    needs: [reuse, classify]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    if: ${{ needs.reuse.outputs.skip != 'true' && (needs.classify.outputs.e2e_routed_all == 'ERROR' || (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.e2e_routed == 'ERROR')) }}
+    steps:
+      - name: The classifier could not compute the routed groups
+        run: |
+          echo "::error::classification failed (e2e_routed or e2e_routed_all is ERROR): the routed daemon tests did not run"
+          exit 1
+
   # G-11: the 21 capacity rollovers are `#[ignore]` and return early unless
   # RYEOS_LONG_E2E=1, so no other job ever ran them. This runs them on request
   # (a dispatch with long_e2e=true), sets the variable, passes `--ignored`, and
@@ -1633,6 +2294,7 @@ jobs:
     name: Long daemon e2e (21 capacity rollovers)
     needs: [reuse]
     runs-on: ubuntu-latest
+    environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     timeout-minutes: 150
     if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name == 'workflow_dispatch' && inputs.long_e2e) }}
     steps:
@@ -1641,8 +2303,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
-          sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-install.sh libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@fa04a1451ff1842e2626ccb99004d0195b455a88 # master, pinned
@@ -1653,6 +2314,12 @@ jobs:
         uses: ./.github/actions/sccache-or-plain
         with:
           off: ${{ vars.SCCACHE_OFF == 'true' }}
+          r2-endpoint: ${{ vars.SCCACHE_R2_ENDPOINT }}
+          r2-bucket: ${{ vars.SCCACHE_R2_BUCKET }}
+          r2-read-access-key-id: ${{ secrets.SCCACHE_R2_READ_ACCESS_KEY_ID }}
+          r2-read-secret-access-key: ${{ secrets.SCCACHE_R2_READ_SECRET_ACCESS_KEY }}
+          r2-write-access-key-id: ${{ secrets.SCCACHE_R2_WRITE_ACCESS_KEY_ID }}
+          r2-write-secret-access-key: ${{ secrets.SCCACHE_R2_WRITE_SECRET_ACCESS_KEY }}
 
       - name: Restore cargo artifacts
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
@@ -1669,6 +2336,7 @@ jobs:
         with:
           bundles-changed: "false"
           github-token: ${{ github.token }}
+          bin-cache: "true"
 
       - name: Run the 21 rollovers
         env:
@@ -1717,18 +2385,12 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
-          sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-install.sh libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@fa04a1451ff1842e2626ccb99004d0195b455a88 # master, pinned
         with:
           toolchain: 1.95.0
-
-      - name: Set up sccache (plain rustc if it is down)
-        uses: ./.github/actions/sccache-or-plain
-        with:
-          off: ${{ vars.SCCACHE_OFF == 'true' }}
 
       - name: Prepare the runner
         # Disk, a loop-mounted volume for the node's durable root, user
@@ -1809,6 +2471,7 @@ jobs:
   crash-archive:
     name: Crash qualification build
     runs-on: ubuntu-latest
+    environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     timeout-minutes: 60
     needs: [reuse, classify]
     if: ${{ needs.reuse.outputs.skip != 'true' && ((github.event_name != 'workflow_dispatch' || inputs.run_tests || (inputs.merge_gates && needs.classify.outputs.crash != 'false')) && needs.classify.outputs.mode != 'ui-only') }}
@@ -1818,8 +2481,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
-          sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-install.sh libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@fa04a1451ff1842e2626ccb99004d0195b455a88 # master, pinned
@@ -1833,6 +2495,12 @@ jobs:
         uses: ./.github/actions/sccache-or-plain
         with:
           off: ${{ vars.SCCACHE_OFF == 'true' }}
+          r2-endpoint: ${{ vars.SCCACHE_R2_ENDPOINT }}
+          r2-bucket: ${{ vars.SCCACHE_R2_BUCKET }}
+          r2-read-access-key-id: ${{ secrets.SCCACHE_R2_READ_ACCESS_KEY_ID }}
+          r2-read-secret-access-key: ${{ secrets.SCCACHE_R2_READ_SECRET_ACCESS_KEY }}
+          r2-write-access-key-id: ${{ secrets.SCCACHE_R2_WRITE_ACCESS_KEY_ID }}
+          r2-write-secret-access-key: ${{ secrets.SCCACHE_R2_WRITE_SECRET_ACCESS_KEY }}
 
       - name: Cache cargo artifacts
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
@@ -1897,8 +2565,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
-          sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-install.sh libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@fa04a1451ff1842e2626ccb99004d0195b455a88 # master, pinned
@@ -1914,12 +2581,34 @@ jobs:
         run: ./scripts/ci/prepare-runner.sh
 
       - name: Download the refreshed bundle state
+        id: download_attempt_9
+        timeout-minutes: 10
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: bundle-state-${{ github.sha }}
+          path: ${{ runner.temp }}/bundle-state
+
+      - name: Download the refreshed bundle state (second attempt)
+        if: ${{ steps.download_attempt_9.outcome != 'success' }}
+        timeout-minutes: 10
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: bundle-state-${{ github.sha }}
           path: ${{ runner.temp }}/bundle-state
 
       - name: Download the crash qualification archive
+        id: download_attempt_10
+        timeout-minutes: 10
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: crash-qualification-archive-${{ github.sha }}
+          path: ${{ runner.temp }}/crash-archive
+
+      - name: Download the crash qualification archive (second attempt)
+        if: ${{ steps.download_attempt_10.outcome != 'success' }}
+        timeout-minutes: 10
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: crash-qualification-archive-${{ github.sha }}
@@ -1974,6 +2663,7 @@ jobs:
     name: Process-scope native qualification
     needs: [reuse, classify]
     runs-on: ubuntu-24.04
+    environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     timeout-minutes: 60
     if: ${{ needs.reuse.outputs.skip != 'true' && (inputs.process_scope_probe || github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates) || (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.mode != 'ui-only' && needs.classify.outputs.process_scope != 'false')) }}
     env:
@@ -1986,8 +2676,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
-          sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-install.sh libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@fa04a1451ff1842e2626ccb99004d0195b455a88 # master, pinned
@@ -1998,6 +2687,12 @@ jobs:
         uses: ./.github/actions/sccache-or-plain
         with:
           off: ${{ vars.SCCACHE_OFF == 'true' }}
+          r2-endpoint: ${{ vars.SCCACHE_R2_ENDPOINT }}
+          r2-bucket: ${{ vars.SCCACHE_R2_BUCKET }}
+          r2-read-access-key-id: ${{ secrets.SCCACHE_R2_READ_ACCESS_KEY_ID }}
+          r2-read-secret-access-key: ${{ secrets.SCCACHE_R2_READ_SECRET_ACCESS_KEY }}
+          r2-write-access-key-id: ${{ secrets.SCCACHE_R2_WRITE_ACCESS_KEY_ID }}
+          r2-write-secret-access-key: ${{ secrets.SCCACHE_R2_WRITE_SECRET_ACCESS_KEY }}
 
       - name: Cache cargo artifacts
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
@@ -2170,8 +2865,9 @@ jobs:
 
       - name: Group 3 - delegated cgroup
         run: |
-          sudo -n -E env "PATH=$PATH" "HOME=$HOME" "$RUNNER_TEMP/in-delegation" "$RUNNER_TEMP/run-ignored" 3 \
+          sudo -n -E env "PATH=$PATH" "HOME=$HOME" "$RUNNER_TEMP/in-delegation" "$RUNNER_TEMP/run-ignored" 4 \
             process_control::cgroup::tests::native_scope_resource_limits_install_and_read_back \
+            process_control::scope::tests::scope_native_probe_without_a_pids_controller_refuses_limits_naming_pids_max \
             process_control::cgroup::tests::cgroup_native_freeze_covers_detached_nested_writers_and_recovery \
             process_control::scope::tests::scope_native_held_launch_cleanup_and_failed_launch_retain_exact_evidence
 
@@ -2260,12 +2956,22 @@ jobs:
 
 
   process-scope-e2e:
-    name: Process-scope e2e (real isolation)
+    name: Process-scope e2e (real isolation) ${{ matrix.shard }}/${{ strategy.job-total }}
     needs: [reuse, bundles, classify]
     runs-on: ubuntu-24.04
-    # The handoff acceptance matrix alone runs 55 to 90 minutes depending on
-    # the runner, and the claude follow suite runs after it.
-    timeout-minutes: 180
+    environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
+    # Shard 1 runs the session-secret suite and half of the handoff tests other
+    # than the acceptance matrix (or, in a merge gate that selected only them,
+    # the authority smoke tests); shard 7 runs the other half. Shards 2 to 6
+    # split the matrix's cases. Both splits are by measured time
+    # (handoff-matrix-shards.py); shard 2 also runs the Claude Code follow
+    # suite. The report job below checks that every case and every test ran
+    # exactly once.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON((inputs.merge_gates && needs.classify.outputs.process_scope == 'false') && '[1]' || '[1, 2, 3, 4, 5, 6, 7]') }}
+    timeout-minutes: 60
     # A merge gate runs this job for a branch that touches operator authority or the trust store
     # (classify's process_scope_suites: then only the named smoke test), or that changes a source
     # the process-scope suites declare themselves (classify's process_scope, [full_ci] in the
@@ -2290,8 +2996,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
-          sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-install.sh libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@fa04a1451ff1842e2626ccb99004d0195b455a88 # master, pinned
@@ -2302,6 +3007,12 @@ jobs:
         uses: ./.github/actions/sccache-or-plain
         with:
           off: ${{ vars.SCCACHE_OFF == 'true' }}
+          r2-endpoint: ${{ vars.SCCACHE_R2_ENDPOINT }}
+          r2-bucket: ${{ vars.SCCACHE_R2_BUCKET }}
+          r2-read-access-key-id: ${{ secrets.SCCACHE_R2_READ_ACCESS_KEY_ID }}
+          r2-read-secret-access-key: ${{ secrets.SCCACHE_R2_READ_SECRET_ACCESS_KEY }}
+          r2-write-access-key-id: ${{ secrets.SCCACHE_R2_WRITE_ACCESS_KEY_ID }}
+          r2-write-secret-access-key: ${{ secrets.SCCACHE_R2_WRITE_SECRET_ACCESS_KEY }}
 
       - name: Cache cargo artifacts
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
@@ -2326,8 +3037,7 @@ jobs:
       # The enclosure's pid 1 is tini, the init the shipped image runs.
       - name: Install the enclosure init
         run: |
-          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
-          sudo -n apt-get install -y --no-install-recommends tini
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-install.sh --runtime-only tini
           test -x /usr/bin/tini
 
       - name: Probe the cgroup host
@@ -2357,9 +3067,21 @@ jobs:
         with:
           bundles-changed: ${{ needs.classify.outputs.bundles_changed }}
           github-token: ${{ github.token }}
+          bin-cache: "true"
 
       - name: Download the refreshed bundle state
+        id: download_attempt_11
+        timeout-minutes: 10
+        continue-on-error: true
         if: ${{ needs.bundles.result == 'success' && env.PS_FULL == 'true' }}
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: bundle-state-${{ github.sha }}
+          path: ${{ runner.temp }}/bundle-state
+
+      - name: Download the refreshed bundle state (second attempt)
+        if: ${{ (needs.bundles.result == 'success' && env.PS_FULL == 'true') && steps.download_attempt_11.outcome != 'success' }}
+        timeout-minutes: 10
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: bundle-state-${{ github.sha }}
@@ -2449,7 +3171,7 @@ jobs:
       - name: Build the e2e test binaries
         env:
           # A merge gate builds only the suites its smoke tests name.
-          SUITES: ${{ env.PS_FULL != 'true' && join(fromJSON(needs.classify.outputs.process_scope_suites).*.suite, ' ') || 'session_secret_delivery_e2e handoff_crash_recovery_e2e claude_code_worker_follow_e2e' }}
+          SUITES: ${{ env.PS_FULL != 'true' && join(fromJSON(needs.classify.outputs.process_scope_suites).*.suite, ' ') || (matrix.shard == 1 && 'session_secret_delivery_e2e handoff_crash_recovery_e2e' || (matrix.shard == 2 && 'handoff_crash_recovery_e2e claude_code_worker_follow_e2e' || 'handoff_crash_recovery_e2e')) }}
         run: |
           set -euo pipefail
           for suite in $SUITES; do
@@ -2480,7 +3202,23 @@ jobs:
           # none failed and exactly IGNORED are ignored. The mode turns every
           # unqualified-host skip into a failure.
           set -euo pipefail
-          suite="$1"; passed_expected="$2"; ignored_expected="$3"; only="${4:-}"
+          # run-suite SUITE @FILE: run each exact name in FILE alone (one process per
+          # test, each expected to pass), append one `RUN-SUITE-TEST SUITE NAME
+          # SECONDS` line per test to $RUN_SUITE_RECORD, and fail on the first test
+          # that does not pass; a name that matches no test passes none, so it fails.
+          if [[ "${2:-}" == @* ]]; then
+            names="${2#@}"; record="${RUN_SUITE_RECORD:-/dev/null}"; count=0
+            while IFS= read -r name; do
+              [[ -n "$name" ]] || continue
+              start=$(date +%s)
+              "$0" "$1" 1 0 "$name"
+              echo "RUN-SUITE-TEST $1 $name $(( $(date +%s) - start ))" | tee -a "$record"
+              count=$((count + 1))
+            done < "$names"
+            (( count > 0 )) || { echo "FAIL: $names names no test" >&2; exit 1; }
+            exit 0
+          fi
+          suite="$1"; passed_expected="$2"; ignored_expected="$3"; only="${4:-}"; skip="${5:-}"
           exe="$(sed -n "s/^$suite=//p" "$RUNNER_TEMP/e2e-executables")"
           log="$RUNNER_TEMP/$suite.log"
           set +e
@@ -2491,7 +3229,9 @@ jobs:
             "RYEOS_TEST_REQUIRE_PROCESS_SCOPES=1" \
             "RYEOS_TEST_SCOPE_ACCOUNT=$(id -u):$(id -g)" \
             ${RYEOS_TEST_HANDLER_BIN_DIR:+"RYEOS_TEST_HANDLER_BIN_DIR=$RYEOS_TEST_HANDLER_BIN_DIR"} \
-            "$exe" ${only:+"$only" --exact} --test-threads=1 2>&1 | tee "$log"
+            ${RYEOS_HANDOFF_QUALIFICATION_CASE:+"RYEOS_HANDOFF_QUALIFICATION_CASE=$RYEOS_HANDOFF_QUALIFICATION_CASE"} \
+            "$exe" ${only:+"$only" --exact} ${skip:+--skip "$skip" --exact} \
+            ${RYEOS_HANDOFF_QUALIFICATION_CASE:+--nocapture} --test-threads=1 2>&1 | tee "$log"
           status="${PIPESTATUS[0]}"
           set -e
           result="$(grep -E '^test result: ' "$log" | tail -n 1)"
@@ -2522,22 +3262,82 @@ jobs:
           done
 
       - name: Session secret delivery (real isolation)
-        if: ${{ env.PS_FULL == 'true' && (!inputs.process_scope_suite || inputs.process_scope_suite == 'session_secret_delivery_e2e') }}
+        if: ${{ matrix.shard == 1 && env.PS_FULL == 'true' && (!inputs.process_scope_suite || inputs.process_scope_suite == 'session_secret_delivery_e2e') }}
         run: |
           "$RUNNER_TEMP/run-suite" session_secret_delivery_e2e 7 0
 
-      - name: Handoff crash recovery (real isolation)
-        if: ${{ !cancelled() && env.PS_FULL == 'true' && (!inputs.process_scope_suite || inputs.process_scope_suite == 'handoff_crash_recovery_e2e') }}
+      # The suite's tests other than the acceptance matrix run on shards 1 and 7, half
+      # each, balanced by measured seconds (handoff-test-seconds.yaml); the report job
+      # checks every one ran exactly once.
+      - name: Handoff crash recovery, this shard's half of the non-matrix tests (real isolation)
+        if: ${{ !cancelled() && (matrix.shard == 1 || matrix.shard == 7) && env.PS_FULL == 'true' && (!inputs.process_scope_suite || inputs.process_scope_suite == 'handoff_crash_recovery_e2e') }}
+        env:
+          SHARD: ${{ matrix.shard }}
         run: |
-          "$RUNNER_TEMP/run-suite" handoff_crash_recovery_e2e 17 0
+          set -euo pipefail
+          helper=.ryeos/tools/ryeos/development/runner-host/lib/handoff-matrix-shards.py
+          dir="$RUNNER_TEMP/handoff-tests"
+          mkdir -p "$dir"
+          exe="$(sed -n 's/^handoff_crash_recovery_e2e=//p' "$RUNNER_TEMP/e2e-executables")"
+          "$exe" --list > "$dir/listing"
+          index=1; [[ "$SHARD" == 7 ]] && index=2
+          python3 -I -B "$helper" tests-plan --listing "$dir/listing" --shards 2 --index "$index" > "$dir/plan"
+          echo "shard $SHARD runs: $(tr '\n' ' ' < "$dir/plan")"
+          RUN_SUITE_RECORD="$dir/ran" "$RUNNER_TEMP/run-suite" handoff_crash_recovery_e2e "@$dir/plan"
+
+      - name: Upload this shard's non-matrix test record
+        if: ${{ always() && (matrix.shard == 1 || matrix.shard == 7) && env.PS_FULL == 'true' }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: handoff-tests-${{ matrix.shard }}
+          overwrite: true
+          path: ${{ runner.temp }}/handoff-tests
+          retention-days: 3
+
+      # Each case runs alone in a fresh test process and prints its own report
+      # line; the report job merges the lines and refuses a missing or repeated case.
+      - name: Handoff acceptance matrix cases of this shard (real isolation)
+        if: ${{ !cancelled() && matrix.shard != 1 && matrix.shard != 7 && env.PS_FULL == 'true' && (!inputs.process_scope_suite || inputs.process_scope_suite == 'handoff_crash_recovery_e2e') }}
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ strategy.job-total }}
+        run: |
+          set -euo pipefail
+          helper=.ryeos/tools/ryeos/development/runner-host/lib/handoff-matrix-shards.py
+          mkdir -p "$RUNNER_TEMP/handoff-cases"
+          # Shards 2 to SHARDS-1 hold the matrix cases; shard 1 and the last shard run
+          # the suite's other tests.
+          python3 -I -B "$helper" plan --shards "$((SHARDS - 2))" --index "$((SHARD - 1))" > "$RUNNER_TEMP/handoff-cases/plan"
+          echo "shard $SHARD runs: $(tr '\n' ' ' < "$RUNNER_TEMP/handoff-cases/plan")"
+          while IFS= read -r case_id; do
+            [[ -n "$case_id" ]] || continue
+            start=$(date +%s)
+            RYEOS_HANDOFF_QUALIFICATION_CASE="$case_id" "$RUNNER_TEMP/run-suite" handoff_crash_recovery_e2e 1 0 \
+              explicit_handoff_acceptance_matrix_emits_retained_report
+            cp "$RUNNER_TEMP/handoff_crash_recovery_e2e.log" "$RUNNER_TEMP/handoff-cases/$case_id.log"
+            echo "$case_id $(( $(date +%s) - start ))" >> "$RUNNER_TEMP/handoff-cases/seconds"
+          done < "$RUNNER_TEMP/handoff-cases/plan"
+
+      - name: Upload this shard's matrix case reports
+        if: ${{ always() && matrix.shard != 1 && matrix.shard != 7 && env.PS_FULL == 'true' }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          # One name per shard across attempts: a rerun of a failed shard
+          # replaces that shard's cases, and the passed shards' cases from the
+          # earlier attempt stay for the report job to merge.
+          name: handoff-matrix-cases-${{ matrix.shard }}
+          overwrite: true
+          path: ${{ runner.temp }}/handoff-cases
+          retention-days: 3
+          if-no-files-found: warn
 
       - name: Claude Code worker follow (real isolation)
-        if: ${{ !cancelled() && env.PS_FULL == 'true' && (!inputs.process_scope_suite || inputs.process_scope_suite == 'claude_code_worker_follow_e2e') }}
+        if: ${{ !cancelled() && matrix.shard == 2 && env.PS_FULL == 'true' && (!inputs.process_scope_suite || inputs.process_scope_suite == 'claude_code_worker_follow_e2e') }}
         # The suite's development-hosted nodes start as the only child of tini,
         # pid 1 of their own user, pid, mount and cgroup namespace (the
         # enclosure placement, the shipped image's shape).
         run: |
-          "$RUNNER_TEMP/run-suite" claude_code_worker_follow_e2e 6 0
+          "$RUNNER_TEMP/run-suite" claude_code_worker_follow_e2e 12 0
 
       - name: No suite skips on its own
         run: |
@@ -2568,7 +3368,7 @@ jobs:
         if: ${{ always() }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: process-scope-e2e-evidence-${{ github.run_attempt }}
+          name: process-scope-e2e-evidence-${{ matrix.shard }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/e2e-evidence
           retention-days: 3
           if-no-files-found: warn
@@ -2583,10 +3383,87 @@ jobs:
               | cut -c1-600 | tail -n 30
           done
 
+  # One result for the sharded real-isolation job: every shard succeeded and,
+  # when the full matrix ran, every acceptance-matrix case reported exactly
+  # once, merged into the report the unsharded test would print.
+  process-scope-e2e-report:
+    name: Process-scope e2e (real isolation)
+    needs: [reuse, classify, process-scope-e2e]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: ${{ always() && needs.reuse.outputs.skip != 'true' && needs.process-scope-e2e.result != 'skipped' }}
+    env:
+      PS_FULL: ${{ !inputs.merge_gates || needs.classify.outputs.process_scope != 'false' }}
+      MATRIX_RAN: ${{ !inputs.process_scope_suite || inputs.process_scope_suite == 'handoff_crash_recovery_e2e' }}
+    steps:
+      - name: Every shard succeeded
+        env:
+          RESULT: ${{ needs.process-scope-e2e.result }}
+        run: |
+          [[ "$RESULT" == success ]] || { echo "FAIL: the real-isolation shards ended $RESULT" >&2; exit 1; }
+
+      - name: Check out repository
+        if: ${{ env.PS_FULL == 'true' && env.MATRIX_RAN == 'true' }}
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Download the matrix case reports
+        id: download_attempt_12
+        timeout-minutes: 10
+        continue-on-error: true
+        if: ${{ env.PS_FULL == 'true' && env.MATRIX_RAN == 'true' }}
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: handoff-matrix-cases-*
+          path: ${{ runner.temp }}/handoff-cases
+
+      - name: Download the matrix case reports (second attempt)
+        if: ${{ (env.PS_FULL == 'true' && env.MATRIX_RAN == 'true') && steps.download_attempt_12.outcome != 'success' }}
+        timeout-minutes: 10
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: handoff-matrix-cases-*
+          path: ${{ runner.temp }}/handoff-cases
+
+      - name: Download the non-matrix test records
+        id: download_attempt_13
+        timeout-minutes: 10
+        continue-on-error: true
+        if: ${{ env.PS_FULL == 'true' && env.MATRIX_RAN == 'true' }}
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: handoff-tests-*
+          path: ${{ runner.temp }}/handoff-tests
+
+      - name: Download the non-matrix test records (second attempt)
+        if: ${{ (env.PS_FULL == 'true' && env.MATRIX_RAN == 'true') && steps.download_attempt_13.outcome != 'success' }}
+        timeout-minutes: 10
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: handoff-tests-*
+          path: ${{ runner.temp }}/handoff-tests
+
+      - name: Every non-matrix handoff test ran exactly once
+        if: ${{ env.PS_FULL == 'true' && env.MATRIX_RAN == 'true' }}
+        run: |
+          set -euo pipefail
+          python3 -I -B .ryeos/tools/ryeos/development/runner-host/lib/handoff-matrix-shards.py tests-merge \
+            --listing "$RUNNER_TEMP/handoff-tests/handoff-tests-1/listing" \
+            "$RUNNER_TEMP"/handoff-tests/handoff-tests-*/ran
+
+      - name: Every acceptance-matrix case ran exactly once
+        if: ${{ env.PS_FULL == 'true' && env.MATRIX_RAN == 'true' }}
+        run: |
+          set -euo pipefail
+          cat "$RUNNER_TEMP"/handoff-cases/*/seconds > "$RUNNER_TEMP/case-seconds" || true
+          python3 -I -B .ryeos/tools/ryeos/development/runner-host/lib/handoff-matrix-shards.py merge \
+            --out "$RUNNER_TEMP/explicit-worker-handoff.json" --timings "$RUNNER_TEMP/case-seconds" \
+            "$RUNNER_TEMP"/handoff-cases/*/*.log
+
   bundle-refresh:
     name: Bundle refresh
     needs: [reuse]
     runs-on: ubuntu-latest
+    environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     timeout-minutes: 120
     if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name == 'workflow_dispatch' && inputs.refresh_bundles) }}
     steps:
@@ -2595,8 +3472,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
-          sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-install.sh libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@fa04a1451ff1842e2626ccb99004d0195b455a88 # master, pinned
@@ -2607,6 +3483,12 @@ jobs:
         uses: ./.github/actions/sccache-or-plain
         with:
           off: ${{ vars.SCCACHE_OFF == 'true' }}
+          r2-endpoint: ${{ vars.SCCACHE_R2_ENDPOINT }}
+          r2-bucket: ${{ vars.SCCACHE_R2_BUCKET }}
+          r2-read-access-key-id: ${{ secrets.SCCACHE_R2_READ_ACCESS_KEY_ID }}
+          r2-read-secret-access-key: ${{ secrets.SCCACHE_R2_READ_SECRET_ACCESS_KEY }}
+          r2-write-access-key-id: ${{ secrets.SCCACHE_R2_WRITE_ACCESS_KEY_ID }}
+          r2-write-secret-access-key: ${{ secrets.SCCACHE_R2_WRITE_SECRET_ACCESS_KEY }}
 
       - name: Cache cargo artifacts
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
@@ -2626,6 +3508,7 @@ jobs:
     name: Installed restart/resume smoke
     needs: [reuse]
     runs-on: ubuntu-24.04
+    environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     # Lillux now resolves a root-owned /usr/bin/sudo symlink hop by hop (sudo-rs
     # on ubuntu-26.04). Move this job to `ubuntu-26.04` once a dispatched run
     # there has shown the elevation path working end to end.
@@ -2639,8 +3522,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
-          sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-install.sh libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@fa04a1451ff1842e2626ccb99004d0195b455a88 # master, pinned
@@ -2651,6 +3533,12 @@ jobs:
         uses: ./.github/actions/sccache-or-plain
         with:
           off: ${{ vars.SCCACHE_OFF == 'true' }}
+          r2-endpoint: ${{ vars.SCCACHE_R2_ENDPOINT }}
+          r2-bucket: ${{ vars.SCCACHE_R2_BUCKET }}
+          r2-read-access-key-id: ${{ secrets.SCCACHE_R2_READ_ACCESS_KEY_ID }}
+          r2-read-secret-access-key: ${{ secrets.SCCACHE_R2_READ_SECRET_ACCESS_KEY }}
+          r2-write-access-key-id: ${{ secrets.SCCACHE_R2_WRITE_ACCESS_KEY_ID }}
+          r2-write-secret-access-key: ${{ secrets.SCCACHE_R2_WRITE_SECRET_ACCESS_KEY }}
 
       - name: Cache cargo artifacts
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
@@ -2681,33 +3569,31 @@ jobs:
         run: |
           PATH="$RYEOS_SMOKE_PREFIX/bin:$PATH" ./tests/e2e/installed-resume/smoke.sh
 
-  browser-smoke:
-    name: Installed browser client smoke
+  host-service-setup:
+    name: Host service setup and retire (${{ matrix.os }})
     needs: [reuse]
-    runs-on: ubuntu-24.04
-    # Lillux now resolves a root-owned /usr/bin/sudo symlink hop by hop (sudo-rs
-    # on ubuntu-26.04). Move this job to `ubuntu-26.04` once a dispatched run
-    # there has shown the elevation path working end to end.
+    # A host-service node provisions and retires on stock Ubuntu: the runit
+    # logger needs no external directory tool (Rust coreutils' multi-call
+    # `install` on 26.04), and retire admits Ubuntu's root:syslog 0775
+    # /var/log. With host_service_plant=wrong-log-owner, setup must refuse
+    # the planted directory with host_service_log_directory_refused.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-26.04]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 120
-    if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name == 'workflow_dispatch' && inputs.browser_smoke) }}
+    if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name == 'workflow_dispatch' && inputs.host_service_setup) }}
     env:
       RYEOS_SMOKE_PREFIX: /ryeos-ci
-      # Playwright 1.58 refuses ubuntu-26.04 as a host. Resolve its Chromium
-      # and system dependencies as the closest supported release.
-      PLAYWRIGHT_HOST_PLATFORM_OVERRIDE: ubuntu24.04-x64
     steps:
-      - name: Show package namespace ownership
-        run: |
-          stat -c '%U:%G %a %n' / /usr /usr/share /opt
-          getfacl -p /usr/share /opt || true
-          id
       - name: Check out repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
 
       - name: Install system dependencies
         run: |
           ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
-          sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3
+          sudo -n apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@fa04a1451ff1842e2626ccb99004d0195b455a88 # master, pinned
@@ -2724,6 +3610,191 @@ jobs:
 
       - name: Build and install standard distribution
         run: |
+          mkdir -p "$RUNNER_TEMP/ryeos-node"
+          CARGO="$CARGO_HOME/bin/cargo" sudo -n --preserve-env=CARGO ./scripts/pkg/install-local-direct.sh \
+            --prefix "$RYEOS_SMOKE_PREFIX" --app-root "$RUNNER_TEMP/ryeos-node" \
+            --populate --all --bundle-set standard --no-init --no-daemon-restart
+
+      - name: Prepare the runner
+        run: ./scripts/ci/prepare-runner.sh --host-service
+
+      - name: Show the log parent
+        run: stat -c '%n %U:%G %a' /var/log
+
+      - name: Plant a wrongly owned log directory
+        if: ${{ inputs.host_service_plant == 'wrong-log-owner' }}
+        run: |
+          sudo -n mkdir -p /var/log/lillux-host-service
+          sudo -n chown nobody:nogroup /var/log/lillux-host-service
+          stat -c '%n %U:%G %a' /var/log/lillux-host-service
+
+      - name: Set up, start, check and retire a host service
+        env:
+          PLANT: ${{ inputs.host_service_plant }}
+          TRUST_FILE: ${{ env.RYEOS_SMOKE_PREFIX }}/share/ryeos/.ryeos/PUBLISHER_TRUST.toml
+          SOURCE: ${{ env.RYEOS_SMOKE_PREFIX }}/share/ryeos
+        run: |
+          set -euo pipefail
+          export PATH="$RYEOS_SMOKE_PREFIX/bin:$PATH"
+          # The standard profile needs a durable root that is not the virtual
+          # machine's root disk: the scratch volume the runner step mounts.
+          export RYEOS_APP_ROOT="$TMPDIR/ryeos-node"
+          mkdir -p "$RYEOS_APP_ROOT"
+          digest="$(sha256sum -- "$(command -v ryeos)")"
+          timeout 120 ryeos init --non-interactive --source "$SOURCE" --node-profile standard \
+            --host-class local --trust-file "$TRUST_FILE" \
+            --substrate-image-digest "sha256:${digest%% *}" --substrate-protocol 1
+          setup=(ryeos node host setup --confirm --node-memory-bytes 8589934592 --node-processes 8192 --controller-reserve-bytes 1073741824 --controller-oom-score-adj -500)
+          if [ "$PLANT" = "wrong-log-owner" ]; then
+            if out="$(timeout 120 "${setup[@]}" 2>&1)"; then
+              echo "$out"; echo "host setup accepted a wrongly owned log directory" >&2; exit 1
+            fi
+            echo "$out"
+            # Exactly the typed refusal of the planted log root, naming it under
+            # /var/log with its owner; any other refusal, or none, fails here.
+            grep -E '^.*host_service_log_directory_refused: /var/log/lillux-host-service: owner [0-9]+:[0-9]+ mode [0-7]+;' <<<"$out"
+            stat -c '%n %U:%G %a' /var/log/lillux-host-service
+            echo "planted directory refused, typed, and left unchanged"
+            exit 0
+          fi
+          timeout 120 "${setup[@]}"
+          stat -c '%n %U:%G %a' /var/log/lillux-host-service /var/log/lillux-host-service/*
+          timeout 60 ryeos start
+          deadline=$((SECONDS + 60))
+          until timeout 5 ryeos node status --json 2>/dev/null | grep -Fq '"Running"'; do
+            (( SECONDS < deadline )) || { echo "node did not become ready" >&2; exit 1; }
+            sleep 1
+          done
+          timeout 60 ryeos node doctor
+          timeout 60 ryeos stop
+          timeout 60 ryeos node host retire --confirm
+          leftover="$(ls -A /var/log/lillux-host-service 2>/dev/null || true)"
+          if [ -n "$leftover" ]; then
+            echo "retire left service log directories: $leftover" >&2; exit 1
+          fi
+          echo "host setup, start, doctor and retire succeeded on ${{ matrix.os }}"
+
+  browser-smoke:
+    name: Installed browser client smoke
+    # On request, and on every push to next whose range touched a UI path. It
+    # runs after the merge (merges never wait for it); back-to-back UI merges
+    # run one smoke, on the newest push.
+    needs: [reuse]
+    runs-on: ubuntu-24.04
+    environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
+    # Lillux now resolves a root-owned /usr/bin/sudo symlink hop by hop (sudo-rs
+    # on ubuntu-26.04). Move this job to `ubuntu-26.04` once a dispatched run
+    # there has shown the elevation path working end to end.
+    timeout-minutes: 75
+    concurrency:
+      group: browser-smoke-${{ github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'push' }}
+    # A push to next ignores reuse's skip (decision 53 a): the reused full-suite
+    # dispatch did not run this job. On a push, the job's first step decides
+    # whether the range touched a UI path and every later step follows it.
+    if: ${{ (github.event_name == 'workflow_dispatch' && inputs.browser_smoke && needs.reuse.outputs.skip != 'true') || (github.event_name == 'push' && github.ref == 'refs/heads/next') }}
+    env:
+      RYEOS_SMOKE_PREFIX: /ryeos-ci
+      # Playwright 1.58 refuses ubuntu-26.04 as a host. Resolve its Chromium
+      # and system dependencies as the closest supported release.
+      PLAYWRIGHT_HOST_PLATFORM_OVERRIDE: ubuntu24.04-x64
+    steps:
+      - name: Show package namespace ownership
+        run: |
+          stat -c '%U:%G %a %n' / /usr /usr/share /opt
+          getfacl -p /usr/share /opt || true
+          id
+      - name: Check out repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          # The push range below is diffed against the earlier push.
+          fetch-depth: 0
+
+      # next keeps one pending run and replaces older ones, so a push's own
+      # range can miss changes whose run never started. The range is instead
+      # from the last commit the smoke passed on, which only a passing smoke
+      # on a push to next records.
+      - name: Restore the last commit the smoke passed on
+        if: ${{ github.event_name == 'push' }}
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/browser-smoke-passed
+          key: browser-smoke-passed-${{ github.sha }}
+          restore-keys: browser-smoke-passed-
+
+      # Whether this run exercises the client: always on a dispatch; on a push
+      # to next only when a UI path changed since the last passing smoke. A
+      # range that cannot be established runs the smoke rather than skipping it.
+      - name: Did the push touch a UI path
+        id: ui
+        env:
+          EVENT: ${{ github.event_name }}
+          AFTER: ${{ github.sha }}
+          RECORD: ${{ runner.temp }}/browser-smoke-passed
+        run: |
+          set -uo pipefail
+          if [[ "$EVENT" != push ]]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # The browser client, its daemon half, its bundle, the smoke itself,
+          # and this workflow (which carries the job).
+          ui_paths=(crates/clients crates/daemon/ryeos-ui bundles/ryeos-ui tests/e2e/browser-smoke .github/workflows/ci.yml)
+          passed="$(cat "$RECORD" 2>/dev/null || true)"
+          if [[ ! "$passed" =~ ^[0-9a-f]{40}$ ]] || ! git merge-base --is-ancestor "$passed" "$AFTER" 2>/dev/null; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "### UI paths: no passing smoke on an ancestor of $AFTER is recorded; the smoke runs" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if ! changed=$(git diff --name-only "$passed" "$AFTER" -- "${ui_paths[@]}"); then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "### UI paths: the diff failed; the smoke runs" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [[ -z "$changed" ]]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            # This job then shows green with no smoke run: say so in words.
+            echo "### SMOKE NOT RUN: no UI path changed since the last passing smoke at $passed, to $AFTER. This job's green is a skip, not a pass." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "run=true" >> "$GITHUB_OUTPUT"
+          {
+            echo "### UI paths changed since the last passing smoke at $passed, to $AFTER; the smoke runs"
+            echo '```'
+            echo "$changed"
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Install system dependencies
+        if: ${{ steps.ui.outputs.run != 'false' }}
+        run: |
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-install.sh libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3
+
+      - name: Install Rust toolchain
+        if: ${{ steps.ui.outputs.run != 'false' }}
+        uses: dtolnay/rust-toolchain@fa04a1451ff1842e2626ccb99004d0195b455a88 # master, pinned
+        with:
+          toolchain: 1.95.0
+
+      - name: Set up sccache (plain rustc if it is down)
+        if: ${{ steps.ui.outputs.run != 'false' }}
+        uses: ./.github/actions/sccache-or-plain
+        with:
+          off: ${{ vars.SCCACHE_OFF == 'true' }}
+          r2-endpoint: ${{ vars.SCCACHE_R2_ENDPOINT }}
+          r2-bucket: ${{ vars.SCCACHE_R2_BUCKET }}
+          r2-read-access-key-id: ${{ secrets.SCCACHE_R2_READ_ACCESS_KEY_ID }}
+          r2-read-secret-access-key: ${{ secrets.SCCACHE_R2_READ_SECRET_ACCESS_KEY }}
+          r2-write-access-key-id: ${{ secrets.SCCACHE_R2_WRITE_ACCESS_KEY_ID }}
+          r2-write-secret-access-key: ${{ secrets.SCCACHE_R2_WRITE_SECRET_ACCESS_KEY }}
+
+      - name: Cache cargo artifacts
+        if: ${{ steps.ui.outputs.run != 'false' }}
+        uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+
+      - name: Build and install standard distribution
+        if: ${{ steps.ui.outputs.run != 'false' }}
+        run: |
           # The runner makes /usr/share and /opt world-writable (mode 777), so
           # Lillux rightly refuses them as a package namespace. Install under a
           # prefix at the filesystem root, which stays root-owned and 0755.
@@ -2733,16 +3804,19 @@ jobs:
             --populate --all --bundle-set standard --no-init --no-daemon-restart
 
       - name: Install headless Chromium for the smoke driver
+        if: ${{ steps.ui.outputs.run != 'false' }}
         run: |
           npm install --no-save --prefix "$RUNNER_TEMP/playwright" @playwright/test@1.58.2
           "$RUNNER_TEMP/playwright/node_modules/.bin/playwright" install --with-deps chromium
 
       - name: Prepare the runner
+        if: ${{ steps.ui.outputs.run != 'false' }}
         # The durable-root probe refuses an app root on the VM's root disk, so
         # this places TMPDIR on a loop-mounted volume.
         run: ./scripts/ci/prepare-runner.sh --host-service
 
       - name: Exercise the browser client
+        if: ${{ steps.ui.outputs.run != 'false' }}
         env:
           RYEOS_SMOKE_HOST_SERVICE: "1"
           RYEOS_SMOKE_TRUST_FILE: ${{ env.RYEOS_SMOKE_PREFIX }}/share/ryeos/.ryeos/PUBLISHER_TRUST.toml
@@ -2752,8 +3826,21 @@ jobs:
         run: |
           PATH="$RYEOS_SMOKE_PREFIX/bin:$PATH" ./tests/e2e/browser-smoke/smoke.sh
 
+      - name: Record the commit the smoke passed on
+        if: ${{ success() && github.event_name == 'push' && steps.ui.outputs.run != 'false' }}
+        env:
+          RECORD: ${{ runner.temp }}/browser-smoke-passed
+        run: echo "$GITHUB_SHA" > "$RECORD"
+
+      - name: Save the record of the passing smoke
+        if: ${{ success() && github.event_name == 'push' && steps.ui.outputs.run != 'false' }}
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/browser-smoke-passed
+          key: browser-smoke-passed-${{ github.sha }}
+
       - name: Keep the smoke screenshots
-        if: always()
+        if: ${{ always() && steps.ui.outputs.run != 'false' }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: browser-smoke-${{ github.sha }}
@@ -2773,8 +3860,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
-          sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-install.sh libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@fa04a1451ff1842e2626ccb99004d0195b455a88 # master, pinned

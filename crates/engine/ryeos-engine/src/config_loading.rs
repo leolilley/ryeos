@@ -311,20 +311,58 @@ pub fn load_and_verify_config_file_with_hash(
 fn config_signer_context<'a>(
     path: &Path,
     ctx: &ConfigLoadContext<'a>,
-) -> crate::trust::SignerContext<'a> {
-    let space = ctx
-        .roots
-        .ordered
-        .iter()
-        .find(|root| path.starts_with(&root.ai_root))
-        .map(|root| root.space)
+) -> Result<crate::trust::SignerContext<'a>, EngineError> {
+    let space = containing_root_space(path, &ctx.roots.ordered)?
         .or_else(|| {
             ctx.project_authority
                 .filter(|(project_root, _)| path.starts_with(project_root))
                 .map(|_| crate::contracts::ItemSpace::Project)
         })
         .unwrap_or(crate::contracts::ItemSpace::Node);
-    crate::trust::SignerContext::new(space, "config", ctx.roots.signer_project())
+    Ok(crate::trust::SignerContext::new(
+        space,
+        "config",
+        ctx.roots.signer_project(),
+    ))
+}
+
+/// The space of the root that holds `path`.
+///
+/// Roots nest: installed bundles live under the node's own `.ryeos`, which is
+/// the node-config root. The deepest root containing the file decides, whatever
+/// order the roots are searched in, so an installed bundle's file is judged as
+/// that bundle's and a file the node holds itself stays the node's. Roots of
+/// different spaces at that one directory are refused: no space is picked for
+/// the file.
+///
+/// Containment compares path components. A config's path is built from the
+/// root it is looked up under, installed bundle roots are admitted only in
+/// canonical form, and the file is read without following a symbolic link at
+/// any component.
+fn containing_root_space(
+    path: &Path,
+    roots: &[crate::item_resolution::ResolutionRoot],
+) -> Result<Option<crate::contracts::ItemSpace>, EngineError> {
+    let containing = || roots.iter().filter(|root| path.starts_with(&root.ai_root));
+    let Some(depth) = containing()
+        .map(|root| root.ai_root.components().count())
+        .max()
+    else {
+        return Ok(None);
+    };
+    let mut deepest = containing().filter(|root| root.ai_root.components().count() == depth);
+    let Some(first) = deepest.next() else {
+        return Ok(None);
+    };
+    if let Some(other) = deepest.find(|root| root.space != first.space) {
+        let mut spaces = [first.space.as_str(), other.space.as_str()];
+        spaces.sort_unstable();
+        return Err(EngineError::ConfigRootAmbiguous {
+            path: path.display().to_string(),
+            spaces: spaces.join(", "),
+        });
+    }
+    Ok(Some(first.space))
 }
 
 fn load_and_verify_config_file_with_policy(
@@ -408,7 +446,7 @@ fn load_and_verify_config_file_with_policy(
             // Hash compare happens inside the verify call; a mismatch
             // surfaces as the hard ContentHashMismatch arm below while
             // other trust failures only warn (allow_unsigned policy).
-            let signer_context = config_signer_context(path, ctx);
+            let signer_context = config_signer_context(path, ctx)?;
             match verify_item_signature_with_hash(
                 &recomputed,
                 &header,
@@ -672,5 +710,76 @@ mod strict_project_bundle_tests {
                 "{path}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod containing_root_tests {
+    use super::containing_root_space;
+    use crate::contracts::{ItemSourceRoot, ItemSpace};
+    use crate::error::EngineError;
+    use crate::item_resolution::ResolutionRoot;
+    use std::path::{Path, PathBuf};
+
+    fn root(space: ItemSpace, ai_root: &str) -> ResolutionRoot {
+        ResolutionRoot {
+            space,
+            identity: ItemSourceRoot::Node,
+            label: ai_root.to_string(),
+            ai_root: PathBuf::from(ai_root),
+            content_root: None,
+        }
+    }
+
+    #[test]
+    fn the_deepest_containing_root_decides_in_either_order() {
+        let mut roots = vec![
+            root(ItemSpace::Node, "/node/.ryeos"),
+            root(ItemSpace::Bundle, "/node/.ryeos/bundles/a/.ryeos"),
+        ];
+        for _ in 0..2 {
+            let space = |path: &str| containing_root_space(Path::new(path), &roots).unwrap();
+            assert_eq!(
+                space("/node/.ryeos/bundles/a/.ryeos/config/x.yaml"),
+                Some(ItemSpace::Bundle)
+            );
+            assert_eq!(space("/node/.ryeos/config/x.yaml"), Some(ItemSpace::Node));
+            // A directory under `bundles/` that is no registered bundle is
+            // only the node's.
+            assert_eq!(
+                space("/node/.ryeos/bundles/b/.ryeos/config/x.yaml"),
+                Some(ItemSpace::Node)
+            );
+            assert_eq!(space("/elsewhere/config/x.yaml"), None);
+            roots.reverse();
+        }
+    }
+
+    #[test]
+    fn roots_of_different_spaces_at_one_directory_are_refused() {
+        let mut roots = vec![
+            root(ItemSpace::Bundle, "/one/.ryeos"),
+            root(ItemSpace::Node, "/one/.ryeos"),
+        ];
+        let path = Path::new("/one/.ryeos/config/x.yaml");
+        for _ in 0..2 {
+            let refused = containing_root_space(path, &roots).unwrap_err();
+            assert!(
+                matches!(
+                    &refused,
+                    EngineError::ConfigRootAmbiguous { spaces, .. } if spaces == "bundle, node"
+                ),
+                "{refused}"
+            );
+            roots.reverse();
+        }
+        let twice = vec![
+            root(ItemSpace::Bundle, "/one/.ryeos"),
+            root(ItemSpace::Bundle, "/one/.ryeos"),
+        ];
+        assert_eq!(
+            containing_root_space(path, &twice).unwrap(),
+            Some(ItemSpace::Bundle)
+        );
     }
 }

@@ -1,18 +1,46 @@
 name: sccache or plain rustc
 description: >-
-  Sets up sccache backed by the Actions cache and proves its server answers.
-  When sccache cannot be installed or its server does not start (the
-  "Timed out waiting for server startup" outage), the job clears
-  RUSTC_WRAPPER for every later step and builds with plain rustc: the same
-  builds and tests run, only uncached and slower. When the server starts,
+  Sets up sccache backed by the R2 bucket and proves its server answers, when
+  the signed scope data lets this run write (next, with the write keys of the
+  next-only environment) or read (a work branch, with the read-only keys) and
+  the caller passes that key pair. When the keys for that mode are missing,
+  when sccache cannot be installed, or when its server does not start, the job
+  clears RUSTC_WRAPPER for every later step and builds with plain rustc: the
+  same builds and tests run, only uncached and slower. When the server starts,
   compiles run through rustc-wrapper.sh, which moves the rest of the job to
   plain rustc if the server is lost later and cannot restart. Either fallback
   is announced as a warning and in the step summary; neither fails the job.
+  A composite action cannot read secrets, so each call site passes them here;
+  they reach only the sccache server process, never the job environment.
 inputs:
   off:
     description: "'true' skips sccache and builds with plain rustc (operator switch for a known outage)."
     required: false
     default: "false"
+  r2-endpoint:
+    description: "vars.SCCACHE_R2_ENDPOINT"
+    required: false
+    default: ""
+  r2-bucket:
+    description: "vars.SCCACHE_R2_BUCKET"
+    required: false
+    default: ""
+  r2-read-access-key-id:
+    description: "secrets.SCCACHE_R2_READ_ACCESS_KEY_ID (object read only)"
+    required: false
+    default: ""
+  r2-read-secret-access-key:
+    description: "secrets.SCCACHE_R2_READ_SECRET_ACCESS_KEY"
+    required: false
+    default: ""
+  r2-write-access-key-id:
+    description: "secrets.SCCACHE_R2_WRITE_ACCESS_KEY_ID (only in the next-only environment)"
+    required: false
+    default: ""
+  r2-write-secret-access-key:
+    description: "secrets.SCCACHE_R2_WRITE_SECRET_ACCESS_KEY"
+    required: false
+    default: ""
 runs:
   using: composite
   steps:
@@ -20,7 +48,7 @@ runs:
     # `sccache --show-stats`, which fails the job when the server is down.
     # The probe step below prints the stats of a healthy server instead.
     - name: Install sccache
-      if: ${{ inputs.off != 'true' }}
+      if: ${{ inputs.off != 'true' && inputs.r2-bucket != '' }}
       continue-on-error: true
       uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
       with:
@@ -30,4 +58,10 @@ runs:
       shell: bash
       env:
         SCCACHE_OFF: ${{ inputs.off }}
+        SCCACHE_R2_ENDPOINT: ${{ inputs.r2-endpoint }}
+        SCCACHE_R2_BUCKET: ${{ inputs.r2-bucket }}
+        SCCACHE_R2_READ_ACCESS_KEY_ID: ${{ inputs.r2-read-access-key-id }}
+        SCCACHE_R2_READ_SECRET_ACCESS_KEY: ${{ inputs.r2-read-secret-access-key }}
+        SCCACHE_R2_WRITE_ACCESS_KEY_ID: ${{ inputs.r2-write-access-key-id }}
+        SCCACHE_R2_WRITE_SECRET_ACCESS_KEY: ${{ inputs.r2-write-secret-access-key }}
       run: '"$GITHUB_ACTION_PATH/start-or-fall-back.sh"'

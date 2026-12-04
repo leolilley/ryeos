@@ -981,6 +981,17 @@ fn default_meta_output_derived() -> String {
     "rendered_contexts_meta".to_string()
 }
 
+/// Whether a thread kind's threads appear in listings.
+#[derive(Debug, Clone, Copy, Default, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ThreadListing {
+    /// Listed like any thread, then judged row by row.
+    #[default]
+    Listed,
+    /// Left out of listings; read by exact id.
+    ExactIdOnly,
+}
+
 /// Thread-profile declaration inside a kind schema's `execution` block.
 ///
 /// Defines the thread kind name used in thread records AND the lifecycle
@@ -1015,6 +1026,12 @@ pub struct ThreadProfileDecl {
     /// `false`; only a kind that declares it is fenced.
     #[serde(default)]
     pub retirement_fence: bool,
+    /// Whether threads of this kind appear in listings. Defaults to
+    /// `listed`; a kind that declares `exact_id_only` is left out of every
+    /// listing and stays readable by its exact id. Listing data only: no
+    /// read is refused because of it.
+    #[serde(default)]
+    pub listing: ThreadListing,
 }
 
 fn default_true() -> bool {
@@ -2253,6 +2270,12 @@ pub struct KindSchema {
     /// more privileged answer, so it is never admitted where only invoked
     /// items are.
     pub activation: Activation,
+    /// The kind contract's version, in its one written form (`1.7.0`). A
+    /// bundle's kind requirement `kind@<requirement>` is met only by a version
+    /// it admits; a kind schema without one meets only bare-name requirements.
+    /// A version that is not a comparable version in three parts refuses the
+    /// schema at load.
+    pub version: Option<String>,
 }
 
 /// The signed, kind-owned answer to how an item of the kind comes to act.
@@ -3091,6 +3114,23 @@ fn parse_kind_schema_content(display: &str, content: &str) -> Result<KindSchema,
         }
         _ => StandingEndorsement::default(),
     };
+    let version = match data.get("version") {
+        None => None,
+        Some(value) => {
+            let version = value
+                .as_str()
+                .filter(|version| {
+                    crate::bundle_requirement::ComparableVersion::parse(version).is_some()
+                        && crate::bundle_requirement::is_canonical_version(version)
+                })
+                .ok_or_else(|| EngineError::SchemaLoaderError {
+                    reason: format!(
+                        "{display}: `version` must be a comparable version in three parts, such as \"1.7.0\"; a bundle's kind requirement is checked against it"
+                    ),
+                })?;
+            Some(version.to_owned())
+        }
+    };
     let activation = match data.get("activation") {
         Some(value) if !value.is_null() => serde_yaml::from_value::<Activation>(value.clone())
             .map_err(|error| EngineError::SchemaLoaderError {
@@ -3145,6 +3185,7 @@ fn parse_kind_schema_content(display: &str, content: &str) -> Result<KindSchema,
         runtime_authoring,
         standing_endorsement,
         activation,
+        version,
     })
 }
 
@@ -5674,6 +5715,35 @@ formats:
     }
 
     #[test]
+    fn a_kind_schema_keeps_its_version_and_refuses_one_that_is_not_comparable() {
+        const NOTE: &str = "location:\n  directory: notes\nformats:\n  - extensions: [\".yaml\"]\n    parser: parser:ryeos/core/yaml/yaml\n    signature:\n      prefix: \"#\"\n";
+        let sk = test_signing_key();
+        let ts = test_trust_store(&sk);
+
+        let tmp = tempdir();
+        sign_and_write_schema(&tmp, "note", &format!("{NOTE}version: \"1.7.0\"\n"), &sk);
+        sign_and_write_schema(&tmp, "plain", &NOTE.replace("notes", "plains"), &sk);
+        let registry = KindRegistry::load_base(&[tmp], &ts).unwrap();
+        assert_eq!(
+            registry.get("note").unwrap().version.as_deref(),
+            Some("1.7.0")
+        );
+        assert_eq!(registry.get("plain").unwrap().version, None);
+
+        for bad in ["\"1.7\"", "\"latest\"", "\"1.7.0-beta\"", "7", "\"01.7.0\""] {
+            let tmp = tempdir();
+            sign_and_write_schema(&tmp, "note", &format!("{NOTE}version: {bad}\n"), &sk);
+            let error = KindRegistry::load_base(&[tmp], &ts).unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .contains("`version` must be a comparable version"),
+                "{bad}: {error}"
+            );
+        }
+    }
+
+    #[test]
     fn standing_endorsement_with_an_unknown_value_is_refused() {
         let tmp = tempdir();
         let sk = test_signing_key();
@@ -6152,6 +6222,74 @@ composed_value_contract:
     fn parse_exec(yaml: &str) -> Result<Option<ExecutionSchema>, EngineError> {
         let v: serde_yaml::Value = serde_yaml::from_str(yaml).unwrap();
         parse_execution_schema(&v, "test.yaml")
+    }
+
+    fn shipped_execution(kind_schema: &str) -> ExecutionSchema {
+        parse_exec(kind_schema).unwrap().unwrap()
+    }
+
+    fn shipped_item(source: &str) -> serde_json::Value {
+        serde_yaml::from_str(source).unwrap()
+    }
+
+    const RUNTIME_KIND: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../bundles/core/.ryeos/node/engine/kinds/runtime/runtime.kind-schema.yaml"
+    ));
+    const WORKER_KIND: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../bundles/core/.ryeos/node/engine/kinds/worker/worker.kind-schema.yaml"
+    ));
+    const DIRECTIVE_RUNTIME: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../bundles/directive/.ryeos/runtimes/directive-runtime.yaml"
+    ));
+    const GRAPH_RUNTIME: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../bundles/graph/.ryeos/runtimes/graph-runtime.yaml"
+    ));
+
+    /// A runtime names no protocol itself: its kind fixes `core/runtime`, so
+    /// that is its own protocol and the shipped runtimes' declarations for it
+    /// are admitted. An entry for any session protocol is a foreign claim.
+    #[test]
+    fn a_runtime_declares_depths_for_the_protocol_its_kind_fixes_and_no_other() {
+        let execution = shipped_execution(RUNTIME_KIND);
+        for source in [DIRECTIVE_RUNTIME, GRAPH_RUNTIME] {
+            let declared =
+                crate::protocols::item_recording_depths(&execution, &shipped_item(source)).unwrap();
+            assert_eq!(declared.len(), 1);
+            assert_eq!(declared[0].protocol, "protocol:ryeos/core/runtime");
+            assert_eq!(declared[0].depth.name(), "structured");
+        }
+        let mut foreign = shipped_item(DIRECTIVE_RUNTIME);
+        foreign["recording_depths"] = serde_json::json!([
+            {"protocol": "protocol:ryeos/core/structured_session", "depth": "structured"}
+        ]);
+        let error = crate::protocols::item_recording_depths(&execution, &foreign).unwrap_err();
+        assert_eq!(error.code(), Some("recording_depth_foreign_protocol"));
+    }
+
+    /// A worker names its session protocol; an entry for the runtime protocol
+    /// it is launched through is a foreign claim.
+    #[test]
+    fn a_worker_declares_depths_only_for_the_protocols_it_names() {
+        let execution = shipped_execution(WORKER_KIND);
+        let session = "protocol:ryeos/core/structured_session";
+        let worker = |entries: serde_json::Value| serde_json::json!({"execution_protocol": session, "recording_depths": entries});
+        crate::protocols::item_recording_depths(
+            &execution,
+            &worker(serde_json::json!([{"protocol": session, "depth": "structured"}])),
+        )
+        .unwrap();
+        let error = crate::protocols::item_recording_depths(
+            &execution,
+            &worker(serde_json::json!([
+                {"protocol": "protocol:ryeos/core/runtime", "depth": "structured"}
+            ])),
+        )
+        .unwrap_err();
+        assert_eq!(error.code(), Some("recording_depth_foreign_protocol"));
     }
 
     #[test]
@@ -6814,6 +6952,7 @@ execution:
                 },
                 "lifecycle": {"mode": "managed"},
                 "callback_channel": "none",
+                "recording_depth": "opaque",
                 "holding": {
                     "requires_guarantees": ["isolation:enforced"],
                     "filesystem_authority": "captured_execution",

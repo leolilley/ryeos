@@ -26,8 +26,11 @@ const UPGRADE: &str = "upgrade.json";
 const LAUNCH_FAILURE: &str = "launch-failure.json";
 const MAX_HOST_DOCUMENT_BYTES: u64 = 64 * 1024;
 const MAX_HOST_LAUNCH_ERROR_BYTES: usize = 8 * 1024;
-const HOST_SERVICE_BINDING_SCHEMA_VERSION: u32 = 3;
+const HOST_SERVICE_BINDING_SCHEMA_VERSION: u32 = 5;
 const HOST_LAUNCH_FAILURE_SCHEMA_VERSION: u32 = 1;
+/// Suffix of the association that supervises a node's constrained bundle
+/// publisher, appended to the node's own association name.
+const PUBLISHER_SERVICE_SUFFIX: &str = "-publisher";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -35,6 +38,115 @@ pub struct HostServiceBinding {
     pub schema_version: u32,
     pub runtime: crate::host_runtime::HostRuntimeBinding,
     pub daemon_executable: PathBuf,
+    /// Memory kept for the daemon inside the node envelope: no job is given
+    /// more than the envelope less this.
+    pub controller_reserve_bytes: u64,
+    /// The daemon's oom_score_adj, applied while its start is still
+    /// privileged; the floor every job inherits.
+    pub controller_oom_score_adj: i16,
+    /// The node's constrained bundle publisher, declared by the local
+    /// operator to host setup. Present exactly when a publisher association
+    /// is supervised beside the node's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bundle_publisher: Option<BundlePublisherDeclaration>,
+    /// The publisher's own process-scope delegation. A controller leaf holds
+    /// one controller, so the publisher never shares the node's delegation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bundle_publisher_process_scopes: Option<lillux::ProcessScopeConfiguration>,
+}
+
+/// The constrained bundle publisher a node's operator declares to host setup.
+/// It is launch data kept in the administrator-owned host association, never
+/// in the app root. The publisher's CAS root is not declared: it is always the
+/// node's own object store. Its executable is not declared either: it is
+/// always `ryeos-bundle-publisher` beside the node's own administrator-owned
+/// daemon image, so root can never be asked to supervise another program.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BundlePublisherDeclaration {
+    /// The publisher's signing key: node-owned, mode 0600.
+    pub key_file: PathBuf,
+    /// The bearer the daemon shares with the publisher: node-owned, mode 0600.
+    pub bearer_file: PathBuf,
+    /// The prepared standalone publisher policy.
+    pub policy_file: PathBuf,
+    /// Installed bundle-release bundle root.
+    pub bundle_release_root: PathBuf,
+    /// Loopback address the publisher listens on and the daemon reaches.
+    pub bind: SocketAddr,
+}
+
+impl BundlePublisherDeclaration {
+    /// Every declared path with what it names.
+    pub fn paths(&self) -> [(&'static str, &Path); 4] {
+        [
+            ("publisher key file", self.key_file.as_path()),
+            ("publisher bearer file", self.bearer_file.as_path()),
+            ("publisher policy file", self.policy_file.as_path()),
+            (
+                "publisher bundle-release root",
+                self.bundle_release_root.as_path(),
+            ),
+        ]
+    }
+
+    /// Shape checks only: every path is absolute, normalized, UTF-8 and free
+    /// of control characters and quotes, and the bind is loopback. Ownership
+    /// and content are checked where each file is opened.
+    pub fn validate(&self) -> Result<()> {
+        for (what, path) in self.paths() {
+            require_normalized_absolute(path, what)?;
+            let Some(text) = path.to_str() else {
+                bail!("{what} {} is not UTF-8", path.display());
+            };
+            if text
+                .chars()
+                .any(|character| character.is_control() || matches!(character, '"' | '\'' | '\\'))
+            {
+                bail!("{what} {text:?} contains a control character or a quote");
+            }
+        }
+        if !self.bind.ip().is_loopback() {
+            bail!(
+                "bundle publisher bind {} is not a loopback address",
+                self.bind
+            );
+        }
+        Ok(())
+    }
+}
+
+/// The one program a node's publisher association may run: this file name,
+/// in the node's own administrator-owned daemon image directory.
+pub const BUNDLE_PUBLISHER_EXECUTABLE_NAME: &str = "ryeos-bundle-publisher";
+
+/// The publisher executable beside `executable`, opened without following
+/// links through a fully administrator-owned directory hierarchy. The
+/// returned descriptor is what runs; its path is never resolved again.
+pub fn open_sibling_bundle_publisher(executable: &Path) -> Result<lillux::PinnedRegularFile> {
+    let directory = executable
+        .parent()
+        .context("executable image has no parent directory")?;
+    ryeos_app::bundle_publication::standalone_publisher::open_administrator_owned_executable(
+        &directory.join(BUNDLE_PUBLISHER_EXECUTABLE_NAME),
+    )
+}
+
+/// The publisher executable beside the binary running this process: each
+/// binary that checks or launches the publisher looks beside itself.
+pub fn open_own_sibling_bundle_publisher() -> Result<lillux::PinnedRegularFile> {
+    let own = lillux::current_executable_path().map_err(anyhow::Error::msg)?;
+    open_sibling_bundle_publisher(&own)
+}
+
+/// Which RyeOS service one native association supervises.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostServiceKind {
+    /// The node daemon: `host-service --app-root <root>`.
+    Node,
+    /// The node's constrained bundle publisher:
+    /// `publisher-service --app-root <root>`.
+    Publisher,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -147,30 +259,50 @@ pub struct InstalledService {
     app_root: PinnedDirectory,
     binding_digest: String,
     supervisor: Box<dyn lillux::HostServiceController>,
+    publisher: Option<PublisherAssociation>,
+}
+
+/// The supervised publisher association beside a node's own. Its lifecycle
+/// follows the node's desired state; it keeps no desired state of its own.
+struct PublisherAssociation {
+    directory: PinnedDirectory,
+    supervisor: Box<dyn lillux::HostServiceController>,
+}
+
+/// An exact absolute, normalized, non-root path: no `.`, `..`, empty or
+/// trailing components.
+fn require_normalized_absolute(path: &Path, what: &str) -> Result<()> {
+    if !path.is_absolute() {
+        bail!("{what} must be an exact absolute path");
+    }
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::RootDir | Component::Prefix(_) | Component::Normal(_) => {
+                normalized.push(component.as_os_str())
+            }
+            _ => bail!("{what} is not canonical"),
+        }
+    }
+    if normalized.as_os_str() != path.as_os_str() || path.parent().is_none() {
+        bail!("{what} must be a normalized non-root path");
+    }
+    Ok(())
 }
 
 /// A deterministic local service filename, not a generated node identity.
 /// The complete administrator-owned record must still prove the association.
 fn service_name(app_root: &Path) -> Result<String> {
-    if !app_root.is_absolute() {
-        bail!("host service requires an exact absolute app root");
-    }
-    let mut normalized = PathBuf::new();
-    for component in app_root.components() {
-        match component {
-            Component::RootDir | Component::Prefix(_) | Component::Normal(_) => {
-                normalized.push(component.as_os_str())
-            }
-            _ => bail!("host service app root is not canonical"),
-        }
-    }
-    if normalized.as_os_str() != app_root.as_os_str() || app_root.parent().is_none() {
-        bail!("host service app root must be a normalized non-root path");
-    }
+    require_normalized_absolute(app_root, "host service app root")?;
     Ok(format!(
         "ryeos-{}",
         lillux::sha256_hex(lillux::canonical_json(&serde_json::to_value(app_root)?)?.as_bytes())
     ))
+}
+
+/// The publisher association's name, derived from the node's.
+fn publisher_service_name(node_service_name: &str) -> String {
+    format!("{node_service_name}{PUBLISHER_SERVICE_SUFFIX}")
 }
 
 /// Replace ordinary endpoint configuration while the exact node is stopped.
@@ -226,13 +358,50 @@ pub(crate) fn configure_host_endpoints_while_locked(
 /// host-maintenance inputs plus the public node identity; it intentionally
 /// never loads account-owned node config or policy while privileged. The
 /// selected service remains DOWN after publication.
+///
+/// A declared bundle publisher is re-checked here for its administrator-side
+/// facts only (shape, loopback bind, an administrator-owned executable
+/// hierarchy); its key, bearer and policy are checked unprivileged by the
+/// caller and by the daemon at each start. The node's association and the
+/// publisher's are provisioned both or neither.
+/// Refuse a host association written by an older daemon before its record is
+/// parsed, so the operator is told the cure rather than a field error. A
+/// binding of another schema is never read or converted.
+fn require_current_binding_schema(raw: &[u8], app_root: &Path) -> Result<()> {
+    let version = serde_json::from_slice::<serde_json::Value>(raw)?
+        .get("schema_version")
+        .and_then(serde_json::Value::as_u64);
+    if version != Some(u64::from(HOST_SERVICE_BINDING_SCHEMA_VERSION)) {
+        let app = app_root.display();
+        bail!(
+            "host_service_binding_stale: this node's host association has schema {} and this \
+             daemon reads {HOST_SERVICE_BINDING_SCHEMA_VERSION}. Set it up again, in order: \
+             (1) `ryeos stop --app-root {app}`; \
+             (2) `ryeos node host retire --confirm --app-root {app}`; \
+             (3) `ryeos node host setup --confirm --app-root {app} --node-memory-bytes <n> \
+             --node-processes <n> --controller-reserve-bytes <n> --controller-oom-score-adj <n>`",
+            version.map_or_else(|| "none".to_owned(), |v| v.to_string())
+        );
+    }
+    Ok(())
+}
+
 pub fn provision_host_service(
     app_root: &Path,
     account: lillux::ControllerAccount,
-    node_resources: lillux::ProcessScopeResourceLimits,
+    node_resources: lillux::NodeHostResources,
+    bundle_publisher: Option<BundlePublisherDeclaration>,
 ) -> Result<DesiredState> {
     lillux::require_administrator()?;
-    node_resources.validate().map_err(anyhow::Error::msg)?;
+    node_resources
+        .validate()
+        .map_err(|refusal| anyhow::anyhow!("{}: {refusal}", refusal.code()))?;
+    if let Some(declaration) = &bundle_publisher {
+        declaration.validate()?;
+        // The only program root will supervise for a publisher is the one
+        // beside this administrator daemon image.
+        open_own_sibling_bundle_publisher()?;
+    }
     // The administrator boundary receives only the explicit app root. Retain
     // the same two locks as ordinary lifecycle/config mutation so a concurrent
     // start cannot select direct mode immediately before this association is
@@ -266,7 +435,9 @@ pub fn provision_host_service(
     )?;
     let node_fingerprint = identity.verified_fingerprint()?;
 
-    let daemon_executable = std::env::current_exe().context("locate host setup daemon image")?;
+    let daemon_executable = lillux::current_executable_path()
+        .map_err(anyhow::Error::msg)
+        .context("locate host setup daemon image")?;
     let daemon_parent = PinnedDirectory::open_owned_hierarchy(
         daemon_executable
             .parent()
@@ -288,23 +459,70 @@ pub fn provision_host_service(
     let process_scopes =
         lillux::ProcessScopeConfiguration::provision_host_delegation(&association_name)
             .map_err(anyhow::Error::msg)?;
+    let publisher_name = publisher_service_name(&association_name);
+    let bundle_publisher_process_scopes = match &bundle_publisher {
+        Some(_) => Some(
+            lillux::ProcessScopeConfiguration::provision_host_delegation(&publisher_name)
+                .map_err(anyhow::Error::msg)?,
+        ),
+        None => None,
+    };
     let binding = HostServiceBinding {
         schema_version: HOST_SERVICE_BINDING_SCHEMA_VERSION,
         runtime: crate::host_runtime::HostRuntimeBinding::capture(
             &app_root,
             node_fingerprint,
             account,
-            node_resources,
+            node_resources.envelope(),
             process_scopes,
         )?,
         daemon_executable: daemon.path().to_path_buf(),
+        controller_reserve_bytes: node_resources.controller_reserve_bytes,
+        controller_oom_score_adj: node_resources.controller_oom_score_adj,
+        bundle_publisher,
+        bundle_publisher_process_scopes,
     };
+    let node_existed = lillux::discover_host_service(&association_name)?.is_some();
     let launch = expected_native_launch(&binding);
     lillux::provision_host_service(&association_name, &launch)?;
     let installation = lillux::discover_host_service(&association_name)?
         .context("published host service disappeared")?;
     publish_service_state(&installation.state_directory, &binding)?;
+    // The publisher association matches the binding just published: present
+    // with exactly its derived launch, or absent.
+    let publisher = match &binding.bundle_publisher {
+        Some(_) => {
+            lillux::provision_host_service(&publisher_name, &expected_publisher_launch(&binding))
+        }
+        None => retire_recorded_association(&publisher_name),
+    };
+    if let Err(error) = publisher {
+        // Both or neither: a node association this setup created is removed
+        // again. One that existed before keeps its unchanged binding.
+        if !node_existed
+            && let Err(cleanup) = lillux::retire_host_service(&association_name, &launch)
+        {
+            return Err(error.context(format!(
+                "bundle publisher host service setup failed, and the node host service \
+                 {association_name} it created could not be removed: {cleanup:#}"
+            )));
+        }
+        return Err(error.context("bundle publisher host service setup failed"));
+    }
     InstalledService::from_installation(installation, app_root.path())?.desired_state()
+}
+
+/// Retire the association `name` exactly as its recorded launch reads, when
+/// one exists. Used to remove a publisher association that the node's
+/// binding no longer declares.
+fn retire_recorded_association(name: &str) -> Result<()> {
+    let Some(services) = host_services()? else {
+        return Ok(());
+    };
+    if let Some(service) = services.into_iter().find(|service| service.name == name) {
+        lillux::retire_host_service(name, service.retirable_launch()?)?;
+    }
+    Ok(())
 }
 
 /// Publish RyeOS's generic lifecycle state into the opaque state directory
@@ -409,6 +627,76 @@ fn expected_native_launch(binding: &HostServiceBinding) -> lillux::HostServiceLa
     }
 }
 
+/// The publisher association's launch: the same administrator-owned daemon
+/// image, entered as the privileged publisher entry for this exact node. The
+/// declaration itself is read from the binding at each launch, never from
+/// launch arguments.
+fn expected_publisher_launch(binding: &HostServiceBinding) -> lillux::HostServiceLaunch {
+    lillux::HostServiceLaunch {
+        schema_version: 1,
+        executable: binding.daemon_executable.clone(),
+        arguments: vec![
+            "publisher-service".to_owned(),
+            "--app-root".to_owned(),
+            binding.runtime.app_root.to_string_lossy().into_owned(),
+        ],
+        environment: Default::default(),
+        account: binding.runtime.account.clone(),
+    }
+}
+
+fn utf8_argument(path: &Path, what: &str) -> Result<String> {
+    path.to_str()
+        .map(str::to_owned)
+        .with_context(|| format!("{what} cannot be represented in launch arguments"))
+}
+
+/// Arguments the node daemon receives from its host-service entry. A declared
+/// publisher adds exactly its loopback bind and the bearer file path.
+fn node_daemon_arguments(binding: &HostServiceBinding) -> Result<Vec<String>> {
+    let mut arguments = vec![
+        "--app-root".to_owned(),
+        utf8_argument(&binding.runtime.app_root, "host app root")?,
+    ];
+    if let Some(publisher) = &binding.bundle_publisher {
+        arguments.extend([
+            "--bundle-publisher-bind".to_owned(),
+            publisher.bind.to_string(),
+            "--bundle-publisher-bearer-file".to_owned(),
+            utf8_argument(&publisher.bearer_file, "publisher bearer file")?,
+        ]);
+    }
+    Ok(arguments)
+}
+
+/// Arguments the publisher executable receives. Its CAS root is always the
+/// node's own object store, never a declared path.
+fn publisher_arguments(
+    binding: &HostServiceBinding,
+    declaration: &BundlePublisherDeclaration,
+) -> Result<Vec<String>> {
+    let cas_root = ryeos_engine::roots::RuntimeRoot::new(binding.runtime.app_root.clone())
+        .state()
+        .join("objects");
+    Ok(vec![
+        "--bind".to_owned(),
+        declaration.bind.to_string(),
+        "--publisher-key".to_owned(),
+        utf8_argument(&declaration.key_file, "publisher key file")?,
+        "--bearer-file".to_owned(),
+        utf8_argument(&declaration.bearer_file, "publisher bearer file")?,
+        "--cas-root".to_owned(),
+        utf8_argument(&cas_root, "publisher CAS root")?,
+        "--policy".to_owned(),
+        utf8_argument(&declaration.policy_file, "publisher policy file")?,
+        "--bundle-release-root".to_owned(),
+        utf8_argument(
+            &declaration.bundle_release_root,
+            "publisher bundle-release root",
+        )?,
+    ])
+}
+
 fn read_document<T: for<'de> Deserialize<'de>>(
     directory: &PinnedDirectory,
     name: &str,
@@ -444,12 +732,7 @@ pub fn exec_host_service(app_root: &Path) -> Result<std::convert::Infallible> {
         {
             bail!("service launch image differs from the restoring installation generation");
         }
-        let root = service
-            .binding
-            .runtime
-            .app_root
-            .to_str()
-            .context("host app root cannot be represented in daemon arguments")?;
+        let arguments = node_daemon_arguments(&service.binding)?;
         service
             .binding
             .runtime
@@ -458,7 +741,7 @@ pub fn exec_host_service(app_root: &Path) -> Result<std::convert::Infallible> {
                 &service.binding.runtime.account,
                 service.binding.runtime.node_resources,
                 &executable,
-                &["--app-root".to_owned(), root.to_owned()],
+                &arguments,
                 &service.app_root,
                 &[],
             )
@@ -475,6 +758,144 @@ pub fn exec_host_service(app_root: &Path) -> Result<std::convert::Infallible> {
     }
 }
 
+/// Native publisher entry, the privileged twin of `exec_host_service`.
+/// Resolve the node's administrator-owned association, require its declared
+/// publisher and the node's own desired state, open the publisher executable
+/// through its administrator-owned hierarchy and execute that pinned file
+/// under the node's account in the publisher's own delegation. Never load
+/// node config or policy here; the publisher checks its key, bearer and
+/// policy itself after the credential drop.
+pub fn exec_publisher_service(app_root: &Path) -> Result<std::convert::Infallible> {
+    let name = service_name(app_root)?;
+    let installation = lillux::discover_host_service(&name)?
+        .context("host service association is absent; refusing publisher startup")?;
+    let service = InstalledService::from_installation(installation, app_root)?;
+    let publisher = service
+        .publisher
+        .as_ref()
+        .context("host association supervises no bundle publisher")?;
+    let started_at = lillux::time::iso8601_now();
+    let _gate = service.gate()?;
+    service.check_binding()?;
+    clear_launch_failure_in(&publisher.directory)?;
+    let result = (|| {
+        service.check_binding()?;
+        let declaration = service
+            .binding
+            .bundle_publisher
+            .as_ref()
+            .context("host association declares no bundle publisher")?;
+        let process_scopes = service
+            .binding
+            .bundle_publisher_process_scopes
+            .as_ref()
+            .context("host association has no bundle publisher process scope")?;
+        declaration.validate()?;
+        require_launch_allowed(service.desired_state()?, service.upgrade_intent()?.as_ref())?;
+        // This entry runs as the association's recorded daemon image; the
+        // publisher it executes is the one beside that image, nothing named.
+        let own = lillux::current_executable_path().map_err(anyhow::Error::msg)?;
+        if own != service.binding.daemon_executable {
+            bail!(
+                "publisher entry runs as {}, not the associated daemon image {}",
+                own.display(),
+                service.binding.daemon_executable.display()
+            );
+        }
+        let executable = open_sibling_bundle_publisher(&own)?;
+        let arguments = publisher_arguments(&service.binding, declaration)?;
+        process_scopes
+            .exec_controller(
+                &service.binding.runtime.account,
+                service.binding.runtime.node_resources,
+                &executable,
+                &arguments,
+                &service.app_root,
+                &[],
+            )
+            .map_err(anyhow::Error::msg)
+    })();
+    match result {
+        Ok(never) => match never {},
+        Err(error) => {
+            service.check_binding()?;
+            record_launch_failure_in(
+                &publisher.directory,
+                &service.binding_digest,
+                &started_at,
+                &format!("{error:#}"),
+            )
+            .context("record failed publisher-service launch")?;
+            Err(error)
+        }
+    }
+}
+
+fn clear_launch_failure_in(directory: &PinnedDirectory) -> Result<()> {
+    lillux::require_administrator()?;
+    if let Some(existing) = directory.open_pinned_regular(OsStr::new(LAUNCH_FAILURE), false)? {
+        existing.require_owner(0)?;
+        directory.remove_pinned_regular_if_same(&existing)?;
+    }
+    Ok(())
+}
+
+fn record_launch_failure_in(
+    directory: &PinnedDirectory,
+    binding_digest: &str,
+    started_at: &str,
+    error: &str,
+) -> Result<()> {
+    lillux::require_administrator()?;
+    let mut end = error.len().min(MAX_HOST_LAUNCH_ERROR_BYTES);
+    while !error.is_char_boundary(end) {
+        end -= 1;
+    }
+    let failure = HostLaunchFailure {
+        schema_version: HOST_LAUNCH_FAILURE_SCHEMA_VERSION,
+        binding_digest: binding_digest.to_owned(),
+        pid: std::process::id(),
+        started_at: started_at.to_owned(),
+        failed_at: lillux::time::iso8601_now(),
+        error: error[..end].trim().to_owned(),
+    };
+    let existing = directory.open_pinned_regular(OsStr::new(LAUNCH_FAILURE), false)?;
+    if let Some(file) = &existing {
+        file.require_owner(0)?;
+    }
+    directory.atomic_write_pinned_if_same(
+        OsStr::new(LAUNCH_FAILURE),
+        existing.as_ref(),
+        &serde_json::to_vec(&failure)?,
+        0o644,
+        crate::NODE_TEMP_PURPOSE,
+    )
+}
+
+fn read_launch_failure_in(
+    directory: &PinnedDirectory,
+    binding_digest: &str,
+) -> Result<Option<HostLaunchFailure>> {
+    let Some(file) = directory.open_pinned_regular(OsStr::new(LAUNCH_FAILURE), false)? else {
+        return Ok(None);
+    };
+    file.require_owner(0)?;
+    let failure: HostLaunchFailure = serde_json::from_slice(
+        &file.read_stable_bounded(&file.observation()?, MAX_HOST_DOCUMENT_BYTES)?,
+    )?;
+    if failure.schema_version != HOST_LAUNCH_FAILURE_SCHEMA_VERSION
+        || failure.binding_digest != binding_digest
+        || failure.pid <= 1
+        || failure.started_at.trim().is_empty()
+        || failure.failed_at.trim().is_empty()
+        || failure.error.trim().is_empty()
+        || failure.error.len() > MAX_HOST_LAUNCH_ERROR_BYTES
+    {
+        bail!("host launch failure belongs to another association or contract epoch");
+    }
+    Ok(Some(failure))
+}
+
 /// Native associations RyeOS host setup names `ryeos-<digest>`.
 const HOST_SERVICE_PREFIX: &str = "ryeos-";
 
@@ -483,13 +904,18 @@ const HOST_SERVICE_PREFIX: &str = "ryeos-";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NodeHostService {
     pub name: String,
-    /// The app root the recorded launch serves, when it is a RyeOS node
-    /// host-service launch for exactly this association name.
+    /// Which RyeOS service the recorded launch is, when it is one.
+    pub kind: Option<HostServiceKind>,
+    /// The app root the recorded launch serves, when it is a RyeOS node or
+    /// publisher launch for exactly this association name.
     pub app_root: Option<PathBuf>,
     /// Whether the native service manager is set to supervise it.
     pub activated: bool,
     /// Why this association is not a RyeOS node service, when it is not.
     pub problem: Option<String>,
+    /// What is wrong with the association's log directory, when it is
+    /// absent or not exactly as host setup creates it.
+    pub log_problem: Option<String>,
     launch: Option<lillux::HostServiceLaunch>,
 }
 
@@ -500,24 +926,30 @@ impl NodeHostService {
             name,
             launch,
             activated,
+            log_directory,
         } = association;
+        let log_problem = log_directory.err();
         let classified = launch.map_err(anyhow::Error::msg).and_then(|launch| {
-            let app_root = recorded_app_root(&name, &launch)?;
-            Ok((app_root, launch))
+            let (kind, app_root) = recorded_app_root(&name, &launch)?;
+            Ok((kind, app_root, launch))
         });
         match classified {
-            Ok((app_root, launch)) => Self {
+            Ok((kind, app_root, launch)) => Self {
                 name,
+                kind: Some(kind),
                 app_root: Some(app_root),
                 activated,
                 problem: None,
+                log_problem,
                 launch: Some(launch),
             },
             Err(error) => Self {
                 name,
+                kind: None,
                 app_root: None,
                 activated,
                 problem: Some(format!("{error:#}")),
+                log_problem,
                 launch: None,
             },
         }
@@ -547,22 +979,34 @@ impl NodeHostService {
 }
 
 /// A RyeOS node service records exactly `host-service --app-root <root>`,
-/// and its name is the digest of that root.
-fn recorded_app_root(name: &str, launch: &lillux::HostServiceLaunch) -> Result<PathBuf> {
+/// and its name is the digest of that root. A node's publisher service
+/// records exactly `publisher-service --app-root <root>` under the node's
+/// name with the publisher suffix.
+fn recorded_app_root(
+    name: &str,
+    launch: &lillux::HostServiceLaunch,
+) -> Result<(HostServiceKind, PathBuf)> {
     let [verb, flag, root] = launch.arguments.as_slice() else {
         bail!("recorded launch is not a RyeOS node host-service launch");
     };
-    if verb != "host-service" || flag != "--app-root" {
-        bail!("recorded launch is not a RyeOS node host-service launch");
-    }
+    let kind = match (verb.as_str(), flag.as_str()) {
+        ("host-service", "--app-root") => HostServiceKind::Node,
+        ("publisher-service", "--app-root") => HostServiceKind::Publisher,
+        _ => bail!("recorded launch is not a RyeOS node host-service launch"),
+    };
     let root = PathBuf::from(root);
-    if service_name(&root)? != name {
+    let node_name = service_name(&root)?;
+    let expected = match kind {
+        HostServiceKind::Node => node_name,
+        HostServiceKind::Publisher => publisher_service_name(&node_name),
+    };
+    if expected != name {
         bail!(
             "recorded app root {} does not belong to association {name}",
             root.display()
         );
     }
-    Ok(root)
+    Ok((kind, root))
 }
 
 /// Every native association named like a RyeOS node service. `None` means
@@ -626,29 +1070,47 @@ fn require_stopped_for_retirement(app_root: &Path) -> Result<RetirementExclusion
     })
 }
 
-/// Administrator-only retirement of the host service associated with one app
-/// root. The node must be stopped; nothing is written in the app root.
-/// `Ok(false)` means no service is associated with it.
+/// Administrator-only retirement of the host services associated with one
+/// app root: its publisher service first, then its node service, each
+/// exactly as its recorded launch reads. The node must be stopped; nothing is
+/// written in the app root. `Ok(false)` means no service is associated with
+/// it.
 pub fn retire_host_service(app_root: &Path) -> Result<bool> {
     lillux::require_administrator()?;
     let name = service_name(app_root)?;
+    let publisher_name = publisher_service_name(&name);
     let services = host_services()?
         .context("this host has no readable native service directory; nothing to retire")?;
-    let Some(service) = services.into_iter().find(|service| service.name == name) else {
+    let node = services.iter().find(|service| service.name == name);
+    let publisher = services
+        .iter()
+        .find(|service| service.name == publisher_name);
+    if node.is_none() && publisher.is_none() {
         return Ok(false);
-    };
-    let launch = service.retirable_launch()?;
+    }
+    let node_launch = node.map(NodeHostService::retirable_launch).transpose()?;
+    let publisher_launch = publisher
+        .map(NodeHostService::retirable_launch)
+        .transpose()?;
     let _exclusion = require_stopped_for_retirement(app_root)?;
-    lillux::retire_host_service(&name, launch)
+    if let Some(launch) = publisher_launch {
+        lillux::retire_host_service(&publisher_name, launch)
+            .with_context(|| format!("retire bundle publisher host service {publisher_name}"))?;
+    }
+    if let Some(launch) = node_launch {
+        lillux::retire_host_service(&name, launch)?;
+    }
+    Ok(true)
 }
 
-/// Administrator-only sweep: retire every RyeOS node service whose recorded
-/// app root no longer exists, re-checking each root just before retiring it.
-/// Returns the associations retired.
+/// Administrator-only sweep: retire every RyeOS node or publisher service
+/// whose recorded app root no longer exists, publishers first, re-checking
+/// each root just before retiring it. Returns the associations retired.
 pub fn retire_orphaned_host_services() -> Result<Vec<NodeHostService>> {
     lillux::require_administrator()?;
-    let orphans = orphaned_host_services()?
+    let mut orphans = orphaned_host_services()?
         .context("this host has no readable native service directory; nothing to retire")?;
+    orphans.sort_by_key(|service| service.kind != Some(HostServiceKind::Publisher));
     let mut retired = Vec::new();
     for service in orphans {
         if !service.orphaned() {
@@ -687,68 +1149,47 @@ impl InstalledService {
     fn clear_launch_failure(&self) -> Result<()> {
         lillux::require_administrator()?;
         self.check_binding()?;
-        if let Some(existing) = self
-            .directory
-            .open_pinned_regular(OsStr::new(LAUNCH_FAILURE), false)?
-        {
-            existing.require_owner(0)?;
-            self.directory.remove_pinned_regular_if_same(&existing)?;
-        }
-        Ok(())
+        clear_launch_failure_in(&self.directory)
     }
 
     fn record_launch_failure(&self, started_at: &str, error: &str) -> Result<()> {
         lillux::require_administrator()?;
         self.check_binding()?;
-        let mut end = error.len().min(MAX_HOST_LAUNCH_ERROR_BYTES);
-        while !error.is_char_boundary(end) {
-            end -= 1;
-        }
-        let failure = HostLaunchFailure {
-            schema_version: HOST_LAUNCH_FAILURE_SCHEMA_VERSION,
-            binding_digest: self.binding_digest.clone(),
-            pid: std::process::id(),
-            started_at: started_at.to_owned(),
-            failed_at: lillux::time::iso8601_now(),
-            error: error[..end].trim().to_owned(),
-        };
-        let existing = self
-            .directory
-            .open_pinned_regular(OsStr::new(LAUNCH_FAILURE), false)?;
-        if let Some(file) = &existing {
-            file.require_owner(0)?;
-        }
-        self.directory.atomic_write_pinned_if_same(
-            OsStr::new(LAUNCH_FAILURE),
-            existing.as_ref(),
-            &serde_json::to_vec(&failure)?,
-            0o644,
-            crate::NODE_TEMP_PURPOSE,
-        )
+        record_launch_failure_in(&self.directory, &self.binding_digest, started_at, error)
     }
 
     pub fn launch_failure(&self) -> Result<Option<HostLaunchFailure>> {
-        let Some(file) = self
-            .directory
-            .open_pinned_regular(OsStr::new(LAUNCH_FAILURE), false)?
-        else {
-            return Ok(None);
-        };
-        file.require_owner(0)?;
-        let failure: HostLaunchFailure = serde_json::from_slice(
-            &file.read_stable_bounded(&file.observation()?, MAX_HOST_DOCUMENT_BYTES)?,
-        )?;
-        if failure.schema_version != HOST_LAUNCH_FAILURE_SCHEMA_VERSION
-            || failure.binding_digest != self.binding_digest
-            || failure.pid <= 1
-            || failure.started_at.trim().is_empty()
-            || failure.failed_at.trim().is_empty()
-            || failure.error.trim().is_empty()
-            || failure.error.len() > MAX_HOST_LAUNCH_ERROR_BYTES
-        {
-            bail!("host launch failure belongs to another association or contract epoch");
+        read_launch_failure_in(&self.directory, &self.binding_digest)
+    }
+
+    /// Whether the node declares a supervised bundle publisher.
+    pub fn supervises_publisher(&self) -> bool {
+        self.publisher.is_some()
+    }
+
+    /// The publisher's recorded pre-exec launch failure, when the node
+    /// declares a publisher and its last launch failed before exec.
+    pub fn publisher_launch_failure(&self) -> Result<Option<HostLaunchFailure>> {
+        match &self.publisher {
+            Some(publisher) => read_launch_failure_in(&publisher.directory, &self.binding_digest),
+            None => Ok(None),
         }
-        Ok(Some(failure))
+    }
+
+    /// The publisher association's supervisor answers, when one is declared.
+    pub fn check_publisher_supervisor(&self) -> Result<()> {
+        self.check_binding()?;
+        match &self.publisher {
+            Some(publisher) => publisher.supervisor.check_available(),
+            None => bail!("host association supervises no bundle publisher"),
+        }
+    }
+
+    fn check_publisher_available(&self) -> Result<()> {
+        match &self.publisher {
+            Some(publisher) => publisher.supervisor.check_available(),
+            None => Ok(()),
+        }
     }
 
     pub fn launch_failure_status(
@@ -844,14 +1285,13 @@ impl InstalledService {
         description.require_owner(0)?;
         let observation = description.observation()?;
         let raw = description.read_stable_bounded(&observation, MAX_HOST_DOCUMENT_BYTES)?;
+        require_current_binding_schema(&raw, expected_root)?;
         let binding: HostServiceBinding = serde_json::from_slice(&raw)?;
-        if binding.schema_version != HOST_SERVICE_BINDING_SCHEMA_VERSION {
-            bail!("host service has a wrong epoch or app root");
-        }
         let app_root = binding.runtime.validate(expected_root)?;
         if launch != expected_native_launch(&binding) {
             bail!("native host service launch differs from its application association");
         }
+        let publisher = discover_publisher_association(&binding, expected_root)?;
         let binding_digest = lillux::sha256_hex(
             lillux::canonical_json(&serde_json::to_value(&binding)?)?.as_bytes(),
         );
@@ -861,6 +1301,7 @@ impl InstalledService {
             app_root,
             binding_digest,
             supervisor,
+            publisher,
         })
     }
 
@@ -1212,23 +1653,41 @@ impl InstalledService {
 
     pub fn check_supervisor(&self) -> Result<()> {
         self.check_binding()?;
-        self.supervisor.check_available()
+        self.supervisor.check_available()?;
+        self.check_publisher_available()
     }
 
     pub fn check_start_allowed(&self) -> Result<()> {
         let _gate = self.gate()?;
         self.check_binding()?;
         require_launch_allowed(DesiredState::Up, self.upgrade_intent()?.as_ref())?;
-        self.supervisor.check_available()
+        self.supervisor.check_available()?;
+        self.check_publisher_available()
     }
 
+    /// Want the node up. Its publisher, when declared, is requested up first
+    /// so it is serving before the daemon may reach it; both follow the one
+    /// desired state recorded here.
     pub fn request_up(&self) -> Result<()> {
         let _gate = self.gate()?;
         self.check_binding()?;
         require_launch_allowed(DesiredState::Up, self.upgrade_intent()?.as_ref())?;
         self.supervisor.check_available()?;
+        self.check_publisher_available()?;
         self.set_desired(DesiredState::Up)?;
+        if let Some(publisher) = &self.publisher {
+            publisher.supervisor.request_up()?;
+        }
         self.supervisor.request_up()
+    }
+
+    /// The publisher goes down after the node, so the daemon never runs
+    /// without the publisher it was launched to reach.
+    fn publisher_down(&self) -> Result<()> {
+        match &self.publisher {
+            Some(publisher) => publisher.supervisor.request_down(),
+            None => Ok(()),
+        }
     }
 
     pub fn request_down(&self) -> Result<()> {
@@ -1236,17 +1695,23 @@ impl InstalledService {
         self.check_binding()?;
         self.supervisor.check_available()?;
         self.set_desired(DesiredState::Down)?;
-        self.supervisor.request_down()
+        self.supervisor.request_down()?;
+        self.publisher_down()
     }
 
     /// Want the service down and wait until the supervisor reports its
     /// process gone. Down intent is recorded first, as for `request_down`.
+    /// A declared publisher is then brought down and waited for too.
     pub fn wait_down(&self, timeout: std::time::Duration) -> Result<()> {
         let _gate = self.gate()?;
         self.check_binding()?;
         self.supervisor.check_available()?;
         self.set_desired(DesiredState::Down)?;
-        self.supervisor.wait_down(timeout)
+        self.supervisor.wait_down(timeout)?;
+        match &self.publisher {
+            Some(publisher) => publisher.supervisor.wait_down(timeout),
+            None => Ok(()),
+        }
     }
 
     /// The supervisor ends its exact service process after a graceful stop
@@ -1256,18 +1721,72 @@ impl InstalledService {
         self.check_binding()?;
         self.supervisor.check_available()?;
         self.set_desired(DesiredState::Down)?;
-        self.supervisor.force_down()
+        self.supervisor.force_down()?;
+        self.publisher_down()
     }
 
     /// Self-inhibition by the placed controller as it exits: record the
     /// service as wanted down and keep the supervisor from restarting it,
-    /// without signalling the exiting controller.
+    /// without signalling the exiting controller. A supervisor relaunch
+    /// after an ordinary exit never comes here, so it leaves the publisher
+    /// running.
     pub fn inhibit_restart(&self) -> Result<()> {
         let _gate = self.gate()?;
         self.check_binding()?;
         self.supervisor.check_available()?;
         self.set_desired(DesiredState::Down)?;
-        self.supervisor.inhibit_restart()
+        self.supervisor.inhibit_restart()?;
+        self.publisher_down()
+    }
+}
+
+/// The publisher association beside one node's, checked against the binding:
+/// present with exactly its derived launch when a publisher is declared,
+/// absent otherwise.
+fn discover_publisher_association(
+    binding: &HostServiceBinding,
+    expected_root: &Path,
+) -> Result<Option<PublisherAssociation>> {
+    match (
+        &binding.bundle_publisher,
+        &binding.bundle_publisher_process_scopes,
+    ) {
+        (Some(declaration), Some(process_scopes)) => {
+            declaration.validate()?;
+            process_scopes.validate().map_err(anyhow::Error::msg)?;
+        }
+        (None, None) => {}
+        _ => bail!(
+            "host association declares a bundle publisher without its process scope, or a \
+             process scope without a publisher"
+        ),
+    }
+    let name = publisher_service_name(&service_name(expected_root)?);
+    match (
+        binding.bundle_publisher.is_some(),
+        lillux::discover_host_service(&name)?,
+    ) {
+        (true, Some(installation)) => {
+            if installation.launch != expected_publisher_launch(binding) {
+                bail!(
+                    "bundle publisher host service launch differs from its application association"
+                );
+            }
+            installation.state_directory.require_owner(0)?;
+            Ok(Some(PublisherAssociation {
+                directory: installation.state_directory,
+                supervisor: installation.controller,
+            }))
+        }
+        (false, None) => Ok(None),
+        (true, None) => bail!(
+            "host association declares a bundle publisher, but its host service {name} is \
+             absent; re-run `ryeos node host setup --confirm`"
+        ),
+        (false, Some(_)) => bail!(
+            "bundle publisher host service {name} exists, but the host association declares \
+             no publisher; re-run `ryeos node host setup --confirm`"
+        ),
     }
 }
 
@@ -1460,9 +1979,45 @@ mod tests {
                     "backend": {"implementation": "linux_cgroup_v2", "parent": "/scope"}
                 }
             },
-            "daemon_executable": "/usr/bin/ryeosd"
+            "daemon_executable": "/usr/bin/ryeosd",
+            "controller_reserve_bytes": 67108864,
+            "controller_oom_score_adj": -500
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn a_schema_four_binding_is_refused_typed_with_its_cure() {
+        let mut stale = serde_json::to_value(current_host_binding()).unwrap();
+        stale["schema_version"] = 4.into();
+        let object = stale.as_object_mut().unwrap();
+        object.remove("controller_reserve_bytes");
+        object.remove("controller_oom_score_adj");
+        let raw = serde_json::to_vec(&stale).unwrap();
+        let app = Path::new("/home/op/.local/share/ryeos");
+        let error = require_current_binding_schema(&raw, app)
+            .unwrap_err()
+            .to_string();
+        assert!(error.starts_with("host_service_binding_stale"), "{error}");
+        assert!(error.contains("schema 4"), "{error}");
+        for step in [
+            "`ryeos stop --app-root /home/op/.local/share/ryeos`",
+            "`ryeos node host retire --confirm --app-root /home/op/.local/share/ryeos`",
+            "`ryeos node host setup --confirm --app-root /home/op/.local/share/ryeos \
+             --node-memory-bytes <n> --node-processes <n> --controller-reserve-bytes <n> \
+             --controller-oom-score-adj <n>`",
+        ] {
+            assert!(error.contains(step), "missing {step} in {error}");
+        }
+        let current = serde_json::to_vec(&current_host_binding()).unwrap();
+        assert!(require_current_binding_schema(&current, app).is_ok());
+        let unversioned = br#"{"runtime":{}}"#;
+        assert!(
+            require_current_binding_schema(unversioned, app)
+                .unwrap_err()
+                .to_string()
+                .contains("schema none")
+        );
     }
 
     #[test]
@@ -1530,6 +2085,7 @@ mod tests {
                 root.to_str().unwrap(),
             ])),
             activated: true,
+            log_directory: Ok(()),
         }
     }
 
@@ -1611,6 +2167,240 @@ mod tests {
         );
         drop(state);
         require_stopped_for_retirement(&app_root).unwrap();
+    }
+
+    fn declaration() -> BundlePublisherDeclaration {
+        BundlePublisherDeclaration {
+            key_file: PathBuf::from("/srv/publisher/key.pem"),
+            bearer_file: PathBuf::from("/srv/publisher/bearer"),
+            policy_file: PathBuf::from("/srv/publisher/policy.json"),
+            bundle_release_root: PathBuf::from("/srv/publisher/bundle-release"),
+            bind: "127.0.0.1:7411".parse().unwrap(),
+        }
+    }
+
+    fn binding_with_publisher() -> HostServiceBinding {
+        let mut binding = current_host_binding();
+        binding.bundle_publisher = Some(declaration());
+        binding.bundle_publisher_process_scopes = Some(
+            serde_json::from_value(serde_json::json!({
+                "version": 3,
+                "backend": {"implementation": "linux_cgroup_v2", "parent": "/scope-publisher"}
+            }))
+            .unwrap(),
+        );
+        binding
+    }
+
+    #[test]
+    fn publisher_declaration_requires_normalized_absolute_paths_and_a_loopback_bind() {
+        declaration().validate().unwrap();
+        let ipv6 = BundlePublisherDeclaration {
+            bind: "[::1]:7411".parse().unwrap(),
+            ..declaration()
+        };
+        ipv6.validate().unwrap();
+
+        let relative = BundlePublisherDeclaration {
+            key_file: PathBuf::from("srv/publisher/key.pem"),
+            ..declaration()
+        };
+        assert!(relative.validate().is_err());
+        for path in [
+            "/srv/../publisher/key.pem",
+            "/srv/./publisher/key.pem",
+            "/srv//publisher/key.pem",
+            "/srv/publisher/",
+            "/",
+        ] {
+            let traversal = BundlePublisherDeclaration {
+                policy_file: PathBuf::from(path),
+                ..declaration()
+            };
+            assert!(traversal.validate().is_err(), "{path}");
+        }
+        let exposed = BundlePublisherDeclaration {
+            bind: "0.0.0.0:7411".parse().unwrap(),
+            ..declaration()
+        };
+        let error = exposed.validate().unwrap_err();
+        assert!(format!("{error:#}").contains("loopback"), "{error:#}");
+
+        let mut unknown = serde_json::to_value(declaration()).unwrap();
+        unknown["cas_root"] = serde_json::json!("/elsewhere");
+        assert!(serde_json::from_value::<BundlePublisherDeclaration>(unknown).is_err());
+    }
+
+    #[test]
+    fn a_declaration_cannot_name_the_program_root_supervises() {
+        // The publisher program is never declared: a declaration naming one,
+        // such as /usr/bin/env, is refused before anything runs.
+        let mut named = serde_json::to_value(declaration()).unwrap();
+        named["executable"] = serde_json::json!("/usr/bin/env");
+        assert!(serde_json::from_value::<BundlePublisherDeclaration>(named).is_err());
+    }
+
+    #[test]
+    fn declared_paths_with_control_characters_or_quotes_are_refused() {
+        for path in [
+            "/srv/publisher/key\npem",
+            "/srv/publisher/key\u{0}pem",
+            "/srv/publisher/key\"pem",
+            "/srv/publisher/key'pem",
+            "/srv/publisher/key\\pem",
+        ] {
+            let unsafe_path = BundlePublisherDeclaration {
+                key_file: PathBuf::from(path),
+                ..declaration()
+            };
+            assert!(unsafe_path.validate().is_err(), "{path:?}");
+        }
+        let newline = BundlePublisherDeclaration {
+            bearer_file: PathBuf::from("/srv/publisher/bear\ner"),
+            ..declaration()
+        };
+        let error = newline.validate().unwrap_err();
+        assert!(
+            format!("{error:#}").contains("control character"),
+            "{error:#}"
+        );
+    }
+
+    #[test]
+    fn the_publisher_is_only_ever_the_sibling_of_the_checking_binary() {
+        // A test binary runs from a build directory the test account owns, so
+        // its sibling is refused: the publisher must sit in an
+        // administrator-owned hierarchy beside the checking binary.
+        assert!(open_own_sibling_bundle_publisher().is_err());
+        let root = tempfile::tempdir().unwrap();
+        let daemon = root.path().join("ryeosd");
+        std::fs::write(&daemon, b"daemon").unwrap();
+        std::fs::write(
+            root.path().join(BUNDLE_PUBLISHER_EXECUTABLE_NAME),
+            b"publisher",
+        )
+        .unwrap();
+        let error = open_sibling_bundle_publisher(&daemon).unwrap_err();
+        assert!(
+            format!("{error:#}").contains("administrator-owned"),
+            "{error:#}"
+        );
+        assert!(open_sibling_bundle_publisher(Path::new("/usr/bin/env")).is_err());
+    }
+
+    #[test]
+    fn schema_five_binding_names_a_publisher_only_when_declared() {
+        assert_eq!(HOST_SERVICE_BINDING_SCHEMA_VERSION, 5);
+        let plain =
+            lillux::canonical_json(&serde_json::to_value(current_host_binding()).unwrap()).unwrap();
+        assert!(!plain.contains("bundle_publisher"), "{plain}");
+
+        let declared =
+            lillux::canonical_json(&serde_json::to_value(binding_with_publisher()).unwrap())
+                .unwrap();
+        assert!(declared.contains("\"bundle_publisher\""), "{declared}");
+        assert!(
+            declared.contains("\"bundle_publisher_process_scopes\""),
+            "{declared}"
+        );
+        let round_trip: HostServiceBinding = serde_json::from_str(&declared).unwrap();
+        assert_eq!(round_trip.bundle_publisher, Some(declaration()));
+    }
+
+    #[test]
+    fn publisher_launch_is_derived_exactly_from_the_binding() {
+        let binding = binding_with_publisher();
+        let launch = expected_publisher_launch(&binding);
+        assert_eq!(launch.executable, binding.daemon_executable);
+        assert_eq!(
+            launch.arguments,
+            ["publisher-service", "--app-root", "/node"]
+        );
+        assert!(launch.environment.is_empty());
+        assert_eq!(launch.account, binding.runtime.account);
+        // The node's own recorded launch is unchanged by a declaration.
+        assert_eq!(
+            expected_native_launch(&binding).arguments,
+            ["host-service", "--app-root", "/node"]
+        );
+
+        assert_eq!(
+            node_daemon_arguments(&current_host_binding()).unwrap(),
+            ["--app-root", "/node"]
+        );
+        assert_eq!(
+            node_daemon_arguments(&binding).unwrap(),
+            [
+                "--app-root",
+                "/node",
+                "--bundle-publisher-bind",
+                "127.0.0.1:7411",
+                "--bundle-publisher-bearer-file",
+                "/srv/publisher/bearer",
+            ]
+        );
+        assert_eq!(
+            publisher_arguments(&binding, &declaration()).unwrap(),
+            [
+                "--bind",
+                "127.0.0.1:7411",
+                "--publisher-key",
+                "/srv/publisher/key.pem",
+                "--bearer-file",
+                "/srv/publisher/bearer",
+                "--cas-root",
+                "/node/.ryeos/state/objects",
+                "--policy",
+                "/srv/publisher/policy.json",
+                "--bundle-release-root",
+                "/srv/publisher/bundle-release",
+            ]
+        );
+    }
+
+    #[test]
+    fn recorded_launch_classifies_node_and_publisher_associations() {
+        let root = Path::new("/a/node");
+        let node_name = service_name(root).unwrap();
+        let publisher_name = publisher_service_name(&node_name);
+        assert_eq!(publisher_name, format!("{node_name}-publisher"));
+
+        let node = node_launch(&["host-service", "--app-root", "/a/node"]);
+        assert_eq!(
+            recorded_app_root(&node_name, &node).unwrap(),
+            (HostServiceKind::Node, root.to_path_buf())
+        );
+        let publisher = node_launch(&["publisher-service", "--app-root", "/a/node"]);
+        assert_eq!(
+            recorded_app_root(&publisher_name, &publisher).unwrap(),
+            (HostServiceKind::Publisher, root.to_path_buf())
+        );
+
+        // Each launch belongs to exactly its own name.
+        assert!(recorded_app_root(&publisher_name, &node).is_err());
+        assert!(recorded_app_root(&node_name, &publisher).is_err());
+        let other = publisher_service_name(&service_name(Path::new("/b/node")).unwrap());
+        assert!(recorded_app_root(&other, &publisher).is_err());
+
+        let classified = NodeHostService::from_association(lillux::HostServiceAssociation {
+            name: publisher_name.clone(),
+            launch: Ok(publisher.clone()),
+            activated: true,
+            log_directory: Ok(()),
+        });
+        assert_eq!(classified.kind, Some(HostServiceKind::Publisher));
+        assert_eq!(classified.problem, None);
+        assert!(classified.retirable_launch().is_ok());
+
+        let misnamed = NodeHostService::from_association(lillux::HostServiceAssociation {
+            name: other,
+            launch: Ok(publisher),
+            activated: true,
+            log_directory: Ok(()),
+        });
+        assert_eq!(misnamed.kind, None);
+        assert!(misnamed.problem.is_some());
+        assert!(misnamed.retirable_launch().is_err());
     }
 
     #[test]

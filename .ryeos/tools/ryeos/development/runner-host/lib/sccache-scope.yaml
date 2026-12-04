@@ -1,0 +1,45 @@
+# ryeos:signed:2026-12-01T01:18:04Z:aa3e6366e01c9e32d0b844c3bf0089f9844ef71b1eb83e297495d89150b68589:e4q+s4ppz3oo0zefjK6U0UeFQsB/2nOWkG2HkuQT7bQ8pDZi6OMlu609xwKrXtyxMI7BbJqc2eVjm0fwg6+uBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# Where the shared compile cache may be used. Only the workflows listed here
+# may name sccache, RUSTC_WRAPPER or SCCACHE_*; inside them, the jobs listed
+# under plain_rustc_jobs may not (they build what is signed for release or
+# served by a node).
+#
+# One key prefix, written only by runs on write_refs (next). Runs on
+# read_refs read those entries with a read-only token and write nothing
+# shared. plain_refs are checked first; any other ref builds with plain rustc.
+# The write keys exist only in the GitHub environment named here, whose
+# deployment branches are next only; a job that may receive them carries
+# exactly the environment line below.
+prefix: ref/next/
+write_environment: sccache-next
+environment_line: "environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}"
+workflows:
+  ci.yml:
+    plain_rustc_jobs:
+      - release-rollover
+    write_refs:
+      - refs/heads/next
+    read_refs:
+      - refs/heads/work/*
+    plain_refs: []
+  remote-cargo.yml:
+    plain_rustc_jobs: []
+    write_refs:
+      - refs/heads/next
+    read_refs:
+      - refs/heads/work/*
+    plain_refs: []
+  remote-node-build.yml:
+    plain_rustc_jobs: []
+    # Builds installed on nodes: anything that can land on the release node
+    # or a cut node builds with plain rustc.
+    write_refs: []
+    read_refs:
+      - refs/heads/work/*
+    plain_refs:
+      - refs/heads/next
+      - refs/heads/main
+      - refs/heads/work/combined-*
+      - refs/heads/work/*-cut
+      - refs/heads/work/cut-*
+      - refs/heads/work/candidate-[0-9]*

@@ -3,6 +3,9 @@
 use anyhow::Context;
 use rand::RngCore as _;
 pub mod agreement;
+pub mod key;
+
+pub use key::{Fingerprint, KeyAlgorithm, KeySignature, PublicKey, TaggedSignature};
 
 /// Fallible entropy acquisition for protocol-library integrations.
 pub fn fill_random_bytes(bytes: &mut [u8]) -> anyhow::Result<()> {
@@ -20,6 +23,11 @@ pub use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 /// selection stays inside Lillux rather than leaking OS mechanics to callers.
 pub fn generate_signing_key() -> SigningKey {
     SigningKey::generate(&mut rand::rngs::OsRng)
+}
+
+/// The Ed25519 signing key a stored 32-byte seed names.
+pub fn signing_key_from_seed(seed: &[u8; 32]) -> SigningKey {
+    SigningKey::from_bytes(seed)
 }
 
 /// Fill a fixed-size value from the platform CSPRNG.
