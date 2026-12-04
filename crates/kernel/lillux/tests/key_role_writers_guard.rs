@@ -170,6 +170,15 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "plan",
         "SignerRecord::new",
     ),
+    // Matches the writer by name but writes nothing: it destructures a
+    // succession to see whether a rerun is already recorded. The successor
+    // key it reads was admitted from the role table when the succession was
+    // applied.
+    (
+        "crates/daemon/ryeos-node/src/trust_registry.rs",
+        "succession_already_recorded",
+        "Change::Succeed",
+    ),
     (
         "crates/daemon/ryeos-node/src/trust_registry.rs",
         "record_init_signers",
