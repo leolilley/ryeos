@@ -99,14 +99,17 @@ proc_identity() {
   printf '%s:%s\n' "$1" "$(awk '{print $20}' <<<"$stat")"
 }
 
-# The workloads the daemon supervises: every process in the node's controller
-# cgroup other than the daemon itself, as pid:start-time identities. Under
-# both service managers the job runs there, beside the daemon.
-workload_identities() {
-  local delegation="$1" daemon="$2" pid
+# The workload this test launched: the one process in the node's controller
+# cgroup whose command line carries the fixture's own mark, as a
+# pid:start-time identity. The launch shims the daemon spawned sit in the same
+# cgroup and may end with the daemon, so they are never taken for the job.
+workload_identity() {
+  local delegation="$1" pid
   while read -r pid; do
-    [[ -n "$pid" && "$pid" != "$daemon" ]] || continue
-    proc_identity "$pid" || true
+    [[ -n "$pid" ]] || continue
+    if tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null | grep -Fq -- "$WORKLOAD_MARK"; then
+      proc_identity "$pid" || true
+    fi
   done < <(sudo -n cat "$delegation/controller/cgroup.procs")
 }
 
@@ -326,6 +329,7 @@ time.sleep(600)
 }
 
 mkdir -p "$PROJECT_ROOT/.ryeos/tools/smoke" "$PROJECT_ROOT/.ryeos/graphs/smoke"
+WORKLOAD_MARK="ryeos-smoke-workload-$$-$RANDOM"
 # The tool's wrapper runtime declares native_resume, so a daemon restart
 # respawns the process under the resumed graph instead of failing it.
 cat >"$PROJECT_ROOT/.ryeos/tools/smoke/resume_runtime.yaml" <<'YAML'
@@ -337,9 +341,10 @@ description: Native-resume runtime for the installed resume smoke fixture
 native_resume: true
 config:
   command: /bin/sh
-  args: ["-c", "sleep 120; printf ryeos-resume-smoke-ok"]
+  args: ["-c", "sleep 120; printf ryeos-resume-smoke-ok # @WORKLOAD_MARK@"]
   timeout_secs: 180
 YAML
+sed -i "s/@WORKLOAD_MARK@/$WORKLOAD_MARK/" "$PROJECT_ROOT/.ryeos/tools/smoke/resume_runtime.yaml"
 cat >"$PROJECT_ROOT/.ryeos/tools/smoke/resume.yaml" <<'YAML'
 category: smoke
 version: "1.0.0"
@@ -562,10 +567,10 @@ print("" if pid is None else pid)' <<<"$STATUS_JSON")"
     printf '%s\n' "$STATUS_JSON" >&2
     exit 1
   }
-  WORKLOADS="$(workload_identities "$DELEGATION" "$DAEMON_PID")"
-  echo "--- daemon pid $DAEMON_PID; controller cgroup.procs: $(sudo -n cat "$DELEGATION/controller/cgroup.procs" | tr '\n' ' '); workloads: $(tr '\n' ' ' <<<"$WORKLOADS")" >&2
-  [[ -n "$WORKLOADS" ]] || {
-    ryeos_term_fail "no workload process beside the daemon in $DELEGATION/controller before the stop"
+  WORKLOADS="$(workload_identity "$DELEGATION")"
+  echo "--- daemon pid $DAEMON_PID; controller cgroup.procs: $(sudo -n cat "$DELEGATION/controller/cgroup.procs" | tr '\n' ' '); the workload (mark $WORKLOAD_MARK): $WORKLOADS" >&2
+  [[ "$(wc -w <<<"$WORKLOADS")" == 1 ]] || {
+    ryeos_term_fail "expected exactly one workload carrying the mark $WORKLOAD_MARK in $DELEGATION/controller, found: ${WORKLOADS:-none}"
     exit 1
   }
 fi
@@ -573,14 +578,11 @@ bounded ryeos stop
 if [[ "$HOST_SERVICE" == "1" ]]; then
   # Stopping signals the daemon only: the running job outlives it until the
   # next start's recovery ends it, under either service manager.
-  # The launch shims the daemon spawned may end with it; the job itself must
-  # remain, so at least one recorded identity is still the same process.
-  survivors=0
-  for workload in $WORKLOADS; do
-    [[ "$(proc_identity "${workload%%:*}")" == "$workload" ]] && survivors=$((survivors + 1))
-  done
-  (( survivors > 0 )) || {
-    ryeos_term_fail "no workload outlived the daemon stop: $WORKLOADS"
+  # The launch shims the daemon spawned may end with it, and the diagnostic
+  # below says so; the exact workload recorded before the stop must still be
+  # the same process (same pid and start time).
+  [[ "$(proc_identity "${WORKLOADS%%:*}")" == "$WORKLOADS" ]] || {
+    ryeos_term_fail "the workload $WORKLOADS did not outlive the daemon stop (the launch shims in the cgroup may end with the daemon; the workload may not). Now in the cgroup: $(sudo -n cat "$DELEGATION/controller/cgroup.procs" | tr '\n' ' ')"
     exit 1
   }
 fi
@@ -613,9 +615,7 @@ if [[ "$HOST_SERVICE" == "1" ]]; then
   deadline=$((SECONDS + 60))
   while :; do
     remaining=""
-    for workload in $WORKLOADS; do
-      [[ "$(proc_identity "${workload%%:*}")" == "$workload" ]] && remaining="$remaining $workload"
-    done
+    [[ "$(proc_identity "${WORKLOADS%%:*}")" == "$WORKLOADS" ]] && remaining="$WORKLOADS"
     [[ -z "$remaining" ]] && break
     if ((SECONDS > deadline)); then
       ryeos_term_fail "workloads from before the stop still run after the next start:$remaining"
