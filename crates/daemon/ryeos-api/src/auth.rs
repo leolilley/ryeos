@@ -1164,6 +1164,24 @@ mod tests {
         )
         .unwrap();
 
+        let endorsement = String::from_utf8(
+            ryeos_engine::authority::trust::EndorsementBody::standing(
+                &ryeos_state::project_identity::ProjectIdentity::new(
+                    pid.parse().unwrap(),
+                    ryeos_state::project_identity::ProjectName::new("p").unwrap(),
+                ),
+                &fp,
+                vec!["k".to_owned()],
+                None,
+                "2026-01-01T00:00:00Z",
+                &"0".repeat(32),
+                &hex64('f'),
+            )
+            .signing_bytes()
+            .unwrap(),
+        )
+        .unwrap();
+
         let acts = [
             ("request", request),
             ("forwarded request", forwarded),
@@ -1171,6 +1189,7 @@ mod tests {
             ("key link", key_link),
             ("principal event", principal_event),
             ("remote delegation", delegation),
+            ("endorsement", endorsement),
         ];
         for (signed_as, signed_bytes) in &acts {
             let signature = key.sign(signed_bytes.as_bytes());
