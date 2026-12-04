@@ -234,7 +234,7 @@ class E2ESelection(unittest.TestCase):
         "crates/k/Cargo.toml": '[package]\nname = "pkg-k"\nversion = "0"\n',
         "crates/k/src/lib.rs": "pub fn f() {}\n",
         "crates/k/src/proc/mod.rs": "pub fn p() {}\n",
-        "crates/bin/daemon/Cargo.toml": '[package]\nname = "ryeosd"\nversion = "0"\n',
+        "crates/bin/daemon/Cargo.toml": '[package]\nname = "ryeosd"\nversion = "0"\n\n[[test]]\nname = "one_e2e"\npath = "tests/one_e2e.rs"\n\n[[test]]\nname = "two_e2e"\npath = "tests/two_e2e.rs"\n',
         "crates/bin/daemon/src/main.rs": "fn main() {}\n",
         "crates/bin/daemon/tests/one_e2e.rs": "// e2e\n",
         "crates/bin/daemon/tests/two_e2e.rs": "// e2e\n",
@@ -366,6 +366,147 @@ class E2ESelection(unittest.TestCase):
         self.assertEqual(done.returncode, 1)
 
 
+class E2EFamilySelection(unittest.TestCase):
+    """Daemon tests that are modules of a family binary (tests/<family>/main.rs)."""
+
+    repo = E2ESelection.repo
+    select = E2ESelection.select
+
+    MAP = E2ESelection.MAP + (
+        '\n[tests.three_e2e]\ncovers = ["pkg-b"]\n\n'
+        '[tests.four_e2e]\ncovers = []\npaths = ["crates/k/src/lib.rs"]\n'
+    )
+    BASE_FILES = {
+        **E2ESelection.BASE_FILES,
+        "crates/bin/daemon/tests/fam/main.rs": "mod four_e2e;\nmod three_e2e;\n",
+        "crates/bin/daemon/tests/fam/three_e2e.rs": "// module\n",
+        "crates/bin/daemon/tests/fam/four_e2e.rs": "// module\n",
+        "crates/bin/daemon/tests/e2e-coverage.toml": MAP,
+    }
+
+    def binaries_and_filter(self, selected):
+        root, _ = self.repo({})
+        return classify_mod.e2e_binaries_and_filter(classify_mod.e2e_layout(Path(root)), selected)
+
+    def test_layout_reads_family_membership_from_main_rs(self):
+        root, _ = self.repo({})
+        self.assertEqual(classify_mod.e2e_layout(Path(root)),
+                         {"one_e2e": None, "two_e2e": None, "three_e2e": "fam", "four_e2e": "fam"})
+
+    def test_a_changed_module_selects_only_that_module(self):
+        self.assertEqual(self.select({"crates/bin/daemon/tests/fam/three_e2e.rs": "// changed\n"}), (["three_e2e"], []))
+
+    def test_a_covered_package_selects_the_module_through_the_map(self):
+        self.assertEqual(self.select({"crates/b/src/lib.rs": "pub fn f() { }\n"}), (["three_e2e"], []))
+
+    def test_a_changed_family_main_selects_the_whole_family(self):
+        self.assertEqual(self.select({"crates/bin/daemon/tests/fam/main.rs": "mod four_e2e;\nmod three_e2e;\n// x\n"}),
+                         (["four_e2e", "three_e2e"], []))
+
+    def test_a_helper_in_a_family_directory_selects_everything(self):
+        selected, _ = self.select({"crates/bin/daemon/tests/fam/helper.rs": "// helper\n"})
+        self.assertEqual(selected, ["four_e2e", "one_e2e", "three_e2e", "two_e2e"])
+
+    def test_binaries_and_filter_run_only_the_selected_modules(self):
+        self.assertEqual(self.binaries_and_filter(["three_e2e", "one_e2e"]),
+                         (["fam", "one_e2e"], "binary(one_e2e) | (binary(fam) & test(/^(three_e2e)::/))"))
+        self.assertEqual(self.binaries_and_filter(["four_e2e", "three_e2e"]),
+                         (["fam"], "(binary(fam) & test(/^(four_e2e|three_e2e)::/))"))
+
+    def test_narrow_rule_runs_the_family_binary_for_a_changed_module(self):
+        root, paths = self.repo({"crates/bin/daemon/tests/fam/three_e2e.rs": "// changed\n"})
+        found = classify_mod.touched_packages(root, "origin/next", paths, "narrow")
+        args = next(e["args"] for e in found if e["package"] == "ryeosd")
+        self.assertEqual(args[:2], ["--test", "fam"])
+
+    def test_lint(self):
+        root, _ = self.repo({})
+        self.assertEqual(classify_mod.check_e2e_coverage(root)[0], [])
+
+    def test_a_standalone_test_without_its_cargo_entry_is_refused(self):
+        manifest = '[package]\nname = "ryeosd"\nversion = "0"\n\n[[test]]\nname = "one_e2e"\npath = "tests/one_e2e.rs"\n'
+        root, _ = self.repo({"crates/bin/daemon/Cargo.toml": manifest})
+        self.assertIn("tests/two_e2e.rs is its own test binary but has no [[test]] entry",
+                      "\n".join(classify_mod.check_e2e_coverage(root)[0]))
+
+    def test_a_module_file_missing_from_its_family_is_refused(self):
+        root, _ = self.repo({"crates/bin/daemon/tests/fam/main.rs": "mod four_e2e;\n"})
+        faults = "\n".join(classify_mod.check_e2e_coverage(root)[0])
+        self.assertIn("tests/fam/three_e2e.rs is not declared `mod three_e2e;`", faults)
+        self.assertIn("[tests.three_e2e] names no test file", faults)
+
+    def test_a_path_helper_in_main_rs_is_not_a_test_module(self):
+        main = '// helpers\nuse ryeosd::test_support as common;\n#[path = "../common/mod.rs"]\nmod rig;\n\nmod four_e2e;\nmod three_e2e;\n'
+        root, _ = self.repo({"crates/bin/daemon/tests/fam/main.rs": main})
+        self.assertEqual(classify_mod.e2e_layout(Path(root)),
+                         {"one_e2e": None, "two_e2e": None, "three_e2e": "fam", "four_e2e": "fam"})
+        self.assertEqual(classify_mod.check_e2e_coverage(root)[0], [])
+
+    def test_a_declared_module_without_its_file_is_refused(self):
+        root, _ = self.repo({}, removed=("crates/bin/daemon/tests/fam/four_e2e.rs",))
+        self.assertIn("declares `mod four_e2e;` but tests/fam/four_e2e.rs does not exist",
+                      "\n".join(classify_mod.check_e2e_coverage(root)[0]))
+
+
+class E2ERouting(unittest.TestCase):
+    """Tests that need another bundle set or the process-scope job leave the ordinary shards."""
+
+    repo = E2ESelection.repo
+    select = E2ESelection.select
+    MAP = E2ESelection.MAP + (
+        '\n[tests.ra_e2e]\ncovers = ["pkg-b"]\nbundle_set = "release-authority"\nisolation = "process_scope"\n\n'
+        '[tests.bs_e2e]\ncovers = ["pkg-b"]\nbundle_set = "bundle-source"\n\n'
+        '[tests.three_e2e]\ncovers = []\n'
+    )
+    BASE_FILES = {
+        **E2ESelection.BASE_FILES,
+        "crates/bin/daemon/tests/ra_e2e.rs": "// routed\n",
+        "crates/bin/daemon/tests/bs_e2e.rs": "// routed\n",
+        "crates/bin/daemon/tests/fam/main.rs": "mod three_e2e;\n",
+        "crates/bin/daemon/tests/fam/three_e2e.rs": "// module\n",
+        "scripts/pkg/bundle-sets.sh": "ryeos_bundle_set_ids() {\n  printf '%s\\n' development release-authority bundle-source core\n}\n",
+        "crates/bin/daemon/Cargo.toml": '[package]\nname = "ryeosd"\nversion = "0"\n' + "".join(
+            f'\n[[test]]\nname = "{n}"\npath = "tests/{n}.rs"\n' for n in ("one_e2e", "two_e2e", "ra_e2e", "bs_e2e")),
+        "crates/bin/daemon/tests/e2e-coverage.toml": MAP,
+    }
+
+    def outputs(self, changed):
+        root, _ = self.repo(changed)
+        done = subprocess.run(["python3", "-I", str(CLASSIFY), "--root", root, "--base-ref", "origin/next"],
+                              capture_output=True, text=True)
+        return dict(l.split("=", 1) for l in done.stdout.splitlines() if "=" in l)
+
+    def test_routed_tests_leave_the_ordinary_selection_and_are_grouped(self):
+        out = self.outputs({"crates/b/src/lib.rs": "pub fn f() { }\n"})
+        self.assertEqual(json.loads(out["e2e_tests"]), [])
+        self.assertEqual(json.loads(out["e2e_routed"]), [
+            {"bundle_set": "bundle-source", "isolation": "none", "tests": ["bs_e2e"]},
+            {"bundle_set": "release-authority", "isolation": "process_scope", "tests": ["ra_e2e"]},
+        ])
+        self.assertEqual(out["e2e_exclude"], "binary(bs_e2e) | binary(ra_e2e)")
+        self.assertEqual(len(json.loads(out["e2e_routed_all"])), 2)
+
+    def test_an_unrouted_change_routes_nothing_but_the_full_list_stays(self):
+        out = self.outputs({"crates/a/src/lib.rs": "pub fn f() { }\n"})
+        self.assertEqual(json.loads(out["e2e_tests"]), ["one_e2e"])
+        self.assertEqual(json.loads(out["e2e_routed"]), [])
+        self.assertEqual(len(json.loads(out["e2e_routed_all"])), 2)
+
+    def test_lint_passes_and_refuses_bad_routing(self):
+        root, _ = self.repo({})
+        self.assertEqual(classify_mod.check_e2e_coverage(root)[0], [])
+        bad = self.MAP.replace('bundle_set = "bundle-source"', 'bundle_set = "nope-set"') + 'bundle_set = "core"\n'
+        root, _ = self.repo({"crates/bin/daemon/tests/e2e-coverage.toml": bad})
+        faults = "\n".join(classify_mod.check_e2e_coverage(root)[0])
+        self.assertIn("[tests.bs_e2e].bundle_set 'nope-set' is not a set", faults)
+        self.assertIn("[tests.three_e2e] names bundle_set or isolation but is a module of family fam", faults)
+
+    def test_an_unknown_isolation_is_an_error(self):
+        root, _ = self.repo({"crates/bin/daemon/tests/e2e-coverage.toml": self.MAP.replace('isolation = "process_scope"', 'isolation = "vm"')})
+        with self.assertRaises(ValueError):
+            classify_mod.load_e2e_coverage(Path(root))
+
+
 class WorkflowWiring(unittest.TestCase):
     """The jobs that only a full CI runs read the classifier's suite outputs."""
 
@@ -396,11 +537,68 @@ class WorkflowWiring(unittest.TestCase):
         self.assertNotIn("!inputs.merge_gates && (!inputs.process_scope_suite", job)
         self.assertIn("SUITES: ${{ env.PS_FULL != 'true' && join(", job)
 
+    def test_a_routed_classification_fault_fails_a_job(self):
+        import yaml
+
+        jobs = yaml.safe_load((TOP / ".github/workflows/ci.yml").read_text())["jobs"]
+        job = jobs["e2e-routed-classification"]
+        self.assertIn("needs.classify.outputs.e2e_routed_all == 'ERROR'", job["if"])
+        self.assertIn("inputs.merge_gates && needs.classify.outputs.e2e_routed == 'ERROR'", job["if"])
+        self.assertIn("exit 1", job["steps"][-1]["run"])
+
+    def test_a_full_run_classifies_the_routed_groups(self):
+        # A full run (next's push, a run_tests dispatch) skips the gate classification but
+        # must still set e2e_routed_all and e2e_exclude, or the routed tests would run in
+        # the workspace shards and never in their own job.
+        import yaml
+
+        jobs = yaml.safe_load((TOP / ".github/workflows/ci.yml").read_text())["jobs"]
+        script = next(s["run"] for s in jobs["classify"]["steps"] if s.get("id") == "classify")
+        full = script.split('if [[ "$EVENT" != workflow_dispatch || "$MERGE_GATES" != true ]]; then', 1)[1]
+        full = full.split("\n          fi\n", 1)[0]
+        self.assertIn("classify-merge-gate.py --base-ref origin/next --rule wide", full)
+        want = 'grep -E \'^(e2e_routed_all|e2e_exclude)=\' "$RUNNER_TEMP/classification" >> "$GITHUB_OUTPUT"'
+        self.assertIn(want, full)
+
+    def test_routed_tests_have_their_own_job_and_leave_the_workspace_shards(self):
+        text = (TOP / ".github/workflows/ci.yml").read_text()
+        self.assertIn("  e2e-routed:\n", text)
+        self.assertIn("needs.classify.outputs.e2e_routed || needs.classify.outputs.e2e_routed_all", text)
+        self.assertIn('exclude=(-E "not ($E2E_EXCLUDE)" --no-tests=pass)', text)
+        self.assertIn("bundle-set: ${{ matrix.group.bundle_set }}", text)
+        self.assertIn('"RYEOS_TEST_REQUIRE_PROCESS_SCOPES=1"', text)
+
+    def test_the_release_path_never_brings_a_node_up_in_hosted_mode(self):
+        # node-up.sh's hosted mode (an enclosure, the node as root) is for runner
+        # proofs only; the release rollover check keeps the local host service.
+        text = (TOP / ".ryeos/tools/ryeos/development/release-rollover/lib/rollover-check.sh").read_text()
+        classes = re.findall(r"--host-class\s+(\S+)", text)
+        self.assertTrue(classes, "rollover-check.sh no longer names its host class")
+        self.assertTrue(all(c in ("local", "local_unconfined") for c in classes), classes)
+        self.assertNotIn("NODE_UP_PLANT_NO_ENCLOSURE", text)
+
+    def test_every_artifact_download_has_a_time_limit(self):
+        # A stalled download otherwise holds its job until the job's own limit
+        # (a daemon e2e shard sat 120 minutes in one); each attempt is bounded and
+        # a failed one is retried by a second step.
+        import yaml
+
+        doc = yaml.safe_load((TOP / ".github/workflows/ci.yml").read_text())
+        unbounded = [
+            f"{job} / {step.get('name')}"
+            for job, spec in doc["jobs"].items()
+            for step in spec.get("steps", [])
+            if "actions/download-artifact@" in str(step.get("uses", "")) and "timeout-minutes" not in step
+        ]
+        self.assertEqual(unbounded, [])
+
     def test_classify_publishes_both_outputs(self):
         text = (TOP / ".github/workflows/ci.yml").read_text()
         self.assertIn("process_scope: ${{ steps.classify.outputs.process_scope || 'ERROR' }}", text)
         self.assertIn("crash: ${{ steps.classify.outputs.crash || 'ERROR' }}", text)
-        self.assertIn("e2e_shards|process_scope_suites|process_scope|crash)=", text)
+        self.assertIn("e2e_shards|e2e_binaries|e2e_filter|e2e_routed|e2e_routed_all|e2e_exclude|process_scope_suites|process_scope|crash)=", text)
+        self.assertIn("e2e_binaries: ${{ steps.classify.outputs.e2e_binaries || 'ERROR' }}", text)
+        self.assertIn("e2e_filter: ${{ steps.classify.outputs.e2e_filter || 'ERROR' }}", text)
 
 
 class AuthoritySelection(unittest.TestCase):
@@ -429,7 +627,7 @@ class AuthoritySelection(unittest.TestCase):
         "crates/k/src/lib.rs": "pub fn f() {}\n",
         "crates/k/src/authority/trust.rs": "pub fn t() {}\n",
         "crates/k/src/proc/mod.rs": "pub fn p() {}\n",
-        "crates/bin/daemon/Cargo.toml": '[package]\nname = "ryeosd"\nversion = "0"\n',
+        "crates/bin/daemon/Cargo.toml": '[package]\nname = "ryeosd"\nversion = "0"\n\n[[test]]\nname = "one_e2e"\npath = "tests/one_e2e.rs"\n\n[[test]]\nname = "two_e2e"\npath = "tests/two_e2e.rs"\n',
         "crates/bin/daemon/src/main.rs": "fn main() {}\n",
         "crates/bin/daemon/tests/one_e2e.rs": "#[test]\nfn smoke_one() {}\n",
         "crates/bin/daemon/tests/two_e2e.rs": "// e2e\n",

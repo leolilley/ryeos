@@ -5,8 +5,7 @@ use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Result, bail};
-use base64::Engine;
-use lillux::crypto::{Signature, Verifier, VerifyingKey};
+use lillux::crypto::VerifyingKey;
 
 use ryeos_app::state::AppState;
 use ryeos_node_runtime::identity::{
@@ -370,15 +369,17 @@ pub(crate) fn verify_source_node_cosignature(
     if forwarding_key.configured_origin_site_id.as_deref() != Some(forwarding_site_id) {
         return Err("forwarding-node grant does not match the asserted source site".into());
     }
-    let forwarding_sig_bytes = base64::engine::general_purpose::STANDARD
-        .decode(forwarding_signature)
-        .map_err(|_| "invalid forwarding signature encoding".to_string())?;
-    let forwarding_sig = Signature::from_slice(&forwarding_sig_bytes)
-        .map_err(|_| "invalid forwarding signature".to_string())?;
-    forwarding_key
-        .public_key
-        .verify(content_hash.as_bytes(), &forwarding_sig)
-        .map_err(|_| "invalid forwarding signature".to_string())?;
+    crate::signature_check::verify_ed25519_base64(
+        &forwarding_key.public_key,
+        content_hash.as_bytes(),
+        forwarding_signature,
+    )
+    .map_err(|refusal| {
+        refusal.text(
+            "invalid forwarding signature encoding",
+            "invalid forwarding signature",
+        )
+    })?;
     Ok((forwarding_fingerprint.to_owned(), forwarding_key))
 }
 
@@ -520,14 +521,12 @@ pub(crate) fn verify_request(
         request_content_hash(method, &canon, &body_hash, timestamp, nonce, &audience);
 
     // Verify signature
-    let sig_bytes = base64::engine::general_purpose::STANDARD
-        .decode(signature)
-        .map_err(|_| "invalid signature encoding".to_string())?;
-    let sig = Signature::from_slice(&sig_bytes).map_err(|_| "invalid signature".to_string())?;
-    auth_key
-        .public_key
-        .verify(content_hash.as_bytes(), &sig)
-        .map_err(|_| "invalid signature".to_string())?;
+    crate::signature_check::verify_ed25519_base64(
+        &auth_key.public_key,
+        content_hash.as_bytes(),
+        signature,
+    )
+    .map_err(|refusal| refusal.text("invalid signature encoding", "invalid signature"))?;
 
     // The caller holds the key. A lapsed grant is refused with its cure, and a
     // grant without an end is honoured only for the configured operator.
@@ -729,11 +728,6 @@ fn verify_delegated(
     {
         return Err("forwarding-node grant lacks forwarded-operator attestation authority".into());
     }
-    let forwarding_sig_bytes = base64::engine::general_purpose::STANDARD
-        .decode(forwarding_signature)
-        .map_err(|_| "invalid forwarding signature encoding".to_string())?;
-    let forwarding_sig = Signature::from_slice(&forwarding_sig_bytes)
-        .map_err(|_| "invalid forwarding signature".to_string())?;
     let forwarding_content_hash = forwarding_request_content_hash(
         request.method,
         request.canonical_path,
@@ -746,10 +740,17 @@ fn verify_delegated(
         forwarding_key_id,
         forwarding_site_id,
     );
-    node_key
-        .public_key
-        .verify(forwarding_content_hash.as_bytes(), &forwarding_sig)
-        .map_err(|_| "invalid forwarding signature".to_string())?;
+    crate::signature_check::verify_ed25519_base64(
+        &node_key.public_key,
+        forwarding_content_hash.as_bytes(),
+        forwarding_signature,
+    )
+    .map_err(|refusal| {
+        refusal.text(
+            "invalid forwarding signature encoding",
+            "invalid forwarding signature",
+        )
+    })?;
 
     // From here the forwarding node has proved itself, so refusals name their
     // cure.
@@ -893,6 +894,7 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
+    use lillux::crypto::{Signature, Verifier};
     use ryeos_node_runtime::identity::NodeIdentity;
 
     fn make_node_identity(sk: &SigningKey, dir: &std::path::Path) -> NodeIdentity {
@@ -1427,6 +1429,7 @@ mod tests {
             ),
             vault: Arc::new(ryeos_app::vault::EmptyVault),
             provider_env: std::sync::Arc::new(ryeos_app::vault::ProviderEnvironment::none()),
+            route_handlers: Default::default(),
             vault_ceilings: std::sync::Arc::new(ryeos_app::vault::VaultCeilings::operator_only(
                 "fp:test-operator",
             )),

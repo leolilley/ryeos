@@ -1,7 +1,8 @@
 //! Who may mint runtime authority from a project's own signed manifest is
-//! judged by key alone: the node's configured operator, or a key that speaks
-//! for the owner the operator key acts for. Anything else, including a failure
-//! to establish the operator, is not the operator.
+//! judged by key alone: the node's configured operator key or an active
+//! Operator-role signer. A key linked to the operator's owner is not, since a
+//! linked device key acts only on its own grant; nor is anything else,
+//! including a failure to establish the operator.
 
 use ryeos_api::test_support as test_state;
 use ryeos_app::runtime_capability_admission::ProjectMint;
@@ -40,38 +41,103 @@ fn link_into_operator_owner(
     )
 }
 
+fn operator_signer(
+    key: &lillux::crypto::SigningKey,
+    status: ryeos_engine::trust::SignerStatus,
+) -> ryeos_engine::trust::SignerRecord {
+    let mut record = ryeos_engine::trust::SignerRecord::new(
+        &key.verifying_key(),
+        "project-mint-test-key",
+        ryeos_engine::trust::SignerRole::Operator,
+        ryeos_engine::trust::SignerScope {
+            spaces: vec![ryeos_engine::trust::SignerSpace::Bundle],
+            kinds: vec!["*".to_owned()],
+            projects: Vec::new(),
+        },
+        status,
+    );
+    record.event = "e".repeat(64);
+    record
+}
+
+fn with_signers(
+    state: &mut ryeos_app::state::AppState,
+    extra: Vec<ryeos_engine::trust::SignerRecord>,
+) {
+    let mut records: Vec<_> = state.engine.trust_store.records().cloned().collect();
+    records.extend(extra);
+    let store =
+        ryeos_engine::trust::TrustStore::from_registry(*state.identity.verifying_key(), records)
+            .unwrap()
+            .with_succession_chain(&[]);
+    std::sync::Arc::make_mut(&mut state.engine).trust_store = store;
+}
+
 #[test]
-fn the_operator_and_keys_speaking_for_its_owner_mint_and_no_other_key_does() {
+fn only_the_operator_key_and_an_active_operator_signer_mint() {
     let (_tmp, _owner, mut state) = test_state::build_test_state();
     let operator =
         ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
             .unwrap();
+    // Signers first: the link is pinned onto the store as it then stands.
+    let signer = lillux::crypto::SigningKey::from_bytes(&[32u8; 32]);
+    let retired = lillux::crypto::SigningKey::from_bytes(&[33u8; 32]);
+    with_signers(
+        &mut state,
+        vec![
+            operator_signer(&signer, ryeos_engine::trust::SignerStatus::Active),
+            operator_signer(&retired, ryeos_engine::trust::SignerStatus::Retired),
+        ],
+    );
     let linked = lillux::crypto::SigningKey::from_bytes(&[31u8; 32]);
     let linked_key = link_into_operator_owner(&mut state, &linked, 3_600);
+    let key_of = |key: &lillux::crypto::SigningKey| {
+        format!("fp:{}", lillux::sha256_hex(key.verifying_key().as_bytes()))
+    };
     let app_root = state.config.app_root.clone();
     let trust_store = &state.engine.trust_store;
-    let now = lillux::time::unix_secs_now();
+    assert_eq!(
+        trust_store.owner_for(&linked_key).unwrap().principal,
+        trust_store
+            .owner_for(&operator.principal_id())
+            .unwrap()
+            .principal,
+        "the linked key resolves to the operator's owner"
+    );
 
-    assert_eq!(
-        ProjectMint::for_requesting_key(&app_root, trust_store, &operator.principal_id()),
-        ProjectMint::OperatorKey,
-        "the configured operator"
-    );
-    assert_eq!(
-        ProjectMint::for_requesting_key_at(&app_root, trust_store, &linked_key, now),
-        ProjectMint::OperatorKey,
-        "a key with a live link into the operator's owner"
-    );
-    assert_eq!(
-        ProjectMint::for_requesting_key_at(&app_root, trust_store, &linked_key, now + 7_200),
-        ProjectMint::NoProjectMint,
-        "the same key once its operator link has expired"
-    );
-    assert_eq!(
-        ProjectMint::for_requesting_key(&app_root, trust_store, &format!("fp:{}", "b".repeat(64))),
-        ProjectMint::NoProjectMint,
-        "a key with its own owner"
-    );
+    for (key, expected, what) in [
+        (
+            operator.principal_id(),
+            ProjectMint::OperatorKey,
+            "the configured operator key",
+        ),
+        (
+            key_of(&signer),
+            ProjectMint::OperatorKey,
+            "an active Operator-role signer",
+        ),
+        (
+            linked_key,
+            ProjectMint::NoProjectMint,
+            "a key with a live link into the operator's owner",
+        ),
+        (
+            key_of(&retired),
+            ProjectMint::NoProjectMint,
+            "a retired Operator-role signer",
+        ),
+        (
+            format!("fp:{}", "b".repeat(64)),
+            ProjectMint::NoProjectMint,
+            "a key with its own owner",
+        ),
+    ] {
+        assert_eq!(
+            ProjectMint::for_requesting_key(&app_root, trust_store, &key),
+            expected,
+            "{what}"
+        );
+    }
     let requested_by =
         ryeos_engine::contracts::EffectivePrincipal::Local(ryeos_engine::contracts::Principal {
             fingerprint: format!("fp:{}", "c".repeat(64)),

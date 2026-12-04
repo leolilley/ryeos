@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T14:05:27Z:53d188da64730198645f9378b939b7d833740ab6422f840f54350640edeff863:j8iWMZ+5erjRzHbguPWregmffDDX9pYxZRvU+ZjC/EyDoN5Zqpzf9BAFow0B7j6aN3pNXhUFwMLlLZ2DoARHCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-04T08:34:09Z:b5cf6834ae8e54d485d2f9cfc866f0e5ae71991f9054f5fdd419b7036eeb4ada:NmkdehQnelYhZTX55FjqOUmJt9kT0y4s9YBxfboELkBzpD1fdiyk7GI0nNBJYIDG1/yrQLy0Yz/PQXb+PkF2Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [fundamentals, install, setup, init, bundles, getting-started]
@@ -19,7 +19,8 @@ description: >
 yay -S ryeos
 ryeos init --node-profile standard --host-class local
 # Once: a standard node on a bare machine runs under a host service
-ryeos node host setup --confirm --node-memory-bytes <bytes> --node-processes <count>
+ryeos node host setup --confirm --node-memory-bytes <size> --node-processes <count> \
+  --controller-reserve-bytes <size> --controller-oom-score-adj -500
 ryeos start
 ryeos node status
 ```
@@ -31,7 +32,9 @@ binaries under a root-owned prefix.
 
 For packaged installs, `ryeos init --node-profile standard --host-class local` is the required
 setup command. It
-uses `/usr/share/ryeos` as the default bundle source. Package install
+reads the bundle tree beside the running binary (`<prefix>/share/ryeos` for
+`<prefix>/bin/ryeos`, so `/usr/share/ryeos` for the package) unless `--source`
+names another. Package install
 hooks validate `/usr/share/ryeos/*/.ryeos` and print `Initialize with:
 ryeos init --node-profile standard --host-class local`.
 

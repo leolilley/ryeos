@@ -42,12 +42,15 @@ export RYEOS_APP_ROOT="$APP_ROOT"
 HOST_SERVICE="${RYEOS_SMOKE_HOST_SERVICE:-0}"
 HOST_NODE_MEMORY_BYTES="${RYEOS_SMOKE_NODE_MEMORY_BYTES:-8589934592}"
 HOST_NODE_PROCESSES="${RYEOS_SMOKE_NODE_PROCESSES:-8192}"
+HOST_CONTROLLER_RESERVE_BYTES="${RYEOS_SMOKE_CONTROLLER_RESERVE_BYTES:-1073741824}"
+HOST_CONTROLLER_OOM_SCORE_ADJ="${RYEOS_SMOKE_CONTROLLER_OOM_SCORE_ADJ:--500}"
 
 host_service_setup() {
   [[ "$HOST_SERVICE" == "1" ]] || return 0
   ryeos_term_info "provisioning the host service association"
   timeout 120 ryeos node host setup --confirm \
-    --node-memory-bytes "$HOST_NODE_MEMORY_BYTES" --node-processes "$HOST_NODE_PROCESSES"
+    --node-memory-bytes "$HOST_NODE_MEMORY_BYTES" --node-processes "$HOST_NODE_PROCESSES" \
+    --controller-reserve-bytes "$HOST_CONTROLLER_RESERVE_BYTES" --controller-oom-score-adj "$HOST_CONTROLLER_OOM_SCORE_ADJ"
 }
 
 host_service_retire() {
@@ -362,6 +365,27 @@ if [[ -n "$TRUST_FILE" ]]; then
   }
   init_args+=(--trust-file "$TRUST_FILE")
 fi
+# The installed binaries need no glibc newer than the node's floor, so the
+# floor named to a stranger is the floor the build really has.
+glibc_floor_check() {
+  local floor_file glibc_floor binary needed bin_dir
+  floor_file="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)/crates/kernel/lillux/src/host_floor.rs"
+  glibc_floor="$(sed -n '/^pub const GLIBC_FLOOR/,/^};/p' "$floor_file" | tr -d ' \n' | sed 's/.*major:\([0-9]*\),minor:\([0-9]*\),.*/\1.\2/')"
+  [[ "$glibc_floor" =~ ^[0-9]+\.[0-9]+$ ]] || {
+    ryeos_term_fail "cannot read the glibc floor from $floor_file"
+    return 1
+  }
+  bin_dir="$(dirname "$(readlink -f "$(command -v ryeos)")")"
+  for binary in "$bin_dir"/ryeos "$bin_dir"/ryeosd; do
+    needed="$(objdump -T "$binary" | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -uV | tail -n1)"
+    [[ -n "$needed" && "$(printf '%s\n%s\n' "$needed" "$glibc_floor" | sort -V | tail -n1)" == "$glibc_floor" ]] || {
+      ryeos_term_fail "$binary needs glibc ${needed:-unknown}, newer than the floor $glibc_floor"
+      return 1
+    }
+    ryeos_term_info "$(basename "$binary") needs glibc $needed (floor $glibc_floor)"
+  done
+}
+glibc_floor_check
 bounded_for "$INIT_TIMEOUT" ryeos "${init_args[@]}"
 host_service_setup
 ryeos_term_info "signing resumable fixture"

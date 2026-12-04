@@ -23,8 +23,9 @@ use common::mock_provider::{MockProvider, MockResponse, MockToolCallSpec};
 use common::runtime_phase_cut::RuntimePhaseCutGate;
 use common::{DaemonHarness, build_signed_headers_for_bytes};
 use fanout_budget::{
-    fanout_children, fanout_receipt_after_one_resume, is_terminal_status, launch_fanout_at_limit,
-    plant_model_routing, read_fanout_ledger, wait_for_fanout_children,
+    fanout_children, fanout_label_index, fanout_receipt_after_one_resume, is_terminal_status,
+    labels_in_request, launch_fanout_at_limit, launch_free_fanout, plant_model_routing,
+    read_fanout_ledger, requests_per_label, wait_for_fanout_children, wait_for_fanout_progress,
 };
 use lillux::crypto::SigningKey;
 use rusqlite::OptionalExtension as _;
@@ -2154,6 +2155,209 @@ async fn a_fan_out_halted_before_its_members_settle_settles_them_after_a_restart
         fan_receipt["budget_exhausted"],
         serde_json::json!(CHILDREN - WIDTH as usize),
         "{fan_receipt:#?}"
+    );
+
+    drop(project);
+    drop(mock);
+}
+
+/// Thirty-two followed children through a launch window of eight on the free
+/// mock route, two planted to fail (the provider refuses any request that
+/// names them). The metered mock answers the first window, then holds the
+/// second at the provider, and the daemon is killed there: eight children
+/// settled, eight running, sixteen still queued. On restart the cohort
+/// resumes. The queued children launch in turn and each reaches the provider
+/// once; the settled children keep their threads and results and never reach
+/// the provider again; no child gains a second thread. The join gathers 32
+/// statuses and the graph resumes exactly once. A child killed mid-request
+/// may end either way, since its provider outcome is unknown at the restart;
+/// every other child ends as planted.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_fan_out_resumes_its_cohort_after_a_restart() {
+    const CHILDREN: usize = 32;
+    const WIDTH: usize = 8;
+    const PLANTED_FAILURES: [usize; 2] = [5, 22];
+    // Answers beyond one per child: a request cut by the kill may still take
+    // an answer, and its resumed child may ask again.
+    const SPARE_ANSWERS: usize = 2 * WIDTH;
+
+    let (mut h, mock, project, labels) = launch_free_fanout(
+        CHILDREN,
+        WIDTH as u32,
+        &PLANTED_FAILURES,
+        SPARE_ANSWERS,
+        |_| {},
+    )
+    .await;
+
+    wait_for_fanout_progress(
+        &mut h,
+        &mock,
+        CHILDREN,
+        WIDTH,
+        0,
+        "the first window never filled",
+    )
+    .await;
+    mock.release_response_permits(WIDTH);
+    wait_for_fanout_progress(
+        &mut h,
+        &mock,
+        CHILDREN,
+        2 * WIDTH,
+        WIDTH,
+        "the second window never reached the provider",
+    )
+    .await;
+    // A request can reach the provider before its child is listed as running,
+    // so wait for the listing itself to show the split before the kill.
+    let before = wait_for_fanout_children(
+        &mut h,
+        CHILDREN,
+        "the second window was never listed as eight running children",
+        |listed| {
+            listed.iter().filter(|t| t.status == "running").count() == WIDTH
+                && listed
+                    .iter()
+                    .filter(|t| is_terminal_status(&t.status))
+                    .count()
+                    == WIDTH
+        },
+    )
+    .await;
+    let settled_before: std::collections::BTreeMap<String, String> = before
+        .iter()
+        .filter(|t| is_terminal_status(&t.status))
+        .map(|t| (t.thread_id.clone(), t.status.clone()))
+        .collect();
+    assert_eq!(settled_before.len(), WIDTH, "{before:#?}");
+    assert_eq!(
+        before.iter().filter(|t| t.status == "created").count(),
+        CHILDREN - 2 * WIDTH,
+        "sixteen children are still queued at the kill: {before:#?}"
+    );
+    let answered_labels: std::collections::BTreeSet<&str> = mock
+        .answered_bodies()
+        .await
+        .iter()
+        .flat_map(|body| labels_in_request(body, &labels))
+        .collect();
+    assert_eq!(answered_labels.len(), WIDTH, "{answered_labels:?}");
+    let in_flight_labels: std::collections::BTreeSet<&str> = mock
+        .captured_bodies()
+        .await
+        .iter()
+        .flat_map(|body| labels_in_request(body, &labels))
+        .filter(|label| !answered_labels.contains(label))
+        .collect();
+    assert_eq!(in_flight_labels.len(), WIDTH, "{in_flight_labels:?}");
+
+    h.kill_daemon().await.expect("kill the daemon mid-cohort");
+    h.respawn_with(|cmd| {
+        cmd.env(
+            "RUST_LOG",
+            std::env::var("RUST_LOG").unwrap_or_else(|_| "info,ryeosd=debug".into()),
+        );
+    })
+    .await
+    .expect("restart the daemon");
+    mock.release_responses();
+
+    let after = wait_for_fanout_children(
+        &mut h,
+        CHILDREN,
+        "the cohort never settled after the restart",
+        |listed| listed.iter().all(|t| is_terminal_status(&t.status)),
+    )
+    .await;
+
+    // The same 32 children, one thread each: nothing was relaunched as a new
+    // thread or a new chain.
+    let thread_ids = |listed: &[common::ListedThread]| {
+        listed
+            .iter()
+            .map(|t| t.thread_id.clone())
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    let chain_roots = |listed: &[common::ListedThread]| {
+        listed
+            .iter()
+            .map(|t| t.chain_root_id.clone())
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    assert_eq!(
+        thread_ids(&after),
+        thread_ids(&before),
+        "{before:#?}\n{after:#?}"
+    );
+    assert_eq!(
+        chain_roots(&after),
+        chain_roots(&before),
+        "{before:#?}\n{after:#?}"
+    );
+    assert_eq!(chain_roots(&after).len(), CHILDREN, "{after:#?}");
+    for (thread_id, status) in &settled_before {
+        let child = after
+            .iter()
+            .find(|t| &t.thread_id == thread_id)
+            .expect("settled child still listed");
+        assert_eq!(
+            &child.status, status,
+            "a child settled before the kill keeps its result: {child:#?}"
+        );
+    }
+
+    // Provider contact: a child settled before the kill, or queued at it,
+    // reached the provider exactly once in all. Only a child cut mid-request
+    // may have asked again.
+    let per_label = requests_per_label(&mock.captured_bodies().await, &labels);
+    for (label, requests) in &per_label {
+        if in_flight_labels.contains(label.as_str()) {
+            assert!(*requests >= 1, "{label}: {per_label:#?}");
+        } else {
+            assert_eq!(
+                *requests, 1,
+                "item {label} reached the provider {requests} times: {per_label:#?}"
+            );
+        }
+    }
+
+    // The join: 32 statuses in item order, the parent resumed once.
+    let fan_receipt = fanout_receipt_after_one_resume(&mut h).await;
+    assert_eq!(
+        fan_receipt["expected"],
+        serde_json::json!(CHILDREN),
+        "{fan_receipt:#?}"
+    );
+    let statuses = fan_receipt["statuses"]
+        .as_array()
+        .unwrap_or_else(|| panic!("fan-out receipt carries statuses: {fan_receipt:#?}"));
+    assert_eq!(statuses.len(), CHILDREN, "{fan_receipt:#?}");
+    for label in &labels {
+        let index = fanout_label_index(label);
+        if PLANTED_FAILURES.contains(&index) {
+            assert_eq!(
+                statuses[index],
+                serde_json::json!("failed"),
+                "planted failure {label}: {fan_receipt:#?}"
+            );
+        } else if !in_flight_labels.contains(label.as_str()) {
+            assert_eq!(
+                statuses[index],
+                serde_json::json!("completed"),
+                "item {label}: {fan_receipt:#?}"
+            );
+        }
+    }
+    let failed = statuses
+        .iter()
+        .filter(|status| **status == serde_json::json!("failed"))
+        .count();
+    assert_eq!(fan_receipt["failed"], serde_json::json!(failed));
+    assert_eq!(
+        after.iter().filter(|t| t.status == "failed").count(),
+        failed,
+        "the join's failures are the children's: {after:#?}\n{fan_receipt:#?}"
     );
 
     drop(project);

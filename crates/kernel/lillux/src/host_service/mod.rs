@@ -15,8 +15,13 @@ use serde::{Deserialize, Serialize};
 use crate::{ControllerAccount, PinnedDirectory};
 
 mod installation;
+mod resources;
 mod runit;
 
+pub use resources::{
+    MAXIMUM_CONTROLLER_OOM_SCORE_ADJ, MINIMUM_CONTROLLER_OOM_SCORE_ADJ, NodeHostResources,
+    NodeHostResourcesRefusal,
+};
 pub use runit::HostServiceLogDirectoryRefused;
 
 /// Exact host-selected process image for one supervised service. This is an
