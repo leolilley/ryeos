@@ -543,8 +543,22 @@ class WorkflowWiring(unittest.TestCase):
         jobs = yaml.safe_load((TOP / ".github/workflows/ci.yml").read_text())["jobs"]
         job = jobs["e2e-routed-classification"]
         self.assertIn("needs.classify.outputs.e2e_routed_all == 'ERROR'", job["if"])
-        self.assertIn("needs.classify.outputs.e2e_routed == 'ERROR'", job["if"])
+        self.assertIn("inputs.merge_gates && needs.classify.outputs.e2e_routed == 'ERROR'", job["if"])
         self.assertIn("exit 1", job["steps"][-1]["run"])
+
+    def test_a_full_run_classifies_the_routed_groups(self):
+        # A full run (next's push, a run_tests dispatch) skips the gate classification but
+        # must still set e2e_routed_all and e2e_exclude, or the routed tests would run in
+        # the workspace shards and never in their own job.
+        import yaml
+
+        jobs = yaml.safe_load((TOP / ".github/workflows/ci.yml").read_text())["jobs"]
+        script = next(s["run"] for s in jobs["classify"]["steps"] if s.get("id") == "classify")
+        full = script.split('if [[ "$EVENT" != workflow_dispatch || "$MERGE_GATES" != true ]]; then', 1)[1]
+        full = full.split("\n          fi\n", 1)[0]
+        self.assertIn("classify-merge-gate.py --base-ref origin/next --rule wide", full)
+        want = 'grep -E \'^(e2e_routed_all|e2e_exclude)=\' "$RUNNER_TEMP/classification" >> "$GITHUB_OUTPUT"'
+        self.assertIn(want, full)
 
     def test_routed_tests_have_their_own_job_and_leave_the_workspace_shards(self):
         text = (TOP / ".github/workflows/ci.yml").read_text()

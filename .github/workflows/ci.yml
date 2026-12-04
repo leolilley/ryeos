@@ -219,6 +219,15 @@ jobs:
               echo "bundles_changed=true"
             } >> "$GITHUB_OUTPUT"
             echo "### Gate: full (not a merge_gates dispatch)" | tee -a "$GITHUB_STEP_SUMMARY"
+            # A full run still needs the routed groups (every routed test runs in the
+            # Routed daemon e2e job) and the exclusion the workspace shards apply. A
+            # classifier fault leaves them unset, which fails the run, never skips it.
+            if python3 -I .ryeos/tools/ryeos/development/repository-validation/lib/classify-merge-gate.py --base-ref origin/next --rule wide > "$RUNNER_TEMP/classification"; then
+              grep -E '^(e2e_routed_all|e2e_exclude)=' "$RUNNER_TEMP/classification" >> "$GITHUB_OUTPUT"
+              grep -E '^(e2e_routed_all|e2e_exclude)=' "$RUNNER_TEMP/classification" | tee -a "$GITHUB_STEP_SUMMARY"
+            else
+              echo "### Routed groups: classifier failed" | tee -a "$GITHUB_STEP_SUMMARY"
+            fi
             exit 0
           fi
           # A classifier fault must leave the output unset (the job defaults it to full).
@@ -2256,7 +2265,8 @@ jobs:
 
   e2e-routed-classification:
     # The routed job's matrix cannot be built from a classification that failed, so a
-    # classifier fault (e2e_routed or e2e_routed_all = ERROR) fails here instead of
+    # classifier fault (e2e_routed_all = ERROR, or e2e_routed = ERROR in a merge gate) fails
+    # here instead of
     # skipping the routed tests.
     name: Routed daemon e2e (classification failed)
     needs: [reuse, classify]
@@ -2264,7 +2274,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
-    if: ${{ needs.reuse.outputs.skip != 'true' && (needs.classify.outputs.e2e_routed_all == 'ERROR' || needs.classify.outputs.e2e_routed == 'ERROR') }}
+    if: ${{ needs.reuse.outputs.skip != 'true' && (needs.classify.outputs.e2e_routed_all == 'ERROR' || (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.e2e_routed == 'ERROR')) }}
     steps:
       - name: The classifier could not compute the routed groups
         run: |
