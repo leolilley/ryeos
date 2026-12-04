@@ -29,7 +29,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use base64::Engine as _;
-use lillux::crypto::{Signature, Signer as _, SigningKey, Verifier as _, VerifyingKey};
+use lillux::crypto::{Signature, Signer as _, SigningKey, VerifyingKey};
 use ryeos_state::principal_id::PrincipalId;
 use serde::{Deserialize, Serialize};
 
@@ -202,27 +202,19 @@ pub struct SignedKeyLink {
     pub key_signature: String,
 }
 
-fn verifying_key(encoded: &str, expected_fp: &str) -> Option<VerifyingKey> {
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(encoded)
-        .ok()?;
-    let array: [u8; 32] = bytes.try_into().ok()?;
-    let key = VerifyingKey::from_bytes(&array).ok()?;
-    (lillux::signature::compute_fingerprint(&key) == expected_fp).then_some(key)
+fn verifying_key(encoded: &str, expected_fp: &str) -> Option<lillux::crypto::PublicKey> {
+    let key = super::keys::untagged_ed25519(encoded).ok()?;
+    (key.fingerprint().to_hex() == expected_fp).then_some(key)
 }
 
 fn check_signature(
-    key: &VerifyingKey,
+    key: &lillux::crypto::PublicKey,
     signature: &str,
     bytes: &[u8],
     side: &'static str,
 ) -> Result<(), KeyLinkRefusal> {
-    let bad = || KeyLinkRefusal::BadSignature { side };
-    let raw = base64::engine::general_purpose::STANDARD
-        .decode(signature)
-        .map_err(|_| bad())?;
-    let signature = Signature::from_slice(&raw).map_err(|_| bad())?;
-    key.verify(bytes, &signature).map_err(|_| bad())
+    super::keys::verify_base64(key, bytes, signature)
+        .map_err(|_| KeyLinkRefusal::BadSignature { side })
 }
 
 /// One side's signature over a body, base64: what `ryeos key link-sign`

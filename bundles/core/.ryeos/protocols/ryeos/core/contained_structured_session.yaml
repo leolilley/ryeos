@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-17T06:56:49Z:cea5959fbf770dbb52f93d488170f70f1af56e3409b16c7d10d26bb7d892ec4b:LncwRTGtB25kEzAPYDfA8fmvPgTnBrs17kAVclXOqFOG/xipkUjqhdoRvlfUNqh1RB4S56ppuZn2f/vDrEuQCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T23:39:33Z:a3f0e40b2903f730dbc62eb06b70f0f74d5fd73fb66fbe6abe07a5465fda8eee:axASU4e1DTu3paP4+gmgHdMQ19KjO2yLevchyWbUFIGuvvFA8ihwJKFtmEEfKrDcfGrtDAuFOu7GbznetBYqBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: protocol
 name: contained_structured_session
 category: ryeos/core
@@ -17,6 +17,7 @@ capabilities:
 lifecycle:
   mode: managed
 callback_channel: none
+recording_depth: structured
 session:
   process_mode: exclusive_session
   cleanup_authority: descendant_containment

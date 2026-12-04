@@ -346,6 +346,11 @@ const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
         category: "maintenance",
     },
     LocalCommandDescriptor {
+        tokens: &["trust", "succession-statement"],
+        summary: "Write the statement that replaces a publisher key by a new one, signed by the old key you name by path; touches no node",
+        category: "meta",
+    },
+    LocalCommandDescriptor {
         tokens: &["trust", "principal", "pin"],
         summary: "Pin a principal record on a stopped node, showing its keys and the events the pin adds",
         category: "maintenance",
@@ -651,7 +656,12 @@ pub async fn try_dispatch(
                 .map_err(map_local_err)?;
             Ok(true)
         }
-        ("trust", Some(verb @ ("pin" | "scope" | "retire" | "revoke" | "succeed"))) => {
+        (
+            "trust",
+            Some(
+                verb @ ("pin" | "scope" | "retire" | "revoke" | "succeed" | "succession-statement"),
+            ),
+        ) => {
             crate::lifecycle_trust::run(verb, &argv[2..], console).map_err(map_local_err)?;
             Ok(true)
         }
@@ -777,6 +787,17 @@ struct NodeHostSetupArgs {
     #[arg(long)]
     node_processes: u32,
 
+    /// Memory kept for the daemon inside the node's memory ceiling, in bytes
+    /// or with a unit. No job is given more than the ceiling less this.
+    #[arg(long, value_parser = parse_byte_size)]
+    controller_reserve_bytes: u64,
+
+    /// The daemon's oom_score_adj, -999 to -1, set while its start is still
+    /// privileged. Jobs start above it and can lower themselves no further
+    /// than it. The install recipes use -500.
+    #[arg(long, allow_hyphen_values = true)]
+    controller_oom_score_adj: i16,
+
     /// The publisher's signing key: owned by the node's account, mode 0600.
     /// The five publisher flags come together or not at all; with them, the
     /// `ryeos-bundle-publisher` beside this installation's binaries runs as a
@@ -897,7 +918,7 @@ fn require_publisher_paths_outside_projects(
 fn host_provision_arguments(
     app_root: &Path,
     account: &lillux::ControllerAccount,
-    node_resources: &lillux::ProcessScopeResourceLimits,
+    node_resources: &lillux::NodeHostResources,
     bundle_publisher: Option<&ryeos_node::supervision::BundlePublisherDeclaration>,
 ) -> Result<Vec<std::ffi::OsString>> {
     let mut arguments: Vec<std::ffi::OsString> = vec![
@@ -907,7 +928,7 @@ fn host_provision_arguments(
         "--controller-account-json".into(),
         serde_json::to_string(account)?.into(),
         "--node-resources-json".into(),
-        serde_json::to_string(node_resources)?.into(),
+        node_resources.to_json().map_err(anyhow::Error::msg)?.into(),
     ];
     if let Some(declaration) = bundle_publisher {
         arguments.push("--bundle-publisher-json".into());
@@ -966,11 +987,15 @@ fn run_node_host_setup_command(argv: &[String], _console: &crate::tty::Console) 
     if !init.has_host_service_adapter() {
         return Err(host_service_init_unsupported(init));
     }
-    let node_resources = lillux::ProcessScopeResourceLimits {
+    let node_resources = lillux::NodeHostResources {
         maximum_memory_bytes: args.node_memory_bytes,
         maximum_processes: args.node_processes,
+        controller_reserve_bytes: args.controller_reserve_bytes,
+        controller_oom_score_adj: args.controller_oom_score_adj,
     };
-    node_resources.validate().map_err(anyhow::Error::msg)?;
+    node_resources
+        .validate()
+        .map_err(|refusal| anyhow::anyhow!("{}: {refusal}", refusal.code()))?;
     let bundle_publisher = declared_bundle_publisher(&args)?;
     let existing = ryeos_node::NodeConfig::load_local(args.app_root)?;
     ryeos_node::require_initialized(&existing.app_root)?;
@@ -8547,6 +8572,10 @@ mod tests {
                 "268435456",
                 "--node-processes",
                 "64",
+                "--controller-reserve-bytes",
+                "67108864",
+                "--controller-oom-score-adj",
+                "-500",
             ]
             .into_iter()
             .chain(extra.iter().copied()),
@@ -8593,9 +8622,11 @@ mod tests {
             serde_json::json!({"implementation": "unix", "uid": 1000, "gid": 1000}),
         )
         .unwrap();
-        let resources = lillux::ProcessScopeResourceLimits {
+        let resources = lillux::NodeHostResources {
             maximum_memory_bytes: 268435456,
             maximum_processes: 64,
+            controller_reserve_bytes: 67108864,
+            controller_oom_score_adj: -500,
         };
         let plain =
             host_provision_arguments(Path::new("/node"), &account, &resources, None).unwrap();
@@ -9201,10 +9232,102 @@ mod tests {
             "8GiB",
             "--node-processes",
             "512",
+            "--controller-reserve-bytes",
+            "512MiB",
+            "--controller-oom-score-adj",
+            "-500",
         ])
         .unwrap();
         assert_eq!(args.node_memory_bytes, 8 << 30);
         assert_eq!(args.node_processes, 512);
+        assert_eq!(args.controller_reserve_bytes, 512 << 20);
+        assert_eq!(args.controller_oom_score_adj, -500);
+    }
+
+    #[test]
+    fn host_setup_requires_the_reserve_and_oom_score() {
+        use clap::Parser as _;
+        for missing in ["--controller-reserve-bytes", "--controller-oom-score-adj"] {
+            let mut argv = vec![
+                "--confirm",
+                "--node-memory-bytes",
+                "1GiB",
+                "--node-processes",
+                "512",
+                "--controller-reserve-bytes",
+                "128MiB",
+                "--controller-oom-score-adj",
+                "-500",
+            ];
+            let at = argv.iter().position(|arg| *arg == missing).unwrap();
+            argv.drain(at..at + 2);
+            assert!(
+                NodeHostSetupArgs::try_parse_from(argv).is_err(),
+                "{missing}"
+            );
+        }
+    }
+
+    /// The administrator step's argv keeps the exact shape the installed
+    /// sudoers rule admits: `host-provision --app-root <root>
+    /// --controller-account-json <one token> --node-resources-json <one
+    /// token>`, with the optional publisher token last. Every JSON value is one
+    /// token with no spaces, and no other argument is added.
+    #[test]
+    fn host_provision_argv_keeps_the_sudoers_shape() {
+        let account: lillux::ControllerAccount = serde_json::from_value(
+            serde_json::json!({"implementation": "unix", "uid": 1000, "gid": 998}),
+        )
+        .unwrap();
+        let resources = lillux::NodeHostResources {
+            maximum_memory_bytes: 4294967296,
+            maximum_processes: 512,
+            controller_reserve_bytes: 536870912,
+            controller_oom_score_adj: -500,
+        };
+        let argv = host_provision_arguments(
+            Path::new("/home/leo/ryeos-rm/probe/app"),
+            &account,
+            &resources,
+            None,
+        )
+        .unwrap();
+        let argv: Vec<&str> = argv.iter().map(|arg| arg.to_str().unwrap()).collect();
+        assert_eq!(
+            [argv[0], argv[1], argv[2], argv[3], argv[5]],
+            [
+                "host-provision",
+                "--app-root",
+                "/home/leo/ryeos-rm/probe/app",
+                "--controller-account-json",
+                "--node-resources-json",
+            ]
+        );
+        assert_eq!(argv.len(), 7);
+        for token in [argv[4], argv[6]] {
+            assert!(
+                !token.is_empty() && !token.contains(char::is_whitespace),
+                "{token}"
+            );
+        }
+        assert_eq!(
+            lillux::NodeHostResources::from_json(argv[6]).unwrap(),
+            resources
+        );
+    }
+
+    #[test]
+    fn host_setup_refuses_an_oom_score_outside_the_range_typed() {
+        let resources = lillux::NodeHostResources {
+            maximum_memory_bytes: 1073741824,
+            maximum_processes: 512,
+            controller_reserve_bytes: 134217728,
+            controller_oom_score_adj: -1000,
+        };
+        assert_eq!(
+            resources.validate().unwrap_err().code(),
+            "node_resources_oom_score_outside_range"
+        );
     }
 
     fn policy_generation_reset_args(confirm: bool) -> NodePolicyGenerationResetArgs {

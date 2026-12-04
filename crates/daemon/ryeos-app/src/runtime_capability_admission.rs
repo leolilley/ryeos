@@ -14,27 +14,36 @@ pub const PROJECT_RUNTIME_CAPS_OPERATOR_ONLY: &str = "project_runtime_caps_opera
 
 /// Whether the key a launch or preview acts for may mint runtime authority
 /// from a project's own signed manifest. Judged by key alone: the key is the
-/// node's configured operator, or speaks for the owner the operator key acts
-/// for. Every caller states it; there is no default.
+/// node's configured operator key or an active Operator-role signer. A key
+/// linked to the operator's owner is not: a linked device key acts only on
+/// its own grant. Every caller states it; there is no default.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProjectMint {
-    /// The requesting key is the node's admitted operator.
+    /// The requesting key is the node's operator key or an active
+    /// Operator-role signer.
     OperatorKey,
     /// Any other key, or an operator that could not be established.
     NoProjectMint,
 }
 
 impl ProjectMint {
-    /// Judge `key` (`fp:<hex>`) at the node's current time. A failure to load
-    /// the operator identity or resolve an owner is never the operator.
+    /// Judge `key` (`fp:<hex>`). A failure to load the operator identity is
+    /// never the operator.
     pub fn for_requesting_key(
         app_root: &Path,
         trust_store: &ryeos_engine::trust::TrustStore,
         key: &str,
     ) -> Self {
-        Self::for_requesting_key_at(app_root, trust_store, key, lillux::time::unix_secs_now())
+        if crate::operator_authority::is_operator_key_or_active_operator_signer(
+            app_root,
+            trust_store,
+            key,
+        ) {
+            Self::OperatorKey
+        } else {
+            Self::NoProjectMint
+        }
     }
-
     /// [`Self::for_requesting_key`] for the key a plan was requested by: a
     /// local principal's own key, or a delegated request's calling key.
     pub fn for_requested_by(
@@ -44,21 +53,6 @@ impl ProjectMint {
     ) -> Self {
         let key = crate::operator_authority::requesting_key(requested_by);
         Self::for_requesting_key(app_root, trust_store, key)
-    }
-
-    /// [`Self::for_requesting_key`] judging key links at `now_secs`.
-    pub fn for_requesting_key_at(
-        app_root: &Path,
-        trust_store: &ryeos_engine::trust::TrustStore,
-        key: &str,
-        now_secs: u64,
-    ) -> Self {
-        if crate::operator_authority::is_admitted_operator_key(app_root, trust_store, key, now_secs)
-        {
-            Self::OperatorKey
-        } else {
-            Self::NoProjectMint
-        }
     }
 }
 

@@ -218,7 +218,8 @@ machine:
 ./scripts/pkg/install-local-direct.sh \
   --populate --all --trust-source-publishers
 ryeos node host setup --confirm \
-  --node-memory-bytes 8589934592 --node-processes 512
+  --node-memory-bytes 8589934592 --node-processes 512 \
+  --controller-reserve-bytes 1073741824 --controller-oom-score-adj -500
 ryeos start
 ryeos web          # or: ryeos tui
 ```

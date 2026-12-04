@@ -415,7 +415,9 @@ async fn two_formats_of_one_tool_name_are_refused_with_candidates() {
     let project = tempfile::tempdir().expect("project tempdir");
     plant_gap_echo(project.path(), Some(&fixture.user));
     let signed = lillux::signature::sign_content(GAP_ECHO_TOOL, &fixture.user, "#", None);
-    std::fs::write(project.path().join(".ryeos/tools/gap/echo.json"), signed)
+    // `.yml` is a second format the tool kind declares beside `.yaml`; `.json`
+    // is not declared for any kind, so a file of that name is no item at all.
+    std::fs::write(project.path().join(".ryeos/tools/gap/echo.yml"), signed)
         .expect("write second format of the gap echo tool");
 
     let (status, body) = execute_gap_echo(&h, project.path()).await;
@@ -436,7 +438,7 @@ async fn two_formats_of_one_tool_name_are_refused_with_candidates() {
         "body={body:#}"
     );
     assert!(
-        candidates.contains(".ryeos/tools/gap/echo.json"),
+        candidates.contains(".ryeos/tools/gap/echo.yml"),
         "body={body:#}"
     );
     assert!(
