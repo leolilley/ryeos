@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-04T17:29:27Z:85b39aa55765e366128f507a1650eb4b3aaadc9ceeb98457b26b02288c6ca8d6:tzhteeqIpULPPzt0Q0V7PnGyKBZFowg/IsiuaOldiuFq80H34aHAn3c/60oEBbtJ93ITji9azVuR2U0D77IGAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T18:29:19Z:58b3a0a02912016420a00a0947b5ddd704032f94d7091df9fa8d09f93e4e91a8:uaTwvPqrs8Q8tY34Ce2r1Gr5aBYBpRZLhbMrclvbxZiSvJkeXVjzn4g6psnq5gvFS8TsWZlZSHGyPvWUwA7tBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no ryeos authority.
@@ -66,7 +66,7 @@ note "registered: $(tr -d '\n' <"$tmp/register.out" | cut -c1-300)"
 
 # Print the fire ids of proof-fire, one per line, with their trigger reason.
 fires() {
-  op scheduler show-fires proof-fire >"$tmp/fires.out"
+  op scheduler show fires proof-fire >"$tmp/fires.out"
   python3 -I - "$tmp/fires.out" <<'PY'
 import json, sys
 
