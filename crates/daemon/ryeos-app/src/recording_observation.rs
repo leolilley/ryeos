@@ -167,6 +167,22 @@ pub fn observe(counts: &BTreeMap<String, u64>) -> RecordingObservation {
 
 #[cfg(test)]
 mod tests {
+    /// The refusal travels as a type a caller can downcast, with its code a
+    /// constant on that type, never only as a message prefix.
+    #[test]
+    fn the_second_write_refusal_is_a_typed_error() {
+        let error: anyhow::Error = RecordingDepthAlreadyRecorded.into();
+        assert!(
+            error
+                .downcast_ref::<RecordingDepthAlreadyRecorded>()
+                .is_some()
+        );
+        assert_eq!(
+            RecordingDepthAlreadyRecorded::CODE,
+            "recording_depth_already_recorded"
+        );
+    }
+
     #[test]
     fn the_recording_depth_is_written_once() {
         let record = ryeos_state::objects::RecordingDepthRecord {
