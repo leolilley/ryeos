@@ -224,35 +224,30 @@ pub fn group_presence(_pgid: i64, _retained_leader: Option<u32>, _owned: &[u32])
     GroupPresence::Undecidable
 }
 
-/// The command names of the live members of the process group `pid` belongs
-/// to, as the kernel records them (`/proc/<pid>/stat`'s name, at most 15
-/// bytes; lossy where not UTF-8). A finished (zombie) member is not live.
-/// `None` when `pid` is gone or the namespace cannot be read.
+/// The executables of the live members of the process group `pid` belongs
+/// to, as `/proc/<member>/exe` resolves them: the file each member is running,
+/// however it was exec'd (a process exec'd from a file descriptor carries the
+/// descriptor number as its command name, so names do not identify it). A
+/// finished (zombie) member, or one whose executable cannot be read, is left
+/// out. `None` when `pid` is gone or the namespace cannot be read.
 #[cfg(target_os = "linux")]
-pub fn process_group_command_names(pid: u32) -> Option<Vec<String>> {
+pub fn process_group_executables(pid: u32) -> Option<Vec<std::path::PathBuf>> {
     let (_, _, pgid) = parse_proc_stat(&std::fs::read(format!("/proc/{pid}/stat")).ok()?).ok()?;
-    let mut names = Vec::new();
+    let mut executables = Vec::new();
     for member in scan_group_members(pgid, None)? {
         if is_finished_state(member.state) {
             continue;
         }
-        let Ok(raw) = std::fs::read(format!("/proc/{}/stat", member.pid)) else {
-            continue;
-        };
-        let open = raw.iter().position(|byte| *byte == b'(');
-        let close = raw.iter().rposition(|byte| *byte == b')');
-        if let (Some(open), Some(close)) = (open, close)
-            && close > open
-        {
-            names.push(String::from_utf8_lossy(&raw[open + 1..close]).into_owned());
+        if let Ok(path) = std::fs::read_link(format!("/proc/{}/exe", member.pid)) {
+            executables.push(path);
         }
     }
-    Some(names)
+    Some(executables)
 }
 
 /// Process groups are only readable through the Linux pid namespace.
 #[cfg(not(target_os = "linux"))]
-pub fn process_group_command_names(_pid: u32) -> Option<Vec<String>> {
+pub fn process_group_executables(_pid: u32) -> Option<Vec<std::path::PathBuf>> {
     None
 }
 mod oci_lifecycle;
@@ -2239,24 +2234,29 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn a_process_groups_command_names_include_an_execd_member() {
+    fn a_process_groups_executables_include_an_execd_member() {
         use std::os::unix::process::CommandExt as _;
-        let mut child = std::process::Command::new("sleep")
+        let sleep = ["/usr/bin/sleep", "/bin/sleep"]
+            .into_iter()
+            .find(|path| std::path::Path::new(path).exists())
+            .expect("a sleep binary");
+        let expected = std::fs::canonicalize(sleep).unwrap();
+        let mut child = std::process::Command::new(sleep)
             .arg("30")
             .process_group(0)
             .spawn()
             .unwrap();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        let names = loop {
-            let names = process_group_command_names(child.id()).unwrap_or_default();
-            if names.iter().any(|name| name == "sleep") || std::time::Instant::now() > deadline {
-                break names;
+        let executables = loop {
+            let executables = process_group_executables(child.id()).unwrap_or_default();
+            if executables.contains(&expected) || std::time::Instant::now() > deadline {
+                break executables;
             }
             std::thread::sleep(std::time::Duration::from_millis(20));
         };
         child.kill().unwrap();
         child.wait().unwrap();
-        assert!(names.iter().any(|name| name == "sleep"), "{names:?}");
+        assert!(executables.contains(&expected), "{executables:?}");
     }
     /// A reaped child's pid answers neither `/proc/<pid>/stat` nor
     /// `/proc/<pid>/status`; both reads report absence, never a procfs error.
