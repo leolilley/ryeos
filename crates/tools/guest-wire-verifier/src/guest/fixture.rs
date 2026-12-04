@@ -278,6 +278,7 @@ pub fn prepare(inputs: &FixtureInputs<'_>) -> Result<Prepared> {
             execution_path: COMMAND_PATH.into(),
         },
         admitted_project_root: Some(ADMITTED_DIRECT_PROJECT_ROOT.into()),
+        recording_depths: Vec::new(),
     };
     let artifact = AdmittedLaunchArtifactIdentity::DirectItemExecutor {
         executor_ref: "tool:guest-wire/probe".into(),

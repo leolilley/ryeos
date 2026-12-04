@@ -106,9 +106,11 @@ pub use cas::{
 pub use guest_account::{GuestRuntimeAccount, effective_uid};
 pub use host_service::{
     HostServiceAssociation, HostServiceController, HostServiceInstallation, HostServiceLaunch,
-    HostServiceLogDirectoryRefused, LogRootAdmission, discover_host_service,
-    exec_install_transaction, host_log_root_admission, list_host_services, provision_host_service,
-    retire_host_service, run_as_administrator, validate_install_transaction,
+    HostServiceLogDirectoryRefused, LogRootAdmission, MAXIMUM_CONTROLLER_OOM_SCORE_ADJ,
+    MINIMUM_CONTROLLER_OOM_SCORE_ADJ, NodeHostResources, NodeHostResourcesRefusal,
+    discover_host_service, exec_install_transaction, host_log_root_admission, list_host_services,
+    provision_host_service, retire_host_service, run_as_administrator,
+    validate_install_transaction,
 };
 pub use json::deserialize_json_str_stack_safe;
 pub use local_ipc::{
@@ -125,7 +127,7 @@ pub use process_control::{
     ProcessScopeAllocation, ProcessScopeCapability, ProcessScopeConfiguration,
     ProcessScopeLaunchError, ProcessScopeProvider, ProcessScopeQualification, ProcessScopeRecovery,
     ProcessScopeResourceLimits, QuiescedProcessScope, ResourceLimitedProcessScope,
-    ScopeLimitsQualification, require_administrator,
+    ScopeLimitsQualification, ScopeMemoryEvents, require_administrator,
 };
 pub use process_control::{
     ExactProcessIdentity, ExactProcessRoot, GroupBasis, GroupPresence, ProcessEndError,

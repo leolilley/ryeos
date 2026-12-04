@@ -41,6 +41,7 @@ or launches it looks beside itself.
 ```sh
 ryeos node host setup --confirm \
   --node-memory-bytes <BYTES> --node-processes <COUNT> \
+  --controller-reserve-bytes <BYTES> --controller-oom-score-adj -500 \
   --publisher-key /secure/publisher/key.pem \
   --publisher-bearer-file /secure/publisher/bearer \
   --publisher-policy /secure/publisher/policy.json \

@@ -112,15 +112,18 @@ pub(crate) fn verify_retained_lifecycle_declaration(
         lillux::sha256_hex(signed_manifest) == source.signed_bundle_manifest_blob_hash,
         "retained lifecycle signed Bundle bytes differ from CAS identity"
     );
-    let encoded = source
-        .signer_verifying_key
-        .strip_prefix("ed25519:")
-        .context("retained lifecycle public verifier is not Ed25519")?;
-    let key_bytes: [u8; 32] = base64::engine::general_purpose::STANDARD
-        .decode(encoded)?
-        .try_into()
-        .map_err(|_| anyhow::anyhow!("retained lifecycle public verifier length changed"))?;
-    let verifier = lillux::crypto::VerifyingKey::from_bytes(&key_bytes)?;
+    let verifier = crate::keys::tagged_key(
+        &source.signer_verifying_key,
+        "retained lifecycle public verifier",
+        &crate::keys::KeyRefusals {
+            not_ed25519: "retained lifecycle public verifier is not Ed25519",
+            wrong_length: "retained lifecycle public verifier length changed",
+            malformed: "retained lifecycle public verifier is malformed",
+        },
+    )?
+    .as_ed25519()
+    .copied()
+    .ok_or_else(|| anyhow::anyhow!("key is not an Ed25519 key"))?;
     let verified = ryeos_bundle::manifest::verify_retained_manifest_bytes(
         signed_manifest,
         &source.bundle_name,
@@ -212,15 +215,18 @@ pub(crate) fn verify_retained_lifecycle_closure(
         .get_blob_bounded(&source.signed_bundle_manifest_blob_hash, 256 * 1024)?
         .context("retained lifecycle signed Bundle manifest is absent")?;
     verify_retained_lifecycle_declaration(&source, &signed_manifest)?;
-    let encoded = source
-        .signer_verifying_key
-        .strip_prefix("ed25519:")
-        .context("retained lifecycle verifier is not Ed25519")?;
-    let key_bytes: [u8; 32] = base64::engine::general_purpose::STANDARD
-        .decode(encoded)?
-        .try_into()
-        .map_err(|_| anyhow::anyhow!("retained lifecycle verifier length changed"))?;
-    let verifier = lillux::crypto::VerifyingKey::from_bytes(&key_bytes)?;
+    let verifier = crate::keys::tagged_key(
+        &source.signer_verifying_key,
+        "retained lifecycle verifier",
+        &crate::keys::KeyRefusals {
+            not_ed25519: "retained lifecycle verifier is not Ed25519",
+            wrong_length: "retained lifecycle verifier length changed",
+            malformed: "retained lifecycle verifier is malformed",
+        },
+    )?
+    .as_ed25519()
+    .copied()
+    .ok_or_else(|| anyhow::anyhow!("key is not an Ed25519 key"))?;
     for executable in &source.executables {
         let signed_manifest_ref = cas
             .get_blob_bounded(
@@ -288,11 +294,18 @@ pub(crate) fn publish_retained_lifecycle_artifacts(
         capture.executables.len() == 3 || capture.executables.len() == 4,
         "captured lifecycle executable inventory is incomplete"
     );
-    let verifier = lillux::crypto::VerifyingKey::from_bytes(&capture.bundle_verifying_key)?;
+    let verifier_key = crate::keys::raw_key(
+        &capture.bundle_verifying_key,
+        "captured lifecycle verifier is invalid",
+    )?;
     ensure!(
-        lillux::crypto::fingerprint(&verifier) == capture.signer_fingerprint,
+        verifier_key.fingerprint().to_hex() == capture.signer_fingerprint,
         "captured lifecycle verifier differs from admitted signer"
     );
+    let verifier = verifier_key
+        .as_ed25519()
+        .copied()
+        .ok_or_else(|| anyhow::anyhow!("key is not an Ed25519 key"))?;
     let target = lillux::platform::current_binary_target()?;
     let mut executables = Vec::with_capacity(capture.executables.len());
     for item in &capture.executables {
@@ -475,15 +488,18 @@ pub(crate) fn recover_retained_lifecycle_backend(
         .get_blob_bounded(&source.signed_bundle_manifest_blob_hash, 256 * 1024)?
         .context("retained signed Bundle manifest is absent")?;
     let declaration = verify_retained_lifecycle_declaration(&source, &signed_manifest)?;
-    let key_bytes: [u8; 32] = base64::engine::general_purpose::STANDARD
-        .decode(
-            source
-                .signer_verifying_key
-                .strip_prefix("ed25519:")
-                .context("retained Bundle verifier is not Ed25519")?,
-        )?
-        .try_into()
-        .map_err(|_| anyhow::anyhow!("retained Bundle verifier has wrong length"))?;
+    let key_bytes: [u8; 32] = crate::keys::tagged_key(
+        &source.signer_verifying_key,
+        "retained Bundle verifier",
+        &crate::keys::KeyRefusals {
+            not_ed25519: "retained Bundle verifier is not Ed25519",
+            wrong_length: "retained Bundle verifier has wrong length",
+            malformed: "retained Bundle verifier is malformed",
+        },
+    )?
+    .raw_bytes()
+    .try_into()
+    .map_err(|_| anyhow::anyhow!("retained Bundle verifier has wrong length"))?;
     let mut executables = Vec::with_capacity(source.executables.len());
     for item in &source.executables {
         let (mut payload, bytes) = cas

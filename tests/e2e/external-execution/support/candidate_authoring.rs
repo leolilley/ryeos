@@ -593,6 +593,8 @@ version: "1.0.0"
 executor_id: "@subprocess"
 description: Joined external candidate structured-session fixture
 execution_protocol: protocol:ryeos/core/trusted_structured_session
+recording_depths:
+  - {{ protocol: "protocol:ryeos/core/trusted_structured_session", depth: structured }}
 filesystem_authority: node_policy
 session_resources:
   real_uid_process_limit: 4096
