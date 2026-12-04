@@ -108,6 +108,7 @@ pub mod qualification_consumer_input;
 mod qualification_consumer_observation;
 pub mod qualification_workspace_custody;
 pub mod reads_projection;
+pub mod recording_observation;
 pub mod recovery_execution_gate;
 pub mod recovery_nudge;
 pub mod remote_consumer_launch;
