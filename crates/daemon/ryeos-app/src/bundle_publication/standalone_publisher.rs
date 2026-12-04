@@ -478,18 +478,20 @@ impl StandalonePublisherPolicy {
             &self.core_seed_qualification_policy.policy.verifier_ref,
             &self.substrate_qualification_policy.policy.verifier_ref,
         )?;
-        let qualification_key =
-            lillux::crypto::VerifyingKey::from_bytes(&self.qualification_signer_public_key)?;
+        let qualification_key = crate::keys::raw_key(
+            &self.qualification_signer_public_key,
+            "qualification signer public key is invalid",
+        )?;
         anyhow::ensure!(
-            lillux::crypto::fingerprint(&qualification_key)
-                == self.qualification_signer_fingerprint,
+            qualification_key.fingerprint().to_hex() == self.qualification_signer_fingerprint,
             "qualification signer key and fingerprint disagree"
         );
-        let substrate_build_key =
-            lillux::crypto::VerifyingKey::from_bytes(&self.substrate_build_signer_public_key)?;
+        let substrate_build_key = crate::keys::raw_key(
+            &self.substrate_build_signer_public_key,
+            "substrate build signer public key is invalid",
+        )?;
         anyhow::ensure!(
-            lillux::crypto::fingerprint(&substrate_build_key)
-                == self.substrate_build_signer_fingerprint,
+            substrate_build_key.fingerprint().to_hex() == self.substrate_build_signer_fingerprint,
             "substrate build signer key and fingerprint disagree"
         );
         self.portable_qualification_verifier_artifact_identity
@@ -958,8 +960,13 @@ impl StandalonePublisherProof {
         policy: StandalonePublisherPolicy,
     ) -> anyhow::Result<Self> {
         policy.validate()?;
-        let qualification_key =
-            lillux::crypto::VerifyingKey::from_bytes(&policy.qualification_signer_public_key)?;
+        let qualification_key = crate::keys::raw_key(
+            &policy.qualification_signer_public_key,
+            "qualification signer public key is invalid",
+        )?
+        .as_ed25519()
+        .copied()
+        .ok_or_else(|| anyhow::anyhow!("key is not an Ed25519 key"))?;
         Ok(Self {
             cas,
             policy,
@@ -977,8 +984,13 @@ impl StandalonePublisherProof {
     ) -> anyhow::Result<Self> {
         policy.validate()?;
         ownership.validate()?;
-        let qualification_key =
-            lillux::crypto::VerifyingKey::from_bytes(&policy.qualification_signer_public_key)?;
+        let qualification_key = crate::keys::raw_key(
+            &policy.qualification_signer_public_key,
+            "qualification signer public key is invalid",
+        )?
+        .as_ed25519()
+        .copied()
+        .ok_or_else(|| anyhow::anyhow!("key is not an Ed25519 key"))?;
         Ok(Self {
             cas,
             policy,
@@ -1059,9 +1071,13 @@ impl BundleReleaseEvidenceProof for StandalonePublisherProof {
             self.cas.as_ref(),
             &selected.witness_hash,
         )?)?;
-        let build_key = lillux::crypto::VerifyingKey::from_bytes(
+        let build_key = crate::keys::raw_key(
             &self.policy.substrate_build_signer_public_key,
-        )?;
+            "substrate build signer public key is invalid",
+        )?
+        .as_ed25519()
+        .copied()
+        .ok_or_else(|| anyhow::anyhow!("key is not an Ed25519 key"))?;
         anyhow::ensure!(
             lillux::crypto::fingerprint(&build_key)
                 == self.policy.substrate_build_signer_fingerprint,
@@ -1240,9 +1256,13 @@ impl BundleReleaseEvidenceProof for StandalonePublisherProof {
             evidence.product_coordinate.owner_principal == accepted_capture.owner_principal,
             "qualification belongs to another product owner"
         );
-        let build_key = lillux::crypto::VerifyingKey::from_bytes(
+        let build_key = crate::keys::raw_key(
             &self.policy.substrate_build_signer_public_key,
-        )?;
+            "substrate build signer public key is invalid",
+        )?
+        .as_ed25519()
+        .copied()
+        .ok_or_else(|| anyhow::anyhow!("key is not an Ed25519 key"))?;
         for (result, witness_hash) in [
             (accepted, &generation.selected_product_witness),
             (

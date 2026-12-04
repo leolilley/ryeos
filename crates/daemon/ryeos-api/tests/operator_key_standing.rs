@@ -7,7 +7,10 @@
 //! These tests pin that rule at every place the node asks "is this key the
 //! operator?": the request-time key judgement and the remote-principal
 //! operator check (`is_admitted_operator_key`, `require_admitted_operator`),
-//! the launch plan's project mint, and the resume's live-root readmission.
+//! and the resume's live-root readmission. The launch plan's project mint is
+//! narrower: only the configured operator key or an active Operator-role
+//! signer mints from a project's own manifest, so a linked or pinned key that
+//! is the operator elsewhere is not the operator there.
 
 use ryeos_api::test_support as test_state;
 use ryeos_app::handler_context::HandlerContext;
@@ -137,12 +140,9 @@ fn judged_operator_at_every_point(state: &AppState, key: &str) -> [bool; 4] {
     let request_remote =
         ryeos_app::operator_authority::require_admitted_operator(state, &remote_principal(key))
             .is_ok();
-    let plan = ProjectMint::for_requesting_key_at(
-        &state.config.app_root,
-        &state.engine.trust_store,
-        key,
-        now,
-    ) == ProjectMint::OperatorKey;
+    let plan =
+        ProjectMint::for_requesting_key(&state.config.app_root, &state.engine.trust_store, key)
+            == ProjectMint::OperatorKey;
     // An operator is readmitted to any existing live directory; any other key
     // only to a checkout registered to it, and this one is registered to no
     // one.
@@ -162,14 +162,15 @@ fn judged_operator_at_every_point(state: &AppState, key: &str) -> [bool; 4] {
 }
 
 #[test]
-fn an_active_linked_key_is_the_operator_at_every_point() {
+fn an_active_linked_key_is_the_operator_everywhere_but_the_project_mint() {
     let (_tmp, _owner, mut state) = test_state::build_test_state();
     let linked = lillux::crypto::SigningKey::from_bytes(&[41u8; 32]);
     let link = link_into_operator_owner(&mut state, &linked);
     rebuild_store(&mut state, Vec::new(), vec![link], Vec::new());
     assert_eq!(
         judged_operator_at_every_point(&state, &key_id(&linked)),
-        [true; 4]
+        [true, true, false, true],
+        "the operator at request and resume; never the project mint, which a link does not reach"
     );
 }
 
@@ -203,7 +204,8 @@ fn a_key_the_operators_pinned_record_retired_is_never_the_operator() {
     rebuild_store(&mut state, Vec::new(), Vec::new(), vec![active]);
     assert_eq!(
         judged_operator_at_every_point(&state, &key_id(&key)),
-        [true; 4]
+        [true, true, false, true],
+        "the operator at request and resume; never the project mint, which a pinned record does not reach"
     );
 
     for later in [PrincipalEventKind::RetireKey, PrincipalEventKind::RevokeKey] {

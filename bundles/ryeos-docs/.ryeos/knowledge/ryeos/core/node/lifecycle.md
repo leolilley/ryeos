@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T05:05:56Z:6bee8b3a09f6c60c525a4aa7fb8e05e8f95aa8d1b00f6af39bc2c21a5e4b675c:8TzEnyXvjPZQamkzqzROwp/J4W4DtBIqB1X+mj3jgWpDyNGVdm/cGwHx9CJqgwwqFiTV2ZGa7teUrIVVB6QLCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-04T08:34:09Z:0ec20125cadb24f3198e8473bc91ad2104e6e29f323f4d70e95d7f91b508d148:rrIuG11fo01ZzvvbIzf7JLx/ViuPQq0xOD1Rq7dI4u+LZxhLzZWmU/XZpt2QFYRcCXWugdKcD6pMaYVyNI62Cw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [node, lifecycle, init, start, stop, status, ryeos-node]
@@ -20,7 +20,8 @@ ryeos init --node-profile standard --host-class local
 ryeos start
 ryeos stop
 ryeos node status
-ryeos node host setup --confirm --node-memory-bytes <size> --node-processes <count>
+ryeos node host setup --confirm --node-memory-bytes <size> --node-processes <count> \
+  --controller-reserve-bytes <size> --controller-oom-score-adj -500
 ryeos node host retire --confirm
 ```
 

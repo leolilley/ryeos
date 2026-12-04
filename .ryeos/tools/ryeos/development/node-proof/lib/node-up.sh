@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-03T18:01:35Z:771ebfc3a4b0e9008a827eb6e10ebf1f3c9fa6e1c1b8cae3d43958f4bb0cc985:bOzxa2XTP5iEWM+aiL8Gxa/dFe20yGwbgD6tHe/YntDXKimOgdZw2qC0RM3ifpPAbwQw6TqF0I1JcJKS6XSLBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T10:30:26Z:80e045a05d330182f5d251bccf77e93bae71ad3258ae90b500b15b70e9feb442:mFgLd/iYGlxpTXM9vpanIbafE9u0O/qSQxbNslHUFyK4+uki2eeoJGZvG5iG9qx9h2PVZ+roFSxZhK2b/hqLAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI helper in the development bundle; lib/ is excluded from
 # Tool resolution, so this is signed source, not an admitted Tool. It grants no
 # RyeOS authority.
@@ -25,7 +25,9 @@
 #     for a proof; it is not an isolation claim. Every call into the node, and
 #     the node itself, gets a cleared environment (env -i) with only PATH, HOME
 #     (the node's own, <work>/home) and RYEOS_APP_ROOT, never the runner's
-#     (no GITHUB_TOKEN or anything else).
+#     (no GITHUB_TOKEN or anything else); the shim also passes
+#     RYEOS_CLIENT_KEY when the caller sets it, so a proof can sign as a
+#     member's key rather than the node's operator.
 #
 # The release path (release-rollover/lib/rollover-check.sh) uses local mode
 # only and never passes --host-class hosted.
@@ -73,6 +75,9 @@ work=""
 ready_seconds=300
 node_memory_bytes=8589934592
 node_processes=8192
+# Memory kept for the daemon inside the ceiling, and its oom_score_adj.
+controller_reserve_bytes=1073741824
+controller_oom_score_adj=-500
 service_log_root=/var/log/lillux-host-service
 
 fail() {
@@ -338,7 +343,9 @@ if [[ "$mode" == hosted ]]; then
     # The shim every later ryeos call for this node uses.
     sudo -n tee "$bin_dir/ryeos-as-node" >/dev/null <<SHIM
 #!/bin/sh
-exec sudo -n env -i "PATH=$NODE_PATH" "HOME=$node_home" "RYEOS_APP_ROOT=\${RYEOS_APP_ROOT:-$app_root}" "$ryeos_bin" "\$@"
+# A caller signing as another key (RYEOS_CLIENT_KEY, a member's key file)
+# keeps it; nothing else of the caller's environment reaches the CLI.
+exec sudo -n env -i "PATH=$NODE_PATH" "HOME=$node_home" "RYEOS_APP_ROOT=\${RYEOS_APP_ROOT:-$app_root}" \${RYEOS_CLIENT_KEY:+"RYEOS_CLIENT_KEY=\$RYEOS_CLIENT_KEY"} "$ryeos_bin" "\$@"
 SHIM
     sudo -n chmod 0755 "$bin_dir/ryeos-as-node"
     cli="$bin_dir/ryeos-as-node"
@@ -359,6 +366,7 @@ associated=1
 save_state
 timeout 180 "$ryeos_bin" node host setup --confirm --app-root "$app_root" \
     --node-memory-bytes "$node_memory_bytes" --node-processes "$node_processes" \
+    --controller-reserve-bytes "$controller_reserve_bytes" --controller-oom-score-adj "$controller_oom_score_adj" \
     >"$work/host-setup.log" 2>&1 || {
     sed 's/^/    /' "$work/host-setup.log" >&2
     fail "host setup failed"

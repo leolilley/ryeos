@@ -18,6 +18,7 @@ mod product_transport_large_content_e2e;
 mod qualification_testimony_transport_e2e;
 mod remote_delegation_e2e;
 mod remote_offline_operation_delivery_e2e;
+mod retired_publisher_e2e;
 mod revoked_bundle_signer_e2e;
 mod root_admission_e2e;
 mod route_principal_authority_e2e;
