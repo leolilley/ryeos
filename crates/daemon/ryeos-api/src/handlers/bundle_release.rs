@@ -11,6 +11,7 @@ use std::{
 
 use anyhow::Context as _;
 use base64::Engine as _;
+use ryeos_app::handler_error::typed_refusal;
 use ryeos_app::{
     bundle_publication::producer::{
         BundleReleaseAuthorities, BundleReleaseOperation, CatalogRequestPublicationRequest,
@@ -894,11 +895,22 @@ impl CalibrationLaneEnvironment {
     }
 }
 
+/// The evidence schema the development-platform verifier emits
+/// (`development-platform.py`); calibration accepts exactly this version.
+const PLATFORM_EVIDENCE_SCHEMA: &str = "ryeos.development_platform_evidence.v2";
+const PLATFORM_EVIDENCE_SCHEMA_VERSION: u64 = 2;
+const PLATFORM_EVIDENCE_INVALID: &str = "calibration_platform_evidence_invalid";
+
 fn qualified_platform_target(
     environment: &ryeos_node_runtime::calibration_policy::CalibrationEnvironmentProduct,
 ) -> anyhow::Result<ryeos_bundle_publication_contract::BundleTarget> {
-    let evidence = environment
-        .qualification_probe_evidence
+    platform_target_from_evidence(&environment.qualification_probe_evidence)
+}
+
+fn platform_target_from_evidence(
+    evidence: &Value,
+) -> anyhow::Result<ryeos_bundle_publication_contract::BundleTarget> {
+    let evidence = evidence
         .as_object()
         .context("platform qualification evidence must be an object")?;
     let expected_top = [
@@ -919,21 +931,51 @@ fn qualified_platform_target(
     ]
     .into_iter()
     .collect::<std::collections::BTreeSet<_>>();
-    anyhow::ensure!(
-        evidence
-            .keys()
-            .map(String::as_str)
-            .collect::<std::collections::BTreeSet<_>>()
-            == expected_top,
-        "platform qualification evidence fields are not the closed current schema"
-    );
-    anyhow::ensure!(
-        evidence.get("schema").and_then(Value::as_str)
-            == Some("ryeos.development_platform_evidence.v1")
-            && evidence.get("schema_version").and_then(Value::as_u64) == Some(1)
-            && evidence.get("network_contacted").and_then(Value::as_bool) == Some(false),
-        "platform qualification evidence schema or network testimony is invalid"
-    );
+    let found_top = evidence
+        .keys()
+        .map(String::as_str)
+        .collect::<std::collections::BTreeSet<_>>();
+    if found_top != expected_top {
+        let differing = found_top
+            .symmetric_difference(&expected_top)
+            .copied()
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Err(typed_refusal(
+            PLATFORM_EVIDENCE_INVALID,
+            409,
+            format!(
+                "platform qualification evidence fields are not the closed current schema \
+                 ({PLATFORM_EVIDENCE_SCHEMA}); differing fields: {differing}"
+            ),
+        )
+        .into());
+    }
+    let schema = evidence.get("schema").and_then(Value::as_str);
+    let schema_version = evidence.get("schema_version").and_then(Value::as_u64);
+    if schema != Some(PLATFORM_EVIDENCE_SCHEMA)
+        || schema_version != Some(PLATFORM_EVIDENCE_SCHEMA_VERSION)
+    {
+        return Err(typed_refusal(
+            PLATFORM_EVIDENCE_INVALID,
+            409,
+            format!(
+                "platform qualification evidence is schema {} version {}; calibration accepts \
+                 {PLATFORM_EVIDENCE_SCHEMA} version {PLATFORM_EVIDENCE_SCHEMA_VERSION}",
+                schema.unwrap_or("absent"),
+                schema_version.map_or_else(|| "absent".to_owned(), |v| v.to_string()),
+            ),
+        )
+        .into());
+    }
+    if evidence.get("network_contacted").and_then(Value::as_bool) != Some(false) {
+        return Err(typed_refusal(
+            PLATFORM_EVIDENCE_INVALID,
+            409,
+            "platform qualification evidence does not testify that no network was contacted",
+        )
+        .into());
+    }
     let target = evidence
         .get("target")
         .and_then(Value::as_object)
@@ -5392,5 +5434,89 @@ mod tests {
             compiled.sort_unstable();
             assert_eq!(compiled, signed, "capability drift for {service_name}");
         }
+    }
+
+    /// The probe evidence exactly as `development-platform.py` builds it
+    /// (same keys, same fixed values; digests and counts stand in).
+    fn verifier_platform_evidence() -> Value {
+        json!({
+            "schema": "ryeos.development_platform_evidence.v2",
+            "target": {"triple": "x86_64-unknown-linux-gnu", "architecture": "x86_64", "operating_system": "linux", "abi": "gnu"},
+            "compiler": {"rustc": "1.95.0"},
+            "executable": {"sha256": "a".repeat(64)},
+            "abi_members": {"loader_sha256": "b".repeat(64), "libc_sha256": "c".repeat(64)},
+            "schema_version": 2,
+            "runtime_inventory_digest": "d".repeat(64),
+            "runtime_entry_count": 19551,
+            "runtime_total_bytes": 1026378565_u64,
+            "required_executables": ["rust/bin/cargo", "rust/bin/rustc", "rust/bin/rustdoc", "native/bin/ar", "native/bin/collect2", "native/bin/gcc", "native/bin/ld.lld", "zig/zig"],
+            "required_abi_members": ["lib/ld-linux-x86-64.so.2", "lib/libc.so.6", "lib/libc_nonshared.a", "lib/crtbeginS.o", "lib/crtendS.o", "lib/Scrt1.o", "lib/crti.o", "lib/crtn.o"],
+            "elf_closure_digest": "e".repeat(64),
+            "elf_count": 412,
+            "network_contacted": false,
+        })
+    }
+
+    fn refusal_code(error: &anyhow::Error) -> Option<String> {
+        match error.downcast_ref::<ryeos_app::handler_error::HandlerError>() {
+            Some(ryeos_app::handler_error::HandlerError::Structured { code, .. }) => {
+                Some(code.clone())
+            }
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn calibration_accepts_the_platform_evidence_the_verifier_emits() {
+        assert_eq!(
+            platform_target_from_evidence(&verifier_platform_evidence()).unwrap(),
+            ryeos_bundle_publication_contract::BundleTarget::Triple {
+                triple: "x86_64-unknown-linux-gnu".to_owned(),
+            }
+        );
+    }
+
+    #[test]
+    fn calibration_refuses_an_older_platform_evidence_schema_typed() {
+        let mut evidence = verifier_platform_evidence();
+        evidence["schema"] = json!("ryeos.development_platform_evidence.v1");
+        evidence["schema_version"] = json!(1);
+        let error = platform_target_from_evidence(&evidence).unwrap_err();
+        assert_eq!(
+            refusal_code(&error).as_deref(),
+            Some(PLATFORM_EVIDENCE_INVALID),
+            "{error:#}"
+        );
+        assert!(
+            error
+                .to_string()
+                .contains("development_platform_evidence.v1"),
+            "{error:#}"
+        );
+    }
+
+    #[test]
+    fn calibration_refuses_platform_evidence_that_contacted_the_network_typed() {
+        let mut evidence = verifier_platform_evidence();
+        evidence["network_contacted"] = json!(true);
+        let error = platform_target_from_evidence(&evidence).unwrap_err();
+        assert_eq!(
+            refusal_code(&error).as_deref(),
+            Some(PLATFORM_EVIDENCE_INVALID),
+            "{error:#}"
+        );
+    }
+
+    #[test]
+    fn calibration_refuses_platform_evidence_with_another_field_set_typed() {
+        let mut evidence = verifier_platform_evidence();
+        evidence["extra"] = json!(1);
+        let error = platform_target_from_evidence(&evidence).unwrap_err();
+        assert_eq!(
+            refusal_code(&error).as_deref(),
+            Some(PLATFORM_EVIDENCE_INVALID),
+            "{error:#}"
+        );
+        assert!(error.to_string().contains("extra"), "{error:#}");
     }
 }

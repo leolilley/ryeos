@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-04T08:33:45Z:5e484993cc7c1737673bf839e8f33077b169a05a11f761772154cc527ea9eb69:gtMo7yRsJB0FzPggNfcViGTFgiXQ25CDIOHHuxruSZfW25rCLHtkwKVulMtEPxir1QRwLvsaE9D/gINUXdqsCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T10:30:26Z:80e045a05d330182f5d251bccf77e93bae71ad3258ae90b500b15b70e9feb442:mFgLd/iYGlxpTXM9vpanIbafE9u0O/qSQxbNslHUFyK4+uki2eeoJGZvG5iG9qx9h2PVZ+roFSxZhK2b/hqLAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI helper in the development bundle; lib/ is excluded from
 # Tool resolution, so this is signed source, not an admitted Tool. It grants no
 # RyeOS authority.
@@ -25,7 +25,9 @@
 #     for a proof; it is not an isolation claim. Every call into the node, and
 #     the node itself, gets a cleared environment (env -i) with only PATH, HOME
 #     (the node's own, <work>/home) and RYEOS_APP_ROOT, never the runner's
-#     (no GITHUB_TOKEN or anything else).
+#     (no GITHUB_TOKEN or anything else); the shim also passes
+#     RYEOS_CLIENT_KEY when the caller sets it, so a proof can sign as a
+#     member's key rather than the node's operator.
 #
 # The release path (release-rollover/lib/rollover-check.sh) uses local mode
 # only and never passes --host-class hosted.
@@ -341,7 +343,9 @@ if [[ "$mode" == hosted ]]; then
     # The shim every later ryeos call for this node uses.
     sudo -n tee "$bin_dir/ryeos-as-node" >/dev/null <<SHIM
 #!/bin/sh
-exec sudo -n env -i "PATH=$NODE_PATH" "HOME=$node_home" "RYEOS_APP_ROOT=\${RYEOS_APP_ROOT:-$app_root}" "$ryeos_bin" "\$@"
+# A caller signing as another key (RYEOS_CLIENT_KEY, a member's key file)
+# keeps it; nothing else of the caller's environment reaches the CLI.
+exec sudo -n env -i "PATH=$NODE_PATH" "HOME=$node_home" "RYEOS_APP_ROOT=\${RYEOS_APP_ROOT:-$app_root}" \${RYEOS_CLIENT_KEY:+"RYEOS_CLIENT_KEY=\$RYEOS_CLIENT_KEY"} "$ryeos_bin" "\$@"
 SHIM
     sudo -n chmod 0755 "$bin_dir/ryeos-as-node"
     cli="$bin_dir/ryeos-as-node"

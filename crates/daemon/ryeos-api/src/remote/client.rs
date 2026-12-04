@@ -8,7 +8,6 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
 use base64::Engine;
-use lillux::crypto::Verifier;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -4216,14 +4215,20 @@ impl RemoteSignedRef {
             "signer": self.signer,
         });
         let canonical = lillux::canonical_json(&unsigned)?;
-        let sig_bytes = base64::engine::general_purpose::STANDARD
-            .decode(&self.signature)
-            .context("failed to decode signed ref signature")?;
-        let signature = lillux::crypto::Signature::from_slice(&sig_bytes)
-            .map_err(|e| anyhow::anyhow!("failed to parse signed ref signature: {e}"))?;
-        verifying_key
-            .verify(canonical.as_bytes(), &signature)
-            .map_err(|e| anyhow::anyhow!("signed ref signature verification failed: {e}"))
+        crate::signature_check::verify_ed25519_base64(
+            verifying_key,
+            canonical.as_bytes(),
+            &self.signature,
+        )
+        .map_err(|refusal| {
+            anyhow::anyhow!(
+                "{}",
+                refusal.text(
+                    "failed to decode signed ref signature",
+                    "signed ref signature verification failed",
+                )
+            )
+        })
     }
 }
 

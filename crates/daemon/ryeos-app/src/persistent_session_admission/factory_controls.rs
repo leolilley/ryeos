@@ -41,7 +41,7 @@ pub(crate) fn populate_fixture(
     state: &mut crate::state::AppState,
     startup: Option<ryeos_engine::protocols::descriptor::PersistentSessionStartupContractSelection>,
 ) -> String {
-    let key = lillux::crypto::SigningKey::from_bytes(&[113; 32]);
+    let key = lillux::crypto::signing_key_from_seed(&[113; 32]);
     let fp = lillux::signature::compute_fingerprint(&key.verifying_key());
     let mut engine = (*state.engine).clone();
     engine.node_trust_store =

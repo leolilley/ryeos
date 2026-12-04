@@ -1316,9 +1316,12 @@ impl ExternalRelayResponseEnvelope {
             STANDARD.encode(&signature_bytes) == envelope.signature,
             "external relay response signature is not canonical"
         );
-        let signature = lillux::crypto::Signature::from_slice(&signature_bytes)?;
-        super::public_key(&bootstrap.owner_public_key)?
-            .verify_strict(&Self::signing_bytes(payload)?, &signature)?;
+        crate::keys::verify_bytes(
+            &super::public_key(&bootstrap.owner_public_key)?,
+            &Self::signing_bytes(payload)?,
+            &signature_bytes,
+            "external relay response signature does not verify",
+        )?;
         serde_json::from_value(payload.response.clone())
             .context("decode authenticated external relay response")
     }
