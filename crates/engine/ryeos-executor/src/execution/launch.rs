@@ -7234,7 +7234,10 @@ async fn build_and_launch_inner(
     })?;
     // The launch is admitted: its thread row is published. Note the use of the
     // verified item's own source bundle; a refusal never reaches this point.
-    params.state.state_store.record_bundle_launch(&params.resolved.resolved_item);
+    params
+        .state
+        .state_store
+        .record_bundle_launch(&params.resolved.resolved_item);
     if let Some(timings) = params.launch_timings.as_ref() {
         timings.record_nested_from_milestone(
             "background_dispatch",

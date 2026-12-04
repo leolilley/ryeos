@@ -58,7 +58,7 @@ impl StateStore {
 
 #[cfg(test)]
 mod tests {
-    use super::tests::test_store;
+    use super::super::tests::test_store;
     use super::*;
 
     #[test]
