@@ -20,7 +20,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    # Signs with the publisher key: waits for the release reviewer (decision 94).
+    # Signs with the publisher key: names environment: release for its secrets; no reviewer or approval.
     environment: release
     permissions:
       contents: read
