@@ -78,8 +78,10 @@ fn the_bundle_registration_body_is_pinned() {
     // nothing laned to refuse a replacement of.
     let registrations = app_root.join(".ryeos/node/bundles");
     std::fs::create_dir_all(&registrations).expect("registrations dir");
-    let base = app_root.join(".ryeos/bundles/base");
+    let base = app_root.join(".ryeos/bundle-built/base");
     std::fs::create_dir_all(&base).expect("base bundle dir");
+    std::fs::write(base.join("marker"), b"base").expect("base marker");
+    let base = ryeos_node_runtime::bundle_store::adopt_tree(&app_root, &base).expect("store base");
     std::fs::write(
         registrations.join("base.yaml"),
         lillux::signature::sign_content(
@@ -90,10 +92,12 @@ fn the_bundle_registration_body_is_pinned() {
         ),
     )
     .expect("write base registration");
+    let core_folder = app_root.join(".ryeos/bundle-store").join("a".repeat(64));
     let signed = ryeos_app::bundle_transaction::prepare_signed_bundle_registration(
         &app_root,
         &trust,
-        Path::new("/var/lib/node/.ryeos/bundles/core"),
+        "core",
+        &core_folder,
         &key_path,
     )
     .expect("registration");
@@ -101,7 +105,7 @@ fn the_bundle_registration_body_is_pinned() {
     let body = lillux::signature::strip_signature_lines(&signed);
     assert_eq!(
         body,
-        "kind: node\npath: /var/lib/node/.ryeos/bundles/core\n"
+        format!("kind: node\npath: {}\n", core_folder.display())
     );
 }
 
