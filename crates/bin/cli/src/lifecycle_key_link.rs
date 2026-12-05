@@ -182,7 +182,7 @@ fn build_body(args: BodyArgs) -> Result<ryeos_engine::trust::KeyLinkBody> {
         linked_by_public,
         created_at: lillux::time::iso8601_from_unix_secs(now),
         not_after: lillux::time::iso8601_from_unix_secs(now + args.days * 86_400),
-        request_digest: lillux::sha256_hex(b"ryeos/key-link-cli/v1"),
+        request_digest: lillux::Sha256Digest::of(b"ryeos/key-link-cli/v1").to_string(),
     };
     body.validate_shape()?;
     Ok(body)

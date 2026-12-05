@@ -364,7 +364,7 @@ mod tests {
             linked_by_public: encode(by),
             created_at: lillux::time::iso8601_from_unix_secs(created),
             not_after: lillux::time::iso8601_from_unix_secs(created + lifetime),
-            request_digest: "ee".repeat(32),
+            request_digest: format!("sha256:{}", "ee".repeat(32)),
         }
     }
 

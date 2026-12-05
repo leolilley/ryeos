@@ -141,7 +141,8 @@ pub struct KeyLinkBody {
     pub created_at: String,
     /// RFC 3339 UTC; required.
     pub not_after: String,
-    /// Digest of the request that carried the link, for the receipt.
+    /// Tagged `sha256:<hex>` digest of the request that carried the link,
+    /// for the receipt. The link id stays bare hex: it names files.
     pub request_digest: String,
 }
 
@@ -208,8 +209,10 @@ impl KeyLinkBody {
         if self.nonce.len() != 32 || !is_digest(&format!("{}{}", self.nonce, self.nonce)) {
             return malformed("nonce is not 32 lowercase hex characters");
         }
-        if !is_digest(&self.request_digest) {
-            return malformed("request_digest is not a lowercase SHA-256 digest");
+        if let Err(error) = lillux::Sha256Digest::parse(&self.request_digest) {
+            return Err(KeyLinkRefusal::Malformed(format!(
+                "request_digest: {error}"
+            )));
         }
         self.principal_id()?;
         let key = self.key_fingerprint()?;
@@ -671,7 +674,7 @@ pub fn pin_link_for_tests(
         linked_by_public: encode(linked_by),
         created_at: lillux::time::iso8601_from_unix_secs(now),
         not_after: lillux::time::iso8601_from_unix_secs(now + lifetime_secs),
-        request_digest: lillux::sha256_hex(b"ryeos/key-link-test/v1"),
+        request_digest: lillux::Sha256Digest::of(b"ryeos/key-link-test/v1").to_string(),
     };
     let link = SignedKeyLink::sign(body, linked_by, added)?;
     let stored = StoredKeyLink::new(link, lillux::time::iso8601_from_unix_secs(now))?;
@@ -725,7 +728,7 @@ mod tests {
             linked_by_public: public(by),
             created_at: lillux::time::iso8601_from_unix_secs(created),
             not_after: lillux::time::iso8601_from_unix_secs(created + lifetime),
-            request_digest: "cd".repeat(32),
+            request_digest: format!("sha256:{}", "cd".repeat(32)),
         }
     }
 
@@ -957,6 +960,22 @@ mod tests {
             link.verify().unwrap_err().code(),
             "key_algorithm_not_admitted_for_role"
         );
+    }
+
+    #[test]
+    fn a_request_digest_must_be_tagged() {
+        let link = signed_with(|body| body.request_digest = "cd".repeat(32));
+        let refused = link.verify().unwrap_err();
+        assert_eq!(refused.code(), "key_link_malformed");
+        assert!(refused.to_string().contains("digest_untagged"), "{refused}");
+        let link = signed_with(|body| body.request_digest = format!("sha512:{}", "cd".repeat(64)));
+        assert!(
+            link.verify()
+                .unwrap_err()
+                .to_string()
+                .contains("digest_algorithm_unknown")
+        );
+        signed_with(|_| {}).verify().unwrap();
     }
 
     #[test]
