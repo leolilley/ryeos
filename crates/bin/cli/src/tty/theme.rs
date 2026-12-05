@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use ryeos_client_base::theme as palette;
-use ryeos_client_base::ui::view_model::RyeOsTone;
+use ryeos_client_base::ui::view_model::RyeosTone;
 
 pub(super) const SPINNER_TICK_INTERVAL: Duration = Duration::from_millis(100);
 // A three-dot arc moving clockwise around the complete eight-dot Braille
@@ -22,33 +22,33 @@ pub enum Tone {
     Muted,
 }
 
-impl From<RyeOsTone> for Tone {
-    fn from(tone: RyeOsTone) -> Self {
+impl From<RyeosTone> for Tone {
+    fn from(tone: RyeosTone) -> Self {
         match tone {
-            RyeOsTone::Good => Tone::Good,
-            RyeOsTone::Warn => Tone::Warn,
-            RyeOsTone::Danger => Tone::Danger,
-            RyeOsTone::Accent => Tone::Accent,
-            RyeOsTone::Neutral => Tone::Neutral,
+            RyeosTone::Good => Tone::Good,
+            RyeosTone::Warn => Tone::Warn,
+            RyeosTone::Danger => Tone::Danger,
+            RyeosTone::Accent => Tone::Accent,
+            RyeosTone::Neutral => Tone::Neutral,
         }
     }
 }
 
 impl Tone {
-    fn view_tone(self) -> Option<RyeOsTone> {
+    fn view_tone(self) -> Option<RyeosTone> {
         match self {
-            Tone::Good => Some(RyeOsTone::Good),
-            Tone::Warn => Some(RyeOsTone::Warn),
-            Tone::Danger => Some(RyeOsTone::Danger),
-            Tone::Accent => Some(RyeOsTone::Accent),
-            Tone::Neutral => Some(RyeOsTone::Neutral),
+            Tone::Good => Some(RyeosTone::Good),
+            Tone::Warn => Some(RyeosTone::Warn),
+            Tone::Danger => Some(RyeosTone::Danger),
+            Tone::Accent => Some(RyeosTone::Accent),
+            Tone::Neutral => Some(RyeosTone::Neutral),
             Tone::Muted => None,
         }
     }
 }
 
 pub fn glyph(tone: Tone, unicode: bool) -> &'static str {
-    palette::tone_glyph(tone.view_tone().unwrap_or(RyeOsTone::Neutral), unicode)
+    palette::tone_glyph(tone.view_tone().unwrap_or(RyeosTone::Neutral), unicode)
 }
 
 pub(super) fn spinner(frame: usize, unicode: bool) -> &'static str {
@@ -126,11 +126,11 @@ mod tests {
     #[test]
     fn glyphs_match_the_terminal_client_for_every_view_tone() {
         for tone in [
-            RyeOsTone::Good,
-            RyeOsTone::Warn,
-            RyeOsTone::Danger,
-            RyeOsTone::Accent,
-            RyeOsTone::Neutral,
+            RyeosTone::Good,
+            RyeosTone::Warn,
+            RyeosTone::Danger,
+            RyeosTone::Accent,
+            RyeosTone::Neutral,
         ] {
             assert_eq!(glyph(tone.into(), true), palette::tone_glyph(tone, true));
             assert_eq!(glyph(tone.into(), false), palette::tone_glyph(tone, false));

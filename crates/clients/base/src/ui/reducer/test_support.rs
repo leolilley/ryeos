@@ -1,16 +1,16 @@
 //! Shared test fixtures for the reducer cluster test modules.
 
-pub(crate) use crate::ui::dto::RyeOsThreadsDto;
-pub(crate) use crate::ui::effect::{RyeOsEffectKind, RyeOsEffectResult, RyeOsEffectResultKind};
-pub(crate) use crate::ui::event::{RyeOsEvent, RyeOsUiEvent, RyeOsUiIntent};
-pub(crate) use crate::ui::model::{BrowserSession, BrowserViewport, RyeOsCore};
+pub(crate) use crate::ui::dto::RyeosThreadsDto;
+pub(crate) use crate::ui::effect::{RyeosEffectKind, RyeosEffectResult, RyeosEffectResultKind};
+pub(crate) use crate::ui::event::{RyeosEvent, RyeosUiEvent, RyeosUiIntent};
+pub(crate) use crate::ui::model::{BrowserSession, BrowserViewport, RyeosCore};
 pub(crate) use crate::ui::view_model::build_view_model;
 pub(crate) use crate::view_set::{FocusDirection, ViewSpec};
 
 pub(crate) const FIXTURE_PRESENTATION_ID: &str = "11111111-1111-4111-8111-111111111111";
 
 pub(crate) fn claim_fixture_producer(
-    core: &mut RyeOsCore,
+    core: &mut RyeosCore,
 ) -> crate::ui::binding::UiPresentationProducer {
     let producer = crate::ui::binding::UiPresentationProducer {
         presentation_id: FIXTURE_PRESENTATION_ID.into(),
@@ -18,7 +18,7 @@ pub(crate) fn claim_fixture_producer(
         producer_incarnation: "ab".repeat(32),
     };
     assert!(
-        core.dispatch(RyeOsEvent::PresentationProducerReady {
+        core.dispatch(RyeosEvent::PresentationProducerReady {
             producer: producer.clone(),
             next_engine_seq: core
                 .presentation_operations
@@ -36,14 +36,14 @@ pub(crate) fn claim_fixture_producer(
 
 /// Test transport: acknowledge only the captured, exact outstanding local tail.
 /// Driving a prepared edit may append its completion, requiring another ACK.
-pub(crate) fn pending_prefix(core: &RyeOsCore) -> Vec<crate::ui::seat::SeatEvent> {
+pub(crate) fn pending_prefix(core: &RyeosCore) -> Vec<crate::ui::seat::SeatEvent> {
     core.seat.events()[core.presentation_operations.acknowledged_prefix_len..].to_vec()
 }
 
 pub(crate) fn settle_pending_prefix(
-    core: &mut RyeOsCore,
+    core: &mut RyeosCore,
     producer: &crate::ui::binding::UiPresentationProducer,
-) -> Vec<crate::ui::effect::RyeOsEffect> {
+) -> Vec<crate::ui::effect::RyeosEffect> {
     let mut effects = Vec::new();
     for _ in 0..8 {
         let prefix = pending_prefix(core);
@@ -71,7 +71,7 @@ fn coordinate(
     }
 }
 
-pub(crate) fn core(session: BrowserSession) -> RyeOsCore {
+pub(crate) fn core(session: BrowserSession) -> RyeosCore {
     core_for_presentation(
         session,
         FIXTURE_PRESENTATION_ID,
@@ -84,7 +84,7 @@ pub(crate) fn core_for_presentation(
     presentation_id: &str,
     viewport: BrowserViewport,
     now_ms: u64,
-) -> RyeOsCore {
+) -> RyeosCore {
     let membership = session
         .presentations
         .iter_mut()
@@ -122,7 +122,7 @@ pub(crate) fn core_for_presentation(
         .expect("authored fixture initialization is exact");
     membership.initialization_digest = initialization.digest().unwrap();
     let expected_surfaces = membership.surfaces.len();
-    let mut core = RyeOsCore::new(session, presentation_id, viewport, now_ms);
+    let mut core = RyeosCore::new(session, presentation_id, viewport, now_ms);
     core.replay_seat_events([crate::ui::seat::SeatEvent {
         producer_engine_seq: None,
         seq: 0,
@@ -333,7 +333,7 @@ pub(crate) fn session_with_surface(effective_surface: serde_json::Value) -> Brow
 
 /// Open the fixture's shared input dialog and return its mounted instance, the
 /// one view instance that owns the input buffer in tests that need one.
-pub(crate) fn fixture_input(core: &mut RyeOsCore) -> Option<crate::ids::RyeOsViewInstanceKey> {
+pub(crate) fn fixture_input(core: &mut RyeosCore) -> Option<crate::ids::RyeosViewInstanceKey> {
     let presentation = core.presentation.as_mut()?;
     presentation.open_dialog("input", None).ok()?;
     Some(
@@ -347,7 +347,7 @@ pub(crate) fn fixture_input(core: &mut RyeOsCore) -> Option<crate::ids::RyeOsVie
 }
 
 /// The exact input address of the fixture's shared input dialog.
-pub(crate) fn fixture_input_address(core: &mut RyeOsCore) -> crate::ui::model::RyeOsInputAddress {
+pub(crate) fn fixture_input_address(core: &mut RyeosCore) -> crate::ui::model::RyeosInputAddress {
     fixture_input(core).expect("fixture shared input dialog");
     fixture_input_vm(&crate::ui::view_model::build_view_model(core))
         .expect("fixture input projection")
@@ -357,8 +357,8 @@ pub(crate) fn fixture_input_address(core: &mut RyeOsCore) -> crate::ui::model::R
 
 /// The input projection of the fixture's shared input dialog.
 pub(crate) fn fixture_input_vm(
-    vm: &crate::ui::view_model::RyeOsViewModel,
-) -> Option<&crate::ui::view_model::RyeOsInputVm> {
+    vm: &crate::ui::view_model::RyeosViewModel,
+) -> Option<&crate::ui::view_model::RyeosInputVm> {
     vm.dialogs.iter().find_map(|dialog| dialog.input.as_ref())
 }
 
@@ -415,7 +415,7 @@ pub(crate) fn session_with_attachments(
     session
 }
 
-pub(crate) fn seed_view(core: &mut RyeOsCore, view_ref: &str) {
+pub(crate) fn seed_view(core: &mut RyeosCore, view_ref: &str) {
     seed_view_value(
         core,
         view_ref,
@@ -426,7 +426,7 @@ pub(crate) fn seed_view(core: &mut RyeOsCore, view_ref: &str) {
     );
 }
 
-pub(crate) fn seed_view_value(core: &mut RyeOsCore, view_ref: &str, value: serde_json::Value) {
+pub(crate) fn seed_view_value(core: &mut RyeosCore, view_ref: &str, value: serde_json::Value) {
     let attachment_id = core
         .insertion_attachment_id(
             core.active_view_set()
@@ -456,7 +456,7 @@ pub(crate) fn seed_view_value(core: &mut RyeOsCore, view_ref: &str, value: serde
 
 /// Seed the `view:ryeos/input` chat box (`submit: route`) so the
 /// shared input dialog instance owns input; it never targets another View.
-pub(crate) fn seed_input_view(core: &mut RyeOsCore) {
+pub(crate) fn seed_input_view(core: &mut RyeosCore) {
     seed_view_value(
         core,
         "view:ryeos/input",
@@ -470,7 +470,7 @@ pub(crate) fn seed_input_view(core: &mut RyeOsCore) {
 }
 
 /// Write the focused input instance's transient buffer.
-pub(crate) fn set_focused_input(core: &mut RyeOsCore, text: &str) {
+pub(crate) fn set_focused_input(core: &mut RyeosCore, text: &str) {
     let len = text.len();
     core.focused_input_buffer_mut()
         .expect("an input instance is focused")
@@ -478,13 +478,13 @@ pub(crate) fn set_focused_input(core: &mut RyeOsCore, text: &str) {
 }
 
 /// Read the focused input instance's buffer text.
-pub(crate) fn focused_input_text(core: &RyeOsCore) -> String {
+pub(crate) fn focused_input_text(core: &RyeosCore) -> String {
     core.focused_input_buffer()
         .map(|buffer| buffer.text.clone())
         .unwrap_or_default()
 }
 
-pub(crate) fn active_selection(core: &RyeOsCore) -> serde_json::Value {
+pub(crate) fn active_selection(core: &RyeosCore) -> serde_json::Value {
     let key = crate::ui::seat::selection_facet_key(
         core.active_view_set()
             .expect("fixture Surface has a view set")
@@ -499,15 +499,15 @@ pub(crate) fn active_selection(core: &RyeOsCore) -> serde_json::Value {
 
 /// Seed the `view:ryeos/input` completion source (the slash grammar) into
 /// the generic keyed source store, as `initial_effects`' FetchSource would.
-pub(crate) fn seed_commands(core: &mut RyeOsCore, commands: serde_json::Value) {
+pub(crate) fn seed_commands(core: &mut RyeosCore, commands: serde_json::Value) {
     let input = fixture_input(core).expect("fixture shared input dialog");
     core.data.sources.insert(
-        crate::ui::source_key::RyeOsSourceInstanceKey::completion(input, "line").encode(),
+        crate::ui::source_key::RyeosSourceInstanceKey::completion(input, "line").encode(),
         commands,
     );
 }
 
-pub(crate) fn seed_service_route(core: &mut RyeOsCore) {
+pub(crate) fn seed_service_route(core: &mut RyeosCore) {
     seed_input_view(core);
     let (key, _) = core.focused_input_instance().expect("seeded input");
     let route = serde_json::from_value(serde_json::json!({
@@ -525,7 +525,7 @@ pub(crate) fn seed_service_route(core: &mut RyeOsCore) {
     core.set_input_route(&key, &route);
 }
 
-pub(crate) fn set_focused_route_value(core: &mut RyeOsCore, value: serde_json::Value) {
+pub(crate) fn set_focused_route_value(core: &mut RyeosCore, value: serde_json::Value) {
     let instance = core
         .focused_view_instance_key()
         .expect("a mounted view instance is focused");
@@ -533,7 +533,7 @@ pub(crate) fn set_focused_route_value(core: &mut RyeOsCore, value: serde_json::V
         .append_facet(crate::ui::seat::input_route_facet_key(&instance), value);
 }
 
-pub(crate) fn focused_route_value(core: &RyeOsCore) -> serde_json::Value {
+pub(crate) fn focused_route_value(core: &RyeosCore) -> serde_json::Value {
     let instance = core
         .focused_view_instance_key()
         .expect("a mounted view instance is focused");
@@ -543,13 +543,13 @@ pub(crate) fn focused_route_value(core: &RyeOsCore) -> serde_json::Value {
 /// Focus a center tile the way `FocusChanged` would: both the view_set
 /// pointer and the explicit UI target move. Tests that poke
 /// `view_set.focused_tile` alone leave the prior focus standing.
-pub(crate) fn focus_tile(core: &mut RyeOsCore, tile_id: crate::ids::TileId) {
+pub(crate) fn focus_tile(core: &mut RyeosCore, tile_id: crate::ids::TileId) {
     core.focused_input = None;
     let set = core
         .active_view_set_mut()
         .expect("fixture Surface has a view set");
     set.focused_tile = tile_id;
-    set.focus_target = Some(crate::ui::model::RyeOsFocusTarget::ViewSetTile {
+    set.focus_target = Some(crate::ui::model::RyeosFocusTarget::ViewSetTile {
         tile_id: tile_id.0.to_string(),
     });
 }

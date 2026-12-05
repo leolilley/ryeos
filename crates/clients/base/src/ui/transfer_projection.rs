@@ -8,7 +8,7 @@ use super::{
     transfer_export::{UiTransferExport, UiTransferExportMode},
     transfer_reservation::{UiTransferDestinationPlacement, UiTransferReservation},
 };
-use crate::ids::{RyeOsViewInstanceKey, ViewSetId};
+use crate::ids::{RyeosViewInstanceKey, ViewSetId};
 use ryeos_ui_presentation_contract::transfer_state::{
     TransferDestinationState, TransferLifecycleState, TransferSourceState,
 };
@@ -19,9 +19,9 @@ pub struct UiTransferFenceProjection {
     source_state: TransferSourceState,
     destination_state: TransferDestinationState,
     mode: UiTransferExportMode,
-    source_mounts: BTreeSet<RyeOsViewInstanceKey>,
+    source_mounts: BTreeSet<RyeosViewInstanceKey>,
     source_sets: BTreeSet<ViewSetId>,
-    destination_mounts: BTreeSet<RyeOsViewInstanceKey>,
+    destination_mounts: BTreeSet<RyeosViewInstanceKey>,
     destination_sets: BTreeSet<ViewSetId>,
 }
 
@@ -72,7 +72,7 @@ impl UiTransferFenceProjection {
         })
     }
 
-    pub fn source_instance_frozen(&self, instance: &RyeOsViewInstanceKey) -> bool {
+    pub fn source_instance_frozen(&self, instance: &RyeosViewInstanceKey) -> bool {
         self.source_state == TransferSourceState::Frozen && self.source_mounts.contains(instance)
     }
 
@@ -82,7 +82,7 @@ impl UiTransferFenceProjection {
 
     /// A committed MOVE cannot revive its old exact instance. COPY settles its
     /// preparation fence without detaching the independently owned source.
-    pub fn source_instance_retired(&self, instance: &RyeOsViewInstanceKey) -> bool {
+    pub fn source_instance_retired(&self, instance: &RyeosViewInstanceKey) -> bool {
         self.mode == UiTransferExportMode::Move
             && self.source_state == TransferSourceState::Committed
             && self.source_mounts.contains(instance)
@@ -96,7 +96,7 @@ impl UiTransferFenceProjection {
             && self.source_sets.contains(&set)
     }
 
-    pub fn destination_instance_reserved(&self, instance: &RyeOsViewInstanceKey) -> bool {
+    pub fn destination_instance_reserved(&self, instance: &RyeosViewInstanceKey) -> bool {
         self.destination_state == TransferDestinationState::Reserved
             && self.destination_mounts.contains(instance)
     }
@@ -108,7 +108,7 @@ impl UiTransferFenceProjection {
 
     /// A released reservation is never a live mount and its identities must
     /// not be recycled. Keeping this separate avoids treating abort as activate.
-    pub fn destination_instance_retired(&self, instance: &RyeOsViewInstanceKey) -> bool {
+    pub fn destination_instance_retired(&self, instance: &RyeosViewInstanceKey) -> bool {
         self.destination_state == TransferDestinationState::Released
             && self.destination_mounts.contains(instance)
     }
@@ -160,8 +160,8 @@ mod tests {
         committed_evidence: TransferEvidence,
         aborted_evidence: TransferEvidence,
         released_evidence: TransferEvidence,
-        source: RyeOsViewInstanceKey,
-        destination: RyeOsViewInstanceKey,
+        source: RyeosViewInstanceKey,
+        destination: RyeosViewInstanceKey,
     }
 
     fn fixture(mode: UiTransferExportMode) -> Fixture {
@@ -171,12 +171,12 @@ mod tests {
             PresentationId::try_new("22222222-2222-4222-8222-222222222222").unwrap();
         let source_surface = SurfaceInstanceId::try_new("source-surface").unwrap();
         let destination_surface = SurfaceInstanceId::try_new("destination-surface").unwrap();
-        let source = RyeOsViewInstanceKey::surface_tile(
+        let source = RyeosViewInstanceKey::surface_tile(
             &source_presentation,
             &source_surface,
             TileId::new(7),
         );
-        let destination = RyeOsViewInstanceKey::surface_tile(
+        let destination = RyeosViewInstanceKey::surface_tile(
             &destination_presentation,
             &destination_surface,
             TileId::new(20),
@@ -355,7 +355,7 @@ mod tests {
         let mut lifecycle = lifecycle(&fixture);
         let projection = UiTransferFenceProjection::from_lifecycle(&lifecycle, 64 * 1024).unwrap();
         assert!(projection.source_instance_frozen(&fixture.source));
-        let unrelated = RyeOsViewInstanceKey::surface_tile(
+        let unrelated = RyeosViewInstanceKey::surface_tile(
             &PresentationId::try_new("11111111-1111-4111-8111-111111111111").unwrap(),
             &SurfaceInstanceId::try_new("other-surface").unwrap(),
             TileId::new(7),
@@ -482,7 +482,7 @@ mod tests {
             .unwrap();
         let projection = UiTransferFenceProjection::from_lifecycle(&lifecycle, 64 * 1024).unwrap();
         assert!(projection.destination_instance_reserved(&fixture.destination));
-        let unrelated = RyeOsViewInstanceKey::surface_tile(
+        let unrelated = RyeosViewInstanceKey::surface_tile(
             &PresentationId::try_new("22222222-2222-4222-8222-222222222222").unwrap(),
             &SurfaceInstanceId::try_new("other-surface").unwrap(),
             TileId::new(20),
