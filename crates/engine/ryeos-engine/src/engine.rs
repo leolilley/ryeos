@@ -6955,4 +6955,143 @@ formats:
                 .is_err()
         );
     }
+
+    /// What installed runtimes and workers declare is listed from verified
+    /// installed bundle content only: an unsigned item and one signed by a key
+    /// the node does not trust contribute nothing, a declaration for a
+    /// protocol the item does not run under is refused typed and listed for
+    /// nothing, and removing the bundle removes the line.
+    #[test]
+    fn installed_recording_depths_list_only_verified_installed_declarations() {
+        let workspace = crate::test_support::workspace_root();
+        let strip = |text: &str| -> String {
+            text.lines()
+                .filter(|line| !line.starts_with("# ryeos:signed:"))
+                .collect::<Vec<_>>()
+                .join("\n")
+                + "\n"
+        };
+        let worker_body = strip(
+            &fs::read_to_string(
+                workspace.join("bundles/claude-code/.ryeos/workers/claude-code/hosted.yaml"),
+            )
+            .unwrap(),
+        );
+        let runtime_body = strip(
+            &fs::read_to_string(workspace.join("bundles/graph/.ryeos/runtimes/graph-runtime.yaml"))
+                .unwrap(),
+        );
+        let session = "protocol:ryeos/core/structured_session";
+        assert!(worker_body.contains(session));
+        let foreign_body = worker_body.replace(
+            &format!("  - {{ protocol: \"{session}\", depth: structured }}"),
+            "  - { protocol: \"protocol:ryeos/core/runtime\", depth: structured }",
+        );
+        assert_ne!(foreign_body, worker_body);
+
+        let other_key = SigningKey::from_bytes(&[43u8; 32]);
+        let install = |bundle: &Path, relative: &str, body: &str, key: Option<&SigningKey>| {
+            let path = bundle.join(AI_DIR).join(relative);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let text = match key {
+                Some(key) => lillux::signature::sign_content(body, key, "#", None),
+                None => body.to_owned(),
+            };
+            fs::write(path, text).unwrap();
+        };
+        let engine_over = |bundle: &Path| {
+            let kinds = crate::test_support::load_live_kind_registry();
+            let composers = crate::composers::ComposerRegistry::from_kinds(
+                &kinds,
+                &crate::test_support::load_live_handler_registry(),
+            )
+            .unwrap();
+            Engine::new(
+                kinds,
+                crate::parsers::test_helpers::dispatcher_with_canonical_bundle_descriptors(),
+                vec![],
+            )
+            .with_composers(composers)
+            .with_trust_store(test_trust_store())
+            .with_registered_bundle_roots(vec![
+                crate::item_resolution::RegisteredBundleRoot {
+                    owned_namespaces: Vec::new(),
+                    name: "fixture".to_owned(),
+                    canonical_root: bundle.to_path_buf(),
+                },
+            ])
+        };
+
+        let bundle = tempdir();
+        let key = test_signing_key();
+        install(
+            &bundle,
+            "workers/claude-code/ok.yaml",
+            &worker_body,
+            Some(&key),
+        );
+        install(
+            &bundle,
+            "workers/claude-code/foreign.yaml",
+            &foreign_body,
+            Some(&key),
+        );
+        install(
+            &bundle,
+            "workers/claude-code/unsigned.yaml",
+            &worker_body,
+            None,
+        );
+        install(
+            &bundle,
+            "workers/claude-code/untrusted.yaml",
+            &worker_body,
+            Some(&other_key),
+        );
+        install(
+            &bundle,
+            "runtimes/graph-runtime.yaml",
+            &runtime_body,
+            Some(&key),
+        );
+
+        let listing = engine_over(&bundle).installed_recording_depths().unwrap();
+        let why = format!("{listing:#?}");
+        let declared: Vec<(&str, &str, Vec<&str>)> = listing
+            .declared
+            .iter()
+            .map(|entry| {
+                (
+                    entry.protocol.as_str(),
+                    entry.depth.as_str(),
+                    entry.items.iter().map(String::as_str).collect(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            declared,
+            vec![
+                (
+                    "protocol:ryeos/core/runtime",
+                    "structured",
+                    vec!["runtime:graph-runtime"]
+                ),
+                (session, "structured", vec!["worker:claude-code/ok"]),
+            ],
+            "{why}"
+        );
+        assert_eq!(listing.refused.len(), 1, "{why}");
+        assert_eq!(listing.refused[0].item, "worker:claude-code/foreign");
+        assert_eq!(listing.refused[0].code, "recording_depth_foreign_protocol");
+        assert_eq!(listing.unverified.len(), 2, "{why}");
+
+        // Removing the bundle's items removes the lines.
+        fs::remove_dir_all(bundle.join(AI_DIR).join("workers")).unwrap();
+        fs::remove_dir_all(bundle.join(AI_DIR).join("runtimes")).unwrap();
+        let empty = engine_over(&bundle).installed_recording_depths().unwrap();
+        assert_eq!(
+            empty,
+            crate::installed_recording_depths::InstalledRecordingDepths::default()
+        );
+    }
 }

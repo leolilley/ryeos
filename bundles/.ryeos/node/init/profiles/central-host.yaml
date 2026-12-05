@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-03T08:22:12Z:ace9d8d7044c3b853b09e86ee4e3a60d22880171b3a9e4cd49ecd48db027516a:NQAOiRFEH0IlM3dof3531EJmlyL2uw5DZMJjjP7GOJxe6pBlZExEAa5Q2q88mnU5eAd6GLwc4gVNrlY0f+z6Ag==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T11:55:21Z:b7f6ba1bf835bf0f39c0fa8562cbba5058ea277c0d52b834f00e50ec8fbd3227:GJI6HmpXBUCU5fZN42hvf5jAugXnCt7JvS7ycyAFb+rcsSr3xrq+xQz2uot5y17rTsRgBIlrK30F+HrHGcXFCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - central-auth
@@ -584,6 +584,7 @@ policies:
       - target: service:threads/list
       - target: service:threads/tree
       - target: service:scheduler/list
+      - target: service:items/list
       - target: service:items/effective
         deny_params:
         - project_path
@@ -648,7 +649,6 @@ policies:
       - target: service:ui/ryeos-ui/files/tree
       - target: service:ui/ryeos-ui/gc/status
       - target: service:ui/ryeos-ui/item/inspect
-      - target: service:ui/ryeos-ui/items/list
       - target: service:ui/ryeos-ui/node/activity
       - target: service:ui/ryeos-ui/node/capabilities/wording
       - target: service:ui/ryeos-ui/node/machines

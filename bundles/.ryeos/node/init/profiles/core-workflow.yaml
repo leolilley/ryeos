@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-03T08:22:12Z:0171a6ed387cfb522becb45d0726328ca8ad25a302dddbaccfc097529ed95deb:FOHSy4zINthp4qi/RAw5B4WEflSLwcR295kggXrGkq94qxcHhHPFvgoWS1D5YNMvpUUyrgd/nQtDjJCCjfbzDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T11:55:21Z:c66b48438e32b7670e8b9a60726c5898af02f6fb25f1a64bdd725e25f2483eab:2ayuaXzjpByDu3In1wOfhph6cNoPsngCtgpAcHmsgPxsi6MK9/K/g8gBKLAAR+YVKSRVsV2pH2R1rJEFf1dkBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core plus the graph workflow bundles.
 schema: 1
 exact_bundles:
@@ -561,6 +561,7 @@ policies:
       - target: service:threads/list
       - target: service:threads/tree
       - target: service:scheduler/list
+      - target: service:items/list
       - target: service:items/effective
         deny_params:
         - project_path
@@ -625,7 +626,6 @@ policies:
       - target: service:ui/ryeos-ui/files/tree
       - target: service:ui/ryeos-ui/gc/status
       - target: service:ui/ryeos-ui/item/inspect
-      - target: service:ui/ryeos-ui/items/list
       - target: service:ui/ryeos-ui/node/activity
       - target: service:ui/ryeos-ui/node/capabilities/wording
       - target: service:ui/ryeos-ui/node/machines
