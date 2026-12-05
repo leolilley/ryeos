@@ -471,6 +471,10 @@ handler_fns = ["handle"]
 handler_fns = ["handle"]
 filter = ["judge_receive("]
 
+[services."models/options"]
+handler_fns = ["handle", "answer"]
+filter = ["require_owner("]
+
 [services."node/doctor"]
 
 [services."node/journal"]

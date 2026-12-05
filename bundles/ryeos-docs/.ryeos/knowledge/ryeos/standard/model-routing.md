@@ -130,6 +130,34 @@ honored under the daemon's project-config policy (e.g.
 `RYEOS_ALLOW_PROJECT_PROVIDER_CONFIG=1`); otherwise sign the override into
 the active bundle.
 
+## Reading the model choices
+
+`models.options` reads the model a thread or an item runs with and the model
+choices that can replace it. It changes nothing. State exactly one of
+`thread_id` (a thread you own) or `item_ref`; naming neither or both is refused
+with `model_options_target_required`. It needs the capability
+`ryeos.execute.service.models/options`.
+
+- `current` is the provider, model, context window and reasoning of the
+  model. For a thread these are the facts sealed when the thread was admitted,
+  never the routing as it is now; for an item they come from the item's own
+  `model` block resolved against the routing a launch would read. An item with
+  no `model` block says `current_unavailable: model_comes_from_the_binding`.
+- `choices` has one row per signed model binding item the runtime lets an
+  operator rebind. Each row has an opaque `option_id`, `tier`, `provider`,
+  `model`, `context_window` and `enabled`. A disabled row carries a `reason`:
+  `rebind_operator_only` (every row, for a caller who is not the operator),
+  `not_executable_by_caller`, `model_tier_not_found`, `binding_unresolvable` or
+  `context_window_below_carry_minimum` (the window is under `carry_minimum`,
+  the signed floor for a rebind).
+- `applies` is `next_continuation` for a thread that has not settled, since it
+  keeps its model until its next continuation, and `now` otherwise.
+
+The provider and model names are copied from the signed routing. A routing
+that is absent or invalid is refused with `model_routing_missing` or
+`model_routing_invalid`, never answered with an empty list. A thread you do not
+own is not found. No cost or spend is returned.
+
 ## API Keys
 
 Each provider reads its API key from an environment variable:

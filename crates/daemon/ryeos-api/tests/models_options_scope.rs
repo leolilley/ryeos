@@ -1,0 +1,422 @@
+//! `models.options` is an owner-scoped read of the model a thread or item runs
+//! with and the model choices that can be rebound. A member reads its own
+//! thread and sees every choice disabled as `rebind_operator_only`; the
+//! operator sees the real reasons. A stranger learns nothing of a thread.
+
+use ryeos_api::test_support as test_state;
+
+use std::collections::BTreeMap;
+
+use ryeos_api::handler_context::HandlerContext;
+use ryeos_api::handlers::models_options::{
+    OptionsSource, RebindRule, Routing, Sealed, answer,
+};
+use ryeos_app::handler_error::HandlerError;
+use ryeos_app::state::AppState;
+use ryeos_app::state_store::NewThreadRecord;
+use ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass;
+use ryeos_state::objects::{
+    EnvironmentAuthority, ExecutionProjectAuthority, PinnedProjectRealization,
+    PinnedTerminalPublication,
+};
+use serde_json::{Value, json};
+
+#[path = "../../../../tests/support/rust_source_text.rs"]
+mod rust_source_text;
+
+const CAP: &str = "ryeos.execute.service.models/options";
+const BINDINGS: &str = "ryeos.execute.directive.test/models/*";
+const ITEM: &str = "ryeos.execute.directive.test/item";
+const MEMBER: &str = "fp:1111111111111111111111111111111111111111111111111111111111111111";
+const STRANGER: &str = "fp:2222222222222222222222222222222222222222222222222222222222222222";
+const SECRET: &str = "sk-live-planted-secret-value";
+
+struct Fake {
+    rule: RebindRule,
+}
+
+impl Fake {
+    fn new() -> Self {
+        Self {
+            rule: RebindRule {
+                rebindable: true,
+                carry_minimum: Some(16_000),
+            },
+        }
+    }
+}
+
+impl OptionsSource for Fake {
+    fn routing(&self) -> Result<Routing, HandlerError> {
+        Ok(serde_json::from_value(json!({"tiers": {
+            "big": {"provider": "prov-a", "model": "model-big", "context_window": 200000},
+            "small": {"provider": "prov-b", "model": "model-small", "context_window": 8000},
+        }}))
+        .unwrap())
+    }
+
+    fn binding_refs(&self) -> Result<Vec<String>, HandlerError> {
+        Ok(["big", "ghost", "small"]
+            .iter()
+            .map(|tier| format!("directive:test/models/{tier}"))
+            .collect())
+    }
+
+    fn model_block(&self, item_ref: &str) -> Result<Option<Value>, HandlerError> {
+        match item_ref {
+            "directive:test/item" => Ok(Some(json!({"tier": "big"}))),
+            "directive:test/behaviour" => Ok(None),
+            other => match other.rsplit('/').next() {
+                Some(tier @ ("big" | "ghost" | "small")) => Ok(Some(json!({"tier": tier}))),
+                _ => Err(HandlerError::NotFound),
+            },
+        }
+    }
+
+    fn runtime_rule(&self, _kind: &str) -> Result<RebindRule, HandlerError> {
+        Ok(self.rule)
+    }
+
+    fn sealed(&self, thread_id: &str) -> Result<Option<Sealed>, HandlerError> {
+        Ok((thread_id != "T-bare").then(|| Sealed {
+            facts: json!({
+                "provider_id": "prov-a",
+                "model_name": "model-big",
+                "context_window": 200000,
+                "reasoning": {"mode": "enabled", "effort": "high"},
+                "config_hash": SECRET,
+            }),
+            model_ref: Some("directive:test/models/big".to_owned()),
+            rule: self.rule,
+        }))
+    }
+}
+
+fn create_thread(state: &AppState, thread_id: &str, owner: &str) {
+    let hash = "a".repeat(64);
+    let base = "b".repeat(64);
+    let project_authority = ExecutionProjectAuthority::pinned(
+        "d".repeat(64),
+        None,
+        base.clone(),
+        PinnedProjectRealization::Cow {
+            terminal_publication: PinnedTerminalPublication::RetainResult,
+        },
+        EnvironmentAuthority::None,
+        Vec::new(),
+    )
+    .unwrap();
+    state
+        .state_store
+        .create_thread_for_test(&NewThreadRecord {
+            thread_id: thread_id.to_owned(),
+            chain_root_id: thread_id.to_owned(),
+            kind: "directive".to_owned(),
+            item_ref: "directive:test/item".to_owned(),
+            executor_ref: "native:test".to_owned(),
+            backend_kind: None,
+            launch_mode: "wait".to_owned(),
+            current_site_id: "site:test".to_owned(),
+            origin_site_id: "site:test".to_owned(),
+            upstream_thread_id: None,
+            requested_by: Some(owner.to_owned()),
+            project_root: None,
+            project_authority,
+            base_project_snapshot_hash: Some(base),
+            usage_subject: None,
+            usage_subject_asserted_by: None,
+            captured_history_policy: Some(ryeos_state::objects::CapturedThreadHistoryPolicy {
+                retention: ryeos_state::objects::ThreadHistoryRetention::Durable,
+                canonical_item_ref: "directive:test/item".to_owned(),
+                item_content_hash: hash.clone(),
+                item_signer_fingerprint: Some(hash.clone()),
+                item_trust_class: ryeos_state::objects::CapturedItemTrustClass::Trusted,
+                kind_schema_content_hash: hash,
+                resolved_from: ryeos_state::objects::CapturedPolicyProvenance::NodeDefault {
+                    node_policy:
+                        ryeos_state::objects::CapturedNodeHistoryPolicyProvenance::test_policy(),
+                },
+            }),
+            owner: None,
+        })
+        .unwrap();
+}
+
+fn scopes() -> Vec<String> {
+    vec![CAP.to_owned(), BINDINGS.to_owned(), ITEM.to_owned()]
+}
+
+fn member(fingerprint: &str) -> HandlerContext {
+    HandlerContext::new_with_authority(
+        fingerprint.to_owned(),
+        scopes(),
+        true,
+        Some(AuthorizedKeyPrincipalClass::RemotePrincipal),
+        Some(format!("site:{}", "c".repeat(64))),
+    )
+}
+
+fn operator_id(state: &AppState) -> String {
+    ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
+        .unwrap()
+        .principal_id()
+}
+
+fn operator(state: &AppState) -> HandlerContext {
+    HandlerContext::new_with_authority(
+        operator_id(state),
+        scopes(),
+        true,
+        Some(AuthorizedKeyPrincipalClass::LocalClient),
+        None,
+    )
+}
+
+fn ask(
+    state: &AppState,
+    ctx: &HandlerContext,
+    params: Value,
+    source: &Fake,
+) -> Result<Value, HandlerError> {
+    answer(serde_json::from_value(params).unwrap(), ctx, state, source)
+}
+
+fn choice<'a>(answer: &'a Value, model: &str) -> &'a Value {
+    answer["choices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["model"] == model || (model == "ghost" && row["model"].is_null()))
+        .unwrap_or_else(|| panic!("no choice {model}: {answer}"))
+}
+
+fn structured_code(error: HandlerError) -> String {
+    match error {
+        HandlerError::Structured { code, .. } => code,
+        other => panic!("expected a structured refusal, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_member_sees_every_choice_disabled_as_rebind_operator_only() {
+    let (_tmp, _owner, state) = test_state::build_test_state();
+    create_thread(&state, "T-mine", MEMBER);
+    let read = ask(
+        &state,
+        &member(MEMBER),
+        json!({"thread_id": "T-mine"}),
+        &Fake::new(),
+    )
+    .unwrap();
+    // Its own thread's current values are still read.
+    assert_eq!(read["current"]["model"], "model-big");
+    assert_eq!(read["current"]["tier"], "big");
+    assert_eq!(read["current"]["reasoning"]["effort"], "high");
+    let rows = read["choices"].as_array().unwrap();
+    assert_eq!(rows.len(), 3);
+    for row in rows {
+        assert_eq!(row["enabled"], false, "{row}");
+        assert_eq!(row["reason"], "rebind_operator_only", "{row}");
+    }
+}
+
+#[test]
+fn an_operator_sees_the_real_reasons() {
+    let (_tmp, _owner, state) = test_state::build_test_state();
+    let ctx = operator(&state);
+    create_thread(&state, "T-op", &operator_id(&state));
+    let read = ask(&state, &ctx, json!({"thread_id": "T-op"}), &Fake::new()).unwrap();
+    assert_eq!(read["carry_minimum"], 16000);
+    let big = choice(&read, "model-big");
+    assert_eq!(big["enabled"], true);
+    assert!(big.get("reason").is_none());
+    let small = choice(&read, "model-small");
+    assert_eq!(small["enabled"], false);
+    assert_eq!(small["reason"], "context_window_below_carry_minimum");
+    let ghost = choice(&read, "ghost");
+    assert_eq!(ghost["reason"], "model_tier_not_found");
+    assert_eq!(read["current_option_id"], big["option_id"]);
+}
+
+#[test]
+fn a_thread_that_has_not_settled_applies_on_the_next_continuation() {
+    let (_tmp, _owner, state) = test_state::build_test_state();
+    create_thread(&state, "T-live", MEMBER);
+    let read = ask(
+        &state,
+        &member(MEMBER),
+        json!({"thread_id": "T-live"}),
+        &Fake::new(),
+    )
+    .unwrap();
+    assert_eq!(read["applies"], "next_continuation");
+}
+
+#[test]
+fn option_ids_are_stable_across_calls_and_are_not_the_ref() {
+    let (_tmp, _owner, state) = test_state::build_test_state();
+    create_thread(&state, "T-ids", MEMBER);
+    let params = json!({"thread_id": "T-ids"});
+    let first = ask(&state, &member(MEMBER), params.clone(), &Fake::new()).unwrap();
+    let second = ask(&state, &member(MEMBER), params, &Fake::new()).unwrap();
+    assert_eq!(first["choices"], second["choices"]);
+    for row in first["choices"].as_array().unwrap() {
+        let id = row["option_id"].as_str().unwrap();
+        assert!(id.starts_with("opt_") && !id.contains("models") && !id.contains("test"));
+    }
+    assert!(!first.to_string().contains("directive:"));
+}
+
+#[test]
+fn no_response_string_carries_a_secret_looking_value() {
+    let (_tmp, _owner, state) = test_state::build_test_state();
+    create_thread(&state, "T-secret", MEMBER);
+    let read = ask(
+        &state,
+        &member(MEMBER),
+        json!({"thread_id": "T-secret"}),
+        &Fake::new(),
+    )
+    .unwrap();
+    let text = read.to_string();
+    assert!(!text.contains(SECRET) && !text.contains("sk-") && !text.contains("config_hash"));
+}
+
+#[test]
+fn a_stranger_and_an_unknown_thread_are_both_not_found() {
+    let (_tmp, _owner, state) = test_state::build_test_state();
+    create_thread(&state, "T-theirs", MEMBER);
+    for (ctx, id) in [
+        (member(STRANGER), "T-theirs"),
+        (member(MEMBER), "T-nowhere"),
+    ] {
+        let error = ask(&state, &ctx, json!({"thread_id": id}), &Fake::new()).unwrap_err();
+        assert!(matches!(error, HandlerError::NotFound), "{error:?}");
+    }
+}
+
+#[test]
+fn a_thread_without_a_sealed_model_binding_is_refused_typed() {
+    let (_tmp, _owner, state) = test_state::build_test_state();
+    create_thread(&state, "T-bare", MEMBER);
+    let error = ask(
+        &state,
+        &member(MEMBER),
+        json!({"thread_id": "T-bare"}),
+        &Fake::new(),
+    )
+    .unwrap_err();
+    assert_eq!(structured_code(error), "thread_has_no_model_binding");
+}
+
+#[test]
+fn neither_or_both_targets_are_refused_with_a_typed_code() {
+    let (_tmp, _owner, state) = test_state::build_test_state();
+    for params in [
+        json!({}),
+        json!({"thread_id": "T", "item_ref": "directive:test/item"}),
+    ] {
+        let error = ask(&state, &member(MEMBER), params, &Fake::new()).unwrap_err();
+        assert_eq!(structured_code(error), "model_options_target_required");
+    }
+}
+
+#[test]
+fn an_item_reads_its_own_model_and_never_a_rebind_it_may_not_have() {
+    let (_tmp, _owner, state) = test_state::build_test_state();
+    let read = ask(
+        &state,
+        &member(MEMBER),
+        json!({"item_ref": "directive:test/item"}),
+        &Fake::new(),
+    )
+    .unwrap();
+    assert_eq!(read["target"], "item");
+    assert_eq!(read["applies"], "now");
+    assert_eq!(read["current"]["model"], "model-big");
+    assert!(read["choices"].as_array().unwrap().iter().all(|row| {
+        row["reason"] == "rebind_operator_only" && row["enabled"] == false
+    }));
+    // An item the caller cannot execute is not described to it.
+    let bare = HandlerContext::new_with_authority(
+        MEMBER.to_owned(),
+        vec![CAP.to_owned()],
+        true,
+        Some(AuthorizedKeyPrincipalClass::RemotePrincipal),
+        Some(format!("site:{}", "c".repeat(64))),
+    );
+    let error = ask(
+        &state,
+        &bare,
+        json!({"item_ref": "directive:test/item"}),
+        &Fake::new(),
+    )
+    .unwrap_err();
+    assert!(matches!(error, HandlerError::NotFound), "{error:?}");
+}
+
+#[test]
+fn an_item_without_a_model_block_says_the_binding_supplies_it() {
+    let (_tmp, _owner, state) = test_state::build_test_state();
+    let mut ctx_scopes = scopes();
+    ctx_scopes.push("ryeos.execute.directive.test/behaviour".to_owned());
+    let ctx = HandlerContext::new_with_authority(
+        MEMBER.to_owned(),
+        ctx_scopes,
+        true,
+        Some(AuthorizedKeyPrincipalClass::RemotePrincipal),
+        Some(format!("site:{}", "c".repeat(64))),
+    );
+    let read = ask(
+        &state,
+        &ctx,
+        json!({"item_ref": "directive:test/behaviour"}),
+        &Fake::new(),
+    )
+    .unwrap();
+    assert!(read["current"].is_null());
+    assert_eq!(read["current_unavailable"], "model_comes_from_the_binding");
+}
+
+#[test]
+fn a_runtime_that_seals_the_binding_offers_no_choices() {
+    let (_tmp, _owner, state) = test_state::build_test_state();
+    create_thread(&state, "T-sealed", MEMBER);
+    let fake = Fake {
+        rule: RebindRule {
+            rebindable: false,
+            carry_minimum: None,
+        },
+    };
+    let read = ask(
+        &state,
+        &member(MEMBER),
+        json!({"thread_id": "T-sealed"}),
+        &fake,
+    )
+    .unwrap();
+    assert_eq!(read["rebindable"], false);
+    assert_eq!(read["choices"], json!([]));
+}
+
+#[test]
+fn the_handler_names_no_provider_in_code() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let dir = root.join("../../../bundles/directive/.ryeos/config/ryeos-runtime/model-providers");
+    let mut ids = BTreeMap::new();
+    for entry in std::fs::read_dir(&dir).unwrap() {
+        let path = entry.unwrap().path();
+        if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
+            ids.insert(stem.to_owned(), ());
+        }
+    }
+    assert!(ids.len() >= 5, "found only {} provider ids", ids.len());
+    let source = std::fs::read_to_string(root.join("src/handlers/models_options.rs")).unwrap();
+    let production = rust_source_text::production_text("models_options.rs", &source);
+    for id in ids.keys() {
+        assert!(
+            !production.contains(&format!("\"{id}\"")),
+            "the handler holds the literal provider id {id:?}"
+        );
+    }
+}
