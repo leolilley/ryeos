@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-03T03:42:40Z:53c733a26dad18404b32c7bf17acf5ad5e1d55208661f71cff723f261e99ef70:Ab6UD/nkxTLSmnOQ4cDWMVylWzOWJDtreRA+qo2BKPpIaFzD6thnKGx7GH2JOxB3UtSPRyYllDBYZOviAcOpBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T10:20:03Z:6b61d9756a602d2b1d41fe54cf962cb53d541dad9cf8fd710b6f6efb86e15d70:nDJ4YumUo8u5jeJg0FUCiralI15tyZVR/aWhanmFDQD1UX1zinHjyW8Kp0bXJSnQDgGNTDYwjND7naOHHlwBAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: ryeos-ui/config/get
 version: "1.0.0"
@@ -20,6 +20,7 @@ disclosure:
     - "/reusable_surface_library_revision"
     - "/particular_surface_library_revision"
     - "/onboarding"
+    - "/onboarding_screen"
     - "/theme_catalogue"
   interim_free_text:
     - "/saved_view_sets"  # removed by: m4

@@ -1591,6 +1591,11 @@ pub async fn handle_config_get(
     let catalogue = theme_catalogue_for(&ctx, &state, &installed, &config.theme)?;
     let mut response = json!(config);
     response["theme_catalogue"] = json!(catalogue);
+    // The onboarding words ride along only while the principal has an
+    // onboarding marker; with none the response has no such block.
+    if config.onboarding.is_some() {
+        response["onboarding_screen"] = super::ui_onboarding_wording::load_wording(&state)?;
+    }
     // Each ordinary selection row carries the revision actually observed by
     // this source and its saved logical Surface. Neither is ambient authority.
     if let Some(rows) = response["particular_view_sets"].as_array_mut() {

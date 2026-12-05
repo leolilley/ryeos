@@ -1,0 +1,32 @@
+# ryeos:signed:2026-12-05T10:20:07Z:1f52bc84d68b2cf63957f5572351d868615df885205223451112ad38465efe82:LxuQTRWVqxc61Hyy//Fg0STd0+sFqpJMQk0Is0K1Q4oA0ndg4WAo7CDBViVLWnYMn6M0MlSXyWyOjs4qiGOADw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: ryeos/ui
+version: "1.0.0"
+description: The words of the first-run onboarding screens; each step id is a view of the signed onboarding Surface.
+# Each step is one screen. A paragraph is plain prose. The words explain a
+# ryeos term where it first appears (operator, node, vault) and keep the
+# precise term; a screen says what the next one is and what to do when
+# something is refused.
+steps:
+  welcome:
+    title: Welcome to ryeos
+    paragraphs:
+      - ryeos runs work for you on this machine, and everything it does is signed by a key you hold.
+      - The next three screens show your key, this node and your workers. You can leave and come back; ryeos resumes at the screen you were on.
+    continue: Continue to your key
+  key:
+    title: Your key
+    paragraphs:
+      - This is your first key. It stays on this machine and signs what you make and ask for. The person who holds it is the operator of this node, the one who may change how it runs.
+      - Keep the key safe. Anything that holds it can act as you; a vault, an encrypted store the node keeps for secrets, protects what you add later.
+    continue: Continue to this node
+  node:
+    title: This node
+    paragraphs:
+      - A node is the program on this machine that runs your work and keeps its records. Below is what it can prove about itself, taken from its signed capability report.
+      - If the report is missing or stale, the line says so and nothing else is claimed. Run the node's start step again to refresh it.
+    continue: Continue to workers
+  workers:
+    title: Workers
+    paragraphs:
+      - A worker is an outside coding tool ryeos can run for you. You can add one later; nothing here needs one.
+    continue: Continue without a worker

@@ -22,6 +22,7 @@ pub mod ui_machines;
 pub mod ui_node;
 pub mod ui_node_capabilities;
 pub mod ui_onboarding;
+pub mod ui_onboarding_wording;
 pub mod ui_projects;
 pub mod ui_remotes;
 #[cfg(feature = "scheduling")]
