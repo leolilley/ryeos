@@ -75,6 +75,7 @@ pub const REHEARSAL_REPLAY_ENV: &str = "RYEOS_GUEST_START_REHEARSAL_REPLAY_EXPOR
 pub const REHEARSAL_ON_HOST_ENV: &str = "RYEOS_GUEST_START_REHEARSAL_ON_HOST";
 
 pub(crate) const PLAN_NAME: &str = "plan.json";
+const CONTROLLER_KEY_NAME: &str = "controller-key.pem";
 pub(crate) const RUNTIME_NAME: &str = "runtime";
 pub(crate) const ACTIVATION_NAME: &str = "activation";
 pub(crate) const IMPORT_NAME: &str = "signed-import.json";
@@ -351,9 +352,9 @@ pub(crate) struct HostPlan {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct AttachAnswer {
-    /// The rehearsal controller's PKCS#8 PEM, handed to the host child through
-    /// the plan file this process writes owner-only.
-    controller_key_pem: String,
+    /// Where the rehearsal controller's signing key was stored, through
+    /// Lillux's owner-only key store, inside the rehearsal work directory.
+    controller_key_path: String,
     bootstrap_b64: String,
     uid: u32,
     gid: u32,
@@ -889,7 +890,8 @@ fn prepare(
     let run = hex::encode(lillux::crypto::generate_random_bytes::<8>());
     let occurrence_id = format!("rehearsal-{run}");
     let root_key = lillux::crypto::Ed25519SigningKey::generate();
-    let controller_key = lillux::crypto::Ed25519SigningKey::generate();
+    let controller_key_path = work.path().join(CONTROLLER_KEY_NAME);
+    let controller_key = lillux::crypto::create_signing_key(&controller_key_path)?;
 
     // Same owner bytes and profile as the shipped product; a fresh rehearsal
     // controller key signs the assignment.
@@ -1149,7 +1151,7 @@ fn prepare(
         answer_attach: if request.answer_attach {
             let lillux::GuestRuntimeAccount::Unix { uid, gid } = request.profile.account;
             Some(AttachAnswer {
-                controller_key_pem: controller_key.to_pkcs8_pem()?.to_string(),
+                controller_key_path: controller_key_path.to_string_lossy().into_owned(),
                 bootstrap_b64: STANDARD.encode(&bootstrap_bytes),
                 uid,
                 gid,
@@ -1865,8 +1867,7 @@ fn answer_attach(plan: &HostPlan, answer: &AttachAnswer) -> Result<()> {
         EXTERNAL_CHANNEL_TRANSPORT_SCHEMA, ExternalChannelAttachRequest,
         ExternalChannelAttachResponse, ExternalRelayResponseEnvelope, ExternalRelayResponseKind,
     };
-    let controller_key =
-        lillux::crypto::Ed25519SigningKey::from_pkcs8_pem(&answer.controller_key_pem)?;
+    let controller_key = lillux::crypto::load_signing_key(Path::new(&answer.controller_key_path))?;
     let bootstrap: ExternalSupervisorBootstrap =
         serde_json::from_slice(&STANDARD.decode(&answer.bootstrap_b64)?)?;
     let request_bytes = std::fs::read(format!("{}/{ATTACH_REQUEST}", plan.mailbox_root))?;
