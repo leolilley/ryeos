@@ -230,20 +230,20 @@ fn verified_command(
 mod tests {
     use super::*;
 
-    use lillux::crypto::SigningKey;
+    use lillux::crypto::Ed25519SigningKey;
 
-    fn key() -> SigningKey {
-        SigningKey::from_bytes(&[7u8; 32])
+    fn key() -> Ed25519SigningKey {
+        Ed25519SigningKey::from_seed(&[7u8; 32])
     }
 
-    fn trust_text(key: &SigningKey) -> String {
-        let verifying = key.verifying_key();
+    fn trust_text(key: &Ed25519SigningKey) -> String {
+        let verifying = key.public_key();
         let doc = ryeos_engine::trust::PublisherTrustDoc {
             public_key: format!(
                 "ed25519:{}",
                 base64::Engine::encode(
                     &base64::engine::general_purpose::STANDARD,
-                    verifying.to_bytes()
+                    verifying.raw_bytes()
                 )
             ),
             fingerprint: ryeos_engine::trust::compute_fingerprint(&verifying),
@@ -259,7 +259,7 @@ mod tests {
         std::fs::write(path, text).unwrap();
     }
 
-    fn fixture(root: &Path, signer: &SigningKey, trusted: &SigningKey) {
+    fn fixture(root: &Path, signer: &Ed25519SigningKey, trusted: &Ed25519SigningKey) {
         write(
             &root.join(".ryeos").join("PUBLISHER_TRUST.toml"),
             &trust_text(trusted),
@@ -374,7 +374,11 @@ mod tests {
     #[test]
     fn commands_signed_by_an_untrusted_key_are_skipped() {
         let dir = tempfile::tempdir().unwrap();
-        fixture(dir.path(), &SigningKey::from_bytes(&[9u8; 32]), &key());
+        fixture(
+            dir.path(),
+            &Ed25519SigningKey::from_seed(&[9u8; 32]),
+            &key(),
+        );
         let help = load_help_commands_from_share(dir.path());
         assert!(matches!(help.source, HelpSource::Installed(_)));
         assert!(help.commands.is_empty());

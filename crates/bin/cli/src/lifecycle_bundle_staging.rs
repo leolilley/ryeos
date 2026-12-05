@@ -142,7 +142,7 @@ fn sign_and_queue(
     )?;
     let key = lillux::crypto::load_signing_key(&key_path)
         .with_context(|| format!("load the signing key {}", key_path.display()))?;
-    let signer = lillux::signature::compute_fingerprint(&key.verifying_key());
+    let signer = key.fingerprint().to_hex();
 
     let report = local_facts_report(app_root, Some(&signer))?;
     if report.pointer("/signer/local_operator") != Some(&Value::Bool(true)) {

@@ -127,8 +127,9 @@ fn public_half(spec: &str) -> Result<(String, String)> {
         let array: [u8; 32] = bytes
             .try_into()
             .map_err(|_| anyhow::anyhow!("the public key is not 32 bytes"))?;
-        let verifying = lillux::crypto::VerifyingKey::from_bytes(&array)?;
-        let fingerprint = lillux::signature::compute_fingerprint(&verifying);
+        let verifying =
+            lillux::crypto::PublicKey::from_raw(lillux::crypto::KeyAlgorithm::Ed25519, &array)?;
+        let fingerprint = verifying.fingerprint().to_hex();
         ensure!(
             fingerprint == hex,
             "the public key does not hash to the fingerprint {hex}"
@@ -137,10 +138,10 @@ fn public_half(spec: &str) -> Result<(String, String)> {
     }
     let key = lillux::crypto::load_signing_key(std::path::Path::new(spec))
         .with_context(|| format!("read the key file {spec}"))?;
-    let verifying = key.verifying_key();
+    let verifying = key.public_key();
     Ok((
-        format!("fp:{}", lillux::signature::compute_fingerprint(&verifying)),
-        base64::engine::general_purpose::STANDARD.encode(verifying.to_bytes()),
+        format!("fp:{}", verifying.fingerprint().to_hex()),
+        base64::engine::general_purpose::STANDARD.encode(verifying.raw_bytes()),
     ))
 }
 
@@ -212,10 +213,7 @@ pub fn run(verb: &str, argv: &[String], console: &crate::tty::Console) -> Result
             let body = read_body(&args.body)?;
             let key = lillux::crypto::load_signing_key(&args.key_file)
                 .with_context(|| format!("read the key file {}", args.key_file.display()))?;
-            let fingerprint = format!(
-                "fp:{}",
-                lillux::signature::compute_fingerprint(&key.verifying_key())
-            );
+            let fingerprint = format!("fp:{}", key.fingerprint().to_hex());
             ensure!(
                 fingerprint == body.key || fingerprint == body.linked_by,
                 "{fingerprint} is neither the linking key nor the added key this body names"
@@ -323,10 +321,10 @@ mod tests {
 
     #[test]
     fn a_public_half_must_hash_to_its_fingerprint() {
-        let key = lillux::crypto::SigningKey::from_bytes(&[3; 32]);
-        let verifying = key.verifying_key();
-        let hex = lillux::signature::compute_fingerprint(&verifying);
-        let public = base64::engine::general_purpose::STANDARD.encode(verifying.to_bytes());
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[3; 32]);
+        let verifying = key.public_key();
+        let hex = verifying.fingerprint().to_hex();
+        let public = base64::engine::general_purpose::STANDARD.encode(verifying.raw_bytes());
         let (fingerprint, encoded) = public_half(&format!("fp:{hex}:{public}")).unwrap();
         assert_eq!(fingerprint, format!("fp:{hex}"));
         assert_eq!(encoded, public);

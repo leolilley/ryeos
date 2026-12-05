@@ -144,7 +144,7 @@ pub fn run_sign(argv: &[String], console: &crate::tty::Console) -> Result<()> {
     let key_path = operator_key_path(args.app_root, args.signing_key)?;
     let key = lillux::crypto::load_signing_key(&key_path)
         .with_context(|| format!("load the signing key {}", key_path.display()))?;
-    let signer_fingerprint = lillux::signature::compute_fingerprint(&key.verifying_key());
+    let signer_fingerprint = key.fingerprint().to_hex();
     let report = match (&args.facts, &args.from_node) {
         (Some(path), None) => read_json(path, "facts")?,
         (None, Some(app_root)) => {

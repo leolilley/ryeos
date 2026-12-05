@@ -189,7 +189,7 @@ fn read_signing_fingerprint(path: &Path) -> Result<Option<String>> {
     }
     let key = lillux::crypto::load_signing_key(path)
         .with_context(|| format!("load signing identity {}", path.display()))?;
-    Ok(Some(lillux::crypto::fingerprint(&key.verifying_key())))
+    Ok(Some(key.fingerprint().to_hex()))
 }
 
 fn journal_path(app_root: &Path) -> PathBuf {

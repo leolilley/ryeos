@@ -1455,7 +1455,7 @@ pub(crate) async fn thread_verify_attestation(
         .and_then(Value::as_str)
         .ok_or_else(|| local("the node returned no signing key"))?;
     let key = decode_ed25519_key(served_key)?;
-    let served_fingerprint = lillux::crypto::fingerprint(&key);
+    let served_fingerprint = key.fingerprint().to_hex();
     let pin = match flag_pin {
         Some(pin) => Some(pin),
         None => {
@@ -1497,16 +1497,8 @@ pub(crate) async fn thread_verify_attestation(
     Ok(rendered)
 }
 
-fn decode_ed25519_key(text: &str) -> Result<lillux::crypto::VerifyingKey, CliError> {
-    let encoded = text
-        .strip_prefix("ed25519:")
-        .ok_or_else(|| local("the node's signing key is not ed25519:<base64>"))?;
-    let bytes: [u8; 32] = base64::engine::general_purpose::STANDARD
-        .decode(encoded)
-        .map_err(|error| local(format!("the node's signing key is not base64: {error}")))?
-        .try_into()
-        .map_err(|_| local("the node's signing key is not 32 bytes"))?;
-    lillux::crypto::VerifyingKey::from_bytes(&bytes)
+fn decode_ed25519_key(text: &str) -> Result<lillux::crypto::PublicKey, CliError> {
+    lillux::crypto::admit_tagged(text, lillux::crypto::role::NODE)
         .map_err(|error| local(format!("the node's signing key is invalid: {error}")))
 }
 

@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 
 fn ryeos_binary() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_ryeos"))
@@ -116,14 +116,14 @@ fn help_with_no_node_selected_leaves_home_empty() {
 
 const COMMAND_BODY: &str = "tokens:\n- authorize-key\ndescription: Authorize a key for the node\ndispatch:\n  kind: execute_ref\n  execute: service:identity/authorize-key\n";
 
-fn trust_text(key: &SigningKey) -> String {
-    let verifying = key.verifying_key();
+fn trust_text(key: &Ed25519SigningKey) -> String {
+    let verifying = key.public_key();
     ryeos_engine::trust::PublisherTrustDoc {
         public_key: format!(
             "ed25519:{}",
             base64::Engine::encode(
                 &base64::engine::general_purpose::STANDARD,
-                verifying.to_bytes()
+                verifying.raw_bytes()
             )
         ),
         fingerprint: ryeos_engine::trust::compute_fingerprint(&verifying),
@@ -141,8 +141,8 @@ fn write(path: &Path, text: &str) {
 fn help_reads_the_install_beside_the_binary_and_skips_unverified_items() {
     let sandbox = sandbox();
     let prefix = tempfile::tempdir().expect("prefix");
-    let publisher = SigningKey::from_bytes(&[7u8; 32]);
-    let stranger = SigningKey::from_bytes(&[9u8; 32]);
+    let publisher = Ed25519SigningKey::from_seed(&[7u8; 32]);
+    let stranger = Ed25519SigningKey::from_seed(&[9u8; 32]);
 
     let installed = prefix.path().join("bin").join("ryeos");
     std::fs::create_dir_all(installed.parent().expect("bin")).expect("bin dir");
