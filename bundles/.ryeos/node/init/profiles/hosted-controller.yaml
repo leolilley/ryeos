@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-05T11:01:38Z:2fb231e3f9eba6fc8af8af4a5bc2277f33620b5412f5214de402730b7d8748a2:ZDOs6SYyZVZnrzXlSDmb++OMgX+u01FAjjnEUAKg3QlboTGM3MlgvKqS7QHXDBgVr5IkytbGNUHcr2G5vJTtBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T17:54:49Z:e69d06c34ffba10f60985151652283e51838f21fa7b2e4b12f71036272408006:sjWS3qiwWhm1yj6jDQoU1DQevVwdMIHUYeOnyGfYSeL/WB5ozDI+Wn7/9aUqfhjf1XTh60EQXEop+Khhte8pBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Controller of remote Codex authoring leases: runs the Codex app server
 # and the render-sandbox lease adapter, and runs no schedules.
 schema: 1
@@ -337,7 +337,7 @@ policies:
   isolation:
     schema: 1
     policy:
-      version: 11
+      version: 12
       # Host classes this profile supports. The deployment names one at
       # init (`ryeos init --host-class`), and the node runs under that
       # class's floor and isolation lane from then on. A class names the
@@ -420,7 +420,7 @@ policies:
       # parent is pid 1 and pid 1 is one of these, the node's exit is trusted
       # to end its container, so a new container on the same boot proves
       # the old one's jobs dead. A node that is pid 1 proves this itself.
-      enclosure_inits: [catatonit, dumb-init, tini]
+      enclosure_inits: [{name: tini, sha256: "3e148efb1f764f243e477f45d73cebaeeeb9d4ddfb44405c10523497830a33e3"}]
       filesystem:
         live_project:
           mode: fixed_parents

@@ -8,7 +8,7 @@ mod presentation;
 use std::rc::Rc;
 
 use rune::{Key, KeyEvent, Mods, Runtime};
-use ryeos_client_base::ui::view_model::{RyeOsInputVm, RyeOsViewModel, RyeOsViewVm};
+use ryeos_client_base::ui::view_model::{RyeosInputVm, RyeosViewModel, RyeosViewVm};
 use ryeos_client_rune::{App, fixture_runtime};
 use serde_json::Value;
 
@@ -25,13 +25,13 @@ fn shell(scene: &str, size: (f32, f32)) -> Runtime<App> {
     rt
 }
 
-fn model(rt: &Runtime<App>) -> Rc<RyeOsViewModel> {
+fn model(rt: &Runtime<App>) -> Rc<RyeosViewModel> {
     rt.state.view_model().expect("the fixture has a core")
 }
 
 /// Every input the presentation shows, wherever it is mounted.
-fn inputs(vm: &RyeOsViewModel) -> Vec<RyeOsInputVm> {
-    fn walk(value: &Value, found: &mut Vec<RyeOsInputVm>) {
+fn inputs(vm: &RyeosViewModel) -> Vec<RyeosInputVm> {
+    fn walk(value: &Value, found: &mut Vec<RyeosInputVm>) {
         match value {
             Value::Object(map) => {
                 if map.contains_key("address")
@@ -177,7 +177,7 @@ fn a_narrow_page_shows_only_the_focused_tile() {
 }
 
 /// Every field the presentation shows, wherever it is mounted.
-fn fields(vm: &RyeOsViewModel) -> Vec<Value> {
+fn fields(vm: &RyeosViewModel) -> Vec<Value> {
     fn walk(value: &Value, found: &mut Vec<Value>) {
         match value {
             Value::Object(map) => {
@@ -256,9 +256,9 @@ fn bare_key(rt: &mut Runtime<App>, key: Key) {
 }
 
 /// The launcher's rows as (id, selected), in order.
-fn launcher_rows(vm: &RyeOsViewModel) -> Vec<(String, bool)> {
+fn launcher_rows(vm: &RyeosViewModel) -> Vec<(String, bool)> {
     match &vm.dialogs[0].view {
-        RyeOsViewVm::Rows { rows, .. } => rows
+        RyeosViewVm::Rows { rows, .. } => rows
             .iter()
             .map(|row| (row.id.clone(), row.selected))
             .collect(),
@@ -321,9 +321,9 @@ fn launcher_sheet(rt: &Runtime<App>) -> Option<[f32; 4]> {
         .map(|element| element.rect)
 }
 
-fn launcher_places(vm: &RyeOsViewModel) -> Vec<String> {
+fn launcher_places(vm: &RyeosViewModel) -> Vec<String> {
     match &vm.dialogs[0].view {
-        RyeOsViewVm::Rows { rows, .. } => rows
+        RyeosViewVm::Rows { rows, .. } => rows
             .iter()
             .filter(|row| row.launch.as_ref().is_some_and(|launch| launch.place))
             .map(|row| row.primary.clone())
@@ -348,7 +348,7 @@ fn the_launcher_sheet_has_a_find_line_group_labels_and_a_footer_but_no_title_bar
     );
     assert!(texts.iter().any(|text| text == "cancel"));
     let vm = model(&rt);
-    let RyeOsViewVm::Rows { rows, .. } = &vm.dialogs[0].view else {
+    let RyeosViewVm::Rows { rows, .. } = &vm.dialogs[0].view else {
         panic!("the launcher is a rows view");
     };
     let group = rows
@@ -378,7 +378,7 @@ fn enter_chooses_a_view_then_a_place_and_escape_closes_the_second_stage_first() 
     // Down to the first view that can be chosen: commands and views that
     // need a selection do not stage anything.
     let chosen = |rt: &Runtime<App>| match &model(rt).dialogs[0].view {
-        RyeOsViewVm::Rows { rows, .. } => rows.iter().any(|row| {
+        RyeosViewVm::Rows { rows, .. } => rows.iter().any(|row| {
             row.selected
                 && row.intent.is_some()
                 && row
@@ -442,7 +442,7 @@ fn the_launcher_stage_scene_draws_where_the_chosen_view_lands() {
 fn the_launcher_lists_no_selection_command_beside_its_views() {
     let mut rt = shell("launcher", (1280.0, 800.0));
     clear_query(&mut rt);
-    let RyeOsViewVm::Rows { rows, .. } = &model(&rt).dialogs[0].view else {
+    let RyeosViewVm::Rows { rows, .. } = &model(&rt).dialogs[0].view else {
         panic!("the launcher is a rows view");
     };
     for row in rows {
@@ -676,7 +676,7 @@ fn the_fixture_renders_at_every_viewport_width() {
 }
 
 /// The longest array named `name` anywhere in the view model.
-fn longest(vm: &RyeOsViewModel, name: &str) -> usize {
+fn longest(vm: &RyeosViewModel, name: &str) -> usize {
     fn walk(value: &Value, name: &str, best: &mut usize) {
         match value {
             Value::Object(map) => {
@@ -906,7 +906,7 @@ fn surface_chips_draw_their_marks_and_dots() {
     let vm = model(&rt);
     let surfaces = &vm.session.surfaces;
     assert_eq!(surfaces.len(), 4, "the scene opens four Surfaces");
-    let key = |surface: &ryeos_client_base::ui::view_model::RyeOsSurfaceChoiceVm| {
+    let key = |surface: &ryeos_client_base::ui::view_model::RyeosSurfaceChoiceVm| {
         format!("surface:{:?}", surface.surface_instance_id)
     };
     // Home: work needing you and running; needing you wins.
@@ -1272,11 +1272,11 @@ fn the_project_chip_draws_each_seat_project_state_in_both_status_places() {
     use ryeos_client_base::ui::{UiSeatAbsence, UiSeatProject};
     let shown: ryeos_client_rune::Dress = |vm| {
         vm.presentation.chrome.status_bar.edge =
-            ryeos_client_base::ui::view_model::RyeOsEdgeVm::Bottom;
+            ryeos_client_base::ui::view_model::RyeosEdgeVm::Bottom;
     };
     let hidden: ryeos_client_rune::Dress = |vm| {
         vm.presentation.chrome.status_bar.edge =
-            ryeos_client_base::ui::view_model::RyeOsEdgeVm::Hidden;
+            ryeos_client_base::ui::view_model::RyeosEdgeVm::Hidden;
     };
     let stated = UiSeatProject::Stated {
         project: format!("pid:v1:{}/notes", "ab".repeat(32)),

@@ -79,14 +79,17 @@ fn text(answer: &anyhow::Result<Value>) -> String {
 #[tokio::test]
 async fn the_operator_reads_every_workers_and_secrets_source() {
     let (_tmp, _owner, state) = test_state::build_test_state_with_live_bundles();
+    // The operator's own seat (a launch naming no hosted principal) holds the
+    // operator class, so the operator-only credential profiles answer it.
+    let operator = test_state::operator_launch_context(&state);
     let (_id, ctx, producer, coordinate) =
-        test_state::live_presentation_with_surface(&state, NODE).await;
+        test_state::live_surface_presentation_as(&state, operator, NODE, None, None)
+            .await
+            .expect("the operator's own seat on the Node Surface");
     let state = Arc::new(state);
-    // The credential profiles and the asks are operator-only core reads,
-    // which a browser seat cannot reach yet: their test joins this list with
-    // the ruling on how an operator's seat is admitted.
     for view in [
         "view:ryeos/node/workers/sessions",
+        "view:ryeos/node/credential-profiles",
         "view:ryeos/node/secrets",
     ] {
         let (target, payload) = source(view);
@@ -125,6 +128,8 @@ async fn a_member_reaches_the_tabs_and_is_refused_what_only_the_operator_may_rea
         &state,
         HandlerContext::new(member, vec!["*".into()], true),
         NODE,
+        None,
+        None,
     )
     .await
     .expect("the member's class admits the Node Surface");

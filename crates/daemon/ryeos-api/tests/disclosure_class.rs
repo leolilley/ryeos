@@ -56,7 +56,7 @@ fn the_class_is_operator_exactly_when_the_node_admits_the_key_as_operator() {
             DisclosureClass::Operator,
         ),
         (
-            "another key forwarded with origin proof, not speaking for the operator's owner",
+            "another key forwarded with origin proof, not an operator key",
             remote(
                 AuthorizedKeyPrincipalClass::RemotePrincipal,
                 Some("site:source"),
@@ -96,19 +96,19 @@ fn the_class_is_operator_exactly_when_the_node_admits_the_key_as_operator() {
     }
 }
 
-/// A remote principal that does not speak for the operator's owner is refused
+/// A remote principal whose key is not an operator key is refused
 /// with a typed code, so no operator-only act can be reached through it.
 #[test]
-fn a_remote_principal_that_does_not_speak_for_the_operator_owner_is_refused_with_a_typed_code() {
+fn a_remote_principal_that_is_not_an_operator_key_is_refused_with_a_typed_code() {
     let (_tmp, _owner, state) = test_state::build_test_state();
     let stranger = remote(
         AuthorizedKeyPrincipalClass::RemotePrincipal,
         Some("site:source"),
     );
     let error = require_admitted_operator(&state, &stranger)
-        .expect_err("a key that does not speak for the operator owner is not an operator");
+        .expect_err("a key that is not an operator key is not an operator");
     assert!(
-        format!("{error:#}").contains("operator_owner_not_spoken_for")
+        format!("{error:#}").contains("operator_key_required")
             || ryeos_app::handler_error::extract_handler_error(&error).is_some(),
         "{error:#}"
     );
@@ -116,4 +116,63 @@ fn a_remote_principal_that_does_not_speak_for_the_operator_owner_is_refused_with
         disclosure_class_for(&state, &stranger),
         DisclosureClass::Principal
     );
+}
+
+/// A key linked into the operator's owner and forwarded as a remote principal
+/// is a principal under both judges; an active operator signer is the operator
+/// under both; a retired one is a principal under both.
+#[test]
+fn the_two_disclosure_judges_agree_on_linked_signer_and_retired_keys() {
+    use ryeos_app::operator_authority::disclosure_class_for_key;
+    let (_tmp, _owner, mut state) = test_state::build_test_state();
+    let signer = lillux::crypto::SigningKey::from_bytes(&[61u8; 32]);
+    let retired = lillux::crypto::SigningKey::from_bytes(&[62u8; 32]);
+    let signer_id = test_state::add_operator_role_signer(
+        &mut state,
+        &signer,
+        ryeos_engine::trust::SignerStatus::Active,
+    );
+    let retired_id = test_state::add_operator_role_signer(
+        &mut state,
+        &retired,
+        ryeos_engine::trust::SignerStatus::Retired,
+    );
+    let linked = lillux::crypto::SigningKey::from_bytes(&[63u8; 32]);
+    let linked_id = test_state::link_key_into_operator_owner(&mut state, &linked, 3_600);
+    let operator_id =
+        ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
+            .unwrap()
+            .principal_id();
+    for (label, key, expected) in [
+        (
+            "the operator's own key",
+            operator_id,
+            DisclosureClass::Operator,
+        ),
+        (
+            "an active operator signer",
+            signer_id,
+            DisclosureClass::Operator,
+        ),
+        (
+            "a retired operator signer",
+            retired_id,
+            DisclosureClass::Principal,
+        ),
+        ("a linked key", linked_id, DisclosureClass::Principal),
+    ] {
+        let forwarded = HandlerContext::new_with_authority(
+            key.clone(),
+            vec![],
+            true,
+            Some(AuthorizedKeyPrincipalClass::RemotePrincipal),
+            Some("site:source".to_owned()),
+        );
+        assert_eq!(
+            disclosure_class_for(&state, &forwarded),
+            expected,
+            "{label}"
+        );
+        assert_eq!(disclosure_class_for_key(&state, &key), expected, "{label}");
+    }
 }
