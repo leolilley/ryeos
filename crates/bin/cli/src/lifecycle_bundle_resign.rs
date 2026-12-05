@@ -221,6 +221,7 @@ fn registry_trust(registry_roots: &[PathBuf]) -> Result<TrustStore, ResignError>
             label: doc.owner,
             scope: SignerScope::everywhere(),
             endorsements: None,
+            retired: None,
         });
     }
     TrustStore::from_signer_entries(&entries).map_err(|error| {
@@ -608,6 +609,7 @@ printf '%s\n' "$response"
             label: label.to_owned(),
             scope: SignerScope::everywhere(),
             endorsements: None,
+            retired: None,
         }
     }
 

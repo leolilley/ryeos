@@ -188,6 +188,28 @@ mod tests {
                 .argument_faults("loose", r#"{"count": "many"}"#)
                 .is_empty()
         );
+        // A stringified object is not repaired on the way in: the check sees
+        // a string where the schema wants an object and refuses the call.
+        let nested = Dispatcher::new(
+            vec![tool("nested")],
+            vec!["ryeos.execute.tool.*".to_string()],
+        )
+        .with_argument_schemas(HashMap::from([(
+            "nested".to_string(),
+            serde_json::json!({
+                "type": "object",
+                "properties": { "options": { "type": "object" } },
+                "required": ["options"]
+            }),
+        )]));
+        let faults = nested.argument_faults("nested", r#"{"options": "{\"a\": 1}"}"#);
+        assert_eq!(faults.len(), 1, "{faults:?}");
+        assert_eq!(faults[0].path, "/options");
+        assert!(
+            nested
+                .argument_faults("nested", r#"{"options": {"a": 1}}"#)
+                .is_empty()
+        );
         // Unparseable arguments are the malformed-call path's to refuse.
         assert!(
             dispatcher
