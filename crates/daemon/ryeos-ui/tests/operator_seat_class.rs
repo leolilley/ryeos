@@ -186,6 +186,7 @@ async fn an_operator_seat_stops_holding_once_the_operator_is_reconfigured() {
             &[
                 "ryeos.fetch.item.*",
                 "ryeos.execute.service.worker-executions/approvals",
+                "ryeos.execute.service.worker-executions/resolve-approval",
             ],
             &[ASSISTANT],
         )],
@@ -207,6 +208,12 @@ async fn an_operator_seat_stops_holding_once_the_operator_is_reconfigured() {
         Some("not_found"),
         "holds before: {before}"
     );
+    let decline_before = decline(&state, &own).await;
+    assert_eq!(
+        answer_code(&decline_before),
+        Some("not_found"),
+        "the operator's own Decline reaches the resolver before: {decline_before}"
+    );
 
     // A new operator key is configured; the old key stays an active operator
     // signer, which is not enough for the seat it minted.
@@ -220,6 +227,12 @@ async fn an_operator_seat_stops_holding_once_the_operator_is_reconfigured() {
         answer_code(&after),
         Some("service_refused"),
         "the open seat is refused by the operator check at its next read: {after}"
+    );
+    let decline_after = decline(&state, &own).await;
+    assert_eq!(
+        answer_code(&decline_after),
+        Some("service_refused"),
+        "the same seat's Decline is refused by the operator check: {decline_after}"
     );
 }
 
