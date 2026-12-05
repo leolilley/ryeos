@@ -615,6 +615,7 @@ RUN set -e; \
     apt-get install -y --no-install-recommends \
         ca-certificates python3 python3-venv python3-pip tini=0.19.0-3+b8 && \
     rm -rf /var/lib/apt/lists/*
+RUN test -x /usr/bin/tini
 # Node policy trusts this init by the digest of its bytes, so the image must
 # hold exactly the build whose digest the init profiles sign.
 RUN echo "3e148efb1f764f243e477f45d73cebaeeeb9d4ddfb44405c10523497830a33e3  /usr/bin/tini" | sha256sum -c -
@@ -771,6 +772,7 @@ RUN set -e; \
     apt-get install -y --no-install-recommends \
         ca-certificates python3 tini=0.19.0-3+b8 && \
     rm -rf /var/lib/apt/lists/*
+RUN test -x /usr/bin/tini
 # Node policy trusts this init by the digest of its bytes, so the image must
 # hold exactly the build whose digest the init profiles sign.
 RUN echo "3e148efb1f764f243e477f45d73cebaeeeb9d4ddfb44405c10523497830a33e3  /usr/bin/tini" | sha256sum -c -
@@ -829,6 +831,7 @@ RUN set -e; \
     apt-get install -y --no-install-recommends \
         ca-certificates python3 tini=0.19.0-3+b8 && \
     rm -rf /var/lib/apt/lists/*
+RUN test -x /usr/bin/tini
 # Node policy trusts this init by the digest of its bytes, so the image must
 # hold exactly the build whose digest the init profiles sign.
 RUN echo "3e148efb1f764f243e477f45d73cebaeeeb9d4ddfb44405c10523497830a33e3  /usr/bin/tini" | sha256sum -c -
