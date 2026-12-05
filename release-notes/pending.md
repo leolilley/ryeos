@@ -265,6 +265,13 @@ Operator steps:
 - On a node initialised on this release's profiles there is nothing to do: the section is already in its policy generation.
 - A node whose policy generation lacks `key_custody` refuses to start naming the missing section. Take the shipped value by resetting the policy generation from this release's profile (`ryeos node upgrade` adopts it with `--reset-section key_custody`; by hand, `ryeos node reset policy-generation`). The reset replaces the whole generation, so re-apply any section you had applied yourself afterwards.
 
+### version crates/engine/ryeos-node-runtime/src/node_policy/sections/key_custody.rs::CURRENT_SCHEMA
+
+The schema number (1) of the new `key_custody` policy section; see the entry for that section.
+
+Operator steps:
+- None: this is the number the new section is read at; the section's own entry carries the steps.
+
 ### node-policy section launch_trust.rs
 
 Every node-policy section now declares the schema number it reads. A stored record whose schema is older, newer or missing is refused by that number, naming the section, the stored number and the one this build reads, before its body is parsed.
