@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T13:51:26Z:4956b3ec58d93a7c9269fe4a874c5201d94a76017b2c535184bc007e3f3a33d6:NlbCExzrNEngqbhQe/14ivj26N6V41EmyXG6Bv9DV4vhE4H0GAY3s3DZA8J8TvSJweoPJFAWMxJSJMzRKe76Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T15:40:49Z:ffe63bcb45fa826ed36b2f85a1086c1896ebd4380edace76cf09b98fcc5dc789:6doIK5qjGRZjqSU/RLoADqiFIerBITUvbZ1SpbyL3kPaaiW9bI6HHz3WDTep3S78XfsZ+iOozxAcSI6TaXy6Ag==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, doctor]
@@ -148,6 +148,10 @@ cure; see [`retire`](external-execution.md#ryeos-node-external-execution-retire)
 Operator note for the session spend cut, epoch 151.
 
 Every node runs `ryeos node reset execution-history --confirm --schema-cut-from 150 --schema-cut-to 151` on its next upgrade. A detached child's link no longer records any spend: the unused draw, release and session-key columns are gone, and the link keeps only its settlement time. No node policy changes in this cut.
+
+Operator note for the turn metrics cut, epoch 155.
+
+Every node runs `ryeos node reset execution-history --confirm --schema-cut-from <the node's current epoch> --schema-cut-to 155` on its next upgrade (a node at epoch 154 uses `--schema-cut-from 154`). The thread snapshot is now schema 16: a terminal snapshot records the run's turn metrics, the daemon's own elapsed time, paused time, step count and compaction count. Snapshots written before this are refused rather than read, so the reset clears them. No other step is needed.
 
 Operator note for the settled recording depth cut, epoch 154.
 

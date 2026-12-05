@@ -114,7 +114,7 @@ class ContainedWorkflowPackagingTests(unittest.TestCase):
         self.assertRegex(profile, r"(?m)^\s+mode: enforce$")
         self.assertIn("implementation: linux-lillux", profile)
         self.assertIn("proc_filesystem: pid_namespace_nested", profile)
-        self.assertIn("version: 11", profile)
+        self.assertIn("version: 12", profile)
         self.assertIn("trusted_process_group_sessions: false", profile)
         self.assertNotIn("trusted_process_group_sessions: true", profile)
         self.assertNotIn("mode: unconfigured", profile)
@@ -126,6 +126,20 @@ class ContainedWorkflowPackagingTests(unittest.TestCase):
         self.assertIn('target "contained-oci-hook-artifact"', bake)
         publish = (ROOT / ".github/workflows/publish-ryeosd.yml").read_text()
         self.assertNotIn("ryeos-contained-workflow", publish)
+
+    def test_release_workflow_carries_no_local_inference(self):
+        forbidden = (
+            "local-inference",
+            "local_inference",
+            "LOCAL_INFERENCE",
+            "qwen3",
+            "verify-local-inference-release",
+        )
+        path = ROOT / ".github/workflows/publish-ryeosd.yml"
+        for number, line in enumerate(path.read_text().splitlines(), start=1):
+            for needle in forbidden:
+                if needle in line:
+                    self.fail(f"{path.name}:{number}: {needle!r} in: {line.strip()}")
 
     def test_hook_is_a_locked_workspace_product(self):
         workspace = (ROOT / "Cargo.toml").read_text()

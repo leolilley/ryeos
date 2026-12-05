@@ -782,6 +782,8 @@ impl StateStore {
             ),
             launch_task_abort_handles: Mutex::new(HashMap::new()),
             active_in_process_handlers: Mutex::new(HashMap::new()),
+            #[cfg(test)]
+            settle_clock_override: Mutex::new(None),
         })
     }
 
@@ -832,6 +834,8 @@ impl StateStore {
             selected_invocations,
             launch_task_abort_handles,
             active_in_process_handlers,
+            #[cfg(test)]
+                settle_clock_override: _,
         } = store;
         let Inner {
             state_db,

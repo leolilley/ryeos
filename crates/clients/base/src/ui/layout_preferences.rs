@@ -1,8 +1,8 @@
-//! Untrusted, bounded presentation preferences. Never serialize RyeOsCore here:
+//! Untrusted, bounded presentation preferences. Never serialize RyeosCore here:
 //! grants, seat authority, observations, pending effects and drafts are excluded.
 //! Restoring allocates fresh mounts and revalidates every ref against this session.
 
-use super::model::RyeOsCore;
+use super::model::RyeosCore;
 use crate::layout::LayoutTree;
 use crate::surface::ViewKindSpec;
 use crate::surface::view_sets::{
@@ -121,11 +121,11 @@ pub(crate) fn capture_view_set(
 
 fn center_mounts(
     view_set: &crate::view_set::ViewSet,
-) -> Result<Vec<crate::ids::RyeOsViewInstanceKey>, String> {
+) -> Result<Vec<crate::ids::RyeosViewInstanceKey>, String> {
     fn collect(
         tree: &LayoutTree,
         view_set: &crate::view_set::ViewSet,
-        mounts: &mut Vec<crate::ids::RyeOsViewInstanceKey>,
+        mounts: &mut Vec<crate::ids::RyeosViewInstanceKey>,
     ) -> Result<(), String> {
         match tree {
             LayoutTree::Group { tabs, .. } => {
@@ -157,7 +157,7 @@ fn center_mounts(
 
 fn relationship_mounts(
     view_set: &crate::view_set::ViewSet,
-) -> Result<Vec<(SavedViewMountRef, crate::ids::RyeOsViewInstanceKey)>, String> {
+) -> Result<Vec<(SavedViewMountRef, crate::ids::RyeosViewInstanceKey)>, String> {
     let mounts = center_mounts(view_set)?
         .into_iter()
         .enumerate()
@@ -166,7 +166,7 @@ fn relationship_mounts(
     Ok(mounts)
 }
 
-impl RyeOsCore {
+impl RyeosCore {
     pub(crate) fn live_saved_set_resolutions_at(
         &self,
         surface_id: &crate::ids::SurfaceInstanceId,
@@ -362,7 +362,7 @@ impl RyeOsCore {
         &self,
         id: String,
         name: String,
-        exclude: Option<&crate::ids::RyeOsViewInstanceKey>,
+        exclude: Option<&crate::ids::RyeosViewInstanceKey>,
     ) -> Result<SavedViewSetTemplate, String> {
         self.capture_view_set_template_with_relationships(id, name, exclude, &BTreeMap::new())
     }
@@ -374,7 +374,7 @@ impl RyeOsCore {
         &self,
         id: String,
         name: String,
-        exclude: Option<&crate::ids::RyeOsViewInstanceKey>,
+        exclude: Option<&crate::ids::RyeosViewInstanceKey>,
         saved_set_ids: &BTreeMap<crate::ids::ViewSetId, String>,
     ) -> Result<SavedViewSetTemplate, String> {
         let view_set_id = match exclude {
@@ -393,7 +393,7 @@ impl RyeOsCore {
         view_set_id: crate::ids::ViewSetId,
         id: String,
         name: String,
-        exclude: Option<&crate::ids::RyeOsViewInstanceKey>,
+        exclude: Option<&crate::ids::RyeosViewInstanceKey>,
         saved_set_ids: &BTreeMap<crate::ids::ViewSetId, String>,
     ) -> Result<SavedViewSetTemplate, String> {
         let view_set = self
@@ -508,7 +508,7 @@ impl RyeOsCore {
         &mut self,
         template: &SavedViewSetTemplate,
         insertion_attachment_id: &str,
-    ) -> Result<Vec<super::effect::RyeOsEffect>, String> {
+    ) -> Result<Vec<super::effect::RyeosEffect>, String> {
         let saved_sets = if template.relationships.iter().any(|relationship| {
             matches!(
                 &relationship.source,
@@ -549,7 +549,7 @@ impl RyeOsCore {
     pub fn open_saved_view_set_template_in_active_context(
         &mut self,
         template: &SavedViewSetTemplate,
-    ) -> Result<Vec<super::effect::RyeOsEffect>, String> {
+    ) -> Result<Vec<super::effect::RyeosEffect>, String> {
         let active_view_set_id = self
             .active_view_set()
             .ok_or("active view set is unavailable")?
@@ -570,7 +570,7 @@ impl RyeOsCore {
         insertion_attachment_id: &str,
         fresh_subjects: &BTreeMap<String, BTreeMap<String, Value>>,
         saved_sets: &BTreeMap<String, crate::ids::ViewSetId>,
-    ) -> Result<Vec<super::effect::RyeOsEffect>, String> {
+    ) -> Result<Vec<super::effect::RyeosEffect>, String> {
         self.open_saved_view_set_template_with_policy(
             template,
             insertion_attachment_id,
@@ -587,7 +587,7 @@ impl RyeOsCore {
         fresh_subjects: &BTreeMap<String, BTreeMap<String, Value>>,
         saved_sets: &BTreeMap<String, crate::ids::ViewSetId>,
         subject_policy: RequiredSubjectMountPolicy,
-    ) -> Result<Vec<super::effect::RyeOsEffect>, String> {
+    ) -> Result<Vec<super::effect::RyeosEffect>, String> {
         let surface = self
             .active_surface()
             .ok_or("opening a reusable set requires a selected Surface")?;
@@ -616,7 +616,7 @@ impl RyeOsCore {
         saved_sets: &BTreeMap<String, crate::ids::ViewSetId>,
         subject_policy: RequiredSubjectMountPolicy,
         destination: &super::presentation_state::PresentationInsertionDestination,
-    ) -> Result<Vec<super::effect::RyeOsEffect>, String> {
+    ) -> Result<Vec<super::effect::RyeosEffect>, String> {
         validate_saved_view_set_templates(std::slice::from_ref(template))?;
         let required_inputs = template
             .relationships
@@ -713,7 +713,7 @@ impl RyeOsCore {
     fn prepare_saved_composition(
         &mut self,
         mutation: crate::ui::composition_operation::CompositionMutation,
-    ) -> Result<Vec<super::effect::RyeOsEffect>, String> {
+    ) -> Result<Vec<super::effect::RyeosEffect>, String> {
         let surface = self
             .active_surface()
             .ok_or("saved composition requires a selected Surface")?;
@@ -728,7 +728,7 @@ impl RyeOsCore {
         &mut self,
         mutation: crate::ui::composition_operation::CompositionMutation,
         owner: crate::ui::composition_operation::CompositionOwner,
-    ) -> Result<Vec<super::effect::RyeOsEffect>, String> {
+    ) -> Result<Vec<super::effect::RyeosEffect>, String> {
         let before = self.seat.events().len();
         let effects = self.prepare_composition_owned(mutation, owner);
         if self.seat.events().len() != before + 1
@@ -745,7 +745,7 @@ impl RyeOsCore {
     pub fn restore_layout_preferences(
         &mut self,
         encoded: &str,
-    ) -> Result<Vec<super::effect::RyeOsEffect>, String> {
+    ) -> Result<Vec<super::effect::RyeosEffect>, String> {
         let surface = self
             .active_surface()
             .ok_or("layout restoration requires a selected Surface")?;
@@ -862,11 +862,11 @@ impl RyeOsCore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::model::{InputBufferKey, RyeOsInputState};
+    use crate::ui::model::{InputBufferKey, RyeosInputState};
     use crate::view_set::ViewSet;
     use serde_json::json;
 
-    fn core() -> RyeOsCore {
+    fn core() -> RyeosCore {
         use crate::ui::reducer::test_support::*;
         let mut session = session_with_surface(json!({
             "name":"Work","view_sets":[{"schema":2,"id":"work","title":"Work",
@@ -892,11 +892,11 @@ mod tests {
         )
     }
 
-    fn set(core: &RyeOsCore, index: usize) -> &ViewSet {
+    fn set(core: &RyeosCore, index: usize) -> &ViewSet {
         &core.active_surface().unwrap().view_sets()[index]
     }
 
-    fn draft_key(core: &RyeOsCore, index: usize) -> String {
+    fn draft_key(core: &RyeosCore, index: usize) -> String {
         let set = set(core, index);
         let tile = set.tiles.values().next().unwrap();
         InputBufferKey::new(
@@ -920,7 +920,7 @@ mod tests {
         let draft = draft_key(&source, 0);
         source.input_buffers.insert(
             draft,
-            RyeOsInputState {
+            RyeosInputState {
                 text: "private-unsent-draft".into(),
                 ..Default::default()
             },
@@ -992,7 +992,7 @@ mod tests {
         let effects = settle_pending_prefix(&mut target, &target_producer);
         assert!(effects.iter().all(|effect| !matches!(
             effect.kind,
-            super::super::effect::RyeOsEffectKind::InvokeBinding { .. }
+            super::super::effect::RyeosEffectKind::InvokeBinding { .. }
         )));
         assert_eq!(target.seat.fold().snapshot(), seat_before);
         assert_eq!(
@@ -1063,7 +1063,7 @@ mod tests {
         let mut source = core();
         let presentation = source.presentation.as_ref().unwrap().id();
         let missing =
-            crate::ids::RyeOsViewInstanceKey::shared_dialog(presentation, "absent").unwrap();
+            crate::ids::RyeosViewInstanceKey::shared_dialog(presentation, "absent").unwrap();
         assert!(
             source
                 .capture_view_set_template("saved".into(), "Saved".into(), Some(&missing))
@@ -1306,7 +1306,7 @@ mod tests {
         let draft = draft_key(&target, 0);
         target.input_buffers.insert(
             draft,
-            RyeOsInputState {
+            RyeosInputState {
                 text: "keep me".into(),
                 ..Default::default()
             },
@@ -1334,7 +1334,7 @@ mod tests {
         let draft = draft_key(&source, 0);
         source.input_buffers.insert(
             draft,
-            RyeOsInputState {
+            RyeosInputState {
                 text: "private draft".into(),
                 ..Default::default()
             },
@@ -1382,7 +1382,7 @@ mod tests {
         );
         assert!(effects.iter().all(|effect| !matches!(
             effect.kind,
-            super::super::effect::RyeOsEffectKind::InvokeBinding { .. }
+            super::super::effect::RyeosEffectKind::InvokeBinding { .. }
         )));
     }
 

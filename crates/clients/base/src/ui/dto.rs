@@ -200,27 +200,27 @@ pub struct LaunchOutcome {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-pub struct RyeOsDimensionDto {
+pub struct RyeosDimensionDto {
     #[serde(default)]
     pub schema_version: String,
     #[serde(default)]
     pub generated_at: String,
     #[serde(default)]
-    pub session: RyeOsSessionDto,
+    pub session: RyeosSessionDto,
     #[serde(default)]
-    pub local_node: RyeOsLocalNodeDto,
+    pub local_node: RyeosLocalNodeDto,
     #[serde(default)]
-    pub project: Option<RyeOsProjectDto>,
+    pub project: Option<RyeosProjectDto>,
     #[serde(default)]
-    pub remotes: Vec<RyeOsRemoteDto>,
+    pub remotes: Vec<RyeosRemoteDto>,
     #[serde(default)]
-    pub invalid_remotes: Vec<RyeOsInvalidRemoteDto>,
+    pub invalid_remotes: Vec<RyeosInvalidRemoteDto>,
     #[serde(default)]
-    pub threads: RyeOsThreadSummaryDto,
+    pub threads: RyeosThreadSummaryDto,
     #[serde(default)]
-    pub schedules: RyeOsScheduleSummaryDto,
+    pub schedules: RyeosScheduleSummaryDto,
     #[serde(default)]
-    pub gc: RyeOsGcSummaryDto,
+    pub gc: RyeosGcSummaryDto,
 }
 
 /// The one attention response contract this client reads.
@@ -229,19 +229,19 @@ pub const ATTENTION_CONTRACT: &str = "ryeos.ui.attention.v3";
 /// The attention queue as the daemon reports it. The counts are the daemon's
 /// own; a client never derives them from the items.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-pub struct RyeOsAttentionDto {
+pub struct RyeosAttentionDto {
     #[serde(default)]
     pub schema_version: String,
     /// One page of the needs-you queue, oldest first.
     #[serde(default, rename = "attention")]
-    pub items: Vec<RyeOsAttentionItemDto>,
+    pub items: Vec<RyeosAttentionItemDto>,
     #[serde(default)]
-    pub counts: RyeOsAttentionCountsDto,
+    pub counts: RyeosAttentionCountsDto,
     #[serde(default)]
-    pub running: RyeOsRunningDto,
+    pub running: RyeosRunningDto,
 }
 
-impl RyeOsAttentionDto {
+impl RyeosAttentionDto {
     /// Read a response of the contract this client speaks; any other version
     /// is refused with the reason, since there is no reader for it.
     pub fn from_response(value: &serde_json::Value) -> Result<Self, String> {
@@ -266,7 +266,7 @@ const WORDING_TONES: [&str; 5] = ["none", "good", "warn", "danger", "accent"];
 
 /// One sentence and the tone it is drawn in.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct RyeOsWordingEntry {
+pub struct RyeosWordingEntry {
     pub label: String,
     pub tone: String,
 }
@@ -275,42 +275,42 @@ pub struct RyeOsWordingEntry {
 /// The client holds no wording of its own: with no words loaded, every
 /// coverage line reads as unknown.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct RyeOsCoverageWordingDto {
+pub struct RyeosCoverageWordingDto {
     /// Used when the state is not one of `states`.
-    pub fallback: RyeOsWordingEntry,
+    pub fallback: RyeosWordingEntry,
     /// The default sentence for each state.
-    pub states: std::collections::BTreeMap<String, RyeOsWordingEntry>,
+    pub states: std::collections::BTreeMap<String, RyeosWordingEntry>,
     /// The sentence for a reason, whichever state reports it.
-    pub reasons: std::collections::BTreeMap<String, RyeOsWordingEntry>,
+    pub reasons: std::collections::BTreeMap<String, RyeosWordingEntry>,
     /// Signed bounds the client applies to what a source shows.
     #[serde(default)]
-    pub limits: RyeOsCoverageLimitsDto,
+    pub limits: RyeosCoverageLimitsDto,
 }
 
 /// The signed bounds that ride with the coverage wording.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub struct RyeOsCoverageLimitsDto {
+pub struct RyeosCoverageLimitsDto {
     /// The most rows one source shows, whether it is an array or a map. Absent
     /// means no bound.
     #[serde(default)]
     pub source_rows: Option<usize>,
 }
 
-impl RyeOsCoverageWordingDto {
+impl RyeosCoverageWordingDto {
     /// The wording unit tests of this crate start from: the fixed "not known"
     /// sentence for every state, the signed 500-row bound, and nothing else.
     /// A test of the unloaded state clears the field.
     #[cfg(test)]
     pub(crate) fn unit_test_default() -> Self {
         Self {
-            fallback: RyeOsWordingEntry {
+            fallback: RyeosWordingEntry {
                 label: "This page's coverage is not known.".into(),
                 tone: "none".into(),
             },
             states: Default::default(),
             reasons: Default::default(),
-            limits: RyeOsCoverageLimitsDto {
+            limits: RyeosCoverageLimitsDto {
                 source_rows: Some(500),
             },
         }
@@ -353,7 +353,7 @@ impl RyeOsCoverageWordingDto {
     /// The sentence for a reported `(state, reason)`: the reason's own when it
     /// has one and the state is known, else the state's default, else the
     /// fallback. A code is never returned as text.
-    pub fn resolve(&self, state: &str, reason: &str) -> &RyeOsWordingEntry {
+    pub fn resolve(&self, state: &str, reason: &str) -> &RyeosWordingEntry {
         match self.states.get(state) {
             Some(default) => self.reasons.get(reason).unwrap_or(default),
             None => &self.fallback,
@@ -363,7 +363,7 @@ impl RyeOsCoverageWordingDto {
 
 /// One attention or running item, as far as the shell reads it.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-pub struct RyeOsAttentionItemDto {
+pub struct RyeosAttentionItemDto {
     #[serde(default)]
     pub id: String,
     #[serde(default)]
@@ -379,14 +379,14 @@ pub struct RyeOsAttentionItemDto {
     #[serde(default)]
     pub project_root: Option<String>,
     #[serde(default)]
-    pub subject: RyeOsAttentionSubjectDto,
+    pub subject: RyeosAttentionSubjectDto,
     /// The actions the item allows, by name.
     #[serde(default)]
     pub actions: std::collections::BTreeMap<String, bool>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-pub struct RyeOsAttentionSubjectDto {
+pub struct RyeosAttentionSubjectDto {
     #[serde(default)]
     pub chain_root_id: String,
     #[serde(default)]
@@ -395,7 +395,7 @@ pub struct RyeOsAttentionSubjectDto {
 
 /// The count of one project's items; a null root is a projectless run.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-pub struct RyeOsProjectCountDto {
+pub struct RyeosProjectCountDto {
     #[serde(default)]
     pub project_root: Option<String>,
     #[serde(default)]
@@ -405,7 +405,7 @@ pub struct RyeOsProjectCountDto {
 /// What the principal is running: launched or followed, never scheduled or
 /// child runs.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-pub struct RyeOsRunningDto {
+pub struct RyeosRunningDto {
     #[serde(default)]
     pub count: usize,
     #[serde(default)]
@@ -413,23 +413,23 @@ pub struct RyeOsRunningDto {
     #[serde(default)]
     pub tone: String,
     #[serde(default)]
-    pub by_project: Vec<RyeOsProjectCountDto>,
+    pub by_project: Vec<RyeosProjectCountDto>,
     #[serde(default)]
     pub chains: Vec<String>,
     #[serde(default)]
     pub chains_truncated: bool,
     #[serde(default)]
-    pub items: Vec<RyeOsAttentionItemDto>,
+    pub items: Vec<RyeosAttentionItemDto>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-pub struct RyeOsAttentionCountsDto {
+pub struct RyeosAttentionCountsDto {
     #[serde(default)]
     pub total: usize,
     #[serde(default)]
-    pub by_kind: Vec<RyeOsAttentionKindCountDto>,
+    pub by_kind: Vec<RyeosAttentionKindCountDto>,
     #[serde(default)]
-    pub by_project: Vec<RyeOsProjectCountDto>,
+    pub by_project: Vec<RyeosProjectCountDto>,
     #[serde(default)]
     pub chains: Vec<String>,
     #[serde(default)]
@@ -437,7 +437,7 @@ pub struct RyeOsAttentionCountsDto {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-pub struct RyeOsAttentionKindCountDto {
+pub struct RyeosAttentionKindCountDto {
     #[serde(default)]
     pub kind: String,
     /// The noun the bars show beside the count.
@@ -450,7 +450,7 @@ pub struct RyeOsAttentionKindCountDto {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-pub struct RyeOsSessionDto {
+pub struct RyeosSessionDto {
     #[serde(default)]
     pub session_id: String,
     #[serde(default)]
@@ -462,27 +462,27 @@ pub struct RyeOsSessionDto {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-pub struct RyeOsLocalNodeDto {
+pub struct RyeosLocalNodeDto {
     #[serde(default)]
-    pub identity: RyeOsIdentityDto,
+    pub identity: RyeosIdentityDto,
     #[serde(default)]
     pub status: serde_json::Value,
     #[serde(default)]
     pub health: serde_json::Value,
     #[serde(default)]
-    pub spaces: Vec<RyeOsSpaceDto>,
+    pub spaces: Vec<RyeosSpaceDto>,
     #[serde(default)]
-    pub bundles: Vec<RyeOsBundleDto>,
+    pub bundles: Vec<RyeosBundleDto>,
     #[serde(default)]
-    pub services: Vec<RyeOsServiceDto>,
+    pub services: Vec<RyeosServiceDto>,
     #[serde(default)]
-    pub commands: Vec<RyeOsCommandDto>,
+    pub commands: Vec<RyeosCommandDto>,
     #[serde(default)]
-    pub command_aliases: Vec<RyeOsCommandDto>,
+    pub command_aliases: Vec<RyeosCommandDto>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-pub struct RyeOsIdentityDto {
+pub struct RyeosIdentityDto {
     #[serde(default)]
     pub principal_id: String,
     #[serde(default)]
@@ -490,7 +490,7 @@ pub struct RyeOsIdentityDto {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-pub struct RyeOsSpaceDto {
+pub struct RyeosSpaceDto {
     #[serde(default)]
     pub space: String,
     #[serde(default)]
@@ -500,7 +500,7 @@ pub struct RyeOsSpaceDto {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-pub struct RyeOsBundleDto {
+pub struct RyeosBundleDto {
     #[serde(default)]
     pub name: String,
     #[serde(default)]
@@ -508,7 +508,7 @@ pub struct RyeOsBundleDto {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-pub struct RyeOsServiceDto {
+pub struct RyeosServiceDto {
     #[serde(default)]
     pub endpoint: String,
     #[serde(default)]
@@ -520,7 +520,7 @@ pub struct RyeOsServiceDto {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-pub struct RyeOsCommandDto {
+pub struct RyeosCommandDto {
     #[serde(default)]
     pub name: String,
     #[serde(default)]
@@ -528,21 +528,21 @@ pub struct RyeOsCommandDto {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-pub struct RyeOsProjectDto {
+pub struct RyeosProjectDto {
     #[serde(default)]
     pub path: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-pub struct RyeOsProjectsDto {
+pub struct RyeosProjectsDto {
     #[serde(default)]
     pub version: u32,
     #[serde(default)]
-    pub projects: Vec<RyeOsKnownProjectDto>,
+    pub projects: Vec<RyeosKnownProjectDto>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-pub struct RyeOsKnownProjectDto {
+pub struct RyeosKnownProjectDto {
     #[serde(default)]
     pub local_id: String,
     #[serde(default)]
@@ -560,7 +560,7 @@ pub struct RyeOsKnownProjectDto {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-pub struct RyeOsRemoteDto {
+pub struct RyeosRemoteDto {
     #[serde(default)]
     pub name: String,
     #[serde(default)]
@@ -570,13 +570,13 @@ pub struct RyeOsRemoteDto {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-pub struct RyeOsThreadSummaryDto {
+pub struct RyeosThreadSummaryDto {
     #[serde(default)]
     pub active_count: i64,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-pub struct RyeOsScheduleSummaryDto {
+pub struct RyeosScheduleSummaryDto {
     pub identity_filtered: bool,
     pub owner_principal_id: String,
     pub coverage: String,
@@ -587,7 +587,7 @@ pub struct RyeOsScheduleSummaryDto {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-pub struct RyeOsGcSummaryDto {
+pub struct RyeosGcSummaryDto {
     #[serde(default)]
     pub activity: String,
     #[serde(default)]
@@ -597,7 +597,7 @@ pub struct RyeOsGcSummaryDto {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-pub struct RyeOsInvalidRemoteDto {
+pub struct RyeosInvalidRemoteDto {
     pub name: String,
     pub scope: String,
     pub error: String,
@@ -605,13 +605,13 @@ pub struct RyeOsInvalidRemoteDto {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-pub struct RyeOsThreadsDto {
+pub struct RyeosThreadsDto {
     #[serde(default)]
     pub threads: Vec<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-pub struct RyeOsFilesDto {
+pub struct RyeosFilesDto {
     #[serde(default)]
     pub root: String,
     #[serde(default)]
@@ -619,11 +619,11 @@ pub struct RyeOsFilesDto {
     #[serde(default)]
     pub truncated: bool,
     #[serde(default)]
-    pub entries: Vec<RyeOsFileEntryDto>,
+    pub entries: Vec<RyeosFileEntryDto>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-pub struct RyeOsFileEntryDto {
+pub struct RyeosFileEntryDto {
     #[serde(default)]
     pub name: String,
     #[serde(default)]
@@ -635,7 +635,7 @@ pub struct RyeOsFileEntryDto {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-pub struct RyeOsFileReadDto {
+pub struct RyeosFileReadDto {
     #[serde(default)]
     pub root: String,
     #[serde(default)]
@@ -649,7 +649,7 @@ pub struct RyeOsFileReadDto {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-pub struct RyeOsRawContentDto {
+pub struct RyeosRawContentDto {
     #[serde(default)]
     pub content: String,
     #[serde(default)]
