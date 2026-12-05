@@ -1312,6 +1312,7 @@ mod controls {
     //! admission.
 
     use super::*;
+    use base64::Engine as _;
     use lillux::crypto::Ed25519SigningKey;
     use ryeos_node_runtime::node_policy::sections::native_capacity::{
         NativeCapacityUnits, NativeIncarnationEnvelope, NativeRecoveryEnvelope,

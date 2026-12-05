@@ -1062,7 +1062,6 @@ async fn run_chains_lists_every_chain_of_a_fan_out() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn run_chains_refuses_another_owner() {
-    let second = lillux::crypto::Ed25519SigningKey::from_seed(&[0x5a_u8; 32]);
     let plant_key = lillux::crypto::Ed25519SigningKey::from_seed(&[0x5a_u8; 32]);
     let (h, _fixture) = DaemonHarness::start_fast_with(
         move |state, _, fixture| {
