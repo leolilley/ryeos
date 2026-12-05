@@ -423,6 +423,7 @@ Operator steps:
 
 A node-policy section can now state what its absence means. A section that declares a typed value for a generation carrying no body for it compiles to that value; every other section is still mandatory, and a generation without it is still refused. In this release only `self_enrolment` declares one: its absence means self-enrolment is off.
 
+Detector: none: no section changes meaning; a generation an earlier release wrote has no section that declares an absence value, and it loads as before
 Operator steps:
 - None beyond "Upgrading an installed node from rc.1": no existing section changes meaning, and a generation written before this release keeps loading without a `self_enrolment` section.
 
@@ -511,6 +512,7 @@ Operator steps:
 
 A new node-policy section, `self_enrolment`, lets the operator allow keys owned by named principals (a pinned principal record or a succession lineage) to enrol themselves on the node. The node then writes an expiring grant for the key that carries exactly the section's scopes, bounded by the owner's member class ceiling. The section refuses, by name, a scope with a wildcard, a service classed `operator_only` or declaring `issues_authority`, an authority-bearing offline operation, an unknown service or operation, a scope the operator's own grant does not cover, or a launch capability on a hosted-class node. It checks the scopes when the node loads the policy and again at every issue. An enrolled key is never judged as the operator, even when the operator's own principal owns it. A member's class follows the member's principal, so a key the member rotates in after admission is held to the same ceiling.
 
+Detector: none: a new optional section no earlier release wrote to a node; a generation without it loads with self-enrolment off
 Operator steps:
 - None for a node that does not want self-enrolment: a generation without the section, or with an empty `principals` list, keeps it off.
 - To turn it on, add a signed `self_enrolment` section naming the principals, scopes and grant lifetime, and replace the policy generation. A refused scope names itself and the reason; remove it or change its service's class.
@@ -520,6 +522,7 @@ Operator steps:
 
 The `self_enrolment` node-policy section's schema starts at 1. See `node-policy section self_enrolment.rs`.
 
+Detector: none: the first schema of a section no earlier release wrote to a node
 Operator steps:
 - None beyond that entry.
 
