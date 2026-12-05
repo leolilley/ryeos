@@ -14,7 +14,7 @@
 
 use ryeos_client_base::layout::Rect;
 use ryeos_client_base::text_surface::{Border, Style, TextSurface};
-use ryeos_client_base::ui::view_model::RyeOsInputVm;
+use ryeos_client_base::ui::view_model::RyeosInputVm;
 
 use super::primitives::fill_rect;
 use super::text::{display_width, input_cursor_byte, truncate};
@@ -23,7 +23,7 @@ use super::theme::{ACCENT, BG, FG, MUTED};
 pub fn draw_input_tile(
     surface: &mut TextSurface,
     rect: Rect,
-    input: &RyeOsInputVm,
+    input: &RyeosInputVm,
     project_path: Option<&str>,
     border: Option<Border>,
 ) {
@@ -154,7 +154,7 @@ pub fn draw_input_tile(
 pub fn draw_filter_line(
     surface: &mut TextSurface,
     rect: Rect,
-    input: &RyeOsInputVm,
+    input: &RyeosInputVm,
     focused: bool,
 ) {
     let w = rect.w as usize;
@@ -275,14 +275,14 @@ fn wrap_input_text(text: &str, cursor: usize, width: usize) -> WrappedInput {
 mod tests {
     use super::*;
 
-    fn input_vm(route_label: &str) -> RyeOsInputVm {
-        RyeOsInputVm {
-            address: ryeos_client_base::ui::model::RyeOsInputAddress {
+    fn input_vm(route_label: &str) -> RyeosInputVm {
+        RyeosInputVm {
+            address: ryeos_client_base::ui::model::RyeosInputAddress {
                 session_id: "fixture".into(),
                 binding_attachment_id: "fixture".into(),
                 binding_generation: 1,
                 binding_digest: "fixture".into(),
-                owner: ryeos_client_base::ui::model::RyeOsInputOwner::Surface {
+                owner: ryeos_client_base::ui::model::RyeosInputOwner::Surface {
                     presentation_id: ryeos_client_base::ids::PresentationId::try_new(
                         "fixture-seat",
                     )
@@ -294,7 +294,7 @@ mod tests {
                     view_set_id: ryeos_client_base::ids::ViewSetId::new(1),
                 },
                 buffer: ryeos_client_base::ui::model::InputBufferKey::from_binding_coordinate(
-                    ryeos_client_base::ids::RyeOsViewInstanceKey::surface_tile(
+                    ryeos_client_base::ids::RyeosViewInstanceKey::surface_tile(
                         &ryeos_client_base::ids::PresentationId::try_new("fixture-seat").unwrap(),
                         &ryeos_client_base::ids::SurfaceInstanceId::try_new("fixture-surface")
                             .unwrap(),

@@ -11,8 +11,8 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::ui::content::{Payload, Producer, ViewBinding, resolve_affordance_invoke};
-use crate::ui::event::RyeOsUiIntent;
-use crate::ui::view_model::{RyeOsRowDetailVm, RyeOsTone};
+use crate::ui::event::RyeosUiIntent;
+use crate::ui::view_model::{RyeosRowDetailVm, RyeosTone};
 use crate::view_set::{FieldFingerprintState, FieldLocalState};
 
 pub const FIELD_FACTS_SCHEMA: &str = "ryeos.ui.field.facts.v2";
@@ -221,7 +221,7 @@ pub enum FieldLayout {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
-pub struct RyeOsFieldEntityTraitsVm {
+pub struct RyeosFieldEntityTraitsVm {
     pub shape: FieldShape,
     pub fill: FieldFill,
     pub stroke: FieldStroke,
@@ -230,21 +230,21 @@ pub struct RyeOsFieldEntityTraitsVm {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RyeOsFieldBadgeVm {
+pub struct RyeosFieldBadgeVm {
     pub label: String,
-    pub tone: RyeOsTone,
+    pub tone: RyeosTone,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct RyeOsFieldArtifactRefVm {
+pub struct RyeosFieldArtifactRefVm {
     pub thread_id: String,
     pub artifact_id: i64,
     pub content_hash: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct RyeOsFieldEntityVm {
+pub struct RyeosFieldEntityVm {
     pub id: String,
     pub source: String,
     pub kind: String,
@@ -258,12 +258,12 @@ pub struct RyeOsFieldEntityVm {
     pub rank: Option<i64>,
     pub order: Option<i64>,
     pub status: Option<String>,
-    pub tone: RyeOsTone,
-    pub traits: RyeOsFieldEntityTraitsVm,
-    pub badges: Vec<RyeOsFieldBadgeVm>,
+    pub tone: RyeosTone,
+    pub traits: RyeosFieldEntityTraitsVm,
+    pub badges: Vec<RyeosFieldBadgeVm>,
     /// Exact retained-artifact identity supplied by the source. This is
     /// evidence only; renderers must not infer an authority or fetch action.
-    pub artifact_ref: Option<RyeOsFieldArtifactRefVm>,
+    pub artifact_ref: Option<RyeosFieldArtifactRefVm>,
     pub preview_ids: Vec<String>,
     /// Whether the exact current comparison selection admits toggling this
     /// entity. Renderers consume this projection; they do not reproduce grid
@@ -271,32 +271,32 @@ pub struct RyeOsFieldEntityVm {
     pub compare_available: bool,
     pub selected: bool,
     pub selectable: bool,
-    pub select_intent: Option<RyeOsUiIntent>,
-    pub activate_intent: Option<RyeOsUiIntent>,
+    pub select_intent: Option<RyeosUiIntent>,
+    pub activate_intent: Option<RyeosUiIntent>,
     pub accessibility_label: String,
-    pub detail: Vec<RyeOsRowDetailVm>,
+    pub detail: Vec<RyeosRowDetailVm>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct RyeOsFieldRelationVm {
+pub struct RyeosFieldRelationVm {
     pub id: String,
     pub kind: String,
     pub source_id: String,
     pub target_id: String,
     pub directed: bool,
-    pub tone: RyeOsTone,
+    pub tone: RyeosTone,
     pub stroke: FieldStroke,
     pub emphasis: FieldEmphasis,
     pub motion: FieldMotion,
     pub label: Option<String>,
     pub layer_ids: Vec<String>,
     pub selected: bool,
-    pub activate_intent: Option<RyeOsUiIntent>,
+    pub activate_intent: Option<RyeosUiIntent>,
     pub accessibility_label: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct RyeOsFieldGroupVm {
+pub struct RyeosFieldGroupVm {
     pub id: String,
     pub label: String,
     pub parent_id: Option<String>,
@@ -306,7 +306,7 @@ pub struct RyeOsFieldGroupVm {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct RyeOsFieldLayerVm {
+pub struct RyeosFieldLayerVm {
     pub id: String,
     pub label: String,
     pub visible: bool,
@@ -314,7 +314,7 @@ pub struct RyeOsFieldLayerVm {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct RyeOsFieldSubjectVm {
+pub struct RyeosFieldSubjectVm {
     pub source: String,
     pub kind: String,
     pub id: String,
@@ -324,7 +324,7 @@ pub struct RyeOsFieldSubjectVm {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum RyeOsSourcePhase {
+pub enum RyeosSourcePhase {
     Unresolved,
     Loading,
     Ready,
@@ -333,12 +333,12 @@ pub enum RyeOsSourcePhase {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct RyeOsFieldSourceStatusVm {
+pub struct RyeosFieldSourceStatusVm {
     pub name: String,
     pub source_ref: String,
     pub subject_fingerprint: Option<String>,
     pub revision: Option<String>,
-    pub phase: RyeOsSourcePhase,
+    pub phase: RyeosSourcePhase,
     pub truncated: bool,
     pub error: Option<String>,
     pub evidence: Vec<String>,
@@ -348,25 +348,25 @@ pub struct RyeOsFieldSourceStatusVm {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RyeOsFieldReplayEntryVm {
+pub struct RyeosFieldReplayEntryVm {
     pub event: FieldEventRef,
     pub label: String,
     pub selected: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RyeOsFieldReplayVm {
+pub struct RyeosFieldReplayVm {
     pub mode: String,
     pub playing: bool,
     pub anchor: Option<FieldEventRef>,
     pub previous: Option<FieldEventRef>,
     pub next: Option<FieldEventRef>,
     pub live_head: Option<FieldEventRef>,
-    pub rail: Vec<RyeOsFieldReplayEntryVm>,
+    pub rail: Vec<RyeosFieldReplayEntryVm>,
     pub outside_cut: Vec<String>,
 }
 
-impl Default for RyeOsFieldReplayVm {
+impl Default for RyeosFieldReplayVm {
     fn default() -> Self {
         Self {
             mode: "live".to_string(),
@@ -382,7 +382,7 @@ impl Default for RyeOsFieldReplayVm {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
-pub struct RyeOsFieldSearchVm {
+pub struct RyeosFieldSearchVm {
     pub query: String,
     pub match_ids: Vec<String>,
     pub active_match: Option<String>,
@@ -390,10 +390,10 @@ pub struct RyeOsFieldSearchVm {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct RyeOsFieldExpansionVm {
+pub struct RyeosFieldExpansionVm {
     pub source: String,
     pub root_id: String,
-    pub phase: RyeOsSourcePhase,
+    pub phase: RyeosSourcePhase,
     pub applied_depth: u16,
     pub entity_count: u32,
     pub truncated: bool,
@@ -402,7 +402,7 @@ pub struct RyeOsFieldExpansionVm {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum RyeOsFieldChangeKind {
+pub enum RyeosFieldChangeKind {
     Entered,
     Exited,
     Updated,
@@ -412,24 +412,24 @@ pub enum RyeOsFieldChangeKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RyeOsFieldChangeVm {
+pub struct RyeosFieldChangeVm {
     pub id: String,
-    pub kind: RyeOsFieldChangeKind,
+    pub kind: RyeosFieldChangeKind,
     pub at_ms: u64,
-    pub tone: Option<RyeOsTone>,
+    pub tone: Option<RyeosTone>,
     pub prior_fingerprint: Option<String>,
     pub fingerprint: Option<String>,
-    pub tombstone: Option<RyeOsFieldTombstoneVm>,
+    pub tombstone: Option<RyeosFieldTombstoneVm>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RyeOsFieldTombstoneVm {
+pub struct RyeosFieldTombstoneVm {
     pub label: String,
-    pub traits: RyeOsFieldEntityTraitsVm,
+    pub traits: RyeosFieldEntityTraitsVm,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RyeOsGridPaletteEntryVm {
+pub struct RyeosGridPaletteEntryVm {
     pub index: u16,
     pub color: String,
     pub glyph: String,
@@ -437,27 +437,27 @@ pub struct RyeOsGridPaletteEntryVm {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RyeOsIndexedGridVm {
+pub struct RyeosIndexedGridVm {
     pub width: u32,
     pub height: u32,
     pub cells: Vec<u16>,
-    pub palette: Vec<RyeOsGridPaletteEntryVm>,
+    pub palette: Vec<RyeosGridPaletteEntryVm>,
     pub changed: Vec<u32>,
     pub labels: Vec<Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct RyeOsArtifactPreviewVm {
+pub struct RyeosArtifactPreviewVm {
     pub id: String,
     pub entity_id: Option<String>,
     pub kind: String,
     pub label: String,
     pub comparison_key: Option<String>,
-    pub grid: Option<RyeOsIndexedGridVm>,
+    pub grid: Option<RyeosIndexedGridVm>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct RyeOsMetricVm {
+pub struct RyeosMetricVm {
     pub id: String,
     pub label: String,
     pub value: Value,
@@ -465,7 +465,7 @@ pub struct RyeOsMetricVm {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct RyeOsFieldVm {
+pub struct RyeosFieldVm {
     pub schema_version: String,
     pub id: String,
     pub title: String,
@@ -473,31 +473,31 @@ pub struct RyeOsFieldVm {
     pub structural_revision: String,
     pub data_revision: String,
     pub local_revision: String,
-    pub sources: Vec<RyeOsFieldSourceStatusVm>,
-    pub subjects: Vec<RyeOsFieldSubjectVm>,
-    pub groups: Vec<RyeOsFieldGroupVm>,
-    pub layers: Vec<RyeOsFieldLayerVm>,
-    pub entities: Vec<RyeOsFieldEntityVm>,
-    pub relations: Vec<RyeOsFieldRelationVm>,
-    pub previews: Vec<RyeOsArtifactPreviewVm>,
-    pub metrics: Vec<RyeOsMetricVm>,
+    pub sources: Vec<RyeosFieldSourceStatusVm>,
+    pub subjects: Vec<RyeosFieldSubjectVm>,
+    pub groups: Vec<RyeosFieldGroupVm>,
+    pub layers: Vec<RyeosFieldLayerVm>,
+    pub entities: Vec<RyeosFieldEntityVm>,
+    pub relations: Vec<RyeosFieldRelationVm>,
+    pub previews: Vec<RyeosArtifactPreviewVm>,
+    pub metrics: Vec<RyeosMetricVm>,
     pub traversal: Vec<String>,
     pub selected: Option<String>,
     pub compare: Vec<String>,
     pub cursor: Option<FieldEventRef>,
-    pub replay: RyeOsFieldReplayVm,
-    pub search: RyeOsFieldSearchVm,
-    pub expansions: Vec<RyeOsFieldExpansionVm>,
-    pub changes: Vec<RyeOsFieldChangeVm>,
+    pub replay: RyeosFieldReplayVm,
+    pub search: RyeosFieldSearchVm,
+    pub expansions: Vec<RyeosFieldExpansionVm>,
+    pub changes: Vec<RyeosFieldChangeVm>,
     pub warnings: Vec<String>,
     pub provenance: Vec<String>,
 }
 
-impl RyeOsFieldVm {
+impl RyeosFieldVm {
     /// The terminal's Enter target for the current selection. A lone
     /// actionable adjacent relation is usable when the entity has no direct
     /// action; multiple relations must be chosen explicitly.
-    pub fn selected_activation_intent(&self) -> Option<RyeOsUiIntent> {
+    pub fn selected_activation_intent(&self) -> Option<RyeosUiIntent> {
         let selected = self.selected.as_deref()?;
         if let Some(intent) = self
             .entities
@@ -534,7 +534,7 @@ pub struct FieldSourceInput<'a> {
 #[derive(Debug, Clone)]
 pub(crate) struct FieldProjectionCacheEntry {
     pub fingerprint: String,
-    pub base: RyeOsFieldVm,
+    pub base: RyeosFieldVm,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -794,7 +794,7 @@ pub fn project_field(
     binding: &ViewBinding,
     source_inputs: &[FieldSourceInput<'_>],
     local: Option<&FieldLocalState>,
-) -> RyeOsFieldVm {
+) -> RyeosFieldVm {
     project_field_impl(
         field_id,
         title,
@@ -816,8 +816,8 @@ pub fn project_field_for_instance(
     binding: &ViewBinding,
     source_inputs: &[FieldSourceInput<'_>],
     local: Option<&FieldLocalState>,
-    instance_key: &crate::ids::RyeOsViewInstanceKey,
-) -> RyeOsFieldVm {
+    instance_key: &crate::ids::RyeosViewInstanceKey,
+) -> RyeosFieldVm {
     project_field_impl(
         field_id,
         title,
@@ -836,8 +836,8 @@ fn project_field_impl(
     binding: &ViewBinding,
     source_inputs: &[FieldSourceInput<'_>],
     local: Option<&FieldLocalState>,
-    instance_key: Option<&crate::ids::RyeOsViewInstanceKey>,
-) -> RyeOsFieldVm {
+    instance_key: Option<&crate::ids::RyeosViewInstanceKey>,
+) -> RyeosFieldVm {
     let local = local.cloned().unwrap_or_default();
     let projection = match serde_json::from_value::<FieldProjection>(binding.projections.clone()) {
         Ok(projection) if projection.schema_version == FIELD_PROJECTION_SCHEMA => Some(projection),
@@ -879,17 +879,17 @@ fn project_field_impl(
                     .iter()
                     .map(|entity| entity.provenance.evidence.len())
                     .sum::<usize>();
-                source_status.push(RyeOsFieldSourceStatusVm {
+                source_status.push(RyeosFieldSourceStatusVm {
                     name: input.channel.to_string(),
                     source_ref: input.source_ref.to_string(),
                     subject_fingerprint: input.subject_fingerprint.map(str::to_string),
                     revision: Some(document.revision.clone()),
                     phase: if input.error.is_some() {
-                        RyeOsSourcePhase::Error
+                        RyeosSourcePhase::Error
                     } else if input.refreshing {
-                        RyeOsSourcePhase::Refreshing
+                        RyeosSourcePhase::Refreshing
                     } else {
-                        RyeOsSourcePhase::Ready
+                        RyeosSourcePhase::Ready
                     },
                     truncated: document.truncated,
                     error: input.error.map(str::to_string),
@@ -906,29 +906,29 @@ fn project_field_impl(
             }
             Some(Err(error)) => {
                 warnings.push(format!("source {}: {error}", input.channel));
-                source_status.push(RyeOsFieldSourceStatusVm {
+                source_status.push(RyeosFieldSourceStatusVm {
                     name: input.channel.to_string(),
                     source_ref: input.source_ref.to_string(),
                     subject_fingerprint: input.subject_fingerprint.map(str::to_string),
                     revision: None,
-                    phase: RyeOsSourcePhase::Error,
+                    phase: RyeosSourcePhase::Error,
                     truncated: false,
                     error: Some(error),
                     evidence: Vec::new(),
                     evidence_omitted: 0,
                 });
             }
-            None => source_status.push(RyeOsFieldSourceStatusVm {
+            None => source_status.push(RyeosFieldSourceStatusVm {
                 name: input.channel.to_string(),
                 source_ref: input.source_ref.to_string(),
                 subject_fingerprint: input.subject_fingerprint.map(str::to_string),
                 revision: None,
                 phase: if input.error.is_some() {
-                    RyeOsSourcePhase::Error
+                    RyeosSourcePhase::Error
                 } else if input.unresolved {
-                    RyeOsSourcePhase::Unresolved
+                    RyeosSourcePhase::Unresolved
                 } else {
-                    RyeOsSourcePhase::Loading
+                    RyeosSourcePhase::Loading
                 },
                 truncated: false,
                 error: input.error.map(str::to_string),
@@ -940,12 +940,12 @@ fn project_field_impl(
 
     let mut entity_candidates = BTreeMap::<String, Vec<MergedEntity>>::new();
     let mut relation_candidates = BTreeMap::<String, Vec<MergedRelation>>::new();
-    let mut preview_candidates = BTreeMap::<String, Vec<(String, RyeOsArtifactPreviewVm)>>::new();
-    let mut metric_candidates = BTreeMap::<String, Vec<(String, RyeOsMetricVm)>>::new();
+    let mut preview_candidates = BTreeMap::<String, Vec<(String, RyeosArtifactPreviewVm)>>::new();
+    let mut metric_candidates = BTreeMap::<String, Vec<(String, RyeosMetricVm)>>::new();
     let mut subjects = Vec::new();
     let mut provenance = BTreeSet::new();
     for (channel, document) in &documents {
-        subjects.push(RyeOsFieldSubjectVm {
+        subjects.push(RyeosFieldSubjectVm {
             source: document.source.clone(),
             kind: document.subject.kind.clone(),
             id: document.subject.id.clone(),
@@ -1142,7 +1142,7 @@ fn project_field_impl(
     let groups = projection
         .groups
         .iter()
-        .map(|group| RyeOsFieldGroupVm {
+        .map(|group| RyeosFieldGroupVm {
             id: group.id.clone(),
             label: group.label.clone(),
             parent_id: group.parent.clone(),
@@ -1233,7 +1233,7 @@ fn project_field_impl(
     let mut layers = projection
         .layers
         .iter()
-        .map(|layer| RyeOsFieldLayerVm {
+        .map(|layer| RyeosFieldLayerVm {
             id: layer.id.clone(),
             label: layer.label.clone(),
             visible: layer.default_visible && !local.hidden_layers.contains(&layer.id),
@@ -1344,7 +1344,7 @@ fn project_field_impl(
             .then_with(|| left.id.cmp(&right.id))
     });
     let mut field =
-        RyeOsFieldVm {
+        RyeosFieldVm {
             schema_version: FIELD_VM_SCHEMA.to_string(),
             id: field_id.to_string(),
             title: title.to_string(),
@@ -1365,7 +1365,7 @@ fn project_field_impl(
             compare,
             cursor,
             replay,
-            search: RyeOsFieldSearchVm {
+            search: RyeosFieldSearchVm {
                 query: local.query,
                 match_ids,
                 active_match,
@@ -1377,15 +1377,15 @@ fn project_field_impl(
                 .values()
                 .filter_map(|change| {
                     let kind = match change.kind.as_str() {
-                        "entered" => RyeOsFieldChangeKind::Entered,
-                        "exited" => RyeOsFieldChangeKind::Exited,
-                        "updated" => RyeOsFieldChangeKind::Updated,
-                        "status_changed" => RyeOsFieldChangeKind::StatusChanged,
-                        "relation_added" => RyeOsFieldChangeKind::RelationAdded,
-                        "relation_removed" => RyeOsFieldChangeKind::RelationRemoved,
+                        "entered" => RyeosFieldChangeKind::Entered,
+                        "exited" => RyeosFieldChangeKind::Exited,
+                        "updated" => RyeosFieldChangeKind::Updated,
+                        "status_changed" => RyeosFieldChangeKind::StatusChanged,
+                        "relation_added" => RyeosFieldChangeKind::RelationAdded,
+                        "relation_removed" => RyeosFieldChangeKind::RelationRemoved,
                         _ => return None,
                     };
-                    Some(RyeOsFieldChangeVm {
+                    Some(RyeosFieldChangeVm {
                         id: change.id.clone(),
                         kind,
                         at_ms: change.at_ms,
@@ -1395,7 +1395,7 @@ fn project_field_impl(
                         prior_fingerprint: change.prior_fingerprint.clone(),
                         fingerprint: change.fingerprint.clone(),
                         tombstone: change.tombstone_label.as_ref().map(|label| {
-                            RyeOsFieldTombstoneVm {
+                            RyeosFieldTombstoneVm {
                                 label: label.clone(),
                                 traits: change
                                     .tombstone_traits
@@ -1473,9 +1473,9 @@ pub(crate) fn field_projection_fingerprint(
 /// bounded projected vectors; parsing, collision folding, joins, rules,
 /// preview decoding, and intent construction stay cached.
 pub(crate) fn apply_field_local_state(
-    mut field: RyeOsFieldVm,
+    mut field: RyeosFieldVm,
     local: Option<&FieldLocalState>,
-) -> RyeOsFieldVm {
+) -> RyeosFieldVm {
     let local = local.cloned().unwrap_or_default();
     for group in &mut field.groups {
         group.collapsed = local.collapsed_groups.contains(&group.id);
@@ -1526,7 +1526,7 @@ pub(crate) fn apply_field_local_state(
         .clone()
         .filter(|id| match_ids.contains(id))
         .or_else(|| match_ids.first().cloned());
-    field.search = RyeOsFieldSearchVm {
+    field.search = RyeosFieldSearchVm {
         query: local.query.clone(),
         match_ids,
         active_match,
@@ -1574,8 +1574,8 @@ pub(crate) fn apply_field_local_state(
                 .iter()
                 .find(|status| status.name == source)
                 .map(|status| status.phase)
-                .unwrap_or(RyeOsSourcePhase::Error);
-            field.expansions.push(RyeOsFieldExpansionVm {
+                .unwrap_or(RyeosSourcePhase::Error);
+            field.expansions.push(RyeosFieldExpansionVm {
                 source: source.to_string(),
                 root_id: root_id.to_string(),
                 phase,
@@ -1630,21 +1630,21 @@ pub(crate) fn apply_field_local_state(
     field
 }
 
-fn field_change_vms(local: &FieldLocalState) -> Vec<RyeOsFieldChangeVm> {
+fn field_change_vms(local: &FieldLocalState) -> Vec<RyeosFieldChangeVm> {
     local
         .changes
         .values()
         .filter_map(|change| {
             let kind = match change.kind.as_str() {
-                "entered" => RyeOsFieldChangeKind::Entered,
-                "exited" => RyeOsFieldChangeKind::Exited,
-                "updated" => RyeOsFieldChangeKind::Updated,
-                "status_changed" => RyeOsFieldChangeKind::StatusChanged,
-                "relation_added" => RyeOsFieldChangeKind::RelationAdded,
-                "relation_removed" => RyeOsFieldChangeKind::RelationRemoved,
+                "entered" => RyeosFieldChangeKind::Entered,
+                "exited" => RyeosFieldChangeKind::Exited,
+                "updated" => RyeosFieldChangeKind::Updated,
+                "status_changed" => RyeosFieldChangeKind::StatusChanged,
+                "relation_added" => RyeosFieldChangeKind::RelationAdded,
+                "relation_removed" => RyeosFieldChangeKind::RelationRemoved,
                 _ => return None,
             };
-            Some(RyeOsFieldChangeVm {
+            Some(RyeosFieldChangeVm {
                 id: change.id.clone(),
                 kind,
                 at_ms: change.at_ms,
@@ -1657,7 +1657,7 @@ fn field_change_vms(local: &FieldLocalState) -> Vec<RyeOsFieldChangeVm> {
                 tombstone: change
                     .tombstone_label
                     .as_ref()
-                    .map(|label| RyeOsFieldTombstoneVm {
+                    .map(|label| RyeosFieldTombstoneVm {
                         label: label.clone(),
                         traits: change
                             .tombstone_traits
@@ -1675,7 +1675,7 @@ fn field_change_vms(local: &FieldLocalState) -> Vec<RyeOsFieldChangeVm> {
 /// selection and executable intents. Keys carry the fact kind as well as the
 /// stable ID so an entity and relation with the same authored ID cannot alias.
 pub(crate) fn semantic_fingerprints(
-    field: &RyeOsFieldVm,
+    field: &RyeosFieldVm,
 ) -> BTreeMap<String, FieldFingerprintState> {
     let mut fingerprints = BTreeMap::new();
     for entity in &field.entities {
@@ -1752,8 +1752,8 @@ pub(crate) fn source_subject_fingerprint(source_ref: &str, params: &Value) -> St
     hash_value(&json!({ "source_ref": source_ref, "params": params }))
 }
 
-fn placeholder_vm(id: &str, title: &str, warning: String) -> RyeOsFieldVm {
-    RyeOsFieldVm {
+fn placeholder_vm(id: &str, title: &str, warning: String) -> RyeosFieldVm {
+    RyeosFieldVm {
         schema_version: FIELD_VM_SCHEMA.to_string(),
         id: id.to_string(),
         title: title.to_string(),
@@ -1773,8 +1773,8 @@ fn placeholder_vm(id: &str, title: &str, warning: String) -> RyeOsFieldVm {
         selected: None,
         compare: Vec::new(),
         cursor: None,
-        replay: RyeOsFieldReplayVm::default(),
-        search: RyeOsFieldSearchVm::default(),
+        replay: RyeosFieldReplayVm::default(),
+        search: RyeosFieldSearchVm::default(),
         expansions: Vec::new(),
         changes: Vec::new(),
         warnings: vec![warning],
@@ -1787,10 +1787,10 @@ fn project_entity(
     projection: &FieldProjection,
     binding: &ViewBinding,
     view_ref: &str,
-    instance_key: Option<&crate::ids::RyeOsViewInstanceKey>,
+    instance_key: Option<&crate::ids::RyeosViewInstanceKey>,
     local: &FieldLocalState,
     warnings: &mut Vec<String>,
-) -> RyeOsFieldEntityVm {
+) -> RyeosFieldEntityVm {
     let raw_value = serde_json::to_value(&entity.raw).unwrap_or(Value::Null);
     let mut set = BTreeMap::new();
     for rule in &projection.entity_rules {
@@ -1803,7 +1803,7 @@ fn project_entity(
         resolved_string(set.get("tone"), &raw_value).as_deref(),
         warnings,
     );
-    let traits = RyeOsFieldEntityTraitsVm {
+    let traits = RyeosFieldEntityTraitsVm {
         shape: parse_shape(
             resolved_string(set.get("shape"), &raw_value).as_deref(),
             warnings,
@@ -1843,7 +1843,7 @@ fn project_entity(
     let label =
         resolved_string(set.get("label"), &raw_value).unwrap_or_else(|| entity.raw.label.clone());
     let secondary = resolved_string(set.get("secondary"), &raw_value);
-    RyeOsFieldEntityVm {
+    RyeosFieldEntityVm {
         id: entity.raw.id.clone(),
         source: entity.owner.clone(),
         kind: entity.raw.kind.clone(),
@@ -1881,9 +1881,9 @@ fn project_entity(
 fn project_artifact_ref(
     value: Option<&Value>,
     warnings: &mut Vec<String>,
-) -> Option<RyeOsFieldArtifactRefVm> {
+) -> Option<RyeosFieldArtifactRefVm> {
     let value = value?;
-    let parsed = serde_json::from_value::<RyeOsFieldArtifactRefVm>(value.clone());
+    let parsed = serde_json::from_value::<RyeosFieldArtifactRefVm>(value.clone());
     match parsed {
         Ok(reference)
             if validate_id(&reference.thread_id).is_ok()
@@ -1910,10 +1910,10 @@ fn project_relation(
     projection: &FieldProjection,
     binding: &ViewBinding,
     view_ref: &str,
-    instance_key: Option<&crate::ids::RyeOsViewInstanceKey>,
+    instance_key: Option<&crate::ids::RyeosViewInstanceKey>,
     local: &FieldLocalState,
     warnings: &mut Vec<String>,
-) -> RyeOsFieldRelationVm {
+) -> RyeosFieldRelationVm {
     let raw_value = serde_json::to_value(&relation.raw).unwrap_or(Value::Null);
     let mut set = BTreeMap::new();
     for rule in &projection.relation_rules {
@@ -1932,7 +1932,7 @@ fn project_relation(
         instance_key,
         view_ref,
     );
-    RyeOsFieldRelationVm {
+    RyeosFieldRelationVm {
         id: relation.raw.id.clone(),
         kind: relation.raw.kind.clone(),
         source_id: relation.raw.source_id.clone(),
@@ -1972,10 +1972,10 @@ fn project_derived_relations(
     projection: &FieldProjection,
     binding: &ViewBinding,
     view_ref: &str,
-    instance_key: Option<&crate::ids::RyeOsViewInstanceKey>,
+    instance_key: Option<&crate::ids::RyeosViewInstanceKey>,
     local: &FieldLocalState,
     warnings: &mut Vec<String>,
-) -> Vec<RyeOsFieldRelationVm> {
+) -> Vec<RyeosFieldRelationVm> {
     let mut out = Vec::new();
     for derived in &projection.derived_relations {
         if derived.left.keys.is_empty() || derived.left.keys.len() != derived.right.keys.len() {
@@ -2029,7 +2029,7 @@ fn project_derived_relations(
                 instance_key,
                 view_ref,
             );
-            out.push(RyeOsFieldRelationVm {
+            out.push(RyeosFieldRelationVm {
                 id: relation_record["id"]
                     .as_str()
                     .unwrap_or_default()
@@ -2084,9 +2084,9 @@ fn relation_activate_intent(
     entities: &BTreeMap<String, MergedEntity>,
     selected: Option<&str>,
     binding: &ViewBinding,
-    instance_key: Option<&crate::ids::RyeOsViewInstanceKey>,
+    instance_key: Option<&crate::ids::RyeosViewInstanceKey>,
     view_ref: &str,
-) -> Option<RyeOsUiIntent> {
+) -> Option<RyeosUiIntent> {
     if let Some(affordance_id) = resolved_string(set.get("activate"), relation_raw) {
         return validated_affordance_intent(
             binding,
@@ -2111,18 +2111,18 @@ fn relation_activate_intent(
 
 fn validated_affordance_intent(
     binding: &ViewBinding,
-    instance_key: Option<&crate::ids::RyeOsViewInstanceKey>,
+    instance_key: Option<&crate::ids::RyeosViewInstanceKey>,
     view_ref: &str,
     affordance_id: &str,
     record: &Value,
-) -> Option<RyeOsUiIntent> {
+) -> Option<RyeosUiIntent> {
     let instance_key = instance_key?;
     let affordance = binding
         .affordances
         .iter()
         .find(|affordance| affordance.get("id").and_then(Value::as_str) == Some(affordance_id))?;
     resolve_affordance_invoke(affordance, Producer::Selection, &Payload::Selection(record))?;
-    Some(RyeOsUiIntent::InvokeAffordance {
+    Some(RyeosUiIntent::InvokeAffordance {
         instance_key: instance_key.clone(),
         view_ref: view_ref.to_string(),
         affordance_id: affordance_id.to_string(),
@@ -2211,7 +2211,7 @@ fn project_badges(
     value: Option<&Value>,
     record: &Value,
     warnings: &mut Vec<String>,
-) -> Vec<RyeOsFieldBadgeVm> {
+) -> Vec<RyeosFieldBadgeVm> {
     let Some(values) = value.map(|value| match value {
         Value::Array(values) => values.as_slice(),
         value => std::slice::from_ref(value),
@@ -2228,11 +2228,11 @@ fn project_badges(
                     resolved_string(object.get("tone"), record).as_deref(),
                     warnings,
                 );
-                Some(RyeOsFieldBadgeVm { label, tone })
+                Some(RyeosFieldBadgeVm { label, tone })
             }
-            value => resolved_string(Some(value), record).map(|label| RyeOsFieldBadgeVm {
+            value => resolved_string(Some(value), record).map(|label| RyeosFieldBadgeVm {
                 label,
-                tone: RyeOsTone::Neutral,
+                tone: RyeosTone::Neutral,
             }),
         })
         .collect()
@@ -2289,8 +2289,8 @@ fn same_relation_fact(left: &FieldFactRelation, right: &FieldFactRelation) -> bo
     fact_without_provenance(left) == fact_without_provenance(right)
 }
 
-fn scalar_details(attributes: &Value) -> Vec<RyeOsRowDetailVm> {
-    fn visit(prefix: &str, value: &Value, out: &mut Vec<RyeOsRowDetailVm>) {
+fn scalar_details(attributes: &Value) -> Vec<RyeosRowDetailVm> {
+    fn visit(prefix: &str, value: &Value, out: &mut Vec<RyeosRowDetailVm>) {
         if out.len() >= 24 {
             return;
         }
@@ -2307,7 +2307,7 @@ fn scalar_details(attributes: &Value) -> Vec<RyeOsRowDetailVm> {
             }
             value => {
                 if let Some(value) = value_string(value) {
-                    out.push(RyeOsRowDetailVm {
+                    out.push(RyeosRowDetailVm {
                         field: prefix.to_string(),
                         value,
                         tone: None,
@@ -2324,11 +2324,11 @@ fn scalar_details(attributes: &Value) -> Vec<RyeOsRowDetailVm> {
 fn replay_vm(
     documents: &[(String, FieldFactsDocument)],
     local: &FieldLocalState,
-) -> RyeOsFieldReplayVm {
+) -> RyeosFieldReplayVm {
     let Some((_channel, document)) = documents.iter().find(|(_, document)| {
         document.replay.is_some() || matches!(document.cursor, FieldCursor::BraidCut { .. })
     }) else {
-        return RyeOsFieldReplayVm {
+        return RyeosFieldReplayVm {
             playing: local.playback.playing,
             ..Default::default()
         };
@@ -2355,14 +2355,14 @@ fn replay_vm(
                 .as_ref()
                 .map(|event| (event, &entity.label))
         })
-        .map(|(event, label)| RyeOsFieldReplayEntryVm {
+        .map(|(event, label)| RyeosFieldReplayEntryVm {
             event: event.clone(),
             label: label.clone(),
             selected: anchor.as_ref() == Some(event),
         })
         .collect::<Vec<_>>();
     rail.sort_by_key(|left| left.event.chain_seq);
-    RyeOsFieldReplayVm {
+    RyeosFieldReplayVm {
         mode,
         playing: local.playback.playing,
         anchor,
@@ -2374,7 +2374,7 @@ fn replay_vm(
     }
 }
 
-fn project_preview(value: &Value) -> Result<RyeOsArtifactPreviewVm, String> {
+fn project_preview(value: &Value) -> Result<RyeosArtifactPreviewVm, String> {
     let object = value
         .as_object()
         .ok_or_else(|| "field preview must be an object".to_string())?;
@@ -2400,7 +2400,7 @@ fn project_preview(value: &Value) -> Result<RyeOsArtifactPreviewVm, String> {
     if object.get("comparison_key").is_some() && comparison_key.is_none() {
         return Err("field preview comparison_key is invalid".to_string());
     }
-    Ok(RyeOsArtifactPreviewVm {
+    Ok(RyeosArtifactPreviewVm {
         id,
         entity_id: object
             .get("entity_id")
@@ -2415,9 +2415,9 @@ fn project_preview(value: &Value) -> Result<RyeOsArtifactPreviewVm, String> {
 
 fn expansion_vms(
     documents: &[(String, FieldFactsDocument)],
-    statuses: &[RyeOsFieldSourceStatusVm],
+    statuses: &[RyeosFieldSourceStatusVm],
     local: &FieldLocalState,
-) -> Vec<RyeOsFieldExpansionVm> {
+) -> Vec<RyeosFieldExpansionVm> {
     let mut results = BTreeMap::<(String, String), FieldExpansionResult>::new();
     for (channel, document) in documents {
         for value in &document.expansions {
@@ -2441,8 +2441,8 @@ fn expansion_vms(
                 .iter()
                 .find(|status| status.name == source)
                 .map(|status| status.phase)
-                .unwrap_or(RyeOsSourcePhase::Error);
-            RyeOsFieldExpansionVm {
+                .unwrap_or(RyeosSourcePhase::Error);
+            RyeosFieldExpansionVm {
                 source,
                 root_id,
                 phase,
@@ -2458,22 +2458,22 @@ fn expansion_vms(
 }
 
 fn preview_for_entity<'a>(
-    previews: &'a [RyeOsArtifactPreviewVm],
+    previews: &'a [RyeosArtifactPreviewVm],
     entity_id: &str,
-) -> Option<&'a RyeOsArtifactPreviewVm> {
+) -> Option<&'a RyeosArtifactPreviewVm> {
     previews
         .iter()
         .find(|preview| preview.entity_id.as_deref() == Some(entity_id) && preview.grid.is_some())
 }
 
-fn palette_meaning(grid: &RyeOsIndexedGridVm) -> Vec<(u16, &str, Option<&str>)> {
+fn palette_meaning(grid: &RyeosIndexedGridVm) -> Vec<(u16, &str, Option<&str>)> {
     grid.palette
         .iter()
         .map(|entry| (entry.index, entry.glyph.as_str(), entry.label.as_deref()))
         .collect()
 }
 
-fn previews_compatible(left: &RyeOsArtifactPreviewVm, right: &RyeOsArtifactPreviewVm) -> bool {
+fn previews_compatible(left: &RyeosArtifactPreviewVm, right: &RyeosArtifactPreviewVm) -> bool {
     let (Some(left_key), Some(right_key), Some(left_grid), Some(right_grid)) = (
         left.comparison_key.as_deref(),
         right.comparison_key.as_deref(),
@@ -2490,7 +2490,7 @@ fn previews_compatible(left: &RyeOsArtifactPreviewVm, right: &RyeOsArtifactPrevi
 }
 
 fn entities_have_compatible_previews_in(
-    previews: &[RyeOsArtifactPreviewVm],
+    previews: &[RyeosArtifactPreviewVm],
     left_entity_id: &str,
     right_entity_id: &str,
 ) -> bool {
@@ -2499,7 +2499,7 @@ fn entities_have_compatible_previews_in(
         .is_some_and(|(left, right)| previews_compatible(left, right))
 }
 
-fn project_compare_availability(field: &mut RyeOsFieldVm) {
+fn project_compare_availability(field: &mut RyeosFieldVm) {
     let anchor = field.compare.first().cloned();
     let compare = field.compare.clone();
     let previews = field.previews.clone();
@@ -2521,20 +2521,20 @@ fn project_compare_availability(field: &mut RyeOsFieldVm) {
     }
 }
 
-pub(crate) fn entity_has_comparable_preview(field: &RyeOsFieldVm, entity_id: &str) -> bool {
+pub(crate) fn entity_has_comparable_preview(field: &RyeosFieldVm, entity_id: &str) -> bool {
     preview_for_entity(&field.previews, entity_id)
         .is_some_and(|preview| preview.comparison_key.is_some())
 }
 
 pub(crate) fn entities_have_compatible_previews(
-    field: &RyeOsFieldVm,
+    field: &RyeosFieldVm,
     left_entity_id: &str,
     right_entity_id: &str,
 ) -> bool {
     entities_have_compatible_previews_in(&field.previews, left_entity_id, right_entity_id)
 }
 
-fn apply_grid_comparison(previews: &mut [RyeOsArtifactPreviewVm], compare: &[String]) {
+fn apply_grid_comparison(previews: &mut [RyeosArtifactPreviewVm], compare: &[String]) {
     let [left_id, right_id] = compare else {
         return;
     };
@@ -2578,7 +2578,7 @@ fn apply_grid_comparison(previews: &mut [RyeOsArtifactPreviewVm], compare: &[Str
     }
 }
 
-fn project_grid(value: &Value) -> Result<RyeOsIndexedGridVm, String> {
+fn project_grid(value: &Value) -> Result<RyeosIndexedGridVm, String> {
     let object = value
         .as_object()
         .ok_or_else(|| "indexed grid must be an object".to_string())?;
@@ -2656,7 +2656,7 @@ fn project_grid(value: &Value) -> Result<RyeOsIndexedGridVm, String> {
         if glyph.is_empty() {
             return Err("indexed grid palette glyph must not be empty".to_string());
         }
-        palette.push(RyeOsGridPaletteEntryVm {
+        palette.push(RyeosGridPaletteEntryVm {
             index,
             color: required_string(entry, "color", "indexed grid palette entry")?,
             glyph,
@@ -2670,7 +2670,7 @@ fn project_grid(value: &Value) -> Result<RyeOsIndexedGridVm, String> {
         return Err("indexed grid cell references a missing palette index".to_string());
     }
     palette.sort_by_key(|entry| entry.index);
-    Ok(RyeOsIndexedGridVm {
+    Ok(RyeosIndexedGridVm {
         width,
         height,
         cells,
@@ -2684,11 +2684,11 @@ fn project_grid(value: &Value) -> Result<RyeOsIndexedGridVm, String> {
     })
 }
 
-fn project_metric(value: &Value) -> Result<RyeOsMetricVm, String> {
+fn project_metric(value: &Value) -> Result<RyeosMetricVm, String> {
     let object = value
         .as_object()
         .ok_or_else(|| "field metric must be an object".to_string())?;
-    Ok(RyeOsMetricVm {
+    Ok(RyeosMetricVm {
         id: required_string(object, "id", "field metric")?,
         label: required_string(object, "label", "field metric")?,
         value: object
@@ -2711,7 +2711,7 @@ fn required_string(object: &Map<String, Value>, key: &str, label: &str) -> Resul
         .ok_or_else(|| format!("{label} requires string '{key}'"))
 }
 
-fn searchable_text(entity: &RyeOsFieldEntityVm) -> String {
+fn searchable_text(entity: &RyeosFieldEntityVm) -> String {
     format!(
         "{} {} {} {} {}",
         entity.label,
@@ -2728,7 +2728,7 @@ fn searchable_text(entity: &RyeOsFieldEntityVm) -> String {
     .to_ascii_lowercase()
 }
 
-fn structural_entity(entity: &RyeOsFieldEntityVm) -> Value {
+fn structural_entity(entity: &RyeosFieldEntityVm) -> Value {
     json!({
         "id": entity.id,
         "parent": entity.parent_id,
@@ -2741,7 +2741,7 @@ fn structural_entity(entity: &RyeOsFieldEntityVm) -> Value {
     })
 }
 
-fn structural_relation(relation: &RyeOsFieldRelationVm) -> Value {
+fn structural_relation(relation: &RyeosFieldRelationVm) -> Value {
     json!({
         "id": relation.id,
         "source": relation.source_id,
@@ -2751,7 +2751,7 @@ fn structural_relation(relation: &RyeOsFieldRelationVm) -> Value {
     })
 }
 
-fn data_entity(entity: &RyeOsFieldEntityVm) -> Value {
+fn data_entity(entity: &RyeosFieldEntityVm) -> Value {
     let mut value = serde_json::to_value(entity).unwrap_or(Value::Null);
     if let Some(object) = value.as_object_mut() {
         object.remove("selected");
@@ -2759,7 +2759,7 @@ fn data_entity(entity: &RyeOsFieldEntityVm) -> Value {
     value
 }
 
-fn data_relation(relation: &RyeOsFieldRelationVm) -> Value {
+fn data_relation(relation: &RyeosFieldRelationVm) -> Value {
     let mut value = serde_json::to_value(relation).unwrap_or(Value::Null);
     if let Some(object) = value.as_object_mut() {
         object.remove("selected");
@@ -2823,9 +2823,9 @@ parse_enum!(parse_layout, FieldLayout, FieldLayout::Flow, {
     "flow" => FieldLayout::Flow, "lanes" => FieldLayout::Lanes, "stack" => FieldLayout::Stack,
     "grid" => FieldLayout::Grid, "overlay" => FieldLayout::Overlay
 });
-parse_enum!(parse_tone, RyeOsTone, RyeOsTone::Neutral, {
-    "good" => RyeOsTone::Good, "warn" => RyeOsTone::Warn, "danger" => RyeOsTone::Danger,
-    "neutral" => RyeOsTone::Neutral, "accent" => RyeOsTone::Accent
+parse_enum!(parse_tone, RyeosTone, RyeosTone::Neutral, {
+    "good" => RyeosTone::Good, "warn" => RyeosTone::Warn, "danger" => RyeosTone::Danger,
+    "neutral" => RyeosTone::Neutral, "accent" => RyeosTone::Accent
 });
 
 #[cfg(test)]
@@ -2999,7 +2999,7 @@ mod tests {
             }],
             None,
         );
-        assert_eq!(unresolved.sources[0].phase, RyeOsSourcePhase::Unresolved);
+        assert_eq!(unresolved.sources[0].phase, RyeosSourcePhase::Unresolved);
 
         let requested = project_field(
             "field:test",
@@ -3018,12 +3018,12 @@ mod tests {
             }],
             None,
         );
-        assert_eq!(requested.sources[0].phase, RyeOsSourcePhase::Loading);
+        assert_eq!(requested.sources[0].phase, RyeosSourcePhase::Loading);
     }
 
     #[test]
     fn retained_artifact_coordinate_survives_as_bounded_typed_evidence() {
-        let instance = crate::ids::RyeOsViewInstanceKey::surface_tile(
+        let instance = crate::ids::RyeosViewInstanceKey::surface_tile(
             &crate::ids::PresentationId::try_new("field-fixture").unwrap(),
             &crate::ids::SurfaceInstanceId::try_new("field-surface").unwrap(),
             crate::ids::TileId::new(1),
@@ -3055,7 +3055,7 @@ mod tests {
         );
         assert_eq!(
             field.entities[0].artifact_ref,
-            Some(RyeOsFieldArtifactRefVm {
+            Some(RyeosFieldArtifactRefVm {
                 thread_id: "thread:one".into(),
                 artifact_id: 1,
                 content_hash: Some("ab".repeat(32)),
@@ -3109,7 +3109,7 @@ mod tests {
 
     #[test]
     fn artifact_coordinate_does_not_change_mounted_activation_authority() {
-        let instance = crate::ids::RyeOsViewInstanceKey::surface_tile(
+        let instance = crate::ids::RyeosViewInstanceKey::surface_tile(
             &crate::ids::PresentationId::try_new("field-fixture").unwrap(),
             &crate::ids::SurfaceInstanceId::try_new("field-surface").unwrap(),
             crate::ids::TileId::new(1),
@@ -3156,7 +3156,7 @@ mod tests {
         for field in [ordinary, with_artifact] {
             assert!(matches!(
                 field.entities[0].activate_intent.as_ref(),
-                Some(RyeOsUiIntent::InvokeAffordance { affordance_id, .. })
+                Some(RyeosUiIntent::InvokeAffordance { affordance_id, .. })
                     if affordance_id == "inspect"
             ));
         }
@@ -3210,7 +3210,7 @@ mod tests {
 
     #[test]
     fn projected_relations_carry_the_shared_activation_intent() {
-        let instance = crate::ids::RyeOsViewInstanceKey::surface_tile(
+        let instance = crate::ids::RyeosViewInstanceKey::surface_tile(
             &crate::ids::PresentationId::try_new("field-fixture").unwrap(),
             &crate::ids::SurfaceInstanceId::try_new("field-surface").unwrap(),
             crate::ids::TileId::new(1),
@@ -3270,7 +3270,7 @@ mod tests {
             .expect("relation action is renderer reachable");
         assert!(matches!(
             intent,
-            RyeOsUiIntent::InvokeAffordance { affordance_id, record, .. }
+            RyeosUiIntent::InvokeAffordance { affordance_id, record, .. }
                 if affordance_id == "inspect" && record["id"] == "step:b"
         ));
     }
@@ -3477,7 +3477,7 @@ mod tests {
         );
         assert!(field.entities.is_empty());
         assert_eq!(field.sources.len(), 1);
-        assert_eq!(field.sources[0].phase, RyeOsSourcePhase::Error);
+        assert_eq!(field.sources[0].phase, RyeosSourcePhase::Error);
         assert_eq!(
             field.sources[0].error.as_deref(),
             Some("execution chain no longer exists")
@@ -3504,7 +3504,7 @@ mod tests {
             }],
             None,
         );
-        assert_eq!(field.sources[0].phase, RyeOsSourcePhase::Error);
+        assert_eq!(field.sources[0].phase, RyeosSourcePhase::Error);
         assert_eq!(
             field.sources[0].error.as_deref(),
             Some("latest refresh failed")
