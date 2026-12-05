@@ -131,7 +131,7 @@ fn ryeosd_command() -> Command {
     let mut command = Command::new(ryeosd_binary());
     // The daemon opens the fixtures' key files under this process's unlock,
     // handed over through an inherited sealed descriptor.
-    lillux::crypto::test_unlock::attach_to_command(&mut command)
+    lillux::crypto::test_unlock::attach_to_command(command.as_std_mut())
         .expect("hand the test unlock to the daemon");
     // Debug daemon builds cross the default 2 MiB Tokio worker stack while
     // constructing the fully verified inventory/launch closure used by these

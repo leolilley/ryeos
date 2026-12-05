@@ -211,7 +211,7 @@ pub async fn start_with_endpoint_configuration(
             .stderr(Stdio::from(stderr_log));
         // A test-built CLI hands the unlock it adopted on to the daemon; any
         // other build does nothing here.
-        lillux::crypto::forward_test_unlock_to_command(&mut command);
+        lillux::crypto::forward_test_unlock_to_command(command.as_std_mut());
         let child = command
             .spawn()
             .with_context(|| format!("spawn {}", ryeosd.display()))?;

@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T06:00:10Z:bfb168b128390cdc1d8b8de298b3af1968d67b4eff31d2615b43c862f11ab46a:iQ/0+TsONx230WezdQ1p2FZf+ctS9IZAi1ivMOghHpEarNga1PWDILgwtyiCfUUW370xVvAf7K99cIOyY6hIAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T06:24:45Z:63857070215c89a49ce53276b183bdea542f24dcaaaa6f4739e4b08ca87e726e:bArXRjacQs3skV3aQ4IF3M8jfuNcFu8tCE2yCJfDqjsdZAaJIgzjeRpcrstlWzeSQP5fE+YJkaHuX2PKdaQ/AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, trust]
@@ -138,9 +138,11 @@ Every private key ryeos writes is a `ryeos/key-file/v1` file: a clear header
 (format, algorithm, public key, an opaque role label), the seed encrypted once
 under a random data key with the header as associated data, and one or more
 unlock slots that each wrap that data key. A `password` slot derives its key
-from a password with PBKDF2-HMAC-SHA256 (600,000 iterations by default, a
-16-byte salt, and a floor of 600,000 on every read, refused
-`key_file_kdf_below_floor`). A `supplied_secret` slot wraps the data key under
+from a password with Argon2id (version 0x13; 64 MiB, 3 passes, 4 lanes by
+default, a 16-byte salt; the slot carries the full parameter set. Memory, passes
+or lanes below that is refused `key_file_kdf_below_floor`, and above 4 GiB, 64
+passes or 64 lanes `key_file_kdf_above_ceiling`, before any memory is
+allocated). A `supplied_secret` slot wraps the data key under
 a key derived from a random 256-bit secret the node is given. An unknown format
 is refused `key_file_format_unknown`, an unknown kdf id `key_file_kdf_unknown`,
 and a file whose header, slot list or slot parameters were changed fails to
