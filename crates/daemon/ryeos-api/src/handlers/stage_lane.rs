@@ -495,7 +495,7 @@ mod tests {
         ] {
             assert_eq!(ApplyRefusalCode::parse(code.as_str()), Some(code));
         }
-        assert_eq!(ApplyRefusalCode::ALL.len(), 27);
+        assert_eq!(ApplyRefusalCode::ALL.len(), 28);
     }
 
     #[test]
