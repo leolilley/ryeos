@@ -12,9 +12,11 @@
 //!
 //! The verb reads no node at all. Dependency trust comes only from the
 //! `PUBLISHER_TRUST.toml` at the root of each `--registry-root` the caller
-//! names, as the publish pipeline writes it. Naming a registry root trusts its
-//! publisher for this signing only and runs that root's parser binaries in
-//! the caller's process.
+//! names, as the publish pipeline writes it. Naming a registry root trusts the publisher in its own
+//! PUBLISHER_TRUST.toml for this signing only, and runs that root's
+//! parser binaries as you, as child processes of this command that can
+//! read what you can, the signing key included: name only roots you
+//! trust.
 //! It writes the source tree, and beside it, in the source's parent directory,
 //! the signer's staging directory and its `.publisher-locks/` namespace. A
 //! source that is, holds or sits inside a node's state or installed bundles is
@@ -86,7 +88,7 @@ impl ResignError {
 #[command(
     name = "ryeos bundle resign",
     about = "Re-sign every signed item of a bundle source tree under a replacement publisher key",
-    long_about = "Signs the bundle source tree again with the key at --signing-key and rebuilds its binary manifest, as one atomic generation, exactly as a fresh bundle build does. Every item the old key signed is signed by the new key, and the manifest's signer is the new key. --fingerprint names the key you mean: if the key file's fingerprint is not that one, the command is refused and nothing is written. The key file must be an absolute path, readable by its owner only, outside every node's state; it is never taken from the operator key or RYEOS_CLIENT_KEY. The verb reads no node: each --registry-root supplies kind schemas and parsers and its own PUBLISHER_TRUST.toml (at the root, as publish writes it) is the trust for them: naming a registry root trusts its publisher for this signing only and runs that root's parser binaries in your process. It writes the source tree and, beside it, a staging directory and a .publisher-locks/ directory. A source inside a node's state or installed bundles is refused.",
+    long_about = "Signs the bundle source tree again with the key at --signing-key and rebuilds its binary manifest, as one atomic generation, exactly as a fresh bundle build does. Every item the old key signed is signed by the new key, and the manifest's signer is the new key. --fingerprint names the key you mean: if the key file's fingerprint is not that one, the command is refused and nothing is written. The key file must be an absolute path, readable by its owner only, outside every node's state; it is never taken from the operator key or RYEOS_CLIENT_KEY. The verb reads no node: each --registry-root supplies kind schemas and parsers and its own PUBLISHER_TRUST.toml (at the root, as publish writes it) is the trust for them: naming a registry root trusts the publisher in its own PUBLISHER_TRUST.toml for this signing only, and runs that root's parser binaries as you, as child processes of this command that can read what you can, the signing key included: name only roots you trust. It writes the source tree and, beside it, a staging directory and a .publisher-locks/ directory. A source inside a node's state or installed bundles is refused.",
     no_binary_name = true
 )]
 struct ResignArgs {
@@ -635,7 +637,12 @@ printf '%s\n' "$response"
             .join("bin")
             .join(host_triple());
         std::fs::create_dir_all(&tool_dir).unwrap();
-        std::fs::write(tool_dir.join("fixture-tool"), "#!/bin/sh\necho fixture\n").unwrap();
+        lillux::atomic_fs::atomic_write_with_mode(
+            &tool_dir.join("fixture-tool"),
+            b"#!/bin/sh\necho fixture\n",
+            0o755,
+        )
+        .unwrap();
 
         let first = resign(&source, vec![registry.clone()], &path_a, &fp_a)
             .unwrap_or_else(|e| panic!("first sign failed: {e}"));
