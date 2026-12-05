@@ -88,6 +88,7 @@ pub async fn handle(
                 "lateness_grace_secs": spec.lateness_grace_secs,
                 "signer_fingerprint": spec.signer_fingerprint,
                 "execution": spec.execution,
+                "node": spec.execution.authority.node(),
                 "last_scheduled_at": plan.last_scheduled_at,
                 "last_reserved_at": last_fire.map(|f| f.reserved_at),
                 "last_dispatched_at": last_fire.and_then(|f| f.dispatched_at),

@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-04T12:31:32Z:41f6e55ae583437b9c100b67e4246182c64420db00aed6ff6c02b48b4c48eafd:mZ1hbGAaXbJbZY1wAPUpEqTLv1ocgwxKBO+hC5uj1/S/74MHiOkeq8RxuE8QrcRMOBQPjh/bXa/q8aQiL1m+CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T20:22:16Z:28507370722cd1fdf3d4d34f392b567f3309c5155bf6bf1dbc13780ec7f86b93:Sy9oIBYEmD0CS3qPCVw7/ex/N+edJo2Y6R7wGkUCQK9CFagX649mO3Xdp4QnuwjD+c8FNFioFQe7l/dd9akIAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/standard/services
 tags: [service, scheduler, scheduling]
@@ -53,6 +53,12 @@ matches, schedules whose grant lapses within the policy's warning window, and
 schedules paused for want of authority under `schedule_authority`, each with
 its fix. `scheduler/explain`'s `authority` block also carries `expires_at`,
 the earlier of the pinned grant's expiry and the schedule's own `expires_at`.
+
+Each schedule `scheduler/list` returns carries `node`: `site_id`, the origin
+site its signed execution authority was sealed for (`site:local` on a single
+node), and `owned_by_node`, true for a schedule the node itself owns and false
+for one a person owns. Both read from the sealed authority, not from a live
+lookup. The listing has no node display name, because the node keeps none.
 
 Grant lifecycle and schedules: `identity/renew-key` supersedes the pinned
 generation, so in the same operation it re-seals every schedule pinned to the

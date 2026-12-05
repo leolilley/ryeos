@@ -63,7 +63,25 @@ pub enum ScheduleExecutionAuthority {
     },
 }
 
+/// Which node a schedule runs on and who owns it there, for a schedules read.
+/// Both come from the signed execution authority, never from a live lookup.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ScheduleNode {
+    /// The origin site the schedule's authority was sealed for (`site:local`
+    /// on a single node).
+    pub site_id: String,
+    /// True for a schedule the node itself owns, false for one a person owns.
+    pub owned_by_node: bool,
+}
+
 impl ScheduleExecutionAuthority {
+    pub fn node(&self) -> ScheduleNode {
+        ScheduleNode {
+            site_id: self.origin_site_id().to_owned(),
+            owned_by_node: matches!(self, Self::Node { .. }),
+        }
+    }
+
     pub fn principal_id(&self) -> &str {
         match self {
             Self::Node { principal_id, .. } | Self::Authenticated { principal_id, .. } => {
@@ -559,5 +577,25 @@ mod tests {
         wire["authority"]["grant_authority"]["principal_grant_hash"] = serde_json::json!("short");
         let decoded: ScheduleExecution = serde_json::from_value(wire).unwrap();
         assert!(validate_schedule_execution(&decoded).is_err());
+    }
+}
+
+#[cfg(test)]
+mod node_tests {
+    use super::*;
+
+    #[test]
+    fn a_nodes_own_schedule_reads_its_site_and_says_the_node_owns_it() {
+        let authority = ScheduleExecutionAuthority::Node {
+            principal_id: "fp:node".to_owned(),
+            effective_origin_site_id: "site:local".to_owned(),
+        };
+        assert_eq!(
+            authority.node(),
+            ScheduleNode {
+                site_id: "site:local".to_owned(),
+                owned_by_node: true,
+            }
+        );
     }
 }

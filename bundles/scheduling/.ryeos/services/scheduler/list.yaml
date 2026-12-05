@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T23:40:13Z:eda3947ea884e9514ab4047f13d5dfc1cdd5f1e39c27e50004dd693337c08493:RCTxuPmUNqzYeOdjd1eEK8NropNPBqHSE2JbeE4V3AbulBfgAWXTnt+1P0+ocs7Z5Oi3m8OR8CgaSlhusykYBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T20:18:25Z:89d548c36ed8ada51540c2e89beed2398761a4e59fc653136cf6c587aff8a27b:2j+CCoCojmUePPLa9MZ9RhZPKTrs1um6E9CBInJysib8ig3AE7eWGSsStsxs5vY2OjYoJIOESOqk6NUpTiz3Ag==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "scheduler"
 name: "list"
 kind: service
@@ -21,6 +21,8 @@ disclosure:
     - "/schedules/*/expression"
     - "/schedules/*/timezone"
     - "/schedules/*/enabled"
+    - "/schedules/*/node/site_id"
+    - "/schedules/*/node/owned_by_node"
     - "/schedules/*/registered_at"
     - "/schedules/*/misfire_policy"
     - "/schedules/*/overlap_policy"

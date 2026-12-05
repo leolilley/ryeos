@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T23:40:13Z:62c9acc63d7fd229390a7550eb71e3b26121b4040dc2d828694fd2beadd28986:mqI5jb9pu45GuEdSgenHr7cVbETqfuyhB6Et5l1p8rtpvYZEmGKPFUFy8LmvMTA65KLWbmCqfjRGu0++X/mVDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T20:18:25Z:f41a2adfde4fa3f3a9fb671ba81f4e421b305cada8e7a653b7d4212522121783:7zP7nBv4nzJXs/w1PsdNajVwd67BAd2P9M3ONf9FY7phyKRehwVpGL4x5JC59SofVKULBn+EKj+11ppG4bAoDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: ryeos-ui/schedules/list
 version: "1.0.0"
@@ -18,6 +18,8 @@ disclosure:
     - /schedules/*/expression
     - /schedules/*/timezone
     - /schedules/*/enabled
+    - /schedules/*/node/site_id
+    - /schedules/*/node/owned_by_node
     - /schedules/*/last_fire_at
     - /schedules/*/last_fire_status
     - /schedules/*/total_fires

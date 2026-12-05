@@ -48,6 +48,7 @@ pub async fn handle(_params: Value, ctx: HandlerContext, state: Arc<AppState>) -
                 "expression": spec.expression,
                 "timezone": spec.timezone,
                 "enabled": spec.enabled,
+                "node": spec.execution.authority.node(),
                 "signer_fingerprint": spec.signer_fingerprint,
                 "last_fire_at": last_fire.and_then(|f| f.dispatched_at),
                 "last_fire_status": last_fire.map(|f| f.status.clone()),
