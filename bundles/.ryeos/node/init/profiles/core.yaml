@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-05T01:34:10Z:a1a62a4ad340b9e801356403311d4814bd025e43de9d5d90b7c2a3390b361e26:hC/czbXwYyODFaueJneTDKtRmjo9tGNLZzKVtgOi7Co0wWyHf9VJWUMEkl9iM+OUaNUgwOYV3+AhnQIkhZjVDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T04:25:25Z:51fff790854a0cda55507e4e5574db6f5377424f1a4cdeccf22ea1fa6a7215ba:+XKYHiS6jv90bNHmV43adAb58Y2JyaUAaO0xpUbwLcvnJewN420CeEZ+ut5UanweXDsWGzcrZ3aC6uU4+Rc/Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core profile: the substrate alone.
 schema: 1
 exact_bundles:
@@ -558,6 +558,7 @@ policies:
       - target: service:threads/list
       - target: service:threads/tree
       - target: service:scheduler/list
+      - target: service:items/list
       - target: service:items/effective
         deny_params:
         - project_path
@@ -622,7 +623,6 @@ policies:
       - target: service:ui/ryeos-ui/files/tree
       - target: service:ui/ryeos-ui/gc/status
       - target: service:ui/ryeos-ui/item/inspect
-      - target: service:ui/ryeos-ui/items/list
       - target: service:ui/ryeos-ui/node/activity
       - target: service:ui/ryeos-ui/node/capabilities/wording
       - target: service:ui/ryeos-ui/node/machines

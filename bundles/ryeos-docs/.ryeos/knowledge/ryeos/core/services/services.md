@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-03T03:39:48Z:5feaabc8d9195c92c7b3ea8efc7dc6c9ba2c6e904050add88a2c9ed877f365cf:7JIXzefVN1YagdG/BkBB2IiCrooa5wOKej6UJKaYeOzGUjZ2Tqr5Gqe5n3sqUpfTEu358vjkg4i2Uqr96RDUAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-03T11:55:21Z:d7d25cce4da866390cdab537122971b01071500a48be10b943b9fc62ea6dfc70:QgMVm5o+VM92WvVuYtQpsrsuK6ZrCvpWommUjvRSkQsZR9WogyjugFycyWRHr1BJRCATbT/SeDxKCWAzt46kDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 category: ryeos/core
@@ -240,6 +240,34 @@ Params: `limit` (1..200, default 50), `cursor`, `if_revision`, `sort`
 `listing: exact_id_only` are left out unless `include_exact_id_only` is set.
 `GET /threads`, `ryeos thread list` and `ryeos remote threads` answer the same
 envelope.
+
+## Core Item List Service
+
+The core bundle ships `items/list` (`items.list`, no caps required). It lists
+the items the caller's reader may resolve, on the shared read envelope with
+schema `ryeos.read.items.list/v1`. Rows are ordered by kind, then canonical
+ref, and each carries `canonical_ref`, `kind`, `bare_id`, `namespace`,
+`label`, `space` (`project` | `bundle`), `executable`, `trust{class, reason}`
+and `name{text, source}`; `source_path` and, on request, `shadowed` reach the
+operator only.
+
+A row's name comes from its kind schema's `display_name` declaration: an
+authored top-level key, then a markdown body's first level-one heading, then
+the leaf of the bare id (`source` is `authored`, `heading` or `derived`). A
+name is read from an item only when the reader judges the item trusted;
+every other item is named by its bare id.
+
+The bundle spaces are readable by any key. A browser seat also reads its own
+project; a signed key reads the project it names by `project` (a `pid:v1:`
+identity its key is admitted to; a path is refused
+`items_list_project_not_identity`, another owner's project
+`no_project_bound`). Params: `limit` (1..200, default 50), `cursor`,
+`if_revision`, `kind`, `space`, `query` (a case-insensitive substring of the
+bare id or label), `include_shadowed` and `project`. `page.total` counts the
+matched rows: `exact`, or `at_least` when the walk was cut short.
+Coverage is `complete`, or `partial` with reason `item_unresolvable`,
+`item_enumeration_failed` or `items_walk_bound` and the counts in its extra
+fields; `coverage.by_kind` and `coverage.by_space` count the matched rows.
 
 ## Core Thread Tree Service
 

@@ -163,7 +163,7 @@ mod tests {
                     bind_no_project_parameter: None,
                 }),
                 dispatch: ryeos_runtime::CommandDispatch::ExecuteRef {
-                    execute: "tool:bundle/sign".into(),
+                    execute: "tool:ryeos/core/fetch".into(),
                     availability: ryeos_runtime::CommandAvailability::Auto,
                 },
                 source_file: PathBuf::from("/tmp/command.yaml"),
