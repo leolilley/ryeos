@@ -2028,6 +2028,7 @@ printf '%s\n' fixture
             standing_endorsement: Default::default(),
             activation: Default::default(),
             version: None,
+            display_name: None,
         };
 
         assert!(matches!(
