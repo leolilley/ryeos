@@ -1,3 +1,4 @@
+<!-- ryeos:signed:2026-12-05T21:21:01Z:f698126a481a8594017ec95d058f8296946305566ff98cd1cb7dfd8b112f2fbe:fNdGW/IRBQPWTNUfOUMbqZo6RbB/aCSeK4U8sxfVYFG7/GEh9ZD0IDlWLix6pteYLZGjGJbu7KRvIL7JkL5MAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/dialogues
 tags: [dialogues, index, architecture, philosophy]
