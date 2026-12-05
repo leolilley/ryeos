@@ -260,7 +260,7 @@ const PRINCIPAL_RECORD_MAX_BYTES: u64 = 1024 * 1024;
 #[command(
     name = "ryeos trust principal pin",
     about = "Pin a principal record on a stopped node",
-    long_about = "Verifies the record, shows the keys it names and the events the pin adds (revokes first), and writes a node-signed pin beside the record. --expect-head is the digest of the record's last event as the operator read it; a record with another head is refused. A pinned record may later be replaced only by one that extends it. The node must be stopped.",
+    long_about = "Verifies the record, shows the keys it names and the events the pin adds (revokes first), and writes a node-signed pin beside the record. --expect-head is the digest of the record's last event as the operator read it, written `sha256:<hex>` (a bare hex head is refused); a record with another head is refused. A pinned record may later be replaced only by one that extends it. The node must be stopped.",
     no_binary_name = true
 )]
 struct PrincipalPinArgs {
@@ -268,7 +268,7 @@ struct PrincipalPinArgs {
     #[arg(long = "record")]
     record: PathBuf,
 
-    /// Digest of the record's last event (64 lowercase hex).
+    /// Digest of the record's last event, as `sha256:<64 lowercase hex>`.
     #[arg(long = "expect-head")]
     expect_head: String,
 
@@ -848,6 +848,25 @@ mod tests {
         let pin = PrincipalPinArgs::try_parse_from(["--record", "r.json", "--expect-head", "ab"])
             .unwrap();
         assert_eq!(pin.expect_head, "ab");
+        // The head is refused unless tagged; the check runs before any file
+        // is read.
+        let bare = "ab".repeat(32);
+        let refused = ryeos_node::offline_operation::handlers::PrincipalPinArguments {
+            expected_head_digest: bare.clone(),
+        }
+        .validate()
+        .unwrap_err();
+        assert!(
+            refused.to_string().starts_with("principal_head_untagged: "),
+            "{refused}"
+        );
+        assert!(
+            ryeos_node::offline_operation::handlers::PrincipalPinArguments {
+                expected_head_digest: format!("sha256:{bare}"),
+            }
+            .validate()
+            .is_ok()
+        );
         let unpin =
             PrincipalUnpinArgs::try_parse_from(["pid:v1:aa", "--reason", "because"]).unwrap();
         assert_eq!(unpin.reason, "because");

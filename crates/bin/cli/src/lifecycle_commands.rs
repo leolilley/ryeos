@@ -7834,6 +7834,12 @@ mod tests {
         assert_eq!(listed["principal"], record.principal);
         assert_eq!(listed["head_seq"], 3);
         assert_eq!(listed["head_digest"], verified.head_digest());
+        assert!(
+            listed["head_digest"]
+                .as_str()
+                .is_some_and(|head| head.starts_with("sha256:")),
+            "a printed head is tagged"
+        );
         let fp = |key: &lillux::crypto::SigningKey| {
             format!(
                 "fp:{}",

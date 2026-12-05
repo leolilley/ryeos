@@ -6,7 +6,8 @@
 //! them, and vouch for statements a revoked key made. Every event names the
 //! digest of the one before it (the first names the inception digest, the
 //! hex inside the principal id), so a record is one line of history and two
-//! different events at one sequence number are a fork.
+//! different events at one sequence number are a fork. Event digests are
+//! written `sha256:<hex>`; the principal id keeps its bare hex.
 //!
 //! This module is pure: it holds no store, reads no clock and does no I/O.
 //! There are no time fields; order is the sequence number alone.
@@ -27,6 +28,8 @@
 use std::collections::{HashMap, HashSet};
 
 use base64::Engine as _;
+use lillux::DigestParseError;
+use lillux::Sha256Digest;
 use lillux::crypto::{Signature, Signer as _, SigningKey};
 use ryeos_state::principal_id::PrincipalId;
 use serde::{Deserialize, Serialize};
@@ -47,6 +50,13 @@ fn is_digest(value: &str) -> bool {
         && value
             .bytes()
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+fn digest_refusal(field: &'static str, error: DigestParseError) -> PrincipalRecordRefusal {
+    match error {
+        DigestParseError::Untagged => PrincipalRecordRefusal::DigestUntagged { field },
+        error => PrincipalRecordRefusal::DigestRefused { field, error },
+    }
 }
 
 fn is_fingerprint(value: &str) -> bool {
@@ -87,6 +97,16 @@ pub enum PrincipalRecordRefusal {
          record was written before keys were tagged and must be issued again on this release"
     )]
     KeyUntagged { field: &'static str },
+    #[error(
+        "principal_record_digest_untagged: {field} is not a tagged `sha256:<hex>` digest; the \
+         record was written before digests were tagged and must be issued again on this release"
+    )]
+    DigestUntagged { field: &'static str },
+    #[error("{}: {field}: {error}", .error.code())]
+    DigestRefused {
+        field: &'static str,
+        error: DigestParseError,
+    },
     #[error("key_algorithm_not_admitted_for_role: {field}: {refusal}")]
     KeyNotAdmitted {
         field: &'static str,
@@ -119,6 +139,8 @@ impl PrincipalRecordRefusal {
             Self::SubjectNotEligible { .. } => "principal_record_subject_not_eligible",
             Self::VouchSubjectNotRevoked { .. } => "principal_record_vouch_subject_not_revoked",
             Self::KeyUntagged { .. } => "principal_record_key_untagged",
+            Self::DigestUntagged { .. } => "principal_record_digest_untagged",
+            Self::DigestRefused { error, .. } => error.code(),
             Self::KeyNotAdmitted { refusal, .. } => refusal.code(),
             Self::SchemaRetired { .. } => "principal_record_schema_retired",
             Self::Malformed(_) => "principal_record_malformed",
@@ -152,7 +174,8 @@ pub struct PrincipalEventBody {
     pub principal: String,
     /// Position in the record, starting at 1.
     pub seq: u64,
-    /// Digest of event `seq - 1`; for event 1, the inception digest.
+    /// Tagged `sha256:<hex>` digest of event `seq - 1`; for event 1, the
+    /// tagged inception digest.
     pub previous: String,
     pub kind: PrincipalEventKind,
     /// `fp:<hex>` of the key the event is about.
@@ -161,7 +184,7 @@ pub struct PrincipalEventBody {
     /// `add_key`, forbidden otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subject_public: Option<String>,
-    /// Statement digests, sorted and unique. Allowed on `revoke_key`,
+    /// Tagged `sha256:<hex>` statement digests, sorted and unique. Allowed on `revoke_key`,
     /// required non-empty on `vouch`, forbidden otherwise.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub vouched: Vec<String>,
@@ -179,9 +202,26 @@ impl PrincipalEventBody {
         Ok(format!("{SIGNING_DOMAIN}\n{body}"))
     }
 
-    /// The event digest, 64 lowercase hex characters.
+    /// The event digest, `sha256:<64 lowercase hex>`.
     pub fn digest(&self) -> Result<String, PrincipalRecordRefusal> {
-        Ok(lillux::sha256_hex(self.signing_string()?.as_bytes()))
+        Ok(Sha256Digest::of(self.signing_string()?.as_bytes()).to_string())
+    }
+
+    /// The bare hex of the event digest, the text both signatures cover.
+    fn signing_text(&self) -> Result<String, PrincipalRecordRefusal> {
+        Ok(Sha256Digest::of(self.signing_string()?.as_bytes()).to_bare_hex())
+    }
+
+    /// Check that `previous` and every `vouched` entry are tagged SHA-256
+    /// digests, and return the parsed `vouched` entries.
+    fn parsed_digests(&self) -> Result<Vec<Sha256Digest>, PrincipalRecordRefusal> {
+        Sha256Digest::parse(&self.previous).map_err(|error| digest_refusal("previous", error))?;
+        self.vouched
+            .iter()
+            .map(|entry| {
+                Sha256Digest::parse(entry).map_err(|error| digest_refusal("vouched", error))
+            })
+            .collect()
     }
 
     fn shape_check(&self) -> Result<(), PrincipalRecordRefusal> {
@@ -199,17 +239,11 @@ impl PrincipalEventBody {
         if self.principal.parse::<PrincipalId>().is_err() {
             return malformed("principal is not a `pid:v1:` id");
         }
-        if !is_digest(&self.previous) {
-            return malformed("previous is not a lowercase SHA-256 digest");
-        }
         if !is_fingerprint(&self.subject) {
             return malformed("subject is not a canonical `fp:` key");
         }
         if !is_fingerprint(&self.signer) {
             return malformed("signer is not a canonical `fp:` key");
-        }
-        if self.vouched.iter().any(|digest| !is_digest(digest)) {
-            return malformed("a vouched entry is not a lowercase SHA-256 digest");
         }
         if self.vouched.windows(2).any(|pair| pair[0] >= pair[1]) {
             return malformed("vouched is not sorted and unique");
@@ -273,7 +307,7 @@ impl SignedPrincipalEvent {
         signer: &SigningKey,
         subject: Option<&SigningKey>,
     ) -> Result<Self, PrincipalRecordRefusal> {
-        let bytes = body.digest()?.into_bytes();
+        let bytes = body.signing_text()?.into_bytes();
         Ok(Self {
             signature: encode_signature(signer.sign(&bytes)),
             subject_signature: subject.map(|key| encode_signature(key.sign(&bytes))),
@@ -434,7 +468,7 @@ pub struct VerifiedPrincipalRecord {
     inception_digest: String,
     digests: Vec<String>,
     keys: Vec<(String, PrincipalKeyState)>,
-    vouched: HashMap<String, HashSet<String>>,
+    vouched: HashMap<String, HashSet<Sha256Digest>>,
     events: Vec<(u64, PrincipalEventKind, String)>,
 }
 
@@ -448,12 +482,13 @@ impl VerifiedPrincipalRecord {
         self.digests.len() as u64
     }
 
-    /// Digest of the last event; the inception digest when there are none.
+    /// Tagged `sha256:<hex>` digest of the last event; the tagged inception
+    /// digest when there are none.
     pub fn head_digest(&self) -> &str {
         self.digests.last().unwrap_or(&self.inception_digest)
     }
 
-    /// The digests of every event, in order.
+    /// The tagged digests of every event, in order.
     pub fn event_digests(&self) -> &[String] {
         &self.digests
     }
@@ -480,11 +515,19 @@ impl VerifiedPrincipalRecord {
     }
 
     /// True only if `statement_digest` is in the vouched list of a
-    /// `revoke_key` or `vouch` event whose subject is `fp`.
+    /// `revoke_key` or `vouch` event whose subject is `fp`. The record stores
+    /// tagged digests; callers hold bare content digests, so the comparison is
+    /// by value and `statement_digest` may be bare or `sha256:`-tagged.
     pub fn is_vouched(&self, fp: &str, statement_digest: &str) -> bool {
+        let Some(wanted) = Sha256Digest::parse(statement_digest)
+            .or_else(|_| Sha256Digest::from_bare_hex(statement_digest))
+            .ok()
+        else {
+            return false;
+        };
         self.vouched
             .get(fp)
-            .is_some_and(|set| set.contains(statement_digest))
+            .is_some_and(|set| set.contains(&wanted))
     }
 
     /// How a third party treats a statement `fp` made, identified by its
@@ -587,11 +630,13 @@ impl PrincipalRecord {
                 "the principal is not the solo principal of the root key".into(),
             ));
         }
-        let inception_digest = principal
-            .as_text()
-            .strip_prefix(ryeos_state::principal_id::PRINCIPAL_ID_V1_PREFIX)
-            .unwrap_or_default()
-            .to_owned();
+        let inception_digest = format!(
+            "sha256:{}",
+            principal
+                .as_text()
+                .strip_prefix(ryeos_state::principal_id::PRINCIPAL_ID_V1_PREFIX)
+                .unwrap_or_default()
+        );
 
         if self.events.len() > MAX_PRINCIPAL_EVENTS {
             return Err(R::TooLarge(format!(
@@ -628,7 +673,7 @@ impl PrincipalRecord {
 
         let mut keys: Vec<(String, PrincipalKeyState)> = vec![(root_fp, PrincipalKeyState::Active)];
         let mut digests: Vec<String> = Vec::with_capacity(self.events.len());
-        let mut vouched: HashMap<String, HashSet<String>> = HashMap::new();
+        let mut vouched: HashMap<String, HashSet<Sha256Digest>> = HashMap::new();
         let mut summary: Vec<(u64, PrincipalEventKind, String)> =
             Vec::with_capacity(self.events.len());
 
@@ -645,6 +690,7 @@ impl PrincipalRecord {
                     found: seq,
                 });
             }
+            let parsed_vouched = body.parsed_digests()?;
             let previous = digests.last().unwrap_or(&inception_digest);
             if body.previous != *previous {
                 return Err(R::BrokenChain { seq });
@@ -655,7 +701,8 @@ impl PrincipalRecord {
             }
 
             let digest = body.digest()?;
-            let bytes = digest.as_bytes();
+            let signing_text = body.signing_text()?;
+            let bytes = signing_text.as_bytes();
             let bad = |reason: &'static str| R::BadSignature { seq, reason };
             let signer_key = event_key(
                 table,
@@ -748,7 +795,7 @@ impl PrincipalRecord {
                 vouched
                     .entry(body.subject.clone())
                     .or_default()
-                    .extend(body.vouched.iter().cloned());
+                    .extend(parsed_vouched.iter().copied());
             }
             digests.push(digest);
             summary.push((seq, body.kind, body.subject.clone()));
@@ -775,7 +822,7 @@ pub fn principal_record_for_tests(
 
 /// [`principal_record_for_tests`] whose `vouch` events (signer, subject)
 /// carry `vouched`, the statement digests the record vouches for (sorted and
-/// unique as the verifier requires).
+/// unique as the verifier requires). Bare digests are written tagged.
 #[cfg(any(test, feature = "test-support"))]
 pub fn principal_record_vouching_for_tests(
     root: &SigningKey,
@@ -800,10 +847,23 @@ pub fn principal_record_vouching_for_tests(
     let principal = PrincipalId::solo(&fingerprint(root))
         .expect("a root fingerprint has a solo principal")
         .to_string();
-    let mut previous = principal
-        .strip_prefix(PRINCIPAL_ID_V1_PREFIX)
-        .unwrap_or_default()
-        .to_owned();
+    let mut previous = format!(
+        "sha256:{}",
+        principal
+            .strip_prefix(PRINCIPAL_ID_V1_PREFIX)
+            .unwrap_or_default()
+    );
+    // Callers hold bare content digests; the record stores them tagged.
+    let vouched: Vec<String> = vouched
+        .iter()
+        .map(|digest| {
+            if digest.starts_with("sha256:") {
+                digest.clone()
+            } else {
+                format!("sha256:{digest}")
+            }
+        })
+        .collect();
     let mut signed = Vec::new();
     for (index, (kind, signer, subject)) in events.iter().enumerate() {
         let body = PrincipalEventBody {
@@ -815,7 +875,7 @@ pub fn principal_record_vouching_for_tests(
             subject: fingerprint(subject),
             subject_public: (*kind == PrincipalEventKind::AddKey).then(|| public(subject)),
             vouched: if *kind == PrincipalEventKind::Vouch {
-                vouched.to_vec()
+                vouched.clone()
             } else {
                 Vec::new()
             },
@@ -857,9 +917,18 @@ mod tests {
         )
     }
 
-    /// The statement digest numbered `n`.
+    /// The stored (tagged) statement digest numbered `n`.
     fn statement(n: u8) -> String {
+        format!("sha256:{}", bare_statement(n))
+    }
+
+    /// The bare content digest numbered `n`, as callers hold it.
+    fn bare_statement(n: u8) -> String {
         lillux::sha256_hex(&[n])
+    }
+
+    fn tagged_digest(n: u16) -> String {
+        format!("sha256:{}", lillux::sha256_hex(&n.to_be_bytes()))
     }
 
     fn sorted(mut digests: Vec<String>) -> Vec<String> {
@@ -882,7 +951,7 @@ mod tests {
 
         fn with_root(root: SigningKey) -> Self {
             let principal = PrincipalId::solo(&fp(&root)).unwrap().as_text();
-            let inception = principal.strip_prefix("pid:v1:").unwrap().to_owned();
+            let inception = format!("sha256:{}", principal.strip_prefix("pid:v1:").unwrap());
             Self {
                 root,
                 principal,
@@ -971,7 +1040,7 @@ mod tests {
             schema: PRINCIPAL_EVENT_SCHEMA.to_owned(),
             principal: format!("pid:v1:{}", "11".repeat(32)),
             seq: 1,
-            previous: "22".repeat(32),
+            previous: format!("sha256:{}", "22".repeat(32)),
             kind: PrincipalEventKind::AddKey,
             subject: format!("fp:{}", "33".repeat(32)),
             subject_public: Some("ed25519:c3ViamVjdA==".to_owned()),
@@ -981,7 +1050,7 @@ mod tests {
         };
         assert_eq!(
             body.digest().unwrap(),
-            "81f6ff241eaadd4b49ac51b158ea7da67d741de82105b0c333a70c38ce36435b"
+            "sha256:50c7bd9edc7b7cd2028bb1a69d6ae064a5c519f067beb28648709c72f1befb41"
         );
     }
 
@@ -1066,7 +1135,7 @@ mod tests {
             &key(2),
             Vec::new(),
         );
-        body.previous = "00".repeat(32);
+        body.previous = format!("sha256:{}", "00".repeat(32));
         fx.push_body(body, &fx.root.clone(), &key(2));
         assert_eq!(code(&fx.record()), "principal_record_broken_chain");
 
@@ -1339,16 +1408,16 @@ mod tests {
             vec![statement(1), statement(1)],
         );
         assert_eq!(code(&fx.record()), malformed);
-        // Vouched entry is not hex.
+        // Vouched entry is tagged but not hex.
         let mut fx = Fx::new();
         fx.add(&fx.root.clone(), &a);
         fx.push(
             PrincipalEventKind::RevokeKey,
             &fx.root.clone(),
             &a,
-            vec!["zz".into()],
+            vec!["sha256:zz".into()],
         );
-        assert_eq!(code(&fx.record()), malformed);
+        assert_eq!(code(&fx.record()), "digest_malformed");
         // add_key without subject_public.
         let mut fx = Fx::new();
         let mut body = fx.body(PrincipalEventKind::AddKey, &fx.root.clone(), &a, Vec::new());
@@ -1396,13 +1465,13 @@ mod tests {
         );
         fx.push(PrincipalEventKind::Vouch, &fx.root.clone(), &a, Vec::new());
         assert_eq!(code(&fx.record()), malformed);
-        // previous is not hex.
+        // previous is tagged but not hex.
         let mut fx = Fx::new();
         let mut body = fx.body(PrincipalEventKind::AddKey, &fx.root.clone(), &a, Vec::new());
-        body.previous = "not-a-digest".into();
+        body.previous = "sha256:not-a-digest".into();
         fx.push_body(body, &fx.root.clone(), &a);
-        // A bad `previous` is a broken chain before it is a shape problem.
-        assert_eq!(code(&fx.record()), "principal_record_broken_chain");
+        // A badly written `previous` is refused before the chain is read.
+        assert_eq!(code(&fx.record()), "digest_malformed");
         // subject is not an fp.
         let mut fx = Fx::new();
         let mut body = fx.body(PrincipalEventKind::AddKey, &fx.root.clone(), &a, Vec::new());
@@ -1439,9 +1508,7 @@ mod tests {
         record.events = vec![record.events[0].clone(); MAX_PRINCIPAL_EVENTS + 1];
         assert_eq!(code(&record), large);
         // Too many vouched digests in total, each event within its size.
-        let digests: Vec<String> = (0..1026u16)
-            .map(|n| lillux::sha256_hex(&n.to_be_bytes()))
-            .collect();
+        let digests: Vec<String> = (0..1026u16).map(tagged_digest).collect();
         let mut fx = Fx::new();
         fx.add(&fx.root.clone(), &a);
         for chunk in digests.chunks(513) {
@@ -1453,10 +1520,8 @@ mod tests {
             );
         }
         assert_eq!(code(&fx.record()), large);
-        // One event over 64 KiB (1000 digests of 64 characters).
-        let digests: Vec<String> = (0..1000u16)
-            .map(|n| lillux::sha256_hex(&n.to_be_bytes()))
-            .collect();
+        // One event over 64 KiB (1000 tagged digests of 71 characters).
+        let digests: Vec<String> = (0..1000u16).map(tagged_digest).collect();
         let mut fx = Fx::new();
         fx.add(&fx.root.clone(), &a);
         fx.push(
@@ -1682,6 +1747,221 @@ mod tests {
         fx.push_body(body, &fx.root.clone(), &a);
         assert_eq!(code(&fx.record()), "principal_record_schema_retired");
         assert_eq!(PRINCIPAL_EVENT_SCHEMA, "ryeos/principal-event/v2");
+    }
+
+    #[test]
+    fn an_untagged_previous_is_refused_typed() {
+        let a = key(2);
+        let mut fx = Fx::new();
+        let mut body = fx.body(PrincipalEventKind::AddKey, &fx.root.clone(), &a, Vec::new());
+        body.previous = fx.inception.strip_prefix("sha256:").unwrap().to_owned();
+        fx.push_body(body, &fx.root.clone(), &a);
+        let refused = fx.record().verify().unwrap_err();
+        assert_eq!(refused.code(), "principal_record_digest_untagged");
+        assert!(matches!(
+            refused,
+            PrincipalRecordRefusal::DigestUntagged { field: "previous" }
+        ));
+    }
+
+    #[test]
+    fn an_unknown_digest_tag_is_refused_typed() {
+        let a = key(2);
+        let mut fx = Fx::new();
+        let mut body = fx.body(PrincipalEventKind::AddKey, &fx.root.clone(), &a, Vec::new());
+        body.previous = format!("sha512:{}", "a".repeat(128));
+        fx.push_body(body, &fx.root.clone(), &a);
+        assert_eq!(code(&fx.record()), "digest_algorithm_unknown");
+
+        let mut fx = Fx::new();
+        fx.add(&fx.root.clone(), &a);
+        fx.push(
+            PrincipalEventKind::RevokeKey,
+            &fx.root.clone(),
+            &a,
+            vec![format!("md5:{}", "a".repeat(32))],
+        );
+        assert_eq!(code(&fx.record()), "digest_algorithm_unknown");
+
+        // An untagged vouched entry is refused the same way as previous.
+        let mut fx = Fx::new();
+        fx.add(&fx.root.clone(), &a);
+        fx.push(
+            PrincipalEventKind::RevokeKey,
+            &fx.root.clone(),
+            &a,
+            vec![bare_statement(1)],
+        );
+        assert_eq!(code(&fx.record()), "principal_record_digest_untagged");
+    }
+
+    #[test]
+    fn a_tagged_vouch_stands_for_a_bare_digest_by_value() {
+        let a = key(2);
+        let mut fx = Fx::new();
+        fx.add(&fx.root.clone(), &a);
+        fx.push(
+            PrincipalEventKind::RevokeKey,
+            &fx.root.clone(),
+            &a,
+            vec![statement(1)],
+        );
+        let verified = fx.verified();
+        assert!(verified.is_vouched(&fp(&a), &bare_statement(1)));
+        assert!(verified.is_vouched(&fp(&a), &statement(1)));
+        assert!(!verified.is_vouched(&fp(&a), &bare_statement(2)));
+        assert!(!verified.is_vouched(&fp(&a), "not a digest"));
+        assert_eq!(
+            verified.statement_standing(&fp(&a), &bare_statement(1)),
+            PrincipalStanding::Accepted
+        );
+        assert_eq!(
+            verified.statement_standing(&fp(&a), &bare_statement(2)),
+            PrincipalStanding::Refused {
+                code: "principal_key_revoked"
+            }
+        );
+    }
+
+    /// The exact serialized key set of `value`, sorted.
+    fn key_set<T: Serialize>(value: &T) -> Vec<String> {
+        let json = serde_json::to_value(value).unwrap();
+        let mut keys: Vec<String> = json.as_object().unwrap().keys().cloned().collect();
+        keys.sort();
+        keys
+    }
+
+    fn sorted_names(names: &[&str]) -> Vec<String> {
+        let mut keys: Vec<String> = names.iter().map(|name| (*name).to_owned()).collect();
+        keys.sort();
+        keys
+    }
+
+    // A key's authority lives in the role table and in grants, never in the
+    // record: a record names keys and their history, and carries no purpose,
+    // role or permission field. Each pin below is an exact-set equality, so
+    // planting such a field turns it red.
+
+    #[test]
+    fn an_add_key_event_body_has_exactly_these_fields() {
+        let mut fx = Fx::new();
+        let body = fx.body(
+            PrincipalEventKind::AddKey,
+            &fx.root.clone(),
+            &key(2),
+            Vec::new(),
+        );
+        assert_eq!(
+            key_set(&body),
+            sorted_names(&[
+                "schema",
+                "principal",
+                "seq",
+                "previous",
+                "kind",
+                "subject",
+                "subject_public",
+                "signer",
+                "signer_public",
+            ])
+        );
+        fx.push_body(body, &fx.root.clone(), &key(2));
+    }
+
+    #[test]
+    fn a_retire_key_event_body_has_exactly_these_fields() {
+        let fx = Fx::new();
+        let body = fx.body(
+            PrincipalEventKind::RetireKey,
+            &fx.root.clone(),
+            &key(2),
+            Vec::new(),
+        );
+        assert_eq!(
+            key_set(&body),
+            sorted_names(&[
+                "schema",
+                "principal",
+                "seq",
+                "previous",
+                "kind",
+                "subject",
+                "signer",
+                "signer_public",
+            ])
+        );
+    }
+
+    #[test]
+    fn a_revoke_key_event_body_has_exactly_these_fields() {
+        let fx = Fx::new();
+        let body = fx.body(
+            PrincipalEventKind::RevokeKey,
+            &fx.root.clone(),
+            &key(2),
+            vec![statement(1)],
+        );
+        assert_eq!(
+            key_set(&body),
+            sorted_names(&[
+                "schema",
+                "principal",
+                "seq",
+                "previous",
+                "kind",
+                "subject",
+                "vouched",
+                "signer",
+                "signer_public",
+            ])
+        );
+    }
+
+    #[test]
+    fn a_vouch_event_body_has_exactly_these_fields() {
+        let fx = Fx::new();
+        let body = fx.body(
+            PrincipalEventKind::Vouch,
+            &fx.root.clone(),
+            &key(2),
+            vec![statement(1)],
+        );
+        assert_eq!(
+            key_set(&body),
+            sorted_names(&[
+                "schema",
+                "principal",
+                "seq",
+                "previous",
+                "kind",
+                "subject",
+                "vouched",
+                "signer",
+                "signer_public",
+            ])
+        );
+    }
+
+    #[test]
+    fn a_signed_event_and_a_record_have_exactly_these_fields() {
+        let a = key(2);
+        let mut fx = Fx::new();
+        fx.add(&fx.root.clone(), &a);
+        fx.push(
+            PrincipalEventKind::RetireKey,
+            &fx.root.clone(),
+            &a,
+            Vec::new(),
+        );
+        assert_eq!(
+            key_set(&fx.events[0]),
+            sorted_names(&["body", "signature", "subject_signature"])
+        );
+        assert_eq!(key_set(&fx.events[1]), sorted_names(&["body", "signature"]));
+        assert_eq!(
+            key_set(&fx.record()),
+            sorted_names(&["principal", "root_public", "events"])
+        );
     }
 
     /// A table that admits P-256 for the principal-key row, as an admitting
