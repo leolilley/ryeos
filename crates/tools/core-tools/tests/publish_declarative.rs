@@ -361,7 +361,7 @@ fn publish_hard_fails_on_uncovered_item_dir() {
     let opts = ryeos_core_tools::actions::publish::PublishOptions {
         bundle_source: bundle.to_path_buf(),
         registry_roots: vec![registry.to_path_buf()],
-        signing_key: key,
+        signing_key: &key,
         base_trust_store: None,
         owner: "test".to_string(),
         name: None,
