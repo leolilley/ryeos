@@ -367,60 +367,55 @@ fn a_different_supplied_key_over_a_completed_node_is_refused() {
     );
 }
 
-/// Two nodes from one supplied key each start, and each answers an
-/// operator-only service to that key with no key link.
-#[test]
-fn each_node_from_one_supplied_key_starts_and_answers_an_operator_service() {
-    let held = tempfile::tempdir().expect("the operator's own key directory");
-    let key_path = held.path().join("roadmap-operator.pem");
-    lillux::crypto::create_signing_key(&key_path).expect("operator key");
+/// A node whose operator key is held off its volume starts, and answers an
+/// operator-only service to that key with no key link. The fast fixture node
+/// is a real daemon whose operator genesis is public; moving the operator's
+/// private key off the volume is the state a node initialised with a supplied
+/// key is in.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_whose_operator_key_is_held_off_its_volume_starts_and_answers_the_key() {
+    use common::DaemonHarness;
     for _ in 0..2 {
-        let app_root = tempfile::tempdir().expect("app root");
-        let home = tempfile::tempdir().expect("home");
-        init_report(app_root.path(), home.path(), &key_path);
-        let socket_dir = tempfile::tempdir().expect("socket directory");
-        let bind = {
-            let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a free port");
-            listener.local_addr().expect("address").to_string()
-        };
-        let uds = socket_dir.path().join("d.sock");
-        let start = ryeos_as(
-            app_root.path(),
-            home.path(),
+        let (mut h, _fixture) = DaemonHarness::start_fast_core_only_prepared()
+            .await
+            .expect("start fast daemon");
+        h.stop_gracefully().await.expect("stop daemon");
+
+        let volume =
+            ryeos_engine::roots::RuntimeRoot::new(h.state_path.clone()).operator_signing_key_path();
+        let held = tempfile::tempdir().expect("the operator's own key directory");
+        let key_path = held.path().join("held-operator.pem");
+        let pem = std::fs::read(&volume).expect("the fixture's operator key");
+        lillux::atomic_fs::atomic_write_with_mode(&key_path, &pem, 0o600).unwrap();
+        std::fs::remove_file(&volume).expect("move the key off the volume");
+        h.respawn_with(|_| {})
+            .await
+            .expect("a node with no operator key on its volume starts");
+
+        let answer = ryeos_as(
+            &h.state_path,
+            h.user_space.path(),
             &key_path,
-            &[
-                "start",
-                "--app-root",
-                text(app_root.path()),
-                "--bind",
-                &bind,
-                "--uds-path",
-                text(&uds),
-            ],
+            &["external-execution", "status", "--json"],
         );
         assert!(
-            start.status.success(),
-            "a node whose issuance is signed by an off-volume key starts: {}",
-            printed(&start)
+            answer.status.success(),
+            "the operator-only service answers the held key: {}",
+            printed(&answer)
         );
-        let status = ryeos_as(
-            app_root.path(),
-            home.path(),
-            &key_path,
-            &["external-execution", "status"],
-        );
-        let answered = status.status.success();
-        let stop = ryeos_as(
-            app_root.path(),
-            home.path(),
-            &key_path,
-            &["stop", "--app-root", text(app_root.path())],
+
+        let stranger = held.path().join("stranger.pem");
+        lillux::crypto::create_signing_key(&stranger).expect("another key");
+        let refused = ryeos_as(
+            &h.state_path,
+            h.user_space.path(),
+            &stranger,
+            &["external-execution", "status", "--json"],
         );
         assert!(
-            answered,
-            "the operator-only service answers the supplied key: {}",
-            printed(&status)
+            !refused.status.success(),
+            "a key with no grant is not answered: {}",
+            printed(&refused)
         );
-        assert!(stop.status.success(), "{}", printed(&stop));
     }
 }
