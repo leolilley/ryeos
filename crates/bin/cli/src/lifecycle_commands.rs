@@ -371,6 +371,11 @@ const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
         category: "maintenance",
     },
     LocalCommandDescriptor {
+        tokens: &["bundle", "resign"],
+        summary: "Re-sign every item of a bundle source tree under a replacement publisher key given by path; reads no node; writes the source and, beside it, a staging directory and .publisher-locks/",
+        category: "meta",
+    },
+    LocalCommandDescriptor {
         tokens: &["key", "link-body"],
         summary: "Build the body of a key link from the two public keys",
         category: "maintenance",
@@ -683,6 +688,10 @@ pub async fn try_dispatch(
             ),
         ) => {
             crate::lifecycle_trust::run(verb, &argv[2..], console).map_err(map_local_err)?;
+            Ok(true)
+        }
+        ("bundle", Some("resign")) => {
+            crate::lifecycle_bundle_resign::run(&argv[2..], console).map_err(map_local_err)?;
             Ok(true)
         }
         ("key", Some(verb @ ("link-body" | "link-sign" | "link" | "unlink"))) => {
@@ -7802,7 +7811,15 @@ pub(crate) fn parse_or_render_help<P: Parser>(
 /// the caller, so they need the node's operator key. With another key selected
 /// (`RYEOS_CLIENT_KEY`) they refuse; `help`-style entries touch no node files.
 fn require_operator_key_for_node_files(argv: &[String]) -> Result<(), CliError> {
-    let acts_on_node_files = LOCAL_COMMANDS.iter().any(|descriptor| {
+    if acts_on_node_files(argv) {
+        crate::client_key::require_operator_key(&default_app_root())?;
+    }
+    Ok(())
+}
+
+/// Whether `argv` names a local command that acts on a node's files.
+fn acts_on_node_files(argv: &[String]) -> bool {
+    LOCAL_COMMANDS.iter().any(|descriptor| {
         descriptor.category != "meta"
             && argv.len() >= descriptor.tokens.len()
             && descriptor
@@ -7810,11 +7827,7 @@ fn require_operator_key_for_node_files(argv: &[String]) -> Result<(), CliError> 
                 .iter()
                 .zip(argv)
                 .all(|(want, got)| want == got)
-    });
-    if acts_on_node_files {
-        crate::client_key::require_operator_key(&default_app_root())?;
-    }
-    Ok(())
+    })
 }
 
 fn default_app_root() -> PathBuf {
@@ -7843,6 +7856,16 @@ fn policy_carry_choices(
 #[cfg(test)]
 mod tests {
     use std::path::Path;
+
+    #[test]
+    fn bundle_resign_is_not_subject_to_the_operator_key_for_node_files_check() {
+        let argv = |words: &[&str]| words.iter().map(|w| w.to_string()).collect::<Vec<_>>();
+        assert!(!super::acts_on_node_files(&argv(&[
+            "bundle", "resign", "--source", "/x"
+        ])));
+        // A node-file command is still subject to it.
+        assert!(super::acts_on_node_files(&argv(&["trust", "pin"])));
+    }
 
     fn development_signing_key() -> lillux::crypto::SigningKey {
         lillux::crypto::load_signing_key(
@@ -7975,6 +7998,12 @@ mod tests {
         assert_eq!(listed["principal"], record.principal);
         assert_eq!(listed["head_seq"], 3);
         assert_eq!(listed["head_digest"], verified.head_digest());
+        assert!(
+            listed["head_digest"]
+                .as_str()
+                .is_some_and(|head| head.starts_with("sha256:")),
+            "a printed head is tagged"
+        );
         let fp = |key: &lillux::crypto::SigningKey| {
             format!(
                 "fp:{}",

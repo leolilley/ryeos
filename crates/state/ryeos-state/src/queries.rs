@@ -1137,10 +1137,27 @@ pub fn execution_tree(
                 SELECT
                     e.parent_thread_id,
                     e.child_thread_id,
+                    -- The relation is the parent's signed decision: an edge
+                    -- derived from a `child_thread_spawned` event is `follow`
+                    -- or `spawned`, whatever the child's chain; a chain
+                    -- successor is `continued` only when the parent signed
+                    -- `thread_continued`. The verifier proves each label
+                    -- against the signed event and refuses an edge with none.
                     CASE
+                        WHEN MAX(CASE WHEN e.source_event_hash IS NOT NULL
+                                       AND e.spawn_reason = 'follow' THEN 1 ELSE 0 END) = 1
+                            THEN 'follow'
+                        WHEN MAX(CASE WHEN e.source_event_hash IS NOT NULL THEN 1 ELSE 0 END) = 1
+                            THEN 'spawned'
                         WHEN MAX(
                             CASE WHEN child.upstream_thread_id = e.parent_thread_id THEN 1 ELSE 0 END
-                        ) = 1 THEN 'continued'
+                        ) = 1
+                            AND EXISTS (
+                                SELECT 1 FROM events continued
+                                WHERE continued.thread_id = e.parent_thread_id
+                                  AND continued.event_type = 'thread_continued'
+                            )
+                            THEN 'continued'
                         WHEN MAX(CASE WHEN e.spawn_reason = 'follow' THEN 1 ELSE 0 END) = 1
                             THEN 'follow'
                         ELSE 'spawned'
@@ -4215,6 +4232,12 @@ mod tests {
             )?)
         })
         .unwrap();
+        // The parent's signed handoff is what makes `T-resume` a continuation.
+        db.with_sql(|connection| Ok(connection.execute(
+            "INSERT INTO events (event_hash, chain_root_id, chain_seq, thread_id, thread_seq, event_type, durability, ts, payload) \
+             VALUES (?, 'T-root', 9, 'T-root', 9, 'thread_continued', 'durable', '2026-01-01T00:00:09Z', X'00')",
+            ["f".repeat(64)],
+        )?)).unwrap();
         project_thread_edge(&db, "T-root", "T-root", "T-child", Some(1), Some("follow")).unwrap();
         project_thread_edge(
             &db,

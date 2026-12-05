@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-05T04:24:05Z:3279d489953662161b37471bbb7a1cb971f86006e216f58712d3dc8979bb07cf:+SdFahpf82n3Wm9F1YrS3GLntKkzN7fqaZYkw69Cort6KxJ55r9qH8+RncQz0EYz3W2v+TA3n9kW2dZs4K++Cw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T08:41:45Z:33d8ce47346c754eb81c4965879ec7dc812c581364cd649704451df9dbea0206:D/ReUPrgXsIZdYpZ7QinISumy2Yc9cAFzL4FEgluO2k0X81aaNXz+YZajtitEQd/TQvMOPi2T7sHlfM2ASPCCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -433,6 +433,62 @@ class ReleaseCuts(unittest.TestCase):
         result = self.repo.run("check", "0.6.0-rc.1")
         self.assert_passes(result)
         self.assertIn("stale entry (no such cut in this range): version crates/x.rs::GONE_SCHEMA 1->2", result.stdout)
+
+
+class NotesBody(unittest.TestCase):
+    HEADER = "# Pending release notes\n\nNotes for the next release.\n\nMore header text.\n\n"
+    SECTIONS = "## Cuts\n\n### clean-cut\nOperator steps:\n- reinstall\n\n## Known issues\n\nNone.\n"
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.repo = Repo(self.tmp)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def body(self, version: str = "0.6.0-rc.1"):
+        return self.repo.run("notes-body", version)
+
+    def test_the_versions_own_file_is_the_body(self):
+        self.repo.write("release-notes/v0.6.0-rc.1.md", "# v0.6.0-rc.1 notes\n\nintro\n\n## Cuts\n\nown\n")
+        self.repo.commit("notes")
+        result = self.body()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "# ryeos 0.6.0-rc.1\n\n## Cuts\n\nown\n")
+
+    def test_pending_is_used_with_its_header_dropped_and_a_title_added(self):
+        self.repo.write("release-notes/pending.md", self.HEADER + self.SECTIONS)
+        self.repo.commit("notes")
+        result = self.body()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "# ryeos 0.6.0-rc.1\n\n" + self.SECTIONS)
+        self.assertNotIn("Pending release notes", result.stdout)
+
+    def test_pending_without_a_section_is_refused(self):
+        self.repo.write("release-notes/pending.md", self.HEADER)
+        self.repo.commit("notes")
+        result = self.body()
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("no `## ` section", result.stderr)
+
+    def test_no_notes_file_is_refused(self):
+        result = self.body()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("no release body", result.stderr)
+
+    def test_the_versions_own_file_wins_over_pending(self):
+        self.repo.write("release-notes/pending.md", self.HEADER + "## Cuts\n\npending entry\n")
+        self.repo.write("release-notes/v0.6.0-rc.1.md", "# t\n\n## Cuts\n\nreleased entry\n")
+        self.repo.commit("notes")
+        result = self.body()
+        self.assertIn("released entry", result.stdout)
+        self.assertNotIn("pending entry", result.stdout)
+
+    def test_a_version_is_required(self):
+        result = subprocess.run([sys.executable, "-I", "-B", str(HELPER), "notes-body", "--to", "HEAD"],
+                                cwd=self.tmp, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 2)
 
 
 if __name__ == "__main__":

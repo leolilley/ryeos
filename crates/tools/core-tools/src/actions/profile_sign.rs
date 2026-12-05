@@ -97,6 +97,7 @@ mod tests {
             label: "test".into(),
             scope: SignerScope::publisher_default(),
             endorsements: None,
+            retired: None,
         }])
         .unwrap()
     }
