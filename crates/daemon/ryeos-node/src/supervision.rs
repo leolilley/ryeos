@@ -489,7 +489,7 @@ pub fn provision_host_service(
         &association_name,
         &launch,
         &lillux::HostServicePolicy {
-            resources: node_resources,
+            resources: node_resources.envelope(),
             restart_prevent_exit_statuses,
         },
     )?;
@@ -506,7 +506,7 @@ pub fn provision_host_service(
             &publisher_name,
             &expected_publisher_launch(&binding),
             &lillux::HostServicePolicy {
-                resources: node_resources,
+                resources: node_resources.envelope(),
                 restart_prevent_exit_statuses: Vec::new(),
             },
         ),
