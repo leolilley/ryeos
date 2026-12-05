@@ -316,6 +316,9 @@ jobs:
       - name: A release refuses cuts with no release-notes entry (planted repositories)
         run: python3 -I -B ./.ryeos/tools/ryeos/development/repository-validation/lib/test-release-cuts.py
 
+      - name: The official publisher claims check refuses unverifiable documents (planted trees)
+        run: python3 -I -B ./.ryeos/tools/ryeos/development/repository-validation/lib/test-official-claims-check.py
+
       - name: The signed-merge helper re-signs only dev-signed signature-only conflicts
         run: python3 -I -B ./.ryeos/tools/ryeos/development/repository-validation/lib/test-signed-merge.py
 

@@ -306,10 +306,34 @@ pub fn plant_python_function_tool(
     plant_python_tool_on(root, name, "function", code, signer)
 }
 
+/// A python script tool whose header also carries `schema_header`: header
+/// lines such as a `config_schema` or `input_schema` block, each starting
+/// `#   ` and ending in a newline.
+pub fn plant_python_tool_with_header(
+    root: &Path,
+    name: &str,
+    schema_header: &str,
+    code: &str,
+    signer: &SigningKey,
+) -> anyhow::Result<()> {
+    plant_python_tool_headed(root, name, "script", schema_header, code, signer)
+}
+
 fn plant_python_tool_on(
     root: &Path,
     name: &str,
     runtime: &str,
+    code: &str,
+    signer: &SigningKey,
+) -> anyhow::Result<()> {
+    plant_python_tool_headed(root, name, runtime, "", code, signer)
+}
+
+fn plant_python_tool_headed(
+    root: &Path,
+    name: &str,
+    runtime: &str,
+    header_extra: &str,
     code: &str,
     signer: &SigningKey,
 ) -> anyhow::Result<()> {
@@ -323,7 +347,7 @@ fn plant_python_tool_on(
 #   executor_id: "tool:ryeos/core/runtimes/python/{runtime}"
 #   execution_protocol: "protocol:ryeos/core/opaque"
 #   description: "stub probe tool {name}"
-
+{header_extra}
 import json, os, time
 {code}
 "#

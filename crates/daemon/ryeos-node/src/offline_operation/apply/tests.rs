@@ -2623,7 +2623,7 @@ mod principal_pins {
     fn principal_pin_refuses_a_head_mismatch() {
         let fx = fixture();
         let record = record_adding(&[2]);
-        let (_, report) = pin_expecting(&fx, &record, &"a".repeat(64));
+        let (_, report) = pin_expecting(&fx, &record, &format!("sha256:{}", "a".repeat(64)));
         assert!(report.applied.is_empty());
         let stopped = format!("{:?}", report.stopped);
         assert!(stopped.contains("principal_pin_head_mismatch"), "{stopped}");
@@ -2634,6 +2634,37 @@ mod principal_pins {
             !principal_pins_dir(fx.path()).exists(),
             "nothing is written"
         );
+    }
+
+    #[test]
+    fn principal_pin_takes_the_tagged_head_only() {
+        let fx = fixture();
+        let record = record_adding(&[2]);
+        let tagged = head_of(&record);
+        let bare = tagged.strip_prefix("sha256:").unwrap().to_owned();
+        let (_, report) = pin_expecting(&fx, &record, &bare);
+        assert!(report.applied.is_empty());
+        // A malformed argument is refused before the handler runs: the
+        // request is refused (typed InvalidArguments), not a stop of the
+        // queue, and the argument check names the tagged form.
+        assert_eq!(fx.only_refusal(), RefusalReason::InvalidArguments);
+        let message = crate::offline_operation::handlers::PrincipalPinArguments {
+            expected_head_digest: bare.clone(),
+        }
+        .validate()
+        .unwrap_err()
+        .to_string();
+        assert!(message.contains("principal_head_untagged"), "{message}");
+        assert!(message.contains("sha256:<hex>"), "{message}");
+        assert!(
+            !principal_pins_dir(fx.path()).exists(),
+            "nothing is written"
+        );
+        // The same head, tagged, pins (on a node that has not seen the
+        // refused request).
+        let fresh = fixture();
+        let (_, report) = pin_expecting(&fresh, &record, &tagged);
+        assert_eq!(report.applied.len(), 1, "{:?}", report.stopped);
     }
 
     #[test]
