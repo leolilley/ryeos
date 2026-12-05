@@ -1820,8 +1820,7 @@ fn is_valid_command_name(name: &str) -> bool {
 mod tests {
     use super::*;
     use base64::Engine as _;
-    use lillux::crypto::SigningKey;
-    use rand::rngs::OsRng;
+    use lillux::crypto::Ed25519SigningKey;
     use std::os::unix::fs::PermissionsExt;
 
     #[test]
@@ -1941,7 +1940,7 @@ mod tests {
         _tmp: tempfile::TempDir,
         source: PathBuf,
         ai_dir: PathBuf,
-        signing_key: SigningKey,
+        signing_key: Ed25519SigningKey,
         app_root: PathBuf,
     }
 
@@ -1951,14 +1950,14 @@ mod tests {
             let source = tmp.path().join(name);
             let ai_dir = source.join(".ryeos");
             fs::create_dir_all(&ai_dir).unwrap();
-            let signing_key = SigningKey::generate(&mut OsRng);
+            let signing_key = Ed25519SigningKey::generate();
 
             let app_root = tmp.path().join("app");
             fs::create_dir_all(&app_root).unwrap();
 
             ryeos_engine::test_support::pin_signer(
                 &app_root,
-                &signing_key.verifying_key(),
+                &signing_key.public_key(),
                 "test-publisher",
                 ryeos_engine::trust::SignerRole::Publisher,
                 ryeos_engine::trust::SignerScope::publisher_default(),
@@ -1993,7 +1992,7 @@ mod tests {
         }
 
         fn write_manifest_signed_by_other(&self, body: &str) {
-            let other_key = SigningKey::generate(&mut OsRng);
+            let other_key = Ed25519SigningKey::generate();
             let signed = lillux::signature::sign_content(body, &other_key, "#", None);
             fs::write(self.ai_dir.join("manifest.yaml"), &signed).unwrap();
         }
@@ -2003,8 +2002,8 @@ mod tests {
         }
 
         fn write_publisher_trust_doc(&self, owner: &str) {
-            let vk = self.signing_key.verifying_key();
-            let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.as_bytes());
+            let vk = self.signing_key.public_key();
+            let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.raw_bytes());
             let doc = ryeos_engine::trust::PublisherTrustDoc {
                 public_key: format!("ed25519:{key_b64}"),
                 fingerprint: ryeos_engine::trust::compute_fingerprint(&vk),
@@ -2353,7 +2352,7 @@ description: "fixed parser handler for preflight tests"
             "name: {name}\nversion: '1.0'\nprovides_kinds: []\nrequires_kinds: []\nuses_kinds: []\n"
         ));
         let fingerprint =
-            ryeos_engine::trust::compute_fingerprint(&layout.signing_key.verifying_key());
+            ryeos_engine::trust::compute_fingerprint(&layout.signing_key.public_key());
         ryeos_engine::test_support::set_signer_status(
             &layout.app_root,
             &fingerprint,

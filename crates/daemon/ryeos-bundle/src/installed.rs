@@ -95,14 +95,13 @@ fn verify_installed_manifest(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lillux::crypto::SigningKey;
-    use rand::rngs::OsRng;
+    use lillux::crypto::Ed25519SigningKey;
     use std::fs;
 
     struct Layout {
         _tmp: tempfile::TempDir,
         root: PathBuf,
-        key: SigningKey,
+        key: Ed25519SigningKey,
         trust: TrustStore,
     }
 
@@ -112,10 +111,10 @@ mod tests {
             let root = tmp.path().to_path_buf();
             let user = root.join("user");
             fs::create_dir_all(&user).unwrap();
-            let key = SigningKey::generate(&mut OsRng);
+            let key = Ed25519SigningKey::generate();
             ryeos_engine::test_support::pin_signer(
                 &user,
-                &key.verifying_key(),
+                &key.public_key(),
                 "test",
                 ryeos_engine::trust::SignerRole::Operator,
                 ryeos_engine::trust::SignerScope::everywhere(),
@@ -145,7 +144,7 @@ mod tests {
         }
     }
 
-    fn development_key() -> SigningKey {
+    fn development_key() -> Ed25519SigningKey {
         lillux::crypto::load_signing_key(
             &Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../../../.dev-keys/PUBLISHER_DEV.pem")
@@ -158,7 +157,7 @@ mod tests {
     impl Layout {
         /// A bundle whose manifest is signed by `key`, which need not be the
         /// layout's own.
-        fn write_bundle_signed_by(&self, name: &str, key: &SigningKey) -> RegisteredBundle {
+        fn write_bundle_signed_by(&self, name: &str, key: &Ed25519SigningKey) -> RegisteredBundle {
             let bundle = self.root.join("bundles").join(name);
             fs::create_dir_all(bundle.join(".ryeos")).unwrap();
             let manifest = format!(
@@ -179,7 +178,7 @@ mod tests {
             let user = self.root.join("user");
             ryeos_engine::test_support::pin_signer(
                 &user,
-                &development_key().verifying_key(),
+                &development_key().public_key(),
                 "development",
                 ryeos_engine::trust::SignerRole::Publisher,
                 ryeos_engine::trust::SignerScope::everywhere(),
@@ -188,8 +187,8 @@ mod tests {
         }
     }
 
-    fn official(key: &SigningKey) -> ryeos_engine::trust::TreatedAsOfficial {
-        ryeos_engine::trust::treat_as_official(&lillux::crypto::fingerprint(&key.verifying_key()))
+    fn official(key: &Ed25519SigningKey) -> ryeos_engine::trust::TreatedAsOfficial {
+        ryeos_engine::trust::treat_as_official(&key.fingerprint().to_hex())
     }
 
     #[test]
@@ -226,7 +225,7 @@ mod tests {
         let _official = official(&layout.key);
         let core = layout.write_bundle_signed_by("core", &layout.key);
         let web = layout.write_bundle_signed_by("web", &development_key());
-        let dev_fp = lillux::crypto::fingerprint(&development_key().verifying_key());
+        let dev_fp = development_key().fingerprint().to_hex();
         // Recorded as retirement records it: every digest that identifies
         // the held manifest.
         let held = ryeos_engine::trust::held_content_digests(
@@ -237,9 +236,9 @@ mod tests {
                 after_shebang: false,
             },
         );
-        let record = |key: &SigningKey, label: &str, role, status| {
+        let record = |key: &Ed25519SigningKey, label: &str, role, status| {
             let mut record = SignerRecord::new(
-                &key.verifying_key(),
+                &key.public_key(),
                 label,
                 role,
                 SignerScope::everywhere(),
@@ -248,9 +247,9 @@ mod tests {
             record.event = "e".repeat(64);
             record
         };
-        let node = SigningKey::generate(&mut OsRng);
+        let node = Ed25519SigningKey::generate();
         let trust = TrustStore::from_registry(
-            node.verifying_key(),
+            node.public_key(),
             vec![
                 record(
                     &layout.key,
