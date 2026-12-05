@@ -244,8 +244,8 @@ async fn both_admission_arms_list_the_seats_project_alike() {
 }
 
 /// (e) A walk that reaches its ref bound says so: the answer is `partial` with
-/// `items_walk_bound` and the bound it hit, and its rows are exactly the first
-/// refs in walk order, never a silent subset. The bound is a test-only
+/// `items_walk_bound` and the bound it hit, and it lists only as many rows as
+/// refs it scanned, never more. The bound is a test-only
 /// argument of `handle_bounded`; the service always passes its constant and no
 /// request field names one.
 #[tokio::test]
