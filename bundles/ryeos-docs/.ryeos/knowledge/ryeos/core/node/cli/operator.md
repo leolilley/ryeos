@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T06:29:53Z:61f33ab6e229a50e7b4dfb1f7821316b96f2b120bad74b223df10176cbae3a0b:Hh2ZWs0zQ3l4x7xrbcahefExRdnrMLwDIfMrMvQSrpavUI6sxRfu9cpVeAYBWVgX1Tcq0FYPRaHgnqqqpjYNCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T06:36:12Z:cfea306bab40438845bcb3822b284ed566e21636ac9c4f7886fd3b6baf6674a1:OyHNndtX3+mp8XgLaIixtA3MhS0W6OkEF2j1CW3uKtlujH764emYXy0YYZZPYkzVOKgstr4qgDFE6nAYayujAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, operator, endorsement]
@@ -37,7 +37,7 @@ that holds unlocked person keys (see
 | Verb | Effect |
 |---|---|
 | `ryeos agent` | Run the agent in this terminal: a per-user process that holds unlocked person keys in memory only and signs by domain. It listens on `$XDG_RUNTIME_DIR/ryeos/agent.sock` (directory 0700, socket 0600), admits only your own user by the kernel's peer credentials, and has no network listener. It disables core dumps and same-user debugger attach and locks seeds out of swap where the host allows it |
-| `ryeos unlock [--key <file>] [--app-root <dir>]` | Ask for the key's password at the terminal (no echo) and hand it to the running agent. The key is the one `RYEOS_CLIENT_KEY` selects, the operator key under the app root, or the file `--key` names |
+| `ryeos unlock [--key <file>] [--app-root <dir>]` | Ask for the key's password at the terminal (no echo) and hand it to the agent, starting one in the background first if none is running. The key is the one `RYEOS_CLIENT_KEY` selects, the operator key under the app root, or the file `--key` names |
 | `ryeos lock` | Tell the agent to forget every key; each seed is zeroed. The agent keeps running |
 | `ryeos agent status [--json]` | Locked or unlocked, the keys held, the lifetimes and time remaining, the hardening each process achieved (core dumps, debugger attach, seeds locked out of swap), and the recent signatures: time, pid, executable, domain and a payload digest, never the payload |
 | `ryeos agent stop` | Lock the agent and end it |

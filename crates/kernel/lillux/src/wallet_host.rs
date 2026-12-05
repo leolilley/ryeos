@@ -515,6 +515,32 @@ pub fn connect_agent_at(path: &Path) -> Result<Option<AgentConnection>> {
     }
 }
 
+/// Start `executable` with `args` as a detached background process: no
+/// standard streams, its own process group so the terminal's hangup does not
+/// reach it. The caller waits for the endpoint it expects to appear.
+pub fn spawn_detached(executable: &Path, args: &[&str]) -> Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt as _;
+        use std::process::Stdio;
+
+        std::process::Command::new(executable)
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .process_group(0)
+            .spawn()
+            .with_context(|| format!("start {}", executable.display()))?;
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (executable, args);
+        bail!("wallet_agent_unavailable: detached start is unavailable on this OS")
+    }
+}
+
 /// [`connect_agent_at`] for the default endpoint. A session with no runtime
 /// directory has no agent.
 pub fn connect_agent() -> Result<Option<AgentConnection>> {

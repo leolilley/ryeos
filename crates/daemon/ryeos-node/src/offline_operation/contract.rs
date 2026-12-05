@@ -222,6 +222,12 @@ pub fn is_token(value: &str) -> bool {
 #[serde(deny_unknown_fields)]
 pub struct SignedRequest {
     pub body: RequestBody,
+    /// The signing domain the signature is framed under. It must be the one
+    /// the request's operation calls for (see [`RequestBody::signing_domain`]);
+    /// a request written before requests named a domain carries none and is
+    /// refused `offline_request_domain_mismatch`.
+    #[serde(default)]
+    pub domain: String,
     pub signature: String,
 }
 
@@ -268,8 +274,10 @@ impl SignedRequest {
         body: RequestBody,
         sign: impl FnOnce(&str, &[u8]) -> Result<Signature>,
     ) -> Result<Self> {
-        let signature = sign(body.signing_domain(), &canonical_bytes(&body)?)?;
+        let domain = body.signing_domain();
+        let signature = sign(domain, &canonical_bytes(&body)?)?;
         Ok(Self {
+            domain: domain.to_owned(),
             body,
             signature: encode_signature(&signature),
         })
@@ -301,10 +309,22 @@ impl SignedRequest {
         Ok(request)
     }
 
+    /// Whether the request names the signing domain its operation calls for.
+    pub fn domain_matches_operation(&self) -> bool {
+        self.domain == self.body.signing_domain()
+    }
+
     pub fn verify_signature(&self, key: &VerifyingKey) -> Result<()> {
+        ensure!(
+            self.domain_matches_operation(),
+            "offline_request_domain_mismatch: the request is signed under `{}` but its operation `{}` calls for `{}`",
+            self.domain,
+            self.body.operation,
+            self.body.signing_domain()
+        );
         lillux::crypto::verify_ed25519(
             key,
-            &domain_framed(self.body.signing_domain(), &canonical_bytes(&self.body)?),
+            &domain_framed(&self.domain, &canonical_bytes(&self.body)?),
             &decode_signature(&self.signature)?,
         )
         .context("request signature does not verify")
@@ -426,6 +446,9 @@ pub enum RefusalReason {
     /// The grant of a signer whose class may not sign offline operations.
     SignerClassNotPermitted,
     BadSignature,
+    /// The request is signed under another domain than its operation's
+    /// authority-bearing mark calls for.
+    DomainMismatch,
     /// The grant on disk is not the one the request was signed under.
     GrantChanged,
     /// The grant names another origin site than the request.
@@ -481,6 +504,7 @@ impl RefusalReason {
             Self::UnknownSigner => "unknown_signer",
             Self::SignerClassNotPermitted => "signer_class_not_permitted",
             Self::BadSignature => "bad_signature",
+            Self::DomainMismatch => "offline_request_domain_mismatch",
             Self::GrantChanged => "grant_changed",
             Self::OriginMismatch => "origin_mismatch",
             Self::UnknownOperation => "unknown_operation",
@@ -680,9 +704,52 @@ mod tests {
         let bare = key.sign(&canonical_bytes(&request.body).unwrap());
         let forged = SignedRequest {
             body: request.body.clone(),
+            domain: request.domain.clone(),
             signature: encode_signature(&bare),
         };
         assert!(forged.verify_signature(&key.verifying_key()).is_err());
+    }
+
+    #[test]
+    fn a_request_under_the_other_domain_is_refused_both_ways() {
+        let key = lillux::crypto::generate_signing_key();
+        let mut tested = (false, false);
+        for spec in super::super::table::operations() {
+            let mut request_body = body();
+            request_body.operation = spec.id.to_owned();
+            let request = SignedRequest::sign(request_body, &key).unwrap();
+            request.verify_signature(&key.verifying_key()).unwrap();
+            // Re-sign the same body under the other domain: the signature is
+            // genuine for that domain, and the request is still refused.
+            let other = if spec.authority_bearing {
+                REQUEST_DOMAIN
+            } else {
+                AUTHORITY_REQUEST_DOMAIN
+            };
+            let signature = key.sign(&domain_framed(
+                other,
+                &canonical_bytes(&request.body).unwrap(),
+            ));
+            let swapped = SignedRequest {
+                body: request.body.clone(),
+                domain: other.to_owned(),
+                signature: encode_signature(&signature),
+            };
+            assert!(!swapped.domain_matches_operation(), "{}", spec.id);
+            let error = swapped.verify_signature(&key.verifying_key()).unwrap_err();
+            assert!(
+                format!("{error:#}").contains("offline_request_domain_mismatch"),
+                "{}: {error:#}",
+                spec.id
+            );
+            if spec.authority_bearing {
+                tested.0 = true;
+            } else {
+                tested.1 = true;
+            }
+        }
+        assert!(tested.0, "no authority-bearing operation was tested");
+        assert!(tested.1, "no plain operation was tested");
     }
 
     #[test]

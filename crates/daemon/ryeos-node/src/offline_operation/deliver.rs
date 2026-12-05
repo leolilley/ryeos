@@ -642,6 +642,21 @@ mod tests {
     }
 
     #[test]
+    fn a_request_under_the_other_domain_is_refused_typed_and_nothing_is_queued() {
+        let fx = fixture();
+        let mut request = fx.signed(fx.body());
+        request.domain = if request.domain == super::super::contract::REQUEST_DOMAIN {
+            super::super::contract::AUTHORITY_REQUEST_DOMAIN.to_owned()
+        } else {
+            super::super::contract::REQUEST_DOMAIN.to_owned()
+        };
+        let reason = refused(fx.submit(&request));
+        assert_eq!(reason, RefusalReason::DomainMismatch);
+        assert_eq!(reason.code(), "offline_request_domain_mismatch");
+        assert!(fx.inbox().is_empty());
+    }
+
+    #[test]
     fn a_request_for_another_node_is_refused() {
         let fx = fixture();
         let mut body = fx.body();

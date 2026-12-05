@@ -133,7 +133,8 @@ fn the_transport_and_the_web_client_read_no_key_file_outside_the_wallet() {
     // wallet resolver.
     let web = std::fs::read_to_string(repo_root().join("crates/clients/web/src/bin/web.rs"))
         .expect("read web.rs");
-    assert!(web.contains("signing::Signer::load("));
+    assert!(web.contains("signing::Signer::load_agent_only("));
+    assert!(!web.contains("Signer::load("));
 }
 
 #[test]
@@ -240,4 +241,48 @@ fn every_authority_bearing_offline_operation_signs_under_a_step_up_domain() {
     assert!(requires_step_up(
         request_for("not.an.operation").signing_domain()
     ));
+}
+
+#[test]
+fn signing_without_a_domain_has_a_closed_caller_list() {
+    // Attestation testimony and admission claims carry no signing domain, so
+    // they are the stated exception: signed in the command's own process after
+    // a password prompt, never by the agent.
+    let needle = ["sign_undomained", "_in_process"].concat();
+    let mut found = files_containing("crates", &needle);
+    found.sort();
+    assert_eq!(
+        found,
+        [
+            "crates/bin/cli/src/client_handlers.rs",
+            "crates/clients/transport/src/signing.rs",
+            "crates/clients/transport/src/wallet/resolver.rs",
+        ]
+    );
+}
+
+#[test]
+fn a_prompted_password_lives_in_process_memory_only() {
+    let root = repo_root();
+    let prompt = production_text(&root.join("crates/clients/transport/src/wallet/prompt.rs"));
+    for forbidden in [
+        "std::fs",
+        "File::",
+        "env::set_var",
+        "env::var",
+        "write_all",
+        "atomic_write",
+    ] {
+        assert!(
+            !prompt.contains(forbidden),
+            "the prompt module must not use `{forbidden}`: a password is never put on disk or in the environment"
+        );
+    }
+    // The only caching is the process unlock, a once-per-process value held in
+    // zeroing memory, and only the in-process path installs it.
+    let resolver = production_text(&root.join("crates/clients/transport/src/wallet/resolver.rs"));
+    assert_eq!(resolver.matches("remember_for_process(").count(), 1);
+    // A long-running mode refuses to prompt at all, so it can never cache.
+    assert!(resolver.contains("RefusingPrompt"));
+    assert!(resolver.contains("resolve_agent_only"));
 }

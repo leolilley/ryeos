@@ -21,7 +21,7 @@
 //! a digest of the payload for each signature; it never holds a payload.
 
 use std::collections::VecDeque;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
@@ -33,7 +33,7 @@ use lillux::crypto::key_file::{self, KeyFileAlgorithm, Unlock};
 use lillux::wallet_host::{
     Accepted, AgentConnection, AgentListener, LockedSeed, PeerIdentity, ProcessHardening,
 };
-use ryeos_client_transport::wallet::domains::{frame, requires_step_up};
+use ryeos_client_transport::wallet::domains::{ITEM_DOMAIN, frame, requires_step_up};
 use ryeos_client_transport::wallet::prompt::{PasswordPrompt, TerminalPrompt, refusal_of};
 use ryeos_client_transport::wallet::protocol::{Request, ok_frame, refusal_frame};
 use ryeos_client_transport::wallet::{
@@ -239,6 +239,20 @@ impl AgentState {
                 ),
                 Outcome::Continue,
             ),
+            Request::SignItems {
+                digests,
+                fingerprint,
+                step_up_password,
+            } => (
+                self.sign_items(
+                    &digests,
+                    &fingerprint,
+                    step_up_password.as_deref().map(Vec::as_slice),
+                    peer,
+                    now,
+                ),
+                Outcome::Continue,
+            ),
             Request::Unlock { key_path, password } => (
                 self.unlock(&key_path, password.as_slice(), now),
                 Outcome::Continue,
@@ -312,6 +326,65 @@ impl AgentState {
             digest: lillux::sha256_hex(payload),
         });
         Ok(json!({ "signature": B64.encode(signature.to_bytes()) }))
+    }
+
+    /// Sign a batch of item content hashes under the item domain. Every
+    /// digest is checked before anything is signed; the password is checked
+    /// once for the whole batch; each digest is journalled.
+    fn sign_items(
+        &mut self,
+        digests: &[String],
+        fingerprint: &str,
+        step_up_password: Option<&[u8]>,
+        peer: &PeerIdentity,
+        now: Instant,
+    ) -> Result<Value, WalletRefusal> {
+        let framed = digests
+            .iter()
+            .map(|digest| frame(ITEM_DOMAIN, digest.as_bytes()))
+            .collect::<Result<Vec<_>, _>>()?;
+        let Some(index) = self
+            .held
+            .iter()
+            .position(|held| held.fingerprint == fingerprint)
+        else {
+            return Err(WalletRefusal::new(
+                WALLET_LOCKED,
+                "the wallet does not hold this key; run `ryeos unlock`",
+            ));
+        };
+        if requires_step_up(ITEM_DOMAIN) {
+            let Some(password) = step_up_password else {
+                return Err(WalletRefusal::new(
+                    WALLET_STEP_UP_REQUIRED,
+                    "signing items needs the password again",
+                ));
+            };
+            let key_path = self.held[index].key_path.clone();
+            if let Err(error) =
+                key_file::open_path(&key_path, &Unlock::none().with_password(password))
+            {
+                return Err(self.password_failed(&error));
+            }
+            self.failures = 0;
+        }
+        let key = lillux::crypto::signing_key_from_seed(self.held[index].seed.seed());
+        let mut signatures = Vec::with_capacity(framed.len());
+        for (digest, bytes) in digests.iter().zip(&framed) {
+            signatures.push(B64.encode(key.sign(bytes).to_bytes()));
+            if self.journal.len() == JOURNAL_KEPT {
+                self.journal.pop_front();
+            }
+            self.journal.push_back(JournalEntry {
+                at: lillux::time::iso8601_now(),
+                pid: peer.pid,
+                executable: peer.executable.clone(),
+                domain: ITEM_DOMAIN.to_owned(),
+                digest: digest.clone(),
+            });
+        }
+        self.last_used = now;
+        Ok(json!({ "signatures": signatures }))
     }
 
     fn unlock(
@@ -488,12 +561,19 @@ fn no_agent() -> anyhow::Error {
     ))
 }
 
-fn call_running_agent(request: &Request) -> Result<Value> {
-    let socket = socket_path()?;
-    if !client::agent_listens(&socket).map_err(anyhow::Error::from)? {
-        return Err(no_agent());
+/// Start an agent in the background and wait for its endpoint. Used by
+/// `ryeos unlock` when none is running.
+fn start_agent(socket: &Path) -> Result<()> {
+    let executable = std::env::current_exe().context("find this executable to start the agent")?;
+    lillux::wallet_host::spawn_detached(&executable, &["agent"])?;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline {
+        if client::agent_listens(socket).map_err(anyhow::Error::from)? {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(100));
     }
-    client::call(&socket, request).map_err(anyhow::Error::from)
+    Err(no_agent())
 }
 
 #[derive(Parser, Debug)]
@@ -546,7 +626,7 @@ pub fn run_agent(argv: &[String], console: &crate::tty::Console) -> Result<()> {
 #[command(
     name = "ryeos unlock",
     about = "Unlock a person key in the running agent",
-    long_about = "Asks for the key's password at the terminal (no echo) and hands it to the running agent, which opens the key file and holds the key in memory until it locks. The key is the one RYEOS_CLIENT_KEY selects, or the operator key under the app root, unless --key names a key file. Start the agent first with `ryeos agent`.",
+    long_about = "Asks for the key's password at the terminal (no echo) and hands it to the running agent, which opens the key file and holds the key in memory until it locks. The key is the one RYEOS_CLIENT_KEY selects, or the operator key under the app root, unless --key names a key file. If no agent is running, it starts one in the background first.",
     no_binary_name = true
 )]
 struct UnlockArgs {
@@ -574,7 +654,7 @@ pub fn run_unlock(argv: &[String], console: &crate::tty::Console) -> Result<()> 
     let public = crate::person_key::public_of(&path)?;
     let socket = socket_path()?;
     if !client::agent_listens(&socket).map_err(anyhow::Error::from)? {
-        return Err(no_agent());
+        start_agent(&socket)?;
     }
     let password = TerminalPrompt
         .password(&format!(
@@ -623,7 +703,7 @@ mod tests {
     use lillux::wallet_host::Zeroizing;
     use ryeos_client_transport::wallet::WALLET_PASSWORD_WRONG;
     use ryeos_client_transport::wallet::domains::{
-        HTTP_REQUEST_DOMAIN, KEY_LINK_DOMAIN, NOT_STEP_UP, SIGNING_DOMAINS,
+        Framing, HTTP_REQUEST_DOMAIN, KEY_LINK_DOMAIN, NOT_STEP_UP, SIGNING_DOMAINS,
     };
 
     use super::*;
@@ -768,7 +848,26 @@ mod tests {
         let fx = fixture(b"pw");
         let now = Instant::now();
         let mut state = unlocked(&fx, now);
-        for (domain, _) in SIGNING_DOMAINS {
+        for (domain, framing) in SIGNING_DOMAINS {
+            if *framing == Framing::ContentDigest {
+                // Item hashes: the payload must be a content hash.
+                let digest = lillux::sha256_hex(b"item");
+                let refused = state
+                    .handle(
+                        Request::Sign {
+                            domain: (*domain).to_owned(),
+                            payload: digest.into_bytes(),
+                            fingerprint: fx.fingerprint.clone(),
+                            step_up_password: None,
+                        },
+                        &peer(),
+                        now,
+                    )
+                    .0
+                    .unwrap_err();
+                assert_eq!(refused.code(), WALLET_STEP_UP_REQUIRED, "{domain}");
+                continue;
+            }
             let without_password = sign(&mut state, &fx, domain, None, now);
             if NOT_STEP_UP.contains(domain) {
                 without_password.unwrap();
@@ -780,6 +879,45 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn an_item_batch_takes_one_step_up_and_journals_every_digest() {
+        let fx = fixture(b"pw");
+        let now = Instant::now();
+        let mut state = unlocked(&fx, now);
+        let digests: Vec<String> = (0..3).map(|n| lillux::sha256_hex(&[n])).collect();
+        let request = |digests: Vec<String>, password: Option<&[u8]>| Request::SignItems {
+            digests,
+            fingerprint: fx.fingerprint.clone(),
+            step_up_password: password.map(|pw| Zeroizing::new(pw.to_vec())),
+        };
+        let (without, _) = state.handle(request(digests.clone(), None), &peer(), now);
+        assert_eq!(without.unwrap_err().code(), WALLET_STEP_UP_REQUIRED);
+        let (signed, _) = state.handle(request(digests.clone(), Some(b"pw")), &peer(), now);
+        let signed = signed.unwrap();
+        let signatures = signed["signatures"].as_array().unwrap();
+        assert_eq!(signatures.len(), 3);
+        for (digest, signature) in digests.iter().zip(signatures) {
+            let bytes = B64.decode(signature.as_str().unwrap()).unwrap();
+            let signature = lillux::crypto::Signature::from_slice(&bytes).unwrap();
+            // The signed bytes are the content-hash text itself.
+            lillux::crypto::verify_ed25519(&fx.key.verifying_key(), digest.as_bytes(), &signature)
+                .unwrap();
+        }
+        let (status, _) = state.handle(Request::Status, &peer(), now);
+        let journalled: Vec<String> = status.unwrap()["recent_signatures"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| entry["payload_digest"].as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(journalled, digests);
+        // One malformed digest refuses the whole batch before anything signs.
+        let mut mixed = digests.clone();
+        mixed.push("NOT-A-DIGEST".to_owned());
+        let (refused, _) = state.handle(request(mixed, Some(b"pw")), &peer(), now);
+        assert_eq!(refused.unwrap_err().code(), "agent_item_payload_malformed");
     }
 
     #[test]

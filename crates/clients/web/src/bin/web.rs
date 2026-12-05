@@ -247,14 +247,15 @@ fn discover_app_root() -> Result<PathBuf> {
 // ── Request signing ────────────────────────────────────────────────────
 
 /// The operator's signer: the same wallet resolver every client uses, so the
-/// request is signed through the agent when it holds the key, and otherwise
-/// after a password prompt.
+/// request is signed through the agent, which must hold the key.
 fn resolve_signer(app_root: &std::path::Path) -> Result<ryeos_client_transport::signing::Signer> {
     let operator_key = operator_signing_key_path(app_root);
     if !operator_key.exists() {
         bail!("no signing key found at {}", operator_key.display());
     }
-    Ok(ryeos_client_transport::signing::Signer::load(
+    // The launcher is a long-running mode: it signs only through an agent that
+    // already holds the key, and never asks for or keeps a password.
+    Ok(ryeos_client_transport::signing::Signer::load_agent_only(
         &operator_key,
     )?)
 }

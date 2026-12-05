@@ -119,6 +119,23 @@ impl Signer {
         })
     }
 
+    /// [`Self::load`] for a long-running mode (a server, the local web
+    /// client): the key must be held by a running agent. It never prompts and
+    /// never keeps a password; with no agent holding the key it is refused
+    /// `wallet_agent_required`.
+    pub fn load_agent_only(path: &Path) -> Result<Self, TransportError> {
+        if !path.exists() {
+            return Err(TransportError::SigningKeyMissing {
+                path: path.to_path_buf(),
+            });
+        }
+        let person = PersonSigner::resolve_agent_only(path).map_err(wallet_error)?;
+        Ok(Self {
+            fingerprint: person.fingerprint().to_owned(),
+            person,
+        })
+    }
+
     /// The key's public half.
     pub fn verifying_key(&self) -> VerifyingKey {
         self.person.verifying_key()

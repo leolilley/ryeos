@@ -433,6 +433,18 @@ impl Envelope<'_> {
         request: &SignedRequest,
     ) -> Result<Option<VerifiedAuthorizedKeyGrant>, Refusal> {
         let body = &request.body;
+        if !request.domain_matches_operation() {
+            return refuse(
+                RefusalReason::DomainMismatch,
+                format!(
+                    "the request is signed under `{}` but its operation `{}` calls for `{}`; \
+                     re-issue it",
+                    request.domain,
+                    body.operation,
+                    body.signing_domain()
+                ),
+            );
+        }
         let local = local_operator(self.app_root).map_err(|error| {
             Refusal::retryable(
                 RefusalReason::UnknownSigner,

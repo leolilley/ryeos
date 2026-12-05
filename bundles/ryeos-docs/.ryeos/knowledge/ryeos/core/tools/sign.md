@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T06:29:53Z:55949e5dc90cb62154d785e2c50084b0ac5d69e87281765316271696b596cc98:Xqw9F2rN795pLf9R1Lg2vyNoL7RbURest0B1ATvv/PSjqu8Zo5EIhf/VIqxlMm7lo84pseDAwJobTl2Ohw8YAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T06:36:19Z:f23c75d71c3161ab5e0fc768c601edca4f716d3c6e82f76067563a2f9c610269:EA0/lOek3W2bHaDRV2z+yoFRK1bzhox+GDh8dETBm1IUt+FZ8LxN7ABsD+KA+uivU6AZDa7SRQgcmypdIIdLAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/tools
 tags: [tool, sign, signatures, authoring]
@@ -21,9 +21,11 @@ and passes it to the signing code, which reads no key file of its own. It
 verifies items against the node's registered kind, parser and trust generation.
 Ordinary signing does not require a stop/start cycle.
 
-Item signing happens in this process, not in the wallet agent: an item signature
-carries no signing domain, and the agent signs only by domain. The key is read
-for the command and let go when it ends.
+Item signing happens in this process: the command asks for the password and
+signs in its own process, and lets the key go when it ends. The agent has an
+item domain (it signs exactly the content-hash text an item envelope signs, one
+step-up for a whole batch), but the CLI's item-signing commands do not use it
+yet.
 
 This is defence in depth. The key file is encrypted at rest, so a copy of it is
 not a key; but while the command runs, the key is in its process, and on a host

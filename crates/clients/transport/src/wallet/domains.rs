@@ -11,7 +11,7 @@
 //! small on purpose: a domain added to [`SIGNING_DOMAINS`] and left off it is
 //! step-up.
 
-use super::{WALLET_DOMAIN_UNKNOWN, WALLET_PAYLOAD_INVALID, WalletRefusal};
+use super::{AGENT_ITEM_PAYLOAD_MALFORMED, WALLET_DOMAIN_UNKNOWN, WalletRefusal};
 
 /// How a domain turns a payload into the bytes that are signed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,11 +20,15 @@ pub enum Framing {
     Prefixed,
     /// The lowercase hex SHA-256 of `"<domain>\n" ++ payload`, as text.
     DigestOfPrefixed,
-    /// The payload must be a lowercase hex SHA-256 digest and is signed as
-    /// that text. The signed bytes carry no domain; the shape is the guard.
+    /// The payload must be exactly 64 lowercase hex characters and is signed
+    /// as that text, byte for byte: this is what an item's signature envelope
+    /// signs today (the content hash), with no prefix. Anything else is
+    /// refused `agent_item_payload_malformed`, never signed.
     ContentDigest,
 }
 
+/// An item's content hash, signed exactly as the item envelope signs it.
+pub const ITEM_DOMAIN: &str = "ryeos-item-content-v1";
 /// Authenticated HTTP requests.
 pub const HTTP_REQUEST_DOMAIN: &str = "ryeos-request-v1";
 /// Offline-operation requests that change no authority.
@@ -52,6 +56,20 @@ pub const SIGNING_DOMAINS: &[(&str, Framing)] = &[
     (ENDORSEMENT_DOMAIN, Framing::DigestOfPrefixed),
     (PUBLICATION_OPERATOR_DOMAIN, Framing::Prefixed),
     (ADMISSION_CLAIM_DOMAIN, Framing::DigestOfPrefixed),
+    (ITEM_DOMAIN, Framing::ContentDigest),
+];
+
+/// The domains whose framed message is itself a lowercase hex digest (the
+/// digest of the prefixed body), as their formats were before the wallet. A
+/// message of that shape is also what [`ITEM_DOMAIN`] signs, so these are the
+/// known exceptions to "no framed message is ever 64 lowercase hex"; a new
+/// domain with that shape fails the test that pins the list.
+pub const DIGEST_FRAMED_DOMAINS: &[&str] = &[
+    HTTP_REQUEST_DOMAIN,
+    KEY_LINK_DOMAIN,
+    REMOTE_DELEGATION_DOMAIN,
+    ENDORSEMENT_DOMAIN,
+    ADMISSION_CLAIM_DOMAIN,
 ];
 
 /// The domains that do not need the password again while the wallet is
@@ -87,6 +105,11 @@ fn is_hex_digest(payload: &[u8]) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(byte))
 }
 
+/// Whether `payload` is exactly 64 lowercase hex characters.
+pub fn is_content_hash(payload: &[u8]) -> bool {
+    is_hex_digest(payload)
+}
+
 /// The bytes signed for `payload` under `domain`.
 pub fn frame(domain: &str, payload: &[u8]) -> Result<Vec<u8>, WalletRefusal> {
     let Some(framing) = framing_of(domain) else {
@@ -105,8 +128,10 @@ pub fn frame(domain: &str, payload: &[u8]) -> Result<Vec<u8>, WalletRefusal> {
                 Ok(payload.to_vec())
             } else {
                 Err(WalletRefusal::new(
-                    WALLET_PAYLOAD_INVALID,
-                    format!("`{domain}` signs a 64-digit lowercase hex digest only"),
+                    AGENT_ITEM_PAYLOAD_MALFORMED,
+                    format!(
+                        "`{domain}` signs exactly 64 lowercase hex characters and nothing else"
+                    ),
                 ))
             }
         }
@@ -186,6 +211,54 @@ mod tests {
         let count = ids.len();
         ids.dedup();
         assert_eq!(ids.len(), count);
+    }
+
+    #[test]
+    fn the_item_domain_signs_exactly_the_content_hash_text_and_refuses_anything_else() {
+        let digest = lillux::sha256_hex(b"item body");
+        assert_eq!(
+            frame(ITEM_DOMAIN, digest.as_bytes()).unwrap(),
+            digest.as_bytes()
+        );
+        assert!(requires_step_up(ITEM_DOMAIN));
+        for bad in [
+            digest.to_uppercase(),
+            format!("{digest}0"),
+            digest[1..].to_owned(),
+            format!("ryeos-item-content-v1\n{digest}"),
+            String::new(),
+        ] {
+            assert_eq!(
+                frame(ITEM_DOMAIN, bad.as_bytes()).unwrap_err().code(),
+                AGENT_ITEM_PAYLOAD_MALFORMED,
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn no_framed_message_can_be_a_content_hash_except_the_pinned_digest_formats() {
+        let payloads: [&[u8]; 3] = [b"", b"payload", &[b'a'; 64]];
+        let mut digest_framed = Vec::new();
+        for (domain, framing) in SIGNING_DOMAINS {
+            if *framing == Framing::ContentDigest {
+                continue;
+            }
+            for payload in payloads {
+                let framed = frame(domain, payload).unwrap();
+                if is_hex_digest(&framed) {
+                    assert_eq!(*framing, Framing::DigestOfPrefixed, "{domain}");
+                    digest_framed.push(*domain);
+                } else {
+                    assert!(framed.starts_with(b"ryeos"), "{domain}");
+                }
+            }
+        }
+        digest_framed.sort_unstable();
+        digest_framed.dedup();
+        let mut known = DIGEST_FRAMED_DOMAINS.to_vec();
+        known.sort_unstable();
+        assert_eq!(digest_framed, known);
     }
 
     #[test]

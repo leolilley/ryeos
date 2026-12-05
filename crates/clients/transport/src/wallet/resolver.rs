@@ -38,6 +38,21 @@ pub struct PersonSigner {
     prompt: Box<dyn PasswordPrompt>,
 }
 
+/// A prompt that never asks: long-running modes use the agent or refuse.
+struct RefusingPrompt;
+
+impl PasswordPrompt for RefusingPrompt {
+    fn password(
+        &self,
+        _purpose: &str,
+    ) -> Result<lillux::wallet_host::Zeroizing<Vec<u8>>, WalletRefusal> {
+        Err(WalletRefusal::new(
+            super::WALLET_AGENT_REQUIRED,
+            "this mode never asks for a password; unlock the key in the agent",
+        ))
+    }
+}
+
 /// The public half of a key file, read without unlocking it.
 pub struct KeyFilePublic {
     pub fingerprint: String,
@@ -81,6 +96,20 @@ pub fn read_public(path: &Path) -> Result<KeyFilePublic, WalletRefusal> {
 }
 
 impl PersonSigner {
+    /// Resolve `path` for a long-running mode: the key must be held by a
+    /// running agent. Such a mode never prompts for a password and never keeps
+    /// one; with no agent holding the key it is refused.
+    pub fn resolve_agent_only(path: &Path) -> Result<Self, WalletRefusal> {
+        let signer = Self::resolve(path, Box::new(RefusingPrompt))?;
+        if !signer.uses_agent() {
+            return Err(WalletRefusal::new(
+                super::WALLET_AGENT_REQUIRED,
+                "this mode needs a running agent that holds the key",
+            ));
+        }
+        Ok(signer)
+    }
+
     /// Resolve `path` for signing, using the default agent endpoint.
     pub fn resolve(path: &Path, prompt: Box<dyn PasswordPrompt>) -> Result<Self, WalletRefusal> {
         let socket = lillux::wallet_host::default_agent_socket_path().ok();
@@ -167,6 +196,63 @@ impl PersonSigner {
             Backend::Agent { .. } => {
                 let key = open_in_process(&self.path, self.prompt.as_ref(), &self.fingerprint)?;
                 Ok(key.sign(bytes))
+            }
+        }
+    }
+
+    /// Sign many item content hashes (each exactly 64 lowercase hex characters)
+    /// under the item domain. Through the agent the whole batch takes one
+    /// step-up per invocation; the prompt names the count and the first and
+    /// last digests. Each signature is over the digest text, as an item
+    /// envelope signs it.
+    pub fn sign_items(&self, digests: &[String]) -> Result<Vec<Signature>, WalletRefusal> {
+        use super::domains::{ITEM_DOMAIN, frame};
+        let framed = digests
+            .iter()
+            .map(|digest| frame(ITEM_DOMAIN, digest.as_bytes()))
+            .collect::<Result<Vec<_>, _>>()?;
+        match &self.backend {
+            Backend::Process { key } => Ok(framed.iter().map(|bytes| key.sign(bytes)).collect()),
+            Backend::Agent { socket } => {
+                let signatures = match client::sign_items(socket, digests, &self.fingerprint, None)
+                {
+                    Err(refusal) if refusal.code() == WALLET_STEP_UP_REQUIRED => {
+                        let (Some(first), Some(last)) = (digests.first(), digests.last()) else {
+                            return Ok(Vec::new());
+                        };
+                        let purpose = format!(
+                            "{} items ({}..{}) with key {}",
+                            digests.len(),
+                            first,
+                            last,
+                            self.fingerprint
+                        );
+                        let password = self.prompt.password(&purpose).map_err(|error| {
+                            WalletRefusal::new(
+                                WALLET_STEP_UP_REQUIRED,
+                                format!("this signing needs the password again: {error}"),
+                            )
+                        })?;
+                        client::sign_items(
+                            socket,
+                            digests,
+                            &self.fingerprint,
+                            Some(password.as_slice()),
+                        )?
+                    }
+                    other => other?,
+                };
+                for (signature, bytes) in signatures.iter().zip(&framed) {
+                    lillux::crypto::verify_ed25519(&self.verifying_key, bytes, signature).map_err(
+                        |_| {
+                            WalletRefusal::new(
+                                WALLET_KEY_UNUSABLE,
+                                "the agent returned a signature that does not verify",
+                            )
+                        },
+                    )?;
+                }
+                Ok(signatures)
             }
         }
     }

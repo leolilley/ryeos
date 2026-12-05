@@ -102,6 +102,7 @@ fn refusal_error(refusal: Refusal) -> HandlerError {
         | RefusalReason::UnknownSigner
         | RefusalReason::SignerClassNotPermitted
         | RefusalReason::BadSignature
+        | RefusalReason::DomainMismatch
         | RefusalReason::GrantChanged
         | RefusalReason::OriginMismatch
         | RefusalReason::ScopeNotGranted

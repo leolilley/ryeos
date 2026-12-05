@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T06:29:52Z:8cdb1ff49ec68422f5c32915c364cbe198c7f9ae8a4c8facdbc9e12682092156:gDByrsy2pp/rI333sSmF9tYCgjCdl/MsyaC9dFLx+xeZBgHPHiupX52inXH6XCzmacEfxhxEhRrizEqZbgIBDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T06:36:19Z:05fbf5e0f26b01b3f9a65ad12be194922ffc834b56eeeb5609bb4cdaba189274:KTnBBVAvdfBIl4pvYQ9NHfWjrIfnVIhg81Z6OLS1IsXNyLE3DDPEUcvr4Yf8dkf5aOvfa/PvEcjVv9wbm0TdAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [identity, trust, keys, security, fundamentals]
@@ -69,9 +69,16 @@ node's table marks authority-bearing) asks for the password again even while the
 wallet is unlocked (step-up). A signing domain is step-up unless it is
 classified as routine, and a domain nobody classified is step-up. Routine
 requests (authenticated HTTP requests, offline operations that change no
-authority) sign without it. A document format that carries no signing domain
-(an attestation, an admission claim) is signed in the command's own process
-after a password prompt; the agent never signs it.
+authority) sign without it. The agent has an item domain: it signs exactly the content-hash text the item envelope signs (the payload must
+be 64 lowercase hex characters, else `agent_item_payload_malformed`), and the
+item domain is step-up. A batch of items takes one step-up per invocation; the
+prompt shows the count and the first and last digests, and the journal records
+every digest. The two document formats that carry no signing domain
+(attestations and admission claims) are the stated exception: they are signed in
+the command's own process after a password prompt, and the agent never signs
+them. Long-running modes (the MCP server, the local web client) never ask for or
+keep a password; they sign only through an agent that holds the key
+(`wallet_agent_required` otherwise).
 
 The agent locks after 30 minutes with no signature and after 12 hours in all
 (both can be set in `ryeos/agent.json` under your config directory, as

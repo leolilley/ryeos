@@ -647,3 +647,10 @@ Operator steps:
 2. Import each plain key with the node stopped: `ryeos key import <path> --slot supplied_secret` (or `--slot password --password-file <file>`) for the node identity key, the operator key, the vault key, the authoring key and any key file you point `RYEOS_CLIENT_KEY` at. The fingerprint and principal id do not change. Use one supplied secret for the node's keys: the first import prints it; save it to a file and pass `--secret-file` to the later imports.
 3. `ryeos start`.
 4. A key that lay plain may survive in backups and snapshots: rotate it where that matters.
+
+### offline-request signing domains
+
+An offline-operation request now names the signing domain it is signed under (`ryeos-offline-operation-authority-request-v1` for an operation the table marks authority-bearing, `ryeos-offline-operation-request-v1` for the rest), and the signature covers that domain and the canonical body. A node refuses a request whose domain is missing or is not the one its operation calls for, `offline_request_domain_mismatch`. A request signed before this release has no domain and is refused the same way.
+
+Operator steps:
+- An old queued request is refused typed (`offline_request_domain_mismatch`); re-issue it with `ryeos node offline-operation sign` (or the verb that queued it) and queue the new one.
