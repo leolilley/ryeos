@@ -949,7 +949,7 @@ impl OwnerPrivateLocalDuplexListener {
 }
 
 #[cfg(target_os = "linux")]
-fn peer_credentials(stream: &impl std::os::fd::AsFd) -> Result<libc::ucred> {
+pub(crate) fn peer_credentials(stream: &impl std::os::fd::AsFd) -> Result<libc::ucred> {
     use std::os::fd::AsRawFd as _;
 
     let mut credentials = std::mem::MaybeUninit::<libc::ucred>::zeroed();

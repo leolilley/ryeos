@@ -45,6 +45,7 @@ pub mod test_hooks;
 pub mod time;
 pub mod tree_entry;
 pub mod vault;
+pub mod wallet_host;
 
 pub use character_device::{
     CharacterDeviceAccess, CharacterDeviceAuthority, CharacterDeviceIdentity, CharacterDeviceSet,

@@ -1,7 +1,9 @@
 //! Source guards for the process unlock and its test-only hand-off.
 //!
-//! - Only the named unlock sources may install the process unlock; today the
-//!   production caller set is empty. The test-support installers are named.
+//! - Only the named unlock sources may install the process unlock. The one
+//!   production source for a person key is the terminal password prompt; the
+//!   wallet agent opens key files with an explicit unlock value and installs
+//!   nothing. The test-support installers are named.
 //! - The descriptor adoption that lets a spawned process open the harness's
 //!   key files exists only for `cfg(any(test, feature = "test-support"))`, and
 //!   nothing in it reads secret bytes from the environment.
@@ -61,17 +63,25 @@ fn only_pinned_sites_install_the_process_unlock() {
     }
     installing.sort();
     ensuring.sort();
-    // The definition (and the test-support installer beside it) and the
-    // test-only descriptor adoption. No production caller exists yet: the node
-    // unlock holder, the platform-held source, the agent and the prompt are the
-    // only sources that may be added here.
+    // The definition (and the test-support installer beside it), the
+    // test-only descriptor adoption, and the person-key password prompt. The
+    // node unlock holder and the platform-held source are the only other
+    // sources that may be added here.
     assert_eq!(
         installing,
         [
+            "crates/clients/transport/src/wallet/prompt.rs",
             "crates/kernel/lillux/src/crypto/key_file.rs",
             "crates/kernel/lillux/src/crypto/test_unlock.rs",
         ]
     );
+    // The agent is the other person-key unlock source. It holds each key
+    // under the password its own `unlock` request carried, as an explicit
+    // value, so two keys under two passwords can both be held; it never
+    // installs process-wide unlock material.
+    let agent = std::fs::read_to_string(root.join("crates/bin/cli/src/agent.rs")).unwrap();
+    assert!(!agent.contains(&install));
+    assert!(agent.contains("Unlock::none().with_password("));
     // The random test installer is Lillux-internal and test-only.
     for path in &ensuring {
         assert!(path.starts_with("crates/kernel/lillux/src/"), "{path}");
