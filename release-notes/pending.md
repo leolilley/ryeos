@@ -52,6 +52,14 @@ signer never adds another one. A second known limit, beside the callback
 one: a guest scratch area keeps the authority judged when it was issued and
 is not re-judged at use.
 
+## Key links removed
+
+Key links are gone: `ryeos key link-body`, `link-sign`, `link` and `unlink`, the offline operations `node.key.link` and `node.key.unlink`, and the node's link store. A second key joins its owner only when the owner's principal record lists it (an `add_key` event signed by an existing key of the owner and by the new key), pinned with `ryeos trust principal pin`; what the key may do still comes from its own grant, and the grant's expiry limits it. This release has no command that writes record events; a later release before 0.6.0 adds one. Until then a key that was linked can be given its own grant with `ryeos authorize-client`: a grant gives it scopes but not its owner, so reads filtered by owner (the owner's threads, heads and vault names) do not show it the owner's data.
+
+A node that still holds link files refuses to start with `key_links_retired`, listing each link's key, principal and expiry, and `ryeos node doctor` lists the same files. A signed request for `node.key.link` or `node.key.unlink` is refused as an unknown operation. Items signed by a formerly linked key under an `own:`-scoped signer record stop verifying as its person's until the person's record adds the key. `ryeos node doctor` gains `principal_keys_without_grant`: keys a pinned record lists as active that hold no live grant here.
+
+Grants are no longer narrowed to one request's arguments: the grant field `offline_constraints`, the grant-use ledger, `ryeos-core-tools authorize-client --offline-bind` and the authorization policy's `single_use_grant_max_lifetime_secs` are gone. A grant that still carries `offline_constraints` is refused `grant_constraints_retired`; re-issue it without them.
+
 ## Upgrading an installed node from rc.1
 
 Nothing in a newer release reaches an existing node by itself: at start the node verifies the bundles it already holds, and a release that changes their schema fails start ("verify bundle manifest for 'core': ... unknown variant ..."). Upgrade a stopped node from the new release's bundle tree:
@@ -120,6 +128,39 @@ The principal-pin store version that holds `ryeos/principal-pin/v2` pins; a vers
 
 Operator steps:
 1. The steps of the `PRINCIPAL_PIN_SCHEMA` entry above; nothing more.
+
+### version crates/engine/ryeos-engine/src/authority/trust/key_link.rs::KEY_LINK_SCHEMA
+
+Key links (`ryeos/key-link/v1`) are removed; see "Key links removed" above. The node never reads a link file again: start refuses `key_links_retired` while any remain, listing each.
+
+Operator steps:
+1. Nodes that never linked a key: none.
+2. Otherwise, with the node stopped, note the keys `ryeos node doctor` lists under `key_links_retired`.
+3. For each key that should keep its owner, add it to the owner's principal record and pin it with `ryeos trust principal pin` once record authoring is released, or meanwhile give it its own grant with `ryeos authorize-client` (scopes only, not ownership).
+4. Remove `<app>/.ryeos/node/trust/links/`, then `ryeos start`.
+
+### version crates/engine/ryeos-engine/src/authority/trust/key_link.rs::STORE_SCHEMA_VERSION
+
+The link store version that held `ryeos/key-link/v1` links and their withdrawals.
+
+Operator steps:
+1. The steps of the `KEY_LINK_SCHEMA` entry above; nothing more.
+
+### version crates/engine/ryeos-node-runtime/src/grant_use_ledger.rs::GRANT_USE_SCHEMA_VERSION
+
+The ledger of uses of constrained grants is removed with the constraints themselves. Nothing reads it.
+
+Operator steps:
+1. Optionally remove `<app>/.ryeos/node/auth/grant-uses/` with the node stopped; nothing reads it.
+2. A grant still carrying `offline_constraints` is refused `grant_constraints_retired`: re-issue it with `ryeos authorize-client` (without `--offline-bind`, which is gone).
+
+### version crates/engine/ryeos-node-runtime/src/node_policy/sections/authorization.rs::SCHEMA
+
+The authorization policy section is read at schema 3, which drops `single_use_grant_max_lifetime_secs`. A schema-2 section is refused by number.
+
+Operator steps:
+- None beyond "Upgrading an installed node from rc.1": the re-init there writes this release's profiles, whose authorization section is at schema 3.
+- A node that keeps its own policy: run `ryeos node reset policy-generation`, or edit the section to schema 3 without `single_use_grant_max_lifetime_secs` and apply it.
 
 ### version crates/engine/ryeos-engine/src/authority/isolation/policy.rs::ISOLATION_POLICY_VERSION
 

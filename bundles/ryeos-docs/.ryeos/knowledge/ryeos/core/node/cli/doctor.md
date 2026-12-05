@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T22:25:20Z:fb51cf6b29a344654a57fbcbde61fd70d17e0dfc8f62bb6c12324e7e2003fb82:x2tt//b4Dv5Ia6laTL4RZR5ErdSATVszGUNJWv6YWh85qNZXF/cUIzTkIpBA89UuXfSts5snYky+GOZL/QI0AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T22:27:12Z:94438a1d6558e6ba9346a5d6b645403706958caa4715d201efe77bb8f4f80dc3:M0l0Osl6Aj/iyzrM145hZzZ13qsK1aNFBQC2Pkf6IthXbRvNPOUSsEXmfnVtoQfeWLIdzKaeFr2lpKp3dcxcBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, doctor]
@@ -204,7 +204,8 @@ Rotation and keys:
 - A second key acts for the same owner only when the owner's principal record
   lists it: an `add_key` event signed by one of the owner's existing keys and
   by the new key. The node reads the record once it is pinned with
-  `ryeos trust principal pin` on a stopped node. A record carries ownership
+  `ryeos trust principal pin` on a stopped node. This release has no command
+  that writes the event; a later release before 0.6.0 adds one. A record carries ownership
   only: the added key still needs its own grant, which carries its scope, and
   the grant's expiry is the time limit on what it may do. Retire or revoke a
   key on the record and pin it again to take its owner away.
@@ -219,9 +220,12 @@ Rotation and keys:
   doctor's `key_links_retired` row lists the same files: each link's key, the
   principal it joined and its expiry. Note the keys, then, with the node
   stopped, add each key that should keep its owner to the owner's principal
-  record and pin it, or give it a grant; remove `.ryeos/node/trust/links/`;
-  start the node. If the directory is already gone, start the node and pin the
-  record or grant the key then.
+  record and pin it; remove `.ryeos/node/trust/links/`; start the node. Until
+  the release that writes record events, you may give the key its own grant
+  instead: a grant gives it scopes but not its owner, so reads filtered by
+  owner (the owner's threads, heads and vault names) do not show it the owner's
+  data. If the directory is already gone, start the node and pin the record or
+  grant the key then.
 
 Before installing, on the old binary: run `ryeos trust list` and re-scope every signer record that lists project paths (a v1 record with paths is refused by name). On the release authority, take the public dev key out of project space with `--space bundle --any-project`.
 

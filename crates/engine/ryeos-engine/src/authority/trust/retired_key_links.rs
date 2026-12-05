@@ -186,10 +186,14 @@ pub fn key_links_retired_message(app_root: &Path, found: &[RetiredKeyLink]) -> S
     format!(
         "{KEY_LINKS_RETIRED}: {dir} holds {count} key link file(s). Key links no longer join a \
          key to an owner, and none of these grants anything:\n{list}\n\
-         Note the keys above, then, with the node stopped: for each key that should keep \
-         acting for its owner, add it to the owner's principal record (add_key) and pin the \
-         record with `ryeos trust principal pin`, or give the key its own grant with \
-         `ryeos authorize-key`; then remove {dir} and start the node.\n\
+         Note the keys above. For each key that should keep acting for its owner, add it to \
+         the owner's principal record (an add_key event signed by an existing key of the \
+         owner and by that key) and, with the node stopped, pin the record with \
+         `ryeos trust principal pin`. This release has no command that writes that event; a \
+         later release before 0.6.0 adds one. Until then you may give the key its own grant \
+         with `ryeos authorize-client`: a grant gives the key scopes but not its owner, so \
+         reads filtered by owner (the owner's threads, heads and vault names) do not show it \
+         the owner's data. Then remove {dir} and start the node.\n\
          If you have already removed {dir}, start the node and pin the record or grant the \
          key then.",
         dir = dir.display(),
