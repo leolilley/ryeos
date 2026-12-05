@@ -51,14 +51,21 @@ pub struct InstalledRecordingDepths {
     pub declared: Vec<DeclaredDepth>,
     pub refused: Vec<RefusedDeclaration>,
     /// Installed items that did not verify as trusted bundle content and so
-    /// contribute nothing.
-    pub unverified: usize,
+    /// contribute nothing, each with why.
+    pub unverified: Vec<UnverifiedItem>,
+}
+
+/// An installed item that did not verify, and the reason.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct UnverifiedItem {
+    pub item: String,
+    pub reason: String,
 }
 
 /// What reading one installed item gave.
 pub enum ItemDeclaration {
-    /// The item did not verify as trusted installed content.
-    Unverified,
+    /// The item did not verify as trusted installed content, with why.
+    Unverified(String),
     /// The item verified; its declarations, or the typed refusal of them.
     Read(Result<Vec<RecordingDepthDeclaration>, ProtocolError>),
 }
@@ -69,10 +76,10 @@ pub fn collect(
 ) -> InstalledRecordingDepths {
     let mut grouped: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
     let mut refused = Vec::new();
-    let mut unverified = 0;
+    let mut unverified = Vec::new();
     for (item, reading) in items {
         match reading {
-            ItemDeclaration::Unverified => unverified += 1,
+            ItemDeclaration::Unverified(reason) => unverified.push(UnverifiedItem { item, reason }),
             ItemDeclaration::Read(Err(error)) => refused.push(RefusedDeclaration {
                 item,
                 code: error
@@ -93,6 +100,7 @@ pub fn collect(
         }
     }
     refused.sort_by(|a, b| a.item.cmp(&b.item));
+    unverified.sort_by(|a, b| a.item.cmp(&b.item));
     InstalledRecordingDepths {
         declared: grouped
             .into_iter()
@@ -156,7 +164,11 @@ impl Engine {
                             &item.composed_value,
                         ))
                     }
-                    _ => ItemDeclaration::Unverified,
+                    Ok(item) => ItemDeclaration::Unverified(format!(
+                        "not trusted installed content (trusted: {}, trust class: {:?})",
+                        item.trusted, item.trust_class
+                    )),
+                    Err(error) => ItemDeclaration::Unverified(format!("{error:#}")),
                 };
                 readings.push((label, reading));
             }
@@ -206,19 +218,23 @@ mod tests {
             ]
         );
         assert!(listing.refused.is_empty());
-        assert_eq!(listing.unverified, 0);
+        assert!(listing.unverified.is_empty());
     }
 
     #[test]
     fn an_unverified_item_contributes_nothing() {
         let listing = collect([
-            ("worker:unsigned/x".to_owned(), ItemDeclaration::Unverified),
+            (
+                "worker:unsigned/x".to_owned(),
+                ItemDeclaration::Unverified("unsigned".to_owned()),
+            ),
             (
                 "worker:codex/hosted".to_owned(),
                 declares(RecordingDepth::Structured),
             ),
         ]);
-        assert_eq!(listing.unverified, 1);
+        assert_eq!(listing.unverified.len(), 1);
+        assert_eq!(listing.unverified[0].item, "worker:unsigned/x");
         assert_eq!(listing.declared.len(), 1);
         assert!(
             !listing.declared[0]

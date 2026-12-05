@@ -7039,6 +7039,7 @@ formats:
         );
 
         let listing = engine_over(&bundle).installed_recording_depths().unwrap();
+        let why = format!("{listing:#?}");
         let declared: Vec<(&str, &str, Vec<&str>)> = listing
             .declared
             .iter()
@@ -7059,12 +7060,13 @@ formats:
                     vec!["runtime:fixture/graph"]
                 ),
                 (session, "structured", vec!["worker:fixture/ok"]),
-            ]
+            ],
+            "{why}"
         );
-        assert_eq!(listing.refused.len(), 1, "{:?}", listing.refused);
+        assert_eq!(listing.refused.len(), 1, "{why}");
         assert_eq!(listing.refused[0].item, "worker:fixture/foreign");
         assert_eq!(listing.refused[0].code, "recording_depth_foreign_protocol");
-        assert_eq!(listing.unverified, 2);
+        assert_eq!(listing.unverified.len(), 2, "{why}");
 
         // Removing the bundle's items removes the lines.
         fs::remove_dir_all(bundle.join(AI_DIR).join("workers")).unwrap();
