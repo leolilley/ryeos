@@ -1458,11 +1458,9 @@ fn run_node_accounting_ledger_reset_command(
         return Ok(());
     };
     if !args.confirm {
-        anyhow::bail!(
-            "resetting the accounting ledger requires --confirm. It removes the ledger and its \
-             financial anchor together, and the ledger is not read: its unsettled reservations \
-             and spend are lost. Copy accounting.sqlite3 elsewhere first if you want to keep it"
-        );
+        return Err(anyhow::Error::new(
+            ryeos_node::accounting_reset::AccountingResetRefusal::confirm_required(),
+        ));
     }
     let app_root = ryeos_node::NodeConfig::load_local(args.app_root.clone())?.app_root;
     // Read what the operator consents to before signing: the stored schema and

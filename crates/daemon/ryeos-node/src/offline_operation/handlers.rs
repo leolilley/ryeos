@@ -327,19 +327,16 @@ pub struct AccountingLedgerResetArguments {
 
 impl AccountingLedgerResetArguments {
     pub fn validate(&self) -> Result<()> {
-        ensure!(
-            self.confirm,
-            "accounting_reset_confirm_required: resetting the accounting ledger loses its \
-             unsettled reservations and spend and needs --confirm"
-        );
-        ensure!(
-            self.stored_schema >= 1,
-            "the consented stored schema is not a ledger version"
-        );
-        ensure!(
-            is_digest(&self.ledger_sha256),
-            "the consented ledger sha256 is not a lowercase hexadecimal digest"
-        );
+        use crate::accounting_reset::AccountingResetRefusal;
+        if !self.confirm {
+            return Err(AccountingResetRefusal::confirm_required().into());
+        }
+        if self.stored_schema < 1 {
+            return Err(AccountingResetRefusal::consent_invalid("stored_schema").into());
+        }
+        if !is_digest(&self.ledger_sha256) {
+            return Err(AccountingResetRefusal::consent_invalid("ledger_sha256").into());
+        }
         Ok(())
     }
 }
@@ -2931,9 +2928,20 @@ mod tests {
             stored_schema: 7,
             ledger_sha256: "a".repeat(64),
         };
+        use crate::accounting_reset::AccountingResetRefusal;
+        let code = |error: &anyhow::Error| AccountingResetRefusal::find(error).unwrap().code;
         let refusal = arguments(false).validate().unwrap_err();
-        assert!(format!("{refusal:#}").contains("accounting_reset_confirm_required"));
+        assert_eq!(code(&refusal), "accounting_reset_confirm_required");
         assert!(arguments(true).validate().is_ok());
+        let mut bad = arguments(true);
+        bad.stored_schema = 0;
+        let refusal = bad.validate().unwrap_err();
+        assert_eq!(code(&refusal), "accounting_reset_consent_invalid");
+        assert_eq!(AccountingResetRefusal::find(&refusal).unwrap().fields["field"], "stored_schema");
+        let mut bad = arguments(true);
+        bad.ledger_sha256 = "xyz".into();
+        let refusal = bad.validate().unwrap_err();
+        assert_eq!(AccountingResetRefusal::find(&refusal).unwrap().fields["field"], "ledger_sha256");
     }
 
     use super::*;

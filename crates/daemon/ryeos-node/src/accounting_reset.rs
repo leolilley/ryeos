@@ -39,7 +39,9 @@ use ryeos_app::accounting_db::{
     ACCOUNTING_APP_ID, ACCOUNTING_DB_FILENAME, ACCOUNTING_INITIALIZED_FILENAME,
     ACCOUNTING_SCHEMA_VERSION,
 };
-use ryeos_app::accounting_version::{read_ledger_header, wal_is_empty};
+use ryeos_app::accounting_version::{
+    ACCOUNTING_LEDGER_WAL_CURE, read_ledger_header, wal_is_empty,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
@@ -73,6 +75,36 @@ impl AccountingResetRefusal {
             fields,
             message: message.into(),
         }
+    }
+
+    /// `--confirm` is absent: the operator has not acknowledged the loss.
+    pub fn confirm_required() -> Self {
+        Self::new(
+            "accounting_reset_confirm_required",
+            json!({}),
+            "resetting the accounting ledger requires --confirm. It removes the ledger and its \
+             financial anchor together, and the ledger is not read: its unsettled reservations \
+             and spend are lost. Copy accounting.sqlite3 elsewhere first if you want to keep it",
+        )
+    }
+
+    /// The request carries no operator-signed consent.
+    pub fn operator_required() -> Self {
+        Self::new(
+            "accounting_reset_operator_required",
+            json!({}),
+            "an accounting ledger reset records the operator's consent and needs the \
+             operator's signed request",
+        )
+    }
+
+    /// A consent argument is missing or malformed.
+    pub fn consent_invalid(field: &'static str) -> Self {
+        Self::new(
+            "accounting_reset_consent_invalid",
+            json!({ "field": field }),
+            format!("the consent argument `{field}` is missing or malformed"),
+        )
     }
 
     /// The refusal in `error`'s cause chain, if any.
@@ -230,15 +262,19 @@ fn inspect(runtime: &lillux::PinnedDirectory, expected: i32) -> Result<Consent> 
             "there is no accounting ledger to reset",
         ))
     })?;
-    check_version(header.application_id, header.user_version, expected)?;
+    // A pending write-ahead log means the header may be stale, so it is not
+    // interpreted at all until the log is in the file.
     if !wal_is_empty(runtime)? {
         return Err(refuse(AccountingResetRefusal::new(
             "ledger_wal_not_checkpointed",
-            json!({ "stored": header.user_version }),
-            "the ledger has an unchecked write-ahead log, so its header may be stale; the \
-             version is not read",
+            json!({ "cure": ACCOUNTING_LEDGER_WAL_CURE }),
+            format!(
+                "the ledger has an unchecked write-ahead log, so its header may be stale and \
+                 the version is not read. Cure: {ACCOUNTING_LEDGER_WAL_CURE}"
+            ),
         )));
     }
+    check_version(header.application_id, header.user_version, expected)?;
     Ok(Consent {
         stored_schema: header.user_version,
         ledger_sha256: ledger_sha256(runtime)?,
@@ -380,10 +416,9 @@ pub fn reset_accounting_ledger(
     now: &str,
     lock_wait: Duration,
 ) -> Result<AccountingResetReceipt> {
-    let operator_fingerprint = signer.operator_fingerprint().context(
-        "an accounting ledger reset records the operator's consent and needs the operator's \
-         signed request",
-    )?;
+    let operator_fingerprint = signer
+        .operator_fingerprint()
+        .ok_or_else(|| refuse(AccountingResetRefusal::operator_required()))?;
     let runtime = lillux::PinnedDirectory::open(runtime_dir)?
         .with_context(|| format!("runtime state is absent: {}", runtime_dir.display()))?;
     let _namespace = runtime
@@ -527,6 +562,14 @@ pub fn doctor_finding(runtime_dir: &Path, expected: i32) -> DoctorFinding {
     let ledger = match lillux::PinnedDirectory::open(runtime_dir) {
         Ok(Some(runtime)) => match read_ledger_header(&runtime) {
             Ok(None) => json!({ "state": "absent" }),
+            Ok(Some(_)) if !wal_is_empty(&runtime).unwrap_or(true) => {
+                severity = DoctorSeverity::Fail;
+                json!({
+                    "state": "write-ahead log pending",
+                    "code": "ledger_wal_not_checkpointed",
+                    "fix": ACCOUNTING_LEDGER_WAL_CURE,
+                })
+            }
             Ok(Some(header)) if header.application_id != ACCOUNTING_APP_ID => {
                 severity = DoctorSeverity::Fail;
                 json!({ "state": "not an accounting ledger" })
@@ -830,7 +873,7 @@ mod tests {
             Duration::from_millis(200),
         )
         .unwrap_err();
-        assert!(format!("{error:#}").contains("operator"));
+        assert_eq!(code(&error), "accounting_reset_operator_required");
         assert!(fixture.exists("accounting.sqlite3"));
         assert!(!fixture.exists(ACCOUNTING_RESETS_LOG));
     }
@@ -945,7 +988,36 @@ mod tests {
         std::fs::write(fixture.path("accounting.sqlite3-wal"), b"pending").unwrap();
         let error = fixture.reset(8, &consent).unwrap_err();
         assert_eq!(code(&error), "ledger_wal_not_checkpointed");
+        let cure = AccountingResetRefusal::find(&error).unwrap().fields["cure"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(cure.contains("wal_checkpoint(TRUNCATE)"));
         assert!(fixture.exists("accounting.sqlite3"));
+    }
+
+    #[test]
+    fn a_ledger_with_a_pending_wal_resets_after_the_named_checkpoint_step() {
+        let fixture = Fixture::new(7);
+        let scratch = tempfile::tempdir().unwrap();
+        std::fs::remove_file(fixture.path("accounting.sqlite3-shm")).unwrap();
+        ryeos_app::accounting_version::plant_ledger_with_pending_wal(
+            scratch.path(),
+            fixture.dir.path(),
+            7,
+        )
+        .unwrap();
+        // The header is stale (the version sits only in the log) and the log
+        // is pending: the refusal names the step and reads no version.
+        let error = inspect_for_consent(fixture.dir.path(), 8).unwrap_err();
+        assert_eq!(code(&error), "ledger_wal_not_checkpointed");
+        // The step: checkpoint the log into the file.
+        ryeos_app::accounting_version::checkpoint_ledger_wal(fixture.dir.path()).unwrap();
+        let consent = inspect_for_consent(fixture.dir.path(), 8).unwrap();
+        assert_eq!(consent.stored_schema, 7);
+        let receipt = fixture.reset(8, &consent).unwrap();
+        assert_eq!(receipt.old_schema, 7);
+        assert!(!fixture.exists("accounting.sqlite3"));
     }
 
     #[test]

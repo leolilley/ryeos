@@ -11762,9 +11762,38 @@ fn assert_current_against(
     path: &Path,
     definition: &sqlite_schema::SchemaSqlDefinition,
 ) -> Result<()> {
+    // The version gate comes first: a ledger of another version has another
+    // table set, so the structural checks below would refuse it untyped.
+    refuse_unsupported_accounting_version(conn, path)?;
     sqlite_schema::assert_owned(conn, &accounting_schema_spec(), path)?;
     definition.require_matches(conn, path)?;
     assert_current_version(conn, path)
+}
+
+/// Refuse a ledger of this application whose stored version is not the one
+/// this build runs, older or newer, with the typed
+/// [`crate::accounting_version::LedgerVersionUnsupported`]. A file of another
+/// application id is left to the structural checks.
+fn refuse_unsupported_accounting_version(conn: &Connection, path: &Path) -> Result<()> {
+    let application_id: i32 = conn
+        .query_row("PRAGMA application_id", [], |row| row.get(0))
+        .context("read accounting application id")?;
+    if application_id != ACCOUNTING_APP_ID {
+        return Ok(());
+    }
+    let version: i32 = conn
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .context("read accounting schema version")?;
+    if version != ACCOUNTING_SCHEMA_VERSION {
+        return Err(anyhow::Error::new(
+            crate::accounting_version::LedgerVersionUnsupported::new(
+                version,
+                ACCOUNTING_SCHEMA_VERSION,
+            ),
+        )
+        .context(format!("accounting ledger {}", path.display())));
+    }
+    Ok(())
 }
 
 /// Earlier accounting schema versions are not supported. A ledger at one of
@@ -16889,5 +16918,69 @@ mod tests {
             message.contains("ryeos node reset accounting-ledger"),
             "{message}"
         );
+    }
+
+    /// A ledger of a NEWER version has another table set. The open refuses it
+    /// with the typed version refusal, before any structural check, and the
+    /// cure names no reset (there is no downgrade).
+    #[test]
+    fn a_newer_ledger_with_another_table_set_is_refused_typed_at_open() {
+        let dir = tempfile::tempdir().unwrap();
+        {
+            let db = TestAccountingDb::open(dir.path()).unwrap();
+            birth(&db, EXEC, None, Some("10"));
+        }
+        {
+            let conn = Connection::open(dir.path().join(ACCOUNTING_DB_FILENAME)).unwrap();
+            conn.execute_batch(&format!(
+                "PRAGMA user_version={}; CREATE TABLE a_newer_table (x INTEGER);",
+                ACCOUNTING_SCHEMA_VERSION + 1
+            ))
+            .unwrap();
+        }
+        let error = match TestAccountingDb::open(dir.path()) {
+            Ok(_) => panic!("a newer ledger opened"),
+            Err(error) => error,
+        };
+        let refusal = crate::accounting_version::LedgerVersionUnsupported::find(&error);
+        let message = format!("{error:#}");
+        match refusal {
+            Some(refusal) => {
+                assert_eq!(refusal.stored, ACCOUNTING_SCHEMA_VERSION + 1);
+                assert_eq!(refusal.expected, ACCOUNTING_SCHEMA_VERSION);
+                assert!(!refusal.cure.contains("reset accounting-ledger"));
+            }
+            None => {
+                assert!(message.contains("ledger_version_unsupported"), "{message}");
+                assert!(!message.contains("ryeos node reset accounting-ledger"), "{message}");
+            }
+        }
+        assert!(message.contains("no downgrade"), "{message}");
+    }
+
+    /// The version gate is the first step of `assert_current_against`, which
+    /// both open paths (the live open and the terminal-retention count) call:
+    /// it refuses an older or a newer ledger of this application, whatever its
+    /// tables, and leaves a file of another application to the structural checks.
+    #[test]
+    fn the_shared_version_gate_refuses_older_and_newer_ledgers_typed() {
+        for (stored, names_reset) in [(7, true), (ACCOUNTING_SCHEMA_VERSION + 1, false)] {
+            let conn = Connection::open_in_memory().unwrap();
+            conn.execute_batch(&format!(
+                "PRAGMA application_id={ACCOUNTING_APP_ID}; PRAGMA user_version={stored}; \
+                 CREATE TABLE unrelated (x INTEGER);"
+            ))
+            .unwrap();
+            let error =
+                refuse_unsupported_accounting_version(&conn, Path::new("ledger")).unwrap_err();
+            let refusal = crate::accounting_version::LedgerVersionUnsupported::find(&error)
+                .expect("typed refusal");
+            assert_eq!(refusal.stored, stored);
+            assert_eq!(refusal.expected, ACCOUNTING_SCHEMA_VERSION);
+            assert_eq!(refusal.cure.contains("ryeos node reset accounting-ledger"), names_reset);
+        }
+        let foreign = Connection::open_in_memory().unwrap();
+        foreign.execute_batch("PRAGMA user_version=3;").unwrap();
+        refuse_unsupported_accounting_version(&foreign, Path::new("ledger")).unwrap();
     }
 }

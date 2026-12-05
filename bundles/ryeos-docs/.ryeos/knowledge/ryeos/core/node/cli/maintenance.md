@@ -154,7 +154,17 @@ The authority is your operator key. The command reads the ledger's stored
 schema and the file's sha256, and signs both into the request. Under its
 locks the node reads both again and refuses `ledger_changed_since_consent`,
 naming the field, when either differs. A ledger with a non-empty write-ahead
-log is refused `ledger_wal_not_checkpointed`.
+log is refused `ledger_wal_not_checkpointed` before its header is read, because
+the header may be stale. The refusal carries a `cure`: with the node stopped,
+apply the log to the file with SQLite's own checkpoint,
+`sqlite3 <runtime state dir>/accounting.sqlite3 'PRAGMA wal_checkpoint(TRUNCATE);'`
+(it decodes no row and empties the log), then run the reset again.
+
+Every refusal of the verb is typed: `accounting_reset_confirm_required` (no
+`--confirm`), `accounting_reset_operator_required` (no operator-signed request),
+`accounting_reset_consent_invalid` (with the `field`), and the ledger codes
+above. A newer ledger that a build cannot open is refused
+`ledger_version_unsupported` with no reset cure: run a newer build.
 
 Before anything is removed, the node appends a record to `accounting.resets`
 in runtime state, outside the ledger, signed by the node under your signed

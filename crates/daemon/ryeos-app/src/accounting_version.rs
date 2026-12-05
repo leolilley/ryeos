@@ -19,6 +19,11 @@ pub const ACCOUNTING_LEDGER_RESET_CURE: &str = "ryeos node reset accounting-ledg
 /// What an operator is told for a ledger newer than this binary.
 pub const ACCOUNTING_LEDGER_NEWER_CURE: &str = "run a ryeos build that supports this ledger version; a newer ledger is never reset and there is no downgrade";
 
+/// What an operator does about a ledger with a non-empty write-ahead log: the
+/// file header may be stale, so the version is not read until the log is in
+/// the file. SQLite's own checkpoint applies the log without decoding a row.
+pub const ACCOUNTING_LEDGER_WAL_CURE: &str = "with the node stopped, apply the write-ahead log to the ledger file with SQLite's own checkpoint: `sqlite3 <runtime state dir>/accounting.sqlite3 'PRAGMA wal_checkpoint(TRUNCATE);'` (it decodes no row and empties the log), then run `ryeos node reset accounting-ledger --confirm` again";
+
 /// A ledger whose stored schema version is not the version this binary runs.
 /// Fields are structured: a reader never parses the message.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -157,6 +162,41 @@ pub fn wal_is_empty(runtime: &lillux::PinnedDirectory) -> Result<bool> {
         .context("measure the accounting ledger write-ahead log")?
         .len()
         == 0)
+}
+
+/// Plant a ledger-shaped WAL-mode database under `target` whose newest
+/// content (application id and `version`) sits only in a non-empty `-wal`,
+/// so the main file's header is stale. `scratch` is a directory the live
+/// source connection uses; the files are copied while it is open.
+#[cfg(any(test, feature = "test-support"))]
+pub fn plant_ledger_with_pending_wal(
+    scratch: &std::path::Path,
+    target: &std::path::Path,
+    version: i32,
+) -> Result<()> {
+    let name = crate::accounting_db::ACCOUNTING_DB_FILENAME;
+    let source = scratch.join(name);
+    let conn = rusqlite::Connection::open(&source)?;
+    conn.query_row("PRAGMA journal_mode=WAL", [], |row| row.get::<_, String>(0))?;
+    conn.execute_batch("PRAGMA wal_autocheckpoint=0; CREATE TABLE planted (x INTEGER);")?;
+    conn.execute_batch(&format!(
+        "PRAGMA application_id={}; PRAGMA user_version={version};",
+        crate::accounting_db::ACCOUNTING_APP_ID
+    ))?;
+    std::fs::copy(&source, target.join(name))?;
+    std::fs::copy(scratch.join(format!("{name}-wal")), target.join(format!("{name}-wal")))?;
+    drop(conn);
+    Ok(())
+}
+
+/// The operator step [`ACCOUNTING_LEDGER_WAL_CURE`] names, run through
+/// rusqlite: checkpoint the log into the ledger file under `dir`.
+#[cfg(any(test, feature = "test-support"))]
+pub fn checkpoint_ledger_wal(dir: &std::path::Path) -> Result<()> {
+    let conn = rusqlite::Connection::open(dir.join(crate::accounting_db::ACCOUNTING_DB_FILENAME))?;
+    let busy: i64 = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))?;
+    anyhow::ensure!(busy == 0, "the checkpoint was busy");
+    Ok(())
 }
 
 #[cfg(test)]

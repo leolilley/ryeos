@@ -34,7 +34,8 @@ has moved (session, candidate, base and current HEAD); each settles to
 `base_superseded` on its owner's next publish.
 
 The `accounting_ledger` row reads the ledger file's header (it does not open
-the database): `current`, `absent`, or `older`/`newer` than this build, which
+the database): `current`, `absent`, a pending write-ahead log (`ledger_wal_not_checkpointed`,
+with the checkpoint step as its fix), or `older`/`newer` than this build, which
 fails with the typed `ledger_version_unsupported` code and, for an older
 ledger, the cure `ryeos node reset accounting-ledger` (see
 [Maintenance](maintenance.md)). It also names the latest reset recorded in
