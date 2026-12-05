@@ -1662,7 +1662,7 @@ pub(super) fn reset_accounting_ledger(ctx: &HandlerContext<'_>) -> Result<Value>
         ctx.node.fingerprint(),
         ctx.request_digest,
         &lillux::time::iso8601_now(),
-        std::time::Duration::from_secs(2),
+        crate::accounting_reset::LOCK_WAIT,
     )?;
     Ok(serde_json::to_value(receipt)?)
 }

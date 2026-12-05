@@ -53,7 +53,7 @@ const RESETS_LOG_BOUND: u64 = 16 * 1024 * 1024;
 const RECORD_SCHEMA: &str = "ryeos/accounting-reset/v1";
 /// How long the anchor's process lock is waited for before a live holder is
 /// reported.
-const LOCK_WAIT: Duration = Duration::from_secs(2);
+pub const LOCK_WAIT: Duration = Duration::from_secs(2);
 const ANCHOR_UNREADABLE: &str = "anchor unreadable";
 const CREDENTIAL_KEY_KEPT: &str = "kept";
 
