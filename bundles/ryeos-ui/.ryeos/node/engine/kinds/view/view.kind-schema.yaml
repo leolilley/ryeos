@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-03T11:55:22Z:f4e41ec88247c3e4f629fc4cedff4549ad79a426c482c5dab78c669e6cbf9863:VzUE5lhR+YdRq1VfH8uiQ5iFaCGHSx9MO52bOr3WaSVlSMALqsG5s/8HVItInEVqqLJSQMO2GO2y2EXEajRPBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T23:57:13Z:e2fe0b26a44283680972cef4cb1a82fe0e11d00db642fa9bcca437d685db7b88:t3TYIDlrHSKDNCt36EKQvZQaaz9xMvu6AKjFfTNX8ZdUvkX2Qth+T2y3ACJh3e7/F0GZw8SNfAdKeAxLZGvTCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "engine/kinds/view"
 version: "1.3.0"
 # A project file may not take the ref of a view an installed bundle
@@ -86,9 +86,12 @@ composer_config:
 composed_value_contract:
   root_type: mapping
   required:
+    # The closed set of widgets the clients draw. A view naming any other
+    # widget is refused when it is read, so it never reaches a renderer.
     widget:
       type: single
       prim: string
+      enum: [document, field, key_value, rows, sections, table, text, timeline]
   optional:
     local_projection:
       type: single

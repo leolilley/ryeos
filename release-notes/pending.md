@@ -557,7 +557,7 @@ Operator steps:
 
 ### bundle-resign ryeos-ui
 
-The ryeos-ui bundle is re-signed. The UI's own item-listing wrapper (`service:ui/ryeos-ui/items/list`), its item-titles config and the reader of that config are deleted; the surfaces and the presentation ceilings name the core read `service:items/list`; six views rebind to the core list's rows; the picture, surface, theme, view and view_set kind schemas gain a `display_name` block (see their entries).
+The ryeos-ui bundle is re-signed. The UI's own item-listing wrapper (`service:ui/ryeos-ui/items/list`), its item-titles config and the reader of that config are deleted; the surfaces and the presentation ceilings name the core read `service:items/list`; six views rebind to the core list's rows; the picture, surface, theme, view and view_set kind schemas gain a `display_name` block (see their entries). The view kind schema closes `widget` to the eight drawn widgets, and the frame contract (`frame-v2`) lists the same eight.
 
 Operator steps:
 - None beyond "Upgrading an installed node from rc.1".
@@ -608,9 +608,12 @@ Operator steps:
 
 The kind schema gains a `display_name` block that names its items for the core item listing: the authored title. The list and the item inspector read the name from this declaration, and the UI's separate item-titles config is removed. Behaviour change: an item now names itself only from its kind's `display_name` block, so graph and tool items, and items of kinds you wrote yourself, that carry an authored title now list by their derived bare-id name; graph and tool declare no `display_name` (ruling 1.157), and nothing shipped changes.
 
+The view's `widget` is also closed to the eight widgets the clients draw: `document`, `field`, `key_value`, `rows`, `sections`, `table`, `text` and `timeline`. Behaviour change: a view naming any other widget is refused when it is read, instead of reaching a renderer as a "not supported" placeholder; its Surface still opens without it, and the binding names the view as unavailable with the schema's `enum_mismatch` reason. Every shipped view uses one of the eight.
+
 Operator steps:
 - None beyond "Upgrading an installed node from rc.1" for the shipped kind schemas: they are re-signed with the release's bundle set.
 - To keep authored names for a kind of your own, add `display_name: {authored: [title]}` (optionally `heading: true`) to its kind schema and re-sign it. Unknown keys in the block are refused.
+- A view of your own whose `widget` is not one of the eight is now left out of its Surface: change it to one of the eight and re-sign it.
 
 ### kind-schema ryeos-ui/view_set
 
