@@ -129,3 +129,287 @@ Operator steps:
 ### version crates/daemon/ryeos-api/src/handlers/bundle_release.rs::PLATFORM_EVIDENCE_SCHEMA_VERSION
 Operator steps:
 - None: the evidence schema version (2) that goes with `PLATFORM_EVIDENCE_SCHEMA`; nothing to do on a node.
+
+### node-policy section accounting.rs
+
+Every node-policy section now declares the schema number it reads. A stored record whose schema is older, newer or missing is refused by that number, naming the section, the stored number and the one this build reads, before its body is parsed.
+
+Operator steps:
+- None for a node whose signed policy sections are all at the schema this release reads, which is every node initialised or reset on this release's profiles.
+- If the node refuses to start or `ryeos node doctor` names a policy section at the wrong schema, run `ryeos node reset policy-generation` (the refusal prints the command with the node's own app root). If the generation no longer loads at all, the reset takes `--substrate-image-digest <digest of the release image you are installing>`; the refusal and the doctor print the identity the node recorded, labelled unverified, to compare with it.
+
+### node-policy section approval_ceiling.rs
+
+Every node-policy section now declares the schema number it reads. A stored record whose schema is older, newer or missing is refused by that number, naming the section, the stored number and the one this build reads, before its body is parsed.
+
+Operator steps:
+- None for a node whose signed policy sections are all at the schema this release reads, which is every node initialised or reset on this release's profiles.
+- If the node refuses to start or `ryeos node doctor` names a policy section at the wrong schema, run `ryeos node reset policy-generation` (the refusal prints the command with the node's own app root). If the generation no longer loads at all, the reset takes `--substrate-image-digest <digest of the release image you are installing>`; the refusal and the doctor print the identity the node recorded, labelled unverified, to compare with it.
+
+### node-policy section authorization.rs
+
+Every node-policy section now declares the schema number it reads. A stored record whose schema is older, newer or missing is refused by that number, naming the section, the stored number and the one this build reads, before its body is parsed.
+
+Operator steps:
+- None for a node whose signed policy sections are all at the schema this release reads, which is every node initialised or reset on this release's profiles.
+- If the node refuses to start or `ryeos node doctor` names a policy section at the wrong schema, run `ryeos node reset policy-generation` (the refusal prints the command with the node's own app root). If the generation no longer loads at all, the reset takes `--substrate-image-digest <digest of the release image you are installing>`; the refusal and the doctor print the identity the node recorded, labelled unverified, to compare with it.
+
+### node-policy section bundle_staging.rs
+
+Every node-policy section now declares the schema number it reads. A stored record whose schema is older, newer or missing is refused by that number, naming the section, the stored number and the one this build reads, before its body is parsed.
+
+Operator steps:
+- None for a node whose signed policy sections are all at the schema this release reads, which is every node initialised or reset on this release's profiles.
+- If the node refuses to start or `ryeos node doctor` names a policy section at the wrong schema, run `ryeos node reset policy-generation` (the refusal prints the command with the node's own app root). If the generation no longer loads at all, the reset takes `--substrate-image-digest <digest of the release image you are installing>`; the refusal and the doctor print the identity the node recorded, labelled unverified, to compare with it.
+
+### node-policy section candidate_integration.rs
+
+Every node-policy section now declares the schema number it reads. A stored record whose schema is older, newer or missing is refused by that number, naming the section, the stored number and the one this build reads, before its body is parsed.
+
+Operator steps:
+- None for a node whose signed policy sections are all at the schema this release reads, which is every node initialised or reset on this release's profiles.
+- If the node refuses to start or `ryeos node doctor` names a policy section at the wrong schema, run `ryeos node reset policy-generation` (the refusal prints the command with the node's own app root). If the generation no longer loads at all, the reset takes `--substrate-image-digest <digest of the release image you are installing>`; the refusal and the doctor print the identity the node recorded, labelled unverified, to compare with it.
+
+### node-policy section client_address.rs
+
+Every node-policy section now declares the schema number it reads. A stored record whose schema is older, newer or missing is refused by that number, naming the section, the stored number and the one this build reads, before its body is parsed.
+
+Operator steps:
+- None for a node whose signed policy sections are all at the schema this release reads, which is every node initialised or reset on this release's profiles.
+- If the node refuses to start or `ryeos node doctor` names a policy section at the wrong schema, run `ryeos node reset policy-generation` (the refusal prints the command with the node's own app root). If the generation no longer loads at all, the reset takes `--substrate-image-digest <digest of the release image you are installing>`; the refusal and the doctor print the identity the node recorded, labelled unverified, to compare with it.
+
+### node-policy section command_registration.rs
+
+Every node-policy section now declares the schema number it reads. A stored record whose schema is older, newer or missing is refused by that number, naming the section, the stored number and the one this build reads, before its body is parsed.
+
+Operator steps:
+- None for a node whose signed policy sections are all at the schema this release reads, which is every node initialised or reset on this release's profiles.
+- If the node refuses to start or `ryeos node doctor` names a policy section at the wrong schema, run `ryeos node reset policy-generation` (the refusal prints the command with the node's own app root). If the generation no longer loads at all, the reset takes `--substrate-image-digest <digest of the release image you are installing>`; the refusal and the doctor print the identity the node recorded, labelled unverified, to compare with it.
+
+### node-policy section event_storage.rs
+
+Every node-policy section now declares the schema number it reads. A stored record whose schema is older, newer or missing is refused by that number, naming the section, the stored number and the one this build reads, before its body is parsed.
+
+Operator steps:
+- None for a node whose signed policy sections are all at the schema this release reads, which is every node initialised or reset on this release's profiles.
+- If the node refuses to start or `ryeos node doctor` names a policy section at the wrong schema, run `ryeos node reset policy-generation` (the refusal prints the command with the node's own app root). If the generation no longer loads at all, the reset takes `--substrate-image-digest <digest of the release image you are installing>`; the refusal and the doctor print the identity the node recorded, labelled unverified, to compare with it.
+
+### node-policy section execution.rs
+
+Every node-policy section now declares the schema number it reads. A stored record whose schema is older, newer or missing is refused by that number, naming the section, the stored number and the one this build reads, before its body is parsed.
+
+Operator steps:
+- None for a node whose signed policy sections are all at the schema this release reads, which is every node initialised or reset on this release's profiles.
+- If the node refuses to start or `ryeos node doctor` names a policy section at the wrong schema, run `ryeos node reset policy-generation` (the refusal prints the command with the node's own app root). If the generation no longer loads at all, the reset takes `--substrate-image-digest <digest of the release image you are installing>`; the refusal and the doctor print the identity the node recorded, labelled unverified, to compare with it.
+
+### node-policy section external_content.rs
+
+Every node-policy section now declares the schema number it reads. A stored record whose schema is older, newer or missing is refused by that number, naming the section, the stored number and the one this build reads, before its body is parsed.
+
+Operator steps:
+- None for a node whose signed policy sections are all at the schema this release reads, which is every node initialised or reset on this release's profiles.
+- If the node refuses to start or `ryeos node doctor` names a policy section at the wrong schema, run `ryeos node reset policy-generation` (the refusal prints the command with the node's own app root). If the generation no longer loads at all, the reset takes `--substrate-image-digest <digest of the release image you are installing>`; the refusal and the doctor print the identity the node recorded, labelled unverified, to compare with it.
+
+### node-policy section host_access.rs
+
+Every node-policy section now declares the schema number it reads. A stored record whose schema is older, newer or missing is refused by that number, naming the section, the stored number and the one this build reads, before its body is parsed.
+
+Operator steps:
+- None for a node whose signed policy sections are all at the schema this release reads, which is every node initialised or reset on this release's profiles.
+- If the node refuses to start or `ryeos node doctor` names a policy section at the wrong schema, run `ryeos node reset policy-generation` (the refusal prints the command with the node's own app root). If the generation no longer loads at all, the reset takes `--substrate-image-digest <digest of the release image you are installing>`; the refusal and the doctor print the identity the node recorded, labelled unverified, to compare with it.
+
+### node-policy section hosted.rs
+
+Every node-policy section now declares the schema number it reads. A stored record whose schema is older, newer or missing is refused by that number, naming the section, the stored number and the one this build reads, before its body is parsed.
+
+Operator steps:
+- None for a node whose signed policy sections are all at the schema this release reads, which is every node initialised or reset on this release's profiles.
+- If the node refuses to start or `ryeos node doctor` names a policy section at the wrong schema, run `ryeos node reset policy-generation` (the refusal prints the command with the node's own app root). If the generation no longer loads at all, the reset takes `--substrate-image-digest <digest of the release image you are installing>`; the refusal and the doctor print the identity the node recorded, labelled unverified, to compare with it.
+
+### node-policy section ingest_ignore.rs
+
+Every node-policy section now declares the schema number it reads. A stored record whose schema is older, newer or missing is refused by that number, naming the section, the stored number and the one this build reads, before its body is parsed.
+
+Operator steps:
+- None for a node whose signed policy sections are all at the schema this release reads, which is every node initialised or reset on this release's profiles.
+- If the node refuses to start or `ryeos node doctor` names a policy section at the wrong schema, run `ryeos node reset policy-generation` (the refusal prints the command with the node's own app root). If the generation no longer loads at all, the reset takes `--substrate-image-digest <digest of the release image you are installing>`; the refusal and the doctor print the identity the node recorded, labelled unverified, to compare with it.
+
+### node-policy section isolation.rs
+
+Every node-policy section now declares the schema number it reads. A stored record whose schema is older, newer or missing is refused by that number, naming the section, the stored number and the one this build reads, before its body is parsed.
+
+Operator steps:
+- None for a node whose signed policy sections are all at the schema this release reads, which is every node initialised or reset on this release's profiles.
+- If the node refuses to start or `ryeos node doctor` names a policy section at the wrong schema, run `ryeos node reset policy-generation` (the refusal prints the command with the node's own app root). If the generation no longer loads at all, the reset takes `--substrate-image-digest <digest of the release image you are installing>`; the refusal and the doctor print the identity the node recorded, labelled unverified, to compare with it.
+
+### node-policy section launch_trust.rs
+
+Every node-policy section now declares the schema number it reads. A stored record whose schema is older, newer or missing is refused by that number, naming the section, the stored number and the one this build reads, before its body is parsed.
+
+Operator steps:
+- None for a node whose signed policy sections are all at the schema this release reads, which is every node initialised or reset on this release's profiles.
+- If the node refuses to start or `ryeos node doctor` names a policy section at the wrong schema, run `ryeos node reset policy-generation` (the refusal prints the command with the node's own app root). If the generation no longer loads at all, the reset takes `--substrate-image-digest <digest of the release image you are installing>`; the refusal and the doctor print the identity the node recorded, labelled unverified, to compare with it.
+
+### node-policy section maintenance.rs
+
+Every node-policy section now declares the schema number it reads. A stored record whose schema is older, newer or missing is refused by that number, naming the section, the stored number and the one this build reads, before its body is parsed.
+
+Operator steps:
+- None for a node whose signed policy sections are all at the schema this release reads, which is every node initialised or reset on this release's profiles.
+- If the node refuses to start or `ryeos node doctor` names a policy section at the wrong schema, run `ryeos node reset policy-generation` (the refusal prints the command with the node's own app root). If the generation no longer loads at all, the reset takes `--substrate-image-digest <digest of the release image you are installing>`; the refusal and the doctor print the identity the node recorded, labelled unverified, to compare with it.
+
+### node-policy section membership.rs
+
+Every node-policy section now declares the schema number it reads. A stored record whose schema is older, newer or missing is refused by that number, naming the section, the stored number and the one this build reads, before its body is parsed.
+
+Operator steps:
+- None for a node whose signed policy sections are all at the schema this release reads, which is every node initialised or reset on this release's profiles.
+- If the node refuses to start or `ryeos node doctor` names a policy section at the wrong schema, run `ryeos node reset policy-generation` (the refusal prints the command with the node's own app root). If the generation no longer loads at all, the reset takes `--substrate-image-digest <digest of the release image you are installing>`; the refusal and the doctor print the identity the node recorded, labelled unverified, to compare with it.
+
+### node-policy section native_capacity.rs
+
+Every node-policy section now declares the schema number it reads. A stored record whose schema is older, newer or missing is refused by that number, naming the section, the stored number and the one this build reads, before its body is parsed.
+
+Operator steps:
+- None for a node whose signed policy sections are all at the schema this release reads, which is every node initialised or reset on this release's profiles.
+- If the node refuses to start or `ryeos node doctor` names a policy section at the wrong schema, run `ryeos node reset policy-generation` (the refusal prints the command with the node's own app root). If the generation no longer loads at all, the reset takes `--substrate-image-digest <digest of the release image you are installing>`; the refusal and the doctor print the identity the node recorded, labelled unverified, to compare with it.
+
+### node-policy section object_closure.rs
+
+Every node-policy section now declares the schema number it reads. A stored record whose schema is older, newer or missing is refused by that number, naming the section, the stored number and the one this build reads, before its body is parsed.
+
+Operator steps:
+- None for a node whose signed policy sections are all at the schema this release reads, which is every node initialised or reset on this release's profiles.
+- If the node refuses to start or `ryeos node doctor` names a policy section at the wrong schema, run `ryeos node reset policy-generation` (the refusal prints the command with the node's own app root). If the generation no longer loads at all, the reset takes `--substrate-image-digest <digest of the release image you are installing>`; the refusal and the doctor print the identity the node recorded, labelled unverified, to compare with it.
+
+### node-policy section persistent_sessions.rs
+
+Every node-policy section now declares the schema number it reads. A stored record whose schema is older, newer or missing is refused by that number, naming the section, the stored number and the one this build reads, before its body is parsed.
+
+Operator steps:
+- None for a node whose signed policy sections are all at the schema this release reads, which is every node initialised or reset on this release's profiles.
+- If the node refuses to start or `ryeos node doctor` names a policy section at the wrong schema, run `ryeos node reset policy-generation` (the refusal prints the command with the node's own app root). If the generation no longer loads at all, the reset takes `--substrate-image-digest <digest of the release image you are installing>`; the refusal and the doctor print the identity the node recorded, labelled unverified, to compare with it.
+
+### node-policy section provider_environment.rs
+
+Every node-policy section now declares the schema number it reads. A stored record whose schema is older, newer or missing is refused by that number, naming the section, the stored number and the one this build reads, before its body is parsed.
+
+Operator steps:
+- None for a node whose signed policy sections are all at the schema this release reads, which is every node initialised or reset on this release's profiles.
+- If the node refuses to start or `ryeos node doctor` names a policy section at the wrong schema, run `ryeos node reset policy-generation` (the refusal prints the command with the node's own app root). If the generation no longer loads at all, the reset takes `--substrate-image-digest <digest of the release image you are installing>`; the refusal and the doctor print the identity the node recorded, labelled unverified, to compare with it.
+
+### node-policy section public_routes.rs
+
+Every node-policy section now declares the schema number it reads. A stored record whose schema is older, newer or missing is refused by that number, naming the section, the stored number and the one this build reads, before its body is parsed.
+
+Operator steps:
+- None for a node whose signed policy sections are all at the schema this release reads, which is every node initialised or reset on this release's profiles.
+- If the node refuses to start or `ryeos node doctor` names a policy section at the wrong schema, run `ryeos node reset policy-generation` (the refusal prints the command with the node's own app root). If the generation no longer loads at all, the reset takes `--substrate-image-digest <digest of the release image you are installing>`; the refusal and the doctor print the identity the node recorded, labelled unverified, to compare with it.
+
+### node-policy section publication.rs
+
+Every node-policy section now declares the schema number it reads. A stored record whose schema is older, newer or missing is refused by that number, naming the section, the stored number and the one this build reads, before its body is parsed.
+
+Operator steps:
+- None for a node whose signed policy sections are all at the schema this release reads, which is every node initialised or reset on this release's profiles.
+- If the node refuses to start or `ryeos node doctor` names a policy section at the wrong schema, run `ryeos node reset policy-generation` (the refusal prints the command with the node's own app root). If the generation no longer loads at all, the reset takes `--substrate-image-digest <digest of the release image you are installing>`; the refusal and the doctor print the identity the node recorded, labelled unverified, to compare with it.
+
+### node-policy section publication_lane.rs
+
+Every node-policy section now declares the schema number it reads. A stored record whose schema is older, newer or missing is refused by that number, naming the section, the stored number and the one this build reads, before its body is parsed.
+
+Operator steps:
+- None for a node whose signed policy sections are all at the schema this release reads, which is every node initialised or reset on this release's profiles.
+- If the node refuses to start or `ryeos node doctor` names a policy section at the wrong schema, run `ryeos node reset policy-generation` (the refusal prints the command with the node's own app root). If the generation no longer loads at all, the reset takes `--substrate-image-digest <digest of the release image you are installing>`; the refusal and the doctor print the identity the node recorded, labelled unverified, to compare with it.
+
+### node-policy section read_disclosure.rs
+
+Every node-policy section now declares the schema number it reads. A stored record whose schema is older, newer or missing is refused by that number, naming the section, the stored number and the one this build reads, before its body is parsed.
+
+Operator steps:
+- None for a node whose signed policy sections are all at the schema this release reads, which is every node initialised or reset on this release's profiles.
+- If the node refuses to start or `ryeos node doctor` names a policy section at the wrong schema, run `ryeos node reset policy-generation` (the refusal prints the command with the node's own app root). If the generation no longer loads at all, the reset takes `--substrate-image-digest <digest of the release image you are installing>`; the refusal and the doctor print the identity the node recorded, labelled unverified, to compare with it.
+
+### node-policy section sealed_vault_names.rs
+
+Every node-policy section now declares the schema number it reads. A stored record whose schema is older, newer or missing is refused by that number, naming the section, the stored number and the one this build reads, before its body is parsed.
+
+Operator steps:
+- None for a node whose signed policy sections are all at the schema this release reads, which is every node initialised or reset on this release's profiles.
+- If the node refuses to start or `ryeos node doctor` names a policy section at the wrong schema, run `ryeos node reset policy-generation` (the refusal prints the command with the node's own app root). If the generation no longer loads at all, the reset takes `--substrate-image-digest <digest of the release image you are installing>`; the refusal and the doctor print the identity the node recorded, labelled unverified, to compare with it.
+
+### node-policy section thread_attachments.rs
+
+Every node-policy section now declares the schema number it reads. A stored record whose schema is older, newer or missing is refused by that number, naming the section, the stored number and the one this build reads, before its body is parsed.
+
+Operator steps:
+- None for a node whose signed policy sections are all at the schema this release reads, which is every node initialised or reset on this release's profiles.
+- If the node refuses to start or `ryeos node doctor` names a policy section at the wrong schema, run `ryeos node reset policy-generation` (the refusal prints the command with the node's own app root). If the generation no longer loads at all, the reset takes `--substrate-image-digest <digest of the release image you are installing>`; the refusal and the doctor print the identity the node recorded, labelled unverified, to compare with it.
+
+### node-policy section thread_history.rs
+
+Every node-policy section now declares the schema number it reads. A stored record whose schema is older, newer or missing is refused by that number, naming the section, the stored number and the one this build reads, before its body is parsed.
+
+Operator steps:
+- None for a node whose signed policy sections are all at the schema this release reads, which is every node initialised or reset on this release's profiles.
+- If the node refuses to start or `ryeos node doctor` names a policy section at the wrong schema, run `ryeos node reset policy-generation` (the refusal prints the command with the node's own app root). If the generation no longer loads at all, the reset takes `--substrate-image-digest <digest of the release image you are installing>`; the refusal and the doctor print the identity the node recorded, labelled unverified, to compare with it.
+
+### node-policy section ui_browser_sessions.rs
+
+Every node-policy section now declares the schema number it reads. A stored record whose schema is older, newer or missing is refused by that number, naming the section, the stored number and the one this build reads, before its body is parsed.
+
+Operator steps:
+- None for a node whose signed policy sections are all at the schema this release reads, which is every node initialised or reset on this release's profiles.
+- If the node refuses to start or `ryeos node doctor` names a policy section at the wrong schema, run `ryeos node reset policy-generation` (the refusal prints the command with the node's own app root). If the generation no longer loads at all, the reset takes `--substrate-image-digest <digest of the release image you are installing>`; the refusal and the doctor print the identity the node recorded, labelled unverified, to compare with it.
+
+### node-policy section ui_inspection.rs
+
+Every node-policy section now declares the schema number it reads. A stored record whose schema is older, newer or missing is refused by that number, naming the section, the stored number and the one this build reads, before its body is parsed.
+
+Operator steps:
+- None for a node whose signed policy sections are all at the schema this release reads, which is every node initialised or reset on this release's profiles.
+- If the node refuses to start or `ryeos node doctor` names a policy section at the wrong schema, run `ryeos node reset policy-generation` (the refusal prints the command with the node's own app root). If the generation no longer loads at all, the reset takes `--substrate-image-digest <digest of the release image you are installing>`; the refusal and the doctor print the identity the node recorded, labelled unverified, to compare with it.
+
+### bundle-resign claude-code
+
+Operator steps:
+- None: the re-signed claude-code workers declare the recording depth they provide for the session protocol each runs under (`recording_depths`), carried by the release's bundle set. A worker or runtime you installed from outside the official set needs its own entry; see the `kind-schema core/worker` and `kind-schema core/runtime` entries.
+
+### bundle-resign codex
+
+Operator steps:
+- None: the re-signed codex workers declare the recording depth they provide for the session protocol each runs under (`recording_depths`), carried by the release's bundle set. A worker or runtime you installed from outside the official set needs its own entry; see the `kind-schema core/worker` and `kind-schema core/runtime` entries.
+
+### bundle-resign opencode
+
+Operator steps:
+- None: the re-signed opencode worker declares the recording depth it provides for its session protocol (`recording_depths`), carried by the release's bundle set. A worker or runtime you installed from outside the official set needs its own entry; see the `kind-schema core/worker` and `kind-schema core/runtime` entries.
+
+### bundle-resign directive
+
+Operator steps:
+- None: the re-signed directive runtime declares the recording depth it provides for the runtime protocol (`recording_depths`), carried by the release's bundle set. A worker or runtime you installed from outside the official set needs its own entry; see the `kind-schema core/worker` and `kind-schema core/runtime` entries.
+
+### bundle-resign graph
+
+Operator steps:
+- None: the re-signed graph runtime declares the recording depth it provides for the runtime protocol (`recording_depths`), carried by the release's bundle set. A worker or runtime you installed from outside the official set needs its own entry; see the `kind-schema core/worker` and `kind-schema core/runtime` entries.
+
+### bundle-resign core
+
+The core bundle is re-signed by three changes in this release. Installing the release brings all of them.
+
+- Recording depth: the protocol kind schema requires a `recording_depth` on every protocol, all the shipped protocols are re-signed with theirs, the runtime and worker kind schemas gain `recording_depths` (the runtime kind also `recording_depth_judged_by`), the worker-execution runtime carries `recording_depth_judged_by: launched_worker`, and the method runtime protocol is opaque. The per-kind effects are in the `kind-schema core/protocol`, `core/runtime` and `core/worker` entries.
+- Tool files: the `tool` kind schema no longer lists `.json` as a tool file extension, and the item-authoring and signing knowledge items were re-signed with it. See `kind-schema core/tool`.
+
+Operator steps:
+- None for a node that has no tool authored as a `.json` file; the rest is carried by the release's bundle set. A tool authored as `<name>.json` needs the step in `kind-schema core/tool`.
+
+### kind-schema core/tool
+
+A tool can no longer be authored as a `.json` file. The tool kind never declared JSON; the resolver used to accept `.json` as a second spelling of a YAML-parsed tool, and that path is closed. The accepted tool formats are the ones the kind schema declares, such as YAML as `.yaml` or `.yml` and the interpreter-script formats. The authoring service now refuses an attempt to create a tool as JSON, and a config likewise, with a typed refusal that names the YAML spelling.
+
+Operator steps:
+- If you wrote a tool as `<name>.json` (your own, or a third-party tool you installed), rename it to `<name>.yaml` and re-sign it with your own key, as for any item you edit. The JSON is already YAML-compatible, so the body usually needs no edit.
+- Nothing shipped with ryeos is a `.json` tool, so shipped tools are unaffected.
+- After a bundle refresh, if a tool you rely on stops resolving, look for a `.json` file under its tool directory.
