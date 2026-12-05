@@ -7,7 +7,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 
 use ryeos_engine::canonical_ref::CanonicalRef;
 use ryeos_engine::error::EngineError;
@@ -18,17 +18,17 @@ use ryeos_engine::trust::{TrustStore, TrustedSigner, compute_fingerprint};
 
 // ── Test helpers ─────────────────────────────────────────────────────
 
-fn signing_key() -> SigningKey {
-    SigningKey::from_bytes(&[19u8; 32])
+fn signing_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[19u8; 32])
 }
 
 fn trust_store() -> TrustStore {
     let sk = signing_key();
-    let vk = sk.verifying_key();
+    let vk = sk.public_key();
     let fp = compute_fingerprint(&vk);
     TrustStore::from_signers(vec![TrustedSigner {
         fingerprint: fp,
-        verifying_key: vk,
+        verifying_key: vk.clone(),
         label: None,
     }])
 }
@@ -697,7 +697,7 @@ metadata:
   rules: {}
 "##;
     let sk = signing_key();
-    let vk = sk.verifying_key();
+    let vk = sk.public_key();
     let fp = compute_fingerprint(&vk);
     let signed = lillux::signature::sign_content(schema_body, &sk, "#", None);
     fs::write(kinds_dir.join("fake_kind.kind-schema.yaml"), signed).unwrap();
@@ -705,7 +705,7 @@ metadata:
     // Trust the test signing key for kind-schema loading.
     let kinds_ts = TrustStore::from_signers(vec![TrustedSigner {
         fingerprint: fp,
-        verifying_key: vk,
+        verifying_key: vk.clone(),
         label: None,
     }]);
     let kinds_search = bundle.join(".ryeos/node/engine/kinds");
@@ -769,14 +769,14 @@ metadata:
   rules: {}
 "##;
     let sk = signing_key();
-    let vk = sk.verifying_key();
+    let vk = sk.public_key();
     let fp = compute_fingerprint(&vk);
     let signed = lillux::signature::sign_content(schema_body, &sk, "#", None);
     fs::write(kinds_dir.join("no_exec_kind.kind-schema.yaml"), signed).unwrap();
 
     let kinds_ts = TrustStore::from_signers(vec![TrustedSigner {
         fingerprint: fp,
-        verifying_key: vk,
+        verifying_key: vk.clone(),
         label: None,
     }]);
     let kinds_search = bundle.join(".ryeos/node/engine/kinds");

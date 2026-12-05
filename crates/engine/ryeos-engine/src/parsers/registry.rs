@@ -774,7 +774,7 @@ fn derive_canonical_ref(tools_root: &Path, path: &Path) -> Result<String, String
 mod tests {
     use super::*;
     use crate::trust::{TrustStore, TrustedSigner};
-    use lillux::crypto::SigningKey;
+    use lillux::crypto::Ed25519SigningKey;
     use std::fs;
 
     fn tempdir() -> PathBuf {
@@ -795,20 +795,20 @@ mod tests {
             .subsec_nanos() as u64
     }
 
-    fn signing_key() -> SigningKey {
-        SigningKey::from_bytes(&[7u8; 32])
+    fn signing_key() -> Ed25519SigningKey {
+        Ed25519SigningKey::from_seed(&[7u8; 32])
     }
 
-    fn trust_store(sk: &SigningKey) -> TrustStore {
-        let vk = sk.verifying_key();
+    fn trust_store(sk: &Ed25519SigningKey) -> TrustStore {
+        let vk = sk.public_key();
         TrustStore::from_signers(vec![TrustedSigner {
             fingerprint: crate::trust::compute_fingerprint(&vk),
-            verifying_key: vk,
+            verifying_key: vk.clone(),
             label: None,
         }])
     }
 
-    fn write_signed(path: &Path, content: &str, sk: &SigningKey) {
+    fn write_signed(path: &Path, content: &str, sk: &Ed25519SigningKey) {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).unwrap();
         }
@@ -884,7 +884,7 @@ formats:
     /// pass this into `ParserRegistry::load_base` so the loader can
     /// derive its directory / extensions / signature envelope without
     /// hardcoding.
-    fn parser_kinds(yaml: &str, sk: &SigningKey, ts: &TrustStore) -> KindRegistry {
+    fn parser_kinds(yaml: &str, sk: &Ed25519SigningKey, ts: &TrustStore) -> KindRegistry {
         let kinds_dir = tempdir();
         let parser_dir = kinds_dir.join("parser");
         fs::create_dir_all(&parser_dir).unwrap();
@@ -917,7 +917,7 @@ formats:
         KindRegistry::load_base(&[kinds_dir], ts).expect("test parser kind schema loads")
     }
 
-    fn default_parser_kinds(sk: &SigningKey, ts: &TrustStore) -> KindRegistry {
+    fn default_parser_kinds(sk: &Ed25519SigningKey, ts: &TrustStore) -> KindRegistry {
         parser_kinds(DEFAULT_PARSER_KIND_SCHEMA, sk, ts)
     }
 

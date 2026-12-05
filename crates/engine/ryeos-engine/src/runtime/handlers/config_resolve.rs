@@ -318,7 +318,7 @@ mod tests {
     use crate::parsers::test_helpers::dispatcher_with_canonical_bundle_descriptors;
     use crate::runtime::{ChainIntermediate, HostEnvBindings, SpecOverrides, TemplateContext};
     use crate::trust::TrustStore;
-    use lillux::crypto::SigningKey;
+    use lillux::crypto::Ed25519SigningKey;
     use serde_json::json;
     use std::collections::HashMap;
     use std::fs;
@@ -327,16 +327,16 @@ mod tests {
     const STRICT_PATH: &str =
         "bundles/bundle-release/.ryeos/config/bundle-release/payload-ownership.yaml";
 
-    fn test_signing_key() -> SigningKey {
-        SigningKey::from_bytes(&[42u8; 32])
+    fn test_signing_key() -> Ed25519SigningKey {
+        Ed25519SigningKey::from_seed(&[42u8; 32])
     }
 
     fn test_trust_store() -> TrustStore {
         let sk = test_signing_key();
-        let vk = sk.verifying_key();
+        let vk = sk.public_key();
         TrustStore::from_signers(vec![crate::trust::TrustedSigner {
             fingerprint: crate::trust::compute_fingerprint(&vk),
-            verifying_key: vk,
+            verifying_key: vk.clone(),
             label: None,
         }])
     }

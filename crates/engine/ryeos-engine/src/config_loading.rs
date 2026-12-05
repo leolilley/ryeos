@@ -542,7 +542,7 @@ pub fn deep_merge(base: Value, override_: Value) -> Value {
 mod strict_project_bundle_tests {
     use super::load_strict_signed_project_bundle_config;
     use crate::trust::{TrustStore, TrustedSigner, compute_fingerprint};
-    use lillux::crypto::SigningKey;
+    use lillux::crypto::Ed25519SigningKey;
     use std::{fs, path::Path};
 
     const CONFIG_PATH: &str =
@@ -551,16 +551,16 @@ mod strict_project_bundle_tests {
     const MANIFEST: &str =
         "name: bundle-release\nversion: 0.1.0\nprovides_kinds: []\nrequires_kinds: []\n";
 
-    fn key(seed: u8) -> SigningKey {
-        SigningKey::from_bytes(&[seed; 32])
+    fn key(seed: u8) -> Ed25519SigningKey {
+        Ed25519SigningKey::from_seed(&[seed; 32])
     }
 
-    fn trust(keys: &[SigningKey]) -> TrustStore {
+    fn trust(keys: &[Ed25519SigningKey]) -> TrustStore {
         TrustStore::from_signers(
             keys.iter()
                 .map(|key| TrustedSigner {
-                    fingerprint: compute_fingerprint(&key.verifying_key()),
-                    verifying_key: key.verifying_key(),
+                    fingerprint: compute_fingerprint(&key.public_key()),
+                    verifying_key: key.public_key(),
                     label: None,
                 })
                 .collect(),
@@ -573,7 +573,7 @@ mod strict_project_bundle_tests {
         fs::write(path, bytes).unwrap();
     }
 
-    fn signed(body: &str, key: &SigningKey) -> String {
+    fn signed(body: &str, key: &Ed25519SigningKey) -> String {
         lillux::signature::sign_content(body, key, "#", None)
     }
 
@@ -610,7 +610,7 @@ mod strict_project_bundle_tests {
         assert_eq!(loaded.value["purpose"], "exact");
         assert_eq!(
             loaded.signer_fingerprint,
-            compute_fingerprint(&publisher.verifying_key())
+            compute_fingerprint(&publisher.public_key())
         );
 
         // A second node-trusted key may not take over either source item.

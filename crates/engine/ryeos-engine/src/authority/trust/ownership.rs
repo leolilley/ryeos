@@ -592,7 +592,7 @@ mod tests {
     }
 
     fn record(byte: u8, role: SignerRole, status: SignerStatus) -> SignerRecord {
-        let key = lillux::crypto::SigningKey::from_bytes(&[byte; 32]).verifying_key();
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[byte; 32]).public_key();
         let mut record = SignerRecord::new(
             &key,
             &format!("k{byte}"),
@@ -853,35 +853,35 @@ mod tests {
     use super::super::principal_record::PrincipalEventKind;
     use super::super::principal_record::principal_record_vouching_for_tests;
 
-    fn sk(byte: u8) -> lillux::crypto::SigningKey {
-        lillux::crypto::SigningKey::from_bytes(&[byte; 32])
+    fn sk(byte: u8) -> lillux::crypto::Ed25519SigningKey {
+        lillux::crypto::Ed25519SigningKey::from_seed(&[byte; 32])
     }
 
-    fn bare(key: &lillux::crypto::SigningKey) -> String {
-        lillux::signature::compute_fingerprint(&key.verifying_key())
+    fn bare(key: &lillux::crypto::Ed25519SigningKey) -> String {
+        crate::trust::compute_fingerprint(&key.public_key())
     }
 
     /// A pinned record rooted at `root` that adds each of `added`, then
     /// applies `later` as (kind, subject), all signed by the root.
     fn pinned(
-        root: &lillux::crypto::SigningKey,
-        added: &[&lillux::crypto::SigningKey],
-        later: &[(PrincipalEventKind, &lillux::crypto::SigningKey)],
+        root: &lillux::crypto::Ed25519SigningKey,
+        added: &[&lillux::crypto::Ed25519SigningKey],
+        later: &[(PrincipalEventKind, &lillux::crypto::Ed25519SigningKey)],
     ) -> PrincipalPinEntry {
         pinned_vouching(root, added, later, &[])
     }
 
     /// [`pinned`] whose `vouch` events carry `vouched`.
     fn pinned_vouching(
-        root: &lillux::crypto::SigningKey,
-        added: &[&lillux::crypto::SigningKey],
-        later: &[(PrincipalEventKind, &lillux::crypto::SigningKey)],
+        root: &lillux::crypto::Ed25519SigningKey,
+        added: &[&lillux::crypto::Ed25519SigningKey],
+        later: &[(PrincipalEventKind, &lillux::crypto::Ed25519SigningKey)],
         vouched: &[String],
     ) -> PrincipalPinEntry {
         let mut events: Vec<(
             PrincipalEventKind,
-            &lillux::crypto::SigningKey,
-            &lillux::crypto::SigningKey,
+            &lillux::crypto::Ed25519SigningKey,
+            &lillux::crypto::Ed25519SigningKey,
         )> = added
             .iter()
             .map(|key| (PrincipalEventKind::AddKey, root, *key))
@@ -896,13 +896,13 @@ mod tests {
         }
     }
 
-    fn solo_of(key: &lillux::crypto::SigningKey) -> PrincipalId {
+    fn solo_of(key: &lillux::crypto::Ed25519SigningKey) -> PrincipalId {
         PrincipalId::solo(&format!("fp:{}", bare(key))).unwrap()
     }
 
-    fn reg(key: &lillux::crypto::SigningKey, status: SignerStatus) -> SignerRecord {
+    fn reg(key: &lillux::crypto::Ed25519SigningKey, status: SignerStatus) -> SignerRecord {
         SignerRecord::new(
-            &key.verifying_key(),
+            &key.public_key(),
             "k",
             SignerRole::Operator,
             SignerScope::operator_default(),
@@ -911,8 +911,8 @@ mod tests {
     }
 
     fn succ(
-        signer: &lillux::crypto::SigningKey,
-        predecessor: &lillux::crypto::SigningKey,
+        signer: &lillux::crypto::Ed25519SigningKey,
+        predecessor: &lillux::crypto::Ed25519SigningKey,
     ) -> TrustEvent {
         TrustEvent {
             schema: "x".into(),
@@ -927,7 +927,7 @@ mod tests {
         }
     }
 
-    fn live_link(key: &lillux::crypto::SigningKey, principal: &PrincipalId) -> KeyLinkEntry {
+    fn live_link(key: &lillux::crypto::Ed25519SigningKey, principal: &PrincipalId) -> KeyLinkEntry {
         KeyLinkEntry {
             id: "l1".into(),
             principal: principal.clone(),
@@ -1084,7 +1084,10 @@ mod tests {
         let (root, k2) = (sk(1), sk(2));
         let stated = digest_of(1);
         let other = digest_of(2);
-        let cases: [(Vec<(PrincipalEventKind, &lillux::crypto::SigningKey)>, bool); 4] = [
+        let cases: [(
+            Vec<(PrincipalEventKind, &lillux::crypto::Ed25519SigningKey)>,
+            bool,
+        ); 4] = [
             (vec![], true),
             (vec![(PrincipalEventKind::RetireKey, &k2)], true),
             (vec![(PrincipalEventKind::RevokeKey, &k2)], false),

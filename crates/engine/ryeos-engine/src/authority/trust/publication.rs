@@ -35,7 +35,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use base64::Engine as _;
-use lillux::crypto::{Signer as _, SigningKey, VerifyingKey};
+use lillux::crypto::{Ed25519SigningKey, PublicKey};
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -366,16 +366,12 @@ impl PublicationRecord {
     }
 
     /// Sign with the operator's own key; the signature is base64.
-    pub fn sign_operator(&self, key: &SigningKey) -> Result<String, PublicationRefusal> {
+    pub fn sign_operator(&self, key: &Ed25519SigningKey) -> Result<String, PublicationRefusal> {
         let signature = key.sign(self.operator_signing_text()?.as_bytes());
-        Ok(base64::engine::general_purpose::STANDARD.encode(signature.to_bytes()))
+        Ok(base64::engine::general_purpose::STANDARD.encode(signature.as_bytes()))
     }
 
-    fn verify_operator(
-        &self,
-        signature: &str,
-        key: &VerifyingKey,
-    ) -> Result<(), PublicationRefusal> {
+    fn verify_operator(&self, signature: &str, key: &PublicKey) -> Result<(), PublicationRefusal> {
         // The ledger keys on the signature's text (its digest is
         // countersigned, and a republish compares it), so one signature
         // has one text: standard padded base64, exactly as sign_operator
@@ -424,9 +420,9 @@ impl ServedPublication {
     /// What a puller checks: the record's own node fingerprint is the pinned
     /// node key's, the hash is the body's, and the node countersignature
     /// verifies under the pinned node key.
-    pub fn verify(&self, node_key: &VerifyingKey) -> Result<(), PublicationRefusal> {
+    pub fn verify(&self, node_key: &PublicKey) -> Result<(), PublicationRefusal> {
         self.record.validate_shape()?;
-        if self.record.node_fingerprint != lillux::signature::compute_fingerprint(node_key) {
+        if self.record.node_fingerprint != crate::trust::compute_fingerprint(node_key) {
             return Err(PublicationRefusal::BadSignature);
         }
         if self.record.body_hash()? != self.record_hash {
@@ -486,7 +482,7 @@ impl StoredPublication {
             .map_err(|_| PublicationRefusal::SignerNotOperator)
     }
 
-    fn verify_stored(&self, node_key: &VerifyingKey) -> Result<(), PublicationRefusal> {
+    fn verify_stored(&self, node_key: &PublicKey) -> Result<(), PublicationRefusal> {
         self.served()?.verify(node_key)
     }
 }
@@ -712,7 +708,7 @@ impl PublicationState {
 
 fn read_node_signed(
     path: &Path,
-    node_key: &VerifyingKey,
+    node_key: &PublicKey,
 ) -> Result<Option<String>, PublicationRefusal> {
     let bytes = match std::fs::File::open(path) {
         Ok(file) => lillux::read_open_regular_file_bounded(file, MAX_TRUST_DOCUMENT_BYTES)
@@ -728,7 +724,7 @@ fn read_node_signed(
 fn read_stored(
     path: &Path,
     id: &str,
-    node_key: &VerifyingKey,
+    node_key: &PublicKey,
 ) -> Result<Option<StoredPublication>, PublicationRefusal> {
     let Some(text) = read_node_signed(path, node_key)? else {
         return Ok(None);
@@ -748,7 +744,7 @@ fn read_stored(
 fn read_tombstone(
     path: &Path,
     id: &str,
-    node_key: &VerifyingKey,
+    node_key: &PublicKey,
 ) -> Result<Option<PublicationTombstone>, PublicationRefusal> {
     let Some(text) = read_node_signed(path, node_key)? else {
         return Ok(None);
@@ -767,7 +763,7 @@ fn read_tombstone(
 /// unsigned, signed by another key, edited, misnamed or malformed is a refusal.
 pub fn load_publication(
     app_root: &Path,
-    node_key: &VerifyingKey,
+    node_key: &PublicKey,
     id: &str,
 ) -> Result<PublicationState, PublicationRefusal> {
     if !is_publication_id(id) {
@@ -792,7 +788,7 @@ pub struct PublicationLedger {
 }
 
 impl PublicationLedger {
-    pub fn load(app_root: &Path, node_key: &VerifyingKey) -> Result<Self, PublicationRefusal> {
+    pub fn load(app_root: &Path, node_key: &PublicKey) -> Result<Self, PublicationRefusal> {
         let root = publications_dir(app_root);
         super::recover_interrupted_replacements(&root)
             .map_err(|error| PublicationRefusal::Store(error.to_string()))?;
@@ -879,7 +875,7 @@ fn write_node_signed(
     directory: &lillux::PinnedDirectory,
     name: &str,
     body: &str,
-    node_key: &SigningKey,
+    node_key: &Ed25519SigningKey,
 ) -> Result<(), PublicationRefusal> {
     let signed = lillux::signature::sign_content(body, node_key, "#", None);
     let _lock = directory.lock_exclusive().map_err(store_error)?;
@@ -923,7 +919,7 @@ fn child_directory(
 #[allow(clippy::too_many_arguments)]
 pub fn publish_record(
     app_root: &Path,
-    node_key: &SigningKey,
+    node_key: &Ed25519SigningKey,
     trust: &TrustStore,
     operator: &str,
     record: PublicationRecord,
@@ -932,8 +928,8 @@ pub fn publish_record(
     now: u64,
 ) -> Result<StoredPublication, PublicationRefusal> {
     record.validate_shape()?;
-    let node_verifying = node_key.verifying_key();
-    if record.node_fingerprint != lillux::signature::compute_fingerprint(&node_verifying) {
+    let node_verifying = node_key.public_key();
+    if record.node_fingerprint != crate::trust::compute_fingerprint(&node_verifying) {
         return Err(PublicationRefusal::Malformed(
             "the record is for another node".into(),
         ));
@@ -988,7 +984,7 @@ pub fn publish_record(
         &operator_signature_digest(&operator_signature),
     );
     let node_signature =
-        base64::engine::general_purpose::STANDARD.encode(node_key.sign(text.as_bytes()).to_bytes());
+        base64::engine::general_purpose::STANDARD.encode(node_key.sign(text.as_bytes()).as_bytes());
     let stored = StoredPublication {
         schema_version: STORE_SCHEMA_VERSION,
         operator: operator.to_owned(),
@@ -1013,7 +1009,7 @@ pub fn publish_record(
 /// whether this call wrote it: the first retirement is the one that counts.
 pub fn retire_publication(
     app_root: &Path,
-    node_key: &SigningKey,
+    node_key: &Ed25519SigningKey,
     id: &str,
     reason: PublicationReason,
     now: u64,
@@ -1023,7 +1019,7 @@ pub fn retire_publication(
             "id is not 32 lowercase hex digits".into(),
         ));
     }
-    let state = load_publication(app_root, &node_key.verifying_key(), id)?;
+    let state = load_publication(app_root, &node_key.public_key(), id)?;
     if let Some(existing) = state.tombstone {
         return Ok((existing, false));
     }

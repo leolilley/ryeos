@@ -29,7 +29,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use base64::Engine as _;
-use lillux::crypto::{Signature, Signer as _, SigningKey, VerifyingKey};
+use lillux::crypto::{Ed25519SigningKey, KeySignature, PublicKey};
 use ryeos_state::principal_id::PrincipalId;
 use serde::{Deserialize, Serialize};
 
@@ -219,21 +219,24 @@ fn check_signature(
 
 /// One side's signature over a body, base64: what `ryeos key link-sign`
 /// prints. The linking key and the added key each sign the same body id.
-pub fn sign_link_side(body: &KeyLinkBody, key: &SigningKey) -> Result<String, KeyLinkRefusal> {
+pub fn sign_link_side(
+    body: &KeyLinkBody,
+    key: &Ed25519SigningKey,
+) -> Result<String, KeyLinkRefusal> {
     let signature = key.sign(&body.signing_bytes()?);
-    Ok(base64::engine::general_purpose::STANDARD.encode(signature.to_bytes()))
+    Ok(base64::engine::general_purpose::STANDARD.encode(signature.as_bytes()))
 }
 
 impl SignedKeyLink {
     /// Sign `body` with the linking key (`linked_by`) and the added key.
     pub fn sign(
         body: KeyLinkBody,
-        linked_by: &SigningKey,
-        key: &SigningKey,
+        linked_by: &Ed25519SigningKey,
+        key: &Ed25519SigningKey,
     ) -> Result<Self, KeyLinkRefusal> {
         let bytes = body.signing_bytes()?;
-        let encode = |signature: Signature| {
-            base64::engine::general_purpose::STANDARD.encode(signature.to_bytes())
+        let encode = |signature: KeySignature| {
+            base64::engine::general_purpose::STANDARD.encode(signature.as_bytes())
         };
         Ok(Self {
             linked_by_signature: encode(linked_by.sign(&bytes)),
@@ -323,7 +326,7 @@ impl KeyLinkLedger {
     /// directory is an empty ledger. A document that is unsigned, signed by
     /// another key, edited, misnamed or malformed is a typed refusal: a
     /// ledger that cannot be trusted must not let a link apply.
-    pub fn load(app_root: &Path, node_key: &VerifyingKey) -> Result<Self, TrustError> {
+    pub fn load(app_root: &Path, node_key: &PublicKey) -> Result<Self, TrustError> {
         let root = key_links_dir(app_root);
         super::recover_interrupted_replacements(&root)?;
         let refusal = |path: &Path, reason: String| TrustError::KeyLinkRecordInvalid {
@@ -470,7 +473,7 @@ fn write_node_signed(
     directory: &lillux::PinnedDirectory,
     name: &str,
     body: &str,
-    node_key: &SigningKey,
+    node_key: &Ed25519SigningKey,
 ) -> Result<(), KeyLinkRefusal> {
     let signed = lillux::signature::sign_content(body, node_key, "#", None);
     let _lock = directory.lock_exclusive().map_err(store_error)?;
@@ -493,7 +496,7 @@ fn write_node_signed(
 /// same link. The caller has checked who may link what; this writes.
 pub fn write_key_link(
     app_root: &Path,
-    node_key: &SigningKey,
+    node_key: &Ed25519SigningKey,
     stored: &StoredKeyLink,
 ) -> Result<(), KeyLinkRefusal> {
     stored.link.verify()?;
@@ -512,7 +515,7 @@ pub fn write_key_link(
 /// Write the tombstone of a link. Idempotent: the first revocation counts.
 pub fn revoke_key_link(
     app_root: &Path,
-    node_key: &SigningKey,
+    node_key: &Ed25519SigningKey,
     link_id: &str,
     revoked_by: &str,
     reason: &str,
@@ -559,20 +562,20 @@ pub fn revoke_key_link(
 #[cfg(any(test, feature = "test-support"))]
 pub fn pin_link_for_tests(
     app_root: &Path,
-    node_key: &SigningKey,
-    linked_by: &SigningKey,
-    added: &SigningKey,
+    node_key: &Ed25519SigningKey,
+    linked_by: &Ed25519SigningKey,
+    added: &Ed25519SigningKey,
     principal: &str,
     lifetime_secs: u64,
 ) -> Result<KeyLinkEntry, KeyLinkRefusal> {
     let now = lillux::time::unix_secs_now();
-    let encode = |key: &SigningKey| {
-        base64::engine::general_purpose::STANDARD.encode(key.verifying_key().to_bytes())
+    let encode = |key: &Ed25519SigningKey| {
+        base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes())
     };
-    let fingerprint = |key: &SigningKey| {
+    let fingerprint = |key: &Ed25519SigningKey| {
         format!(
             "fp:{}",
-            lillux::signature::compute_fingerprint(&key.verifying_key())
+            crate::trust::compute_fingerprint(&key.public_key())
         )
     };
     let nonce: [u8; 16] = std::array::from_fn(|index| (now as u8).wrapping_add(index as u8));
@@ -607,22 +610,27 @@ pub fn pin_link_for_tests(
 mod tests {
     use super::*;
 
-    fn key(byte: u8) -> SigningKey {
-        SigningKey::from_bytes(&[byte; 32])
+    fn key(byte: u8) -> Ed25519SigningKey {
+        Ed25519SigningKey::from_seed(&[byte; 32])
     }
 
-    fn fp(key: &SigningKey) -> String {
+    fn fp(key: &Ed25519SigningKey) -> String {
         format!(
             "fp:{}",
-            lillux::signature::compute_fingerprint(&key.verifying_key())
+            crate::trust::compute_fingerprint(&key.public_key())
         )
     }
 
-    fn public(key: &SigningKey) -> String {
-        base64::engine::general_purpose::STANDARD.encode(key.verifying_key().to_bytes())
+    fn public(key: &Ed25519SigningKey) -> String {
+        base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes())
     }
 
-    fn body(by: &SigningKey, added: &SigningKey, created: u64, lifetime: u64) -> KeyLinkBody {
+    fn body(
+        by: &Ed25519SigningKey,
+        added: &Ed25519SigningKey,
+        created: u64,
+        lifetime: u64,
+    ) -> KeyLinkBody {
         KeyLinkBody {
             schema: KEY_LINK_SCHEMA.to_owned(),
             nonce: "ab".repeat(16),
@@ -730,7 +738,7 @@ mod tests {
         let stored = StoredKeyLink::new(link, "2026-11-26T00:00:00Z".to_owned()).unwrap();
         write_key_link(app_root.path(), &node, &stored).unwrap();
 
-        let ledger = KeyLinkLedger::load(app_root.path(), &node.verifying_key()).unwrap();
+        let ledger = KeyLinkLedger::load(app_root.path(), &node.public_key()).unwrap();
         let entries = ledger.entries().unwrap();
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].id, stored.id);
@@ -747,7 +755,7 @@ mod tests {
         .unwrap();
         // Put the link file back: the tombstone still wins.
         write_key_link(app_root.path(), &node, &stored).unwrap();
-        let ledger = KeyLinkLedger::load(app_root.path(), &node.verifying_key()).unwrap();
+        let ledger = KeyLinkLedger::load(app_root.path(), &node.public_key()).unwrap();
         assert!(ledger.is_revoked(&stored.id));
         assert!(ledger.entries().unwrap().is_empty());
     }
@@ -764,7 +772,7 @@ mod tests {
         .unwrap();
         let stored = StoredKeyLink::new(link, "2026-11-26T00:00:00Z".to_owned()).unwrap();
         write_key_link(app_root.path(), &key(8), &stored).unwrap();
-        assert!(KeyLinkLedger::load(app_root.path(), &key(9).verifying_key()).is_err());
+        assert!(KeyLinkLedger::load(app_root.path(), &key(9).public_key()).is_err());
     }
 
     #[test]
@@ -790,7 +798,7 @@ mod tests {
                 .plant_interrupted_conditional_replacement(OsStr::new(&name), &bytes, committed)
                 .unwrap();
 
-            let ledger = KeyLinkLedger::load(app_root.path(), &node.verifying_key()).unwrap();
+            let ledger = KeyLinkLedger::load(app_root.path(), &node.public_key()).unwrap();
             assert_eq!(ledger.entries().unwrap().len(), 1, "committed {committed}");
             let left: Vec<String> = std::fs::read_dir(&dir)
                 .unwrap()
@@ -800,7 +808,7 @@ mod tests {
             assert!(left.is_empty(), "committed {committed}: {left:?}");
 
             std::fs::write(dir.join("stray.json"), b"not a link").unwrap();
-            assert!(KeyLinkLedger::load(app_root.path(), &node.verifying_key()).is_err());
+            assert!(KeyLinkLedger::load(app_root.path(), &node.public_key()).is_err());
         }
     }
 }

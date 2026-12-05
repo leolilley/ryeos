@@ -4874,7 +4874,7 @@ mod tests {
     };
     use crate::trust::{TrustStore, TrustedSigner};
     use base64::Engine as _;
-    use lillux::crypto::SigningKey;
+    use lillux::crypto::Ed25519SigningKey;
     use std::fs;
     use std::path::Path;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -4986,17 +4986,17 @@ mod tests {
         }
     }
 
-    fn test_signing_key() -> SigningKey {
-        SigningKey::from_bytes(&[42u8; 32])
+    fn test_signing_key() -> Ed25519SigningKey {
+        Ed25519SigningKey::from_seed(&[42u8; 32])
     }
 
     fn test_trust_store() -> TrustStore {
         let sk = test_signing_key();
-        let vk = sk.verifying_key();
+        let vk = sk.public_key();
         let fp = crate::trust::compute_fingerprint(&vk);
         TrustStore::from_signers(vec![TrustedSigner {
             fingerprint: fp,
-            verifying_key: vk,
+            verifying_key: vk.clone(),
             label: None,
         }])
     }
@@ -6176,10 +6176,9 @@ formats:
 
     fn signed_tool_content(
         body: &str,
-        signing_key: &lillux::crypto::SigningKey,
+        signing_key: &lillux::crypto::Ed25519SigningKey,
         fingerprint: &str,
     ) -> String {
-        use lillux::crypto::Signer;
         use sha2::{Digest, Sha256};
 
         let hash = {
@@ -6191,8 +6190,8 @@ formats:
             }
             out
         };
-        let sig: lillux::crypto::Signature = signing_key.sign(hash.as_bytes());
-        let sig_b64 = base64::engine::general_purpose::STANDARD.encode(sig.to_bytes());
+        let sig = signing_key.sign(hash.as_bytes());
+        let sig_b64 = base64::engine::general_purpose::STANDARD.encode(sig.as_bytes());
         format!("# ryeos:signed:2026-04-10T00:00:00Z:{hash}:{sig_b64}:{fingerprint}\n{body}")
     }
 
@@ -6205,8 +6204,8 @@ formats:
 
         let kinds = KindRegistry::load_base(&[kinds_dir], &ts).unwrap();
 
-        let signing_key = lillux::crypto::SigningKey::from_bytes(&[42u8; 32]);
-        let verifying_key = signing_key.verifying_key();
+        let signing_key = lillux::crypto::Ed25519SigningKey::from_seed(&[42u8; 32]);
+        let verifying_key = signing_key.public_key();
         let fp = crate::trust::compute_fingerprint(&verifying_key);
 
         let body = "# ryeos-tool:\n#   note: hello\nprint('hello')\n";
@@ -6217,7 +6216,7 @@ formats:
 
         let trust_store = TrustStore::from_signers(vec![TrustedSigner {
             fingerprint: fp.clone(),
-            verifying_key,
+            verifying_key: verifying_key.clone(),
             label: None,
         }]);
 
@@ -6473,8 +6472,8 @@ formats:
 
         let kinds = KindRegistry::load_base(&[kinds_dir], &ts).unwrap();
 
-        let signing_key = lillux::crypto::SigningKey::from_bytes(&[42u8; 32]);
-        let fp = crate::trust::compute_fingerprint(&signing_key.verifying_key());
+        let signing_key = lillux::crypto::Ed25519SigningKey::from_seed(&[42u8; 32]);
+        let fp = crate::trust::compute_fingerprint(&signing_key.public_key());
 
         let body = "# ryeos-tool:\n#   note: hello\nprint('hello')\n";
         let content = signed_tool_content(body, &signing_key, &fp);

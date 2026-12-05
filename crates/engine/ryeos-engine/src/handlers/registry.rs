@@ -434,7 +434,11 @@ fn load_and_verify_handler(
     let resolved = resolve_bundle_binary_ref(
         &descriptor.binary_ref,
         bundle_root,
-        |fp| trust_store.get(fp).map(|signer| signer.verifying_key),
+        |fp| {
+            trust_store
+                .get(fp)
+                .map(|signer| signer.verifying_key.clone())
+        },
         trust_class,
     );
 

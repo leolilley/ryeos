@@ -262,8 +262,8 @@ fn empty_native_prefix_errors() {
 
 #[test]
 fn signed_manifest_ref_requires_cryptographic_proof() {
-    let key = lillux::crypto::SigningKey::from_bytes(&[41; 32]);
-    let fingerprint = lillux::signature::compute_fingerprint(&key.verifying_key());
+    let key = lillux::crypto::Ed25519SigningKey::from_seed(&[41; 32]);
+    let fingerprint = ryeos_engine::trust::compute_fingerprint(&key.public_key());
     let manifest_hash = "ab".repeat(32);
     let signed = lillux::signature::sign_content(
         &format!("{EXECUTOR_MANIFEST_REF_DOMAIN}\n{manifest_hash}\n"),
@@ -274,7 +274,7 @@ fn signed_manifest_ref_requires_cryptographic_proof() {
 
     let verified = verify_signed_executor_manifest_ref(
         &signed,
-        |candidate| (candidate == fingerprint.as_str()).then(|| key.verifying_key()),
+        |candidate| (candidate == fingerprint.as_str()).then(|| key.public_key()),
         ryeos_engine::resolution::TrustClass::TrustedBundle,
     )
     .unwrap();

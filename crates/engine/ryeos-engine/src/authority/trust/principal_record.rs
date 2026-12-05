@@ -30,7 +30,7 @@ use std::collections::{HashMap, HashSet};
 use base64::Engine as _;
 use lillux::DigestParseError;
 use lillux::Sha256Digest;
-use lillux::crypto::{Signature, Signer as _, SigningKey};
+use lillux::crypto::{Ed25519SigningKey, KeySignature};
 use ryeos_state::principal_id::PrincipalId;
 use serde::{Deserialize, Serialize};
 
@@ -308,16 +308,16 @@ pub struct SignedPrincipalEvent {
     pub subject_signature: Option<String>,
 }
 
-fn encode_signature(signature: Signature) -> String {
-    base64::engine::general_purpose::STANDARD.encode(signature.to_bytes())
+fn encode_signature(signature: KeySignature) -> String {
+    base64::engine::general_purpose::STANDARD.encode(signature.as_bytes())
 }
 
 impl SignedPrincipalEvent {
     /// Sign `body` with the signer key and, for `add_key`, the subject key.
     pub fn sign(
         body: PrincipalEventBody,
-        signer: &SigningKey,
-        subject: Option<&SigningKey>,
+        signer: &Ed25519SigningKey,
+        subject: Option<&Ed25519SigningKey>,
     ) -> Result<Self, PrincipalRecordRefusal> {
         let bytes = body.signing_text()?.into_bytes();
         Ok(Self {
@@ -404,7 +404,7 @@ impl PrincipalOwnerFacts {
     /// `app_root`, verified under the node key.
     pub fn load(
         app_root: &std::path::Path,
-        node_key: &lillux::crypto::VerifyingKey,
+        node_key: &lillux::crypto::PublicKey,
     ) -> Result<Self, super::TrustError> {
         let records = super::load_signer_records(&super::signers_dir(app_root), node_key)?;
         Ok(Self::from_operator_fingerprints(
@@ -829,8 +829,8 @@ impl PrincipalRecord {
 
 #[cfg(any(test, feature = "test-support"))]
 pub fn principal_record_for_tests(
-    root: &SigningKey,
-    events: &[(PrincipalEventKind, &SigningKey, &SigningKey)],
+    root: &Ed25519SigningKey,
+    events: &[(PrincipalEventKind, &Ed25519SigningKey, &Ed25519SigningKey)],
 ) -> PrincipalRecord {
     principal_record_vouching_for_tests(root, events, &[])
 }
@@ -840,23 +840,23 @@ pub fn principal_record_for_tests(
 /// unique as the verifier requires). Bare digests are written tagged.
 #[cfg(any(test, feature = "test-support"))]
 pub fn principal_record_vouching_for_tests(
-    root: &SigningKey,
-    events: &[(PrincipalEventKind, &SigningKey, &SigningKey)],
+    root: &Ed25519SigningKey,
+    events: &[(PrincipalEventKind, &Ed25519SigningKey, &Ed25519SigningKey)],
     vouched: &[String],
 ) -> PrincipalRecord {
     use base64::Engine as _;
 
     use ryeos_state::principal_id::PRINCIPAL_ID_V1_PREFIX;
-    let fingerprint = |key: &SigningKey| {
+    let fingerprint = |key: &Ed25519SigningKey| {
         format!(
             "fp:{}",
-            lillux::signature::compute_fingerprint(&key.verifying_key())
+            crate::trust::compute_fingerprint(&key.public_key())
         )
     };
-    let public = |key: &SigningKey| {
+    let public = |key: &Ed25519SigningKey| {
         format!(
             "ed25519:{}",
-            base64::engine::general_purpose::STANDARD.encode(key.verifying_key().to_bytes())
+            base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes())
         )
     };
     let principal = PrincipalId::solo(&fingerprint(root))
@@ -914,21 +914,21 @@ pub fn principal_record_vouching_for_tests(
 mod tests {
     use super::*;
 
-    fn key(byte: u8) -> SigningKey {
-        SigningKey::from_bytes(&[byte; 32])
+    fn key(byte: u8) -> Ed25519SigningKey {
+        Ed25519SigningKey::from_seed(&[byte; 32])
     }
 
-    fn fp(key: &SigningKey) -> String {
+    fn fp(key: &Ed25519SigningKey) -> String {
         format!(
             "fp:{}",
-            lillux::signature::compute_fingerprint(&key.verifying_key())
+            crate::trust::compute_fingerprint(&key.public_key())
         )
     }
 
-    fn public(key: &SigningKey) -> String {
+    fn public(key: &Ed25519SigningKey) -> String {
         format!(
             "ed25519:{}",
-            base64::engine::general_purpose::STANDARD.encode(key.verifying_key().to_bytes())
+            base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes())
         )
     }
 
@@ -953,7 +953,7 @@ mod tests {
 
     /// A record being built by hand: the root is key(1).
     struct Fx {
-        root: SigningKey,
+        root: Ed25519SigningKey,
         principal: String,
         inception: String,
         events: Vec<SignedPrincipalEvent>,
@@ -964,7 +964,7 @@ mod tests {
             Self::with_root(key(1))
         }
 
-        fn with_root(root: SigningKey) -> Self {
+        fn with_root(root: Ed25519SigningKey) -> Self {
             let principal = PrincipalId::solo(&fp(&root)).unwrap().as_text();
             let inception = format!("sha256:{}", principal.strip_prefix("pid:v1:").unwrap());
             Self {
@@ -985,8 +985,8 @@ mod tests {
         fn body(
             &self,
             kind: PrincipalEventKind,
-            signer: &SigningKey,
-            subject: &SigningKey,
+            signer: &Ed25519SigningKey,
+            subject: &Ed25519SigningKey,
             vouched: Vec<String>,
         ) -> PrincipalEventBody {
             PrincipalEventBody {
@@ -1006,8 +1006,8 @@ mod tests {
         fn push_body(
             &mut self,
             body: PrincipalEventBody,
-            signer: &SigningKey,
-            subject: &SigningKey,
+            signer: &Ed25519SigningKey,
+            subject: &Ed25519SigningKey,
         ) {
             let subject_signer = (body.kind == PrincipalEventKind::AddKey).then_some(subject);
             self.events
@@ -1017,15 +1017,15 @@ mod tests {
         fn push(
             &mut self,
             kind: PrincipalEventKind,
-            signer: &SigningKey,
-            subject: &SigningKey,
+            signer: &Ed25519SigningKey,
+            subject: &Ed25519SigningKey,
             vouched: Vec<String>,
         ) {
             let body = self.body(kind, signer, subject, vouched);
             self.push_body(body, signer, subject);
         }
 
-        fn add(&mut self, signer: &SigningKey, subject: &SigningKey) {
+        fn add(&mut self, signer: &Ed25519SigningKey, subject: &Ed25519SigningKey) {
             self.push(PrincipalEventKind::AddKey, signer, subject, Vec::new());
         }
 
@@ -1674,8 +1674,8 @@ mod tests {
         )
     }
 
-    fn untagged(key: &SigningKey) -> String {
-        base64::engine::general_purpose::STANDARD.encode(key.verifying_key().to_bytes())
+    fn untagged(key: &Ed25519SigningKey) -> String {
+        base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes())
     }
 
     #[test]
@@ -1691,9 +1691,9 @@ mod tests {
             .unwrap();
             assert_eq!(
                 parsed.fingerprint().to_hex(),
-                lillux::signature::compute_fingerprint(&signing.verifying_key())
+                crate::trust::compute_fingerprint(&signing.public_key())
             );
-            assert_eq!(parsed.raw_bytes(), signing.verifying_key().as_bytes());
+            assert_eq!(parsed.raw_bytes(), signing.public_key().raw_bytes());
             let before = PrincipalId::solo(&fp(&signing)).unwrap();
             let after =
                 PrincipalId::solo(&format!("fp:{}", parsed.fingerprint().to_hex())).unwrap();
@@ -2016,9 +2016,10 @@ mod tests {
             lillux::crypto::role::OPERATOR
         );
         // A record holding an operator key in any event.
-        let holder = PrincipalOwnerFacts::from_operator_fingerprints([
-            lillux::signature::compute_fingerprint(&a.verifying_key()),
-        ]);
+        let holder =
+            PrincipalOwnerFacts::from_operator_fingerprints([crate::trust::compute_fingerprint(
+                &a.public_key(),
+            )]);
         assert_eq!(
             member.key_role(Some(&holder)),
             lillux::crypto::role::OPERATOR

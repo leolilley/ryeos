@@ -22,7 +22,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use base64::Engine as _;
-use lillux::crypto::{DecodePublicKey, VerifyingKey};
+use lillux::crypto::PublicKey;
 
 use crate::handlers::HandlerRegistry;
 use crate::kind_registry::KindRegistry;
@@ -84,18 +84,30 @@ pub fn workflow_bundle_roots() -> [PathBuf; 3] {
 /// `<app_root>/.ryeos/node/operator/signing/private_key.pem` from operator state.
 ///
 /// PEM source: `crates/bin/daemon/tests/fixtures/trusted_signers/<fp>.toml`.
-pub fn platform_author_verifying_key() -> VerifyingKey {
+pub fn platform_author_verifying_key() -> PublicKey {
     const PEM: &str = "-----BEGIN PUBLIC KEY-----\n\
                        MCowBQYDK2VwAyEAARaVpY8d1iAKhKuLuDbEPZIpdRmb10H6QkuuXqNpZA4=\n\
                        -----END PUBLIC KEY-----\n";
-    VerifyingKey::from_public_key_pem(PEM).expect("platform-author public key PEM must decode")
+    // An Ed25519 SubjectPublicKeyInfo ends with the 32 raw key bytes.
+    let body: String = PEM
+        .lines()
+        .filter(|line| !line.starts_with("-----"))
+        .collect();
+    let der = base64::engine::general_purpose::STANDARD
+        .decode(body)
+        .expect("platform-author public key PEM must decode");
+    PublicKey::from_raw(
+        lillux::crypto::KeyAlgorithm::Ed25519,
+        &der[der.len() - 32..],
+    )
+    .expect("platform-author public key must be valid Ed25519")
 }
 
 /// Dev publisher verifying key (`741a8bc6...`) — the key used by
 /// `populate-bundles.sh` (via `.dev-keys/PUBLISHER_DEV.pem`) to sign
 /// dev-tree bundles. Tests must trust this key because CI and local dev
 /// workflows publish with it.
-pub fn dev_publisher_verifying_key() -> VerifyingKey {
+pub fn dev_publisher_verifying_key() -> PublicKey {
     // ed25519:sDKyQ9rFxIduNjGtXq6aTrLlAg39177NzCT1+YYqpRk=
     const B64: &str = "sDKyQ9rFxIduNjGtXq6aTrLlAg39177NzCT1+YYqpRk=";
     let bytes: [u8; 32] = base64::engine::general_purpose::STANDARD
@@ -103,7 +115,8 @@ pub fn dev_publisher_verifying_key() -> VerifyingKey {
         .expect("dev key base64 decode")
         .try_into()
         .expect("dev key must be 32 bytes");
-    VerifyingKey::from_bytes(&bytes).expect("dev key must be valid Ed25519")
+    PublicKey::from_raw(lillux::crypto::KeyAlgorithm::Ed25519, &bytes)
+        .expect("dev key must be valid Ed25519")
 }
 
 /// Trust store for verifying live core-bundle artifacts. Includes both
@@ -111,20 +124,20 @@ pub fn dev_publisher_verifying_key() -> VerifyingKey {
 /// (`741a8bc6...`) so tests work with both official and dev-signed bundles.
 pub fn live_trust_store() -> TrustStore {
     let platform_vk = platform_author_verifying_key();
-    let platform_fp = lillux::signature::compute_fingerprint(&platform_vk);
+    let platform_fp = crate::trust::compute_fingerprint(&platform_vk);
 
     let dev_vk = dev_publisher_verifying_key();
-    let dev_fp = lillux::signature::compute_fingerprint(&dev_vk);
+    let dev_fp = crate::trust::compute_fingerprint(&dev_vk);
 
     TrustStore::from_signers(vec![
         TrustedSigner {
             fingerprint: platform_fp,
-            verifying_key: platform_vk,
+            verifying_key: platform_vk.clone(),
             label: Some("test-support: platform author".into()),
         },
         TrustedSigner {
             fingerprint: dev_fp,
-            verifying_key: dev_vk,
+            verifying_key: dev_vk.clone(),
             label: Some("test-support: dev publisher".into()),
         },
     ])
@@ -210,10 +223,23 @@ where
 
 // ── Signer registry fixtures ────────────────────────────────────────
 
+/// The signing key a fixture stored as PKCS#8 PEM at `path`.
+fn load_fixture_key(path: &std::path::Path) -> lillux::crypto::Ed25519SigningKey {
+    let pem = std::fs::read_to_string(path).expect("read fixture node key");
+    lillux::crypto::Ed25519SigningKey::from_pkcs8_pem(&pem).expect("load fixture node key")
+}
+
+/// Create a fixture signing key file through Lillux's private key store and
+/// load it back.
+fn create_fixture_key(path: &std::path::Path) -> lillux::crypto::Ed25519SigningKey {
+    lillux::crypto::create_signing_key(path).expect("create fixture node key");
+    load_fixture_key(path)
+}
+
 /// Write the minimal public identity document for `node_key` under
 /// `app_root` unless the node already has one, so a fixture that created
 /// only the private key can load the signer registry.
-pub fn write_node_public_identity(app_root: &std::path::Path, node_vk: &VerifyingKey) {
+pub fn write_node_public_identity(app_root: &std::path::Path, node_vk: &PublicKey) {
     let public_path = crate::trust::node_public_identity_path(app_root);
     if public_path.exists() {
         return;
@@ -223,7 +249,7 @@ pub fn write_node_public_identity(app_root: &std::path::Path, node_vk: &Verifyin
         "principal_id": format!("fp:{}", crate::trust::compute_fingerprint(node_vk)),
         "signing_key": format!(
             "ed25519:{}",
-            base64::engine::general_purpose::STANDARD.encode(node_vk.as_bytes())
+            base64::engine::general_purpose::STANDARD.encode(node_vk.raw_bytes())
         ),
     });
     std::fs::write(&public_path, doc.to_string()).expect("write fixture public identity");
@@ -237,7 +263,7 @@ pub fn write_node_public_identity(app_root: &std::path::Path, node_vk: &Verifyin
 /// with a minimal public identity document. Returns the pinned fingerprint.
 pub fn pin_signer(
     app_root: &std::path::Path,
-    verifying_key: &VerifyingKey,
+    verifying_key: &PublicKey,
     label: &str,
     role: crate::trust::SignerRole,
     scope: crate::trust::SignerScope,
@@ -246,19 +272,19 @@ pub fn pin_signer(
     std::fs::create_dir_all(&identity_dir).expect("create fixture node identity dir");
     let key_path = identity_dir.join("private_key.pem");
     let node_key = if key_path.exists() {
-        lillux::crypto::load_signing_key(&key_path).expect("load fixture node key")
+        load_fixture_key(&key_path)
     } else {
-        lillux::crypto::create_signing_key(&key_path).expect("create fixture node key")
+        create_fixture_key(&key_path)
     };
-    write_node_public_identity(app_root, &node_key.verifying_key());
+    write_node_public_identity(app_root, &node_key.public_key());
     pin_signer_with_node_key(app_root, &node_key, verifying_key, label, role, scope)
 }
 
 /// Like [`pin_signer`] for fixtures that already own the node signing key.
 pub fn pin_signer_with_node_key(
     app_root: &std::path::Path,
-    node_key: &lillux::crypto::SigningKey,
-    verifying_key: &VerifyingKey,
+    node_key: &lillux::crypto::Ed25519SigningKey,
+    verifying_key: &PublicKey,
     label: &str,
     role: crate::trust::SignerRole,
     scope: crate::trust::SignerScope,
@@ -272,8 +298,8 @@ pub fn pin_signer_with_node_key(
 /// the record and its event for byte-stable fixtures; `None` signs now.
 pub fn pin_signer_chained(
     app_root: &std::path::Path,
-    node_key: &lillux::crypto::SigningKey,
-    verifying_key: &VerifyingKey,
+    node_key: &lillux::crypto::Ed25519SigningKey,
+    verifying_key: &PublicKey,
     label: &str,
     role: crate::trust::SignerRole,
     scope: crate::trust::SignerScope,
@@ -304,7 +330,7 @@ pub fn pin_signer_chained(
         })
         .collect::<Vec<_>>();
     chain.sort_by_key(|event| event.seq);
-    let node_fingerprint = crate::trust::compute_fingerprint(&node_key.verifying_key());
+    let node_fingerprint = crate::trust::compute_fingerprint(&node_key.public_key());
     let event = crate::trust::TrustEvent {
         schema: crate::trust::TRUST_EVENT_SCHEMA.to_string(),
         seq: chain.len() as u64 + 1,
@@ -348,7 +374,7 @@ pub fn set_signer_status(
         .join("node")
         .join("identity")
         .join("private_key.pem");
-    let node_key = lillux::crypto::load_signing_key(&key_path).expect("load fixture node key");
+    let node_key = load_fixture_key(&key_path);
     let dir = crate::trust::signers_dir(app_root);
     let record_path = dir.join(format!("{fingerprint}.yaml"));
     let text = std::fs::read_to_string(&record_path).expect("read fixture signer record");
@@ -383,7 +409,7 @@ pub fn set_signer_status(
         signer: fingerprint.to_string(),
         record_digest: record.content_digest(),
         request_digest: lillux::cas::sha256_hex(b"fixture"),
-        operator: crate::trust::compute_fingerprint(&node_key.verifying_key()),
+        operator: crate::trust::compute_fingerprint(&node_key.public_key()),
         predecessor: None,
     };
     let event_body = serde_yaml::to_string(&event).expect("serialize fixture key event");
@@ -416,7 +442,7 @@ pub fn write_retired_holdings(
         .join("node")
         .join("identity")
         .join("private_key.pem");
-    let node_key = lillux::crypto::load_signing_key(&key_path).expect("load fixture node key");
+    let node_key = load_fixture_key(&key_path);
     let holdings = crate::trust::RetiredHoldings::new(fingerprint, digests);
     let dir = crate::trust::holdings_dir(app_root);
     std::fs::create_dir_all(&dir).expect("create fixture holdings dir");

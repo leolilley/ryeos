@@ -19,7 +19,7 @@
 use std::path::{Path, PathBuf};
 
 use base64::Engine as _;
-use lillux::crypto::{SigningKey, VerifyingKey};
+use lillux::crypto::{Ed25519SigningKey, PublicKey};
 use serde::{Deserialize, Serialize};
 
 use crate::contracts::ItemSpace;
@@ -658,7 +658,7 @@ impl SignerRecord {
     /// Build a record for a key. `event` is filled by the writer once the
     /// event that produces the record exists.
     pub fn new(
-        verifying_key: &VerifyingKey,
+        verifying_key: &PublicKey,
         label: &str,
         role: SignerRole,
         scope: SignerScope,
@@ -669,7 +669,7 @@ impl SignerRecord {
             fingerprint: super::compute_fingerprint(verifying_key),
             public_key: format!(
                 "ed25519:{}",
-                base64::engine::general_purpose::STANDARD.encode(verifying_key.as_bytes())
+                base64::engine::general_purpose::STANDARD.encode(verifying_key.raw_bytes())
             ),
             label: label.to_string(),
             role,
@@ -680,7 +680,7 @@ impl SignerRecord {
     }
 
     /// Decode `public_key` and check it hashes to `fingerprint`.
-    pub fn verifying_key(&self) -> Result<VerifyingKey, String> {
+    pub fn verifying_key(&self) -> Result<PublicKey, String> {
         let key =
             super::keys::tagged(&self.public_key, self.role.as_str()).map_err(
                 |error| match error {
@@ -698,9 +698,6 @@ impl SignerRecord {
                     }
                 },
             )?;
-        let key = *key
-            .as_ed25519()
-            .ok_or_else(|| "public_key is not an Ed25519 key".to_string())?;
         let actual = super::compute_fingerprint(&key);
         if actual != self.fingerprint {
             return Err(format!(
@@ -727,7 +724,7 @@ impl SignerRecord {
     }
 
     /// Render the node-signed on-disk form.
-    pub fn render_signed(&self, node_key: &SigningKey) -> Result<String, TrustError> {
+    pub fn render_signed(&self, node_key: &Ed25519SigningKey) -> Result<String, TrustError> {
         let body = serde_yaml::to_string(self).map_err(|e| TrustError::RecordTampered {
             path: PathBuf::from(format!("{}.yaml", self.fingerprint)),
             reason: format!("cannot serialize record: {e}"),
@@ -814,7 +811,7 @@ fn envelope() -> crate::contracts::SignatureEnvelope {
 pub fn verify_node_signed_text(
     path: &Path,
     bytes: &[u8],
-    node_key: &VerifyingKey,
+    node_key: &PublicKey,
 ) -> Result<String, TrustError> {
     let content = std::str::from_utf8(bytes).map_err(|_| TrustError::RecordTampered {
         path: path.to_path_buf(),
@@ -869,7 +866,7 @@ pub fn verify_node_signed_text(
 pub fn parse_signer_record(
     path: &Path,
     bytes: &[u8],
-    node_key: &VerifyingKey,
+    node_key: &PublicKey,
 ) -> Result<SignerRecord, TrustError> {
     let body = verify_node_signed_text(path, bytes, node_key)?;
     let value: serde_yaml::Value =
@@ -938,7 +935,7 @@ pub fn parse_signer_record(
 }
 
 /// Read the node verifying key from the node's public identity document.
-pub fn load_node_verifying_key(app_root: &Path) -> Result<VerifyingKey, TrustError> {
+pub fn load_node_verifying_key(app_root: &Path) -> Result<PublicKey, TrustError> {
     let path = node_public_identity_path(app_root);
     let unavailable = |reason: String| TrustError::NodeIdentityUnavailable {
         path: path.clone(),
@@ -962,9 +959,6 @@ pub fn load_node_verifying_key(app_root: &Path) -> Result<VerifyingKey, TrustErr
             super::keys::KeyRead::Length(_) => "signing_key must decode to 32 bytes".to_string(),
         })
     })?;
-    let key = *key
-        .as_ed25519()
-        .ok_or_else(|| unavailable("missing `signing_key` (ed25519:<base64>)".to_string()))?;
     if let Some(principal) = doc.get("principal_id").and_then(|v| v.as_str()) {
         let expected = format!("fp:{}", super::compute_fingerprint(&key));
         if principal != expected {
@@ -984,7 +978,7 @@ pub fn load_node_verifying_key(app_root: &Path) -> Result<VerifyingKey, TrustErr
 /// refusal still refuses the whole registry.
 pub fn load_signer_records(
     signers_dir: &Path,
-    node_key: &VerifyingKey,
+    node_key: &PublicKey,
 ) -> Result<Vec<SignerRecord>, TrustError> {
     let (records, refused) = load_signer_records_reporting(signers_dir, node_key)?;
     for refusal in &refused {
@@ -1001,7 +995,7 @@ pub fn load_signer_records(
 /// reports (doctor, `ryeos trust list`).
 pub fn load_signer_records_reporting(
     signers_dir: &Path,
-    node_key: &VerifyingKey,
+    node_key: &PublicKey,
 ) -> Result<(Vec<SignerRecord>, Vec<TrustError>), TrustError> {
     let mut files: Vec<(PathBuf, Vec<u8>)> = Vec::new();
     let mut count = 0_usize;
@@ -1127,7 +1121,7 @@ impl TrustEvent {
         format!("{:08}-{}.yaml", self.seq, self.digest())
     }
 
-    pub fn render_signed(&self, node_key: &SigningKey) -> Result<String, TrustError> {
+    pub fn render_signed(&self, node_key: &Ed25519SigningKey) -> Result<String, TrustError> {
         let body = serde_yaml::to_string(self).map_err(|e| TrustError::EventChainBroken {
             path: PathBuf::from(self.file_name()),
             reason: format!("cannot serialize event: {e}"),
@@ -1140,7 +1134,7 @@ impl TrustEvent {
 pub fn parse_trust_event(
     path: &Path,
     bytes: &[u8],
-    node_key: &VerifyingKey,
+    node_key: &PublicKey,
 ) -> Result<TrustEvent, TrustError> {
     let body = verify_node_signed_text(path, bytes, node_key)?;
     let value: serde_yaml::Value =
@@ -1181,7 +1175,7 @@ pub fn parse_trust_event(
 /// digest, every event node-signed. A missing directory is an empty chain.
 pub fn load_event_chain(
     events_dir: &Path,
-    node_key: &VerifyingKey,
+    node_key: &PublicKey,
 ) -> Result<Vec<TrustEvent>, TrustError> {
     Ok(load_event_chain_timed(events_dir, node_key)?
         .into_iter()
@@ -1194,7 +1188,7 @@ pub fn load_event_chain(
 /// like any other unreadable record.
 pub fn load_event_chain_timed(
     events_dir: &Path,
-    node_key: &VerifyingKey,
+    node_key: &PublicKey,
 ) -> Result<Vec<(TrustEvent, String)>, TrustError> {
     let mut files: Vec<(PathBuf, Vec<u8>)> = Vec::new();
     let mut count = 0_usize;
@@ -1312,13 +1306,13 @@ pub struct SuccessionStatement {
 }
 
 impl SuccessionStatement {
-    pub fn new(old_fingerprint: &str, new_key: &VerifyingKey, issued_at: &str) -> Self {
+    pub fn new(old_fingerprint: &str, new_key: &PublicKey, issued_at: &str) -> Self {
         Self {
             schema: SUCCESSION_SCHEMA.to_string(),
             old_fingerprint: old_fingerprint.to_string(),
             new_public_key: format!(
                 "ed25519:{}",
-                base64::engine::general_purpose::STANDARD.encode(new_key.as_bytes())
+                base64::engine::general_purpose::STANDARD.encode(new_key.raw_bytes())
             ),
             new_fingerprint: super::compute_fingerprint(new_key),
             issued_at: issued_at.to_string(),
@@ -1326,7 +1320,7 @@ impl SuccessionStatement {
     }
 
     /// Render signed by the old key.
-    pub fn render_signed(&self, old_key: &SigningKey) -> Result<String, String> {
+    pub fn render_signed(&self, old_key: &Ed25519SigningKey) -> Result<String, String> {
         let body = serde_yaml::to_string(self).map_err(|e| e.to_string())?;
         Ok(lillux::signature::sign_content(&body, old_key, "#", None))
     }
@@ -1386,7 +1380,7 @@ impl SuccessionStatement {
 
     /// The new key, judged under `role`: the successor enters the role of the
     /// key it replaces.
-    pub fn new_verifying_key(&self, role: SignerRole) -> Result<VerifyingKey, String> {
+    pub fn new_verifying_key(&self, role: SignerRole) -> Result<PublicKey, String> {
         let key =
             super::keys::tagged(&self.new_public_key, role.as_str()).map_err(
                 |error| match error {
@@ -1402,9 +1396,7 @@ impl SuccessionStatement {
                     super::keys::KeyRead::Invalid(d) => format!("invalid new public key: {d}"),
                 },
             )?;
-        key.as_ed25519()
-            .copied()
-            .ok_or_else(|| "invalid new public key".to_string())
+        Ok(key)
     }
 }
 

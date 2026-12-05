@@ -24,7 +24,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use lillux::crypto::{SigningKey, VerifyingKey};
+use lillux::crypto::{Ed25519SigningKey, PublicKey};
 use serde::{Deserialize, Serialize};
 
 use super::registry::{NODE_TRUST_DIR, TrustError, verify_node_signed_text};
@@ -70,7 +70,7 @@ impl RetiredHoldings {
     }
 
     /// Render the node-signed on-disk form, signed the way signer records are.
-    pub fn render_signed(&self, node_key: &SigningKey) -> Result<String, TrustError> {
+    pub fn render_signed(&self, node_key: &Ed25519SigningKey) -> Result<String, TrustError> {
         let body = serde_yaml::to_string(self).map_err(|e| TrustError::RecordTampered {
             path: PathBuf::from(self.file_name()),
             reason: format!("cannot serialize holdings record: {e}"),
@@ -110,7 +110,7 @@ fn is_lower_hex_digest(value: &str) -> bool {
 pub fn parse_retired_holdings(
     path: &Path,
     bytes: &[u8],
-    node_key: &VerifyingKey,
+    node_key: &PublicKey,
     fingerprint: &str,
 ) -> Result<RetiredHoldings, TrustError> {
     let body = verify_node_signed_text(path, bytes, node_key)?;
@@ -161,7 +161,7 @@ pub fn parse_retired_holdings(
 /// Read and verify the holdings record of the retired signer `fingerprint`.
 pub fn load_retired_holdings(
     app_root: &Path,
-    node_key: &VerifyingKey,
+    node_key: &PublicKey,
     fingerprint: &str,
 ) -> Result<RetiredHoldings, TrustError> {
     let path = holdings_dir(app_root).join(format!("{fingerprint}.yaml"));
@@ -184,14 +184,14 @@ mod tests {
 
     #[test]
     fn a_holdings_record_round_trips_under_the_node_key() {
-        let node = SigningKey::from_bytes(&[5; 32]);
+        let node = Ed25519SigningKey::from_seed(&[5; 32]);
         let holdings = RetiredHoldings::new(&"f".repeat(64), [digest(1), digest(2)].into());
         let path = PathBuf::from(holdings.file_name());
         let signed = holdings.render_signed(&node).unwrap();
         let parsed = parse_retired_holdings(
             &path,
             signed.as_bytes(),
-            &node.verifying_key(),
+            &node.public_key(),
             &"f".repeat(64),
         )
         .unwrap();
@@ -200,15 +200,15 @@ mod tests {
 
     #[test]
     fn a_holdings_record_signed_by_another_key_is_refused() {
-        let node = SigningKey::from_bytes(&[5; 32]);
-        let other = SigningKey::from_bytes(&[6; 32]);
+        let node = Ed25519SigningKey::from_seed(&[5; 32]);
+        let other = Ed25519SigningKey::from_seed(&[6; 32]);
         let holdings = RetiredHoldings::new(&"f".repeat(64), [digest(1)].into());
         let path = PathBuf::from(holdings.file_name());
         let signed = holdings.render_signed(&other).unwrap();
         let error = parse_retired_holdings(
             &path,
             signed.as_bytes(),
-            &node.verifying_key(),
+            &node.public_key(),
             &"f".repeat(64),
         )
         .unwrap_err();

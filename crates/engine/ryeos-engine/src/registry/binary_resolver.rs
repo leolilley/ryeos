@@ -29,7 +29,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use base64::Engine as _;
-use lillux::crypto::VerifyingKey;
+use lillux::crypto::PublicKey;
 use sha2::{Digest, Sha256};
 
 use crate::contracts::{ItemSourceRoot, ItemSpace};
@@ -121,10 +121,10 @@ pub fn verify_retained_bundle_payload_proof(
     proof: &BundlePayloadSourceProof,
     identity: &BundlePayloadIdentity,
     expected_mode: u32,
-    verifier: &VerifyingKey,
+    verifier: &PublicKey,
 ) -> anyhow::Result<()> {
     anyhow::ensure!(
-        lillux::crypto::fingerprint(verifier) == identity.signer_fingerprint,
+        crate::trust::compute_fingerprint(verifier) == identity.signer_fingerprint,
         "retained executor verifier differs from signed source identity"
     );
     anyhow::ensure!(
@@ -211,7 +211,7 @@ pub fn verify_retained_bundle_executor_member_proof(
     manifest_hash: &str,
     signer_fingerprint: &str,
     content_hash: &str,
-    verifier: &VerifyingKey,
+    verifier: &PublicKey,
 ) -> anyhow::Result<()> {
     proof.validate(manifest_hash, signer_fingerprint, content_hash)?;
     let identity = BundlePayloadIdentity {
@@ -305,7 +305,7 @@ pub fn capture_bundle_binary_ref(
         |fingerprint| {
             node_trust_store
                 .get(fingerprint)
-                .map(|signer| signer.verifying_key)
+                .map(|signer| signer.verifying_key.clone())
         },
         TrustClass::TrustedBundle,
         None,
@@ -386,7 +386,7 @@ pub fn capture_bundle_payload_for_target(
         |fingerprint| {
             node_trust_store
                 .get(fingerprint)
-                .map(|signer| signer.verifying_key)
+                .map(|signer| signer.verifying_key.clone())
         },
         TrustClass::TrustedBundle,
         Some(maximum_bytes),
@@ -677,7 +677,7 @@ fn resolve_runtime_binary_command_ref_verified(
                 binary_ref,
                 env!("RYEOS_ENGINE_HOST_TRIPLE"),
                 bundle_root,
-                |fp| trust_store.get(fp).map(|signer| signer.verifying_key),
+                |fp| trust_store.get(fp).map(|signer| signer.verifying_key.clone()),
                 root_trust_class,
                 None,
             )?;
@@ -736,7 +736,7 @@ fn resolve_runtime_binary_command_ref_verified(
                 &format!("bin:{bin_name}"),
                 env!("RYEOS_ENGINE_HOST_TRIPLE"),
                 &target_root,
-                |fp| trust_store.get(fp).map(|signer| signer.verifying_key),
+                |fp| trust_store.get(fp).map(|signer| signer.verifying_key.clone()),
                 root_trust_class,
                 None,
             )?;
@@ -777,7 +777,7 @@ fn resolve_runtime_binary_command_ref_verified(
 pub fn resolve_bundle_binary_ref(
     binary_ref: &str,
     bundle_root: &Path,
-    trusted_verifying_key: impl Fn(&str) -> Option<VerifyingKey>,
+    trusted_verifying_key: impl Fn(&str) -> Option<PublicKey>,
     root_trust_class: TrustClass,
 ) -> Result<ResolvedBinary, EngineError> {
     resolve_bundle_binary_ref_for_target(
@@ -795,7 +795,7 @@ fn resolve_bundle_binary_ref_for_target(
     binary_ref: &str,
     triple: &str,
     bundle_root: &Path,
-    trusted_verifying_key: impl Fn(&str) -> Option<VerifyingKey>,
+    trusted_verifying_key: impl Fn(&str) -> Option<PublicKey>,
     root_trust_class: TrustClass,
     maximum_bytes: Option<u64>,
 ) -> Result<VerifiedBundleBinary, EngineError> {
@@ -1193,7 +1193,7 @@ pub fn verify_bundle_executor_manifest_ref_identity(
         |fingerprint| {
             node_trust_store
                 .get(fingerprint)
-                .map(|signer| signer.verifying_key)
+                .map(|signer| signer.verifying_key.clone())
         },
         TrustClass::TrustedBundle,
     )
@@ -1342,7 +1342,7 @@ fn verify_bundle_executor_manifest_items(
         |fingerprint| {
             node_trust_store
                 .get(fingerprint)
-                .map(|signer| signer.verifying_key)
+                .map(|signer| signer.verifying_key.clone())
         },
         TrustClass::TrustedBundle,
     )
@@ -1432,7 +1432,7 @@ fn verify_bundle_executor_manifest_items(
             &|fingerprint| {
                 node_trust_store
                     .get(fingerprint)
-                    .map(|signer| signer.verifying_key)
+                    .map(|signer| signer.verifying_key.clone())
             },
         )?;
         if sidecar_signer != verified_manifest_ref.signer_fingerprint {
@@ -1895,7 +1895,7 @@ fn verify_item_source_sidecar(
     bin_path: &Path,
     expected_item_ref: &str,
     item_source: &serde_json::Value,
-    trusted_verifying_key: &impl Fn(&str) -> Option<VerifyingKey>,
+    trusted_verifying_key: &impl Fn(&str) -> Option<PublicKey>,
 ) -> Result<(String, Vec<u8>), EngineError> {
     let sidecar_path = bin_path.with_file_name(format!("{bin_name}.item_source.json"));
     let sidecar_metadata =
@@ -1934,7 +1934,7 @@ fn verify_item_source_sidecar_bytes(
     expected_item_ref: &str,
     item_source: &serde_json::Value,
     signed_bytes: &[u8],
-    trusted_verifying_key: &impl Fn(&str) -> Option<VerifyingKey>,
+    trusted_verifying_key: &impl Fn(&str) -> Option<PublicKey>,
 ) -> Result<String, EngineError> {
     let signed =
         std::str::from_utf8(signed_bytes).map_err(|error| EngineError::BinSidecarInvalid {
@@ -2000,7 +2000,7 @@ fn verify_item_source_sidecar_bytes(
             fingerprint: header.signer_fingerprint,
         });
     };
-    let actual_fingerprint = lillux::signature::compute_fingerprint(&verifying_key);
+    let actual_fingerprint = crate::trust::compute_fingerprint(&verifying_key);
     if actual_fingerprint != header.signer_fingerprint {
         return Err(EngineError::BinSidecarInvalid {
             bin: bin_name.to_string(),
@@ -2119,7 +2119,7 @@ mod tests {
     use crate::contracts::{LogicalProject, LogicalProjectAbsence};
     use crate::item_resolution::{ResolutionRoot, ResolutionRoots};
     use crate::trust::{TrustStore, TrustedSigner};
-    use lillux::crypto::SigningKey;
+    use lillux::crypto::Ed25519SigningKey;
 
     #[test]
     fn only_trusted_effective_classes_are_dispatchable() {
@@ -2133,7 +2133,7 @@ mod tests {
     /// single binary named `bin_name`, its CAS-stored item_source/manifest,
     /// and the signed `refs/bundles/manifest` pointer. Returns the signer
     /// fingerprint and signing key used for both trust anchors.
-    fn write_resolver_fixture(bundle_root: &Path, bin_name: &str) -> (String, SigningKey) {
+    fn write_resolver_fixture(bundle_root: &Path, bin_name: &str) -> (String, Ed25519SigningKey) {
         write_resolver_fixture_for_triple(bundle_root, bin_name, env!("RYEOS_ENGINE_HOST_TRIPLE"))
     }
 
@@ -2141,7 +2141,7 @@ mod tests {
         bundle_root: &Path,
         bin_name: &str,
         triple: &str,
-    ) -> (String, SigningKey) {
+    ) -> (String, Ed25519SigningKey) {
         write_resolver_fixture_for_triple_with_mode(bundle_root, bin_name, triple, 0o755)
     }
 
@@ -2150,7 +2150,7 @@ mod tests {
         bin_name: &str,
         triple: &str,
         signed_mode: u32,
-    ) -> (String, SigningKey) {
+    ) -> (String, Ed25519SigningKey) {
         write_resolver_fixture_with_bytes(
             bundle_root,
             bin_name,
@@ -2166,7 +2166,7 @@ mod tests {
         triple: &str,
         signed_mode: u32,
         bin_bytes: &[u8],
-    ) -> (String, SigningKey) {
+    ) -> (String, Ed25519SigningKey) {
         let ai = bundle_root.join(crate::AI_DIR);
         let bin_dir = ai.join("bin").join(triple);
         std::fs::create_dir_all(&bin_dir).unwrap();
@@ -2181,8 +2181,8 @@ mod tests {
 
         let cas = lillux::cas::CasStore::new(ai.join("objects"));
         let content_blob_hash = cas.store_blob(bin_bytes).unwrap();
-        let signing_key = SigningKey::from_bytes(&[31u8; 32]);
-        let fingerprint = lillux::signature::compute_fingerprint(&signing_key.verifying_key());
+        let signing_key = Ed25519SigningKey::from_seed(&[31u8; 32]);
+        let fingerprint = crate::trust::compute_fingerprint(&signing_key.public_key());
         let item_ref = format!("bin/{triple}/{bin_name}");
         let item_source = serde_json::json!({
             "kind": "item_source",
@@ -2225,12 +2225,12 @@ mod tests {
         (fingerprint, signing_key)
     }
 
-    fn write_empty_resolver_fixture(bundle_root: &Path) -> (String, SigningKey) {
+    fn write_empty_resolver_fixture(bundle_root: &Path) -> (String, Ed25519SigningKey) {
         let ai = bundle_root.join(crate::AI_DIR);
         std::fs::create_dir_all(&ai).unwrap();
         let cas = lillux::cas::CasStore::new(ai.join("objects"));
-        let signing_key = SigningKey::from_bytes(&[31u8; 32]);
-        let fingerprint = lillux::signature::compute_fingerprint(&signing_key.verifying_key());
+        let signing_key = Ed25519SigningKey::from_seed(&[31u8; 32]);
+        let fingerprint = crate::trust::compute_fingerprint(&signing_key.public_key());
         let manifest = serde_json::json!({
             "kind": "source_manifest",
             "item_source_hashes": {}
@@ -2253,15 +2253,15 @@ mod tests {
 
     fn trusted_key_for<'a>(
         expected_fp: &'a str,
-        key: &'a SigningKey,
-    ) -> impl Fn(&str) -> Option<lillux::crypto::VerifyingKey> + 'a {
-        move |fp| (fp == expected_fp).then(|| key.verifying_key())
+        key: &'a Ed25519SigningKey,
+    ) -> impl Fn(&str) -> Option<lillux::crypto::PublicKey> + 'a {
+        move |fp| (fp == expected_fp).then(|| key.public_key())
     }
 
-    fn trust_store_for(fp: &str, key: &SigningKey) -> TrustStore {
+    fn trust_store_for(fp: &str, key: &Ed25519SigningKey) -> TrustStore {
         TrustStore::from_signers(vec![TrustedSigner {
             fingerprint: fp.to_string(),
-            verifying_key: key.verifying_key(),
+            verifying_key: key.public_key(),
             label: None,
         }])
     }
@@ -2290,7 +2290,7 @@ mod tests {
             &captured.source_proof,
             &retained_identity,
             0o755,
-            &key.verifying_key(),
+            &key.public_key(),
         )
         .unwrap();
 
@@ -2302,7 +2302,7 @@ mod tests {
                 &captured.source_proof,
                 &retained_identity,
                 0o755,
-                &key.verifying_key(),
+                &key.public_key(),
             )
             .is_err()
         );
@@ -2316,7 +2316,7 @@ mod tests {
                 &captured.source_proof,
                 &retained_identity,
                 0o755,
-                &key.verifying_key(),
+                &key.public_key(),
             )
             .is_err()
         );
@@ -2345,7 +2345,7 @@ mod tests {
                 &captured.source_proof,
                 &retained_identity,
                 0o755,
-                &key.verifying_key(),
+                &key.public_key(),
             )
             .is_err()
         );
@@ -2400,7 +2400,7 @@ mod tests {
             &captured.identity.manifest_hash,
             &fingerprint,
             &captured.identity.content_hash,
-            &key.verifying_key(),
+            &key.public_key(),
         )
         .expect("retained signatures verify under the current authorized key");
 
@@ -2427,7 +2427,7 @@ mod tests {
                 &captured.identity.manifest_hash,
                 &fingerprint,
                 &captured.identity.content_hash,
-                &key.verifying_key(),
+                &key.public_key(),
             )
             .is_err()
         );
@@ -2458,7 +2458,7 @@ mod tests {
             &captured.source_proof,
             &identity,
             0o750,
-            &key.verifying_key(),
+            &key.public_key(),
         )
         .unwrap();
         assert!(
@@ -2466,7 +2466,7 @@ mod tests {
                 &captured.source_proof,
                 &identity,
                 0o755,
-                &key.verifying_key(),
+                &key.public_key(),
             )
             .is_err()
         );
@@ -2919,7 +2919,7 @@ mod tests {
         provides_kinds: &[&str],
         requires_kinds: &[&str],
         uses_kinds: &[&str],
-        key: &SigningKey,
+        key: &Ed25519SigningKey,
     ) {
         let ai = bundle_root.join(crate::AI_DIR);
         std::fs::create_dir_all(&ai).unwrap();
@@ -3206,7 +3206,7 @@ mod tests {
         let target = tmp.path().join("core");
         let (fp, key) = write_resolver_fixture(&target, "ryeos-core-tools");
         write_signed_bundle_manifest(&source, "authoring", &[], &["tool"], &[], &key);
-        let rogue = SigningKey::from_bytes(&[7u8; 32]);
+        let rogue = Ed25519SigningKey::from_seed(&[7u8; 32]);
         write_signed_bundle_manifest(&target, "core", &["tool"], &[], &[], &rogue);
         let roots = roots_for(&[&source, &target]);
         let wrapper = source
@@ -3298,7 +3298,7 @@ mod tests {
         name: &str,
         provides_kinds: &[&str],
         requires_kinds: &[&str],
-        key: &SigningKey,
+        key: &Ed25519SigningKey,
         extra_yaml: &str,
     ) {
         let ai = bundle_root.join(crate::AI_DIR);

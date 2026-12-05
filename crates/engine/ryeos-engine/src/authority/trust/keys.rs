@@ -5,7 +5,7 @@
 
 use base64::Engine as _;
 use lillux::crypto::key::{KeyParseError, MalformedKey};
-use lillux::crypto::{KeySignature, PublicKey, VerifyingKey};
+use lillux::crypto::{KeySignature, PublicKey};
 
 /// Why a carried key was refused. Each string is `<code>: <detail>`.
 #[derive(Debug)]
@@ -55,11 +55,6 @@ pub(crate) fn untagged_ed25519(encoded: &str) -> Result<PublicKey, KeyRead> {
         .decode(encoded)
         .map_err(|error| KeyRead::Base64(error.to_string()))?;
     PublicKey::from_raw(lillux::crypto::KeyAlgorithm::Ed25519, &bytes).map_err(read_refusal)
-}
-
-/// A trust store's Ed25519 key as the one path's key.
-pub(crate) fn from_trusted(key: &VerifyingKey) -> Result<PublicKey, String> {
-    PublicKey::from_ed25519(*key).map_err(|error| format!("{}: {error}", error.code()))
 }
 
 /// Verify a standard-base64 signature over `message`. The error is
@@ -121,21 +116,20 @@ mod tests {
 
     #[test]
     fn an_ed25519_key_reads_and_verifies_through_the_one_path() {
-        use lillux::crypto::Signer as _;
-        let signing = lillux::crypto::signing_key_from_seed(&[5u8; 32]);
+        let signing = lillux::crypto::Ed25519SigningKey::from_seed(&[5u8; 32]);
         let text = format!(
             "ed25519:{}",
-            base64::engine::general_purpose::STANDARD.encode(signing.verifying_key().as_bytes())
+            base64::engine::general_purpose::STANDARD.encode(signing.public_key().raw_bytes())
         );
         let key = tagged(&text, lillux::crypto::role::PUBLISHER).unwrap();
-        let signature = signing.sign(b"message").to_bytes();
-        let encoded = base64::engine::general_purpose::STANDARD.encode(signature);
+        let signature = signing.sign(b"message");
+        let encoded = base64::engine::general_purpose::STANDARD.encode(signature.as_bytes());
         assert_eq!(verify_base64(&key, b"message", &encoded), Ok(()));
         assert!(
             verify_base64(&key, b"other", &encoded)
                 .unwrap_err()
                 .starts_with("signature_invalid")
         );
-        assert_eq!(key.raw_bytes(), signing.verifying_key().as_bytes());
+        assert_eq!(key.raw_bytes(), signing.public_key().raw_bytes());
     }
 }

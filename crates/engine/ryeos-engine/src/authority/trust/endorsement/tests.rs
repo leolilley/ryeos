@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 
 use super::*;
 use crate::authority::trust::{
@@ -14,21 +14,21 @@ const PROJECT: &str = "alpha";
 const OTHER_PROJECT: &str = "beta";
 const NOW: u64 = 1_800_000_000;
 
-fn key(seed: u8) -> SigningKey {
-    SigningKey::from_bytes(&[seed; 32])
+fn key(seed: u8) -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[seed; 32])
 }
 
-fn fp(key: &SigningKey) -> String {
-    compute_fingerprint(&key.verifying_key())
+fn fp(key: &Ed25519SigningKey) -> String {
+    compute_fingerprint(&key.public_key())
 }
 
-fn principal(key: &SigningKey) -> String {
+fn principal(key: &Ed25519SigningKey) -> String {
     format!("fp:{}", fp(key))
 }
 
 /// The principal `key` speaks for when it has no succession: its solo one,
 /// as the node's resolver computes it.
-fn owner(key: &SigningKey) -> ryeos_state::principal_id::PrincipalId {
+fn owner(key: &Ed25519SigningKey) -> ryeos_state::principal_id::PrincipalId {
     crate::authority::trust::SuccessionGraph::default()
         .ownership_of(&fp(key))
         .unwrap()
@@ -36,11 +36,11 @@ fn owner(key: &SigningKey) -> ryeos_state::principal_id::PrincipalId {
 }
 
 /// The project `name` owned by `key`'s principal.
-fn identity(key: &SigningKey, name: &str) -> ProjectIdentity {
+fn identity(key: &Ed25519SigningKey, name: &str) -> ProjectIdentity {
     ProjectIdentity::new(owner(key), ProjectName::new(name).unwrap())
 }
 
-fn record(key: &SigningKey, role: SignerRole, status: SignerStatus) -> SignerRecord {
+fn record(key: &Ed25519SigningKey, role: SignerRole, status: SignerStatus) -> SignerRecord {
     let scope = match role {
         SignerRole::Authoring => SignerScope::authoring_default(),
         SignerRole::Operator => SignerScope::operator_default(),
@@ -51,16 +51,16 @@ fn record(key: &SigningKey, role: SignerRole, status: SignerStatus) -> SignerRec
         },
         SignerRole::Publisher => SignerScope::publisher_default(),
     };
-    let mut record = SignerRecord::new(&key.verifying_key(), "test", role, scope, status);
+    let mut record = SignerRecord::new(&key.public_key(), "test", role, scope, status);
     record.event = "e".repeat(64);
     record
 }
 
 struct Node {
     root: tempfile::TempDir,
-    node: SigningKey,
-    operator: SigningKey,
-    authoring: SigningKey,
+    node: Ed25519SigningKey,
+    operator: Ed25519SigningKey,
+    authoring: Ed25519SigningKey,
 }
 
 impl Node {
@@ -95,18 +95,18 @@ impl Node {
     }
 
     fn trust_with(&self, records: Vec<SignerRecord>) -> TrustStore {
-        TrustStore::from_registry(self.node.verifying_key(), records)
+        TrustStore::from_registry(self.node.public_key(), records)
             .unwrap()
             .with_standing_kinds(["knowledge".to_owned(), "view".to_owned()])
             .with_succession_chain(&[])
     }
 
     fn ledger(&self) -> EndorsementLedger {
-        EndorsementLedger::load(self.path(), &self.node.verifying_key()).unwrap()
+        EndorsementLedger::load(self.path(), &self.node.public_key()).unwrap()
     }
 
     fn head(&self) -> String {
-        self.ledger().head(&self.node.verifying_key())
+        self.ledger().head(&self.node.public_key())
     }
 
     /// The trust store with the index of everything recorded so far.
@@ -117,7 +117,7 @@ impl Node {
 
     fn items_body(
         &self,
-        endorser: &SigningKey,
+        endorser: &Ed25519SigningKey,
         project_name: &str,
         items: Vec<EndorsedItem>,
     ) -> EndorsementBody {
@@ -133,7 +133,7 @@ impl Node {
 
     fn standing_body(
         &self,
-        endorser: &SigningKey,
+        endorser: &Ed25519SigningKey,
         project_name: &str,
         kinds: &[&str],
         not_after: Option<u64>,
@@ -152,7 +152,7 @@ impl Node {
     fn record(
         &self,
         trust: &TrustStore,
-        signer: &SigningKey,
+        signer: &Ed25519SigningKey,
         body: EndorsementBody,
     ) -> Result<Recorded, EndorsementRefusal> {
         let signed = SignedEndorsement::sign(body, signer).unwrap();
@@ -175,7 +175,7 @@ fn envelope() -> SignatureEnvelope {
 }
 
 /// An item `signer` signed, with the digest an endorsement names.
-fn signed_item(signer: &SigningKey, body: &str) -> (String, SignatureHeader, String) {
+fn signed_item(signer: &Ed25519SigningKey, body: &str) -> (String, SignatureHeader, String) {
     let content = lillux::signature::sign_content(body, signer, "#", None);
     let header =
         crate::item_resolution::parse_signature_header(&content, &envelope()).expect("header");
@@ -706,7 +706,7 @@ fn live_store(node: &Node) -> TrustStore {
             "signing_key": format!(
                 "ed25519:{}",
                 base64::engine::general_purpose::STANDARD
-                    .encode(node.node.verifying_key().as_bytes())
+                    .encode(node.node.public_key().raw_bytes())
             ),
         })
         .to_string(),
@@ -843,7 +843,7 @@ fn a_tampered_or_misfiled_document_refuses_the_load() {
         original.replace("view:acme/thing", "view:acme/other"),
     )
     .unwrap();
-    let error = EndorsementLedger::load(node.path(), &node.node.verifying_key()).unwrap_err();
+    let error = EndorsementLedger::load(node.path(), &node.node.public_key()).unwrap_err();
     assert_eq!(error.code(), "trust_record_tampered");
 
     std::fs::write(&path, &original).unwrap();
@@ -851,7 +851,7 @@ fn a_tampered_or_misfiled_document_refuses_the_load() {
         endorsements_dir(node.path()).join(project_directory_name(&node.other_project()));
     std::fs::create_dir_all(&misfiled).unwrap();
     std::fs::rename(&path, misfiled.join(format!("{}.json", recorded.digest))).unwrap();
-    let error = EndorsementLedger::load(node.path(), &node.node.verifying_key()).unwrap_err();
+    let error = EndorsementLedger::load(node.path(), &node.node.public_key()).unwrap_err();
     assert_eq!(error.code(), "endorsement_record_invalid");
 }
 
@@ -970,7 +970,7 @@ fn a_standing_endorsement_must_end_within_thirty_days() {
 fn a_node_that_was_never_told_which_kinds_allow_one_refuses_every_standing_endorsement() {
     let node = Node::new();
     let ungated = TrustStore::from_registry(
-        node.node.verifying_key(),
+        node.node.public_key(),
         vec![record(
             &node.operator,
             SignerRole::Operator,
@@ -1117,7 +1117,7 @@ fn a_rotated_operator_endorses_the_root_principals_project_and_the_retired_root_
         predecessor: Some(fp(&node.operator)),
     };
     let after = TrustStore::from_registry(
-        node.node.verifying_key(),
+        node.node.public_key(),
         vec![
             record(&node.operator, SignerRole::Operator, SignerStatus::Retired),
             record(&successor, SignerRole::Operator, SignerStatus::Active),
@@ -1181,7 +1181,7 @@ fn a_replacement_a_crash_interrupted_is_recovered_at_load_and_a_stray_file_is_st
             .plant_interrupted_conditional_replacement(&name, &bytes, committed)
             .unwrap();
 
-        let recovered = EndorsementLedger::load(node.path(), &node.node.verifying_key());
+        let recovered = EndorsementLedger::load(node.path(), &node.node.public_key());
         assert!(
             recovered.is_ok(),
             "committed {committed}: {:?}",
@@ -1195,7 +1195,7 @@ fn a_replacement_a_crash_interrupted_is_recovered_at_load_and_a_stray_file_is_st
         assert!(left.is_empty(), "committed {committed}: {left:?}");
 
         std::fs::write(dir.join("stray.json"), b"not an endorsement").unwrap();
-        assert!(EndorsementLedger::load(node.path(), &node.node.verifying_key()).is_err());
+        assert!(EndorsementLedger::load(node.path(), &node.node.public_key()).is_err());
     }
 }
 
@@ -1204,7 +1204,7 @@ fn a_replacement_a_crash_interrupted_is_recovered_at_load_and_a_stray_file_is_st
 /// `vouch` events carry `vouched`.
 fn operator_in_record(
     node: &Node,
-    root: &SigningKey,
+    root: &Ed25519SigningKey,
     later: &[crate::authority::trust::PrincipalEventKind],
     vouched: &[String],
 ) -> TrustStore {

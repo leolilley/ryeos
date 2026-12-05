@@ -9,7 +9,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 
 use ryeos_engine::canonical_ref::CanonicalRef;
 use ryeos_engine::composers::ComposerRegistry;
@@ -64,17 +64,17 @@ fn dispatcher_for_yaml_and_markdown_directive() -> ParserDispatcher {
     ryeos_engine::test_support::build_parser_dispatcher_from_roots(entries)
 }
 
-fn signing_key() -> SigningKey {
-    SigningKey::from_bytes(&[7u8; 32])
+fn signing_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[7u8; 32])
 }
 
 fn trust_store() -> TrustStore {
     let sk = signing_key();
-    let vk = sk.verifying_key();
+    let vk = sk.public_key();
     let fp = compute_fingerprint(&vk);
     TrustStore::from_signers(vec![TrustedSigner {
         fingerprint: fp,
-        verifying_key: vk,
+        verifying_key: vk.clone(),
         label: None,
     }])
 }
@@ -636,10 +636,10 @@ fn retired_publisher_resolves_only_held_content() {
     write_node_schema(&kinds_dir);
     let kinds = KindRegistry::load_base(&[kinds_dir], &trust_store()).unwrap();
 
-    let publisher = SigningKey::from_bytes(&[11u8; 32]);
-    let publisher_vk = publisher.verifying_key();
+    let publisher = Ed25519SigningKey::from_seed(&[11u8; 32]);
+    let publisher_vk = publisher.public_key();
     let publisher_fp = compute_fingerprint(&publisher_vk);
-    let node_vk = SigningKey::from_bytes(&[12u8; 32]).verifying_key();
+    let node_vk = Ed25519SigningKey::from_seed(&[12u8; 32]).public_key();
     let mut record = SignerRecord::new(
         &publisher_vk,
         "retired publisher",
@@ -663,7 +663,7 @@ fn retired_publisher_resolves_only_held_content() {
         suffix: None,
         after_shebang: false,
     };
-    let trust = TrustStore::from_registry(node_vk, vec![record])
+    let trust = TrustStore::from_registry(node_vk.clone(), vec![record])
         .unwrap()
         .with_retired_holdings(RetiredHoldings::new(
             &publisher_fp,

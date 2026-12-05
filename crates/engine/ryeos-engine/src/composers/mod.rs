@@ -635,7 +635,7 @@ mod tests {
     use crate::resolution::{ResolutionStepName, ResolvedAncestor, TrustClass};
     use crate::test_support::load_live_handler_registry;
     use crate::trust::{TrustStore, TrustedSigner};
-    use lillux::crypto::SigningKey;
+    use lillux::crypto::Ed25519SigningKey;
     use lillux::signature::compute_fingerprint;
     use serde_json::json;
     use std::fs;
@@ -685,12 +685,12 @@ mod tests {
     /// Trust store anchored to the platform-author key — needed so
     /// schemas signed in this test fixture verify under the same
     /// loader path the production engine uses.
-    fn signing_key_with_trust() -> (SigningKey, TrustStore) {
-        let sk = SigningKey::from_bytes(&[5u8; 32]);
-        let vk = sk.verifying_key();
+    fn signing_key_with_trust() -> (Ed25519SigningKey, TrustStore) {
+        let sk = Ed25519SigningKey::from_seed(&[5u8; 32]);
+        let vk = sk.public_key();
         let ts = TrustStore::from_signers(vec![TrustedSigner {
             fingerprint: compute_fingerprint(&vk),
-            verifying_key: vk,
+            verifying_key: vk.clone(),
             label: None,
         }]);
         (sk, ts)
@@ -727,7 +727,7 @@ mod tests {
         kind: &str,
         composer: &str,
         composer_config_yaml: Option<&str>,
-        sk: &SigningKey,
+        sk: &Ed25519SigningKey,
     ) {
         let cfg_block = composer_config_yaml
             .map(|c| format!("composer_config:\n{c}"))
