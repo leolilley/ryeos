@@ -460,10 +460,11 @@ pub fn reset_external_content_bindings(
     let identity = NodeIdentity::load(&config.node_signing_key_path)
         .context("load node identity for external-content binding reset")?;
     let mut trust = ryeos_state::refs::TrustStore::new();
-    trust.insert(
+    ryeos_state::refs::insert_node_key(
+        &mut trust,
         identity.fingerprint().to_owned(),
         identity.verifying_key().clone(),
-    );
+    )?;
     let trust = Arc::new(trust);
     let session = OfflineNativeSession::open(
         config,

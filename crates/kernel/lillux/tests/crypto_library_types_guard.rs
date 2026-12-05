@@ -17,6 +17,11 @@
 //      `Signature::from_bytes` and `Signature::from_slice`. Keys go through
 //      `PublicKey::parse` or `admit_tagged`, signatures through `KeySignature`
 //      and `TaggedSignature`.
+//   e. in production text only: a raw `.insert(` on a state `TrustStore` (the
+//      map of node keys that verifies signed refs). Production inserts go
+//      through `ryeos_state::refs::insert_node_key`, which refuses a key whose
+//      algorithm the node role does not admit; the map's own file is the one
+//      place that may insert.
 //
 // The production text of a file is what the shared `rust_source_text` helper
 // returns: the file with its `#[cfg(test)]` items blanked.
@@ -77,6 +82,9 @@ const TAG_PREFIX_CALLS: &[&str] = &[
     "strip_prefix(\"p256:\")",
     "starts_with(\"p256:\")",
 ];
+
+/// The file that defines the state trust store and its checked insert.
+const TRUST_STORE_HELPER_FILE: &str = "crates/state/ryeos-state/src/refs.rs";
 
 const SKIPPED_DIRS: &[&str] = &["target", ".git", ".worktrees", ".tmp", "node_modules"];
 
@@ -223,11 +231,46 @@ fn splits_on_colon(text: &str, at: usize) -> bool {
 
 /// Rule d: hand-parsed algorithm tags and library constructors in production
 /// text. `production` is the file's production text, line for line.
+/// Rule e: a raw `.insert(` on a variable bound to `TrustStore::new()`.
+fn trust_store_insert_findings(path: &str, production: &str) -> Vec<String> {
+    if path == TRUST_STORE_HELPER_FILE {
+        return Vec::new();
+    }
+    let mut names = BTreeSet::new();
+    for (offset, _) in production.match_indices("TrustStore::new()") {
+        let line_start = production[..offset].rfind('\n').map_or(0, |at| at + 1);
+        let line = &production[line_start..offset];
+        if let Some(after) = line.trim_start().strip_prefix("let mut ") {
+            let name: String = after
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .collect();
+            if !name.is_empty() {
+                names.insert(name);
+            }
+        }
+    }
+    let mut findings = Vec::new();
+    for name in names {
+        let call = format!("{name}.insert(");
+        for offset in word_starts(production, &call) {
+            findings.push(format!(
+                "{path}:{}: inserts into the state trust store with a raw {call}; use \
+                 ryeos_state::refs::insert_node_key, which refuses a key the node role \
+                 does not admit",
+                line_at(production, offset)
+            ));
+        }
+    }
+    findings
+}
+
 fn production_findings(path: &str, production: &str) -> Vec<String> {
     if in_lillux(path) {
         return Vec::new();
     }
     let mut findings = library_name_findings(path, production);
+    findings.extend(trust_store_insert_findings(path, production));
     for call in TAG_PREFIX_CALLS {
         for (offset, _) in production.match_indices(*call) {
             findings.push(format!(
@@ -706,4 +749,25 @@ fn a_tag_parse_inside_a_test_module_is_not_refused_by_the_production_rule() {
     assert!(
         !rust_file_findings("crates/some/tests/t.rs", "use ed25519_dalek::Signature;\n").is_empty()
     );
+}
+
+#[test]
+fn plant_a_raw_trust_store_insert_in_production_text_is_refused() {
+    let planted = "fn open() {\n    let mut head_trust = ryeos_state::refs::TrustStore::new();\n    head_trust.insert(fp, key);\n}\n";
+    let findings = rust_file_findings(SOURCE, planted);
+    assert!(
+        findings
+            .iter()
+            .any(|f| f.contains("raw head_trust.insert(") && f.contains("insert_node_key")),
+        "{findings:?}"
+    );
+    assert!(rust_file_findings(TRUST_STORE_HELPER_FILE, planted).is_empty());
+    let checked = "fn open() {\n    let mut head_trust = ryeos_state::refs::TrustStore::new();\n    ryeos_state::refs::insert_node_key(&mut head_trust, fp, key)?;\n}\n";
+    assert!(rust_file_findings(SOURCE, checked).is_empty());
+}
+
+#[test]
+fn a_raw_trust_store_insert_inside_a_test_module_is_not_refused() {
+    let planted = "#[cfg(test)]\nmod tests {\n    fn t() {\n        let mut trust = TrustStore::new();\n        trust.insert(fp, key);\n    }\n}\n";
+    assert!(rust_file_findings(SOURCE, planted).is_empty());
 }

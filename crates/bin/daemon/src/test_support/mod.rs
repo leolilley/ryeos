@@ -2448,10 +2448,12 @@ pub fn open_stopped_node_store(
         &identity,
     ));
     let mut trust = ryeos_state::refs::TrustStore::new();
-    trust.insert(
+    ryeos_state::refs::insert_node_key(
+        &mut trust,
         identity.fingerprint().to_owned(),
         identity.verifying_key().clone(),
-    );
+    )
+    .expect("an Ed25519 node key is admitted for the node role");
     ryeos_app::test_support::TestStateStore::open(state_path, signer, std::sync::Arc::new(trust))
 }
 

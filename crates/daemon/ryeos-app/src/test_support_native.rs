@@ -85,10 +85,12 @@ impl NativeTestState {
         ryeos_node_runtime::operator_identity::test_support::install_operator(app_root, &identity);
         let signer = Arc::new(NodeIdentitySigner::from_identity(&identity));
         let mut head_trust = ryeos_state::refs::TrustStore::new();
-        head_trust.insert(
+        ryeos_state::refs::insert_node_key(
+            &mut head_trust,
             identity.fingerprint().to_string(),
             identity.verifying_key().clone(),
-        );
+        )
+        .expect("an Ed25519 node key is admitted for the node role");
         let write_barrier = WriteBarrier::new();
         let store = TestStateStore::open_with_barrier(
             app_root,

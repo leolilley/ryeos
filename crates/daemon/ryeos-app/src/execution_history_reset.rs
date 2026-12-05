@@ -2120,10 +2120,12 @@ fn run_execution_history_reset_owned(
         &runtime_directory_lock,
     )?;
     let mut head_trust = ryeos_state::refs::TrustStore::new();
-    head_trust.insert(
+    ryeos_state::refs::insert_node_key(
+        &mut head_trust,
         identity.fingerprint().to_string(),
         identity.verifying_key().clone(),
-    );
+    )
+    .expect("an Ed25519 node key is admitted for the node role");
     let head_trust = Arc::new(head_trust);
     // Capture all required State roots/trust/fences without opening SQLite.
     // The SAME preparation survives original quota publication below.

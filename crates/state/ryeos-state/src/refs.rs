@@ -616,6 +616,21 @@ pub fn verify_signed_ref(
 /// Trust store — map of fingerprint → public key.
 pub type TrustStore = std::collections::HashMap<String, lillux::crypto::PublicKey>;
 
+/// Add the node key `key` to `store` under `fingerprint`, refusing a key whose
+/// algorithm the node role does not admit. The store is a plain map, so this
+/// is the one place production code inserts into it: a key of an algorithm the
+/// role refuses never enters the store that verifies signed refs.
+pub fn insert_node_key(
+    store: &mut TrustStore,
+    fingerprint: String,
+    key: lillux::crypto::PublicKey,
+) -> anyhow::Result<()> {
+    lillux::crypto::require_role(&key, lillux::crypto::role::NODE)
+        .map_err(|refusal| anyhow!("{}: {refusal}", refusal.code()))?;
+    store.insert(fingerprint, key);
+    Ok(())
+}
+
 /// Prove that every top-level entry in the authoritative refs root belongs to
 /// one of the closed, traversed namespaces. GC/reachability must fail closed on
 /// an unknown namespace instead of silently treating its signed roots as
@@ -2741,6 +2756,26 @@ mod tests {
         let mut trust = TrustStore::new();
         trust.insert(signer.fingerprint().to_string(), signer.verifying_key());
         trust
+    }
+
+    #[test]
+    fn insert_node_key_refuses_a_p256_key_and_admits_ed25519() {
+        let p256 = lillux::crypto::PublicKey::parse(
+            "p256:BGsX0fLhLEJH+Lzm5WOkQPJ3A32BLeszoPShOUXYmMKWT+NC4v4af5uO5+tKfA+eFivOM1drMV7Oy7ZAaDe/UfU=",
+        )
+        .unwrap();
+        let mut store = TrustStore::new();
+        let refusal = insert_node_key(&mut store, "p".to_string(), p256).unwrap_err();
+        assert!(
+            refusal
+                .to_string()
+                .starts_with("key_algorithm_not_admitted_for_role: "),
+            "{refusal}"
+        );
+        assert!(store.is_empty());
+        let ed = lillux::crypto::Ed25519SigningKey::from_seed(&[5u8; 32]).public_key();
+        insert_node_key(&mut store, "e".to_string(), ed).unwrap();
+        assert_eq!(store.len(), 1);
     }
 
     #[test]

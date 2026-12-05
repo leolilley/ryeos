@@ -4792,10 +4792,11 @@ async fn run(
             let state_app_root = config.app_root.clone();
             let signer = Arc::new(state_store::NodeIdentitySigner::from_identity(&identity));
             let mut head_trust = ryeos_state::refs::TrustStore::new();
-            head_trust.insert(
+            ryeos_state::refs::insert_node_key(
+                &mut head_trust,
                 identity.fingerprint().to_string(),
                 identity.verifying_key().clone(),
-            );
+            )?;
             let head_trust = Arc::new(head_trust);
 
             let write_barrier = ryeos_app::write_barrier::WriteBarrier::new();
@@ -9331,10 +9332,11 @@ async fn run_service_standalone(
     let runtime_db_path = config.db_path.clone();
     let signer = Arc::new(state_store::NodeIdentitySigner::from_identity(&identity));
     let mut head_trust = ryeos_state::refs::TrustStore::new();
-    head_trust.insert(
+    ryeos_state::refs::insert_node_key(
+        &mut head_trust,
         identity.fingerprint().to_string(),
         identity.verifying_key().clone(),
-    );
+    )?;
     let write_barrier = ryeos_app::write_barrier::WriteBarrier::new();
     let head_trust = Arc::new(head_trust);
     // A read/write standalone Store opens through the native gate on an

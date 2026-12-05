@@ -101,10 +101,12 @@ fn build_test_state_at(
         &identity,
     ));
     let mut head_trust = ryeos_state::refs::TrustStore::new();
-    head_trust.insert(
+    ryeos_state::refs::insert_node_key(
+        &mut head_trust,
         identity.fingerprint().to_string(),
         identity.verifying_key().clone(),
-    );
+    )
+    .expect("an Ed25519 node key is admitted for the node role");
     let write_barrier = ryeos_app::write_barrier::WriteBarrier::new();
     let store_owner = ryeos_app::test_support::TestStateStore::open_with_barrier(
         root,

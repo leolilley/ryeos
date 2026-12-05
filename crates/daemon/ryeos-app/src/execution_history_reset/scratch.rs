@@ -322,10 +322,12 @@ pub fn repair_execution_history_scratch_locked(
     let identity = ryeos_node_runtime::identity::NodeIdentity::load(&config.node_signing_key_path)
         .context("load node identity for the execution-history scratch repair")?;
     let mut trust = ryeos_state::refs::TrustStore::new();
-    trust.insert(
+    ryeos_state::refs::insert_node_key(
+        &mut trust,
         identity.fingerprint().to_string(),
         identity.verifying_key().clone(),
-    );
+    )
+    .expect("an Ed25519 node key is admitted for the node role");
     let prepared = ryeos_state::PreparedOfflineProjection::capture(
         runtime.try_clone()?,
         Arc::new(trust),
