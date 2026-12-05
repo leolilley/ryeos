@@ -494,7 +494,9 @@ fn a_qualified_product_record_is_recorded_but_not_served_or_indexed() {
     node.publish(record.clone());
 
     // Describe refuses the kind, typed.
-    let refused = describe(&node.state, &record.id).unwrap_err();
+    let refused = describe(&node.state, &record.id)
+        .err()
+        .expect("describe refuses");
     let (status, code, body) = answer(refused);
     assert_eq!(
         (status, code),
@@ -504,7 +506,11 @@ fn a_qualified_product_record_is_recorded_but_not_served_or_indexed() {
     // Every blob under it gets the one answer a blob outside a live closure
     // gets, a hash the record names included.
     for hash in [&product, &testimony] {
-        let (status, code, _) = answer(blob(&node.state, &record.id, hash).unwrap_err());
+        let (status, code, _) = answer(
+            blob(&node.state, &record.id, hash)
+                .err()
+                .expect("blob refuses"),
+        );
         assert_eq!(
             (status, code),
             (StatusCode::NOT_FOUND, "object_not_in_scope")
