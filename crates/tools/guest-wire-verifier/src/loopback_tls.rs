@@ -9,7 +9,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
-use base64::Engine as _;
 use lillux::crypto::{Ed25519SigningKey, generate_random_bytes};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 
@@ -164,7 +163,8 @@ fn build_certificate(spec: &CertSpec<'_>, issuer_key: &Ed25519SigningKey) -> Vec
 pub struct EphemeralPki {
     root_der: Vec<u8>,
     leaf_der: Vec<u8>,
-    leaf_key_pkcs8: Vec<u8>,
+    /// The leaf key's PKCS#8 DER, zeroed when the PKI is dropped.
+    leaf_key_pkcs8: lillux::crypto::Zeroizing<Vec<u8>>,
 }
 
 impl EphemeralPki {
@@ -204,16 +204,8 @@ impl EphemeralPki {
 
         // The ring provider loads Ed25519 keys from PKCS#8 DER, through a
         // loader that accepts both the v1 and v2 forms and derives the public
-        // key from the seed. The key's PKCS#8 text is its only export; its DER
-        // is the base64 body between the PEM armor lines.
-        let pem = leaf_key.to_pkcs8_pem()?;
-        let body: String = pem
-            .lines()
-            .filter(|line| !line.starts_with("-----"))
-            .collect();
-        let pkcs8 = base64::engine::general_purpose::STANDARD
-            .decode(body)
-            .context("decode the leaf key's PKCS#8 body")?;
+        // key from the seed. The DER stays in a zeroing buffer.
+        let pkcs8 = leaf_key.to_pkcs8_der_for_loopback_tls();
 
         Ok(Self {
             root_der,
@@ -444,7 +436,10 @@ impl LoopbackHttpsServer {
             .with_no_client_auth()
             .with_single_cert(
                 vec![CertificateDer::from(pki.leaf_der.clone())],
-                PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(pki.leaf_key_pkcs8.clone())),
+                // rustls takes an owned key, so the copy is made here, at the
+                // last moment, from the zeroing buffer; the buffer itself stays
+                // zeroed on drop.
+                PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(pki.leaf_key_pkcs8.to_vec())),
             )
             .context("install loopback leaf certificate")?;
         let listener =

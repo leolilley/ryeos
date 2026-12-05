@@ -52,6 +52,19 @@ impl Ed25519SigningKey {
         Ok(zeroize::Zeroizing::new(pem.to_string()))
     }
 
+    /// The PKCS#8 DER bytes, for the guest-wire verifier's loopback TLS leaf
+    /// only: the TLS stack takes a private key as PKCS#8 DER. The bytes are
+    /// the PEM body of [`Self::to_pkcs8_pem`] decoded, and are zeroed when
+    /// dropped.
+    pub fn to_pkcs8_der_for_loopback_tls(&self) -> zeroize::Zeroizing<Vec<u8>> {
+        use ed25519_dalek::pkcs8::EncodePrivateKey as _;
+        let document = self
+            .0
+            .to_pkcs8_der()
+            .expect("an Ed25519 key always encodes to PKCS#8");
+        zeroize::Zeroizing::new(document.as_bytes().to_vec())
+    }
+
     /// A key from PKCS#8 PEM text.
     pub fn from_pkcs8_pem(pem: &str) -> anyhow::Result<Self> {
         use ed25519_dalek::pkcs8::DecodePrivateKey as _;
@@ -155,6 +168,31 @@ mod tests {
         );
         let again = Ed25519SigningKey::from_pkcs8_pem(&key.to_pkcs8_pem().unwrap()).unwrap();
         assert_eq!(again.public_key(), key.public_key());
+    }
+
+    #[test]
+    fn the_loopback_tls_der_is_the_pem_body_and_decodes_to_the_same_key() {
+        use base64::Engine as _;
+        use ed25519_dalek::pkcs8::DecodePrivateKey as _;
+        let key = Ed25519SigningKey::from_seed(&[31u8; 32]);
+        let der = key.to_pkcs8_der_for_loopback_tls();
+        let pem = key.to_pkcs8_pem().unwrap();
+        let body: String = pem
+            .lines()
+            .filter(|line| !line.starts_with("-----"))
+            .collect();
+        assert_eq!(
+            der.as_slice(),
+            base64::engine::general_purpose::STANDARD
+                .decode(body)
+                .unwrap()
+                .as_slice()
+        );
+        let decoded = ed25519_dalek::SigningKey::from_pkcs8_der(&der).unwrap();
+        assert_eq!(
+            decoded.verifying_key().as_bytes(),
+            key.public_key().raw_bytes()
+        );
     }
 
     #[test]

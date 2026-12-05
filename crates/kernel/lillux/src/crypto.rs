@@ -14,6 +14,9 @@ pub use roles::{
     admit_tagged_in, admitted_algorithms, admitted_algorithms_in, require_role, role,
 };
 pub use signing::{Ed25519SigningKey, same_signing_key, supervisor_journal_seed_base64};
+/// The wrapper that zeroes a secret buffer when dropped, which the secret-bearing
+/// exports return.
+pub use zeroize::Zeroizing;
 
 /// Fallible entropy acquisition for protocol-library integrations.
 pub fn fill_random_bytes(bytes: &mut [u8]) -> anyhow::Result<()> {
