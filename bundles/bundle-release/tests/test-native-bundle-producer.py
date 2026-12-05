@@ -83,7 +83,7 @@ class NativeBundleProducerSurfaceTests(unittest.TestCase):
         upload = (ROOT / "crates/daemon/ryeos-api/src/handlers/bundle_catalog.rs").read_text()
         release = (ROOT / "crates/daemon/ryeos-api/src/handlers/bundle_release.rs").read_text()
         self.assertIn("pub authorized_uploaders: Vec<String>", policy)
-        self.assertIn("catalog.require_uploader(&ctx.fingerprint)?", upload)
+        self.assertIn("catalog.require_uploader(&uploader)?", upload)
         self.assertIn("catalog.require_uploader(state.identity.fingerprint())?", release)
         self.assertIn("catalog_policy.require_uploader(&request.authenticated_principal)?", catalog)
         self.assertIn("authenticated_principal: Some(request.authenticated_principal.clone())", catalog)
@@ -117,7 +117,7 @@ class NativeBundleProducerSurfaceTests(unittest.TestCase):
         self.assertLess(request_offset, publish_offset)
         handler = (ROOT / "crates/daemon/ryeos-api/src/handlers/bundle_catalog_publish.rs").read_text()
         self.assertIn("ctx.require_verified()", handler)
-        self.assertIn("authenticated_principal: ctx.fingerprint", handler)
+        self.assertIn("authenticated_principal: crate::handlers::bundle_catalog::uploader_fingerprint(&ctx)", handler)
         self.assertNotIn("authenticated_principal: req.", handler)
         descriptor = ROOT / "bundles/bundle-source/.ryeos/services/bundle-catalog/publish.yaml"
         self.assertTrue(descriptor.is_file())
