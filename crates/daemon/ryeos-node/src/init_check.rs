@@ -168,8 +168,10 @@ mod tests {
         std::fs::create_dir_all(&registrations).unwrap();
         // One registration, then two, each accepted by the validator.
         for name in ["core", "extra"] {
-            let bundle = root.join(".ryeos/bundles").join(name);
-            std::fs::create_dir_all(&bundle).unwrap();
+            let built = root.join(".ryeos/fixture-built").join(name);
+            std::fs::create_dir_all(built.join(".ryeos")).unwrap();
+            std::fs::write(built.join(".ryeos/marker"), name).unwrap();
+            let bundle = ryeos_node_runtime::bundle_store::adopt_tree(root, &built).unwrap();
             let body =
                 serde_yaml::to_string(&serde_json::json!({ "kind": "node", "path": bundle }))
                     .unwrap();

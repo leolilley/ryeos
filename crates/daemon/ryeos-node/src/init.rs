@@ -3613,20 +3613,28 @@ mod tests {
     }
 
     #[test]
-    fn bundle_inventory_accepts_only_canonical_regular_transaction_locks() {
+    fn bundle_inventory_reads_only_canonical_regular_registrations() {
         let tmp = tempfile::tempdir().unwrap();
-        let bundle_root = tmp.path().join(ryeos_engine::AI_DIR).join("bundles");
-        fs::create_dir_all(&bundle_root).unwrap();
-
-        fs::write(bundle_root.join(".core.lock"), b"").unwrap();
+        let registrations = tmp.path().join(ryeos_engine::AI_DIR).join("node/bundles");
+        fs::create_dir_all(&registrations).unwrap();
+        // A store folder or lock beside the registrations is not an inventory entry.
+        fs::create_dir_all(tmp.path().join(ryeos_engine::AI_DIR).join("bundle-store")).unwrap();
         assert!(installed_bundle_names(tmp.path()).unwrap().is_empty());
 
-        fs::write(bundle_root.join("unexpected"), b"").unwrap();
-        assert!(installed_bundle_names(tmp.path()).is_err());
-        fs::remove_file(bundle_root.join("unexpected")).unwrap();
+        fs::write(registrations.join("core.yaml"), b"").unwrap();
+        assert_eq!(
+            installed_bundle_names(tmp.path())
+                .unwrap()
+                .into_iter()
+                .collect::<Vec<_>>(),
+            vec!["core".to_owned()]
+        );
 
-        fs::remove_file(bundle_root.join(".core.lock")).unwrap();
-        std::os::unix::fs::symlink("missing", bundle_root.join(".core.lock")).unwrap();
+        fs::write(registrations.join("unexpected"), b"").unwrap();
+        assert!(installed_bundle_names(tmp.path()).is_err());
+        fs::remove_file(registrations.join("unexpected")).unwrap();
+
+        std::os::unix::fs::symlink("missing", registrations.join("linked.yaml")).unwrap();
         assert!(installed_bundle_names(tmp.path()).is_err());
     }
 
@@ -3652,19 +3660,18 @@ mod tests {
             );
         }
 
-        // Core at .ryeos/bundles/core/.ryeos/
-        assert!(
-            state.join(".ryeos/bundles/core/.ryeos").is_dir(),
-            "core should be installed at .ryeos/bundles/core/.ryeos/"
-        );
-        for name in ["knowledge", "directive", "graph", "ryeos-docs"] {
+        // Every bundle lives in a digest-named store folder.
+        for name in ["core", "knowledge", "directive", "graph", "ryeos-docs"] {
+            let root = ryeos_node_runtime::bundle_store::installed_bundle_root(&state, name)
+                .expect("installed bundle root");
             assert!(
-                state
-                    .join(".ryeos/bundles")
-                    .join(name)
-                    .join(".ryeos")
-                    .is_dir(),
-                "{name} should be installed at .ryeos/bundles/{name}/.ryeos/"
+                root.join(".ryeos").is_dir(),
+                "{name} should be installed in the bundle store"
+            );
+            assert_eq!(
+                root.parent().unwrap(),
+                state.join(".ryeos/bundle-store"),
+                "{name} must sit directly in the store"
             );
         }
         // Registrations
@@ -3686,13 +3693,14 @@ mod tests {
         .expect("parse signed core registration body");
         assert_eq!(
             registration_body,
-            bundle_registration_value(&state.join(".ryeos/bundles/core")),
+            bundle_registration_value(),
             "bundle registration must name only its node-owned installed path; command authority comes from node policy"
         );
         // Kind schemas inside core
         assert!(
-            state
-                .join(".ryeos/bundles/core/.ryeos/node/engine/kinds")
+            ryeos_node_runtime::bundle_store::installed_bundle_root(&state, "core")
+                .unwrap()
+                .join(".ryeos/node/engine/kinds")
                 .is_dir(),
             "core kind schemas must be inside the installed bundle"
         );
@@ -4233,11 +4241,16 @@ mod tests {
 
         let report = run_init(&opts).expect("init hosted-node profile");
         assert_eq!(report.bundles_installed, vec!["core".to_string()]);
-        assert!(state.join(".ryeos/bundles/core/.ryeos").is_dir());
+        assert!(
+            ryeos_node_runtime::bundle_store::installed_bundle_root(&state, "core")
+                .unwrap()
+                .join(".ryeos")
+                .is_dir()
+        );
         assert!(state.join(".ryeos/node/bundles/core.yaml").exists());
         for name in ["knowledge", "directive", "graph", "ryeos-docs"] {
             assert!(
-                !state.join(".ryeos/bundles").join(name).exists(),
+                !ryeos_node_runtime::bundle_store::is_registered(&state, name),
                 "hosted-node init proof must not install {name}"
             );
         }
@@ -4973,17 +4986,39 @@ mod tests {
         let opts = make_opts(&state, &user);
         run_init(&opts).expect("initial generation");
 
-        let installed_manifest = state.join(".ryeos/bundles/core/.ryeos/manifest.yaml");
-        let predecessor = fs::read_to_string(&installed_manifest).expect("installed manifest");
+        let current_root =
+            ryeos_node_runtime::bundle_store::installed_bundle_root(&state, "core").unwrap();
+        let predecessor = fs::read_to_string(current_root.join(".ryeos/manifest.yaml"))
+            .expect("installed manifest");
         let obsolete = predecessor.replacen(
             "runtime_authority:\n",
             "runtime_authority:\n  predecessor_only_authority: []\n",
             1,
         );
         assert_ne!(obsolete, predecessor, "fixture must alter the closed wire");
-        fs::write(&installed_manifest, obsolete).expect("write obsolete predecessor manifest");
+        // The predecessor is a whole older tree in its own store folder,
+        // registered under the node key, as an older install left it.
+        let built = tmp.path().join("predecessor-built");
+        copy_dir_recursive(&current_root, &built).expect("copy the installed tree");
+        fs::write(built.join(".ryeos/manifest.yaml"), obsolete).expect("obsolete manifest");
+        let old_folder = ryeos_node_runtime::bundle_store::adopt_tree(&state, &built).unwrap();
+        let node_key =
+            lillux::crypto::load_signing_key(&state.join(".ryeos/node/identity/private_key.pem"))
+                .expect("node key");
+        let body =
+            serde_yaml::to_string(&serde_json::json!({ "kind": "node", "path": old_folder }))
+                .unwrap();
+        fs::write(
+            ryeos_node_runtime::bundle_store::registration_file(&state, "core"),
+            lillux::signature::sign_content(&body, &node_key, "#", None),
+        )
+        .expect("register the predecessor");
 
         run_init(&opts).expect("prospective generation must replace obsolete predecessor");
+        let installed_manifest =
+            ryeos_node_runtime::bundle_store::installed_bundle_root(&state, "core")
+                .unwrap()
+                .join(".ryeos/manifest.yaml");
         assert_eq!(
             fs::read(&installed_manifest).expect("replaced installed manifest"),
             fs::read(workspace_root().join("bundles/core/.ryeos/manifest.yaml"))
@@ -6834,7 +6869,7 @@ typo_field: oops
         );
 
         // Critical: no bundles should be installed (non-mutating failure)
-        let bundles_dir = state.join(".ryeos/bundles");
+        let bundles_dir = state.join(".ryeos/bundle-store");
         if bundles_dir.exists() {
             let installed: Vec<_> = fs::read_dir(&bundles_dir)
                 .unwrap()

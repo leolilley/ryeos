@@ -944,13 +944,15 @@ mod tests {
         name: &str,
         publisher: &SigningKey,
     ) {
-        let bundle = root.join(".ryeos/bundles").join(name);
-        std::fs::create_dir_all(bundle.join(".ryeos")).unwrap();
+        let built = root.join(".ryeos/bundle-staging-fixture").join(name);
+        std::fs::create_dir_all(built.join(".ryeos")).unwrap();
+        let bundle = built.clone();
         std::fs::write(
             bundle.join(".ryeos/manifest.yaml"),
             lillux::signature::sign_content(&format!("name: {name}\n"), publisher, "#", None),
         )
         .unwrap();
+        let bundle = ryeos_node_runtime::bundle_store::adopt_tree(root, &bundle).unwrap();
         let registrations = root.join(".ryeos/node/bundles");
         std::fs::create_dir_all(&registrations).unwrap();
         let body = serde_json::json!({ "kind": "node", "path": bundle });

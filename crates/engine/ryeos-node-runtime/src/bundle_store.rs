@@ -147,6 +147,21 @@ pub fn verify_registered_path(app_root: &Path, path: &Path) -> Result<String, St
     Ok(digest)
 }
 
+/// Move an already-built tree into its digest-named store folder and return
+/// the folder. For fixtures and tests that assemble a bundle by hand; the
+/// install paths place trees through the bundle transaction.
+pub fn adopt_tree(app_root: &Path, built: &Path) -> Result<PathBuf> {
+    let digest = tree_digest(built)?;
+    let folder = store_folder(app_root, &digest);
+    std::fs::create_dir_all(store_root(app_root))?;
+    if folder.exists() {
+        std::fs::remove_dir_all(built)?;
+    } else {
+        std::fs::rename(built, &folder)?;
+    }
+    Ok(folder)
+}
+
 /// The descriptor-safe identity of a bundle tree: every entry's relative path,
 /// mode and content (a link by its target), in name order.
 pub fn tree_digest(root: &Path) -> Result<String> {
