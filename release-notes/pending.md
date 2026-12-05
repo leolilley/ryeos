@@ -46,24 +46,6 @@ Operator steps:
 2. Move the pinned records aside: `<app>/.ryeos/node/trust/principals/`.
 3. Start the node, then have each person issue their principal record again with this release and pin it with `ryeos trust principal pin`.
 
-### version crates/engine/ryeos-engine/src/authority/trust/key_link.rs::KEY_LINK_SCHEMA added ryeos/key-link/v2
-
-Key links now carry tagged keys: `key_public` and `linked_by_public` are `ed25519:<base64>` (`ryeos/key-link/v2`, stored at store version 2). A link written by an earlier release is refused with `key_link_schema_retired`, and the node's links load fails closed until it is removed, so no link applies. No fingerprint changes. Nodes with no key links need nothing.
-
-Operator steps:
-1. Stop the node: `ryeos stop --app-root <app>`.
-2. Move the links aside: `<app>/.ryeos/node/trust/links/`.
-3. Link each key again on this release: `ryeos key link-body`, then `ryeos key link-sign` with each of the two keys, then `ryeos key link` on the stopped node.
-4. Start the node: `ryeos start --app-root <app>`.
-
-### version crates/engine/ryeos-engine/src/authority/trust/key_link.rs::STORE_SCHEMA_VERSION added 2
-
-The key-link store version that holds `ryeos/key-link/v2` links; a version 1 link or tombstone is refused with `key_link_schema_retired`.
-
-Operator steps:
-1. The steps of the `KEY_LINK_SCHEMA` entry above; nothing more.
-
-
 ### kind-schema core/protocol
 
 A protocol now declares a required `recording_depth` (opaque, captured, signalled or structured): how much of a run the node can record under it. A protocol file without one no longer loads.

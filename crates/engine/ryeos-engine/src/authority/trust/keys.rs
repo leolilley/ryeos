@@ -49,6 +49,14 @@ pub(crate) fn tagged(text: &str, role: &str) -> Result<PublicKey, KeyRead> {
     admit(PublicKey::parse(text).map_err(read_refusal)?, role)
 }
 
+/// An untagged standard-base64 Ed25519 key, the key-link records' form.
+pub(crate) fn untagged_ed25519(encoded: &str) -> Result<PublicKey, KeyRead> {
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(encoded)
+        .map_err(|error| KeyRead::Base64(error.to_string()))?;
+    PublicKey::from_raw(lillux::crypto::KeyAlgorithm::Ed25519, &bytes).map_err(read_refusal)
+}
+
 /// A trust store's Ed25519 key as the one path's key.
 pub(crate) fn from_trusted(key: &VerifyingKey) -> Result<PublicKey, String> {
     PublicKey::from_ed25519(*key).map_err(|error| format!("{}: {error}", error.code()))

@@ -117,6 +117,10 @@ pub enum PrincipalRecordRefusal {
          record must be issued again on this release"
     )]
     SchemaRetired { seq: u64, found: String },
+    #[error(
+        "principal_record_event_kind_unknown: event {seq} has a kind this release does not know"
+    )]
+    EventKindUnknown { seq: u64 },
     #[error("principal_record_malformed: {0}")]
     Malformed(String),
     #[error("principal_record_too_large: {0}")]
@@ -143,6 +147,7 @@ impl PrincipalRecordRefusal {
             Self::DigestRefused { error, .. } => error.code(),
             Self::KeyNotAdmitted { refusal, .. } => refusal.code(),
             Self::SchemaRetired { .. } => "principal_record_schema_retired",
+            Self::EventKindUnknown { .. } => "principal_record_event_kind_unknown",
             Self::Malformed(_) => "principal_record_malformed",
             Self::TooLarge(_) => "principal_record_too_large",
         }
@@ -161,6 +166,10 @@ pub enum PrincipalEventKind {
     RevokeKey,
     /// Statements by a revoked subject are vouched for after the fact.
     Vouch,
+    /// Any kind this build does not know. It is read so the record can be
+    /// refused typed (`principal_record_event_kind_unknown`), never applied.
+    #[serde(other)]
+    Unknown,
 }
 
 /// The signed body of one event. Fields serialize in this order with no
@@ -249,6 +258,9 @@ impl PrincipalEventBody {
             return malformed("vouched is not sorted and unique");
         }
         match self.kind {
+            PrincipalEventKind::Unknown => {
+                return Err(PrincipalRecordRefusal::EventKindUnknown { seq: self.seq });
+            }
             PrincipalEventKind::AddKey => {
                 if self.subject_public.is_none() {
                     return malformed("add_key needs subject_public");
@@ -790,6 +802,9 @@ impl PrincipalRecord {
                         return Err(R::VouchSubjectNotRevoked { seq });
                     }
                 }
+                // Refused by the shape check above; kept so the match stays
+                // exhaustive.
+                PrincipalEventKind::Unknown => return Err(R::EventKindUnknown { seq }),
             }
             if !body.vouched.is_empty() {
                 vouched
@@ -2039,5 +2054,19 @@ mod tests {
                 .code(),
             "principal_record_bad_signature"
         );
+    }
+
+    #[test]
+    fn an_unknown_event_kind_is_refused_typed() {
+        let a = key(2);
+        let mut fx = Fx::new();
+        fx.add(&fx.root.clone(), &a);
+        let text = serde_json::to_string(&fx.record())
+            .unwrap()
+            .replace("\"kind\":\"add_key\"", "\"kind\":\"recover_key\"");
+        assert!(text.contains("recover_key"));
+        let record: PrincipalRecord = serde_json::from_str(&text).unwrap();
+        assert_eq!(record.events[0].body.kind, PrincipalEventKind::Unknown);
+        assert_eq!(code(&record), "principal_record_event_kind_unknown");
     }
 }

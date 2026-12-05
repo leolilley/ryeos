@@ -214,13 +214,6 @@ pub enum TrustError {
     )]
     KeyLinkRecordInvalid { path: PathBuf, reason: String },
 
-    #[error(
-        "key_link_schema_retired: {path} was written before key links carried tagged keys. \
-         Remove the links directory with the node stopped and link each key again on this \
-         release with `ryeos key link-body`, `ryeos key link-sign` and `ryeos key link`"
-    )]
-    KeyLinkSchemaRetired { path: PathBuf },
-
     #[error("{reason}")]
     PrincipalPinInvalid { reason: String },
 
@@ -317,7 +310,6 @@ impl TrustError {
             TrustError::AuthoringScopeRetired { .. } => "trust_authoring_scope_retired",
             TrustError::EndorsementRecordInvalid { .. } => "endorsement_record_invalid",
             TrustError::KeyLinkRecordInvalid { .. } => "key_link_record_invalid",
-            TrustError::KeyLinkSchemaRetired { .. } => "key_link_schema_retired",
             TrustError::PrincipalPinInvalid { .. } => "principal_pin_invalid",
             TrustError::PrincipalKeyRevoked { .. } => "principal_key_revoked",
             TrustError::OwnerRecordConflict { .. } => "owner_record_conflict",

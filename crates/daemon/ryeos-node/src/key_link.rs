@@ -349,10 +349,7 @@ mod tests {
         nonce: u8,
     ) -> KeyLinkBody {
         let encode = |key: &SigningKey| {
-            format!(
-                "ed25519:{}",
-                base64::engine::general_purpose::STANDARD.encode(key.verifying_key().to_bytes())
-            )
+            base64::engine::general_purpose::STANDARD.encode(key.verifying_key().to_bytes())
         };
         KeyLinkBody {
             schema: ryeos_engine::trust::KEY_LINK_SCHEMA.to_owned(),
@@ -364,7 +361,7 @@ mod tests {
             linked_by_public: encode(by),
             created_at: lillux::time::iso8601_from_unix_secs(created),
             not_after: lillux::time::iso8601_from_unix_secs(created + lifetime),
-            request_digest: format!("sha256:{}", "ee".repeat(32)),
+            request_digest: "ee".repeat(32),
         }
     }
 
@@ -584,10 +581,8 @@ mod tests {
         // The retired key owns nothing, so it cannot vouch.
         let mut body = link_body(&trust, &successor, &laptop, NOW, 86_400, 3);
         body.linked_by = fp(&old);
-        body.linked_by_public = format!(
-            "ed25519:{}",
-            base64::engine::general_purpose::STANDARD.encode(old.verifying_key().to_bytes())
-        );
+        body.linked_by_public =
+            base64::engine::general_purpose::STANDARD.encode(old.verifying_key().to_bytes());
         let link = SignedKeyLink::sign(body, &old, &laptop).unwrap();
         assert!(link_key(rig.app_root.path(), &rig.node, &trust, link, NOW).is_err());
 
