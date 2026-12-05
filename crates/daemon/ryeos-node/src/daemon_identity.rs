@@ -704,6 +704,95 @@ mod tests {
         assert!(require_proven_digest(&proven, &"cd".repeat(32)).is_err());
     }
 
+    /// A peer pinned over a socket pair whose other end is this process, so
+    /// the pinned incarnation is exactly the running test process.
+    fn pinned_self() -> (
+        lillux::local_ipc::AuthenticatedUnixPeer,
+        std::os::unix::net::UnixStream,
+    ) {
+        let (ours, theirs) = std::os::unix::net::UnixStream::pair().unwrap();
+        let peer = lillux::local_ipc::authenticated_unix_peer_from_stream(&theirs).unwrap();
+        (peer, ours)
+    }
+
+    fn state_dir_with_marker(
+        edit: impl FnOnce(&mut lillux::process_control::ExactProcessIdentity),
+    ) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        crate::lifecycle_marker::record_running(
+            dir.path(),
+            crate::lifecycle_marker::LaunchRoute::Direct,
+        )
+        .unwrap();
+        let Some(crate::lifecycle_marker::LifecycleMarker::Running {
+            mut identity,
+            schema_version,
+            started_at,
+            launch_route,
+            pending_latched_drain,
+            carrier_incarnation,
+        }) = crate::lifecycle_marker::read(dir.path())
+        else {
+            panic!("the recorded marker must be a running marker");
+        };
+        edit(&mut identity);
+        let edited = crate::lifecycle_marker::LifecycleMarker::Running {
+            schema_version,
+            identity,
+            started_at,
+            launch_route,
+            pending_latched_drain,
+            carrier_incarnation,
+        };
+        std::fs::write(
+            dir.path().join("lifecycle.json"),
+            serde_json::to_vec(&edited).unwrap(),
+        )
+        .unwrap();
+        dir
+    }
+
+    #[test]
+    fn locked_daemon_matching_its_recorded_incarnation_is_accepted() {
+        let (peer, _other_end) = pinned_self();
+        let state = state_dir_with_marker(|_| {});
+        require_recorded_incarnation(&peer, state.path()).unwrap();
+    }
+
+    #[test]
+    fn locked_daemon_not_matching_its_recorded_incarnation_is_refused() {
+        type Edit = fn(&mut lillux::process_control::ExactProcessIdentity);
+        let edits: [(&str, Edit); 4] = [
+            ("pid", |identity| {
+                identity.target_pid = identity.target_pid.wrapping_add(1)
+            }),
+            ("start time", |identity| {
+                identity.target_start_time_ticks += 1
+            }),
+            ("boot", |identity| identity.boot_id = "other-boot".into()),
+            ("pid namespace", |identity| {
+                identity.pid_namespace = "pid:[1]".into()
+            }),
+        ];
+        for (what, edit) in edits {
+            let (peer, _other_end) = pinned_self();
+            let state = state_dir_with_marker(edit);
+            let error = require_recorded_incarnation(&peer, state.path()).unwrap_err();
+            assert!(
+                error.to_string().contains(CODE_LOCKED_MISMATCH),
+                "a different {what} must be a locked mismatch: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn locked_daemon_without_a_running_marker_is_refused() {
+        let (peer, _other_end) = pinned_self();
+        let empty = tempfile::tempdir().unwrap();
+        let error = require_recorded_incarnation(&peer, empty.path()).unwrap_err();
+        assert!(error.to_string().contains(CODE_LOCKED_MISMATCH), "{error}");
+    }
+
     #[test]
     fn malformed_and_refused_responses_are_typed() {
         let length = rmp_serde::to_vec_named(&json!({

@@ -21,6 +21,15 @@ const FLAG: &str = "PR_SET_DUMPABLE";
 const OWNER_FILE: &str = "crates/kernel/lillux/src/sandbox.rs";
 const OWNER_FUNCTION: &str = "enter_private_source_filesystem";
 
+/// The public entry that reaches the owner function, and the only production
+/// function allowed to call it: the `main` of the occurrence-owner binary.
+const ENTRY: &str = "enter_linux_private_source_filesystem";
+const ENTRY_DEFINITION_FILE: &str = "crates/kernel/lillux/src/sandbox.rs";
+const ENTRY_CALLER: (&str, &str) = (
+    "crates/tools/external-guest-occurrence-owner/src/main.rs",
+    "run",
+);
+
 /// (repository-relative file, enclosing function, value written) of every
 /// allowed write.
 const ALLOWED: &[(&str, &str, &str)] = &[
@@ -182,4 +191,75 @@ fn a_planted_write_of_one_is_caught() {
             .iter()
             .any(|p| p.starts_with("listed write no longer present"))
     );
+}
+
+/// (file, function) of every production call of the entry outside the file
+/// that defines it.
+fn entry_calls_in(relative: &str, production: &str) -> Vec<(String, String)> {
+    if relative == ENTRY_DEFINITION_FILE {
+        return Vec::new();
+    }
+    production
+        .match_indices(&format!("{ENTRY}("))
+        .map(|(offset, _)| (relative.to_owned(), enclosing_function(production, offset)))
+        .collect()
+}
+
+fn entry_call_problems(found: &[(String, String)]) -> Vec<String> {
+    let allowed = (ENTRY_CALLER.0.to_owned(), ENTRY_CALLER.1.to_owned());
+    let mut out = Vec::new();
+    for call in found {
+        if *call != allowed {
+            out.push(format!("unlisted caller of {ENTRY}: {call:?}"));
+        }
+    }
+    if found.iter().filter(|call| **call == allowed).count() != 1 {
+        out.push(format!(
+            "{ENTRY} must have exactly one production caller: {allowed:?}"
+        ));
+    }
+    out
+}
+
+#[test]
+fn the_dumpable_window_has_exactly_one_production_caller() {
+    let root = repository_root();
+    let mut files = Vec::new();
+    rust_files(&root.join("crates"), &mut files);
+    let mut found = Vec::new();
+    for path in files {
+        let source = std::fs::read_to_string(&path).expect("read source");
+        if !source.contains(ENTRY) {
+            continue;
+        }
+        let relative = path
+            .strip_prefix(&root)
+            .expect("file under the root")
+            .to_string_lossy()
+            .into_owned();
+        let production = rust_source_text::production_text(&relative, &source);
+        found.extend(entry_calls_in(&relative, &production));
+    }
+    let reported = entry_call_problems(&found);
+    assert!(reported.is_empty(), "{reported:#?}");
+}
+
+#[test]
+fn a_planted_second_caller_or_a_vanished_caller_is_caught() {
+    let planted = "fn sneak() { lillux::sandbox::enter_linux_private_source_filesystem(l); }\n";
+    let mut found = entry_calls_in("crates/daemon/ryeos-node/src/planted.rs", planted);
+    assert_eq!(found.len(), 1);
+    found.push((ENTRY_CALLER.0.to_owned(), ENTRY_CALLER.1.to_owned()));
+    let reported = entry_call_problems(&found);
+    assert!(
+        reported.iter().any(|p| p.contains("unlisted caller")),
+        "{reported:?}"
+    );
+
+    let same_file_other_function = entry_calls_in(
+        ENTRY_CALLER.0,
+        "fn other() { lillux::sandbox::enter_linux_private_source_filesystem(l); }\n",
+    );
+    assert!(!entry_call_problems(&same_file_other_function).is_empty());
+    assert!(!entry_call_problems(&[]).is_empty());
 }
