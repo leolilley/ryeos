@@ -239,3 +239,8 @@ path = "tests/install_boundary_guard.rs"
 [[test]]
 name = "bundle_release_bootstrap_e2e"
 path = "tests/bundle_release_bootstrap_e2e.rs"
+
+# needs the bundle-source bundle set (its bundle-catalog services): routed by its coverage entry (bundle_set) to a runner that populates that set.
+[[test]]
+name = "native_channel_pull_e2e"
+path = "tests/native_channel_pull_e2e.rs"

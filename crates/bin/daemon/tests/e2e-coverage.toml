@@ -461,6 +461,7 @@ paths = ["crates/daemon/ryeos-app/src/launch_metadata.rs"]
 [tests.native_channel_pull_e2e]
 covers = ["ryeos-api", "ryeos-engine", "ryeos-http-egress", "ryeos-node"]
 paths = ["crates/daemon/ryeos-api/src/handlers/bundle_catalog.rs", "crates/daemon/ryeos-api/src/handlers/bundle_catalog_publish.rs", "crates/daemon/ryeos-api/src/handlers/bundle_pull.rs", "crates/daemon/ryeos-api/src/handlers/bundle_pull/**", "crates/daemon/ryeos-api/src/handlers/publication.rs", "crates/daemon/ryeos-api/src/published.rs", "crates/daemon/ryeos-app/src/bundle_publication/**", "crates/engine/ryeos-node-runtime/src/node_policy/sections/bundle_publication.rs"]
+bundle_set = "bundle-source"
 
 [tests.native_resume_after_restart_e2e]
 covers = ["ryeos-engine", "ryeos-executor", "ryeos-runtime"]

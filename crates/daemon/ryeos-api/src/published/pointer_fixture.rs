@@ -43,7 +43,7 @@ pub(crate) fn fingerprint(key: &SigningKey) -> String {
     lillux::crypto::fingerprint(&key.verifying_key())
 }
 
-fn signer_record(key: &SigningKey, role: SignerRole) -> SignerRecord {
+fn signer_record_for_tests(key: &SigningKey, role: SignerRole) -> SignerRecord {
     let scope = match role {
         SignerRole::Operator => SignerScope::operator_default(),
         _ => SignerScope::authoring_default(),
@@ -82,9 +82,9 @@ impl Node {
         let trust = TrustStore::from_registry(
             *state.identity.verifying_key(),
             vec![
-                signer_record(&operator(), SignerRole::Operator),
-                signer_record(&catalog_publisher(), SignerRole::Publisher),
-                signer_record(&other_publisher(), SignerRole::Publisher),
+                signer_record_for_tests(&operator(), SignerRole::Operator),
+                signer_record_for_tests(&catalog_publisher(), SignerRole::Publisher),
+                signer_record_for_tests(&other_publisher(), SignerRole::Publisher),
             ],
         )
         .expect("a test trust store")
