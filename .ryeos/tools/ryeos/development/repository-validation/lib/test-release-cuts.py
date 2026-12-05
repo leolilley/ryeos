@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-04T10:32:40Z:431c3f7c3fe62adaabefde47f57115ccb78fe0fb3c99b5efdb01ee0877ee4640:L8N02YLWLzkkRUgscnJtlBCCUjB4yoFQu+5mOMtRlABNG1Dt/xRcXTW0grIJ1d8h676UnF5eBBmMxw1W8xk2AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T00:52:25Z:dc52609678a8bcf18077159e0d351e609267fcbe26ffc1807489bb4d6abda256:g8GyJFvjFsX5J4jymzfm/J+w/b93wk1MrXWJ4vIfDKrcNYAS68xjxP9x2KvCTPHG+P70N8BJyol76bf/FFSeDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -16,7 +16,7 @@ from pathlib import Path
 
 HELPER = Path(__file__).resolve().parent / "release-cuts.py"
 EPOCH_FILE = "crates/daemon/ryeos-app/src/runtime_db.rs"
-EPOCH_ID = f"version {EPOCH_FILE}::RUNTIME_OPERATOR_SCHEMA_EPOCH 152->153"
+EPOCH_ID = f"version {EPOCH_FILE}::RUNTIME_OPERATOR_SCHEMA_EPOCH"
 
 
 def runtime_db(epoch: int) -> str:
@@ -125,7 +125,7 @@ class ReleaseCuts(unittest.TestCase):
         self.repo.commit("epoch", tag="v0.6.0-rc.1")
         self.repo.write("crates/clients/base/src/presentation.rs", "pub const SHARED_PRESENTATION_SCHEMA: u32 = 3;\n")
         self.repo.commit("schema")
-        schema_id = "version crates/clients/base/src/presentation.rs::SHARED_PRESENTATION_SCHEMA added 3"
+        schema_id = "version crates/clients/base/src/presentation.rs::SHARED_PRESENTATION_SCHEMA"
         refused = self.repo.run("check", "0.6.0")
         self.assert_refused(refused, f"cuts from v0.5.0", f"{schema_id}: NO ENTRY", f"{EPOCH_ID}: entry")
         self.repo.write("release-notes/pending.md", entry(schema_id, "Operator steps:\n- None: a client-side format.\n"))
@@ -166,9 +166,9 @@ class ReleaseCuts(unittest.TestCase):
         self.repo.commit("bump")
         result = self.repo.run("report", None)
         base = "version crates/clients/base/src/ui/layout.rs::"
-        self.assertIn(f"{base}VIEW_SET_COMPOSITION_SCHEMA 2->3: NO ENTRY", result.stdout)
-        self.assertIn(f"{base}SCHEMA ryeos.ui.layout-preferences.v6->ryeos.ui.layout-preferences.v7: NO ENTRY", result.stdout)
-        self.assertIn(f"{base}SPEC_SCHEMA ryeos/onboarding/v2->ryeos/onboarding/v3: NO ENTRY", result.stdout)
+        self.assertIn(f"{base}VIEW_SET_COMPOSITION_SCHEMA: NO ENTRY (2->3)", result.stdout)
+        self.assertIn(f"{base}SCHEMA: NO ENTRY (ryeos.ui.layout-preferences.v6->ryeos.ui.layout-preferences.v7)", result.stdout)
+        self.assertIn(f"{base}SPEC_SCHEMA: NO ENTRY (ryeos/onboarding/v2->ryeos/onboarding/v3)", result.stdout)
         self.assertNotIn("LABEL_SCHEMA", result.stdout)
         self.assertEqual(result.returncode, 0)
 
@@ -232,7 +232,7 @@ class ReleaseCuts(unittest.TestCase):
         self.repo.write("release-notes/pending.md", self.CLEAN + "\n" + entry(EPOCH_ID).replace("## Cuts\n\n", ""))
         self.repo.commit("epoch + schema, one entry")
         result = self.repo.run("check", "0.6.0-rc.2")
-        self.assert_refused(result, f"version {schema}::SHARED_PRESENTATION_SCHEMA added 3: NO ENTRY", "1 cut(s)")
+        self.assert_refused(result, f"version {schema}::SHARED_PRESENTATION_SCHEMA: NO ENTRY (added 3)", "1 cut(s)")
         self.assertIn(f"{EPOCH_ID}: entry", result.stdout)
 
     def test_clean_cut_is_not_applicable_to_a_patch_range(self):
@@ -283,6 +283,32 @@ class ReleaseCuts(unittest.TestCase):
         result = self.repo.run("check", "0.6.0")
         self.assert_passes(result)
         self.assertIn(f"stale entry (no such cut in this range): {planted}", result.stdout)
+
+    def test_one_entry_covers_every_bump_of_a_constant_in_the_range(self):
+        # Two merges bump the epoch (152->153, 153->154); the release range shows one
+        # cut, and the entry written for the first merge still matches it.
+        self.repo.commit("rc1", tag="v0.6.0-rc.1")
+        self.bump_epoch()
+        self.repo.write("release-notes/pending.md", entry(EPOCH_ID))
+        self.repo.commit("epoch 153 with its entry")
+        self.repo.write(EPOCH_FILE, runtime_db(154))
+        self.repo.commit("epoch 154")
+        result = self.repo.run("check", "0.6.0-rc.2")
+        self.assert_passes(result)
+        self.assertIn(f"{EPOCH_ID}: entry (152->154)", result.stdout)
+
+    def test_an_entry_matches_whatever_the_range_starts_from(self):
+        # The same change reads "added" from an older start and "old->new" from a newer one.
+        self.repo.write("crates/demo/src/v.rs", "pub const DEMO_SCHEMA_VERSION: u32 = 4;\n")
+        self.repo.commit("v4", tag="v0.6.0-rc.1")
+        self.repo.write("crates/demo/src/v.rs", "pub const DEMO_SCHEMA_VERSION: u32 = 5;\n")
+        self.repo.write("release-notes/pending.md", entry("version crates/demo/src/v.rs::DEMO_SCHEMA_VERSION"))
+        self.repo.commit("v5 with its entry")
+        from_rc = self.repo.run("check", "0.6.0-rc.2")
+        self.assert_passes(from_rc)
+        self.assertIn("DEMO_SCHEMA_VERSION: entry (4->5)", from_rc.stdout)
+        from_stable = self.repo.run("report", "0.6.0")
+        self.assertIn("DEMO_SCHEMA_VERSION: entry (added 5)", from_stable.stdout)
 
     def test_stale_entry_is_reported_not_refused(self):
         self.repo.write("release-notes/pending.md", entry("version crates/x.rs::GONE_SCHEMA 1->2"))
