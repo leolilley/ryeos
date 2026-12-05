@@ -117,7 +117,7 @@ pub fn widens(shipped: &Value, node: &Value) -> bool {
     fn items<'a>(body: &'a Value, field: &str) -> Option<&'a Vec<Value>> {
         body.get(field)?.as_array()
     }
-    fn bundles<'a>(body: &'a Value) -> Option<&'a serde_json::Map<String, Value>> {
+    fn bundles(body: &Value) -> Option<&serde_json::Map<String, Value>> {
         body.get("bundle_source_caps")?.as_object()
     }
     let (Some(shipped_rules), Some(node_rules)) =
