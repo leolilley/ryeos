@@ -2924,6 +2924,18 @@ pub(super) fn authorization_revoke_effect(ctx: &HandlerContext<'_>) -> Result<Va
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_accounting_ledger_reset_arguments_need_confirm() {
+        let arguments = |confirm| super::AccountingLedgerResetArguments {
+            confirm,
+            stored_schema: 7,
+            ledger_sha256: "a".repeat(64),
+        };
+        let refusal = arguments(false).validate().unwrap_err();
+        assert!(format!("{refusal:#}").contains("accounting_reset_confirm_required"));
+        assert!(arguments(true).validate().is_ok());
+    }
+
     use super::*;
     use crate::offline_operation::contract::{REQUEST_SCHEMA, RequestBody, SignedRequest};
     use crate::offline_operation::host::BareHost;

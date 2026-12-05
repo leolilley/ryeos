@@ -394,11 +394,44 @@ pub fn reset_accounting_ledger(
         .display()
         .to_string();
 
-    // A request whose record was written before an interruption: finish.
+    // The ledger's process lock, taken first and held for the whole call,
+    // whether or not a ledger file exists: the daemon holds the anchor's lock
+    // for its life, so a live node is refused here.
+    let _anchor_lock = lillux::ExclusiveFileLock::acquire_in_with_timeout(
+        &runtime,
+        OsStr::new(ACCOUNTING_ANCHOR_FILENAME),
+        lock_wait,
+    )
+    .map_err(|error| {
+        refuse(AccountingResetRefusal::new(
+            "ledger_in_use",
+            json!({}),
+            format!("the ledger's process lock is held (is the node running?): {error:#}"),
+        ))
+    })?;
+
+    // A request whose record was written before an interruption: finish the
+    // removal, but only of the ledger the record names. An absent ledger is a
+    // partial removal; a file with the recorded sha256 is the same ledger; any
+    // other file is a ledger this request never consented to and is kept.
     if let Some(done) = read_log(&runtime)?
         .into_iter()
         .find(|record| record.body.request_digest == request_digest)
     {
+        let recorded = done.body.ledger_sha256.clone();
+        let present = runtime
+            .open_regular(OsStr::new(ACCOUNTING_DB_FILENAME), false)?
+            .is_some();
+        if present {
+            let found = ledger_sha256(&runtime)?;
+            if found != recorded {
+                return Err(refuse(AccountingResetRefusal::new(
+                    "ledger_reset_recovery_mismatch",
+                    json!({ "recorded": recorded, "found": found }),
+                    "a ledger other than the one this request recorded is on disk; nothing is removed",
+                )));
+            }
+        }
         let removed = remove_files(&runtime)?;
         let mut body = done.body;
         body.files_removed.extend(removed);
@@ -406,30 +439,6 @@ pub fn reset_accounting_ledger(
         body.files_removed.dedup();
         return Ok(receipt_of(&body, record_path));
     }
-
-    // The ledger's process lock: the daemon holds the anchor's lock for its
-    // life, so a live node is refused here.
-    let ledger_present = runtime
-        .open_regular(OsStr::new(ACCOUNTING_DB_FILENAME), false)?
-        .is_some();
-    let _anchor_lock = if ledger_present {
-        Some(
-            lillux::ExclusiveFileLock::acquire_in_with_timeout(
-                &runtime,
-                OsStr::new(ACCOUNTING_ANCHOR_FILENAME),
-                lock_wait,
-            )
-            .map_err(|error| {
-                refuse(AccountingResetRefusal::new(
-                    "ledger_in_use",
-                    json!({}),
-                    format!("the ledger's process lock is held (is the node running?): {error:#}"),
-                ))
-            })?,
-        )
-    } else {
-        None
-    };
 
     let found = inspect(&runtime, expected)?;
     if found.stored_schema != consent.stored_schema {
@@ -962,6 +971,32 @@ mod tests {
             after.detail["latest_reset"]["operator_fingerprint"],
             fp(&fixture.operator)
         );
+    }
+
+    #[test]
+    fn a_rerun_refuses_and_keeps_a_different_ledger_planted_after_the_record() {
+        let fixture = Fixture::new(7);
+        let consent = fixture.consent();
+        let receipt = fixture.reset(8, &consent).unwrap();
+        let mut other = header(8, ACCOUNTING_APP_ID);
+        other[300] = 9;
+        std::fs::write(fixture.path(ACCOUNTING_DB_FILENAME), &other).unwrap();
+        let error = fixture.reset(8, &consent).unwrap_err();
+        assert_eq!(code(&error), "ledger_reset_recovery_mismatch");
+        let fields = &AccountingResetRefusal::find(&error).unwrap().fields;
+        assert_eq!(fields["recorded"], receipt.ledger_sha256);
+        assert_ne!(fields["found"], fields["recorded"]);
+        assert_eq!(std::fs::read(fixture.path(ACCOUNTING_DB_FILENAME)).unwrap(), other);
+    }
+
+    #[test]
+    fn an_absent_ledger_is_refused_only_under_the_lock() {
+        let fixture = Fixture::new(7);
+        let consent = fixture.consent();
+        std::fs::remove_file(fixture.path(ACCOUNTING_DB_FILENAME)).unwrap();
+        let _held =
+            lillux::ExclusiveFileLock::acquire(&fixture.path(ACCOUNTING_ANCHOR_FILENAME)).unwrap();
+        assert_eq!(code(&fixture.reset(8, &consent).unwrap_err()), "ledger_in_use");
     }
 
     #[test]
