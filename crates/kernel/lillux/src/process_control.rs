@@ -11,6 +11,28 @@ use std::time::Duration;
 #[cfg(target_os = "linux")]
 mod cgroup;
 
+/// Run `command`'s child in a new session, so it has no controlling terminal
+/// and `/dev/tty` cannot be opened in it. A harness uses this to prove a
+/// command refuses consent that does not come from a terminal.
+#[cfg(unix)]
+pub fn start_in_new_session(command: &mut std::process::Command) {
+    use std::os::unix::process::CommandExt as _;
+    // SAFETY: the closure runs between fork and exec and calls only setsid,
+    // which is async-signal-safe.
+    unsafe {
+        command.pre_exec(|| {
+            if libc::setsid() < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+}
+
+/// See the Unix build of this function; elsewhere there is nothing to detach.
+#[cfg(not(unix))]
+pub fn start_in_new_session(_command: &mut std::process::Command) {}
+
 /// Locked-memory ceiling a host supervisor grants a node controller at exec.
 /// The only memory a controller locks is its resident native region, one
 /// fixed compile-time layout of about 64 MiB; four times that leaves room for

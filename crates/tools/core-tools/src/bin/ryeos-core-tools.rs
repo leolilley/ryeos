@@ -433,6 +433,7 @@ enum SnapshotCmd {
 }
 
 fn main() -> ExitCode {
+    lillux::crypto::adopt_test_unlock_at_start();
     let cli = Cli::parse();
     match run(cli) {
         Ok(()) => ExitCode::SUCCESS,
