@@ -56,6 +56,10 @@ on:
         type: choice
         options: [ubuntu-24.04, ubuntu-latest]
         default: ubuntu-24.04
+      release_page_clean_order:
+        description: Release page run in the page's recommended order (the durable app root and the user-namespace setting applied before the first init, so init runs once on a prepared host)
+        type: boolean
+        default: false
 
 # The inputs, read in one place: every step uses these.
 env:
@@ -242,7 +246,10 @@ jobs:
   # always installed (the page states runit only, and a hosted runner has
   # none); each other deviation runs at most once, only after the last init
   # was seen to be refused for it, and init is re-run after each round that
-  # applied one (two rounds, so both can follow each other).
+  # applied one (two rounds, so both can follow each other). With
+  # release_page_clean_order, the volume and user-namespace deviations run
+  # before the first init instead, as the page recommends, so init should
+  # succeed once and no retry round applies anything.
   release-page-proof:
     name: Release page install, as written
     if: ${{ inputs.release_page_version != '' }}
@@ -316,6 +323,26 @@ jobs:
         run: |
           . "$PAGE_LOG/page.sh"
           page install "sudo bash ryeos-install.sh --version ${PAGE_VERSION}"
+
+      - name: "DEVIATION (clean order): place the default app root on its own volume before the first init"
+        if: ${{ inputs.release_page_clean_order }}
+        run: |
+          volume="$RUNNER_TEMP/app-root.ext4"
+          truncate -s 8G "$volume"
+          mkfs.ext4 -q -F "$volume"
+          app="$HOME/.local/share/ryeos"
+          mkdir -p "$app"
+          sudo -n mount -o loop "$volume" "$app"
+          sudo -n chown "$(id -u):$(id -g)" "$app"
+          touch "$PAGE_LOG/volume.applied"
+          echo "- DEVIATION (clean order): the default app root $app on its own ext4 volume before init" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: "DEVIATION (clean order): relax unprivileged user namespaces before the first init"
+        if: ${{ inputs.release_page_clean_order }}
+        run: |
+          sudo -n sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          touch "$PAGE_LOG/userns.applied"
+          echo "- DEVIATION (clean order): kernel.apparmor_restrict_unprivileged_userns=0 before init" >> "$GITHUB_STEP_SUMMARY"
 
       - name: "Page 3: initialise the node, with the page's init lines"
         run: |
