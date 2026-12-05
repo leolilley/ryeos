@@ -20,5 +20,7 @@ Every picture is a greyscale edit of a Met Open Access image (CC0). Each shipped
 | michelangelo-sibyl | Studies for the Libyan Sibyl (recto); Studies for the Libyan Sibyl and a small Sketch for a Seated Figure (verso) | Michelangelo Buonarroti | ca. 1510–11 | 337497 | https://www.metmuseum.org/art/collection/search/337497 | cc0 | 589960 | 43980 |
 | dore-tomb | Christ Leaving the Tomb | Gustave Doré | 1869 | 334213 | https://www.metmuseum.org/art/collection/search/334213 | cc0 | 356950 | 32784 |
 | aldegrever-atlas | Hercules and Atlas, from "The Labors of Hercules" | Heinrich Aldegrever | 1550 | 428681 | https://www.metmuseum.org/art/collection/search/428681 | cc0 | 518664 | 44938 |
+| atlas-clodion | Hercules or Atlas Supporting the Globe | Clodion (Claude Michel) | ca. 1780 | 189645 | https://www.metmuseum.org/art/collection/search/189645 | cc0 | 63716 | 6306 |
+| nike-torso | Terracotta statuette of Nike, the personification of victory | - | late 5th century BCE | 247903 | https://www.metmuseum.org/art/collection/search/247903 | cc0 | 45744 | 4568 |
 
 dionysus-torso is a composite: left half Met 247903, right half Met 256879.

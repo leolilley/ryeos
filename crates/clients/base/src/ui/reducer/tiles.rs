@@ -1,7 +1,7 @@
-use super::effect::RyeOsEffect;
-use super::event::RyeOsStackMoveDirection;
-use super::model::RyeOsCore;
-use super::view_model::RyeOsMotionEventVm;
+use super::effect::RyeosEffect;
+use super::event::RyeosStackMoveDirection;
+use super::model::RyeosCore;
+use super::view_model::RyeosMotionEventVm;
 use super::wrap_index;
 use crate::ids::TileId;
 use crate::view_set::{ViewLocalState, ViewSpec};
@@ -26,7 +26,7 @@ fn derived_group_title(view_ref: &str) -> String {
     }
 }
 
-impl RyeOsCore {
+impl RyeosCore {
     /// Presentation concurrency fence, not execution authority. Derive it from
     /// the canonical tree instead of maintaining a second mutable revision.
     pub fn layout_guard(&self) -> String {
@@ -36,7 +36,7 @@ impl RyeOsCore {
             .unwrap_or_default()
     }
 
-    pub(crate) fn new_view_set(&mut self) -> Vec<RyeOsEffect> {
+    pub(crate) fn new_view_set(&mut self) -> Vec<RyeosEffect> {
         let Some(surface) = self.active_surface() else {
             return Vec::new();
         };
@@ -87,11 +87,11 @@ impl RyeOsCore {
     /// the name it starts from, and leave any open dialog out of its way.
     pub(crate) fn begin_rename(
         &mut self,
-        target: crate::ui::event::RyeOsRenameTarget,
-    ) -> Vec<RyeOsEffect> {
-        use crate::ui::event::RyeOsRenameTarget;
+        target: crate::ui::event::RyeosRenameTarget,
+    ) -> Vec<RyeosEffect> {
+        use crate::ui::event::RyeosRenameTarget;
         let title = match &target {
-            RyeOsRenameTarget::Surface {
+            RyeosRenameTarget::Surface {
                 surface_instance_id,
                 ..
             } => self
@@ -103,7 +103,7 @@ impl RyeOsCore {
                         .find(|surface| surface.id() == surface_instance_id)
                 })
                 .map(|surface| surface.title().to_owned()),
-            RyeOsRenameTarget::ViewSet { view_set_id } => {
+            RyeosRenameTarget::ViewSet { view_set_id } => {
                 self.active_surface_view_sets().and_then(|sets| {
                     sets.iter()
                         .find(|set| set.id == *view_set_id)
@@ -124,26 +124,26 @@ impl RyeOsCore {
         for instance in open {
             self.close_dialog(&instance);
         }
-        self.rename_request = Some(crate::ui::view_model::RyeOsRenameVm { target, title });
+        self.rename_request = Some(crate::ui::view_model::RyeosRenameVm { target, title });
         self.bump_generation();
         Vec::new()
     }
 
     /// Rename what is in front: the active view set, or the active Surface.
-    pub(crate) fn begin_rename_active(&mut self, surface: bool) -> Vec<RyeOsEffect> {
-        use crate::ui::event::RyeOsRenameTarget;
+    pub(crate) fn begin_rename_active(&mut self, surface: bool) -> Vec<RyeosEffect> {
+        use crate::ui::event::RyeosRenameTarget;
         if !self.composition_write_available() {
             return Vec::new();
         }
         let target = if surface {
             self.active_surface()
-                .map(|active| RyeOsRenameTarget::Surface {
+                .map(|active| RyeosRenameTarget::Surface {
                     surface_instance_id: active.id().clone(),
                     binding: active.binding().clone(),
                 })
         } else {
             self.active_view_set()
-                .map(|set| RyeOsRenameTarget::ViewSet {
+                .map(|set| RyeosRenameTarget::ViewSet {
                     view_set_id: set.id,
                 })
         };
@@ -155,7 +155,7 @@ impl RyeOsCore {
 
     /// Edit the name of a requested rename: append a character, or with none
     /// delete the last.
-    pub(crate) fn edit_rename(&mut self, ch: Option<char>) -> Vec<RyeOsEffect> {
+    pub(crate) fn edit_rename(&mut self, ch: Option<char>) -> Vec<RyeosEffect> {
         let Some(request) = self.rename_request.as_mut() else {
             return Vec::new();
         };
@@ -171,8 +171,8 @@ impl RyeOsCore {
 
     /// End a requested rename. A name commits through the ordinary rename
     /// intent for what was asked; none abandons it.
-    pub(crate) fn resolve_rename(&mut self, title: Option<String>) -> Vec<RyeOsEffect> {
-        use crate::ui::event::{RyeOsRenameTarget, RyeOsUiIntent};
+    pub(crate) fn resolve_rename(&mut self, title: Option<String>) -> Vec<RyeosEffect> {
+        use crate::ui::event::{RyeosRenameTarget, RyeosUiIntent};
         let Some(request) = self.rename_request.take() else {
             return Vec::new();
         };
@@ -184,15 +184,15 @@ impl RyeOsCore {
             return Vec::new();
         };
         match request.target {
-            RyeOsRenameTarget::Surface {
+            RyeosRenameTarget::Surface {
                 surface_instance_id,
                 binding,
-            } => self.dispatch_intent(RyeOsUiIntent::RenameSurface {
+            } => self.dispatch_intent(RyeosUiIntent::RenameSurface {
                 surface_instance_id,
                 binding,
                 title,
             }),
-            RyeOsRenameTarget::ViewSet { view_set_id } => {
+            RyeosRenameTarget::ViewSet { view_set_id } => {
                 self.rename_view_set(view_set_id, &title);
                 Vec::new()
             }
@@ -204,7 +204,7 @@ impl RyeOsCore {
     /// same authored views and arrangement, but every mounted view receives a
     /// fresh instance coordinate and therefore an independent source, input
     /// and local-state lifetime.
-    pub(crate) fn duplicate_view_set(&mut self, id: crate::ids::ViewSetId) -> Vec<RyeOsEffect> {
+    pub(crate) fn duplicate_view_set(&mut self, id: crate::ids::ViewSetId) -> Vec<RyeosEffect> {
         let attempt = (|| -> Result<_, String> {
             let surface = self.active_surface().ok_or("no selected Surface")?;
             let index = surface
@@ -261,7 +261,7 @@ impl RyeOsCore {
             Err(reason) => {
                 self.notice(
                     format!("Cannot copy view set: {reason}"),
-                    super::view_model::RyeOsTone::Warn,
+                    super::view_model::RyeosTone::Warn,
                 );
                 Vec::new()
             }
@@ -269,7 +269,7 @@ impl RyeOsCore {
     }
 
     /// Closing one tab never closes shared mounts or terminates execution.
-    pub(crate) fn close_view_set(&mut self, id: crate::ids::ViewSetId) -> Vec<RyeOsEffect> {
+    pub(crate) fn close_view_set(&mut self, id: crate::ids::ViewSetId) -> Vec<RyeosEffect> {
         let Some(set) = self.view_set(id) else {
             return Vec::new();
         };
@@ -281,7 +281,7 @@ impl RyeOsCore {
         }) {
             self.notice(
                 "Clear current input explicitly before closing this tab.",
-                super::view_model::RyeOsTone::Warn,
+                super::view_model::RyeosTone::Warn,
             );
             return Vec::new();
         }
@@ -295,7 +295,7 @@ impl RyeOsCore {
         }) {
             self.notice(
                 "Resolve incoming tab relationships before closing.",
-                super::view_model::RyeOsTone::Warn,
+                super::view_model::RyeosTone::Warn,
             );
             return Vec::new();
         }
@@ -306,11 +306,11 @@ impl RyeOsCore {
 
     pub(crate) fn cycle_view_set_tab(
         &mut self,
-        direction: RyeOsStackMoveDirection,
-    ) -> Vec<RyeOsEffect> {
+        direction: RyeosStackMoveDirection,
+    ) -> Vec<RyeosEffect> {
         let delta = match direction {
-            RyeOsStackMoveDirection::Up => -1,
-            RyeOsStackMoveDirection::Down => 1,
+            RyeosStackMoveDirection::Up => -1,
+            RyeosStackMoveDirection::Down => 1,
         };
         // Single-lens has no view-set tabs to page — "cycle" swaps the one
         // center lens through the surface library instead.
@@ -452,7 +452,7 @@ impl RyeOsCore {
             .collect()
     }
 
-    pub(crate) fn cycle_lens(&mut self, delta: i32) -> Vec<RyeOsEffect> {
+    pub(crate) fn cycle_lens(&mut self, delta: i32) -> Vec<RyeosEffect> {
         // Cycling only lands on views whose facet params the seat fold can
         // satisfy — the same gate the launcher shows as a disabled row.
         let Some(attachment) = self
@@ -488,7 +488,7 @@ impl RyeOsCore {
         })
     }
 
-    pub(crate) fn switch_view_set_tab(&mut self, index: usize) -> Vec<RyeOsEffect> {
+    pub(crate) fn switch_view_set_tab(&mut self, index: usize) -> Vec<RyeosEffect> {
         let Some(id) = self
             .active_surface()
             .and_then(|surface| surface.view_sets().get(index))
@@ -503,8 +503,8 @@ impl RyeOsCore {
 
     pub(crate) fn refresh_view_set_sources_excluding_subjects(
         &mut self,
-        refreshed_subjects: &std::collections::BTreeSet<crate::ids::RyeOsViewInstanceKey>,
-    ) -> Vec<RyeOsEffect> {
+        refreshed_subjects: &std::collections::BTreeSet<crate::ids::RyeosViewInstanceKey>,
+    ) -> Vec<RyeosEffect> {
         let Some(active) = self.active_view_set() else {
             return Vec::new();
         };
@@ -516,10 +516,10 @@ impl RyeOsCore {
             .unwrap_or(0);
         // Sources are mount-addressed. Switching a Surface-local tab must not
         // erase shared observations, independent tabs, drafts or pending work.
-        self.push_motion(RyeOsMotionEventVm::FocusChanged {
+        self.push_motion(RyeosMotionEventVm::FocusChanged {
             tile_id: focused.0.to_string(),
         });
-        self.push_motion(RyeOsMotionEventVm::TabChanged {
+        self.push_motion(RyeosMotionEventVm::TabChanged {
             view_set_number: index + 1,
         });
         self.bump_generation();
@@ -547,7 +547,7 @@ impl RyeOsCore {
 
     pub(crate) fn set_view_cursor(
         &mut self,
-        instance_key: &crate::ids::RyeOsViewInstanceKey,
+        instance_key: &crate::ids::RyeosViewInstanceKey,
         index: usize,
     ) -> bool {
         if !self
@@ -574,7 +574,7 @@ impl RyeOsCore {
 
     pub(crate) fn set_view_row_expanded_key(
         &mut self,
-        instance_key: &crate::ids::RyeOsViewInstanceKey,
+        instance_key: &crate::ids::RyeosViewInstanceKey,
         key: String,
         expand: bool,
     ) -> bool {
@@ -601,7 +601,7 @@ impl RyeOsCore {
 
     pub(crate) fn set_view_fold(
         &mut self,
-        instance_key: &crate::ids::RyeOsViewInstanceKey,
+        instance_key: &crate::ids::RyeosViewInstanceKey,
         section: usize,
         collapsed: bool,
     ) -> bool {
@@ -640,7 +640,7 @@ impl RyeOsCore {
         }
     }
 
-    pub(crate) fn open_view(&mut self, view: ViewSpec) -> Vec<RyeOsEffect> {
+    pub(crate) fn open_view(&mut self, view: ViewSpec) -> Vec<RyeosEffect> {
         let Some(id) = self.active_view_set().map(|set| set.id) else {
             return Vec::new();
         };
@@ -654,7 +654,7 @@ impl RyeOsCore {
         &mut self,
         view: ViewSpec,
         attachment_id: &str,
-    ) -> Vec<RyeOsEffect> {
+    ) -> Vec<RyeosEffect> {
         self.open_view_under_binding_with_route(
             view,
             attachment_id,
@@ -667,7 +667,7 @@ impl RyeOsCore {
         view: ViewSpec,
         attachment_id: &str,
         route_assignment: crate::ui::composition_operation::UiCompositionRouteAssignment,
-    ) -> Vec<RyeOsEffect> {
+    ) -> Vec<RyeosEffect> {
         let Some(retained) = self.binding_attachments.get(attachment_id) else {
             return Vec::new();
         };
@@ -700,7 +700,7 @@ impl RyeOsCore {
     /// Return one level up the step-in stack: restore the view a drill left and
     /// the facet context it read, then refetch so the restored trace re-resolves
     /// and re-subscribes its tail. No-op at the top of the tree (empty stack).
-    pub(crate) fn pop_view(&mut self) -> Vec<RyeOsEffect> {
+    pub(crate) fn pop_view(&mut self) -> Vec<RyeosEffect> {
         let Some(origin) = self.focused_view_instance_key() else {
             return Vec::new();
         };
@@ -725,11 +725,11 @@ impl RyeOsCore {
     /// neither this caller nor the first ACK changes the mounted lens or route.
     pub(crate) fn prepare_lens_route_drill(
         &mut self,
-        origin: &crate::ids::RyeOsViewInstanceKey,
+        origin: &crate::ids::RyeosViewInstanceKey,
         view_ref: Option<String>,
         route: Option<serde_json::Value>,
         label: Option<String>,
-    ) -> Vec<RyeOsEffect> {
+    ) -> Vec<RyeosEffect> {
         let Some(attachment) = self.selection_attachment_for_instance(origin) else {
             return Vec::new();
         };
@@ -738,12 +738,12 @@ impl RyeOsCore {
 
     pub(crate) fn prepare_lens_drill(
         &mut self,
-        origin: &crate::ids::RyeOsViewInstanceKey,
+        origin: &crate::ids::RyeosViewInstanceKey,
         view_ref: Option<String>,
         attachment: crate::ui::attachment::SelectionAttachment,
         route: Option<serde_json::Value>,
         label: Option<String>,
-    ) -> Vec<RyeOsEffect> {
+    ) -> Vec<RyeosEffect> {
         let Some(set) = self.view_set_for_instance(origin) else {
             return Vec::new();
         };
@@ -812,7 +812,7 @@ impl RyeOsCore {
         }) {
             self.notice(
                 "Clear current input explicitly before closing this View.",
-                super::view_model::RyeOsTone::Warn,
+                super::view_model::RyeosTone::Warn,
             );
             return false;
         }
@@ -826,7 +826,7 @@ impl RyeOsCore {
     }
 
     #[cfg(test)]
-    pub(crate) fn add_center_tile(&mut self, view: ViewSpec) -> Vec<RyeOsEffect> {
+    pub(crate) fn add_center_tile(&mut self, view: ViewSpec) -> Vec<RyeosEffect> {
         let Some(set_id) = self.active_view_set().map(|set| set.id) else {
             return Vec::new();
         };
@@ -841,7 +841,7 @@ impl RyeOsCore {
         &mut self,
         view: ViewSpec,
         attachment_id: &str,
-    ) -> Vec<RyeOsEffect> {
+    ) -> Vec<RyeosEffect> {
         self.add_center_tile_under_binding_with_route(
             view,
             attachment_id,
@@ -854,7 +854,7 @@ impl RyeOsCore {
         view: ViewSpec,
         attachment_id: &str,
         route_assignment: crate::ui::composition_operation::UiCompositionRouteAssignment,
-    ) -> Vec<RyeOsEffect> {
+    ) -> Vec<RyeosEffect> {
         let Some(retained) = self.binding_attachments.get(attachment_id) else {
             return Vec::new();
         };
@@ -894,7 +894,7 @@ impl RyeOsCore {
         )
     }
 
-    pub(crate) fn push_motion(&mut self, motion: RyeOsMotionEventVm) {
+    pub(crate) fn push_motion(&mut self, motion: RyeosMotionEventVm) {
         self.ui.motion.push(motion);
     }
 }
@@ -905,7 +905,7 @@ mod tests {
     use crate::ui::reducer::test_support::*;
     use crate::ui::reducer::test_support::{FIXTURE_PRESENTATION_ID, core as test_support_core};
 
-    fn structural_core() -> RyeOsCore {
+    fn structural_core() -> RyeosCore {
         let mut core = test_support_core(session_with_surface(serde_json::json!({
             "name":"structural-fixture", "tiles":["view:test/draft"],
             "views":{
@@ -920,7 +920,7 @@ mod tests {
         core
     }
 
-    fn settle_structure(core: &mut RyeOsCore) -> Vec<RyeOsEffect> {
+    fn settle_structure(core: &mut RyeosCore) -> Vec<RyeosEffect> {
         let producer = core
             .presentation_operations
             .producer
@@ -929,7 +929,7 @@ mod tests {
         settle_pending_prefix(core, &producer)
     }
 
-    fn select_attached_surface(core: &mut RyeOsCore, attachment_id: &str) {
+    fn select_attached_surface(core: &mut RyeosCore, attachment_id: &str) {
         let surface = core
             .presentation
             .as_ref()
@@ -944,7 +944,7 @@ mod tests {
         settle_structure(core);
     }
 
-    fn subject_core() -> RyeOsCore {
+    fn subject_core() -> RyeosCore {
         let mut core = test_support_core(session_with_surface(serde_json::json!({
             "name":"subject-fixture", "tiles":["view:test/draft"],
             "views":{
@@ -959,7 +959,7 @@ mod tests {
         core
     }
 
-    fn lens_core() -> RyeOsCore {
+    fn lens_core() -> RyeosCore {
         let mut core = test_support_core(session_with_surface(serde_json::json!({
             "name":"lens-fixture", "tiling":{"mode":"single_lens"},"tiles":["view:test/parent"],
             "views":{"view:test/parent":{"widget":"rows","input":{"id":"line","submit":"route"}},"view:test/child":{"widget":"rows"}}
@@ -970,7 +970,7 @@ mod tests {
     }
 
     fn push_child_lens(
-        core: &mut RyeOsCore,
+        core: &mut RyeosCore,
         attachment_id: &str,
         route: Option<serde_json::Value>,
     ) {
@@ -1166,13 +1166,13 @@ mod tests {
         .storage_key();
         core.input_buffers.insert(
             draft_key.clone(),
-            crate::ui::model::RyeOsInputState {
+            crate::ui::model::RyeosInputState {
                 text: "unsent move draft".into(),
                 ..Default::default()
             },
         );
         let source_key =
-            crate::ui::source_key::RyeOsSourceInstanceKey::named(instance.clone(), "default")
+            crate::ui::source_key::RyeosSourceInstanceKey::named(instance.clone(), "default")
                 .encode();
         core.data
             .sources
@@ -1193,9 +1193,9 @@ mod tests {
         let guard = core.layout_guard();
 
         let before_stale = core.seat.events().len();
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::Activate {
-                intent: RyeOsUiIntent::MoveTileToViewSet {
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::Activate {
+                intent: RyeosUiIntent::MoveTileToViewSet {
                     layout_guard: "stale-layout".into(),
                     tile_id: tile.0.to_string(),
                     view_set_id: target_id,
@@ -1204,9 +1204,9 @@ mod tests {
         });
         assert_eq!(core.seat.events().len(), before_stale);
 
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::Activate {
-                intent: RyeOsUiIntent::MoveTileToViewSet {
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::Activate {
+                intent: RyeosUiIntent::MoveTileToViewSet {
                     layout_guard: guard,
                     tile_id: tile.0.to_string(),
                     view_set_id: target_id,
@@ -1242,7 +1242,7 @@ mod tests {
         );
     }
 
-    fn two_surface_actor_core() -> RyeOsCore {
+    fn two_surface_actor_core() -> RyeosCore {
         // Session admission is fixture metadata; structure still goes through
         // the actual actor preparation/completion and acknowledged replay owner.
         let mut session = session_with_surface(serde_json::json!({
@@ -1304,9 +1304,9 @@ mod tests {
             .flat_map(|set| set.tiles.values())
             .map(|tile| tile.instance_key.clone())
             .collect::<Vec<_>>();
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::Activate {
-                intent: RyeOsUiIntent::RenameSurface {
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::Activate {
+                intent: RyeosUiIntent::RenameSurface {
                     surface_instance_id: target_id.clone(),
                     binding: binding.clone(),
                     title: "Inactive comparison".into(),
@@ -1382,13 +1382,13 @@ mod tests {
         settle_pending_prefix(&mut core, &producer);
         assert_eq!(core.selection_attachments.get(&old), Some(&pinned));
         let old_source =
-            crate::ui::source_key::RyeOsSourceInstanceKey::named(old.clone(), "default").encode();
+            crate::ui::source_key::RyeosSourceInstanceKey::named(old.clone(), "default").encode();
         core.emit_fetch_source_for_instance(old.clone(), "view:test/plain");
         let late_effect = core
             .pending_effects
             .iter()
             .find_map(|(id, effect)| {
-                matches!(effect, crate::ui::effect::RyeOsEffectKind::FetchSource { tile_id, .. }
+                matches!(effect, crate::ui::effect::RyeosEffectKind::FetchSource { tile_id, .. }
                 if tile_id == &old_source)
                 .then_some(*id)
             })
@@ -1413,7 +1413,7 @@ mod tests {
         let old_storage = draft.storage_key();
         core.input_buffers.insert(
             old_storage.clone(),
-            crate::ui::model::RyeOsInputState {
+            crate::ui::model::RyeosInputState {
                 text: "draft survives move".into(),
                 cursor: 5,
                 ..Default::default()
@@ -1429,9 +1429,9 @@ mod tests {
             panic!("rows fixture must have list-local state");
         };
         *cursor = 7;
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::Activate {
-                intent: RyeOsUiIntent::MoveTileToSurfaceViewSet {
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::Activate {
+                intent: RyeosUiIntent::MoveTileToSurfaceViewSet {
                     layout_guard: core.layout_guard(),
                     tile_id: tile.0.to_string(),
                     surface_instance_id: destination_surface.clone(),
@@ -1468,13 +1468,13 @@ mod tests {
         assert!(core.pending_effects.contains_key(&late_effect));
         assert_eq!(core.data.source_epoch.get(&old_source).copied(), old_epoch);
         let new_source =
-            crate::ui::source_key::RyeOsSourceInstanceKey::named(moved.clone(), "default").encode();
+            crate::ui::source_key::RyeosSourceInstanceKey::named(moved.clone(), "default").encode();
         let new_observation = core.data.sources.get(&new_source).cloned();
         let new_epoch = core.data.source_epoch.get(&new_source).copied();
-        core.apply_effect_result(crate::ui::effect::RyeOsEffectResult {
+        core.apply_effect_result(crate::ui::effect::RyeosEffectResult {
             id: late_effect,
             ok: true,
-            kind: crate::ui::effect::RyeOsEffectResultKind::SourceData,
+            kind: crate::ui::effect::RyeosEffectResultKind::SourceData,
             data: Some(serde_json::json!({"late_old_mount":true})),
             error: None,
         });
@@ -1549,9 +1549,9 @@ mod tests {
         settle_pending_prefix(&mut core, &producer);
         let guard = core.layout_guard();
 
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::Activate {
-                intent: RyeOsUiIntent::MoveTileToViewSet {
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::Activate {
+                intent: RyeosUiIntent::MoveTileToViewSet {
                     layout_guard: guard,
                     tile_id: tile.0.to_string(),
                     view_set_id: target_id,
@@ -1631,9 +1631,9 @@ mod tests {
         core.switch_view_set_tab(source_index);
         settle_pending_prefix(&mut core, &producer);
 
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::Activate {
-                intent: RyeOsUiIntent::MoveTileToViewSet {
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::Activate {
+                intent: RyeosUiIntent::MoveTileToViewSet {
                     layout_guard: core.layout_guard(),
                     tile_id: tile.0.to_string(),
                     view_set_id: target_id,
@@ -1651,12 +1651,12 @@ mod tests {
         let actions = crate::ui::view_model::available_command_items(&core);
         assert!(actions.iter().any(|action| matches!(
             &action.intent,
-            RyeOsUiIntent::FollowViewSetSelection { view_set_id, .. } if *view_set_id == target_id
+            RyeosUiIntent::FollowViewSetSelection { view_set_id, .. } if *view_set_id == target_id
         )));
         assert!(
             !actions
                 .iter()
-                .any(|action| matches!(&action.intent, RyeOsUiIntent::PinViewSelection { .. }))
+                .any(|action| matches!(&action.intent, RyeosUiIntent::PinViewSelection { .. }))
         );
     }
 
@@ -1692,9 +1692,9 @@ mod tests {
             .unwrap();
         core.switch_view_set_tab(source_index);
         settle_pending_prefix(&mut core, &producer);
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::Activate {
-                intent: RyeOsUiIntent::MoveTileToViewSet {
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::Activate {
+                intent: RyeosUiIntent::MoveTileToViewSet {
                     layout_guard: core.layout_guard(),
                     tile_id: tile.0.to_string(),
                     view_set_id: destination,
@@ -1731,14 +1731,14 @@ mod tests {
         *core.mounted_local_state_mut(&instance_key).unwrap() =
             ViewSpec::bound("view:test/rows").initial_local_state();
 
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::SetViewCursor {
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::SetViewCursor {
                 instance_key: instance_key.clone(),
                 index: 7,
             },
         });
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::SetViewFold {
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::SetViewFold {
                 instance_key: instance_key.clone(),
                 section: 2,
                 collapsed: true,
@@ -1783,15 +1783,15 @@ mod tests {
             crate::view_set::ViewLocalState::Field(_)
         ));
         assert!(effects.iter().any(|effect| matches!(
-            &effect.kind, RyeOsEffectKind::FetchSource { tile_id, .. }
-                if crate::ui::source_key::RyeOsSourceInstanceKey::decode(tile_id)
+            &effect.kind, RyeosEffectKind::FetchSource { tile_id, .. }
+                if crate::ui::source_key::RyeosSourceInstanceKey::decode(tile_id)
                     .is_some_and(|key| key.belongs_to(&tile.instance_key))
         )));
     }
 
     #[test]
     fn sections_flat_cursor_selects_a_row_and_resolves_its_section_activation() {
-        use crate::ui::view_model::{RyeOsLayoutNodeVm, RyeOsViewVm, intent_for_focused_row};
+        use crate::ui::view_model::{RyeosLayoutNodeVm, RyeosViewVm, intent_for_focused_row};
         let session = session_with_surface(serde_json::json!({
             "name": "t",
             "tiles": ["view:ryeos/ryeos/status"],
@@ -1821,24 +1821,24 @@ mod tests {
             .instance_key
             .clone();
         core.data.sources.insert(
-            crate::ui::source_key::RyeOsSourceInstanceKey::named(instance_key.clone(), "threads")
+            crate::ui::source_key::RyeosSourceInstanceKey::named(instance_key.clone(), "threads")
                 .encode(),
             serde_json::json!({ "schema": "ryeos.read.threads.list/v1", "coverage": { "state": "observed", "reason": "projection_locator_not_exhaustive" }, "rows": [ { "thread_id": "T-ab" }, { "thread_id": "T-cd" } ]}),
         );
         core.data.sources.insert(
-            crate::ui::source_key::RyeOsSourceInstanceKey::named(instance_key, "bundles").encode(),
+            crate::ui::source_key::RyeosSourceInstanceKey::named(instance_key, "bundles").encode(),
             serde_json::json!({ "bundles": [ { "name": "ryeos" } ]}),
         );
 
-        fn find_tile_view(node: &RyeOsLayoutNodeVm) -> Option<&RyeOsViewVm> {
+        fn find_tile_view(node: &RyeosLayoutNodeVm) -> Option<&RyeosViewVm> {
             match node {
-                RyeOsLayoutNodeVm::Tile { view, .. } => Some(view),
-                RyeOsLayoutNodeVm::Split { first, second, .. } => {
+                RyeosLayoutNodeVm::Tile { view, .. } => Some(view),
+                RyeosLayoutNodeVm::Split { first, second, .. } => {
                     find_tile_view(first).or_else(|| find_tile_view(second))
                 }
             }
         }
-        let selected_primaries = |core: &RyeOsCore| -> Vec<String> {
+        let selected_primaries = |core: &RyeosCore| -> Vec<String> {
             let vm = build_view_model(core);
             let root = vm
                 .view_set
@@ -1848,7 +1848,7 @@ mod tests {
                 .clone()
                 .expect("layout root");
             match find_tile_view(&root).expect("tile view") {
-                RyeOsViewVm::Sections { sections, .. } => sections
+                RyeosViewVm::Sections { sections, .. } => sections
                     .iter()
                     .flat_map(|s| &s.rows)
                     .filter(|r| r.selected)
@@ -1860,15 +1860,15 @@ mod tests {
 
         // Flat cursor 0 = the first Threads row; its section's activation fires
         // carrying that row's record.
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::SetTileCursor {
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::SetTileCursor {
                 tile_id: key.clone(),
                 index: 0,
             },
         });
         assert_eq!(selected_primaries(&core), vec!["T-ab".to_string()]);
         match intent_for_focused_row(&core).expect("threads row activates") {
-            RyeOsUiIntent::InvokeAffordance {
+            RyeosUiIntent::InvokeAffordance {
                 affordance_id,
                 record,
                 ..
@@ -1881,8 +1881,8 @@ mod tests {
 
         // Flat cursor 2 = the first Bundles row (Threads contributed 2). Bundles
         // declares no activation, so the point resolves a row but no intent.
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::SetTileCursor {
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::SetTileCursor {
                 tile_id: key.clone(),
                 index: 2,
             },
@@ -1896,7 +1896,7 @@ mod tests {
 
     #[test]
     fn folding_a_section_collapses_it_to_a_single_header_point() {
-        use crate::ui::view_model::{RyeOsLayoutNodeVm, RyeOsViewVm};
+        use crate::ui::view_model::{RyeosLayoutNodeVm, RyeosViewVm};
         let session = session_with_surface(serde_json::json!({
             "name": "t",
             "tiles": ["view:ryeos/ryeos/status"],
@@ -1921,22 +1921,22 @@ mod tests {
             .instance_key
             .clone();
         core.data.sources.insert(
-            crate::ui::source_key::RyeOsSourceInstanceKey::named(instance_key.clone(), "threads")
+            crate::ui::source_key::RyeosSourceInstanceKey::named(instance_key.clone(), "threads")
                 .encode(),
             serde_json::json!({ "schema": "ryeos.read.threads.list/v1", "coverage": { "state": "observed", "reason": "projection_locator_not_exhaustive" }, "rows": [ { "thread_id": "T-ab" }, { "thread_id": "T-cd" } ]}),
         );
         core.data.sources.insert(
-            crate::ui::source_key::RyeOsSourceInstanceKey::named(instance_key, "bundles").encode(),
+            crate::ui::source_key::RyeosSourceInstanceKey::named(instance_key, "bundles").encode(),
             serde_json::json!({ "bundles": [ { "name": "ryeos" } ]}),
         );
 
         fn tile_sections(
-            core: &RyeOsCore,
-        ) -> (Vec<crate::ui::view_model::RyeOsSectionVm>, Option<usize>) {
-            fn find(node: &RyeOsLayoutNodeVm) -> Option<&RyeOsViewVm> {
+            core: &RyeosCore,
+        ) -> (Vec<crate::ui::view_model::RyeosSectionVm>, Option<usize>) {
+            fn find(node: &RyeosLayoutNodeVm) -> Option<&RyeosViewVm> {
                 match node {
-                    RyeOsLayoutNodeVm::Tile { view, .. } => Some(view),
-                    RyeOsLayoutNodeVm::Split { first, second, .. } => {
+                    RyeosLayoutNodeVm::Tile { view, .. } => Some(view),
+                    RyeosLayoutNodeVm::Split { first, second, .. } => {
                         find(first).or_else(|| find(second))
                     }
                 }
@@ -1945,7 +1945,7 @@ mod tests {
             match find(&vm.view_set.as_ref().unwrap().root.clone().expect("root"))
                 .expect("tile view")
             {
-                RyeOsViewVm::Sections {
+                RyeosViewVm::Sections {
                     sections,
                     fold_section,
                     ..
@@ -1958,8 +1958,8 @@ mod tests {
         let fold_instance = core.active_view_set().unwrap().tiles[&tile]
             .instance_key
             .clone();
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::SetViewFold {
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::SetViewFold {
                 instance_key: fold_instance,
                 section: 0,
                 collapsed: true,
@@ -1974,8 +1974,8 @@ mod tests {
 
         // The collapsed section now occupies one flat point: its header at
         // index 0. The point there marks the header (no row) and folds it.
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::SetTileCursor {
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::SetTileCursor {
                 tile_id: key.clone(),
                 index: 0,
             },
@@ -1989,8 +1989,8 @@ mod tests {
 
         // Flat index 1 is now the first Bundles row (Threads contributes one
         // header point, not two rows).
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::SetTileCursor {
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::SetTileCursor {
                 tile_id: key.clone(),
                 index: 1,
             },
@@ -2007,9 +2007,9 @@ mod tests {
     #[test]
     fn open_view_adds_missing_view_set_tile() {
         let mut core = structural_core();
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::Activate {
-                intent: RyeOsUiIntent::OpenView {
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::Activate {
+                intent: RyeosUiIntent::OpenView {
                     view: ViewSpec {
                         view_ref: "view:ryeos/items/space".to_string(),
                     },
@@ -2018,9 +2018,9 @@ mod tests {
         });
         settle_structure(&mut core);
         let before = core.active_view_set().unwrap().tile_ids().len();
-        let preparation = core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::Activate {
-                intent: RyeOsUiIntent::OpenView {
+        let preparation = core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::Activate {
+                intent: RyeosUiIntent::OpenView {
                     view: ViewSpec {
                         view_ref: "view:test/services".to_string(),
                     },
@@ -2028,7 +2028,7 @@ mod tests {
             },
         });
         assert!(preparation.iter().all(|effect| !matches!(
-            &effect.kind, RyeOsEffectKind::FetchSource { request, .. }
+            &effect.kind, RyeosEffectKind::FetchSource { request, .. }
                 if matches!(&request.coordinate, crate::ui::binding::UiBindingCoordinate::Source { view_ref, .. } if view_ref == "view:test/services")
         )));
         assert_eq!(core.active_view_set().unwrap().tile_ids().len(), before);
@@ -2042,15 +2042,15 @@ mod tests {
             core.ui
                 .motion
                 .iter()
-                .any(|event| matches!(event, RyeOsMotionEventVm::TileSplit { .. }))
+                .any(|event| matches!(event, RyeosMotionEventVm::TileSplit { .. }))
         );
         assert!(core.ui.motion.iter().any(|event| matches!(
             event,
-            RyeOsMotionEventVm::TileEnter { tile_id } if tile_id == &core.active_view_set().unwrap().focused_tile.0.to_string()
+            RyeosMotionEventVm::TileEnter { tile_id } if tile_id == &core.active_view_set().unwrap().focused_tile.0.to_string()
         )));
         assert!(matches!(
             effects.first().map(|effect| &effect.kind),
-            Some(RyeOsEffectKind::FetchSource { .. })
+            Some(RyeosEffectKind::FetchSource { .. })
         ));
     }
 
@@ -2067,9 +2067,9 @@ mod tests {
         core.focused_input = None;
 
         // First open fills the empty center with the one lens.
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::Activate {
-                intent: RyeOsUiIntent::OpenView {
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::Activate {
+                intent: RyeosUiIntent::OpenView {
                     view: ViewSpec {
                         view_ref: "view:ryeos/items/space".to_string(),
                     },
@@ -2089,9 +2089,9 @@ mod tests {
         core.ui.motion.clear();
 
         // Switching the lens replaces in place — still exactly one tile.
-        let preparation = core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::Activate {
-                intent: RyeOsUiIntent::OpenView {
+        let preparation = core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::Activate {
+                intent: RyeosUiIntent::OpenView {
                     view: ViewSpec {
                         view_ref: "view:test/services".to_string(),
                     },
@@ -2099,7 +2099,7 @@ mod tests {
             },
         });
         assert!(preparation.iter().all(|effect| !matches!(
-            &effect.kind, RyeOsEffectKind::FetchSource { request, .. }
+            &effect.kind, RyeosEffectKind::FetchSource { request, .. }
                 if matches!(&request.coordinate, crate::ui::binding::UiBindingCoordinate::Source { view_ref, .. } if view_ref == "view:test/services")
         )));
         let effects = settle_structure(&mut core);
@@ -2118,13 +2118,13 @@ mod tests {
                 .ui
                 .motion
                 .iter()
-                .any(|event| matches!(event, RyeOsMotionEventVm::TileSplit { .. })),
+                .any(|event| matches!(event, RyeosMotionEventVm::TileSplit { .. })),
             "no split motion when swapping the single lens"
         );
         assert!(
             matches!(
                 effects.first().map(|effect| &effect.kind),
-                Some(RyeOsEffectKind::FetchSource { .. })
+                Some(RyeosEffectKind::FetchSource { .. })
             ),
             "the swapped-in lens fetches its source"
         );
@@ -2322,10 +2322,10 @@ mod tests {
             vec!["view:a".to_string(), "view:b".to_string()]
         );
 
-        let open = |core: &mut RyeOsCore, view_ref: &str| {
-            core.dispatch(RyeOsEvent::Ui {
-                event: RyeOsUiEvent::Activate {
-                    intent: RyeOsUiIntent::OpenView {
+        let open = |core: &mut RyeosCore, view_ref: &str| {
+            core.dispatch(RyeosEvent::Ui {
+                event: RyeosUiEvent::Activate {
+                    intent: RyeosUiIntent::OpenView {
                         view: ViewSpec {
                             view_ref: view_ref.to_string(),
                         },
@@ -2334,11 +2334,11 @@ mod tests {
             });
             settle_structure(core);
         };
-        let cycle = |core: &mut RyeOsCore| {
-            core.dispatch(RyeOsEvent::Ui {
-                event: RyeOsUiEvent::Activate {
-                    intent: RyeOsUiIntent::CycleTab {
-                        direction: RyeOsStackMoveDirection::Down,
+        let cycle = |core: &mut RyeosCore| {
+            core.dispatch(RyeosEvent::Ui {
+                event: RyeosUiEvent::Activate {
+                    intent: RyeosUiIntent::CycleTab {
+                        direction: RyeosStackMoveDirection::Down,
                     },
                 },
             });
@@ -2367,9 +2367,9 @@ mod tests {
     #[test]
     fn open_new_view_allows_duplicate_view_set_tiles() {
         let mut core = structural_core();
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::Activate {
-                intent: RyeOsUiIntent::OpenView {
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::Activate {
+                intent: RyeosUiIntent::OpenView {
                     view: ViewSpec {
                         view_ref: "view:ryeos/items/space".to_string(),
                     },
@@ -2394,11 +2394,11 @@ mod tests {
             core.ui
                 .motion
                 .iter()
-                .any(|event| matches!(event, RyeOsMotionEventVm::TileSplit { .. }))
+                .any(|event| matches!(event, RyeosMotionEventVm::TileSplit { .. }))
         );
         assert!(matches!(
             effects.first().map(|effect| &effect.kind),
-            Some(RyeOsEffectKind::FetchSource { .. })
+            Some(RyeosEffectKind::FetchSource { .. })
         ));
     }
 
@@ -2423,7 +2423,7 @@ mod tests {
         key.target_scope = Some("chain:previous-subject".into());
         core.input_buffers.insert(
             key.storage_key(),
-            crate::ui::model::RyeOsInputState {
+            crate::ui::model::RyeosInputState {
                 text: "retain previous draft".into(),
                 ..Default::default()
             },
@@ -2454,9 +2454,9 @@ mod tests {
     #[test]
     fn close_tile_closes_target_tile() {
         let mut core = structural_core();
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::Activate {
-                intent: RyeOsUiIntent::OpenView {
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::Activate {
+                intent: RyeosUiIntent::OpenView {
                     view: ViewSpec {
                         view_ref: "view:test/services".to_string(),
                     },
@@ -2467,9 +2467,9 @@ mod tests {
         core.add_center_tile(ViewSpec::bound("view:test/files"));
         settle_structure(&mut core);
         let tile_id = core.active_view_set().unwrap().tile_ids()[1];
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::Activate {
-                intent: RyeOsUiIntent::CloseTile {
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::Activate {
+                intent: RyeosUiIntent::CloseTile {
                     tile_id: tile_id.0.to_string(),
                 },
             },
@@ -2487,7 +2487,7 @@ mod tests {
         );
         assert!(core.ui.motion.iter().any(|event| matches!(
             event,
-            RyeOsMotionEventVm::TileExit { tile_id: closed } if closed == &tile_id.0.to_string()
+            RyeosMotionEventVm::TileExit { tile_id: closed } if closed == &tile_id.0.to_string()
         )));
     }
 
@@ -2509,28 +2509,28 @@ mod tests {
             .instance_key
             .clone();
         let closing_keys = [
-            crate::ui::source_key::RyeOsSourceInstanceKey::named(
+            crate::ui::source_key::RyeosSourceInstanceKey::named(
                 closing_instance.clone(),
                 "default",
             )
             .encode(),
-            crate::ui::source_key::RyeOsSourceInstanceKey::named(
+            crate::ui::source_key::RyeosSourceInstanceKey::named(
                 closing_instance.clone(),
                 "section-3",
             )
             .encode(),
-            crate::ui::source_key::RyeOsSourceInstanceKey::mention(
+            crate::ui::source_key::RyeosSourceInstanceKey::mention(
                 closing_instance.clone(),
                 "query",
             )
             .encode(),
-            crate::ui::source_key::RyeOsSourceInstanceKey::completion(
+            crate::ui::source_key::RyeosSourceInstanceKey::completion(
                 closing_instance.clone(),
                 "query",
             )
             .encode(),
         ];
-        let surviving_key = crate::ui::source_key::RyeOsSourceInstanceKey::named(
+        let surviving_key = crate::ui::source_key::RyeosSourceInstanceKey::named(
             surviving_instance.clone(),
             "default",
         )
@@ -2547,7 +2547,7 @@ mod tests {
         }
         core.data.timeline_sources.insert(
             closing_keys[0].clone(),
-            crate::ui::model::RyeOsTimelineSourceCache::default(),
+            crate::ui::model::RyeosTimelineSourceCache::default(),
         );
         core.deferred_source_fetches.insert(
             closing_keys[2].clone(),
@@ -2563,7 +2563,7 @@ mod tests {
             .into_iter()
             .find(|effect| {
                 matches!(&effect.kind,
-                    RyeOsEffectKind::FetchSource { tile_id, .. } if tile_id == &closing_keys[0]
+                    RyeosEffectKind::FetchSource { tile_id, .. } if tile_id == &closing_keys[0]
                 )
             })
             .expect("actual closed-mount request is pending");
@@ -2603,10 +2603,10 @@ mod tests {
         assert!(core.data.source_floor.contains_key(&surviving_key));
         assert!(core.pending_effects.contains_key(&late_effect.id));
         assert_eq!(core.data.source_epoch[&closing_keys[0]], original_epoch);
-        core.apply_effect_result(crate::ui::effect::RyeOsEffectResult {
+        core.apply_effect_result(crate::ui::effect::RyeosEffectResult {
             id: late_effect.id,
             ok: true,
-            kind: crate::ui::effect::RyeOsEffectResultKind::SourceData,
+            kind: crate::ui::effect::RyeosEffectResultKind::SourceData,
             data: Some(serde_json::json!({"late_closed_mount":true})),
             error: None,
         });
@@ -2623,7 +2623,7 @@ mod tests {
                 .is_none()
         );
         assert!(core.pending_effects.values().any(|effect| {
-            matches!(effect, RyeOsEffectKind::FetchSource { tile_id, .. } if tile_id == &surviving_key)
+            matches!(effect, RyeosEffectKind::FetchSource { tile_id, .. } if tile_id == &surviving_key)
         }));
     }
 
@@ -2632,9 +2632,9 @@ mod tests {
         let mut core = structural_core();
         assert!(!core.active_view_set().unwrap().center_is_empty());
 
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::Activate {
-                intent: RyeOsUiIntent::CloseFocused,
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::Activate {
+                intent: RyeosUiIntent::CloseFocused,
             },
         });
 
@@ -2646,7 +2646,7 @@ mod tests {
             core.ui
                 .motion
                 .iter()
-                .any(|event| matches!(event, RyeOsMotionEventVm::TileExit { .. }))
+                .any(|event| matches!(event, RyeosMotionEventVm::TileExit { .. }))
         );
     }
 
@@ -2713,7 +2713,7 @@ mod tests {
         assert_eq!(core.active_surface_view_sets().unwrap().len(), 2);
         core.input_buffers.insert(
             draft_key.clone(),
-            crate::ui::model::RyeOsInputState {
+            crate::ui::model::RyeosInputState {
                 text: "unsent".into(),
                 ..Default::default()
             },
@@ -2829,7 +2829,7 @@ mod tests {
         .storage_key();
         core.input_buffers.insert(
             source_draft.clone(),
-            crate::ui::model::RyeOsInputState {
+            crate::ui::model::RyeosInputState {
                 text: "private draft".into(),
                 ..Default::default()
             },
@@ -2922,11 +2922,11 @@ mod tests {
             }) if input == "subject_slot_bottom" && facets == &["selection.work.thread"]
         ));
         assert!(effects.iter().all(|effect| {
-            let crate::ui::effect::RyeOsEffectKind::FetchSource { tile_id, .. } = &effect.kind
+            let crate::ui::effect::RyeosEffectKind::FetchSource { tile_id, .. } = &effect.kind
             else {
                 return true;
             };
-            !crate::ui::source_key::RyeOsSourceInstanceKey::decode(tile_id)
+            !crate::ui::source_key::RyeosSourceInstanceKey::decode(tile_id)
                 .is_some_and(|key| key.belongs_to(&duplicate_shared))
         }));
     }
@@ -2977,7 +2977,7 @@ mod tests {
         .storage_key();
         core.input_buffers.insert(
             draft.clone(),
-            crate::ui::model::RyeOsInputState {
+            crate::ui::model::RyeosInputState {
                 text: "private draft".into(),
                 ..Default::default()
             },
@@ -3072,7 +3072,7 @@ mod tests {
 
     #[test]
     fn view_set_switch_preserves_one_shared_input_draft_and_focus() {
-        use crate::ui::model::RyeOsFocusTarget;
+        use crate::ui::model::RyeosFocusTarget;
         let mut core = test_support_core(session());
         let producer = claim_fixture_producer(&mut core);
         settle_pending_prefix(&mut core, &producer);
@@ -3080,7 +3080,7 @@ mod tests {
         let original_focus = core.focus_target();
         assert_eq!(
             original_focus,
-            Some(RyeOsFocusTarget::MountedView {
+            Some(RyeosFocusTarget::MountedView {
                 instance_key: crate::ui::reducer::test_support::fixture_input(&mut core).unwrap()
             })
         );
@@ -3143,9 +3143,9 @@ mod tests {
         settle_structure(&mut core);
         core.switch_view_set_tab(0);
         settle_structure(&mut core);
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::Activate {
-                intent: RyeOsUiIntent::OpenView {
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::Activate {
+                intent: RyeosUiIntent::OpenView {
                     view: ViewSpec {
                         view_ref: "view:test/services".to_string(),
                     },
@@ -3157,9 +3157,9 @@ mod tests {
         settle_structure(&mut core);
         let first_tab_tiles = core.active_view_set().unwrap().tile_ids().len();
 
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::Activate {
-                intent: RyeOsUiIntent::SwitchTab { index: 1 },
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::Activate {
+                intent: RyeosUiIntent::SwitchTab { index: 1 },
             },
         });
         settle_structure(&mut core);
@@ -3171,9 +3171,9 @@ mod tests {
         // Fresh tabs start at home: an empty center.
         assert_eq!(core.active_view_set().unwrap().tile_ids().len(), 0);
 
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::Activate {
-                intent: RyeOsUiIntent::OpenView {
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::Activate {
+                intent: RyeosUiIntent::OpenView {
                     view: ViewSpec {
                         view_ref: "view:test/files".to_string(),
                     },
@@ -3184,16 +3184,16 @@ mod tests {
         core.add_center_tile(ViewSpec::bound("view:ryeos/items/space"));
 
         settle_structure(&mut core);
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::Activate {
-                intent: RyeOsUiIntent::SwitchTab { index: 0 },
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::Activate {
+                intent: RyeosUiIntent::SwitchTab { index: 0 },
             },
         });
 
         settle_structure(&mut core);
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::Activate {
-                intent: RyeOsUiIntent::SwitchTab { index: 1 },
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::Activate {
+                intent: RyeosUiIntent::SwitchTab { index: 1 },
             },
         });
         let effects = settle_structure(&mut core);
@@ -3209,7 +3209,7 @@ mod tests {
         assert!(
             effects
                 .iter()
-                .any(|effect| matches!(effect.kind, RyeOsEffectKind::FetchSource { .. }))
+                .any(|effect| matches!(effect.kind, RyeosEffectKind::FetchSource { .. }))
         );
     }
 
@@ -3217,9 +3217,9 @@ mod tests {
     fn invalid_close_tile_does_not_close_focused_tile() {
         let mut core = test_support_core(session());
         seed_view(&mut core, "view:test/services");
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::Activate {
-                intent: RyeOsUiIntent::OpenView {
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::Activate {
+                intent: RyeosUiIntent::OpenView {
                     view: ViewSpec {
                         view_ref: "view:test/services".to_string(),
                     },
@@ -3229,9 +3229,9 @@ mod tests {
         let focused = core.active_view_set().unwrap().focused_tile;
         let count = core.active_view_set().unwrap().tile_ids().len();
 
-        core.dispatch(RyeOsEvent::Ui {
-            event: RyeOsUiEvent::Activate {
-                intent: RyeOsUiIntent::CloseTile {
+        core.dispatch(RyeosEvent::Ui {
+            event: RyeosUiEvent::Activate {
+                intent: RyeosUiIntent::CloseTile {
                     tile_id: "999".to_string(),
                 },
             },

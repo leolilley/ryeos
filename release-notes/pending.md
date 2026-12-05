@@ -64,7 +64,7 @@ Nothing in a newer release reaches an existing node by itself: at start the node
    `ryeos init --non-interactive --source <prefix>/share/ryeos --node-profile <the node's profile> --host-class <the node's class> (read both from `ryeos node doctor`, which prints the recorded identity) --substrate-image-digest "sha256:$D" --substrate-protocol 1 --replace-node-policy-generation --confirm-node-policy-generation-replacement --replace-substrate-identity --confirm-substrate-identity-replacement`
    Add the `--trust-file` arguments you gave at first init. If it refuses with `replacement_strands_bindings`, it names each binding the new bundles would strand; add `--invalidate-binding <section>/<id>` for each and rerun.
 5. If the node has a host service, rebuild its binding (this release changes the binding schema): `ryeos node host retire --confirm`, then `ryeos node host setup --confirm --node-memory-bytes <N> --node-processes <N> --controller-reserve-bytes <N> --controller-oom-score-adj <N>`. Use the values you chose at setup; the node does not print the old ones. Without this, start refuses `host_service_binding_stale`.
-6. Reset the runtime store to this release's epoch (the runtime store changes with this release): `ryeos node reset execution-history --confirm --schema-cut-from <the node's current epoch> --schema-cut-to 154`, which is `--schema-cut-from 152 --schema-cut-to 154` for an rc.1 node. Nothing is migrated: the older execution history is cleared, not read. Without this, start refuses the older store. The epoch entry under `## Cuts` carries the same step.
+6. Reset the runtime store to this release's epoch (the runtime store changes with this release): `ryeos node reset execution-history --confirm --schema-cut-from <the node's current epoch> --schema-cut-to 155`, which is `--schema-cut-from 152 --schema-cut-to 155` for an rc.1 node. Nothing is migrated: the older execution history is cleared, not read. Without this, start refuses the older store. The epoch entry under `## Cuts` carries the same step.
 7. `ryeos start`, then `ryeos node doctor`.
 
 Known gaps in this release: the start failure for old bundles does not name this procedure; the package's upgrade message repeats the fresh-install line; there is no command that prints the substrate digest or adopts a new bundle tree short of `ryeos init`; the four refusals (old bundles, substrate identity, host binding, runtime epoch) appear one at a time.
@@ -117,6 +117,16 @@ The principal-pin store version that holds `ryeos/principal-pin/v2` pins; a vers
 Operator steps:
 1. The steps of the `PRINCIPAL_PIN_SCHEMA` entry above; nothing more.
 
+### version crates/engine/ryeos-engine/src/authority/isolation/policy.rs::ISOLATION_POLICY_VERSION
+
+The isolation policy is version 12. Its `enclosure_inits` list names each trusted init by name and by the sha256 of its executable (`{name, sha256}`), and the node trusts a hosted node's container init only when the bytes read through `/proc/1/exe` match an entry by name and digest. The release image pins `tini` 0.19.0-3+b8 and checks its digest at build; every shipped init profile lists that one entry. A version-11 isolation body (the three bare names `catatonit`, `dumb-init`, `tini`) is refused by its schema number, not read.
+
+Operator steps:
+- A node initialised or reset on this release's profiles already carries version 12: nothing more. For an installed node, the isolation section changes with the rc.1 upgrade's policy-generation replacement ("Upgrading an installed node from rc.1"); if `ryeos node doctor` names the isolation section at the wrong schema, with the node stopped run `ryeos node reset policy-generation --node-profile <profile> --host-class <class> --reset-section isolation --reset-section host_access --confirm` (the refusal prints the command with the node's own app root).
+- If you applied your own isolation policy, re-apply it in the version-12 shape afterwards with `ryeos node policy-apply isolation <file>`: an `enclosure_inits` entry is now `{name: <init>, sha256: "<64 hex digits>"}`, not a bare name.
+- A hosted node run under `docker --init`, catatonit or dumb-init, or any init other than the release image's `tini`, is no longer trusted by name alone: the doctor refusal prints the init's name and digest, and you add a signed `{name, sha256}` entry for it to your isolation policy (`ryeos node policy-apply isolation <file>`). Nothing is trusted silently.
+- Nothing is stored on the node beyond the policy section itself, so there is no history reset.
+
 ### version crates/engine/ryeos-isolation-protocol/src/lib.rs::ISOLATION_TARGET_NOT_EXECUTED_STATUS_SCHEMA
 
 The isolation adapter may now send an optional third status document, `ryeos.isolation-adapter.target-not-executed/v1`, after the applied-launch receipt, when the target was never executed. The daemon reads it to report a launch that did not start; its absence changes nothing.
@@ -151,16 +161,16 @@ Operator steps:
 - Covered by the single runtime operator epoch reset in the epoch entry below. Nothing is migrated; older capsules are cleared, not read.
 
 ### version crates/state/ryeos-state/src/objects/thread_snapshot.rs::THREAD_SNAPSHOT_SCHEMA_VERSION
-The thread snapshot is schema 15: a terminal snapshot records the recording depth its protocol declared and what the daemon observed among the run's stored events when it settled. Snapshots without it are refused, not read.
+The thread snapshot is schema 16: a terminal snapshot records the recording depth its protocol declared and what the daemon observed among the run's stored events when it settled (schema 15), and the run's turn metrics: the daemon's own elapsed time, paused time, step count and compaction count, shown by `threads/get` as `thread.turn_metrics`. Snapshots without them are refused, not read.
 
 Operator steps:
 - Covered by the single runtime operator epoch reset in the epoch entry below. Nothing is migrated; older snapshots are cleared.
 
 ### version crates/daemon/ryeos-app/src/runtime_db.rs::RUNTIME_OPERATOR_SCHEMA_EPOCH
-Runtime operator epoch 154 covers launch capsule schema 43 and thread snapshot schema 15 above.
+Runtime operator epoch 155 covers launch capsule schema 43 and thread snapshot schema 16 above.
 
 Operator steps:
-- Run `ryeos node reset execution-history --confirm --schema-cut-from <the node's current epoch> --schema-cut-to 154` once on the next upgrade (a node at epoch 153 uses `--schema-cut-from 153`; a node at 152 uses `--schema-cut-from 152`). If another change takes 154 first, the numbers in this entry move to the next free epoch.
+- Run `ryeos node reset execution-history --confirm --schema-cut-from <the node's current epoch> --schema-cut-to 155` once on the next upgrade (a node at epoch 154 uses `--schema-cut-from 154`; a node at 153 uses `--schema-cut-from 153`; a node at 152 uses `--schema-cut-from 152`). If another change takes 155 first, the numbers in this entry move to the next free epoch.
 
 ### version crates/daemon/ryeos-node/src/supervision.rs::HOST_SERVICE_BINDING_SCHEMA_VERSION
 The host-service association now records the memory kept for the daemon (`controller_reserve_bytes`) and the daemon's `oom_score_adj` (`controller_oom_score_adj`), and `ryeos node host setup` requires both: `--controller-reserve-bytes <size>` (positive, below `--node-memory-bytes`; no job is given more than the ceiling less it) and `--controller-oom-score-adj <score>` (-999 to -1; the recipes use -500). A node set up by an earlier release is refused with `host_service_binding_stale` by `ryeos start` and `ryeos node host setup` until it is set up again.

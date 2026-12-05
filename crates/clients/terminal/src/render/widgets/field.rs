@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use ryeos_client_base::layout::Rect;
 use ryeos_client_base::text_surface::{Style, TextSurface};
 use ryeos_client_base::ui::field::{
-    FieldFill, FieldShape, RyeOsFieldEntityVm, RyeOsFieldVm, RyeOsSourcePhase,
+    FieldFill, FieldShape, RyeosFieldEntityVm, RyeosFieldVm, RyeosSourcePhase,
 };
 
 use super::super::primitives::fill_line;
@@ -18,7 +18,7 @@ use super::super::text::{display_width, truncate};
 use super::super::theme::{ACCENT, BG, style_fg, style_muted, style_selected, tone_style};
 use super::indexed_grid::draw_indexed_grid;
 
-pub fn draw_field(surface: &mut TextSurface, rect: Rect, field: &RyeOsFieldVm) {
+pub fn draw_field(surface: &mut TextSurface, rect: Rect, field: &RyeosFieldVm) {
     let width = rect.w as usize;
     let height = rect.h as usize;
     if width == 0 || height == 0 {
@@ -30,7 +30,7 @@ pub fn draw_field(surface: &mut TextSurface, rect: Rect, field: &RyeOsFieldVm) {
     let source_errors = field
         .sources
         .iter()
-        .filter(|source| source.error.is_some() || source.phase == RyeOsSourcePhase::Error)
+        .filter(|source| source.error.is_some() || source.phase == RyeosSourcePhase::Error)
         .count();
     let bounded_sources = field
         .sources
@@ -56,7 +56,7 @@ pub fn draw_field(surface: &mut TextSurface, rect: Rect, field: &RyeOsFieldVm) {
             source.name,
             source.phase,
             if source.truncated { ":bounded" } else { "" },
-            if source.error.is_some() || source.phase == RyeOsSourcePhase::Error {
+            if source.error.is_some() || source.phase == RyeosSourcePhase::Error {
                 ":error"
             } else {
                 ""
@@ -258,12 +258,12 @@ pub fn draw_field(surface: &mut TextSurface, rect: Rect, field: &RyeOsFieldVm) {
     });
     let detail_source = selected_source
         .filter(|source| {
-            source.error.is_some() || source.phase == RyeOsSourcePhase::Error || source.truncated
+            source.error.is_some() || source.phase == RyeosSourcePhase::Error || source.truncated
         })
         .or_else(|| {
             field.sources.iter().find(|source| {
                 source.error.is_some()
-                    || source.phase == RyeOsSourcePhase::Error
+                    || source.phase == RyeosSourcePhase::Error
                     || source.truncated
             })
         })
@@ -528,7 +528,7 @@ pub fn draw_field(surface: &mut TextSurface, rect: Rect, field: &RyeOsFieldVm) {
             rect.x as usize,
             y,
             &truncate(&text, width),
-            tone_style(ryeos_client_base::ui::view_model::RyeOsTone::Warn),
+            tone_style(ryeos_client_base::ui::view_model::RyeosTone::Warn),
         );
         y += 1;
     }
@@ -570,7 +570,7 @@ pub fn draw_field(surface: &mut TextSurface, rect: Rect, field: &RyeOsFieldVm) {
     }
 }
 
-fn relation_summary(field: &RyeOsFieldVm, entity_id: &str) -> String {
+fn relation_summary(field: &RyeosFieldVm, entity_id: &str) -> String {
     let labels = field
         .relations
         .iter()
@@ -600,12 +600,12 @@ enum FieldLine<'a> {
         selected_within: bool,
     },
     Entity {
-        entity: &'a RyeOsFieldEntityVm,
+        entity: &'a RyeosFieldEntityVm,
         depth: usize,
     },
 }
 
-fn is_visible(entity: &RyeOsFieldEntityVm, hidden_layers: &BTreeSet<&str>) -> bool {
+fn is_visible(entity: &RyeosFieldEntityVm, hidden_layers: &BTreeSet<&str>) -> bool {
     entity.layer_ids.is_empty()
         || entity
             .layer_ids
@@ -613,7 +613,7 @@ fn is_visible(entity: &RyeOsFieldEntityVm, hidden_layers: &BTreeSet<&str>) -> bo
             .any(|layer| !hidden_layers.contains(layer.as_str()))
 }
 
-fn entity_depth(entity: &RyeOsFieldEntityVm, by_id: &BTreeMap<&str, &RyeOsFieldEntityVm>) -> usize {
+fn entity_depth(entity: &RyeosFieldEntityVm, by_id: &BTreeMap<&str, &RyeosFieldEntityVm>) -> usize {
     let mut depth = 0usize;
     let mut parent = entity.parent_id.as_deref();
     let mut seen = BTreeSet::new();
@@ -629,7 +629,7 @@ fn entity_depth(entity: &RyeOsFieldEntityVm, by_id: &BTreeMap<&str, &RyeOsFieldE
     depth
 }
 
-fn entity_glyph(entity: &RyeOsFieldEntityVm) -> &'static str {
+fn entity_glyph(entity: &RyeosFieldEntityVm) -> &'static str {
     match (entity.traits.shape, entity.traits.fill) {
         (FieldShape::Dot, _) => "·",
         (FieldShape::Disc, FieldFill::Hollow) | (FieldShape::Ring, _) => "○",
@@ -670,7 +670,7 @@ mod tests {
 
     use super::*;
 
-    fn fixture() -> RyeOsFieldVm {
+    fn fixture() -> RyeosFieldVm {
         serde_json::from_value(serde_json::json!({
             "schema_version": "ryeos.ui.field.vm.v2",
             "id": "field:test",
@@ -766,7 +766,7 @@ mod tests {
         draw_field(&mut surface, Rect::new(0, 0, 80, 30), &field);
         assert!(!row_text(&surface, 29).contains("Enter activate"));
 
-        field.entities[0].activate_intent = Some(ryeos_client_base::ui::RyeOsUiIntent::Refresh);
+        field.entities[0].activate_intent = Some(ryeos_client_base::ui::RyeosUiIntent::Refresh);
         let mut actionable = TextSurface::new(80, 30);
         draw_field(&mut actionable, Rect::new(0, 0, 80, 30), &field);
         assert!(row_text(&actionable, 29).starts_with("Enter activate"));
@@ -802,7 +802,7 @@ mod tests {
     fn projected_metrics_are_visible_with_explicit_bounded_omission() {
         let mut field = fixture();
         field.metrics = (0..5)
-            .map(|index| ryeos_client_base::ui::field::RyeOsMetricVm {
+            .map(|index| ryeos_client_base::ui::field::RyeosMetricVm {
                 id: format!("metric:{index}"),
                 label: format!("Metric {index}"),
                 value: serde_json::json!(index % 2 == 0),
@@ -862,7 +862,7 @@ mod tests {
         field.entities.clear();
         field.selected = None;
         field.subjects = (0..4)
-            .map(|index| ryeos_client_base::ui::field::RyeOsFieldSubjectVm {
+            .map(|index| ryeos_client_base::ui::field::RyeosFieldSubjectVm {
                 source: "execution".into(),
                 kind: "thread".into(),
                 id: format!("T-subject-{index}"),
@@ -887,7 +887,7 @@ mod tests {
     fn narrow_subject_coordinate_is_not_silently_truncated() {
         let mut field = fixture();
         let exact_id = format!("T-{}", "a".repeat(64));
-        field.subjects = vec![ryeos_client_base::ui::field::RyeOsFieldSubjectVm {
+        field.subjects = vec![ryeos_client_base::ui::field::RyeosFieldSubjectVm {
             source: "execution".into(),
             kind: "thread".into(),
             id: exact_id.clone(),

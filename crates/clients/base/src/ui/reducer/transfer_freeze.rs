@@ -1,12 +1,12 @@
 //! Synchronous exact-instance MOVE restriction preparation. The ordinary seat
 //! preparation is write-ahead; this module grants no transfer ingress or release.
 
-use crate::ids::{RyeOsViewInstanceKey, ViewSetId};
+use crate::ids::{RyeosViewInstanceKey, ViewSetId};
 use crate::ui::admission_operation::{
     COMPLETED_EVENT, PREPARED_EVENT, UiCompletedPresentationOperation,
     UiPreparedPresentationOperation, UiPreparedPresentationOperationBody, single_seat_append_fits,
 };
-use crate::ui::model::RyeOsCore;
+use crate::ui::model::RyeosCore;
 use crate::ui::seat::SeatEventKind;
 use crate::ui::transfer_freeze::UiMoveFreezeRequest;
 
@@ -22,18 +22,18 @@ fn transfer_prepare_fits(
     .is_ok_and(|bytes| bytes.len() as u64 <= max_bytes)
 }
 
-impl RyeOsCore {
+impl RyeosCore {
     pub(super) fn begin_transfer(
         &mut self,
         mode: crate::ui::transfer_export::UiTransferExportMode,
         source: crate::ui::event::UiTransferSourceSelection,
         destination_presentation_id: String,
-    ) -> Vec<crate::ui::effect::RyeOsEffect> {
-        use crate::ui::effect::RyeOsEffectKind;
+    ) -> Vec<crate::ui::effect::RyeosEffect> {
+        use crate::ui::effect::RyeosEffectKind;
         let result = (|| -> Result<_, String> {
             if !self.composition_write_available()
                 || self.pending_effects.values().any(|effect| {
-                    matches!(effect, RyeOsEffectKind::ObserveTransferDestination { .. })
+                    matches!(effect, RyeosEffectKind::ObserveTransferDestination { .. })
                 })
             {
                 return Err("transfer source requires a settled seat and one observation".into());
@@ -98,7 +98,7 @@ impl RyeOsCore {
                 bounds.max_request_bytes,
             )?;
             Ok(vec![self.emit(
-                RyeOsEffectKind::ObserveTransferDestination {
+                RyeosEffectKind::ObserveTransferDestination {
                     destination_presentation_id,
                     destination_thread_id,
                     destination_chain_root_id,
@@ -116,7 +116,7 @@ impl RyeOsCore {
         match result {
             Ok(effects) => effects,
             Err(reason) => {
-                self.notice(reason, crate::ui::view_model::RyeOsTone::Warn);
+                self.notice(reason, crate::ui::view_model::RyeosTone::Warn);
                 Vec::new()
             }
         }
@@ -126,8 +126,8 @@ impl RyeOsCore {
         &mut self,
         transfer: ryeos_ui_presentation_contract::transfer::TransferIdentity,
         action: crate::ui::event::UiTransferContactIntent,
-    ) -> Vec<crate::ui::effect::RyeOsEffect> {
-        use crate::ui::effect::{RyeOsEffectKind, UiTransferContactRequest as Request};
+    ) -> Vec<crate::ui::effect::RyeosEffect> {
+        use crate::ui::effect::{RyeosEffectKind, UiTransferContactRequest as Request};
         use crate::ui::event::UiTransferContactIntent as Intent;
         let result = (|| -> Result<_, String> {
             let source_action = matches!(
@@ -304,11 +304,11 @@ impl RyeOsCore {
             }
             let operation_id = request.transfer().operation_id.clone();
             if self.pending_effects.values().any(|effect| matches!(effect,
-                RyeOsEffectKind::ContactTransfer { request, .. } if request.transfer().operation_id == operation_id
+                RyeosEffectKind::ContactTransfer { request, .. } if request.transfer().operation_id == operation_id
             )) || !self.contacted_transfer_actions.insert((operation_id, name.into())) {
                 return Err("transfer contact requires fresh authenticated observation".into());
             }
-            Ok(vec![self.emit(RyeOsEffectKind::ContactTransfer {
+            Ok(vec![self.emit(RyeosEffectKind::ContactTransfer {
                 request,
                 request_bounds: bounds,
             })])
@@ -316,7 +316,7 @@ impl RyeOsCore {
         match result {
             Ok(effects) => effects,
             Err(reason) => {
-                self.notice(reason, crate::ui::view_model::RyeOsTone::Warn);
+                self.notice(reason, crate::ui::view_model::RyeosTone::Warn);
                 Vec::new()
             }
         }
@@ -326,8 +326,8 @@ impl RyeOsCore {
         &mut self,
         transfer: ryeos_ui_presentation_contract::transfer::TransferIdentity,
         export: crate::ui::transfer_export::UiTransferExport,
-    ) -> Vec<crate::ui::effect::RyeOsEffect> {
-        let result = (|| -> Result<Vec<crate::ui::effect::RyeOsEffect>, String> {
+    ) -> Vec<crate::ui::effect::RyeosEffect> {
+        let result = (|| -> Result<Vec<crate::ui::effect::RyeosEffect>, String> {
             ryeos_ui_presentation_contract::transfer::TransferRecord {
                 schema: ryeos_ui_presentation_contract::transfer::TRANSFER_SCHEMA,
                 transfer: transfer.clone(),
@@ -425,7 +425,7 @@ impl RyeOsCore {
             }
             if self.pending_effects.values().any(|effect| {
                 matches!(effect,
-                crate::ui::effect::RyeOsEffectKind::PrepareTransfer { transfer: previous, .. }
+                crate::ui::effect::RyeosEffectKind::PrepareTransfer { transfer: previous, .. }
                     if previous.operation_id == transfer.operation_id)
             }) {
                 return Err("transfer contact already pending".into());
@@ -440,7 +440,7 @@ impl RyeOsCore {
                 );
             }
             Ok(vec![self.emit(
-                crate::ui::effect::RyeOsEffectKind::PrepareTransfer {
+                crate::ui::effect::RyeosEffectKind::PrepareTransfer {
                     transfer,
                     export: captured,
                     freeze: None,
@@ -451,7 +451,7 @@ impl RyeOsCore {
         match result {
             Ok(effects) => effects,
             Err(reason) => {
-                self.notice(reason, crate::ui::view_model::RyeOsTone::Warn);
+                self.notice(reason, crate::ui::view_model::RyeosTone::Warn);
                 Vec::new()
             }
         }
@@ -462,7 +462,7 @@ impl RyeOsCore {
     pub(super) fn drive_acknowledged_move_transfers(
         &mut self,
         replay: &crate::ui::composition_replay::UiCompositionReplay,
-    ) -> Vec<crate::ui::effect::RyeOsEffect> {
+    ) -> Vec<crate::ui::effect::RyeosEffect> {
         let mut effects = Vec::new();
         for (id, request) in &replay.move_freezes {
             if !replay.settled.contains(id)
@@ -520,7 +520,7 @@ impl RyeOsCore {
             ) {
                 continue;
             }
-            let effect = crate::ui::effect::RyeOsEffectKind::PrepareTransfer {
+            let effect = crate::ui::effect::RyeosEffectKind::PrepareTransfer {
                 transfer: request.transfer.clone(),
                 export: request.export.clone(),
                 freeze: Some(freeze),
@@ -748,7 +748,7 @@ impl RyeOsCore {
 
     /// Includes exact unACKed preparations and checked retained obligations;
     /// missing checked state fails closed, without reconstructing history.
-    pub(crate) fn move_freeze_restricts_instance(&self, instance: &RyeOsViewInstanceKey) -> bool {
+    pub(crate) fn move_freeze_restricts_instance(&self, instance: &RyeosViewInstanceKey) -> bool {
         self.any_move_freeze(|request| request.instances.contains(instance))
     }
 
@@ -760,7 +760,7 @@ impl RyeOsCore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::effect::RyeOsEffectKind;
+    use crate::ui::effect::RyeosEffectKind;
     use crate::ui::reducer::test_support;
     use crate::ui::transfer_export::{
         UiTransferExport, UiTransferExportContent, UiTransferExportMode, UiTransferMountExport,
@@ -768,7 +768,7 @@ mod tests {
     };
     use ryeos_ui_presentation_contract::transfer::{TransferIdentity, TransferSeat};
 
-    fn fixture() -> (RyeOsCore, UiMoveFreezeRequest) {
+    fn fixture() -> (RyeosCore, UiMoveFreezeRequest) {
         fixture_with_session(test_support::writable_session())
     }
 
@@ -786,7 +786,7 @@ mod tests {
         let (mut core, request) = fixture_with_session(browser);
         let instance = request.instances[0].clone();
         let source =
-            crate::ui::source_key::RyeOsSourceInstanceKey::named(instance.clone(), "default")
+            crate::ui::source_key::RyeosSourceInstanceKey::named(instance.clone(), "default")
                 .encode();
         core.data.sources.insert(
             source,
@@ -807,8 +807,8 @@ mod tests {
         let generation = core.generation;
         let events = core.seat.events().to_vec();
         assert!(
-            core.dispatch(crate::ui::event::RyeOsEvent::Ui {
-                event: crate::ui::event::RyeOsUiEvent::SetViewTreeItemCollapsed {
+            core.dispatch(crate::ui::event::RyeosEvent::Ui {
+                event: crate::ui::event::RyeosUiEvent::SetViewTreeItemCollapsed {
                     instance_key: instance.clone(),
                     item_id: "view:test/tree#parent".into(),
                     collapsed: true,
@@ -829,7 +829,7 @@ mod tests {
                 UiSeatControlPredecessor,
             },
             effect::{
-                RyeOsEffectResult, RyeOsEffectResultKind, UiTransferDestinationObservationResult,
+                RyeosEffectResult, RyeosEffectResultKind, UiTransferDestinationObservationResult,
             },
             event::UiTransferSourceSelection,
         };
@@ -842,7 +842,7 @@ mod tests {
         let mut core = test_support::core(session);
         test_support::claim_fixture_producer(&mut core);
         let surface = core.active_surface().unwrap().id().clone();
-        let observed = core.dispatch_intent(crate::ui::event::RyeOsUiIntent::BeginTransfer {
+        let observed = core.dispatch_intent(crate::ui::event::RyeosUiIntent::BeginTransfer {
             mode: UiTransferExportMode::Copy,
             source: UiTransferSourceSelection::SurfaceViewSets {
                 surface_instance_id: surface,
@@ -851,7 +851,7 @@ mod tests {
         });
         assert_eq!(observed.len(), 1);
         assert!(matches!(&observed[0].kind,
-            RyeOsEffectKind::ObserveTransferDestination {
+            RyeosEffectKind::ObserveTransferDestination {
                 destination_presentation_id, source_export, ..
             } if destination_presentation_id == &destination.presentation_id
                 && source_export.mode == UiTransferExportMode::Copy
@@ -869,11 +869,11 @@ mod tests {
                 producer_incarnation: "cd".repeat(32),
             },
         };
-        let prepared = core.dispatch(crate::ui::event::RyeOsEvent::EffectResult {
-            result: RyeOsEffectResult {
+        let prepared = core.dispatch(crate::ui::event::RyeosEvent::EffectResult {
+            result: RyeosEffectResult {
                 id: observed[0].id,
                 ok: true,
-                kind: RyeOsEffectResultKind::TransferDestinationObserved,
+                kind: RyeosEffectResultKind::TransferDestinationObserved,
                 data: Some(
                     serde_json::to_value(UiTransferDestinationObservationResult {
                         operation_id: "33333333-3333-4333-8333-333333333333".into(),
@@ -886,7 +886,7 @@ mod tests {
         });
         assert_eq!(prepared.len(), 1);
         assert!(
-            matches!(&prepared[0].kind, RyeOsEffectKind::PrepareTransfer { transfer, export, freeze: None, .. }
+            matches!(&prepared[0].kind, RyeosEffectKind::PrepareTransfer { transfer, export, freeze: None, .. }
             if transfer.destination.revision == 0
                 && transfer.destination.producer_incarnation == "cd".repeat(32)
                 && export.mode == UiTransferExportMode::Copy)
@@ -896,8 +896,8 @@ mod tests {
     #[test]
     fn cancellation_contact_uses_current_producer_without_rebasing_original_identity() {
         use crate::ui::{
-            effect::RyeOsEffectKind,
-            event::{RyeOsUiIntent, UiTransferContactIntent},
+            effect::RyeosEffectKind,
+            event::{RyeosUiIntent, UiTransferContactIntent},
         };
         let (mut core, request) = fixture();
         let original = core.presentation_operations.producer.clone().unwrap();
@@ -911,7 +911,7 @@ mod tests {
         destination.chain_root_id = Some(transfer.destination.chain_root_id.clone());
         session.presentations.push(destination);
         assert!(
-            core.dispatch_intent(RyeOsUiIntent::PrepareTransfer {
+            core.dispatch_intent(RyeosUiIntent::PrepareTransfer {
                 transfer: transfer.clone(),
                 export: request.export.clone(),
             })
@@ -929,16 +929,16 @@ mod tests {
             .as_mut()
             .unwrap()
             .producer_incarnation = "d".repeat(64);
-        let effects = core.dispatch_intent(RyeOsUiIntent::ContactTransfer {
+        let effects = core.dispatch_intent(RyeosUiIntent::ContactTransfer {
             transfer: transfer.clone(),
             action: UiTransferContactIntent::CancelFreeze,
         });
         assert_eq!(effects.len(), 1);
         assert!(matches!(&effects[0].kind,
-            RyeOsEffectKind::ContactTransfer { request: crate::ui::effect::UiTransferContactRequest::CancelFreeze { transfer: retained }, .. }
+            RyeosEffectKind::ContactTransfer { request: crate::ui::effect::UiTransferContactRequest::CancelFreeze { transfer: retained }, .. }
                 if retained == &transfer));
         assert!(
-            core.dispatch_intent(RyeOsUiIntent::ContactTransfer {
+            core.dispatch_intent(RyeosUiIntent::ContactTransfer {
                 transfer,
                 action: UiTransferContactIntent::CancelFreeze,
             })
@@ -948,13 +948,13 @@ mod tests {
 
     #[test]
     fn actor_move_prepare_waits_for_both_acks_and_original_signed_rows() {
-        use crate::ui::{effect::RyeOsEffectKind, event::RyeOsUiIntent, seat::RetainedSeatEvent};
+        use crate::ui::{effect::RyeosEffectKind, event::RyeosUiIntent, seat::RetainedSeatEvent};
         use ryeos_ui_presentation_contract::transfer::TransferEvidence;
         let (mut core, request) = fixture();
         let producer = core.presentation_operations.producer.clone().unwrap();
         let identity = request.transfer.clone();
         assert!(
-            core.dispatch_intent(RyeOsUiIntent::PrepareTransfer {
+            core.dispatch_intent(RyeosUiIntent::PrepareTransfer {
                 transfer: identity.clone(),
                 export: request.export,
             })
@@ -1008,7 +1008,7 @@ mod tests {
             .unwrap();
         assert_eq!(effects.len(), 1);
         assert!(
-            matches!(&effects[0].kind, RyeOsEffectKind::PrepareTransfer {
+            matches!(&effects[0].kind, RyeosEffectKind::PrepareTransfer {
             transfer, freeze: Some(links), ..
         } if transfer == &identity && links.preparation.chain_seq == prepared.seq
             && links.completion.chain_seq == completed.seq)
@@ -1019,7 +1019,7 @@ mod tests {
 
     #[test]
     fn actor_copy_uses_exact_capture_without_freeze_and_refuses_blind_repeat() {
-        use crate::ui::{effect::RyeOsEffectKind, event::RyeOsUiIntent};
+        use crate::ui::{effect::RyeosEffectKind, event::RyeosUiIntent};
         let (mut core, mut request) = fixture();
         request.export = crate::ui::transfer_capture::capture_selected_transfer_export(
             &core,
@@ -1035,26 +1035,26 @@ mod tests {
         )
         .unwrap();
         let before = core.seat.events().len();
-        let intent = RyeOsUiIntent::PrepareTransfer {
+        let intent = RyeosUiIntent::PrepareTransfer {
             transfer: request.transfer.clone(),
             export: request.export.clone(),
         };
         let effects = core.dispatch_intent(intent.clone());
         assert_eq!(effects.len(), 1);
         assert!(
-            matches!(&effects[0].kind, RyeOsEffectKind::PrepareTransfer {
+            matches!(&effects[0].kind, RyeosEffectKind::PrepareTransfer {
             transfer, export, freeze: None, ..
         } if transfer == &request.transfer && export == &request.export)
         );
         assert_eq!(core.seat.events().len(), before);
         assert!(!core.move_freeze_restricts_instance(&request.instances[0]));
         assert!(core.dispatch_intent(intent.clone()).is_empty());
-        core.apply_effect_result(crate::ui::effect::RyeOsEffectResult {
+        core.apply_effect_result(crate::ui::effect::RyeosEffectResult {
             id: effects[0].id,
             ok: false,
-            kind: crate::ui::effect::RyeOsEffectResultKind::BindingInvoked,
+            kind: crate::ui::effect::RyeosEffectResultKind::BindingInvoked,
             data: None,
-            error: Some(crate::ui::effect::RyeOsUiError::outcome_unknown(
+            error: Some(crate::ui::effect::RyeosUiError::outcome_unknown(
                 "transfer_contact_unknown",
                 "Observe the exact retained outcome.",
             )),
@@ -1066,10 +1066,10 @@ mod tests {
     #[test]
     fn uncertain_transfer_contact_is_not_silent_or_retry_authority() {
         for (ok, kind) in [
-            (true, crate::ui::effect::RyeOsEffectResultKind::BrowserOnly),
+            (true, crate::ui::effect::RyeosEffectResultKind::BrowserOnly),
             (
                 false,
-                crate::ui::effect::RyeOsEffectResultKind::BindingInvoked,
+                crate::ui::effect::RyeosEffectResultKind::BindingInvoked,
             ),
         ] {
             let (mut core, mut request) = fixture();
@@ -1086,7 +1086,7 @@ mod tests {
                 &serde_json::to_value(&request.export).unwrap(),
             )
             .unwrap();
-            let intent = crate::ui::event::RyeOsUiIntent::PrepareTransfer {
+            let intent = crate::ui::event::RyeosUiIntent::PrepareTransfer {
                 transfer: request.transfer,
                 export: request.export,
             };
@@ -1094,7 +1094,7 @@ mod tests {
             assert_eq!(effects.len(), 1);
             let before = core.seat.events().to_vec();
             assert!(
-                core.apply_effect_result(crate::ui::effect::RyeOsEffectResult {
+                core.apply_effect_result(crate::ui::effect::RyeosEffectResult {
                     id: effects[0].id,
                     ok,
                     kind,
@@ -1106,7 +1106,7 @@ mod tests {
             assert!(core.ui.effect_failures.contains_key(&effects[0].id));
             assert_eq!(
                 core.ui.effect_failures[&effects[0].id].outcome,
-                crate::ui::effect::RyeOsEffectOutcome::Unknown,
+                crate::ui::effect::RyeosEffectOutcome::Unknown,
             );
             assert_eq!(core.seat.events(), before.as_slice());
             assert!(core.dispatch_intent(intent).is_empty());
@@ -1183,7 +1183,7 @@ mod tests {
             native_completion
         );
         assert!(
-            matches!(&effects[0].kind, crate::ui::effect::RyeOsEffectKind::PrepareTransfer {
+            matches!(&effects[0].kind, crate::ui::effect::RyeosEffectKind::PrepareTransfer {
             transfer, freeze: Some(links), ..
         } if transfer == &operation.move_freeze().unwrap().transfer
             && links.preparation.chain_seq == native_preparation && links.completion.chain_seq == native_completion)
@@ -1271,7 +1271,7 @@ mod tests {
 
     fn fixture_with_session(
         session: crate::ui::model::BrowserSession,
-    ) -> (RyeOsCore, UiMoveFreezeRequest) {
+    ) -> (RyeosCore, UiMoveFreezeRequest) {
         let mut core = test_support::core(session);
         let producer = test_support::claim_fixture_producer(&mut core);
         let surface = core.active_surface().unwrap();
@@ -1380,7 +1380,7 @@ mod tests {
         (core, request)
     }
 
-    fn input_source_fixture() -> (RyeOsCore, UiMoveFreezeRequest, RyeOsViewInstanceKey) {
+    fn input_source_fixture() -> (RyeosCore, UiMoveFreezeRequest, RyeosViewInstanceKey) {
         let view = serde_json::json!({"widget":"text","input":{"id":"line","submit":"route"},
             "sources":{"default":{"ref":"service:test/read","collection":"rows"}}});
         input_source_fixture_with_view(view)
@@ -1388,7 +1388,7 @@ mod tests {
 
     fn input_source_fixture_with_view(
         view: serde_json::Value,
-    ) -> (RyeOsCore, UiMoveFreezeRequest, RyeOsViewInstanceKey) {
+    ) -> (RyeosCore, UiMoveFreezeRequest, RyeosViewInstanceKey) {
         let shared = serde_json::json!({"widget":"text","input":{"id":"line","submit":"route"},
             "sources":{"default":{"ref":"service:test/read","collection":"rows"}}});
         let session = test_support::session_with_surface(
@@ -1420,7 +1420,7 @@ mod tests {
 
     #[test]
     fn exact_frozen_input_refuses_addressed_edits_clear_submit_and_cycles() {
-        use crate::ui::event::RyeOsInputAction;
+        use crate::ui::event::RyeosInputAction;
         let (mut core, request, unaffected) = input_source_fixture();
         let (key, _) = core.focused_input_instance().unwrap();
         let address = core.input_address_for(key.clone()).unwrap();
@@ -1438,7 +1438,7 @@ mod tests {
         assert!(
             core.dispatch_addressed_input(
                 address,
-                RyeOsInputAction::SetText {
+                RyeosInputAction::SetText {
                     text: "must not replace frozen draft".into(),
                     cursor: 0,
                 }
@@ -1482,7 +1482,7 @@ mod tests {
 
     #[test]
     fn unrelated_shared_input_remains_editable_during_exact_surface_freeze() {
-        use crate::ui::event::RyeOsInputAction;
+        use crate::ui::event::RyeosInputAction;
         let (mut core, request, unaffected) = input_source_fixture();
         core.prepare_move_freeze(request).unwrap();
         core.focused_input = Some(unaffected.clone());
@@ -1494,7 +1494,7 @@ mod tests {
         assert!(
             core.dispatch_addressed_input(
                 address.clone(),
-                RyeOsInputAction::SetText {
+                RyeosInputAction::SetText {
                     text: "updated unaffected draft".into(),
                     cursor: 8,
                 }
@@ -1513,11 +1513,11 @@ mod tests {
     #[test]
     fn frozen_deferred_observation_preserves_parked_request_error_and_epoch() {
         use crate::ui::model::DeferredSourceFetch;
-        use crate::ui::source_key::RyeOsSourceInstanceKey;
+        use crate::ui::source_key::RyeosSourceInstanceKey;
         let (mut core, request, unaffected) = input_source_fixture();
         let frozen_key =
-            RyeOsSourceInstanceKey::named(request.instances[0].clone(), "default").encode();
-        let unaffected_key = RyeOsSourceInstanceKey::named(unaffected, "default").encode();
+            RyeosSourceInstanceKey::named(request.instances[0].clone(), "default").encode();
+        let unaffected_key = RyeosSourceInstanceKey::named(unaffected, "default").encode();
         for (key, view_ref) in [
             (&frozen_key, "view:test/frozen"),
             (&unaffected_key, "view:ryeos/input"),
@@ -1532,7 +1532,7 @@ mod tests {
             );
             core.data.source_errors.insert(
                 key.clone(),
-                crate::ui::effect::RyeOsUiError::definite(
+                crate::ui::effect::RyeosUiError::definite(
                     "prior_observation_failed",
                     "Keep the last source error while frozen.",
                 ),
@@ -1558,7 +1558,7 @@ mod tests {
             .release_deferred_source_fetch(&unaffected_key)
             .expect("unaffected observation may reconcile normally");
         assert!(
-            matches!(&released.kind, crate::ui::effect::RyeOsEffectKind::FetchSource { tile_id, .. } if tile_id == &unaffected_key)
+            matches!(&released.kind, crate::ui::effect::RyeosEffectKind::FetchSource { tile_id, .. } if tile_id == &unaffected_key)
         );
         assert!(!core.deferred_source_fetches.contains_key(&unaffected_key));
         assert!(!core.data.source_errors.contains_key(&unaffected_key));
@@ -1589,7 +1589,7 @@ mod tests {
         );
         assert!(effects.iter().all(|effect| matches!(
             &effect.kind,
-            crate::ui::effect::RyeOsEffectKind::FetchSource { .. }
+            crate::ui::effect::RyeosEffectKind::FetchSource { .. }
         )));
     }
 
@@ -1884,7 +1884,7 @@ mod tests {
         let binding = request.export.mounts()[0].binding.clone();
         core.pending_effects.insert(
             99,
-            crate::ui::effect::RyeOsEffectKind::ReleaseBindingAttachment {
+            crate::ui::effect::RyeosEffectKind::ReleaseBindingAttachment {
                 binding_attachment_id: binding.binding_attachment_id,
                 binding_generation: binding.binding_generation,
                 binding_digest: binding.binding_digest,
