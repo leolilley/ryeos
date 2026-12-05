@@ -525,10 +525,7 @@ pub(crate) fn verify_self_certified_request(
             crate::signature_check::role_key(&text, lillux::crypto::role::AUTHORIZED_KEY).ok()
         })
         .ok_or_else(|| RequestAuthError::from("the request names no usable public key"))?;
-    let ed25519 = public_key
-        .as_ed25519()
-        .ok_or_else(|| RequestAuthError::from("the request names no usable public key"))?;
-    if lillux::signature::compute_fingerprint(ed25519) != fingerprint {
+    if public_key.fingerprint().to_hex() != fingerprint {
         return Err("the request's public key is not the key it is signed as".into());
     }
 
