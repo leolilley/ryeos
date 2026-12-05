@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T01:33:07Z:f6b53200ab3ffd8d355a6a436537ac6d36f6a14146a5748b0fd5b1ff15fa9485:gqA/Y1SY5Gp4yOqSUBu/JBSRbhSz7MWJEP1dK9TdJTBT2ARdCmE151/kzYRbhHaCJ6sEO8Y3NhADeE2CitSnDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T02:12:40Z:b4ae5f8811f7f60cca767a6f4faf21a14c42cbb38a7baab5e7eab4bc86830a81:DQ9uW305M7+Ta6mpHq5IhUD9ptWXdseHdD22dsTmAm5AAUUXH/Ec7irmTGa69DPaj/2plNPWhvoydHIML7W7Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "release-process"
@@ -205,11 +205,17 @@ version, one `### clean-cut` entry with the reinstall steps may cover the
 range; an rc or patch range is refused that cover and needs per-cut entries.
 The release workflow refuses a release that lacks them.
 
-After the merge-back in section 6, the Coordinator moves
-`release-notes/pending.md`'s content to `release-notes/v<version>.md` on `next`
-and pending starts again from its header. The move is made on `next`, not on the
-release branch, because the `-s ours` merge would discard a move made on the
-release branch. (v0.6.0-rc.1 skipped the move: `release-notes/pending.md` did
+After the merge-back in section 6, the Coordinator moves the released
+entries to `release-notes/v<version>.md` on `next`. The released entries are
+exactly what the tagged tree's pending file carries (`git show
+vX.Y.Z[-rc.N]:release-notes/pending.md`), not next's current pending file:
+`next` keeps moving during the freeze, so its pending file also holds entries
+for cuts merged after the freeze, which are not in this release. Those stay in
+`next`'s `release-notes/pending.md`, under its header, for the next release;
+moving them would put them in the wrong release's notes, and the next rc's
+check, which reads only pending and that rc's own notes file, would no longer
+find them. The move is made on `next`, not on the release branch, because the
+`-s ours` merge would discard a move made on the release branch. (v0.6.0-rc.1 skipped the move: `release-notes/pending.md` did
 not exist when rc.1 was cut.)
 
 ## 4. The tag is Leo's act
@@ -293,16 +299,27 @@ git ls-remote --tags origin "vX.Y.Z[-rc.N]"
 
 Nothing upgrades a node on its own: a new package or binary changes nothing on
 an initialized node until its operator acts. The steps for each release are in
-that release's notes (`release-notes/v<version>.md`), under `## Cuts`, and
-there is no single upgrade command yet. In outline:
+that release's notes (`release-notes/v<version>.md`): first its upgrade
+section (for example "Upgrading an installed node from rc.1"), then each
+`## Cuts` entry. There is no single upgrade command yet. In outline:
 
-1. stop the node;
-2. run `ryeos init` over it with the new bundle source, adding the replace
-   flags and the new substrate image digest where the notes say so;
-3. if the host-service binding schema moved, retire the host association and
-   set it up again (`ryeos node host retire`, then `ryeos node host setup`);
-4. start it;
-5. run `ryeos node doctor`.
+1. install the new release's binaries and bundle tree (the package upgrade or
+   the release archive); this is the source `ryeos init` points at in step 3;
+2. stop the node (`ryeos stop`);
+3. run `ryeos init` over it with the new bundle source, adding the replace
+   flags (`--replace-substrate-identity` with
+   `--confirm-substrate-identity-replacement`, and
+   `--replace-node-policy-generation` with
+   `--confirm-node-policy-generation-replacement`) and the new
+   `--substrate-image-digest` where the notes say so;
+4. if the host-service binding schema moved, retire the host association and
+   set it up again (`ryeos node host retire`, then `ryeos node host setup`).
+   Setup needs all four values again (`--node-memory-bytes`,
+   `--node-processes`, `--controller-reserve-bytes`,
+   `--controller-oom-score-adj`); the node does not print them, so keep the
+   values the first setup used;
+5. start it (`ryeos start`);
+6. run `ryeos node doctor`.
 
 Follow the release notes' entries in order rather than this outline whenever
 they differ.
@@ -699,8 +716,9 @@ After the tag:
       release" without a further act.
 - [ ] Release branch merged into `next` with `-s ours`; the tag is reachable
       from `next`.
-- [ ] `release-notes/pending.md` moved to `release-notes/v<version>.md` on
-      `next` after the merge-back, and pending restarted from its header.
+- [ ] The entries the tagged tree's `release-notes/pending.md` carries moved
+      to `release-notes/v<version>.md` on `next` after the merge-back; entries
+      added to `next`'s pending after the freeze left in place.
 - [ ] `sync-main.sh` resumed from a green `next`.
 
 After local install validation:
