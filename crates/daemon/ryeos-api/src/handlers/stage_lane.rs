@@ -110,6 +110,10 @@ fn evidence_invalid(detail: impl Into<String>) -> anyhow::Error {
     refusal(ApplyRefusalCode::LaneEvidenceInvalid, detail)
 }
 
+fn standing_refused(detail: impl Into<String>) -> anyhow::Error {
+    refusal(ApplyRefusalCode::PublisherStandingRefused, detail)
+}
+
 fn evidence<'a>(files: &'a BTreeMap<String, Vec<u8>>, name: &str) -> Result<&'a [u8]> {
     files
         .get(name)
@@ -246,12 +250,12 @@ pub(crate) fn prepare_apply_lane(
         ));
     }
     check_publisher_pinned(authority.node_trust_store, &verified.manifest).map_err(|error| {
-        evidence_invalid(format!(
+        standing_refused(format!(
             "the publisher is not a signer this node trusts now: {error}"
         ))
     })?;
     check_manifest_standing(authority.node_trust_store, &verified.manifest)
-        .map_err(|error| evidence_invalid(format!("the publisher has no standing now: {error}")))?;
+        .map_err(|error| standing_refused(format!("the publisher has no standing now: {error}")))?;
 
     // The policy as it is now, through the loader that verifies it. A missing
     // or unreadable section turns the lane off for this apply.
@@ -384,13 +388,14 @@ mod tests {
         for code in [
             ApplyRefusalCode::LaneRefused,
             ApplyRefusalCode::LaneEvidenceInvalid,
+            ApplyRefusalCode::PublisherStandingRefused,
             ApplyRefusalCode::LanePolicyUnavailable,
             ApplyRefusalCode::LaneNameRefused,
             ApplyRefusalCode::PublicationOfferExpired,
         ] {
             assert_eq!(ApplyRefusalCode::parse(code.as_str()), Some(code));
         }
-        assert_eq!(ApplyRefusalCode::ALL.len(), 26);
+        assert_eq!(ApplyRefusalCode::ALL.len(), 27);
     }
 
     #[test]

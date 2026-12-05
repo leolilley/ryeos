@@ -525,12 +525,43 @@ fn staged_manifest_signer(b: &DaemonHarness, digest: &str) -> String {
 /// Retire `fingerprint` on the stopped node `b`, through the registry's own
 /// change path, which writes the retired signer's holdings record.
 fn retire_on_stopped_node(b: &DaemonHarness, fixture: &FastFixture, fingerprint: &str) {
-    use ryeos_node::trust_registry::{Actor, Change, apply_change};
+    use ryeos_node::trust_registry::Change;
+    change_on_stopped_node(
+        b,
+        fixture,
+        "retire",
+        Change::Retire {
+            fingerprint: fingerprint.to_owned(),
+        },
+    );
+}
+
+/// Revoke `fingerprint` on the stopped node `b`, through the registry's own
+/// change path.
+fn revoke_on_stopped_node(b: &DaemonHarness, fixture: &FastFixture, fingerprint: &str) {
+    use ryeos_node::trust_registry::Change;
+    change_on_stopped_node(
+        b,
+        fixture,
+        "revoke",
+        Change::Revoke {
+            fingerprint: fingerprint.to_owned(),
+        },
+    );
+}
+
+fn change_on_stopped_node(
+    b: &DaemonHarness,
+    fixture: &FastFixture,
+    label: &str,
+    change: ryeos_node::trust_registry::Change,
+) {
+    use ryeos_node::trust_registry::{Actor, apply_change};
     use ryeos_node_runtime::state_lock::{StateLock, default_lock_path};
     let lock = StateLock::acquire(&default_lock_path(app_root(b)))
         .expect("take the stopped node's state lock");
     let operator = fixture.user_fp();
-    let request_digest = lillux::sha256_hex(b"bundle-staging-apply-e2e/retire");
+    let request_digest = lillux::sha256_hex(format!("bundle-staging-apply-e2e/{label}").as_bytes());
     apply_change(
         app_root(b),
         &lock,
@@ -539,11 +570,9 @@ fn retire_on_stopped_node(b: &DaemonHarness, fixture: &FastFixture, fingerprint:
             operator: &operator,
             request_digest: &request_digest,
         },
-        &Change::Retire {
-            fingerprint: fingerprint.to_owned(),
-        },
+        &change,
     )
-    .expect("retire the stage's signer");
+    .expect("change the stage's signer's standing");
 }
 
 /// A stage is not content the node holds: a key retired after the stage and
@@ -563,9 +592,40 @@ async fn apply_staged_refuses_a_stage_whose_signer_was_retired_after_staging() {
 
     let result = receipt_result(&b, &request_digest);
     assert_eq!(result["outcome"], "refused", "{result:#}");
-    assert_eq!(result["code"], "lane_evidence_invalid", "{result:#}");
+    assert_eq!(result["code"], "publisher_standing_refused", "{result:#}");
     let detail = result["detail"].as_str().unwrap_or_default();
     assert!(detail.contains("trust_signer_retired"), "{result:#}");
+    assert!(detail.contains(&signer), "{result:#}");
+    nothing_was_installed(&b);
+    assert_eq!(registrations(&b), registrations_before);
+    assert!(
+        !is_installed(&listing(&b).await, BUNDLE),
+        "the refused bundle is not listed"
+    );
+}
+
+/// The same for revocation: a key revoked after the stage and before its
+/// apply is refused under the publisher-standing code, not the generic
+/// evidence code, and its detail names the revocation.
+#[tokio::test(flavor = "multi_thread")]
+async fn apply_staged_refuses_a_stage_whose_signer_was_revoked_after_staging() {
+    let (_a, mut b, fixture, _publication, digest) = puller_with_a_stage().await;
+    let signer = staged_manifest_signer(&b, &digest);
+    let registrations_before = registrations(&b);
+    let request_digest = queue_apply(&b, &arguments(&b, BUNDLE, &digest)).await;
+
+    b.stop_gracefully().await.expect("stop the node");
+    revoke_on_stopped_node(&b, &fixture, &signer);
+    b.respawn_with(|_| {}).await.expect("the node boots");
+
+    let result = receipt_result(&b, &request_digest);
+    assert_eq!(result["outcome"], "refused", "{result:#}");
+    assert_eq!(result["code"], "publisher_standing_refused", "{result:#}");
+    let detail = result["detail"].as_str().unwrap_or_default();
+    assert!(
+        detail.contains("publication_publisher_revoked"),
+        "{result:#}"
+    );
     assert!(detail.contains(&signer), "{result:#}");
     nothing_was_installed(&b);
     assert_eq!(registrations(&b), registrations_before);
