@@ -243,6 +243,10 @@ covers = ["ryeos-accounting", "ryeos-chat-stub", "ryeos-directive-definition", "
 covers = ["ryeos-accounting", "ryeos-chat-stub", "ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-http-egress", "ryeos-provider-contract", "ryeos-runtime", "ryeos-vault"]
 paths = ["crates/daemon/ryeos-app/src/runtime_vault_service.rs", "crates/daemon/ryeos-app/src/vault/**", "crates/kernel/lillux/src/vault.rs"]
 
+[tests.directive_pushed_head_e2e]
+covers = ["ryeos-chat-stub", "ryeos-directive-runtime", "ryeos-graph-runtime", "ryeos-state"]
+paths = ["crates/engine/ryeos-executor/src/dispatch.rs", "crates/daemon/ryeos-app/src/execution_policy.rs"]
+
 [tests.directive_reads_e2e]
 covers = ["ryeos-accounting", "ryeos-chat-stub", "ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-graph-definition", "ryeos-graph-runtime", "ryeos-http-egress", "ryeos-knowledge-runtime", "ryeos-provider-contract", "ryeos-runtime", "ryeos-vault"]
 paths = ["crates/daemon/ryeos-app/src/reads_projection.rs", "crates/daemon/ryeos-app/src/state_store/terminal_envelope.rs"]
@@ -779,3 +783,10 @@ paths = [
     "crates/kernel/lillux/tests/root_overlay_native.rs",
     "crates/tools/lillux-isolation-adapter/**",
 ]
+
+# A merge gate runs the changed crates' tests in one job (120-minute limit). When
+# the selected packages' measured test seconds (workspace-test-binary-seconds.yaml)
+# exceed this budget, it runs the workspace test archive and its shards instead.
+# Half the job's limit, by Review-B's ruling.
+[merge_gate]
+sharded_budget_seconds = 3600
