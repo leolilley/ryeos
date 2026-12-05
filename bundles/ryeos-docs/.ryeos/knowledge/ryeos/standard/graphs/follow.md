@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T18:30:52Z:f1e407d672350ccefab566487a60ec30419b1934b7a5199e88a46879f250b7f3:/HyJD78SvpYm5ISRsEaVaiPNVMuKsQUn9Ou26glczwHR6tLx/LafhX2bv05XunzGPlxcNbBV2rQyvjF5ZeoMDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T18:34:08Z:414fdfef124c36904729895fe364b02e27c4f087ca4cb8e13dc6ba541790936d:nOTlhmZfxJWVBnWtsE9O8LWoHPo04aRENJ2Wk48ZF2JMWyJwx94GuHROXDv/fil5yeaFx7ItYcdM+rf7j9bNBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/standard/graphs
 tags: [graph, follow, authoring, lineage, budget]
@@ -318,7 +318,8 @@ two edge kinds).
   per-request rate: $0.36384 for Claude Haiku 4.5 at the default ceiling. A
   limit below one reservation refuses the first attempt. A cohort that runs N
   members at once needs room for N reservations; with less, the extra members
-  are refused and the cohort stops launching, as below. See
+  are refused and the cohort stops launching, as below (the daemon test
+  `a_fan_out_at_its_limit_stops_launching` shows it). See
   [directives](../directives/directives.md#what-one-attempt-reserves) for the
   figure and how a project lowers its output ceiling.
 - **At exhaustion a cohort stops launching.** When the shared budget refuses a
