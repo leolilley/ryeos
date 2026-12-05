@@ -1746,13 +1746,23 @@ mod tests {
         }
     }
 
+    /// The owner key `fixture` signs with, rebuilt from its seed.
+    fn fixture_owner_key() -> lillux::crypto::Ed25519SigningKey {
+        lillux::crypto::Ed25519SigningKey::from_seed(&[11; 32])
+    }
+
+    /// The supervisor key `fixture` signs with, rebuilt from its seed.
+    fn fixture_supervisor_key() -> lillux::crypto::Ed25519SigningKey {
+        lillux::crypto::Ed25519SigningKey::from_seed(&[12; 32])
+    }
+
     fn fixture() -> (
         ExecutionChannelBinding,
         lillux::crypto::Ed25519SigningKey,
         lillux::crypto::Ed25519SigningKey,
     ) {
-        let owner = lillux::crypto::Ed25519SigningKey::from_seed(&[11; 32]);
-        let supervisor = lillux::crypto::Ed25519SigningKey::from_seed(&[12; 32]);
+        let owner = fixture_owner_key();
+        let supervisor = fixture_supervisor_key();
         let now = lillux::time::timestamp_millis();
         let binding = ExecutionChannelBinding {
             schema: ryeos_state::external_execution::EXECUTION_CHANNEL_BINDING_SCHEMA,
@@ -1838,7 +1848,7 @@ mod tests {
     #[test]
     fn direct_terminal_requires_exact_applied_ack_and_is_not_an_export() {
         let (binding, owner, supervisor) = direct_fixture();
-        let runtime = FixtureRuntime::new(binding.clone(), supervisor.clone());
+        let runtime = FixtureRuntime::new(binding.clone(), fixture_supervisor_key());
         let mut driver =
             ExternalCandidateTransportDriver::new(runtime, FixtureTransport::new(vec![])).unwrap();
         let ready = SignedExecutionFrame::decode_and_verify(
@@ -2038,7 +2048,7 @@ mod tests {
         );
         let mut transport = AppliedAckTransport::new(
             binding.clone(),
-            owner.clone(),
+            fixture_owner_key(),
             2,
             Some(cancel.digest().into()),
             0,
@@ -2074,7 +2084,7 @@ mod tests {
     #[test]
     fn direct_mode_does_not_accept_session_output_or_export_frames() {
         let (binding, _, supervisor) = direct_fixture();
-        let runtime = FixtureRuntime::new(binding.clone(), supervisor.clone());
+        let runtime = FixtureRuntime::new(binding.clone(), fixture_supervisor_key());
         let mut driver =
             ExternalCandidateTransportDriver::new(runtime, FixtureTransport::new(vec![])).unwrap();
         // A correctly signed frame from a different execution contract cannot
@@ -2400,7 +2410,7 @@ mod tests {
     #[test]
     fn only_applied_acknowledgement_of_exact_sealed_export_is_success_terminal() {
         let (binding, owner, supervisor) = fixture();
-        let runtime = FixtureRuntime::new(binding.clone(), supervisor.clone());
+        let runtime = FixtureRuntime::new(binding.clone(), fixture_supervisor_key());
         let ready = SignedExecutionFrame::decode_and_verify(
             runtime.ready.as_bytes(),
             &binding,
@@ -2511,7 +2521,7 @@ mod tests {
     #[test]
     fn journal_recovered_sealed_export_retains_exact_terminal_identity() {
         let (binding, owner, supervisor) = fixture();
-        let runtime = FixtureRuntime::new(binding.clone(), supervisor.clone());
+        let runtime = FixtureRuntime::new(binding.clone(), fixture_supervisor_key());
         let ready = SignedExecutionFrame::decode_and_verify(
             runtime.ready.as_bytes(),
             &binding,
@@ -2730,7 +2740,7 @@ mod tests {
             let release_digest = runtime.owner_predecessor_digest.clone();
             let transport = AppliedAckTransport::new(
                 binding.clone(),
-                owner.clone(),
+                fixture_owner_key(),
                 2,
                 Some(release_digest.clone()),
                 0,
@@ -2855,7 +2865,7 @@ mod tests {
             );
             let transport = AppliedAckTransport::new(
                 binding.clone(),
-                owner.clone(),
+                fixture_owner_key(),
                 2,
                 Some(release_digest),
                 0,
@@ -2916,7 +2926,7 @@ mod tests {
     #[test]
     fn sealed_export_wait_does_not_poll_a_reaped_candidate() {
         let (binding, owner, supervisor) = fixture();
-        let runtime = FixtureRuntime::new(binding.clone(), supervisor.clone());
+        let runtime = FixtureRuntime::new(binding.clone(), fixture_supervisor_key());
         let ready = SignedExecutionFrame::decode_and_verify(
             runtime.ready.as_bytes(),
             &binding,

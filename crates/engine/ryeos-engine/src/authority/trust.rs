@@ -634,7 +634,7 @@ impl TrustStore {
                 reason: error.to_string(),
             }
         })?;
-        let mut store = Self::from_registry(node_key, records)?
+        let mut store = Self::from_registry(node_key.clone(), records)?
             .with_succession_chain(&chain)
             .with_key_links(links)
             .with_principal_records(pins);
@@ -3201,7 +3201,7 @@ mod tests {
             parsed
                 .new_verifying_key(old_record.role)
                 .unwrap()
-                .as_bytes(),
+                .raw_bytes(),
             new_vk.raw_bytes()
         );
 

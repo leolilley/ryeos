@@ -634,9 +634,9 @@ mod tests {
     use crate::kind_registry::KindRegistry;
     use crate::resolution::{ResolutionStepName, ResolvedAncestor, TrustClass};
     use crate::test_support::load_live_handler_registry;
+    use crate::trust::compute_fingerprint;
     use crate::trust::{TrustStore, TrustedSigner};
     use lillux::crypto::Ed25519SigningKey;
-    use lillux::signature::compute_fingerprint;
     use serde_json::json;
     use std::fs;
     use std::path::PathBuf;

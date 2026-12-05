@@ -555,7 +555,7 @@ mod strict_project_bundle_tests {
         Ed25519SigningKey::from_seed(&[seed; 32])
     }
 
-    fn trust(keys: &[Ed25519SigningKey]) -> TrustStore {
+    fn trust(keys: &[&Ed25519SigningKey]) -> TrustStore {
         TrustStore::from_signers(
             keys.iter()
                 .map(|key| TrustedSigner {
@@ -585,7 +585,7 @@ mod strict_project_bundle_tests {
         fs::create_dir_all(&project).unwrap();
         let publisher = key(42);
         let other_trusted = key(43);
-        let node_trust = trust(&[publisher.clone(), other_trusted.clone()]);
+        let node_trust = trust(&[&publisher, &other_trusted]);
         write(
             &installed,
             ".ryeos/manifest.yaml",

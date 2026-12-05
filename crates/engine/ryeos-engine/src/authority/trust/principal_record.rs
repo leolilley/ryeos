@@ -953,7 +953,7 @@ mod tests {
 
     /// A record being built by hand: the root is key(1).
     struct Fx {
-        root: Ed25519SigningKey,
+        root: std::sync::Arc<Ed25519SigningKey>,
         principal: String,
         inception: String,
         events: Vec<SignedPrincipalEvent>,
@@ -968,7 +968,7 @@ mod tests {
             let principal = PrincipalId::solo(&fp(&root)).unwrap().as_text();
             let inception = format!("sha256:{}", principal.strip_prefix("pid:v1:").unwrap());
             Self {
-                root,
+                root: std::sync::Arc::new(root),
                 principal,
                 inception,
                 events: Vec::new(),
