@@ -171,6 +171,25 @@ pub fn signed_payload_v2(
     .into_bytes()
 }
 
+/// The digest a signing prompt shows for a v2 signature: the SHA-256 (lowercase
+/// hex) of exactly the bytes [`signed_payload_v2`] returns, so what a person
+/// confirms is the framed message, domain included, not a bare content hash.
+pub fn signed_payload_v2_digest(
+    domain: Domain,
+    signed_at: &str,
+    content_hash: &str,
+    signer_fingerprint: &Fingerprint,
+    algorithm: KeyAlgorithm,
+) -> String {
+    crate::cas::sha256_hex(&signed_payload_v2(
+        domain,
+        signed_at,
+        content_hash,
+        signer_fingerprint,
+        algorithm,
+    ))
+}
+
 /// Like [`sign_content_v2`] but takes the signed-at claim explicitly, for
 /// byte-deterministic fixtures and golden vectors.
 pub fn sign_content_v2_at(

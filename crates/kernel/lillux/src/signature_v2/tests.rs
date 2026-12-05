@@ -42,6 +42,21 @@ fn golden_vector_matches_independent_ed25519() {
         format!("ryeos-signed-v2\nitem\n{AT}\n{HASH}\n{FP}\ned25519").into_bytes()
     );
     assert_eq!(crate::cas::sha256_hex(&payload), PAYLOAD_DIGEST);
+    assert_eq!(
+        signed_payload_v2_digest(Domain::Item, AT, HASH, &fingerprint, KeyAlgorithm::Ed25519),
+        PAYLOAD_DIGEST
+    );
+    // The digest names the domain: the same content under another domain differs.
+    assert_ne!(
+        signed_payload_v2_digest(
+            Domain::Evidence,
+            AT,
+            HASH,
+            &fingerprint,
+            KeyAlgorithm::Ed25519
+        ),
+        PAYLOAD_DIGEST
+    );
     assert_eq!(public().fingerprint(), fingerprint);
     assert_eq!(content_hash(BODY), HASH);
     let line = sign_content_v2_at(BODY, Domain::Item, &key(), "#", None, AT);

@@ -5,15 +5,6 @@ use clap::Subcommand;
 
 #[derive(Subcommand)]
 pub enum IdentityAction {
-    /// Sign a hash with Ed25519
-    Sign {
-        /// Directory containing private_key.pem
-        #[arg(long)]
-        key_dir: String,
-        /// SHA256 hex digest to sign
-        #[arg(long)]
-        hash: String,
-    },
     /// Verify an Ed25519 signature
     Verify {
         /// SHA256 hex digest that was signed
@@ -35,7 +26,6 @@ pub enum IdentityAction {
 
 pub fn run(action: IdentityAction) -> serde_json::Value {
     match action {
-        IdentityAction::Sign { key_dir, hash } => signing::sign(&key_dir, &hash),
         IdentityAction::Verify {
             hash,
             signature,
