@@ -5,6 +5,21 @@ use rand::RngCore as _;
 pub mod agreement;
 pub mod key;
 pub mod key_file;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_unlock;
+
+/// Adopt an unlock a test harness handed this process through an inherited
+/// descriptor. Call first thing in `main`, before any thread starts. It does
+/// nothing unless Lillux is built with `test-support`; a production build
+/// carries no adoption code.
+#[cfg(feature = "test-support")]
+pub fn adopt_test_unlock_at_start() {
+    test_unlock::adopt_at_start();
+}
+
+/// See the `test-support` build of this function.
+#[cfg(not(feature = "test-support"))]
+pub fn adopt_test_unlock_at_start() {}
 
 pub use key::{Fingerprint, KeyAlgorithm, KeySignature, PublicKey, TaggedSignature};
 

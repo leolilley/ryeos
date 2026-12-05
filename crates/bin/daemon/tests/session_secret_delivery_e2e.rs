@@ -511,7 +511,6 @@ fn plant_sealed_vault_secrets(state_path: &Path, secrets: &HashMap<String, Strin
         .join("node")
         .join("vault");
     let sk = lillux::vault::VaultSecretKey::generate();
-    lillux::crypto::key_file::ensure_process_random_supplied_secret();
     lillux::vault::write_secret_key(&vault_dir.join("private_key.pem"), &sk)?;
     let pk = sk.public_key();
     lillux::vault::write_public_key(&vault_dir.join("public_key.pem"), &pk)?;

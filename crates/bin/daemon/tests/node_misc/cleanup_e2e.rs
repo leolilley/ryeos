@@ -365,7 +365,7 @@ async fn daemon_init_only_is_rejected_and_does_not_mutate_app_root() {
     let user_space = tempfile::tempdir().expect("user tempdir");
 
     // Try the removed daemon init surface against the COPIED system bundle.
-    let init = std::process::Command::new(ryeosd_binary())
+    let init = ryeosd::test_support::unlocked_std_command(ryeosd_binary())
         .arg("--init-only")
         .arg("--app-root")
         .arg(&state_path)
@@ -395,7 +395,7 @@ async fn direct_daemon_start_on_fresh_state_creates_no_runtime_state() {
     let state_path = outer.path().join("state");
     let runtime_path = outer.path().join("runtime");
 
-    let out = std::process::Command::new(ryeosd_binary())
+    let out = ryeosd::test_support::unlocked_std_command(ryeosd_binary())
         .arg("--app-root")
         .arg(&state_path)
         .arg("--uds-path")
@@ -516,7 +516,7 @@ async fn state_lock_prevents_concurrent_daemons() {
     // Point the second daemon at the SAME state dir and UDS socket as the
     // first. It must fail on the state lock before touching the live daemon's
     // socket path.
-    let mut cmd = tokio::process::Command::new(common::ryeosd_binary());
+    let mut cmd = ryeosd::test_support::unlocked_tokio_command(common::ryeosd_binary());
     cmd.arg("--app-root")
         .arg(&state_path)
         .arg("--bind")

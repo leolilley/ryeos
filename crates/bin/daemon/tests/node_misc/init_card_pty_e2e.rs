@@ -121,7 +121,7 @@ async fn the_completion_card_waits_for_a_key_on_a_first_pass_and_on_a_re_run() {
         assert_card_holds_then_ends(&mut child, attempt);
     }
     // A build with provider setup leaves the node init started running.
-    let stop = tokio::process::Command::new(common::ryeos_binary())
+    let stop = ryeosd::test_support::unlocked_tokio_command(common::ryeos_binary())
         .args(["stop", "--app-root"])
         .arg(&harness.state_path)
         .env("RYEOS_APP_ROOT", &harness.state_path)

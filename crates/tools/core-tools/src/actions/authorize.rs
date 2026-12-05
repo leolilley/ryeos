@@ -762,7 +762,6 @@ admission_enabled: {admission_enabled}
         let node_identity = if identity_path.exists() {
             ryeos_node_runtime::identity::NodeIdentity::load(&identity_path).unwrap()
         } else {
-            lillux::crypto::key_file::ensure_process_random_supplied_secret();
             lillux::crypto::create_signing_key_file_from(&identity_path, "node", &fallback_key)
                 .unwrap();
             ryeos_node_runtime::identity::NodeIdentity::load(&identity_path).unwrap()

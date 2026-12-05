@@ -111,7 +111,7 @@ impl Launch {
         let uds_path = socket_dir.path().join("ryeosd.sock");
         write_harness_bootstrap_config(&app_root, "127.0.0.1:0".parse()?, &uds_path)?;
         let stderr_path = socket_dir.path().join("ryeosd.stderr.log");
-        let child = Command::new(common::ryeosd_binary())
+        let child = common::unlocked_std_command(common::ryeosd_binary())
             .arg("--app-root")
             .arg(&app_root)
             .arg("--bind")
@@ -189,7 +189,7 @@ impl Launch {
     }
 
     fn doctor(&self, json: bool) -> Result<String> {
-        let mut command = Command::new(common::ryeos_binary());
+        let mut command = common::unlocked_std_command(common::ryeos_binary());
         command
             .args(["node", "doctor", "--no-bundles", "--app-root"])
             .arg(&self.app_root);

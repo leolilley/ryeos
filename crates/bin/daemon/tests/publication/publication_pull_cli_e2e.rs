@@ -33,7 +33,7 @@ const BUNDLE: &str = "ryeos-docs";
 fn ryeos(h: &DaemonHarness, args: &[&str]) -> Output {
     // The node is named by RYEOS_APP_ROOT alone: a flag after the verb of a
     // command that binds its flags as parameters is sent as a parameter.
-    std::process::Command::new(common::ryeos_binary())
+    ryeosd::test_support::unlocked_std_command(common::ryeos_binary())
         .args(args)
         .arg("--json")
         .env("RYEOS_APP_ROOT", &h.state_path)

@@ -549,7 +549,7 @@ mod crash {
 
     /// `ryeos node doctor --json` check named `name`.
     fn doctor_check(h: &DaemonHarness, name: &str) -> Result<Value> {
-        let output = std::process::Command::new(common::ryeos_binary())
+        let output = ryeosd::test_support::unlocked_std_command(common::ryeos_binary())
             .args(["node", "doctor", "--no-bundles", "--json", "--app-root"])
             .arg(&h.state_path)
             .env("RYEOS_APP_ROOT", &h.state_path)

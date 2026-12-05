@@ -1992,7 +1992,6 @@ pub(crate) mod tests {
         let root = tempfile::tempdir().unwrap();
         let _identity = identity_in(root.path());
         let key = lillux::vault::VaultSecretKey::generate();
-        lillux::crypto::key_file::ensure_process_random_supplied_secret();
         lillux::vault::write_secret_key(
             &ryeos_vault::paths::default_vault_secret_key_path(root.path()),
             &key,

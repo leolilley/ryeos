@@ -152,7 +152,7 @@ async fn run_service(
     service_ref: &str,
     params: Value,
 ) -> Result<std::process::Output> {
-    tokio::process::Command::new(common::ryeosd_binary())
+    ryeosd::test_support::unlocked_tokio_command(common::ryeosd_binary())
         .arg("--app-root")
         .arg(&h.state_path)
         .arg("--uds-path")

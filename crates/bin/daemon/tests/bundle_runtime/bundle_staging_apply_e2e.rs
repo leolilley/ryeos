@@ -463,7 +463,7 @@ async fn ryeos_start_leaves_an_apply_queued_and_uncounted_for_the_daemons_start(
     ryeos_node::lifecycle_marker::inhibit_restart(&state_dir, "test_inhibition", None)
         .expect("inhibit the node");
 
-    let out = std::process::Command::new(common::ryeos_binary())
+    let out = ryeosd::test_support::unlocked_std_command(common::ryeos_binary())
         .arg("start")
         .env("RYEOS_APP_ROOT", &b.state_path)
         .env("RYEOSD_BIN", common::ryeosd_binary())
@@ -700,7 +700,7 @@ async fn install_native_requiring_the_bundle(b: &mut DaemonHarness, fixture: &Fa
     )
     .expect("write the signed manifest");
     let params = json!({ "name": NATIVE, "source_path": source.path() }).to_string();
-    let out = std::process::Command::new(common::ryeosd_binary())
+    let out = ryeosd::test_support::unlocked_std_command(common::ryeosd_binary())
         .arg("--app-root")
         .arg(&b.state_path)
         .arg("--uds-path")

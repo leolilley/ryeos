@@ -391,7 +391,6 @@ fn plant_sealed_vault_secrets(
         .join("vault")
         .join("private_key.pem");
     let sk = lillux::vault::VaultSecretKey::generate();
-    lillux::crypto::key_file::ensure_process_random_supplied_secret();
     lillux::vault::write_secret_key(&secret_key_path, &sk)?;
     let pk = sk.public_key();
     // Mirror bootstrap.rs which also writes the public_key.pem alongside.
@@ -628,7 +627,6 @@ fn plant_poisoned_sealed_store(state_path: &Path, plaintext_toml: &str) -> anyho
         .join("vault")
         .join("private_key.pem");
     let sk = lillux::vault::VaultSecretKey::generate();
-    lillux::crypto::key_file::ensure_process_random_supplied_secret();
     lillux::vault::write_secret_key(&secret_key_path, &sk)?;
     let pub_path = state_path
         .join(ryeos_engine::AI_DIR)

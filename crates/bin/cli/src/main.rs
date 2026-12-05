@@ -10,8 +10,13 @@ fn init_tracing(debug: bool) {
     }
 }
 
+fn main() {
+    lillux::crypto::adopt_test_unlock_at_start();
+    run_main();
+}
+
 #[tokio::main]
-async fn main() {
+async fn run_main() {
     let cli = dispatcher::Cli::parse();
     init_tracing(cli.debug);
     let console = tty::Console::detect(dispatcher::forces_plain_output(&cli.rest));

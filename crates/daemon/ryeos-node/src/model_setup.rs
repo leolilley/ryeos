@@ -211,7 +211,6 @@ mod tests {
         let key_path = root.join(".ryeos/node/operator/signing/private_key.pem");
         fs::create_dir_all(key_path.parent().expect("key parent")).expect("key directory");
         let key = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
-        lillux::crypto::key_file::ensure_process_random_supplied_secret();
         lillux::crypto::create_signing_key_file_from(&key_path, "operator", &key)
             .expect("write key");
         (temp, root)

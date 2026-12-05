@@ -124,7 +124,7 @@ async fn boot(responses: Vec<MockResponse>) -> (Box<dyn std::any::Any>, DaemonHa
 }
 
 fn run_cli(h: &DaemonHarness, args: &[&str]) -> std::process::Output {
-    std::process::Command::new(ryeos_binary())
+    ryeosd::test_support::unlocked_std_command(ryeos_binary())
         .args(args)
         .env("RYEOS_APP_ROOT", &h.state_path)
         .env("RYEOSD_BIN", ryeosd_binary())

@@ -594,7 +594,6 @@ pub fn populate_initialized_state_with_profile_and_identities(
 
     // ── Vault X25519 keypair ──
     let vault_dir = state_path.join(AI_DIR).join("node").join("vault");
-    lillux::crypto::key_file::ensure_process_random_supplied_secret();
     lillux::vault::write_secret_key(&vault_dir.join("private_key.pem"), &vault)
         .context("write vault secret key")?;
     lillux::vault::write_public_key(&vault_dir.join("public_key.pem"), &vault.public_key())
@@ -1110,7 +1109,6 @@ fn write_key_file_signing_key(path: &Path, sk: &SigningKey) -> Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    lillux::crypto::key_file::ensure_process_random_supplied_secret();
     lillux::crypto::create_signing_key_file_from(path, "fixture", sk)
         .with_context(|| format!("write {}", path.display()))
 }

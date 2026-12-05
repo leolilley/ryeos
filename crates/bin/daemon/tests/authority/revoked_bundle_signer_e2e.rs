@@ -226,7 +226,7 @@ async fn route_status(h: &DaemonHarness) -> u16 {
 }
 
 fn doctor_rows(h: &DaemonHarness) -> Vec<Value> {
-    let output = std::process::Command::new(common::ryeos_binary())
+    let output = ryeosd::test_support::unlocked_std_command(common::ryeos_binary())
         .args([
             "node",
             "doctor",

@@ -3731,6 +3731,7 @@ const INSTALL_TRANSACTION_FD_ENV: &str = "RYEOS_INSTALL_TRANSACTION_FD";
 const INSTALL_PREPARED_ENV: &str = "RYEOS_INSTALL_PREPARED";
 
 fn main() -> Result<()> {
+    lillux::crypto::adopt_test_unlock_at_start();
     let cli = Cli::parse();
     if let Some(config::DaemonCommand::InitPolicyPreflight {
         app_root,

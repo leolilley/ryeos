@@ -477,7 +477,6 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let key_path = tmp.path().join("identity/private_key.pem");
         std::fs::create_dir_all(key_path.parent().unwrap()).unwrap();
-        lillux::crypto::key_file::ensure_process_random_supplied_secret();
         let key = lillux::crypto::SigningKey::generate(&mut OsRng);
         lillux::crypto::create_signing_key_file_from(&key_path, "node", &key).unwrap();
         NodeIdentity::load(&key_path).unwrap()

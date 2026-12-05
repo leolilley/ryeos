@@ -1382,7 +1382,6 @@ mod tests {
                  limits:\n  open_files: 128\n  stdout_bytes: 8388608\n  stderr_bytes: 8388608\n  verified_artifact_file_bytes: 67108864\n  verified_artifact_total_bytes: 268435456\n  verified_artifact_files: 4096\n",
             )
             .unwrap();
-            lillux::crypto::key_file::ensure_process_random_supplied_secret();
             lillux::crypto::create_signing_key_file_from(
                 &node_identity_dir.join("private_key.pem"),
                 "node",

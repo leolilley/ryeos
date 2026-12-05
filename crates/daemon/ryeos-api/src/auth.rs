@@ -898,7 +898,6 @@ mod tests {
     use ryeos_node_runtime::identity::NodeIdentity;
 
     fn make_node_identity(sk: &SigningKey, dir: &std::path::Path) -> NodeIdentity {
-        lillux::crypto::key_file::ensure_process_random_supplied_secret();
         let key_path = dir.join("node_key.pem");
         lillux::crypto::create_signing_key_file_from(&key_path, "node", sk).unwrap();
         NodeIdentity::load(&key_path).unwrap()
@@ -1966,7 +1965,6 @@ mod tests {
     fn configured_operator_key_is_never_accepted_as_remote_node() {
         let (_tmp, _store_owner, state) = build_test_state();
         let operator_key = SigningKey::from_bytes(&[27u8; 32]);
-        lillux::crypto::key_file::ensure_process_random_supplied_secret();
         let operator_pem = _tmp.path().join("operator-27.pem");
         lillux::crypto::create_signing_key_file_from(&operator_pem, "operator", &operator_key)
             .unwrap();

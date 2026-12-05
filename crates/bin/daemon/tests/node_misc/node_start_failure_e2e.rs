@@ -31,7 +31,7 @@ struct StartOutcome {
 /// the node's state lock; `None` starts the node as configured.
 async fn ryeos_start(harness: &DaemonHarness, bind: Option<SocketAddr>) -> StartOutcome {
     let started = Instant::now();
-    let mut command = tokio::process::Command::new(common::ryeos_binary());
+    let mut command = ryeosd::test_support::unlocked_tokio_command(common::ryeos_binary());
     command
         .args(["start", "--app-root"])
         .arg(&harness.state_path);

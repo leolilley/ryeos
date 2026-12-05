@@ -197,7 +197,12 @@ impl Unlock {
 static PROCESS_UNLOCK: OnceLock<Unlock> = OnceLock::new();
 
 /// Install the unlock material every in-process key load and key creation
-/// uses. It can be installed once per process.
+/// uses. It can be installed once per process; a second install is refused
+/// `key_file_unlock_already_installed`. The material is held in `Zeroizing`
+/// buffers, no accessor returns its bytes, and it never crosses exec in a
+/// production build. Only the unlock sources (the node unlock holder, the
+/// platform-held source, the agent and the prompt) may call this; a guard test
+/// pins every caller.
 pub fn install_process_unlock(unlock: Unlock) -> Result<(), KeyFileError> {
     PROCESS_UNLOCK.set(unlock).map_err(|_| {
         KeyFileError::new(
@@ -207,9 +212,16 @@ pub fn install_process_unlock(unlock: Unlock) -> Result<(), KeyFileError> {
     })
 }
 
+/// The installed supplied secret, for the test-only hand-off to a child.
+#[cfg(any(test, feature = "test-support"))]
+pub(super) fn installed_supplied_secret() -> Option<Zeroizing<[u8; 32]>> {
+    PROCESS_UNLOCK.get()?.supplied_secret.clone()
+}
+
 /// Install a fresh random supplied secret as the process's unlock material
 /// unless material is already installed. A process that does this can open
 /// only key files it wrote itself; fixtures use it.
+#[cfg(any(test, feature = "test-support"))]
 pub fn ensure_process_random_supplied_secret() {
     let _ = PROCESS_UNLOCK.set(Unlock::random_supplied_secret());
 }

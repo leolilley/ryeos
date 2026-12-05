@@ -158,7 +158,6 @@ allow_loopback_http: true
         let identity_dir = app_root.join(".ryeos/node/identity");
         std::fs::create_dir_all(&identity_dir).unwrap();
         let identity_path = identity_dir.join("private_key.pem");
-        lillux::crypto::key_file::ensure_process_random_supplied_secret();
         lillux::crypto::create_signing_key_file_from(&identity_path, "node", key).unwrap();
         ryeos_node_runtime::identity::NodeIdentity::load(&identity_path)
             .unwrap()

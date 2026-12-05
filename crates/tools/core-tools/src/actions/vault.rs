@@ -437,7 +437,6 @@ mod tests {
         let sk = lillux::vault::VaultSecretKey::generate();
         let key_path = default_vault_secret_key_path(tmp.path());
         let pub_path = default_vault_public_key_path(tmp.path());
-        lillux::crypto::key_file::ensure_process_random_supplied_secret();
         lillux::vault::write_secret_key(&key_path, &sk).unwrap();
         lillux::vault::write_public_key(&pub_path, &sk.public_key()).unwrap();
         (tmp, sk)

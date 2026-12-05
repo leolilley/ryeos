@@ -113,8 +113,26 @@ pub fn ryeosd_binary() -> PathBuf {
     profile_directory.join(format!("ryeosd{}", std::env::consts::EXE_SUFFIX))
 }
 
+/// A `std` command for a daemon or CLI binary that opens this process's
+/// fixture key files: it inherits the test unlock through a sealed descriptor.
+pub fn unlocked_std_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+    let mut command = std::process::Command::new(program);
+    lillux::crypto::test_unlock::attach_to_command(&mut command)
+        .expect("hand the test unlock to the spawned process");
+    command
+}
+
+/// The tokio form of [`unlocked_std_command`].
+pub fn unlocked_tokio_command(program: impl AsRef<std::ffi::OsStr>) -> tokio::process::Command {
+    tokio::process::Command::from(unlocked_std_command(program))
+}
+
 fn ryeosd_command() -> Command {
     let mut command = Command::new(ryeosd_binary());
+    // The daemon opens the fixtures' key files under this process's unlock,
+    // handed over through an inherited sealed descriptor.
+    lillux::crypto::test_unlock::attach_to_command(&mut command)
+        .expect("hand the test unlock to the daemon");
     // Debug daemon builds cross the default 2 MiB Tokio worker stack while
     // constructing the fully verified inventory/launch closure used by these
     // real-process integration tests. Release installs are optimized below

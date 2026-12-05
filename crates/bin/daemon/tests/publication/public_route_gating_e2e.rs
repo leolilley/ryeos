@@ -96,7 +96,7 @@ async fn fetch(h: &DaemonHarness, path: &str) -> Answer {
 }
 
 fn doctor_row(h: &DaemonHarness) -> Value {
-    let output = std::process::Command::new(common::ryeos_binary())
+    let output = ryeosd::test_support::unlocked_std_command(common::ryeos_binary())
         .args(["node", "doctor", "--no-bundles", "--json", "--app-root"])
         .arg(&h.state_path)
         .env("RYEOS_APP_ROOT", &h.state_path)

@@ -64,7 +64,6 @@ fn the_bundle_registration_body_is_pinned() {
     std::fs::create_dir_all(&identity_dir).expect("identity dir");
     let key_path = identity_dir.join("private_key.pem");
     let key = lillux::crypto::SigningKey::from_bytes(&[0x11; 32]);
-    lillux::crypto::key_file::ensure_process_random_supplied_secret();
     lillux::crypto::create_signing_key_file_from(&key_path, "node", &key).expect("write key");
     let trust =
         ryeos_engine::trust::TrustStore::from_signers(vec![ryeos_engine::trust::TrustedSigner {

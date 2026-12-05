@@ -333,7 +333,7 @@ fn rot_object(state_path: &Path, file_sha256: &str) -> Result<()> {
 /// Run one stopped-node `ryeos` command against the harness node and return
 /// its parsed JSON stdout, requiring success.
 async fn ryeos_offline_json(h: &DaemonHarness, args: &[&str]) -> Result<Value> {
-    let output = tokio::process::Command::new(common::ryeos_binary())
+    let output = ryeosd::test_support::unlocked_tokio_command(common::ryeos_binary())
         .args(args)
         .arg("--json")
         .arg("--app-root")

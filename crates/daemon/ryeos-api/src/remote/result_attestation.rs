@@ -169,7 +169,6 @@ mod tests {
 
     fn identity(seed: u8, dir: &std::path::Path) -> NodeIdentity {
         let key = SigningKey::from_bytes(&[seed; 32]);
-        lillux::crypto::key_file::ensure_process_random_supplied_secret();
         let path = dir.join(format!("node-{seed}.pem"));
         lillux::crypto::create_signing_key_file_from(&path, "node", &key).unwrap();
         NodeIdentity::load(&path).unwrap()

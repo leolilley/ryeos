@@ -1580,7 +1580,6 @@ fn run_init_under_lock_on_storage(
                 .with_context(|| format!("load vault key {}", vault_secret_path.display())),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 let sk = lillux::vault::VaultSecretKey::generate();
-                lillux::crypto::key_file::ensure_process_random_supplied_secret();
                 lillux::vault::write_secret_key(&vault_secret_path, &sk)
                     .with_context(|| format!("write vault key {}", vault_secret_path.display()))?;
                 Ok(sk)

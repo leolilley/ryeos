@@ -378,7 +378,7 @@ fn staging_area_entries(b: &DaemonHarness) -> Vec<String> {
 
 /// Run a stopped-node service (`ryeosd run-service`) against `b`'s state.
 fn run_stopped_service(b: &DaemonHarness, service: &str, params: &str) -> std::process::Output {
-    std::process::Command::new(common::ryeosd_binary())
+    ryeosd::test_support::unlocked_std_command(common::ryeosd_binary())
         .env("RUST_MIN_STACK", "4194304")
         .arg("--app-root")
         .arg(&b.state_path)

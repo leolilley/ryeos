@@ -18,7 +18,7 @@ use common::{DaemonHarness, ryeos_binary};
 /// Run one stopped-node `ryeos` command against the harness node, requiring
 /// success, and return its stdout.
 async fn ryeos_offline(h: &DaemonHarness, args: &[&OsStr]) -> Result<String> {
-    let output = tokio::process::Command::new(ryeos_binary())
+    let output = ryeosd::test_support::unlocked_tokio_command(ryeos_binary())
         .args(args)
         .env("RYEOS_APP_ROOT", &h.state_path)
         .env("HOME", h.user_space.path())

@@ -8340,7 +8340,6 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let lock_path = ryeos_node_runtime::state_lock::default_lock_path(root.path());
         let held = ryeos_node_runtime::state_lock::StateLock::acquire(&lock_path).unwrap();
-        lillux::crypto::key_file::ensure_process_random_supplied_secret();
         lillux::crypto::create_signing_key(
             &ryeos_engine::roots::RuntimeRoot::new(root.path().to_path_buf())
                 .operator_signing_key_path(),

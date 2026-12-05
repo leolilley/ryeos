@@ -2751,7 +2751,6 @@ mod tests {
             .join("vault")
             .join("private_key.pem");
         let sk = lillux::vault::VaultSecretKey::generate();
-        lillux::crypto::key_file::ensure_process_random_supplied_secret();
         lillux::vault::write_secret_key(&key_path, &sk).unwrap();
 
         let v = SealedEnvelopeVault::load(state).unwrap();
@@ -2768,7 +2767,6 @@ mod tests {
         let store_path = default_sealed_store_path(state);
         std::fs::create_dir_all(store_path.parent().unwrap().parent().unwrap()).unwrap();
         let old_key = lillux::vault::VaultSecretKey::generate();
-        lillux::crypto::key_file::ensure_process_random_supplied_secret();
         lillux::vault::write_secret_key(&key_path, &old_key).unwrap();
         lillux::vault::write_public_key(&public_path, &old_key.public_key()).unwrap();
         let mut initial = HashMap::new();
@@ -2784,7 +2782,6 @@ mod tests {
         with_store_lock(&store_path, || {
             write_sealed_secrets(&store_path, &new_key.public_key(), &rotated)?;
             lillux::vault::write_public_key(&public_path, &new_key.public_key())?;
-            lillux::crypto::key_file::ensure_process_random_supplied_secret();
             lillux::vault::write_secret_key(&key_path, &new_key)
         })
         .unwrap();
@@ -3054,7 +3051,6 @@ mod tests {
         let store_path = default_sealed_store_path(state);
         std::fs::create_dir_all(store_path.parent().unwrap().parent().unwrap()).unwrap();
         let key = lillux::vault::VaultSecretKey::generate();
-        lillux::crypto::key_file::ensure_process_random_supplied_secret();
         lillux::vault::write_secret_key(&key_path, &key).unwrap();
         lillux::vault::write_public_key(&public_path, &key.public_key()).unwrap();
         let mut initial = HashMap::new();

@@ -18,7 +18,7 @@ use ryeos_app::state_store::{
 use serde_json::Value;
 
 fn ryeos(h: &DaemonHarness, args: &[&str]) -> Output {
-    std::process::Command::new(common::ryeos_binary())
+    ryeosd::test_support::unlocked_std_command(common::ryeos_binary())
         .args(args)
         .env("RYEOS_APP_ROOT", &h.state_path)
         .env("RYEOSD_BIN", common::ryeosd_binary())

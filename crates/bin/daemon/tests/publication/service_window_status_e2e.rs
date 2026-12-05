@@ -40,7 +40,7 @@ fn set_service_window(state_path: &Path, node: &SigningKey) -> anyhow::Result<()
 }
 
 fn ryeos_json(harness: &DaemonHarness, args: &[&str]) -> Value {
-    let output = std::process::Command::new(common::ryeos_binary())
+    let output = ryeosd::test_support::unlocked_std_command(common::ryeos_binary())
         .args(args)
         .arg("--json")
         .arg("--app-root")

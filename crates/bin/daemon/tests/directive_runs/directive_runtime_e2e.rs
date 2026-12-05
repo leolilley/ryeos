@@ -1055,7 +1055,7 @@ async fn verify_attestation_cli(
     thread_id: &str,
     pin: Option<&str>,
 ) -> (bool, String) {
-    let mut command = tokio::process::Command::new(common::ryeos_binary());
+    let mut command = ryeosd::test_support::unlocked_tokio_command(common::ryeos_binary());
     command
         .args(["thread", "verify-attestation", thread_id])
         .env("RYEOS_APP_ROOT", &h.state_path)
@@ -3656,7 +3656,7 @@ async fn e2e_resolution_cache_transparent_across_hit_and_edit() {
 /// The `default_route_spend` row of `ryeos node doctor`, read offline from
 /// the node's verified records.
 fn doctor_default_route_spend(h: &DaemonHarness) -> serde_json::Value {
-    let output = std::process::Command::new(common::ryeos_binary())
+    let output = ryeosd::test_support::unlocked_std_command(common::ryeos_binary())
         .args([
             "node",
             "doctor",

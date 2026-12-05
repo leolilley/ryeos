@@ -380,7 +380,7 @@ async fn start_refuses_a_spent_epoch_before_launch_until_reissue() {
     );
     harness.stop_gracefully().await.expect("orderly stop");
 
-    let output = tokio::process::Command::new(common::ryeos_binary())
+    let output = ryeosd::test_support::unlocked_tokio_command(common::ryeos_binary())
         .args(["start", "--app-root"])
         .arg(&app_root)
         .env("RYEOS_APP_ROOT", &app_root)

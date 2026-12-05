@@ -103,7 +103,7 @@ fn quarantine_coordinate(name: &str, role: &str) -> bool {
 }
 
 fn reset_command(h: &DaemonHarness) -> tokio::process::Command {
-    let mut command = tokio::process::Command::new(ryeos_binary());
+    let mut command = ryeosd::test_support::unlocked_tokio_command(ryeos_binary());
     command
         .args([
             "node",
@@ -841,7 +841,7 @@ async fn core_only_reset_refuses_a_signed_schedule_source_with_remedy() -> Resul
 /// Run one stopped-node `ryeos` command against the harness node and return
 /// its stdout, requiring success.
 async fn ryeos_offline(h: &DaemonHarness, args: &[&OsStr]) -> Result<String> {
-    let output = tokio::process::Command::new(ryeos_binary())
+    let output = ryeosd::test_support::unlocked_tokio_command(ryeos_binary())
         .args(args)
         .env("RYEOS_APP_ROOT", &h.state_path)
         .env("HOME", h.user_space.path())
@@ -1382,7 +1382,7 @@ async fn the_control_directory_epoch_cut_resets_old_threads_and_gc_passes() -> R
     // Offline GC on the stopped node, then online GC once it is up again.
     // Offline GC on the stopped node: the daemon binary runs the service
     // standalone, as the CLI's offline dispatch does.
-    let offline = tokio::process::Command::new(common::ryeosd_binary())
+    let offline = ryeosd::test_support::unlocked_tokio_command(common::ryeosd_binary())
         .arg("--app-root")
         .arg(&h.state_path)
         .args(["run-service", "service:maintenance/gc", "--params", "{}"])
