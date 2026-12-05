@@ -1274,6 +1274,68 @@ pub fn count_thread_events_by_type(
     })
 }
 
+/// One stored event placed in time: its type, its stamp and the `approval_id`
+/// string its payload carries, if any.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EventStamp {
+    pub event_type: String,
+    /// The event's `YYYY-MM-DDTHH:MM:SSZ` stamp, whole seconds.
+    pub ts: String,
+    pub approval_id: Option<String>,
+}
+
+/// The stored events of one thread whose type is one of `event_types`, oldest
+/// first. The payload is not returned: only its `approval_id` string is read.
+/// A payload without a string `approval_id` reads as `None`.
+pub fn thread_event_stamps(
+    db: &ProjectionDb,
+    chain_root_id: &str,
+    thread_id: &str,
+    event_types: &[&str],
+) -> anyhow::Result<Vec<EventStamp>> {
+    if event_types.is_empty() {
+        return Ok(Vec::new());
+    }
+    let placeholders = (0..event_types.len())
+        .map(|index| format!("?{}", index + 3))
+        .collect::<Vec<_>>()
+        .join(",");
+    let sql = format!(
+        "SELECT event_type, ts, payload \
+         FROM events WHERE chain_root_id = ?1 AND thread_id = ?2 \
+         AND event_type IN ({placeholders}) ORDER BY chain_seq"
+    );
+    db.with_sql(|connection| {
+        let mut statement = connection
+            .prepare(&sql)
+            .context("prepare thread_event_stamps")?;
+        let mut arguments: Vec<&str> = vec![chain_root_id, thread_id];
+        arguments.extend(event_types.iter().copied());
+        let rows = statement
+            .query_map(rusqlite::params_from_iter(arguments), |row| {
+                let payload: Vec<u8> = row.get(2)?;
+                Ok(EventStamp {
+                    event_type: row.get(0)?,
+                    ts: row.get(1)?,
+                    approval_id: serde_json::from_slice::<serde_json::Value>(&payload)
+                        .ok()
+                        .and_then(|value| {
+                            value
+                                .get("approval_id")
+                                .and_then(serde_json::Value::as_str)
+                                .map(str::to_owned)
+                        }),
+                })
+            })
+            .context("query thread_event_stamps")?;
+        let mut stamps = Vec::new();
+        for row in rows {
+            stamps.push(row.context("read thread_event_stamps row")?);
+        }
+        Ok(stamps)
+    })
+}
+
 pub fn replay_events(
     db: &ProjectionDb,
     chain_root_id: &str,

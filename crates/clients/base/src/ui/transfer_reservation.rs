@@ -9,7 +9,7 @@ use super::{
     composition_identity::UiSurfaceMountManifest,
     composition_operation::CompositionPlacement,
 };
-use crate::ids::{PresentationId, RyeOsViewInstanceKey, SurfaceInstanceId, ViewSetId};
+use crate::ids::{PresentationId, RyeosViewInstanceKey, SurfaceInstanceId, ViewSetId};
 use ryeos_ui_presentation_contract::{
     payload_digest::seat_payload_digest, transfer::TransferIdentity,
 };
@@ -19,8 +19,8 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UiTransferMountAllocation {
-    pub source_instance: RyeOsViewInstanceKey,
-    pub destination_instance: RyeOsViewInstanceKey,
+    pub source_instance: RyeosViewInstanceKey,
+    pub destination_instance: RyeosViewInstanceKey,
     pub binding: UiBindingAttachmentCoordinate,
     /// Destination subject after applying the set-id projection. Copy never
     /// carries live pinned values; its exported subject is already unresolved.
@@ -154,7 +154,7 @@ impl UiTransferReservation {
                 }
                 mounts.push(UiTransferMountAllocation {
                     source_instance: mount.source_instance.clone(),
-                    destination_instance: RyeOsViewInstanceKey::surface_tile(
+                    destination_instance: RyeosViewInstanceKey::surface_tile(
                         destination.composition.id(),
                         &surface_instance_id,
                         *tile,
@@ -243,7 +243,7 @@ impl UiTransferReservation {
             },
             mounts: vec![UiTransferMountAllocation {
                 source_instance: mount.source_instance.clone(),
-                destination_instance: RyeOsViewInstanceKey::surface_tile(
+                destination_instance: RyeosViewInstanceKey::surface_tile(
                     destination.composition.id(),
                     &surface_instance_id,
                     allocation.tile_ids[0],
@@ -543,7 +543,7 @@ impl UiTransferReservation {
                     .iter()
                     .flat_map(|tab| {
                         tab.tile_ids.iter().map(|tile| {
-                            RyeOsViewInstanceKey::surface_tile(
+                            RyeosViewInstanceKey::surface_tile(
                                 &self.presentation_id,
                                 &manifest.surface_instance_id,
                                 *tile,
@@ -610,7 +610,7 @@ impl UiTransferReservation {
                     || self.mounts.len() != 1
                     || self.mounts[0].source_instance.surface_tile_id().is_none()
                     || self.mounts[0].destination_instance
-                        != RyeOsViewInstanceKey::surface_tile(
+                        != RyeosViewInstanceKey::surface_tile(
                             &self.presentation_id,
                             surface_instance_id,
                             allocation.tile_ids[0],
@@ -1135,12 +1135,12 @@ mod tests {
     fn view_reservation_rejects_fresh_or_invalid_existing_targets() {
         let (source, destination, source_surface, destination_surface) = ids();
         let mount = UiTransferMountAllocation {
-            source_instance: RyeOsViewInstanceKey::surface_tile(
+            source_instance: RyeosViewInstanceKey::surface_tile(
                 &source,
                 &source_surface,
                 TileId::new(2),
             ),
-            destination_instance: RyeOsViewInstanceKey::surface_tile(
+            destination_instance: RyeosViewInstanceKey::surface_tile(
                 &destination,
                 &destination_surface,
                 TileId::new(20),
@@ -1207,12 +1207,12 @@ mod tests {
                 },
             },
             mounts: vec![UiTransferMountAllocation {
-                source_instance: RyeOsViewInstanceKey::surface_tile(
+                source_instance: RyeosViewInstanceKey::surface_tile(
                     &source,
                     &source_surface,
                     TileId::new(2),
                 ),
-                destination_instance: RyeOsViewInstanceKey::surface_tile(
+                destination_instance: RyeosViewInstanceKey::surface_tile(
                     &destination,
                     &destination_surface,
                     allocation.tile_ids[0],
@@ -1293,7 +1293,7 @@ mod tests {
             Some("one"),
         )
         .unwrap();
-        let destination_instance = RyeOsViewInstanceKey::surface_tile(
+        let destination_instance = RyeosViewInstanceKey::surface_tile(
             &destination,
             &manifest.surface_instance_id,
             manifest.tabs[0].tile_ids[0],
@@ -1315,7 +1315,7 @@ mod tests {
                 manifest,
             },
             mounts: vec![UiTransferMountAllocation {
-                source_instance: RyeOsViewInstanceKey::surface_tile(
+                source_instance: RyeosViewInstanceKey::surface_tile(
                     &source,
                     &source_surface,
                     TileId::new(7),
@@ -1415,7 +1415,7 @@ mod tests {
             .enumerate()
             .map(
                 |(index, view)| super::super::transfer_export::UiTransferMountExport {
-                    source_instance: RyeOsViewInstanceKey::surface_tile(
+                    source_instance: RyeosViewInstanceKey::surface_tile(
                         &source_id,
                         &source_surface,
                         TileId::new(7 + index as u64),

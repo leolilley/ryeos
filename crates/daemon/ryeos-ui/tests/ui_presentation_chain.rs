@@ -9,7 +9,7 @@ use test_state::build_test_state_with_live_bundles;
 
 use ryeos_app::handler_context::HandlerContext;
 use ryeos_app::state::AppState;
-use ryeos_client_base::ids::{PresentationId, RyeOsViewInstanceKey};
+use ryeos_client_base::ids::{PresentationId, RyeosViewInstanceKey};
 use ryeos_client_base::ui::admission_operation::{
     UiPreparedPresentationOperation, UiSeatAppendIdentity,
 };
@@ -21,7 +21,7 @@ use ryeos_client_base::ui::transfer_export::{
     UiTransferSetExport,
 };
 use ryeos_client_base::ui::transfer_proof_frame::UiTransferProofFrame;
-use ryeos_client_base::ui::{BrowserSession, BrowserViewport, RyeOsCore, seat_payload_digest};
+use ryeos_client_base::ui::{BrowserSession, BrowserViewport, RyeosCore, seat_payload_digest};
 use ryeos_ui::browser_session::BindingAttachmentCoordinate;
 use ryeos_ui::state::get_ui_state;
 use ryeos_ui_presentation_contract::transfer::{TransferIdentity, TransferSeat};
@@ -138,7 +138,7 @@ async fn prepare(
 ) -> UiPreparedPresentationOperation {
     let state = &chain.state;
     let presentation_id = PresentationId::try_new(seat.producer.presentation_id.clone()).unwrap();
-    let origin = RyeOsViewInstanceKey::shared_dialog(&presentation_id, admission.dialog).unwrap();
+    let origin = RyeosViewInstanceKey::shared_dialog(&presentation_id, admission.dialog).unwrap();
     let maximum = body_limit(
         state,
         ryeos_ui::handlers::ui_invocations_dispatch::DESCRIPTOR.service_ref,
@@ -363,9 +363,9 @@ fn reduce(
     session: BrowserSession,
     presentation_id: &str,
     frames: &[ryeos_app::stream_envelope::RouteStreamEnvelope],
-) -> RyeOsCore {
+) -> RyeosCore {
     let mut staged = Some(ColdSeatReplay::new());
-    let mut core = RyeOsCore::new(
+    let mut core = RyeosCore::new(
         session,
         presentation_id,
         BrowserViewport {

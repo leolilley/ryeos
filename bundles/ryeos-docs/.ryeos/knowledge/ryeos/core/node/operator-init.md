@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-04T08:34:09Z:32ac0f6d9577988d3d7e98f258e5968477080cff378d79e6757d3d2889470f67:tC3D5LBp+qQXQTducUi14PvkFBdNGNcdD7socm+ZBTo+KWUrAXkVGbgi1CGDLFYaz4+dtgs0w3D27bxRl8nxCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T06:13:49Z:fe3c84f5db0e6932c5a09cfaf3a749a5a483c5b5e1c7e9665870c0b9051140c3:zHDw78APIX4Rwqd1dVlgPPdEx0KxHJZRHM8/XMQuAcVcFmg4hUvSh/imzt5QqHtkCdHW3WAZPOGOclqMYTzkDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [node, init, setup, bundles, trust, publisher, ryeos-node]
@@ -89,6 +89,32 @@ The init report includes the app root, operator/node key fingerprints,
 official publisher fingerprint, vault public-key fingerprint, and
 installed bundle names. It also names the explicitly selected node init profile,
 when present.
+
+## Who the operator is
+
+The node's operator is its configured operator key or an Active Operator-role
+signer in the node's signer registry. A key linked to your operator identity
+(a key link or a pinned principal record) is not the operator: a linked device
+acts on its own grant. To give a key on another of your nodes operator
+authority here, re-pin or re-issue the work under your operator key
+(preferred), or register the key with `ryeos trust pin --role operator <key>`,
+which gives that key full operator authority on this node.
+A signer registered so that it can endorse is no exception: an Active
+Operator-role signer is a full operator everywhere, and there is no narrower
+endorsing key.
+Only a signed act of the configured operator key, run on this node, makes a
+key an Operator-role signer: `ryeos init`, `ryeos node operator rotate`, or
+`ryeos trust pin --role operator <key>` (local-signer only). An Operator
+signer never adds another one.
+
+`ryeos node doctor` lists every Active Operator-role signer in its
+`operator_signers` row, and its `retained_operator_owners` row lists the
+retained sessions, requests, allocations and bindings whose pinning key is no
+longer the operator, each with its cure; other retained owners fail closed
+when used.
+Two kinds of retained authority are not re-judged at use: a running
+thread's callback capabilities last until the thread ends, and a guest
+scratch area keeps the authority judged when it was issued.
 
 ## Official publisher trust
 

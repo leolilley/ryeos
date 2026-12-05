@@ -43,17 +43,17 @@ use ryeos_client_base::ui::binding::{
 };
 use ryeos_client_base::ui::composition_identity::UiSurfaceMountManifest;
 use ryeos_client_base::ui::effect::{
-    RyeOsEffect, RyeOsEffectKind, RyeOsEffectResult, RyeOsEffectResultKind, RyeOsUiError,
+    RyeosEffect, RyeosEffectKind, RyeosEffectResult, RyeosEffectResultKind, RyeosUiError,
 };
-use ryeos_client_base::ui::event::RyeOsInputAction;
-use ryeos_client_base::ui::model::{BrowserSession, BrowserViewport, RyeOsCore};
+use ryeos_client_base::ui::event::RyeosInputAction;
+use ryeos_client_base::ui::model::{BrowserSession, BrowserViewport, RyeosCore};
 use ryeos_client_base::ui::presentation_initialization::{
     UiPresentationInitialSelection, UiPresentationInitialization,
     UiPresentationInitializationRecord,
 };
 use ryeos_client_base::ui::seat::{SeatEvent, SeatEventKind};
 use ryeos_client_base::ui::{
-    RyeOsEvent, RyeOsUiEvent, UiBindingAttachment, UiBindingRequestBounds, UiBindingSubject,
+    RyeosEvent, RyeosUiEvent, UiBindingAttachment, UiBindingRequestBounds, UiBindingSubject,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -325,7 +325,7 @@ fn apply_patch(target: &mut Value, patch: &Value) -> Result<(), String> {
 
 /// The signed coverage wording, read as the daemon serves it: the config body
 /// without its envelope fields, under the wording contract.
-fn coverage_wording() -> Result<ryeos_client_base::ui::dto::RyeOsCoverageWordingDto, String> {
+fn coverage_wording() -> Result<ryeos_client_base::ui::dto::RyeosCoverageWordingDto, String> {
     let mut body: Value = serde_yaml::from_str(COVERAGE_WORDING)
         .map_err(|error| format!("coverage wording: {error}"))?;
     let object = body
@@ -338,15 +338,15 @@ fn coverage_wording() -> Result<ryeos_client_base::ui::dto::RyeOsCoverageWording
         "schema_version".into(),
         json!(ryeos_client_base::ui::dto::COVERAGE_WORDING_CONTRACT),
     );
-    ryeos_client_base::ui::dto::RyeOsCoverageWordingDto::from_response(&body)
+    ryeos_client_base::ui::dto::RyeosCoverageWordingDto::from_response(&body)
 }
 
 /// Answer the source fetches among `effects` from the scene's sources;
 /// returns how many were answered.
-fn answer(core: &mut RyeOsCore, effects: Vec<RyeOsEffect>, sources: &[SceneSource]) -> usize {
+fn answer(core: &mut RyeosCore, effects: Vec<RyeosEffect>, sources: &[SceneSource]) -> usize {
     let mut answered = 0;
     for effect in effects {
-        let RyeOsEffectKind::FetchSource { request, .. } = &effect.kind else {
+        let RyeosEffectKind::FetchSource { request, .. } = &effect.kind else {
             continue;
         };
         let UiBindingCoordinate::Source { view_ref, channel } = &request.coordinate else {
@@ -359,17 +359,17 @@ fn answer(core: &mut RyeOsCore, effects: Vec<RyeOsEffect>, sources: &[SceneSourc
             continue;
         };
         let result = match (&source.error, &source.response) {
-            (Some(error), _) => RyeOsEffectResult {
+            (Some(error), _) => RyeosEffectResult {
                 id: effect.id,
                 ok: false,
-                kind: RyeOsEffectResultKind::SourceData,
+                kind: RyeosEffectResultKind::SourceData,
                 data: None,
-                error: Some(RyeOsUiError::definite(&error.code, &error.message)),
+                error: Some(RyeosUiError::definite(&error.code, &error.message)),
             },
-            (None, Some(data)) => RyeOsEffectResult {
+            (None, Some(data)) => RyeosEffectResult {
                 id: effect.id,
                 ok: true,
-                kind: RyeOsEffectResultKind::SourceData,
+                kind: RyeosEffectResultKind::SourceData,
                 data: Some(data.clone()),
                 error: None,
             },
@@ -377,21 +377,21 @@ fn answer(core: &mut RyeOsCore, effects: Vec<RyeOsEffect>, sources: &[SceneSourc
             (None, None) => continue,
         };
         answered += 1;
-        let more = core.dispatch(RyeOsEvent::EffectResult { result });
+        let more = core.dispatch(RyeosEvent::EffectResult { result });
         answered += answer(core, more, sources);
     }
     answered
 }
 
 /// Whether a launcher row lists a view, not a command or a place.
-fn is_a_view(row: &ryeos_client_base::ui::view_model::RyeOsRowVm) -> bool {
+fn is_a_view(row: &ryeos_client_base::ui::view_model::RyeosRowVm) -> bool {
     row.launch
         .as_ref()
         .is_some_and(|launch| !launch.place && launch.group != "Commands")
 }
 
 /// The first input anywhere in a serialised view model.
-fn find_input(value: &Value) -> Option<ryeos_client_base::ui::view_model::RyeOsInputVm> {
+fn find_input(value: &Value) -> Option<ryeos_client_base::ui::view_model::RyeosInputVm> {
     match value {
         Value::Object(map) => {
             if map.contains_key("address")
@@ -409,7 +409,7 @@ fn find_input(value: &Value) -> Option<ryeos_client_base::ui::view_model::RyeOsI
 
 /// The presentation for `scene`, read from its scene file (`""` is the
 /// default scene).
-pub fn core(scene: &str) -> Result<RyeOsCore, String> {
+pub fn core(scene: &str) -> Result<RyeosCore, String> {
     core_with_seat_project(scene, None)
 }
 
@@ -418,7 +418,7 @@ pub fn core(scene: &str) -> Result<RyeOsCore, String> {
 pub fn core_with_seat_project(
     scene: &str,
     seat_project: Option<ryeos_client_base::ui::UiSeatProject>,
-) -> Result<RyeOsCore, String> {
+) -> Result<RyeosCore, String> {
     let file = parse_scene(scene)?;
     let surface_json = resolve(&file.surface.definition)?;
     let presentation = UiCompositionPresentation::from_effective_surface(surface_json)
@@ -529,7 +529,7 @@ pub fn core_with_seat_project(
         .map_err(|error| format!("fixture initialization: {error}"))?;
     membership.initialization_digest =
         initialization.digest().map_err(|error| error.to_string())?;
-    let mut core = RyeOsCore::new(session, PRESENTATION, file.viewport, file.clock_ms);
+    let mut core = RyeosCore::new(session, PRESENTATION, file.viewport, file.clock_ms);
     core.data.coverage_wording = Some(coverage_wording()?);
     core.replay_seat_events([SeatEvent {
         producer_engine_seq: None,
@@ -544,8 +544,8 @@ pub fn core_with_seat_project(
     // As the runtime does after a start: the mounted views' first fetches.
     let effects = core.initial_effects();
     let mut answered = answer(&mut core, effects, &file.sources);
-    let effects = core.dispatch(RyeOsEvent::Ui {
-        event: RyeOsUiEvent::FocusInput,
+    let effects = core.dispatch(RyeosEvent::Ui {
+        event: RyeosUiEvent::FocusInput,
     });
     answered += answer(&mut core, effects, &file.sources);
     for step in &file.steps {
@@ -563,20 +563,20 @@ pub fn core_with_seat_project(
 }
 
 /// One scene step; returns how many source fetches it caused to be answered.
-fn apply_step(core: &mut RyeOsCore, step: &Step, sources: &[SceneSource]) -> Result<usize, String> {
-    use ryeos_client_base::ui::event::RyeOsUiIntent;
+fn apply_step(core: &mut RyeosCore, step: &Step, sources: &[SceneSource]) -> Result<usize, String> {
+    use ryeos_client_base::ui::event::RyeosUiIntent;
     let mut answered = 0;
     match step {
         Step::ToggleTopStatusBar => {
-            core.dispatch(RyeOsEvent::Ui {
-                event: RyeOsUiEvent::Activate {
-                    intent: RyeOsUiIntent::ToggleTopStatusBar,
+            core.dispatch(RyeosEvent::Ui {
+                event: RyeosUiEvent::Activate {
+                    intent: RyeosUiIntent::ToggleTopStatusBar,
                 },
             });
         }
         Step::ToggleTimelineFold => {
-            core.dispatch(RyeOsEvent::Ui {
-                event: RyeOsUiEvent::ToggleTimelineFold,
+            core.dispatch(RyeosEvent::Ui {
+                event: RyeosUiEvent::ToggleTimelineFold,
             });
         }
         Step::SetComposerText { text } => {
@@ -585,10 +585,10 @@ fn apply_step(core: &mut RyeOsCore, step: &Step, sources: &[SceneSource]) -> Res
                 .ok()
                 .and_then(|vm| find_input(&vm))
                 .ok_or("the scene has no composer")?;
-            core.dispatch(RyeOsEvent::Ui {
-                event: RyeOsUiEvent::InputAt {
+            core.dispatch(RyeosEvent::Ui {
+                event: RyeosUiEvent::InputAt {
                     address: input.address,
-                    action: RyeOsInputAction::SetText {
+                    action: RyeosInputAction::SetText {
                         text: text.clone(),
                         cursor: text.chars().count(),
                     },
@@ -596,26 +596,26 @@ fn apply_step(core: &mut RyeOsCore, step: &Step, sources: &[SceneSource]) -> Res
             });
         }
         Step::OpenLauncher => {
-            let effects = core.dispatch(RyeOsEvent::Ui {
-                event: RyeOsUiEvent::OpenLauncher,
+            let effects = core.dispatch(RyeosEvent::Ui {
+                event: RyeosUiEvent::OpenLauncher,
             });
             answered += answer(core, effects, sources);
         }
         Step::StageFirstView => {
             // The first view that can be chosen is chosen, which stages it
             // and draws where it lands.
-            use ryeos_client_base::ui::view_model::{RyeOsViewVm, build_view_model};
+            use ryeos_client_base::ui::view_model::{RyeosViewVm, build_view_model};
             let vm = build_view_model(core);
             let dialog = vm.dialogs.first().ok_or("the launcher did not open")?;
-            let RyeOsViewVm::Rows { rows, .. } = &dialog.view else {
+            let RyeosViewVm::Rows { rows, .. } = &dialog.view else {
                 return Err("the launcher is not a list".into());
             };
             let staging = rows
                 .iter()
                 .find(|row| row.intent.is_some() && is_a_view(row))
                 .ok_or("the launcher lists no view that can be staged")?;
-            let effects = core.dispatch(RyeOsEvent::Ui {
-                event: RyeOsUiEvent::ChooseViewItem {
+            let effects = core.dispatch(RyeosEvent::Ui {
+                event: RyeosUiEvent::ChooseViewItem {
                     instance_key: dialog.instance_key.clone(),
                     item_id: staging.id.clone(),
                     activate: true,
@@ -625,8 +625,8 @@ fn apply_step(core: &mut RyeOsCore, step: &Step, sources: &[SceneSource]) -> Res
         }
         Step::TypeFind { text } => {
             for ch in text.chars() {
-                core.dispatch(RyeOsEvent::Ui {
-                    event: RyeOsUiEvent::InsertInputChar { ch },
+                core.dispatch(RyeosEvent::Ui {
+                    event: RyeosUiEvent::InsertInputChar { ch },
                 });
             }
         }
@@ -644,7 +644,7 @@ pub fn dress(scene: &str) -> ryeos_client_rune::Dress {
 }
 
 fn dress_named(name: &str) -> ryeos_client_rune::Dress {
-    use ryeos_client_base::ui::view_model::RyeOsEdgeVm as Edge;
+    use ryeos_client_base::ui::view_model::RyeosEdgeVm as Edge;
     match name {
         "chips" => |vm| {
             dress_chips(vm);
@@ -675,8 +675,8 @@ fn dress_named(name: &str) -> ryeos_client_rune::Dress {
 /// Four open Surfaces, one of each chip: Home's grid with work needing you,
 /// the node's key with a run going, the project's (current, project-authored)
 /// and a plain one.
-fn dress_chips(vm: &mut ryeos_client_base::ui::view_model::RyeOsViewModel) {
-    use ryeos_client_base::ui::view_model::RyeOsChipMarkVm as Mark;
+fn dress_chips(vm: &mut ryeos_client_base::ui::view_model::RyeosViewModel) {
+    use ryeos_client_base::ui::view_model::RyeosChipMarkVm as Mark;
     let Some(template) = vm.session.surfaces.first().cloned() else {
         return;
     };
@@ -712,9 +712,9 @@ fn dress_chips(vm: &mut ryeos_client_base::ui::view_model::RyeOsViewModel) {
 
 /// The status island's segments: what is running, what needs you, the
 /// operator and the time.
-fn dress_status(vm: &mut ryeos_client_base::ui::view_model::RyeOsViewModel) {
-    use ryeos_client_base::ui::view_model::{RyeOsStatusSegmentVm, RyeOsTone};
-    let segment = |id: &str, value: &str, tone| RyeOsStatusSegmentVm {
+fn dress_status(vm: &mut ryeos_client_base::ui::view_model::RyeosViewModel) {
+    use ryeos_client_base::ui::view_model::{RyeosStatusSegmentVm, RyeosTone};
+    let segment = |id: &str, value: &str, tone| RyeosStatusSegmentVm {
         id: id.to_owned(),
         label: None,
         value: value.to_owned(),
@@ -722,16 +722,16 @@ fn dress_status(vm: &mut ryeos_client_base::ui::view_model::RyeOsViewModel) {
         grow: false,
     };
     vm.presentation.chrome.status_bar.segments = vec![
-        segment("running", "3 running", RyeOsTone::Accent),
-        segment("needs-you", "3 need you", RyeOsTone::Warn),
-        segment("operator", "leo", RyeOsTone::Neutral),
-        segment("time", "14:32", RyeOsTone::Neutral),
+        segment("running", "3 running", RyeosTone::Accent),
+        segment("needs-you", "3 need you", RyeosTone::Warn),
+        segment("operator", "leo", RyeosTone::Neutral),
+        segment("time", "14:32", RyeosTone::Neutral),
     ];
 }
 
 /// The tabs scene with the last tab (the current one) needing you and one
 /// running.
-fn dress_tabs(vm: &mut ryeos_client_base::ui::view_model::RyeOsViewModel) {
+fn dress_tabs(vm: &mut ryeos_client_base::ui::view_model::RyeosViewModel) {
     let last = vm.presentation.chrome.top_bar.tabs.len().saturating_sub(1);
     for (index, tab) in vm.presentation.chrome.top_bar.tabs.iter_mut().enumerate() {
         tab.needs_you = Some(index == last);
@@ -741,48 +741,48 @@ fn dress_tabs(vm: &mut ryeos_client_base::ui::view_model::RyeOsViewModel) {
 
 /// The overlay open over the chips scene: three rows needing you (the first
 /// selected, with its actions) and three running.
-fn dress_overlay(vm: &mut ryeos_client_base::ui::view_model::RyeOsViewModel) {
-    use ryeos_client_base::ui::event::RyeOsUiIntent;
-    use ryeos_client_base::ui::view_model::{RyeOsOverlayActionVm, RyeOsOverlayRowVm, RyeOsTone};
+fn dress_overlay(vm: &mut ryeos_client_base::ui::view_model::RyeosViewModel) {
+    use ryeos_client_base::ui::event::RyeosUiIntent;
+    use ryeos_client_base::ui::view_model::{RyeosOverlayActionVm, RyeosOverlayRowVm, RyeosTone};
     dress_chips(vm);
     let now = i64::try_from(vm.now_ms).unwrap_or(i64::MAX);
-    let row = |id: &str, title: &str, where_: &str, tone, minutes: i64| RyeOsOverlayRowVm {
+    let row = |id: &str, title: &str, where_: &str, tone, minutes: i64| RyeosOverlayRowVm {
         id: id.to_owned(),
         title: title.to_owned(),
         where_: where_.to_owned(),
         tone,
         since_ms: now - minutes * 60_000,
         actions: vec![
-            RyeOsOverlayActionVm {
+            RyeosOverlayActionVm {
                 keys: "enter".to_owned(),
                 word: "open".to_owned(),
-                intent: RyeOsUiIntent::ToggleTopStatusBar,
+                intent: RyeosUiIntent::ToggleTopStatusBar,
             },
-            RyeOsOverlayActionVm {
+            RyeosOverlayActionVm {
                 keys: "a".to_owned(),
                 word: "acknowledge".to_owned(),
-                intent: RyeOsUiIntent::ToggleTopStatusBar,
+                intent: RyeosUiIntent::ToggleTopStatusBar,
             },
         ],
     };
     let overlay = &mut vm.overlay;
     overlay.open = true;
     overlay.needs_you = vec![
-        row("ask-1", "Approve the deploy", "ryeos", RyeOsTone::Warn, 4),
+        row("ask-1", "Approve the deploy", "ryeos", RyeosTone::Warn, 4),
         row(
             "failed-1",
             "Nightly build failed",
             "this node",
-            RyeOsTone::Danger,
+            RyeosTone::Danger,
             130,
         ),
-        row("ask-2", "Allow network access", "rye", RyeOsTone::Warn, 25),
+        row("ask-2", "Allow network access", "rye", RyeosTone::Warn, 25),
     ];
     overlay.needs_you_count = Some(3);
     overlay.running = vec![
-        row("run-1", "Review the branch", "rye", RyeOsTone::Accent, 12),
-        row("run-2", "Index the project", "ryeos", RyeOsTone::Accent, 47),
-        row("run-3", "Build the bundle", "rye", RyeOsTone::Accent, 61),
+        row("run-1", "Review the branch", "rye", RyeosTone::Accent, 12),
+        row("run-2", "Index the project", "ryeos", RyeosTone::Accent, 47),
+        row("run-3", "Build the bundle", "rye", RyeosTone::Accent, 61),
     ];
     overlay.running_count = Some(3);
     overlay.selected = Some(0);
