@@ -1364,6 +1364,9 @@ fn run_node_policy_apply_command(argv: &[String], console: &crate::tty::Console)
         return Ok(());
     };
     let app_root = ryeos_node::NodeConfig::load_local(args.app_root.clone())?.app_root;
+    // Refused up front, before the source is read or the prospective
+    // generation is computed, while another process applies an upgrade.
+    ryeos_node::upgrade_lock::refuse_if_upgrade_in_progress(&app_root)?;
     let policy =
         crate::offline_apply::read_input(&args.source, "policy source", POLICY_SOURCE_MAX_BYTES)?;
     // The request pins the generation it will publish. Computing it writes
@@ -9692,5 +9695,55 @@ mod tests {
                 .unwrap()
                 .contains("ryeos renew-key")
         );
+    }
+
+    /// The error chain of a verb refused by another process's upgrade apply.
+    fn is_upgrade_in_progress(error: &anyhow::Error) -> bool {
+        error
+            .downcast_ref::<ryeos_node::upgrade_lock::UpgradeInProgress>()
+            .is_some_and(|held| held.code() == ryeos_node::upgrade_lock::CODE_UPGRADE_IN_PROGRESS)
+    }
+
+    #[test]
+    fn start_and_policy_apply_are_refused_while_an_upgrade_apply_is_paused_and_pass_after() {
+        let root = tempfile::tempdir().unwrap();
+        // A holder this process did not register as its own apply: another
+        // process holding the lock between two steps looks the same.
+        let held = lillux::ExactExclusiveFileLock::acquire(&ryeos_node::upgrade_lock::lock_path(
+            root.path(),
+        ))
+        .unwrap();
+        let console = crate::tty::Console::new(crate::tty::TerminalCapabilities::plain(80));
+        let app_root = root.path().to_str().unwrap().to_owned();
+        let start_argv: Vec<String> = vec!["--app-root".to_owned(), app_root.clone()];
+        let apply_argv: Vec<String> = vec![
+            "external_content".to_owned(),
+            root.path()
+                .join("missing-policy.yaml")
+                .display()
+                .to_string(),
+            "--app-root".to_owned(),
+            app_root,
+        ];
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+
+        let error = runtime
+            .block_on(run_start_command(&start_argv, &console))
+            .unwrap_err();
+        assert!(is_upgrade_in_progress(&error), "{error:#}");
+        let error = run_node_policy_apply_command(&apply_argv, &console).unwrap_err();
+        assert!(is_upgrade_in_progress(&error), "{error:#}");
+
+        drop(held);
+        // The verbs may still fail on an empty root; the upgrade check no
+        // longer refuses them.
+        if let Err(error) = runtime.block_on(run_start_command(&start_argv, &console)) {
+            assert!(!is_upgrade_in_progress(&error), "{error:#}");
+        }
+        let error = run_node_policy_apply_command(&apply_argv, &console).unwrap_err();
+        assert!(!is_upgrade_in_progress(&error), "{error:#}");
     }
 }

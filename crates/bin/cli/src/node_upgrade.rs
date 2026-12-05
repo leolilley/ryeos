@@ -53,7 +53,16 @@ pub const CODE_UPGRADE_REQUIRED: &str = "node_upgrade_required";
 pub const CODE_CHECK_FAILED: &str = "node_upgrade_check_failed";
 
 /// Blocker kinds that mean a check itself failed, rather than a finding.
-const CHECK_FAILED_KINDS: &[&str] = &["runtime_epoch_unreadable", "profile_identity_invalid"];
+const CHECK_FAILED_KINDS: &[&str] = &[
+    "runtime_epoch_unreadable",
+    "profile_identity_invalid",
+    "profile_identity_unverifiable",
+    "substrate_identity_unreadable",
+    "bundle_check_failed",
+];
+
+/// The longest value text a plan note carries for one section value.
+const SECTION_VALUE_LIMIT: usize = 400;
 
 /// The word printed where a value a step needs has not been supplied.
 const MISSING: &str = "MISSING";
@@ -89,6 +98,11 @@ pub struct Facts {
     /// (`None` when the node has none yet), or why it could not be read. This
     /// names the generation a policy replacement would replace.
     pub policy_generation: Observed<Option<String>>,
+    /// The digest of the shipped profile a policy replacement would install
+    /// (`None` when no profile is named yet), or why it could not be read and
+    /// verified. Init profiles live outside every bundle directory, so the
+    /// bundle identities do not cover them.
+    pub shipped_profile_digest: Observed<Option<String>>,
     /// The substrate identity the node recorded when it was initialized.
     pub recorded_substrate: Observed<RecordedSubstrate>,
     /// The sections the operator named to keep or reset on this command line.
@@ -250,14 +264,26 @@ fn relate_bundle(
 pub struct OwnSection {
     pub name: String,
     pub difference: SectionDifference,
+    /// A section the replacement carries (recorded as operator-applied, or of
+    /// unrecorded origin) is judged node-against-shipped: does the node grant
+    /// more than the shipped profile. A section the replacement retakes from
+    /// the profile is judged shipped-against-node: does the shipped value
+    /// grant more than the node has now. A section the profile lacks is not
+    /// judged.
     pub judgement: Judgement,
+    /// The node's current body, as compact canonical JSON, truncated.
+    pub node_value: String,
+    /// The shipped profile's body in the same form; `None` when the profile
+    /// has no such section.
+    pub shipped_value: Option<String>,
     /// Recorded as applied by the operator; `None` when the generation
     /// predates the record and cannot say.
     pub applied_by_operator: Option<bool>,
 }
 
-/// A section type's verdict on whether the node's body grants more than the
-/// shipped profile's.
+/// A section type's verdict on whether the change the replacement makes
+/// grants more: for a carried section the node's body against the shipped
+/// one, for a retaken section the shipped body against the node's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Judgement {
     /// The section type declares no judge, or there is nothing to compare.
@@ -266,15 +292,21 @@ pub enum Judgement {
     NotWider,
 }
 
-impl Judgement {
-    fn text(self, difference: SectionDifference) -> &'static str {
-        match (self, difference) {
-            (Judgement::Wider, _) => "WIDER than the shipped profile",
-            (Judgement::NotWider, _) => "not wider",
-            (Judgement::NotJudged, SectionDifference::DiffersFromProfile) => {
+impl OwnSection {
+    /// The replacement takes this section from the shipped profile.
+    fn retaken(&self) -> bool {
+        self.applied_by_operator == Some(false)
+    }
+
+    fn verdict_text(&self) -> &'static str {
+        match (self.judgement, self.retaken(), self.difference) {
+            (Judgement::Wider, true, _) => "the shipped value is WIDER than the node's",
+            (Judgement::Wider, false, _) => "WIDER than the shipped profile",
+            (Judgement::NotWider, _, _) => "not wider",
+            (Judgement::NotJudged, _, SectionDifference::DiffersFromProfile) => {
                 "differs, not judged for widening"
             }
-            (Judgement::NotJudged, SectionDifference::NotInProfile) => "not judged for widening",
+            (Judgement::NotJudged, _, SectionDifference::NotInProfile) => "not judged for widening",
         }
     }
 }
@@ -296,6 +328,10 @@ pub enum ProfileDrift {
     SourceUnverified { reason: String },
     /// The node's record of the profile is present and cannot be trusted.
     Invalid { reason: String },
+    /// The node's record is present but the node's trust registry cannot be
+    /// loaded, so neither the shipped profile nor the generation can be
+    /// verified.
+    Unverifiable { reason: String },
     /// The shipped profile has the digest the generation was built from.
     Unchanged,
     /// The shipped profile's digest differs from the recorded one.
@@ -552,9 +588,17 @@ pub fn build_plan(facts: &Facts) -> Plan {
         }
     }
     match &facts.bundle_drift {
-        Err(reason) => findings.push(format!(
-            "not checked: installed bundles against the new bundle tree ({reason})"
-        )),
+        Err(reason) => {
+            findings.push(format!(
+                "installed bundles against the new bundle tree: check failed ({reason})"
+            ));
+            blockers.push(Blocker {
+                kind: "bundle_check_failed",
+                detail: format!(
+                    "the installed bundles could not be compared with the bundle tree {source}: {reason}"
+                ),
+            });
+        }
         Ok(drift) => {
             for (name, reason) in &drift.unverified {
                 findings.push(format!(
@@ -643,6 +687,17 @@ pub fn build_plan(facts: &Facts) -> Plan {
                 ),
             });
         }
+        ProfileDrift::Unverifiable { reason } => {
+            findings.push(format!(
+                "policy profile identity: cannot be verified ({reason})"
+            ));
+            blockers.push(Blocker {
+                kind: "profile_identity_unverifiable",
+                detail: format!(
+                    "the node's record of the profile its policy generation was built from is present, and the node's trust registry cannot be loaded to check the shipped profile against it: {reason}"
+                ),
+            });
+        }
         ProfileDrift::Unchanged => findings.push(
             "policy profile: the shipped profile is unchanged since the generation was built"
                 .to_owned(),
@@ -686,13 +741,18 @@ pub fn build_plan(facts: &Facts) -> Plan {
                         };
                         let who = match section.applied_by_operator {
                             Some(true) => "; applied by the operator",
-                            Some(false) => "",
+                            Some(false) => "; retaken from the profile",
                             None => "; origin not recorded",
                         };
                         format!(
-                            "{} ({how}{who}; {})",
+                            "{} ({how}{who}; {}; node value: {}; shipped value: {})",
                             section.name,
-                            section.judgement.text(section.difference)
+                            section.verdict_text(),
+                            section.node_value,
+                            section
+                                .shipped_value
+                                .as_deref()
+                                .unwrap_or("none, the profile has no such section")
                         )
                     })
                     .collect::<Vec<_>>()
@@ -701,15 +761,16 @@ pub fn build_plan(facts: &Facts) -> Plan {
                     "policy sections of this node that differ from the shipped profile, sections without a judge first: {list}"
                 ));
             }
-            // A changed section the operator applied (or whose origin is not
-            // recorded) needs a choice unless it is judged not wider; a
-            // generation with no operator record also needs one for every
-            // section that differs from the profile, as `ryeos init` requires.
+            // Every changed section needs a choice unless it is judged not
+            // wider: a carried one in the node-against-shipped direction, a
+            // retaken one (including one the profile drops) in the
+            // shipped-against-node direction. A generation with no operator
+            // record also needs one for every section that differs from the
+            // profile, as `ryeos init` requires.
             for section in own_sections {
-                let operator_owned = section.applied_by_operator != Some(false);
                 let init_needs =
                     !operator_record && section.difference == SectionDifference::DiffersFromProfile;
-                let ruled = operator_owned && section.judgement != Judgement::NotWider;
+                let ruled = section.judgement != Judgement::NotWider;
                 if (init_needs || ruled) && !facts.section_choices.decided(&section.name) {
                     section_choices_needed.push(section.name.clone());
                 }
@@ -732,6 +793,12 @@ pub fn build_plan(facts: &Facts) -> Plan {
             findings.push(format!(
                 "substrate identity: new {new}; the recorded identity is unreadable ({reason}); no replacement planned"
             ));
+            blockers.push(Blocker {
+                kind: "substrate_identity_unreadable",
+                detail: format!(
+                    "the node's recorded substrate identity could not be read: {reason}"
+                ),
+            });
         }
         (Ok(recorded), Ok(new)) if recorded.image_digest == *new => {
             findings.push(format!("substrate identity: unchanged ({new})"));
@@ -778,6 +845,13 @@ pub fn build_plan(facts: &Facts) -> Plan {
     }
     if !replace_policy {
         section_choices_needed.clear();
+    } else if let Err(reason) = &facts.shipped_profile_digest {
+        blockers.push(Blocker {
+            kind: "upgrade_source_unverified",
+            detail: format!(
+                "the shipped policy profile the replacement would install cannot be read or does not verify under this node's trust: {reason}"
+            ),
+        });
     }
     if !init_reasons.is_empty() || replace_policy || replace_substrate {
         let mut argv: Vec<String> = ["ryeos", "init"].iter().map(|p| (*p).to_owned()).collect();
@@ -1048,6 +1122,14 @@ pub fn build_plan(facts: &Facts) -> Plan {
             Ok(digest) => json!(digest),
             Err(error) => json!({ "unobserved": error }),
         },
+        "shipped_profile_digest": if replace_policy {
+            match &facts.shipped_profile_digest {
+                Ok(digest) => json!(digest),
+                Err(error) => json!({ "unobserved": error }),
+            }
+        } else {
+            serde_json::Value::Null
+        },
     });
 
     Plan {
@@ -1303,6 +1385,18 @@ fn detect_bundle_drift(
     Ok(drift)
 }
 
+/// A section body as compact canonical JSON, cut at [`SECTION_VALUE_LIMIT`]
+/// characters with a trailing ellipsis.
+fn compact_value(value: &serde_json::Value) -> String {
+    let text = lillux::canonical_json(value).unwrap_or_else(|_| value.to_string());
+    if text.chars().count() <= SECTION_VALUE_LIMIT {
+        return text;
+    }
+    let mut cut: String = text.chars().take(SECTION_VALUE_LIMIT).collect();
+    cut.push('…');
+    cut
+}
+
 /// The sections of the node's generation that the shipped profile does not
 /// carry as the node has them: absent from the profile, or with other content.
 fn own_sections(
@@ -1313,14 +1407,30 @@ fn own_sections(
     installed
         .iter()
         .filter_map(|(name, body)| {
+            let applied_by_operator = operator_applied.map(|applied| applied.contains(name));
+            let retaken = applied_by_operator == Some(false);
             let (difference, judgement) = match shipped.get(name) {
                 None => (SectionDifference::NotInProfile, Judgement::NotJudged),
                 Some(profile_body) if profile_body != body => {
+                    // The judge takes (base, candidate) and says whether the
+                    // candidate grants more. A carried section keeps the node's
+                    // body and the profile is the base; a retaken section
+                    // changes from the node's body to the shipped one.
                     let judgement =
                         match ryeos_node_runtime::node_policy::sections::widening_judge(name) {
                             None => Judgement::NotJudged,
-                            Some(widens) if widens(profile_body, body) => Judgement::Wider,
-                            Some(_) => Judgement::NotWider,
+                            Some(widens) => {
+                                let wider = if retaken {
+                                    widens(body, profile_body)
+                                } else {
+                                    widens(profile_body, body)
+                                };
+                                if wider {
+                                    Judgement::Wider
+                                } else {
+                                    Judgement::NotWider
+                                }
+                            }
                         };
                     (SectionDifference::DiffersFromProfile, judgement)
                 }
@@ -1330,54 +1440,108 @@ fn own_sections(
                 name: name.clone(),
                 difference,
                 judgement,
-                applied_by_operator: operator_applied.map(|applied| applied.contains(name)),
+                node_value: compact_value(body),
+                shipped_value: shipped.get(name).map(compact_value),
+                applied_by_operator,
             })
         })
         .collect()
 }
 
-/// D4b: the record of the profile the policy generation was built from,
-/// against the profile the new bundle tree ships under the same name. An
-/// absent record, or an unreadable trust registry, leaves the check not done;
-/// a record that is present and cannot be trusted is a failed check, and a
-/// shipped profile that cannot be read or verified is an unverified source.
-fn detect_profile_drift(
+/// The node-signed record of the profile the policy generation was built
+/// from: a bounded read and signature check of one small file, with no
+/// comparison against the new bundle tree. `Ok(None)` is an absent record;
+/// a record that cannot be trusted, or that names another profile than the
+/// substrate identity does, is the `Invalid` drift.
+fn read_profile_record(
     app_root: &Path,
-    source: &Path,
     substrate: &Observed<RecordedSubstrate>,
-) -> ProfileDrift {
+) -> std::result::Result<Option<ryeos_node::PolicyProfileIdentity>, ProfileDrift> {
     let record = match ryeos_node::load_policy_profile_identity(app_root) {
         Ok(Some(record)) => record,
-        Ok(None) => {
-            return ProfileDrift::NotChecked {
-                reason: "profile digest not recorded".to_owned(),
-            };
-        }
+        Ok(None) => return Ok(None),
         Err(error) => {
-            return ProfileDrift::Invalid {
+            return Err(ProfileDrift::Invalid {
                 reason: format!("{error:#}"),
-            };
+            });
         }
     };
     if let Ok(recorded) = substrate
         && let Some(named) = &recorded.node_profile
         && *named != record.node_profile
     {
-        return ProfileDrift::Invalid {
+        return Err(ProfileDrift::Invalid {
             reason: format!(
                 "the record names profile `{}` and the substrate identity names `{named}`",
                 record.node_profile
             ),
-        };
+        });
     }
-    let not_checked = |reason: String| ProfileDrift::NotChecked { reason };
+    Ok(Some(record))
+}
+
+/// What a check that does not compare with the new bundle tree learns from the
+/// profile record alone: nothing differs unless the record cannot be trusted.
+fn detect_profile_record_only(
+    app_root: &Path,
+    substrate: &Observed<RecordedSubstrate>,
+) -> ProfileDrift {
+    match read_profile_record(app_root, substrate) {
+        Ok(_) => ProfileDrift::Unchanged,
+        Err(drift) => drift,
+    }
+}
+
+/// The digest of the shipped profile a policy replacement would install: the
+/// profile the recorded substrate identity names, else the profile record.
+/// `Ok(None)` when no profile is named; an error when the named profile cannot
+/// be read or does not verify under the node's trust.
+fn detect_shipped_profile_digest(
+    app_root: &Path,
+    source: &Path,
+    substrate: &Observed<RecordedSubstrate>,
+) -> Observed<Option<String>> {
+    let recorded = substrate.as_ref().ok();
+    let name = match recorded.and_then(|r| r.node_profile.clone()) {
+        Some(name) => name,
+        None => match ryeos_node::load_policy_profile_identity(app_root) {
+            Ok(Some(record)) => record.node_profile,
+            _ => return Ok(None),
+        },
+    };
+    let trust = ryeos_engine::trust::TrustStore::load_node_registry(app_root)
+        .map_err(|error| format!("load node signer registry ({}): {error}", error.code()))?;
+    let host_class = recorded.and_then(|r| r.host_class.as_deref());
+    ryeos_node::load_shipped_node_profile(app_root, source, &name, host_class, &trust)
+        .map(|profile| Some(profile.digest))
+        .map_err(|error| format!("the shipped profile `{name}`: {error:#}"))
+}
+
+/// D4b: the record of the profile the policy generation was built from,
+/// against the profile the new bundle tree ships under the same name. An
+/// absent record alone leaves the check not done; a record that is present
+/// and cannot be trusted, or whose trust registry cannot be loaded, is a
+/// failed check, and a shipped profile that cannot be read or verified is an unverified source.
+fn detect_profile_drift(
+    app_root: &Path,
+    source: &Path,
+    substrate: &Observed<RecordedSubstrate>,
+) -> ProfileDrift {
+    let record = match read_profile_record(app_root, substrate) {
+        Ok(Some(record)) => record,
+        Ok(None) => {
+            return ProfileDrift::NotChecked {
+                reason: "profile digest not recorded".to_owned(),
+            };
+        }
+        Err(drift) => return drift,
+    };
     let trust = match ryeos_engine::trust::TrustStore::load_node_registry(app_root) {
         Ok(trust) => trust,
         Err(error) => {
-            return not_checked(format!(
-                "load node signer registry ({}): {error}",
-                error.code()
-            ));
+            return ProfileDrift::Unverifiable {
+                reason: format!("load node signer registry ({}): {error}", error.code()),
+            };
         }
     };
     let host_class = substrate
@@ -1430,10 +1594,13 @@ fn detect_profile_drift(
 }
 
 /// The drift detectors' result for a check that does not run them: nothing
-/// differs and nothing is unverified.
+/// differs and nothing is unverified. A profile record that cannot be trusted
+/// stays a failed check, since reading it needs no comparison.
 fn neutralise_drift(facts: &mut Facts) {
     facts.bundle_drift = Ok(BundleDrift::default());
-    facts.profile_drift = ProfileDrift::Unchanged;
+    if !matches!(facts.profile_drift, ProfileDrift::Invalid { .. }) {
+        facts.profile_drift = ProfileDrift::Unchanged;
+    }
 }
 
 /// The content digest of the node's current signed policy generation, read
@@ -1536,7 +1703,10 @@ async fn observe(
             detect_profile_drift(&app_root, &source, &recorded_substrate),
         )
     } else {
-        (Ok(BundleDrift::default()), ProfileDrift::Unchanged)
+        (
+            Ok(BundleDrift::default()),
+            detect_profile_record_only(&app_root, &recorded_substrate),
+        )
     };
     Ok(Facts {
         running,
@@ -1548,6 +1718,11 @@ async fn observe(
         bundle_drift,
         profile_drift,
         policy_generation: detect_policy_generation(&app_root),
+        shipped_profile_digest: detect_shipped_profile_digest(
+            &app_root,
+            &source,
+            &recorded_substrate,
+        ),
         recorded_substrate,
         section_choices,
         new_substrate_digest: detect_new_substrate(&source),
@@ -2422,6 +2597,7 @@ mod tests {
             bundle_drift: Ok(BundleDrift::default()),
             profile_drift: ProfileDrift::Unchanged,
             policy_generation: Ok(Some("sha256:generation-a".to_owned())),
+            shipped_profile_digest: Ok(Some("sha256:profile-a".to_owned())),
             recorded_substrate: Ok(recorded()),
             section_choices: SectionChoices::default(),
             new_substrate_digest: Ok(OLD_DIGEST.to_owned()),
@@ -2625,7 +2801,10 @@ mod tests {
         facts.policy = Health::NeedsReplacement {
             reason: "stale".to_owned(),
         };
-        facts.recorded_substrate = Err("unreadable".to_owned());
+        facts.recorded_substrate = Ok(RecordedSubstrate {
+            node_profile: None,
+            ..recorded()
+        });
         let plan = build_plan(&facts);
         let init = &plan.steps[0];
         assert_eq!(init.missing, ["--node-profile"]);
@@ -3009,7 +3188,10 @@ mod tests {
         facts.policy = Health::NeedsReplacement {
             reason: "stale".to_owned(),
         };
-        facts.recorded_substrate = Err("unreadable".to_owned());
+        facts.recorded_substrate = Ok(RecordedSubstrate {
+            node_profile: None,
+            ..recorded()
+        });
         let plan = build_plan(&facts);
         let refusal = apply_preconditions(&plan, everything_allowed()).unwrap_err();
         assert_eq!(refusal.code, CODE_STEP_INCOMPLETE);
@@ -3291,7 +3473,21 @@ mod tests {
             reason: "bad signature".to_owned(),
         };
         neutralise_drift(&mut invalid);
-        assert_eq!(first_upgrade_finding(&build_plan(&invalid)), None);
+        // The record read needs no comparison, so start still refuses it.
+        let finding = first_upgrade_finding(&build_plan(&invalid)).unwrap();
+        assert!(finding.check_failed);
+        assert_eq!(finding.title, "profile_identity_invalid");
+        assert_eq!(
+            upgrade_required_refusal(Path::new("/srv/node"), &finding).code,
+            CODE_CHECK_FAILED
+        );
+
+        let mut absent = settled();
+        absent.profile_drift = ProfileDrift::NotChecked {
+            reason: "profile digest not recorded".to_owned(),
+        };
+        neutralise_drift(&mut absent);
+        assert_eq!(first_upgrade_finding(&build_plan(&absent)), None);
     }
 
     #[test]
@@ -3335,12 +3531,16 @@ mod tests {
                 name: "external_content".to_owned(),
                 difference: SectionDifference::DiffersFromProfile,
                 judgement: Judgement::NotJudged,
+                node_value: "{\"a\":2}".to_owned(),
+                shipped_value: Some("{\"a\":1}".to_owned()),
                 applied_by_operator: Some(true),
             },
             OwnSection {
                 name: "extra".to_owned(),
                 difference: SectionDifference::NotInProfile,
                 judgement: Judgement::NotJudged,
+                node_value: "{\"a\":3}".to_owned(),
+                shipped_value: None,
                 applied_by_operator: None,
             },
         ]);
@@ -3357,13 +3557,11 @@ mod tests {
         );
         let notes = plan.steps[0].notes.join("\n");
         assert!(notes.contains(
-            "external_content (differs from the profile; applied by the operator; differs, not judged for widening)"
+            "external_content (differs from the profile; applied by the operator; differs, not judged for widening; node value: {\"a\":2}; shipped value: {\"a\":1})"
         ));
-        assert!(
-            notes.contains(
-                "extra (not in the profile; origin not recorded; not judged for widening)"
-            )
-        );
+        assert!(notes.contains(
+            "extra (not in the profile; origin not recorded; not judged for widening; node value: {\"a\":3}; shipped value: none, the profile has no such section)"
+        ));
         assert!(notes.contains("sections without a judge first"));
         assert_eq!(
             apply_preconditions(&plan, ApplyFlags::default())
@@ -3415,12 +3613,16 @@ mod tests {
                     name: "changed".to_owned(),
                     difference: SectionDifference::DiffersFromProfile,
                     judgement: Judgement::NotJudged,
+                    node_value: "{\"a\":2}".to_owned(),
+                    shipped_value: Some("{\"a\":1}".to_owned()),
                     applied_by_operator: Some(true),
                 },
                 OwnSection {
                     name: "extra".to_owned(),
                     difference: SectionDifference::NotInProfile,
                     judgement: Judgement::NotJudged,
+                    node_value: "{\"a\":3}".to_owned(),
+                    shipped_value: None,
                     applied_by_operator: Some(false),
                 },
             ]
@@ -3437,6 +3639,8 @@ mod tests {
             name: name.to_owned(),
             difference: SectionDifference::DiffersFromProfile,
             judgement,
+            node_value: "{\"n\":1}".to_owned(),
+            shipped_value: Some("{\"s\":1}".to_owned()),
             applied_by_operator,
         }
     }
@@ -3506,11 +3710,12 @@ mod tests {
             ],
             true,
         ));
-        assert_eq!(plan.section_choices_needed, ["launch_trust"]);
+        // The retaken `isolation` section has no judge, so it needs a choice too.
+        assert_eq!(plan.section_choices_needed, ["isolation", "launch_trust"]);
         let notes = plan.steps[0].notes.join("\n");
-        assert!(notes.contains("launch_trust (differs from the profile; applied by the operator; WIDER than the shipped profile)"));
+        assert!(notes.contains("launch_trust (differs from the profile; applied by the operator; WIDER than the shipped profile; node value: {\"n\":1}; shipped value: {\"s\":1})"));
         assert!(notes.contains(
-            "command_registration (differs from the profile; applied by the operator; not wider)"
+            "command_registration (differs from the profile; applied by the operator; not wider;"
         ));
         // Sections without a judge are listed first, then the wider ones.
         assert!(notes.find("isolation").unwrap() < notes.find("launch_trust").unwrap());
@@ -3595,5 +3800,178 @@ mod tests {
         let plan = build_plan(&facts);
         assert_eq!(plan.blockers[0].kind, "upgrade_source_unverified");
         assert!(plan.blockers[0].detail.contains("`scheduling`"));
+    }
+
+    fn launch_trust_body(admit: serde_json::Value) -> serde_json::Value {
+        json!({"schema": 1, "admit": admit})
+    }
+
+    fn one_section(
+        name: &str,
+        node: serde_json::Value,
+        shipped: Option<serde_json::Value>,
+        applied: bool,
+    ) -> Vec<OwnSection> {
+        let installed = [(name.to_owned(), node)].into_iter().collect();
+        let shipped = shipped
+            .map(|body| [(name.to_owned(), body)].into_iter().collect())
+            .unwrap_or_default();
+        let applied: BTreeSet<String> = if applied {
+            [name.to_owned()].into()
+        } else {
+            BTreeSet::new()
+        };
+        own_sections(&installed, Some(&applied), &shipped)
+    }
+
+    #[test]
+    fn a_retaken_unjudged_section_refuses_until_it_is_named() {
+        let mut facts = with_sections(
+            vec![section("isolation", Judgement::NotJudged, Some(false))],
+            true,
+        );
+        let plan = build_plan(&facts);
+        assert_eq!(plan.section_choices_needed, ["isolation"]);
+        let refusal = apply_preconditions(&plan, everything_allowed()).unwrap_err();
+        assert_eq!(refusal.code, CODE_SECTION_CHOICE_REQUIRED);
+        facts.section_choices.reset.insert("isolation".to_owned());
+        assert!(apply_preconditions(&build_plan(&facts), everything_allowed()).is_ok());
+    }
+
+    #[test]
+    fn a_dropped_retaken_section_refuses_until_it_is_named() {
+        let sections = one_section("isolation", json!({"a": 1}), None, false);
+        assert_eq!(sections[0].difference, SectionDifference::NotInProfile);
+        assert_eq!(sections[0].judgement, Judgement::NotJudged);
+        assert_eq!(sections[0].shipped_value, None);
+        let plan = build_plan(&with_sections(sections, true));
+        assert_eq!(plan.section_choices_needed, ["isolation"]);
+    }
+
+    #[test]
+    fn a_shipped_admit_added_to_a_retaken_section_is_wider_and_refuses() {
+        let node = launch_trust_body(json!({"tool": ["untrusted_project"]}));
+        let shipped = launch_trust_body(json!({
+            "tool": ["untrusted_project"],
+            "knowledge": ["untrusted_project"]
+        }));
+        let sections = one_section("launch_trust", node, Some(shipped), false);
+        assert_eq!(sections[0].judgement, Judgement::Wider);
+        assert!(
+            sections[0]
+                .verdict_text()
+                .contains("shipped value is WIDER")
+        );
+        let mut facts = with_sections(sections, true);
+        let plan = build_plan(&facts);
+        assert_eq!(plan.section_choices_needed, ["launch_trust"]);
+        assert_eq!(
+            apply_preconditions(&plan, everything_allowed())
+                .unwrap_err()
+                .code,
+            CODE_SECTION_CHOICE_REQUIRED
+        );
+        facts.section_choices.keep.insert("launch_trust".to_owned());
+        assert!(apply_preconditions(&build_plan(&facts), everything_allowed()).is_ok());
+    }
+
+    #[test]
+    fn a_shipped_admit_removed_from_a_retaken_section_needs_no_choice() {
+        let node = launch_trust_body(json!({
+            "tool": ["untrusted_project"],
+            "knowledge": ["untrusted_project"]
+        }));
+        let shipped = launch_trust_body(json!({"tool": ["untrusted_project"]}));
+        let sections = one_section("launch_trust", node.clone(), Some(shipped.clone()), false);
+        assert_eq!(sections[0].judgement, Judgement::NotWider);
+        let plan = build_plan(&with_sections(sections, true));
+        assert!(plan.section_choices_needed.is_empty());
+        assert!(apply_preconditions(&plan, everything_allowed()).is_ok());
+
+        // The same pair on a carried section is judged the other way round.
+        let carried = one_section("launch_trust", node, Some(shipped), true);
+        assert_eq!(carried[0].judgement, Judgement::Wider);
+    }
+
+    #[test]
+    fn the_plan_note_shows_both_values_truncated() {
+        let long = json!({"k": "x".repeat(2 * SECTION_VALUE_LIMIT)});
+        let text = compact_value(&long);
+        assert_eq!(text.chars().count(), SECTION_VALUE_LIMIT + 1);
+        assert!(text.ends_with('…'));
+        assert_eq!(compact_value(&json!({"b": 1, "a": 2})), "{\"a\":2,\"b\":1}");
+    }
+
+    #[test]
+    fn the_shipped_profile_digest_moves_the_digest_of_a_substrate_driven_replacement() {
+        let mut before = settled();
+        before.profile_drift = ProfileDrift::NotChecked {
+            reason: "profile digest not recorded".to_owned(),
+        };
+        before.new_substrate_digest = Ok(NEW_DIGEST.to_owned());
+        before.shipped_profile_digest = Ok(Some("sha256:profile-a".to_owned()));
+        let mut after = before.clone();
+        after.shipped_profile_digest = Ok(Some("sha256:profile-b".to_owned()));
+        let plan = build_plan(&before);
+        assert!(plan.steps.iter().any(|step| step.kind == "init"));
+        assert_eq!(plan.facts["shipped_profile_digest"], "sha256:profile-a");
+        assert_ne!(digest_of(&before), digest_of(&after));
+
+        // With no replacement planned the shipped profile is not part of the plan.
+        let mut quiet = settled();
+        let other = {
+            let mut other = settled();
+            other.shipped_profile_digest = Ok(Some("sha256:profile-b".to_owned()));
+            other
+        };
+        quiet.shipped_profile_digest = Ok(Some("sha256:profile-a".to_owned()));
+        assert_eq!(digest_of(&quiet), digest_of(&other));
+    }
+
+    #[test]
+    fn an_unreadable_shipped_profile_blocks_a_policy_replacement() {
+        let mut facts = settled();
+        facts.new_substrate_digest = Ok(NEW_DIGEST.to_owned());
+        facts.shipped_profile_digest = Err("signature does not verify".to_owned());
+        let plan = build_plan(&facts);
+        assert!(
+            plan.blockers
+                .iter()
+                .any(|blocker| blocker.kind == "upgrade_source_unverified")
+        );
+        assert_eq!(blocked_refusal(&plan).code, CODE_PLAN_BLOCKED);
+    }
+
+    #[test]
+    fn an_unreadable_recorded_substrate_identity_is_a_failed_check() {
+        let mut facts = settled();
+        facts.recorded_substrate = Err("cannot be read".to_owned());
+        let plan = build_plan(&facts);
+        assert_eq!(plan.blockers[0].kind, "substrate_identity_unreadable");
+        assert_eq!(blocked_refusal(&plan).code, CODE_CHECK_FAILED);
+        let finding = first_upgrade_finding(&plan).unwrap();
+        assert!(finding.check_failed);
+    }
+
+    #[test]
+    fn an_unloadable_trust_registry_for_a_present_profile_record_is_a_failed_check() {
+        let mut facts = settled();
+        facts.profile_drift = ProfileDrift::Unverifiable {
+            reason: "load node signer registry".to_owned(),
+        };
+        let plan = build_plan(&facts);
+        assert_eq!(plan.blockers[0].kind, "profile_identity_unverifiable");
+        assert_eq!(blocked_refusal(&plan).code, CODE_CHECK_FAILED);
+        assert!(first_upgrade_finding(&plan).unwrap().check_failed);
+    }
+
+    #[test]
+    fn a_failed_bundle_comparison_is_a_failed_check() {
+        let mut facts = settled();
+        facts.bundle_drift = Err("list the installed bundles".to_owned());
+        let plan = build_plan(&facts);
+        assert_eq!(plan.blockers[0].kind, "bundle_check_failed");
+        assert_eq!(blocked_refusal(&plan).code, CODE_CHECK_FAILED);
+        assert!(first_upgrade_finding(&plan).unwrap().check_failed);
     }
 }

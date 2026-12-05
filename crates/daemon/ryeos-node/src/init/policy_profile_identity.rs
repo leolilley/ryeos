@@ -104,12 +104,28 @@ pub fn write_policy_profile_identity(
     })
 }
 
+/// Whether the record path names anything, without following a link: only a
+/// missing path is absent, and anything present that is not a regular file
+/// (a link, dangling or not, included) is an error.
+fn record_present(path: &Path) -> Result<bool> {
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_file() => Ok(true),
+        Ok(_) => bail!(
+            "policy profile identity {} is present and is not a regular file",
+            path.display()
+        ),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error)
+            .with_context(|| format!("inspect policy profile identity {}", path.display())),
+    }
+}
+
 /// The recorded identity, verified under the node's own key; `None` when no
 /// record exists. A record that does not parse or whose signature does not
 /// verify is an error, never absent.
 pub fn load_policy_profile_identity(app_root: &Path) -> Result<Option<PolicyProfileIdentity>> {
     let path = policy_profile_identity_path(app_root);
-    if !path.exists() {
+    if !record_present(&path)? {
         return Ok(None);
     }
     let node_key = ryeos_engine::trust::load_node_verifying_key(app_root)
@@ -123,7 +139,7 @@ fn read_policy_profile_identity(
 ) -> Result<Option<PolicyProfileIdentity>> {
     let bytes = match lillux::read_regular_file_bounded_no_follow(path, MAX_RECORD_BYTES) {
         Ok(bytes) => bytes,
-        Err(_) if !path.exists() => return Ok(None),
+        Err(_) if !record_present(path)? => return Ok(None),
         Err(error) => {
             return Err(anyhow::anyhow!(
                 "read policy profile identity {}: {error}",
@@ -214,5 +230,26 @@ mod tests {
             None
         );
         assert_eq!(load_policy_profile_identity(root.path()).unwrap(), None);
+    }
+
+    #[test]
+    fn a_link_at_the_record_path_is_an_error_not_absent() {
+        let node = key(1);
+        let root = app_root_with_record(&node);
+        let path = policy_profile_identity_path(root.path());
+        let real = root.path().join("elsewhere.json");
+        std::fs::rename(&path, &real).unwrap();
+
+        // A link to a real record is not followed.
+        lillux::tree_entry::test_support::make_symlink(&real, &path).unwrap();
+        assert!(read_policy_profile_identity(&path, &node.verifying_key()).is_err());
+        assert!(load_policy_profile_identity(root.path()).is_err());
+
+        // A dangling link is present, not absent.
+        std::fs::remove_file(&path).unwrap();
+        std::fs::remove_file(&real).unwrap();
+        lillux::tree_entry::test_support::make_symlink(&real, &path).unwrap();
+        assert!(read_policy_profile_identity(&path, &node.verifying_key()).is_err());
+        assert!(load_policy_profile_identity(root.path()).is_err());
     }
 }
