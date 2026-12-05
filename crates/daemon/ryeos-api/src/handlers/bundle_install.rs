@@ -3374,6 +3374,47 @@ mod tests {
         marker
     }
 
+    /// The production replace admission, at the call the install handler's
+    /// admission closure makes: the prospective plan for a replacement, then
+    /// preflight's candidate verification over the completed staging tree. A
+    /// replacement whose publisher does not claim the bundle's namespace is
+    /// refused typed, and the installed generation is left as it was.
+    #[test]
+    fn a_replacement_outside_its_publishers_namespaces_is_refused_by_the_production_preflight() {
+        let tmp = tempfile::tempdir().unwrap();
+        atomic_fixture(tmp.path());
+        let (_identity, _trust) = node_registering(tmp.path(), &[("demo", false, &[])]);
+        let publisher = lillux::crypto::SigningKey::from_bytes(&[5; 32]);
+        ryeos_engine::test_support::pin_signer(
+            tmp.path(),
+            &publisher.verifying_key(),
+            "publisher",
+            ryeos_engine::trust::SignerRole::Publisher,
+            ryeos_engine::trust::SignerScope::publisher_default()
+                .with_publisher_claims(&["other"], &[]),
+        );
+        let before = Before::of(tmp.path());
+        let staging = tmp.path().join("staging");
+        write_manifest(&staging, "demo", &[], &publisher);
+        fs::write(staging.join("new.txt"), b"new").unwrap();
+
+        let plan = build_prospective_bundle_plan(tmp.path(), "demo", &staging, true).unwrap();
+        let error = verify_planned_candidate(
+            &plan,
+            "demo",
+            tmp.path(),
+            true,
+            Arc::new(ryeos_engine::isolation::IsolationRuntime::disabled_for_authoring()),
+        )
+        .unwrap_err();
+
+        assert!(
+            format!("{error:#}").contains("bundle_namespace_not_claimed"),
+            "{error:#}"
+        );
+        before.assert_unchanged(tmp.path());
+    }
+
     /// Register `demo` in the lane with `marker`, its installed manifest at
     /// the marker's version and its tree holding `old.txt`.
     fn register_laned_demo(
