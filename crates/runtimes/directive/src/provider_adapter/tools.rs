@@ -6,7 +6,7 @@ use ryeos_directive_definition::ToolSchemaConfig;
 pub fn serialize_tools(tools: &[ToolSchema], tool_schema: &Option<ToolSchemaConfig>) -> Value {
     match tool_schema {
         Some(ts) => serialize_with_template(tools, ts),
-        None => serialize_openai_default(tools),
+        None => serialize_chat_completions_default(tools),
     }
 }
 
@@ -114,10 +114,10 @@ fn empty_object_schema() -> Value {
     json!({"type": "object", "properties": {}})
 }
 
-/// Default OpenAI tool serialization — used when no ToolSchemaConfig
+/// Default chat_completions tool serialization — used when no ToolSchemaConfig
 /// is provided (e.g. test code or minimal profiles). Produces the standard
 /// `{type: "function", function: {name, description, parameters}}` shape.
-fn serialize_openai_default(tools: &[ToolSchema]) -> Value {
+fn serialize_chat_completions_default(tools: &[ToolSchema]) -> Value {
     json!(
         tools
             .iter()

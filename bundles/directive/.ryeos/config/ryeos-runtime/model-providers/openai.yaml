@@ -1,6 +1,7 @@
-# ryeos:signed:2026-11-30T22:15:15Z:d2d62c4c424a7fc4f4d4f8d5614c8d98f344f743f246d3301ceb6cf79e3520ae:FFKCSrilrtYo1xd0kxlST6GmVL7wzBQJHf/KQVHxchQR8R8bBAa4mt3WPVSJ0UE8UPTujjfgEILFsZKgcxgyBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T01:37:56Z:dd4d0bcc1e906b2132946c5f0f2858d7183c86560af7554beb55f30ba7e0180a:/e1ytuMgFi1eH6GnhZwsR2/hKL9SkeSORoMXzUkQTx/d5Tq3FWbQWMZjUs8J0s/1oUdro/pZmL6j2zA3DeWEAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "ryeos-runtime/model-providers"
 family: chat_completions
+capabilities: {seed: true, temperature: true}
 transport:
   kind: remote_http
   base_url: "https://api.openai.com/v1"

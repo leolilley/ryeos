@@ -1,6 +1,7 @@
-# ryeos:signed:2026-12-01T14:32:31Z:23e1120662d30bc80e4a4bd07ea8641e705f64c33729bb1764d73c0f544963a9:SNUQw5iNTADbpjZO8/9p32FmyysFL2GxxuJE2lWRUteLCvkojZCcn5eLBzlilyvgWGFksR9XXHj/7SSJpei2AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T01:37:56Z:d11912704f46bf3bda31ef6738f156f0b6a1d77c52b4d334ce001935a3a771e1:UjxGRp0p91EV+UtYpiT33ftNdMWdRRAa4I3iP8beBMbkAJ2K80yyGslDP2tAAFurlxcDAwaywqgJGKKym5rrCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "ryeos-runtime/model-providers"
 family: chat_completions
+capabilities: {seed: true, temperature: true}
 transport:
   kind: remote_http
   base_url: "https://api.deepseek.com"

@@ -23,6 +23,7 @@ category: "ryeos-runtime/model-providers"
 # setup endpoint rules do not apply. No tariff and no spend authority: the
 # route reports usage, which is recorded, and nothing is priced.
 family: chat_completions
+capabilities: {seed: true, temperature: true}
 transport:
   kind: remote_http
   base_url: "https://gateway.invalid/v1"

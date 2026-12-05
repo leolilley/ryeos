@@ -1,6 +1,7 @@
-# ryeos:signed:2026-09-02T13:27:39Z:b2d6d2c459b0010076afae38a8339084b80b9bcb3dc17d7185433345eb2c0706:2EwekbalPEtTi5Q1LRKAnxYEdO+cu1Kp52F+AfUz15/dJ0fjgHb7cnvFpjXIiQMcS79f8MfxGiqVrPVugUdNBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T01:37:56Z:63b918cfadb6d3e43c92a3ced2065abbe978dd9d7e3c09bdb1b5eae93a2f41dc:67RF3ICtYO+zusinidiH/nmyZt/LQxp4TUZsPAMBA8eCJzB/M+LoiPpGLNg/jHvzIvHdf81fCev9Gb6VUKF6Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "ryeos-runtime/model-providers"
 family: chat_completions
+capabilities: {seed: true, temperature: true}
 transport:
   kind: admitted_local_worker
   execute: worker:local-inference/qwen3-0.6b-cpu-2048

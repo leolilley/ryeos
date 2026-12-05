@@ -200,6 +200,7 @@ fn plant_provider_file(
     std::fs::create_dir_all(&dir)?;
     let body = format!(
         r#"family: chat_completions
+capabilities: {{seed: true, temperature: true}}
 transport:
   kind: remote_http
   base_url: "{base_url}"

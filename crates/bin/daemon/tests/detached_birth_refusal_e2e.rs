@@ -55,6 +55,7 @@ fn plant_mock_provider(root: &Path, base_url: &str, signer: &SigningKey) -> anyh
     std::fs::create_dir_all(&dir)?;
     let body = format!(
         r#"family: chat_completions
+capabilities: {{seed: true, temperature: true}}
 transport:
   kind: remote_http
   base_url: "{base_url}"

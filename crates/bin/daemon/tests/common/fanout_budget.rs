@@ -58,6 +58,7 @@ fn plant_mock_provider_entry(
     let body = format!(
         r#"category: "ryeos-runtime/model-providers"
 family: chat_completions
+capabilities: {{seed: true, temperature: true}}
 transport:
   kind: remote_http
   base_url: "{mock_base_url}"

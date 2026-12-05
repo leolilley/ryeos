@@ -24,8 +24,8 @@ use ryeos_directive_definition::{
     StreamUsageConfig, StreamingConfig, StreamingMode, SystemMessageConfig, UsageAggregation,
 };
 use ryeos_directive_definition::{
-    OutputLimitConfig, OutputLimitSemantics, ProtocolFamily, ProviderConfig, ReasoningConfig,
-    ReasoningMode, ReasoningSchemaConfig, SamplingConfig, StreamErrorConfig, StreamPaths,
+    OutputLimitConfig, OutputLimitSemantics, ProviderConfig, ReasoningConfig, ReasoningMode,
+    ReasoningSchemaConfig, RecordCapabilities, SamplingConfig, StreamErrorConfig, StreamPaths,
     SystemMessageMode,
 };
 use ryeos_runtime::callback_client::CallbackClient;
@@ -803,7 +803,7 @@ fn parse_event_typed(
                         events.push(StreamEvent::Warning {
                             code: "unknown_delta_type".into(),
                             message: format!(
-                                "anthropic content_block_delta type `{other}` not handled"
+                                "content_blocks content_block_delta type `{other}` not handled"
                             ),
                         });
                     }
@@ -1072,7 +1072,7 @@ fn parse_delta_merge(
 
         if is_terminal {
             // Flush accumulated tool calls BEFORE emitting Done.
-            // OpenAI sends finish_reason="tool_calls" when the model
+            // A chat_completions stream sends finish_reason="tool_calls" when the model
             // wants tools dispatched; the old code only flushed on
             // "stop", which meant streamed tool calls never fired.
             let mut indices: Vec<u64> = Vec::new();
@@ -1129,7 +1129,7 @@ fn parse_delta_merge(
         }
     }
 
-    // OpenAI usage: sent as a top-level `usage` object on the final chunk
+    // chat_completions usage: sent as a top-level `usage` object on the final chunk
     // (when stream_options.include_usage: true). The `choices` array is
     // empty on this chunk, so the loop above skips it.
     if let Some(usage_obj) = parsed.get("usage").filter(|usage| !usage.is_null()) {
@@ -1369,7 +1369,7 @@ pub struct StreamingCallInput<'a> {
     pub client: &'a reqwest::Client,
     pub provider: &'a ProviderConfig,
     pub provider_id: &'a str,
-    /// Profile name that matched during daemon preflight (e.g. `"claude-3.5-sonnet"`).
+    /// Profile name that matched during daemon preflight (e.g. `"example-model"`).
     /// Used for diagnostic error messages — never influences wire shape.
     pub matched_profile: Option<&'a str>,
     /// SHA-256 of the canonical-JSON provider config, computed by the daemon
@@ -2242,7 +2242,7 @@ async fn send_prepared_streaming_inner(
     let mut last_response_id: Option<String> = None;
     // Per-stream tool-call accumulator keyed by index; survives
     // across chunks so partial JSON arg fragments concatenate
-    // correctly under both Anthropic (`partial_json`) and OpenAI
+    // correctly under both content_blocks (`partial_json`) and chat_completions
     // (`tool_calls[].function.arguments`) wire shapes.
     let mut tool_state: HashMap<String, String> = HashMap::new();
     // Acknowledged live/ephemeral `cognition_out` publications for this
@@ -3158,54 +3158,24 @@ fn enforce_per_turn_output_byte_cap(
     Ok(())
 }
 
-/// Inject sampling fields into the request body, gated by provider
-/// capabilities. Unknown providers get no fields (fail-closed).
+/// Inject sampling fields into the request body, gated by the
+/// provider record's declared capabilities.
 pub(crate) fn inject_sampling(
     body: &mut Value,
-    family: ProtocolFamily,
+    capabilities: RecordCapabilities,
     sampling: Option<&SamplingConfig>,
 ) {
     if let Some(s) = sampling {
-        let caps = family_capabilities(family);
-        if caps.supports_temperature
+        if capabilities.temperature
             && let Some(temp) = s.temperature
         {
             body["temperature"] = json!(temp);
         }
-        if caps.supports_seed
+        if capabilities.seed
             && let Some(seed) = s.seed
         {
             body["seed"] = json!(seed);
         }
-    }
-}
-
-// ── Provider capabilities ──────────────────────────────────────
-
-/// Capability flags for a protocol family. Used to gate which
-/// sampling fields are safe to inject into the request body.
-#[derive(Debug, Clone, Default)]
-struct ProviderCapabilities {
-    supports_temperature: bool,
-    supports_seed: bool,
-}
-
-/// Look up capabilities for a known protocol family. Falls back to
-/// the conservative default for unrecognised families.
-fn family_capabilities(family: ProtocolFamily) -> ProviderCapabilities {
-    match family {
-        ProtocolFamily::ChatCompletions => ProviderCapabilities {
-            supports_temperature: true,
-            supports_seed: true,
-        },
-        ProtocolFamily::AnthropicMessages => ProviderCapabilities {
-            supports_temperature: true,
-            supports_seed: false,
-        },
-        ProtocolFamily::GoogleGenerateContent => ProviderCapabilities {
-            supports_temperature: true,
-            supports_seed: false,
-        },
     }
 }
 
@@ -3644,6 +3614,7 @@ fn inject_system_prompt(body: &mut Value, system: &str, provider: &ProviderConfi
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ryeos_directive_definition::ProtocolFamily;
 
     #[test]
     fn a_status_body_is_cut_at_a_character_boundary_within_the_bound() {
@@ -4542,27 +4513,6 @@ data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
         );
     }
 
-    #[test]
-    fn family_capabilities_chat_completions_supports_seed() {
-        let caps = family_capabilities(ProtocolFamily::ChatCompletions);
-        assert!(caps.supports_temperature);
-        assert!(caps.supports_seed);
-    }
-
-    #[test]
-    fn family_capabilities_anthropic_omits_seed() {
-        let caps = family_capabilities(ProtocolFamily::AnthropicMessages);
-        assert!(caps.supports_temperature);
-        assert!(!caps.supports_seed);
-    }
-
-    #[test]
-    fn family_capabilities_google_omits_seed() {
-        let caps = family_capabilities(ProtocolFamily::GoogleGenerateContent);
-        assert!(caps.supports_temperature);
-        assert!(!caps.supports_seed);
-    }
-
     // ── Body-level sampling injection tests ─────────────────────
 
     #[test]
@@ -4572,7 +4522,14 @@ data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
             temperature: Some(0.3),
             seed: Some(42),
         };
-        inject_sampling(&mut body, ProtocolFamily::ChatCompletions, Some(&sampling));
+        inject_sampling(
+            &mut body,
+            RecordCapabilities {
+                seed: true,
+                temperature: true,
+            },
+            Some(&sampling),
+        );
         assert_eq!(body["temperature"].as_f64(), Some(0.3));
         assert_eq!(body["seed"].as_u64(), Some(42));
     }
@@ -4586,7 +4543,10 @@ data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
         };
         inject_sampling(
             &mut body,
-            ProtocolFamily::AnthropicMessages,
+            RecordCapabilities {
+                seed: false,
+                temperature: true,
+            },
             Some(&sampling),
         );
         assert_eq!(body["temperature"].as_f64(), Some(0.7));
@@ -4605,7 +4565,10 @@ data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
         };
         inject_sampling(
             &mut body,
-            ProtocolFamily::GoogleGenerateContent,
+            RecordCapabilities {
+                seed: false,
+                temperature: true,
+            },
             Some(&sampling),
         );
         assert_eq!(body["temperature"].as_f64(), Some(0.5));
@@ -4618,7 +4581,14 @@ data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
     #[test]
     fn sampling_injection_with_no_sampling_config_is_noop() {
         let mut body = json!({"model": "test", "messages": []});
-        inject_sampling(&mut body, ProtocolFamily::ChatCompletions, None);
+        inject_sampling(
+            &mut body,
+            RecordCapabilities {
+                seed: true,
+                temperature: true,
+            },
+            None,
+        );
         assert!(body.get("temperature").is_none());
         assert!(body.get("seed").is_none());
     }
@@ -4710,6 +4680,10 @@ data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
         let provider = ProviderConfig {
             category: None,
             family: ProtocolFamily::ChatCompletions,
+            capabilities: ryeos_directive_definition::RecordCapabilities {
+                seed: true,
+                temperature: true,
+            },
             transport: ProviderTransportConfig::RemoteHttp {
                 base_url: "http://example.com".to_string(),
             },
@@ -4754,6 +4728,10 @@ data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
         let provider = ProviderConfig {
             category: None,
             family: ProtocolFamily::ChatCompletions,
+            capabilities: ryeos_directive_definition::RecordCapabilities {
+                seed: true,
+                temperature: true,
+            },
             transport: ProviderTransportConfig::RemoteHttp {
                 base_url: "http://example.com".to_string(),
             },
@@ -4792,6 +4770,10 @@ data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
         let provider = ProviderConfig {
             category: None,
             family: ProtocolFamily::ChatCompletions,
+            capabilities: ryeos_directive_definition::RecordCapabilities {
+                seed: true,
+                temperature: true,
+            },
             transport: ProviderTransportConfig::RemoteHttp {
                 base_url: "http://example.com".to_string(),
             },
@@ -4902,6 +4884,10 @@ data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
         let provider = ProviderConfig {
             category: None,
             family: ProtocolFamily::ChatCompletions,
+            capabilities: ryeos_directive_definition::RecordCapabilities {
+                seed: true,
+                temperature: true,
+            },
             transport: ProviderTransportConfig::RemoteHttp {
                 base_url: "http://example.com".to_string(),
             },
@@ -4933,6 +4919,10 @@ data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
         let provider = ProviderConfig {
             category: None,
             family: ProtocolFamily::ChatCompletions,
+            capabilities: ryeos_directive_definition::RecordCapabilities {
+                seed: true,
+                temperature: true,
+            },
             transport: ProviderTransportConfig::RemoteHttp {
                 base_url: "http://example.com".to_string(),
             },
@@ -4977,6 +4967,10 @@ data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
         let provider = ProviderConfig {
             category: None,
             family: ProtocolFamily::ChatCompletions,
+            capabilities: ryeos_directive_definition::RecordCapabilities {
+                seed: true,
+                temperature: true,
+            },
             transport: ProviderTransportConfig::RemoteHttp {
                 base_url: "http://example.com".to_string(),
             },
@@ -5018,6 +5012,10 @@ data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
         let provider = ProviderConfig {
             category: None,
             family: ProtocolFamily::ChatCompletions,
+            capabilities: ryeos_directive_definition::RecordCapabilities {
+                seed: true,
+                temperature: true,
+            },
             transport: ProviderTransportConfig::RemoteHttp {
                 base_url: "http://example.com".to_string(),
             },

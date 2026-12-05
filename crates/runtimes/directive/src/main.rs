@@ -301,13 +301,11 @@ async fn run_with_envelope(mut envelope: LaunchEnvelope) -> Result<RuntimeResult
     startup_timing::mark_mark_running_done();
 
     let mut runtime_data = std::mem::take(&mut envelope.runtime_data);
-    let provider_snapshot: ResolvedProviderSnapshot =
-        serde_json::from_value(runtime_data.remove(PROVIDER_SNAPSHOT_KEY).ok_or_else(|| {
+    let provider_snapshot: ResolvedProviderSnapshot = ResolvedProviderSnapshot::from_sealed_value(
+        runtime_data.remove(PROVIDER_SNAPSHOT_KEY).ok_or_else(|| {
             anyhow::anyhow!("launch runtime_data missing required {PROVIDER_SNAPSHOT_KEY} value")
-        })?)
-        .map_err(|e| {
-            anyhow::anyhow!("failed to deserialize {PROVIDER_SNAPSHOT_KEY} runtime data: {e}")
-        })?;
+        })?,
+    )?;
     // Execution, continuation and capability risk are sealed by launch
     // preparation, already clamped under their bundle-and-node ceilings; the
     // runtime reads no config of its own.

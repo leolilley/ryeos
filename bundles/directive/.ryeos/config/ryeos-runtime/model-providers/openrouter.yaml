@@ -1,6 +1,7 @@
-# ryeos:signed:2026-12-01T14:32:31Z:8334771794e6d993537f1cb8150a4f4483b47c70cccd77f3f5a53a2f2e56596b:IZhXrqXyJs0iXL57+qMEB6UB03QWaSN+Wts1fop9rxSdZbB/q/fAEvCSlFLwhx0zQ7ZIh+vYEpbdzAcJUBgUAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T01:37:56Z:da6c1d3dec1c353dc90da091a4c491e612826aa2941fbaa927d433cf631acb78:fFqYDn9LMgxw+PqYR18Hla2wbuBUzR9b02seY8GAlYK/N3n0Bp6Oi7Vtsp2lW6hRYHbMDH/9u7ocoGlmPQMVAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "ryeos-runtime/model-providers"
 family: chat_completions
+capabilities: {seed: true, temperature: true}
 transport:
   kind: remote_http
   base_url: "https://openrouter.ai/api/v1"

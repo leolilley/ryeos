@@ -39,9 +39,6 @@ struct Pin {
 /// Removes the Codex words from the CLI.
 const CODEX_SIGN_IN_MOVES_TO_BUNDLE: &str =
     "the Codex login composite moves out of the CLI into the codex bundle's signed sign-in graph";
-/// Removes the provider words from the directive kind and runtime.
-const PROTOCOL_FAMILY_BECOMES_DATA: &str = "a provider's protocol family becomes data its provider record declares, resolved to a registered codec";
-
 const PINS: &[Pin] = &[
     Pin {
         path: "crates/bin/cli/src/codex_device_login.rs",
@@ -78,48 +75,6 @@ const PINS: &[Pin] = &[
         word: "codex",
         count: 2,
         removed_when: CODEX_SIGN_IN_MOVES_TO_BUNDLE,
-    },
-    Pin {
-        path: "crates/kinds/directive-definition/src/lib.rs",
-        word: "anthropic",
-        count: 5,
-        removed_when: PROTOCOL_FAMILY_BECOMES_DATA,
-    },
-    Pin {
-        path: "crates/runtimes/directive/src/provider_adapter/messages.rs",
-        word: "anthropic",
-        count: 1,
-        removed_when: PROTOCOL_FAMILY_BECOMES_DATA,
-    },
-    Pin {
-        path: "crates/runtimes/directive/src/provider_adapter/messages.rs",
-        word: "openai",
-        count: 7,
-        removed_when: PROTOCOL_FAMILY_BECOMES_DATA,
-    },
-    Pin {
-        path: "crates/runtimes/directive/src/provider_adapter/streaming.rs",
-        word: "anthropic",
-        count: 3,
-        removed_when: PROTOCOL_FAMILY_BECOMES_DATA,
-    },
-    Pin {
-        path: "crates/runtimes/directive/src/provider_adapter/streaming.rs",
-        word: "claude",
-        count: 1,
-        removed_when: PROTOCOL_FAMILY_BECOMES_DATA,
-    },
-    Pin {
-        path: "crates/runtimes/directive/src/provider_adapter/streaming.rs",
-        word: "openai",
-        count: 3,
-        removed_when: PROTOCOL_FAMILY_BECOMES_DATA,
-    },
-    Pin {
-        path: "crates/runtimes/directive/src/provider_adapter/tools.rs",
-        word: "openai",
-        count: 3,
-        removed_when: PROTOCOL_FAMILY_BECOMES_DATA,
     },
 ];
 
