@@ -286,10 +286,9 @@ pub fn sign_content_bounded(
     // written below, and the final String checks the complete UTF-8 encoding.
     let mut output = unsafe { output.assume_init() };
     let hash = fixed_hex_digest(body.as_bytes());
-    if let Ok(text) = std::str::from_utf8(&hash) {
-        crate::item_signing::before_item_signature(&signing_key.verifying_key(), text)
-            .map_err(|refused| refused.code())?;
-    }
+    let text = std::str::from_utf8(&hash).map_err(|_| "item_signing_digest_not_utf8")?;
+    crate::item_signing::before_item_signature(&signing_key.verifying_key(), text)
+        .map_err(|refused| refused.code())?;
     let signature = signing_key.sign(&hash);
     let mut encoded = [0; 88];
     let encoded_len = base64::engine::general_purpose::STANDARD

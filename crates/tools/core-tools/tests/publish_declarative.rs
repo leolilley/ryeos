@@ -424,3 +424,50 @@ fn declarative_publish_is_idempotent_without_bin_directory() {
     assert!(!report2.manifest_changed);
     assert!(report2.sign_report.failed.is_empty());
 }
+
+#[test]
+fn a_file_added_after_the_publish_consent_is_not_signed_and_the_run_refuses() {
+    if !core_bundle().join(ryeos_engine::AI_DIR).is_dir() {
+        eprintln!("skipping: bundles/core not found");
+        return;
+    }
+    let key = load_dev_signing_key();
+    let tmp = tempfile::tempdir().unwrap();
+    let bundle = create_declarative_bundle(tmp.path());
+    let registry = prepare_core_registry(tmp.path(), &key);
+    let consented =
+        ryeos_core_tools::actions::sign_bundle::bundle_signing_targets(&bundle, &["manifest.yaml"])
+            .unwrap();
+    // The person consented to this list; one more file appears afterwards.
+    let late = bundle.join(ryeos_engine::AI_DIR).join("late-addition.yaml");
+    std::fs::write(&late, "late: true\n").unwrap();
+    let opts = ryeos_core_tools::actions::publish::PublishOptions {
+        bundle_source: bundle.clone(),
+        registry_roots: vec![registry],
+        signing_key: key.clone(),
+        base_trust_store: None,
+        owner: "test".to_string(),
+        name: None,
+        skip_unsignable: false,
+        allow_namespace_mismatch: false,
+        emit_trust_doc: false,
+    };
+    let refused = ryeos_core_tools::actions::publish::run_publish_consented(
+        &opts,
+        &consented,
+        &["manifest.yaml"],
+    )
+    .unwrap_err();
+    assert!(
+        format!("{refused:#}").contains("item_signing_tree_changed"),
+        "{refused:#}"
+    );
+    assert_eq!(std::fs::read_to_string(&late).unwrap(), "late: true\n");
+    assert!(
+        !bundle
+            .join(ryeos_engine::AI_DIR)
+            .join("manifest.yaml")
+            .exists(),
+        "nothing was signed or generated"
+    );
+}

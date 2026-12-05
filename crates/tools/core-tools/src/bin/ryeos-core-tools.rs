@@ -797,7 +797,7 @@ fn run_build(
     stdin_json: bool,
     consent_count: Option<usize>,
 ) -> anyhow::Result<()> {
-    use ryeos_core_tools::actions::publish::{PublishOptions, run_publish};
+    use ryeos_core_tools::actions::publish::{PublishOptions, run_publish_consented};
     use ryeos_engine::roots;
 
     let (
@@ -875,17 +875,21 @@ fn run_build(
     let base_trust_store = registry_root_trust(&app_root)?;
     let owner = resolve_publish_owner(owner, &signing_key, &base_trust_store);
 
-    let report = run_publish(&PublishOptions {
-        bundle_source: source_path,
-        registry_roots,
-        signing_key,
-        base_trust_store: Some(base_trust_store),
-        owner,
-        name,
-        skip_unsignable,
-        allow_namespace_mismatch,
-        emit_trust_doc: !no_trust_doc,
-    })?;
+    let report = run_publish_consented(
+        &PublishOptions {
+            bundle_source: source_path,
+            registry_roots,
+            signing_key,
+            base_trust_store: Some(base_trust_store),
+            owner,
+            name,
+            skip_unsignable,
+            allow_namespace_mismatch,
+            emit_trust_doc: !no_trust_doc,
+        },
+        &targets,
+        &extra_targets,
+    )?;
 
     println!("{}", serde_json::to_string_pretty(&report)?);
     Ok(())

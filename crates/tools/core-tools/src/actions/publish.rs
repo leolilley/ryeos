@@ -104,11 +104,41 @@ pub struct PublishReport {
 }
 
 pub fn run_publish(opts: &PublishOptions) -> Result<PublishReport> {
+    run_publish_checked(opts, None)
+}
+
+/// [`run_publish`] over a tree the person consented to as `consented`
+/// (`sign_bundle::bundle_signing_targets` with the same `extra` names): the
+/// staged generation is checked against that list before any signature, and a
+/// tree that no longer enumerates to it is refused `item_signing_tree_changed`.
+pub fn run_publish_consented(
+    opts: &PublishOptions,
+    consented: &[String],
+    extra: &[&str],
+) -> Result<PublishReport> {
+    run_publish_checked(opts, Some((consented, extra)))
+}
+
+fn run_publish_checked(
+    opts: &PublishOptions,
+    consented: Option<(&[String], &[&str])>,
+) -> Result<PublishReport> {
     // Every phase authors a private sibling copy. Only a fully signed, flushed
     // generation is exchanged into the public bundle path, so a late failure
     // cannot expose a half-cleaned CAS or a mixture of old and new signatures.
     let live_root = opts.bundle_source.clone();
     super::publisher_transaction::with_staged_bundle_generation(&live_root, |staging| {
+        if let Some((consented, extra)) = consented {
+            let current = sign_bundle::bundle_signing_targets(staging, extra)?;
+            if current != consented {
+                bail!(
+                    "item_signing_tree_changed: the bundle changed after the signing consent \
+                     ({} item(s) consented, {} now); nothing was signed",
+                    consented.len(),
+                    current.len()
+                );
+            }
+        }
         let effective_bundle_name = match opts.name.as_deref() {
             Some(name) => name.to_owned(),
             None => declared_manifest_name(staging)?,
