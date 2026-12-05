@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-17T01:51:08Z:0e1075a024d866d68f75d84a0befca00fe2ca4be8f4aeaddd2e6d4eaf7852465:HX+5nsAw+RLaFDfNlpf22YKvhnVp97xMrxP5VQjVNlAyrJ6VXeSZekt04TqKEooEO7SJ3/D8bwFUau7hoVhJBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T23:39:33Z:bf9fa1b6193c9fe27d5dbd2fccfe269dcd6c5a5c5ff2b9333513cfd91bfc6ba9:V325n8SWf/RaWF35s+gAzDI3tyir8C7/Jd7crt4W/trVlKzOByMZpX61jRtxDo693dkAAhVve5eppOSOyBymAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: protocol
 name: persistent_session
 category: ryeos/core
@@ -17,6 +17,7 @@ capabilities:
 lifecycle:
   mode: managed
 callback_channel: none
+recording_depth: opaque
 session:
   process_mode: pooled_requests
   cleanup_authority: not_required

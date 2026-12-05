@@ -453,8 +453,14 @@ impl PublicKey {
                 if key.verify_strict(message, &signature).is_ok() {
                     return Ok(());
                 }
-                use ed25519_dalek::Verifier as _;
-                Err(if key.verify(message, &signature).is_ok() {
+                // The one sanctioned plain verify: only after the strict check
+                // refused, to tell a non-strict-only signature from an invalid one.
+                #[allow(clippy::disallowed_methods)]
+                let non_strict = {
+                    use ed25519_dalek::Verifier as _;
+                    key.verify(message, &signature).is_ok()
+                };
+                Err(if non_strict {
                     VerifyError::Ed25519NotStrict
                 } else {
                     VerifyError::Invalid
@@ -531,6 +537,19 @@ impl KeySignature {
 
     pub fn as_bytes(&self) -> &[u8] {
         &self.0
+    }
+
+    /// A signature carried as standard padded base64, untagged.
+    pub fn from_base64(encoded: &str) -> Result<Self, SignatureParseError> {
+        if encoded.len() > MAX_SIGNATURE_BYTES.div_ceil(3) * 4 {
+            return Err(SignatureParseError::Length {
+                found: encoded.len() / 4 * 3,
+            });
+        }
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(encoded)
+            .map_err(|_| SignatureParseError::Base64)?;
+        Self::from_bytes(&bytes)
     }
 }
 
@@ -648,7 +667,7 @@ impl fmt::Display for Fingerprint {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use ring::rand::SystemRandom;
     use ring::signature::{
@@ -900,11 +919,11 @@ mod tests {
         out
     }
 
-    #[test]
-    fn an_ed25519_signature_valid_only_non_strictly_gets_its_own_code() {
-        // R is the identity point (small order) and s = H(R || A || M) * a, so
-        // [s]B - [H]A equals R exactly: the cofactorless non-strict check
-        // passes and the strict check refuses the small-order R.
+    /// The key from seed `[7; 32]` and a signature over `message` that the
+    /// cofactorless non-strict check accepts and the strict check refuses:
+    /// R is the identity point (small order) and s = H(R || A || M) * a, so
+    /// [s]B - [H]A equals R exactly.
+    pub(crate) fn non_strict_only_signature(message: &[u8]) -> (PublicKey, [u8; 64]) {
         let seed = [7u8; 32];
         let (_, public) = ed25519_pair();
         let expanded = sha2::Sha512::digest(seed);
@@ -918,12 +937,19 @@ mod tests {
         let mut hasher = sha2::Sha512::new();
         hasher.update(r_identity);
         hasher.update(public.raw_bytes());
-        hasher.update(MESSAGE);
+        hasher.update(message);
         let challenge = reduce_order(&hasher.finalize());
         let s = mul_mod_order(&challenge, &reduce_order(&secret));
         let mut bytes = [0u8; 64];
         bytes[..32].copy_from_slice(&r_identity);
         bytes[32..].copy_from_slice(&order_to_le32(&s));
+        (public, bytes)
+    }
+
+    #[test]
+    #[allow(clippy::disallowed_methods)] // shows the library's plain check accepts it
+    fn an_ed25519_signature_valid_only_non_strictly_gets_its_own_code() {
+        let (public, bytes) = non_strict_only_signature(MESSAGE);
         let signature = KeySignature::from_bytes(&bytes).unwrap();
 
         use ed25519_dalek::Verifier as _;
@@ -1007,6 +1033,23 @@ mod tests {
         );
         assert!(KeySignature::from_bytes(&[]).is_err());
         assert!(KeySignature::from_bytes(&vec![1u8; MAX_SIGNATURE_BYTES + 1]).is_err());
+    }
+
+    #[test]
+    fn an_untagged_base64_signature_reads_and_bad_base64_is_refused() {
+        let encoded = b64(&[3u8; 64]);
+        assert_eq!(
+            KeySignature::from_base64(&encoded).unwrap().as_bytes(),
+            &[3u8; 64]
+        );
+        assert_eq!(
+            KeySignature::from_base64("not base64!").unwrap_err(),
+            SignatureParseError::Base64
+        );
+        assert!(matches!(
+            KeySignature::from_base64(&"A".repeat(MAX_SIGNATURE_BYTES * 2)),
+            Err(SignatureParseError::Length { .. })
+        ));
     }
 
     #[test]

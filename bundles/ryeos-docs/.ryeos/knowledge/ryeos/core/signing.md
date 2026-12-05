@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-04T01:14:52Z:0df2df30210ff6640e2204c636aac07db2558b525d600236265bbe096f34096c:ymr40HJAWwEraDLRiIAMStnL8J7VrU8l6r0OGzSsx7L41xIgpfJHKbZsPvwEC2j9ZCREwNmBvqSPnJh7NEM0Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-04T22:16:50Z:3aee7df2d4af446667b7f139c8179ac71aefbac7e81482dd9f7fe849d21ec7af:558bLiqg/x/OmLSM9Qv49ecSneNY3V36m7Uh+4mjifdYTn+0dpEcCHMMaaygcJPKlx+izPOVIRbtYZhfdfmLDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 category: ryeos/core
@@ -180,7 +180,7 @@ key the node has pinned, for that project.
 can declare `owns_namespaces` (core owns `ryeos/core`). A project file inside
 an owned namespace, such as a copy of a core runtime at
 `.ryeos/tools/ryeos/core/runtimes/python/function.yaml`, is refused with a 409
-`reserved_namespace_shadow` instead of winning resolution, even when a pinned
+`project_item_shadows_installed_bundle` instead of winning resolution, even when a pinned
 key signed it. An installed bundle's name is reserved the same way, so a
 project item under another installed bundle's name is refused too. See
 [Spaces](spaces.md).
