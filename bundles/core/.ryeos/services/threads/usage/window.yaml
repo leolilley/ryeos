@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-05T14:17:38Z:d63ea4f12a80b6d9953c9f34fc83daa5df6a76924e3cb6a3f48db64a2392da6a:jVFUJSYLmYNg2NTpUdWGpitK57lyETI5+SuA9G2clpz6VMIg1cszEYWBZidEMIys8h1nFNzL++IO3u9IeXxqAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T15:51:47Z:74369673f604ac993e5423a2d55a6c0c058d19e057df286bb79cb362bd4a0098:RrpxBBzwSNB56a8tZYgsBs3DuqW7POCqKWPx9Wi4i5iBLu9aHTkrnxuujH74JxaD+hsR8d6o1q6E7EPDmjFvCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: threads.usage.window
 class: owner_filtered
@@ -32,7 +32,7 @@ disclosure:
     - "/tokens_per_second"
     - "/reason"
     - "/duration"
-    - "/elapsed_seconds"
+    - "/active_seconds"
     - "/threads_counted"
     - "/threads_without_metrics"
     - "/truncated"

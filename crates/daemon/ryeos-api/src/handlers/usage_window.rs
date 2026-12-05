@@ -154,7 +154,7 @@ pub fn is_truncated(threads_in_window: i64) -> bool {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Rate {
     pub tokens_per_second: Option<f64>,
-    pub elapsed_seconds: u64,
+    pub active_seconds: u64,
     pub threads_counted: usize,
     pub threads_without_metrics: usize,
 }
@@ -181,7 +181,7 @@ pub fn rate(samples: &[RateSample]) -> Rate {
         (active_ms > 0).then(|| tokens.max(0) as f64 / (active_ms as f64 / 1000.0));
     Rate {
         tokens_per_second,
-        elapsed_seconds: active_ms / 1000,
+        active_seconds: active_ms / 1000,
         threads_counted: counted,
         threads_without_metrics: without,
     }
@@ -307,7 +307,7 @@ pub async fn handle_at(
         "spend_total": Value::Object(spend_total_json),
         "tokens_per_second": rate.tokens_per_second,
         "duration": "active",
-        "elapsed_seconds": rate.elapsed_seconds,
+        "active_seconds": rate.active_seconds,
         "threads_counted": rate.threads_counted,
         "threads_without_metrics": rate.threads_without_metrics,
         "truncated": is_truncated(thread_count),
@@ -390,7 +390,7 @@ mod tests {
             sample(1_000, None),
         ]);
         assert_eq!(report.tokens_per_second, Some(7.5));
-        assert_eq!(report.elapsed_seconds, 20);
+        assert_eq!(report.active_seconds, 20);
         assert_eq!(report.threads_counted, 2);
         assert_eq!(report.threads_without_metrics, 2);
     }
@@ -403,7 +403,7 @@ mod tests {
         assert_eq!(sample.active_ms, Some(10_000));
         let report = rate(&[sample]);
         assert_eq!(report.tokens_per_second, Some(10.0));
-        assert_eq!(report.elapsed_seconds, 10);
+        assert_eq!(report.active_seconds, 10);
         assert_eq!(RateSample::of(100, None).active_ms, None);
     }
 
@@ -418,7 +418,7 @@ mod tests {
     fn rate_is_null_when_no_thread_has_a_positive_active_duration() {
         let report = rate(&[sample(500, None), sample(10, Some(0))]);
         assert_eq!(report.tokens_per_second, None);
-        assert_eq!(report.elapsed_seconds, 0);
+        assert_eq!(report.active_seconds, 0);
         assert_eq!(report.threads_counted, 1);
         assert_eq!(report.threads_without_metrics, 1);
         assert_eq!(rate(&[]).tokens_per_second, None);

@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T14:17:38Z:3b2a561583f75845b1fa62bf7971b9842de12a42e8477780ac819dc0514719e4:rONt5gto70oEe1XmOJF2NpaakMtXpHuUFcU7EKBcLJen0/eucmmrbKtXleOgzR5OKSulxMeFHO+xbL0BIgCrAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T15:51:47Z:5003fac72e2a07ee4475a2812cef42d78be5aa6cd9165903129d42b6741dd5c2:mcAMFyjfesDPJuxSHg8Rd51T2TGFd3aRm8cZG7Mdxn+FJXXW97PaZLM/br5iEm9vxvTLCk21R+j7GGY08vvjCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 tags: [fundamentals, threads, execution, lifecycle]
 version: "1.0.0"
@@ -131,7 +131,7 @@ not split. A continued thread's usage is counted once, under its successor.
 | `rows` | The same counts per provider, model and profile, each with a `spend` and its reason when there is none. |
 | `spend`, `spend_total` | A row's spend is `{"unit": "usd", "value": "0.1234"}`, a canonical decimal string, never a float. `spend_total` maps each unit, in byte order, to its total (`{"usd": "4"}`); amounts of different units are never added. The unit comes only from node-admitted data, never from the provider's name. A row whose unit is not known has `spend: null` and `spend_unavailable: "unit_unknown"`, adds nothing to `spend_total` and is never given a default unit. No stored usage record carries a unit yet, so every row reads `unit_unknown` and `spend_total` is empty until one does. |
 | `tokens_per_second` | Output tokens divided by summed active seconds, over one set of threads: those among the newest 500 in the window whose snapshot carries `turn_metrics`. Null, with `reason: "no_thread_duration_in_window"`, when that set has no positive active time. |
-| `duration`, `elapsed_seconds` | `duration` is `"active"`: each thread's `elapsed_ms` minus `paused_ms` from its `turn_metrics`, so time waiting on a person's approval is not counted. `elapsed_seconds` is the sum over the rate's thread set. |
+| `duration`, `active_seconds` | `duration` is `"active"`: each thread's `elapsed_ms` minus `paused_ms` from its `turn_metrics`, so time waiting on a person's approval is not counted. `active_seconds` is the sum over the rate's thread set. |
 | `threads_counted`, `threads_without_metrics` | Threads in the rate's set, and threads among the newest 500 with no `turn_metrics` (a continued or unsettled thread). A thread without metrics is left out of both the numerator and the denominator of `tokens_per_second`; it is still in `totals` and `rows`, which cover the whole window. |
 | `truncated` | True when the window holds more than 500 threads. Only the rate is limited to the newest 500 by `settled_at`; `totals`, `rows` and `spend_total` still cover all of them. |
 
