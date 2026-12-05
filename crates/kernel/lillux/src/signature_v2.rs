@@ -15,12 +15,11 @@
 //! signature's length is judged by that key, and an unknown algorithm tag is a
 //! typed refusal at parse. Nothing here calls a signature library to verify.
 
-use crate::crypto::{Fingerprint, KeyAlgorithm, PublicKey, TaggedSignature};
+use crate::crypto::{Ed25519SigningKey, Fingerprint, KeyAlgorithm, PublicKey, TaggedSignature};
 use crate::signature::{
     SIGNATURE_PREFIX, content_hash, fixed_hex_digest, is_signature_line, preferred_newline,
     split_shebang_body, strip_signature_lines_with_envelope,
 };
-use ed25519_dalek::{Signer as _, SigningKey};
 
 /// Marker that opens a v2 signature line's payload area.
 pub const SIGNATURE_PREFIX_V2: &str = "ryeos:signed:v2:";
@@ -101,8 +100,6 @@ pub enum SignatureEnvelopeError {
     OutOfPosition,
     /// More than one signature line is present.
     Duplicate,
-    /// The signing key is refused by the key path (a weak or small-order key).
-    SigningKeyRefused,
 }
 
 impl SignatureEnvelopeError {
@@ -115,7 +112,6 @@ impl SignatureEnvelopeError {
             SignatureEnvelopeError::NotASignatureLine => "signature_envelope_absent",
             SignatureEnvelopeError::OutOfPosition => "signature_envelope_out_of_position",
             SignatureEnvelopeError::Duplicate => "signature_envelope_duplicate",
-            SignatureEnvelopeError::SigningKeyRefused => "signature_signing_key_refused",
         }
     }
 }
@@ -139,19 +135,11 @@ impl std::fmt::Display for SignatureEnvelopeError {
             SignatureEnvelopeError::Duplicate => {
                 f.write_str("item contains more than one signature envelope")
             }
-            SignatureEnvelopeError::SigningKeyRefused => {
-                f.write_str("the signing key is refused by the key path")
-            }
         }
     }
 }
 
 impl std::error::Error for SignatureEnvelopeError {}
-
-fn signer_public_key(key: &SigningKey) -> Result<PublicKey, SignatureEnvelopeError> {
-    PublicKey::from_ed25519(key.verifying_key())
-        .map_err(|_| SignatureEnvelopeError::SigningKeyRefused)
-}
 
 /// Fields of a parsed v2 signature line. `signed_at` is the signer's claim:
 /// it is covered by the signature but is not independently attested.
@@ -188,24 +176,24 @@ pub fn signed_payload_v2(
 pub fn sign_content_v2_at(
     body: &str,
     domain: Domain,
-    signing_key: &SigningKey,
+    signing_key: &Ed25519SigningKey,
     prefix: &str,
     suffix: Option<&str>,
     signed_at: &str,
-) -> Result<String, SignatureEnvelopeError> {
+) -> String {
     sign_content_v2_at_with_options(body, domain, signing_key, prefix, suffix, signed_at, false)
 }
 
 pub fn sign_content_v2_at_with_options(
     body: &str,
     domain: Domain,
-    signing_key: &SigningKey,
+    signing_key: &Ed25519SigningKey,
     prefix: &str,
     suffix: Option<&str>,
     signed_at: &str,
     after_shebang: bool,
-) -> Result<String, SignatureEnvelopeError> {
-    let public = signer_public_key(signing_key)?;
+) -> String {
+    let public = signing_key.public_key();
     let (shebang, rest) = split_shebang_body(body, after_shebang);
     let newline = preferred_newline(body);
     // As in v1, the signature covers every byte except its own line; a
@@ -218,11 +206,9 @@ pub fn sign_content_v2_at_with_options(
     let fingerprint = public.fingerprint();
     let algorithm = public.algorithm();
     let payload = signed_payload_v2(domain, signed_at, &hash, &fingerprint, algorithm);
-    let signature: ed25519_dalek::Signature = signing_key.sign(&payload);
     let tagged = TaggedSignature {
         algorithm,
-        signature: crate::crypto::KeySignature::from_bytes(&signature.to_bytes())
-            .map_err(|_| SignatureEnvelopeError::Malformed)?,
+        signature: signing_key.sign(&payload),
     }
     .to_tagged_string();
     let fp = fingerprint.to_hex();
@@ -232,30 +218,30 @@ pub fn sign_content_v2_at_with_options(
         None => format!("{prefix} {SIGNATURE_PREFIX_V2}{signed_at}:{hash}:{tagged}:{fp}"),
     };
 
-    Ok(match shebang {
+    match shebang {
         Some(shebang) => format!("{shebang}{newline}{sig_line}{newline}{rest}"),
         None => format!("{sig_line}{newline}{rest}"),
-    })
+    }
 }
 
 pub fn sign_content_v2(
     body: &str,
     domain: Domain,
-    signing_key: &SigningKey,
+    signing_key: &Ed25519SigningKey,
     prefix: &str,
     suffix: Option<&str>,
-) -> Result<String, SignatureEnvelopeError> {
+) -> String {
     sign_content_v2_with_options(body, domain, signing_key, prefix, suffix, false)
 }
 
 pub fn sign_content_v2_with_options(
     body: &str,
     domain: Domain,
-    signing_key: &SigningKey,
+    signing_key: &Ed25519SigningKey,
     prefix: &str,
     suffix: Option<&str>,
     after_shebang: bool,
-) -> Result<String, SignatureEnvelopeError> {
+) -> String {
     sign_content_v2_at_with_options(
         body,
         domain,
@@ -445,11 +431,11 @@ pub fn sign_witness_v2(
     envelope_digest: &str,
     witnessed_at: &str,
     witness_seq: u64,
-    node_key: &SigningKey,
+    node_key: &Ed25519SigningKey,
     prefix: &str,
     suffix: Option<&str>,
-) -> Result<String, SignatureEnvelopeError> {
-    let public = signer_public_key(node_key)?;
+) -> String {
+    let public = node_key.public_key();
     let fingerprint = public.fingerprint();
     let algorithm = public.algorithm();
     let payload = witness_payload_v2(
@@ -459,21 +445,19 @@ pub fn sign_witness_v2(
         &fingerprint,
         algorithm,
     );
-    let signature: ed25519_dalek::Signature = node_key.sign(&payload);
     let tagged = TaggedSignature {
         algorithm,
-        signature: crate::crypto::KeySignature::from_bytes(&signature.to_bytes())
-            .map_err(|_| SignatureEnvelopeError::Malformed)?,
+        signature: node_key.sign(&payload),
     }
     .to_tagged_string();
     let fp = fingerprint.to_hex();
     let body = format!(
         "{prefix} {WITNESS_PREFIX_V2}{witnessed_at}:{witness_seq}:{envelope_digest}:{tagged}:{fp}"
     );
-    Ok(match suffix {
+    match suffix {
         Some(s) => format!("{body} {s}"),
         None => body,
-    })
+    }
 }
 
 /// Parse a witness stamp line.

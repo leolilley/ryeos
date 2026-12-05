@@ -14,16 +14,16 @@ const PAYLOAD_DIGEST: &str = "39ab7f9f67de9fffeed619240402814ac257cd6146f9544c88
 const SIG: &str =
     "8C790t/GmXZgRb74HmRsNVr4oWrd4OBZwKT65oOLdHH9GvM6KkU14v1Rx/xIhCVw9fUAODrM1a/qeUtues/KDA==";
 
-fn key() -> SigningKey {
-    SigningKey::from_bytes(&SEED)
+fn key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&SEED)
 }
 
 fn public() -> PublicKey {
-    PublicKey::from_ed25519(key().verifying_key()).unwrap()
+    key().public_key()
 }
 
 fn signed(domain: Domain) -> (String, SignatureHeaderV2) {
-    let line = sign_content_v2_at(BODY, domain, &key(), "#", None, AT).unwrap();
+    let line = sign_content_v2_at(BODY, domain, &key(), "#", None, AT);
     let header = parse_signature_line_v2(line.lines().next().unwrap(), "#", None).unwrap();
     (line, header)
 }
@@ -44,7 +44,7 @@ fn golden_vector_matches_independent_ed25519() {
     assert_eq!(crate::cas::sha256_hex(&payload), PAYLOAD_DIGEST);
     assert_eq!(public().fingerprint(), fingerprint);
     assert_eq!(content_hash(BODY), HASH);
-    let line = sign_content_v2_at(BODY, Domain::Item, &key(), "#", None, AT).unwrap();
+    let line = sign_content_v2_at(BODY, Domain::Item, &key(), "#", None, AT);
     assert_eq!(
         line,
         format!("# ryeos:signed:v2:{AT}:{HASH}:ed25519:{SIG}:{FP}\n{BODY}")
@@ -176,7 +176,13 @@ fn a_signature_never_verifies_under_another_domain() {
 
 #[test]
 fn a_v1_line_is_refused_with_a_typed_error() {
-    let v1 = sign_content_at("body\n", &key(), "#", None, AT);
+    let v1 = sign_content_at(
+        "body\n",
+        &ed25519_dalek::SigningKey::from_bytes(&SEED),
+        "#",
+        None,
+        AT,
+    );
     let err = parse_signature_line_v2(v1.lines().next().unwrap(), "#", None).unwrap_err();
     assert_eq!(err, SignatureEnvelopeError::V1);
     assert_eq!(err.code(), "signature_envelope_v1");
@@ -306,7 +312,7 @@ fn round_trips_in_every_envelope() {
         ("/*", Some("*/"), "a { b: c }\n"),
     ] {
         for domain in Domain::ALL {
-            let line = sign_content_v2_at(body, domain, &key(), prefix, suffix, AT).unwrap();
+            let line = sign_content_v2_at(body, domain, &key(), prefix, suffix, AT);
             let (stripped, header) =
                 strip_canonical_signature_v2(&line, prefix, suffix, false).unwrap();
             assert_eq!(stripped, body);
@@ -323,8 +329,7 @@ fn round_trips_in_every_envelope() {
 #[test]
 fn shebang_placement_round_trips() {
     let body = "#!/bin/sh\necho hi\n";
-    let line =
-        sign_content_v2_at_with_options(body, Domain::Item, &key(), "#", None, AT, true).unwrap();
+    let line = sign_content_v2_at_with_options(body, Domain::Item, &key(), "#", None, AT, true);
     assert!(line.starts_with("#!/bin/sh\n# ryeos:signed:v2:"));
     let (stripped, header) = strip_canonical_signature_v2(&line, "#", None, true).unwrap();
     assert_eq!(stripped, body);
@@ -354,7 +359,7 @@ fn a_second_signature_line_is_out_of_position() {
 fn witness_signs_and_verifies_and_an_edited_field_fails() {
     let digest = "ab".repeat(32);
     let at = "2026-01-02T03:04:05Z";
-    let line = sign_witness_v2(&digest, at, 7, &key(), "#", None).unwrap();
+    let line = sign_witness_v2(&digest, at, 7, &key(), "#", None);
     // Golden vector computed with python3 `cryptography`.
     assert_eq!(
         line,
@@ -393,11 +398,10 @@ fn witness_signs_and_verifies_and_an_edited_field_fails() {
     let mut edited = header.clone();
     edited.signature.algorithm = KeyAlgorithm::P256;
     assert!(!verify_witness_v2(&edited, &node));
-    let other =
-        PublicKey::from_ed25519(SigningKey::from_bytes(&[43u8; 32]).verifying_key()).unwrap();
+    let other = Ed25519SigningKey::from_seed(&[43u8; 32]).public_key();
     assert!(!verify_witness_v2(&header, &other));
 
-    let html = sign_witness_v2(&digest, at, 7, &key(), "<!--", Some("-->")).unwrap();
+    let html = sign_witness_v2(&digest, at, 7, &key(), "<!--", Some("-->"));
     let parsed = parse_witness_line_v2(&html, "<!--", Some("-->")).unwrap();
     assert_eq!(parsed, header);
 }
