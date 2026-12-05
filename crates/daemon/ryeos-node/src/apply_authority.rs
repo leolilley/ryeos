@@ -20,7 +20,7 @@
 //!   documents that say so accept it.
 
 use anyhow::{Context, Result, bail, ensure};
-use lillux::crypto::{Signer as _, SigningKey, Verifier as _, VerifyingKey};
+use lillux::crypto::{Signer as _, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 
 use crate::offline_operation::contract::{SignedRequest, decode_signature, encode_signature};
@@ -133,7 +133,7 @@ pub fn verify(
                 "apply_authority_unexpected_request: an operator-signed document carries no request"
             );
             let key = (accept.operator_key)(accept.claimed_operator)?;
-            key.verify(canonical, &signature).context(
+            lillux::crypto::verify_ed25519(&key, canonical, &signature).context(
                 "apply_authority_signature_invalid: the operator signature does not verify",
             )?;
             Ok(Established {
@@ -152,9 +152,7 @@ pub fn verify(
                 "apply_authority_unexpected_request: a node-signed document that names no \
                  request carries none"
             );
-            accept
-                .node_key
-                .verify(canonical, &signature)
+            lillux::crypto::verify_ed25519(accept.node_key, canonical, &signature)
                 .context("apply_authority_signature_invalid: the node signature does not verify")?;
             Ok(Established {
                 operator_fingerprint: None,
@@ -165,9 +163,7 @@ pub fn verify(
                 "apply_authority_request_missing: the document names an authorizing request and \
                  carries none",
             )?;
-            accept
-                .node_key
-                .verify(canonical, &signature)
+            lillux::crypto::verify_ed25519(accept.node_key, canonical, &signature)
                 .context("apply_authority_signature_invalid: the node signature does not verify")?;
             ensure!(
                 request.digest()? == *request_digest,

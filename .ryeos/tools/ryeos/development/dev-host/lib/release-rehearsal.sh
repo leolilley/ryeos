@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-04T06:12:33Z:1df088e181064ef4866af59200e2b0028fab160c7b5c6844db602f3738a8d214:vio9pVC7xukydHQGm/idnM5ZnWuVt2PgY34/Xy8sjo6qtiOY0Ab1JT/VmsRWUphKYt12HscfA8a0eu1S53s2Cw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T08:33:45Z:1b2bc1b90467a6074386de9150954c811b640fbb0b433c11fe7521d353d647f2:4+406Ssez6iTQqzjeG7hsUfySM1Eg+lVXan7Jj0xID+vD7V7RquaLQzB4jtr7IanrkEO7deiS4NxgeZNLnw7Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -342,7 +342,7 @@ prepare_nodes() { # policy to all three, grants, publisher, restart
     # available at this step; otherwise the step is refused, never shrunk.
     "$here/release-memory-check.sh" 4294967296 5368709120 \
         || die "the release node's 4 GiB host setup was refused: the machine needs 5 GiB available at this step (see the line above)"
-    local rc=0 cmd=(node host setup --confirm --app-root "$(app "$rel")" --node-memory-bytes 4294967296 --node-processes 512
+    local rc=0 cmd=(node host setup --confirm --app-root "$(app "$rel")" --node-memory-bytes 4294967296 --node-processes 512 --controller-reserve-bytes 536870912 --controller-oom-score-adj -500
         --publisher-key "$pkey" --publisher-bearer-file "$pbearer" --publisher-policy "$work/state/publisher-policy.json"
         --publisher-bundle-release-root "$proot" --publisher-bind "$pbind")
     ( cd "$work" && RYEOS_APP_ROOT="$(app "$rel")" timeout 180 "$(bin "$rel")" "${cmd[@]}" ) </dev/null >"$work/out/publisher-setup.out" 2>&1 || rc=$?
