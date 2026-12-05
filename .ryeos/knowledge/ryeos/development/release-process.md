@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T00:01:59Z:0015dc3ee48d677019454e796fc8565b77e8138b49ea8b856b77cac435e94faa:MN+QdsNk1RwU3zAT0uCHyuz/lH3PN6Ia4VUk3Ijo/zGB/3uE9btTtukxei0vc2R+Xilp5VuW8CQ1c73xJqmmDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T00:40:09Z:7ae7094d624689c0963381fa1ff022856fda2a728419a4fdfd5811117ecdec9e:Bu/rPO698503P/sHilpoyuhaEbD2UzKxe4bsaneOnHcpf/jDXOeqlhLIgM6vyhspdBTarzBP1mcAjHRXm4W4Cw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "release-process"
@@ -7,8 +7,6 @@ description: "Runbook for cutting RyeOS releases from a release branch: freeze m
 entry_type: reference
 version: "2.0.0"
 ```
-
-# RyeOS Release Process
 
 # RyeOS Release Process
 
@@ -127,7 +125,6 @@ those stages and their exact retained evidence during operational integration.
 - The release build date is the immutable tag commit time normalized to UTC;
   it and `SOURCE_DATE_EPOCH` therefore describe one coordinate. Never inherit
   the committer's local timezone or ask a build to infer either value from Git.
-  new patch release instead.
 - Do **not** forget package version strings. The tag alone is not enough.
 - Do **not** confuse a successful long projection rebuild with a daemon startup
   failure.
@@ -143,7 +140,7 @@ those stages and their exact retained evidence during operational integration.
 
 | Who | Does |
 |---|---|
-| Coordinator | Runs `sync-main.sh` (and stops it for the freeze); cuts the release branch and its version-bump commit; sends Leo the exact tag command; merges the release back into `next` with `-s ours`; resumes `sync-main.sh` |
+| Coordinator | Runs `sync-main.sh` (see section 1; and stops it for the freeze); cuts the release branch and its version-bump commit; sends Leo the exact tag command; merges the release back into `next` with `-s ours`; resumes `sync-main.sh` |
 | Registry thread | Dispatches `publish-ryeosd.yml` with `dry_run=true` (the only publish dispatch anyone makes) and reports the run |
 | Leo | Pushes the annotated tag from his terminal |
 
@@ -153,8 +150,9 @@ first step of the workflow. A real publish comes only from the tag push.
 
 ## 1. Freeze main, cut the release branch, bump versions
 
-`main` follows a green `next` through the Coordinator's daily `sync-main.sh`, a
-code sync whose merge message reads "Merge next into main: code sync to next
+`main` follows a green `next` through the Coordinator's daily `sync-main.sh`
+(the Coordinator's script, kept in the plan repository's `tools/` directory,
+not in this repository), a code sync whose merge message reads "Merge next into main: code sync to next
 <sha> after full CI <run>, no release". When a release starts, `main` is frozen
 at its last sync and is not synced again until the tag is pushed and the
 release is merged back (section 6). Example: v0.6.0-rc.1 froze main at
@@ -207,8 +205,12 @@ version, one `### clean-cut` entry with the reinstall steps may cover the
 range; an rc or patch range is refused that cover and needs per-cut entries.
 The release workflow refuses a release that lacks them.
 
-At release, pending's content moves to `release-notes/v<version>.md` and
-pending starts again from its header.
+After the merge-back in section 6, the Coordinator moves
+`release-notes/pending.md`'s content to `release-notes/v<version>.md` on `next`
+and pending starts again from its header. The move is made on `next`, not on the
+release branch, because the `-s ours` merge would discard a move made on the
+release branch. (v0.6.0-rc.1 skipped the move: `release-notes/pending.md` did
+not exist when rc.1 was cut.)
 
 ## 4. The tag is Leo's act
 
@@ -239,12 +241,17 @@ approval step and nothing else to start. Its jobs run in this order:
 1. "Resolve release source" (`qualify`, no environment);
 2. "Publish release artifacts";
 3. "Rollover gate on the staged release": one real two-hour service window of
-   a node on the staged release (timeout 180 minutes);
+   a node on the staged release (a window of at most 2 h 10 min, set by
+   `--bound-seconds 7800` in the workflow; job timeout 180 minutes);
 4. "Publish the gated release".
 
 The publishing jobs name `environment: release`, which they use only for its
 secrets; no reviewer or approval is attached to it. They run only off the tag
 push, never on a dry run. The v0.6.0-rc.1 publish run is 47447197539.
+
+Plan for about 2.5 hours from the tag push to published: the build and
+publish of the artifacts first, then the rollover gate's window of at most
+2 h 10 min, then the final publish.
 
 Release publication does not run repository, runtime, model or image tests;
 CI and qualification are independent evidence. If a job fails, see
@@ -256,13 +263,18 @@ After the tag, the Coordinator merges the release branch into `next`, keeping
 next's tree and versions, so the tag is reachable from `next` and the next
 release's cut range starts at it:
 
+Run it on a fresh clone:
+
 ```bash
-git merge -s ours release/X.Y.Z[-rc.N] -m "Merge release/X.Y.Z[-rc.N] into next with -s ours: vX.Y.Z[-rc.N] (<commit>) reachable from next, next's versions and tree kept"
+git fetch origin
+git checkout next
+git merge -s ours origin/release/X.Y.Z[-rc.N] -m "Merge release/X.Y.Z[-rc.N] into next with -s ours: vX.Y.Z[-rc.N] (<commit>) reachable from next, next's versions and tree kept"
+git push origin next
 ```
 
 Example: 4d6fd3acb "Merge release/0.6.0-rc.1 into next with -s ours:
 v0.6.0-rc.1 (cb711e50a) reachable from next, next's 0.6.0 versions and tree
-kept". Verify with `git merge-base --is-ancestor vX.Y.Z[-rc.N] next`.
+kept". Verify with `git fetch origin && git merge-base --is-ancestor vX.Y.Z[-rc.N] origin/next && echo reachable`.
 
 ## 7. Unfreeze main
 
@@ -289,6 +301,11 @@ Mutable `latest` tags move only after every immutable output passes again.
 A failed publish run is re-run on the same tag (re-run its failed jobs); the
 tag is never moved or re-pushed. The rollover gate is a real service window, so
 a re-run after a gate failure repeats it.
+
+A deployment pending when the `release` environment's rules change is
+cancelled: for v0.6.0-rc.1, publish run 47447197539 attempt 1, job 145440776270
+"Publish release artifacts", ran 0 steps after the required-reviewer rule was
+removed. Re-run the failed jobs on the same run (`gh run rerun <id> --failed`).
 
 Source/build-date-scoped candidate image tags are mutable staging, not recovery
 authority. If an immutable image is absent, every retry re-exports that image to
@@ -358,12 +375,15 @@ the release identity.
 A version with a prerelease suffix (`X.Y.Z-rc.N`) publishes the same immutable
 version tags, digests, signatures and attestations, but never moves a `latest`
 tag, and its GitHub release is created as a prerelease. Tagging the release
-candidate and the final release on the same commit is recommended, so the final
-publication rebuilds identical source; whether the final tag must reuse the
-candidate's commit is still an open decision.
+candidate and the final release on the same commit is not possible in this flow:
+the stable release gets its own release branch and its own version-bump commit
+(`release/X.Y.Z`, cut from main's frozen commit), because a stable tag on an
+rc's bump commit fails the `qualify` job's version check.
 
-The `qualify` job also fails the run when any workspace crate's version differs
-from the release version.
+The `qualify` job runs `scripts/release/check-workspace-versions.py`: every
+manifest listed in `scripts/release/versioned-crates.txt` must equal the release
+version, and every other workspace member must not carry a release-grammar
+version (`0.X.Y` with X >= 5).
 
 The shared GHA BuildKit cache is exported by the archive target only. Attaching
 the same cache export to every image target would upload the common compilation
@@ -650,8 +670,7 @@ Before the tag:
       source", "Rehearse the release with the development key", "Rehearse the
       rollover gate", "Verify the rehearsal archives".
 - [ ] `release-notes/pending.md` has an entry under `## Cuts` for every cut
-      since the last release (`release-cuts.py report --to HEAD --version <v>`)
-      and moves to `release-notes/v<version>.md` at release.
+      since the last release (`release-cuts.py report --to HEAD --version <v>`).
 - [ ] Leo has the exact annotated-tag command on the release branch's commit.
 
 After the tag:
@@ -661,6 +680,8 @@ After the tag:
       release" without a further act.
 - [ ] Release branch merged into `next` with `-s ours`; the tag is reachable
       from `next`.
+- [ ] `release-notes/pending.md` moved to `release-notes/v<version>.md` on
+      `next` after the merge-back, and pending restarted from its header.
 - [ ] `sync-main.sh` resumed from a green `next`.
 
 After local install validation:
