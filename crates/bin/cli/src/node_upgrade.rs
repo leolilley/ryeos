@@ -805,8 +805,22 @@ pub fn build_plan(facts: &Facts) -> Plan {
     }
     if replace_policy {
         match &facts.policy_sections {
-            // An unreadable shipped profile is blocked below.
-            Err(_) | Ok(PolicySections::NoProfile) => {}
+            // An unreadable shipped profile is blocked below: the section
+            // list and the shipped profile digest come from the same read.
+            Err(_) => {}
+            // Neither the substrate identity nor a profile record names the
+            // profile the node was initialised from, so the sections the
+            // replacement would carry, retake or drop cannot be compared.
+            Ok(PolicySections::NoProfile) => {
+                findings.push(
+                    "policy sections: no init profile is recorded for this node, so a policy replacement cannot be compared with one"
+                        .to_owned(),
+                );
+                blockers.push(Blocker {
+                    kind: "policy_profile_unnamed",
+                    detail: "a policy replacement is needed, but this node records no init profile to compare its sections with; replace the policy generation by hand with `ryeos init --node-profile <the profile it was initialised from> --host-class <its host class> --replace-node-policy-generation --confirm-node-policy-generation-replacement`, naming each of your own sections with --keep-section or --reset-section".to_owned(),
+                });
+            }
             Ok(PolicySections::GenerationUnreadable { reason }) => {
                 if matches!(facts.policy, Health::NeedsReplacement { .. }) {
                     init_notes.push(format!(
@@ -3299,6 +3313,27 @@ mod tests {
         let refusal = apply_preconditions(&plan, everything_allowed()).unwrap_err();
         assert_eq!(refusal.code, CODE_STEP_INCOMPLETE);
         assert!(refusal.detail.contains("--node-profile"));
+    }
+
+    #[test]
+    fn a_policy_replacement_with_no_named_profile_is_blocked() {
+        let mut facts = settled();
+        facts.new_substrate_digest = Ok(NEW_DIGEST.to_owned());
+        facts.recorded_substrate = Ok(RecordedSubstrate {
+            node_profile: None,
+            ..recorded()
+        });
+        facts.policy_sections = Ok(PolicySections::NoProfile);
+        facts.shipped_profile_digest = Ok(None);
+        let plan = build_plan(&facts);
+        assert!(
+            plan.blockers
+                .iter()
+                .any(|blocker| blocker.kind == "policy_profile_unnamed"),
+            "{:?}",
+            plan.blockers
+        );
+        assert_eq!(blocked_refusal(&plan).code, CODE_PLAN_BLOCKED);
     }
 
     #[test]
