@@ -114,23 +114,35 @@ pub fn admission_members_dir(app_root: &Path) -> PathBuf {
 struct AdmittedMemberRecord {
     fingerprint: String,
     membership_class: String,
+    /// `pid:v1:` text of the principal the key belonged to when it was
+    /// admitted. The class stays with the principal: a key that is later
+    /// retired from that principal's record still leaves the principal a
+    /// member.
+    principal: String,
 }
 
-/// Record that the key `fingerprint` (bare hex) was admitted into membership
-/// class `class`. Written when a token is redeemed, before the grant.
+/// Record that the key `fingerprint` (bare hex), owned by `principal`
+/// (`pid:v1:` text), was admitted into membership class `class`. Written when
+/// a token is redeemed, before the grant.
 pub fn record_admitted_member(
     app_root: &Path,
     node_identity: &crate::identity::NodeIdentity,
     fingerprint: &str,
     class: &str,
+    principal: &str,
 ) -> anyhow::Result<()> {
     use anyhow::Context as _;
+    anyhow::ensure!(
+        !principal.is_empty(),
+        "an admitted member is recorded with its principal"
+    );
     let dir = admission_members_dir(app_root);
     std::fs::create_dir_all(&dir)
         .with_context(|| format!("create the admitted-member directory {}", dir.display()))?;
     let body = toml::to_string(&AdmittedMemberRecord {
         fingerprint: fingerprint.to_owned(),
         membership_class: class.to_owned(),
+        principal: principal.to_owned(),
     })
     .context("serialize the admitted-member record")?;
     let signed = crate::identity::sign_node_toml(&body, node_identity);
@@ -138,14 +150,14 @@ pub fn record_admitted_member(
         .map_err(|error| anyhow::anyhow!("write the admitted-member record: {error}"))
 }
 
-/// Every key an admission token ever admitted, with its membership class, in
-/// fingerprint order. A missing directory is no admissions. Any record that is
+/// Every key an admission token ever admitted, with its membership class and
+/// the principal it belonged to at admission, in fingerprint order. A missing directory is no admissions. Any record that is
 /// unreadable, unsigned, edited or misnamed refuses the whole read: an
 /// admission that cannot be judged is never read as "not a member".
 pub fn admitted_members(
     app_root: &Path,
     node_identity: &crate::identity::NodeIdentity,
-) -> Result<Vec<(String, String)>, String> {
+) -> Result<Vec<(String, String, String)>, String> {
     let dir = admission_members_dir(app_root);
     let entries = match std::fs::read_dir(&dir) {
         Ok(entries) => entries,
@@ -171,10 +183,17 @@ pub fn admitted_members(
             .map_err(|error| format!("admitted-member record `{name}` is not sound: {error}"))?;
         let record: AdmittedMemberRecord = toml::from_str(&body)
             .map_err(|error| format!("admitted-member record `{name}` is unreadable: {error}"))?;
-        if record.fingerprint != stem || record.membership_class.is_empty() {
+        if record.fingerprint != stem
+            || record.membership_class.is_empty()
+            || record.principal.is_empty()
+        {
             return Err(format!("admitted-member record `{name}` is malformed"));
         }
-        members.push((record.fingerprint, record.membership_class));
+        members.push((
+            record.fingerprint,
+            record.membership_class,
+            record.principal,
+        ));
     }
     members.sort();
     Ok(members)

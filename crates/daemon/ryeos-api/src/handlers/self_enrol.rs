@@ -177,11 +177,14 @@ fn operator_scopes(state: &AppState, now: u64) -> Option<Vec<String>> {
 }
 
 /// The membership classes `principal` holds or ever held: the class of every
-/// key an admission token ever admitted whose owner is now `principal`, read
+/// key an admission token admitted for `principal` (the principal recorded at
+/// admission), and of every admitted key whose owner is now `principal`, read
 /// from the durable admitted-member records, never from the key's current
 /// grant. A grant that was revoked, removed or can no longer be read leaves
-/// the class in force. `Err` when the records cannot be judged, or a member
-/// key's owner is ambiguous; either refuses the enrolment.
+/// the class in force, and so does retiring the admitted key from the
+/// principal's record: the class stays with the principal. `Err` when the
+/// records cannot be judged, or a member key's owner is ambiguous; either
+/// refuses the enrolment.
 fn member_classes_of(state: &AppState, principal: &str) -> Result<Vec<String>, String> {
     use ryeos_engine::trust::OwnerRefusal;
     let members = ryeos_node_runtime::admission_token::admitted_members(
@@ -189,7 +192,10 @@ fn member_classes_of(state: &AppState, principal: &str) -> Result<Vec<String>, S
         &state.identity,
     )?;
     let mut classes = Vec::new();
-    for (fingerprint, class) in members {
+    for (fingerprint, class, admitted_for) in members {
+        if admitted_for == principal && !classes.contains(&class) {
+            classes.push(class.clone());
+        }
         match state.engine.trust_store.owner_for(&fingerprint) {
             Ok(owner) if owner.principal.to_string() == principal => {
                 if !classes.contains(&class) {
@@ -197,7 +203,8 @@ fn member_classes_of(state: &AppState, principal: &str) -> Result<Vec<String>, S
                 }
             }
             Ok(_) => {}
-            // A stopped key owns nothing, so it holds nothing for anyone.
+            // A stopped key owns nothing now; the principal it was admitted
+            // for, recorded above, keeps its class.
             Err(OwnerRefusal::KeyNotActive { .. }) => {}
             Err(other) => return Err(other.code().to_owned()),
         }
@@ -742,6 +749,8 @@ mod tests {
         owner: String,
         /// Keys added to the operator's pinned principal record, in order.
         added: Vec<lillux::crypto::SigningKey>,
+        /// Keys the record then retired, in order.
+        retired: Vec<lillux::crypto::SigningKey>,
         _store: ryeos_app::test_support::TestStateStore,
         _tmp: tempfile::TempDir,
     }
@@ -821,6 +830,7 @@ mod tests {
             operator,
             owner,
             added: Vec::new(),
+            retired: Vec::new(),
         })
     }
 
@@ -845,6 +855,12 @@ mod tests {
         pin_record(node);
     }
 
+    /// Retire `retired` in the operator's record and pin it again.
+    fn retire_in_record(node: &mut Node, retired: &lillux::crypto::SigningKey) {
+        node.retired.push(retired.clone());
+        pin_record(node);
+    }
+
     /// Pin the operator's record holding every added key.
     fn pin_record(node: &mut Node) {
         use ryeos_engine::trust::PrincipalEventKind;
@@ -853,6 +869,11 @@ mod tests {
             .added
             .iter()
             .map(|key| (PrincipalEventKind::AddKey, &root, key))
+            .chain(
+                node.retired
+                    .iter()
+                    .map(|key| (PrincipalEventKind::RetireKey, &root, key)),
+            )
             .collect();
         let record = ryeos_engine::trust::principal_record_for_tests(&root, &events);
         ryeos_engine::trust::write_principal_pin(
@@ -1350,6 +1371,76 @@ mod tests {
             .unwrap_err();
         assert_eq!(code_of(error), NOT_ELIGIBLE);
         assert!(grant_of(&node, &laptop).is_none());
+    }
+
+    /// The member's admitted key is retired from the owner's record and a new
+    /// key joins it. The class stays with the principal: the new key enrols
+    /// only within the class ceiling.
+    #[tokio::test]
+    async fn self_enrol_a_rotated_member_keeps_its_class_ceiling_for_the_new_key() {
+        let mut node = node();
+        // The admitted key (110) is added to the record and admitted into
+        // `guest`, whose ceiling is below the policy's scope.
+        make_member_owner(&mut node, &["ryeos.fetch.item.*"]);
+        let admitted = key(110);
+        let rotated = key(121);
+        add_to_record(&mut node, &rotated);
+        retire_in_record(&mut node, &admitted);
+
+        let refused = handle(request(&rotated), caller(&rotated), node.state.clone())
+            .await
+            .unwrap_err();
+        assert_eq!(code_of(refused), NOT_ELIGIBLE);
+        assert!(grant_of(&node, &rotated).is_none());
+
+        // Within the ceiling the same key enrols.
+        set_member_ceiling(&mut node, &[SCOPE]);
+        handle(request(&rotated), caller(&rotated), node.state.clone())
+            .await
+            .expect("the scopes are within the member class ceiling");
+        assert!(grant_of(&node, &rotated).is_some());
+    }
+
+    #[tokio::test]
+    async fn self_enrol_renew_after_a_rotation_keeps_the_member_class_ceiling() {
+        let mut node = node();
+        make_member_owner(&mut node, &[SCOPE]);
+        let admitted = key(110);
+        let rotated = key(122);
+        add_to_record(&mut node, &rotated);
+        handle(request(&rotated), caller(&rotated), node.state.clone())
+            .await
+            .expect("within the ceiling");
+        // The admitted key is retired, the class is narrowed, and the grant is
+        // brought into its renewal window.
+        retire_in_record(&mut node, &admitted);
+        set_member_ceiling(&mut node, &["ryeos.fetch.item.*"]);
+        let existing = grant_of(&node, &rotated).unwrap();
+        let near_end = GrantTerms {
+            expires_at: GrantExpiry::At(lillux::time::unix_secs_now() + RENEW_BEFORE / 2),
+            offline_constraints: Vec::new(),
+            authorized_by: existing.authorized_by.clone(),
+        };
+        ryeos_node_runtime::identity::reconcile_authorized_key_toml_scopes(
+            &node.state.config.authorized_keys_dir,
+            &fingerprint(&rotated),
+            &public_key_text(&rotated)["ed25519:".len()..],
+            &existing.scopes,
+            ENROLLED_LABEL,
+            &existing.granted_by,
+            &existing.created_at,
+            &near_end,
+            &node.state.identity,
+            WildcardPolicy::Reject,
+            false,
+            None,
+            false,
+        )
+        .unwrap();
+        let refused = handle_renew(request(&rotated), caller(&rotated), node.state.clone())
+            .await
+            .unwrap_err();
+        assert_eq!(code_of(refused), NOT_ELIGIBLE);
     }
 
     #[tokio::test]
