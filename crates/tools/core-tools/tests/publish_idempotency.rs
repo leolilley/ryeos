@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use lillux::crypto::{DecodePrivateKey, SigningKey};
+use lillux::crypto::SigningKey;
 
 static HANDLER_BINS_BUILD: OnceLock<()> = OnceLock::new();
 
@@ -93,9 +93,8 @@ fn walk_files(dir: &Path, out: &mut BTreeMap<String, String>, base: &Path) {
 }
 
 fn load_dev_signing_key() -> SigningKey {
-    let pem = std::fs::read_to_string(dev_key_path())
-        .expect("dev signing key not found — run from workspace root");
-    SigningKey::from_pkcs8_pem(&pem).expect("parse dev signing key")
+    ryeos_engine::trust::load_known_public_signing_key(&dev_key_path())
+        .expect("dev signing key not found — run from workspace root")
 }
 
 fn copy_dir_recursive(src: &Path, dst: &Path) {

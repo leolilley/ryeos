@@ -1132,7 +1132,7 @@ async fn prepare_refuses_an_item_edited_in_place_although_composes_are_cached() 
         .collect();
     let edited = body.replace("title: Test presentation", "title: Edited presentation");
     assert_ne!(edited, body);
-    let key = lillux::crypto::load_signing_key(
+    let key = ryeos_engine::trust::load_known_public_signing_key(
         &ryeos_engine::test_support::workspace_root().join(".dev-keys/PUBLISHER_DEV.pem"),
     )
     .unwrap();
@@ -1179,7 +1179,7 @@ fn edit_fixture_config_in_place(state: &ryeos_app::state::AppState) {
         .collect();
     let edited = body.replace("title: Test presentation", "title: Edited presentation");
     assert_ne!(edited, body);
-    let key = lillux::crypto::load_signing_key(
+    let key = ryeos_engine::trust::load_known_public_signing_key(
         &ryeos_engine::test_support::workspace_root().join(".dev-keys/PUBLISHER_DEV.pem"),
     )
     .unwrap();
@@ -1319,7 +1319,7 @@ async fn claim_succeeds_after_a_project_file_appears_at_the_shell_config_ref() {
 
     // The session's project is the application root. Give it a validly
     // signed Config at the shell Config's ref, with different content.
-    let key = lillux::crypto::load_signing_key(
+    let key = ryeos_engine::trust::load_known_public_signing_key(
         &ryeos_engine::test_support::workspace_root().join(".dev-keys/PUBLISHER_DEV.pem"),
     )
     .unwrap();

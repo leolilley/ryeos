@@ -112,7 +112,6 @@ pub(crate) fn write_required_non_hosted_test_policies(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lillux::crypto::EncodePrivateKey;
     use rand::rngs::OsRng;
     const POLICY: &str = r#"
 schema: 1
@@ -159,11 +158,8 @@ allow_loopback_http: true
         let identity_dir = app_root.join(".ryeos/node/identity");
         std::fs::create_dir_all(&identity_dir).unwrap();
         let identity_path = identity_dir.join("private_key.pem");
-        std::fs::write(
-            &identity_path,
-            key.to_pkcs8_pem(Default::default()).unwrap().as_bytes(),
-        )
-        .unwrap();
+        lillux::crypto::key_file::ensure_process_random_supplied_secret();
+        lillux::crypto::create_signing_key_file_from(&identity_path, "node", key).unwrap();
         ryeos_node_runtime::identity::NodeIdentity::load(&identity_path)
             .unwrap()
             .write_public_identity(&ryeos_engine::trust::node_public_identity_path(app_root))

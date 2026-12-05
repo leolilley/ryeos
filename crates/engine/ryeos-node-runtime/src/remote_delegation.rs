@@ -856,6 +856,7 @@ mod tests {
 
     fn node(dir: &Path) -> NodeIdentity {
         let path = dir.join("node.pem");
+        lillux::crypto::key_file::ensure_process_random_supplied_secret();
         lillux::crypto::create_signing_key(&path).unwrap();
         NodeIdentity::load(&path).unwrap()
     }

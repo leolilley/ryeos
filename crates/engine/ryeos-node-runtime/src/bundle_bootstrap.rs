@@ -546,7 +546,7 @@ mod tests {
     }
 
     fn development_key() -> lillux::crypto::SigningKey {
-        lillux::crypto::load_signing_key(
+        ryeos_engine::trust::load_known_public_signing_key(
             &Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../../../.dev-keys/PUBLISHER_DEV.pem")
                 .canonicalize()

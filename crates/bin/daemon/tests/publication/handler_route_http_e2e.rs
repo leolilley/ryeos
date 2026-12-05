@@ -1056,6 +1056,7 @@ fn plant_vault_route_bundle(
 fn plant_operator_vault_secret(state: &Path) -> anyhow::Result<()> {
     let vault_dir = state.join(ryeos_engine::AI_DIR).join("node/vault");
     let secret_key = lillux::vault::VaultSecretKey::generate();
+    lillux::crypto::key_file::ensure_process_random_supplied_secret();
     lillux::vault::write_secret_key(&vault_dir.join("private_key.pem"), &secret_key)?;
     let public_key = secret_key.public_key();
     lillux::vault::write_public_key(&vault_dir.join("public_key.pem"), &public_key)?;

@@ -471,19 +471,15 @@ fn write_maintenance_spec(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lillux::crypto::EncodePrivateKey;
     use rand::rngs::OsRng;
 
     fn identity() -> NodeIdentity {
         let tmp = tempfile::tempdir().unwrap();
         let key_path = tmp.path().join("identity/private_key.pem");
         std::fs::create_dir_all(key_path.parent().unwrap()).unwrap();
+        lillux::crypto::key_file::ensure_process_random_supplied_secret();
         let key = lillux::crypto::SigningKey::generate(&mut OsRng);
-        std::fs::write(
-            &key_path,
-            key.to_pkcs8_pem(Default::default()).unwrap().as_bytes(),
-        )
-        .unwrap();
+        lillux::crypto::create_signing_key_file_from(&key_path, "node", &key).unwrap();
         NodeIdentity::load(&key_path).unwrap()
     }
 

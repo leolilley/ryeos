@@ -38,6 +38,32 @@ pub fn is_known_public(fingerprint: &str) -> bool {
     KNOWN_PUBLIC_FINGERPRINTS.contains(&fingerprint)
 }
 
+/// Load a publisher signing key from `path`: a key file through the one
+/// loader, or, for a plain PEM, only a key whose fingerprint is in the
+/// compiled known-public list (the development key). Any other plain PEM is
+/// refused `key_file_plain_refused`.
+pub fn load_publisher_signing_key(
+    path: &std::path::Path,
+) -> anyhow::Result<lillux::crypto::SigningKey> {
+    match lillux::crypto::load_signing_key(path) {
+        Err(error)
+            if lillux::crypto::key_file::refusal_code(&error)
+                == Some(lillux::crypto::KEY_FILE_PLAIN_REFUSED) =>
+        {
+            load_known_public_signing_key(path)
+        }
+        other => other,
+    }
+}
+
+/// The one reader of a plain development key: it admits only a fingerprint in
+/// the compiled known-public list.
+pub fn load_known_public_signing_key(
+    path: &std::path::Path,
+) -> anyhow::Result<lillux::crypto::SigningKey> {
+    lillux::crypto::load_known_public_signing_key_pem(path, is_known_public)
+}
+
 /// Whether the key with this fingerprint is an official publisher key.
 pub fn is_official(fingerprint: &str) -> bool {
     OFFICIAL_PUBLISHER_FINGERPRINTS.contains(&fingerprint) || test_official::contains(fingerprint)
@@ -250,7 +276,7 @@ mod tests {
         assert_eq!(from_public_key, doc.fingerprint);
         assert!(KNOWN_PUBLIC_FINGERPRINTS.contains(&from_public_key.as_str()));
 
-        let signing = lillux::crypto::load_signing_key(
+        let signing = load_known_public_signing_key(
             &root
                 .join(".dev-keys/PUBLISHER_DEV.pem")
                 .canonicalize()

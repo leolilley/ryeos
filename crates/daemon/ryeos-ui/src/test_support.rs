@@ -858,7 +858,7 @@ pub fn fixture_bundle_root(state: &AppState) -> std::path::PathBuf {
 /// development publisher key. `relative` is the path under the bundle's
 /// `.ryeos` directory.
 pub fn write_fixture_bundle_item(state: &AppState, relative: &str, body: &str) {
-    let key = lillux::crypto::load_signing_key(
+    let key = ryeos_engine::trust::load_known_public_signing_key(
         &ryeos_engine::test_support::workspace_root().join(".dev-keys/PUBLISHER_DEV.pem"),
     )
     .expect("established development publisher key");

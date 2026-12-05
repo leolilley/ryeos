@@ -59,7 +59,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 use base64::Engine as _;
-use lillux::crypto::{EncodePrivateKey, SigningKey};
+use lillux::crypto::SigningKey;
 
 use ryeos_engine::AI_DIR;
 
@@ -545,7 +545,7 @@ pub fn populate_initialized_state_with_profile_and_identities(
 
     // ── Node Ed25519 identity ──
     let node_identity_dir = state_path.join(AI_DIR).join("node").join("identity");
-    write_pem_signing_key(&node_identity_dir.join("private_key.pem"), &node)
+    write_key_file_signing_key(&node_identity_dir.join("private_key.pem"), &node)
         .context("write node signing key")?;
 
     // Public identity doc — read by the `tool:ryeos/core/identity/public_key`
@@ -564,7 +564,7 @@ pub fn populate_initialized_state_with_profile_and_identities(
         .context("materialize complete node policy generation")?;
 
     // ── Operator Ed25519 identity ──
-    write_pem_signing_key(
+    write_key_file_signing_key(
         &state_path
             .join(AI_DIR)
             .join("node")
@@ -589,11 +589,12 @@ pub fn populate_initialized_state_with_profile_and_identities(
         fs::create_dir_all(parent)
             .with_context(|| format!("create authoring key home {}", parent.display()))?;
     }
-    write_pem_signing_key(&authoring_key_path, &authoring)
+    write_key_file_signing_key(&authoring_key_path, &authoring)
         .with_context(|| format!("write authoring signing key under {}", state_path.display()))?;
 
     // ── Vault X25519 keypair ──
     let vault_dir = state_path.join(AI_DIR).join("node").join("vault");
+    lillux::crypto::key_file::ensure_process_random_supplied_secret();
     lillux::vault::write_secret_key(&vault_dir.join("private_key.pem"), &vault)
         .context("write vault secret key")?;
     lillux::vault::write_public_key(&vault_dir.join("public_key.pem"), &vault.public_key())
@@ -1105,15 +1106,13 @@ pub fn write_authorized_key_with_scopes(
 
 // ── Internals ───────────────────────────────────────────────────────
 
-fn write_pem_signing_key(path: &Path, sk: &SigningKey) -> Result<()> {
+fn write_key_file_signing_key(path: &Path, sk: &SigningKey) -> Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let pem = sk
-        .to_pkcs8_pem(Default::default())
-        .context("encode signing key to PKCS8 PEM")?;
-    fs::write(path, pem.as_bytes()).with_context(|| format!("write {}", path.display()))?;
-    Ok(())
+    lillux::crypto::key_file::ensure_process_random_supplied_secret();
+    lillux::crypto::create_signing_key_file_from(path, "fixture", sk)
+        .with_context(|| format!("write {}", path.display()))
 }
 
 fn materialize_seed_node_policy_generation(

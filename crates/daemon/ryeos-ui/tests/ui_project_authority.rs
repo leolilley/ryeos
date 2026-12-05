@@ -942,7 +942,7 @@ async fn project_config_at_the_shell_presentation_ref_is_never_read() {
     let decoy = projects.path().join("decoy");
     std::fs::create_dir(&plain).expect("create plain project");
     std::fs::create_dir(&decoy).expect("create decoy project");
-    let key = lillux::crypto::load_signing_key(
+    let key = ryeos_engine::trust::load_known_public_signing_key(
         &ryeos_engine::test_support::workspace_root().join(".dev-keys/PUBLISHER_DEV.pem"),
     )
     .expect("established development publisher key");

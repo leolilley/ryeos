@@ -22,9 +22,9 @@ use lillux::cas::CasStore;
 pub use lillux::crypto::SigningKey;
 use lillux::signature::{compute_fingerprint, sign_content};
 
-/// Helper: load a signing key from a PEM file (delegates to lillux).
+/// Load a publisher signing key: a key file, or the known-public development key.
 pub fn load_signing_key(path: &Path) -> Result<SigningKey> {
-    lillux::crypto::load_signing_key(path)
+    ryeos_engine::trust::load_publisher_signing_key(path)
 }
 use ryeos_state::objects::{ItemSource, SourceManifest};
 

@@ -248,6 +248,7 @@ pub fn pin_signer(
     let node_key = if key_path.exists() {
         lillux::crypto::load_signing_key(&key_path).expect("load fixture node key")
     } else {
+        lillux::crypto::key_file::ensure_process_random_supplied_secret();
         lillux::crypto::create_signing_key(&key_path).expect("create fixture node key")
     };
     write_node_public_identity(app_root, &node_key.verifying_key());

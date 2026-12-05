@@ -165,13 +165,13 @@ pub fn verify(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lillux::crypto::{EncodePrivateKey, SigningKey};
+    use lillux::crypto::SigningKey;
 
     fn identity(seed: u8, dir: &std::path::Path) -> NodeIdentity {
         let key = SigningKey::from_bytes(&[seed; 32]);
-        let pem = key.to_pkcs8_pem(Default::default()).unwrap();
+        lillux::crypto::key_file::ensure_process_random_supplied_secret();
         let path = dir.join(format!("node-{seed}.pem"));
-        std::fs::write(&path, pem.as_bytes()).unwrap();
+        lillux::crypto::create_signing_key_file_from(&path, "node", &key).unwrap();
         NodeIdentity::load(&path).unwrap()
     }
 

@@ -57,10 +57,8 @@ pub fn prepare_signed_bundle_registration(
     if metadata.file_type().is_symlink() || !metadata.is_file() {
         anyhow::bail!("node registration key must be a regular non-symlink file");
     }
-    use lillux::crypto::DecodePrivateKey as _;
-    let pem = lillux::read_regular_file_bounded_no_follow(node_signing_key, 64 * 1024)?;
-    let pem = std::str::from_utf8(&pem).context("node registration key is not UTF-8 PEM")?;
-    let key = SigningKey::from_pkcs8_pem(pem).context("decode explicit node registration key")?;
+    let key = lillux::crypto::load_signing_key(node_signing_key)
+        .context("load explicit node registration key")?;
     let yaml = serde_yaml::to_string(&serde_json::json!({
         "kind": "node",
         "path": target,

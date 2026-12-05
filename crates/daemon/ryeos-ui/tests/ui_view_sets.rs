@@ -35,7 +35,7 @@ fn bundle_dir() -> std::path::PathBuf {
 }
 
 fn signed(body: &str) -> String {
-    let key = lillux::crypto::load_signing_key(
+    let key = ryeos_engine::trust::load_known_public_signing_key(
         &ryeos_engine::test_support::workspace_root().join(".dev-keys/PUBLISHER_DEV.pem"),
     )
     .expect("established development publisher key");

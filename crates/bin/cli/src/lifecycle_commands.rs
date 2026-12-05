@@ -7704,7 +7704,7 @@ mod tests {
     use std::path::Path;
 
     fn development_signing_key() -> lillux::crypto::SigningKey {
-        lillux::crypto::load_signing_key(
+        ryeos_engine::trust::load_known_public_signing_key(
             &Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../../../.dev-keys/PUBLISHER_DEV.pem")
                 .canonicalize()
@@ -8331,6 +8331,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let lock_path = ryeos_node_runtime::state_lock::default_lock_path(root.path());
         let held = ryeos_node_runtime::state_lock::StateLock::acquire(&lock_path).unwrap();
+        lillux::crypto::key_file::ensure_process_random_supplied_secret();
         lillux::crypto::create_signing_key(
             &ryeos_engine::roots::RuntimeRoot::new(root.path().to_path_buf())
                 .operator_signing_key_path(),

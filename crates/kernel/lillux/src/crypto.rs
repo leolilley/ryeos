@@ -104,6 +104,24 @@ pub fn create_signing_key_with_slots(
     Ok(signing_key)
 }
 
+/// Write an existing signing key as a key file with the process's unlock
+/// slots (a key whose seed the caller derived itself).
+pub fn create_signing_key_file_from(
+    path: &std::path::Path,
+    role: &str,
+    key: &SigningKey,
+) -> anyhow::Result<()> {
+    let slots = key_file::process_slots().map_err(anyhow::Error::new)?;
+    let seed = zeroize::Zeroizing::new(key.to_bytes());
+    key_file::create_path(
+        path,
+        key_file::KeyFileAlgorithm::Ed25519,
+        &seed,
+        role,
+        &slots,
+    )
+}
+
 fn signing_key_of(opened: key_file::OpenedKeyFile) -> anyhow::Result<SigningKey> {
     if opened.algorithm != key_file::KeyFileAlgorithm::Ed25519 {
         anyhow::bail!("key file holds a {:?} key, not Ed25519", opened.algorithm);

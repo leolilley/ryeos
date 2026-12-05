@@ -50,16 +50,8 @@ fn sealed_core_root() -> (
 
 /// The operator key as `ryeos node capacity reissue` reads it from the root.
 fn operator_key(app_root: &Path) -> SigningKey {
-    let pem = String::from_utf8(
-        lillux::read_regular_file_bounded_no_follow(
-            &app_root.join(".ryeos/node/operator/signing/private_key.pem"),
-            32 * 1024,
-        )
-        .expect("read operator key"),
-    )
-    .expect("operator key is utf-8");
-    use lillux::crypto::DecodePrivateKey as _;
-    lillux::crypto::SigningKey::from_pkcs8_pem(&pem).expect("decode operator key")
+    lillux::crypto::load_signing_key(&app_root.join(".ryeos/node/operator/signing/private_key.pem"))
+        .expect("load operator key")
 }
 
 fn reissue(

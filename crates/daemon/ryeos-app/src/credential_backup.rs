@@ -35,7 +35,7 @@ use std::path::{Component, Path};
 
 use anyhow::{Context, Result, bail, ensure};
 use base64::Engine as _;
-use lillux::crypto::{DecodePrivateKey as _, Signature, Signer as _, VerifyingKey};
+use lillux::crypto::{Signature, Signer as _, VerifyingKey};
 use lillux::vault::{SealedEnvelope, VaultPublicKey, VaultSecretKey};
 use ryeos_node_runtime::identity::{NodeIdentity, PublicIdentityDoc};
 use serde::{Deserialize, Serialize};
@@ -800,23 +800,19 @@ fn open_sealed_files(
     let node_pem = opened
         .get(PRIVATE_KEYS[0].1)
         .context("credential_backup_no_identity: backup carries no node signing key")?;
-    let node_pem = std::str::from_utf8(node_pem)
-        .context("credential_backup_key_mismatch: the node signing key is not UTF-8")?;
-    let node_key = lillux::crypto::SigningKey::from_pkcs8_pem(node_pem)
-        .context("credential_backup_key_mismatch: the node signing key does not decode")?;
+    let node_header = lillux::crypto::key_file::read_header(node_pem)
+        .context("credential_backup_key_mismatch: the node signing key is not a key file")?;
     ensure!(
-        lillux::crypto::fingerprint(&node_key.verifying_key()) == fingerprint,
+        node_header.fingerprint_hex()? == fingerprint,
         "credential_backup_key_mismatch: the sealed node signing key is not node fp:{fingerprint}"
     );
-    if let Some(vault_text) = opened.get(PRIVATE_KEYS[1].1) {
-        let vault_text = std::str::from_utf8(vault_text)
-            .context("credential_backup_key_mismatch: the vault key is not UTF-8")?;
-        let vault_key = lillux::vault::decode_secret_key(vault_text.trim())
-            .context("credential_backup_key_mismatch: the vault key does not decode")?;
-        let store = staged_root.join(ryeos_engine::AI_DIR).join(VAULT_STORE);
-        crate::vault::read_sealed_secrets(&store, &vault_key).context(
-            "credential_backup_key_mismatch: the sealed vault key does not open the vault store",
-        )?;
+    if let Some(vault_file) = opened.get(PRIVATE_KEYS[1].1) {
+        let vault_header = lillux::crypto::key_file::read_header(vault_file)
+            .context("credential_backup_key_mismatch: the vault key is not a key file")?;
+        ensure!(
+            vault_header.algorithm == lillux::crypto::key_file::KeyFileAlgorithm::X25519,
+            "credential_backup_key_mismatch: the vault key is not an X25519 key file"
+        );
     } else {
         ensure!(
             parsed.manifest.file(VAULT_STORE).is_none(),

@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use lillux::crypto::{DecodePrivateKey, SigningKey};
+use lillux::crypto::SigningKey;
 use ryeos_engine::trust::{TrustStore, TrustedSigner, compute_fingerprint};
 
 fn host_triple() -> String {
@@ -34,9 +34,8 @@ fn core_bundle() -> PathBuf {
 }
 
 fn load_dev_signing_key() -> SigningKey {
-    let pem = std::fs::read_to_string(dev_key_path())
-        .expect("dev signing key not found — run from workspace root");
-    SigningKey::from_pkcs8_pem(&pem).expect("parse dev signing key")
+    ryeos_engine::trust::load_known_public_signing_key(&dev_key_path())
+        .expect("dev signing key not found — run from workspace root")
 }
 
 fn create_declarative_bundle(root: &Path) -> PathBuf {

@@ -345,6 +345,22 @@ pub struct KeyFileHeader {
     pub slot_kinds: Vec<String>,
 }
 
+impl KeyFileHeader {
+    /// The fingerprint of the public key (sha256 hex of the raw key bytes),
+    /// the same value [`crate::crypto::fingerprint`] gives a verifying key.
+    pub fn fingerprint_hex(&self) -> Result<String, KeyFileError> {
+        let encoded = self
+            .public
+            .split_once(':')
+            .map(|(_, encoded)| encoded)
+            .ok_or_else(|| KeyFileError::new("key_file_malformed", "the public key is untagged"))?;
+        let raw = B64
+            .decode(encoded)
+            .map_err(|_| KeyFileError::new("key_file_malformed", "the public key is not base64"))?;
+        Ok(crate::sha256_hex(&raw))
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Primitives built from the locked hmac and sha2 crates.
 
@@ -1221,6 +1237,17 @@ mod tests {
         let header = read_header(&bytes).unwrap();
         assert_eq!(header.role, "role-a");
         assert_eq!(header.slot_kinds, vec!["supplied_secret".to_owned()]);
+    }
+
+    #[test]
+    fn the_header_fingerprint_matches_the_key_fingerprint() {
+        let seed = [7u8; 32];
+        let header = read_header(&supplied_file(&seed, 1)).unwrap();
+        let key = ed25519_dalek::SigningKey::from_bytes(&seed);
+        assert_eq!(
+            header.fingerprint_hex().unwrap(),
+            crate::crypto::fingerprint(&key.verifying_key())
+        );
     }
 
     #[test]

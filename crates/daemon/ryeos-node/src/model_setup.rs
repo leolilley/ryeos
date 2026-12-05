@@ -3,12 +3,9 @@ use std::io::Read;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
-use lillux::crypto::DecodePrivateKey;
-use zeroize::Zeroizing;
 
 const MANAGED_MARKER: &str = "# ryeos:onboarding-managed-model-route:v1";
 const MAX_MODEL_ROUTE_BYTES: u64 = 64 * 1024;
-const MAX_OPERATOR_KEY_BYTES: u64 = 32 * 1024;
 
 /// The tier every managed route must carry: the model the person picked.
 pub const DEFAULT_MODEL_TIER: &str = "general";
@@ -56,12 +53,8 @@ pub fn persist_default_model_route(
     if key_metadata.file_type().is_symlink() || !key_metadata.is_file() {
         bail!("refusing unsafe operator key path {}", key_path.display());
     }
-    let pem = Zeroizing::new(String::from_utf8(
-        lillux::read_regular_file_bounded_no_follow(&key_path, MAX_OPERATOR_KEY_BYTES)
-            .with_context(|| format!("read operator key {}", key_path.display()))?,
-    )?);
-    let signing_key = lillux::crypto::SigningKey::from_pkcs8_pem(pem.as_str())
-        .with_context(|| format!("parse operator key {}", key_path.display()))?;
+    let signing_key = lillux::crypto::load_signing_key(&key_path)
+        .with_context(|| format!("load operator key {}", key_path.display()))?;
     let signer_fingerprint = lillux::crypto::fingerprint(&signing_key.verifying_key());
     let parent_path = path.parent().expect("model route has a parent");
     let parent = lillux::PinnedDirectory::open_or_create(parent_path)
@@ -211,7 +204,6 @@ fn yaml_scalar(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lillux::crypto::EncodePrivateKey;
 
     fn app_root() -> (tempfile::TempDir, PathBuf) {
         let temp = tempfile::tempdir().expect("temporary app root");
@@ -219,8 +211,9 @@ mod tests {
         let key_path = root.join(".ryeos/node/operator/signing/private_key.pem");
         fs::create_dir_all(key_path.parent().expect("key parent")).expect("key directory");
         let key = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
-        let pem = key.to_pkcs8_pem(Default::default()).expect("encode key");
-        lillux::atomic_write_private(&key_path, pem.as_bytes()).expect("write key");
+        lillux::crypto::key_file::ensure_process_random_supplied_secret();
+        lillux::crypto::create_signing_key_file_from(&key_path, "operator", &key)
+            .expect("write key");
         (temp, root)
     }
 
@@ -316,9 +309,8 @@ mod tests {
             .ancestors()
             .nth(4)
             .expect("app root above the route");
-        let pem = fs::read_to_string(root.join(".ryeos/node/operator/signing/private_key.pem"))
-            .expect("operator key");
-        lillux::crypto::SigningKey::from_pkcs8_pem(&pem).expect("parse key")
+        lillux::crypto::load_signing_key(&root.join(".ryeos/node/operator/signing/private_key.pem"))
+            .expect("operator key")
     }
 
     #[test]

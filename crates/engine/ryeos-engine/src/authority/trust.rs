@@ -3006,7 +3006,7 @@ mod tests {
 
     #[test]
     fn a_retired_known_public_entry_must_bind_holdings() {
-        let dev = lillux::crypto::load_signing_key(
+        let dev = load_known_public_signing_key(
             &Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../../../.dev-keys/PUBLISHER_DEV.pem")
                 .canonicalize()

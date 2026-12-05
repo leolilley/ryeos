@@ -857,6 +857,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().join(".ryeos/node/identity");
         std::fs::create_dir_all(&dir).unwrap();
+        lillux::crypto::key_file::ensure_process_random_supplied_secret();
         let node = lillux::crypto::create_signing_key(&dir.join("private_key.pem")).unwrap();
         let node_vk = node.verifying_key();
         let doc = serde_json::json!({
@@ -967,7 +968,7 @@ mod tests {
     }
 
     fn development_key() -> SigningKey {
-        lillux::crypto::load_signing_key(
+        ryeos_engine::trust::load_known_public_signing_key(
             &Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../../../.dev-keys/PUBLISHER_DEV.pem")
                 .canonicalize()

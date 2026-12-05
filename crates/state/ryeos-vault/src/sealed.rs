@@ -491,6 +491,7 @@ mod tests {
         let public_path = tmp.path().join("vault/public_key.pem");
         let store_path = tmp.path().join("secrets/store.enc");
         let old_key = VaultSecretKey::generate();
+        lillux::crypto::key_file::ensure_process_random_supplied_secret();
         lillux::vault::write_secret_key(&key_path, &old_key).unwrap();
         lillux::vault::write_public_key(&public_path, &old_key.public_key()).unwrap();
         write_sealed_secrets(&store_path, &old_key.public_key(), &sample_secrets()).unwrap();
@@ -518,6 +519,7 @@ mod tests {
         let public_path = tmp.path().join("vault/public_key.pem");
         let store_path = tmp.path().join("secrets/store.enc");
         let old_key = VaultSecretKey::generate();
+        lillux::crypto::key_file::ensure_process_random_supplied_secret();
         lillux::vault::write_secret_key(&key_path, &old_key).unwrap();
         lillux::vault::write_public_key(&public_path, &old_key.public_key()).unwrap();
         write_sealed_secrets(&store_path, &old_key.public_key(), &sample_secrets()).unwrap();
@@ -525,6 +527,7 @@ mod tests {
 
         let new_key = VaultSecretKey::generate();
         write_sealed_secrets(&store_path, &new_key.public_key(), &sample_secrets()).unwrap();
+        lillux::crypto::key_file::ensure_process_random_supplied_secret();
         lillux::vault::write_secret_key(&key_path, &new_key).unwrap();
         recover_rewrap(&key_path, &public_path, &store_path).unwrap();
 
@@ -548,6 +551,7 @@ mod tests {
         let public_path = tmp.path().join("vault/public_key.pem");
         let store_path = tmp.path().join("secrets/store.enc");
         let key = VaultSecretKey::generate();
+        lillux::crypto::key_file::ensure_process_random_supplied_secret();
         lillux::vault::write_secret_key(&key_path, &key).unwrap();
         lillux::vault::write_public_key(&public_path, &key.public_key()).unwrap();
 

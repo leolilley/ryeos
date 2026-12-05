@@ -719,7 +719,6 @@ pub fn mint_admission_token_with_policy(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lillux::crypto::EncodePrivateKey;
     use rand::rngs::OsRng;
     struct HostedPolicyFixture {
         key: lillux::crypto::SigningKey,
@@ -763,14 +762,9 @@ admission_enabled: {admission_enabled}
         let node_identity = if identity_path.exists() {
             ryeos_node_runtime::identity::NodeIdentity::load(&identity_path).unwrap()
         } else {
-            std::fs::write(
-                &identity_path,
-                fallback_key
-                    .to_pkcs8_pem(Default::default())
-                    .unwrap()
-                    .as_bytes(),
-            )
-            .unwrap();
+            lillux::crypto::key_file::ensure_process_random_supplied_secret();
+            lillux::crypto::create_signing_key_file_from(&identity_path, "node", &fallback_key)
+                .unwrap();
             ryeos_node_runtime::identity::NodeIdentity::load(&identity_path).unwrap()
         };
         node_identity

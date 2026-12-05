@@ -1236,7 +1236,7 @@ fn resolve_offline_cwd(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lillux::crypto::{DecodePrivateKey, EncodePrivateKey, SigningKey};
+    use lillux::crypto::SigningKey;
     use rand::rngs::OsRng;
 
     #[test]
@@ -1382,8 +1382,13 @@ mod tests {
                  limits:\n  open_files: 128\n  stdout_bytes: 8388608\n  stderr_bytes: 8388608\n  verified_artifact_file_bytes: 67108864\n  verified_artifact_total_bytes: 268435456\n  verified_artifact_files: 4096\n",
             )
             .unwrap();
-            let pem = node_key.to_pkcs8_pem(Default::default()).unwrap();
-            std::fs::write(node_identity_dir.join("private_key.pem"), pem.as_bytes()).unwrap();
+            lillux::crypto::key_file::ensure_process_random_supplied_secret();
+            lillux::crypto::create_signing_key_file_from(
+                &node_identity_dir.join("private_key.pem"),
+                "node",
+                &node_key,
+            )
+            .unwrap();
             ryeos_engine::test_support::pin_signer(
                 &system,
                 &key.verifying_key(),
@@ -1406,11 +1411,10 @@ mod tests {
                 ryeos_engine::trust::SignerRole::Publisher,
                 ryeos_engine::trust::SignerScope::everywhere(),
             );
-            let core_key_pem = std::fs::read_to_string(
-                workspace_root().join(".dev-keys").join("PUBLISHER_DEV.pem"),
+            let core_key = ryeos_engine::trust::load_known_public_signing_key(
+                &workspace_root().join(".dev-keys").join("PUBLISHER_DEV.pem"),
             )
             .unwrap();
-            let core_key = SigningKey::from_pkcs8_pem(&core_key_pem).unwrap();
             assert_eq!(
                 core_key.verifying_key(),
                 dev_key,

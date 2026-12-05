@@ -740,6 +740,7 @@ mod tests {
             let root = tempfile::tempdir().unwrap();
             let dir = root.path().join(".ryeos/node/identity");
             std::fs::create_dir_all(&dir).unwrap();
+            lillux::crypto::key_file::ensure_process_random_supplied_secret();
             let key = lillux::crypto::create_signing_key(&dir.join("private_key.pem")).unwrap();
             let vk = key.verifying_key();
             let doc = json!({
@@ -761,6 +762,7 @@ mod tests {
         /// Create the key of `key` at its canonical path and pin it.
         fn with_key(&self, key: RotatedKey, scope: SignerScope) -> String {
             let root = RuntimeRoot::new(self.path().to_path_buf());
+            lillux::crypto::key_file::ensure_process_random_supplied_secret();
             let created = lillux::crypto::create_signing_key(&key.key_path(&root)).unwrap();
             let lock = StateLock::acquire(&default_lock_path(self.path())).unwrap();
             apply_change(
@@ -1033,6 +1035,7 @@ mod tests {
     fn rotating_a_key_with_no_record_names_init() {
         let node = Node::new();
         let root = RuntimeRoot::new(node.path().to_path_buf());
+        lillux::crypto::key_file::ensure_process_random_supplied_secret();
         lillux::crypto::create_signing_key(&RotatedKey::Authoring.key_path(&root)).unwrap();
         let error = prepare_rotation(node.path(), RotatedKey::Authoring).unwrap_err();
         assert_eq!(error_code(&error), "key_rotation_not_pinned");

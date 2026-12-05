@@ -487,11 +487,8 @@ impl StoppedBundleSetUpdateAuthority for RemoteAuthority {
         }
         let new_installed_set_digest =
             ryeos_app::bundle_set_transaction::installed_set_digest(future.values().cloned())?;
-        let operator_pem =
-            lillux::read_regular_file_bounded_no_follow(&request.operator_signing_key, 64 * 1024)?;
-        let signer = ryeos_node::OfflineInitCompletionSigner::from_pkcs8_pem(std::str::from_utf8(
-            &operator_pem,
-        )?)?;
+        let signer =
+            ryeos_node::OfflineInitCompletionSigner::from_key_file(&request.operator_signing_key)?;
         let next_completion = ryeos_node::prepare_bundle_set_init_completion(
             app_root,
             &signer,

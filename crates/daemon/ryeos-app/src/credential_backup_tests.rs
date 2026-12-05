@@ -51,6 +51,7 @@ fn node() -> Node {
     let vault_key = VaultSecretKey::generate();
     let vault_dir = app.path().join(ryeos_engine::AI_DIR).join("node/vault");
     std::fs::create_dir_all(&vault_dir).unwrap();
+    lillux::crypto::key_file::ensure_process_random_supplied_secret();
     lillux::vault::write_secret_key(&vault_dir.join("private_key.pem"), &vault_key).unwrap();
     lillux::vault::write_public_key(&vault_dir.join("public_key.pem"), &vault_key.public_key())
         .unwrap();
@@ -88,13 +89,9 @@ fn node() -> Node {
     let operator_key = lillux::crypto::generate_signing_key();
     let operator_path = root.operator_signing_key_path();
     std::fs::create_dir_all(operator_path.parent().unwrap()).unwrap();
-    std::fs::write(
-        &operator_path,
-        lillux::crypto::EncodePrivateKey::to_pkcs8_pem(&operator_key, Default::default())
-            .unwrap()
-            .as_bytes(),
-    )
-    .unwrap();
+    lillux::crypto::key_file::ensure_process_random_supplied_secret();
+    lillux::crypto::create_signing_key_file_from(&operator_path, "operator", &operator_key)
+        .unwrap();
     node
 }
 

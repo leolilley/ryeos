@@ -88,7 +88,7 @@ fn bundle_sign_signs_a_fixture_bundle_with_the_key_it_is_given() {
     // The development publisher key signed the core bundle's kind schemas, so
     // the signer can verify them with only the key it is given. The key is
     // public by design and read from the workspace, never from the app root.
-    let key = lillux::crypto::load_signing_key(
+    let key = ryeos_engine::trust::load_known_public_signing_key(
         &ryeos_engine::test_support::workspace_root()
             .join(".dev-keys")
             .join("PUBLISHER_DEV.pem"),

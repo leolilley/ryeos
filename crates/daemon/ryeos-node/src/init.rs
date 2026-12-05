@@ -53,9 +53,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use base64::Engine as _;
-use lillux::crypto::{
-    DecodePrivateKey, EncodePrivateKey, Signature, Signer, SigningKey, VerifyingKey,
-};
+use lillux::crypto::{Signature, Signer, SigningKey, VerifyingKey};
 use rand::RngCore;
 use rand::rngs::OsRng;
 use serde::{Deserialize, Serialize};
@@ -544,10 +542,11 @@ pub struct OfflineInitCompletionSigner {
 }
 
 impl OfflineInitCompletionSigner {
-    pub fn from_pkcs8_pem(pem: &str) -> Result<Self> {
+    /// The signer a stopped-node caller names by its operator key file.
+    pub fn from_key_file(path: &Path) -> Result<Self> {
         Ok(Self {
-            signing_key: SigningKey::from_pkcs8_pem(pem)
-                .context("decode explicit offline init-completion signer")?,
+            signing_key: lillux::crypto::load_signing_key(path)
+                .context("load explicit offline init-completion signer")?,
         })
     }
 
@@ -1581,6 +1580,7 @@ fn run_init_under_lock_on_storage(
                 .with_context(|| format!("load vault key {}", vault_secret_path.display())),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 let sk = lillux::vault::VaultSecretKey::generate();
+                lillux::crypto::key_file::ensure_process_random_supplied_secret();
                 lillux::vault::write_secret_key(&vault_secret_path, &sk)
                     .with_context(|| format!("write vault key {}", vault_secret_path.display()))?;
                 Ok(sk)
@@ -2104,10 +2104,7 @@ pub(crate) fn seal_current_init_completion(
     let node_key_path = app_root
         .join(ryeos_engine::AI_DIR)
         .join("node/identity/private_key.pem");
-    let node_pem = Zeroizing::new(String::from_utf8(
-        lillux::read_regular_file_bounded_no_follow(&node_key_path, 32 * 1024)?,
-    )?);
-    let node_key = SigningKey::from_pkcs8_pem(node_pem.as_str())?;
+    let node_key = lillux::crypto::load_signing_key(&node_key_path)?;
     let node_fingerprint = compute_fingerprint(&node_key.verifying_key());
 
     let vault_path = app_root
@@ -2150,10 +2147,7 @@ fn load_node_signing_key(app_root: &Path) -> Result<SigningKey> {
     let path = app_root
         .join(ryeos_engine::AI_DIR)
         .join("node/identity/private_key.pem");
-    let pem = Zeroizing::new(String::from_utf8(
-        lillux::read_regular_file_bounded_no_follow(&path, 32 * 1024)?,
-    )?);
-    Ok(SigningKey::from_pkcs8_pem(pem.as_str())?)
+    lillux::crypto::load_signing_key(&path)
 }
 
 /// Advance the whole-init commit point after a stopped-node policy update.
@@ -3090,25 +3084,15 @@ fn load_or_create_key_locked(path: &Path, force: bool) -> Result<SigningKey> {
         fs::remove_file(path).with_context(|| format!("remove old key {}", path.display()))?;
     }
     if existing && !force {
-        let pem = Zeroizing::new(String::from_utf8(
-            lillux::read_regular_file_bounded_no_follow(path, 32 * 1024)
-                .with_context(|| format!("read existing key {}", path.display()))?,
-        )?);
-        let key = SigningKey::from_pkcs8_pem(pem.as_str())
-            .with_context(|| format!("parse existing key {}", path.display()))?;
-        return Ok(key);
+        return lillux::crypto::load_signing_key(path)
+            .with_context(|| format!("load existing key {}", path.display()));
     }
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)
             .with_context(|| format!("create key parent {}", parent.display()))?;
     }
-    let signing_key = SigningKey::generate(&mut OsRng);
-    let pem = signing_key
-        .to_pkcs8_pem(Default::default())
-        .map_err(|e| anyhow!("encode generated key: {e}"))?;
-    lillux::atomic_write_private(path, pem.as_bytes())
-        .map_err(|error| anyhow!("write generated key {}: {error}", path.display()))?;
-    Ok(signing_key)
+    lillux::crypto::create_signing_key_with_role(path, "node")
+        .with_context(|| format!("write generated key {}", path.display()))
 }
 
 fn load_or_create_operator_key(
@@ -3121,12 +3105,8 @@ fn load_or_create_operator_key(
                 bail!("refusing unsafe operator key path {}", path.display())
             }
             Ok(_) => {
-                let pem = Zeroizing::new(String::from_utf8(
-                    lillux::read_regular_file_bounded_no_follow(path, 32 * 1024)
-                        .with_context(|| format!("read existing key {}", path.display()))?,
-                )?);
-                let key = SigningKey::from_pkcs8_pem(pem.as_str())
-                    .with_context(|| format!("parse existing key {}", path.display()))?;
+                let key = lillux::crypto::load_signing_key(path)
+                    .with_context(|| format!("load existing key {}", path.display()))?;
                 return Ok((key, false, None));
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -3153,11 +3133,8 @@ fn load_or_create_operator_key(
         hkdf.expand(b"ed25519 signing seed", &mut *seed)
             .map_err(|_| anyhow!("derive operator signing seed"))?;
         let signing_key = SigningKey::from_bytes(&seed);
-        let pem = signing_key
-            .to_pkcs8_pem(Default::default())
-            .map_err(|error| anyhow!("encode generated operator key: {error}"))?;
-        lillux::atomic_write_private(path, pem.as_bytes())
-            .map_err(|error| anyhow!("write generated operator key {}: {error}", path.display()))?;
+        lillux::crypto::create_signing_key_file_from(path, "operator", &signing_key)
+            .with_context(|| format!("write generated operator key {}", path.display()))?;
         Ok((signing_key, true, contribution_digest.map(hex::encode)))
     })
 }
@@ -3540,8 +3517,10 @@ mod tests {
     }
 
     fn development_signing_key() -> SigningKey {
-        lillux::crypto::load_signing_key(&workspace_root().join(".dev-keys/PUBLISHER_DEV.pem"))
-            .unwrap()
+        ryeos_engine::trust::load_known_public_signing_key(
+            &workspace_root().join(".dev-keys/PUBLISHER_DEV.pem"),
+        )
+        .unwrap()
     }
 
     fn pins_with_the_development_key() -> Vec<(VerifyingKey, String)> {
@@ -4818,10 +4797,9 @@ mod tests {
         run_init(&opts).expect("complete replacement after interrupted init");
         assert!(verify_init_completion(&state).unwrap().is_some());
 
-        let node_key = SigningKey::from_pkcs8_pem(
-            &fs::read_to_string(state.join(".ryeos/node/identity/private_key.pem")).unwrap(),
-        )
-        .unwrap();
+        let node_key =
+            lillux::crypto::load_signing_key(&state.join(".ryeos/node/identity/private_key.pem"))
+                .unwrap();
         let lock =
             ryeos_node_runtime::registry::BundleRegistryMutationLock::acquire(&state).unwrap();
         let transaction =
