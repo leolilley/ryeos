@@ -555,6 +555,40 @@ mod tests {
     }
 
     #[test]
+    fn untrusted_project_header_fingerprint_is_a_claim_not_the_signer() {
+        let authoring = ["authoring-fp".to_string()];
+        let mut item = project_item(Some("other"), "Body.\n");
+        item.trust_class = TrustClass::UntrustedProject;
+        let row = authorship_row(&roles(&authoring), "root", &item);
+        assert!(row["signer_fingerprint"].is_null());
+        assert_eq!(row["claimed_signer_fingerprint"], "other");
+        assert_eq!(row["signer_role"], "other");
+    }
+
+    #[test]
+    fn unsigned_project_item_has_neither_signer_nor_claim() {
+        let authoring = ["authoring-fp".to_string()];
+        let mut item = project_item(None, "Body.\n");
+        item.trust_class = TrustClass::Unsigned;
+        let row = authorship_row(&roles(&authoring), "root", &item);
+        assert!(row["signer_fingerprint"].is_null());
+        assert!(row["claimed_signer_fingerprint"].is_null());
+        assert_eq!(row["signer_role"], "none");
+    }
+
+    #[test]
+    fn trusted_project_item_reports_its_signer_and_no_claim() {
+        let authoring = ["authoring-fp".to_string()];
+        let row = authorship_row(
+            &roles(&authoring),
+            "root",
+            &project_item(Some("op-fp"), "Body.\n"),
+        );
+        assert_eq!(row["signer_fingerprint"], "op-fp");
+        assert!(row["claimed_signer_fingerprint"].is_null());
+    }
+
+    #[test]
     fn digest_node_drift_flags_edited_and_dropped_ancestors() {
         let mut current: HashMap<&str, &str> = HashMap::new();
         current.insert("directive:base", "same");

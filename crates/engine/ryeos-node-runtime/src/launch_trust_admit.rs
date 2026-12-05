@@ -1,7 +1,8 @@
 //! When the `launch_trust` admission stops being in force.
 //!
-//! The node policy section `launch_trust` lets an operator admit work signed
-//! by unpinned signers for launch. That is only sound while the operator is
+//! The node policy section `launch_trust` lets an operator admit project work
+//! no pinned key vouches for (a well-formed header whose hash matches its
+//! body) for launch. That is only sound while the operator is
 //! the one party who has ever acted on the node: the project tree the work
 //! comes from is then the operator's own. The admission therefore ends by
 //! itself, whatever the signed policy still says, once the node's own

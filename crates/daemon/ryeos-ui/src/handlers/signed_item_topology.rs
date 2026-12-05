@@ -1208,4 +1208,53 @@ Then `rye_execute(item_type="directive", item_id="rye/code/quality/review", para
         .expect("tampered signed item should classify");
         assert_ne!(tampered.class, "trusted");
     }
+
+    #[test]
+    fn classify_trust_of_source_shows_a_signer_only_for_a_pinned_key() {
+        let signing_key = SigningKey::from_bytes(&[12u8; 32]);
+        let verifying_key = signing_key.verifying_key();
+        let fingerprint = compute_fingerprint(&verifying_key);
+        let envelope = SignatureEnvelope {
+            prefix: "#".into(),
+            suffix: None,
+            after_shebang: false,
+        };
+        let signed = lillux::signature::sign_content_at(
+            "name: item\n",
+            &signing_key,
+            "#",
+            None,
+            "2026-05-27T00:00:00Z",
+        );
+
+        let pinned = TrustStore::from_signers(vec![TrustedSigner {
+            fingerprint: fingerprint.clone(),
+            verifying_key,
+            label: Some("test".into()),
+        }]);
+        let trusted = classify_trust_of_source(
+            &signed,
+            Some(&envelope),
+            &pinned,
+            ItemSpace::Bundle,
+            "config",
+            &ryeos_engine::trust::NO_PROJECT,
+        )
+        .expect("signed source should classify");
+        assert_eq!(trusted.class, "trusted");
+        assert_eq!(trusted.signer.as_deref(), Some(fingerprint.as_str()));
+
+        let unpinned = TrustStore::from_signers(Vec::new());
+        let untrusted = classify_trust_of_source(
+            &signed,
+            Some(&envelope),
+            &unpinned,
+            ItemSpace::Bundle,
+            "config",
+            &ryeos_engine::trust::NO_PROJECT,
+        )
+        .expect("hash-valid source should classify");
+        assert_eq!(untrusted.class, "untrusted");
+        assert_eq!(untrusted.signer, None);
+    }
 }
