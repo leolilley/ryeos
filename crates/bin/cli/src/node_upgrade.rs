@@ -118,6 +118,12 @@ pub struct Facts {
     /// for each body that fails. An error means the new tree's kinds could not
     /// be read. Empty when no shipped profile is named.
     pub policy_kind_check: Observed<Vec<(String, String)>>,
+    /// The same check for an init that changes bundles and leaves the policy
+    /// generation as it is: the kind-checked sections of the node's current
+    /// generation, checked against the kinds of the bundle set the node would
+    /// hold afterwards (the tree's bundles, plus the installed bundles the
+    /// tree does not carry, which an init without a profile leaves in place).
+    pub bundles_kind_check: Observed<Vec<(String, String)>>,
     /// The substrate identity the node recorded when it was initialized.
     pub recorded_substrate: Observed<RecordedSubstrate>,
     /// The sections the operator named to keep or reset on this command line.
@@ -887,12 +893,24 @@ pub fn build_plan(facts: &Facts) -> Plan {
             }
         }
     }
-    if replace_policy {
-        match &facts.policy_kind_check {
+    // The node refuses to start when a kind-checked policy section does not
+    // fit its installed kinds, so the check runs whenever the init changes
+    // the policy (the replacement's bodies against the profile's bundles) or
+    // the bundles (the generation as it stands against the bundle set left
+    // installed).
+    let kind_check = if replace_policy {
+        Some((&facts.policy_kind_check, "the replacement would leave"))
+    } else if !init_reasons.is_empty() {
+        Some((&facts.bundles_kind_check, "the node holds"))
+    } else {
+        None
+    };
+    if let Some((check, whose)) = kind_check {
+        match check {
             Err(reason) => blockers.push(Blocker {
                 kind: "source_kinds_unreadable",
                 detail: format!(
-                    "the kinds of the new bundle tree could not be read to check the policy the replacement would leave: {reason}"
+                    "the kinds of the bundle set the node would hold after the install could not be read to check the policy {whose}: {reason}"
                 ),
             }),
             Ok(unfit) => {
@@ -900,7 +918,7 @@ pub fn build_plan(facts: &Facts) -> Plan {
                     blockers.push(Blocker {
                         kind: "upgrade_policy_unfit_for_kinds",
                         detail: format!(
-                            "the `{section}` policy the replacement would leave does not fit the new bundle tree's kinds, so the node would refuse to start: {error}"
+                            "the `{section}` policy {whose} does not fit the kinds of the bundle set the node would hold after the install, so the node would refuse to start: {error}"
                         ),
                     });
                 }
@@ -1774,10 +1792,40 @@ fn unfit_for_kinds(
     result.err().map(|error| format!("{error:#}"))
 }
 
+/// Each of `bodies` (a kind-checked section name and its body) checked as
+/// the node checks it at start, against the kinds the bundles at
+/// `bundle_roots` provide: the section name and the check's error for each
+/// body that fails. An error means those kinds could not be read.
+fn kind_check_of(
+    bundle_roots: &[PathBuf],
+    trust: &ryeos_engine::trust::TrustStore,
+    bodies: &[(&str, &serde_json::Value)],
+) -> Observed<Vec<(String, String)>> {
+    let kind_dirs: Vec<PathBuf> = bundle_roots
+        .iter()
+        .map(|root| {
+            root.join(ryeos_engine::AI_DIR)
+                .join(ryeos_engine::KIND_SCHEMAS_DIR)
+        })
+        .filter(|dir| dir.is_dir())
+        .collect();
+    let kinds = ryeos_engine::kind_registry::KindRegistry::load_base(&kind_dirs, trust)
+        .map_err(|error| format!("load the kind schemas of the bundle set: {error}"))?;
+    Ok(bodies
+        .iter()
+        .filter_map(|(name, body)| {
+            unfit_for_kinds(name, body, &kinds).map(|error| ((*name).to_owned(), error))
+        })
+        .collect())
+}
+
 /// The kind-checked sections of the policy a replacement would leave, each
-/// checked against the kinds of the new bundle tree. A section the operator
-/// resets, retakes from the profile, or that is new in the release is the
-/// shipped body; one the operator keeps, or carries, is the node's own.
+/// checked against the kinds of the bundles the replacement's init installs.
+/// A replacement init names a profile, which selects exactly the profile's
+/// bundles from the tree and removes every other installed bundle, so those
+/// are the only roots. A section the operator resets, retakes from the
+/// profile, or that is new in the release is the shipped body; one the
+/// operator keeps, or carries, is the node's own.
 fn policy_kind_check_of(
     app_root: &Path,
     source: &Path,
@@ -1798,18 +1846,12 @@ fn policy_kind_check_of(
         .map_err(|error| format!("list the bundles of {}: {error:#}", source.display()))?
         .into_iter()
         .filter(|(name, _)| shipped.bundles.contains(name))
-        .map(|(_, path)| {
-            path.join(ryeos_engine::AI_DIR)
-                .join(ryeos_engine::KIND_SCHEMAS_DIR)
-        })
-        .filter(|dir| dir.is_dir())
+        .map(|(_, path)| path)
         .collect();
-    let kinds = ryeos_engine::kind_registry::KindRegistry::load_base(&roots, trust)
-        .map_err(|error| format!("load the kind schemas of {}: {error}", source.display()))?;
     let held = installed
         .as_ref()
         .map(|installed| (&installed.policies, installed.operator_sections.as_ref()));
-    let mut unfit = Vec::new();
+    let mut bodies: Vec<(&str, &serde_json::Value)> = Vec::new();
     for name in KIND_CHECKED_SECTIONS {
         let node_body = held.and_then(|(policies, _)| policies.get(name));
         let shipped_body = shipped.policies.get(name);
@@ -1823,11 +1865,56 @@ fn policy_kind_check_of(
         } else {
             node_body
         };
-        if let Some(error) = body.and_then(|body| unfit_for_kinds(name, body, &kinds)) {
-            unfit.push((name.to_owned(), error));
+        if let Some(body) = body {
+            bodies.push((name, body));
         }
     }
-    Ok(unfit)
+    kind_check_of(&roots, trust, &bodies)
+}
+
+/// The bundle roots the node holds after an init that names no profile: every
+/// bundle of the tree (each is installed or replaced from the tree's copy),
+/// and every installed bundle the tree does not carry, which such an init
+/// leaves in place, from the node's installed copy.
+fn bundles_only_roots(app_root: &Path, source: &Path) -> Observed<Vec<PathBuf>> {
+    let installed = ryeos_node::installed_bundle_names(app_root)
+        .map_err(|error| format!("list the installed bundles: {error:#}"))?;
+    let installed_root = app_root.join(ryeos_engine::AI_DIR).join("bundles");
+    let mut roots: std::collections::BTreeMap<String, PathBuf> = installed
+        .into_iter()
+        .map(|name| {
+            let root = installed_root.join(&name);
+            (name, root)
+        })
+        .collect();
+    for (name, path) in ryeos_node::discover_bundles(source)
+        .map_err(|error| format!("list the bundles of {}: {error:#}", source.display()))?
+    {
+        roots.insert(name, path);
+    }
+    Ok(roots.into_values().collect())
+}
+
+/// The kind-checked sections of the node's current policy generation, each
+/// checked against the kinds of the bundle set an init without a profile
+/// leaves installed (see [`bundles_only_roots`]). The generation is read
+/// meaning-blind, as a replacement reads it.
+fn bundles_kind_check_of(app_root: &Path, source: &Path) -> Observed<Vec<(String, String)>> {
+    let trust = ryeos_engine::trust::TrustStore::load_node_registry(app_root)
+        .map_err(|error| format!("load node signer registry ({}): {error}", error.code()))?;
+    let installed = match ryeos_node_runtime::node_policy::generation::read_installed_policy_bodies(
+        app_root, &trust,
+    ) {
+        Ok(Some(installed)) => installed,
+        // No generation, or one that does not read, has nothing to check
+        // here; the policy health fact reports it.
+        Ok(None) | Err(_) => return Ok(Vec::new()),
+    };
+    let bodies: Vec<(&str, &serde_json::Value)> = KIND_CHECKED_SECTIONS
+        .into_iter()
+        .filter_map(|name| installed.policies.get(name).map(|body| (name, body)))
+        .collect();
+    kind_check_of(&bundles_only_roots(app_root, source)?, &trust, &bodies)
 }
 
 /// D4b: the record of the profile the policy generation was built from,
@@ -1895,6 +1982,7 @@ fn neutralise_drift(facts: &mut Facts) {
     facts.bundle_drift = Ok(BundleDrift::default());
     facts.policy_sections = Ok(PolicySections::NoProfile);
     facts.policy_kind_check = Ok(Vec::new());
+    facts.bundles_kind_check = Ok(Vec::new());
     if !matches!(facts.profile_drift, ProfileDrift::Invalid { .. }) {
         facts.profile_drift = ProfileDrift::Unchanged;
     }
@@ -2024,6 +2112,7 @@ async fn observe(
             &named_profile,
             &section_choices,
         ),
+        bundles_kind_check: bundles_kind_check_of(&app_root, &source),
         recorded_substrate,
         section_choices,
         new_substrate_digest: detect_new_substrate(&source),
@@ -2904,6 +2993,7 @@ mod tests {
                 own_sections: Vec::new(),
             }),
             policy_kind_check: Ok(Vec::new()),
+            bundles_kind_check: Ok(Vec::new()),
             recorded_substrate: Ok(recorded()),
             section_choices: SectionChoices::default(),
             new_substrate_digest: Ok(OLD_DIGEST.to_owned()),
@@ -4743,5 +4833,217 @@ mod tests {
         assert_eq!(plan.blockers[0].kind, "bundle_check_failed");
         assert_eq!(blocked_refusal(&plan).code, CODE_CHECK_FAILED);
         assert!(first_upgrade_finding(&plan).unwrap().check_failed);
+    }
+
+    /// A signed kind schema for `kind` that a launch may admit
+    /// `untrusted_project` for, written to `<bundle>/.ryeos/<kind schemas>`.
+    fn write_admitting_kind(bundle: &Path, kind: &str, key: &lillux::crypto::SigningKey) {
+        let dir = bundle
+            .join(ryeos_engine::AI_DIR)
+            .join(ryeos_engine::KIND_SCHEMAS_DIR)
+            .join(kind);
+        std::fs::create_dir_all(&dir).unwrap();
+        let yaml = format!(
+            "location:\n  directory: {kind}s\nresolution: []\ncomposer: handler:ryeos/core/identity\n\
+effective_trust:\n  include_references: false\ncomposed_value_contract:\n  root_type: mapping\n  required: {{}}\n\
+launch_trust:\n  allowed_spaces: [bundle, project]\n  allowed_trust: [trusted_bundle, trusted_project]\n  operator_may_admit: [untrusted_project]\n\
+execution:\n  thread_profile:\n    name: {kind}_run\n    root_executable: true\n    supports_interrupt: false\n    supports_continuation: false\n  delegate:\n    via: runtime_registry\n\
+formats:\n  - extensions: [\".md\"]\n    parser: parser:ryeos/core/markdown/directive\n    signature:\n      prefix: \"<!--\"\n      suffix: \"-->\"\n"
+        );
+        std::fs::write(
+            dir.join(format!("{kind}.kind-schema.yaml")),
+            lillux::signature::sign_content(&yaml, key, "#", None),
+        )
+        .unwrap();
+    }
+
+    /// Mark `bundle` as a published bundle tree, so tree discovery lists it.
+    fn publish_bundle(bundle: &Path) {
+        let ai = bundle.join(ryeos_engine::AI_DIR);
+        std::fs::create_dir_all(&ai).unwrap();
+        std::fs::write(ai.join("manifest.yaml"), "").unwrap();
+    }
+
+    fn trust_of(key: &lillux::crypto::SigningKey) -> ryeos_engine::trust::TrustStore {
+        let vk = key.verifying_key();
+        ryeos_engine::trust::TrustStore::from_signers(vec![ryeos_engine::trust::TrustedSigner {
+            fingerprint: ryeos_engine::trust::compute_fingerprint(&vk),
+            verifying_key: vk,
+            label: None,
+        }])
+    }
+
+    /// The tree carries `core` (kind `directive`) and `extra` (kind `gadget`);
+    /// the node has `kept` (kind `widget`) installed and no policy generation.
+    struct KindTree {
+        _dir: tempfile::TempDir,
+        app: PathBuf,
+        source: PathBuf,
+        trust: ryeos_engine::trust::TrustStore,
+    }
+
+    fn kind_tree() -> KindTree {
+        let dir = tempfile::tempdir().unwrap();
+        let key = lillux::crypto::SigningKey::from_bytes(&[7u8; 32]);
+        let app = dir.path().join("app");
+        let source = dir.path().join("source");
+        for (name, kind) in [("core", "directive"), ("extra", "gadget")] {
+            let bundle = source.join(name);
+            publish_bundle(&bundle);
+            write_admitting_kind(&bundle, kind, &key);
+        }
+        let kept = app.join(ryeos_engine::AI_DIR).join("bundles").join("kept");
+        write_admitting_kind(&kept, "widget", &key);
+        KindTree {
+            trust: trust_of(&key),
+            app,
+            source,
+            _dir: dir,
+        }
+    }
+
+    fn launch_trust_admitting(kind: &str) -> serde_json::Value {
+        launch_trust_body(json!({ kind: ["untrusted_project"] }))
+    }
+
+    #[test]
+    fn a_real_tree_kind_check_names_the_unfit_body_and_passes_the_fit_one() {
+        let tree = kind_tree();
+        let roots = vec![tree.source.join("core")];
+        let fit = launch_trust_admitting("directive");
+        let unknown = launch_trust_admitting("gadget");
+        let too_wide = launch_trust_body(json!({"directive": ["trusted_node"]}));
+        // One fit body checks clean.
+        assert_eq!(
+            kind_check_of(&roots, &tree.trust, &[("launch_trust", &fit)]).unwrap(),
+            Vec::new()
+        );
+        // A kind the roots do not provide, and a class the kind does not let
+        // an operator admit, are each reported against the section.
+        for body in [&unknown, &too_wide] {
+            let unfit = kind_check_of(&roots, &tree.trust, &[("launch_trust", body)]).unwrap();
+            assert_eq!(unfit.len(), 1);
+            assert_eq!(unfit[0].0, "launch_trust");
+        }
+        assert!(
+            kind_check_of(&roots, &tree.trust, &[("launch_trust", &unknown)]).unwrap()[0]
+                .1
+                .contains("unknown kind `gadget`")
+        );
+        // A signature that does not verify makes the kinds unreadable.
+        let stranger = trust_of(&lillux::crypto::SigningKey::from_bytes(&[9u8; 32]));
+        assert!(kind_check_of(&roots, &stranger, &[("launch_trust", &fit)]).is_err());
+    }
+
+    #[test]
+    fn a_replacement_judges_a_body_against_the_profile_bundles_alone() {
+        let tree = kind_tree();
+        let profile = |bundles: &[&str], body: serde_json::Value| -> NamedShippedProfile {
+            Ok(Some((
+                ryeos_node::ShippedNodeProfile {
+                    digest: "sha256:p".to_owned(),
+                    policies: [("launch_trust".to_owned(), body)].into(),
+                    bundles: bundles.iter().map(|name| (*name).to_owned()).collect(),
+                },
+                tree.trust.clone(),
+            )))
+        };
+        let check = |bundles: &[&str], body: serde_json::Value| {
+            policy_kind_check_of(
+                &tree.app,
+                &tree.source,
+                &profile(bundles, body),
+                &SectionChoices::default(),
+            )
+            .unwrap()
+        };
+        // `gadget` comes from `extra`, which the profile selects or not.
+        assert!(check(&["core", "extra"], launch_trust_admitting("gadget")).is_empty());
+        let outside = check(&["core"], launch_trust_admitting("gadget"));
+        assert_eq!(outside.len(), 1);
+        assert!(outside[0].1.contains("unknown kind `gadget`"));
+        // An installed bundle the profile does not select is removed by the
+        // init, so its kinds are not roots.
+        assert_eq!(check(&["core"], launch_trust_admitting("widget")).len(), 1);
+        assert!(check(&["core"], launch_trust_admitting("directive")).is_empty());
+    }
+
+    #[test]
+    fn an_init_without_a_profile_keeps_installed_bundles_and_takes_every_tree_bundle() {
+        let tree = kind_tree();
+        let roots = bundles_only_roots(&tree.app, &tree.source).unwrap();
+        // The tree's bundles come from the tree, the installed bundle the
+        // tree lacks from the node.
+        assert_eq!(
+            roots,
+            vec![
+                tree.source.join("core"),
+                tree.source.join("extra"),
+                tree.app
+                    .join(ryeos_engine::AI_DIR)
+                    .join("bundles")
+                    .join("kept"),
+            ]
+        );
+        // A body naming the kind only the kept bundle provides is fit; one
+        // naming a kind no bundle provides is not.
+        let kept = launch_trust_admitting("widget");
+        let none = launch_trust_admitting("nothing");
+        assert!(
+            kind_check_of(&roots, &tree.trust, &[("launch_trust", &kept)])
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            kind_check_of(&roots, &tree.trust, &[("launch_trust", &none)])
+                .unwrap()
+                .len(),
+            1
+        );
+        // A tree copy replaces the installed one of the same name.
+        let replaced = tree
+            .app
+            .join(ryeos_engine::AI_DIR)
+            .join("bundles")
+            .join("core");
+        std::fs::create_dir_all(&replaced).unwrap();
+        let roots = bundles_only_roots(&tree.app, &tree.source).unwrap();
+        assert!(roots.contains(&tree.source.join("core")));
+        assert!(!roots.contains(&replaced));
+    }
+
+    #[test]
+    fn a_bundles_only_plan_blocks_on_a_body_unfit_for_the_kept_kinds() {
+        let mut facts = settled();
+        facts.bundle_drift = Ok(BundleDrift {
+            differing: vec![BundleVersions {
+                name: "core".to_owned(),
+                installed: "1".to_owned(),
+                source: "2".to_owned(),
+            }],
+            ..BundleDrift::default()
+        });
+        facts.bundles_kind_check = Ok(vec![(
+            "host_access".to_owned(),
+            "names unknown kind `tool`".to_owned(),
+        )]);
+        let plan = build_plan(&facts);
+        let blocker = plan
+            .blockers
+            .iter()
+            .find(|blocker| blocker.kind == "upgrade_policy_unfit_for_kinds")
+            .expect("a bundle change that strands the policy blocks");
+        assert!(blocker.detail.contains("host_access"));
+        facts.bundles_kind_check = Err("no kind schemas".to_owned());
+        assert!(
+            build_plan(&facts)
+                .blockers
+                .iter()
+                .any(|blocker| blocker.kind == "source_kinds_unreadable")
+        );
+        // Nothing changes, so nothing is checked.
+        let mut idle = settled();
+        idle.bundles_kind_check = Err("no kind schemas".to_owned());
+        assert!(build_plan(&idle).blockers.is_empty());
     }
 }
