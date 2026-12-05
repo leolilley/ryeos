@@ -23,8 +23,16 @@ use crate::lifecycle_commands::{ReportedLocalFailure, parse_byte_size, parse_or_
 
 /// Refusal code: the plan holds a finding no step can cure.
 pub const CODE_PLAN_BLOCKED: &str = "upgrade_plan_blocked";
-/// Refusal code: applying a plan is not available yet.
-pub const CODE_APPLY_UNAVAILABLE: &str = "upgrade_apply_unavailable";
+/// Refusal code: the apply reached a step that needs administrator rights.
+pub const CODE_STOPPED_AT_ADMINISTRATOR_STEP: &str = "upgrade_stopped_at_administrator_step";
+/// Refusal code: a step the apply ran failed.
+pub const CODE_STEP_FAILED: &str = "upgrade_step_failed";
+/// Refusal code: a destructive or trust-bearing step needs its own flag.
+pub const CODE_FLAG_REQUIRED: &str = "upgrade_flag_required";
+/// Refusal code: a daemon is running, and the apply never stops one.
+pub const CODE_NODE_RUNNING: &str = "upgrade_node_running";
+/// Refusal code: a step the apply would run still has a value to supply.
+pub const CODE_STEP_INCOMPLETE: &str = "upgrade_step_incomplete";
 /// Refusal code: the confirmed digest is not the plan observed now.
 pub const CODE_PLAN_CHANGED: &str = "upgrade_plan_changed";
 
@@ -966,7 +974,7 @@ pub(crate) fn report_refusal(console: &crate::tty::Console, refusal: &Refusal) -
 #[command(
     name = "ryeos node upgrade",
     about = "Plan the upgrade of an existing node to newly installed binaries and bundles.",
-    long_about = "Observes a node with read-only detectors and prints the ordered commands that bring it onto the newly installed binaries and bundle tree, with a plan digest. Nothing is changed. Pass the digest back with --confirm to apply the plan.",
+    long_about = "Observes a node with read-only detectors and prints the ordered commands that bring it onto the newly installed binaries and bundle tree, with a plan digest. Nothing is changed. Pass the digest back with --confirm to apply the plan: the steps a node user can run (init, execution-history reset, allow-restart, doctor) run in order through their own verbs, and the apply stops at the first step that needs administrator rights, printing it and every later step as exact commands to run; re-run the dry run afterwards, since nothing is remembered between runs. The apply refuses while a daemon is running and never stops or starts one. A plan that resets execution history needs --reset-execution-history; one whose init replaces the policy generation or the substrate identity needs --replace-node-policy-generation or --replace-substrate-identity.",
     no_binary_name = true
 )]
 struct NodeUpgradeArgs {
@@ -1003,6 +1011,21 @@ struct NodeUpgradeArgs {
     /// The daemon's oom_score_adj for host setup, -999 to -1.
     #[arg(long, allow_hyphen_values = true)]
     controller_oom_score_adj: Option<i16>,
+
+    /// Allow the plan's execution-history reset, which discards the node's
+    /// execution history. Required when the plan has that step.
+    #[arg(long)]
+    reset_execution_history: bool,
+
+    /// Allow the plan's init to replace the node policy generation with the
+    /// shipped profile. Required when the plan's init carries that flag.
+    #[arg(long)]
+    replace_node_policy_generation: bool,
+
+    /// Allow the plan's init to replace the recorded substrate identity.
+    /// Required when the plan's init carries that flag.
+    #[arg(long)]
+    replace_substrate_identity: bool,
 
     /// Emit the plan as JSON.
     #[arg(long)]
@@ -1145,14 +1168,238 @@ fn plan_changed(confirmed: &str, current: Option<&str>) -> Refusal {
     }
 }
 
-/// Placeholder for the apply step. A later piece replaces this function with
-/// the step executor; until then a confirmed plan is refused by code.
-fn apply_unavailable() -> Refusal {
-    Refusal {
-        code: CODE_APPLY_UNAVAILABLE,
-        detail: "applying an upgrade plan is not available yet; run the printed steps in order"
-            .to_owned(),
+/// The operator's own consent to the destructive or trust-bearing steps of a
+/// plan. The plan digest names the plan; these name what it may discard.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct ApplyFlags {
+    reset_execution_history: bool,
+    replace_node_policy_generation: bool,
+    replace_substrate_identity: bool,
+}
+
+/// Step kinds the apply runs in this process, through the verb's own code. The
+/// stop and start steps are printed for the operator; the apply never stops or
+/// starts a daemon.
+fn runs_in_process(kind: &str) -> bool {
+    matches!(kind, "init" | "epoch_reset" | "allow_restart" | "doctor")
+}
+
+/// The steps before the first administrator step, and the rest starting at it.
+fn split_at_administrator(plan: &Plan) -> (&[Step], &[Step]) {
+    let at = plan
+        .steps
+        .iter()
+        .position(|step| step.administrator)
+        .unwrap_or(plan.steps.len());
+    plan.steps.split_at(at)
+}
+
+fn step_text(step: &Step) -> String {
+    format!(
+        "{}{}",
+        step.title,
+        if step.notes.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", step.notes.join("; "))
+        }
+    )
+}
+
+/// What must hold before any step runs: no blocker, no running daemon, every
+/// destructive flag given, and no value still missing from a step that runs.
+fn apply_preconditions(plan: &Plan, flags: ApplyFlags) -> std::result::Result<(), Refusal> {
+    if !plan.blockers.is_empty() {
+        return Err(blocked_refusal(plan));
     }
+    if plan.steps.iter().any(|step| step.kind == "stop") {
+        return Err(Refusal {
+            code: CODE_NODE_RUNNING,
+            detail: "a daemon is running; the apply never stops one. Stop it with the plan's stop step, then run the dry run again".to_owned(),
+        });
+    }
+    let (runnable, _) = split_at_administrator(plan);
+    let mut needed = Vec::new();
+    for step in runnable {
+        let carries = |flag: &str| step.argv.iter().any(|arg| arg == flag);
+        for (flag, given, required) in [
+            (
+                "--reset-execution-history",
+                flags.reset_execution_history,
+                step.kind == "epoch_reset",
+            ),
+            (
+                "--replace-node-policy-generation",
+                flags.replace_node_policy_generation,
+                step.kind == "init" && carries("--replace-node-policy-generation"),
+            ),
+            (
+                "--replace-substrate-identity",
+                flags.replace_substrate_identity,
+                step.kind == "init" && carries("--replace-substrate-identity"),
+            ),
+        ] {
+            if required && !given {
+                needed.push(format!("{flag}: {}", step_text(step)));
+            }
+        }
+    }
+    if !needed.is_empty() {
+        return Err(Refusal {
+            code: CODE_FLAG_REQUIRED,
+            detail: format!(
+                "the plan needs the operator's consent to what it discards or replaces; add {}",
+                needed.join("; add ")
+            ),
+        });
+    }
+    let incomplete: Vec<String> = runnable
+        .iter()
+        .filter(|step| runs_in_process(step.kind) && !step.missing.is_empty())
+        .map(|step| format!("{} needs {}", step.title, step.missing.join(", ")))
+        .collect();
+    if !incomplete.is_empty() {
+        return Err(Refusal {
+            code: CODE_STEP_INCOMPLETE,
+            detail: format!(
+                "a step cannot run with a value still missing: {}",
+                incomplete.join("; ")
+            ),
+        });
+    }
+    Ok(())
+}
+
+fn blocked_refusal(plan: &Plan) -> Refusal {
+    Refusal {
+        code: CODE_PLAN_BLOCKED,
+        detail: plan
+            .blockers
+            .iter()
+            .map(|blocker| format!("{}: {}", blocker.kind, blocker.detail))
+            .collect::<Vec<_>>()
+            .join("; "),
+    }
+}
+
+/// One numbered command per step, for the steps the operator still has to run.
+fn command_lines(steps: &[Step]) -> Vec<String> {
+    steps
+        .iter()
+        .map(|step| format!("  {}: {}", step.title, command_line(&step.argv)))
+        .collect()
+}
+
+/// Run one step through the verb's own entry point: the step's printed command
+/// line, without the leading program name, is dispatched as the CLI would.
+async fn run_step(step: &Step, console: &crate::tty::Console) -> Result<()> {
+    let Some(verb_argv) = step.argv.get(1..).filter(|argv| !argv.is_empty()) else {
+        anyhow::bail!("the step has no command line");
+    };
+    // The dispatcher reaches this verb again, so the future is boxed.
+    match Box::pin(crate::lifecycle_commands::try_dispatch(verb_argv, console)).await {
+        Ok(true) => Ok(()),
+        Ok(false) => anyhow::bail!(
+            "`{}` is not a verb this CLI runs itself",
+            command_line(&step.argv)
+        ),
+        Err(error) => Err(anyhow::Error::new(error)),
+    }
+}
+
+/// Print the end of an apply: what ran, then the refusal and the commands
+/// still to run, or the closing line when nothing is left.
+fn finish_apply(
+    console: &crate::tty::Console,
+    json_output: bool,
+    ran: &[&Step],
+    remaining: &[Step],
+    refusal: Option<&Refusal>,
+    start_line: Option<String>,
+) -> Result<()> {
+    if json_output {
+        crate::tty::write_json(&json!({
+            "ran": ran.iter().map(|step| json!({
+                "kind": step.kind,
+                "title": step.title,
+                "argv": step.argv,
+            })).collect::<Vec<_>>(),
+            "remaining": remaining,
+            "refusal": refusal.map(|r| json!({ "code": r.code, "detail": r.detail })),
+            "start_with": start_line,
+        }))?;
+    } else {
+        let mut lines = vec![format!("{} step(s) ran", ran.len())];
+        lines.extend(ran.iter().map(|step| format!("  done: {}", step.title)));
+        if !remaining.is_empty() {
+            lines.push("still to run, in order:".to_owned());
+            lines.extend(command_lines(remaining));
+        }
+        if let Some(start) = &start_line {
+            lines.push(format!("start the node: {start}"));
+        }
+        console.text(&lines.join("\n"))?;
+        if let Some(refusal) = refusal {
+            let mut banner = crate::tty::StatusBanner::new(crate::tty::Tone::Danger, "REFUSED");
+            banner.detail = Some(refusal.detail.clone());
+            banner
+                .rows
+                .push(crate::tty::Row::key_value("code", refusal.code));
+            console.status(&banner)?;
+        }
+    }
+    match refusal {
+        Some(refusal) => {
+            Err(ReportedLocalFailure(format!("{}: {}", refusal.code, refusal.detail)).into())
+        }
+        None => Ok(()),
+    }
+}
+
+/// Apply a plan whose preconditions hold: run the steps a node user can run,
+/// in order, up to the first administrator step. Stops at the first failure.
+/// Each step takes the node's state lock itself, through its own verb.
+async fn apply_plan(console: &crate::tty::Console, json_output: bool, plan: &Plan) -> Result<()> {
+    let (runnable, rest) = split_at_administrator(plan);
+    let mut ran: Vec<&Step> = Vec::new();
+    for (index, step) in runnable.iter().enumerate() {
+        if !runs_in_process(step.kind) {
+            continue;
+        }
+        if !json_output {
+            console.text(&format!(
+                "running: {}: {}",
+                step.title,
+                command_line(&step.argv)
+            ))?;
+        }
+        if let Err(error) = run_step(step, console).await {
+            let mut remaining: Vec<Step> = runnable[index + 1..].to_vec();
+            remaining.extend(rest.iter().cloned());
+            let refusal = Refusal {
+                code: CODE_STEP_FAILED,
+                detail: format!("step `{}` failed: {error:#}", step.title),
+            };
+            return finish_apply(console, json_output, &ran, &remaining, Some(&refusal), None);
+        }
+        ran.push(step);
+    }
+    if let Some(first) = rest.first() {
+        let refusal = Refusal {
+            code: CODE_STOPPED_AT_ADMINISTRATOR_STEP,
+            detail: format!(
+                "`{}` needs administrator rights and is never run by this command; run the steps below in order, then run the dry run again",
+                first.title
+            ),
+        };
+        return finish_apply(console, json_output, &ran, rest, Some(&refusal), None);
+    }
+    let start_line = plan
+        .steps
+        .iter()
+        .find(|step| step.kind == "start")
+        .map(|step| command_line(&step.argv));
+    finish_apply(console, json_output, &ran, &[], None, start_line)
 }
 
 pub async fn run_node_upgrade_command(
@@ -1183,25 +1430,32 @@ pub async fn run_node_upgrade_command(
     } else {
         None
     };
+    let flags = ApplyFlags {
+        reset_execution_history: args.reset_execution_history,
+        replace_node_policy_generation: args.replace_node_policy_generation,
+        replace_substrate_identity: args.replace_substrate_identity,
+    };
+    let mut apply = false;
     let refusal = if plan.blockers.is_empty() {
         match (&args.confirm, args.dry_run || plan.is_empty()) {
             (Some(confirmed), false) if Some(confirmed.as_str()) != digest.as_deref() => {
                 Some(plan_changed(confirmed, digest.as_deref()))
             }
-            (Some(_), false) => Some(apply_unavailable()),
+            (Some(_), false) => match apply_preconditions(&plan, flags) {
+                Ok(()) => {
+                    apply = true;
+                    None
+                }
+                Err(refusal) => Some(refusal),
+            },
             _ => None,
         }
     } else {
-        Some(Refusal {
-            code: CODE_PLAN_BLOCKED,
-            detail: plan
-                .blockers
-                .iter()
-                .map(|blocker| format!("{}: {}", blocker.kind, blocker.detail))
-                .collect::<Vec<_>>()
-                .join("; "),
-        })
+        Some(blocked_refusal(&plan))
     };
+    if apply {
+        return apply_plan(console, args.json, &plan).await;
+    }
     emit(console, args.json, &plan, shown, refusal.as_ref())
 }
 
@@ -1638,6 +1892,139 @@ mod tests {
         unreadable.new_substrate_digest = Err("no binaries".to_owned());
         substrate_is_not_a_start_gate(&mut unreadable);
         assert_eq!(first_upgrade_finding(&build_plan(&unreadable)), None);
+    }
+
+    fn kinds_of(steps: &[Step]) -> Vec<&'static str> {
+        steps.iter().map(|step| step.kind).collect()
+    }
+
+    fn everything_allowed() -> ApplyFlags {
+        ApplyFlags {
+            reset_execution_history: true,
+            replace_node_policy_generation: true,
+            replace_substrate_identity: true,
+        }
+    }
+
+    #[test]
+    fn a_plan_starting_with_an_administrator_step_runs_nothing() {
+        let mut facts = settled();
+        facts.host_binding = HostBinding::Stale;
+        facts.bundles = Health::NeedsReplacement {
+            reason: "bad".to_owned(),
+        };
+        facts.stored_epoch = Ok(Some(5));
+        let plan = build_plan(&facts);
+        let (runnable, rest) = split_at_administrator(&plan);
+        assert!(runnable.is_empty());
+        assert_eq!(
+            kinds_of(rest),
+            [
+                "host_retire",
+                "host_setup",
+                "init",
+                "epoch_reset",
+                "doctor",
+                "start"
+            ]
+        );
+    }
+
+    #[test]
+    fn init_then_reset_then_doctor_all_run() {
+        let mut facts = settled();
+        facts.bundles = Health::NeedsReplacement {
+            reason: "bad".to_owned(),
+        };
+        facts.stored_epoch = Ok(Some(5));
+        let plan = build_plan(&facts);
+        let (runnable, rest) = split_at_administrator(&plan);
+        assert!(rest.is_empty());
+        let run: Vec<_> = runnable
+            .iter()
+            .filter(|step| runs_in_process(step.kind))
+            .map(|step| step.kind)
+            .collect();
+        assert_eq!(run, ["init", "epoch_reset", "doctor"]);
+        assert!(!runs_in_process("start"));
+        assert!(!runs_in_process("stop"));
+        assert!(apply_preconditions(&plan, everything_allowed()).is_ok());
+    }
+
+    #[test]
+    fn a_missing_destructive_flag_is_refused_and_named() {
+        let mut facts = settled();
+        facts.policy = Health::NeedsReplacement {
+            reason: "stale".to_owned(),
+        };
+        facts.new_substrate_digest = Ok(NEW_DIGEST.to_owned());
+        facts.stored_epoch = Ok(Some(5));
+        let plan = build_plan(&facts);
+        let refusal = apply_preconditions(&plan, ApplyFlags::default()).unwrap_err();
+        assert_eq!(refusal.code, CODE_FLAG_REQUIRED);
+        for flag in [
+            "--reset-execution-history",
+            "--replace-node-policy-generation",
+            "--replace-substrate-identity",
+        ] {
+            assert!(refusal.detail.contains(flag), "{flag}: {}", refusal.detail);
+        }
+        assert!(
+            refusal
+                .detail
+                .contains("discards the node's execution history")
+        );
+
+        let only_reset = ApplyFlags {
+            reset_execution_history: true,
+            ..ApplyFlags::default()
+        };
+        let refusal = apply_preconditions(&plan, only_reset).unwrap_err();
+        assert!(!refusal.detail.contains("--reset-execution-history"));
+        assert!(refusal.detail.contains("--replace-substrate-identity"));
+        assert!(apply_preconditions(&plan, everything_allowed()).is_ok());
+    }
+
+    #[test]
+    fn a_plan_without_destructive_steps_needs_no_flag() {
+        let mut facts = settled();
+        facts.bundles = Health::NeedsReplacement {
+            reason: "bad".to_owned(),
+        };
+        let plan = build_plan(&facts);
+        assert!(apply_preconditions(&plan, ApplyFlags::default()).is_ok());
+    }
+
+    #[test]
+    fn a_blocked_plan_is_never_applied() {
+        let mut facts = settled();
+        facts.stored_epoch = Ok(Some(9));
+        let plan = build_plan(&facts);
+        let refusal = apply_preconditions(&plan, everything_allowed()).unwrap_err();
+        assert_eq!(refusal.code, CODE_PLAN_BLOCKED);
+    }
+
+    #[test]
+    fn a_running_node_is_refused_before_any_step() {
+        let mut facts = settled();
+        facts.running = true;
+        facts.stored_epoch = Ok(Some(5));
+        let plan = build_plan(&facts);
+        let refusal = apply_preconditions(&plan, everything_allowed()).unwrap_err();
+        assert_eq!(refusal.code, CODE_NODE_RUNNING);
+    }
+
+    #[test]
+    fn a_runnable_step_with_a_missing_value_is_refused() {
+        let mut facts = settled();
+        facts.policy = Health::NeedsReplacement {
+            reason: "stale".to_owned(),
+        };
+        facts.recorded_substrate = Err("unreadable".to_owned());
+        let plan = build_plan(&facts);
+        let refusal = apply_preconditions(&plan, everything_allowed()).unwrap_err();
+        assert_eq!(refusal.code, CODE_STEP_INCOMPLETE);
+        assert!(refusal.detail.contains("--node-profile"));
     }
 
     #[test]
