@@ -69,6 +69,28 @@ impl Terminal {
         args: &[&OsStr],
         envs: &[(&str, &OsStr)],
     ) -> Result<TerminalChild> {
+        self.spawn_inner(program, args, envs, false)
+    }
+
+    /// [`Terminal::spawn`], handing the child this process's test unlock
+    /// through the same descriptor mapping as the other attach helpers.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn spawn_with_test_unlock(
+        self,
+        program: &Path,
+        args: &[&OsStr],
+        envs: &[(&str, &OsStr)],
+    ) -> Result<TerminalChild> {
+        self.spawn_inner(program, args, envs, true)
+    }
+
+    fn spawn_inner(
+        self,
+        program: &Path,
+        args: &[&OsStr],
+        envs: &[(&str, &OsStr)],
+        test_unlock: bool,
+    ) -> Result<TerminalChild> {
         let slave = self.slave_name.clone();
         let mut command = Command::new(program);
         command
@@ -80,6 +102,13 @@ impl Terminal {
         for (key, value) in envs {
             command.env(key, value);
         }
+        #[cfg(any(test, feature = "test-support"))]
+        if test_unlock {
+            crate::crypto::test_unlock::attach_to_command(&mut command)
+                .map_err(|error| anyhow::anyhow!("hand the test unlock to the child: {error}"))?;
+        }
+        #[cfg(not(any(test, feature = "test-support")))]
+        let _ = test_unlock;
         // SAFETY: setsid, open, ioctl and dup2 are async-signal-safe; the name
         // was allocated before the fork.
         unsafe {

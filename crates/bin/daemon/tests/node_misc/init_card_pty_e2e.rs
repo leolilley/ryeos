@@ -32,7 +32,7 @@ fn start_init(harness: &DaemonHarness) -> TerminalChild {
     let home = harness.user_space.path().to_owned();
     Terminal::open(32, 110)
         .expect("open a terminal")
-        .spawn(
+        .spawn_with_test_unlock(
             &common::ryeos_binary(),
             &[
                 OsStr::new("init"),
