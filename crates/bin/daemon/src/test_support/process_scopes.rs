@@ -40,6 +40,8 @@ pub const SCOPE_ACCOUNT_ENV: &str = "RYEOS_TEST_SCOPE_ACCOUNT";
 
 const NODE_MEMORY_BYTES: u64 = 8 * 1024 * 1024 * 1024;
 const NODE_PROCESSES: u32 = 8192;
+/// Kept for the daemon, below the envelope: each job's ceiling is 7 GiB.
+const CONTROLLER_RESERVE_BYTES: u64 = 1024 * 1024 * 1024;
 /// Administrator-owned directory holding the daemon image and bindings. The
 /// external controller refuses an image or binding whose directories are not
 /// owned by the administrator, so neither can sit in the test's temp tree.
@@ -190,9 +192,11 @@ pub fn prepare(state_path: &Path, owned: &[&Path], placement: Placement) -> Resu
     chown_tree(&owned, uid, gid)?;
 
     let account = lillux::ControllerAccount::unix(uid, gid);
-    let node_resources = lillux::ProcessScopeResourceLimits {
+    let node_resources = lillux::NodeHostResources {
         maximum_memory_bytes: NODE_MEMORY_BYTES,
         maximum_processes: NODE_PROCESSES,
+        controller_reserve_bytes: CONTROLLER_RESERVE_BYTES,
+        controller_oom_score_adj: lillux::MAXIMUM_CONTROLLER_OOM_SCORE_ADJ,
     };
     let label = format!(
         "ryeos-e2e-{}-{}",
@@ -215,7 +219,7 @@ pub fn prepare(state_path: &Path, owned: &[&Path], placement: Placement) -> Resu
         &app_root,
         identity.verified_fingerprint()?,
         account,
-        node_resources,
+        &node_resources,
         process_scopes,
     )
     .context("capture the host-runtime binding")?;

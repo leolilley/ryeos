@@ -135,6 +135,12 @@ Operator steps:
 3. Set it up again with all four values: `ryeos node host setup --confirm --app-root <app> --node-memory-bytes <n> --node-processes <n> --controller-reserve-bytes <n> --controller-oom-score-adj <n>`. For example, an 8 GiB node: `--node-memory-bytes 8GiB --node-processes 512 --controller-reserve-bytes 1GiB --controller-oom-score-adj -500`.
 4. Start it: `ryeos start --app-root <app>`. Nodes that never ran host setup need nothing.
 
+### version crates/daemon/ryeos-node/src/host_runtime.rs::HOST_RUNTIME_BINDING_SCHEMA_VERSION
+The daemon's host runtime binding now carries the controller reserve (`controller_reserve_bytes`), so the running daemon gives every job its own memory ceiling: the node memory less the reserve. Setup writes the reserve from the same values as the host association, which moves to schema 6 with it. A host association or runtime binding of an earlier schema is refused, never read. A binding written by an OCI hook carries no reserve, and jobs on such a node get no ceiling of their own.
+
+Operator steps:
+1. Only on a node set up with `ryeos node host setup`; others need nothing. Follow the steps under the host-service association entry above: stop, `ryeos node host retire --confirm --app-root <app>`, set up again with all four values, start. One set-up covers both schemas.
+
 ### node-policy profile release-authority.yaml
 The release-authority profile's seven release-build recipe grants move from
 `ryeos.execute.config.bundle-release/<recipe>` to `ryeos.execute.config.release-execution/<recipe>`;
