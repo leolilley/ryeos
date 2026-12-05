@@ -74,6 +74,16 @@ fn expected() -> BTreeMap<(&'static str, &'static str), (usize, &'static str)> {
         ),
         (
             (
+                "crates/engine/ryeos-engine/src/installed_recording_depths.rs",
+                "item_recording_depths(",
+            ),
+            (
+                1,
+                "the display listing of what installed items declare, computed on demand; admits nothing",
+            ),
+        ),
+        (
+            (
                 "crates/engine/ryeos-engine/src/authority/protocols/selection.rs",
                 "item_recording_depths(",
             ),
