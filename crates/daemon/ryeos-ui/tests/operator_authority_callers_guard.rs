@@ -25,7 +25,7 @@ const EXPECTED: &[(&str, usize)] = &[
     ("admitted_binding_owner_authority_for_principal(", 1),
     ("retained_admitted_operator_authority(", 5),
     ("retained_admitted_operator_authority_digest(", 1),
-    ("is_operator_key(", 5),
+    ("is_operator_key(", 6),
     ("disclosure_class_for_key(", 1),
 ];
 
@@ -335,6 +335,12 @@ const CALLERS: &[Caller] = &[
         class: "DATA",
         unlocks: "the read-only list of retained items pinned by a key that is not the operator, for the daemon's start record and the doctor status; it grants nothing and exempts nothing, and each listed item is still refused where it is re-validated",
         test: "a_session_pinned_by_a_linked_key_is_listed_with_both_cures_then_refused; a_binding_owner_pinned_by_a_linked_key_is_listed_and_refused; an_item_pinned_by_an_active_operator_signer_is_not_listed (ryeos-api/tests/retained_operator_owners.rs)",
+    },
+    Caller {
+        files: &["crates/bin/cli/src/doctor_record_keys.rs"],
+        class: "DATA",
+        unlocks: "the operator-local doctor row of record keys with no live grant: a key that is the operator is left out, since its standing comes from no grant; the row grants, refuses and changes nothing",
+        test: "a_key_that_is_the_operator_is_never_listed (crates/bin/cli/src/doctor_record_keys.rs)",
     },
 ];
 

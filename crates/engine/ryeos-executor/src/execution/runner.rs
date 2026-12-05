@@ -10162,7 +10162,7 @@ pub fn readmit_resumed_live_project(
 /// with, through the same admission a launch of that path goes through. The
 /// key is judged by key alone: the configured operator key or an active
 /// operator signer names any directory the node allows; any other key,
-/// including one linked to the operator's owner, needs a checkout registered
+/// including another key of the operator's principal, needs a checkout registered
 /// to an owner it speaks for. A key that has been revoked or retired and a
 /// checkout that has been unregistered all refuse.
 pub fn readmit_live_project(

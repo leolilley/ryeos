@@ -13,7 +13,6 @@ pub const SIGNING_DOMAINS: &[&str] = &[
     "ryeos-admission-claim-v3",
     "ryeos-endorsement-v2",
     "ryeos-forwarded-request-v1",
-    "ryeos-key-link-v1",
     "ryeos-principal-event-v1",
     "ryeos-principal-pin-v1",
     "ryeos-publication-index-v1",

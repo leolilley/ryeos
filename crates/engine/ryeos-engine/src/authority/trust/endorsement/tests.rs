@@ -441,32 +441,27 @@ fn only_a_pinned_active_operator_may_endorse() {
 }
 
 #[test]
-fn a_key_linked_to_the_operator_without_a_signer_entry_may_not_endorse() {
+fn a_key_the_operators_record_adds_without_a_signer_entry_may_not_endorse() {
     let node = Node::new();
-    let linked = key(7);
-    let owner_principal = owner(&node.operator).to_string();
-    let link = crate::trust::pin_link_for_tests(
-        node.path(),
-        &node.node,
-        &node.operator,
-        &linked,
-        &owner_principal,
-        3600,
-    )
-    .unwrap();
-    let trust = node.trust().with_key_links(vec![link]);
-    assert!(trust.speaks_for(&fp(&linked), node.project().owner()));
-    assert!(trust.signer(&fp(&linked)).is_none());
+    let added = key(7);
+    let trust = node
+        .trust()
+        .with_pinned_record_for_tests(crate::trust::principal_pin_for_tests(
+            &node.operator,
+            &[&added],
+        ));
+    assert!(trust.speaks_for(&fp(&added), node.project().owner()));
+    assert!(trust.signer(&fp(&added)).is_none());
     let item = signed_item(&node.authoring, "x\n");
     let body = EndorsementBody::for_items(
         &node.project(),
-        &principal(&linked),
+        &principal(&added),
         vec![item_for("view", &item.2)],
         &lillux::time::iso8601_from_unix_secs(NOW),
         &nonce(),
         &node.head(),
     );
-    let refusal = node.record(&trust, &linked, body).unwrap_err();
+    let refusal = node.record(&trust, &added, body).unwrap_err();
     assert_eq!(refusal.code(), "endorsement_endorser_not_operator");
     assert!(
         refusal
