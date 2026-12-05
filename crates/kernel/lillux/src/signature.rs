@@ -65,10 +65,10 @@ impl std::error::Error for ItemContentFramed {}
 /// with one, is ordinary item content.
 pub fn refuse_framed_item_content(content: &str) -> Result<(), ItemContentFramed> {
     for &domain in domains::SIGNING_DOMAINS {
-        if let Some(rest) = content.strip_prefix(domain) {
-            if rest.is_empty() || rest.starts_with('\n') {
-                return Err(ItemContentFramed { domain });
-            }
+        if let Some(rest) = content.strip_prefix(domain)
+            && (rest.is_empty() || rest.starts_with('\n'))
+        {
+            return Err(ItemContentFramed { domain });
         }
     }
     Ok(())
