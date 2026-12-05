@@ -11,7 +11,10 @@
 //! names must be the key's own, or nothing is written.
 //!
 //! The verb reads no node at all. Dependency trust comes only from the
-//! `.ryeos/PUBLISHER_TRUST.toml` of each `--registry-root` the caller names.
+//! `PUBLISHER_TRUST.toml` at the root of each `--registry-root` the caller
+//! names, as the publish pipeline writes it. Naming a registry root trusts its
+//! publisher for this signing only and runs that root's parser binaries in
+//! the caller's process.
 //! It writes the source tree, and beside it, in the source's parent directory,
 //! the signer's staging directory and its `.publisher-locks/` namespace. A
 //! source that is, holds or sits inside a node's state or installed bundles is
@@ -32,7 +35,7 @@ use crate::lifecycle_commands::parse_or_render_help;
 pub(crate) enum ResignError {
     #[error(
         "bundle_resign_registry_root_required: name at least one --registry-root that supplies \
-         kind schemas and parsers and carries its publisher's .ryeos/PUBLISHER_TRUST.toml"
+         kind schemas and parsers and carries its publisher's PUBLISHER_TRUST.toml at its root"
     )]
     RegistryRootRequired,
     #[error("bundle_resign_registry_trust_unreadable: {root}: {detail}")]
@@ -83,7 +86,7 @@ impl ResignError {
 #[command(
     name = "ryeos bundle resign",
     about = "Re-sign every signed item of a bundle source tree under a replacement publisher key",
-    long_about = "Signs the bundle source tree again with the key at --signing-key and rebuilds its binary manifest, as one atomic generation, exactly as a fresh bundle build does. Every item the old key signed is signed by the new key, and the manifest's signer is the new key. --fingerprint names the key you mean: if the key file's fingerprint is not that one, the command is refused and nothing is written. The key file must be an absolute path, readable by its owner only, outside every node's state; it is never taken from the operator key or RYEOS_CLIENT_KEY. The verb reads no node: each --registry-root supplies kind schemas and parsers and its own .ryeos/PUBLISHER_TRUST.toml is the trust for them. It writes the source tree and, beside it, a staging directory and a .publisher-locks/ directory. A source inside a node's state or installed bundles is refused.",
+    long_about = "Signs the bundle source tree again with the key at --signing-key and rebuilds its binary manifest, as one atomic generation, exactly as a fresh bundle build does. Every item the old key signed is signed by the new key, and the manifest's signer is the new key. --fingerprint names the key you mean: if the key file's fingerprint is not that one, the command is refused and nothing is written. The key file must be an absolute path, readable by its owner only, outside every node's state; it is never taken from the operator key or RYEOS_CLIENT_KEY. The verb reads no node: each --registry-root supplies kind schemas and parsers and its own PUBLISHER_TRUST.toml (at the root, as publish writes it) is the trust for them: naming a registry root trusts its publisher for this signing only and runs that root's parser binaries in your process. It writes the source tree and, beside it, a staging directory and a .publisher-locks/ directory. A source inside a node's state or installed bundles is refused.",
     no_binary_name = true
 )]
 struct ResignArgs {
@@ -101,8 +104,8 @@ struct ResignArgs {
     fingerprint: String,
 
     /// A dependency bundle root that supplies kind schemas and parsers, with
-    /// its publisher's `.ryeos/PUBLISHER_TRUST.toml`; repeat for each, at
-    /// least one.
+    /// its publisher's `PUBLISHER_TRUST.toml` at the root; repeat for each,
+    /// at least one.
     #[arg(long = "registry-root")]
     registry_roots: Vec<PathBuf>,
 
@@ -167,18 +170,24 @@ fn refuse_node_state_source(source: &Path) -> Result<(), ResignError> {
     let Ok(real) = std::fs::canonicalize(source) else {
         return Ok(());
     };
-    let is_ai_dir = real
-        .file_name()
-        .is_some_and(|name| name == ryeos_engine::AI_DIR);
-    let holds_node = is_node_root(&real) || (is_ai_dir && real.parent().is_some_and(is_node_root));
-    if crate::transport::signing::names_node_zone(&real) || holds_node {
+    // Any `.ryeos` directory of a node root on the way up: state, config and
+    // the rest of the node's tree, not only node/ and bundles/.
+    let under_node_ai_dir = real.ancestors().any(|ancestor| {
+        ancestor
+            .file_name()
+            .is_some_and(|name| name == ryeos_engine::AI_DIR)
+            && ancestor.parent().is_some_and(is_node_root)
+    });
+    if crate::transport::signing::names_node_zone(&real) || is_node_root(&real) || under_node_ai_dir
+    {
         return Err(ResignError::SourceInNodeState { source_path: real });
     }
     Ok(())
 }
 
 /// Dependency trust from the registry roots alone: each root's own
-/// `.ryeos/PUBLISHER_TRUST.toml`, which the caller names by naming the root.
+/// `PUBLISHER_TRUST.toml` at the bundle root (where the publish pipeline writes
+/// it), which the caller vouches for by naming the root.
 /// No node registry, ledger or pin is read.
 fn registry_trust(registry_roots: &[PathBuf]) -> Result<TrustStore, ResignError> {
     if registry_roots.is_empty() {
@@ -190,7 +199,7 @@ fn registry_trust(registry_roots: &[PathBuf]) -> Result<TrustStore, ResignError>
             root: root.clone(),
             detail,
         };
-        let path = root.join(ryeos_engine::AI_DIR).join("PUBLISHER_TRUST.toml");
+        let path = root.join("PUBLISHER_TRUST.toml");
         let bytes = lillux::read_regular_file_bounded_no_follow(&path, 16 * 1024)
             .map_err(|error| unreadable(format!("{}: {error:#}", path.display())))?;
         let text = String::from_utf8(bytes)
@@ -375,6 +384,8 @@ mod tests {
         std::fs::write(&identity, b"{}").unwrap();
         let installed = app_root.join(".ryeos/bundles/core/.ryeos");
         std::fs::create_dir_all(&installed).unwrap();
+        std::fs::create_dir_all(app_root.join(".ryeos/state/x")).unwrap();
+        std::fs::create_dir_all(app_root.join(".ryeos/config/x")).unwrap();
         std::fs::write(installed.join("manifest.source.yaml"), b"name: core\n").unwrap();
         app_root
     }
@@ -454,6 +465,8 @@ mod tests {
             app_root.join(".ryeos/bundles/core"),
             app_root.join(".ryeos/bundles"),
             app_root.join(".ryeos"),
+            app_root.join(".ryeos/state/x"),
+            app_root.join(".ryeos/config/x"),
             app_root.clone(),
         ] {
             let error = resign(&source, Vec::new(), &path, &fingerprint_of(&key)).unwrap_err();
@@ -490,5 +503,188 @@ mod tests {
         assert_eq!(error.code(), "signing_key_fingerprint_invalid");
         let hex = "a".repeat(64);
         assert_eq!(named_fingerprint(&format!("fp:{hex}")).unwrap(), hex);
+    }
+
+    fn host_triple() -> String {
+        let output = std::process::Command::new("rustc")
+            .args(["-vV"])
+            .output()
+            .expect("rustc -vV");
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .find_map(|line| line.strip_prefix("host:"))
+            .expect("host triple in rustc -vV")
+            .trim()
+            .to_string()
+    }
+
+    fn copy_dir_recursive(src: &Path, dst: &Path) {
+        std::fs::create_dir_all(dst).unwrap();
+        for entry in std::fs::read_dir(src).unwrap() {
+            let entry = entry.unwrap();
+            let (from, to) = (entry.path(), dst.join(entry.file_name()));
+            if from.is_dir() {
+                copy_dir_recursive(&from, &to);
+            } else {
+                std::fs::copy(&from, &to).unwrap();
+            }
+        }
+    }
+
+    /// The stand-in for the YAML parser binary. It answers every request with
+    /// the protocol version the request itself carries.
+    const PARSER_STAND_IN: &str = r##"#!/bin/sh
+request="$(cat)"
+v="$(printf '%s' "$request" | sed -n 's/^{"schema_version":\([0-9]*\),.*/\1/p')"
+case "$request" in
+  *'"command":"validate_parser_config"'*)
+    response="{\"schema_version\":$v,\"response\":{\"result\":\"validate_ok\"}}"
+    ;;
+  *)
+    response="{\"schema_version\":$v,\"response\":{\"result\":\"parse_ok\",\"value\":{\"version\":\"1\"}}}"
+    ;;
+esac
+printf '%s\n' "$response"
+"##;
+
+    /// A publish-shaped dependency root: a copy of the core bundle whose
+    /// manifest is signed by `publisher`, with the publisher's
+    /// `PUBLISHER_TRUST.toml` at its root as the publish pipeline writes it.
+    fn publish_shaped_registry(dir: &Path, publisher: &lillux::crypto::SigningKey) -> PathBuf {
+        let registry = dir.join("core");
+        copy_dir_recursive(
+            &ryeos_engine::test_support::workspace_root().join("bundles/core"),
+            &registry,
+        );
+        let bin_dir = registry
+            .join(ryeos_engine::AI_DIR)
+            .join("bin")
+            .join(host_triple());
+        std::fs::create_dir_all(&bin_dir).unwrap();
+        for name in [
+            "rye-parser-yaml-document",
+            "rye-parser-yaml-header-document",
+            "rye-parser-regex-kv",
+            "rye-composer-identity",
+            "ryeos-core-tools",
+        ] {
+            let script = if name == "rye-parser-yaml-document" {
+                PARSER_STAND_IN.to_owned()
+            } else {
+                format!("#!/bin/sh\necho test {name}\n")
+            };
+            lillux::atomic_fs::atomic_write_with_mode(
+                &bin_dir.join(name),
+                script.as_bytes(),
+                0o755,
+            )
+            .unwrap();
+        }
+        ryeos_core_tools::actions::build_bundle::rebuild_bundle_manifest(&registry, publisher)
+            .unwrap();
+        let entry = trusted_entry(publisher, "test publisher");
+        let doc = ryeos_engine::trust::PublisherTrustDoc {
+            public_key: entry.public_key,
+            fingerprint: entry.fingerprint,
+            owner: entry.label,
+        };
+        std::fs::write(registry.join("PUBLISHER_TRUST.toml"), doc.to_toml()).unwrap();
+        registry
+    }
+
+    fn trusted_entry(key: &lillux::crypto::SigningKey, label: &str) -> TrustedSignerEntry {
+        TrustedSignerEntry {
+            fingerprint: fingerprint_of(key),
+            public_key: format!(
+                "ed25519:{}",
+                base64::Engine::encode(
+                    &base64::engine::general_purpose::STANDARD,
+                    key.verifying_key().as_bytes()
+                )
+            ),
+            label: label.to_owned(),
+            scope: SignerScope::everywhere(),
+            endorsements: None,
+        }
+    }
+
+    #[test]
+    fn resign_succeeds_against_a_publish_shaped_registry_and_every_item_verifies_under_the_new_key()
+    {
+        let workspace = ryeos_engine::test_support::workspace_root();
+        if !workspace
+            .join("bundles/core")
+            .join(ryeos_engine::AI_DIR)
+            .is_dir()
+        {
+            eprintln!("skipping: bundles/core not found");
+            return;
+        }
+        let dev = lillux::crypto::load_signing_key(&workspace.join(".dev-keys/PUBLISHER_DEV.pem"))
+            .expect("development publisher key");
+        let keys = tempfile::tempdir().unwrap();
+        let work = tempfile::tempdir().unwrap();
+        let (path_a, key_a) = throwaway_key(keys.path(), "a.pem");
+        let (path_b, key_b) = throwaway_key(keys.path(), "b.pem");
+        let (fp_a, fp_b) = (fingerprint_of(&key_a), fingerprint_of(&key_b));
+        let registry = publish_shaped_registry(work.path(), &dev);
+
+        let source = source_tree(work.path());
+        let tool_dir = source
+            .join(ryeos_engine::AI_DIR)
+            .join("bin")
+            .join(host_triple());
+        std::fs::create_dir_all(&tool_dir).unwrap();
+        std::fs::write(tool_dir.join("fixture-tool"), "#!/bin/sh\necho fixture\n").unwrap();
+
+        let first = resign(&source, vec![registry.clone()], &path_a, &fp_a)
+            .unwrap_or_else(|e| panic!("first sign failed: {e}"));
+        assert_eq!(first.validated, 0);
+        let registry_before = snapshot(&registry);
+
+        let second = resign(&source, vec![registry.clone()], &path_b, &fp_b)
+            .unwrap_or_else(|e| panic!("re-sign failed: {e}"));
+        assert_eq!(second.fingerprint, fp_b);
+        assert_eq!(second.validated, 0, "every item must be re-signed");
+        assert_eq!(second.signed, first.signed);
+        assert_eq!(
+            snapshot(&registry),
+            registry_before,
+            "the registry is read only"
+        );
+
+        // Every signed file of the tree verifies through the engine's item
+        // verifier, trusting the new key and the registry's publisher only.
+        let trust = TrustStore::from_signer_entries(&[
+            trusted_entry(&key_b, "new"),
+            trusted_entry(&dev, "dependency publisher"),
+        ])
+        .unwrap();
+        let envelope = ryeos_engine::contracts::SignatureEnvelope {
+            prefix: "#".to_owned(),
+            suffix: None,
+            after_shebang: false,
+        };
+        let context = ryeos_engine::trust::SignerContext::bundle("node");
+        let mut verified = 0;
+        for (path, bytes) in snapshot(&source) {
+            let text = String::from_utf8_lossy(&bytes);
+            assert!(
+                !text.contains(&fp_a),
+                "{} names the old key",
+                path.display()
+            );
+            let Some(header) =
+                ryeos_engine::item_resolution::parse_signature_header(&text, &envelope)
+            else {
+                continue;
+            };
+            ryeos_engine::trust::verify_item_signature(&text, &header, &envelope, &trust, &context)
+                .unwrap_or_else(|e| panic!("{} does not verify: {e:?}", path.display()));
+            assert_eq!(header.signer_fingerprint, fp_b, "{}", path.display());
+            verified += 1;
+        }
+        // The item, the binary's sidecar and the executor manifest ref.
+        assert!(verified >= 3, "only {verified} signed files verified");
     }
 }
