@@ -2,7 +2,6 @@
 //! These authenticate bytes only; callers own admission and exact source joins.
 
 use anyhow::{Context as _, Result, ensure};
-use base64::Engine as _;
 use ryeos_state::objects::{
     RetainedBundleSignerKey, RetainedSignatureEnvelope, RetainedSignedBundleItem,
     RetainedSignedBundleManifest,
@@ -90,18 +89,20 @@ pub(crate) fn verify_retained_signed_bundle_manifest(
 pub(crate) fn retained_verifier(
     signer: &RetainedBundleSignerKey,
 ) -> Result<lillux::crypto::VerifyingKey> {
-    let encoded = signer
-        .verifying_key
-        .strip_prefix("ed25519:")
-        .context("retained recipe verifier is not Ed25519")?;
-    let decoded = base64::engine::general_purpose::STANDARD.decode(encoded)?;
-    let key_bytes: [u8; 32] = decoded
-        .try_into()
-        .map_err(|_| anyhow::anyhow!("retained recipe verifier length changed"))?;
-    let key = lillux::crypto::VerifyingKey::from_bytes(&key_bytes)?;
+    let key = crate::keys::tagged_key(
+        &signer.verifying_key,
+        "retained recipe verifier",
+        &crate::keys::KeyRefusals {
+            not_ed25519: "retained recipe verifier is not Ed25519",
+            wrong_length: "retained recipe verifier length changed",
+            malformed: "retained recipe verifier is malformed",
+        },
+    )?;
     ensure!(
-        lillux::crypto::fingerprint(&key) == signer.signer_fingerprint,
+        key.fingerprint().to_hex() == signer.signer_fingerprint,
         "retained recipe verifier differs from fingerprint"
     );
-    Ok(key)
+    key.as_ed25519()
+        .copied()
+        .ok_or_else(|| anyhow::anyhow!("key is not an Ed25519 key"))
 }

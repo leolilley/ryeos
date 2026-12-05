@@ -41,7 +41,7 @@ pub(crate) fn populate_fixture(
     state: &mut crate::state::AppState,
     startup: Option<ryeos_engine::protocols::descriptor::PersistentSessionStartupContractSelection>,
 ) -> String {
-    let key = lillux::crypto::SigningKey::from_bytes(&[113; 32]);
+    let key = lillux::crypto::signing_key_from_seed(&[113; 32]);
     let fp = lillux::signature::compute_fingerprint(&key.verifying_key());
     let mut engine = (*state.engine).clone();
     engine.node_trust_store =
@@ -172,6 +172,7 @@ env_injections: []
 capabilities: {{ allows_pushed_head: false, allows_target_site: false, allows_detached: false }}
 lifecycle: {{ mode: managed }}
 callback_channel: none
+recording_depth: opaque
 session:
   process_mode: pooled_requests
   cleanup_authority: trusted_process_group
@@ -329,6 +330,7 @@ session:
                 host_origin: None,
             },
             admitted_project_root: Some(PathBuf::from("/workspace")),
+            recording_depths: Vec::new(),
         },
         execution_realization_hash: "0".repeat(64),
         source_binding_hash: None,

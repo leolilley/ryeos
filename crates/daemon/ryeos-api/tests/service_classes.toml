@@ -737,6 +737,10 @@ filter = ["require_owner("]
 handler_fns = ["handle"]
 filter = ["require_owner("]
 
+[services."scheduler/explain_fire"]
+handler_fns = ["handle"]
+filter = ["require_owner("]
+
 [services."scheduler/list"]
 handler_fns = ["handle"]
 filter = ["visible_to("]

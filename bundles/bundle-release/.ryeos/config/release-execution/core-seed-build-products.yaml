@@ -1,5 +1,5 @@
-# ryeos:signed:2026-09-23T04:21:51Z:159c93aa7a4068a5b383b910652b2c16aeb0fd881dafbc5cb2ef956584e4e060:vcZp4Y20MRRJ5NoleMGHMg/Tl6p5iwdcOcC0kBb+32xsJtt3xS5o/58qpjtvmCpuE2nDwB/w0/M7BO/4xJ6ABQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
-category: bundle-release
+# ryeos:signed:2026-12-04T22:16:49Z:857a3532c13e87cca92eb5934a9ec39dbdc5ba4b84c0b7ea539d83199ea01ee4:Vzlblt+EKGyYOBHDERTVyXNmX/sZsExjOrPu3EtePVtpA+Rgi6QPvIHwz2llR+VF5RP8Hb87R1GvxB8qGGYPBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: release-execution
 version: "1.0.0"
 description: Purpose-owned captured output contract for the unsigned substrate Core seed.
 recipe_purpose: bundle_release_v1

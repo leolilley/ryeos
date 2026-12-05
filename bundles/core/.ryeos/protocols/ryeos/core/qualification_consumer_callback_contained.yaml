@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-14T12:20:23Z:02bbff99cdd757ddb289ac29ba80f75bdfd9cc27b05cf9cc2504ed36a8ccc520:aMISP47PwMtQULH3DuCMieZqXmgxTKhvNLanpZ3EDD2kMbksJWpKyOwwMAtPRyiSgxeFRrwrXXjLRdNxVbYqBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T23:39:33Z:ca28c28afa794603e7124a42706b971021feda0555b2b1661298c4e0afc67aaf:3aWSz4ZwVkVA/xPFN4NtsHn0+o7o9NMsoj32NpfodJvS10LIKYXq9tOPG6XCYh9rnRL6bD41vf0QokFLOXOOCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: protocol
 name: qualification_consumer_callback_contained
 category: ryeos/core
@@ -29,6 +29,7 @@ capabilities:
 lifecycle:
   mode: managed
 callback_channel: runtime_socket
+recording_depth: opaque
 qualification_callback: remote_consumer
 # Admits this protocol to captured execution. The digest is the identity of the closed four-method
 # consumer-verification surface the daemon issues for `remote_consumer`; admission refuses any mismatch.

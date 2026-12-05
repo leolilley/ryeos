@@ -48,7 +48,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result, ensure};
 use base64::Engine as _;
-use lillux::crypto::{Signature, Verifier};
+use lillux::crypto::Signature;
 use lillux::{PinnedDirectory, PinnedDirectoryIdentity, PinnedRegularFileIdentity};
 use ryeos_node_runtime::node_policy::sections::native_capacity::NodeNativeCapacityPolicy;
 use ryeos_node_runtime::state_lock::StateLock;
@@ -282,7 +282,8 @@ fn issued_binding(
         .context("capacity signature encoding invalid")?;
     let signature =
         Signature::from_slice(&base64::engine::general_purpose::STANDARD.decode(encoded)?)?;
-    operator.verify(
+    lillux::crypto::verify_ed25519(
+        operator,
         lillux::canonical_json(&serde_json::to_value(&document.body)?)?.as_bytes(),
         &signature,
     )?;

@@ -100,6 +100,8 @@ version: "1.0.0"
 description: signed generic session source fixture
 executor_id: "@subprocess"
 execution_protocol: protocol:ryeos/core/trusted_structured_session
+recording_depths:
+  - {{ protocol: "protocol:ryeos/core/trusted_structured_session", depth: structured }}
 external_product_slots:
   - id: guest-runtime
     relationship_ref: config:fixture/not-installed

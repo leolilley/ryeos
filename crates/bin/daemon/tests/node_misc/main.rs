@@ -29,3 +29,4 @@ mod state_span_tree;
 mod state_store_integration;
 mod thread_projection_authority;
 mod thread_tail_descriptor_e2e;
+mod threads_tree_read_e2e;

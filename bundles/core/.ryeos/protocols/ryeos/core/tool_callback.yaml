@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-14T06:02:00Z:3766b09ada2a0b0fa82eab1adf4dfa50112aea1d682208d3497e58db87ab2710:eeNzzSbYRMGTcbPJZAdtSF71FbizFyogrV6GqDsSojK3f/QVEW8bBu9tu09JOmDyLinSNj2Ell0m4HuOd3RJCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T23:39:33Z:14bb4ebf2c36ea17f08d7fea4657824ca1451293b52fce0fdb302eeeff9e0413:DPCPamQCWII3NB5akvUtdScStcRcYbkET8/F3lJLerDSKkDb1JktfNCTQPlAHMkeiWvYPl+joR0rA0dZIAv8Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: protocol
 name: tool_callback
 category: ryeos/core
@@ -26,3 +26,4 @@ capabilities:
 lifecycle:
   mode: detached_ok
 callback_channel: runtime_socket
+recording_depth: opaque

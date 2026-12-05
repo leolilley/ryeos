@@ -1,5 +1,5 @@
-# ryeos:signed:2026-09-23T12:26:48Z:d6da24a3ae321b82515d63af16897130e77607c05af41517bd3b798c4b88facf:ZvJIzTNEbmc0at2FygFbGkx2WrqxFVhoSqDVclrrOmH32kxB736l5wMAuji40ninKlGTJA76/+v9jZKUZjb0CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
-category: bundle-release
+# ryeos:signed:2026-12-04T22:16:49Z:1f280d1af490fc5a3f7784745fb3c0b5ec840946cbd2d5bfe2da21d4523b79ec:Xpd/7p/5n3h545sHqJX/MoeF+ywX6ifOE8B1hR1nuSCIYqDSHCx3/S7YtudQmF5B6LjWN4HzcJQ9J1us9HV0CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: release-execution
 version: "1.0.0"
 description: Captured output contract for an admitted non-core binary or data-only bundle producer.
 recipe_purpose: bundle_release_v1
