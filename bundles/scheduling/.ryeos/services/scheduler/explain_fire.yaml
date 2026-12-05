@@ -1,0 +1,37 @@
+# ryeos:signed:2026-12-04T12:31:23Z:a4e0885acc61cb13e4a546d19a651a52ac5b64d57539f5b9965358785aa06be7:UAekfS7LPjQ/M+Cn5xI4duVt8SpaDOThbHsb64wwkc2vwp1e6C4HXYMv+d38TnBjPyPDsPM79B9JZCDi4N/eBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: "scheduler"
+name: "explain_fire"
+kind: service
+endpoint: scheduler.explain_fire
+class: owner_filtered
+issues_authority: false
+required_caps: []
+description: "Explain one scheduler fire from its recorded history"
+disclosure:
+  principal:
+    - /fire_id
+    - /schedule_id
+    - /exists/schedule_id
+    - /exists/scheduled_at
+    - /exists/reserved_at
+    - /exists/trigger_reason
+    - /origin/schedule_spec_hash
+    - /origin/schedule_spec_current
+    - /policy/misfire_policy
+    - /policy/overlap_policy
+    - /policy/recorded_for_current_spec
+    - /what_happened/status
+    - /what_happened/outcome
+    - /what_happened/trigger_reason
+    - /what_happened/dispatched_at
+    - /what_happened/completed_at
+    - /thread_id
+    - /terminal/durable
+    - /terminal/status
+    - /terminal/completed_at
+    - /path_class
+  free_text:
+    - /origin/schedule_authority
+    - /origin/schedule_project_root
+    - /origin/project_authority
+    - /origin/signer_fingerprint

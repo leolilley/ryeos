@@ -26,7 +26,7 @@ const UPGRADE: &str = "upgrade.json";
 const LAUNCH_FAILURE: &str = "launch-failure.json";
 const MAX_HOST_DOCUMENT_BYTES: u64 = 64 * 1024;
 const MAX_HOST_LAUNCH_ERROR_BYTES: usize = 8 * 1024;
-const HOST_SERVICE_BINDING_SCHEMA_VERSION: u32 = 4;
+const HOST_SERVICE_BINDING_SCHEMA_VERSION: u32 = 5;
 const HOST_LAUNCH_FAILURE_SCHEMA_VERSION: u32 = 1;
 /// Suffix of the association that supervises a node's constrained bundle
 /// publisher, appended to the node's own association name.
@@ -38,6 +38,12 @@ pub struct HostServiceBinding {
     pub schema_version: u32,
     pub runtime: crate::host_runtime::HostRuntimeBinding,
     pub daemon_executable: PathBuf,
+    /// Memory kept for the daemon inside the node envelope: no job is given
+    /// more than the envelope less this.
+    pub controller_reserve_bytes: u64,
+    /// The daemon's oom_score_adj, applied while its start is still
+    /// privileged; the floor every job inherits.
+    pub controller_oom_score_adj: i16,
     /// The node's constrained bundle publisher, declared by the local
     /// operator to host setup. Present exactly when a publisher association
     /// is supervised beside the node's own.
@@ -358,14 +364,38 @@ pub(crate) fn configure_host_endpoints_while_locked(
 /// hierarchy); its key, bearer and policy are checked unprivileged by the
 /// caller and by the daemon at each start. The node's association and the
 /// publisher's are provisioned both or neither.
+/// Refuse a host association written by an older daemon before its record is
+/// parsed, so the operator is told the cure rather than a field error. A
+/// binding of another schema is never read or converted.
+fn require_current_binding_schema(raw: &[u8], app_root: &Path) -> Result<()> {
+    let version = serde_json::from_slice::<serde_json::Value>(raw)?
+        .get("schema_version")
+        .and_then(serde_json::Value::as_u64);
+    if version != Some(u64::from(HOST_SERVICE_BINDING_SCHEMA_VERSION)) {
+        let app = app_root.display();
+        bail!(
+            "host_service_binding_stale: this node's host association has schema {} and this \
+             daemon reads {HOST_SERVICE_BINDING_SCHEMA_VERSION}. Set it up again, in order: \
+             (1) `ryeos stop --app-root {app}`; \
+             (2) `ryeos node host retire --confirm --app-root {app}`; \
+             (3) `ryeos node host setup --confirm --app-root {app} --node-memory-bytes <n> \
+             --node-processes <n> --controller-reserve-bytes <n> --controller-oom-score-adj <n>`",
+            version.map_or_else(|| "none".to_owned(), |v| v.to_string())
+        );
+    }
+    Ok(())
+}
+
 pub fn provision_host_service(
     app_root: &Path,
     account: lillux::ControllerAccount,
-    node_resources: lillux::ProcessScopeResourceLimits,
+    node_resources: lillux::NodeHostResources,
     bundle_publisher: Option<BundlePublisherDeclaration>,
 ) -> Result<DesiredState> {
     lillux::require_administrator()?;
-    node_resources.validate().map_err(anyhow::Error::msg)?;
+    node_resources
+        .validate()
+        .map_err(|refusal| anyhow::anyhow!("{}: {refusal}", refusal.code()))?;
     if let Some(declaration) = &bundle_publisher {
         declaration.validate()?;
         // The only program root will supervise for a publisher is the one
@@ -443,10 +473,12 @@ pub fn provision_host_service(
             &app_root,
             node_fingerprint,
             account,
-            node_resources,
+            node_resources.envelope(),
             process_scopes,
         )?,
         daemon_executable: daemon.path().to_path_buf(),
+        controller_reserve_bytes: node_resources.controller_reserve_bytes,
+        controller_oom_score_adj: node_resources.controller_oom_score_adj,
         bundle_publisher,
         bundle_publisher_process_scopes,
     };
@@ -1253,10 +1285,8 @@ impl InstalledService {
         description.require_owner(0)?;
         let observation = description.observation()?;
         let raw = description.read_stable_bounded(&observation, MAX_HOST_DOCUMENT_BYTES)?;
+        require_current_binding_schema(&raw, expected_root)?;
         let binding: HostServiceBinding = serde_json::from_slice(&raw)?;
-        if binding.schema_version != HOST_SERVICE_BINDING_SCHEMA_VERSION {
-            bail!("host service has a wrong epoch or app root");
-        }
         let app_root = binding.runtime.validate(expected_root)?;
         if launch != expected_native_launch(&binding) {
             bail!("native host service launch differs from its application association");
@@ -1949,9 +1979,45 @@ mod tests {
                     "backend": {"implementation": "linux_cgroup_v2", "parent": "/scope"}
                 }
             },
-            "daemon_executable": "/usr/bin/ryeosd"
+            "daemon_executable": "/usr/bin/ryeosd",
+            "controller_reserve_bytes": 67108864,
+            "controller_oom_score_adj": -500
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn a_schema_four_binding_is_refused_typed_with_its_cure() {
+        let mut stale = serde_json::to_value(current_host_binding()).unwrap();
+        stale["schema_version"] = 4.into();
+        let object = stale.as_object_mut().unwrap();
+        object.remove("controller_reserve_bytes");
+        object.remove("controller_oom_score_adj");
+        let raw = serde_json::to_vec(&stale).unwrap();
+        let app = Path::new("/home/op/.local/share/ryeos");
+        let error = require_current_binding_schema(&raw, app)
+            .unwrap_err()
+            .to_string();
+        assert!(error.starts_with("host_service_binding_stale"), "{error}");
+        assert!(error.contains("schema 4"), "{error}");
+        for step in [
+            "`ryeos stop --app-root /home/op/.local/share/ryeos`",
+            "`ryeos node host retire --confirm --app-root /home/op/.local/share/ryeos`",
+            "`ryeos node host setup --confirm --app-root /home/op/.local/share/ryeos \
+             --node-memory-bytes <n> --node-processes <n> --controller-reserve-bytes <n> \
+             --controller-oom-score-adj <n>`",
+        ] {
+            assert!(error.contains(step), "missing {step} in {error}");
+        }
+        let current = serde_json::to_vec(&current_host_binding()).unwrap();
+        assert!(require_current_binding_schema(&current, app).is_ok());
+        let unversioned = br#"{"runtime":{}}"#;
+        assert!(
+            require_current_binding_schema(unversioned, app)
+                .unwrap_err()
+                .to_string()
+                .contains("schema none")
+        );
     }
 
     #[test]
@@ -2223,8 +2289,8 @@ mod tests {
     }
 
     #[test]
-    fn schema_four_binding_names_a_publisher_only_when_declared() {
-        assert_eq!(HOST_SERVICE_BINDING_SCHEMA_VERSION, 4);
+    fn schema_five_binding_names_a_publisher_only_when_declared() {
+        assert_eq!(HOST_SERVICE_BINDING_SCHEMA_VERSION, 5);
         let plain =
             lillux::canonical_json(&serde_json::to_value(current_host_binding()).unwrap()).unwrap();
         assert!(!plain.contains("bundle_publisher"), "{plain}");

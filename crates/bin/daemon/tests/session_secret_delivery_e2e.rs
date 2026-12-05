@@ -378,6 +378,8 @@ version: "1.0.0"
 executor_id: "@subprocess"
 description: "Session worker that receives one delivered secret."
 execution_protocol: protocol:ryeos/core/structured_session
+recording_depths:
+  - {{ protocol: "protocol:ryeos/core/structured_session", depth: structured }}
 external_product_slots: []
 supported_target:
   os: linux

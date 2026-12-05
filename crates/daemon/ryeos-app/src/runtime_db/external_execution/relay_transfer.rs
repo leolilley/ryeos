@@ -1753,18 +1753,26 @@ fn validate_applications(conn: &Connection) -> Result<()> {
             .decode(&allocation.reservation.channel_owner_public_key)?
             .try_into()
             .map_err(|_| anyhow::anyhow!("external relay owner key changed length"))?;
-        let owner = lillux::crypto::VerifyingKey::from_bytes(&owner_bytes)?;
+        let owner = crate::keys::raw_key(&owner_bytes, "external relay owner key is invalid")?;
         let signature_bytes = STANDARD.decode(&envelope.signature)?;
         ensure!(
             STANDARD.encode(&signature_bytes) == envelope.signature,
             "external relay application signature is noncanonical"
         );
-        let signature = lillux::crypto::Signature::from_slice(&signature_bytes)?;
+        let signature = crate::keys::signature(
+            &signature_bytes,
+            "external relay application signature is malformed",
+        )?;
         let signing = lillux::canonical_json(&serde_json::json!({
             "domain": "ryeos.external-controller-file-relay-response.v1",
             "payload": &envelope.payload,
         }))?;
-        owner.verify_strict(signing.as_bytes(), &signature)?;
+        crate::keys::verify(
+            &owner,
+            signing.as_bytes(),
+            &signature,
+            "external relay application signature does not verify",
+        )?;
         let binding = ryeos_state::external_execution::journal::load_binding(conn, &placement)?;
         if kind == RelayKind::Attach {
             let request: ExternalChannelAttachRequest =

@@ -83,7 +83,9 @@ pub use ryeos_vault::policy::{
     is_internal_runtime_vault_key, is_internal_vault_key, validate_decrypted_keys,
     validate_key_name, validate_secret_value,
 };
-pub use ryeos_vault::sealed::{recover_rewrap, with_store_lock, write_sealed_secrets};
+pub use ryeos_vault::sealed::{
+    read_sealed_secrets, recover_rewrap, with_store_lock, write_sealed_secrets,
+};
 
 /// The principal a delivery is made to. Capability scopes are not part of
 /// it: a provider-environment authority carries the scopes its admission
@@ -2351,6 +2353,67 @@ mod tests {
             "{message}"
         );
         assert!(!message.contains("sk-1"), "{message}");
+    }
+
+    #[test]
+    fn a_project_overlay_is_refused_to_a_non_operator_key_before_the_overlay_is_read() {
+        // A project's .env overlay secrets reach only the operator's own runs:
+        // the recipient judgement refuses any other key before the overlay
+        // source is touched (rulings 1.65 item 1, enforced by IH-65's judge).
+        const MEMBER: &str = "fp:member-key";
+        let project = tempfile::tempdir().unwrap();
+        std::fs::write(project.path().join(".env"), "TOKEN=from-overlay\n").unwrap();
+        use crate::execution_policy::ExecutionPolicyResolution as _;
+        let authority = crate::execution_policy::ExecutionPolicy::local_live(
+            crate::execution_policy::ExecutionResponse::Wait,
+        )
+        .resolve_live_project_authority(
+            project.path(),
+            ryeos_state::objects::LiveFilesystemConfinement::UnconfinedHost,
+            Vec::new(),
+            Some(MEMBER),
+        )
+        .unwrap();
+        assert!(
+            matches!(
+                &authority,
+                ryeos_state::objects::ExecutionProjectAuthority::LiveProject {
+                    environment: ryeos_state::objects::EnvironmentAuthority::ProjectOverlay { .. },
+                    ..
+                }
+            ),
+            "local live policy must admit a project overlay"
+        );
+        // With the overlay gone, any read of it would fail some other way: the
+        // refusal below can only come from the judgement before the read.
+        std::fs::remove_file(project.path().join(".env")).unwrap();
+        let vault = fixed_vault(&[]);
+        let sources = SecretSources {
+            node_recipients: &TestNodeSecretRecipients::Only(&["op"]),
+            ..vault_only_sources(&vault)
+        };
+        let member = SecretRecipient {
+            principal: MEMBER,
+            lineage: RecipientLineage::RootExecution,
+        };
+        for refused in [
+            authorize_secret_delivery(&sources, member, &names(&["TOKEN"]), &authority)
+                .unwrap_err(),
+            check_secret_availability(&sources, member, &names(&["TOKEN"]), &authority)
+                .unwrap_err(),
+            report_secret_presence(&sources, member, &names(&["TOKEN"]), &authority).unwrap_err(),
+        ] {
+            assert!(
+                matches!(
+                    &refused,
+                    VaultReadError::PrincipalVaultUnavailable { principal, names }
+                        if principal == MEMBER && names == &["TOKEN".to_owned()]
+                ),
+                "{refused}"
+            );
+            assert!(!refused.to_string().contains("from-overlay"), "{refused}");
+        }
+        assert_eq!(reads(&vault), 0);
     }
 
     #[test]

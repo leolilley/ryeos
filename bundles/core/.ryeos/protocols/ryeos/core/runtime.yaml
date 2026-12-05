@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-13T00:27:41Z:cf229a6a0f95b3c649c9c45d84ace8b6d4bcb4e709f08e1695d3b256fe6ac884:zdx0SJZXPpsK28Sr4fucsz7lFYy1p40ZWlB9kmMe/PyWnKUYpAUUG1p5g0ECiVhQGkvfId+UMBRpMq4U9qaSDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T23:39:33Z:1a049476440bb0145070e8e95954f2d8244ddba8a78dfc7c6b6f2a0a4e2ea7a8:rs3IBlp+JZYM77+2GL3V1lnvUB7Fbx0s4Gft3y1DnTvItJOS3jKHq5SW8t7Ed1TpzO9Na609kzoX9FEOtCfVAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: protocol
 name: runtime
 category: ryeos/core
@@ -22,3 +22,4 @@ capabilities:
 lifecycle:
   mode: managed
 callback_channel: runtime_socket
+recording_depth: structured

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-01T10:07:29Z:ce9a14dea7e2639ea3403a8378b86497aa4c391a7a4c61c7a0d6230056a42c7f:RFB33GZ20pyb/h9noV/kUxn0J9hQC60DkCAhXCBoFF602TAO6zlOF1bCoeBfCPGHg3ry9Baj/PhBqL1sqMr0CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T16:07:30Z:2793b1b585b06086d9e51ed03f7aecbc99df4ea59db635ad04d4d5571ba786cf:xQX4XOpkY8Vzq8rU2NXdtj3XaHeHGk/k8qyxB8fskzw8PMyctffP1VhS094bXZEBC1TxeojWGvEWhkrbEBL8DA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI helper in the development bundle; lib/ is excluded from
 # Tool resolution, so this is signed source, not an admitted Tool. It grants no
 # RyeOS authority.
@@ -10,11 +10,20 @@
 # bring-up: it acts on what <work>/node-up.state says exists.
 #
 # With --logs DIR it first copies this node's logs into DIR/<name>/: the
-# bring-up logs (init, host setup, start, doctor) and the supervised service
-# log. Nothing else is copied: never the app root and never a key directory.
+# bring-up logs (init, host setup, start, doctor), the supervised service log
+# (local) or the enclosure's node log (hosted). Nothing else is copied: never
+# the app root and never a key directory.
+#
+# Local mode: stop, then retire the host service. A node whose start was
+# refused is restarted by runit meanwhile, and its retire answers that the node
+# is running; the stop and retire are tried again a bounded number of times.
+# Hosted mode: node-stop.sh, then the node's cgroup must be empty and is
+# removed; a cgroup that keeps processes, or refuses removal, is a failure
+# naming them, never left behind silently.
 #
 # Exit 0 when everything that existed was stopped and retired, 1 when the host
-# retire failed. Every privileged step is `sudo -n`.
+# retire, the stop or the cgroup removal failed. Every privileged step is
+# `sudo -n`.
 #
 # Usage: node-down.sh --work DIR [--logs DIR]
 
@@ -44,7 +53,7 @@ copy_logs() {
     [[ -n "$logs" ]] || return 0
     local dest="$logs/$name" file
     install -d -m 0755 "$dest"
-    for file in init host-setup start doctor; do
+    for file in init host-setup start doctor node; do
         [[ ! -f "$work/$file.log" ]] || install -m 0644 "$work/$file.log" "$dest/$file.log"
     done
     if [[ -n "$service_log_dir" && -f "$service_log_dir/current" ]]; then
@@ -54,16 +63,47 @@ copy_logs() {
 
 retire_failed=0
 export RYEOS_APP_ROOT="$app_root"
-if [[ "$associated" == 1 && -x "$ryeos_bin" ]]; then
-    timeout 120 "$ryeos_bin" stop >/dev/null 2>&1 \
-        || timeout 60 "$ryeos_bin" stop --force >/dev/null 2>&1 || true
-    # After the stop, so the log ends with the orderly stop; before the retire,
-    # which may remove the service's directories.
+mode="${mode:-local}"
+if [[ "$mode" == hosted ]]; then
+    "$(dirname "$0")/node-stop.sh" --work "$work" >&2 || retire_failed=1
     copy_logs
-    timeout 120 "$ryeos_bin" node host retire --confirm --app-root "$app_root" >&2 2>&1 || {
+    if [[ -n "${cgroup:-}" && -d "$cgroup" ]]; then
+        deadline=$((SECONDS + 30))
+        while [[ -s "$cgroup/cgroup.procs" ]] && ((SECONDS < deadline)); do sleep 1; done
+        if [[ -s "$cgroup/cgroup.procs" ]]; then
+            printf 'node-down: the cgroup %s of %s still holds processes: %s\n' "$cgroup" "$name" "$(tr '\n' ' ' <"$cgroup/cgroup.procs")" >&2
+            retire_failed=1
+        elif ! sudo -n rmdir "$cgroup"; then
+            printf 'node-down: the cgroup %s of %s could not be removed\n' "$cgroup" "$name" >&2
+            retire_failed=1
+        else
+            sed -i 's/^cgroup=.*/cgroup=/' "$state_file"
+        fi
+    fi
+elif [[ "$associated" == 1 && -x "$ryeos_bin" ]]; then
+    attempt=0
+    while :; do
+        attempt=$((attempt + 1))
+        timeout 120 "$ryeos_bin" stop >/dev/null 2>&1 \
+            || timeout 60 "$ryeos_bin" stop --force >/dev/null 2>&1 || true
+        # After the stop, so the log ends with the orderly stop; before the
+        # retire, which may remove the service's directories.
+        ((attempt > 1)) || copy_logs
+        if retire_out="$(timeout 120 "$ryeos_bin" node host retire --confirm --app-root "$app_root" 2>&1)"; then
+            printf '%s\n' "$retire_out" >&2
+            break
+        fi
+        printf '%s\n' "$retire_out" >&2
+        # runit restarts a node whose start was refused; stop it again.
+        if ((attempt < 5)) && grep -q 'the node is running' <<<"$retire_out"; then
+            printf 'node-down: %s was restarted by its supervisor; stopping it again (attempt %s)\n' "$name" "$((attempt + 1))" >&2
+            sleep 2
+            continue
+        fi
         printf 'node-down: host retire failed during teardown for %s\n' "$name" >&2
         retire_failed=1
-    }
+        break
+    done
 else
     copy_logs
 fi

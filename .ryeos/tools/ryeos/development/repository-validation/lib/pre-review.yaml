@@ -1,0 +1,51 @@
+# ryeos:signed:2026-12-04T18:54:01Z:b22554405cae61de1069e7125895321c40d59314f1e58c1e93a946809697ecca:G5crBr/DFU9MntSucCrwXKn+XXZnQJU/jMni6m/QKeb0qXKQNJhrDUZxRJY4g+FG1d9X66l+tb3e3RGwKOBWCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# What pre-review.py looks for. Data, read by the helper; the helper names no
+# plan ids itself.
+#
+# plan_id_prefixes: row-id prefixes of the roadmap's tracks. A comment (or a
+#   Markdown line under docs/ or a bundle's signed knowledge) that names one
+#   followed by "-<digits>" cites a plan row, which goes stale once the plan
+#   folder is archived.
+# citation_patterns: other plan citations, as regular expressions.
+# comment_files: suffixes whose comments are scanned, and the comment marker.
+# prose_roots: Markdown under these roots is scanned whole, not only comments.
+# exempt: paths whose added lines are not scanned (they define the patterns).
+plan_id_prefixes: [X, IH, R, W, G, U, D, A, Q]
+citation_patterns:
+  - '\bdecision \d+\b'
+  - '\bruling \d+(\.\d+)?\b'
+  - '\.tmp/'
+comment_files:
+  .rs: '//'
+  .py: '#'
+  .sh: '#'
+  .toml: '#'
+  .yaml: '#'
+  .yml: '#'
+prose_roots:
+  - docs/
+  - bundles/
+exempt:
+  - .ryeos/tools/ryeos/development/repository-validation/lib/pre-review.yaml
+  - .ryeos/tools/ryeos/development/repository-validation/lib/pre-review.py
+  - .ryeos/tools/ryeos/development/repository-validation/lib/test-pre-review.py
+# Guard tests: every crates/**/tests/<guard_glob> binary, plus the named
+# extras (guards by function whose names miss the pattern), minus the named
+# exclusions and any name ending in exclude_suffix (daemon e2e binaries need a
+# built composition). Every exclusion is printed by name with where it runs;
+# none is skipped silently.
+guard_glob: '*guard*.rs'
+guard_extras:
+  - crates/daemon/ryeos-api/tests/service_disclosure_inventory.rs
+# A guard inside a daemon test family (tests/<family>/*.rs) is a module of that
+# family's binary, not a binary of its own, so it is never found here; the
+# merge gate runs it with its family.
+guard_exclusions: []
+# Features a package's guard tests are built with, as CI builds that package's
+# tests (ryeosd: ci.yml's E2E_FEATURES; a unit test refuses drift).
+guard_features:
+  ryeosd: scheduling,model-provider-setup,crash-qualification-test-support,handoff-test-support
+guard_exclude_suffix: _e2e
+guard_exclude_suffix_runs_in: the merge gate (daemon e2e binaries)
+# The operator check whose new callers need the callers guard's entry.
+operator_check_call: 'require_admitted_operator('

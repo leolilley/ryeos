@@ -6265,6 +6265,7 @@ mod tests {
             result_project_snapshot_hash: None,
             result_workspace_output_capture_hash: None,
             lifecycle_authority: None,
+            recording_depth: None,
             admitted_launch_capsule_hash: None,
             created_at: "t".into(),
             updated_at: "t".into(),

@@ -339,6 +339,17 @@ const EXPECTED: &[(&str, &str, &str)] = &[
         "crates/daemon/ryeos-api/src/handlers/model_providers_validate.rs",
         "handle",
     ),
+    // Offline verify of a backup file only (`node backup verify` with a recovery
+    // key, through `ryeos_node::credential_backup::verify`). It opens the
+    // backup's own staged copy of the vault store, with the vault key the
+    // operator's recovery key just unsealed, to prove that key opens it. The
+    // values are dropped unused: nothing is returned, delivered, logged or
+    // written, and it never reads the live node's store.
+    (
+        "read_sealed_secrets",
+        "crates/daemon/ryeos-app/src/credential_backup.rs",
+        "open_sealed_files",
+    ),
     (
         "read_sealed_secrets",
         "crates/daemon/ryeos-app/src/vault.rs",
