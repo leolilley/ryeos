@@ -11,12 +11,20 @@ candidates' notes files. The cuts and their ids are listed by:
     python3 -I -B .ryeos/tools/ryeos/development/repository-validation/lib/release-cuts.py report --to HEAD --version <version>
 
 An entry under `## Cuts` is a level-three heading carrying the cut id exactly
-as the report prints it, followed by an `Operator steps:` line and at least
-one step (`- ...` or `1. ...`). `None: <reason>` is a valid step for a cut
-that needs no operator action. A release that crosses a minor or major
-version as a clean cut (every node reinstalls fresh) may instead carry one
-entry whose id is `clean-cut`, with the reinstall steps. Other sections, such
-as known issues, are free text.
+as the report prints it, followed by a `Detector:` line and an `Operator steps:`
+line with at least one step (`- ...` or `1. ...`). `None: <reason>` is a valid
+step for a cut that needs no operator action. The `Detector:` line names how
+`ryeos node upgrade` detects the cut on an existing node: one or more of `D2`
+(host-service binding or launch record schema), `D3` (installed bundle
+manifests no longer decode or verify), `D3b` (installed bundles differ from the
+new bundle tree), `D4` (node policy generation no longer decodes), `D4b` (the
+policy generation was built from a profile whose shipped content changed), `D5`
+(native substrate identity of the installed binaries differs), `D6` (runtime
+operator schema epoch), joined with `, `; or `fresh-install-only`; or
+`none: <reason>` when the cut needs nothing on an existing node. A release that
+crosses a minor or major version as a clean cut (every node reinstalls fresh)
+may instead carry one entry whose id is `clean-cut`, with the reinstall steps.
+Other sections, such as known issues, are free text.
 
 ## Cuts
 
@@ -27,6 +35,7 @@ cut between `v0.5.19` and `v0.6.0`. No node identity, key, grant, vault value,
 remote pin, installed bundle, thread, snapshot, product or schedule moves from a
 0.5.x node to 0.6.0, and there is no upgrade command.
 
+Detector: fresh-install-only
 Operator steps:
 1. On the 0.5.x node, with its own `ryeos`, write down what you will re-create. These commands list it; none exports values: `ryeos vault list` (secret names only; keep the values where they came from), `ryeos remote list` (ask each remote's operator for a fresh 0.6 descriptor), `ryeos bundle list`, `ryeos scheduler list`.
 2. Keep your project directories. They are your own files, and 0.6.0 reads them as they are.
@@ -42,6 +51,7 @@ Operator steps:
 
 A protocol now declares a required `recording_depth` (opaque, captured, signalled or structured): how much of a run the node can record under it. A protocol file without one no longer loads.
 
+Detector: D3, D3b
 Operator steps:
 - None: the shipped protocols already declare it. If you ship your own protocol files in a bundle, add `recording_depth: opaque` (or the depth that protocol really provides) and re-sign them.
 
@@ -49,6 +59,7 @@ Operator steps:
 
 A runtime may declare `recording_depths`, the depth it provides for each protocol, and `recording_depth_judged_by: launched_worker` when the worker it launches judges the depth instead.
 
+Detector: D3, D3b
 Operator steps:
 - If you install a runtime from outside the official set that serves the runtime protocol (`protocol:ryeos/core/runtime`), add `recording_depths: [{protocol: "protocol:ryeos/core/runtime", depth: structured}]` to it and re-sign. Without it a launch is refused `recording_depth_unavailable`, before anything starts.
 
@@ -56,24 +67,28 @@ Operator steps:
 
 A worker may declare `recording_depths`, the depth it provides for each session protocol it names. An entry for any other protocol is refused with `recording_depth_foreign_protocol`.
 
+Detector: D3, D3b
 Operator steps:
 - If you install a worker from outside the official set that names `structured_session`, `trusted_structured_session` or `contained_structured_session`, add a `recording_depths` entry for that protocol, for example `recording_depths: [{protocol: "protocol:ryeos/core/structured_session", depth: structured}]`, and re-sign. Without it a launch is refused `recording_depth_unavailable`, before anything starts. Opaque needs no declaration.
 
 ### version crates/state/ryeos-state/src/objects/admitted_launch_capsule.rs::ADMITTED_LAUNCH_CAPSULE_SCHEMA_VERSION
 The admitted launch capsule is schema 43: a direct item's closure keeps the recording depths its executor declared, so a recovered or restored run is judged against what it was admitted with.
 
+Detector: D6
 Operator steps:
 - Covered by the single runtime operator epoch reset in the epoch entry below. Nothing is migrated; older capsules are cleared, not read.
 
 ### version crates/state/ryeos-state/src/objects/thread_snapshot.rs::THREAD_SNAPSHOT_SCHEMA_VERSION
 The thread snapshot is schema 15: a terminal snapshot records the recording depth its protocol declared and what the daemon observed among the run's stored events when it settled. Snapshots without it are refused, not read.
 
+Detector: D6
 Operator steps:
 - Covered by the single runtime operator epoch reset in the epoch entry below. Nothing is migrated; older snapshots are cleared.
 
 ### version crates/daemon/ryeos-app/src/runtime_db.rs::RUNTIME_OPERATOR_SCHEMA_EPOCH
 Runtime operator epoch 154 covers launch capsule schema 43 and thread snapshot schema 15 above.
 
+Detector: D6
 Operator steps:
 - Run `ryeos node reset execution-history --confirm --schema-cut-from <the node's current epoch> --schema-cut-to 154` once on the next upgrade (a node at epoch 153 uses `--schema-cut-from 153`; a node at 152 uses `--schema-cut-from 152`). If another change takes 154 first, the numbers in this entry move to the next free epoch.
 
@@ -82,6 +97,7 @@ The host-service association now records the memory kept for the daemon (`contro
 
 These are the node upgrade steps for this cut; the refusal prints the same three commands with the node's own app root.
 
+Detector: D2
 Operator steps:
 1. Stop the node: `ryeos stop --app-root <app>`.
 2. Retire its host association: `ryeos node host retire --confirm --app-root <app>`.
@@ -92,14 +108,17 @@ Operator steps:
 The release-authority profile's seven release-build recipe grants move from
 `ryeos.execute.config.bundle-release/<recipe>` to `ryeos.execute.config.release-execution/<recipe>`;
 a release-authority node keeps the old grants until its policy generation is rebuilt from the new profile.
+Detector: D4b
 Operator steps:
 1. On each release-authority node, after installing this release: `ryeos stop`, then `ryeos node reset policy-generation --node-profile release-authority --host-class <the class the node recorded> --confirm`, then `ryeos start`.
 2. `ryeos node doctor` passes. Nodes on other profiles do nothing.
 
 ### bundle-resign bundle-release
+Detector: D3b
 Operator steps:
 - None: the release's bundle set carries the re-signed bundle-release (its recipe templates now under `config/release-execution/`); a release-authority node also follows the release-authority.yaml entry.
 
 ### bundle-resign ryeos-docs
+Detector: D3b
 Operator steps:
 - None: documentation only, carried by the release's bundle set.
