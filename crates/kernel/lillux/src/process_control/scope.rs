@@ -3705,19 +3705,34 @@ mod tests {
     #[test]
     #[ignore = "requires explicitly delegated disposable host scope; no node or installed-state mutation"]
     fn scope_native_parent_limit_kill_is_not_the_jobs_own_limit() {
-        // The delegation directory itself carries a low limit; the job's own
-        // limit is high, so the kernel kills for the enclosing limit.
-        if super::super::cgroup::tests::run_in_disposable_delegation_with_parent_memory_max(
+        // A low limit sits on an enclosing cgroup this test creates inside the
+        // delegation it was given (its owner may create one and write its
+        // limits); the job's own limit is high, so the kernel kills for the
+        // enclosing limit. Whoever runs the test, a disposable delegation or
+        // an outer one, the enclosing limit is the test's own.
+        if super::super::cgroup::tests::run_in_disposable_delegation(
             "process_control::scope::tests::scope_native_parent_limit_kill_is_not_the_jobs_own_limit",
-            Some(64 * 1024 * 1024),
         ) {
             return;
         }
-        let root = std::env::var_os("LILLUX_TEST_CGROUP_PARENT")
-            .expect("set explicit disposable delegation");
+        let root = std::path::PathBuf::from(
+            std::env::var_os("LILLUX_TEST_CGROUP_PARENT")
+                .expect("set explicit disposable delegation"),
+        );
+        let enclosing = root.join(format!("enclosing-{:032x}", rand::random::<u128>()));
+        std::fs::create_dir(&enclosing).expect("create the enclosing cgroup");
+        std::fs::write(enclosing.join("cgroup.subtree_control"), "+memory +pids")
+            .expect("enable memory and pids below the enclosing cgroup");
+        std::fs::write(
+            enclosing.join("memory.max"),
+            (64_u64 * 1024 * 1024).to_string(),
+        )
+        .expect("set the enclosing cgroup's memory.max");
+        std::fs::write(enclosing.join("memory.swap.max"), "0")
+            .expect("set the enclosing cgroup's memory.swap.max");
         let configuration: ProcessScopeConfiguration = serde_json::from_value(serde_json::json!({
             "version": SCOPE_CONFIGURATION_VERSION,
-            "backend": {"implementation": "linux_cgroup_v2", "parent": std::path::Path::new(&root)}
+            "backend": {"implementation": "linux_cgroup_v2", "parent": &enclosing}
         }))
         .unwrap();
         let provider = ProcessScopeProvider::open(&configuration).unwrap();
@@ -3748,9 +3763,7 @@ mod tests {
             .wait();
         // What the enclosing cgroup holds, so a failure says whether its
         // limit was in force at all.
-        let parent_path = std::path::PathBuf::from(
-            std::env::var_os("LILLUX_TEST_CGROUP_PARENT").expect("the disposable delegation"),
-        );
+        let parent_path = enclosing.clone();
         let parent_control = |name: &str| {
             std::fs::read_to_string(parent_path.join(name))
                 .unwrap_or_else(|error| format!("<{name}: {error}>"))
@@ -3775,6 +3788,7 @@ mod tests {
         assert_eq!(outcome.limit_bytes, Some(limit));
         assert_eq!(outcome.verdict(), ScopeMemoryVerdict::KilledByEnclosingOom);
         provider.retire(&recovery, Duration::from_secs(5)).unwrap();
+        std::fs::remove_dir(&enclosing).expect("remove the emptied enclosing cgroup");
     }
 
     #[cfg(target_os = "linux")]
