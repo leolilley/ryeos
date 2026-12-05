@@ -36,7 +36,9 @@ pub fn client_signing_key_path(app_root: &Path) -> Result<PathBuf, TransportErro
     client_key_from(std::env::var_os(CLIENT_KEY_ENV).as_deref(), app_root)
 }
 
-fn client_key_from(
+/// [`client_signing_key_path`] with the selection passed in instead of read
+/// from the environment.
+pub fn client_key_from(
     selected: Option<&std::ffi::OsStr>,
     app_root: &Path,
 ) -> Result<PathBuf, TransportError> {

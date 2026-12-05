@@ -1008,6 +1008,12 @@ fn run_init_under_lock_on_storage(
     let supplied = ceremony
         .as_mut()
         .and_then(|ceremony| ceremony.supplied_key.take());
+    let node_key_path = opts
+        .app_root
+        .join(ryeos_engine::AI_DIR)
+        .join("node")
+        .join("identity")
+        .join("private_key.pem");
     let operator_key_supplied = supplied.is_some();
     let (user_key, user_vk, user_fp) = match authority {
         InitAuthority::OperatorProcess => {
@@ -1025,6 +1031,7 @@ fn run_init_under_lock_on_storage(
                     .with_context(|| format!("user key at {}", user_key_path.display()))?,
             };
             let user_fp = compute_fingerprint(&user_key.verifying_key());
+            refuse_operator_key_equal_to_existing_node_key(&node_key_path, &user_fp)?;
             ensure_operator_genesis(
                 &opts.app_root,
                 &user_key,
@@ -1058,12 +1065,6 @@ fn run_init_under_lock_on_storage(
     };
 
     // ── 5. Node key ──
-    let node_key_path = opts
-        .app_root
-        .join(ryeos_engine::AI_DIR)
-        .join("node")
-        .join("identity")
-        .join("private_key.pem");
     let (node_key, node_key_created) = load_or_create_key(&node_key_path)
         .with_context(|| format!("node key at {}", node_key_path.display()))?;
     let node_fp = compute_fingerprint(&node_key.verifying_key());
@@ -3308,6 +3309,28 @@ fn load_or_create_operator_key(
     })
 }
 
+/// Refuse before anything is written when the node key already on this root is
+/// the operator key: the operator genesis must never name the node key.
+fn refuse_operator_key_equal_to_existing_node_key(
+    node_key_path: &Path,
+    operator_fingerprint: &str,
+) -> Result<()> {
+    let Some(bytes) =
+        lillux::read_optional_regular_file_bounded_no_follow(node_key_path, 64 * 1024)
+            .with_context(|| format!("inspect node key {}", node_key_path.display()))?
+    else {
+        return Ok(());
+    };
+    let node_key = lillux::crypto::signing_key_from_pem_bytes(&bytes, node_key_path)
+        .with_context(|| format!("node key at {}", node_key_path.display()))?;
+    ensure!(
+        compute_fingerprint(&node_key.verifying_key()) != operator_fingerprint,
+        "operator_key_is_node_key: the operator key and the node key are the same key; they \
+         must be distinct"
+    );
+    Ok(())
+}
+
 fn ensure_operator_genesis(
     app_root: &Path,
     signing_key: &SigningKey,
@@ -3671,6 +3694,27 @@ mod tests {
             format!("{readable:#}").contains("mode 0600"),
             "{readable:#}"
         );
+    }
+
+    #[test]
+    fn an_operator_key_equal_to_the_existing_node_key_is_refused_before_any_genesis() {
+        let dir = tempfile::tempdir().unwrap();
+        let node_key = dir.path().join("identity/private_key.pem");
+        fs::create_dir_all(node_key.parent().unwrap()).unwrap();
+        let key = lillux::crypto::create_signing_key(&node_key).unwrap();
+        let node_fp = compute_fingerprint(&key.verifying_key());
+        let refused =
+            refuse_operator_key_equal_to_existing_node_key(&node_key, &node_fp).unwrap_err();
+        assert!(
+            format!("{refused:#}").contains("operator_key_is_node_key"),
+            "{refused:#}"
+        );
+        refuse_operator_key_equal_to_existing_node_key(&node_key, &"a".repeat(64)).unwrap();
+        refuse_operator_key_equal_to_existing_node_key(
+            &dir.path().join("absent/private_key.pem"),
+            &node_fp,
+        )
+        .unwrap();
     }
 
     #[test]

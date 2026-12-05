@@ -33,6 +33,22 @@ fn ryeos(app_root: &Path, home: &Path, args: &[&str]) -> Output {
         .expect("run ryeos")
 }
 
+/// `ryeos` acting with the operator key `key` selected, the way a fleet
+/// operator runs every command on a node that holds no operator key.
+fn ryeos_as(app_root: &Path, home: &Path, key: &Path, args: &[&str]) -> Output {
+    std::process::Command::new(common::ryeos_binary())
+        .args(args)
+        .env("RYEOS_APP_ROOT", app_root)
+        .env("RYEOSD_BIN", common::ryeosd_binary())
+        .env("HOME", home)
+        .env("HOSTNAME", "testhost")
+        .env("NO_COLOR", "1")
+        .env("RYEOS_CLIENT_KEY", key)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("run ryeos")
+}
+
 fn printed(output: &Output) -> String {
     format!(
         "exit={:?}\nstdout={}\nstderr={}",
@@ -264,4 +280,147 @@ fn a_supplied_key_inside_the_app_root_or_beside_another_volume_key_is_refused() 
         "{}",
         printed(&refused)
     );
+}
+
+/// A stopped-node command signed with the supplied key applies, and a selected
+/// key that is not an active operator signer of the node is refused.
+#[test]
+fn a_stopped_node_command_signed_with_the_supplied_key_applies() {
+    let held = tempfile::tempdir().expect("the operator's own key directory");
+    let key_path = held.path().join("roadmap-operator.pem");
+    lillux::crypto::create_signing_key(&key_path).expect("operator key");
+    let app_root = tempfile::tempdir().expect("app root");
+    let home = tempfile::tempdir().expect("home");
+    init_report(app_root.path(), home.path(), &key_path);
+
+    // A key that is not the node's operator signer is refused before anything
+    // is signed or written.
+    let stranger = held.path().join("stranger.pem");
+    lillux::crypto::create_signing_key(&stranger).expect("another key");
+    let refused = ryeos_as(
+        app_root.path(),
+        home.path(),
+        &stranger,
+        &[
+            "node",
+            "authoring",
+            "rotate",
+            "--app-root",
+            text(app_root.path()),
+        ],
+    );
+    assert!(
+        !refused.status.success() && printed(&refused).contains("operator_key_required"),
+        "{}",
+        printed(&refused)
+    );
+
+    // The supplied key is the operator: the same command applies.
+    let rotated = ryeos_as(
+        app_root.path(),
+        home.path(),
+        &key_path,
+        &[
+            "node",
+            "authoring",
+            "rotate",
+            "--app-root",
+            text(app_root.path()),
+        ],
+    );
+    assert!(
+        rotated.status.success(),
+        "an offline operation signed with the supplied key applies: {}",
+        printed(&rotated)
+    );
+}
+
+/// A different supplied key over a completed node is refused by the operator
+/// genesis, and the node keeps its operator.
+#[test]
+fn a_different_supplied_key_over_a_completed_node_is_refused() {
+    let held = tempfile::tempdir().expect("held key directory");
+    let first = held.path().join("first.pem");
+    lillux::crypto::create_signing_key(&first).expect("first key");
+    let second = held.path().join("second.pem");
+    lillux::crypto::create_signing_key(&second).expect("second key");
+    let app_root = tempfile::tempdir().expect("app root");
+    let home = tempfile::tempdir().expect("home");
+    let report = init_report(app_root.path(), home.path(), &first);
+    let refused = init(app_root.path(), home.path(), &second);
+    assert!(!refused.status.success(), "{}", printed(&refused));
+    let doctor = ryeos(
+        app_root.path(),
+        home.path(),
+        &[
+            "node",
+            "doctor",
+            "--app-root",
+            text(app_root.path()),
+            "--json",
+        ],
+    );
+    assert!(
+        printed(&doctor).contains(report["user_key_fingerprint"].as_str().unwrap()),
+        "the node keeps its first operator: {}",
+        printed(&doctor)
+    );
+}
+
+/// Two nodes from one supplied key each start, and each answers an
+/// operator-only service to that key with no key link.
+#[test]
+fn each_node_from_one_supplied_key_starts_and_answers_an_operator_service() {
+    let held = tempfile::tempdir().expect("the operator's own key directory");
+    let key_path = held.path().join("roadmap-operator.pem");
+    lillux::crypto::create_signing_key(&key_path).expect("operator key");
+    for _ in 0..2 {
+        let app_root = tempfile::tempdir().expect("app root");
+        let home = tempfile::tempdir().expect("home");
+        init_report(app_root.path(), home.path(), &key_path);
+        let socket_dir = tempfile::tempdir().expect("socket directory");
+        let bind = {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a free port");
+            listener.local_addr().expect("address").to_string()
+        };
+        let uds = socket_dir.path().join("d.sock");
+        let start = ryeos_as(
+            app_root.path(),
+            home.path(),
+            &key_path,
+            &[
+                "start",
+                "--app-root",
+                text(app_root.path()),
+                "--bind",
+                &bind,
+                "--uds-path",
+                text(&uds),
+            ],
+        );
+        assert!(
+            start.status.success(),
+            "a node whose issuance is signed by an off-volume key starts: {}",
+            printed(&start)
+        );
+        let status = ryeos_as(
+            app_root.path(),
+            home.path(),
+            &key_path,
+            &["external-execution", "status"],
+        );
+        let answered = status.status.success();
+        let stop = ryeos_as(
+            app_root.path(),
+            home.path(),
+            &key_path,
+            &["stop", "--app-root", text(app_root.path())],
+        );
+        assert!(
+            answered,
+            "the operator-only service answers the supplied key: {}",
+            printed(&status)
+        );
+        assert!(stop.status.success(), "{}", printed(&stop));
+    }
 }

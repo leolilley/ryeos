@@ -37,7 +37,9 @@ pub fn acting_operator_key_path(app_root: &Path) -> Result<ActingOperatorKeyPath
     acting_operator_key_path_from(std::env::var_os(ACTING_KEY_ENV).as_deref(), app_root)
 }
 
-fn acting_operator_key_path_from(
+/// [`acting_operator_key_path`] with the selection passed in instead of read
+/// from the environment.
+pub fn acting_operator_key_path_from(
     selected: Option<&std::ffi::OsStr>,
     app_root: &Path,
 ) -> Result<ActingOperatorKeyPath> {
@@ -81,19 +83,25 @@ fn acting_operator_key_path_from(
 /// the node's own operator key by where it lives.
 pub fn load_acting_operator_key(app_root: &Path) -> Result<SigningKey> {
     let acting = acting_operator_key_path(app_root)?;
-    if !acting.selected
-        && lillux::read_optional_regular_file_bounded_no_follow(&acting.path, 64 * 1024)
-            .with_context(|| format!("inspect the operator key {}", acting.path.display()))?
-            .is_none()
-    {
+    // One no-follow read, and the bytes it returned are what is parsed: no
+    // second open of the path after the inspection.
+    let bytes = lillux::read_optional_regular_file_bounded_no_follow(&acting.path, 64 * 1024)
+        .with_context(|| format!("read the operator key {}", acting.path.display()))?;
+    let Some(bytes) = bytes else {
+        if acting.selected {
+            bail!(
+                "client_key_unreadable: the selected key {} does not exist",
+                acting.path.display()
+            );
+        }
         bail!(
             "operator_key_absent: no operator key is selected ({ACTING_KEY_ENV}) and none is on \
              this node's volume at {}; a node initialised with --operator-key runs its operator \
              commands with that key selected",
             acting.path.display()
         );
-    }
-    let key = lillux::crypto::load_signing_key(&acting.path)?;
+    };
+    let key = lillux::crypto::signing_key_from_pem_bytes(&bytes, &acting.path)?;
     if acting.selected {
         let trust = TrustStore::load_node_registry(app_root)
             .context("operator_key_required: read the node's signer registry")?;
@@ -102,20 +110,25 @@ pub fn load_acting_operator_key(app_root: &Path) -> Result<SigningKey> {
     Ok(key)
 }
 
+/// Whether the key with this fingerprint is an active operator signer in
+/// `trust`. The one judgement every caller that checks a selected key uses.
+pub fn is_active_operator(fingerprint: &str, trust: &TrustStore) -> bool {
+    matches!(
+        trust.signer(fingerprint),
+        Some(record)
+            if record.role == SignerRole::Operator && record.status == SignerStatus::Active
+    )
+}
+
 /// Refuse unless `key` is an active operator signer in `trust`.
 pub fn require_active_operator(key: &SigningKey, trust: &TrustStore) -> Result<()> {
     let fingerprint = super::compute_fingerprint(&key.verifying_key());
-    match trust.signer(&fingerprint) {
-        Some(record)
-            if record.role == SignerRole::Operator && record.status == SignerStatus::Active =>
-        {
-            Ok(())
-        }
-        _ => bail!(
-            "operator_key_required: the selected key {fingerprint} is not an active operator \
-             signer of this node"
-        ),
-    }
+    ensure!(
+        is_active_operator(&fingerprint, trust),
+        "operator_key_required: the selected key {fingerprint} is not an active operator \
+         signer of this node"
+    );
+    Ok(())
 }
 
 #[cfg(test)]
@@ -170,5 +183,28 @@ mod tests {
         let acting = acting_operator_key_path_from(Some(key.as_os_str()), root.path()).unwrap();
         assert!(acting.selected);
         assert_eq!(acting.path, key);
+    }
+
+    #[test]
+    fn only_an_active_operator_signer_is_accepted_as_the_acting_key() {
+        use super::super::{SignerRecord, SignerScope};
+        let node = SigningKey::from_bytes(&[1; 32]);
+        let operator = SigningKey::from_bytes(&[2; 32]);
+        let stranger = SigningKey::from_bytes(&[3; 32]);
+        let mut record = SignerRecord::new(
+            &operator.verifying_key(),
+            "operator",
+            SignerRole::Operator,
+            SignerScope::operator_default(),
+            SignerStatus::Active,
+        );
+        record.event = "e".repeat(64);
+        let trust = TrustStore::from_registry(node.verifying_key(), vec![record]).unwrap();
+        require_active_operator(&operator, &trust).unwrap();
+        let refused = require_active_operator(&stranger, &trust).unwrap_err();
+        assert!(
+            format!("{refused:#}").starts_with("operator_key_required"),
+            "{refused:#}"
+        );
     }
 }
