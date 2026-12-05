@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T15:52:30Z:8a36c525e01633a53f2c6b3ff1d04cf64e76180ec8aca69ac69a9e34b443df80:gk3nzdGSlaHI4pKGXWCWbLDnxnAAUja0K5CxoovLrmezGWf0RCSDKUTR+7goTxnB+pqcvzmUugSIxEpa53PcAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T16:05:39Z:f45923c10dd9122c4491d2ab3c6a9325040d7d86a52c7cc26e00d10cf52a7409:NbD9v/9tFt+BLP+wvlLKWhBQGLRnSPVRhVTE8X7t5dqTnbAqE/Gy6X1IQx7Dzgb+zMsu329ChEwuLjr8UosoBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 tags: [fundamentals, threads, execution, lifecycle]
 version: "1.0.0"
@@ -126,6 +126,12 @@ whole usage lands in the window it settled in; a run that spans a boundary is
 not split. Continuation lineage is resolved by the same query base as
 `threads.usage.summary` (one effective-usage definition), so a continued
 thread is not counted twice.
+
+Access: `scope: own` is reachable by any key whose grant holds
+`ryeos.execute.service.threads/usage/window`; an operator can add that
+capability to a membership class's scopes. The shipped profiles grant it to no
+member class (nor do they grant `threads/usage/summary`), and `scope: node`
+stays operator-only.
 
 | Field | Meaning |
 |---|---|
