@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-01T06:56:17Z:0ac6e72167c5b925b9f72c0b83dd6137e37f3aa93c30d56bae16dac0f7fcb8b6:3LgGaIcOBJwuiG+eV3iFnw81+IEK3ymBY6tVQYt0Zo+uMqaRlliioQbvJC33QC4T8GWPS4VcxOjQC3hqhgDWDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T23:32:39Z:329a6525403f37695aa7e764f48880216076574b7583fff21f51d3f83eba44bc:xfo0SBz5pLRlTbYBE6lZPJ804Kbmz+pWYTYsR+4jgmU3VLTXYqzBnl8/VKj0sNoVheRLdDTkuSv8SseaVbWIDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -93,6 +93,13 @@ done
 refused "up with a relative fetch" RM_NODE_FETCH env RM_NODE_FETCH=fetch.sh "${up_base[@]}" --node-root "$r" --node-table "$t"
 refused "up with a group-writable fetch" RM_NODE_FETCH env RM_NODE_FETCH="$gw" "${up_base[@]}" --node-root "$r" --node-table "$t"
 refused "up with a fetch not yours" RM_NODE_FETCH env RM_NODE_FETCH=/bin/true "${up_base[@]}" --node-root "$r" --node-table "$t"
+# The roadmap operator key options go together, and an unusable registry is
+# refused before anything runs.
+keys="$w/keys"; mkdir -m 0700 "$keys"
+refused "up with operator keys but no registry" --registry "${up[@]}" --node-root "$r" --node-table "$t" --operator-keys-dir "$keys"
+refused "up with a registry but no operator keys" --operator-keys-dir "${up[@]}" --node-root "$r" --node-table "$t" --registry "$t"
+refused "up with a group-writable registry" --registry "${up[@]}" --node-root "$r" --node-table "$t" --operator-keys-dir "$keys" --registry "$gw"
+[[ -z "$(ls -A "$keys")" ]] || { echo "FAIL a refused rm-node-up created an operator key"; fail=1; }
 gr="$w/group-root"; mkdir -m 0775 "$gr"; chmod 0775 "$gr"
 refused "up with a group-writable root" --node-root "${up[@]}" --node-root "$gr" --node-table "$t"
 refused "down with a group-writable root" --node-root "${down[@]}" --node-root "$gr" --node-table "$t"

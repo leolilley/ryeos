@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-04T08:33:45Z:8a04d5dc782b63baed6ab03070e63c2739229010aa33fa7d8cfaaa3db984e910:52VUZpc/rP7jaD0VagT16ncQaaaDH7dA/kdypSXFq8o7UirMuEO3OsJP9ZkwpOLBF9dkdk0XO4V1RzRaVOgWDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T23:32:39Z:37d31f5212b8b800a5ee456c1611cdc55c57053ee635230882863b475b31cea3:iMv68etYEOKCWbjBtgng9A1u4dG4X1EJGyKRQwLBjA8CHV5VzuGPP0Z2If3BGiGUkpiCjrHzlPPWhIBYM8PEAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -34,6 +34,12 @@
 #                        in its Build profile cell, and this flag is also given
 #     --bundle-trust     also pass each staged bundle's PUBLISHER_TRUST.toml that
 #                        names the development key's fingerprint and nothing else
+#     --operator-keys-dir DIR  initialise the node with the thread-held roadmap
+#                        operator key DIR/roadmap-operator.pem (created by
+#                        rm-node-keys.sh when absent) as its operator key, and record
+#                        its fingerprint for this track in --registry. Given with
+#                        --registry, or neither; without them the node makes its own.
+#     --registry PATH    the registered test keys (G-7) to record the operator key in
 #     --no-dev-trust     initialise the node with no development trust file at all, so
 #                        it pins the official key only (the init default). Refused
 #                        with --bundle-trust, and refused when any staged bundle's
@@ -59,7 +65,7 @@ set -euo pipefail
 usage() { sed -n '/^#   rm-node-up.sh/,/^# class needs/p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 [[ $# -ge 5 ]] || usage
 track=$1 profile=$2 class=$3 run=$4 bind=$5; shift 5
-memory=1073741824 processes=512 reserve=268435456 oom_score=-500 bundle_trust=0 no_dev_trust=0 throwaway=0 scopes= node_root= node_table=
+memory=1073741824 processes=512 reserve=268435456 oom_score=-500 bundle_trust=0 no_dev_trust=0 throwaway=0 scopes= node_root= node_table= operator_keys_dir= registry=
 while [[ $# -gt 0 ]]; do
     case $1 in
         --node-root) node_root=${2:?}; shift 2 ;;
@@ -72,11 +78,15 @@ while [[ $# -gt 0 ]]; do
         --bundle-trust) bundle_trust=1; shift ;;
         --no-dev-trust) no_dev_trust=1; shift ;;
         --throwaway) throwaway=1; shift ;;
+        --operator-keys-dir) operator_keys_dir=${2:?}; shift 2 ;;
+        --registry) registry=${2:?}; shift 2 ;;
         *) usage ;;
     esac
 done
 
 [[ $no_dev_trust == 0 || $bundle_trust == 0 ]] || { echo "rm-node-up: --no-dev-trust and --bundle-trust name opposite things; give one" >&2; exit 2; }
+[[ -n $operator_keys_dir && -n $registry ]] || [[ -z $operator_keys_dir && -z $registry ]] \
+    || { echo "rm-node-up: --operator-keys-dir and --registry go together" >&2; exit 2; }
 [[ $track =~ ^[a-z][a-z0-9-]{0,30}[a-z0-9]$ && $track != stage ]] || { echo "rm-node-up: bad track name: $track" >&2; exit 2; }
 [[ $profile =~ ^[a-z][a-z0-9-]*$ && $class =~ ^[a-z][a-z0-9_-]*$ ]] || { echo "rm-node-up: bad profile or class" >&2; exit 2; }
 [[ $run =~ ^[0-9]+$ ]] || { echo "rm-node-up: the run id must be a number" >&2; exit 2; }
@@ -95,6 +105,13 @@ here="$(cd "$(dirname "$0")" && pwd)"
 . "$here/rm-node-table.sh"
 [[ -n $node_table ]] || { echo "rm-node-up: --node-table PATH is required: the node table that records each track" >&2; exit 2; }
 private_file "rm-node-up: --node-table" "$node_table" || exit 2
+if [[ -n $registry ]]; then
+    # shellcheck source=rm-node-members.sh
+    . "$here/rm-node-members.sh"
+    private_file "rm-node-up: --registry" "$registry" || exit 2
+    # Refused before init: the operator key could not be recorded afterwards.
+    registry_fingerprints "$registry" >/dev/null || { echo "rm-node-up: the key registry $registry is unusable" >&2; exit 4; }
+fi
 fetch="${RM_NODE_FETCH:-$here/fetch-ci-build.sh}"
 [[ -z ${RM_NODE_FETCH:-} ]] || private_file "rm-node-up: RM_NODE_FETCH" "$fetch" || exit 2
 root="$(cd "$here/../../../../../.." && pwd)"
@@ -226,12 +243,27 @@ PY
         done
     } | sha256sum | cut -d' ' -f1)"
     printf '%s substrate-digest sha256:%s protocol 1\n' "$(date -u +%FT%TZ)" "$substrate_digest" >> "$log"
+    operator_args=()
+    if [[ -n $operator_keys_dir ]]; then
+        # The thread-held roadmap operator key, created once and never replaced.
+        operator_line="$("$here/rm-node-keys.sh" roadmap-operator --keys-dir "$operator_keys_dir")" \
+            || { echo "rm-node-up: the roadmap operator key in $operator_keys_dir is unusable" >&2; exit 4; }
+        operator_fingerprint="$(awk '{for (i = 1; i < NF; i++) if ($i == "fingerprint") print $(i + 1)}' <<<"$operator_line")"
+        [[ $operator_fingerprint =~ ^[0-9a-f]{64}$ ]] \
+            || { echo "rm-node-up: rm-node-keys.sh gave no fingerprint: $operator_line" >&2; exit 4; }
+        operator_args=(--operator-key "${operator_keys_dir%/}/roadmap-operator.pem")
+        printf '%s operator-key roadmap-operator fingerprint %s\n' "$(date -u +%FT%TZ)" "$operator_fingerprint" >> "$log"
+    fi
     "$ryeos" init --non-interactive \
         --source "$prefix/share/ryeos" \
         "${trust_args[@]}" \
+        "${operator_args[@]}" \
         --substrate-image-digest "sha256:$substrate_digest" --substrate-protocol 1 \
         --node-profile "$profile" --host-class "$class" \
         --bind "$bind" --app-root "$app_root" </dev/null
+    if [[ -n $operator_keys_dir ]]; then
+        record_test_key "$registry" roadmap-operator "$operator_fingerprint" "$track"
+    fi
     mark initialised
 fi
 
