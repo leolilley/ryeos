@@ -16835,4 +16835,56 @@ mod tests {
             assert!(validate_resource_financial_operations(conn).is_err());
         });
     }
+
+    /// The restore guard of `ryeos node reset accounting-ledger`: after the
+    /// reset has removed the ledger, its anchor, its marker and its logs, a
+    /// fresh ledger opens and takes a charge; a pre-reset copy of the old
+    /// (older-version) sqlite put back is then refused at open by version
+    /// gating, with the typed refusal naming the reset verb.
+    #[test]
+    fn a_pre_reset_copy_put_back_after_a_reset_and_a_charge_is_refused_at_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let ledger = dir.path().join(ACCOUNTING_DB_FILENAME);
+        {
+            let db = TestAccountingDb::open(dir.path()).unwrap();
+            birth(&db, EXEC, None, Some("10"));
+        }
+        // The old ledger as an earlier build left it: schema 7.
+        let mut old = std::fs::read(&ledger).unwrap();
+        old[60..64].copy_from_slice(&7_i32.to_be_bytes());
+        // What the reset removes, together.
+        for name in [
+            ACCOUNTING_DB_FILENAME,
+            "accounting.sqlite3-wal",
+            "accounting.sqlite3-shm",
+            ACCOUNTING_INITIALIZED_FILENAME,
+            crate::accounting_anchor::ACCOUNTING_ANCHOR_FILENAME,
+        ] {
+            let _ = std::fs::remove_file(dir.path().join(name));
+        }
+        {
+            let db = TestAccountingDb::open(dir.path()).unwrap();
+            birth(&db, EXEC, None, Some("10"));
+            open_gate(&db, THREAD, GENERATION, EXEC);
+            let authority = tariff_authority("a", "0.5", None, &tariff_io());
+            let attempt_id = reserved_id(
+                &reserve(&db, THREAD, GENERATION, 1, 1, "h1", &authority, EXEC, None).unwrap(),
+            );
+            issue(&db, &attempt_id, "h1").unwrap();
+            assert_eq!(db.anchor().read_valid().unwrap().financial_high_water, 1);
+        }
+        // The pre-reset copy is put back.
+        for name in ["accounting.sqlite3-wal", "accounting.sqlite3-shm"] {
+            let _ = std::fs::remove_file(dir.path().join(name));
+        }
+        std::fs::write(&ledger, &old).unwrap();
+        let error = match TestAccountingDb::open(dir.path()) {
+            Ok(_) => panic!("an older-version ledger copy opened after the reset"),
+            Err(error) => error,
+        };
+        let message = format!("{error:#}");
+        assert!(message.contains("ledger_version_unsupported"), "{message}");
+        assert!(message.contains("schema version 7"), "{message}");
+        assert!(message.contains("ryeos node reset accounting-ledger"), "{message}");
+    }
 }

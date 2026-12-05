@@ -488,6 +488,98 @@ pub fn reset_accounting_ledger(
     Ok(receipt_of(&record.body, record_path))
 }
 
+/// How serious a doctor finding is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DoctorSeverity {
+    Ok,
+    Warn,
+    Fail,
+}
+
+/// What `ryeos node doctor` reports of the accounting ledger: whether its
+/// stored format runs on this build (naming the cure when it does not) and
+/// the latest recorded reset.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DoctorFinding {
+    pub severity: DoctorSeverity,
+    pub detail: Value,
+}
+
+/// The doctor's accounting-ledger finding under `runtime_dir` for a build at
+/// schema `expected`. Reads the file header and the reset record only.
+pub fn doctor_finding(runtime_dir: &Path, expected: i32) -> DoctorFinding {
+    let mut severity = DoctorSeverity::Ok;
+    let mut detail = serde_json::Map::new();
+    let ledger = match lillux::PinnedDirectory::open(runtime_dir) {
+        Ok(Some(runtime)) => match read_ledger_header(&runtime) {
+            Ok(None) => json!({ "state": "absent" }),
+            Ok(Some(header)) if header.application_id != ACCOUNTING_APP_ID => {
+                severity = DoctorSeverity::Fail;
+                json!({ "state": "not an accounting ledger" })
+            }
+            Ok(Some(header)) if header.user_version < expected => {
+                severity = DoctorSeverity::Fail;
+                json!({
+                    "state": "older",
+                    "code": ryeos_app::accounting_version::LedgerVersionUnsupported::CODE,
+                    "stored": header.user_version,
+                    "expected": expected,
+                    "fix": format!(
+                        "with the node stopped, run `{}` (the old ledger is not read; copy it first to keep it)",
+                        ryeos_app::accounting_version::ACCOUNTING_LEDGER_RESET_CURE
+                    ),
+                })
+            }
+            Ok(Some(header)) if header.user_version > expected => {
+                severity = DoctorSeverity::Fail;
+                json!({
+                    "state": "newer",
+                    "code": ryeos_app::accounting_version::LedgerVersionUnsupported::CODE,
+                    "stored": header.user_version,
+                    "expected": expected,
+                    "fix": ryeos_app::accounting_version::ACCOUNTING_LEDGER_NEWER_CURE,
+                })
+            }
+            Ok(Some(header)) => json!({ "state": "current", "stored": header.user_version }),
+            Err(error) => {
+                severity = DoctorSeverity::Fail;
+                json!({ "state": "unreadable", "error": format!("{error:#}") })
+            }
+        },
+        Ok(None) => json!({ "state": "runtime state absent" }),
+        Err(error) => {
+            severity = DoctorSeverity::Fail;
+            json!({ "state": "unreadable", "error": format!("{error:#}") })
+        }
+    };
+    detail.insert("ledger".to_owned(), ledger);
+    let latest = match read_resets(runtime_dir) {
+        Ok(records) => match records.last() {
+            Some(record) => json!({
+                "reset_at": record.body.reset_at,
+                "old_schema": record.body.old_schema,
+                "operator_fingerprint": record.body.operator_fingerprint,
+                "request_digest": record.body.request_digest,
+                "held": record.body.held,
+                "anchor": record.body.anchor,
+                "resets_recorded": records.len(),
+            }),
+            None => Value::Null,
+        },
+        Err(error) => {
+            if severity == DoctorSeverity::Ok {
+                severity = DoctorSeverity::Warn;
+            }
+            json!({ "error": format!("{error:#}") })
+        }
+    };
+    detail.insert("latest_reset".to_owned(), latest);
+    DoctorFinding {
+        severity,
+        detail: Value::Object(detail),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -798,6 +890,31 @@ mod tests {
         let error = fixture.reset(8, &consent).unwrap_err();
         assert_eq!(code(&error), "ledger_wal_not_checkpointed");
         assert!(fixture.exists("accounting.sqlite3"));
+    }
+
+    #[test]
+    fn the_doctor_names_the_cure_and_the_latest_reset() {
+        let fixture = Fixture::new(7);
+        let before = doctor_finding(fixture.dir.path(), 8);
+        assert_eq!(before.severity, DoctorSeverity::Fail);
+        assert_eq!(before.detail["ledger"]["state"], "older");
+        assert!(
+            before.detail["ledger"]["fix"]
+                .as_str()
+                .unwrap()
+                .contains("ryeos node reset accounting-ledger")
+        );
+        assert!(before.detail["latest_reset"].is_null());
+        let consent = fixture.consent();
+        fixture.reset(8, &consent).unwrap();
+        let after = doctor_finding(fixture.dir.path(), 8);
+        assert_eq!(after.severity, DoctorSeverity::Ok);
+        assert_eq!(after.detail["ledger"]["state"], "absent");
+        assert_eq!(after.detail["latest_reset"]["old_schema"], 7);
+        assert_eq!(
+            after.detail["latest_reset"]["operator_fingerprint"],
+            fp(&fixture.operator)
+        );
     }
 
     #[test]

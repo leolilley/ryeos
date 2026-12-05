@@ -3615,6 +3615,7 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
         ));
     }
     if initialized {
+        checks.push(accounting_ledger_check(&config.app_root));
         checks.push(host_access_check(&config.app_root));
     } else {
         checks.push(check(
@@ -5104,6 +5105,26 @@ fn host_access_check(app_root: &std::path::Path) -> ryeos_core_tools::actions::d
             serde_json::json!({ "error": format!("{error:#}"), "fix": fix }),
         ),
     }
+}
+
+/// The accounting ledger's stored format against this build, with the cure
+/// when it is older, and the latest recorded reset.
+fn accounting_ledger_check(
+    app_root: &std::path::Path,
+) -> ryeos_core_tools::actions::doctor::CheckResult {
+    use ryeos_core_tools::actions::doctor::{FAIL, OK, WARN};
+    use ryeos_node::accounting_reset::DoctorSeverity;
+    let runtime_dir = ryeos_engine::roots::RuntimeRoot::new(app_root.to_path_buf()).state();
+    let finding = ryeos_node::accounting_reset::doctor_finding(
+        &runtime_dir,
+        ryeos_app::accounting_db::ACCOUNTING_SCHEMA_VERSION,
+    );
+    let status = match finding.severity {
+        DoctorSeverity::Ok => OK,
+        DoctorSeverity::Warn => WARN,
+        DoctorSeverity::Fail => FAIL,
+    };
+    check("accounting_ledger", status, finding.detail)
 }
 
 const HOST_ACCESS_FIX: &str = "ryeos node host-access grant|revoke|list (with --project to compare grants with an item's current bytes)";

@@ -126,6 +126,50 @@ ryeos node reset policy-generation --node-profile <name> --host-class <class> --
 Each reset names one authority/schema epoch. None is a storage-reclamation
 shortcut, and none broadens into another reset scope implicitly.
 
+### `ryeos node reset accounting-ledger`
+
+```bash
+ryeos node reset accounting-ledger --confirm [--json] [--app-root <dir>]
+```
+
+The one cure for an accounting ledger whose stored format is older than the
+build. Opening such a ledger is refused with the typed
+`ledger_version_unsupported`, carrying `stored`, `expected` and `cure`; for an
+older ledger the cure is this command. The node must be stopped (a live node
+holds the ledger's process lock and the reset refuses `ledger_in_use`).
+
+The reset is a format-cut cure and never a spend wipe. It runs only when the
+stored schema is older than the build's: a ledger at the build's version is
+refused `ledger_reset_refused_current_version`, a newer one
+`ledger_reset_refused_newer_version` (there is no downgrade tool). It is one
+step from any earlier version, never chained.
+
+`--confirm` is required, and it acknowledges that the old ledger is not read:
+its unsettled reservations and spend, and members' per-period usage, are lost.
+Copy `accounting.sqlite3` elsewhere first if you want to keep it. A copy put
+back after the reset is an older version and is refused when the ledger opens;
+it cannot be used to restore spend history.
+
+The authority is your operator key. The command reads the ledger's stored
+schema and the file's sha256, and signs both into the request. Under its
+locks the node reads both again and refuses `ledger_changed_since_consent`,
+naming the field, when either differs. A ledger with a non-empty write-ahead
+log is refused `ledger_wal_not_checkpointed`.
+
+Before anything is removed, the node appends a record to `accounting.resets`
+in runtime state, outside the ledger, signed by the node under your signed
+request: the old schema, the ledger file's sha256, the anchor's last valid
+record (site, ledger epoch, high water, chain digest) or `anchor unreadable`,
+the time, your key's fingerprint, `held: not read (schema N)` and
+`credential_binding_key: kept`. The record is only ever extended. If the
+write fails, nothing is removed. Then the ledger, its `-wal` and `-shm`, the
+`accounting.initialized` marker and the `accounting.financial-anchor` are
+removed together; the anchor is never removed alone. The credential binding
+key stays. The next start creates a fresh ledger. The command prints the old
+schema, the files removed, the old anchor's last record and the record's
+path; `ryeos node doctor` names the latest reset in its `accounting_ledger`
+row.
+
 A `policy-generation` reset on a node whose policy generation no longer loads
 takes `--substrate-image-digest` from you. The refusal prints the identity the
 node recorded, labelled unverified, and `ryeos node doctor` shows it the same

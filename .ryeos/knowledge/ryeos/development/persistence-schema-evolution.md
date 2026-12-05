@@ -387,10 +387,12 @@ rows, dispatch-effect rows, or all replay rows were selected for retirement.
 `accounting.sqlite3` is the durable financial source of truth paired with its
 node-local external financial anchor. Its schema is exact: startup accepts only
 the current version (8) and refuses every earlier version (1 through 7) with a
-typed error that names the file. There is no migration and no compatibility
-reader; hard admission stays fail-closed until the old ledger is removed and
-the node starts with a fresh one. The ledger is not covered by
-`reset execution-history`, so removing it is a separate operator step. The
+typed `ledger_version_unsupported {stored, expected, cure}` error. There is no
+migration and no compatibility reader; hard admission stays fail-closed until
+`ryeos node reset accounting-ledger` has removed the old ledger and its
+financial anchor under a signed `accounting.resets` record and the node starts
+with a fresh one. The ledger is not covered by `reset execution-history`; the
+reset runs only on an older stored schema and refuses a current or newer one. The
 current contract carries launch-gate directive bindings (a gate with no
 directive binding is an explicit null, never inferred from per-attempt rows) and
 the operation-keyed cross-site allowance export/import tables described below.

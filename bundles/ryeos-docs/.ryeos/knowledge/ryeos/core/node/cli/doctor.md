@@ -33,6 +33,14 @@ transaction directory, which may hold originals that were never restored (see
 has moved (session, candidate, base and current HEAD); each settles to
 `base_superseded` on its owner's next publish.
 
+The `accounting_ledger` row reads the ledger file's header (it does not open
+the database): `current`, `absent`, or `older`/`newer` than this build, which
+fails with the typed `ledger_version_unsupported` code and, for an older
+ledger, the cure `ryeos node reset accounting-ledger` (see
+[Maintenance](maintenance.md)). It also names the latest reset recorded in
+`accounting.resets`: when, the old schema, the operator's fingerprint, the
+anchor's last record and how many resets are recorded.
+
 The `service_window` row reports the running node's service window (see
 `ryeos node status`) as read for this doctor run: `ok` with
 `seconds_until_rollover`, `work_steps_until_rollover` and `rolls_at` while the
