@@ -938,6 +938,81 @@ mod tests {
         assert_eq!(code_of(again), NOT_ELIGIBLE);
     }
 
+    /// A key the operator's own principal record holds, once enrolled, is a
+    /// member of that owner and not the operator: the narrow operator judge
+    /// refuses it, and request authentication gives it exactly the scopes its
+    /// enrolment names, with no operator standing. The configured operator
+    /// key still passes the same judge.
+    #[tokio::test]
+    async fn self_enrol_an_operator_owned_key_is_not_judged_as_the_operator() {
+        use ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass;
+
+        let mut node = node();
+        let laptop = key(86);
+        add_to_record(&mut node, &laptop);
+        handle(request(&laptop), caller(&laptop), node.state.clone())
+            .await
+            .expect("a key joined to the operator's owner enrols");
+        let laptop_key = format!("fp:{}", fingerprint(&laptop));
+        let operator_key = format!("fp:{}", node.operator.fingerprint());
+        let context = |key: &str, class| {
+            HandlerContext::new_with_authority(
+                key.to_owned(),
+                vec!["*".to_owned()],
+                true,
+                Some(class),
+                None,
+            )
+        };
+
+        // The narrow judge: not the operator, by key or by request.
+        assert!(!ryeos_app::operator_authority::is_operator_key(
+            &node.state.config.app_root,
+            &node.state.engine.trust_store,
+            &laptop_key,
+        ));
+        let refused = ryeos_app::operator_authority::require_admitted_operator(
+            &node.state,
+            &context(&laptop_key, AuthorizedKeyPrincipalClass::LocalClient),
+        )
+        .expect_err("an operator-owned enrolled key is not the operator");
+        assert!(
+            format!("{refused:#}").contains("operator_key_required"),
+            "{refused:#}"
+        );
+        assert!(
+            ryeos_app::operator_authority::require_admitted_operator_or_this_node(
+                &node.state,
+                &context(&laptop_key, AuthorizedKeyPrincipalClass::LocalClient),
+            )
+            .is_err()
+        );
+
+        // Request authentication gives it exactly its enrolment's scopes: the
+        // policy's scope, not the operator's wildcard.
+        let grant = grant_of(&node, &laptop).expect("the grant was written");
+        let (_class, effective) = ryeos_app::membership_judgement::judge_membership(
+            &node.state,
+            &grant,
+            &fingerprint(&laptop),
+            grant.scopes.clone(),
+        )
+        .expect("an enrolled grant is judged");
+        assert_eq!(effective, vec![SCOPE.to_owned()]);
+
+        // The configured operator key still passes the same judge.
+        assert!(ryeos_app::operator_authority::is_operator_key(
+            &node.state.config.app_root,
+            &node.state.engine.trust_store,
+            &operator_key,
+        ));
+        ryeos_app::operator_authority::require_admitted_operator(
+            &node.state,
+            &context(&operator_key, AuthorizedKeyPrincipalClass::LocalClient),
+        )
+        .expect("the configured operator is the operator");
+    }
+
     #[tokio::test]
     async fn self_enrol_refuses_every_ineligible_key_with_the_one_code() {
         let mut node = node();
