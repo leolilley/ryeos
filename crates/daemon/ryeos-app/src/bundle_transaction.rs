@@ -289,12 +289,14 @@ impl BundleTransaction {
         })
     }
 
-    /// Put the staged tree in its store folder and record that it is there.
+    /// Put the staged tree in its store folder, leaving the journal prepared.
     /// A folder of the same digest already in the store is the same tree: it
     /// is re-hashed, never trusted by name, and the staging copy is dropped.
-    /// Nothing is ever written into a store folder after it is placed.
-    pub fn activate(&self) -> Result<PathBuf> {
-        let mut journal = self.read_validated_journal()?;
+    /// Nothing is ever written into a store folder after it is placed. The
+    /// caller checks the placed tree, then calls [`Self::mark_activated`] or
+    /// abandons.
+    pub fn place_staged(&self) -> Result<PathBuf> {
+        let journal = self.read_validated_journal()?;
         if journal.operation == BundleOperation::Remove {
             anyhow::bail!("remove transaction has no tree activation phase");
         }
@@ -307,9 +309,28 @@ impl BundleTransaction {
             .clone()
             .context("present transaction has no staging path")?;
         self.place(&staging, &journal.target_path, &expected)?;
-        journal.phase = BundlePhase::Activated;
-        self.write_journal(&journal)?;
         Ok(journal.target_path)
+    }
+
+    /// Record that the placed tree is accepted.
+    pub fn mark_activated(&self) -> Result<()> {
+        let mut journal = self.read_validated_journal()?;
+        if journal.operation == BundleOperation::Remove {
+            anyhow::bail!("remove transaction has no tree activation phase");
+        }
+        ryeos_node_runtime::bundle_store::verify_registered_path(
+            &self.app_root,
+            &journal.target_path,
+        )?;
+        journal.phase = BundlePhase::Activated;
+        self.write_journal(&journal)
+    }
+
+    /// Place the staged tree and record it as accepted in one step.
+    pub fn activate(&self) -> Result<PathBuf> {
+        let folder = self.place_staged()?;
+        self.mark_activated()?;
+        Ok(folder)
     }
 
     fn place(&self, staging: &Path, target: &Path, expected: &str) -> Result<()> {
@@ -406,8 +427,22 @@ impl BundleTransaction {
                     .as_deref()
                     .context("present transaction has no staging path")?;
                 let placed = journal.target_path.is_dir();
+                let placed_ok = placed
+                    && ryeos_node_runtime::bundle_store::verify_registered_path(
+                        &self.app_root,
+                        &journal.target_path,
+                    )
+                    .is_ok();
                 let staged = staging.is_dir() && tree_digest(staging)? == expected;
-                if placed || staged {
+                if placed && !placed_ok && journal.phase == BundlePhase::Prepared {
+                    // The folder does not hash to its name: it is not the
+                    // journal's tree and was never accepted. Nothing is
+                    // registered; the folder is left for the collector and
+                    // the staging tree is dropped.
+                    if staging.exists() {
+                        lillux::remove_dir_all_durable(staging)?;
+                    }
+                } else if placed_ok || staged {
                     self.place(staging, &journal.target_path, expected)?;
                     self.complete_present(&journal, signing_key)?;
                 } else if journal.phase == BundlePhase::Activated {

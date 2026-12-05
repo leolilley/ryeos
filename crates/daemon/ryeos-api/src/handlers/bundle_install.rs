@@ -1514,12 +1514,13 @@ where
             })(),
         )?;
         transaction.begin_present(operation, &staging, registration)?;
-        let installed = transaction.activate()?;
+        let installed = transaction.place_staged()?;
         // The tree is in its store folder but not registered: a refusal here
         // abandons the transaction and leaves the folder to the collector.
         if let Err(refusal) = verify_activated(&installed) {
             return Err(undo_activation(transaction, refusal));
         }
+        transaction.mark_activated()?;
         Ok(installed)
     })()
 }
@@ -1830,25 +1831,30 @@ mod tests {
         build_prospective_bundle_plan(root.path(), "extra", &native_candidate, false).unwrap();
     }
 
-    fn replace_for_test(src: &Path, target: &Path, preserve: bool) {
-        let app_root = target.ancestors().nth(3).unwrap();
+    /// Install `src` as `name` into the app root's store, carrying runtime
+    /// artifacts over from `previous`; the store folder it lands in.
+    fn install_for_test(
+        app_root: &Path,
+        name: &str,
+        src: &Path,
+        previous: Option<&Path>,
+    ) -> PathBuf {
         let registry_lock =
             ryeos_node_runtime::registry::BundleRegistryMutationLock::acquire(app_root).unwrap();
-        let transaction = ryeos_app::bundle_transaction::BundleMutationTransaction::acquire(
-            &registry_lock,
-            target.file_name().unwrap().to_str().unwrap(),
-        )
-        .unwrap();
-        replace_dir_atomic(
+        let transaction =
+            ryeos_app::bundle_transaction::BundleMutationTransaction::acquire(&registry_lock, name)
+                .unwrap();
+        install_into_store(
             src,
-            target,
-            preserve,
+            name,
+            ryeos_app::bundle_transaction::BundleOperation::Install,
+            previous,
             &transaction,
-            serde_json::json!({ "kind": "node", "path": target }),
+            serde_json::json!({ "kind": "node", "path": "" }),
             |_| Ok(()),
             |_| Ok(()),
         )
-        .unwrap();
+        .unwrap()
     }
 
     fn tar_gz(entries: &[(&str, Option<&[u8]>, tar::EntryType)]) -> Vec<u8> {
@@ -2031,43 +2037,48 @@ mod tests {
     }
 
     #[test]
-    fn replace_dir_replaces_existing_tree_and_cleans_staging() {
+    fn a_second_install_gets_its_own_folder_and_leaves_the_first() {
         let tmp = tempfile::tempdir().unwrap();
-        let src = tmp.path().join("src");
-        let bundles = tmp.path().join(".ryeos/bundles");
-        let target = bundles.join("ryeos-ui");
-        fs::create_dir_all(src.join("new")).unwrap();
-        fs::create_dir_all(target.join("old")).unwrap();
-        fs::write(src.join("new/file.txt"), b"new").unwrap();
-        fs::write(target.join("old/file.txt"), b"old").unwrap();
+        let src_one = tmp.path().join("src-one");
+        let src_two = tmp.path().join("src-two");
+        fs::create_dir_all(src_one.join("old")).unwrap();
+        fs::create_dir_all(src_two.join("new")).unwrap();
+        fs::write(src_one.join("old/file.txt"), b"old").unwrap();
+        fs::write(src_two.join("new/file.txt"), b"new").unwrap();
 
-        replace_for_test(&src, &target, false);
+        let first = install_for_test(tmp.path(), "ryeos-ui", &src_one, None);
+        let second = install_for_test(tmp.path(), "ryeos-ui", &src_two, None);
 
-        assert_eq!(fs::read(target.join("new/file.txt")).unwrap(), b"new");
-        assert!(!target.join("old/file.txt").exists());
-        assert!(!bundles.join(".ryeos-ui.staging").exists());
+        assert_ne!(first, second);
+        assert_eq!(fs::read(first.join("old/file.txt")).unwrap(), b"old");
+        assert_eq!(fs::read(second.join("new/file.txt")).unwrap(), b"new");
+        assert!(
+            !ryeos_node_runtime::bundle_store::store_root(tmp.path())
+                .join(".ryeos-ui.staging")
+                .exists()
+        );
     }
 
     #[test]
-    fn replace_dir_preserves_runtime_artifacts_when_source_is_sparse() {
+    fn a_second_install_preserves_runtime_artifacts_when_source_is_sparse() {
         let tmp = tempfile::tempdir().unwrap();
+        let first_src = tmp.path().join("first");
         let src = tmp.path().join("src");
-        let bundles = tmp.path().join(".ryeos/bundles");
-        let target = bundles.join("ryeos-ui");
+        fs::create_dir_all(first_src.join(".ryeos/bin/x86_64-unknown-linux-gnu")).unwrap();
+        fs::create_dir_all(first_src.join(".ryeos/objects/blobs")).unwrap();
+        fs::create_dir_all(first_src.join(".ryeos/refs/bundles")).unwrap();
         fs::create_dir_all(src.join(".ryeos/node/commands")).unwrap();
-        fs::create_dir_all(target.join(".ryeos/bin/x86_64-unknown-linux-gnu")).unwrap();
-        fs::create_dir_all(target.join(".ryeos/objects/blobs")).unwrap();
-        fs::create_dir_all(target.join(".ryeos/refs/bundles")).unwrap();
         fs::write(src.join(".ryeos/node/commands/web.yaml"), b"web").unwrap();
         fs::write(
-            target.join(".ryeos/bin/x86_64-unknown-linux-gnu/web"),
+            first_src.join(".ryeos/bin/x86_64-unknown-linux-gnu/web"),
             b"bin",
         )
         .unwrap();
-        fs::write(target.join(".ryeos/objects/blobs/blob"), b"blob").unwrap();
-        fs::write(target.join(".ryeos/refs/bundles/manifest"), b"ref").unwrap();
+        fs::write(first_src.join(".ryeos/objects/blobs/blob"), b"blob").unwrap();
+        fs::write(first_src.join(".ryeos/refs/bundles/manifest"), b"ref").unwrap();
+        let first = install_for_test(tmp.path(), "ryeos-ui", &first_src, None);
 
-        replace_for_test(&src, &target, true);
+        let target = install_for_test(tmp.path(), "ryeos-ui", &src, Some(&first));
 
         assert_eq!(
             fs::read(target.join(".ryeos/node/commands/web.yaml")).unwrap(),
@@ -2088,16 +2099,12 @@ mod tests {
     }
 
     #[test]
-    fn replacement_validates_completed_staging_before_activation() {
+    fn install_validates_completed_staging_before_activation() {
         let tmp = tempfile::tempdir().unwrap();
         let src = tmp.path().join("src");
-        let bundles = tmp.path().join(".ryeos/bundles");
-        let target = bundles.join("demo");
+        let store = ryeos_node_runtime::bundle_store::store_root(tmp.path());
         fs::create_dir_all(src.join(".ryeos/node/commands")).unwrap();
-        fs::create_dir_all(target.join(".ryeos/refs/bundles")).unwrap();
         fs::write(src.join(".ryeos/node/commands/new.yaml"), b"new").unwrap();
-        fs::write(target.join(".ryeos/refs/bundles/manifest"), b"preserved").unwrap();
-        fs::write(target.join("old.txt"), b"old").unwrap();
         let registry_lock =
             ryeos_node_runtime::registry::BundleRegistryMutationLock::acquire(tmp.path()).unwrap();
         let transaction = ryeos_app::bundle_transaction::BundleMutationTransaction::acquire(
@@ -2107,18 +2114,16 @@ mod tests {
         .unwrap();
         let validation_called = std::cell::Cell::new(false);
 
-        let error = replace_dir_atomic(
+        let error = install_into_store(
             &src,
-            &target,
-            true,
+            "demo",
+            ryeos_app::bundle_transaction::BundleOperation::Install,
+            None,
             &transaction,
-            serde_json::json!({ "kind": "node", "path": target }),
+            serde_json::json!({ "kind": "node", "path": "" }),
             |staging| {
                 validation_called.set(true);
-                assert_eq!(
-                    fs::read(staging.join(".ryeos/refs/bundles/manifest")).unwrap(),
-                    b"preserved"
-                );
+                assert!(staging.join(".ryeos/node/commands/new.yaml").is_file());
                 anyhow::bail!("completed staging rejected")
             },
             |_| Ok(()),
@@ -2127,19 +2132,23 @@ mod tests {
 
         assert!(validation_called.get());
         assert!(error.to_string().contains("completed staging rejected"));
-        assert_eq!(fs::read(target.join("old.txt")).unwrap(), b"old");
-        assert!(!target.join(".ryeos/node/commands/new.yaml").exists());
-        assert!(!bundles.join(".demo.staging").exists());
+        assert!(!store.join(".demo.staging").exists());
+        assert!(
+            fs::read_dir(&store).unwrap().all(|entry| entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with('.')),
+            "no tree reached a digest folder"
+        );
     }
 
     #[test]
     fn refused_install_leaves_no_staging_tree() {
         let tmp = tempfile::tempdir().unwrap();
         let src = tmp.path().join("src");
-        let bundles = tmp.path().join(".ryeos/bundles");
-        let target = bundles.join("demo");
+        let store = ryeos_node_runtime::bundle_store::store_root(tmp.path());
         fs::create_dir_all(src.join(".ryeos/config")).unwrap();
-        fs::create_dir_all(&bundles).unwrap();
         fs::write(src.join(".ryeos/config/policy.yaml"), b"policy").unwrap();
         let registry_lock =
             ryeos_node_runtime::registry::BundleRegistryMutationLock::acquire(tmp.path()).unwrap();
@@ -2149,11 +2158,13 @@ mod tests {
         )
         .unwrap();
 
-        let error = install_dir_atomic(
+        let error = install_into_store(
             &src,
-            &target,
+            "demo",
+            ryeos_app::bundle_transaction::BundleOperation::Install,
+            None,
             &transaction,
-            serde_json::json!({ "kind": "node", "path": target }),
+            serde_json::json!({ "kind": "node", "path": "" }),
             |staging| {
                 assert!(staging.join(".ryeos/config/policy.yaml").is_file());
                 anyhow::bail!("completed staging rejected")
@@ -2163,8 +2174,7 @@ mod tests {
         .expect_err("a refused staging tree must not activate");
 
         assert!(format!("{error:#}").contains("completed staging rejected"));
-        assert!(!target.exists());
-        assert!(!bundles.join(".demo.staging").exists());
+        assert!(!store.join(".demo.staging").exists());
     }
 
     // ── Staged install: verify closure, undo, and the recovered early return ──
@@ -2243,17 +2253,29 @@ mod tests {
         check(ApplyRefusalCode::TreeDigestMismatch).unwrap();
     }
 
-    fn atomic_fixture(tmp: &Path) -> (PathBuf, PathBuf, PathBuf, lillux::crypto::SigningKey) {
+    fn atomic_fixture(tmp: &Path) -> (PathBuf, PathBuf, lillux::crypto::SigningKey) {
         let src = tmp.join("src");
-        let bundles = tmp.join(".ryeos/bundles");
-        fs::create_dir_all(&bundles).unwrap();
+        let store = ryeos_node_runtime::bundle_store::store_root(tmp);
+        fs::create_dir_all(&store).unwrap();
         fs::create_dir_all(tmp.join(".ryeos/node/bundles")).unwrap();
-        (
-            src,
-            bundles.clone(),
-            bundles.join("demo"),
-            lillux::crypto::SigningKey::from_bytes(&[3; 32]),
-        )
+        (src, store, lillux::crypto::SigningKey::from_bytes(&[3; 32]))
+    }
+
+    /// Build a tree with `build`, then move it into the store folder its digest
+    /// names; the folder.
+    fn store_folder_from(tmp: &Path, name: &str, build: impl FnOnce(&Path)) -> PathBuf {
+        let scratch = tmp.join(format!("scratch-{name}"));
+        fs::create_dir_all(&scratch).unwrap();
+        build(&scratch);
+        let digest = ryeos_app::bundle_transaction::tree_digest(&scratch).unwrap();
+        let folder = ryeos_node_runtime::bundle_store::store_folder(tmp, &digest);
+        fs::create_dir_all(folder.parent().unwrap()).unwrap();
+        fs::rename(&scratch, &folder).unwrap();
+        folder
+    }
+
+    fn installed_demo(tmp: &Path) -> PathBuf {
+        ryeos_node_runtime::bundle_store::installed_bundle_root(tmp, "demo").unwrap()
     }
 
     fn acquire<'a>(
@@ -2264,54 +2286,58 @@ mod tests {
         ryeos_app::bundle_transaction::BundleMutationTransaction::acquire(lock, "demo").unwrap()
     }
 
+    /// Install `src` as `demo` with a verify step that passes and an
+    /// activation check that changes the placed tree, as a same-user writer
+    /// could, then refuses it.
+    fn install_refused_after_placement(
+        src: &Path,
+        transaction: &ryeos_app::bundle_transaction::BundleTransaction,
+        expected: &str,
+        seen_in_place: &std::cell::Cell<bool>,
+    ) -> anyhow::Error {
+        install_into_store(
+            src,
+            "demo",
+            ryeos_app::bundle_transaction::BundleOperation::Install,
+            None,
+            transaction,
+            serde_json::json!({ "kind": "node", "path": "" }),
+            |_| Ok(()),
+            |moved| {
+                seen_in_place.set(moved.join("a.txt").is_file());
+                // Changed after the placement: the folder no longer hashes to
+                // its name.
+                fs::write(moved.join("a.txt"), b"evil!")?;
+                verify_tree_digest(
+                    "demo",
+                    moved,
+                    expected,
+                    &test_limits(),
+                    ApplyRefusalCode::TreeChangedDuringInstall,
+                )
+            },
+        )
+        .expect_err("the placed tree is refused")
+    }
+
     #[test]
-    fn a_post_move_refusal_undoes_an_install_through_the_journal() {
+    fn a_post_placement_refusal_abandons_an_install_through_the_journal() {
         let tmp = tempfile::tempdir().unwrap();
-        let (src, bundles, target, key) = atomic_fixture(tmp.path());
+        let (src, store, key) = atomic_fixture(tmp.path());
         let expected = digest_tree(&src);
         let registry_lock =
             ryeos_node_runtime::registry::BundleRegistryMutationLock::acquire(tmp.path()).unwrap();
         let transaction = acquire(tmp.path(), &registry_lock);
         let seen_in_place = std::cell::Cell::new(false);
 
-        let error = install_dir_atomic(
-            &src,
-            &target,
-            &transaction,
-            serde_json::json!({ "kind": "node", "path": target }),
-            |staging| {
-                // The copy is audited and passes; a same-user writer then
-                // changes a byte before the install journals it.
-                verify_tree_digest(
-                    "demo",
-                    staging,
-                    &expected,
-                    &test_limits(),
-                    ApplyRefusalCode::TreeDigestMismatch,
-                )?;
-                fs::write(staging.join("a.txt"), b"evil!")?;
-                Ok(())
-            },
-            |moved| {
-                seen_in_place.set(moved.join("a.txt").is_file());
-                verify_tree_digest(
-                    "demo",
-                    moved,
-                    &expected,
-                    &test_limits(),
-                    ApplyRefusalCode::TreeChangedDuringInstall,
-                )
-            },
-        )
-        .expect_err("a tree that changed after the audit must not stay installed");
+        let error = install_refused_after_placement(&src, &transaction, &expected, &seen_in_place);
 
-        assert!(seen_in_place.get(), "the check ran on the moved tree");
+        assert!(seen_in_place.get(), "the check ran on the placed tree");
         assert_eq!(
             refusal_code(&error),
             Some(ApplyRefusalCode::TreeChangedDuringInstall)
         );
-        assert!(!target.exists());
-        assert!(!bundles.join(".demo.staging").exists());
+        assert!(!store.join(".demo.staging").exists());
         assert!(!tmp.path().join(".ryeos/node/bundles/demo.yaml").exists());
         // The journal is gone, so there is nothing for a restart to finish.
         assert_eq!(transaction.reconcile(&key).unwrap(), None);
@@ -2320,43 +2346,25 @@ mod tests {
     #[test]
     fn a_failed_undo_leaves_a_journal_that_reconciles_to_the_undo_not_the_install() {
         let tmp = tempfile::tempdir().unwrap();
-        let (src, bundles, target, key) = atomic_fixture(tmp.path());
+        let (src, store, key) = atomic_fixture(tmp.path());
         let expected = digest_tree(&src);
         let registry_lock =
             ryeos_node_runtime::registry::BundleRegistryMutationLock::acquire(tmp.path()).unwrap();
         let transaction = acquire(tmp.path(), &registry_lock);
 
         UNDO_FAULT.with(|fault| fault.set(true));
-        let error = install_dir_atomic(
+        let error = install_refused_after_placement(
             &src,
-            &target,
             &transaction,
-            serde_json::json!({ "kind": "node", "path": target }),
-            |staging| {
-                // Changed after the audit, before the journal digest is taken:
-                // the journal's digest is the changed tree's, so only the
-                // abandoning record stops reconciliation completing it.
-                fs::write(staging.join("a.txt"), b"evil!")?;
-                Ok(())
-            },
-            |moved| {
-                verify_tree_digest(
-                    "demo",
-                    moved,
-                    &expected,
-                    &test_limits(),
-                    ApplyRefusalCode::TreeChangedDuringInstall,
-                )
-            },
-        )
-        .expect_err("the moved tree is refused");
+            &expected,
+            &std::cell::Cell::new(false),
+        );
         UNDO_FAULT.with(|fault| fault.set(false));
         assert_eq!(
             refusal_code(&error),
             Some(ApplyRefusalCode::TreeChangedDuringInstall)
         );
-        // The undo failed: the unverified tree still stands in the target.
-        assert!(target.is_dir());
+        assert!(format!("{error:#}").contains("its journal records the undo"));
 
         // Reconciliation finishes the undo and never completes the install.
         let recovered = transaction.reconcile(&key).unwrap();
@@ -2364,47 +2372,31 @@ mod tests {
             recovered,
             Some(ryeos_app::bundle_transaction::BundleOperation::Install)
         );
-        assert!(!target.exists());
-        assert!(!bundles.join(".demo.staging").exists());
+        assert!(!store.join(".demo.staging").exists());
         assert!(!tmp.path().join(".ryeos/node/bundles/demo.yaml").exists());
         assert_eq!(transaction.reconcile(&key).unwrap(), None);
     }
 
     #[test]
-    fn an_unrecorded_undo_says_so_and_reconciles_from_the_tree_on_disk() {
+    fn an_unrecorded_undo_says_so_and_never_registers_a_tree_that_changed_after_placement() {
         // The record of the undo fails, so the journal stays prepared and the
         // refusal must not claim the journal records an undo. Reconciliation
-        // then decides from the tree on disk: the tree was changed after the
-        // journal took its digest, so the digest differs and the tree is removed
-        // with no registration. (A tree still equal to the journal's digest
-        // would be completed as the install it was prepared as.)
+        // then decides from the folder on disk: it no longer hashes to its
+        // name, so it is not the journal's tree and nothing is registered.
         let tmp = tempfile::tempdir().unwrap();
-        let (src, bundles, target, key) = atomic_fixture(tmp.path());
+        let (src, store, key) = atomic_fixture(tmp.path());
         let expected = digest_tree(&src);
         let registry_lock =
             ryeos_node_runtime::registry::BundleRegistryMutationLock::acquire(tmp.path()).unwrap();
         let transaction = acquire(tmp.path(), &registry_lock);
 
         MARK_FAULT.with(|fault| fault.set(true));
-        let error = install_dir_atomic(
+        let error = install_refused_after_placement(
             &src,
-            &target,
             &transaction,
-            serde_json::json!({ "kind": "node", "path": target }),
-            |_| Ok(()),
-            |moved| {
-                // Changed after the journal's digest was taken.
-                fs::write(moved.join("a.txt"), b"evil!")?;
-                verify_tree_digest(
-                    "demo",
-                    moved,
-                    &expected,
-                    &test_limits(),
-                    ApplyRefusalCode::TreeChangedDuringInstall,
-                )
-            },
-        )
-        .expect_err("the moved tree is refused");
+            &expected,
+            &std::cell::Cell::new(false),
+        );
         MARK_FAULT.with(|fault| fault.set(false));
         assert_eq!(
             refusal_code(&error),
@@ -2414,129 +2406,14 @@ mod tests {
         assert!(text.contains("the undo could not be recorded"), "{text}");
         assert!(text.contains("still prepared"), "{text}");
         assert!(!text.contains("its journal records the undo"), "{text}");
-        // Nothing undid the move: the changed tree stands in the target.
-        assert!(target.is_dir());
 
         let recovered = transaction.reconcile(&key).unwrap();
         assert_eq!(
             recovered,
             Some(ryeos_app::bundle_transaction::BundleOperation::Install)
         );
-        assert!(!target.exists());
-        assert!(!bundles.join(".demo.staging").exists());
+        assert!(!store.join(".demo.staging").exists());
         assert!(!tmp.path().join(".ryeos/node/bundles/demo.yaml").exists());
-        assert_eq!(transaction.reconcile(&key).unwrap(), None);
-    }
-
-    #[test]
-    fn an_unrecorded_undo_of_a_replacement_reconciles_back_to_the_previous_generation() {
-        // The exchange was made, the moved tree was then changed, and the undo
-        // could not even be recorded: the journal is still prepared, the target
-        // holds the changed tree and the staging path holds the previous
-        // generation. Reconciliation must put the previous generation back
-        // under its registration, not discard it.
-        let tmp = tempfile::tempdir().unwrap();
-        let (src, _bundles, target, key) = atomic_fixture(tmp.path());
-        fs::create_dir_all(&target).unwrap();
-        fs::write(target.join("old.txt"), b"old").unwrap();
-        fs::create_dir_all(&src).unwrap();
-        fs::write(src.join("new.txt"), b"new").unwrap();
-        let registration = tmp.path().join(".ryeos/node/bundles/demo.yaml");
-        fs::create_dir_all(registration.parent().unwrap()).unwrap();
-        fs::write(&registration, b"previous registration").unwrap();
-        let registry_lock =
-            ryeos_node_runtime::registry::BundleRegistryMutationLock::acquire(tmp.path()).unwrap();
-        let transaction = acquire(tmp.path(), &registry_lock);
-
-        MARK_FAULT.with(|fault| fault.set(true));
-        let _ = replace_dir_atomic(
-            &src,
-            &target,
-            false,
-            &transaction,
-            serde_json::json!({ "kind": "node", "path": target }),
-            |_| Ok(()),
-            |moved| {
-                fs::write(moved.join("new.txt"), b"changed")?;
-                anyhow::bail!("refused")
-            },
-        )
-        .expect_err("refused");
-        MARK_FAULT.with(|fault| fault.set(false));
-        // Nothing was undone: the changed tree is in the target.
-        assert_eq!(fs::read(target.join("new.txt")).unwrap(), b"changed");
-
-        transaction.reconcile(&key).unwrap();
-        assert_eq!(fs::read(target.join("old.txt")).unwrap(), b"old");
-        assert!(!target.join("new.txt").exists());
-        assert_eq!(fs::read(&registration).unwrap(), b"previous registration");
-        assert_eq!(transaction.reconcile(&key).unwrap(), None);
-    }
-
-    #[test]
-    fn a_failed_undo_of_a_replacement_reconciles_back_to_the_previous_generation() {
-        let tmp = tempfile::tempdir().unwrap();
-        let (src, _bundles, target, key) = atomic_fixture(tmp.path());
-        fs::create_dir_all(&target).unwrap();
-        fs::write(target.join("old.txt"), b"old").unwrap();
-        fs::create_dir_all(&src).unwrap();
-        fs::write(src.join("new.txt"), b"new").unwrap();
-        let registry_lock =
-            ryeos_node_runtime::registry::BundleRegistryMutationLock::acquire(tmp.path()).unwrap();
-        let transaction = acquire(tmp.path(), &registry_lock);
-
-        UNDO_FAULT.with(|fault| fault.set(true));
-        let _ = replace_dir_atomic(
-            &src,
-            &target,
-            false,
-            &transaction,
-            serde_json::json!({ "kind": "node", "path": target }),
-            |_| Ok(()),
-            |_| anyhow::bail!("refused"),
-        )
-        .expect_err("refused");
-        UNDO_FAULT.with(|fault| fault.set(false));
-        // Not swapped back yet: the refused generation is in the target.
-        assert!(target.join("new.txt").is_file());
-
-        transaction.reconcile(&key).unwrap();
-        assert_eq!(fs::read(target.join("old.txt")).unwrap(), b"old");
-        assert!(!target.join("new.txt").exists());
-        assert!(!tmp.path().join(".ryeos/node/bundles/demo.yaml").exists());
-        assert_eq!(transaction.reconcile(&key).unwrap(), None);
-    }
-
-    #[test]
-    fn a_post_move_refusal_puts_the_previous_generation_back_on_replace() {
-        let tmp = tempfile::tempdir().unwrap();
-        let (src, bundles, target, key) = atomic_fixture(tmp.path());
-        fs::create_dir_all(&target).unwrap();
-        fs::write(target.join("old.txt"), b"old").unwrap();
-        fs::create_dir_all(&src).unwrap();
-        fs::write(src.join("new.txt"), b"new").unwrap();
-        let registry_lock =
-            ryeos_node_runtime::registry::BundleRegistryMutationLock::acquire(tmp.path()).unwrap();
-        let transaction = acquire(tmp.path(), &registry_lock);
-
-        let error = replace_dir_atomic(
-            &src,
-            &target,
-            false,
-            &transaction,
-            serde_json::json!({ "kind": "node", "path": target }),
-            |_| Ok(()),
-            |moved| {
-                assert!(moved.join("new.txt").is_file());
-                anyhow::bail!("tree changed")
-            },
-        )
-        .expect_err("the refused replacement must not stay");
-
-        assert!(error.to_string().contains("tree changed"));
-        assert_eq!(fs::read(target.join("old.txt")).unwrap(), b"old");
-        assert!(!target.join("new.txt").exists());
-        assert!(!bundles.join(".demo.staging").exists());
         assert_eq!(transaction.reconcile(&key).unwrap(), None);
     }
 
@@ -2559,15 +2436,17 @@ mod tests {
 
     /// Leave an install that died after the tree was activated and before the
     /// registration was committed: the journal says `activated`.
-    fn crash_after_activation(tmp: &Path, src: &Path, target: &Path) {
+    fn crash_after_activation(tmp: &Path, src: &Path) {
         let registry_lock =
             ryeos_node_runtime::registry::BundleRegistryMutationLock::acquire(tmp).unwrap();
         let transaction = acquire(tmp, &registry_lock);
-        install_dir_atomic(
+        install_into_store(
             src,
-            target,
+            "demo",
+            ryeos_app::bundle_transaction::BundleOperation::Install,
+            None,
             &transaction,
-            serde_json::json!({ "kind": "node", "path": target }),
+            serde_json::json!({ "kind": "node", "path": "" }),
             |_| Ok(()),
             |_| Ok(()),
         )
@@ -2577,9 +2456,9 @@ mod tests {
     #[test]
     fn a_rerun_that_recovers_an_interrupted_install_reseals_the_registration_set() {
         let tmp = tempfile::tempdir().unwrap();
-        let (src, _bundles, target, key) = atomic_fixture(tmp.path());
+        let (src, _store, key) = atomic_fixture(tmp.path());
         digest_tree(&src);
-        crash_after_activation(tmp.path(), &src, &target);
+        crash_after_activation(tmp.path(), &src);
         assert!(!tmp.path().join(".ryeos/node/bundles/demo.yaml").exists());
 
         let seals = std::cell::Cell::new(0);
@@ -2657,7 +2536,6 @@ mod tests {
     /// registration of `demo` whose installed tree holds `old.txt`.
     fn node_with_a_native_demo(
         tmp: &Path,
-        target: &Path,
     ) -> (ryeos_node_runtime::identity::NodeIdentity, TrustStore) {
         fs::create_dir_all(tmp.join(".ryeos/node/identity")).unwrap();
         let identity = ryeos_node_runtime::identity::NodeIdentity::create(
@@ -2669,8 +2547,9 @@ mod tests {
             verifying_key: identity.signing_key().verifying_key(),
             label: None,
         }]);
-        fs::create_dir_all(target).unwrap();
-        fs::write(target.join("old.txt"), b"old").unwrap();
+        let target = store_folder_from(tmp, "demo", |tree| {
+            fs::write(tree.join("old.txt"), b"old").unwrap();
+        });
         let yaml =
             serde_yaml::to_string(&serde_json::json!({ "kind": "node", "path": target })).unwrap();
         fs::write(
@@ -2699,8 +2578,9 @@ mod tests {
         // took it before this install holds the registry lock. The guard under
         // the lock refuses, before any byte moves and before admission.
         let tmp = tempfile::tempdir().unwrap();
-        let (src, _bundles, target, _key) = atomic_fixture(tmp.path());
-        let (identity, trust) = node_with_a_native_demo(tmp.path(), &target);
+        let (src, _store, _key) = atomic_fixture(tmp.path());
+        let (identity, trust) = node_with_a_native_demo(tmp.path());
+        let target = installed_demo(tmp.path());
         fs::create_dir_all(&src).unwrap();
         fs::write(src.join("new.txt"), b"new").unwrap();
         let guard = |name: &str, laned: bool| replacement_guard(tmp.path(), &trust, name, laned);
@@ -2796,9 +2676,10 @@ mod tests {
             label: None,
         }]);
         for (name, laned, requires) in registered {
-            let target = tmp.join(".ryeos/bundles").join(name);
-            write_manifest(&target, name, requires, identity.signing_key());
-            fs::write(target.join("old.txt"), b"old").unwrap();
+            let target = store_folder_from(tmp, name, |tree| {
+                write_manifest(tree, name, requires, identity.signing_key());
+                fs::write(tree.join("old.txt"), b"old").unwrap();
+            });
             let mut registration = serde_json::json!({ "kind": "node", "path": target });
             if *laned {
                 registration["lane"] = serde_json::to_value(lane_install().marker).unwrap();
@@ -2861,7 +2742,7 @@ mod tests {
     #[test]
     fn a_native_install_requiring_a_laned_bundle_is_refused_and_installs_nothing() {
         let tmp = tempfile::tempdir().unwrap();
-        let (_src, _bundles, target, _key) = atomic_fixture(tmp.path());
+        let (_src, _store, _key) = atomic_fixture(tmp.path());
         let (identity, trust) = node_registering(tmp.path(), &[("notes", true, &[])]);
 
         let error =
@@ -2873,16 +2754,20 @@ mod tests {
         );
         let message = format!("{error:#}");
         assert!(message.contains("`demo` requires `notes`"), "{message}");
-        assert!(!target.exists());
+        assert!(!ryeos_node_runtime::bundle_store::is_registered(
+            tmp.path(),
+            "demo"
+        ));
         assert!(!tmp.path().join(".ryeos/node/bundles/demo.yaml").exists());
     }
 
     #[test]
     fn a_native_upgrade_that_newly_requires_a_laned_bundle_is_refused() {
         let tmp = tempfile::tempdir().unwrap();
-        let (_src, _bundles, target, _key) = atomic_fixture(tmp.path());
+        let (_src, _store, _key) = atomic_fixture(tmp.path());
         let (identity, trust) =
             node_registering(tmp.path(), &[("demo", false, &[]), ("notes", true, &[])]);
+        let target = installed_demo(tmp.path());
         let registration_before =
             fs::read(tmp.path().join(".ryeos/node/bundles/demo.yaml")).unwrap();
 
@@ -2904,7 +2789,7 @@ mod tests {
     #[test]
     fn a_laned_install_of_a_name_a_native_bundle_requires_is_refused() {
         let tmp = tempfile::tempdir().unwrap();
-        let (_src, _bundles, target, _key) = atomic_fixture(tmp.path());
+        let (_src, _store, _key) = atomic_fixture(tmp.path());
         let (identity, trust) = node_registering(tmp.path(), &[("site", false, &["demo"])]);
 
         let error = install_requiring(tmp.path(), &identity, &trust, &[], false, true).unwrap_err();
@@ -2915,7 +2800,10 @@ mod tests {
         );
         let message = format!("{error:#}");
         assert!(message.contains("`site` requires `demo`"), "{message}");
-        assert!(!target.exists());
+        assert!(!ryeos_node_runtime::bundle_store::is_registered(
+            tmp.path(),
+            "demo"
+        ));
         assert!(!tmp.path().join(".ryeos/node/bundles/demo.yaml").exists());
     }
 
@@ -2923,7 +2811,7 @@ mod tests {
     fn a_laned_install_whose_required_bundle_is_not_installed_is_refused_and_installs_nothing() {
         // A stage applied alone, without the stages its plan put before it.
         let tmp = tempfile::tempdir().unwrap();
-        let (_src, _bundles, target, _key) = atomic_fixture(tmp.path());
+        let (_src, _store, _key) = atomic_fixture(tmp.path());
         let (identity, trust) = node_registering(tmp.path(), &[("site", false, &[])]);
 
         let error =
@@ -2935,26 +2823,32 @@ mod tests {
         );
         assert!(is_lane_requirement_refusal(&error), "{error:#}");
         assert!(format!("{error:#}").contains("`base`"), "{error:#}");
-        assert!(!target.exists());
+        assert!(!ryeos_node_runtime::bundle_store::is_registered(
+            tmp.path(),
+            "demo"
+        ));
         assert!(!tmp.path().join(".ryeos/node/bundles/demo.yaml").exists());
     }
 
     #[test]
     fn a_laned_install_may_require_a_native_bundle() {
         let tmp = tempfile::tempdir().unwrap();
-        let (_src, _bundles, target, _key) = atomic_fixture(tmp.path());
+        let (_src, _store, _key) = atomic_fixture(tmp.path());
         let (identity, trust) = node_registering(tmp.path(), &[("site", false, &[])]);
 
         install_requiring(tmp.path(), &identity, &trust, &["site"], false, true).unwrap();
-        assert_eq!(fs::read(target.join("new.txt")).unwrap(), b"new");
+        assert_eq!(
+            fs::read(installed_demo(tmp.path()).join("new.txt")).unwrap(),
+            b"new"
+        );
     }
 
     #[test]
     fn a_staged_rerun_seals_a_tree_equal_to_the_stage() {
         let tmp = tempfile::tempdir().unwrap();
-        let (src, _bundles, target, key) = atomic_fixture(tmp.path());
+        let (src, _store, key) = atomic_fixture(tmp.path());
         let expected = digest_tree(&src);
-        crash_after_activation(tmp.path(), &src, &target);
+        crash_after_activation(tmp.path(), &src);
 
         let (outcome, seals) = staged_rerun(tmp.path(), &src, &key, &expected);
         outcome.unwrap();
@@ -2964,9 +2858,9 @@ mod tests {
     #[test]
     fn a_staged_rerun_seals_then_refuses_when_the_installed_tree_is_not_the_stage() {
         let tmp = tempfile::tempdir().unwrap();
-        let (src, _bundles, target, key) = atomic_fixture(tmp.path());
+        let (src, _store, key) = atomic_fixture(tmp.path());
         digest_tree(&src);
-        crash_after_activation(tmp.path(), &src, &target);
+        crash_after_activation(tmp.path(), &src);
         // The stage names other bytes than the interrupted install holds.
         let other = tmp.path().join("other");
         digest_tree(&other);
@@ -2986,25 +2880,25 @@ mod tests {
         // it is sealed first, so the node boots, and the refusal comes after.
         assert_eq!(seals, 1);
         assert!(tmp.path().join(".ryeos/node/bundles/demo.yaml").is_file());
-        assert!(target.is_dir());
+        assert!(installed_demo(tmp.path()).is_dir());
     }
 
     #[test]
-    fn replace_dir_does_not_overwrite_source_runtime_artifacts() {
+    fn a_second_install_does_not_overwrite_source_runtime_artifacts() {
         let tmp = tempfile::tempdir().unwrap();
         let src = tmp.path().join("src");
-        let bundles = tmp.path().join(".ryeos/bundles");
-        let target = bundles.join("ryeos-ui");
+        let first_src = tmp.path().join("first");
         fs::create_dir_all(src.join(".ryeos/bin/x86_64-unknown-linux-gnu")).unwrap();
-        fs::create_dir_all(target.join(".ryeos/bin/x86_64-unknown-linux-gnu")).unwrap();
+        fs::create_dir_all(first_src.join(".ryeos/bin/x86_64-unknown-linux-gnu")).unwrap();
         fs::write(src.join(".ryeos/bin/x86_64-unknown-linux-gnu/web"), b"new").unwrap();
         fs::write(
-            target.join(".ryeos/bin/x86_64-unknown-linux-gnu/web"),
+            first_src.join(".ryeos/bin/x86_64-unknown-linux-gnu/web"),
             b"old",
         )
         .unwrap();
+        let first = install_for_test(tmp.path(), "ryeos-ui", &first_src, None);
 
-        replace_for_test(&src, &target, true);
+        let target = install_for_test(tmp.path(), "ryeos-ui", &src, Some(&first));
 
         assert_eq!(
             fs::read(target.join(".ryeos/bin/x86_64-unknown-linux-gnu/web")).unwrap(),
@@ -3129,15 +3023,16 @@ mod tests {
         identity: &ryeos_node_runtime::identity::NodeIdentity,
         marker: &BundleLane,
     ) {
-        let target = tmp.join(".ryeos/bundles/demo");
-        write_manifest_version(
-            &target,
-            "demo",
-            &marker.bundle_version,
-            &[],
-            identity.signing_key(),
-        );
-        fs::write(target.join("old.txt"), b"old").unwrap();
+        let target = store_folder_from(tmp, "demo", |tree| {
+            write_manifest_version(
+                tree,
+                "demo",
+                &marker.bundle_version,
+                &[],
+                identity.signing_key(),
+            );
+            fs::write(tree.join("old.txt"), b"old").unwrap();
+        });
         let mut registration = serde_json::json!({ "kind": "node", "path": target });
         registration["lane"] = serde_json::to_value(marker).unwrap();
         let yaml = serde_yaml::to_string(&registration).unwrap();
@@ -3176,18 +3071,22 @@ mod tests {
     impl Before {
         fn of(tmp: &Path) -> Self {
             Self {
-                tree: tree_bytes(&tmp.join(".ryeos/bundles/demo")),
+                tree: tree_bytes(&installed_demo(tmp)),
                 registration: fs::read(tmp.join(".ryeos/node/bundles/demo.yaml")).unwrap(),
             }
         }
 
         fn assert_unchanged(&self, tmp: &Path) {
-            assert_eq!(tree_bytes(&tmp.join(".ryeos/bundles/demo")), self.tree);
+            assert_eq!(tree_bytes(&installed_demo(tmp)), self.tree);
             assert_eq!(
                 fs::read(tmp.join(".ryeos/node/bundles/demo.yaml")).unwrap(),
                 self.registration
             );
-            assert!(!tmp.join(".ryeos/bundles/.demo.staging").exists());
+            assert!(
+                !ryeos_node_runtime::bundle_store::store_root(tmp)
+                    .join(".demo.staging")
+                    .exists()
+            );
         }
     }
 
@@ -3292,7 +3191,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(report["replaced"], true);
-        let installed = tmp.path().join(".ryeos/bundles/demo");
+        let installed = installed_demo(tmp.path());
         assert!(!installed.join("old.txt").exists());
         assert_eq!(fs::read(installed.join("new.txt")).unwrap(), b"new");
         // The lane stays and its marker is the target's, never dropped.
@@ -3304,7 +3203,11 @@ mod tests {
             fs::read_to_string(tmp.path().join(".ryeos/node/bundles/demo.yaml")).unwrap();
         assert!(registration.contains("lane:"), "{registration}");
         assert!(registration.contains(&target.record_hash), "{registration}");
-        assert!(!tmp.path().join(".ryeos/bundles/.demo.staging").exists());
+        assert!(
+            !ryeos_node_runtime::bundle_store::store_root(tmp.path())
+                .join(".demo.staging")
+                .exists()
+        );
     }
 
     #[test]
@@ -3476,7 +3379,10 @@ mod tests {
             update_refusal(&error).0,
             ApplyRefusalCode::BundleNotInstalled
         );
-        assert!(!tmp.path().join(".ryeos/bundles/demo").exists());
+        assert!(!ryeos_node_runtime::bundle_store::is_registered(
+            tmp.path(),
+            "demo"
+        ));
         assert!(!tmp.path().join(".ryeos/node/bundles/demo.yaml").exists());
     }
 
