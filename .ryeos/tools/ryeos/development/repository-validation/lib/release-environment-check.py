@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-05T02:28:57Z:b7a4614045fd849aeb2a4d119a996c995c046cf57d287924e48576c4fddc22cc:RzVLPSB/nx4MZOIMaHTW0Sog/AhXoEvGczjKfn2FFyhUgV6cmkECtF9oNfKYYzs9HKB+fljqQgHkHF78FCmBDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T02:40:56Z:60f6788277d9b71e8d736f6f27bdebe14a17b2470eda63aeb76b8a7855a103a3:fmqrKXkdjLltBL87G7i9am78g5SV5UW9/YlofeqMkaQx/UsbLZpJA6IM3WwDs8PZJYt1aF8/Q8OS285dsXpIDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -57,11 +57,35 @@ NON_PUBLISHING_SECRETS = {
 }
 # GitHub reads context and secret names case-insensitively, so names are
 # matched without case and compared upper-cased.
-SECRET = re.compile(r"\bsecrets\.([A-Za-z0-9_]+)|\bsecrets\[\s*['\"]([A-Za-z0-9_]+)['\"]\s*\]", re.IGNORECASE)
+# Whitespace may sit between `secrets` and the `.` or `[` that names one.
+SECRET = re.compile(r"\bsecrets\s*\.\s*([A-Za-z0-9_]+)|\bsecrets\s*\[\s*['\"]([A-Za-z0-9_]+)['\"]\s*\]", re.IGNORECASE)
 # The secrets context read whole (toJSON(secrets)) or by a computed name
 # (secrets[format(...)]): every secret the job can see, none of them named.
-WHOLE_SECRETS = re.compile(r"\bsecrets\b(?!\s*\.[A-Za-z0-9_]|\s*\[\s*['\"][A-Za-z0-9_]+['\"]\s*\])", re.IGNORECASE)
-EXPRESSION = re.compile(r"\$\{\{(.*?)\}\}", re.DOTALL)
+WHOLE_SECRETS = re.compile(r"\bsecrets\b(?!\s*\.\s*[A-Za-z0-9_]|\s*\[\s*['\"][A-Za-z0-9_]+['\"]\s*\])", re.IGNORECASE)
+
+
+def expressions(text: str) -> list[str]:
+    """The bodies of `${{ ... }}` in text. A `}}` inside a single-quoted literal
+    (quotes doubled to escape) does not end the expression; an unclosed one runs
+    to the end of the text."""
+    found, i = [], 0
+    while (start := text.find("${{", i)) != -1:
+        j, quoted = start + 3, False
+        while j < len(text):
+            if quoted:
+                if text[j] == "'":
+                    if text[j + 1 : j + 2] == "'":
+                        j += 1
+                    else:
+                        quoted = False
+            elif text[j] == "'":
+                quoted = True
+            elif text.startswith("}}", j):
+                break
+            j += 1
+        found.append(text[start + 3 : j])
+        i = j + 2
+    return found
 
 
 def strings(node) -> list[str]:
@@ -85,7 +109,7 @@ def secret_names(node) -> set[str]:
 
 def whole_secrets(node) -> bool:
     """True when an expression (`${{ }}` or an `if:` value) reads the secrets context whole or by a computed name."""
-    exprs = [m for s in strings(node) for m in EXPRESSION.findall(s)]
+    exprs = [e for s in strings(node) for e in expressions(s)]
     if isinstance(node, dict) and isinstance(node.get("if"), str):
         exprs.append(node["if"])
     return any(WHOLE_SECRETS.search(e) for e in exprs)
@@ -93,7 +117,27 @@ def whole_secrets(node) -> bool:
 # A compile cache can be poisoned by any of its writers, so nothing released is
 # built through it: a gated or exempt job must not read its credentials, use its
 # action or set its wrapper.
-COMPILE_CACHE = re.compile(r"secrets\.SCCACHE_|sccache-or-plain|RUSTC_WRAPPER:\s*[\"']?sccache", re.IGNORECASE)
+COMPILE_CACHE_TEXT = re.compile(r"sccache-or-plain|RUSTC_WRAPPER\s*[:=]\s*[\"']?sccache", re.IGNORECASE)
+
+
+def env_sets_sccache(node) -> bool:
+    """True when any mapping under node sets RUSTC_WRAPPER to sccache."""
+    if isinstance(node, dict):
+        for k, v in node.items():
+            if isinstance(k, str) and k.upper() == "RUSTC_WRAPPER" and "sccache" in str(v).lower():
+                return True
+            if env_sets_sccache(v):
+                return True
+    if isinstance(node, list):
+        return any(env_sets_sccache(item) for item in node)
+    return False
+
+
+def uses_compile_cache(job) -> bool:
+    """The job reads the cache's credentials, uses its action or sets its wrapper."""
+    if any(n.startswith("SCCACHE_") for n in secret_names(job)):
+        return True
+    return bool(COMPILE_CACHE_TEXT.search(text_of(job))) or env_sets_sccache(job)
 
 
 def guarded(condition) -> bool:
@@ -166,7 +210,7 @@ def faults(workflows: Path) -> tuple[list[str], list[str]]:
                     found.append(f"{where} calls a reusable workflow with secrets: inherit (a called workflow cannot be put behind environment: {ENVIRONMENT})")
                 elif isinstance(passed, dict) and secret_names(passed) & RELEASE_SECRETS:
                     found.append(f"{where} maps a release secret in secrets: to a reusable workflow (a called workflow cannot be put behind environment: {ENVIRONMENT})")
-            uses_cache = bool(COMPILE_CACHE.search(yaml.safe_dump(job, sort_keys=False)))
+            uses_cache = uses_compile_cache(job) or env_sets_sccache(doc.get("env") or {})
             if uses_cache and (env_name == ENVIRONMENT or key in EXEMPT):
                 found.append(f"{where} is a release job (gated or exempt) but uses the compile cache")
             if why and key in EXEMPT:
@@ -254,6 +298,20 @@ def self_test(root: Path) -> int:
         "the secrets context whole in a step env": (leak.format(top="", job=steps.format(step="env:\n          ALL: ${{ toJSON(secrets) }}\n        run: echo")), "whole or by a computed name"),
         "a secret by a computed name": (leak.format(top="", job=steps.format(step="run: echo ${{ secrets[format('{0}_KEY', 'RYEOS_PUBLISHER')] }}")), "whole or by a computed name"),
         "the secrets context whole in a step if:": (leak.format(top="", job=steps.format(step="if: contains(toJSON(secrets), 'x')\n        run: echo")), "whole or by a computed name"),
+        "a release secret with whitespace before the dot": (leak.format(top="", job=steps.format(step="run: echo ${{ secrets .RYEOS_PUBLISHER_KEY }}")), reads),
+        "a release secret with whitespace before the index, in an exempt-listed job": (leak.replace("  sign:", "  build:").format(top="", job=steps.format(
+            step="run: echo ${{ secrets  [ 'RYEOS_PUBLISHER_KEY' ] }}")), reads),
+        "the secrets context whole after a quoted }} in the same expression": (leak.format(top="", job=steps.format(
+            step="run: echo ${{ format('{0}}}', 'x') && toJSON(secrets) }}")), "whole or by a computed name"),
+        "a release job reading a compile-cache secret by index in a multiline run:": (
+            job.format(env="    environment: release\n").replace(
+                "      - run: echo\n",
+                "      - run: |\n          echo \"${{ secrets['SCCACHE_R2_KEY'] }}\"\n          echo done\n"),
+            "uses the compile cache"),
+        "a release job with RUSTC_WRAPPER=sccache in its env": (
+            job.format(env="    environment: release\n    env:\n      rustc_wrapper: sccache\n"), "uses the compile cache"),
+        "a release job under a workflow-level RUSTC_WRAPPER=sccache": (
+            job.format(env="    environment: release\n").replace("jobs:\n", "env:\n  RUSTC_WRAPPER: sccache\njobs:\n", 1), "uses the compile cache"),
         "the secrets context whole in a workflow-level env": (leak.format(top="env:\n  ALL: ${{ toJSON(secrets) }}\n", job=steps.format(step="run: echo")), "whole or by a computed name in a workflow-level env"),
     })
     for label, (text, expect) in plants.items():
