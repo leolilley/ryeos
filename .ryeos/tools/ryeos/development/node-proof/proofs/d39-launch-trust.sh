@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-05T05:29:44Z:dba306f329522b63e26ed1e9e91cc461b4422200e5eeffbaa8ca727393a770d6:V4zf+Jzm2bVDrIRYEvSJGc6fgrUYpfl657iaY8D2NHtNpomQTFDNuth7ES3oDnk+e/1SfqJ5o0eXO6/jyK7MAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T16:56:34Z:ce3d820f871eea2008e64fecfbcdc96cc1ce9cdbc19ce1522a4efe5221c17942:ID+R55XhhdjJRvFku0nrrH2QtwGsA3BbgQl4tkEhpyVr5aeN5vsD264M7MX9xZPVEPIOGz60pdE4Ic/lAYm+BA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no ryeos authority.
@@ -10,8 +10,9 @@
 # proof launches it five times and quotes each answer:
 #   1. under the shipped policy (admits nothing): refused effective_trust_refused;
 #   2. after `ryeos node policy-apply launch_trust` admits directives: the
-#      trust gate lets it through (any later refusal is not a trust refusal),
-#      and the doctor row launch_trust_admit is OK and says a second writer of
+#      launch passes the trust gate and reaches the later refusal
+#      required_secret_missing (the node holds no model key, so nothing is
+#      spent), and the doctor row launch_trust_admit is OK and says a second writer of
 #      the project tree is not checked;
 #   3. after another key is authorized: refused with
 #      launch_trust_admit_ended_foreign_grant, and the doctor row FAILS naming
@@ -148,8 +149,10 @@ fi
 out="$(launch admitted)"
 if grep -q 'effective_trust' "$out"; then
     fail_check "2. the admitted forged-header directive was still refused by the trust gate"
+elif grep -q '"code":"required_secret_missing"' "$out" && grep -q "required secret missing for 'directive:proof/draft'" "$out"; then
+    pass "2. the trust gate lets the forged-header directive through: the launch reaches required_secret_missing for it"
 else
-    pass "2. the trust gate lets the forged-header directive through (any later refusal is not a trust refusal)"
+    fail_check "2. the admitted launch did not reach required_secret_missing, so passing the trust gate is not shown"
 fi
 
 # 3. A grant for another key exists: the admission ends.
