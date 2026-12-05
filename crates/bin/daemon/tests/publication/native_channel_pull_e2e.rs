@@ -22,7 +22,7 @@ use common::catalog_fixture::{
     CatalogAuthority, PublishedTestCatalog, TestCatalogSpec, plant_catalog_authority,
     publish_test_catalog,
 };
-use common::fast_fixture::FastFixture;
+use common::fast_fixture::{FastFixture, register_bundle_source_composition};
 use lillux::crypto::{SigningKey, VerifyingKey};
 use ryeos_engine::trust::{PublicationRecord, SignedCatalogChannelPointer};
 use serde_json::{Value, json};
@@ -53,12 +53,16 @@ fn node_fingerprint(fixture: &FastFixture) -> String {
     lillux::signature::compute_fingerprint(&fixture.node.verifying_key())
 }
 
-/// A registry node whose policy authorizes the `official` catalog under the
-/// node's own key (the key a publishing node verifies catalogs against), with
-/// the operator as the authorized uploader.
+/// A registry node with the bundle-source composition, whose policy
+/// authorizes the `official` catalog under the node's own key (the key a
+/// publishing node verifies catalogs against), with the operator as the
+/// authorized uploader.
 async fn start_registry() -> (DaemonHarness, FastFixture) {
     DaemonHarness::start_fast_with(
         |state_path, _, fixture| {
+            // The catalog services (`bundle-catalog/upload` and `publish`)
+            // ship in the bundle-source composition.
+            register_bundle_source_composition(state_path, fixture)?;
             let operator = lillux::signature::compute_fingerprint(&fixture.user.verifying_key());
             let publisher = fixture.node.verifying_key();
             plant_catalog_authority(
