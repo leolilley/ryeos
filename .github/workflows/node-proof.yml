@@ -238,8 +238,10 @@ jobs:
   # or environment is named. Each page command is its own step, run exactly as
   # the page prints it, and its exit code and first lines are recorded in the
   # job summary; a refusal is recorded, not hidden. Changes the page does not
-  # ask for are separate steps whose names start with DEVIATION, each run only
-  # after the page's own command was seen to need it.
+  # ask for are separate steps whose names start with DEVIATION: runit is
+  # always installed (the page states runit only, and a hosted runner has
+  # none); every other deviation runs only after the page's own command was
+  # seen to need it.
   release-page-proof:
     name: Release page install, as written
     if: ${{ inputs.release_page_version != '' }}
