@@ -4392,7 +4392,7 @@ mod tests {
         ryeos_node_runtime::identity::write_authorized_key_toml(
             &grants,
             &old_fp,
-            &base64::engine::general_purpose::STANDARD.encode(old_key.public_key().as_bytes()),
+            &base64::engine::general_purpose::STANDARD.encode(old_key.public_key().raw_bytes()),
             &["*".to_string()],
             "operator",
             &old_fp,

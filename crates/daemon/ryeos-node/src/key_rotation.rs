@@ -578,7 +578,7 @@ fn reissue_operator_grant(
     let issued =
         lillux::read_optional_regular_file_bounded_no_follow(&grant_path, 1024 * 1024)?.is_none();
     if issued {
-        let public_key = base64::engine::general_purpose::STANDARD.encode(new_operator.as_bytes());
+        let public_key = base64::engine::general_purpose::STANDARD.encode(new_operator.raw_bytes());
         ryeos_node_runtime::identity::write_authorized_key_toml(
             &directory,
             &new_fingerprint,

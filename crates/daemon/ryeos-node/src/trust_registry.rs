@@ -655,7 +655,7 @@ pub fn record_init_signers(
         let node_fingerprint = ryeos_engine::trust::compute_fingerprint(&node_key);
         let steps = plan(
             &Change::Pin {
-                key: *key,
+                key: key.clone(),
                 label: label.clone(),
                 role: *role,
                 scope: scope.clone(),
@@ -901,7 +901,7 @@ mod tests {
             "principal_id": format!("fp:{}", ryeos_engine::trust::compute_fingerprint(&node_vk)),
             "signing_key": format!(
                 "ed25519:{}",
-                base64::engine::general_purpose::STANDARD.encode(node_vk.as_bytes())
+                base64::engine::general_purpose::STANDARD.encode(node_vk.raw_bytes())
             ),
         });
         std::fs::write(dir.join("public-identity.json"), doc.to_string()).unwrap();
@@ -1130,7 +1130,7 @@ mod tests {
             root.path(),
             &l,
             &actor(&node, "r1"),
-            &pin(vk, project_scope("own:p")),
+            &pin(vk.clone(), project_scope("own:p")),
         )
         .unwrap();
         assert_eq!(out.events_written, 1);
@@ -1145,7 +1145,7 @@ mod tests {
         let vk = Ed25519SigningKey::from_seed(&[9u8; 32]).public_key();
         let fp = ryeos_engine::trust::compute_fingerprint(&vk);
         let pin_authoring = |scope: SignerScope| Change::Pin {
-            key: vk,
+            key: vk.clone(),
             label: "authoring".into(),
             role: SignerRole::Authoring,
             scope,
@@ -1212,14 +1212,14 @@ mod tests {
             root.path(),
             &l,
             &actor(&node, "r1"),
-            &pin(vk, project_scope("own:p")),
+            &pin(vk.clone(), project_scope("own:p")),
         )
         .unwrap();
         let again = apply_change(
             root.path(),
             &l,
             &actor(&node, "r2"),
-            &pin(vk, project_scope("own:p")),
+            &pin(vk.clone(), project_scope("own:p")),
         )
         .unwrap();
         assert_eq!(again.events_written, 0);
@@ -1234,14 +1234,14 @@ mod tests {
             root.path(),
             &l,
             &actor(&node, "r1"),
-            &pin(vk, project_scope("own:p")),
+            &pin(vk.clone(), project_scope("own:p")),
         )
         .unwrap();
         let err = apply_change(
             root.path(),
             &l,
             &actor(&node, "r2"),
-            &pin(vk, project_scope("own:q")),
+            &pin(vk.clone(), project_scope("own:q")),
         )
         .unwrap_err();
         assert!(
@@ -1261,7 +1261,7 @@ mod tests {
             root.path(),
             &l,
             &actor(&node, "r1"),
-            &pin(vk, project_scope("own:p")),
+            &pin(vk.clone(), project_scope("own:p")),
         )
         .unwrap();
         apply_change(
@@ -1277,7 +1277,7 @@ mod tests {
             root.path(),
             &l,
             &actor(&node, "r3"),
-            &pin(vk, project_scope("own:p")),
+            &pin(vk.clone(), project_scope("own:p")),
         )
         .unwrap_err();
         assert!(err.to_string().contains("ryeos trust show"));
@@ -1310,7 +1310,7 @@ mod tests {
             root.path(),
             &l,
             &actor(&node, "r1"),
-            &pin(vk, project_scope("own:p")),
+            &pin(vk.clone(), project_scope("own:p")),
         )
         .unwrap();
         // Simulate a crash after the retire event but before its record.
@@ -2043,7 +2043,7 @@ composed_value_contract:
                 root.path(),
                 &l,
                 &actor(&node, &format!("r{i}")),
-                &pin(vk, project_scope("own:p")),
+                &pin(vk.clone(), project_scope("own:p")),
             )
             .unwrap();
         }
