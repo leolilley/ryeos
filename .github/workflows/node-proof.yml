@@ -378,8 +378,16 @@ jobs:
           for label in fetch install host-setup start status; do
             [[ "$(cat "$PAGE_LOG/$label.rc" 2>/dev/null || echo missing)" == 0 ]] || { echo "::error::page step $label did not succeed"; failed=1; }
           done
-          init_rc="$(cat "$PAGE_LOG/init-again.rc" 2>/dev/null || cat "$PAGE_LOG/init.rc")"
-          [[ "$init_rc" == 0 ]] || { echo "::error::page step init did not succeed"; failed=1; }
+          # The page passes only as written: a page step that needed a
+          # deviation fails the verdict even if it succeeded afterwards.
+          [[ "$(cat "$PAGE_LOG/init.rc" 2>/dev/null || echo missing)" == 0 ]] || {
+            echo "::error::page step init did not succeed as written"
+            echo "- VERDICT: the page as written fails at init" >> "$GITHUB_STEP_SUMMARY"
+            failed=1
+          }
+          if [[ -f "$PAGE_LOG/init-again.rc" ]]; then
+            echo "- after the recorded deviations, init exited $(cat "$PAGE_LOG/init-again.rc")" >> "$GITHUB_STEP_SUMMARY"
+          fi
           exit "${failed:-0}"
 
       - name: Upload the page logs
