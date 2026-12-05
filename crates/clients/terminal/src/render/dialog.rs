@@ -4,13 +4,13 @@
 use ryeos_client_base::layout::Rect;
 use ryeos_client_base::layout_table::LAYOUT;
 use ryeos_client_base::text_surface::{Border, Style, TextSurface};
-use ryeos_client_base::ui::view_model::{RyeOsDialogVm, RyeOsRowVm, RyeOsViewVm};
+use ryeos_client_base::ui::view_model::{RyeosDialogVm, RyeosRowVm, RyeosViewVm};
 
 use super::primitives::fill_rect;
 use super::text::truncate;
 use super::theme::{ACCENT, FG, PANEL};
 
-pub fn draw_dialog(surface: &mut TextSurface, dialog: &RyeOsDialogVm, now_ms: u64) {
+pub fn draw_dialog(surface: &mut TextSurface, dialog: &RyeosDialogVm, now_ms: u64) {
     let w = surface.width.min(LAYOUT.cells.dialog_max_width);
     let h = surface
         .height
@@ -111,17 +111,17 @@ pub fn draw_dialog(surface: &mut TextSurface, dialog: &RyeOsDialogVm, now_ms: u6
 }
 
 /// A launcher's list without its places, and the places apart.
-fn split_places(view: &RyeOsViewVm) -> (RyeOsViewVm, Vec<RyeOsRowVm>) {
-    let RyeOsViewVm::Rows { rows, .. } = view else {
+fn split_places(view: &RyeosViewVm) -> (RyeosViewVm, Vec<RyeosRowVm>) {
+    let RyeosViewVm::Rows { rows, .. } = view else {
         return (view.clone(), Vec::new());
     };
-    let is_place = |row: &RyeOsRowVm| row.launch.as_ref().is_some_and(|launch| launch.place);
+    let is_place = |row: &RyeosRowVm| row.launch.as_ref().is_some_and(|launch| launch.place);
     if !rows.iter().any(is_place) {
         return (view.clone(), Vec::new());
     }
     let places = rows.iter().filter(|row| is_place(row)).cloned().collect();
     let mut list = view.clone();
-    if let RyeOsViewVm::Rows { rows, .. } = &mut list {
+    if let RyeosViewVm::Rows { rows, .. } = &mut list {
         rows.retain(|row| !is_place(row));
     }
     (list, places)

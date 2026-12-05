@@ -1,13 +1,13 @@
 use serde::{Deserialize, Serialize};
 
-use super::effect::{RyeOsEffectResult, RyeOsUiError};
+use super::effect::{RyeosEffectResult, RyeosUiError};
 use super::model::{BrowserSession, BrowserViewport};
-use crate::ids::RyeOsViewInstanceKey;
+use crate::ids::RyeosViewInstanceKey;
 use crate::view_set::{FieldCursorState, FocusDirection, ViewSpec};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum RyeOsFilterField {
+pub enum RyeosFilterField {
     ItemsQuery,
     ItemsKind,
     ServicesQuery,
@@ -17,7 +17,7 @@ pub enum RyeOsFilterField {
 /// with the matching rename intent.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
-pub enum RyeOsRenameTarget {
+pub enum RyeosRenameTarget {
     Surface {
         surface_instance_id: crate::ids::SurfaceInstanceId,
         binding: super::binding::UiBindingAttachmentCoordinate,
@@ -29,7 +29,7 @@ pub enum RyeOsRenameTarget {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
-pub enum RyeOsUiIntent {
+pub enum RyeosUiIntent {
     Refresh,
     /// Bring the open view set that holds this chain's work forward.
     OpenAttentionItem {
@@ -74,14 +74,14 @@ pub enum RyeOsUiIntent {
     /// affordance, substitutes row fields, and applies its plane (ui
     /// facet write or rye token dispatch). No product verbs in code.
     InvokeAffordance {
-        instance_key: RyeOsViewInstanceKey,
+        instance_key: RyeosViewInstanceKey,
         view_ref: String,
         affordance_id: String,
         record: serde_json::Value,
     },
     /// A Rust-projected local row, not a browser-supplied executable intent.
     ActivateLocalProjection {
-        instance_key: RyeOsViewInstanceKey,
+        instance_key: RyeosViewInstanceKey,
         record_id: String,
         projection_guard: String,
     },
@@ -91,13 +91,13 @@ pub enum RyeOsUiIntent {
     /// Choose one launcher view and reveal where it can land. The choice is
     /// local to the open launcher; nothing is opened.
     StageLauncherView {
-        instance_key: RyeOsViewInstanceKey,
+        instance_key: RyeosViewInstanceKey,
         view_ref: String,
     },
     /// Ask the client to start renaming a Surface or view set. The client
     /// edits the name and answers with a resolve event.
     BeginRename {
-        target: RyeOsRenameTarget,
+        target: RyeosRenameTarget,
     },
     /// Open one admitted View as a fresh tab at the captured insertion owner.
     /// Subject-dependent Views stay unresolved; this never copies ambient work.
@@ -133,7 +133,7 @@ pub enum RyeOsUiIntent {
         dialog_id: String,
     },
     CloseDialog {
-        instance_key: RyeOsViewInstanceKey,
+        instance_key: RyeosViewInstanceKey,
     },
     CloseFocused,
     CloseTile {
@@ -150,7 +150,7 @@ pub enum RyeOsUiIntent {
         tile_id: String,
     },
     MoveFocusedTile {
-        direction: RyeOsStackMoveDirection,
+        direction: RyeosStackMoveDirection,
     },
     /// Pure placement edit between already mounted instances. No view ref,
     /// binding or executable authority is introduced by this operation.
@@ -161,7 +161,7 @@ pub enum RyeOsUiIntent {
         edge: FocusDirection,
     },
     CycleTab {
-        direction: RyeOsStackMoveDirection,
+        direction: RyeosStackMoveDirection,
     },
     MoveTileToGroup {
         layout_guard: String,
@@ -170,7 +170,7 @@ pub enum RyeOsUiIntent {
         index: usize,
     },
     CycleViewTab {
-        direction: RyeOsStackMoveDirection,
+        direction: RyeosStackMoveDirection,
     },
     SwitchTab {
         index: usize,
@@ -201,17 +201,17 @@ pub enum RyeOsUiIntent {
         view_set_id: crate::ids::ViewSetId,
     },
     PinViewSelection {
-        instance_key: RyeOsViewInstanceKey,
+        instance_key: RyeosViewInstanceKey,
     },
     OpenPinnedViewAlongside {
-        instance_key: RyeOsViewInstanceKey,
+        instance_key: RyeosViewInstanceKey,
     },
     FollowViewSetSelection {
-        instance_key: RyeOsViewInstanceKey,
+        instance_key: RyeosViewInstanceKey,
         view_set_id: crate::ids::ViewSetId,
     },
     SupplyRequiredSubject {
-        instance_key: RyeOsViewInstanceKey,
+        instance_key: RyeosViewInstanceKey,
         source_view_set_id: crate::ids::ViewSetId,
     },
     ReleaseBindingAttachment {
@@ -281,7 +281,7 @@ pub enum RyeOsUiIntent {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum UiTransferSourceSelection {
     MountedView {
-        instance_key: RyeOsViewInstanceKey,
+        instance_key: RyeosViewInstanceKey,
     },
     ViewSet {
         surface_instance_id: crate::ids::SurfaceInstanceId,
@@ -311,75 +311,75 @@ pub enum UiTransferContactIntent {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
-pub enum RyeOsUiEvent {
+pub enum RyeosUiEvent {
     /// Pointer-originated input names its exact mounted input; it must never
     /// silently edit whichever other input currently owns keyboard focus.
     InputAt {
-        address: super::model::RyeOsInputAddress,
-        action: RyeOsInputAction,
+        address: super::model::RyeosInputAddress,
+        action: RyeosInputAction,
     },
     Activate {
-        intent: RyeOsUiIntent,
+        intent: RyeosUiIntent,
     },
     SetFilter {
         tile_id: String,
-        field: RyeOsFilterField,
+        field: RyeosFilterField,
         value: String,
     },
     SetFieldSelection {
-        instance_key: RyeOsViewInstanceKey,
+        instance_key: RyeosViewInstanceKey,
         entity_id: Option<String>,
     },
     MoveFieldSelection {
-        instance_key: RyeOsViewInstanceKey,
+        instance_key: RyeosViewInstanceKey,
         delta: i32,
     },
     SetFieldGroupCollapsed {
-        instance_key: RyeOsViewInstanceKey,
+        instance_key: RyeosViewInstanceKey,
         group_id: String,
         collapsed: bool,
     },
     SetFieldLayerVisible {
-        instance_key: RyeOsViewInstanceKey,
+        instance_key: RyeosViewInstanceKey,
         layer_id: String,
         visible: bool,
     },
     SetFieldCursor {
-        instance_key: RyeOsViewInstanceKey,
+        instance_key: RyeosViewInstanceKey,
         cursor: FieldCursorState,
     },
     StepFieldCursor {
-        instance_key: RyeOsViewInstanceKey,
+        instance_key: RyeosViewInstanceKey,
         direction: FieldStepDirection,
     },
     SetFieldPlayback {
-        instance_key: RyeOsViewInstanceKey,
+        instance_key: RyeosViewInstanceKey,
         playing: bool,
     },
     SetFieldQuery {
-        instance_key: RyeOsViewInstanceKey,
+        instance_key: RyeosViewInstanceKey,
         query: String,
     },
     MoveFieldSearchMatch {
-        instance_key: RyeOsViewInstanceKey,
+        instance_key: RyeosViewInstanceKey,
         delta: i32,
     },
     ToggleFieldCompare {
-        instance_key: RyeOsViewInstanceKey,
+        instance_key: RyeosViewInstanceKey,
         entity_id: String,
     },
     RequestFieldExpansion {
-        instance_key: RyeOsViewInstanceKey,
+        instance_key: RyeosViewInstanceKey,
         source: String,
         root_id: String,
     },
     ContinueFieldExpansion {
-        instance_key: RyeOsViewInstanceKey,
+        instance_key: RyeosViewInstanceKey,
         source: String,
         root_id: String,
     },
     ClearFieldExpansion {
-        instance_key: RyeOsViewInstanceKey,
+        instance_key: RyeosViewInstanceKey,
         source: String,
         root_id: String,
     },
@@ -406,12 +406,12 @@ pub enum RyeOsUiEvent {
         dialog_id: String,
     },
     CloseDialog {
-        instance_key: RyeOsViewInstanceKey,
+        instance_key: RyeosViewInstanceKey,
     },
     /// Dismiss a dialog by one step: the launcher's second stage first, then
     /// the dialog itself.
     DismissDialog {
-        instance_key: RyeOsViewInstanceKey,
+        instance_key: RyeosViewInstanceKey,
     },
     FocusInput,
     BlurInput,
@@ -460,7 +460,7 @@ pub enum RyeOsUiEvent {
     /// is the pointer-facing form: unlike `SetTileCursor`, it also addresses
     /// views mounted outside a tile (dialogs) without inventing a tile id.
     SetViewCursor {
-        instance_key: RyeOsViewInstanceKey,
+        instance_key: RyeosViewInstanceKey,
         index: usize,
     },
     /// Atomically select one exact projected view item and, when requested,
@@ -468,7 +468,7 @@ pub enum RyeOsUiEvent {
     /// current projection. A stale browser frame can therefore never select
     /// or invoke whichever record later occupied the old numeric index.
     ChooseViewItem {
-        instance_key: RyeOsViewInstanceKey,
+        instance_key: RyeosViewInstanceKey,
         item_id: String,
         activate: bool,
     },
@@ -476,14 +476,14 @@ pub enum RyeOsUiEvent {
     /// The reducer resolves the current cursor and expansion key from the
     /// semantic item id, so a stale renderer cannot affect a replacement row.
     ToggleViewItemExpansion {
-        instance_key: RyeOsViewInstanceKey,
+        instance_key: RyeosViewInstanceKey,
         item_id: String,
         expand: bool,
     },
     /// Fold descendants of the exact visible hierarchy item. Unlike the
     /// keyboard-focused form, this also addresses shared dialogs.
     SetViewTreeItemCollapsed {
-        instance_key: RyeOsViewInstanceKey,
+        instance_key: RyeosViewInstanceKey,
         item_id: String,
         collapsed: bool,
     },
@@ -496,12 +496,12 @@ pub enum RyeOsUiEvent {
     /// projection. The reducer resolves its current numeric position; stale
     /// section indices from a replaced/reordered binding are never trusted.
     ToggleViewSection {
-        instance_key: RyeOsViewInstanceKey,
+        instance_key: RyeosViewInstanceKey,
         section_id: String,
     },
     /// Fold a section in an exactly addressed mounted view instance.
     SetViewFold {
-        instance_key: RyeOsViewInstanceKey,
+        instance_key: RyeosViewInstanceKey,
         section: usize,
         collapsed: bool,
     },
@@ -541,7 +541,7 @@ pub enum RyeOsUiEvent {
     /// Act on the timeline entry under the point in the focused feed: copy it
     /// or look at the raw events behind it.
     TimelineEntry {
-        action: super::timeline::RyeOsTimelineEntryAction,
+        action: super::timeline::RyeosTimelineEntryAction,
     },
     /// Fold or unfold the cluster under the point in the focused feed.
     ToggleTimelineFold,
@@ -558,7 +558,7 @@ pub enum RyeOsUiEvent {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
-pub enum RyeOsInputAction {
+pub enum RyeosInputAction {
     Focus,
     SetText {
         text: String,
@@ -578,7 +578,7 @@ pub enum RyeOsInputAction {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum RyeOsStackMoveDirection {
+pub enum RyeosStackMoveDirection {
     Up,
     Down,
 }
@@ -596,7 +596,7 @@ pub enum FieldStepDirection {
 /// current, and neither condition should be inferred from an HTTP request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum RyeOsTransportChannel {
+pub enum RyeosTransportChannel {
     Session,
     Hints,
     FocusedTail,
@@ -606,7 +606,7 @@ pub enum RyeOsTransportChannel {
 /// facts; it never collapses disconnect into execution failure.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum RyeOsTransportFreshness {
+pub enum RyeosTransportFreshness {
     #[default]
     Connecting,
     Current,
@@ -617,7 +617,7 @@ pub enum RyeOsTransportFreshness {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
-pub enum RyeOsEvent {
+pub enum RyeosEvent {
     Start {
         session: BrowserSession,
         presentation_id: String,
@@ -625,10 +625,10 @@ pub enum RyeOsEvent {
         now_ms: u64,
     },
     Ui {
-        event: RyeOsUiEvent,
+        event: RyeosUiEvent,
     },
     EffectResult {
-        result: RyeOsEffectResult,
+        result: RyeosEffectResult,
     },
     /// Adapter observation after exact authenticated claim and replay; this
     /// event cannot claim a daemon producer or manufacture its authority.
@@ -655,12 +655,12 @@ pub enum RyeOsEvent {
     /// `gap_resnapshot_required` rebuilds read projections exactly once;
     /// reconnecting/current transitions never repeat a mutation.
     TransportStateChanged {
-        channel: RyeOsTransportChannel,
-        freshness: RyeOsTransportFreshness,
+        channel: RyeosTransportChannel,
+        freshness: RyeosTransportFreshness,
         #[serde(default)]
         observed_at_ms: Option<u64>,
         #[serde(default)]
-        error: Option<RyeOsUiError>,
+        error: Option<RyeosUiError>,
     },
     /// One frame from the head thread's live SSE tail. The reducer applies
     /// ryeos event semantics so both clients reach them through `dispatch`:
@@ -687,7 +687,7 @@ pub enum RyeOsEvent {
 mod acknowledgement_ingress_tests {
     #[test]
     fn semantic_only_ack_cannot_enter_the_serialized_event_router() {
-        let error = serde_json::from_value::<super::RyeOsEvent>(serde_json::json!({
+        let error = serde_json::from_value::<super::RyeosEvent>(serde_json::json!({
             "type": "seat_append_acknowledged",
             "producer": {},
             "events": [],

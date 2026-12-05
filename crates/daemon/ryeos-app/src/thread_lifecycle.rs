@@ -110,6 +110,9 @@ impl DurableThreadTerminal<'_> {
     }
 }
 
+/// Typed code for a child with an upstream that no signed parent event can record.
+pub const CHILD_LINEAGE_UNRECORDABLE: &str = "child_lineage_unrecordable";
+
 /// Result of recording the daemon's lineage event for a dispatched child.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DispatchChildLineage {
@@ -6908,6 +6911,18 @@ impl ThreadLifecycleService {
             .state_store
             .get_runtime_action_intent_by_child(child_thread_id)?
         else {
+            // A child with an upstream is an edge in its parent's tree, and
+            // every such edge must carry the parent's signed decision. With no
+            // action intent there is no caller to author it, so the child is
+            // refused rather than left as an edge no event proves.
+            if let Some(child) = self.state_store.get_thread(child_thread_id)?
+                && let Some(upstream) = child.upstream_thread_id.as_deref()
+            {
+                bail!(
+                    "{CHILD_LINEAGE_UNRECORDABLE}: child {child_thread_id} has upstream {upstream} \
+                     but no runtime action intent, so no signed parent event can record it"
+                );
+            }
             return Ok(DispatchChildLineage::NotOwed);
         };
         let parent_thread_id = intent.first_caller_thread_id.as_str();

@@ -101,7 +101,7 @@ jobs:
     needs: build-realizations
     if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-24.04
-    # A real publish waits for the release environment's required reviewer.
+    # The job names environment: release for its secrets; no reviewer or approval.
     environment: release
     timeout-minutes: 20
     permissions:
@@ -215,7 +215,7 @@ jobs:
       - publish-prerelease
     if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-24.04
-    # A real publish waits for the release environment's required reviewer.
+    # The job names environment: release for its secrets; no reviewer or approval.
     environment: release
     timeout-minutes: 10
     permissions:

@@ -1,6 +1,6 @@
 //! Candidate preparation under one existing principal-library lock. This owner
 //! compiles ordinary origins; it does not allocate, publish or invent receipts.
-use super::{RyeOsPrincipalStoreExt, compile_saved_surface_context, locked_principal_store};
+use super::{RyeosPrincipalStoreExt, compile_saved_surface_context, locked_principal_store};
 use crate::browser_session::admission::RegisteredProjectSurfaceAdmission;
 use anyhow::Result;
 use ryeos_app::{
