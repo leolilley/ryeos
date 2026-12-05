@@ -204,13 +204,14 @@ impl RetainedRuntimeSnapshotQualificationBinding {
             header.signer_fingerprint == self.signer,
             "retained snapshot qualification header changed signer"
         );
-        let trust = ryeos_engine::trust::TrustStore::from_signers(vec![
+        let trust = ryeos_engine::trust::TrustStore::try_from_signers(vec![
             ryeos_engine::trust::TrustedSigner {
                 fingerprint: self.signer.clone(),
                 verifying_key: key,
                 label: None,
             },
-        ]);
+        ])
+        .context("trust the retained signer")?;
         let (class, _) = ryeos_engine::trust::verify_item_signature(
             &self.signed_source,
             &header,

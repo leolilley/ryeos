@@ -106,12 +106,13 @@ async fn main() -> anyhow::Result<()> {
     )?;
     // The payload ownership is trusted only when the catalog publisher itself
     // signed it: the publisher key is the sole signer admitted here.
-    let ownership_trust =
-        ryeos_engine::trust::TrustStore::from_signers(vec![ryeos_engine::trust::TrustedSigner {
+    let ownership_trust = ryeos_engine::trust::TrustStore::try_from_signers(vec![
+        ryeos_engine::trust::TrustedSigner {
             fingerprint: identity.fingerprint().to_owned(),
             verifying_key: identity.verifying_key().clone(),
             label: None,
-        }]);
+        },
+    ])?;
     let ownership =
         ryeos_app::bundle_publication::admitted_build::load_installed_payload_ownership(
             &bundle_release_root,

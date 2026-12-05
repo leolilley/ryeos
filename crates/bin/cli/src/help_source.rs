@@ -202,7 +202,8 @@ fn install_trust(share: &Path) -> Option<ryeos_engine::trust::TrustStore> {
     if signers.is_empty() {
         return None;
     }
-    Some(ryeos_engine::trust::TrustStore::from_signers(signers))
+    // A signer key the signer rows do not admit leaves no trust store at all.
+    ryeos_engine::trust::TrustStore::try_from_signers(signers).ok()
 }
 
 fn verified_command(

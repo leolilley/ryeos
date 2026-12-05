@@ -29,6 +29,11 @@
 //      must be on the pinned list below, by file and enclosing function, with
 //      its reason. A call not on the list is refused; a listed entry whose call
 //      is gone is reported stale. Lillux's own definitions are out of scope.
+//   g. in production text only: a call of the engine's unchecked
+//      `TrustStore::from_signers`. Production builds its store with
+//      `try_from_signers`, which refuses a signer key the signer rows do not
+//      admit; the unchecked constructor is for tests. The files below, which
+//      are test code or define the constructor, are the only exceptions.
 //
 // The production text of a file is what the shared `rust_source_text` helper
 // returns: the file with its `#[cfg(test)]` items blanked.
@@ -279,6 +284,17 @@ const PINNED_SECRET_EXITS: &[SecretExit] = &[
     },
 ];
 
+/// Files whose production text may call the unchecked `from_signers`: the
+/// engine's trust module (which defines it and builds the checked one on it),
+/// the engine's test-support module (compiled only for tests and the
+/// test-support feature), and a module that its parent declares under
+/// `cfg(all(test, target_os = "linux"))`.
+const FROM_SIGNERS_ALLOWED: &[&str] = &[
+    "crates/engine/ryeos-engine/src/authority/trust.rs",
+    "crates/engine/ryeos-engine/src/test_support.rs",
+    "crates/daemon/ryeos-app/src/persistent_session_admission/factory_controls.rs",
+];
+
 const SKIPPED_DIRS: &[&str] = &["target", ".git", ".worktrees", ".tmp", "node_modules"];
 
 fn is_identifier_byte(byte: u8) -> bool {
@@ -424,6 +440,22 @@ fn splits_on_colon(text: &str, at: usize) -> bool {
 
 /// Rule d: hand-parsed algorithm tags and library constructors in production
 /// text. `production` is the file's production text, line for line.
+/// Rule g: a call of the unchecked `from_signers`.
+fn from_signers_findings(path: &str, production: &str) -> Vec<String> {
+    if FROM_SIGNERS_ALLOWED.contains(&path) {
+        return Vec::new();
+    }
+    word_starts(production, "from_signers(")
+        .map(|offset| {
+            format!(
+                "{path}:{}: calls the unchecked TrustStore::from_signers; production code \
+                 uses try_from_signers, which refuses a signer key the signer rows do not admit",
+                line_at(production, offset)
+            )
+        })
+        .collect()
+}
+
 /// Rule e: a raw `.insert(` on a variable bound to `TrustStore::new()`.
 fn trust_store_insert_findings(path: &str, production: &str) -> Vec<String> {
     if path == TRUST_STORE_HELPER_FILE {
@@ -547,6 +579,7 @@ fn production_findings(path: &str, production: &str) -> Vec<String> {
     }
     let mut findings = library_name_findings(path, production);
     findings.extend(trust_store_insert_findings(path, production));
+    findings.extend(from_signers_findings(path, production));
     findings.extend(secret_exit_findings(path, production, PINNED_SECRET_EXITS));
     for call in TAG_PREFIX_CALLS {
         for (offset, _) in production.match_indices(*call) {
@@ -1128,4 +1161,26 @@ fn every_pinned_secret_exit_names_a_known_symbol_and_a_reason() {
         assert!(!exit.reason.is_empty(), "{}", exit.path);
         assert!(!in_lillux(exit.path), "{}", exit.path);
     }
+}
+
+#[test]
+fn plant_an_unchecked_from_signers_in_production_text_is_refused() {
+    let planted =
+        "fn build() {\n    let t = ryeos_engine::trust::TrustStore::from_signers(signers);\n}\n";
+    let findings = rust_file_findings(SOURCE, planted);
+    assert!(
+        findings
+            .iter()
+            .any(|f| f.contains("unchecked TrustStore::from_signers")
+                && f.contains("try_from_signers")),
+        "{findings:?}"
+    );
+    let checked = "fn build() {\n    let t = TrustStore::try_from_signers(signers)?;\n}\n";
+    assert!(rust_file_findings(SOURCE, checked).is_empty());
+}
+
+#[test]
+fn an_unchecked_from_signers_inside_a_test_module_is_not_refused() {
+    let planted = "#[cfg(test)]\nmod tests {\n    fn t() {\n        let s = TrustStore::from_signers(vec![]);\n    }\n}\n";
+    assert!(rust_file_findings(SOURCE, planted).is_empty());
 }

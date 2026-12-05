@@ -365,20 +365,12 @@ impl TrustStore {
     /// every space and for every kind and project. Node-backed stores come
     /// from [`TrustStore::load_node_registry`].
     ///
-    /// A signer whose key's algorithm the signer rows do not admit is left
-    /// out, so it is never trusted (the store fails closed rather than
-    /// holding a key it would verify under another algorithm).
+    /// This constructor checks nothing about the keys it is handed; production
+    /// code builds its store with [`TrustStore::try_from_signers`], and the
+    /// guard refuses a production call of this one.
     pub fn from_signers(signers: Vec<TrustedSigner>) -> Self {
         let map = signers
             .into_iter()
-            .filter(|s| {
-                require_store_key(
-                    &s.verifying_key,
-                    lillux::crypto::role::PUBLISHER,
-                    &s.fingerprint,
-                )
-                .is_ok()
-            })
             .map(|s| (s.fingerprint.clone(), s))
             .collect();
         Self {
@@ -392,6 +384,22 @@ impl TrustStore {
             retired_holdings: BTreeMap::new(),
             envelope_retired: BTreeMap::new(),
         }
+    }
+
+    /// [`TrustStore::from_signers`] for production: each signer's key is
+    /// judged under the publisher row (the caller names no signer role, and
+    /// every signer row admits the same algorithms), and the first key whose
+    /// algorithm is not admitted refuses the whole list, naming that signer's
+    /// fingerprint.
+    pub fn try_from_signers(signers: Vec<TrustedSigner>) -> Result<Self, TrustError> {
+        for signer in &signers {
+            require_store_key(
+                &signer.verifying_key,
+                lillux::crypto::role::PUBLISHER,
+                &signer.fingerprint,
+            )?;
+        }
+        Ok(Self::from_signers(signers))
     }
 
     /// Every signer this store trusts as a scoped entry: the node root plus
@@ -2028,23 +2036,25 @@ mod tests {
     }
 
     #[test]
-    fn from_signers_leaves_out_a_p256_signer_and_keeps_ed25519() {
+    fn try_from_signers_refuses_a_p256_signer_and_admits_ed25519() {
         let p256 = p256_key();
         let p256_fp = compute_fingerprint(&p256);
         let (_, vk, fp) = gen_key();
-        let store = TrustStore::from_signers(vec![
-            TrustedSigner {
-                fingerprint: p256_fp.clone(),
-                verifying_key: p256,
-                label: None,
-            },
-            TrustedSigner {
-                fingerprint: fp.clone(),
-                verifying_key: vk,
-                label: None,
-            },
-        ]);
-        assert!(store.get(&p256_fp).is_none());
+        let signer = |fingerprint: &str, key: PublicKey| TrustedSigner {
+            fingerprint: fingerprint.to_string(),
+            verifying_key: key,
+            label: None,
+        };
+        let refusal =
+            TrustStore::try_from_signers(vec![signer(&fp, vk.clone()), signer(&p256_fp, p256)])
+                .unwrap_err();
+        let text = refusal.to_string();
+        assert!(
+            text.contains("key_algorithm_not_admitted_for_role"),
+            "{text}"
+        );
+        assert!(text.contains(&p256_fp), "{text}");
+        let store = TrustStore::try_from_signers(vec![signer(&fp, vk)]).unwrap();
         assert!(store.get(&fp).is_some());
     }
 
