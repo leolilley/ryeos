@@ -21,6 +21,7 @@ use crate::handler_error::HandlerError;
 use crate::registry::ServiceDescriptor;
 use ryeos_app::handler_error::typed_refusal;
 use ryeos_app::state::AppState;
+use ryeos_engine::runtime_registry::ContinuationRebind;
 use ryeos_executor::executor::ServiceAvailability;
 use ryeos_state::objects::ThreadStatus;
 
@@ -88,6 +89,7 @@ pub enum Reason {
     BindingUnresolvable,
     ModelTierNotFound,
     ContextWindowBelowCarryMinimum,
+    ContinuationRebindNever,
 }
 
 impl Reason {
@@ -98,6 +100,7 @@ impl Reason {
             Reason::BindingUnresolvable => "binding_unresolvable",
             Reason::ModelTierNotFound => "model_tier_not_found",
             Reason::ContextWindowBelowCarryMinimum => "context_window_below_carry_minimum",
+            Reason::ContinuationRebindNever => "continuation_rebind_never",
         }
     }
 }
@@ -105,8 +108,20 @@ impl Reason {
 /// What the runtime's signed contract says about replacing the model binding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct RebindRule {
-    pub rebindable: bool,
+    /// The signed `continuation_rebind` value of the model binding, carried
+    /// whole so that every judgement over it is an exhaustive match.
+    pub rebind: ContinuationRebind,
     pub carry_minimum: Option<u64>,
+}
+
+impl RebindRule {
+    /// Whether the runtime's contract lets any caller replace the binding.
+    pub fn rebindable(&self) -> bool {
+        match self.rebind {
+            ContinuationRebind::Never => false,
+            ContinuationRebind::Operator => true,
+        }
+    }
 }
 
 /// The sealed side of a thread's launch.
@@ -201,11 +216,17 @@ pub fn reason_for(
     operator: bool,
     executable: bool,
     target: &Result<Target, Reason>,
-    carry_minimum: Option<u64>,
+    rule: RebindRule,
 ) -> Option<Reason> {
-    if !operator {
-        return Some(Reason::RebindOperatorOnly);
+    match rule.rebind {
+        ContinuationRebind::Never => return Some(Reason::ContinuationRebindNever),
+        ContinuationRebind::Operator => {
+            if !operator {
+                return Some(Reason::RebindOperatorOnly);
+            }
+        }
     }
+    let carry_minimum = rule.carry_minimum;
     if !executable {
         return Some(Reason::NotExecutableByCaller);
     }
@@ -295,7 +316,7 @@ fn choice_rows(
     ctx: &HandlerContext,
     state: &AppState,
 ) -> Result<Vec<Row>, HandlerError> {
-    if !rule.rebindable {
+    if !rule.rebindable() {
         return Ok(Vec::new());
     }
     let mut rows = Vec::new();
@@ -306,7 +327,7 @@ fn choice_rows(
             Err(error) => return Err(error),
         };
         let executable = can_execute(&reference, ctx, state);
-        let reason = reason_for(operator, executable, &target, rule.carry_minimum);
+        let reason = reason_for(operator, executable, &target, rule);
         rows.push(Row {
             reference,
             target,
@@ -314,6 +335,15 @@ fn choice_rows(
         });
     }
     Ok(rows)
+}
+
+/// A reference that does not parse is refused with its own stable code.
+fn invalid_item_ref(error: impl std::fmt::Display) -> HandlerError {
+    typed_refusal(
+        "model_options_item_ref_invalid",
+        400,
+        format!("item_ref is not a canonical reference: {error}"),
+    )
 }
 
 fn config_refusal(reason: Reason) -> HandlerError {
@@ -361,7 +391,7 @@ pub fn answer(
         };
         let sealed = source.sealed(thread_id)?.ok_or_else(no_binding)?;
         let sealed_ref = sealed.model_ref.clone().ok_or_else(no_binding)?;
-        let rows = if sealed.rule.rebindable {
+        let rows = if sealed.rule.rebindable() {
             let routing = source.routing()?;
             choice_rows(source, &routing, sealed.rule, operator, ctx, state)?
         } else {
@@ -378,7 +408,7 @@ pub fn answer(
         });
         return Ok(json!({
             "target": "thread",
-            "rebindable": sealed.rule.rebindable,
+            "rebindable": sealed.rule.rebindable(),
             "applies": applies_for(&detail.status),
             "carry_minimum": sealed.rule.carry_minimum,
             "current": current,
@@ -388,8 +418,8 @@ pub fn answer(
     }
 
     let item_ref = item_ref.expect("exactly one target");
-    let canonical = ryeos_engine::canonical_ref::CanonicalRef::parse(item_ref)
-        .map_err(|error| HandlerError::BadRequest(format!("invalid item_ref: {error}")))?;
+    let canonical =
+        ryeos_engine::canonical_ref::CanonicalRef::parse(item_ref).map_err(invalid_item_ref)?;
     // An item the caller may not execute is not described to it.
     if !can_execute(item_ref, ctx, state) {
         return Err(HandlerError::NotFound);
@@ -407,7 +437,7 @@ pub fn answer(
     let rows = choice_rows(source, &routing, rule, operator, ctx, state)?;
     let mut response = json!({
         "target": "item",
-        "rebindable": rule.rebindable,
+        "rebindable": rule.rebindable(),
         "applies": "now",
         "carry_minimum": rule.carry_minimum,
         "current": current.as_ref().map(target_json),
@@ -429,13 +459,11 @@ pub struct EngineSource<'a> {
 fn rule_of(runtime: &ryeos_engine::runtime_registry::RuntimeYaml) -> RebindRule {
     let contract = &runtime.launch_contract;
     RebindRule {
-        rebindable: contract
+        rebind: contract
             .ref_bindings
             .get(MODEL_BINDING)
-            .is_some_and(|binding| {
-                binding.continuation_rebind
-                    == ryeos_engine::runtime_registry::ContinuationRebind::Operator
-            }),
+            .map(|binding| binding.continuation_rebind)
+            .unwrap_or_default(),
         carry_minimum: contract
             .runtime_facts
             .get(MINIMUM_FACT)
@@ -478,8 +506,8 @@ impl OptionsSource for EngineSource<'_> {
     }
 
     fn model_block(&self, item_ref: &str) -> Result<Option<Value>, HandlerError> {
-        let item_ref = ryeos_engine::canonical_ref::CanonicalRef::parse(item_ref)
-            .map_err(|error| HandlerError::BadRequest(error.to_string()))?;
+        let item_ref =
+            ryeos_engine::canonical_ref::CanonicalRef::parse(item_ref).map_err(invalid_item_ref)?;
         let effective = self
             .state
             .engine
@@ -638,7 +666,11 @@ mod tests {
         let big = resolve_block(&json!({"tier": "big"}), &routing());
         let small = resolve_block(&json!({"tier": "small"}), &routing());
         let missing = resolve_block(&json!({"tier": "nope"}), &routing());
-        let min = Some(16000);
+        let rule = |minimum: Option<u64>| RebindRule {
+            rebind: ContinuationRebind::Operator,
+            carry_minimum: minimum,
+        };
+        let min = rule(Some(16000));
         // A non-operator sees one reason for every choice, good or bad.
         for target in [&big, &small, &missing] {
             assert_eq!(
@@ -651,7 +683,7 @@ mod tests {
             reason_for(true, true, &small, min),
             Some(Reason::ContextWindowBelowCarryMinimum)
         );
-        assert_eq!(reason_for(true, true, &small, None), None);
+        assert_eq!(reason_for(true, true, &small, rule(None)), None);
         assert_eq!(
             reason_for(true, true, &missing, min),
             Some(Reason::ModelTierNotFound)
@@ -660,6 +692,20 @@ mod tests {
             reason_for(true, false, &big, min),
             Some(Reason::NotExecutableByCaller)
         );
+        // A binding the runtime signs `never` is not rebindable by anyone, the
+        // operator included: no choice is enabled.
+        let never = RebindRule {
+            rebind: ContinuationRebind::Never,
+            carry_minimum: None,
+        };
+        for target in [&big, &small, &missing] {
+            for operator in [true, false] {
+                assert_eq!(
+                    reason_for(operator, true, target, never),
+                    Some(Reason::ContinuationRebindNever)
+                );
+            }
+        }
         // At the minimum exactly, the choice is enabled.
         let exact = resolve_block(
             &json!({"provider": "p", "name": "m", "context_window": 16000}),

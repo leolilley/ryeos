@@ -12,6 +12,7 @@ use ryeos_api::handlers::models_options::{OptionsSource, RebindRule, Routing, Se
 use ryeos_app::handler_error::HandlerError;
 use ryeos_app::state::AppState;
 use ryeos_app::state_store::NewThreadRecord;
+use ryeos_engine::runtime_registry::ContinuationRebind;
 use ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass;
 use ryeos_state::objects::{
     EnvironmentAuthority, ExecutionProjectAuthority, PinnedProjectRealization,
@@ -37,7 +38,7 @@ impl Fake {
     fn new() -> Self {
         Self {
             rule: RebindRule {
-                rebindable: true,
+                rebind: ContinuationRebind::Operator,
                 carry_minimum: Some(16_000),
             },
         }
@@ -320,6 +321,40 @@ fn neither_or_both_targets_are_refused_with_a_typed_code() {
 }
 
 #[test]
+fn a_malformed_item_ref_is_refused_with_a_typed_code() {
+    let (_tmp, _owner, state) = test_state::build_test_state();
+    let error = ask(
+        &state,
+        &member(MEMBER),
+        json!({"item_ref": "not a ref"}),
+        &Fake::new(),
+    )
+    .unwrap_err();
+    assert_eq!(structured_code(error), "model_options_item_ref_invalid");
+}
+
+#[test]
+fn a_binding_signed_never_is_not_rebindable_for_the_operator_either() {
+    let (_tmp, _owner, state) = test_state::build_test_state();
+    create_thread(&state, "T-never", &operator_id(&state));
+    let fake = Fake {
+        rule: RebindRule {
+            rebind: ContinuationRebind::Never,
+            carry_minimum: Some(16_000),
+        },
+    };
+    let read = ask(
+        &state,
+        &operator(&state),
+        json!({"thread_id": "T-never"}),
+        &fake,
+    )
+    .unwrap();
+    assert_eq!(read["rebindable"], false);
+    assert_eq!(read["choices"], json!([]));
+}
+
+#[test]
 fn an_item_reads_its_own_model_and_never_a_rebind_it_may_not_have() {
     let (_tmp, _owner, state) = test_state::build_test_state();
     let read = ask(
@@ -386,7 +421,7 @@ fn a_runtime_that_seals_the_binding_offers_no_choices() {
     create_thread(&state, "T-sealed", MEMBER);
     let fake = Fake {
         rule: RebindRule {
-            rebindable: false,
+            rebind: ContinuationRebind::Never,
             carry_minimum: None,
         },
     };
