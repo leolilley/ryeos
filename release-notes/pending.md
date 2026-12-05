@@ -272,6 +272,13 @@ The schema number (1) of the new `key_custody` policy section; see the entry for
 Operator steps:
 - None: this is the number the new section is read at; the section's own entry carries the steps.
 
+### node-policy section mod.rs
+
+The node-policy section list gains `key_custody`; see the entry for `key_custody.rs`.
+
+Operator steps:
+- None beyond the `key_custody.rs` entry, which carries the steps.
+
 ### node-policy section launch_trust.rs
 
 Every node-policy section now declares the schema number it reads. A stored record whose schema is older, newer or missing is refused by that number, naming the section, the stored number and the one this build reads, before its body is parsed.
