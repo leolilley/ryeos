@@ -898,7 +898,7 @@ impl ExternalSupervisorJournalRecovery {
             _lifetime_lock: lifetime_lock,
             bootstrap,
             transport_capture,
-            supervisor_signing_key,
+            supervisor_signing_key: std::sync::Arc::new(supervisor_signing_key),
             attachment_request,
             binding,
             launch_intent,
