@@ -41,6 +41,8 @@ const TOOL_REF: &str = "tool:test/product-reader";
 const PROJECT_NAME: &str = "binding-project";
 const BINDING_UNAVAILABLE: &str = "external_content_binding_unavailable";
 const IDENTITY_ABSENT: &str = "external_content_project_identity_absent";
+const STRANDED_REF: &str = "service:external-content/stranded";
+const STRANDED_CAPABILITY: &str = "ryeos.execute.service.external-content/stranded";
 
 /// Declare `input_root` as a signed import root of the node, before the
 /// policy generation is sealed by initialization.
@@ -78,6 +80,45 @@ fn admit_import_root(state: &Path, fixture: &FastFixture, input_root: &Path) -> 
         ),
     )?;
     Ok(())
+}
+
+/// Register a bundle holding one Tool, signed by the publisher, that declares
+/// `manifest_hash` as pinned external content.
+fn install_declaring_bundle(
+    state: &Path,
+    user: &Path,
+    fixture: &FastFixture,
+    manifest_hash: &str,
+) -> Result<()> {
+    // The directory name is the bundle name the node verifies.
+    let root = user.join("stranded-declarer");
+    let tools = root.join(".ryeos/tools/stranded-declarer");
+    std::fs::create_dir_all(&tools)?;
+    let body = format!(
+        r#"#!/usr/bin/env python3
+# ryeos-tool:
+#   category: "stranded-declarer"
+#   version: "1.0.0"
+#   executor_id: "tool:ryeos/core/runtimes/python/script"
+#   execution_protocol: "protocol:ryeos/core/opaque"
+#   description: "An installed Tool that declares external content"
+#   external_content:
+#     - id: product
+#       kind: file
+#       mode: pinned
+#       digest: "{manifest_hash}"
+#       mount_root: project
+#       mount: data/product.bin
+
+print("{{}}")
+"#
+    );
+    std::fs::write(
+        tools.join("reads.py"),
+        lillux::signature::sign_content(&body, &fixture.publisher, "#", None),
+    )?;
+    common::fast_fixture::set_fixture_bundle_modes(&root)?;
+    common::fast_fixture::register_fixture_bundle(state, "stranded-declarer", &root, fixture)
 }
 
 /// One revision of the consumer Tool: it mounts the retained file named by
@@ -260,13 +301,24 @@ struct Scenario {
 impl Scenario {
     /// `narrow` is a second key the node authorizes with exactly `scopes`.
     async fn start(narrow: Option<(SigningKey, &'static [&'static str])>) -> Result<Self> {
+        Self::start_with(narrow, None).await
+    }
+
+    /// `bundle_declares` installs a bundle whose Tool declares that content.
+    async fn start_with(
+        narrow: Option<(SigningKey, &'static [&'static str])>,
+        bundle_declares: Option<String>,
+    ) -> Result<Self> {
         let inputs = tempfile::tempdir()?;
         std::fs::write(inputs.path().join(PRODUCT_NAME), PRODUCT_BYTES)?;
         std::fs::write(inputs.path().join(OTHER_PRODUCT_NAME), OTHER_PRODUCT_BYTES)?;
         let input_root = inputs.path().to_path_buf();
         let (h, fixture) = DaemonHarness::start_fast_with(
-            move |state, _user, fixture| {
+            move |state, user, fixture| {
                 admit_import_root(state, fixture, &input_root)?;
+                if let Some(digest) = &bundle_declares {
+                    install_declaring_bundle(state, user, fixture, digest)?;
+                }
                 if let Some((key, scopes)) = &narrow {
                     write_authorized_key_with_scopes(state, key, &fixture.node, scopes)?;
                 }
@@ -356,6 +408,37 @@ impl Scenario {
                 .await?
                 .snapshot_hash,
         )
+    }
+
+    /// Replace the Tool with one that declares no external content, signed by
+    /// the publisher, and push it as the caller's next head after `parent`.
+    async fn push_without_declaration(&self, parent: &str) -> Result<String> {
+        let body = r#"#!/usr/bin/env python3
+# ryeos-tool:
+#   category: "test"
+#   version: "2.0.0"
+#   executor_id: "tool:ryeos/core/runtimes/python/script"
+#   execution_protocol: "protocol:ryeos/core/opaque"
+#   description: "Reads no external content"
+
+print("{}")
+"#;
+        std::fs::write(
+            self.source
+                .path()
+                .join(".ryeos/tools/test/product-reader.py"),
+            lillux::signature::sign_content(body, &self.fixture.publisher, "#", None),
+        )?;
+        let captured = project_push::capture_ai_only_snapshot(self.source.path(), Some(parent))?;
+        Ok(
+            project_push::push_snapshot(&self.h, &self.live_path, &captured)
+                .await?
+                .snapshot_hash,
+        )
+    }
+
+    async fn stranded(&self) -> Result<Value> {
+        service(&self.h, STRANDED_REF, json!({})).await
     }
 
     async fn launch(&self, snapshot_hash: &str) -> Result<(reqwest::StatusCode, Value)> {
@@ -784,5 +867,104 @@ schedules:
         bindings.to_string().contains(&scenario.binding_subject_id),
         "the project's binding must remain: {bindings}"
     );
+    Ok(())
+}
+
+/// The listing offers a release only once the project's published head, read
+/// whole, no longer declares the bound content.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_binding_the_head_no_longer_declares_is_offered_for_release() -> Result<()> {
+    let scenario = Scenario::start(None).await?;
+    let declared = scenario.stranded().await?;
+    ensure!(
+        declared["examined"] == 1 && declared["bindings"] == json!([]),
+        "a declared binding is examined and not listed: {declared}"
+    );
+    scenario.push_without_declaration(&scenario.head1).await?;
+    let dropped = scenario.stranded().await?;
+    let listed = &dropped["bindings"][0];
+    ensure!(
+        dropped["examined"] == 1
+            && listed["class"] == "undeclared_at_head"
+            && listed["binding_subject_id"] == scenario.binding_subject_id.as_str()
+            && listed["project_identity"] == scenario.project_identity.as_str()
+            && listed["release"]
+                == format!(
+                    "ryeos external-content release {}",
+                    scenario.binding_subject_id
+                )
+                .as_str(),
+        "the dropped binding is offered for release: {dropped}"
+    );
+    // The listing releases nothing.
+    let bindings = scenario.project_bindings().await?;
+    ensure!(
+        bindings["bindings"][0]["status"] == "current",
+        "the listing must not change the binding: {bindings}"
+    );
+    Ok(())
+}
+
+/// Holding the service's capability is not enough: only the operator may list,
+/// and a refused caller learns neither a binding nor how many there are.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_that_is_not_the_operator_gets_no_listing_and_no_count() -> Result<()> {
+    let narrow = SigningKey::from_bytes(&[0x6du8; 32]);
+    let scenario = Scenario::start(Some((narrow.clone(), &[STRANDED_CAPABILITY]))).await?;
+    let (status, body) = post_json_as(
+        &scenario.h,
+        &narrow,
+        "/execute",
+        &json!({
+            "item_ref": STRANDED_REF, "ref_bindings": {}, "project_path": null,
+            "parameters": {},
+            "execution_policy": ExecutionPolicy::projectless(ExecutionResponse::Wait),
+        }),
+    )
+    .await?;
+    ensure!(
+        !status.is_success(),
+        "a non-operator key must be refused: {status}: {body}"
+    );
+    let text = body.to_string();
+    ensure!(
+        !text.contains(&scenario.binding_subject_id)
+            && !text.contains(&scenario.project_identity)
+            && !text.contains("examined"),
+        "the refusal discloses the listing: {body}"
+    );
+    Ok(())
+}
+
+/// An installed bundle's Tool can use a project's binding, so one that declares
+/// the content keeps the binding listed as in use even when the project's own
+/// head no longer declares it; a bundle declaring something else does not.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_installed_bundle_that_declares_the_content_withholds_the_release() -> Result<()> {
+    // The retained content's hash follows from its bytes, so one node's
+    // import names it for the next.
+    let bound_hash = Scenario::start(None).await?.manifest_hash;
+    for (declares, listed) in [(bound_hash.clone(), false), ("e".repeat(64), true)] {
+        let scenario = Scenario::start_with(None, Some(declares)).await?;
+        ensure!(
+            scenario.manifest_hash == bound_hash,
+            "the same bytes retain as the same content"
+        );
+        scenario.push_without_declaration(&scenario.head1).await?;
+        let report = scenario.stranded().await?;
+        ensure!(report["examined"] == 1, "one binding is examined: {report}");
+        if listed {
+            let binding = &report["bindings"][0];
+            ensure!(
+                binding["class"] == "undeclared_at_head" && binding["release"].is_string(),
+                "content nothing declares is offered for release: {report}"
+            );
+        } else {
+            ensure!(
+                report["bindings"] == json!([]),
+                "an installed declarer keeps the binding in use: {report}"
+            );
+        }
+    }
     Ok(())
 }
