@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T03:12:37Z:85e395fb058c231e545a4d5de0bd20467a7af81dc41a10f1aba96fbb53ef2306:eGgiAC9aAamj5JmVku7+dC7t3VkQRelaiD1YgWnxR9iYgy9ljvBm1XdBt/mzjm5YkZ9vyhFEaiVdqH4ox+b2BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T03:59:57Z:bc21aa6897728f2a2cdb4dc246c0d1b787ef0240950c6c86714df4b402b82480:/6xtj+w5bOpe+ZNW8zyWOW2K7NhcmKSBi2o1iKyDoXlAzvTNozoylz7HwEAUxjC7xLa03R+apfgVravo7lPLBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "release-process"
@@ -253,7 +253,10 @@ approval step and nothing else to start. Its jobs run in this order:
 
 The publishing jobs name `environment: release`, which they use only for its
 secrets; no reviewer or approval is attached to it. They run only off the tag
-push, never on a dry run. The v0.6.0-rc.1 publish run is 47447197539.
+push, never on a dry run. The publisher key (`RYEOS_PUBLISHER_KEY`) is a secret
+of the `release` environment only, never a repository secret, and the
+environment deploys only from `v*` and `substrate-v*` tags, so no branch run
+can read it. The v0.6.0-rc.1 publish run is 47447197539.
 
 Plan for three to four hours from the tag push to published: the build and
 publish of the artifacts first (over an hour for v0.6.0-rc.1: its "Publish
