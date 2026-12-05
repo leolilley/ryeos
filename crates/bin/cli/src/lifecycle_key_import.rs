@@ -11,7 +11,7 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
 use clap::Parser;
-use lillux::crypto::key_file::{self, SlotSpec};
+use lillux::crypto::key_file::SlotSpec;
 
 use crate::lifecycle_commands::parse_or_render_help;
 
