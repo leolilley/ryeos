@@ -648,6 +648,11 @@ paths = ["crates/daemon/ryeos-app/src/scheduler_boundary.rs"]
 covers = ["ryeos-api", "ryeos-directive-runtime", "ryeos-vault"]
 paths = ["crates/daemon/ryeos-app/src/operator_authority.rs", "crates/daemon/ryeos-app/src/secret_floor.rs", "crates/daemon/ryeos-app/src/stream_envelope.rs", "crates/engine/ryeos-executor/src/executor.rs", "crates/engine/ryeos-runtime/src/workload_client.rs"]
 
+[tests.self_enrolment_e2e]
+covers = ["ryeos-node", "ryeos-node-runtime"]
+paths = ["crates/daemon/ryeos-api/src/auth.rs", "crates/daemon/ryeos-api/src/handlers/self_enrol.rs", "crates/daemon/ryeos-api/src/routes/invokers/self_certified_invocation.rs"]
+authority = true
+
 [tests.service_data_e2e]
 covers = ["ryeos-client-base", "ryeos-core-tools", "ryeos-knowledge-runtime", "ryeos-timeline", "ryeos-ui"]
 paths = ["crates/daemon/ryeos-api/src/handlers/**"]
