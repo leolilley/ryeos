@@ -492,7 +492,7 @@ product_qualification_policy:
     ryeos_node_runtime::identity::write_authorized_key_toml(
         &state.config.authorized_keys_dir,
         operator.fingerprint(),
-        &base64::engine::general_purpose::STANDARD.encode(operator.public_key().raw_bytes()),
+        &base64::engine::general_purpose::STANDARD.encode(operator.verifying_key().raw_bytes()),
         &["ryeos.execute.service.node/status".into()],
         "fixture operator",
         "fixture",

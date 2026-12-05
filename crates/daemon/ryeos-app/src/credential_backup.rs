@@ -172,7 +172,7 @@ impl BackupManifest {
             self.kind,
             self.schema
         );
-        let expected = format!("fp:{}", lillux::sha256_hex(key.as_bytes()));
+        let expected = format!("fp:{}", lillux::sha256_hex(key.raw_bytes()));
         ensure!(
             self.source_node == expected,
             "credential_backup_signature: backup names `{}`, but its public identity is `{expected}`",

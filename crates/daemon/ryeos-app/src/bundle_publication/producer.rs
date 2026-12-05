@@ -1060,7 +1060,7 @@ impl LocalConstrainedPublisherAuthority {
         signer: Arc<dyn ryeos_state::signer::Signer>,
     ) -> anyhow::Result<Self> {
         anyhow::ensure!(
-            signer.fingerprint().to_hex() == signer.fingerprint(),
+            signer.verifying_key().fingerprint().to_hex() == signer.fingerprint(),
             "publisher signer fingerprint disagrees with its verifying key"
         );
         Ok(Self {
@@ -1080,7 +1080,7 @@ impl LocalConstrainedPublisherAuthority {
         signer: Arc<dyn ryeos_state::signer::Signer>,
     ) -> anyhow::Result<Self> {
         anyhow::ensure!(
-            signer.fingerprint().to_hex() == signer.fingerprint(),
+            signer.verifying_key().fingerprint().to_hex() == signer.fingerprint(),
             "publisher signer fingerprint disagrees with its verifying key"
         );
         Ok(Self {

@@ -592,7 +592,7 @@ pub fn finish_testimony_export(
     let testimony = RemoteQualificationTestimonyBody::finish(
         prepared.unsigned,
         &signature,
-        operator.public_key(),
+        operator.verifying_key(),
         state.identity.verifying_key(),
     )
     .map_err(|error| bad_signature(format!("{error:#}")))?;
@@ -1704,7 +1704,7 @@ mod tests {
         let testimony = body
             .sign(
                 &attester,
-                &origin_node.public_key(),
+                &origin_node.verifying_key(),
                 "2026-10-21T00:00:00Z".into(),
                 "2026-10-25T00:00:00Z".into(),
             )
@@ -1718,8 +1718,8 @@ mod tests {
             }),
             acceptance_policy_ref: ACCEPTANCE_REF.into(),
             acceptance_policy_digest: "b".repeat(64),
-            attester_verifying_key: crate::keys::ed25519_array(&attester.public_key()).unwrap(),
-            origin_node_verifying_key: crate::keys::ed25519_array(&origin_node.public_key())
+            attester_verifying_key: crate::keys::ed25519_array(&attester.verifying_key()).unwrap(),
+            origin_node_verifying_key: crate::keys::ed25519_array(&origin_node.verifying_key())
                 .unwrap(),
             accepted_claims: body.asserted_claims.clone(),
             rederived: QualificationLane::Product.rederived(),
@@ -1751,14 +1751,17 @@ mod tests {
     fn acceptance_attestation_round_trips_under_the_receiver_key_only() {
         let f = fixture();
         let attestation = acceptance(&f);
-        let loaded = verify_acceptance_attestation(&attestation, &f.receiver.public_key()).unwrap();
+        let loaded =
+            verify_acceptance_attestation(&attestation, &f.receiver.verifying_key()).unwrap();
         assert_eq!(loaded.verified.testimony, f.testimony);
         assert_eq!(
             loaded.hash,
             canonical_value_digest(&attestation.to_value()).unwrap()
         );
-        assert!(verify_acceptance_attestation(&attestation, &f.origin_node.public_key()).is_err());
-        assert!(verify_acceptance_attestation(&attestation, &f.attester.public_key()).is_err());
+        assert!(
+            verify_acceptance_attestation(&attestation, &f.origin_node.verifying_key()).is_err()
+        );
+        assert!(verify_acceptance_attestation(&attestation, &f.attester.verifying_key()).is_err());
     }
 
     #[test]
@@ -1776,7 +1779,7 @@ mod tests {
             .sign(&f.receiver)
             .unwrap()
         };
-        let key = f.receiver.public_key();
+        let key = f.receiver.verifying_key();
         let good_subject = f.testimony.subject_hash.clone();
         let good_expiry = f.testimony.expires_at.clone();
         assert!(
@@ -1874,7 +1877,7 @@ mod tests {
         // The same hash is not an acceptance until the receiver's own key
         // signed it and its head exists.
         let wrong_node = KeySigner::new(13);
-        assert!(verify_acceptance_attestation(&attestation, &wrong_node.public_key()).is_err());
+        assert!(verify_acceptance_attestation(&attestation, &wrong_node.verifying_key()).is_err());
     }
 
     #[test]
@@ -1886,7 +1889,7 @@ mod tests {
         let error = accept_testimony_for_owner(
             &state,
             &owner,
-            &f.origin_node.public_key(),
+            &f.origin_node.verifying_key(),
             f.testimony.clone(),
             "2026-10-22T00:00:00Z",
         )
@@ -1897,7 +1900,7 @@ mod tests {
         let error = accept_testimony_for_owner(
             &state,
             &stranger,
-            &f.origin_node.public_key(),
+            &f.origin_node.verifying_key(),
             f.testimony,
             "2026-10-22T00:00:00Z",
         )

@@ -161,7 +161,7 @@ external_content:
         let mut roots = vec![core.clone()];
         roots.extend(workflow.iter().cloned());
         roots.push(self.bundle.clone());
-        let key = self.signer.verifying_key();
+        let key = self.signer.public_key();
         let trust = crate::state::test_support::live_trust_store_with(vec![TrustedSigner {
             fingerprint: key.fingerprint().to_hex(),
             verifying_key: key,

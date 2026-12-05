@@ -661,7 +661,6 @@ fn valid_bundle_name(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rand::rngs::OsRng;
     use ryeos_node_runtime::registry::BundleRegistryReadLock;
 
     #[test]

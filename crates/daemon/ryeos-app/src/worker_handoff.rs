@@ -5152,21 +5152,21 @@ mod tests {
             evidence,
         };
         response
-            .validate_against(&request, &target.public_key())
+            .validate_against(&request, &target.verifying_key())
             .unwrap();
 
         let mut wrong_owner = request.clone();
         wrong_owner.owner_principal = "fp:other-owner".into();
         assert!(
             response
-                .validate_against(&wrong_owner, &target.public_key())
+                .validate_against(&wrong_owner, &target.verifying_key())
                 .is_err()
         );
 
         response.evidence.target_credential_generation += 1;
         assert!(
             response
-                .validate_against(&request, &target.public_key())
+                .validate_against(&request, &target.verifying_key())
                 .is_err()
         );
     }

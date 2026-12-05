@@ -76,7 +76,7 @@ pub fn inspect_remote_content_testimonies(app_root: &Path) -> Result<RemoteConte
     let (fingerprint, node_key) =
         node_public_key(&root.node().join("identity/public-identity.json"))?;
     let mut trust = ryeos_state::refs::TrustStore::new();
-    trust.insert(fingerprint.clone(), node_key);
+    trust.insert(fingerprint.clone(), node_key.clone());
     let cas = lillux::CasStore::new(root.state().join("objects"));
     let load = |hash: &str| -> Result<Value> {
         cas.get_object_bounded(hash, MAX_INSPECTED_OBJECT_BYTES)?
