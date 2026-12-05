@@ -156,8 +156,6 @@ handler_fns = ["handle"]
 
 [services."bundle/remove"]
 
-[services."bundle/sign"]
-
 [services."bundle/smoke"]
 handler_fns = ["handle"]
 

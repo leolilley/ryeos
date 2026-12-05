@@ -381,7 +381,7 @@ async fn items_list_applies_filters_and_accepts_include_shadowed() {
         json!({
             "kind": "tool",
             "space": "bundle",
-            "query": "core/sign",
+            "query": "core/fetch",
             "limit": 1,
             "include_shadowed": true
         }),
@@ -393,7 +393,7 @@ async fn items_list_applies_filters_and_accepts_include_shadowed() {
 
     let items = result["rows"].as_array().unwrap();
     assert_eq!(items.len(), 1, "coverage: {:?}", &result["coverage"]);
-    assert_eq!(items[0]["canonical_ref"], "tool:ryeos/core/sign");
+    assert_eq!(items[0]["canonical_ref"], "tool:ryeos/core/fetch");
     assert_eq!(items[0]["kind"], "tool");
     assert_eq!(items[0]["space"], "bundle");
 }
