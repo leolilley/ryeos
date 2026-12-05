@@ -116,7 +116,7 @@ impl ExternalExecutionChannelTransport for AttachedExternalExecutionTransport {
 
 pub fn attach_external_execution_channel(
     bootstrap: &ExternalSupervisorBootstrap,
-    supervisor_signing_key: &lillux::crypto::SigningKey,
+    supervisor_signing_key: &lillux::crypto::Ed25519SigningKey,
     network_inputs: &ryeos_state::external_execution::transport::ExternalCapturedNetworkInputs,
 ) -> Result<(ExecutionChannelBinding, AttachedExternalExecutionChannel)> {
     // The controller's durable registration transaction owns first-use expiry.
@@ -136,7 +136,7 @@ pub fn attach_external_execution_channel(
 /// a supervisor key or changes request bytes after an ambiguous response.
 pub fn attach_external_execution_channel_exact(
     bootstrap: &ExternalSupervisorBootstrap,
-    supervisor_signing_key: &lillux::crypto::SigningKey,
+    supervisor_signing_key: &lillux::crypto::Ed25519SigningKey,
     request: &ExternalChannelAttachRequest,
     network_inputs: &ryeos_state::external_execution::transport::ExternalCapturedNetworkInputs,
 ) -> Result<(ExecutionChannelBinding, AttachedExternalExecutionChannel)> {
@@ -146,7 +146,7 @@ pub fn attach_external_execution_channel_exact(
     ensure!(
         supervisor_public_key
             == ryeos_state::external_execution::encode_channel_public_key(
-                &supervisor_signing_key.verifying_key(),
+                &supervisor_signing_key.public_key(),
             )?,
         "external attachment request changed its retained supervisor key"
     );
@@ -178,14 +178,14 @@ pub fn attach_external_execution_channel_exact(
 /// pre-launch recovery path from the outer journal's `attached` stage.
 pub fn reconnect_external_execution_channel(
     bootstrap: &ExternalSupervisorBootstrap,
-    supervisor_signing_key: &lillux::crypto::SigningKey,
+    supervisor_signing_key: &lillux::crypto::Ed25519SigningKey,
     binding: &ExecutionChannelBinding,
     network_inputs: &ryeos_state::external_execution::transport::ExternalCapturedNetworkInputs,
 ) -> Result<AttachedExternalExecutionChannel> {
     bootstrap.validate_attached_binding(
         binding,
         &ryeos_state::external_execution::encode_channel_public_key(
-            &supervisor_signing_key.verifying_key(),
+            &supervisor_signing_key.public_key(),
         )?,
     )?;
     attached_channel(bootstrap, build_client(bootstrap, network_inputs)?)
@@ -197,7 +197,7 @@ pub fn reconnect_external_execution_channel(
 /// attachment, is dropped unused rather than kept as a fallback.
 pub fn select_exchange_transport(
     bootstrap: &ExternalSupervisorBootstrap,
-    supervisor_signing_key: &lillux::crypto::SigningKey,
+    supervisor_signing_key: &lillux::crypto::Ed25519SigningKey,
     binding: &ExecutionChannelBinding,
     network_inputs: &ryeos_state::external_execution::transport::ExternalCapturedNetworkInputs,
     window: &ryeos_state::external_execution::guest_window::GuestChannelWindow,
@@ -537,7 +537,7 @@ mod tests {
            guest_input_identity,
             guest_inputs,
             owner_public_key: encode_channel_public_key(
-                &lillux::crypto::SigningKey::from_bytes(&[51; 32]).verifying_key(),
+                &lillux::crypto::Ed25519SigningKey::from_seed(&[51; 32]).public_key(),
             )
             .unwrap(),
             bootstrap_capability: STANDARD.encode([52_u8; 32]),
@@ -746,13 +746,13 @@ mod tests {
             "program" => binding.candidate_program_digest = "5".repeat(64),
             "owner_key" => {
                 binding.owner_public_key = encode_channel_public_key(
-                    &lillux::crypto::SigningKey::from_bytes(&[61; 32]).verifying_key(),
+                    &lillux::crypto::Ed25519SigningKey::from_seed(&[61; 32]).public_key(),
                 )
                 .unwrap();
             }
             "supervisor_key" => {
                 binding.supervisor_public_key = encode_channel_public_key(
-                    &lillux::crypto::SigningKey::from_bytes(&[62; 32]).verifying_key(),
+                    &lillux::crypto::Ed25519SigningKey::from_seed(&[62; 32]).public_key(),
                 )
                 .unwrap();
             }
@@ -814,7 +814,7 @@ mod tests {
                 attach_success_response(server_bootstrap.clone(), request)
             })],
         );
-        let supervisor_key = lillux::crypto::SigningKey::from_bytes(&[53; 32]);
+        let supervisor_key = lillux::crypto::Ed25519SigningKey::from_seed(&[53; 32]);
         let (binding, _) = attach_external_execution_channel(
             &bootstrap,
             &supervisor_key,
@@ -856,7 +856,7 @@ mod tests {
                 certificate,
                 vec![Box::new(|_| panic!("rejected TLS peer received HTTP"))],
             );
-            let supervisor_key = lillux::crypto::SigningKey::from_bytes(&[53; 32]);
+            let supervisor_key = lillux::crypto::Ed25519SigningKey::from_seed(&[53; 32]);
             assert!(
                 attach_external_execution_channel(
                     &bootstrap,
@@ -890,7 +890,7 @@ mod tests {
                 .into_bytes()
             })],
         );
-        let supervisor_key = lillux::crypto::SigningKey::from_bytes(&[53; 32]);
+        let supervisor_key = lillux::crypto::Ed25519SigningKey::from_seed(&[53; 32]);
         assert!(
             attach_external_execution_channel(
                 &bootstrap,
@@ -937,7 +937,7 @@ mod tests {
                 TEST_SERVER_DER,
                 vec![Box::new(move |_| response.clone())],
             );
-            let supervisor_key = lillux::crypto::SigningKey::from_bytes(&[53; 32]);
+            let supervisor_key = lillux::crypto::Ed25519SigningKey::from_seed(&[53; 32]);
             let Err(error) = attach_external_execution_channel(
                 &bootstrap,
                 &supervisor_key,
@@ -968,7 +968,7 @@ mod tests {
                 unknown_field_attach_response(server_bootstrap.clone(), request)
             })],
         );
-        let supervisor_key = lillux::crypto::SigningKey::from_bytes(&[53; 32]);
+        let supervisor_key = lillux::crypto::Ed25519SigningKey::from_seed(&[53; 32]);
         let Err(error) = attach_external_execution_channel(
             &bootstrap,
             &supervisor_key,
@@ -1015,7 +1015,7 @@ mod tests {
                     mutated_attach_response(server_bootstrap.clone(), request, mutation)
                 })],
             );
-            let supervisor_key = lillux::crypto::SigningKey::from_bytes(&[53; 32]);
+            let supervisor_key = lillux::crypto::Ed25519SigningKey::from_seed(&[53; 32]);
             assert!(
                 attach_external_execution_channel(
                     &bootstrap,
@@ -1067,7 +1067,7 @@ mod tests {
                     assert_eq!(
                         attach.supervisor_public_key,
                         encode_channel_public_key(
-                            &lillux::crypto::SigningKey::from_bytes(&[53; 32]).verifying_key()
+                            &lillux::crypto::Ed25519SigningKey::from_seed(&[53; 32]).public_key()
                         )
                         .unwrap()
                     );
@@ -1085,7 +1085,7 @@ mod tests {
             outer_directory,
             bootstrap,
             captured_network_inputs,
-            lillux::crypto::SigningKey::from_bytes(&[53; 32]),
+            lillux::crypto::Ed25519SigningKey::from_seed(&[53; 32]),
             host.factory(),
             host.destination(),
             &census(&host),
@@ -1127,7 +1127,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             binding.supervisor_public_key,
-            encode_channel_public_key(&recovered.supervisor_signing_key().verifying_key()).unwrap()
+            encode_channel_public_key(&recovered.supervisor_signing_key().public_key()).unwrap()
         );
         retire(&host, recovered.record_binding(binding).unwrap().close());
         assert_eq!(server.join().unwrap(), 2);
@@ -1189,7 +1189,7 @@ mod tests {
                     }),
                 ],
             );
-            let supervisor_key = lillux::crypto::SigningKey::from_bytes(&[53; 32]);
+            let supervisor_key = lillux::crypto::Ed25519SigningKey::from_seed(&[53; 32]);
             let (_, mut channel) = attach_external_execution_channel(
                 &bootstrap,
                 &supervisor_key,
@@ -1241,7 +1241,7 @@ mod tests {
                     Box::new(move |_| response.clone()),
                 ],
             );
-            let supervisor_key = lillux::crypto::SigningKey::from_bytes(&[53; 32]);
+            let supervisor_key = lillux::crypto::Ed25519SigningKey::from_seed(&[53; 32]);
             let (_, mut channel) = attach_external_execution_channel(
                 &bootstrap,
                 &supervisor_key,
@@ -1273,7 +1273,7 @@ mod tests {
                 Box::new(|_| Vec::new()),
             ],
         );
-        let supervisor_key = lillux::crypto::SigningKey::from_bytes(&[53; 32]);
+        let supervisor_key = lillux::crypto::Ed25519SigningKey::from_seed(&[53; 32]);
         let (_, mut channel) = attach_external_execution_channel(
             &bootstrap,
             &supervisor_key,
@@ -1336,7 +1336,7 @@ mod tests {
     fn proxy_environment_child() {
         let origin = std::env::var("RYEOS_TEST_CONTROLLER_ORIGIN").unwrap();
         let bootstrap = bootstrap(origin, vec![TEST_CA_DER.to_owned()]);
-        let supervisor_key = lillux::crypto::SigningKey::from_bytes(&[53; 32]);
+        let supervisor_key = lillux::crypto::Ed25519SigningKey::from_seed(&[53; 32]);
         attach_external_execution_channel(
             &bootstrap,
             &supervisor_key,
@@ -1347,7 +1347,7 @@ mod tests {
 
     fn stream_binding(
         bootstrap: &ExternalSupervisorBootstrap,
-        supervisor: &lillux::crypto::SigningKey,
+        supervisor: &lillux::crypto::Ed25519SigningKey,
         issued_at_ms: i64,
     ) -> ExecutionChannelBinding {
         ExecutionChannelBinding {
@@ -1364,7 +1364,7 @@ mod tests {
             candidate_program_digest: bootstrap.candidate_program.digest().unwrap(),
             channel_nonce: "f".repeat(64),
             owner_public_key: bootstrap.owner_public_key.clone(),
-            supervisor_public_key: encode_channel_public_key(&supervisor.verifying_key()).unwrap(),
+            supervisor_public_key: encode_channel_public_key(&supervisor.public_key()).unwrap(),
             issued_at_ms,
             execution_deadline_ms: issued_at_ms
                 + i64::from(bootstrap.execution_timeout_seconds) * 1_000,
@@ -1385,7 +1385,7 @@ mod tests {
             vec![TEST_CA_DER.to_owned()],
         );
         let inputs = test_network_inputs(&bootstrap);
-        let supervisor = lillux::crypto::SigningKey::from_bytes(&[43; 32]);
+        let supervisor = lillux::crypto::Ed25519SigningKey::from_seed(&[43; 32]);
         let binding = stream_binding(&bootstrap, &supervisor, lillux::time::timestamp_millis());
         let window = ryeos_state::external_execution::guest_window::GuestChannelWindow::starting_now_for_single_clock_harness(&binding).unwrap();
         let selected =
@@ -1416,7 +1416,7 @@ mod tests {
 
         // A stream contract whose binding is not this supervisor's opens
         // nothing, not even the request/response channel.
-        let other = lillux::crypto::SigningKey::from_bytes(&[44; 32]);
+        let other = lillux::crypto::Ed25519SigningKey::from_seed(&[44; 32]);
         assert!(
             select_exchange_transport(&bootstrap, &other, &binding, &inputs, &window, None)
                 .is_err()
@@ -1430,7 +1430,7 @@ mod tests {
             vec![TEST_CA_DER.to_owned()],
         );
         let inputs = test_network_inputs(&bootstrap);
-        let supervisor = lillux::crypto::SigningKey::from_bytes(&[41; 32]);
+        let supervisor = lillux::crypto::Ed25519SigningKey::from_seed(&[41; 32]);
         let now = lillux::time::timestamp_millis();
         let binding = stream_binding(&bootstrap, &supervisor, now);
         let window = ryeos_state::external_execution::guest_window::GuestChannelWindow::starting_now_for_single_clock_harness(&binding).unwrap();
@@ -1443,7 +1443,7 @@ mod tests {
         )
         .unwrap();
 
-        let other = lillux::crypto::SigningKey::from_bytes(&[42; 32]);
+        let other = lillux::crypto::Ed25519SigningKey::from_seed(&[42; 32]);
         assert!(
             stream_transport::connect_external_execution_stream(
                 &bootstrap, &other, &binding, &inputs, &window,

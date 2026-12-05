@@ -189,7 +189,7 @@ fn bootstrap() -> ExternalSupervisorBootstrap {
         guest_input_identity,
         guest_inputs,
         owner_public_key: encode_channel_public_key(
-            &lillux::crypto::SigningKey::from_bytes(&[51; 32]).verifying_key(),
+            &lillux::crypto::Ed25519SigningKey::from_seed(&[51; 32]).public_key(),
         )
         .unwrap(),
         bootstrap_capability: STANDARD.encode([7_u8; 32]),
@@ -376,7 +376,7 @@ fn fixed_source_descriptors_cannot_start_mounted_supervisor() {
             b"127.0.0.1 localhost\n",
         )
         .unwrap(),
-        lillux::crypto::generate_signing_key(),
+        lillux::crypto::Ed25519SigningKey::generate(),
         host.factory(),
         host.destination(),
         &ryeos_state::external_execution::native_journal::testing::census(&host),
@@ -399,7 +399,7 @@ fn fixed_source_descriptors_cannot_start_mounted_supervisor() {
         channel_nonce: "f".repeat(64),
         owner_public_key: admitted.owner_public_key.clone(),
         supervisor_public_key: encode_channel_public_key(
-            &prepared.supervisor_signing_key().verifying_key(),
+            &prepared.supervisor_signing_key().public_key(),
         )
         .unwrap(),
         issued_at_ms,
