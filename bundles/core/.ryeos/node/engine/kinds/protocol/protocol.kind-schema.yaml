@@ -1,6 +1,6 @@
-# ryeos:signed:2026-11-14T12:20:23Z:cd36fc3d1c1e0117bbc219dfa237bb733b48fd917c36aa9c8ab629f1fdb0b9ac:+7I7hFYZFUUKJTQl09rEzOtSxYqhH/ce5MW0RghkIk1XwmnYyJzazs1BxbX05A8kdxxHe2xkzflk8VNRQeaPDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T23:39:33Z:1fb542a869b086112b53f1598ff1c4f67ee5e983ae8ef7bb2a7364a561658b9d:eMZC5XR5Hq1/zqrqEsTdAcGWF132N9Lcj7O20EnIL77/qsjUcv2MQxOtWW+I0s/IcBe/3KyyWP4oo1f8dNYvAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "engine/kinds/protocol"
-version: "1.1.0"
+version: "1.2.0"
 location:
   directory: protocols
 effective_trust:
@@ -47,4 +47,8 @@ metadata:
     abi_version:
       from: path
       key: abi_version
+      required: true
+    recording_depth:
+      from: path
+      key: recording_depth
       required: true

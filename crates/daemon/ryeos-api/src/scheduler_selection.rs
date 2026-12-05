@@ -11,10 +11,11 @@ use anyhow::{Context, Result};
 /// participant. A node's composition selects the scheduler exactly when it
 /// installs at least one of them. The refs are literal so the selection can be
 /// read by a build that does not compile the handlers.
-const SCHEDULER_SERVICE_REFS: [&str; 8] = [
+const SCHEDULER_SERVICE_REFS: [&str; 9] = [
     "service:scheduler/register",
     "service:scheduler/deregister",
     "service:scheduler/explain",
+    "service:scheduler/explain_fire",
     "service:scheduler/list",
     "service:scheduler/show_fires",
     "service:scheduler/pause",

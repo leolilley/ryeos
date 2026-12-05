@@ -1417,6 +1417,7 @@ async fn handle_finalize(
         &params.warnings,
     );
     let completion = ryeos_engine::contracts::ExecutionCompletion {
+        launch_failure_diagnostic: None,
         status: params.status,
         outcome_code: params.outcome_code,
         result: params.result,
@@ -2933,6 +2934,7 @@ mod tests {
                 ]),
             ),
             provider_env: Arc::new(ryeos_app::vault::ProviderEnvironment::none()),
+            route_handlers: Default::default(),
             vault_ceilings: std::sync::Arc::new(ryeos_app::vault::VaultCeilings::operator_only(
                 "fp:test-operator",
             )),
@@ -3865,6 +3867,7 @@ mod tests {
             .finalize_from_completion_with_project_snapshot(
                 "T-project",
                 &ryeos_engine::contracts::ExecutionCompletion {
+                    launch_failure_diagnostic: None,
                     status: ryeos_engine::contracts::ThreadTerminalStatus::Completed,
                     outcome_code: Some("success".to_string()),
                     result: Some(json!({"ok": true})),

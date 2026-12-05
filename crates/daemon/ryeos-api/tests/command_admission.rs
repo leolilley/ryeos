@@ -82,12 +82,14 @@ async fn command_capability_does_not_grant_target_capability() {
     )
     .await
     .unwrap_err();
-    assert!(matches!(error, HandlerError::Forbidden(_)), "{error:?}");
-    assert!(
-        error
-            .to_string()
-            .contains("ryeos.execute.service.node/status"),
-        "{error}"
+    let HandlerError::Structured { code, status, body } = &error else {
+        panic!("the refusal must be typed: {error:?}");
+    };
+    assert_eq!(code, "missing_required_capability", "{body}");
+    assert_eq!(*status, 403, "{body}");
+    assert_eq!(
+        body["required_capability"], "ryeos.execute.service.node/status",
+        "{body}"
     );
     assert!(state.state_store.list_threads(10).unwrap().is_empty());
 }

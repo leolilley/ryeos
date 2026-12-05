@@ -1107,6 +1107,7 @@ fn build_test_state() -> (
         ),
         vault: Arc::new(ryeos_app::vault::EmptyVault),
         provider_env: std::sync::Arc::new(ryeos_app::vault::ProviderEnvironment::none()),
+        route_handlers: Default::default(),
         vault_ceilings: std::sync::Arc::new(ryeos_app::vault::VaultCeilings::operator_only(
             "fp:test-operator",
         )),
@@ -3181,6 +3182,7 @@ fn store_structured_session_capsule(state: &AppState) -> (String, String, serde_
                 host_origin: None,
             },
             admitted_project_root: None,
+            recording_depths: Vec::new(),
         },
         execution_realization_hash: "8".repeat(64),
         source_binding_hash: None,

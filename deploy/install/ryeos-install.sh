@@ -46,6 +46,35 @@ done
 # The platform scope, stated before anything is fetched.
 [[ "$(uname -s)" == Linux ]] || fail "RyeOS runs on Linux only (this is $(uname -s)); macOS and Windows are not supported"
 [[ "$(uname -m)" == x86_64 ]] || fail "RyeOS is distributed for x86-64 only (this is $(uname -m)); AArch64 is not yet distributed"
+# The host floor, checked before anything is fetched, so an older host is told
+# in words and not by the loader. These two numbers are the node's own
+# (crates/kernel/lillux/src/host_floor.rs); the installer's test checks that
+# they agree.
+kernel_floor=6.9
+glibc_floor=2.39
+supported="Debian 13 or newer, Ubuntu 26.04, Ubuntu 24.04 with the HWE kernel, Fedora, Arch and Void"
+# below HAVE FLOOR: both "major.minor".
+below() {
+    local have_major="${1%%.*}" have_minor="${1#*.}" floor_major="${2%%.*}" floor_minor="${2#*.}"
+    ((10#$have_major < 10#$floor_major || (10#$have_major == 10#$floor_major && 10#$have_minor < 10#$floor_minor)))
+}
+kernel_release="$(uname -r)"
+[[ "$kernel_release" =~ ^([0-9]+)\.([0-9]+) ]] || fail "cannot read the kernel release: $kernel_release"
+kernel_version="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}"
+if below "$kernel_version" "$kernel_floor"; then
+    fail "kernel_feature_missing: this node requires Linux $kernel_floor or newer; this host runs $kernel_release (on Ubuntu 24.04, install the HWE kernel)
+supported: $supported"
+fi
+glibc_line="$(getconf GNU_LIBC_VERSION 2>/dev/null || true)"
+if [[ ! "$glibc_line" =~ ^glibc\ ([0-9]+)\.([0-9]+) ]]; then
+    fail "glibc_missing: this node requires glibc $glibc_floor or newer; this host has no glibc
+supported: $supported"
+fi
+glibc_version="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}"
+if below "$glibc_version" "$glibc_floor"; then
+    fail "glibc_below_floor: this node requires glibc $glibc_floor or newer; this host has $glibc_version
+supported: $supported"
+fi
 command -v curl >/dev/null || fail "curl is required"
 command -v sha256sum >/dev/null || fail "sha256sum is required"
 
@@ -114,7 +143,7 @@ root_owned_tree() {
 }
 if root_owned_tree "$prefix/bin" && [[ "$(stat -c %u "$prefix/bin/ryeosd")" == 0 ]]; then
     printf 'ryeos-install: then, once, associate the node with a host service (as the account that runs it):\n'
-    printf '  %s/bin/ryeos node host setup --confirm --node-memory-bytes <bytes> --node-processes <count>\n' "$prefix"
+    printf '  %s/bin/ryeos node host setup --confirm --node-memory-bytes <bytes> --node-processes <count> --controller-reserve-bytes <bytes> --controller-oom-score-adj -500\n' "$prefix"
 else
     printf 'ryeos-install: %s/bin is not a root-owned tree, so a node installed here cannot run under a host service\n' "$prefix"
     printf 'ryeos-install: (ryeos node host setup refuses it); the standard profile needs one on a bare machine.\n'

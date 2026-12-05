@@ -166,6 +166,25 @@ pub fn vault_name_handler_error(refusal: &crate::vault::VaultNameRefusal) -> Han
     }
 }
 
+/// The structured response for a delivery refused because the recipient may
+/// not receive the node's own secrets and its principal has no envelope yet:
+/// 403, the stable code, and the names asked for.
+pub fn principal_vault_unavailable_error(error: &crate::vault::VaultReadError) -> HandlerError {
+    let names = match error {
+        crate::vault::VaultReadError::PrincipalVaultUnavailable { names, .. } => names.clone(),
+        _ => Vec::new(),
+    };
+    HandlerError::Structured {
+        code: crate::vault::PRINCIPAL_VAULT_UNAVAILABLE.to_owned(),
+        status: 403,
+        body: serde_json::json!({
+            "code": crate::vault::PRINCIPAL_VAULT_UNAVAILABLE,
+            "error": error.to_string(),
+            "names": names,
+        }),
+    }
+}
+
 /// The structured response for a selection that disagrees with the remote
 /// testimony: 409 because the request is well formed and conflicts with the
 /// testimony the node holds; only a different selection cures it.
@@ -252,8 +271,36 @@ fn typed_operator_refusal(error: &(dyn std::error::Error + 'static)) -> Option<H
     if let Some(engine_error) = error.downcast_ref::<ryeos_engine::error::EngineError>() {
         return project_shadow_handler_error(engine_error);
     }
+    if let Some(reserved) = error.downcast_ref::<ryeos_bundle::ReservedNamespaceRefusal>() {
+        return Some(reserved_namespace_handler_error(reserved));
+    }
     None
 }
+
+/// The structured response for a bundle that is named for, or declares, a
+/// namespace the node reserves: 409 because the request is well formed and
+/// the conflict is in the bundle's own manifest.
+pub fn reserved_namespace_handler_error(
+    refusal: &ryeos_bundle::ReservedNamespaceRefusal,
+) -> HandlerError {
+    HandlerError::Structured {
+        code: ryeos_bundle::ReservedNamespaceRefusal::CODE.to_owned(),
+        status: 409,
+        body: serde_json::json!({
+            "code": ryeos_bundle::ReservedNamespaceRefusal::CODE,
+            "error": refusal.to_string(),
+            "bundle": refusal.bundle,
+            "namespace": refusal.namespace,
+            "retryable": false,
+            "remediation": "rename the bundle and remove the namespace from its `owns_namespaces`",
+        }),
+    }
+}
+
+/// Stable code for a project file that sits inside an installed bundle's
+/// name or owned namespace and so cannot stand in for the bundle.
+pub const PROJECT_ITEM_SHADOWS_INSTALLED_BUNDLE_CODE: &str =
+    "project_item_shadows_installed_bundle";
 
 /// Stable code for a ref left unavailable because a project file shadows an
 /// installed bundle item of a kind that refuses it.
@@ -289,6 +336,25 @@ pub fn project_shadow_handler_error(
                 "bundle_path": bundle_path.display().to_string(),
                 "retryable": false,
                 "remediation": "rename or remove the project file",
+            }),
+        }),
+        EngineError::ReservedNamespaceShadow {
+            canonical_ref,
+            namespace,
+            bundle,
+            project_path,
+        } => Some(HandlerError::Structured {
+            code: PROJECT_ITEM_SHADOWS_INSTALLED_BUNDLE_CODE.to_owned(),
+            status: 409,
+            body: serde_json::json!({
+                "code": PROJECT_ITEM_SHADOWS_INSTALLED_BUNDLE_CODE,
+                "error": error.to_string(),
+                "item_ref": canonical_ref,
+                "namespace": namespace,
+                "bundle": bundle,
+                "project_path": project_path.display().to_string(),
+                "retryable": false,
+                "remediation": "move the project file to the project's own namespace",
             }),
         }),
         _ => None,
@@ -337,6 +403,56 @@ mod project_shadow_tests {
                 }
                 other => panic!("expected the named shadow conflict, got {other:?}"),
             }
+        }
+    }
+
+    /// The engine's namespace-shadow refusal carries its stable code as a
+    /// structured field, whatever wraps it, and names the ref, the namespace,
+    /// the bundle and the project file.
+    #[test]
+    fn installed_bundle_namespace_shadow_carries_a_structured_code() {
+        let refusal = || ryeos_engine::error::EngineError::ReservedNamespaceShadow {
+            canonical_ref: "config:bundle-release/payload-ownership".to_owned(),
+            namespace: "bundle-release".to_owned(),
+            bundle: "bundle-release".to_owned(),
+            project_path: "/work/project/.ryeos/config/bundle-release/payload-ownership.yaml"
+                .into(),
+        };
+        let direct = anyhow::Error::new(refusal());
+        let wrapped = anyhow::Error::new(refusal()).context("run the release step");
+        for error in [direct, wrapped] {
+            match extract_handler_error(&error) {
+                Some(HandlerError::Structured { code, status, body }) => {
+                    assert_eq!(code, "project_item_shadows_installed_bundle");
+                    assert_eq!(code, PROJECT_ITEM_SHADOWS_INSTALLED_BUNDLE_CODE);
+                    assert_eq!(status, 409);
+                    assert_eq!(body["code"], "project_item_shadows_installed_bundle");
+                    assert_eq!(body["item_ref"], "config:bundle-release/payload-ownership");
+                    assert_eq!(body["namespace"], "bundle-release");
+                    assert_eq!(body["bundle"], "bundle-release");
+                }
+                other => panic!("expected the structured shadow refusal, got {other:?}"),
+            }
+        }
+    }
+
+    /// A reserved-namespace claim by a bundle is a structured 409 naming the
+    /// bundle and the namespace.
+    #[test]
+    fn reserved_namespace_claim_carries_a_structured_code() {
+        let error = anyhow::Error::new(ryeos_bundle::ReservedNamespaceRefusal {
+            bundle: "squatter".to_owned(),
+            namespace: "release-execution".to_owned(),
+        })
+        .context("preflight");
+        match extract_handler_error(&error) {
+            Some(HandlerError::Structured { code, status, body }) => {
+                assert_eq!(code, "bundle_namespace_reserved");
+                assert_eq!(status, 409);
+                assert_eq!(body["bundle"], "squatter");
+                assert_eq!(body["namespace"], "release-execution");
+            }
+            other => panic!("expected the structured reserved-namespace refusal, got {other:?}"),
         }
     }
 
