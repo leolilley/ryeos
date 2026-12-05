@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-04T10:30:26Z:cf029606977bcdd1ffd4845ec17b1c6f54b0f1b0ee7bb827aea6a1c28d733764:cGrX9oqtX3qqhDwFe0UVhBSMX2CueOk/J1Y4kBHVH0fAeIjJLobCxXNeOFAP/D/Zwjd62PpCuP9PKU93u/aYAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T17:29:31Z:d979f31beb9400072d116ce27648097a3b2220d085a2433f37ccd0940af53df5:J3gc2bg05LqNkDUlHHxqdzs8JlkUso/dfUOzDTF6dK4VptZtb1q2urgqOkUjeKPq1+Foaf0Qgw7u1atZM9wcDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, lifecycle, init, start, stop, status]
