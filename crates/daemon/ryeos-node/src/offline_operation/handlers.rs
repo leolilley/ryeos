@@ -827,7 +827,7 @@ pub(super) fn trust_pin(ctx: &HandlerContext<'_>) -> Result<Value> {
     .map_err(|error| anyhow::anyhow!("{error}"))?;
     // The key enters a signer role: judge its algorithm from the key-role
     // table, keeping the typed refusal.
-    lillux::crypto::admit_tagged(&doc.public_key, lillux::crypto::role::TRUSTED_SIGNER)
+    lillux::crypto::admit_tagged(&doc.public_key, role.as_str())
         .map_err(|refusal| crate::trust_registry::TrustChangeError::KeyNotAdmitted { refusal })?;
     let key = doc
         .decode_verifying_key()

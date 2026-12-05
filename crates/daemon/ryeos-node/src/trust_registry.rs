@@ -477,15 +477,12 @@ fn plan(
             // algorithm from the key-role table before anything else.
             let named = SuccessionStatement::parse_unverified(statement)
                 .map_err(|reason| TrustChangeError::SuccessionInvalid { reason })?;
-            lillux::crypto::admit_tagged(
-                &named.new_public_key,
-                lillux::crypto::role::SUCCESSOR_SIGNER,
-            )
-            .map_err(|refusal| TrustChangeError::KeyNotAdmitted { refusal })?;
+            lillux::crypto::admit_tagged(&named.new_public_key, old.role.as_str())
+                .map_err(|refusal| TrustChangeError::KeyNotAdmitted { refusal })?;
             let parsed = SuccessionStatement::parse_and_verify(statement, old)
                 .map_err(|reason| TrustChangeError::SuccessionInvalid { reason })?;
             let new_key = parsed
-                .new_verifying_key()
+                .new_verifying_key(old.role)
                 .map_err(|reason| TrustChangeError::SuccessionInvalid { reason })?;
             let new_record = SignerRecord::new(
                 &new_key,

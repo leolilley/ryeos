@@ -99,13 +99,13 @@ mod tests {
             "p256:{}",
             base64::engine::general_purpose::STANDARD.encode(p256_bytes())
         );
-        match tagged(&text, lillux::crypto::role::TRUSTED_SIGNER) {
+        match tagged(&text, lillux::crypto::role::PUBLISHER) {
             Err(KeyRead::NotAdmitted(detail)) => {
                 assert!(
                     detail.starts_with("key_algorithm_not_admitted_for_role"),
                     "{detail}"
                 );
-                assert!(detail.contains("trusted signer"), "{detail}");
+                assert!(detail.contains("publisher"), "{detail}");
             }
             other => panic!("unexpected {other:?}"),
         }
@@ -119,7 +119,7 @@ mod tests {
             "ed25519:{}",
             base64::engine::general_purpose::STANDARD.encode(signing.verifying_key().as_bytes())
         );
-        let key = tagged(&text, lillux::crypto::role::TRUSTED_SIGNER).unwrap();
+        let key = tagged(&text, lillux::crypto::role::PUBLISHER).unwrap();
         let signature = signing.sign(b"message").to_bytes();
         let encoded = base64::engine::general_purpose::STANDARD.encode(signature);
         assert_eq!(verify_base64(&key, b"message", &encoded), Ok(()));
