@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-05T03:30:40Z:77be4dba1af59b94144e6b30d38ad2d3d97da128ab011986ebceb26f8980f9d3:vaKVqK93tzWcfZWEplqJeHQYcIjsH9SgHS6wU3nTXaZk3ohXPIXa33qr2v9Fa/La+pusq+iUzwUYe6oJH5cGDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T03:34:55Z:0febe09286c2beb80ef854888f0c7c1a1d31ad1df576e21c1ff3a4bed54d4a03:SVZ+IRJOFxEUIBm9mYJtSCUjC4nXZXwmACA2c9uxGUoh0EhDEsAKVnfe5Xtr8mZLgW9IRaLDa5ECHzb+NW/ZCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -1363,6 +1363,8 @@ GATE_WIRING_PREFIXES = (
     ".ryeos/tools/ryeos/development/repository-validation/",
     ".ryeos/tools/ryeos/development/runner-host/",
     ".ryeos/tools/ryeos/development/dev-host/",
+    # Maintainer helpers the static job runs (official claims, signing checks).
+    ".ryeos/tools/ryeos/development/maintainer/",
     ".ryeos/tools/ryeos/development/browser-assets-production/",
     ".ryeos/tools/ryeos/development/release-rollover/",
     ".ryeos/config/development/",
