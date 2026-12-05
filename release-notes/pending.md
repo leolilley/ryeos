@@ -64,7 +64,7 @@ Nothing in a newer release reaches an existing node by itself: at start the node
    `ryeos init --non-interactive --source <prefix>/share/ryeos --node-profile <the node's profile> --host-class <the node's class> (read both from `ryeos node doctor`, which prints the recorded identity) --substrate-image-digest "sha256:$D" --substrate-protocol 1 --replace-node-policy-generation --confirm-node-policy-generation-replacement --replace-substrate-identity --confirm-substrate-identity-replacement`
    Add the `--trust-file` arguments you gave at first init. If it refuses with `replacement_strands_bindings`, it names each binding the new bundles would strand; add `--invalidate-binding <section>/<id>` for each and rerun.
 5. If the node has a host service, rebuild its binding (this release changes the binding schema): `ryeos node host retire --confirm`, then `ryeos node host setup --confirm --node-memory-bytes <N> --node-processes <N> --controller-reserve-bytes <N> --controller-oom-score-adj <N>`. Use the values you chose at setup; the node does not print the old ones. Without this, start refuses `host_service_binding_stale`.
-6. Reset the runtime store to this release's epoch (the runtime store changes with this release): `ryeos node reset execution-history --confirm --schema-cut-from <the node's current epoch> --schema-cut-to 154`, which is `--schema-cut-from 152 --schema-cut-to 154` for an rc.1 node. Nothing is migrated: the older execution history is cleared, not read. Without this, start refuses the older store. The epoch entry under `## Cuts` carries the same step.
+6. Reset the runtime store to this release's epoch (the runtime store changes with this release): `ryeos node reset execution-history --confirm --schema-cut-from <the node's current epoch> --schema-cut-to 155`, which is `--schema-cut-from 152 --schema-cut-to 155` for an rc.1 node. Nothing is migrated: the older execution history is cleared, not read. Without this, start refuses the older store. The epoch entry under `## Cuts` carries the same step.
 7. `ryeos start`, then `ryeos node doctor`.
 
 Known gaps in this release: the start failure for old bundles does not name this procedure; the package's upgrade message repeats the fresh-install line; there is no command that prints the substrate digest or adopts a new bundle tree short of `ryeos init`; the four refusals (old bundles, substrate identity, host binding, runtime epoch) appear one at a time.
@@ -151,16 +151,16 @@ Operator steps:
 - Covered by the single runtime operator epoch reset in the epoch entry below. Nothing is migrated; older capsules are cleared, not read.
 
 ### version crates/state/ryeos-state/src/objects/thread_snapshot.rs::THREAD_SNAPSHOT_SCHEMA_VERSION
-The thread snapshot is schema 15: a terminal snapshot records the recording depth its protocol declared and what the daemon observed among the run's stored events when it settled. Snapshots without it are refused, not read.
+The thread snapshot is schema 16: a terminal snapshot records the recording depth its protocol declared and what the daemon observed among the run's stored events when it settled (schema 15), and the run's turn metrics: the daemon's own elapsed time, paused time, step count and compaction count, shown by `threads/get` as `thread.turn_metrics`. Snapshots without them are refused, not read.
 
 Operator steps:
 - Covered by the single runtime operator epoch reset in the epoch entry below. Nothing is migrated; older snapshots are cleared.
 
 ### version crates/daemon/ryeos-app/src/runtime_db.rs::RUNTIME_OPERATOR_SCHEMA_EPOCH
-Runtime operator epoch 154 covers launch capsule schema 43 and thread snapshot schema 15 above.
+Runtime operator epoch 155 covers launch capsule schema 43 and thread snapshot schema 16 above.
 
 Operator steps:
-- Run `ryeos node reset execution-history --confirm --schema-cut-from <the node's current epoch> --schema-cut-to 154` once on the next upgrade (a node at epoch 153 uses `--schema-cut-from 153`; a node at 152 uses `--schema-cut-from 152`). If another change takes 154 first, the numbers in this entry move to the next free epoch.
+- Run `ryeos node reset execution-history --confirm --schema-cut-from <the node's current epoch> --schema-cut-to 155` once on the next upgrade (a node at epoch 154 uses `--schema-cut-from 154`; a node at 153 uses `--schema-cut-from 153`; a node at 152 uses `--schema-cut-from 152`). If another change takes 155 first, the numbers in this entry move to the next free epoch.
 
 ### version crates/daemon/ryeos-node/src/supervision.rs::HOST_SERVICE_BINDING_SCHEMA_VERSION
 The host-service association now records the memory kept for the daemon (`controller_reserve_bytes`) and the daemon's `oom_score_adj` (`controller_oom_score_adj`), and `ryeos node host setup` requires both: `--controller-reserve-bytes <size>` (positive, below `--node-memory-bytes`; no job is given more than the ceiling less it) and `--controller-oom-score-adj <score>` (-999 to -1; the recipes use -500). A node set up by an earlier release is refused with `host_service_binding_stale` by `ryeos start` and `ryeos node host setup` until it is set up again.

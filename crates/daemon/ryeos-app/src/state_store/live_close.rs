@@ -2363,6 +2363,8 @@ fn advance_close(
                 selected_invocations,
                 launch_task_abort_handles,
                 active_in_process_handlers,
+                #[cfg(test)]
+                    settle_clock_override: _,
             } = store;
             // Admitting trust is an immutable signer snapshot with no native
             // custody; it ends with the Store's admission surface.

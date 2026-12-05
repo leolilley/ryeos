@@ -257,9 +257,10 @@ pub use thread_snapshot::{
     CapturedNodeHistoryPolicyProvenance, CapturedPolicyProvenance,
     CapturedThreadHistoryMinimumClamp, CapturedThreadHistoryPolicy, MAX_TERMINAL_DURATION_SECONDS,
     MAX_THREAD_RESULT_CONTENT_BYTES, ManagedRuntimeTerminalSupplement, RecordingDepthRecord,
-    RecordingObservation, THREAD_SNAPSHOT_SCHEMA_VERSION, ThreadHistoryRetention, ThreadSnapshot,
-    ThreadSnapshotBuilder, ThreadStatus, ThreadUsage, UsageSubject, parse_canonical_timestamp,
-    validate_thread_result_content,
+    RecordingObservation, THREAD_SNAPSHOT_SCHEMA_VERSION, TURN_CHECKS_NOT_RECORDED,
+    TURN_CONTEXT_BUDGET_NOT_REPORTED, ThreadHistoryRetention, ThreadSnapshot,
+    ThreadSnapshotBuilder, ThreadStatus, ThreadUsage, TurnMetrics, UsageSubject,
+    parse_canonical_timestamp, validate_thread_result_content,
 };
 pub use worker_session_restore::{
     WORKER_SESSION_RESTORE_CONTRACT, WORKER_SESSION_RESTORE_KIND, WORKER_SESSION_RESTORE_SCHEMA,
