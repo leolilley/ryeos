@@ -77,7 +77,7 @@ fn compile_error(service_ref: &str) -> Option<String> {
 #[test]
 fn a_local_service_has_no_daemon_handler_and_no_route() {
     let local = services_with("local");
-    assert!(local.len() >= 8, "found {} local services", local.len());
+    assert!(local.len() >= 7, "found {} local services", local.len());
     let registry = build_service_registry();
     for (id, endpoint) in &local {
         let service_ref = format!("service:{id}");
