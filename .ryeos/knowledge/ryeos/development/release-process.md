@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T00:40:09Z:7ae7094d624689c0963381fa1ff022856fda2a728419a4fdfd5811117ecdec9e:Bu/rPO698503P/sHilpoyuhaEbD2UzKxe4bsaneOnHcpf/jDXOeqlhLIgM6vyhspdBTarzBP1mcAjHRXm4W4Cw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T00:41:07Z:6781038f8ff8402e2bce76ab372172b6c45b05230d723166a04ceaeec3fc2516:usulw2ce9JpetsLxQ8ebpOoyfLuYJu00cWqwOg6hymd07BWF+fAFi+hmkb1rak5ll5/2vDwkvFWNx9n6PDP8DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "release-process"
@@ -249,9 +249,10 @@ The publishing jobs name `environment: release`, which they use only for its
 secrets; no reviewer or approval is attached to it. They run only off the tag
 push, never on a dry run. The v0.6.0-rc.1 publish run is 47447197539.
 
-Plan for about 2.5 hours from the tag push to published: the build and
-publish of the artifacts first, then the rollover gate's window of at most
-2 h 10 min, then the final publish.
+Plan for three to four hours from the tag push to published: the build and
+publish of the artifacts first (over an hour for v0.6.0-rc.1: its "Publish
+release artifacts" job started 12:46 NZ and was still running at 13:50), then
+the rollover gate's window of at most 2 h 10 min, then the final publish.
 
 Release publication does not run repository, runtime, model or image tests;
 CI and qualification are independent evidence. If a job fails, see
