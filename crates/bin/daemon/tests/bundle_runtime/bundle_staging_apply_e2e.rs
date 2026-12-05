@@ -508,6 +508,73 @@ async fn ryeos_start_leaves_an_apply_queued_and_uncounted_for_the_daemons_start(
     assert!(stage_dir(&b, &digest).is_dir(), "the stage was touched");
 }
 
+/// The fingerprint of the key that signed the staged tree's manifest.
+fn staged_manifest_signer(b: &DaemonHarness, digest: &str) -> String {
+    let raw = std::fs::read_to_string(stage_dir(b, digest).join("tree/.ryeos/manifest.yaml"))
+        .expect("read the staged manifest");
+    let envelope = ryeos_engine::contracts::SignatureEnvelope {
+        prefix: "#".to_string(),
+        suffix: None,
+        after_shebang: false,
+    };
+    ryeos_engine::item_resolution::parse_signature_header(&raw, &envelope)
+        .expect("the staged manifest is signed")
+        .signer_fingerprint
+}
+
+/// Retire `fingerprint` on the stopped node `b`, through the registry's own
+/// change path, which writes the retired signer's holdings record.
+fn retire_on_stopped_node(b: &DaemonHarness, fixture: &FastFixture, fingerprint: &str) {
+    use ryeos_node::trust_registry::{Actor, Change, apply_change};
+    use ryeos_node_runtime::state_lock::{StateLock, default_lock_path};
+    let lock = StateLock::acquire(&default_lock_path(app_root(b)))
+        .expect("take the stopped node's state lock");
+    let operator = fixture.user_fp();
+    let request_digest = lillux::sha256_hex(b"bundle-staging-apply-e2e/retire");
+    apply_change(
+        app_root(b),
+        &lock,
+        &Actor {
+            node_key: &fixture.node,
+            operator: &operator,
+            request_digest: &request_digest,
+        },
+        &Change::Retire {
+            fingerprint: fingerprint.to_owned(),
+        },
+    )
+    .expect("retire the stage's signer");
+}
+
+/// A stage is not content the node holds: a key retired after the stage and
+/// before its apply admits nothing new. The publication stage's lane check
+/// asks again whether its publisher is admitted now, and refuses the retired
+/// one by name; nothing is installed or registered.
+#[tokio::test(flavor = "multi_thread")]
+async fn apply_staged_refuses_a_stage_whose_signer_was_retired_after_staging() {
+    let (_a, mut b, fixture, _publication, digest) = puller_with_a_stage().await;
+    let signer = staged_manifest_signer(&b, &digest);
+    let registrations_before = registrations(&b);
+    let request_digest = queue_apply(&b, &arguments(&b, BUNDLE, &digest)).await;
+
+    b.stop_gracefully().await.expect("stop the node");
+    retire_on_stopped_node(&b, &fixture, &signer);
+    b.respawn_with(|_| {}).await.expect("the node boots");
+
+    let result = receipt_result(&b, &request_digest);
+    assert_eq!(result["outcome"], "refused", "{result:#}");
+    assert_eq!(result["code"], "lane_evidence_invalid", "{result:#}");
+    let detail = result["detail"].as_str().unwrap_or_default();
+    assert!(detail.contains("trust_signer_retired"), "{result:#}");
+    assert!(detail.contains(&signer), "{result:#}");
+    nothing_was_installed(&b);
+    assert_eq!(registrations(&b), registrations_before);
+    assert!(
+        !is_installed(&listing(&b).await, BUNDLE),
+        "the refused bundle is not listed"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_refused_apply_leaves_the_node_booting_without_the_bundle_and_says_why() {
     let (_a, mut b, fixture, _publication, digest) = puller_with_a_stage().await;

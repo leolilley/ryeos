@@ -28,7 +28,9 @@ use super::validate_object_kind;
 /// item identity rather than the predecessor tagged config wrapper.
 /// v12: live project authority records fixed-parent confinement and the
 /// admitted execution namespace as the symlink boundary.
-pub const THREAD_SNAPSHOT_SCHEMA_VERSION: u32 = 14;
+/// v15: a terminal snapshot records the run's `recording_depth`: the depth its
+/// admitted protocol declared against what the daemon observed at settle.
+pub const THREAD_SNAPSHOT_SCHEMA_VERSION: u32 = 15;
 
 /// Maximum compact-JSON bytes retained across a terminal snapshot's result and
 /// error values. Terminal content has its own bounded contract: it is not an
@@ -732,6 +734,38 @@ impl std::fmt::Display for ThreadStatus {
 ///   "last_thread_seq": 2
 /// }
 /// ```
+/// What the daemon counted among a thread's stored events when it settled.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RecordingObservation {
+    /// Every event stored for the thread, the terminal event excluded.
+    pub stored_events: u64,
+    /// The stored events that record something the run did (a tool call, an
+    /// approval, a command, a graph step), by the daemon's closed list. Model
+    /// input and output do not count.
+    pub typed_events: u64,
+}
+
+/// How much of a run was recorded: the depth its admitted protocol declared,
+/// against what the daemon observed at settle. Written once, with the
+/// terminal status. A run that is not a hosted program (an in-process
+/// handler) has no protocol and records none.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RecordingDepthRecord {
+    /// `opaque`, `captured`, `signalled` or `structured`.
+    pub declared: String,
+    pub observed: RecordingObservation,
+}
+
+impl RecordingDepthRecord {
+    /// A structured run that recorded no typed event. Shown by readers; it
+    /// never changes the declared depth.
+    pub fn declared_exceeds_observed(&self) -> bool {
+        self.declared == "structured" && self.observed.typed_events == 0
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ThreadSnapshot {
@@ -817,6 +851,11 @@ pub struct ThreadSnapshot {
     /// nullable field in schema 9; generic terminals do not carry it.
     #[serde(deserialize_with = "deserialize_required_option")]
     pub managed_runtime_terminal: Option<ManagedRuntimeTerminalSupplement>,
+    /// The recording depth the run declared against what was observed, set
+    /// once at terminal settle; explicit null before then and for a run with
+    /// no protocol (schema 15).
+    #[serde(deserialize_with = "deserialize_required_option")]
+    pub recording_depth: Option<RecordingDepthRecord>,
     /// Key-value facets (e.g. cost annotations). Uses BTreeMap for deterministic serialization.
     #[serde(
         serialize_with = "serialize_btreemap",
@@ -1206,6 +1245,7 @@ pub struct ThreadSnapshotBuilder {
     budget: Option<ThreadUsage>,
     artifacts: Vec<serde_json::Value>,
     managed_runtime_terminal: Option<ManagedRuntimeTerminalSupplement>,
+    recording_depth: Option<RecordingDepthRecord>,
     facets: BTreeMap<String, String>,
     last_event_hash: Option<String>,
     last_chain_seq: u64,
@@ -1254,6 +1294,7 @@ impl ThreadSnapshotBuilder {
             budget: None,
             artifacts: Vec::new(),
             managed_runtime_terminal: None,
+            recording_depth: None,
             facets: BTreeMap::new(),
             last_event_hash: None,
             last_chain_seq: 0,
@@ -1432,6 +1473,7 @@ impl ThreadSnapshotBuilder {
             budget: self.budget,
             artifacts: self.artifacts,
             managed_runtime_terminal: self.managed_runtime_terminal,
+            recording_depth: self.recording_depth,
             facets: self.facets,
             last_event_hash: self.last_event_hash,
             last_chain_seq: self.last_chain_seq,

@@ -1,11 +1,11 @@
-# ryeos:signed:2026-09-23T04:20:49Z:8f1c2790204f8a31a79868d496d3e7d66c714ef200e2f61f0fcf86308cd32b3e:9TUiRLWFQpxPuB8j7iBmwCkVC+xzofnUfbSVSiczpv2JscJWSPabo056zEobQjGQpNZXXK64U1RSWPm6gzcFDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T22:16:49Z:c4ac9dabc074b19f39eda7338b929810fc5627ec3ba91f9678e54d18fe9ec05f:Y+pBClpmyIzydeNdsPIQV6WBMRGLhCyLKWq009iaNdWrwXcJohxKKRnO0+xiCnLS/75qsgVvTV6rRKxqKnuVAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 version: "1.0.0"
 category: ryeos/bundle-release
 description: Materialize exactly one portable data-only bundle without compiler or Cargo authority.
 effects: live
 external_product_slots:
   - {id: python, relationship_ref: config:bundle-release/execution-environment-products, relationship: python_to_portable_build, kind: tree, mount_root: execution_runtime, mount: python-gnu}
-product_recipe: config:bundle-release/portable-build-products
+product_recipe: config:release-execution/portable-build-products
 requires:
   capabilities:
     declared:

@@ -64,6 +64,15 @@ pub trait CompiledResponseMode: Send + Sync {
     fn is_dispatch_launch(&self) -> bool {
         false
     }
+    /// The fixed principal of a declared handler route whose signed
+    /// declaration asks for the node's operator vault; `None` for every other
+    /// mode. The node registers these, and only these may receive the node's
+    /// own secrets as a route.
+    fn operator_vault_route_handler(
+        &self,
+    ) -> Option<ryeos_app::route_handler_principal::RouteHandlerPrincipal> {
+        None
+    }
     fn as_any(&self) -> &dyn std::any::Any;
     async fn handle(
         &self,
