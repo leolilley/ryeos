@@ -1462,6 +1462,64 @@ mod tests {
         fs::remove_dir_all(bundle).unwrap();
     }
 
+    /// A project recipe under an installed bundle's name is refused with the
+    /// shadow refusal, while the same file under a namespace no bundle owns
+    /// resolves from the project.
+    #[test]
+    fn project_item_under_installed_bundle_name_is_refused_and_unowned_namespace_is_admitted() {
+        let project = tempdir();
+        let bundle = tempdir();
+        let schema = make_kind_schema("config", vec![(".yaml", "yaml")]);
+        let project_ai = project.join(crate::AI_DIR);
+        write_item(
+            &project_ai,
+            "config",
+            "bundle-release/native-build-products",
+            ".yaml",
+            "category: x",
+        );
+        write_item(
+            &project_ai,
+            "config",
+            "release-execution/native-build-products",
+            ".yaml",
+            "category: x",
+        );
+        let installed = vec![RegisteredBundleRoot {
+            name: "bundle-release".to_owned(),
+            canonical_root: bundle.clone(),
+            owned_namespaces: Vec::new(),
+        }];
+        let roots = ResolutionRoots::from_registered(
+            Some(project.clone()),
+            &installed,
+            LogicalProject::Absent(crate::contracts::LogicalProjectAbsence::NotRegistered),
+        );
+        let refused = CanonicalRef::parse("config:bundle-release/native-build-products").unwrap();
+        match resolve_item_full(&roots, &schema, &refused) {
+            Err(EngineError::ReservedNamespaceShadow {
+                namespace, bundle, ..
+            }) => {
+                assert_eq!(namespace, "bundle-release");
+                assert_eq!(bundle, "bundle-release");
+            }
+            other => panic!("expected the namespace shadow refusal, got {other:?}"),
+        }
+        let admitted =
+            CanonicalRef::parse("config:release-execution/native-build-products").unwrap();
+        let resolved = resolve_item_full(&roots, &schema, &admitted)
+            .expect("a namespace no bundle owns resolves from the project");
+        assert!(
+            resolved
+                .winner_path
+                .to_string_lossy()
+                .contains("release-execution/native-build-products.yaml"),
+            "{resolved:?}"
+        );
+        fs::remove_dir_all(project).unwrap();
+        fs::remove_dir_all(bundle).unwrap();
+    }
+
     #[test]
     fn project_candidate_outside_owned_namespace_still_wins_and_is_reported() {
         let project = tempdir();

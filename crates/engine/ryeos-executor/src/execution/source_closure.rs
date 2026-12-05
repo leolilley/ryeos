@@ -953,6 +953,7 @@ pub(crate) mod tests {
             protocol_descriptor_document: String::new(),
             command: AdmittedDirectCommandClosure::NodePolicy,
             admitted_project_root: Some("/project".into()),
+            recording_depths: Vec::new(),
         };
         let retained: AdmittedExecutionClosure =
             serde_json::from_value(serde_json::to_value(&closure).unwrap()).unwrap();
@@ -1070,6 +1071,7 @@ pub(crate) mod tests {
             protocol_descriptor_document: String::new(),
             command: AdmittedDirectCommandClosure::NodePolicy,
             admitted_project_root: Some("/project".into()),
+            recording_depths: Vec::new(),
         };
         let source = || -> anyhow::Result<Option<String>> { Ok(Some(SOURCE.to_owned())) };
         let empty_base = || -> anyhow::Result<Option<ryeos_state::objects::ProjectTree>> {

@@ -916,6 +916,8 @@ fn refuse_overlapping_owned_namespaces(
     let (candidate, candidate_claims) =
         crate::manifest::verified_owned_namespaces(candidate_root, trust_store)
             .context("preflight: read candidate owned namespaces")?;
+    crate::refuse_reserved_release_execution_namespace(&candidate, &candidate_claims)
+        .map_err(anyhow::Error::new)?;
     if candidate_claims.is_empty() {
         return Ok(());
     }

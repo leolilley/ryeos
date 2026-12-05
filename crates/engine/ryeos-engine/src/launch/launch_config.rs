@@ -1785,7 +1785,7 @@ composer: handler:ryeos/core/identity
                 Some(identity) => LogicalProject::Stated(identity.clone()),
                 None => LogicalProject::Absent(LogicalProjectAbsence::NotStated),
             },
-        ));
+        ))?;
         let content = TestProjectContent::default()
             .with_file(".ryeos/config/scoped.yaml", config.document.as_bytes());
         let parsers = crate::parsers::test_helpers::dispatcher_with_canonical_bundle_descriptors();
@@ -1966,8 +1966,9 @@ composer: handler:ryeos/core/identity
                     false,
                 ),
             ] {
-                let roots =
-                    engine.launch_config_roots(&project_roots(&own).with_logical_project(logical));
+                let roots = engine
+                    .launch_config_roots(&project_roots(&own).with_logical_project(logical))
+                    .unwrap();
                 let result = load_launch_config_snapshots_with_proof(
                     &declarations(),
                     &roots,

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T23:40:10Z:52e1a863485b3dea1fd6f500bdd251e1314dbeb28881ac4abf4cee5533018450:rjpfb2oNJNWa7X70lCrbEyQGV7doBpTaku2RcGDmKA9OSylpGDwTzIk7QsrGi8Uf1Lo1pHjGBvVJRhpTdOBrBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T22:32:26Z:5956ad554878f0e4eaa747c2d0d83b34dde51cfc8a052c780b417ea002a1fcec:yDRVOyWrB9sVjJ4BdTNypfh511v56UAAMNx0DG6LNErcOvxYSJcvu36Ro4fxWRVdy3tnMrcbd1OrW/lauebBDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: core-seed-build
 version: "1.0.0"
@@ -11,9 +11,9 @@ state_access: read_write
 record_thread: true
 availability: daemon_only
 required_caps:
-  - ryeos.execute.config.bundle-release/core-seed-build-products
   - ryeos.execute.config.bundle-release/execution-environment-products
   - ryeos.execute.config.bundle-release/execution-tool-products
+  - ryeos.execute.config.release-execution/core-seed-build-products
   - ryeos.execute.service.bundle-release/core-seed-build
   - ryeos.execute.tool.ryeos/bundle-release/core-seed-build
 schema:

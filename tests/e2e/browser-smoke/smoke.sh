@@ -41,12 +41,15 @@ SHOTS="${SHOTS:-$WORK_ROOT/shots}"
 HOST_SERVICE="${RYEOS_SMOKE_HOST_SERVICE:-0}"
 HOST_NODE_MEMORY_BYTES="${RYEOS_SMOKE_NODE_MEMORY_BYTES:-8589934592}"
 HOST_NODE_PROCESSES="${RYEOS_SMOKE_NODE_PROCESSES:-8192}"
+HOST_CONTROLLER_RESERVE_BYTES="${RYEOS_SMOKE_CONTROLLER_RESERVE_BYTES:-1073741824}"
+HOST_CONTROLLER_OOM_SCORE_ADJ="${RYEOS_SMOKE_CONTROLLER_OOM_SCORE_ADJ:--500}"
 
 host_service_setup() {
   [[ "$HOST_SERVICE" == "1" ]] || return 0
   ryeos_term_info "provisioning the host service association"
   timeout 120 ryeos node host setup --confirm \
-    --node-memory-bytes "$HOST_NODE_MEMORY_BYTES" --node-processes "$HOST_NODE_PROCESSES"
+    --node-memory-bytes "$HOST_NODE_MEMORY_BYTES" --node-processes "$HOST_NODE_PROCESSES" \
+    --controller-reserve-bytes "$HOST_CONTROLLER_RESERVE_BYTES" --controller-oom-score-adj "$HOST_CONTROLLER_OOM_SCORE_ADJ"
 }
 
 host_service_retire() {

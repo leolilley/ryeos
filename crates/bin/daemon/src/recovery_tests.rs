@@ -3179,6 +3179,7 @@ fn store_structured_session_capsule(state: &AppState) -> (String, String, serde_
                 host_origin: None,
             },
             admitted_project_root: None,
+            recording_depths: Vec::new(),
         },
         execution_realization_hash: "8".repeat(64),
         source_binding_hash: None,

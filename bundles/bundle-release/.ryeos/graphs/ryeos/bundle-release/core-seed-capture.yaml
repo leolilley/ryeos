@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-23T04:20:49Z:263cc01a378ab574caae0177550a778bee82f1b1045ddc335393b0ccbbd53164:QOCGovxeHFwfRNZno3HeWd5SWRVD9ZEnuF79SJWLbUN4B+D3GQ6nNkhZiRIXSz0rdSliut47ynjiWcViuWiXCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T22:16:49Z:bdff920fb502385b066843e43ad73d330f527d2b2fc9f39e3bd857ca0f0f102e:2l9vMIU5f1LZBEB1eB7tDh1arWCy0J3dE5q7fyYiCuIEKKmOlic4CfG5yYH4bB5LURN+6ub+xLv13BP8OMR3AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 version: "1.0.0"
 category: ryeos/bundle-release
 description: Capture the admitted unsigned Core seed with only its exact publisher-signed manifest changed.
@@ -6,12 +6,12 @@ effects: live
 external_product_slots:
   - {id: python, relationship_ref: config:bundle-release/execution-environment-products, relationship: python_to_core_seed_capture, kind: tree, mount_root: execution_runtime, mount: python-gnu}
   - id: unsigned_core
-    relationship_ref: config:bundle-release/core-seed-build-products
+    relationship_ref: config:release-execution/core-seed-build-products
     relationship: core_seed_to_signed_capture
     kind: tree
     mount_root: execution_runtime
     mount: unsigned-core-seed
-product_recipe: config:bundle-release/core-seed-capture-products
+product_recipe: config:release-execution/core-seed-capture-products
 requires:
   capabilities:
     declared:
