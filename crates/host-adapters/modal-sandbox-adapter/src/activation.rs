@@ -593,7 +593,7 @@ fn verify_signed_assignment_handoff(
     bytes: &[u8],
     import: &SignedGuestImportAuthorization,
 ) -> Result<()> {
-    use lillux::crypto::{Signature, Verifier as _, VerifyingKey};
+    use lillux::crypto::{Signature, VerifyingKey};
     let signed: SignedGuestOccurrenceAssignment =
         from_json_slice_strict(bytes, MAX_SIGNED_GUEST_OCCURRENCE_ASSIGNMENT_BYTES)?;
     signed.validate_shape()?;
@@ -628,12 +628,12 @@ fn verify_signed_assignment_handoff(
     let signature_bytes: [u8; 64] = hex::decode(&import.signature_hex)?
         .try_into()
         .map_err(|_| anyhow::anyhow!("signed guest import signature changed length"))?;
-    owner_key
-        .verify(
-            &authorization.signing_bytes()?,
-            &Signature::from_bytes(&signature_bytes),
-        )
-        .context("signed guest import differs from the assigned occurrence owner")?;
+    lillux::crypto::verify_ed25519(
+        &owner_key,
+        &authorization.signing_bytes()?,
+        &Signature::from_bytes(&signature_bytes),
+    )
+    .context("signed guest import differs from the assigned occurrence owner")?;
     Ok(())
 }
 

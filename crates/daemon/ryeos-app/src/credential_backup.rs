@@ -35,7 +35,7 @@ use std::path::{Component, Path};
 
 use anyhow::{Context, Result, bail, ensure};
 use base64::Engine as _;
-use lillux::crypto::{DecodePrivateKey as _, Signature, Signer as _, Verifier as _, VerifyingKey};
+use lillux::crypto::{DecodePrivateKey as _, Signature, Signer as _, VerifyingKey};
 use lillux::vault::{SealedEnvelope, VaultPublicKey, VaultSecretKey};
 use ryeos_node_runtime::identity::{NodeIdentity, PublicIdentityDoc};
 use serde::{Deserialize, Serialize};
@@ -178,14 +178,19 @@ impl BackupManifest {
             "credential_backup_signature: backup names `{}`, but its public identity is `{expected}`",
             self.source_node
         );
-        let signature = Signature::from_slice(
+        let key = crate::keys::from_trusted(key)?;
+        let signature = crate::keys::signature(
             &base64::engine::general_purpose::STANDARD
                 .decode(&self.signature)
                 .context("credential_backup_signature: signature is not base64")?,
+            "credential_backup_signature: signature is malformed",
+        )?;
+        crate::keys::verify(
+            &key,
+            &self.payload()?,
+            &signature,
+            "credential_backup_signature: manifest signature does not verify",
         )
-        .context("credential_backup_signature: signature is malformed")?;
-        key.verify(&self.payload()?, &signature)
-            .context("credential_backup_signature: manifest signature does not verify")
     }
 
     fn file(&self, path: &str) -> Option<&BackupFile> {

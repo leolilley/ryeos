@@ -184,6 +184,10 @@ impl TypedNodePolicy for NodeAuthorizationPolicy {
 pub struct NodeAuthorizationPolicySection;
 
 impl NodePolicySection for NodeAuthorizationPolicySection {
+    fn accepted_schemas(&self) -> &'static [u32] {
+        &[2]
+    }
+
     fn name(&self) -> &'static str {
         SECTION_NAME
     }

@@ -7,7 +7,6 @@
 
 use anyhow::{Context, anyhow};
 use base64::Engine as _;
-use lillux::crypto::Verifier;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -108,8 +107,8 @@ impl Attestation {
         let sig_bytes = base64::engine::general_purpose::STANDARD
             .decode(&self.signature)
             .context("failed to decode signature")?;
-        lillux::crypto::Signature::from_slice(&sig_bytes)
-            .map_err(|e| anyhow!("failed to parse signature: {e}"))?;
+        lillux::crypto::KeySignature::from_bytes(&sig_bytes)
+            .map_err(|e| anyhow!("failed to parse signature: {}: {e}", e.code()))?;
         Ok(())
     }
 
@@ -134,13 +133,15 @@ impl Attestation {
         let sig_bytes = base64::engine::general_purpose::STANDARD
             .decode(&self.signature)
             .context("failed to decode signature")?;
-        let signature = lillux::crypto::Signature::from_slice(&sig_bytes)
-            .map_err(|e| anyhow!("failed to parse signature: {e}"))?;
         let unsigned = self.without_signature();
         let canonical = lillux::canonical_json(&unsigned)
             .context("failed to canonicalize unsigned attestation")?;
-        key.verify(canonical.as_bytes(), &signature)
-            .map_err(|e| anyhow!("signature verification failed: {e}"))?;
+        crate::keys::verify_bytes(
+            &crate::keys::from_trusted(key)?,
+            canonical.as_bytes(),
+            &sig_bytes,
+            "signature verification failed",
+        )?;
         Ok(())
     }
 

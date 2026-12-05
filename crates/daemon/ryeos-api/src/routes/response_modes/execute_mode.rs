@@ -1183,6 +1183,26 @@ pub fn preauthorize_execution_policy_with(
     Ok(())
 }
 
+/// The stable code of the execute route's refusal when the caller's scopes
+/// do not hold `ryeos.execute.<kind>.<subject>` for the item it names.
+pub const MISSING_REQUIRED_CAPABILITY: &str = "missing_required_capability";
+
+/// The typed 403 for a caller whose scopes lack the execute capability of the
+/// item it names. The message text is kept as before; the code is the field a
+/// client reads.
+fn missing_required_capability_error(required_cap: &str) -> RouteDispatchError {
+    RouteDispatchError::Structured {
+        code: MISSING_REQUIRED_CAPABILITY.to_owned(),
+        status: StatusCode::FORBIDDEN.as_u16(),
+        body: json!({
+            "error": format!("missing required capability: {required_cap}"),
+            "error_code": MISSING_REQUIRED_CAPABILITY,
+            "required_capability": required_cap,
+        }),
+        thread_id: None,
+    }
+}
+
 /// The typed 403 for an operator-vault preauthorization refusal, naming the
 /// missing capability. Any other refusal returns `None` and keeps the
 /// caller's existing route error shape.
@@ -1599,12 +1619,7 @@ async fn admit_execution_with_publication(
         state
             .authorizer
             .authorize(&caller_scopes, &policy)
-            .map_err(|_| {
-                RouteDispatchError::Forbidden(format!(
-                    "missing required capability: {}",
-                    required_cap
-                ))
-            })?;
+            .map_err(|_| missing_required_capability_error(&required_cap))?;
     }
     for (name, bound_ref) in &request.ref_bindings {
         let canonical =
@@ -2977,6 +2992,30 @@ mod tests {
 
     fn scopes(values: &[&str]) -> Vec<String> {
         values.iter().map(|value| (*value).to_owned()).collect()
+    }
+
+    #[test]
+    fn a_missing_execute_capability_is_refused_typed_with_the_text_kept() {
+        let RouteDispatchError::Structured {
+            code,
+            status,
+            body,
+            thread_id,
+        } = missing_required_capability_error("ryeos.execute.tool.demo/echo")
+        else {
+            panic!("the refusal must be typed");
+        };
+        assert_eq!(code, MISSING_REQUIRED_CAPABILITY);
+        assert_eq!(status, StatusCode::FORBIDDEN.as_u16());
+        assert_eq!(thread_id, None);
+        assert_eq!(
+            body,
+            json!({
+                "error": "missing required capability: ryeos.execute.tool.demo/echo",
+                "error_code": "missing_required_capability",
+                "required_capability": "ryeos.execute.tool.demo/echo",
+            })
+        );
     }
 
     fn operator_vault_namespace_policy() -> ExecutionPolicy {

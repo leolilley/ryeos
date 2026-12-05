@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-24T08:05:56Z:d5235e945f960928b742a233b7c06aec74f36469a0d7a07943f36c6eb3ff85a7:TzsruAzhmbjO274A006lTpUZ/xjydy145XQ4eNQfITn6nUAHFPdYMnNNx35h50XGuc2djn5unyFOjLWNudTmCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T22:16:50Z:ef22f713eb7adf8e7856dc232b41caef26614e769effc155f527d9f8ac5df5e2:aIEGnArV4d3PVgy3CEV8OUBxCTIdw0Bwk3pj7toGBIaNLBJSBJ1zPrv2f1WF8M6Hlxb5Yb/EYl9y6tFLbNnkCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: ryeos/bundle-release
 name: substrate-qualify
 version: "1.0.0"
@@ -11,7 +11,7 @@ network_authority: isolated
 external_product_slots:
   - {id: python, relationship_ref: config:bundle-release/execution-environment-products, relationship: python_to_substrate_qualify, kind: tree, mount_root: execution_runtime, mount: python-gnu}
   - id: subject
-    relationship_ref: config:bundle-release/substrate-build-products
+    relationship_ref: config:release-execution/substrate-build-products
     relationship: substrate_release_to_qualifier_input
     kind: tree
     mount_root: execution_runtime
