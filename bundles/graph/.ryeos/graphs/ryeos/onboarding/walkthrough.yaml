@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-05T17:06:17Z:21e78dccc4c6cacf575a07ac3a343a88aa4fe9681ee97555f4d955f6fb672ea7:rE7mYyuXNfb9MMHWwUvnamDKDc4mcObDnFgi0O/HUachibOiaSMgwB9E0joja87FYWuDDdiNDIzGcyJHEIyBDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T18:47:11Z:4a4e6a58dcff7188bd831f2e4b1d5d398c4a1f68557778c33c885b244548dfb4:TXH6NuvXjq44rNajqhZVKstTudAYvgT3EVVjSg1V5+uIM12zRArHsbFuWMm/xTLFs+OlA8XNvcTc+u2J6QipDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 version: "1.0.0"
 category: ryeos/onboarding
 description: "The first steps of a new node, with no model: fixed text and one next step each, in this file's order, with the node's own state read through its signed reads. It calls no provider and reads no secret."
@@ -92,4 +92,4 @@ config:
             title: "Running something"
             text: "Everything that runs is a signed item, and what ran stays on record."
             present: "${state.has_run}"
-            next: "${state.has_run ? \"ryeos thread list --sort newest shows what ran last.\" : \"Nothing else has run yet. With a provider set up, try the shipped example: ryeos execute graph:ryeos/standard/examples/goal-judge\"}"
+            next: "${state.has_run ? \"ryeos thread list --sort newest shows what ran last.\" : \"Nothing else has run yet. List what you can run with ryeos execute service:items/list, then run one with ryeos execute and its ref.\"}"

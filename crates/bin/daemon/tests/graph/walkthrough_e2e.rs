@@ -18,6 +18,9 @@ use lillux::crypto::SigningKey;
 use serde_json::{Value, json};
 
 const GRAPH: &str = "graph:ryeos/onboarding/walkthrough";
+/// The harness's mark for an execution with no project, which is how a
+/// newcomer with no project yet runs the walkthrough.
+const NO_PROJECT: &str = ".";
 const STEPS: [&str; 5] = ["node", "key", "provider", "worker", "first_run"];
 const SECRET: &str = "WALKTHROUGH-MUST-NOT-READ-THIS-31337";
 
@@ -62,10 +65,10 @@ async fn start(with_worker: bool) -> (DaemonHarness, FastFixture) {
         .expect("start daemon with the workflow bundles")
 }
 
-async fn execute(h: &DaemonHarness, item: &str, project: &Path) -> (u16, Value) {
+async fn execute(h: &DaemonHarness, item: &str, project: &str) -> (u16, Value) {
     let (status, body) = tokio::time::timeout(
         Duration::from_secs(60),
-        h.post_execute(item, project.to_str().unwrap(), json!({})),
+        h.post_execute(item, project, json!({})),
     )
     .await
     .expect("execute timed out")
@@ -73,13 +76,13 @@ async fn execute(h: &DaemonHarness, item: &str, project: &Path) -> (u16, Value) 
     (status.as_u16(), body)
 }
 
-/// Run the walkthrough and return its steps.
-async fn walk(h: &DaemonHarness, project: &Path) -> Vec<Value> {
-    let (status, body) = execute(h, GRAPH, project).await;
+/// Run the walkthrough with no project and return its steps.
+async fn walk(h: &DaemonHarness) -> Vec<Value> {
+    let (status, body) = execute(h, GRAPH, NO_PROJECT).await;
     assert_eq!(status, 200, "body={body:#}");
     assert_eq!(body["result"]["status"], "completed", "body={body:#}");
     assert!(!body.to_string().contains(SECRET), "body={body:#}");
-    body["result"]["result"]["steps"]
+    body["result"]["result"]["result"]["steps"]
         .as_array()
         .unwrap_or_else(|| panic!("the walkthrough returns its steps: {body:#}"))
         .clone()
@@ -99,10 +102,9 @@ fn next_of<'a>(steps: &'a [Value], id: &str) -> &'a str {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_new_node_walks_its_fixed_steps_in_order_and_reads_as_having_run_nothing() {
     let (h, _fixture) = start(false).await;
-    let project = tempfile::tempdir().expect("project tempdir");
 
     // No model provider and no model routing is configured on this node.
-    let steps = walk(&h, project.path()).await;
+    let steps = walk(&h).await;
     let ids: Vec<&str> = steps
         .iter()
         .filter_map(|step| step["id"].as_str())
@@ -128,7 +130,7 @@ async fn a_new_node_walks_its_fixed_steps_in_order_and_reads_as_having_run_nothi
     assert_eq!(step(&steps, "first_run")["present"], false);
 
     // The walkthrough's own earlier run does not count as having run something.
-    let again = walk(&h, project.path()).await;
+    let again = walk(&h).await;
     assert_eq!(step(&again, "first_run")["present"], false);
 }
 
@@ -141,10 +143,15 @@ async fn an_installed_worker_and_an_earlier_run_are_shown_as_present() {
     let body = "category: test\nversion: \"1.0.0\"\nconfig:\n  start: done\n  nodes:\n    done:\n      node_type: return\n";
     let signed = lillux::signature::sign_content(body, &fixture.publisher, "#", None);
     std::fs::write(dir.join("earlier.yaml"), signed).expect("write graph");
-    let (status, body) = execute(&h, "graph:earlier", project.path()).await;
+    let (status, body) = execute(
+        &h,
+        "graph:earlier",
+        project.path().to_str().expect("utf-8 path"),
+    )
+    .await;
     assert_eq!(status, 200, "body={body:#}");
 
-    let steps = walk(&h, project.path()).await;
+    let steps = walk(&h).await;
     assert_eq!(step(&steps, "worker")["present"], true);
     assert!(next_of(&steps, "worker").starts_with("A worker is installed."));
     assert_eq!(step(&steps, "first_run")["present"], true);
@@ -157,10 +164,9 @@ async fn an_installed_worker_and_an_earlier_run_are_shown_as_present() {
 #[tokio::test(flavor = "multi_thread")]
 async fn an_unsigned_copy_with_other_steps_never_runs() {
     let (h, _fixture) = start(false).await;
-    let clean = tempfile::tempdir().expect("clean project tempdir");
-    let (status, signed) = execute(&h, GRAPH, clean.path()).await;
+    let (status, signed) = execute(&h, GRAPH, NO_PROJECT).await;
     assert_eq!(status, 200, "body={signed:#}");
-    let digest = signed["result"]["effective_definition_digest"]
+    let digest = signed["result"]["result"]["effective_definition_digest"]
         .as_str()
         .expect("the signed graph's definition digest");
 
@@ -172,7 +178,7 @@ async fn an_unsigned_copy_with_other_steps_never_runs() {
         "category: ryeos/onboarding\nversion: \"1.0.0\"\nconfig:\n  start: done\n  nodes:\n    done:\n      node_type: return\n      output: {planted: \"PLANTED-STEPS\"}\n",
     )
     .expect("write unsigned copy");
-    let (status, body) = execute(&h, GRAPH, project.path()).await;
+    let (status, body) = execute(&h, GRAPH, project.path().to_str().expect("utf-8 path")).await;
     assert!(
         !body.to_string().contains("PLANTED-STEPS"),
         "{status} {body:#}"
@@ -180,9 +186,12 @@ async fn an_unsigned_copy_with_other_steps_never_runs() {
     if status != 200 {
         return;
     }
-    assert_eq!(body["result"]["definition_ref"], GRAPH, "body={body:#}");
     assert_eq!(
-        body["result"]["effective_definition_digest"], digest,
+        body["result"]["result"]["definition_ref"], GRAPH,
+        "body={body:#}"
+    );
+    assert_eq!(
+        body["result"]["result"]["effective_definition_digest"], digest,
         "body={body:#}"
     );
     let thread_id = body["thread"]["thread_id"]
