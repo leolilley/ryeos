@@ -136,7 +136,30 @@ async fn only_the_operators_own_seat_passes_the_operator_check() {
 
 #[tokio::test]
 async fn an_operator_seat_stops_holding_once_the_operator_is_reconfigured() {
-    let (_tmp, _owner, state) = test_state::build_test_state_with_live_bundles();
+    let (_tmp, _owner, mut state) = test_state::build_test_state_with_live_bundles();
+    // The old operator key keeps a membership class that admits the Surface,
+    // so after the reconfiguration its seat still opens and the refusal comes
+    // from the operator check itself, not from Surface admission.
+    let old_operator =
+        ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
+            .expect("fixture operator");
+    ryeos_api::test_support::set_membership_classes_with_surfaces(
+        &mut state,
+        &[(
+            "former-operator",
+            &[
+                "ryeos.fetch.item.*",
+                "ryeos.execute.service.worker-executions/approvals",
+            ],
+            &[ASSISTANT],
+        )],
+    );
+    ryeos_api::test_support::admit_key_into_class(
+        &state,
+        old_operator.signing_key(),
+        "former-operator",
+        &[],
+    );
     let operator = test_state::operator_launch_context(&state);
     let own = test_state::live_surface_presentation_as(&state, operator, ASSISTANT, None)
         .await

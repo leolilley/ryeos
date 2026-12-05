@@ -645,12 +645,27 @@ mod tests {
         .expect("fixture owns compiled binding")
         .binding
         .principal_id = operator_principal.clone();
-        require_local_operator_seat(
-            &SeatCaller::Attachment(operator_attachment),
-            &operator_ctx,
-            &state,
-        )
-        .expect("the configured operator's seat passes");
+        let operator_seat = SeatCaller::Attachment(operator_attachment.clone());
+        // Its principal alone is not enough: a seat with no operator-seat
+        // field (a hosted-lane seat minted by the operator's key) is refused.
+        let hosted = require_local_operator_seat(&operator_seat, &operator_ctx, &state)
+            .expect_err("a seat without the operator-seat field is refused");
+        assert!(
+            matches!(hosted, HandlerError::Structured { ref code, .. } if code == "local_operator_required")
+        );
+        // The operator's own seat (the field set on its session) passes.
+        COMPILED_UI_DISPATCH
+            .sync_scope(
+                CompiledUiDispatchContext {
+                    attachment: operator_attachment,
+                    browser_session_id: Some("operator-seat".into()),
+                    producer: None,
+                    project_authored_source: false,
+                    operator_seat: crate::browser_session::OperatorSeat::LocalOperatorSeat,
+                },
+                || require_local_operator_seat(&operator_seat, &operator_ctx, &state),
+            )
+            .expect("the configured operator's own seat passes");
 
         // A signed caller that is not the configured local operator is refused.
         let stranger =
