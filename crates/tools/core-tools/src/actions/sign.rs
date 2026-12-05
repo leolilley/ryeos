@@ -114,6 +114,40 @@ pub(crate) struct OfflineAuthoring {
     pub(crate) signing_key: SigningKey,
 }
 
+/// What an offline run reads from the node, without a key.
+pub(crate) struct OfflineView {
+    pub(crate) isolation: Arc<ryeos_engine::isolation::IsolationRuntime>,
+    pub(crate) kinds: KindRegistry,
+    pub(crate) parsers: ParserDispatcher,
+    pub(crate) node_trust_store: TrustStore,
+}
+
+pub(crate) fn load_offline_view(app_root: &Path) -> Result<OfflineView> {
+    let isolation = ryeos_node_runtime::engine_init::load_locked_registered_isolation(app_root)
+        .context("load retained node isolation generation")?;
+    let bundle_roots = isolation
+        .registered_generation_bundle_roots()
+        .context("retained isolation generation omitted bundle roots")?
+        .to_vec();
+    let node_trust_store = isolation
+        .registered_generation_node_trust()
+        .context("retained isolation generation omitted node trust")?
+        .clone();
+    let kinds = build_kind_registry(&bundle_roots, &node_trust_store)?;
+    let parsers = build_parser_dispatcher(
+        &bundle_roots,
+        &kinds,
+        &node_trust_store,
+        Arc::clone(&isolation),
+    )?;
+    Ok(OfflineView {
+        isolation,
+        kinds,
+        parsers,
+        node_trust_store,
+    })
+}
+
 /// The retained registered generation's kinds and node trust, without a key.
 pub(crate) fn load_offline_kinds(
     app_root: &Path,
@@ -197,6 +231,7 @@ pub fn run_sign_batch_approved(
         source,
         signing_key,
         Some(&approved.files),
+        Some(&approved.auxiliary_files),
     )
 }
 
@@ -207,6 +242,7 @@ fn run_sign_batch_inner(
     source: SignSource,
     signing_key: &SigningKey,
     approved: Option<&std::collections::BTreeSet<PathBuf>>,
+    approved_aux: Option<&std::collections::BTreeSet<PathBuf>>,
 ) -> Result<BatchReport> {
     if item_refs.is_empty() {
         bail!("sign requires at least one item ref");
@@ -247,6 +283,7 @@ fn run_sign_batch_inner(
         &configured_ignore,
         &authoring.signing_key,
         approved,
+        approved_aux,
     )
 }
 
@@ -300,6 +337,7 @@ pub fn run_sign_online_batch(
         configured_ignore,
         signing_key,
         None,
+        None,
     )
 }
 
@@ -326,6 +364,7 @@ fn run_sign_prepared_batch(
     configured_ignore: &ryeos_state::ignore::IgnoreMatcher,
     signing_key: &SigningKey,
     approved: Option<&std::collections::BTreeSet<PathBuf>>,
+    approved_aux: Option<&std::collections::BTreeSet<PathBuf>>,
 ) -> Result<BatchReport> {
     if item_refs.is_empty() {
         bail!("sign requires at least one item ref");
@@ -373,6 +412,7 @@ fn run_sign_prepared_batch(
         configured_ignore,
         signing_key,
         &pending_source_units,
+        approved_aux,
         &mut report,
     )?;
     Ok(report)
@@ -498,6 +538,11 @@ pub struct SignEnumeration {
     pub item_refs: Vec<String>,
     /// The files those refs are; a file outside this set is never signed.
     pub files: std::collections::BTreeSet<PathBuf>,
+    /// The auxiliary files of each enumerated source unit that signing would
+    /// sign besides the item itself. Each is also named in `item_refs`.
+    pub auxiliary_files: std::collections::BTreeSet<PathBuf>,
+    /// Each enumerated item's file, kind and ref, in signing order.
+    units: Vec<(PathBuf, String, String)>,
 }
 
 /// Expand every ref, glob and path in `item_refs` against the project and the
@@ -512,8 +557,189 @@ pub fn enumerate_sign_targets(
     if item_refs.is_empty() {
         bail!("sign requires at least one item ref");
     }
-    let (_isolation, kinds, _trust) = load_offline_kinds(app_root)?;
-    enumerate_with(&kinds, item_refs, project_path, source)
+    let view = load_offline_view(app_root)?;
+    let mut enumeration = enumerate_with(&view.kinds, item_refs, project_path, source)?;
+    let resolution_roots = ryeos_engine::item_resolution::ResolutionRoots::from_registered(
+        Some(project_path.to_path_buf()),
+        view.isolation
+            .registered_generation_roots()
+            .context("retained isolation generation omitted typed bundle roots")?,
+        ryeos_engine::contracts::LogicalProject::Absent(
+            ryeos_engine::contracts::LogicalProjectAbsence::NotRegistered,
+        ),
+    );
+    let configured_ignore =
+        ryeos_state::ignore::IgnoreMatcher::from_config(&ryeos_state::ignore::IgnoreConfig {
+            patterns: Vec::new(),
+        })?;
+    add_source_unit_files(
+        &mut enumeration,
+        &view.kinds,
+        &view.parsers,
+        &resolution_roots,
+        &view.node_trust_store,
+        &configured_ignore,
+        project_path,
+    );
+    Ok(enumeration)
+}
+
+/// Add to `enumeration` the auxiliary files that signing each enumerated
+/// owner-signed source unit will sign, by the signer's own capture. A unit
+/// whose executor chain cannot be resolved yet (its dependencies are not
+/// signed) cannot be captured exactly; every excluded file of its kind
+/// directory is named instead, which contains whatever the capture will hold.
+pub fn add_source_unit_files(
+    enumeration: &mut SignEnumeration,
+    kinds: &KindRegistry,
+    parsers: &ParserDispatcher,
+    resolution_roots: &ryeos_engine::item_resolution::ResolutionRoots,
+    node_trust_store: &TrustStore,
+    configured_ignore: &ryeos_state::ignore::IgnoreMatcher,
+    project_path: &Path,
+) {
+    let units = enumeration.units.clone();
+    for (file, kind_name, item_ref) in units {
+        let Some(kind_schema) = kinds.get(&kind_name) else {
+            continue;
+        };
+        let owner_signed = kind_schema
+            .execution()
+            .and_then(|execution| execution.source_closure.as_ref())
+            .is_some_and(|contract| {
+                matches!(
+                    (&contract.location, contract.testimony),
+                    (
+                        ryeos_engine::kind_registry::SourceClosureLocationDecl::ItemNamespace,
+                        ryeos_engine::kind_registry::SourceClosureTestimonyDecl::OwnerSignedFiles
+                    )
+                )
+            });
+        if !owner_signed {
+            continue;
+        }
+        let Ok(Some(executor_id)) = item_executor_id(&file, &kind_name, kind_schema, parsers)
+        else {
+            continue;
+        };
+        let Ok(owner_bytes) = lillux::read_regular_file_bounded_no_follow(
+            &file,
+            ryeos_engine::item_resolution::MAX_ITEM_SOURCE_BYTES,
+        ) else {
+            continue;
+        };
+        let owner_digest = lillux::sha256_hex(&owner_bytes);
+        let exact = ryeos_engine::launch::plan_builder::resolve_executor_source_policy(
+            &executor_id,
+            &file,
+            &kind_name,
+            kinds,
+            parsers,
+            resolution_roots,
+            node_trust_store,
+            node_trust_store,
+            None,
+        )
+        .map_err(anyhow::Error::from)
+        .and_then(|policy| match policy {
+            None => Ok(Vec::new()),
+            Some(projection) => super::source_unit_sign::owner_signed_source_unit_auxiliary_files(
+                project_path,
+                &item_ref,
+                &kind_name,
+                kind_schema,
+                &owner_digest,
+                configured_ignore,
+                &projection.policy,
+            ),
+        });
+        let auxiliary = exact.unwrap_or_else(|_| {
+            let mut found = Vec::new();
+            let kind_dir = project_path
+                .join(ryeos_engine::AI_DIR)
+                .join(&kind_schema.directory);
+            collect_excluded_files(&kind_dir, &kind_dir, kind_schema, &mut found);
+            found
+        });
+        for path in auxiliary {
+            if path != file && enumeration.auxiliary_files.insert(path.clone()) {
+                let shown = path
+                    .strip_prefix(project_path)
+                    .unwrap_or(&path)
+                    .display()
+                    .to_string();
+                enumeration
+                    .item_refs
+                    .push(format!("{item_ref} source file {shown}"));
+            }
+        }
+    }
+}
+
+fn collect_excluded_files(
+    kind_dir: &Path,
+    directory: &Path,
+    kind_schema: &KindSchema,
+    out: &mut Vec<PathBuf>,
+) {
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return;
+    };
+    let mut paths: Vec<_> = entries.flatten().collect();
+    paths.sort_by_key(|entry| entry.file_name());
+    for entry in paths {
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        let path = entry.path();
+        if file_type.is_dir() {
+            collect_excluded_files(kind_dir, &path, kind_schema, out);
+        } else if file_type.is_file()
+            && path
+                .strip_prefix(kind_dir)
+                .is_ok_and(|relative| kind_schema.excludes_relative_path(relative))
+        {
+            out.push(path);
+        }
+    }
+}
+
+/// The executor an item's descriptor names, parsed without signing it.
+fn item_executor_id(
+    file_path: &Path,
+    kind_name: &str,
+    kind_schema: &KindSchema,
+    parsers: &ParserDispatcher,
+) -> Result<Option<String>> {
+    let content = lillux::read_regular_file_bounded_no_follow(
+        file_path,
+        ryeos_engine::item_resolution::MAX_ITEM_SOURCE_BYTES,
+    )
+    .with_context(|| format!("read {}", file_path.display()))?;
+    let content = String::from_utf8(content).context("item source is not UTF-8")?;
+    let matched_ext = file_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| format!(".{e}"))
+        .ok_or_else(|| anyhow!("file {} has no extension", file_path.display()))?;
+    let source_format = kind_schema
+        .resolved_format_for(&matched_ext)
+        .ok_or_else(|| anyhow!("extension `{matched_ext}` not registered for `{kind_name}`"))?;
+    let parsed = parsers
+        .dispatch(
+            &source_format.parser,
+            &content,
+            Some(file_path),
+            &source_format.signature,
+        )
+        .with_context(|| format!("parse {}", file_path.display()))?;
+    let metadata = ryeos_engine::kind_registry::apply_extraction_rules(
+        &parsed,
+        &kind_schema.extraction_rules,
+        file_path,
+        &kind_schema.directory,
+    );
+    Ok(metadata.executor_id)
 }
 
 /// [`enumerate_sign_targets`] against an already-loaded kind registry.
@@ -536,7 +762,10 @@ pub fn enumerate_with(
                     let bare_id = derive_bare_id(&file, &kind_dir, kind_schema)
                         .unwrap_or_else(|| file.display().to_string());
                     let display_ref = format!("{}:{bare_id}", target.kind);
-                    if enumeration.files.insert(file) {
+                    if enumeration.files.insert(file.clone()) {
+                        enumeration
+                            .units
+                            .push((file, target.kind.clone(), display_ref.clone()));
                         enumeration.item_refs.push(display_ref);
                     }
                 }
@@ -800,6 +1029,7 @@ fn sign_project_source_units(
     configured_ignore: &ryeos_state::ignore::IgnoreMatcher,
     signing_key: &SigningKey,
     pending: &[PendingProjectSourceUnit],
+    approved_aux: Option<&std::collections::BTreeSet<PathBuf>>,
     report: &mut BatchReport,
 ) -> Result<()> {
     for unit in pending {
@@ -834,7 +1064,7 @@ fn sign_project_source_units(
                 node_trust_store,
                 None,
             )?;
-            let signed = super::source_unit_sign::sign_owner_signed_source_unit(
+            let signed = super::source_unit_sign::sign_owner_signed_source_unit_approved(
                 source_root,
                 &unit.item_ref,
                 &unit.kind_name,
@@ -843,6 +1073,7 @@ fn sign_project_source_units(
                 configured_ignore,
                 policy.as_ref().map(|projection| &projection.policy),
                 signing_key,
+                approved_aux,
             )?;
             let current = ryeos_engine::launch::plan_builder::resolve_executor_source_policy(
                 &unit.executor_id,
@@ -2285,6 +2516,143 @@ printf '%s\n' fixture
         assert_eq!(
             std::fs::read_to_string(notes.join("late.yaml")).unwrap(),
             "title: late\n"
+        );
+    }
+
+    fn source_unit_project(project: &Path) -> PathBuf {
+        let namespace = project.join(".ryeos/tools/example");
+        std::fs::create_dir_all(namespace.join("lib")).unwrap();
+        std::fs::write(
+            namespace.join("runtime.yaml"),
+            r#"category: example
+name: runtime
+version: "1.0.0"
+executor_id: "@subprocess"
+execution_protocol: protocol:ryeos/core/opaque
+effects: live
+filesystem_authority: captured_execution
+network_authority: isolated
+source_scope:
+  location: item_namespace
+  load_roots: [item_directory, namespace_root, namespace_lib]
+  materialization: read_only
+config:
+  command: /bin/false
+  args: []
+  input_data: "${params_json}"
+  timeout_secs: 10
+"#,
+        )
+        .unwrap();
+        std::fs::write(
+            namespace.join("program.py"),
+            r#"# ryeos-tool:
+#   category: example
+#   name: program
+#   version: "1.0.0"
+#   executor_id: tool:example/runtime
+#   execution_protocol: protocol:ryeos/core/opaque
+#   effects: live
+#   filesystem_authority: captured_execution
+#   network_authority: isolated
+
+print("fixture")
+"#,
+        )
+        .unwrap();
+        let helper = namespace.join("lib/helper.py");
+        std::fs::write(&helper, "VALUE = 1\n").unwrap();
+        helper
+    }
+
+    #[test]
+    fn a_source_unit_signs_under_a_consent_of_items_plus_auxiliary_files_and_not_one_less() {
+        let key = SigningKey::generate(&mut OsRng);
+        let engine = live_bundle_engine(&key);
+        let ignore =
+            ryeos_state::ignore::IgnoreMatcher::from_config(&ryeos_state::ignore::IgnoreConfig {
+                patterns: Vec::new(),
+            })
+            .unwrap();
+        let refs = vec!["tool:*".to_owned()];
+
+        let enumerate = |project: &Path| {
+            let mut enumerated =
+                enumerate_with(&engine.kinds, &refs, project, SignSource::Project).unwrap();
+            let roots = engine.resolution_roots(
+                Some(project.to_path_buf()),
+                ryeos_engine::contracts::LogicalProject::Absent(
+                    ryeos_engine::contracts::LogicalProjectAbsence::NotRegistered,
+                ),
+            );
+            add_source_unit_files(
+                &mut enumerated,
+                &engine.kinds,
+                &engine.parser_dispatcher,
+                &roots,
+                &engine.node_trust_store,
+                &ignore,
+                project,
+            );
+            enumerated
+        };
+
+        let exact_dir = tempfile::tempdir().unwrap();
+        let helper = source_unit_project(exact_dir.path());
+        let enumerated = enumerate(exact_dir.path());
+        // Two descriptors and the one auxiliary file, all named.
+        assert_eq!(enumerated.files.len(), 2, "{:?}", enumerated.item_refs);
+        assert_eq!(
+            enumerated.auxiliary_files,
+            std::collections::BTreeSet::from([helper.clone()])
+        );
+        assert_eq!(enumerated.item_refs.len(), 3, "{:?}", enumerated.item_refs);
+        let consented = enumerated.item_refs.len();
+
+        let journals = tempfile::tempdir().unwrap();
+        {
+            let _consent = lillux::item_signing::consent_for_test(
+                &key,
+                consented,
+                &journals.path().join("exact"),
+            )
+            .unwrap();
+            let report =
+                run_sign_online_batch(&refs, exact_dir.path(), &engine, &ignore, &key).unwrap();
+            assert!(report.failed.is_empty(), "{:#?}", report.failed);
+            assert_eq!(report.signed.len(), 2);
+        }
+        assert!(
+            std::fs::read_to_string(&helper)
+                .unwrap()
+                .contains("ryeos:signed:")
+        );
+
+        let short_dir = tempfile::tempdir().unwrap();
+        let short_helper = source_unit_project(short_dir.path());
+        let short = enumerate(short_dir.path());
+        assert_eq!(short.item_refs.len(), consented);
+        {
+            let _consent = lillux::item_signing::consent_for_test(
+                &key,
+                consented - 1,
+                &journals.path().join("short"),
+            )
+            .unwrap();
+            let report =
+                run_sign_online_batch(&refs, short_dir.path(), &engine, &ignore, &key).unwrap();
+            assert!(
+                report.failed.iter().any(|outcome| outcome
+                    .error
+                    .as_deref()
+                    .is_some_and(|error| error.contains("item_signing_over_consented_count"))),
+                "{report:#?}"
+            );
+        }
+        assert!(
+            !std::fs::read_to_string(&short_helper)
+                .unwrap()
+                .contains("ryeos:signed:")
         );
     }
 }

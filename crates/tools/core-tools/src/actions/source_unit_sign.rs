@@ -31,6 +31,90 @@ pub(super) fn sign_owner_signed_source_unit(
     executor_policy: Option<&ExecutorSourcePolicy>,
     signing_key: &lillux::crypto::SigningKey,
 ) -> Result<Option<SourceUnitSignResult>> {
+    sign_owner_signed_source_unit_approved(
+        source_root,
+        canonical_ref,
+        kind_name,
+        kind_schema,
+        expected_source_digest,
+        configured_ignore,
+        executor_policy,
+        signing_key,
+        None,
+    )
+}
+
+/// The source files of the unit selected for `canonical_ref` that signing
+/// would sign besides the owner item itself (its excluded auxiliary files),
+/// read before anything is signed and without a key. `owner_digest` is the
+/// owner file's current digest. This is the same capture and the same
+/// exclusion test the signer applies.
+pub(super) fn owner_signed_source_unit_auxiliary_files(
+    source_root: &Path,
+    canonical_ref: &str,
+    kind_name: &str,
+    kind_schema: &KindSchema,
+    owner_digest: &str,
+    configured_ignore: &ryeos_state::ignore::IgnoreMatcher,
+    executor_policy: &ExecutorSourcePolicy,
+) -> Result<Vec<PathBuf>> {
+    let Some(contract) = kind_schema
+        .execution()
+        .and_then(|execution| execution.source_closure.as_ref())
+    else {
+        return Ok(Vec::new());
+    };
+    let source = ryeos_engine::source_closure::source_view::DirectorySourceContent::new(
+        source_root,
+        format!("source-unit-enumerate:{canonical_ref}:{owner_digest}"),
+        configured_ignore,
+    )?;
+    let (request, root_entry) = ryeos_engine::source_closure::source_view::executor_source_request(
+        &source,
+        executor_policy.location,
+        kind_name,
+        kind_schema,
+        canonical_ref,
+        owner_digest,
+        contract.max_file_bytes,
+    )?;
+    let candidate = ryeos_engine::source_closure::capture_source_candidate(
+        &source,
+        std::slice::from_ref(&request),
+        contract,
+    )?;
+    require_root_entry(&candidate, &root_entry)?;
+    let kind_root = Path::new(ryeos_engine::AI_DIR).join(&kind_schema.directory);
+    let mut files = Vec::new();
+    for entry in &candidate.manifest.entries {
+        if entry.path == root_entry {
+            continue;
+        }
+        let relative = selected_path(&request, &entry.path)?;
+        let Ok(kind_relative) = relative.strip_prefix(&kind_root) else {
+            continue;
+        };
+        if kind_schema.excludes_relative_path(kind_relative) {
+            files.push(source_root.join(&relative));
+        }
+    }
+    Ok(files)
+}
+
+/// [`sign_owner_signed_source_unit`] that signs only the auxiliary files in
+/// `approved_aux` (when given): a unit whose capture now holds another one is
+/// refused before any file is published.
+pub(super) fn sign_owner_signed_source_unit_approved(
+    source_root: &Path,
+    canonical_ref: &str,
+    kind_name: &str,
+    kind_schema: &KindSchema,
+    expected_source_digest: &str,
+    configured_ignore: &ryeos_state::ignore::IgnoreMatcher,
+    executor_policy: Option<&ExecutorSourcePolicy>,
+    signing_key: &lillux::crypto::SigningKey,
+    approved_aux: Option<&std::collections::BTreeSet<PathBuf>>,
+) -> Result<Option<SourceUnitSignResult>> {
     let Some(contract) = kind_schema
         .execution()
         .and_then(|execution| execution.source_closure.as_ref())
@@ -80,6 +164,21 @@ pub(super) fn sign_owner_signed_source_unit(
         contract.max_total_bytes,
         signing_key,
     )?;
+
+    if let Some(approved) = approved_aux {
+        for (logical_path, entry) in &plan {
+            if entry.publish
+                && logical_path != &root_entry
+                && !approved.contains(&entry.absolute_path)
+            {
+                bail!(
+                    "item_signing_source_file_not_enumerated: {} was not among the files the \
+                     signing consent named",
+                    entry.absolute_path.display()
+                );
+            }
+        }
+    }
 
     let bare_id = canonical_ref
         .split_once(':')
