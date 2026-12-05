@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-13T00:27:41Z:720f61dfb23004a17460b6fb173db50b56f16f8ce84b8e61a97c643d7d27cbd8:G8EkDqlRtcV1YksMluzpESqTdMxutZVpsOjQ2GiZx5LaWR3ixkdAH+JwXZaOGbuGcX0CEB5luyHpvWTfsNSgAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T23:39:33Z:ef1ad24116cc4a9125d2a1e83225baec54babbf0cb9c6dc4f866a136fedd4af0:5O3mhwpmEhmo1qfCRAJB9/2W5yUUie1N3Bm1nmDVw/gAItoYPvRRzg9uqvUUiCJdyl4AZfl9E784WjH3FNJZAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: protocol
 name: qualification_scoped_callback
 category: ryeos/core
@@ -28,6 +28,7 @@ capabilities:
 lifecycle:
   mode: managed
 callback_channel: runtime_socket
+recording_depth: opaque
 qualification_callback: scoped_producer
 execution_evidence:
   handler: handler:ryeos/core/scoped-qualification-execution-evidence

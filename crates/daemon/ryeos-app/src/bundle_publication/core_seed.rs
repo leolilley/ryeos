@@ -11,8 +11,10 @@ use serde_json::{Value, json};
 
 pub const BUILD_GRAPH: &str = "graph:ryeos/bundle-release/core-seed-build";
 pub const CAPTURE_GRAPH: &str = "graph:ryeos/bundle-release/core-seed-capture";
-pub const BUILD_RECIPE: &str = "config:bundle-release/core-seed-build-products";
-pub const CAPTURE_RECIPE: &str = "config:bundle-release/core-seed-capture-products";
+pub const BUILD_RECIPE: &str =
+    ryeos_bundle::release_execution_recipe_ref!("core-seed-build-products");
+pub const CAPTURE_RECIPE: &str =
+    ryeos_bundle::release_execution_recipe_ref!("core-seed-capture-products");
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -219,7 +221,7 @@ impl CoreSeedRecipeRequest {
                 "qualification":{"policy_ref":null,"required_claims":[]}
             }));
         }
-        let value = json!({"category":"bundle-release","version":"1.0.0","description":"Exact substrate Core seed producer recipe.",
+        let value = json!({"category":ryeos_bundle::RELEASE_EXECUTION_NAMESPACE,"version":"1.0.0","description":"Exact substrate Core seed producer recipe.",
             "recipe_purpose":"bundle_release_v1",
             "release_recipe_authorization":{"catalog_namespace":build.catalog_namespace,
                 "bundle_publication_policy_section_digest":build.bundle_publication_policy_section_digest,"trust_epoch":build.trust_epoch},

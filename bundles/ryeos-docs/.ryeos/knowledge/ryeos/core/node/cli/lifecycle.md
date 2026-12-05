@@ -1,0 +1,256 @@
+<!-- ryeos:signed:2026-12-04T10:30:26Z:cf029606977bcdd1ffd4845ec17b1c6f54b0f1b0ee7bb827aea6a1c28d733764:cGrX9oqtX3qqhDwFe0UVhBSMX2CueOk/J1Y4kBHVH0fAeIjJLobCxXNeOFAP/D/Zwjd62PpCuP9PKU93u/aYAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+---
+category: ryeos/core/node/cli
+tags: [reference, cli, lifecycle, init, start, stop, status]
+version: "1.0.0"
+description: >
+  CLI reference: init, start, stop, host setup and retire, node status.
+---
+
+# Lifecycle verbs
+
+Part of the [CLI reference](../cli-reference.md).
+
+## Minimal lifecycle surface
+
+Signed command project bindings distinguish selection from service parameters:
+`no_project_flag` permits the CLI selector, `bind_parameter` projects a selected
+path, and `bind_no_project_parameter` explicitly projects a projectless selection
+as `true` into the named service argument. It does not emit an implicit `false`.
+`request_project_path` separately supplies execution-envelope context. Both live
+and offline binding use the same rules. Remote execute/status/list declare the
+boolean projection; doctor, fetch, verification, binding and UI commands do not
+acquire an undeclared service argument merely because they accept `--no-project`.
+
+For direct `execute <item-ref>`, argv `--project` / `--no-project` select the
+execution context separately from the item's structured parameters. JSON
+`project`, `no_project`, and `project_path` fields supplied through `--input`
+or the single-JSON-argument form remain item data; they neither select local
+project authority nor disappear during CLI binding. A remote operation may
+therefore carry its own project parameter while the outer call is projectless.
+Signed command aliases still use their declared selector-to-service mappings.
+
+### `ryeos init`
+
+```bash
+ryeos init [--node-profile <name> --host-class <class>] [--source <dir>] [--app-root <dir>] [--trust-file <file>]... [--invalidate-binding <section>/<id>]...
+```
+
+Without `--source`, init reads the bundle tree beside the running binary
+(`<prefix>/share/ryeos` for `<prefix>/bin/ryeos`; `/usr/share/ryeos` for the
+package) and refuses, naming the path, when it is absent. The standard package selects
+its exact complete seed explicitly:
+
+```bash
+ryeos init --node-profile standard --host-class local
+```
+
+Fresh init refuses an absent selector; bundle presence never implies one.
+`--host-class` is given exactly when `--node-profile` is, and names one of the
+profile's declared host classes (`standard` declares `hosted`, `local`
+and `local_unconfined`). `local` enforces the sandbox lane: init refuses when the
+host's sandbox probe cannot prove it, and the refusal names
+`--host-class local_unconfined`, the explicit opt-out that runs jobs as the
+daemon user. Init never selects the opt-out for you, and `ryeos node doctor`
+warns while a node runs it.
+Development usage:
+
+```bash
+ryeos init --source bundles --node-profile standard --host-class local --trust-file .dev-keys/PUBLISHER_DEV_TRUST.toml
+```
+
+### `ryeos start`
+
+```bash
+ryeos start [--app-root <dir>] [--bind <addr>] [--uds-path <path>]
+```
+
+Starts the local daemon. Fails if not initialized, succeeds immediately
+if already running, and uses the lifecycle start flock. A node with no host
+association starts directly. A node explicitly configured with host supervision
+requests the installed service through Lillux; missing or unhealthy supervision
+is an error and never falls back to direct spawning. The readiness timeout is
+15 minutes so verified projection recovery can finish. Interactive terminals
+show the daemon's typed startup phases and counters in one redrawn boot line;
+redirected output remains plain and deterministic.
+
+A stopped node whose native-capacity epoch has no incarnation left is refused
+before launch with `native_capacity_exhausted`, naming the epoch; no restart
+inhibition is recorded. The cure is the one `ryeos node doctor` names:
+`ryeos node capacity reissue --reason "..."`, then `ryeos start` (or, where the
+signed policy forbids re-issuance, re-provisioning). A start that uses the
+epoch's last incarnation warns that the next start will be refused.
+
+Endpoint arguments are durable stopped-node configuration, not transient
+process overrides. A differing value is published under the same lifecycle and
+state locks as the launch request; a running or starting node must be stopped
+before its endpoints can change. Direct and supervised launches then consume
+the same persisted configuration.
+
+### `ryeos stop`
+
+```bash
+ryeos stop [--force] [--app-root <dir>]
+```
+
+Connects to a configured live UDS, captures the kernel-authenticated peer with
+`SO_PEERCRED` and `SO_PEERPIDFD`, verifies the peer names `ryeosd`, and sends
+`SIGTERM` through that pidfd. The default graceful wait is 10 seconds.
+`--force` takes a fresh socket peer pidfd before escalating to `SIGKILL` and
+waiting two more seconds. Neither mode signals a PID from `daemon.json` or an
+RPC response.
+
+For a configured supervised node, stop first publishes native down intent and
+then terminates the exact pinned daemon. The daemon disappearing is not worker
+scope-settlement evidence; normal restart recovery retains any remaining worker
+cleanup obligations.
+
+If the node's bootstrap configuration is malformed, stop cannot safely invent
+a direct-daemon endpoint. It may still publish Down through an exact protected
+host-service association; a direct node must have its bootstrap configuration
+repaired before authenticated shutdown can proceed.
+
+### `ryeos node host setup`
+
+```bash
+ryeos node host setup --confirm --node-memory-bytes <size> --node-processes <count> --controller-reserve-bytes <size> --controller-oom-score-adj <score> [--app-root <dir>] [--bind <addr>] [--uds-path <path>]
+```
+
+All four values are required; none has a default.
+- `--node-memory-bytes` and `--node-processes` are the node's enclosing ceilings, shared by the daemon and every job. The memory value takes bytes or a whole number with a unit (`8GiB`, `512 MiB`, `2GB`).
+- `--controller-reserve-bytes` is memory kept for the daemon inside that ceiling, with the same units. It must be positive and below the memory ceiling. No job is given more than the ceiling less the reserve.
+- `--controller-oom-score-adj` is the daemon's `oom_score_adj`, from -999 to -1, set while the service start is still privileged. Jobs start at +1000 and can lower themselves no further than this value, so a job can at most tie the daemon. At a tie the kernel chooses by memory use. -1000 is refused: jobs inherit the floor, so it would let a job make itself unkillable. The install recipes use -500.
+
+Out-of-range values are refused, typed (`node_resources_reserve_outside_envelope`, `node_resources_oom_score_outside_range`), both by this command and by the administrator step.
+
+One-time administrator-maintenance setup for an existing initialized node that
+will host dedicated workers requiring an OS delegation. It records an exact
+account, app-root identity, node identity and installed daemon image in
+administrator-owned host configuration, then leaves the new service down.
+Optional endpoint arguments replace the stopped node's ordinary persisted
+bootstrap configuration before the privileged host association is created.
+Lillux chooses and provisions the supported native service-manager and scope
+delegation; these are not node-policy or project settings. Afterwards the
+ordinary `ryeos start`, `ryeos stop` and `ryeos node status` commands operate
+the configured service without granting any host authority to workers.
+The installed daemon starts with an empty environment and resolves the node's
+persisted bootstrap configuration only after entering the selected account.
+
+The administrator step runs the installed daemon as root through the host's
+administrator utility (on Linux, `sudo -k`, which discards any credential an
+earlier command cached). At a terminal it may ask for the administrator
+password once, for this command. Without a terminal it adds `-n` and closes
+stdin, so it never asks: it runs only if the host's rules allow the exact
+command without a password, and otherwise fails at once with "a password is
+required". For an unattended setup the operator provides that rule, for the
+root-owned `ryeosd` beside `ryeos` with the arguments setup passes:
+`host-provision --app-root <root> --controller-account-json <json>
+--node-resources-json <json>`.
+
+Setup also creates the service's log directories itself: the log root
+`/var/log/lillux-host-service` (root, mode 0755) and the service's own
+directory under it (the node's account and group, mode 0750). It works through
+descriptors only, with no external directory tool, so it behaves the same where
+`/usr/bin/install` is a multi-call link (Ubuntu 26.04). `/var/log` must be a
+directory owned by root and not writable by others; a group-writable one, as
+Ubuntu and Debian ship (root:syslog 0775), is accepted. An existing log
+directory is used only if it already has exactly that owner and mode. Anything
+else is refused with `host_service_log_directory_refused`, naming the path,
+what was found and the remedy. Setup never changes an existing directory's
+owner or mode. `ryeos node doctor` reports a missing or wrong log directory in
+its `host_services` row.
+
+A host set up by an earlier release records an earlier host association. `ryeos start` and `ryeos node host setup` refuse it: an association without the daemon reserve and OOM score is refused as `host_service_binding_stale`, and the refusal prints the three commands to run, with the node's own app root.
+1. `ryeos stop --app-root <app>`
+2. `ryeos node host retire --confirm --app-root <app>`
+3. `ryeos node host setup --confirm --app-root <app>` with all four values.
+
+Setup intentionally leaves the native service inert across host boot. Running
+the node remains an explicit `ryeos start` decision, rather than an implicit
+host reboot side effect.
+
+Nodes without this explicit association remain supported direct nodes. If an
+association exists but its native service is absent, unhealthy or mismatched,
+lifecycle commands fail closed rather than start an un-supervised replacement.
+Package upgrades likewise require the association's pinned daemon executable
+to equal the package-owned daemon path before creating an upgrade journal or
+stopping the node. A service intentionally pinned to another prefix must be
+upgraded by that prefix's owning installation mechanism; the ordinary package
+installer never writes there or silently changes the association.
+
+### `ryeos node host retire`
+
+```bash
+ryeos node host retire --confirm [--app-root <dir>]
+ryeos node host retire --orphaned --confirm
+```
+
+Retires the native service that `ryeos node host setup` provisioned, through
+the installed daemon as administrator, like setup, and asks for root the same
+way: never on a cached credential, a password at most once at a terminal, and
+without a terminal only under a rule that allows the exact command. The service is brought down,
+deactivated, and its service definition and logs are removed. Every form
+requires `--confirm`.
+
+With `--app-root` (or the default node), the node must be stopped: retirement
+takes the node's existing lifecycle and state locks and refuses while either is
+held. It creates and writes nothing in the app root, and the node remains a
+usable direct node. A service whose recorded launch is not a RyeOS node
+service for exactly that app root is refused.
+
+With `--orphaned`, the CLI first lists every RyeOS node service whose recorded
+app root no longer exists, then the administrator step re-checks each root and
+retires only those still missing. A service whose app root exists is never
+touched by the sweep. `ryeos node doctor` reports such services in its
+`host_services` row.
+
+Retirement needs root and a live service manager. CI's dispatch-only
+`host_service_setup` job runs setup, a standard node start, doctor and retire
+on ubuntu-24.04 and ubuntu-26.04 runners. A manual check on a runit host: set
+up a throwaway node with
+`ryeos node host setup --confirm --app-root <dir>`, confirm
+`/etc/runit/runsvdir/default/ryeos-<digest>` exists, run
+`ryeos node host retire --confirm --app-root <dir>`, and confirm the link, the
+`/etc/runit/sv/ryeos-<digest>` directory and
+`/var/log/lillux-host-service/ryeos-<digest>` are gone.
+
+### `ryeos node status`
+
+```bash
+ryeos node status [--json] [--app-root <dir>]
+```
+
+Read-only lifecycle status. Treats `daemon.json` as a hint and trusts
+only a `lifecycle.status` response reporting `status: "running"`. If complete
+bootstrap configuration cannot be decoded, status may report retained terminal
+startup-failure testimony for the selected app root, but it does not infer a
+TCP or UDS endpoint from defaults or stale process metadata.
+
+A running node on a native-capacity issuance also reports its **service
+window**: what remains of this incarnation before its planned rollover. The
+rollover is an orderly stop that begins at whichever comes first: the signed
+`rollover_drain_margin_ms` ahead of the service edge (the edge itself is
+`maximum_occupancy_ms − cleanup_occupancy_ms` after the window opened, on
+`CLOCK_BOOTTIME`), or the signed `rollover_work_margin_steps` before the
+prepaid service work runs out. The JSON report carries it as
+`Running.service_window`:
+
+| Field | Meaning |
+|---|---|
+| `seconds_until_rollover` | seconds until the drain margin is reached |
+| `work_steps_until_rollover` | native work (SQL VM steps) left before the work margin |
+| `rolls_at` | wall-clock (UTC) estimate of `seconds_until_rollover`; the daemon schedules on `CLOCK_BOOTTIME`, not on this |
+
+The text report shows one row, for example `service window: 73 min / 61000000
+work steps until rollover (about 2026-11-13T02:05:00Z)`. A script that is about
+to run a chain of placements compares these numbers with the sum of the chain's
+declared needs (each placement's `timeout_seconds + cleanup_timeout_seconds`
+and `native_work_steps`), and waits for the rollover when they do not fit. Do
+not derive the window from `daemon.json` `started_at`: that is wall-clock time
+and ignores both margins. The node admits each fresh external placement against
+the same numbers and refuses one that does not fit with
+`native_headroom_insufficient`, carrying `dimension` (`service_seconds` or
+`work_steps`), `declared` and `remaining`. To open a fresh window on purpose,
+`ryeos stop && ryeos start`; that costs one incarnation of the epoch, while an
+orderly rollover renews it.
+
