@@ -77,6 +77,10 @@ The glibc floor is 2.34 (it was 2.39 in 0.6.0-rc.1): the highest version any shi
 
 Signing an item whose content starts with a signing-domain line (for example `ryeos-endorsement-v2` followed by a newline) is now refused with `item_content_is_framed_message`: such content would hash to the digest that domain signs. Ordinary items are unaffected.
 
+## Setup steps
+
+A host below the floor is refused on one line that ends with the fix, and `ryeos node doctor` shows the fix under its `host_floor` row. `ryeos node host setup` and `ryeos start` end by printing the next command. Existing nodes need no step.
+
 ## Cuts
 
 ### clean-cut
@@ -397,6 +401,13 @@ Operator steps:
 - None beyond "Upgrading an installed node from rc.1" for a node whose signed policy sections are all at the schema this release reads, which is every node initialised or reset on this release's profiles. The re-init in that section replaces the node's policy generation with this release's.
 - If the node refuses to start or `ryeos node doctor` names a policy section at the wrong schema, run `ryeos node reset policy-generation` (the refusal prints the command with the node's own app root). If the generation no longer loads at all, the reset asks for `--substrate-image-digest`: pass the digest the node recorded (the refusal and `ryeos node doctor` print it, labelled unverified), and only when that is the image you are running. A node still on rc.1's recorded image takes step 4 of "Upgrading an installed node from rc.1" instead, which moves the recorded identity.
 
+### node-policy section mod.rs
+
+A node-policy section can now state what its absence means. A section that declares a typed value for a generation carrying no body for it compiles to that value; every other section is still mandatory, and a generation without it is still refused. In this release only `self_enrolment` declares one: its absence means self-enrolment is off.
+
+Operator steps:
+- None beyond "Upgrading an installed node from rc.1": no existing section changes meaning, and a generation written before this release keeps loading without a `self_enrolment` section.
+
 ### node-policy section native_capacity.rs
 
 Every node-policy section now declares the schema number it reads. A stored record whose schema is older, newer or missing is refused by that number, naming the section, the stored number and the one this build reads, before its body is parsed.
@@ -468,6 +479,22 @@ Every node-policy section now declares the schema number it reads. A stored reco
 Operator steps:
 - None beyond "Upgrading an installed node from rc.1" for a node whose signed policy sections are all at the schema this release reads, which is every node initialised or reset on this release's profiles. The re-init in that section replaces the node's policy generation with this release's.
 - If the node refuses to start or `ryeos node doctor` names a policy section at the wrong schema, run `ryeos node reset policy-generation` (the refusal prints the command with the node's own app root). If the generation no longer loads at all, the reset asks for `--substrate-image-digest`: pass the digest the node recorded (the refusal and `ryeos node doctor` print it, labelled unverified), and only when that is the image you are running. A node still on rc.1's recorded image takes step 4 of "Upgrading an installed node from rc.1" instead, which moves the recorded identity.
+
+### node-policy section self_enrolment.rs
+
+A new node-policy section, `self_enrolment`, lets the operator allow keys owned by named principals (a pinned principal record or a succession lineage) to enrol themselves on the node. The node then writes an expiring grant for the key that carries exactly the section's scopes, bounded by the owner's member class ceiling. The section refuses, by name, a scope with a wildcard, a service classed `operator_only` or declaring `issues_authority`, an authority-bearing offline operation, an unknown service or operation, a scope the operator's own grant does not cover, or a launch capability on a hosted-class node. It checks the scopes when the node loads the policy and again at every issue. An enrolled key is never judged as the operator, even when the operator's own principal owns it. A member's class follows the member's principal, so a key the member rotates in after admission is held to the same ceiling.
+
+Operator steps:
+- None for a node that does not want self-enrolment: a generation without the section, or with an empty `principals` list, keeps it off.
+- To turn it on, add a signed `self_enrolment` section naming the principals, scopes and grant lifetime, and replace the policy generation. A refused scope names itself and the reason; remove it or change its service's class.
+- Admitted-member records now carry the member's principal. Members admitted on a pre-release build of this feature are re-admitted; no shipped release wrote these records.
+
+### version crates/engine/ryeos-node-runtime/src/node_policy/sections/self_enrolment.rs::CURRENT_SCHEMA
+
+The `self_enrolment` node-policy section's schema starts at 1. See `node-policy section self_enrolment.rs`.
+
+Operator steps:
+- None beyond that entry.
 
 ### node-policy section thread_attachments.rs
 

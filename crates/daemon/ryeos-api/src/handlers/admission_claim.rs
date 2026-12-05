@@ -92,8 +92,7 @@ struct AdmissionTokenFile {
     class: AuthorizedKeyPrincipalClass,
     /// Membership class the redeemed key belongs to. The claimed token file
     /// keeps it, and request authentication reads it back from there.
-    #[serde(rename = "membership_class")]
-    _membership_class: String,
+    membership_class: String,
     /// Site a `remote_principal` token is bound to.
     #[serde(default)]
     origin_site_id: Option<String>,
@@ -236,6 +235,32 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> HandlerResult<Value> 
     )?;
 
     consume_token_file(&token_path)?;
+
+    // The admission is recorded durably, apart from the grant: revoking or
+    // losing the grant later never erases that this key was admitted into its
+    // membership class. A failed write gives the token back.
+    // The class is kept with the key's principal, so it outlives the key: a
+    // key that cannot be attributed to a principal is not admitted.
+    let principal = match state.engine.trust_store.owner_for(&fingerprint) {
+        Ok(owner) => owner.principal.to_string(),
+        Err(error) => {
+            restore_token_file(&token_path);
+            return Err(HandlerError::Internal(format!(
+                "the admitted key's principal cannot be determined: {}",
+                error.code()
+            )));
+        }
+    };
+    if let Err(error) = ryeos_node_runtime::admission_token::record_admitted_member(
+        &state.config.app_root,
+        &state.identity,
+        &fingerprint,
+        &token.membership_class,
+        &principal,
+    ) {
+        restore_token_file(&token_path);
+        return Err(HandlerError::Internal(format!("{error:#}")));
+    }
 
     let created_at = lillux::time::iso8601_now();
     let auth_dir = state.config.authorized_keys_dir.clone();
