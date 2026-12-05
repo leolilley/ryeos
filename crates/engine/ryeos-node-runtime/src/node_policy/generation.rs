@@ -976,6 +976,37 @@ struct SignedPolicyBodies {
     operator_sections: Option<BTreeSet<String>>,
 }
 
+/// The node-signed section bodies of an installed policy generation, and the
+/// record of which sections an operator applied, read without compiling any
+/// section.
+#[derive(Debug, Clone)]
+pub struct InstalledPolicyBodies {
+    /// Raw section bodies by section name.
+    pub policies: BTreeMap<String, Value>,
+    /// The operator-applied record; `None` when the generation predates it.
+    pub operator_sections: Option<BTreeSet<String>>,
+}
+
+/// Read the installed generation's signed members meaning-blind, exactly as a
+/// policy replacement does before it carries operator sections: every member
+/// must verify under the node key, but no section is compiled, so a
+/// generation whose sections no longer load under this release's schemas can
+/// still be listed. `Ok(None)` when the node has no generation directory.
+pub fn read_installed_policy_bodies(
+    app_root: &Path,
+    trust_store: &ryeos_engine::trust::TrustStore,
+) -> Result<Option<InstalledPolicyBodies>> {
+    let Some(directory) = lillux::PinnedDirectory::open(&policy_directory(app_root))? else {
+        return Ok(None);
+    };
+    validate_schema_cut_directory_occupant(&directory, trust_store)?;
+    let installed = read_signed_policy_bodies(&directory, trust_store)?;
+    Ok(Some(InstalledPolicyBodies {
+        policies: installed.policies,
+        operator_sections: installed.operator_sections,
+    }))
+}
+
 /// Signature/shape verification shared by strict loading and explicit cuts.
 /// Raw bodies never grant launch authority without full section compilation.
 fn read_signed_policy_bodies(

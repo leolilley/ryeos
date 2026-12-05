@@ -269,8 +269,8 @@ fn relate_bundle(
 pub enum PolicySections {
     /// No shipped profile is named, so there is nothing to compare with.
     NoProfile,
-    /// The node's current policy generation could not be read, so its
-    /// sections cannot be listed.
+    /// The node's current policy generation could not be read, not even
+    /// meaning-blind from its signed files, so its sections cannot be listed.
     GenerationUnreadable { reason: String },
     /// The sections the node holds that the shipped profile does not carry
     /// as the node has them.
@@ -803,11 +803,12 @@ pub fn build_plan(facts: &Facts) -> Plan {
             detail: format!("section `{both}` is named both to keep and to reset"),
         });
     }
+    // The reason the shipped profile cannot be used, from whichever fact
+    // observed it; one blocker names it however many facts carry it.
+    let mut profile_unverified: Option<&String> = None;
     if replace_policy {
         match &facts.policy_sections {
-            // An unreadable shipped profile is blocked below: the section
-            // list and the shipped profile digest come from the same read.
-            Err(_) => {}
+            Err(reason) => profile_unverified = Some(reason),
             // Neither the substrate identity nor a profile record names the
             // profile the node was initialised from, so the sections the
             // replacement would carry, retake or drop cannot be compared.
@@ -822,21 +823,15 @@ pub fn build_plan(facts: &Facts) -> Plan {
                 });
             }
             Ok(PolicySections::GenerationUnreadable { reason }) => {
-                if matches!(facts.policy, Health::NeedsReplacement { .. }) {
-                    init_notes.push(format!(
-                        "the node's current policy generation cannot be read ({reason}), so the sections you applied yourself cannot be listed here; `ryeos init` decides from the generation's signed files what it carries and refuses to proceed if it needs a section named to keep or reset"
-                    ));
-                } else {
-                    findings.push(format!(
-                        "policy generation: unreadable for the section comparison ({reason})"
-                    ));
-                    blockers.push(Blocker {
-                        kind: "policy_generation_unreadable",
-                        detail: format!(
-                            "the node's current policy generation could not be read to compare its sections with the shipped profile: {reason}"
-                        ),
-                    });
-                }
+                findings.push(format!(
+                    "policy generation: unreadable for the section comparison ({reason})"
+                ));
+                blockers.push(Blocker {
+                    kind: "policy_generation_unreadable",
+                    detail: format!(
+                        "the node's current policy generation could not be read to compare its sections with the shipped profile: {reason}"
+                    ),
+                });
             }
             Ok(PolicySections::Listed {
                 operator_record,
@@ -854,13 +849,18 @@ pub fn build_plan(facts: &Facts) -> Plan {
     }
     if !replace_policy {
         section_choices_needed.clear();
-    } else if let Err(reason) = &facts.shipped_profile_digest {
-        blockers.push(Blocker {
-            kind: "upgrade_source_unverified",
-            detail: format!(
-                "the shipped policy profile the replacement would install cannot be read or does not verify under this node's trust: {reason}"
-            ),
-        });
+    } else {
+        if profile_unverified.is_none() {
+            profile_unverified = facts.shipped_profile_digest.as_ref().err();
+        }
+        if let Some(reason) = profile_unverified {
+            blockers.push(Blocker {
+                kind: "upgrade_source_unverified",
+                detail: format!(
+                    "the shipped policy profile the replacement would install cannot be read or does not verify under this node's trust: {reason}"
+                ),
+            });
+        }
     }
     if !init_reasons.is_empty() || replace_policy || replace_substrate {
         let mut argv: Vec<String> = ["ryeos", "init"].iter().map(|p| (*p).to_owned()).collect();
@@ -1579,12 +1579,7 @@ fn load_named_shipped_profile(
     app_root: &Path,
     source: &Path,
     substrate: &Observed<RecordedSubstrate>,
-) -> Observed<
-    Option<(
-        ryeos_node::ShippedNodeProfile,
-        ryeos_engine::trust::TrustStore,
-    )>,
-> {
+) -> NamedShippedProfile {
     let recorded = substrate.as_ref().ok();
     let name = match recorded.and_then(|r| r.node_profile.clone()) {
         Some(name) => name,
@@ -1601,49 +1596,54 @@ fn load_named_shipped_profile(
         .map_err(|error| format!("the shipped profile `{name}`: {error:#}"))
 }
 
-/// The digest of the shipped profile a policy replacement would install.
-fn detect_shipped_profile_digest(
-    app_root: &Path,
-    source: &Path,
-    substrate: &Observed<RecordedSubstrate>,
-) -> Observed<Option<String>> {
-    load_named_shipped_profile(app_root, source, substrate)
-        .map(|loaded| loaded.map(|(profile, _)| profile.digest))
+/// The named shipped profile with the trust that verified it, as one read.
+type NamedShippedProfile = Observed<
+    Option<(
+        ryeos_node::ShippedNodeProfile,
+        ryeos_engine::trust::TrustStore,
+    )>,
+>;
+
+/// The digest of the shipped profile a policy replacement would install,
+/// from the one read of the named profile.
+fn shipped_profile_digest_of(profile: &NamedShippedProfile) -> Observed<Option<String>> {
+    match profile {
+        Ok(loaded) => Ok(loaded.as_ref().map(|(profile, _)| profile.digest.clone())),
+        Err(reason) => Err(reason.clone()),
+    }
 }
 
 /// The node's policy sections set against the shipped profile a replacement
-/// would install.
-fn detect_policy_sections(
-    app_root: &Path,
-    source: &Path,
-    substrate: &Observed<RecordedSubstrate>,
-) -> Observed<PolicySections> {
-    let Some((shipped, trust)) = load_named_shipped_profile(app_root, source, substrate)? else {
+/// would install, from the one read of the named profile. The installed
+/// generation is read meaning-blind, as a policy replacement reads it: a
+/// generation that no longer loads under this release's schemas is still
+/// listed, because the replacement carries or retakes each of its sections.
+fn policy_sections_of(app_root: &Path, profile: &NamedShippedProfile) -> Observed<PolicySections> {
+    let Some((shipped, trust)) = profile.as_ref().map_err(Clone::clone)? else {
         return Ok(PolicySections::NoProfile);
     };
-    let generation = ryeos_node_runtime::node_policy::generation::load_optional_policy_generation(
-        app_root,
-        &trust,
-        &ryeos_node_runtime::node_policy::NodePolicyTable::new(),
-    );
-    Ok(match generation {
-        Ok(Some(generation)) => PolicySections::Listed {
-            operator_record: generation.operator_sections().is_some(),
-            own_sections: own_sections(
-                generation.policies(),
-                generation.operator_sections(),
-                &shipped.policies,
-            ),
+    Ok(
+        match ryeos_node_runtime::node_policy::generation::read_installed_policy_bodies(
+            app_root, trust,
+        ) {
+            Ok(Some(installed)) => PolicySections::Listed {
+                operator_record: installed.operator_sections.is_some(),
+                own_sections: own_sections(
+                    &installed.policies,
+                    installed.operator_sections.as_ref(),
+                    &shipped.policies,
+                ),
+            },
+            // A node with no generation has no sections of its own.
+            Ok(None) => PolicySections::Listed {
+                operator_record: true,
+                own_sections: Vec::new(),
+            },
+            Err(error) => PolicySections::GenerationUnreadable {
+                reason: format!("{error:#}"),
+            },
         },
-        // A node with no generation has no sections of its own.
-        Ok(None) => PolicySections::Listed {
-            operator_record: true,
-            own_sections: Vec::new(),
-        },
-        Err(error) => PolicySections::GenerationUnreadable {
-            reason: format!("{error:#}"),
-        },
-    })
+    )
 }
 
 /// D4b: the record of the profile the policy generation was built from,
@@ -1820,6 +1820,7 @@ async fn observe(
             detect_profile_record_only(&app_root, &recorded_substrate),
         )
     };
+    let named_profile = load_named_shipped_profile(&app_root, &source, &recorded_substrate);
     Ok(Facts {
         running,
         host_flags,
@@ -1830,12 +1831,8 @@ async fn observe(
         bundle_drift,
         profile_drift,
         policy_generation: detect_policy_generation(&app_root),
-        shipped_profile_digest: detect_shipped_profile_digest(
-            &app_root,
-            &source,
-            &recorded_substrate,
-        ),
-        policy_sections: detect_policy_sections(&app_root, &source, &recorded_substrate),
+        shipped_profile_digest: shipped_profile_digest_of(&named_profile),
+        policy_sections: policy_sections_of(&app_root, &named_profile),
         recorded_substrate,
         section_choices,
         new_substrate_digest: detect_new_substrate(&source),
@@ -3931,7 +3928,7 @@ mod tests {
     }
 
     #[test]
-    fn an_unreadable_generation_blocks_a_replacement_unless_the_policy_does_not_load() {
+    fn a_generation_unreadable_even_meaning_blind_is_a_failed_check() {
         let mut facts = substrate_replacement(Vec::new(), true);
         facts.policy_sections = Ok(PolicySections::GenerationUnreadable {
             reason: "unsigned".to_owned(),
@@ -3944,17 +3941,56 @@ mod tests {
         );
         assert_eq!(blocked_refusal(&plan).code, CODE_CHECK_FAILED);
 
+        // The same holds when the strict reader already refuses the
+        // generation: only a meaning-blind read lets the replacement list it.
         facts.policy = Health::NeedsReplacement {
             reason: "unsigned".to_owned(),
         };
         let plan = build_plan(&facts);
-        assert!(plan.blockers.is_empty());
         assert!(
-            plan.steps[0]
-                .notes
+            plan.blockers
                 .iter()
-                .any(|n| n.contains("cannot be listed here"))
+                .any(|b| b.kind == "policy_generation_unreadable")
         );
+        assert_eq!(blocked_refusal(&plan).code, CODE_CHECK_FAILED);
+    }
+
+    #[test]
+    fn a_generation_the_strict_reader_refuses_still_asks_for_a_section_choice() {
+        let mut facts = with_sections(
+            vec![section("isolation", Judgement::NotJudged, Some(false))],
+            true,
+        );
+        facts.policy = Health::NeedsReplacement {
+            reason: "section schema stale".to_owned(),
+        };
+        let plan = build_plan(&facts);
+        assert_eq!(plan.section_choices_needed, ["isolation"]);
+        let refusal = apply_preconditions(&plan, everything_allowed()).unwrap_err();
+        assert_eq!(refusal.code, CODE_SECTION_CHOICE_REQUIRED);
+        facts.section_choices.reset.insert("isolation".to_owned());
+        let named = build_plan(&facts);
+        assert!(apply_preconditions(&named, everything_allowed()).is_ok());
+    }
+
+    #[test]
+    fn an_unverified_profile_blocks_once_however_many_facts_say_so() {
+        let mut facts = settled();
+        facts.new_substrate_digest = Ok(NEW_DIGEST.to_owned());
+        facts.policy_sections = Err("signature does not verify".to_owned());
+        facts.shipped_profile_digest = Ok(Some("sha256:profile-a".to_owned()));
+        let plan = build_plan(&facts);
+        let count = |facts: &Facts| {
+            build_plan(facts)
+                .blockers
+                .iter()
+                .filter(|b| b.kind == "upgrade_source_unverified")
+                .count()
+        };
+        assert_eq!(count(&facts), 1);
+        facts.shipped_profile_digest = Err("signature does not verify".to_owned());
+        assert_eq!(count(&facts), 1);
+        assert_eq!(blocked_refusal(&plan).code, CODE_PLAN_BLOCKED);
     }
 
     #[test]
