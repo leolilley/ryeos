@@ -182,6 +182,48 @@ fn a_record_signed_by_a_non_operator_or_with_a_bad_signature_is_refused() {
 }
 
 #[test]
+fn an_operator_signature_in_another_base64_form_is_refused_so_one_signature_has_one_text() {
+    use base64::Engine as _;
+    let node = Node::new();
+    let record = node.record('3', NOW + DAY);
+    let standard = record.sign_operator(&node.operator).unwrap();
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(&standard)
+        .unwrap();
+    for other in [
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&bytes),
+        base64::engine::general_purpose::STANDARD_NO_PAD.encode(&bytes),
+    ] {
+        assert_ne!(other, standard);
+        let refused = publish_record(
+            node.root.path(),
+            &node.node,
+            &node.trust(),
+            &fp(&node.operator),
+            record.clone(),
+            other,
+            90,
+            NOW,
+        );
+        assert!(
+            matches!(refused, Err(PublicationRefusal::Malformed(_))),
+            "{refused:?}"
+        );
+    }
+    publish_record(
+        node.root.path(),
+        &node.node,
+        &node.trust(),
+        &fp(&node.operator),
+        record,
+        standard,
+        90,
+        NOW,
+    )
+    .unwrap();
+}
+
+#[test]
 fn not_after_must_be_future_and_within_the_node_and_code_maximum() {
     let node = Node::new();
     assert_eq!(
@@ -777,4 +819,36 @@ fn the_publisher_key_check_compares_fingerprints_for_both_root_kinds() {
         refusal.to_string().contains("pointer's signer"),
         "{refusal}"
     );
+}
+
+#[test]
+fn a_replacement_a_crash_interrupted_is_recovered_at_load_and_a_stray_file_is_still_refused() {
+    for committed in [false, true] {
+        let node = Node::new();
+        let stored = node.publish(node.record('7', NOW + DAY)).unwrap();
+        let dir = publications_dir(node.root.path());
+        let name = format!("{}.json", stored.record.id);
+        let bytes = std::fs::read(dir.join(&name)).unwrap();
+        lillux::PinnedDirectory::open(&dir)
+            .unwrap()
+            .unwrap()
+            .plant_interrupted_conditional_replacement(
+                std::ffi::OsStr::new(&name),
+                &bytes,
+                committed,
+            )
+            .unwrap();
+
+        let ledger = PublicationLedger::load(node.root.path(), &node.node.verifying_key()).unwrap();
+        assert_eq!(ledger.publications.len(), 1, "committed {committed}");
+        let left: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|entry| entry.starts_with('.'))
+            .collect();
+        assert!(left.is_empty(), "committed {committed}: {left:?}");
+
+        std::fs::write(dir.join("stray.json"), b"not a publication").unwrap();
+        assert!(PublicationLedger::load(node.root.path(), &node.node.verifying_key()).is_err());
+    }
 }

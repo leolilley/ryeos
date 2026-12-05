@@ -236,6 +236,25 @@ pub async fn handle(input: Value, ctx: HandlerContext, state: Arc<AppState>) -> 
     let markers = SessionMarkers::for_attachment(&state, &attachment, project_marker.as_deref());
     let mut bound = resolve_binding_request(&attachment, &req, &markers)?;
     let item_ref = bound.target.identity.canonical_ref.clone();
+    if !binding_surface.starts_with("surface:") {
+        // The presentation root: its services stay within the Surfaces the
+        // seat's class names.
+        let lane = if matches!(req.coordinate, UiBindingCoordinate::Source { .. })
+            || bound.target.source_safe
+        {
+            crate::session_root_policy::CeilingLane::Sources
+        } else {
+            crate::session_root_policy::CeilingLane::Affordances
+        };
+        crate::session_root_policy::require_root_target_covered(
+            &state,
+            &invocation_context_for_session(&session),
+            &attachment.compiled_binding.binding.principal_id,
+            binding_surface,
+            lane,
+            &item_ref,
+        )?;
+    }
     // Every read passes the node's seat read policy: parameters are pinned and
     // checked here, and the returned shaping decides what the result may
     // disclose. A read is a bound source, or any target declared read-only.
@@ -328,11 +347,14 @@ pub async fn handle(input: Value, ctx: HandlerContext, state: Arc<AppState>) -> 
     };
 
     let invocation_id = uuid::Uuid::new_v4().to_string();
+    // The one place a seat's reader is attached to a call: a core thread read
+    // then judges this seat, not its bare key.
     let trusted_handler_context = select_trusted_handler_context(
         dispatch_mode(bound.target.dispatch_class),
         &ctx,
         &invocation_ctx,
-    );
+    )
+    .with_seat_reader(crate::seat_auth::seat_thread_reader(&attachment)?);
 
     let source_safe = bound.target.source_safe;
     let ingress =

@@ -47,8 +47,10 @@
 //! is kept, the node starts under a protected host-runtime binding inside a
 //! delegated cgroup subtree, and an unqualified host fails rather than skips.
 
+pub mod bundle_release_fixture;
 pub mod callback_probe;
 pub mod catalog_fixture;
+pub mod catalog_policy_fixture;
 #[cfg(all(unix, feature = "crash-qualification-test-support"))]
 pub mod dedicated_command_cut;
 pub mod fast_fixture;
@@ -58,8 +60,6 @@ pub mod remote_delegation;
 #[cfg(all(unix, feature = "crash-qualification-test-support"))]
 pub mod runtime_phase_cut;
 
-#[cfg(all(unix, feature = "handoff-test-support"))]
-use std::io::Read as _;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -75,161 +75,10 @@ use tokio::process::{Child, Command};
 
 const DEFAULT_DAEMON_STARTUP_TIMEOUT: Duration = Duration::from_secs(60);
 const DAEMON_STARTUP_POLL_INTERVAL: Duration = Duration::from_millis(50);
-
-/// Parent-controlled, one-shot pause after the scoped attempt is durable but
-/// before the START request can register a live child. Unlike a crash gate,
-/// this permits a concurrent exact-owner RESUME to exercise the wait race.
 #[cfg(all(unix, feature = "handoff-test-support"))]
-pub struct ScopedReservedAttemptGate {
-    channel: lillux::InheritedDuplexChannel,
-}
-
+mod handoff_gate;
 #[cfg(all(unix, feature = "handoff-test-support"))]
-impl ScopedReservedAttemptGate {
-    pub fn pair() -> anyhow::Result<(Self, lillux::InheritedDuplexChannelChildAuthority)> {
-        let (channel, child) = lillux::inherited_duplex_channel_pair()
-            .map_err(anyhow::Error::msg)
-            .context("create scoped reserved-attempt gate channel")?;
-        Ok((Self { channel }, child))
-    }
-
-    pub fn attach(
-        command: &mut Command,
-        child: lillux::InheritedDuplexChannelChildAuthority,
-    ) -> anyhow::Result<()> {
-        command.arg("--scoped-reserved-attempt-gate");
-        child
-            .bind_to_command(
-                command.as_std_mut(),
-                ryeos_app::scoped_producer_start::test_support::RESERVED_ATTEMPT_GATE_FD_ENV,
-            )
-            .map_err(anyhow::Error::msg)
-            .context("bind scoped reserved-attempt gate to daemon")
-    }
-
-    pub async fn wait_reached(&mut self) -> anyhow::Result<serde_json::Value> {
-        let mut channel = self.channel.try_clone()?;
-        let record = tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<u8>> {
-            let deadline = lillux::time::MonotonicDeadline::after(Duration::from_secs(180));
-            let mut bounded = channel.with_deadline(deadline);
-            let mut record = Vec::with_capacity(256);
-            for _ in 0..=512 {
-                let mut byte = [0u8; 1];
-                bounded.read_exact(&mut byte)?;
-                if byte[0] == b'\n' {
-                    return Ok(record);
-                }
-                record.push(byte[0]);
-            }
-            anyhow::bail!("scoped reserved-attempt gate evidence exceeds 512 bytes")
-        })
-        .await
-        .context("join scoped reserved-attempt gate reader")??;
-        let evidence: serde_json::Value = serde_json::from_slice(&record)?;
-        anyhow::ensure!(
-            evidence["schema"] == "ryeos.scoped_reserved_attempt_gate.v1",
-            "scoped reserved-attempt gate returned wrong schema"
-        );
-        Ok(evidence)
-    }
-
-    pub fn release(&mut self) -> anyhow::Result<()> {
-        use std::io::Write as _;
-
-        let deadline = lillux::time::MonotonicDeadline::after(Duration::from_secs(5));
-        self.channel.with_deadline(deadline).write_all(b"R")?;
-        Ok(())
-    }
-}
-
-/// Parent end of the feature-only handoff crash gate.
-///
-/// The daemon writes closed evidence naming the exact durable boundary and
-/// live operation identity to an inherited Lillux channel, then parks the
-/// request thread. Once this reader validates that record, the test can
-/// SIGKILL the whole daemon with no Rust unwinding or guard cleanup. That makes
-/// the restart evidence equivalent to a process crash, not an in-process
-/// injected error or a post-restart reconstruction.
-#[cfg(all(unix, feature = "handoff-test-support"))]
-pub struct HandoffCrashGate {
-    expected: ryeos_app::worker_handoff::test_support::HandoffCrashBoundary,
-    reader: Option<lillux::InheritedDuplexChannel>,
-}
-
-#[cfg(all(unix, feature = "handoff-test-support"))]
-impl HandoffCrashGate {
-    fn pair(
-        expected: ryeos_app::worker_handoff::test_support::HandoffCrashBoundary,
-    ) -> anyhow::Result<(Self, lillux::InheritedDuplexChannelChildAuthority)> {
-        let (reader, writer) = lillux::inherited_duplex_channel_pair()
-            .map_err(anyhow::Error::msg)
-            .context("create handoff crash gate channel")?;
-        Ok((
-            Self {
-                expected,
-                reader: Some(reader),
-            },
-            writer,
-        ))
-    }
-
-    fn attach_writer(
-        command: &mut Command,
-        writer: lillux::InheritedDuplexChannelChildAuthority,
-        boundary: ryeos_app::worker_handoff::test_support::HandoffCrashBoundary,
-    ) -> anyhow::Result<()> {
-        command
-            .arg("--handoff-phase-cut-boundary")
-            .arg(boundary.as_str());
-        writer
-            .bind_to_command(
-                command.as_std_mut(),
-                ryeos_app::worker_handoff::test_support::HANDOFF_PHASE_CUT_FD_ENV,
-            )
-            .map_err(anyhow::Error::msg)
-            .context("bind handoff crash gate channel to daemon")
-    }
-
-    /// Wait until the child has durably crossed the configured boundary.
-    pub async fn wait_reached(
-        &mut self,
-    ) -> anyhow::Result<ryeos_app::worker_handoff::test_support::HandoffPhaseCutEvidence> {
-        let mut reader = self
-            .reader
-            .take()
-            .context("handoff crash gate was already consumed")?;
-        let observed = tokio::time::timeout(
-            Duration::from_secs(30),
-            tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<u8>> {
-                let mut record = Vec::with_capacity(513);
-                for _ in 0..=512 {
-                    let mut byte = [0u8; 1];
-                    reader
-                        .read_exact(&mut byte)
-                        .context("read handoff phase-cut evidence")?;
-                    if byte[0] == b'\n' {
-                        return Ok(record);
-                    }
-                    record.push(byte[0]);
-                }
-                anyhow::bail!("handoff phase-cut evidence exceeds 512 bytes")
-            }),
-        )
-        .await
-        .context("timed out waiting for handoff crash boundary")?
-        .context("join handoff crash gate reader")??;
-        let evidence: ryeos_app::worker_handoff::test_support::HandoffPhaseCutEvidence =
-            serde_json::from_slice(&observed).context("decode handoff phase-cut evidence")?;
-        evidence.validate()?;
-        anyhow::ensure!(
-            evidence.boundary == self.expected,
-            "handoff crash gate expected `{}` but observed `{}`",
-            self.expected,
-            evidence.boundary
-        );
-        Ok(evidence)
-    }
-}
+pub use handoff_gate::{HandoffCrashGate, ScopedReservedAttemptGate};
 
 fn daemon_startup_deadline() -> anyhow::Result<Instant> {
     let timeout = match std::env::var("RYEOSD_TEST_STARTUP_TIMEOUT_SECS") {
@@ -913,6 +762,8 @@ enum FastBundleSelection {
     StandardCentralAuth,
     Development,
     DevelopmentHosted,
+    ReleaseAuthority,
+    BundleSource,
 }
 
 impl DaemonHarness {
@@ -1235,6 +1086,47 @@ impl DaemonHarness {
         .await
     }
 
+    /// Like [`start_fast_with`], but under the shipped release-authority
+    /// composition: Core, bundle-release, environment-qualification and graph.
+    /// Needs that bundle set prepared.
+    pub async fn start_fast_release_authority_with<S, F>(
+        plant: S,
+        tweak: F,
+    ) -> anyhow::Result<(Self, fast_fixture::FastFixture)>
+    where
+        S: FnOnce(&Path, &Path, &fast_fixture::FastFixture) -> anyhow::Result<()>,
+        F: FnOnce(&mut Command),
+    {
+        Self::start_fast_with_optional_identities(
+            None,
+            None,
+            FastBundleSelection::ReleaseAuthority,
+            plant,
+            tweak,
+        )
+        .await
+    }
+
+    /// Like [`start_fast_with`], but under the shipped bundle-source
+    /// composition: Core and bundle-source. Needs that bundle set prepared.
+    pub async fn start_fast_bundle_source_with<S, F>(
+        plant: S,
+        tweak: F,
+    ) -> anyhow::Result<(Self, fast_fixture::FastFixture)>
+    where
+        S: FnOnce(&Path, &Path, &fast_fixture::FastFixture) -> anyhow::Result<()>,
+        F: FnOnce(&mut Command),
+    {
+        Self::start_fast_with_optional_identities(
+            None,
+            None,
+            FastBundleSelection::BundleSource,
+            plant,
+            tweak,
+        )
+        .await
+    }
+
     /// [`start_fast_development_with`] under the Development profile's
     /// `hosted` host class: the trusted process-group lane a hosting
     /// provider runs, where `sessions:trusted_process_group` is provided
@@ -1357,6 +1249,63 @@ impl DaemonHarness {
         S: FnOnce(&Path, &Path, &fast_fixture::FastFixture) -> anyhow::Result<()>,
         F: FnOnce(&mut Command),
     {
+        Self::start_fast_with_bundle_root_override(
+            node_key,
+            user_key,
+            bundle_selection,
+            None,
+            plant,
+            tweak,
+        )
+        .await
+    }
+
+    /// [`Self::start_fast_development_hosted_with`] with one named bundle
+    /// registered from `bundle_root` instead of the workspace's published
+    /// copy. The root is normally a private copy of that published bundle, so
+    /// a test can alter the copy's bytes without touching the bundle every
+    /// other suite shares. Profile validation still runs: the bundle's record
+    /// is checked against the override root's own signed record body. The
+    /// bundle must be one the Development profile selects, and the option is
+    /// an argument, never an environment variable or configuration read.
+    pub async fn start_fast_development_hosted_with_bundle_root<S, F>(
+        bundle_name: &str,
+        bundle_root: &Path,
+        plant: S,
+        tweak: F,
+    ) -> anyhow::Result<(Self, fast_fixture::FastFixture)>
+    where
+        S: FnOnce(&Path, &Path, &fast_fixture::FastFixture) -> anyhow::Result<()>,
+        F: FnOnce(&mut Command),
+    {
+        let selected = fast_fixture::FastFixtureProfile::Development.exact_bundles()?;
+        anyhow::ensure!(
+            bundle_name != "core" && selected.iter().any(|name| name == bundle_name),
+            "bundle root override names `{bundle_name}`, which the Development profile does not select (or is core)"
+        );
+        Self::start_fast_with_bundle_root_override(
+            None,
+            None,
+            FastBundleSelection::DevelopmentHosted,
+            Some((bundle_name.to_owned(), bundle_root.to_path_buf())),
+            plant,
+            tweak,
+        )
+        .await
+    }
+
+    async fn start_fast_with_bundle_root_override<S, F>(
+        node_key: Option<SigningKey>,
+        user_key: Option<SigningKey>,
+        bundle_selection: FastBundleSelection,
+        bundle_root_override: Option<(String, PathBuf)>,
+        plant: S,
+        tweak: F,
+    ) -> anyhow::Result<(Self, fast_fixture::FastFixture)>
+    where
+        S: FnOnce(&Path, &Path, &fast_fixture::FastFixture) -> anyhow::Result<()>,
+        F: FnOnce(&mut Command),
+    {
         let state_dir_outer = tempfile::tempdir()?;
         let user_space = tempfile::tempdir()?;
 
@@ -1385,6 +1334,16 @@ impl DaemonHarness {
                 let names: Vec<&str> = names.iter().map(String::as_str).collect();
                 copy_core_to_temp_prepared(&names)?
             }
+            FastBundleSelection::ReleaseAuthority => {
+                let names = fast_fixture::FastFixtureProfile::ReleaseAuthority.exact_bundles()?;
+                let names: Vec<&str> = names.iter().map(String::as_str).collect();
+                copy_core_to_temp_prepared(&names)?
+            }
+            FastBundleSelection::BundleSource => {
+                let names = fast_fixture::FastFixtureProfile::BundleSource.exact_bundles()?;
+                let names: Vec<&str> = names.iter().map(String::as_str).collect();
+                copy_core_to_temp_prepared(&names)?
+            }
         };
 
         let selected_profile = match bundle_selection {
@@ -1399,6 +1358,10 @@ impl DaemonHarness {
             FastBundleSelection::DevelopmentHosted => {
                 fast_fixture::FastFixtureProfile::DevelopmentHosted
             }
+            FastBundleSelection::ReleaseAuthority => {
+                fast_fixture::FastFixtureProfile::ReleaseAuthority
+            }
+            FastBundleSelection::BundleSource => fast_fixture::FastFixtureProfile::BundleSource,
         };
         let fixture = match (node_key, user_key) {
             (Some(node_key), Some(user_key)) => {
@@ -1444,10 +1407,26 @@ impl DaemonHarness {
             FastBundleSelection::Development | FastBundleSelection::DevelopmentHosted => {
                 fast_fixture::register_development_composition(&state_path, &fixture)?
             }
+            FastBundleSelection::ReleaseAuthority => {
+                fast_fixture::register_release_authority_composition(&state_path, &fixture)?
+            }
+            FastBundleSelection::BundleSource => {
+                fast_fixture::register_bundle_source_composition(&state_path, &fixture)?
+            }
             FastBundleSelection::CoreOnly | FastBundleSelection::CoreScheduling => {}
         }
+        if let Some((name, root)) = bundle_root_override.as_ref() {
+            fast_fixture::register_bundle_record_at(&state_path, &fixture, name, root)?;
+        }
         plant(&state_path, user_space.path(), &fixture)?;
-        fast_fixture::validate_profile_bundle_records(&state_path, &fixture, selected_profile)?;
+        fast_fixture::validate_profile_bundle_records(
+            &state_path,
+            &fixture,
+            selected_profile,
+            bundle_root_override
+                .as_ref()
+                .map(|(name, root)| (name.as_str(), root.as_path())),
+        )?;
         fast_fixture::seal_initialized_state(&state_path)?;
 
         // Authorize the user key (wildcard scope) so `post_execute` can sign
@@ -1583,67 +1562,6 @@ impl DaemonHarness {
         Ok((harness, fixture))
     }
 
-    /// Spawn a fast-fixture daemon with one exact handoff crash boundary
-    /// connected to the parent over an inherited Unix stream.
-    ///
-    /// This helper only exists in the explicit test-support build. The caller
-    /// waits for [`HandoffCrashGate::wait_reached`], SIGKILLs this harness, and
-    /// then uses [`respawn_with`] without a gate to exercise normal recovery.
-    #[cfg(all(unix, feature = "handoff-test-support"))]
-    pub async fn start_fast_with_handoff_crash_gate<S>(
-        plant: S,
-        boundary: ryeos_app::worker_handoff::test_support::HandoffCrashBoundary,
-    ) -> anyhow::Result<(Self, fast_fixture::FastFixture, HandoffCrashGate)>
-    where
-        S: FnOnce(&Path, &Path, &fast_fixture::FastFixture) -> anyhow::Result<()>,
-    {
-        let (gate, writer) = HandoffCrashGate::pair(boundary)?;
-        let (harness, fixture) = Self::start_fast_with(plant, move |command| {
-            HandoffCrashGate::attach_writer(command, writer, boundary)
-                .expect("bind handoff crash gate to daemon");
-        })
-        .await?;
-        Ok((harness, fixture, gate))
-    }
-
-    /// Spawn a signed fast-fixture daemon with a releaseable gate at the
-    /// committed scoped-child reservation, for same-daemon START/RESUME races.
-    #[cfg(all(unix, feature = "handoff-test-support"))]
-    pub async fn start_fast_with_scoped_reserved_attempt_gate<S>(
-        plant: S,
-    ) -> anyhow::Result<(Self, fast_fixture::FastFixture, ScopedReservedAttemptGate)>
-    where
-        S: FnOnce(&Path, &Path, &fast_fixture::FastFixture) -> anyhow::Result<()>,
-    {
-        let (gate, child) = ScopedReservedAttemptGate::pair()?;
-        let (harness, fixture) = Self::start_fast_with(plant, move |command| {
-            ScopedReservedAttemptGate::attach(command, child)
-                .expect("bind scoped reserved-attempt gate to daemon");
-        })
-        .await?;
-        Ok((harness, fixture, gate))
-    }
-
-    /// Cross-site variant of [`start_fast_with_handoff_crash_gate`] with an
-    /// independently selected node identity.
-    #[cfg(all(unix, feature = "handoff-test-support"))]
-    pub async fn start_fast_with_node_key_and_handoff_crash_gate<S>(
-        node_key: SigningKey,
-        plant: S,
-        boundary: ryeos_app::worker_handoff::test_support::HandoffCrashBoundary,
-    ) -> anyhow::Result<(Self, fast_fixture::FastFixture, HandoffCrashGate)>
-    where
-        S: FnOnce(&Path, &Path, &fast_fixture::FastFixture) -> anyhow::Result<()>,
-    {
-        let (gate, writer) = HandoffCrashGate::pair(boundary)?;
-        let (harness, fixture) = Self::start_fast_with_node_key(node_key, plant, move |command| {
-            HandoffCrashGate::attach_writer(command, writer, boundary)
-                .expect("bind handoff crash gate to daemon");
-        })
-        .await?;
-        Ok((harness, fixture, gate))
-    }
-
     /// POST `/execute` to the daemon and return (status, json body).
     ///
     /// When the harness was created via `start_fast`, the request is
@@ -1686,21 +1604,37 @@ impl DaemonHarness {
     /// Threads visible to this harness's signed principal, through
     /// `service:threads/list`. A running daemon's projection is never opened
     /// from the test process; threads requested by another principal are not
-    /// listed.
+    /// listed. Pages through the read's cursor (at most 200 rows a page, the
+    /// service's bound) until `limit` rows are listed or no page is left.
     pub async fn list_threads(&self, limit: usize) -> anyhow::Result<Vec<ListedThread>> {
-        let (status, body) = self
-            .post_execute(
-                "service:threads/list",
-                ".",
-                serde_json::json!({ "limit": limit }),
-            )
-            .await?;
-        anyhow::ensure!(status.is_success(), "threads/list failed: {status} {body}");
-        let threads = body
-            .pointer("/result/threads")
-            .cloned()
-            .context("threads/list returned no thread array")?;
-        Ok(serde_json::from_value(threads)?)
+        const PAGE_LIMIT: usize = 200;
+        let mut listed = Vec::new();
+        let mut cursor: Option<String> = None;
+        while listed.len() < limit {
+            let page_limit = (limit - listed.len()).min(PAGE_LIMIT);
+            let mut params = serde_json::json!({ "limit": page_limit });
+            if let Some(cursor) = &cursor {
+                params["cursor"] = serde_json::Value::String(cursor.clone());
+            }
+            let (status, body) = self
+                .post_execute("service:threads/list", ".", params)
+                .await?;
+            anyhow::ensure!(status.is_success(), "threads/list failed: {status} {body}");
+            let rows = body
+                .pointer("/result/rows")
+                .cloned()
+                .with_context(|| format!("threads/list returned no rows array: {body}"))?;
+            let rows: Vec<ListedThread> = serde_json::from_value(rows)?;
+            listed.extend(rows);
+            cursor = body
+                .pointer("/result/page/next_cursor")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned);
+            if cursor.is_none() {
+                break;
+            }
+        }
+        Ok(listed)
     }
 
     /// One thread through `service:threads/get`: `None` when the daemon does
@@ -2099,96 +2033,6 @@ impl DaemonHarness {
         self.stderr_log_path = stderr_log_path;
 
         Ok(())
-    }
-
-    /// Re-spawn a stopped fast-fixture daemon with one test-only handoff crash
-    /// gate. Unlike the startup-recovery helper below, this waits for normal
-    /// readiness and returns the parent gate so a test can issue a live request,
-    /// observe its exact durable cut, and SIGKILL the process.
-    #[cfg(all(unix, feature = "handoff-test-support"))]
-    pub async fn respawn_with_handoff_crash_gate(
-        &mut self,
-        boundary: ryeos_app::worker_handoff::test_support::HandoffCrashBoundary,
-        tweak: impl FnOnce(&mut Command),
-    ) -> anyhow::Result<HandoffCrashGate> {
-        self.stop_live_daemon_before_respawn().await?;
-        let bind = self.bind;
-        let harness_id = next_harness_id();
-        let stderr_log_path = daemon_stderr_log_path(self._state_dir_outer.path(), harness_id);
-        let daemon_json = self.state_path.join("daemon.json");
-        let _ = std::fs::remove_file(&daemon_json);
-        let (gate, writer) = HandoffCrashGate::pair(boundary)?;
-        let mut cmd = self.respawn_command(bind)?;
-        cmd.stdout(Stdio::null())
-            .stderr(daemon_stderr_stdio(&stderr_log_path)?)
-            .kill_on_drop(true);
-        HandoffCrashGate::attach_writer(&mut cmd, writer, boundary)?;
-        tweak(&mut cmd);
-
-        let startup_deadline = daemon_startup_deadline()?;
-        self.child = cmd.spawn()?;
-        wait_for_daemon_discovery(
-            &mut self.child,
-            &daemon_json,
-            &stderr_log_path,
-            "gated respawned daemon",
-            startup_deadline,
-        )
-        .await?;
-        self.bind = read_actual_bind(&daemon_json)?;
-        wait_for_daemon_ready(
-            &mut self.child,
-            self.bind,
-            &stderr_log_path,
-            "gated respawned daemon",
-            startup_deadline,
-        )
-        .await?;
-        self.stderr_log_path = stderr_log_path;
-        Ok(gate)
-    }
-
-    /// Re-spawn against the same durable app root and return only after normal
-    /// startup recovery reaches one exact handoff boundary.
-    ///
-    /// Unlike [`respawn_with`], this deliberately does not wait for daemon
-    /// readiness: recovery can reach the cut before the ready surface is
-    /// published. On success the child is still alive and parked at the cut;
-    /// callers must [`kill_daemon`] it before a normal respawn.
-    #[cfg(all(unix, feature = "handoff-test-support"))]
-    pub async fn respawn_until_handoff_crash_boundary(
-        &mut self,
-        boundary: ryeos_app::worker_handoff::test_support::HandoffCrashBoundary,
-    ) -> anyhow::Result<ryeos_app::worker_handoff::test_support::HandoffPhaseCutEvidence> {
-        self.stop_live_daemon_before_respawn().await?;
-        let bind = self.bind;
-        let harness_id = next_harness_id();
-        let stderr_log_path = daemon_stderr_log_path(self._state_dir_outer.path(), harness_id);
-        let daemon_json = self.state_path.join("daemon.json");
-        let _ = std::fs::remove_file(&daemon_json);
-        let (mut gate, writer) = HandoffCrashGate::pair(boundary)?;
-
-        let mut command = self.respawn_command(bind)?;
-        command
-            .stdout(Stdio::null())
-            .stderr(daemon_stderr_stdio(&stderr_log_path)?)
-            .kill_on_drop(true);
-        HandoffCrashGate::attach_writer(&mut command, writer, boundary)?;
-
-        self.child = command.spawn()?;
-        self.stderr_log_path = stderr_log_path.clone();
-        match gate.wait_reached().await {
-            Ok(evidence) => Ok(evidence),
-            Err(error) => {
-                let stderr =
-                    stop_and_collect_daemon_stderr(&mut self.child, &stderr_log_path).await;
-                Err(error).with_context(|| {
-                    format!(
-                        "respawned daemon did not reach handoff boundary `{boundary}`; daemon stderr:\n{stderr}"
-                    )
-                })
-            }
-        }
     }
 
     /// Kill the daemon child, wait for cleanup, and re-spawn against

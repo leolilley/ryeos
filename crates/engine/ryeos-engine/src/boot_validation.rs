@@ -43,18 +43,18 @@ use crate::protocols::ProtocolRegistry;
 use crate::protocols::builder::{BuildRequest, CallbackBindings, build_subprocess_spec};
 use crate::resolution::TrustClass;
 use crate::runtime_registry::{
-    ConfigMergeMode, LaunchConfigInputDecl, LaunchItemSpace, LaunchPreparationDecl,
-    RuntimeFactKind, RuntimeRegistry,
+    ConfigMergeMode, LaunchConfigInputDecl, LaunchConfigOtherSpaces, LaunchItemSpace,
+    LaunchPreparationDecl, RuntimeFactKind, RuntimeRegistry,
 };
 use ryeos_handler_protocol::{
     ConfigMergeModeWire, ExternalEffectAuthorityDeclWire, FinancialAuthorityDeclWire,
     HandlerRequest, HandlerResponse, ItemSpaceWire, LaunchConfigInputDeclWire,
-    LaunchContentDependencyPolicyWire, LaunchContentExternalPolicyWire,
-    LaunchEnvironmentContributionPolicyWire, LaunchEvidenceAttachmentPolicyWire,
-    LaunchExecutionDependencyPolicyWire, LaunchSecretPolicyDeclWire, RefBindingDeclWire,
-    RuntimeFactDeclWire, RuntimeFactKindWire, TrustClassWire, ValidateComposerConfigRequest,
-    ValidateLaunchPreparerConfigRequest, ValidateLaunchPreparerConfigResponse,
-    ValidateParserConfigRequest,
+    LaunchConfigOtherSpacesWire, LaunchContentDependencyPolicyWire,
+    LaunchContentExternalPolicyWire, LaunchEnvironmentContributionPolicyWire,
+    LaunchEvidenceAttachmentPolicyWire, LaunchExecutionDependencyPolicyWire,
+    LaunchSecretPolicyDeclWire, RefBindingDeclWire, RuntimeFactDeclWire, RuntimeFactKindWire,
+    TrustClassWire, ValidateComposerConfigRequest, ValidateLaunchPreparerConfigRequest,
+    ValidateLaunchPreparerConfigResponse, ValidateParserConfigRequest,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -655,6 +655,7 @@ fn launch_preparer_validation_request(
                     merge,
                     allowed_spaces,
                     allowed_trust,
+                    other_spaces,
                 } => LaunchConfigInputDeclWire::Item {
                     id: id.clone(),
                     required: *required,
@@ -669,6 +670,10 @@ fn launch_preparer_validation_request(
                         .copied()
                         .map(trust_class_wire)
                         .collect(),
+                    other_spaces: match other_spaces {
+                        LaunchConfigOtherSpaces::Refuse => LaunchConfigOtherSpacesWire::Refuse,
+                        LaunchConfigOtherSpaces::Skip => LaunchConfigOtherSpacesWire::Skip,
+                    },
                 },
                 LaunchConfigInputDecl::Catalog {
                     prefix,
@@ -2032,6 +2037,7 @@ composed_value_contract:
                 mode: LifecycleMode::DetachedOk,
             },
             callback_channel: CallbackChannel::None,
+            recording_depth: crate::protocol_vocabulary::RecordingDepth::Opaque,
             qualification_callback: None,
             captured_compatible_callback: None,
             session: None,
@@ -2123,6 +2129,7 @@ composed_value_contract:
                 mode: LifecycleMode::DetachedOk,
             },
             callback_channel: CallbackChannel::None,
+            recording_depth: crate::protocol_vocabulary::RecordingDepth::Opaque,
             qualification_callback: None,
             captured_compatible_callback: None,
             session: None,

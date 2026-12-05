@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T09:22:30Z:156ab3b64f45d8ad581feb95868e2c34290e83a28c068746510fe0a4fdf7341f:slOrtAH9g6sPsWOvfi/Ll8lB5C/3QB6uOZ28drsYMCDCGGNKqP4rBN9xcOTmgdyc5XMYCwdm5j0XFBXsvEQJBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T07:50:50Z:bcdc9d7b50d8ea07042b06452f0dcb58d804d2dd32495e2a4577ec4eeed8da04:WUn02QgrYsnZs4wzVU7HLSLxMPslrfwCWqDXhWVxFzjOtvy9wy2jp8O+07YQEq2M0QWSsGAYmOfrGEVqkVD/CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/ryeos-ui"
 name: "navigation-tree-v1"
@@ -370,15 +370,25 @@ authored View explicitly when an old saved arrangement reports a missing origin.
 The remote table reports configured remote nodes. Selecting a row does not
 retarget a conversation, change input routing, or establish remote authority.
 
-`view:ryeos/threads/history` is project-scoped by default:
+Both thread tables read the core `service:threads/list`, whose answer is the
+shared read envelope (`schema: ryeos.read.threads.list/v1`, `rows`, `page`,
+`coverage`, `signers`). A row's `project` is `{identity, name}` or null. Rows
+are only threads the caller may read, and a browser seat reads only the
+project it was opened on.
+
+`view:ryeos/threads/history` is project-scoped: it requires a project, and the
+seat's own project bounds the rows:
 
 ```yaml
 sources:
   default:
-    ref: service:ui/ryeos-ui/threads/list
+    ref: service:threads/list
     params:
-      project: current
-      project_path: "@session:project_root"
+      limit: 200
+      sort: watch
+    requires_project: true
+    collection: rows
+    coverage: coverage
 ```
 
 `view:ryeos/node/threads/history` is node-scoped:
@@ -386,9 +396,12 @@ sources:
 ```yaml
 sources:
   default:
-    ref: service:ui/ryeos-ui/threads/list
+    ref: service:threads/list
     params:
+      limit: 200
       sort: watch
+    collection: rows
+    coverage: coverage
 ```
 
 Both thread tables expose the same filter input:

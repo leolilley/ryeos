@@ -458,6 +458,15 @@ fn validate_runtime_source_bundle_manifest_body(
             ))
         },
     )?;
+    crate::bundle_requirement::validate_kind_requirements(
+        manifest.requires_kinds.iter().chain(manifest.uses_kinds.iter()),
+    )
+    .map_err(|error| {
+        EngineError::Internal(format!(
+            "runtime source-bundle manifest has invalid requires_kinds or uses_kinds at {}: {error}",
+            source_description
+        ))
+    })?;
     manifest.runtime_authority.validate().map_err(|error| {
         EngineError::Internal(format!(
             "runtime source-bundle manifest has invalid runtime_authority at {}: {error}",

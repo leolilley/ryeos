@@ -88,7 +88,7 @@ impl ExternalChannelAuthorityAccess {
             "external channel owner signing key",
             &document.owner_signing_key,
         )?;
-        let owner_signing_key = lillux::crypto::SigningKey::from_bytes(&owner_bytes);
+        let owner_signing_key = lillux::crypto::signing_key_from_seed(&owner_bytes);
         ensure!(
             !owner_signing_key.verifying_key().is_weak(),
             "external channel owner signing key is weak"
@@ -138,7 +138,7 @@ impl ExternalChannelAuthority {
     pub(crate) fn test_fixture(generation: &str) -> Self {
         Self {
             generation: generation.to_owned(),
-            owner_signing_key: lillux::crypto::SigningKey::from_bytes(&[19; 32]),
+            owner_signing_key: lillux::crypto::signing_key_from_seed(&[19; 32]),
             bootstrap_capability: Zeroizing::new(STANDARD.encode([23_u8; 32])),
         }
     }

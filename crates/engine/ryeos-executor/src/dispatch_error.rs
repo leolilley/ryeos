@@ -8,7 +8,7 @@
 //!
 //! The variant names — and the `http_status()` arms — are the source
 //! of truth for `/execute` non-200 surfaces. The pin tests in
-//! `crates/bin/daemon/tests/dispatch_pin.rs` lock the resulting status codes and
+//! `crates/bin/daemon/tests/node_misc/dispatch_pin.rs` lock the resulting status codes and
 //! JSON shapes; if a future variant changes the status mapping, the
 //! pin test catches it before the HTTP contract drifts.
 //!
@@ -251,6 +251,14 @@ pub enum DispatchError {
         message: String,
         binding: Option<String>,
     },
+    /// A content binding refusal a caller cures itself, kept by its typed
+    /// refusal so the fixed code survives to a scheduled fire's record.
+    #[error("launch resource was not found ({}): {message}", refusal.code())]
+    LaunchContentBindingRefused {
+        refusal: crate::execution::launch_refusal::LaunchPreparationRefusal,
+        message: String,
+        binding: Option<String>,
+    },
     #[error("ref bindings are not applicable to the resolved {class} dispatch path")]
     RefBindingNotApplicable { class: String },
     /// Project source push-first — the project has not been pushed to
@@ -296,6 +304,14 @@ pub enum DispatchError {
     /// Protocol descriptor not found in the protocol registry.
     #[error("protocol `{0}` not registered")]
     ProtocolNotRegistered(String),
+    /// The protocol's declared recording depth is not one the resolved
+    /// executor provides; refused before anything is spawned.
+    #[error("{reason}")]
+    RecordingDepthUnavailable { reason: String },
+    /// An item's `recording_depths` names a protocol the item does not run
+    /// under itself; refused before anything is spawned.
+    #[error("{reason}")]
+    RecordingDepthForeignProtocol { reason: String },
     /// Streaming protocol cannot be invoked with launch_mode=detached.
     #[error("streaming protocols cannot be invoked with launch_mode=detached")]
     StreamingNotDetachable,
@@ -473,6 +489,41 @@ pub fn required_secret_remediation(env_var: &str) -> String {
 }
 
 impl DispatchError {
+    /// A refusal to set up the config roots of a launch. A root of another
+    /// space at the node-config directory is the operator's to correct, so it
+    /// keeps its code; anything else is internal.
+    pub(crate) fn from_config_roots(error: ryeos_engine::error::EngineError) -> Self {
+        match error {
+            error @ ryeos_engine::error::EngineError::ConfigRootAmbiguous { .. } => {
+                Self::LaunchPreparationFailed {
+                    code: "config_root_ambiguous".to_owned(),
+                    message: error.to_string(),
+                    classification: "configuration".to_owned(),
+                    binding: None,
+                    details: Box::new(BTreeMap::new()),
+                }
+            }
+            other => Self::Internal(other.into()),
+        }
+    }
+
+    /// The same refusal where config roots were set up behind an `anyhow`
+    /// boundary: it is carried as the coded dispatch error. Every other error
+    /// is returned as it came.
+    pub(crate) fn code_config_roots_refusal(error: anyhow::Error) -> anyhow::Error {
+        use ryeos_engine::error::EngineError;
+        if !matches!(
+            error.downcast_ref::<EngineError>(),
+            Some(EngineError::ConfigRootAmbiguous { .. })
+        ) {
+            return error;
+        }
+        match error.downcast::<EngineError>() {
+            Ok(refusal) => anyhow::Error::new(Self::from_config_roots(refusal)),
+            Err(error) => error,
+        }
+    }
+
     /// Mark a failure as occurring before authoritative root admission.
     ///
     /// The wrapper is deliberately classification-transparent: callers still
@@ -550,7 +601,8 @@ impl DispatchError {
             | Self::LaunchPolicyForbidden { .. } => StatusCode::FORBIDDEN,
             Self::NotFound
             | Self::ServiceNotInstalled { .. }
-            | Self::LaunchResourceNotFound { .. } => StatusCode::NOT_FOUND,
+            | Self::LaunchResourceNotFound { .. }
+            | Self::LaunchContentBindingRefused { .. } => StatusCode::NOT_FOUND,
             Self::NotRootExecutable { .. } | Self::StreamingNotImplemented => {
                 StatusCode::NOT_IMPLEMENTED
             }
@@ -604,6 +656,9 @@ impl DispatchError {
             Self::ProtocolNotRegistered(_) | Self::TargetSiteForwardBadGateway { .. } => {
                 StatusCode::BAD_GATEWAY
             }
+            Self::RecordingDepthUnavailable { .. } | Self::RecordingDepthForeignProtocol { .. } => {
+                StatusCode::UNPROCESSABLE_ENTITY
+            }
             Self::StreamingNotDetachable => StatusCode::BAD_REQUEST,
             Self::ProcessCreationBusy { .. } | Self::ShuttingDown => {
                 StatusCode::SERVICE_UNAVAILABLE
@@ -652,7 +707,7 @@ impl DispatchError {
             Self::InvalidRef(..) => "invalid_ref",
             Self::NotRootExecutable { .. } => "not_root_executable",
             Self::AmbiguousItemFormats { .. } => "ambiguous_item_formats",
-            Self::ReservedNamespaceShadow { .. } => "reserved_namespace_shadow",
+            Self::ReservedNamespaceShadow { .. } => "project_item_shadows_installed_bundle",
             Self::InsufficientCaps { .. } => "insufficient_caps",
             Self::AliasCycle { .. } => "alias_cycle",
             Self::AliasChainTooLong { .. } => "alias_chain_too_long",
@@ -677,6 +732,7 @@ impl DispatchError {
             Self::LaunchPreparationFailed { code, .. } => code,
             Self::LaunchPolicyForbidden { code, .. }
             | Self::LaunchResourceNotFound { code, .. } => code,
+            Self::LaunchContentBindingRefused { refusal, .. } => refusal.code(),
             Self::RefBindingNotApplicable { .. } => "ref_binding_not_applicable",
             Self::ProjectSourcePushFirst(_) => "project_source_push_first",
             Self::ProjectSourceCheckoutFailed(_) => "project_source_checkout_failed",
@@ -690,6 +746,8 @@ impl DispatchError {
             Self::MethodNotImplemented { .. } => "method_not_implemented",
             Self::ProjectionInvariant { .. } => "projection_invariant",
             Self::ProtocolNotRegistered(_) => "protocol_not_registered",
+            Self::RecordingDepthUnavailable { .. } => "recording_depth_unavailable",
+            Self::RecordingDepthForeignProtocol { .. } => "recording_depth_foreign_protocol",
             Self::StreamingNotDetachable => "streaming_not_detachable",
             Self::InvalidLaunchMode { .. } => "invalid_launch_mode",
             Self::ComposedValueContractViolation { .. } => "contract_violation",
@@ -823,6 +881,40 @@ mod tests {
     use axum::http::StatusCode;
 
     #[test]
+    fn an_ambiguous_config_root_keeps_its_code_and_other_errors_stay_internal() {
+        use ryeos_engine::error::EngineError;
+        let refused = DispatchError::from_config_roots(EngineError::ConfigRootAmbiguous {
+            path: "/node/.ryeos".to_owned(),
+            spaces: "node, project".to_owned(),
+        });
+        assert_eq!(refused.code(), "config_root_ambiguous");
+        assert_eq!(refused.http_status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(!refused.retryable());
+        assert!(refused.to_string().contains("/node/.ryeos"), "{refused}");
+
+        let other = DispatchError::from_config_roots(EngineError::Internal("x".to_owned()));
+        assert!(matches!(other, DispatchError::Internal(_)), "{other}");
+
+        let carried = DispatchError::code_config_roots_refusal(anyhow::Error::new(
+            EngineError::ConfigRootAmbiguous {
+                path: "/node/.ryeos".to_owned(),
+                spaces: "node, project".to_owned(),
+            },
+        ));
+        assert_eq!(
+            carried.downcast_ref::<DispatchError>().map(|e| e.code()),
+            Some("config_root_ambiguous")
+        );
+        let untouched = DispatchError::code_config_roots_refusal(anyhow::Error::new(
+            EngineError::Internal("x".to_owned()),
+        ));
+        assert!(
+            untouched.downcast_ref::<EngineError>().is_some(),
+            "{untouched}"
+        );
+    }
+
+    #[test]
     fn selected_qualification_refusal_is_a_typed_non_retryable_conflict() {
         let refusal = anyhow::Error::new(
             ryeos_app::operator_external_content::qualification_testimony::SelectedQualificationRefused::new(
@@ -862,6 +954,39 @@ mod tests {
             assert_eq!(payload["code"], code);
             assert_eq!(payload["retryable"], false);
         }
+    }
+
+    #[test]
+    fn a_stale_plan_refusal_is_a_409_whose_details_name_the_paths_and_no_value() {
+        use ryeos_state::external_content::products::qualification::QualificationRefused;
+        let paths = vec![
+            "/nodes/0/spec/cwd".to_owned(),
+            "/nodes/0/spec/env/API_TOKEN".to_owned(),
+        ];
+        let err = DispatchError::Internal(
+            QualificationRefused::stale_with_plan_paths(
+                "qualification verifier consistency failed: current.artifact_identity",
+                paths.clone(),
+            )
+            .context("qualify the product"),
+        );
+        assert_eq!(err.http_status(), StatusCode::CONFLICT);
+        assert_eq!(err.code(), "qualification_stale");
+        assert!(!err.retryable());
+        let payload = crate::structured_error::dispatch_error_value(&err);
+        assert_eq!(payload["code"], "qualification_stale");
+        assert_eq!(
+            payload["details"],
+            serde_json::json!({ "differing_plan_paths": paths })
+        );
+
+        let plain = DispatchError::Internal(QualificationRefused::stale("policy changed"));
+        assert!(
+            crate::structured_error::dispatch_error_value(&plain)
+                .get("details")
+                .is_none_or(serde_json::Value::is_null),
+            "a stale refusal with no plan comparison carries no details"
+        );
     }
 
     #[test]

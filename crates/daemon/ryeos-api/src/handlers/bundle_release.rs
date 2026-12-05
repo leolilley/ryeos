@@ -11,13 +11,14 @@ use std::{
 
 use anyhow::Context as _;
 use base64::Engine as _;
+use ryeos_app::handler_error::typed_refusal;
 use ryeos_app::{
     bundle_publication::producer::{
         BundleReleaseAuthorities, BundleReleaseOperation, CatalogRequestPublicationRequest,
         CoreSeedInspectRequest, GenerationBuildRequest, GenerationCaptureRequest,
         GenerationFinalizeRequest, GenerationQualifyRequest, GenesisSetComposeRequest,
         InputInspectRequest, RequestAuthorizationRequest, RequestTreeSigningRequest,
-        SetComposeRequest, StatusRequest, SubmitRequest, SubstrateReleaseAuthorizationRequest,
+        SetComposeRequest, StatusRequest, SubstrateReleaseAuthorizationRequest,
         SubstrateReleaseFinalizeRequest,
     },
     handler_context::HandlerContext,
@@ -35,6 +36,7 @@ use super::bundle_release_execution::{
 };
 
 const RELEASE_GRAPH_REF: &str = "graph:ryeos/bundle-release/publish";
+const BOOTSTRAP_GRAPH_REF: &str = "graph:ryeos/bundle-release/bootstrap";
 const NATIVE_QUALIFY_TOOL_REF: &str = "tool:ryeos/bundle-release/native-qualify";
 const SUBSTRATE_BUILD_GRAPH_REF: &str = "graph:ryeos/bundle-release/substrate-build";
 const SUBSTRATE_QUALIFY_TOOL_REF: &str = "tool:ryeos/bundle-release/substrate-qualify";
@@ -781,11 +783,10 @@ fn calibration_invocation_recipe_body(
     AdmittedProductRecipeBinding {
         schema: PRODUCT_RECIPE_BINDING_SCHEMA.to_owned(),
         binding_name: "product_recipe".to_owned(),
-        recipe_ref: format!(
-            "config:bundle-release/{}",
+        recipe_ref: ryeos_bundle::release_execution_recipe_ref(
             overlay_filename
                 .strip_suffix(".yaml")
-                .context("calibration overlay recipe is not YAML")?
+                .context("calibration overlay recipe is not YAML")?,
         ),
         recipe_raw_content_digest: sha256_bytes(body.as_bytes()),
         purpose: ProductRecipePurpose::AuthorityCalibrationV1,
@@ -893,11 +894,22 @@ impl CalibrationLaneEnvironment {
     }
 }
 
+/// The evidence schema the development-platform verifier emits
+/// (`development-platform.py`); calibration accepts exactly this version.
+const PLATFORM_EVIDENCE_SCHEMA: &str = "ryeos.development_platform_evidence.v2";
+const PLATFORM_EVIDENCE_SCHEMA_VERSION: u64 = 2;
+const PLATFORM_EVIDENCE_INVALID: &str = "calibration_platform_evidence_invalid";
+
 fn qualified_platform_target(
     environment: &ryeos_node_runtime::calibration_policy::CalibrationEnvironmentProduct,
 ) -> anyhow::Result<ryeos_bundle_publication_contract::BundleTarget> {
-    let evidence = environment
-        .qualification_probe_evidence
+    platform_target_from_evidence(&environment.qualification_probe_evidence)
+}
+
+fn platform_target_from_evidence(
+    evidence: &Value,
+) -> anyhow::Result<ryeos_bundle_publication_contract::BundleTarget> {
+    let evidence = evidence
         .as_object()
         .context("platform qualification evidence must be an object")?;
     let expected_top = [
@@ -918,21 +930,51 @@ fn qualified_platform_target(
     ]
     .into_iter()
     .collect::<std::collections::BTreeSet<_>>();
-    anyhow::ensure!(
-        evidence
-            .keys()
-            .map(String::as_str)
-            .collect::<std::collections::BTreeSet<_>>()
-            == expected_top,
-        "platform qualification evidence fields are not the closed current schema"
-    );
-    anyhow::ensure!(
-        evidence.get("schema").and_then(Value::as_str)
-            == Some("ryeos.development_platform_evidence.v1")
-            && evidence.get("schema_version").and_then(Value::as_u64) == Some(1)
-            && evidence.get("network_contacted").and_then(Value::as_bool) == Some(false),
-        "platform qualification evidence schema or network testimony is invalid"
-    );
+    let found_top = evidence
+        .keys()
+        .map(String::as_str)
+        .collect::<std::collections::BTreeSet<_>>();
+    if found_top != expected_top {
+        let differing = found_top
+            .symmetric_difference(&expected_top)
+            .copied()
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Err(typed_refusal(
+            PLATFORM_EVIDENCE_INVALID,
+            409,
+            format!(
+                "platform qualification evidence fields are not the closed current schema \
+                 ({PLATFORM_EVIDENCE_SCHEMA}); differing fields: {differing}"
+            ),
+        )
+        .into());
+    }
+    let schema = evidence.get("schema").and_then(Value::as_str);
+    let schema_version = evidence.get("schema_version").and_then(Value::as_u64);
+    if schema != Some(PLATFORM_EVIDENCE_SCHEMA)
+        || schema_version != Some(PLATFORM_EVIDENCE_SCHEMA_VERSION)
+    {
+        return Err(typed_refusal(
+            PLATFORM_EVIDENCE_INVALID,
+            409,
+            format!(
+                "platform qualification evidence is schema {} version {}; calibration accepts \
+                 {PLATFORM_EVIDENCE_SCHEMA} version {PLATFORM_EVIDENCE_SCHEMA_VERSION}",
+                schema.unwrap_or("absent"),
+                schema_version.map_or_else(|| "absent".to_owned(), |v| v.to_string()),
+            ),
+        )
+        .into());
+    }
+    if evidence.get("network_contacted").and_then(Value::as_bool) != Some(false) {
+        return Err(typed_refusal(
+            PLATFORM_EVIDENCE_INVALID,
+            409,
+            "platform qualification evidence does not testify that no network was contacted",
+        )
+        .into());
+    }
     let target = evidence
         .get("target")
         .and_then(Value::as_object)
@@ -2069,7 +2111,7 @@ async fn calibrate_substrate(
         false,
         "signed-capture-products.yaml",
         None,
-        "config:bundle-release/substrate-build-products",
+        ryeos_bundle::release_execution_recipe_ref!("substrate-build-products"),
         build_digest.clone(),
         build_parameters.clone(),
         environment_selections.clone(),
@@ -2091,7 +2133,7 @@ async fn calibrate_substrate(
         &product.witness_hash,
         &accepted.owner_principal,
         state.identity.verifying_key(),
-        "config:bundle-release/substrate-build-products",
+        ryeos_bundle::release_execution_recipe_ref!("substrate-build-products"),
         &build_digest,
         &build_parameters,
     )?;
@@ -2103,7 +2145,7 @@ async fn calibrate_substrate(
         false,
         "signed-capture-products.yaml",
         None,
-        "config:bundle-release/substrate-build-products",
+        ryeos_bundle::release_execution_recipe_ref!("substrate-build-products"),
         build_digest.clone(),
         {
             let mut selections = environment_selections;
@@ -2505,6 +2547,7 @@ impl ryeos_app::bundle_publication::consumer::ConsumerPublicationPolicy
 async fn dispatch(
     state: Arc<AppState>,
     operation: BundleReleaseOperation,
+    invoking_chain_root: Option<&str>,
 ) -> anyhow::Result<Value> {
     let name = operation.name();
     let authorities = state
@@ -2513,7 +2556,7 @@ async fn dispatch(
         .with_context(|| format!(
             "bundle release operation {name} is unavailable: the daemon composition has no explicit build/publisher/qualification/catalog authority adapter"
         ))?;
-    authorities.execute(operation).await
+    authorities.execute(operation, invoking_chain_root).await
 }
 
 fn handler<T: DeserializeOwned + Send + 'static>(
@@ -2527,12 +2570,41 @@ fn handler<T: DeserializeOwned + Send + 'static>(
         // operator is judged before the request is read or anything runs.
         ryeos_app::operator_authority::require_admitted_operator(&state, &context)?;
         let request = crate::handler_error::parse_request(params)?;
-        dispatch(state, wrap(request)).await
+        dispatch(state, wrap(request), context.invoking_chain_root()).await
     })
 }
 
+/// The Graph a release launch runs, the project it runs in and its input.
+struct ReleaseLaunch {
+    graph_ref: &'static str,
+    project_path: String,
+    parameters: Value,
+}
+
+impl ReleaseLaunch {
+    fn of(operation: &BundleReleaseOperation) -> anyhow::Result<Self> {
+        Ok(match operation {
+            BundleReleaseOperation::Submit(request) => Self {
+                graph_ref: RELEASE_GRAPH_REF,
+                project_path: request.project_path.clone(),
+                parameters: serde_json::to_value(request)?,
+            },
+            BundleReleaseOperation::Bootstrap(request) => Self {
+                graph_ref: BOOTSTRAP_GRAPH_REF,
+                project_path: request.project_path.clone(),
+                parameters: serde_json::to_value(request)?,
+            },
+            other => anyhow::bail!(
+                "bundle release operation {} does not launch a release Graph",
+                other.name()
+            ),
+        })
+    }
+}
+
 async fn run_release_graph(
-    request: SubmitRequest,
+    launch: ReleaseLaunch,
+    root_thread_id: String,
     context: HandlerContext,
     state: Arc<AppState>,
 ) -> anyhow::Result<Value> {
@@ -2541,7 +2613,7 @@ async fn run_release_graph(
         let project_path = ryeos_app::live_project_path::admit_handler_live_path(
             &state,
             &context,
-            std::path::Path::new(&request.project_path),
+            std::path::Path::new(&launch.project_path),
         )?
         .canonical;
         let resolved_authority =
@@ -2590,7 +2662,7 @@ async fn run_release_graph(
             requested_call: None,
             disclosure_class: ryeos_app::operator_authority::disclosure_class_for(&state, &context),
         };
-        let parameters = serde_json::to_value(&request)?;
+        let parameters = launch.parameters;
         let acting_principal = context.fingerprint.clone();
         let dispatch_request = ryeos_executor::dispatch::DispatchRequest {
             launch_mode: "wait",
@@ -2605,7 +2677,7 @@ async fn run_release_graph(
             lifecycle_authority: resolved_authority.lifecycle,
             launch_timings: None,
             original_root_kind: "graph",
-            pre_minted_thread_id: None,
+            pre_minted_thread_id: Some(root_thread_id),
             usage_subject: None,
             usage_subject_asserted_by: None,
             previous_thread_id: None,
@@ -2616,7 +2688,7 @@ async fn run_release_graph(
             effect_authority: None,
         };
         ryeos_executor::dispatch::dispatch_with_handler_context(
-            RELEASE_GRAPH_REF,
+            launch.graph_ref,
             context,
             &dispatch_request,
             &exec_ctx,
@@ -2814,7 +2886,7 @@ fn substrate_build_handler(
             receipt
         };
         let (signed_source_template, _) = source_generation.signed_recipe(
-            "bundles/bundle-release/.ryeos/config/bundle-release/substrate-build-products.yaml",
+            "bundles/bundle-release/.ryeos/config/release-execution/substrate-build-products.yaml",
         )?;
         verified_source_recipe_body(&signed_source_template, &state)?;
         let selections = ryeos_state::external_content::products::composition::canonicalize_product_selection_inputs(
@@ -2836,9 +2908,10 @@ fn substrate_build_handler(
             .get::<BundleReleaseAuthorities>()
             .context("substrate build publisher authority is unavailable")?;
         let recipe = authorities
-            .execute(BundleReleaseOperation::AuthorizeSubstrateBuildRecipe(
-                recipe_request.clone(),
-            ))
+            .execute(
+                BundleReleaseOperation::AuthorizeSubstrateBuildRecipe(recipe_request.clone()),
+                context.invoking_chain_root(),
+            )
             .await?;
         recipe_request.validate_response(&recipe, &catalog.publisher_fingerprint)?;
         let signed_recipe = recipe["signed_config"]
@@ -2857,7 +2930,7 @@ fn substrate_build_handler(
             false,
             "signed-capture-products.yaml",
             None,
-            "config:bundle-release/substrate-build-products",
+            ryeos_bundle::release_execution_recipe_ref!("substrate-build-products"),
             recipe_digest.clone(),
             recipe_request.parameters(),
             selections,
@@ -2937,7 +3010,7 @@ fn substrate_qualify_handler(
         let policy = state.node_policy.require::<ryeos_node_runtime::node_policy::sections::bundle_publication::BundlePublicationPolicy>()?;
         let catalog = policy.require_catalog(&request.catalog_namespace)?;
         let (signed_source_template, _) = source_generation.signed_recipe(
-            "bundles/bundle-release/.ryeos/config/bundle-release/substrate-build-products.yaml",
+            "bundles/bundle-release/.ryeos/config/release-execution/substrate-build-products.yaml",
         )?;
         verified_source_recipe_body(&signed_source_template, &state)?;
         let (signature_line, recipe_body) = request
@@ -2991,7 +3064,7 @@ fn substrate_qualify_handler(
             false,
             "signed-capture-products.yaml",
             None,
-            "config:bundle-release/substrate-build-products",
+            ryeos_bundle::release_execution_recipe_ref!("substrate-build-products"),
             request.substrate_build_recipe_raw_digest,
             selections,
             request.substrate_product_witness.clone(),
@@ -3092,9 +3165,10 @@ fn core_seed_build_handler(
             .get::<BundleReleaseAuthorities>()
             .context("bundle release publisher authority is unavailable")?;
         let recipe = authorities
-            .execute(BundleReleaseOperation::AuthorizeCoreSeedRecipe(
-                recipe_request.clone(),
-            ))
+            .execute(
+                BundleReleaseOperation::AuthorizeCoreSeedRecipe(recipe_request.clone()),
+                context.invoking_chain_root(),
+            )
             .await?;
         recipe_request.validate_response(&recipe, &catalog.publisher_fingerprint, &ownership)?;
         let signed_recipe = recipe["signed_config"]
@@ -3240,9 +3314,10 @@ fn core_seed_capture_handler(
             .get::<BundleReleaseAuthorities>()
             .context("bundle release publisher authority is unavailable")?;
         let recipe = authorities
-            .execute(BundleReleaseOperation::AuthorizeCoreSeedRecipe(
-                recipe_request.clone(),
-            ))
+            .execute(
+                BundleReleaseOperation::AuthorizeCoreSeedRecipe(recipe_request.clone()),
+                context.invoking_chain_root(),
+            )
             .await?;
         recipe_request.validate_response(&recipe, &catalog.publisher_fingerprint, &ownership)?;
         let signed_capture_recipe = recipe["signed_config"]
@@ -3562,9 +3637,10 @@ fn generation_build_handler(
             .get::<BundleReleaseAuthorities>()
             .context("bundle release publisher authority is unavailable")?;
         let recipe = authorities
-            .execute(BundleReleaseOperation::AuthorizeBuildRecipe(
-                recipe_request.clone(),
-            ))
+            .execute(
+                BundleReleaseOperation::AuthorizeBuildRecipe(recipe_request.clone()),
+                context.invoking_chain_root(),
+            )
             .await?;
         ryeos_app::bundle_publication::recipe::validate_recipe_response(
             &recipe_request,
@@ -3756,9 +3832,10 @@ fn generation_capture_handler(
             .get::<BundleReleaseAuthorities>()
             .context("bundle release publisher authority is unavailable")?;
         let recipe = authorities
-            .execute(BundleReleaseOperation::AuthorizeCaptureRecipe(
-                capture_recipe_request.clone(),
-            ))
+            .execute(
+                BundleReleaseOperation::AuthorizeCaptureRecipe(capture_recipe_request.clone()),
+                context.invoking_chain_root(),
+            )
             .await?;
         ryeos_app::bundle_publication::recipe::validate_capture_recipe_response(
             &capture_recipe_request,
@@ -3943,6 +4020,41 @@ fn generation_qualify_handler(
     })
 }
 
+/// Name a daemon-owned release step's CAS outputs in a durable step record.
+/// The caller still holds the shared CAS guard it wrote them under, so GC
+/// cannot sweep them before this record exists.
+/// Refuse a daemon release step from an execution chain no unfinished run
+/// holds before it writes anything.
+fn require_rooted_daemon_release_step(
+    state: &AppState,
+    context: &HandlerContext,
+    operation: &BundleReleaseOperation,
+) -> anyhow::Result<()> {
+    ryeos_app::bundle_publication::release_records::ReleaseRecordStore::for_app_root(
+        &state.config.app_root,
+    )
+    .require_rooted_step(operation.name(), context.invoking_chain_root())
+}
+
+fn record_daemon_release_step(
+    state: &AppState,
+    context: &HandlerContext,
+    operation: &BundleReleaseOperation,
+    result: &Value,
+) -> anyhow::Result<()> {
+    let outputs = ryeos_app::bundle_publication::producer::release_step_outputs(operation, result)?;
+    ryeos_app::bundle_publication::release_records::ReleaseRecordStore::for_app_root(
+        &state.config.app_root,
+    )
+    .record_completed_step(
+        operation.name(),
+        context.invoking_chain_root(),
+        outputs,
+        result,
+    )?;
+    Ok(())
+}
+
 fn contextual_proof<'a>(
     state: &'a AppState,
     _context: &'a HandlerContext,
@@ -3959,7 +4071,9 @@ fn generation_finalize_handler(
     Box::pin(async move {
         ryeos_app::operator_authority::require_admitted_operator(&state, &context)?;
         let request: GenerationFinalizeRequest = crate::handler_error::parse_request(params)?;
-        BundleReleaseOperation::GenerationFinalize(request.clone()).validate()?;
+        let operation = BundleReleaseOperation::GenerationFinalize(request.clone());
+        operation.validate()?;
+        require_rooted_daemon_release_step(&state, &context, &operation)?;
         let proof = contextual_proof(&state, &context)?;
         // No await occurs while this transaction owns the thread-bound guard.
         let _guard = proof.authority.acquire_shared_guard()?;
@@ -3979,7 +4093,10 @@ fn generation_finalize_handler(
                 trust_epoch: request.trust_epoch,
             },
         )?;
-        Ok(json!({"schema":"ryeos.bundle_generation_finalize_result.v1","generation_hash":hash}))
+        let result =
+            json!({"schema":"ryeos.bundle_generation_finalize_result.v1","generation_hash":hash});
+        record_daemon_release_step(&state, &context, &operation, &result)?;
+        Ok(result)
     })
 }
 
@@ -3991,7 +4108,9 @@ fn substrate_release_finalize_handler(
     Box::pin(async move {
         ryeos_app::operator_authority::require_admitted_operator(&state, &context)?;
         let request: SubstrateReleaseFinalizeRequest = crate::handler_error::parse_request(params)?;
-        BundleReleaseOperation::SubstrateReleaseFinalize(request.clone()).validate()?;
+        let operation = BundleReleaseOperation::SubstrateReleaseFinalize(request.clone());
+        operation.validate()?;
+        require_rooted_daemon_release_step(&state, &context, &operation)?;
         let proof = contextual_proof(&state, &context)?;
         let _guard = proof.authority.acquire_shared_guard()?;
         let release = request.release()?;
@@ -4021,10 +4140,12 @@ fn substrate_release_finalize_handler(
             stored.hash == expected,
             "stored substrate release identity changed"
         );
-        Ok(json!({
+        let result = json!({
             "schema": "ryeos.substrate_release_finalize_result.v1",
             "substrate_release_hash": stored.hash,
-        }))
+        });
+        record_daemon_release_step(&state, &context, &operation, &result)?;
+        Ok(result)
     })
 }
 
@@ -4036,7 +4157,9 @@ fn genesis_set_compose_handler(
     Box::pin(async move {
         ryeos_app::operator_authority::require_admitted_operator(&state, &context)?;
         let request: GenesisSetComposeRequest = crate::handler_error::parse_request(params)?;
-        BundleReleaseOperation::GenesisSetCompose(request.clone()).validate()?;
+        let operation = BundleReleaseOperation::GenesisSetCompose(request.clone());
+        operation.validate()?;
+        require_rooted_daemon_release_step(&state, &context, &operation)?;
         let proof = contextual_proof(&state, &context)?;
         let _guard = proof.authority.acquire_shared_guard()?;
         let set =
@@ -4073,10 +4196,12 @@ fn genesis_set_compose_handler(
             stored.hash == set_hash,
             "stored genesis set identity changed"
         );
-        Ok(json!({
+        let result = json!({
             "schema": "ryeos.genesis_set_compose_result.v1",
             "bundle_set_hash": set_hash,
-        }))
+        });
+        record_daemon_release_step(&state, &context, &operation, &result)?;
+        Ok(result)
     })
 }
 
@@ -4088,7 +4213,9 @@ fn set_compose_handler(
     Box::pin(async move {
         ryeos_app::operator_authority::require_admitted_operator(&state, &context)?;
         let request: SetComposeRequest = crate::handler_error::parse_request(params)?;
-        BundleReleaseOperation::SetCompose(request.clone()).validate()?;
+        let operation = BundleReleaseOperation::SetCompose(request.clone());
+        operation.validate()?;
+        require_rooted_daemon_release_step(&state, &context, &operation)?;
         let proof = contextual_proof(&state, &context)?;
         // Retain GC exclusion from the first read through the final CAS write.
         let _guard = proof.authority.acquire_shared_guard()?;
@@ -4144,14 +4271,16 @@ fn set_compose_handler(
             stored.hash == set_hash,
             "stored bundle set identity changed"
         );
-        Ok(
-            json!({"schema":"ryeos.bundle_set_compose_result.v1","predecessor_set_hash":request.predecessor_set_hash,"bundle_set_hash":set_hash}),
-        )
+        let result = json!({"schema":"ryeos.bundle_set_compose_result.v1","predecessor_set_hash":request.predecessor_set_hash,"bundle_set_hash":set_hash});
+        record_daemon_release_step(&state, &context, &operation, &result)?;
+        Ok(result)
     })
 }
 
+/// Launch one release Graph (a submission or the first release of a
+/// catalog) and return at once; the Graph runs on a tracked task.
 async fn dispatch_release_graph(
-    request: SubmitRequest,
+    operation: BundleReleaseOperation,
     context: HandlerContext,
     state: Arc<AppState>,
 ) -> anyhow::Result<Value> {
@@ -4159,39 +4288,50 @@ async fn dispatch_release_graph(
         context.verified,
         "bundle release submission requires an authenticated caller"
     );
-    let operation = BundleReleaseOperation::Submit(request.clone());
     operation.validate()?;
+    let launch = ReleaseLaunch::of(&operation)?;
     let authorities = state
         .extensions
         .get::<BundleReleaseAuthorities>()
         .context("bundle release lifecycle authority is unavailable")?;
-    let operation_id = authorities.begin_external(&operation)?;
+    // The run record names the root thread before the Graph's first step, so
+    // every step's outputs are rooted by it from the start.
+    let root_thread_id = ryeos_app::thread_lifecycle::new_thread_id();
+    let operation_id =
+        authorities.begin_external(&operation, &root_thread_id, context.invoking_chain_root())?;
     let task_operation_id = operation_id.clone();
     let tasks = state.state_tasks.clone();
     let refused_authorities = Arc::clone(&authorities);
     let spawned = tasks.spawn(async move {
-        let outcome = run_release_graph(request, context, state).await;
-        match outcome {
-            Ok(result) => {
-                if let Err(error) = authorities.complete_external(&task_operation_id, &result) {
-                    tracing::error!(
-                        operation_id = %task_operation_id,
-                        error = %format!("{error:#}"),
-                        "failed to record completed bundle release operation"
-                    );
-                }
-            }
-            Err(error) => {
-                let rendered = format!("{error:#}");
-                if let Err(record_error) = authorities.fail_external(&task_operation_id, &rendered)
-                {
-                    tracing::error!(
-                        operation_id = %task_operation_id,
-                        error = %record_error,
-                        "failed to record failed bundle release operation"
-                    );
-                }
-            }
+        let task_state = Arc::clone(&state);
+        let outcome = run_release_graph(launch, root_thread_id.clone(), context, state).await;
+        let (result, error) = match &outcome {
+            Ok(result) => (Some(result), None),
+            Err(error) => (None, Some(format!("{error:#}"))),
+        };
+        // The record goes terminal when its root thread does. A thread still
+        // unfinished here leaves the record open for startup reconciliation.
+        let closed = super::bundle_release_execution::release_run_root_thread(
+            &task_state,
+            &root_thread_id,
+        )
+        .and_then(|thread| {
+            ryeos_app::bundle_publication::release_records::ReleaseRecordStore::for_app_root(
+                &task_state.config.app_root,
+            )
+            .close_run_from_thread(
+                &task_operation_id,
+                thread,
+                result,
+                error.as_deref(),
+            )
+        });
+        if let Err(record_error) = closed {
+            tracing::error!(
+                operation_id = %task_operation_id,
+                error = %format!("{record_error:#}"),
+                "failed to close the bundle release run record"
+            );
         }
     });
     // Spawned through the state-task tracker so shutdown joins it. The
@@ -4199,7 +4339,10 @@ async fn dispatch_release_graph(
     // it begun forever, so a refused spawn records it as failed.
     if spawned.is_err() {
         let message = "the daemon is shutting down; the release graph was not started";
-        if let Err(error) = refused_authorities.fail_external(&operation_id, message) {
+        if let Err(error) = refused_authorities.close_external(
+            &operation_id,
+            ryeos_app::bundle_publication::release_records::ReleaseRunOutcome::Failed(message),
+        ) {
             tracing::error!(
                 operation_id = %operation_id,
                 error = %format!("{error:#}"),
@@ -4224,7 +4367,19 @@ fn submit_handler(
     Box::pin(async move {
         ryeos_app::operator_authority::require_admitted_operator(&state, &context)?;
         let request = crate::handler_error::parse_request(params)?;
-        dispatch_release_graph(request, context, state).await
+        dispatch_release_graph(BundleReleaseOperation::Submit(request), context, state).await
+    })
+}
+
+fn bootstrap_handler(
+    params: Value,
+    context: HandlerContext,
+    state: Arc<AppState>,
+) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>> {
+    Box::pin(async move {
+        ryeos_app::operator_authority::require_admitted_operator(&state, &context)?;
+        let request = crate::handler_error::parse_request(params)?;
+        dispatch_release_graph(BundleReleaseOperation::Bootstrap(request), context, state).await
     })
 }
 
@@ -4259,17 +4414,17 @@ pub const AUTHORITY_CALIBRATE: ServiceDescriptor = ServiceDescriptor {
     endpoint: "bundle-release.authority-calibrate",
     availability: ServiceAvailability::DaemonOnly,
     required_caps: &[
-        "ryeos.execute.config.bundle-release/core-seed-build-products",
-        "ryeos.execute.config.bundle-release/core-seed-capture-products",
+        ryeos_bundle::release_execution_capability!("core-seed-build-products"),
+        ryeos_bundle::release_execution_capability!("core-seed-capture-products"),
         "ryeos.execute.config.bundle-release/execution-environment-products",
         "ryeos.execute.config.bundle-release/execution-tool-products",
-        "ryeos.execute.config.bundle-release/native-build-products",
+        ryeos_bundle::release_execution_capability!("native-build-products"),
         "ryeos.execute.config.bundle-release/native-qualification",
-        "ryeos.execute.config.bundle-release/portable-build-products",
+        ryeos_bundle::release_execution_capability!("portable-build-products"),
         "ryeos.execute.config.bundle-release/portable-qualification",
-        "ryeos.execute.config.bundle-release/portable-signed-capture-products",
-        "ryeos.execute.config.bundle-release/signed-capture-products",
-        "ryeos.execute.config.bundle-release/substrate-build-products",
+        ryeos_bundle::release_execution_capability!("portable-signed-capture-products"),
+        ryeos_bundle::release_execution_capability!("signed-capture-products"),
+        ryeos_bundle::release_execution_capability!("substrate-build-products"),
         "ryeos.execute.service.bundle-release/authority-calibrate",
         "ryeos.execute.service.external-content/launch-product-qualification",
         "ryeos.execute.tool.ryeos/bundle-release/core-seed-build",
@@ -4293,8 +4448,8 @@ pub const GENERATION_BUILD: ServiceDescriptor = ServiceDescriptor {
     required_caps: &[
         "ryeos.execute.config.bundle-release/execution-environment-products",
         "ryeos.execute.config.bundle-release/execution-tool-products",
-        "ryeos.execute.config.bundle-release/native-build-products",
-        "ryeos.execute.config.bundle-release/portable-build-products",
+        ryeos_bundle::release_execution_capability!("native-build-products"),
+        ryeos_bundle::release_execution_capability!("portable-build-products"),
         "ryeos.execute.service.bundle-release/generation-build",
         "ryeos.execute.tool.ryeos/bundle-release/native-build",
         "ryeos.execute.tool.ryeos/bundle-release/portable-build",
@@ -4306,7 +4461,7 @@ pub const CORE_SEED_BUILD: ServiceDescriptor = ServiceDescriptor {
     endpoint: "bundle-release.core-seed-build",
     availability: ServiceAvailability::DaemonOnly,
     required_caps: &[
-        "ryeos.execute.config.bundle-release/core-seed-build-products",
+        ryeos_bundle::release_execution_capability!("core-seed-build-products"),
         "ryeos.execute.config.bundle-release/execution-environment-products",
         "ryeos.execute.config.bundle-release/execution-tool-products",
         "ryeos.execute.service.bundle-release/core-seed-build",
@@ -4326,7 +4481,7 @@ pub const CORE_SEED_CAPTURE: ServiceDescriptor = ServiceDescriptor {
     endpoint: "bundle-release.core-seed-capture",
     availability: ServiceAvailability::DaemonOnly,
     required_caps: &[
-        "ryeos.execute.config.bundle-release/core-seed-capture-products",
+        ryeos_bundle::release_execution_capability!("core-seed-capture-products"),
         "ryeos.execute.config.bundle-release/execution-environment-products",
         "ryeos.execute.config.bundle-release/execution-tool-products",
         "ryeos.execute.service.bundle-release/core-seed-capture",
@@ -4361,8 +4516,8 @@ pub const GENERATION_CAPTURE: ServiceDescriptor = ServiceDescriptor {
     required_caps: &[
         "ryeos.execute.config.bundle-release/execution-environment-products",
         "ryeos.execute.config.bundle-release/execution-tool-products",
-        "ryeos.execute.config.bundle-release/portable-signed-capture-products",
-        "ryeos.execute.config.bundle-release/signed-capture-products",
+        ryeos_bundle::release_execution_capability!("portable-signed-capture-products"),
+        ryeos_bundle::release_execution_capability!("signed-capture-products"),
         "ryeos.execute.service.bundle-release/generation-capture",
         "ryeos.execute.tool.ryeos/bundle-release/portable-signed-capture",
         "ryeos.execute.tool.ryeos/bundle-release/signed-capture",
@@ -4398,7 +4553,7 @@ pub const SUBSTRATE_BUILD: ServiceDescriptor = ServiceDescriptor {
     required_caps: &[
         "ryeos.execute.config.bundle-release/execution-environment-products",
         "ryeos.execute.config.bundle-release/execution-tool-products",
-        "ryeos.execute.config.bundle-release/substrate-build-products",
+        ryeos_bundle::release_execution_capability!("substrate-build-products"),
         "ryeos.execute.service.bundle-release/substrate-build",
         "ryeos.execute.tool.ryeos/bundle-release/substrate-build",
     ],
@@ -4478,6 +4633,13 @@ pub const SUBMIT: ServiceDescriptor = ServiceDescriptor {
     required_caps: &["ryeos.execute.service.bundle-release/submit"],
     handler: submit_handler,
 };
+pub const BOOTSTRAP: ServiceDescriptor = ServiceDescriptor {
+    service_ref: "service:bundle-release/bootstrap",
+    endpoint: "bundle-release.bootstrap",
+    availability: ServiceAvailability::DaemonOnly,
+    required_caps: &["ryeos.execute.service.bundle-release/bootstrap"],
+    handler: bootstrap_handler,
+};
 descriptor!(
     STATUS,
     "service:bundle-release/status",
@@ -4509,6 +4671,7 @@ pub const ALL: &[ServiceDescriptor] = &[
     CATALOG_REQUEST_PUBLICATION,
     CATALOG_REMOTE_PUBLISH,
     SUBMIT,
+    BOOTSTRAP,
     STATUS,
 ];
 
@@ -4570,6 +4733,8 @@ mod tests {
             STATUS,
             SUBSTRATE_RELEASE_AUTHORIZATION,
             SUBSTRATE_RELEASE_FINALIZE,
+            BOOTSTRAP,
+            SUBMIT,
         ] {
             // Empty parameters: the refusal comes before the request is
             // read, so a request that could never parse is still refused as
@@ -4586,6 +4751,157 @@ mod tests {
                 descriptor.endpoint
             );
         }
+    }
+
+    /// A release-authority adapter that records external launches in the node's
+    /// release record store, as the persistent adapter does once a request has
+    /// passed its policy, and runs no step.
+    struct RecordingAdapter(ryeos_app::bundle_publication::release_records::ReleaseRecordStore);
+
+    impl ryeos_app::bundle_publication::producer::BundleReleaseAuthorityAdapter for RecordingAdapter {
+        fn execute<'a>(
+            &'a self,
+            _operation: BundleReleaseOperation,
+            _invoking_chain_root: Option<String>,
+        ) -> ryeos_app::bundle_publication::producer::ProducerFuture<'a> {
+            Box::pin(async { anyhow::bail!("no release step runs in this test") })
+        }
+
+        fn begin_external(
+            &self,
+            operation: &BundleReleaseOperation,
+            root_thread_id: &str,
+            invoking_chain_root: Option<&str>,
+        ) -> anyhow::Result<String> {
+            let BundleReleaseOperation::Bootstrap(request) = operation else {
+                anyhow::bail!("only bootstrap is launched in this test");
+            };
+            self.0.begin_catalog_run(
+                operation.name(),
+                ryeos_app::bundle_publication::release_records::ReleaseCatalog {
+                    catalog_remote: request.catalog_remote.clone(),
+                    catalog_namespace: request.catalog_namespace.clone(),
+                },
+                "c".repeat(64),
+                root_thread_id,
+                invoking_chain_root,
+            )
+        }
+    }
+
+    /// The operator's second bootstrap of a catalog is refused through the
+    /// handler with the genesis refusal, before anything is written or any
+    /// graph starts.
+    #[tokio::test]
+    async fn the_operators_second_bootstrap_of_a_catalog_is_refused_through_the_handler() {
+        let (_node, _state_owner, state) = crate::test_support::build_test_state_with_bundles();
+        let operator = ryeos_node_runtime::operator_identity::test_support::load_operator(
+            &state.config.app_root,
+        )
+        .unwrap();
+        let records =
+            ryeos_app::bundle_publication::release_records::ReleaseRecordStore::for_app_root(
+                &state.config.app_root,
+            );
+        records
+            .begin_catalog_run(
+                "bootstrap",
+                ryeos_app::bundle_publication::release_records::ReleaseCatalog {
+                    catalog_remote: "bundle-source".to_owned(),
+                    catalog_namespace: "official".to_owned(),
+                },
+                "c".repeat(64),
+                "T-first-genesis",
+                None,
+            )
+            .unwrap();
+        state
+            .extensions
+            .insert(Arc::new(BundleReleaseAuthorities::new(Arc::new(
+                RecordingAdapter(records.clone()),
+            ))));
+        let state = Arc::new(state);
+        let context = HandlerContext::new_with_authority(
+            operator.principal_id().to_string(),
+            vec!["*".to_owned()],
+            true,
+            Some(ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::LocalClient),
+            None,
+        );
+        let request = json!({
+            "project_path": "/source",
+            "catalog_remote": "bundle-source",
+            "source_snapshot_hash": "a".repeat(64),
+            "target": {},
+            "catalog_namespace": "official",
+            "channel": "stable",
+            "set_name": "first",
+        });
+        let refused = (BOOTSTRAP.handler)(request, context, Arc::clone(&state))
+            .await
+            .expect_err("a second genesis must be refused");
+        let text = format!("{refused:#}");
+        assert!(
+            text.contains(ryeos_app::bundle_publication::release_records::GENESIS_EXISTS_CODE),
+            "{text}"
+        );
+        assert_eq!(records.load_all().unwrap().len(), 1, "nothing written");
+    }
+
+    /// A non-operator calling bootstrap for a catalog that already has a
+    /// genesis gets the operator refusal, never the genesis answer, so the
+    /// caller learns nothing about which catalogs exist; and nothing is
+    /// written.
+    #[tokio::test]
+    async fn a_non_operator_bootstrap_of_an_existing_catalog_is_refused_as_non_operator_and_writes_nothing()
+     {
+        let (_node, _state_owner, state) = crate::test_support::build_test_state_with_bundles();
+        let records =
+            ryeos_app::bundle_publication::release_records::ReleaseRecordStore::for_app_root(
+                &state.config.app_root,
+            );
+        records
+            .begin_catalog_run(
+                "bootstrap",
+                ryeos_app::bundle_publication::release_records::ReleaseCatalog {
+                    catalog_remote: "bundle-source".to_owned(),
+                    catalog_namespace: "official".to_owned(),
+                },
+                "c".repeat(64),
+                "T-existing-genesis",
+                None,
+            )
+            .unwrap();
+        let state = Arc::new(state);
+        let member = HandlerContext::new_with_authority(
+            format!("fp:{}", "cd".repeat(32)),
+            vec!["*".to_owned()],
+            true,
+            Some(ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::LocalClient),
+            None,
+        );
+        let request = json!({
+            "project_path": "/source",
+            "catalog_remote": "bundle-source",
+            "source_snapshot_hash": "a".repeat(64),
+            "target": {},
+            "catalog_namespace": "official",
+            "channel": "stable",
+            "set_name": "first",
+        });
+        let refused = (BOOTSTRAP.handler)(request, member, Arc::clone(&state))
+            .await
+            .expect_err("a non-operator key must be refused");
+        let text = format!("{refused:#}");
+        assert!(
+            text.contains("local action requires the configured local operator"),
+            "refused for the wrong reason: {text}"
+        );
+        assert!(
+            !text.contains(ryeos_app::bundle_publication::release_records::GENESIS_EXISTS_CODE),
+            "the genesis answer must not reach a non-operator: {text}"
+        );
+        assert_eq!(records.load_all().unwrap().len(), 1, "nothing written");
     }
 
     /// A graph's service callback acts for the principal that launched it:
@@ -4667,6 +4983,50 @@ mod tests {
             format!("{refused:#}").contains("local action requires the configured local operator"),
             "{refused:#}"
         );
+    }
+
+    #[tokio::test]
+    async fn a_malformed_bootstrap_request_is_refused_and_writes_no_record() {
+        let (_node, _state_owner, state) = crate::test_support::build_test_state_with_bundles();
+        let operator = ryeos_node_runtime::operator_identity::test_support::load_operator(
+            &state.config.app_root,
+        )
+        .unwrap();
+        let state = Arc::new(state);
+        let context = HandlerContext::new_with_authority(
+            operator.principal_id().to_string(),
+            vec!["*".to_owned()],
+            true,
+            Some(ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::LocalClient),
+            None,
+        );
+        let complete = json!({
+            "project_path": "/source",
+            "catalog_remote": "bundle-source",
+            "source_snapshot_hash": "a".repeat(64),
+            "target": {},
+            "catalog_namespace": "official",
+            "channel": "stable",
+            "set_name": "first",
+        });
+        let mut unknown = complete.clone();
+        unknown["bundle_name"] = json!("core");
+        let mut missing = complete.clone();
+        missing.as_object_mut().unwrap().remove("set_name");
+        for params in [unknown, missing] {
+            let refused = (BOOTSTRAP.handler)(params, context.clone(), Arc::clone(&state))
+                .await
+                .expect_err("a malformed bootstrap request must be refused");
+            assert!(
+                !format!("{refused:#}").contains("configured local operator"),
+                "the operator passed its check and the request was refused: {refused:#}"
+            );
+            let records =
+                ryeos_app::bundle_publication::release_records::ReleaseRecordStore::for_app_root(
+                    &state.config.app_root,
+                );
+            assert!(records.load_all().unwrap().is_empty());
+        }
     }
 
     #[test]
@@ -5073,5 +5433,89 @@ mod tests {
             compiled.sort_unstable();
             assert_eq!(compiled, signed, "capability drift for {service_name}");
         }
+    }
+
+    /// The probe evidence exactly as `development-platform.py` builds it
+    /// (same keys, same fixed values; digests and counts stand in).
+    fn verifier_platform_evidence() -> Value {
+        json!({
+            "schema": "ryeos.development_platform_evidence.v2",
+            "target": {"triple": "x86_64-unknown-linux-gnu", "architecture": "x86_64", "operating_system": "linux", "abi": "gnu"},
+            "compiler": {"rustc": "1.95.0"},
+            "executable": {"sha256": "a".repeat(64)},
+            "abi_members": {"loader_sha256": "b".repeat(64), "libc_sha256": "c".repeat(64)},
+            "schema_version": 2,
+            "runtime_inventory_digest": "d".repeat(64),
+            "runtime_entry_count": 19551,
+            "runtime_total_bytes": 1026378565_u64,
+            "required_executables": ["rust/bin/cargo", "rust/bin/rustc", "rust/bin/rustdoc", "native/bin/ar", "native/bin/collect2", "native/bin/gcc", "native/bin/ld.lld", "zig/zig"],
+            "required_abi_members": ["lib/ld-linux-x86-64.so.2", "lib/libc.so.6", "lib/libc_nonshared.a", "lib/crtbeginS.o", "lib/crtendS.o", "lib/Scrt1.o", "lib/crti.o", "lib/crtn.o"],
+            "elf_closure_digest": "e".repeat(64),
+            "elf_count": 412,
+            "network_contacted": false,
+        })
+    }
+
+    fn refusal_code(error: &anyhow::Error) -> Option<String> {
+        match error.downcast_ref::<ryeos_app::handler_error::HandlerError>() {
+            Some(ryeos_app::handler_error::HandlerError::Structured { code, .. }) => {
+                Some(code.clone())
+            }
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn calibration_accepts_the_platform_evidence_the_verifier_emits() {
+        assert_eq!(
+            platform_target_from_evidence(&verifier_platform_evidence()).unwrap(),
+            ryeos_bundle_publication_contract::BundleTarget::Triple {
+                triple: "x86_64-unknown-linux-gnu".to_owned(),
+            }
+        );
+    }
+
+    #[test]
+    fn calibration_refuses_an_older_platform_evidence_schema_typed() {
+        let mut evidence = verifier_platform_evidence();
+        evidence["schema"] = json!("ryeos.development_platform_evidence.v1");
+        evidence["schema_version"] = json!(1);
+        let error = platform_target_from_evidence(&evidence).unwrap_err();
+        assert_eq!(
+            refusal_code(&error).as_deref(),
+            Some(PLATFORM_EVIDENCE_INVALID),
+            "{error:#}"
+        );
+        assert!(
+            error
+                .to_string()
+                .contains("development_platform_evidence.v1"),
+            "{error:#}"
+        );
+    }
+
+    #[test]
+    fn calibration_refuses_platform_evidence_that_contacted_the_network_typed() {
+        let mut evidence = verifier_platform_evidence();
+        evidence["network_contacted"] = json!(true);
+        let error = platform_target_from_evidence(&evidence).unwrap_err();
+        assert_eq!(
+            refusal_code(&error).as_deref(),
+            Some(PLATFORM_EVIDENCE_INVALID),
+            "{error:#}"
+        );
+    }
+
+    #[test]
+    fn calibration_refuses_platform_evidence_with_another_field_set_typed() {
+        let mut evidence = verifier_platform_evidence();
+        evidence["extra"] = json!(1);
+        let error = platform_target_from_evidence(&evidence).unwrap_err();
+        assert_eq!(
+            refusal_code(&error).as_deref(),
+            Some(PLATFORM_EVIDENCE_INVALID),
+            "{error:#}"
+        );
+        assert!(error.to_string().contains("extra"), "{error:#}");
     }
 }

@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-27T21:33:30Z:271faacec6762139fbe16b22556c2de308597c667ac1cf4e15c510b3fcbc4bc4:abRimWtvX1pDl6sCtVljsyH2bQAmuJ0COh4LUyVsYvrdsFVTKNvIJpWYhYvdTLUPqMBUwN/IMlN33f7lnNm8Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:11Z:2d0b0ba1182236a0179b4bb629d924723f41b5fbf868e339dac1bc270e880dd3:4SZWsClxTp0+W1OAsYnbD/pDtMD+HtFPqjKAiRHQBBhDJ+ZHxMKkpwThtJUUmmh1/Ri+rULV0rw8CyeVSVRgCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: identity.authorize-client
+class: operator_only
+issues_authority: true
 availability: both
 state_access: read_only_existing
 record_thread: false

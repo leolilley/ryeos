@@ -54,7 +54,7 @@ use std::sync::Arc;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use base64::Engine as _;
 use lillux::crypto::{
-    DecodePrivateKey, EncodePrivateKey, Signature, Signer, SigningKey, Verifier, VerifyingKey,
+    DecodePrivateKey, EncodePrivateKey, Signature, Signer, SigningKey, VerifyingKey,
 };
 use rand::RngCore;
 use rand::rngs::OsRng;
@@ -924,6 +924,7 @@ fn run_init_under_lock_on_storage(
         }
     }
     let bootstrap_trust = bootstrap_trust_store(existing_registry.as_ref(), &publisher_pins)?;
+    refuse_known_public_trust_in_mixed_set(opts, &publisher_pins)?;
 
     // ── 3. Durable storage the selected profile requires ──
     // Publisher trust is pinned, so the profile verifies now. A node whose
@@ -2520,7 +2521,8 @@ pub fn load_substrate_identity_for_policy_reset(app_root: &Path) -> Result<Subst
             bail!(
                 "the substrate identity could not be verified because the policy generation \
                  does not load ({generation:#}). The node recorded, unverified: image digest \
-                 `{}`, protocol {}, profile {}, host class {}. If that is the image this node \
+                 `{}`, protocol {}, profile {}, host class {}. Compare it with the digest of \
+                 the release image you are installing; if they are the same image this node \
                  was initialized under, re-run with `--substrate-image-digest {}`",
                 recorded.image_digest,
                 recorded.protocol,
@@ -2593,11 +2595,12 @@ fn validate_prospective_staging(
     Ok(())
 }
 
-fn source_node_init_dir(source_dir: &Path) -> PathBuf {
-    source_dir
-        .join(ryeos_engine::AI_DIR)
-        .join("node")
-        .join("init")
+/// The node init profiles under a bundle source's AI directory. Named as one
+/// literal path so a search for it finds every reader.
+const INIT_PROFILES: &str = "node/init/profiles";
+
+fn source_init_profiles_dir(source_dir: &Path) -> PathBuf {
+    source_dir.join(ryeos_engine::AI_DIR).join(INIT_PROFILES)
 }
 
 /// The host class a node names to run its jobs with no isolation backend. It
@@ -2654,6 +2657,61 @@ fn enforced_admission_refusal(
 
 /// Refuse, before any key or identity exists, when `profile`'s capability
 /// floor requires durable app-root storage and `app_root` is not on it.
+/// Whether the selected host class can have the host service it needs on a
+/// host with this init system, judged from the options alone, before anything
+/// is written.
+pub fn preflight_host_service_adapter(
+    opts: &InitOptions,
+    init: lillux::host_floor::InitSystem,
+) -> Result<()> {
+    let Some(name) = opts.node_profile.as_deref() else {
+        return Ok(());
+    };
+    require_source_dir(opts)?;
+    let mut publisher_pins = vec![(
+        decode_official_publisher_pubkey()?,
+        "ryeos-official".to_owned(),
+    )];
+    for trust_file in &opts.trust_files {
+        publisher_pins.push(
+            read_trust_file(trust_file)
+                .with_context(|| format!("read trust file {}", trust_file.display()))?,
+        );
+    }
+    let existing_registry = load_existing_registry(&opts.app_root)?;
+    let trust = bootstrap_trust_store(existing_registry.as_ref(), &publisher_pins)?;
+    let profile = load_trusted_init_node_profile(&opts.source_dir, name, &trust)?;
+    let profile = select_profile_host_class(name, &profile, opts.host_class.as_deref())?;
+    require_host_service_adapter(name, &profile, init)
+}
+
+/// A host class whose jobs need process scopes runs under a host service;
+/// where this host's init system has no adapter for one, refuse before
+/// anything is written. A class without scopes needs no host service.
+fn require_host_service_adapter(
+    name: &str,
+    profile: &ryeos_node_runtime::node_policy::generation::NodeInitProfile,
+    init: lillux::host_floor::InitSystem,
+) -> Result<()> {
+    let isolation: ryeos_engine::isolation::IsolationPolicy = profile.typed_policy(
+        &ryeos_node_runtime::node_policy::NodePolicyTable::new(),
+        Path::new("selected-node-profile"),
+    )?;
+    let needs_service = matches!(
+        isolation.process_scopes,
+        ryeos_engine::isolation::IsolationProcessScopePolicy::Required { .. }
+    );
+    if needs_service && !init.has_host_service_adapter() {
+        bail!(
+            "host_service_init_unsupported: node profile `{name}`'s selected host class needs a \
+             host service, and this host's init system ({}) has no adapter for one; only runit \
+             has. Choose a host class without process scopes, or run on a runit host",
+            init.name()
+        );
+    }
+    Ok(())
+}
+
 fn require_profile_storage(
     name: &str,
     profile: &ryeos_node_runtime::node_policy::generation::NodeInitProfile,
@@ -2693,15 +2751,80 @@ fn require_profile_storage(
     )
 }
 
+/// A node that pins a known-public key while its profile or any bundle it will
+/// install is signed by an official publisher key is mixed: refuse before any
+/// key or identity exists. An all-development set (a rehearsal), or one with
+/// third-party bundles, is untouched. The same judgment runs at every start and
+/// by doctor.
+fn refuse_known_public_trust_in_mixed_set(
+    opts: &InitOptions,
+    publisher_pins: &[(VerifyingKey, String)],
+) -> Result<()> {
+    let held: Vec<String> = publisher_pins
+        .iter()
+        .map(|(key, _)| compute_fingerprint(key))
+        .collect();
+    // Without a known-public key there is nothing that could load beside the
+    // official set, so nothing to judge.
+    if !held
+        .iter()
+        .any(|fingerprint| ryeos_engine::trust::is_known_public(fingerprint))
+    {
+        return Ok(());
+    }
+    let unjudgeable = |reason: String| {
+        anyhow::Error::new(ryeos_engine::trust::KnownPublicTrustUnjudgeable { reason })
+    };
+    let mut verifying = Vec::new();
+    if let Some(name) = opts.node_profile.as_deref() {
+        let profile = source_init_profiles_dir(&opts.source_dir).join(format!("{name}.yaml"));
+        verifying.push(signer_fingerprint_of_signed_file(&profile, "#").map_err(unjudgeable)?);
+    }
+    for (_, bundle_path) in discover_bundles(&opts.source_dir)? {
+        verifying.push(
+            signer_fingerprint_of_signed_file(
+                &bundle_path.join(ryeos_engine::AI_DIR).join("manifest.yaml"),
+                "#",
+            )
+            .map_err(unjudgeable)?,
+        );
+    }
+    ryeos_engine::trust::judge_mixed_node(
+        held.iter().map(|fingerprint| {
+            (
+                fingerprint.as_str(),
+                ryeos_engine::trust::SignerStatus::Active,
+            )
+        }),
+        verifying.iter().map(String::as_str),
+    )?;
+    Ok(())
+}
+
+/// The signer named in a signed file's header, or why it cannot be read.
+fn signer_fingerprint_of_signed_file(
+    path: &Path,
+    prefix: &str,
+) -> std::result::Result<String, String> {
+    let content =
+        fs::read_to_string(path).map_err(|error| format!("read {}: {error}", path.display()))?;
+    let envelope = SignatureEnvelope {
+        prefix: prefix.into(),
+        suffix: None,
+        after_shebang: false,
+    };
+    ryeos_engine::item_resolution::parse_signature_header(&content, &envelope)
+        .map(|header| header.signer_fingerprint)
+        .ok_or_else(|| format!("{} has no signature header", path.display()))
+}
+
 pub fn load_trusted_init_node_profile(
     source_dir: &Path,
     name: &str,
     trust_store: &TrustStore,
 ) -> Result<ryeos_node_runtime::node_policy::generation::NodeInitProfile> {
     ryeos_node_runtime::node_policy::generation::validate_init_profile_name(name)?;
-    let path = source_node_init_dir(source_dir)
-        .join("profiles")
-        .join(format!("{name}.yaml"));
+    let path = source_init_profiles_dir(source_dir).join(format!("{name}.yaml"));
     let raw = read_trusted_seed_yaml(&path, trust_store)
         .with_context(|| format!("verify init node profile {}", path.display()))?;
     let body = lillux::signature::strip_signature_lines(&raw);
@@ -3044,25 +3167,15 @@ fn bootstrap_trust_store(
     existing: Option<&TrustStore>,
     publishers: &[(VerifyingKey, String)],
 ) -> Result<TrustStore> {
-    use base64::Engine as _;
-    let mut entries = existing.map(TrustStore::signer_entries).unwrap_or_default();
+    let mut store = existing.cloned().unwrap_or_else(TrustStore::empty);
     for (key, label) in publishers {
-        let fingerprint = compute_fingerprint(key);
-        if entries.iter().any(|entry| entry.fingerprint == fingerprint) {
-            continue;
-        }
-        entries.push(ryeos_engine::trust::TrustedSignerEntry {
-            fingerprint,
-            public_key: format!(
-                "ed25519:{}",
-                base64::engine::general_purpose::STANDARD.encode(key.as_bytes())
-            ),
-            label: label.clone(),
-            scope: ryeos_engine::trust::SignerScope::publisher_default(),
-            endorsements: None,
-        });
+        store = store.with_added_signer(
+            key,
+            label,
+            ryeos_engine::trust::SignerScope::publisher_default(),
+        )?;
     }
-    Ok(TrustStore::from_signer_entries(&entries)?)
+    Ok(store)
 }
 
 /// Create the Model B directory layout.
@@ -3341,10 +3454,12 @@ fn ensure_operator_genesis_locked(
                 .context("parse operator genesis signature")?;
             let canonical = lillux::canonical_json(&value)
                 .map_err(|error| anyhow!("canonicalize operator genesis: {error}"))?;
-            signing_key
-                .verifying_key()
-                .verify(canonical.as_bytes(), &signature)
-                .context("verify operator genesis signature")?;
+            lillux::crypto::verify_ed25519(
+                &signing_key.verifying_key(),
+                canonical.as_bytes(),
+                &signature,
+            )
+            .context("verify operator genesis signature")?;
             return Ok(());
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -3484,8 +3599,7 @@ pub(crate) fn install_rotated_operator_genesis(
     )?;
     let canonical = lillux::canonical_json(&document)
         .map_err(|error| anyhow!("canonicalize operator genesis: {error}"))?;
-    new_key
-        .verify(canonical.as_bytes(), &signature)
+    lillux::crypto::verify_ed25519(new_key, canonical.as_bytes(), &signature)
         .context("the rotated operator genesis is not signed by the new operator key")?;
     lillux::with_exclusive_file_lock(&path, || {
         let source = String::from_utf8(lillux::read_regular_file_bounded_no_follow(
@@ -3866,6 +3980,117 @@ mod tests {
     fn official_publisher_fingerprint_matches_hardcoded_pubkey() {
         let vk = decode_official_publisher_pubkey().expect("decode pubkey");
         assert_eq!(compute_fingerprint(&vk), OFFICIAL_PUBLISHER_FP);
+    }
+
+    /// A source tree with one bundle whose manifest header names `signer`.
+    fn source_with_bundle_signed_by(signer: &SigningKey) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        let bundle = dir.path().join("core/.ryeos");
+        fs::create_dir_all(&bundle).unwrap();
+        fs::write(
+            bundle.join("manifest.yaml"),
+            lillux::signature::sign_content("name: core\n", signer, "#", None),
+        )
+        .unwrap();
+        dir
+    }
+
+    fn development_signing_key() -> SigningKey {
+        lillux::crypto::load_signing_key(&workspace_root().join(".dev-keys/PUBLISHER_DEV.pem"))
+            .unwrap()
+    }
+
+    fn pins_with_the_development_key() -> Vec<(VerifyingKey, String)> {
+        vec![
+            (
+                SigningKey::generate(&mut OsRng).verifying_key(),
+                "official".to_owned(),
+            ),
+            read_trust_file(&dev_trust_file()).unwrap(),
+        ]
+    }
+
+    #[test]
+    fn the_pinned_official_fingerprint_is_on_the_shared_official_list() {
+        assert!(
+            ryeos_engine::trust::OFFICIAL_PUBLISHER_FINGERPRINTS.contains(&OFFICIAL_PUBLISHER_FP)
+        );
+        assert_eq!(
+            compute_fingerprint(&decode_official_publisher_pubkey().unwrap()),
+            OFFICIAL_PUBLISHER_FP
+        );
+    }
+
+    #[test]
+    fn init_refuses_the_development_trust_file_beside_an_official_signed_bundle() {
+        let official = SigningKey::generate(&mut OsRng);
+        let _official =
+            ryeos_engine::trust::treat_as_official(&compute_fingerprint(&official.verifying_key()));
+        let source = source_with_bundle_signed_by(&official);
+        let state = tempfile::tempdir().unwrap();
+        let mut opts = make_opts(state.path(), state.path());
+        opts.source_dir = source.path().to_path_buf();
+        opts.node_profile = None;
+        let error = refuse_known_public_trust_in_mixed_set(&opts, &pins_with_the_development_key())
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("known_public_trust_in_mixed_node"),
+            "{error:#}"
+        );
+    }
+
+    #[test]
+    fn init_refuses_the_development_trust_file_beside_an_unsigned_bundle_manifest() {
+        let source = tempfile::tempdir().unwrap();
+        let bundle = source.path().join("core/.ryeos");
+        fs::create_dir_all(&bundle).unwrap();
+        fs::write(bundle.join("manifest.yaml"), "name: core\n").unwrap();
+        let state = tempfile::tempdir().unwrap();
+        let mut opts = make_opts(state.path(), state.path());
+        opts.source_dir = source.path().to_path_buf();
+        opts.node_profile = None;
+        let error = refuse_known_public_trust_in_mixed_set(&opts, &pins_with_the_development_key())
+            .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("known_public_trust_unjudgeable"),
+            "{error:#}"
+        );
+    }
+
+    #[test]
+    fn init_accepts_the_development_trust_file_beside_a_third_party_signed_bundle() {
+        let third_party = SigningKey::generate(&mut OsRng);
+        let source = source_with_bundle_signed_by(&third_party);
+        let state = tempfile::tempdir().unwrap();
+        let mut opts = make_opts(state.path(), state.path());
+        opts.source_dir = source.path().to_path_buf();
+        opts.node_profile = None;
+        refuse_known_public_trust_in_mixed_set(&opts, &pins_with_the_development_key()).unwrap();
+    }
+
+    #[test]
+    fn init_accepts_the_development_trust_file_on_an_all_development_set() {
+        let source = source_with_bundle_signed_by(&development_signing_key());
+        let state = tempfile::tempdir().unwrap();
+        let mut opts = make_opts(state.path(), state.path());
+        opts.source_dir = source.path().to_path_buf();
+        opts.node_profile = None;
+        refuse_known_public_trust_in_mixed_set(&opts, &pins_with_the_development_key()).unwrap();
+    }
+
+    #[test]
+    fn init_accepts_an_official_signed_set_with_no_development_trust_file() {
+        let official = SigningKey::generate(&mut OsRng);
+        let source = source_with_bundle_signed_by(&official);
+        let state = tempfile::tempdir().unwrap();
+        let mut opts = make_opts(state.path(), state.path());
+        opts.source_dir = source.path().to_path_buf();
+        opts.node_profile = None;
+        opts.trust_files = Vec::new();
+        let pins = vec![(official.verifying_key(), "official".to_owned())];
+        refuse_known_public_trust_in_mixed_set(&opts, &pins).unwrap();
     }
 
     fn dev_trust_file() -> PathBuf {
@@ -5048,6 +5273,10 @@ mod tests {
         let refusal = load_substrate_identity_for_policy_reset(&state)
             .expect_err("an unverified recorded identity is never used unseen");
         let text = format!("{refusal:#}");
+        assert!(
+            text.contains("unverified") && text.contains("release image"),
+            "the refusal labels the record unverified and names what to compare it with: {text}"
+        );
         assert!(
             text.contains(&expected),
             "the refusal names the recorded digest"
@@ -6385,6 +6614,36 @@ mod tests {
     }
 
     #[test]
+    fn a_host_class_needing_a_host_service_is_refused_without_an_adapter() {
+        use lillux::host_floor::InitSystem;
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join("state");
+        let user = tmp.path().join("home");
+        run_init(&make_opts(&state, &user)).expect("initial current generation");
+        let trust = TrustStore::load_node_registry(&state).unwrap();
+        let profile =
+            load_trusted_init_node_profile(&workspace_root().join("bundles"), "standard", &trust)
+                .unwrap();
+        for (class, init, admitted) in [
+            ("local", InitSystem::Runit, true),
+            ("local", InitSystem::Systemd, false),
+            ("local", InitSystem::None, false),
+            ("hosted", InitSystem::Systemd, true),
+            ("hosted", InitSystem::None, true),
+        ] {
+            let selected = select_profile_host_class("standard", &profile, Some(class)).unwrap();
+            let result = require_host_service_adapter("standard", &selected, init);
+            assert_eq!(result.is_ok(), admitted, "{class} on {}", init.name());
+            if let Err(error) = result {
+                assert!(
+                    format!("{error:#}").contains("host_service_init_unsupported"),
+                    "{error:#}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn explicit_policy_cut_records_each_selected_node_profile_in_the_substrate_identity() {
         let tmp = tempfile::tempdir().unwrap();
         let state = tmp.path().join("state");
@@ -6572,7 +6831,8 @@ mod tests {
 
         let error = run_init(&opts).expect_err("ordinary init must not reinterpret schema 1");
         assert!(
-            format!("{error:#}").contains("unknown field `additional_patterns`"),
+            format!("{error:#}").contains("holds a `ingest_ignore` section at schema 1")
+                && format!("{error:#}").contains("ryeos node reset policy-generation"),
             "got: {error:#}"
         );
 
@@ -7080,6 +7340,15 @@ typo_field: oops
         )
         .unwrap();
         materialize_test_manifest(&needy, "needy");
+        // Signed with the development key the node trusts, as a source bundle
+        // is, so init reaches the generation admission this test is about.
+        let manifest = needy.join(".ryeos/manifest.yaml");
+        let body = fs::read_to_string(&manifest).unwrap();
+        fs::write(
+            &manifest,
+            lillux::signature::sign_content(&body, &development_signing_key(), "#", None),
+        )
+        .unwrap();
 
         let opts = InitOptions {
             app_root: state.clone(),

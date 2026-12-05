@@ -12,10 +12,11 @@ use std::path::PathBuf;
 use ryeos_isolation_protocol::{
     AdapterInspectionRequest, AdapterInspectionResponse, AdapterLaunchLifecycle,
     AdapterLaunchRequest, AdapterWorkspaceRequest, AdapterWorkspaceResponse,
-    ISOLATION_APPLIED_LAUNCH_STATUS_SCHEMA, IsolationAdapterProtocolVersion,
-    IsolationAuthorityPurpose, IsolationCapability, IsolationDiagnostic, IsolationDiagnosticCode,
-    IsolationMountAccess, IsolationNetwork, IsolationTargetTriple, LauncherRefusalDocument,
-    LoopbackListenerTransferReceipt, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES,
+    ISOLATION_APPLIED_LAUNCH_STATUS_SCHEMA, ISOLATION_TARGET_NOT_EXECUTED_STATUS_SCHEMA,
+    IsolationAdapterProtocolVersion, IsolationAuthorityPurpose, IsolationCapability,
+    IsolationDiagnostic, IsolationDiagnosticCode, IsolationMountAccess, IsolationNetwork,
+    IsolationTargetTriple, LauncherRefusalDocument, LoopbackListenerTransferReceipt,
+    MAX_NOT_EXECUTED_DIAGNOSTIC_BYTES, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES,
     MAX_WORKSPACE_MUTATIONS, MAX_WORKSPACE_RESPONSE_BYTES, MAX_WORKSPACE_VIEW_RECEIPT_BYTES,
     WorkspaceLifecycleOperation, WorkspaceMutation, WorkspaceMutationKind,
     WorkspaceUnrepresentableReason, WorkspaceViewTransferReceipt, from_json_slice_strict,
@@ -48,7 +49,8 @@ fn main() {
         },
         Some("workspace") => match workspace(request_fd) {
             Ok(response) => write_json_response(&response, MAX_WORKSPACE_RESPONSE_BYTES),
-            Err(error) => fail(&error),
+            Err(WorkspaceFailure::Placeholder(refusal)) => emit_workspace_refusal(&refusal),
+            Err(WorkspaceFailure::Other(error)) => fail(&error),
         },
         Some("launch") => launch(request_fd),
         _ => fail("unsupported adapter operation"),
@@ -326,7 +328,10 @@ fn launch(request_fd: u32) -> ! {
     };
     let mut process = match result {
         Ok(process) => process,
-        Err(error) => emit_refusal(status_fd, error),
+        Err(error) => match lillux::take_launch_placeholder_refusal() {
+            Some(refusal) => emit_placeholder_launch_refusal(status_fd, &refusal),
+            None => emit_refusal(status_fd, error),
+        },
     };
     let mount_preparation = process.mount_preparation_receipt().unwrap_or_else(|error| {
         emit_refusal(
@@ -423,6 +428,28 @@ fn launch(request_fd: u32) -> ! {
             format!("publish applied-launch receipt: {error}"),
         );
     }
+    // The applied-launch receipt is written immediately before execve. Read
+    // Lillux's close-on-exec launch-failure channel before closing the fence:
+    // only a decoded record is "not executed" and becomes a third document.
+    // EOF (executed, or killed before writing), an expired deadline or an
+    // observation error writes nothing, and the terminal status decides.
+    if let Ok(lillux::LinuxSandboxExecOutcome::NotExecuted(failure)) = process.observe_exec_outcome(
+        lillux::time::MonotonicDeadline::after(lillux::time::Duration::from_secs(30)),
+    ) {
+        let document = not_executed_document(
+            failure.stage().as_str(),
+            failure.errno(),
+            failure.diagnostic(),
+        );
+        let mut line = match serde_json::to_vec(&document) {
+            Ok(bytes) => bytes,
+            Err(error) => fail(&format!("serialize not-executed status: {error}")),
+        };
+        line.push(b'\n');
+        if let Err(error) = lillux::write_inherited_descriptor(status_fd, &line) {
+            fail(&format!("publish not-executed status: {error}"));
+        }
+    }
     // SAFETY: the launcher alone owns this inherited status coordinate. It
     // has no Rust owner, and Lillux's target closes it before untrusted exec.
     // Closing now gives the parent an exact two-document EOF fence while the
@@ -464,6 +491,36 @@ fn launch(request_fd: u32) -> ! {
             Err(error) => fail(&error),
         }
     }
+}
+
+/// The third status document: Lillux's stage and errno, and its diagnostic
+/// with control characters replaced and cut to the protocol's bound.
+fn not_executed_document(stage: &str, errno: u32, diagnostic: &str) -> serde_json::Value {
+    let mut diagnostic: String = diagnostic
+        .chars()
+        .map(|character| {
+            if character.is_control() {
+                ' '
+            } else {
+                character
+            }
+        })
+        .collect();
+    if diagnostic.len() > MAX_NOT_EXECUTED_DIAGNOSTIC_BYTES {
+        let mut end = MAX_NOT_EXECUTED_DIAGNOSTIC_BYTES;
+        while !diagnostic.is_char_boundary(end) {
+            end -= 1;
+        }
+        diagnostic.truncate(end);
+    }
+    serde_json::json!({
+        "schema": ISOLATION_TARGET_NOT_EXECUTED_STATUS_SCHEMA,
+        "not-executed": {
+            "stage": stage,
+            "errno": errno,
+            "diagnostic": diagnostic,
+        },
+    })
 }
 
 fn applied_receipt_matches_held(
@@ -574,6 +631,13 @@ fn translate_launch(request: &AdapterLaunchRequest) -> Result<lillux::LinuxSandb
                             relative_path: PathBuf::from(&mount.relative_path),
                             destination: PathBuf::from(mount.destination.as_str()),
                         })
+                    })
+                    .collect::<Result<Vec<_>, String>>()?,
+                declared_placeholders: workspace
+                    .declared_placeholders
+                    .iter()
+                    .map(|relative| {
+                        workspace_placeholder_destination(workspace.destination.as_str(), relative)
                     })
                     .collect::<Result<Vec<_>, String>>()?,
             })
@@ -750,7 +814,83 @@ fn merge_target_descriptors(
     Ok(channels)
 }
 
-fn workspace(request_fd: u32) -> Result<AdapterWorkspaceResponse, String> {
+/// Join one declared workspace placeholder to the view destination. The
+/// relative path is request data: it is re-checked here, and Lillux checks
+/// the resulting destination again before creating anything.
+fn workspace_placeholder_destination(destination: &str, relative: &str) -> Result<PathBuf, String> {
+    let path = std::path::Path::new(relative);
+    if relative.is_empty()
+        || path.is_absolute()
+        || relative.ends_with('/')
+        || relative
+            .split('/')
+            .any(|component| matches!(component, "" | "." | ".."))
+        || path
+            .components()
+            .any(|component| !matches!(component, std::path::Component::Normal(_)))
+    {
+        return Err(format!(
+            "declared workspace placeholder {relative} is not a canonical relative path"
+        ));
+    }
+    Ok(PathBuf::from(destination).join(path))
+}
+
+/// Why a workspace operation failed: a typed overlay placeholder refusal,
+/// answered with a refusal document, or anything else, answered as now.
+enum WorkspaceFailure {
+    Placeholder(lillux::LinuxOverlayPlaceholderRefusal),
+    Other(String),
+}
+
+impl From<String> for WorkspaceFailure {
+    fn from(error: String) -> Self {
+        Self::Other(error)
+    }
+}
+
+impl From<lillux::LinuxOverlayWorkspaceError> for WorkspaceFailure {
+    fn from(error: lillux::LinuxOverlayWorkspaceError) -> Self {
+        match error {
+            lillux::LinuxOverlayWorkspaceError::Placeholder(refusal) => Self::Placeholder(refusal),
+            lillux::LinuxOverlayWorkspaceError::Other(error) => Self::Other(error),
+        }
+    }
+}
+
+/// The typed refusal document of a placeholder the workspace operation
+/// refused: the closed reason and the project-relative path, on stdout.
+fn workspace_refusal_document(
+    refusal: &lillux::LinuxOverlayPlaceholderRefusal,
+) -> LauncherRefusalDocument {
+    LauncherRefusalDocument {
+        refused: IsolationDiagnostic {
+            code: IsolationDiagnosticCode::WorkspaceRefused,
+            message: refusal.to_string(),
+            details: BTreeMap::from([
+                (
+                    ryeos_isolation_protocol::PLACEHOLDER_REFUSAL_DETAIL.to_string(),
+                    refusal.reason.as_str().to_string(),
+                ),
+                (
+                    ryeos_isolation_protocol::PLACEHOLDER_PATH_DETAIL.to_string(),
+                    refusal.path.clone(),
+                ),
+            ]),
+        },
+    }
+}
+
+fn emit_workspace_refusal(refusal: &lillux::LinuxOverlayPlaceholderRefusal) -> ! {
+    let bytes = serde_json::to_vec(&workspace_refusal_document(refusal))
+        .unwrap_or_else(|error| fail(&format!("serialize workspace refusal: {error}")));
+    if std::io::stdout().write_all(&bytes).is_err() {
+        std::process::exit(1);
+    }
+    std::process::exit(126)
+}
+
+fn workspace(request_fd: u32) -> Result<AdapterWorkspaceResponse, WorkspaceFailure> {
     let request: AdapterWorkspaceRequest = read_request(request_fd)?;
     request
         .validate()
@@ -761,7 +901,9 @@ fn workspace(request_fd: u32) -> Result<AdapterWorkspaceResponse, String> {
             .iter()
             .any(|authority| authority.inherited_fd == request_fd)
     {
-        return Err("workspace role aliases the sealed request descriptor".to_string());
+        return Err("workspace role aliases the sealed request descriptor"
+            .to_string()
+            .into());
     }
     let deadline = lillux::time::MonotonicDeadline::after(WORKSPACE_TRANSFER_ENTRY_TIMEOUT);
     let sender = request
@@ -793,6 +935,7 @@ fn workspace(request_fd: u32) -> Result<AdapterWorkspaceResponse, String> {
         descriptor_for(IsolationAuthorityPurpose::WorkspaceBackendState)?,
         operation,
         MAX_WORKSPACE_MUTATIONS,
+        &request.declared_placeholders,
     )?;
     let template = if request.operation == WorkspaceLifecycleOperation::Create {
         Some(lillux::create_linux_overlay_template(
@@ -853,7 +996,9 @@ fn workspace(request_fd: u32) -> Result<AdapterWorkspaceResponse, String> {
         .len()
         > MAX_WORKSPACE_RESPONSE_BYTES
     {
-        return Err("workspace response exceeds its stdout limit".to_string());
+        return Err("workspace response exceeds its stdout limit"
+            .to_string()
+            .into());
     }
     match (sender, template) {
         (Some(sender), Some(template)) => {
@@ -869,7 +1014,11 @@ fn workspace(request_fd: u32) -> Result<AdapterWorkspaceResponse, String> {
                 .map_err(|error| format!("transfer created workspace view: {error}"))?;
         }
         (None, None) => {}
-        _ => return Err("workspace transfer and created-view ownership disagree".to_string()),
+        _ => {
+            return Err("workspace transfer and created-view ownership disagree"
+                .to_string()
+                .into());
+        }
     }
     Ok(response)
 }
@@ -1088,6 +1237,22 @@ fn write_json_response<T: serde::Serialize>(response: &T, max_bytes: usize) -> !
     std::process::exit(0)
 }
 
+/// A launch refused because the sandbox child refused a declared overlay
+/// placeholder: the same closed reason and project-relative path as a freeze
+/// refusal, as a launch refusal's details.
+fn emit_placeholder_launch_refusal(
+    status_fd: u32,
+    refusal: &lillux::LinuxOverlayPlaceholderRefusal,
+) -> ! {
+    let mut document = workspace_refusal_document(refusal);
+    document.refused.code = IsolationDiagnosticCode::LaunchRefused;
+    if let Ok(mut bytes) = serde_json::to_vec(&document) {
+        bytes.push(b'\n');
+        let _ = lillux::write_inherited_descriptor(status_fd, &bytes);
+    }
+    std::process::exit(126)
+}
+
 fn emit_refusal(status_fd: u32, message: String) -> ! {
     let document = LauncherRefusalDocument {
         refused: IsolationDiagnostic {
@@ -1111,6 +1276,49 @@ fn fail(message: &str) -> ! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_not_executed_document_is_bounded_and_free_of_control_characters() {
+        let document = not_executed_document("exec", 2, "target=/x\n\u{1b}[31mred\t");
+        assert_eq!(
+            document,
+            serde_json::json!({
+                "schema": ISOLATION_TARGET_NOT_EXECUTED_STATUS_SCHEMA,
+                "not-executed": {"stage": "exec", "errno": 2, "diagnostic": "target=/x  [31mred "},
+            })
+        );
+        let long = "é".repeat(MAX_NOT_EXECUTED_DIAGNOSTIC_BYTES);
+        let document = not_executed_document("setup", 0, &long);
+        let diagnostic = document["not-executed"]["diagnostic"].as_str().unwrap();
+        assert!(diagnostic.len() <= MAX_NOT_EXECUTED_DIAGNOSTIC_BYTES);
+        assert!(diagnostic.len() > MAX_NOT_EXECUTED_DIAGNOSTIC_BYTES - 2);
+    }
+
+    #[test]
+    fn a_placeholder_refusal_becomes_a_typed_workspace_refusal_document() {
+        let document = workspace_refusal_document(&lillux::LinuxOverlayPlaceholderRefusal {
+            reason: lillux::LinuxOverlayPlaceholderReason::PlaceholderNotEmpty,
+            path: ".ryeos/tools/ryeos/core/evaluate".into(),
+        });
+        assert_eq!(
+            document.refused.code,
+            IsolationDiagnosticCode::WorkspaceRefused
+        );
+        assert_eq!(
+            document.refused.details,
+            BTreeMap::from([
+                (
+                    "placeholder_refusal".to_string(),
+                    "placeholder_not_empty".to_string()
+                ),
+                (
+                    "path".to_string(),
+                    ".ryeos/tools/ryeos/core/evaluate".to_string()
+                ),
+            ])
+        );
+        document.refused.validate().unwrap();
+    }
 
     fn payload_authority(fd: u32) -> ryeos_isolation_protocol::IsolationAuthority {
         ryeos_isolation_protocol::IsolationAuthority {
@@ -1316,6 +1524,20 @@ mod tests {
     }
 
     #[test]
+    fn workspace_placeholder_destination_rechecks_relative_data() {
+        assert_eq!(
+            workspace_placeholder_destination("/workspace", ".ryeos/tools/core/evaluate").unwrap(),
+            PathBuf::from("/workspace/.ryeos/tools/core/evaluate")
+        );
+        for relative in ["", "/abs", "a/../b", "a/./b", "a//b", "a/", ".."] {
+            assert!(
+                workspace_placeholder_destination("/workspace", relative).is_err(),
+                "{relative}"
+            );
+        }
+    }
+
+    #[test]
     fn workspace_receipt_commits_exact_canonical_request_and_full_response() {
         let request: AdapterWorkspaceRequest = serde_json::from_value(serde_json::json!({
             "protocol": IsolationAdapterProtocolVersion::Current,
@@ -1324,7 +1546,7 @@ mod tests {
             "authorities": [
                 {"id":"project", "inherited_fd":10, "purpose":"workspace_project"},
                 {"id":"state", "inherited_fd":11, "purpose":"workspace_backend_state"}
-            ], "transfer_fd":12, "mount_identity":null
+            ], "transfer_fd":12, "mount_identity":null, "declared_placeholders":[]
         }))
         .unwrap();
         request.validate().unwrap();

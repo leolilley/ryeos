@@ -29,7 +29,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use base64::Engine as _;
-use lillux::crypto::{Signature, Signer as _, SigningKey, Verifier as _, VerifyingKey};
+use lillux::crypto::{Signature, Signer as _, SigningKey, VerifyingKey};
 use ryeos_state::principal_id::PrincipalId;
 use serde::{Deserialize, Serialize};
 
@@ -202,27 +202,19 @@ pub struct SignedKeyLink {
     pub key_signature: String,
 }
 
-fn verifying_key(encoded: &str, expected_fp: &str) -> Option<VerifyingKey> {
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(encoded)
-        .ok()?;
-    let array: [u8; 32] = bytes.try_into().ok()?;
-    let key = VerifyingKey::from_bytes(&array).ok()?;
-    (lillux::signature::compute_fingerprint(&key) == expected_fp).then_some(key)
+fn verifying_key(encoded: &str, expected_fp: &str) -> Option<lillux::crypto::PublicKey> {
+    let key = super::keys::untagged_ed25519(encoded).ok()?;
+    (key.fingerprint().to_hex() == expected_fp).then_some(key)
 }
 
 fn check_signature(
-    key: &VerifyingKey,
+    key: &lillux::crypto::PublicKey,
     signature: &str,
     bytes: &[u8],
     side: &'static str,
 ) -> Result<(), KeyLinkRefusal> {
-    let bad = || KeyLinkRefusal::BadSignature { side };
-    let raw = base64::engine::general_purpose::STANDARD
-        .decode(signature)
-        .map_err(|_| bad())?;
-    let signature = Signature::from_slice(&raw).map_err(|_| bad())?;
-    key.verify(bytes, &signature).map_err(|_| bad())
+    super::keys::verify_base64(key, bytes, signature)
+        .map_err(|_| KeyLinkRefusal::BadSignature { side })
 }
 
 /// One side's signature over a body, base64: what `ryeos key link-sign`
@@ -333,6 +325,7 @@ impl KeyLinkLedger {
     /// ledger that cannot be trusted must not let a link apply.
     pub fn load(app_root: &Path, node_key: &VerifyingKey) -> Result<Self, TrustError> {
         let root = key_links_dir(app_root);
+        super::recover_interrupted_replacements(&root)?;
         let refusal = |path: &Path, reason: String| TrustError::KeyLinkRecordInvalid {
             path: path.to_path_buf(),
             reason,
@@ -772,5 +765,42 @@ mod tests {
         let stored = StoredKeyLink::new(link, "2026-11-26T00:00:00Z".to_owned()).unwrap();
         write_key_link(app_root.path(), &key(8), &stored).unwrap();
         assert!(KeyLinkLedger::load(app_root.path(), &key(9).verifying_key()).is_err());
+    }
+
+    #[test]
+    fn a_replacement_a_crash_interrupted_is_recovered_at_load_and_a_stray_file_is_still_refused() {
+        let (operator, laptop) = (key(1), key(2));
+        let node = key(9);
+        for committed in [false, true] {
+            let app_root = tempfile::TempDir::new().unwrap();
+            let link = SignedKeyLink::sign(
+                body(&operator, &laptop, 1_800_000_000, 86_400),
+                &operator,
+                &laptop,
+            )
+            .unwrap();
+            let stored = StoredKeyLink::new(link, "2026-11-26T00:00:00Z".to_owned()).unwrap();
+            write_key_link(app_root.path(), &node, &stored).unwrap();
+            let dir = key_links_dir(app_root.path());
+            let name = format!("{}.json", stored.id);
+            let bytes = std::fs::read(dir.join(&name)).unwrap();
+            lillux::PinnedDirectory::open(&dir)
+                .unwrap()
+                .unwrap()
+                .plant_interrupted_conditional_replacement(OsStr::new(&name), &bytes, committed)
+                .unwrap();
+
+            let ledger = KeyLinkLedger::load(app_root.path(), &node.verifying_key()).unwrap();
+            assert_eq!(ledger.entries().unwrap().len(), 1, "committed {committed}");
+            let left: Vec<String> = std::fs::read_dir(&dir)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+                .filter(|entry| entry.starts_with('.'))
+                .collect();
+            assert!(left.is_empty(), "committed {committed}: {left:?}");
+
+            std::fs::write(dir.join("stray.json"), b"not a link").unwrap();
+            assert!(KeyLinkLedger::load(app_root.path(), &node.verifying_key()).is_err());
+        }
     }
 }

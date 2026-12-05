@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-30T09:22:29Z:b01bb822acbe955cd856cc242d873e608dd612cca75018a629dcef36b304577f:e7PHmYl23MdEu5TiOeAch6BFqMc1+oWfd5BUjtzMGkfwloK2KlsiOrs+XA4ZaiKskPTNvZvtl0D46OJ+lDRjDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T08:22:12Z:82ed7f54b742d4c491d0cf2793010188040150f27803bc762f5cd6eb4904ff72:MLcjw9+7g2BInXP5rQiqSt/X5/L+hiAbIS+Oq49LYuWgstOG27FfAvff5rwu7gjeziFLl/vXhkgXX60S5ZH+Ag==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Controller of remote Codex authoring leases: runs the Codex app server
 # and the render-sandbox lease adapter, and runs no schedules.
 schema: 1
@@ -196,6 +196,13 @@ policies:
     # `refuse` is final. A class not listed is refused, so no class is accepted
     # until it is listed `allow` here.
     classes: {}
+  candidate_integration:
+    schema: 1
+    # The capabilities an integration wrapper item may hold at most on this
+    # node. Narrow-only: a wrapper holding any capability not listed here is
+    # not admitted, so with none listed no wrapper holding a capability is
+    # admitted.
+    wrapper_ceiling: []
   public_routes:
     schema: 1
     # The keyless routes of the public page this node serves, by route id,
@@ -321,7 +328,7 @@ policies:
     admission_token_ttl_secs: null
     allow_loopback_http: true
   membership:
-    schema: 1
+    schema: 2
     classes: {}
   client_address:
     schema: 1
@@ -493,7 +500,7 @@ policies:
       - "node_modules/"
       - "target/"
   external_content:
-    schema: 2
+    schema: 3
     roots: {}
     # A product root the operator stages guest products into. The profile
     # names where it is; init proves what it is (device and inode) and writes
@@ -536,6 +543,8 @@ policies:
         store_budget_bytes: 1073741824
         minimum_free_bytes: 1073741824
         max_attempts: 3
+        offline_only_activation_refs:
+          - config:codex/checker-runtime-activation
   persistent_sessions:
     schema: 1
     enabled: true
@@ -636,6 +645,7 @@ policies:
       - target: service:projects/list
       - target: service:commands/list
       - target: service:threads/list
+      - target: service:threads/tree
       - target: service:scheduler/list
       - target: service:items/effective
         deny_params:
@@ -712,8 +722,6 @@ policies:
       - target: service:ui/ryeos-ui/remotes/list
       - target: service:ui/ryeos-ui/schedules/list
       - target: service:ui/ryeos-ui/thread/inspect
-      - target: service:ui/ryeos-ui/thread/tree
-      - target: service:ui/ryeos-ui/threads/list
       - target: service:ui/ryeos-ui/timeline/raw
       - target: service:ui/ryeos-ui/timeline/thread
       - target: service:ui/ryeos-ui/work/approval-history

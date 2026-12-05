@@ -110,6 +110,16 @@ pub struct RuntimeYaml {
     pub execution_evidence: Option<ryeos_handler_protocol::ExecutionEvidenceProjectorDeclWire>,
     #[serde(default)]
     pub description: Option<String>,
+    /// The recording depths this runtime provides, each for one protocol, as
+    /// data in its own signed descriptor. A launch that resolves this runtime
+    /// is admitted at a depth above opaque only if it is listed here for the
+    /// launch's protocol; none listed means opaque only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recording_depths: Vec<crate::protocol_vocabulary::RecordingDepthDeclaration>,
+    /// Names whose declaration judges the depth this runtime's protocol
+    /// requires, when it is not the runtime's own (see `RecordingDepthJudge`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recording_depth_judged_by: Option<crate::protocol_vocabulary::RecordingDepthJudge>,
     /// Replay-aware resume policy for this runtime. Presence ⇒ this runtime
     /// owns its own checkpoint/resume: the daemon allocates a per-thread
     /// checkpoint dir and injects `RYEOS_CHECKPOINT_DIR` for runtime-registry
@@ -378,6 +388,12 @@ pub enum LaunchConfigInputDecl {
         merge: ConfigMergeMode,
         allowed_spaces: Vec<LaunchItemSpace>,
         allowed_trust: Vec<TrustClass>,
+        /// What a contributor of this item from a space outside
+        /// `allowed_spaces` does to this input. Absent means `refuse`, and an
+        /// absent value is not serialized, so only a `skip` input changes the
+        /// declaration's identity.
+        #[serde(default, skip_serializing_if = "LaunchConfigOtherSpaces::is_refuse")]
+        other_spaces: LaunchConfigOtherSpaces,
     },
     Catalog {
         prefix: String,
@@ -386,6 +402,28 @@ pub enum LaunchConfigInputDecl {
         allowed_spaces: Vec<LaunchItemSpace>,
         allowed_trust: Vec<TrustClass>,
     },
+}
+
+/// How an item config input treats a contributor found in a space its
+/// `allowed_spaces` does not admit.
+///
+/// `Refuse` refuses the whole launch. `Skip` leaves the contributor out of
+/// this input only, and is admitted only beside another input of the same
+/// contract that names the same item and admits every space this input does
+/// not; that input still admits, verifies and consumes the contributor, so a
+/// contributor no input of the item admits still refuses the launch.
+#[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum LaunchConfigOtherSpaces {
+    #[default]
+    Refuse,
+    Skip,
+}
+
+impl LaunchConfigOtherSpaces {
+    pub fn is_refuse(&self) -> bool {
+        *self == Self::Refuse
+    }
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq, Hash)]
@@ -401,6 +439,36 @@ pub enum LaunchItemSpace {
     Bundle,
     Project,
     Node,
+}
+
+impl LaunchItemSpace {
+    pub const ALL: [LaunchItemSpace; 3] = [
+        LaunchItemSpace::Bundle,
+        LaunchItemSpace::Project,
+        LaunchItemSpace::Node,
+    ];
+}
+
+/// Whether an item input of `declarations` other than `name` names item `id`
+/// and admits every space in `spaces`. A `skip` input may leave out a
+/// contributor only from spaces such a sibling admits.
+pub fn launch_config_sibling_admits(
+    declarations: &BTreeMap<String, LaunchConfigInputDecl>,
+    name: &str,
+    id: &str,
+    spaces: &[LaunchItemSpace],
+) -> bool {
+    declarations.iter().any(|(other, input)| {
+        other != name
+            && matches!(
+                input,
+                LaunchConfigInputDecl::Item {
+                    id: other_id,
+                    allowed_spaces,
+                    ..
+                } if other_id == id && spaces.iter().all(|space| allowed_spaces.contains(space))
+            )
+    })
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -1145,6 +1213,26 @@ fn validate_launch_contract(yaml_path: &Path, yaml: &RuntimeYaml) -> Result<(), 
             &format!("launch_contract.config_inputs.{name}.allowed_trust"),
             allowed_trust,
         )?;
+        if let LaunchConfigInputDecl::Item {
+            id,
+            allowed_spaces,
+            other_spaces: LaunchConfigOtherSpaces::Skip,
+            ..
+        } = input
+        {
+            let skipped = LaunchItemSpace::ALL
+                .into_iter()
+                .filter(|space| !allowed_spaces.contains(space))
+                .collect::<Vec<_>>();
+            if !launch_config_sibling_admits(&contract.config_inputs, name, id, &skipped) {
+                return runtime_yaml_error(
+                    yaml_path,
+                    format!(
+                        "launch_contract.config_inputs.{name}.other_spaces is `skip`, but no other item input of `{id}` admits every space it skips ({skipped:?})"
+                    ),
+                );
+            }
+        }
     }
 
     let secret_policy = &contract.secret_policy;
@@ -1698,10 +1786,40 @@ mod tests {
         assert!(checked > 0, "no bundled runtime descriptors were checked");
     }
 
+    /// A runtime that delegates its depth to the launched worker is never
+    /// admitted on its own declarations; the worker's are judged elsewhere.
+    #[test]
+    fn a_delegating_runtime_never_counts_its_own_declarations() {
+        use crate::protocol_vocabulary::{RecordingDepth, RecordingDepthJudge};
+        let reference = "protocol:ryeos/core/runtime";
+        let descriptor: crate::protocols::ProtocolDescriptor = serde_yaml::from_str(
+            "kind: protocol\nname: runtime\ncategory: ryeos/core\nabi_version: v1\nstdin:\n  shape: opaque\nstdout:\n  shape: opaque_bytes\n  mode: terminal\nenv_injections:\n  - { name: TEST_VAR, source: thread_id }\ncapabilities:\n  allows_pushed_head: false\n  allows_target_site: false\n  allows_detached: true\nlifecycle:\n  mode: detached_ok\ncallback_channel: none\nrecording_depth: structured\n",
+        )
+        .unwrap();
+        let mut runtime = minimal_yaml();
+        runtime.recording_depth_judged_by = Some(RecordingDepthJudge::LaunchedWorker);
+        runtime.recording_depths = vec![crate::protocol_vocabulary::RecordingDepthDeclaration {
+            protocol: reference.to_owned(),
+            depth: RecordingDepth::Structured,
+        }];
+        // A delegating runtime judged on its own is refused for a depth above
+        // opaque: its worker is the one that judges, elsewhere.
+        assert_eq!(
+            crate::protocols::admit_runtime_recording_depth(reference, &descriptor, &runtime)
+                .unwrap_err()
+                .code(),
+            Some("recording_depth_unavailable")
+        );
+        runtime.recording_depth_judged_by = None;
+        crate::protocols::admit_runtime_recording_depth(reference, &descriptor, &runtime).unwrap();
+    }
+
     fn minimal_yaml() -> RuntimeYaml {
         RuntimeYaml {
             kind: "runtime".to_owned(),
             serves: "test_kind".to_owned(),
+            recording_depths: Vec::new(),
+            recording_depth_judged_by: None,
             replay_continuation: false,
             default: None,
             binary_ref: "bin/x86_64-unknown-linux-gnu/test-runtime".to_owned(),
@@ -2040,6 +2158,114 @@ mod tests {
         let error = validate_runtime_yaml(&test_path(), &yaml)
             .expect_err("oversized child records must fail closed");
         assert!(error.to_string().contains("max_record_bytes"));
+    }
+
+    fn config_item(
+        spaces: &[LaunchItemSpace],
+        other_spaces: LaunchConfigOtherSpaces,
+    ) -> LaunchConfigInputDecl {
+        LaunchConfigInputDecl::Item {
+            id: "example-runtime/limits".to_owned(),
+            required: false,
+            merge: ConfigMergeMode::DeepMerge,
+            allowed_spaces: spaces.to_vec(),
+            allowed_trust: vec![TrustClass::TrustedBundle],
+            other_spaces,
+        }
+    }
+
+    /// A runtime contract whose config inputs are `inputs`, with the launch
+    /// preparer that config inputs require.
+    fn yaml_with_config_inputs(inputs: Vec<(&str, LaunchConfigInputDecl)>) -> RuntimeYaml {
+        let mut yaml = minimal_yaml();
+        yaml.launch_contract.preparation = LaunchPreparationDecl::Handler {
+            handler: "handler:example/prepare".to_owned(),
+            config: serde_json::json!({}),
+            execution_cache: LaunchPreparationExecutionCache::ContentAddressed,
+        };
+        yaml.launch_contract.config_inputs = inputs
+            .into_iter()
+            .map(|(name, input)| (name.to_owned(), input))
+            .collect();
+        yaml
+    }
+
+    #[test]
+    fn a_skip_input_needs_a_sibling_of_the_same_item_admitting_what_it_skips() {
+        use LaunchItemSpace::{Bundle, Node, Project};
+        let refuse = LaunchConfigOtherSpaces::Refuse;
+        let skip = LaunchConfigOtherSpaces::Skip;
+
+        let admitted = yaml_with_config_inputs(vec![
+            ("limits", config_item(&[Bundle, Project, Node], refuse)),
+            ("limits_ceiling", config_item(&[Bundle, Node], skip)),
+        ]);
+        validate_runtime_yaml(&test_path(), &admitted)
+            .expect("a sibling of the same item admits the skipped project space");
+
+        let alone =
+            yaml_with_config_inputs(vec![("limits_ceiling", config_item(&[Bundle, Node], skip))]);
+        let error = validate_runtime_yaml(&test_path(), &alone)
+            .expect_err("a skip input with no sibling must be refused");
+        assert!(
+            error
+                .to_string()
+                .contains("config_inputs.limits_ceiling.other_spaces"),
+            "{error}"
+        );
+
+        let narrow_sibling = yaml_with_config_inputs(vec![
+            ("limits", config_item(&[Bundle, Node], refuse)),
+            ("limits_ceiling", config_item(&[Bundle, Node], skip)),
+        ]);
+        let error = validate_runtime_yaml(&test_path(), &narrow_sibling)
+            .expect_err("a sibling that does not admit the skipped space must be refused");
+        assert!(
+            error
+                .to_string()
+                .contains("config_inputs.limits_ceiling.other_spaces"),
+            "{error}"
+        );
+
+        let mut other_item = config_item(&[Bundle, Project, Node], refuse);
+        if let LaunchConfigInputDecl::Item { id, .. } = &mut other_item {
+            *id = "example-runtime/other".to_owned();
+        }
+        let different_item = yaml_with_config_inputs(vec![
+            ("other", other_item),
+            ("limits_ceiling", config_item(&[Bundle, Node], skip)),
+        ]);
+        let error = validate_runtime_yaml(&test_path(), &different_item)
+            .expect_err("a sibling of another item does not admit the skipped space");
+        assert!(
+            error
+                .to_string()
+                .contains("config_inputs.limits_ceiling.other_spaces"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn other_spaces_defaults_to_refuse_and_only_skip_is_serialized() {
+        let parsed: LaunchConfigInputDecl = serde_yaml::from_str(
+            "kind: item\nid: example-runtime/limits\nrequired: false\nmerge: deep_merge\nallowed_spaces: [bundle]\nallowed_trust: [trusted_bundle]\n",
+        )
+        .unwrap();
+        assert!(matches!(
+            parsed,
+            LaunchConfigInputDecl::Item {
+                other_spaces: LaunchConfigOtherSpaces::Refuse,
+                ..
+            }
+        ));
+        let refuse = serde_json::to_value(&parsed).unwrap();
+        assert!(refuse.get("other_spaces").is_none(), "{refuse}");
+        let skip = serde_json::to_value(config_item(
+            &[LaunchItemSpace::Bundle],
+            LaunchConfigOtherSpaces::Skip,
+        ))
+        .unwrap();
+        assert_eq!(skip["other_spaces"], "skip");
     }
 
     #[test]

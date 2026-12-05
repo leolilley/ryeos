@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-11-30T09:22:28Z:c7999ee9b054e30687c13d878602621112a2c4d2aa63a626b92ebd39d87265a2:tNH5AliPlWb//EwAZ4rEZqpxmK+wAl1QBQd+hVCxnG0XeEJ/lDNz0Mw4cCEPCj4Dr3CDRwx1mFTUzH1UjFcbCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T23:05:46Z:41576d8058b733ad2be18a9549df231085cdf5102d1480a99867faa032b85e7d:0Mq0+Y97yFUBlZD5n1vfAEz8bgXumjZG2ZWWhpkthhCrY6zq48jG5mdMIo5IXxWmnwI8aXiSsuKHWilS5PN/CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -22,6 +22,10 @@ merge gate must run for this branch (see `touched_packages`), plus the
 workspace source guards whenever any Rust file under crates/ changed (see
 `add_source_guards`). A fault yields
 `test_packages=ERROR`, which the workflow treats as a failure, never as "none".
+And `test_sharded=true|false`: whether those packages' measured test seconds
+(workspace-test-binary-seconds.yaml) exceed [merge_gate] sharded_budget_seconds
+in the coverage map, in which case the merge gate runs the workspace archive
+and its shards instead of the changed-crates job; any fault yields `true`.
 
 It also prints `e2e_tests=<json>` and `e2e_shards=<json>`: the daemon
 end-to-end test binaries the merge gate must build and run, chosen from the
@@ -334,11 +338,19 @@ def touched_packages(root: str, base: str, paths: list[str], rule: str) -> list[
             continue
         found.setdefault(name, {"package": name, "manifest": manifest, "args": []})
         if name in HEAVY_E2E_PACKAGES and rule == "narrow":
-            # Only a top-level tests/<name>.rs maps to one test binary; any
-            # other test file (shared helpers, fixtures) may feed all of them.
+            # A top-level tests/<name>.rs is one test binary and a
+            # tests/<family>/<file>.rs builds the family binary; any other test
+            # file (shared helpers, fixtures) may feed all of them.
             parts = rel.split("/")
             if len(parts) == 2 and parts[0] == "tests" and parts[1].endswith(".rs"):
                 e2e_targets.setdefault(name, set()).add(parts[1][:-3])
+            elif (
+                len(parts) == 3
+                and parts[0] == "tests"
+                and parts[2].endswith(".rs")
+                and (Path(root) / package_dir / "tests" / parts[1] / "main.rs").is_file()
+            ):
+                e2e_targets.setdefault(name, set()).add(parts[1])
             elif rel.startswith("tests/"):
                 e2e_whole.add(name)
     for name, entry in found.items():
@@ -394,11 +406,99 @@ def add_authority_packages(root: str, base: str, paths: list[str], packages: lis
     return sorted(packages, key=lambda p: p["package"])
 
 
+# `[readers]` in the coverage map: changes whose readers live in other crates.
+#   fixture_globs: shared test fixtures (a crate's test_support). A change to
+#                  one selects every workspace package that depends on the
+#                  package owning it (normal, dev or build dependency).
+#   [[readers.data]]: shipped data read from other crates. When a changed path
+#                  matches `paths`, every package with a Rust file (source or
+#                  test) containing one of `markers` is selected. The readers
+#                  are found by search on each run, so none can be left off.
+READER_DEPENDENCY_KINDS = ("dependencies", "dev-dependencies", "build-dependencies")
+
+
+def load_readers(root: Path) -> dict:
+    doc = tomllib.loads((root / E2E_COVERAGE).read_text())
+    table = doc.get("readers")
+    if table is None:
+        return {"fixture_globs": [], "data": []}
+    if not isinstance(table, dict) or not set(table) <= {"fixture_globs", "data"}:
+        raise ValueError("[readers] may hold only fixture_globs and data")
+    globs = table.get("fixture_globs", [])
+    if not isinstance(globs, list) or not all(isinstance(g, str) and g for g in globs):
+        raise ValueError("[readers].fixture_globs must be a list of non-empty strings")
+    data = table.get("data", [])
+    if not isinstance(data, list):
+        raise ValueError("[[readers.data]] must be an array of tables")
+    for entry in data:
+        if not isinstance(entry, dict) or set(entry) != {"paths", "markers"}:
+            raise ValueError("each [[readers.data]] needs exactly `paths` and `markers`")
+        for key in ("paths", "markers"):
+            if not isinstance(entry[key], list) or not entry[key] or not all(isinstance(v, str) and v for v in entry[key]):
+                raise ValueError(f"[[readers.data]].{key} must be a non-empty list of non-empty strings")
+    return {"fixture_globs": globs, "data": data}
+
+
+def marker_readers(root: Path, markers: list[str], members: dict[str, str]) -> set[str]:
+    """Workspace packages with a Rust file under their directory that names a marker."""
+    found = set()
+    for name, directory in members.items():
+        for rs in (root / directory).rglob("*.rs"):
+            if "target" in rs.relative_to(root / directory).parts:
+                continue
+            try:
+                text = rs.read_text(errors="replace")
+            except OSError:
+                continue
+            if any(m in text for m in markers):
+                found.add(name)
+                break
+    return found
+
+
+def add_reader_packages(root: str, paths: list[str], packages: list[dict]) -> list[dict]:
+    """Add the packages that read a changed shared fixture or shipped data.
+
+    A package already selected keeps its entry. The heavy daemon package is
+    added with its lib and bin tests only (its e2e binaries are the coverage
+    map's to select).
+    """
+    top = Path(root).resolve()
+    readers = load_readers(top)
+    if not readers["fixture_globs"] and not readers["data"]:
+        return packages
+    members = workspace_packages(top)
+    wanted: set[str] = set()
+    fixture_res = [glob_regex(g) for g in readers["fixture_globs"]]
+    owners = set()
+    for path in paths:
+        if any(r.match(path) for r in fixture_res):
+            owner = owning_package(top, path)
+            if owner is not None:
+                owners.add(owner[0])
+    if owners:
+        edges = workspace_edges(top, READER_DEPENDENCY_KINDS)
+        wanted |= {name for name, deps in edges.items() if deps & owners}
+    for entry in readers["data"]:
+        data_res = [glob_regex(g) for g in entry["paths"]]
+        if any(r.match(p) for p in paths for r in data_res):
+            wanted |= marker_readers(top, entry["markers"], members)
+    have = {p["package"] for p in packages}
+    for name in sorted(wanted - have):
+        args = list(LIB_AND_BIN_ARGS) if name in HEAVY_E2E_PACKAGES else []
+        packages.append({"package": name, "manifest": None, "args": args})
+    return sorted(packages, key=lambda p: p["package"])
+
+
 # The coverage map of the daemon's end-to-end test binaries. Each
 # `[tests.<binary>]` table names the packages (`covers`) whose changes select
 # that binary, and optionally path globs (`paths`) for finer grain inside
 # crates most binaries depend on.
 E2E_PACKAGE = "ryeosd"
+# Where a test that needs more than the ordinary e2e shards runs (its coverage
+# entry's `isolation`): "process_scope" is the process-scope e2e job.
+E2E_ISOLATIONS = {"process_scope"}
+BUNDLE_SETS = "scripts/pkg/bundle-sets.sh"
 E2E_COVERAGE = "crates/bin/daemon/tests/e2e-coverage.toml"
 # Paths inside the daemon package that feed every test binary: its own
 # sources, its manifest and the shared test helpers and fixtures. A change
@@ -432,10 +532,68 @@ def glob_regex(pattern: str) -> re.Pattern:
     return re.compile("".join(out) + r"\Z")
 
 
+FAMILY_MOD = re.compile(r"^mod ([a-z0-9_]+);")
+
+
+def family_modules(main_text: str) -> list[str]:
+    """The test modules a family's main.rs declares: `mod x;` lines without a
+    #[path] attribute (those load shared helpers from elsewhere, not test files)."""
+    names, after_path = [], False
+    for line in main_text.splitlines():
+        stripped = line.strip()
+        match = FAMILY_MOD.match(stripped)
+        if match and not after_path:
+            names.append(match.group(1))
+        if stripped.startswith("#["):
+            after_path = after_path or stripped.startswith("#[path")
+        elif stripped:
+            after_path = False
+    return names
+
+
+def e2e_layout(root: Path) -> dict[str, str | None]:
+    """Every daemon test file: its own binary (None) or the family it is a module of.
+
+    A test file is either tests/<name>.rs, its own binary, or
+    tests/<family>/<name>.rs declared `mod <name>;` in tests/<family>/main.rs,
+    a module of the family binary. Membership is read from each family's
+    main.rs, never kept in a second list.
+    """
+    tests = (root / E2E_COVERAGE).parent
+    layout: dict[str, str | None] = {p.stem: None for p in tests.glob("*.rs")}
+    for main in sorted(tests.glob("*/main.rs")):
+        family = main.parent.name
+        for name in family_modules(main.read_text()):
+            layout[name] = family
+    return layout
+
+
 def e2e_test_names(root: Path) -> list[str]:
-    """The daemon's top-level test binaries: one per tests/<name>.rs."""
-    tests = root / E2E_COVERAGE
-    return sorted(p.stem for p in tests.parent.glob("*.rs"))
+    """The daemon's test files, by name: standalone binaries and family modules."""
+    return sorted(e2e_layout(root))
+
+
+def e2e_binaries_and_filter(layout: dict[str, str | None], selected: list[str]) -> tuple[list[str], str]:
+    """The test binaries to build for `selected` and the nextest filterset that runs only them.
+
+    A standalone test is `binary(name)`; family modules are
+    `binary(family) & test(/^(a|b)::/)`, so a family binary runs only the
+    selected modules' tests.
+    """
+    binaries: set[str] = set()
+    by_family: dict[str, list[str]] = {}
+    terms: list[str] = []
+    for name in sorted(selected):
+        family = layout.get(name)
+        if family is None:
+            binaries.add(name)
+            terms.append(f"binary({name})")
+        else:
+            binaries.add(family)
+            by_family.setdefault(family, []).append(name)
+    for family, names in sorted(by_family.items()):
+        terms.append(f"(binary({family}) & test(/^({'|'.join(names)})::/))")
+    return sorted(binaries), " | ".join(terms)
 
 
 def load_e2e_coverage(root: Path) -> dict[str, dict]:
@@ -446,12 +604,12 @@ def load_e2e_coverage(root: Path) -> dict[str, dict]:
     """
     doc = tomllib.loads((root / E2E_COVERAGE).read_text())
     tests = doc.get("tests")
-    if not isinstance(tests, dict) or not set(doc) <= {"tests", "full_ci", "authority"}:
-        raise ValueError(f"{E2E_COVERAGE} must hold only [tests.<binary>], [full_ci.<suite>] and [authority] tables")
+    if not isinstance(tests, dict) or not set(doc) <= {"tests", "full_ci", "authority", "readers", "merge_gate"}:
+        raise ValueError(f"{E2E_COVERAGE} must hold only [tests.<binary>], [full_ci.<suite>], [authority], [readers] and [merge_gate] tables")
     out: dict[str, dict] = {}
     for name, entry in tests.items():
-        if not isinstance(entry, dict) or not set(entry) <= {"covers", "paths", "authority"} or "covers" not in entry:
-            raise ValueError(f"[tests.{name}] needs `covers` and may have `paths` and `authority`, nothing else")
+        if not isinstance(entry, dict) or not set(entry) <= {"covers", "paths", "authority", "bundle_set", "isolation"} or "covers" not in entry:
+            raise ValueError(f"[tests.{name}] needs `covers` and may have `paths`, `authority`, `bundle_set` and `isolation`, nothing else")
         lists = {}
         for key in ("covers", "paths"):
             value = entry.get(key, [])
@@ -461,11 +619,52 @@ def load_e2e_coverage(root: Path) -> dict[str, dict]:
         if "authority" in entry and entry["authority"] is not True:
             raise ValueError(f"[tests.{name}].authority must be true when present")
         lists["authority"] = entry.get("authority") is True
+        bundle_set = entry.get("bundle_set")
+        if bundle_set is not None and (not isinstance(bundle_set, str) or not bundle_set):
+            raise ValueError(f"[tests.{name}].bundle_set must be a bundle set name")
+        isolation = entry.get("isolation")
+        if isolation is not None and isolation not in E2E_ISOLATIONS:
+            raise ValueError(f"[tests.{name}].isolation must be one of {sorted(E2E_ISOLATIONS)}")
+        lists["bundle_set"] = bundle_set
+        lists["isolation"] = isolation
         out[name] = lists
     return out
 
 
 FULL_CI_SUITES = ("process_scope", "crash")
+
+
+def known_bundle_sets(root: Path) -> set[str]:
+    """The bundle set names scripts/pkg/bundle-sets.sh defines."""
+    done = subprocess.run(
+        ["bash", "-c", 'source "$1" && ryeos_bundle_set_ids', "bash", str(root / BUNDLE_SETS)],
+        capture_output=True, text=True,
+    )
+    if done.returncode != 0:
+        raise RuntimeError(f"{BUNDLE_SETS}: could not list the bundle sets: {done.stderr.strip()}")
+    return set(done.stdout.split())
+
+
+def routed_groups(coverage: dict[str, dict], names: list[str]) -> list[dict]:
+    """The routed tests among `names`, grouped by (bundle_set, isolation).
+
+    A test whose coverage entry names a bundle_set or an isolation does not run
+    in the ordinary e2e shards: it runs in a job that populates that bundle set
+    (development when unnamed) and, for isolation "process_scope", in the
+    process-scope e2e job, which provides the per-scope contract.
+    """
+    groups: dict[tuple[str, str], list[str]] = {}
+    for name in sorted(names):
+        entry = coverage.get(name, {})
+        if entry.get("bundle_set") is None and entry.get("isolation") is None:
+            continue
+        key = (entry.get("bundle_set") or "development", entry.get("isolation") or "none")
+        groups.setdefault(key, []).append(name)
+    return [{"bundle_set": b, "isolation": i, "tests": t} for (b, i), t in sorted(groups.items())]
+
+
+def routed_names(coverage: dict[str, dict]) -> set[str]:
+    return {n for n, e in coverage.items() if e.get("bundle_set") is not None or e.get("isolation") is not None}
 
 
 def load_full_ci(root: Path) -> dict[str, dict]:
@@ -621,8 +820,8 @@ def bundle_bin_packages(root: Path) -> list[str]:
     return sorted(set(packages))
 
 
-def bundle_bin_closure(root: Path) -> dict[str, str]:
-    """Map every root-workspace package a bundle bin is built from to the bin package it feeds."""
+def workspace_edges(root: Path, kinds: tuple[str, ...] = DEPENDENCY_TABLES) -> dict[str, set[str]]:
+    """Map every root-workspace package to the workspace packages it depends on (by default normal and build)."""
     members = workspace_packages(root)
     by_dir = {directory: name for name, directory in members.items()}
     workspace_deps = tomllib.loads((root / "Cargo.toml").read_text()).get("workspace", {}).get("dependencies", {})
@@ -633,7 +832,7 @@ def bundle_bin_closure(root: Path) -> dict[str, str]:
         tables.extend(t for t in doc.get("target", {}).values() if isinstance(t, dict))
         found = set()
         for table in tables:
-            for kind in DEPENDENCY_TABLES:
+            for kind in kinds:
                 for key, spec in table.get(kind, {}).items():
                     if not isinstance(spec, dict):
                         continue
@@ -650,17 +849,32 @@ def bundle_bin_closure(root: Path) -> dict[str, str]:
                     if rel in by_dir:
                         found.add(by_dir[rel])
         edges[name] = found
+    return edges
+
+
+def package_closure(edges: dict[str, set[str]], package: str) -> set[str]:
+    """The package and every workspace package it is built from."""
+    seen: set[str] = set()
+    stack = [package]
+    while stack:
+        name = stack.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        stack.extend(sorted(edges.get(name, ())))
+    return seen
+
+
+def bundle_bin_closure(root: Path) -> dict[str, str]:
+    """Map every root-workspace package a bundle bin is built from to the bin package it feeds."""
+    members = workspace_packages(root)
+    edges = workspace_edges(root)
     feeds: dict[str, str] = {}
     for bin_package in bundle_bin_packages(root):
         if bin_package not in members:
             raise ValueError(f"bundle bin package {bin_package} is not a root workspace member")
-        stack = [bin_package]
-        while stack:
-            name = stack.pop()
-            if name in feeds:
-                continue
-            feeds[name] = bin_package
-            stack.extend(sorted(edges.get(name, ())))
+        for name in sorted(package_closure(edges, bin_package)):
+            feeds.setdefault(name, bin_package)
     return feeds
 
 
@@ -707,7 +921,8 @@ def select_e2e_tests(root: str, paths: list[str]) -> tuple[list[str], list[str],
       reported as uncovered.
     """
     top = Path(root).resolve()
-    names = e2e_test_names(top)
+    layout = e2e_layout(top)
+    names = sorted(layout)
     coverage = load_e2e_coverage(top)
     patterns = {name: [glob_regex(g) for g in entry["paths"]] for name, entry in coverage.items()}
     selected: set[str] = set()
@@ -726,6 +941,18 @@ def select_e2e_tests(root: str, paths: list[str]) -> tuple[list[str], list[str],
                 if parts[1][:-3] in names:
                     selected.add(parts[1][:-3])
                 continue
+            if len(parts) == 3 and parts[0] == "tests" and parts[2].endswith(".rs"):
+                family, stem = parts[1], parts[2][:-3]
+                members = [n for n, f in layout.items() if f == family]
+                if members and stem == "main":
+                    selected.update(members)  # the family's module list changed
+                    continue
+                if layout.get(stem) == family:
+                    selected.add(stem)
+                    continue
+                if members and not (top / path).exists():
+                    continue  # a module file removed with its `mod` line
+                # any other file in a family directory is a helper: every binary
             if rel == E2E_COVERAGE[len(package_dir) + 1 :]:
                 continue  # the map itself; the lint checks it
             if rel.startswith("tests/") or rel.startswith(E2E_EVERYTHING_PREFIXES):
@@ -753,12 +980,53 @@ def check_e2e_coverage(root: str) -> tuple[list[str], list[str]]:
         coverage = load_e2e_coverage(top)
     except (OSError, ValueError, tomllib.TOMLDecodeError) as error:
         return [f"{E2E_COVERAGE}: {error}"], []
-    names = set(e2e_test_names(top))
+    layout = e2e_layout(top)
+    names = set(layout)
     packages = workspace_packages(top)
+    tests_dir = (top / E2E_COVERAGE).parent
+
+    def file_of(name: str) -> str:
+        family = layout.get(name)
+        return f"tests/{name}.rs" if family is None else f"tests/{family}/{name}.rs"
+
+    for main in sorted(tests_dir.glob("*/main.rs")):
+        family = main.parent.name
+        declared = set(family_modules(main.read_text()))
+        for module in sorted(p.stem for p in main.parent.glob("*.rs") if p.name != "main.rs"):
+            if module not in declared:
+                faults.append(f"tests/{family}/{module}.rs is not declared `mod {module};` in tests/{family}/main.rs, so it never builds or runs")
+        for module in sorted(declared):
+            if not (main.parent / f"{module}.rs").is_file():
+                faults.append(f"tests/{family}/main.rs declares `mod {module};` but tests/{family}/{module}.rs does not exist")
+    # A top-level tests/<name>.rs is a binary of its own only for a reason, which
+    # its [[test]] entry in the daemon's Cargo.toml states; any other test file
+    # belongs in a family.
+    manifest = tests_dir.parent / "Cargo.toml"
+    declared_tests = set()
+    if manifest.is_file():
+        for entry in tomllib.loads(manifest.read_text()).get("test", []):
+            if isinstance(entry, dict) and isinstance(entry.get("path"), str):
+                declared_tests.add(entry["path"])
+    for name in sorted(n for n, family in layout.items() if family is None):
+        if f"tests/{name}.rs" not in declared_tests:
+            faults.append(f"tests/{name}.rs is its own test binary but has no [[test]] entry (with its reason) in the daemon's Cargo.toml: put it in a family or declare it")
     for name in sorted(names - set(coverage)):
-        faults.append(f"tests/{name}.rs has no [tests.{name}] entry in {E2E_COVERAGE}")
+        faults.append(f"{file_of(name)} has no [tests.{name}] entry in {E2E_COVERAGE}")
+    routed = sorted(routed_names(coverage))
+    if routed:
+        try:
+            sets = known_bundle_sets(top)
+        except (OSError, RuntimeError) as error:
+            faults.append(str(error))
+            sets = None
+        for name in routed:
+            entry = coverage[name]
+            if layout.get(name) is not None:
+                faults.append(f"[tests.{name}] names bundle_set or isolation but is a module of family {layout[name]}: a routed test must be its own binary")
+            if sets is not None and entry["bundle_set"] is not None and entry["bundle_set"] not in sets:
+                faults.append(f"[tests.{name}].bundle_set {entry['bundle_set']!r} is not a set {BUNDLE_SETS} defines")
     for name in sorted(set(coverage) - names):
-        faults.append(f"[tests.{name}] names no test file (expected tests/{name}.rs)")
+        faults.append(f"[tests.{name}] names no test file (expected tests/{name}.rs or a family module {name})")
     files = [f for f in git(root, "ls-files", "-z").decode().split("\0") if f]
     by_path: set[str] = set()
     for name, entry in sorted(coverage.items()):
@@ -796,14 +1064,28 @@ def check_e2e_coverage(root: str) -> tuple[list[str], list[str]]:
         smoke = authority["smoke"]
         if smoke is not None:
             suite, test = smoke["suite"], smoke["test"]
-            source = top / E2E_COVERAGE
-            source = source.parent / f"{suite}.rs"
+            source = tests_dir / file_of(suite)[len("tests/"):]
             if suite not in coverage:
                 faults.append(f"[authority.smoke] suite {suite!r} has no [tests.{suite}] entry")
             elif not coverage[suite]["authority"]:
                 faults.append(f"[authority.smoke] smoke suite {suite!r} is not tagged authority = true")
             if not source.is_file() or not re.search(rf"\bfn {re.escape(test)}\b", source.read_text()):
-                faults.append(f"[authority.smoke] smoke test {test!r} is not a function in tests/{suite}.rs")
+                faults.append(f"[authority.smoke] smoke test {test!r} is not a function in {file_of(suite)}")
+    try:
+        readers = load_readers(top)
+    except (ValueError, tomllib.TOMLDecodeError) as error:
+        faults.append(f"{E2E_COVERAGE}: {error}")
+        readers = {"fixture_globs": [], "data": []}
+    for pattern in readers["fixture_globs"]:
+        if not any(glob_regex(pattern).match(f) for f in files):
+            faults.append(f"[readers] fixture glob {pattern!r} matches no tracked file")
+    for entry in readers["data"]:
+        for pattern in entry["paths"]:
+            if not any(glob_regex(pattern).match(f) for f in files):
+                faults.append(f"[[readers.data]] path glob {pattern!r} matches no tracked file")
+        for marker in entry["markers"]:
+            if not marker_readers(top, [marker], packages):
+                faults.append(f"[[readers.data]] marker {marker!r} names no reader in any workspace package")
     covered = {p for entry in coverage.values() for p in entry["covers"]} | by_path
     gaps = sorted(set(packages) - covered - {E2E_PACKAGE})
     return faults, gaps
@@ -818,6 +1100,95 @@ def bundles_reason(root: str, paths: list[str]) -> str | None:
         return bundle_bin_change(root, paths)
     except Exception as error:  # a fault must not read as "next's bins serve"
         return f"could not decide whether a bundle bin is affected ({error})"
+
+
+TEST_SECONDS = ".ryeos/tools/ryeos/development/runner-host/lib/workspace-test-binary-seconds.yaml"
+
+
+def binary_test_seconds(root: Path) -> dict[str, float]:
+    """Measured test seconds per test binary key: `<pkg>` (lib unit tests),
+    `<pkg>::<test binary>` and `<pkg>::bin/<binary>`."""
+    seconds: dict[str, float] = {}
+    for line in (root / TEST_SECONDS).read_text().splitlines():
+        m = re.fullmatch(r"\s+([A-Za-z0-9_.:/-]+):\s*([0-9]+(?:\.[0-9]+)?)\s*", line)
+        if m:
+            seconds[m.group(1)] = float(m.group(2))
+    if not seconds:
+        raise ValueError(f"{TEST_SECONDS} holds no measured seconds")
+    return seconds
+
+
+def selected_keys(entry: dict, keys: list[str]) -> list[str] | None:
+    """The measured keys one test_packages entry runs, or None when its whole
+    package runs (no args, or an argument this does not narrow by)."""
+    package, args = entry["package"], list(entry.get("args") or [])
+    if not args:
+        return None
+    chosen: list[str] = []
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if arg == "--test" and i + 1 < len(args):
+            chosen.append(f"{package}::{args[i + 1]}")
+            i += 2
+            continue
+        if arg == "--lib":
+            chosen.append(package)
+        elif arg == "--bins":
+            chosen += [k for k in keys if k.startswith(f"{package}::bin/")]
+        elif arg != "--no-tests=pass":
+            return None
+        i += 1
+    return chosen
+
+
+def sharded_budget(root: Path) -> float:
+    """[merge_gate] sharded_budget_seconds: the changed-crates job's selection above which a merge gate shards."""
+    table = tomllib.loads((root / E2E_COVERAGE).read_text()).get("merge_gate")
+    if not isinstance(table, dict) or set(table) != {"sharded_budget_seconds"}:
+        raise ValueError(f"{E2E_COVERAGE} needs a [merge_gate] table with only sharded_budget_seconds")
+    budget = table["sharded_budget_seconds"]
+    if isinstance(budget, bool) or not isinstance(budget, (int, float)) or budget <= 0:
+        raise ValueError("[merge_gate] sharded_budget_seconds must be a positive number")
+    return float(budget)
+
+
+def test_sharding(root: Path, entries: list[dict]) -> tuple[bool, str]:
+    """Whether the merge gate runs the workspace archive and shards instead of the
+    changed-crates job: the measured seconds of the test binaries the entries select
+    above the budget. An entry with no args (or an argument this does not narrow by)
+    counts its whole package; a selected binary, or a package, with no measurement
+    counts as the mean measured package. Returns the decision and its reason."""
+    seconds = binary_test_seconds(root)
+    keys = list(seconds)
+    budget = sharded_budget(root)
+    packages: dict[str, float] = {}
+    for key, value in seconds.items():
+        name = key.split("::", 1)[0]
+        packages[name] = packages.get(name, 0.0) + value
+    mean = sum(packages.values()) / len(packages)
+    selected, unmeasured = 0.0, 0
+    for entry in entries:
+        chosen = selected_keys(entry, keys)
+        if chosen is None:
+            if entry["package"] in packages:
+                selected += packages[entry["package"]]
+            else:
+                selected += mean
+                unmeasured += 1
+            continue
+        for key in chosen:
+            if key in seconds:
+                selected += seconds[key]
+            else:
+                selected += mean
+                unmeasured += 1
+    total = sum(packages.values()) + mean * unmeasured
+    sharded = selected > budget
+    reason = (f"{selected:.0f} s of measured tests selected, budget {budget:.0f} s, "
+              f"{100 * selected / total:.0f}% of the workspace's {total:.0f} s: "
+              f"{'the workspace archive and shards' if sharded else 'the changed-crates job'}")
+    return sharded, reason
 
 
 def classify(root: str, base_ref: str) -> tuple[str, list[str], str, bool, str]:
@@ -872,10 +1243,18 @@ def main() -> None:
             packages = [p for p in packages if p["package"] not in UI_GATE_PACKAGES]
         packages = add_source_guards(args.root, paths, packages)
         packages = add_authority_packages(args.root, base, paths, packages)
+        packages = add_reader_packages(args.root, paths, packages)
         test_packages = json.dumps(packages, separators=(",", ":"))
     except BaseException as error:  # a fault must not read as "no tests to run"
         test_packages = "ERROR"
         reason += f"; test package detection failed: {error}"
+    try:
+        if test_packages == "ERROR":
+            raise RuntimeError("no package list")
+        on, sharding_reason = test_sharding(Path(args.root).resolve(), json.loads(test_packages))
+        test_sharded = "true" if on else "false"
+    except BaseException as error:  # a fault shards, never the single job that runs past its limit
+        test_sharded, sharding_reason = "true", f"sharding decision failed ({error}): the workspace archive and shards"
     try:
         if not paths and reason != "no changed paths":
             raise RuntimeError(reason)
@@ -887,12 +1266,25 @@ def main() -> None:
             e2e = sorted(set(e2e) | set(authority["tests"]) & set(e2e_test_names(Path(args.root).resolve())))
             e2e_reason += f"; authority change: {authority['reason']}"
         process_scope_suites = json.dumps(suites, separators=(",", ":"))
+        top = Path(args.root).resolve()
+        coverage = load_e2e_coverage(top)
+        routed = routed_names(coverage)
+        layout = e2e_layout(top)
+        e2e_routed = json.dumps(routed_groups(coverage, e2e), separators=(",", ":"))
+        e2e_routed_all = json.dumps(routed_groups(coverage, sorted(layout)), separators=(",", ":"))
+        # The ordinary shards never run a routed test (each is its own binary).
+        e2e_exclude = " | ".join(f"binary({n})" for n in sorted(routed & set(layout)))
+        e2e = [n for n in e2e if n not in routed]
         e2e_tests = json.dumps(e2e, separators=(",", ":"))
+        binaries, e2e_filter = e2e_binaries_and_filter(layout, e2e)
+        e2e_binaries = json.dumps(binaries, separators=(",", ":"))
         # Never empty: a matrix with no values is a workflow error even when the job is skipped.
         e2e_shards = json.dumps(list(range(1, e2e_shard_count(len(e2e)) + 1)))
         e2e_uncovered = json.dumps(uncovered, separators=(",", ":"))
     except BaseException as error:  # a fault must not read as "no e2e tests"
         e2e_tests, e2e_shards, e2e_uncovered = "ERROR", "[1]", "[]"
+        e2e_binaries, e2e_filter = "ERROR", "ERROR"
+        e2e_routed, e2e_routed_all, e2e_exclude = "ERROR", "ERROR", "ERROR"
         process_scope_suites, authority = "ERROR", {"selected": False, "packages": []}
         e2e_reason = f"e2e selection failed: {error}"
     try:
@@ -905,7 +1297,13 @@ def main() -> None:
         suite_values = {n: "ERROR" for n in FULL_CI_SUITES}
         suite_reasons = {n: f"selection failed: {error}" for n in FULL_CI_SUITES}
     print(f"test_packages={test_packages}")
+    print(f"test_sharded={test_sharded}")
     print(f"e2e_tests={e2e_tests}")
+    print(f"e2e_binaries={e2e_binaries}")
+    print(f"e2e_filter={e2e_filter}")
+    print(f"e2e_routed={e2e_routed}")
+    print(f"e2e_routed_all={e2e_routed_all}")
+    print(f"e2e_exclude={e2e_exclude}")
     print(f"e2e_shards={e2e_shards}")
     print(f"e2e_uncovered={e2e_uncovered}")
     for name in FULL_CI_SUITES:
@@ -915,6 +1313,7 @@ def main() -> None:
     print(f"bundles_changed={'true' if bundles_changed else 'false'}")
     print(f"# classification: {mode} ({reason})")
     print(f"# bundles: {'refresh from the branch' if bundles_changed else 'restore next'} ({bundles_why})")
+    print(f"# changed crates' tests: {sharding_reason}")
     print(f"# daemon e2e: {e2e_reason}")
     for name in FULL_CI_SUITES:
         print(f"# full-CI suite {name}: {suite_values[name]} ({suite_reasons[name]})")

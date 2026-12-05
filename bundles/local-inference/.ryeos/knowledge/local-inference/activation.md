@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T09:22:29Z:5307699cf7f9adef2bcb250a9422804edfa49b1d13f0d26d360738918ebcf2e3:8JMkLplHmsn8naLK7jQgZLzGabGwBcUtoRG0s0jnzP5uIXUhMraGx3pLp/j1bprLjt8QVEUXrI54oXze4zopAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T08:22:29Z:c396fb08c11379c0f49ea3ff025f03ade9efdf55d95226ed85e8bc507bea8644:oGHxkDxoePL1lPy7LufU1XV4MFKMF6/REPh+Pm+yTErLq6CfvAN4Aiu8FyuSvJLoWUUWmyzGp44A+SHDwsZQCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: local-inference
 tags: [execution, managed-activation, persistent-session, local-model, replay]
@@ -83,7 +83,7 @@ current complete `external_content` member and change only the two
 installed workloads. The current complete shape is:
 
 ~~~yaml
-schema: 1
+schema: 3
 roots: {}
 limits:
   max_depth: 11
@@ -111,6 +111,7 @@ managed_activation:
     store_budget_bytes: 4294967296
     minimum_free_bytes: 8589934592
     max_attempts: 3
+    offline_only_activation_refs: []
 ~~~
 
 The three HTTPS hosts are the exact installed-bundle union: immutable GitHub

@@ -9,6 +9,7 @@ pub mod bundle_set_update;
 pub mod bundle_staging;
 pub mod capability_report;
 mod control;
+pub mod credential_backup;
 pub mod host_runtime;
 pub mod init;
 pub mod init_check;
@@ -26,6 +27,7 @@ pub mod operator_layout;
 pub mod project_registry;
 pub mod provider_env;
 mod signed_chain;
+pub mod signer_grants;
 pub mod start;
 pub mod status;
 pub mod stop;
@@ -46,9 +48,10 @@ pub use init::{
     ProspectiveInitCompletionInput, SubstrateIdentity, SubstrateImageReplacement,
     load_recorded_substrate_identity, load_substrate_identity_for_policy_reset,
     load_trusted_init_node_profile, load_verified_substrate_identity, name_policy_generation_cure,
-    preflight_existing_policy_generation, prepare_bundle_set_init_completion,
-    prepare_prospective_init_completion, prospective_replacement_policy_digest, run_init,
-    run_init_under_lock, run_init_with_operator_ceremony, run_init_with_progress,
+    preflight_existing_policy_generation, preflight_host_service_adapter,
+    prepare_bundle_set_init_completion, prepare_prospective_init_completion,
+    prospective_replacement_policy_digest, run_init, run_init_under_lock,
+    run_init_with_operator_ceremony, run_init_with_progress,
     seal_init_completion_after_bundle_registration_change,
     seal_init_completion_after_policy_update, verify_init_completion,
 };
@@ -59,7 +62,8 @@ pub use lifecycle_wire::{
 };
 pub use metadata::DaemonMetadata;
 pub use model_setup::{
-    PersistModelRouteOptions, PersistModelRouteReport, persist_default_model_route,
+    DEFAULT_MODEL_TIER, ManagedTierRoute, PersistModelRouteOptions, PersistModelRouteReport,
+    persist_default_model_route,
 };
 pub use start::{LifecycleStartLock, StartEndpointConfiguration, StartReport};
 pub use status::{LifecycleStatus, StaleDiagnostics, is_ready};

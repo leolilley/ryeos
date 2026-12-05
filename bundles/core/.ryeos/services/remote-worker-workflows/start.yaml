@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-24T20:26:06Z:0ec56edce7ae48b8e761d66e504c7d545007ab370947f3173564a8d8f7c1f1e8:ujOwd2hhLrSWHOx1iwcsX1wEmcD/zb9U0rYn5ZxqYos2bp1S18QsxTiTvTjmcsn/j/bsINpBYenGMz6lzejTBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:12Z:5b68fa7a23361a8c752c0dec39fcad07af09e92afff7b8a1afcdc343a3bfcfb2:MbMdEhfVbTKeG1NMS/pHQnzbY8n4dm413+wuKqVopPY+mPdblFzwE/GEaeBkCsXA9SfQpTzKTpuLo6Qf8pQeDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: remote-worker-workflows.start
+class: operator_only
+issues_authority: false
 availability: daemon_only
 record_thread: true
 result_retention: full

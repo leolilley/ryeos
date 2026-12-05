@@ -271,6 +271,7 @@ pub(super) fn probe() -> Result<(), String> {
                 launch_failure: None,
                 applied_launch: None,
                 observed_applied_launch: None,
+                observed_launch_failure: None,
                 mount_preparation: None,
                 termination_requested: false,
             })
@@ -291,6 +292,7 @@ pub(super) fn probe() -> Result<(), String> {
                 template: template.clone(),
                 destination: PathBuf::from("/project"),
                 writable_descendant_mounts: Vec::new(),
+                declared_placeholders: Vec::new(),
             })?;
             require_probe_bytes("/tmp/project/seed", b"lower")?;
             std::fs::write("/tmp/project/seed", b"borrower one")
@@ -315,6 +317,7 @@ pub(super) fn probe() -> Result<(), String> {
                 template: template.clone(),
                 destination: PathBuf::from("/project"),
                 writable_descendant_mounts: Vec::new(),
+                declared_placeholders: Vec::new(),
             })?;
             require_probe_bytes("/tmp/project/seed", b"borrower one")?;
             if std::path::Path::new("/tmp/project/private/secret").exists() {
@@ -352,6 +355,7 @@ fn bounded_probe_child(operation: impl FnOnce() -> Result<(), String>) -> Result
             launch_failure: None,
             applied_launch: None,
             observed_applied_launch: None,
+            observed_launch_failure: None,
             mount_preparation: None,
             termination_requested: false,
         })
@@ -577,6 +581,7 @@ mod tests {
             template: template.clone(),
             destination,
             writable_descendant_mounts: Vec::new(),
+            declared_placeholders: Vec::new(),
         })
     }
 

@@ -134,6 +134,31 @@ pub enum TrustError {
     SignerRevoked { fingerprint: String, label: String },
 
     #[error(
+        "trust_signer_retired: {path} is signed by {fingerprint} ({label}), which is retired. \
+         A retired signer still verifies what this node already holds but admits nothing \
+         new. Re-sign with an active key, or pin the successor key with `ryeos trust pin`"
+    )]
+    SignerRetired {
+        fingerprint: String,
+        label: String,
+        path: String,
+    },
+
+    #[error(
+        "trust_signer_retired_unheld: {path} (sha256 {digest}) is signed by {fingerprint} \
+         ({label}), which is retired, and is not content this node held when it retired \
+         that signer. A retired key verifies only what the node held at retirement, since \
+         its private half may since have become public. Re-sign the content with an active \
+         key"
+    )]
+    SignerRetiredUnheld {
+        fingerprint: String,
+        label: String,
+        path: String,
+        digest: String,
+    },
+
+    #[error(
         "signer_out_of_scope: signer {fingerprint} ({label}) is pinned with scope {scope} \
          but signed a `{kind}` item in {space} space{project}. Widen the scope with \
          `ryeos trust scope {fingerprint} ...` or sign with a key whose scope covers this item"
@@ -191,6 +216,82 @@ pub enum TrustError {
          with `ryeos node key link`"
     )]
     KeyLinkRecordInvalid { path: PathBuf, reason: String },
+
+    #[error("{reason}")]
+    PrincipalPinInvalid { reason: String },
+
+    #[error(
+        "principal_key_revoked: key {fingerprint} is revoked in the record of principal \
+         {principal}, and the record does not vouch for this item. Items a principal's \
+         revoked key signed verify only when the principal's record vouches for their \
+         exact content; sign again with an active key of the principal"
+    )]
+    PrincipalKeyRevoked {
+        fingerprint: String,
+        principal: String,
+    },
+
+    /// A pinned principal record names the signing key for a principal other
+    /// than the one a lineage, a key link or another record gives it. `reason`
+    /// is the ownership refusal's own text.
+    #[error("{reason}")]
+    OwnerRecordConflict { reason: String },
+}
+
+/// Why a signer has no standing for one signed statement. The one verdict
+/// item verification, publication pulls and bundle loading all share.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SignerStandingRefusal {
+    /// The registry holds the key with status revoked.
+    SignerRevoked { fingerprint: String, label: String },
+    /// The key is revoked in a pinned principal record that does not vouch
+    /// for this statement's digest.
+    PrincipalKeyRevoked {
+        fingerprint: String,
+        principal: String,
+    },
+    /// A pinned principal record names the key for a principal other than
+    /// the one its lineage or key links give it.
+    OwnerRecordConflict { reason: String },
+}
+
+impl SignerStandingRefusal {
+    /// Stable machine code.
+    pub fn code(&self) -> &'static str {
+        match self {
+            SignerStandingRefusal::SignerRevoked { .. } => "signer_revoked",
+            SignerStandingRefusal::PrincipalKeyRevoked { .. } => "principal_key_revoked",
+            SignerStandingRefusal::OwnerRecordConflict { .. } => "owner_record_conflict",
+        }
+    }
+}
+
+impl std::fmt::Display for SignerStandingRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", TrustError::from(self.clone()))
+    }
+}
+
+impl std::error::Error for SignerStandingRefusal {}
+
+impl From<SignerStandingRefusal> for TrustError {
+    fn from(refusal: SignerStandingRefusal) -> Self {
+        match refusal {
+            SignerStandingRefusal::SignerRevoked { fingerprint, label } => {
+                TrustError::SignerRevoked { fingerprint, label }
+            }
+            SignerStandingRefusal::PrincipalKeyRevoked {
+                fingerprint,
+                principal,
+            } => TrustError::PrincipalKeyRevoked {
+                fingerprint,
+                principal,
+            },
+            SignerStandingRefusal::OwnerRecordConflict { reason } => {
+                TrustError::OwnerRecordConflict { reason }
+            }
+        }
+    }
 }
 
 impl TrustError {
@@ -203,6 +304,8 @@ impl TrustError {
             TrustError::RecordNameMismatch { .. } => "trust_record_name_mismatch",
             TrustError::RecordSchemaUnsupported { .. } => "trust_record_schema_unsupported",
             TrustError::SignerRevoked { .. } => "trust_signer_revoked",
+            TrustError::SignerRetired { .. } => "trust_signer_retired",
+            TrustError::SignerRetiredUnheld { .. } => "trust_signer_retired_unheld",
             TrustError::SignerOutOfScope { .. } => "signer_out_of_scope",
             TrustError::EventChainBroken { .. } => "trust_event_chain_broken",
             TrustError::NodeIdentityUnavailable { .. } => "trust_node_identity_unavailable",
@@ -210,6 +313,9 @@ impl TrustError {
             TrustError::AuthoringScopeRetired { .. } => "trust_authoring_scope_retired",
             TrustError::EndorsementRecordInvalid { .. } => "endorsement_record_invalid",
             TrustError::KeyLinkRecordInvalid { .. } => "key_link_record_invalid",
+            TrustError::PrincipalPinInvalid { .. } => "principal_pin_invalid",
+            TrustError::PrincipalKeyRevoked { .. } => "principal_key_revoked",
+            TrustError::OwnerRecordConflict { .. } => "owner_record_conflict",
         }
     }
 }
@@ -850,6 +956,15 @@ pub struct SignerRecord {
 }
 
 impl SignerRecord {
+    /// Whether, once retired, this signer verifies only the content its
+    /// holdings record lists. A publisher key signs bundle content a node
+    /// installs, and a key whose private half is published can be used by
+    /// anyone, so both are bound to what the node held when they retired.
+    /// Other roles keep verifying what they signed.
+    pub fn retirement_binds_holdings(&self) -> bool {
+        self.role == SignerRole::Publisher || super::is_known_public(&self.fingerprint)
+    }
+
     /// Build a record for a key. `event` is filled by the writer once the
     /// event that produces the record exists.
     pub fn new(
@@ -876,18 +991,26 @@ impl SignerRecord {
 
     /// Decode `public_key` and check it hashes to `fingerprint`.
     pub fn verifying_key(&self) -> Result<VerifyingKey, String> {
-        let encoded = self
-            .public_key
-            .strip_prefix("ed25519:")
-            .ok_or_else(|| "public_key must be ed25519:<base64>".to_string())?;
-        let bytes = base64::engine::general_purpose::STANDARD
-            .decode(encoded)
-            .map_err(|e| format!("public_key is not valid base64: {e}"))?;
-        let array: [u8; 32] = bytes
-            .try_into()
-            .map_err(|_| "public_key must decode to 32 bytes".to_string())?;
-        let key = VerifyingKey::from_bytes(&array)
-            .map_err(|e| format!("public_key is not an Ed25519 key: {e}"))?;
+        let key =
+            super::keys::tagged(&self.public_key, "trusted signer").map_err(
+                |error| match error {
+                    super::keys::KeyRead::NotAdmitted(d) => {
+                        format!("public_key must be ed25519:<base64>: {d}")
+                    }
+                    super::keys::KeyRead::Base64(d) => {
+                        format!("public_key is not valid base64: {d}")
+                    }
+                    super::keys::KeyRead::Length(_) => {
+                        "public_key must decode to 32 bytes".to_string()
+                    }
+                    super::keys::KeyRead::Invalid(d) => {
+                        format!("public_key is not an Ed25519 key: {d}")
+                    }
+                },
+            )?;
+        let key = *key
+            .as_ed25519()
+            .ok_or_else(|| "public_key is not an Ed25519 key".to_string())?;
         let actual = super::compute_fingerprint(&key);
         if actual != self.fingerprint {
             return Err(format!(
@@ -1129,15 +1252,19 @@ pub fn load_node_verifying_key(app_root: &Path) -> Result<VerifyingKey, TrustErr
     let encoded = doc
         .get("signing_key")
         .and_then(|v| v.as_str())
-        .and_then(|v| v.strip_prefix("ed25519:"))
         .ok_or_else(|| unavailable("missing `signing_key` (ed25519:<base64>)".to_string()))?;
-    let raw = base64::engine::general_purpose::STANDARD
-        .decode(encoded)
-        .map_err(|e| unavailable(e.to_string()))?;
-    let array: [u8; 32] = raw
-        .try_into()
-        .map_err(|_| unavailable("signing_key must decode to 32 bytes".to_string()))?;
-    let key = VerifyingKey::from_bytes(&array).map_err(|e| unavailable(e.to_string()))?;
+    let key = super::keys::tagged(encoded, "node").map_err(|error| {
+        unavailable(match error {
+            super::keys::KeyRead::NotAdmitted(d) => {
+                format!("missing `signing_key` (ed25519:<base64>): {d}")
+            }
+            super::keys::KeyRead::Base64(d) | super::keys::KeyRead::Invalid(d) => d,
+            super::keys::KeyRead::Length(_) => "signing_key must decode to 32 bytes".to_string(),
+        })
+    })?;
+    let key = *key
+        .as_ed25519()
+        .ok_or_else(|| unavailable("missing `signing_key` (ed25519:<base64>)".to_string()))?;
     if let Some(principal) = doc.get("principal_id").and_then(|v| v.as_str()) {
         let expected = format!("fp:{}", super::compute_fingerprint(&key));
         if principal != expected {
@@ -1558,16 +1685,23 @@ impl SuccessionStatement {
     }
 
     pub fn new_verifying_key(&self) -> Result<VerifyingKey, String> {
-        let encoded = self
-            .new_public_key
-            .strip_prefix("ed25519:")
-            .ok_or_else(|| "new_public_key must be ed25519:<base64>".to_string())?;
-        let bytes = base64::engine::general_purpose::STANDARD
-            .decode(encoded)
-            .map_err(|e| format!("new_public_key is not valid base64: {e}"))?;
-        let array: [u8; 32] = bytes
-            .try_into()
-            .map_err(|_| "new_public_key must decode to 32 bytes".to_string())?;
-        VerifyingKey::from_bytes(&array).map_err(|e| format!("invalid new public key: {e}"))
+        let key =
+            super::keys::tagged(&self.new_public_key, "successor signer").map_err(|error| {
+                match error {
+                    super::keys::KeyRead::NotAdmitted(d) => {
+                        format!("new_public_key must be ed25519:<base64>: {d}")
+                    }
+                    super::keys::KeyRead::Base64(d) => {
+                        format!("new_public_key is not valid base64: {d}")
+                    }
+                    super::keys::KeyRead::Length(_) => {
+                        "new_public_key must decode to 32 bytes".to_string()
+                    }
+                    super::keys::KeyRead::Invalid(d) => format!("invalid new public key: {d}"),
+                }
+            })?;
+        key.as_ed25519()
+            .copied()
+            .ok_or_else(|| "invalid new public key".to_string())
     }
 }

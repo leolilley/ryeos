@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-11-30T09:22:30Z:cde58f79e5bf57156cd943c4178eccd6b252c259ebed9cc627c7c508e6f73469:smDKEX68yKySzpEphnABD0F5Wuk2M5dJKBGOj+umuwFx3OmhTuJyaXdtUymRqJIOuIbrP8lXyXCXTvTDuPsmAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-02T05:28:53Z:45817e4aab98959297bbc6bf001578b0f6bfdfe9de437c1fc230d4d95064cbf3:svWOHkFESMgHMXCA9+pNb59uugQbJIZvZ62+4OIoJYvRl/BQTBHin6AdUwkgZSafUbi9PdVzxUZfvHpjwrTvAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -377,6 +377,7 @@ for profile_name in "${node_init_profiles[@]}"; do
     grep -Eq '^  - bundle-release$' "$node_init_profile"
     grep -Eq '^      bundle-release:$' "$node_init_profile"
     grep -Eq '^        - ryeos\.execute\.service\.bundle-release/submit$' "$node_init_profile"
+    grep -Eq '^        - ryeos\.execute\.service\.bundle-release/bootstrap$' "$node_init_profile"
   else
     assert_rejected grep -Eq '^  - bundle-release$' "$node_init_profile"
     assert_rejected grep -Fq 'ryeos.execute.service.bundle-release/' "$node_init_profile"

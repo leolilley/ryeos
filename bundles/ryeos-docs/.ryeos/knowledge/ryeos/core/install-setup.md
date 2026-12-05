@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T15:28:22Z:d3411aa88f8f5b2b4d6d3a6fbaeed44843ebcbc820b9a9e6f12010f446448d2f:EbClge4EwCe3pUNGwEMpBwK+PlWGCZpVM/M9HO63nHZv8u6hvtoNCZWdLb/QecdITDMerOCU25///KKvk27PDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-04T08:34:09Z:b5cf6834ae8e54d485d2f9cfc866f0e5ae71991f9054f5fdd419b7036eeb4ada:NmkdehQnelYhZTX55FjqOUmJt9kT0y4s9YBxfboELkBzpD1fdiyk7GI0nNBJYIDG1/yrQLy0Yz/PQXb+PkF2Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [fundamentals, install, setup, init, bundles, getting-started]
@@ -19,7 +19,8 @@ description: >
 yay -S ryeos
 ryeos init --node-profile standard --host-class local
 # Once: a standard node on a bare machine runs under a host service
-ryeos node host setup --confirm --node-memory-bytes <bytes> --node-processes <count>
+ryeos node host setup --confirm --node-memory-bytes <size> --node-processes <count> \
+  --controller-reserve-bytes <size> --controller-oom-score-adj -500
 ryeos start
 ryeos node status
 ```
@@ -31,7 +32,9 @@ binaries under a root-owned prefix.
 
 For packaged installs, `ryeos init --node-profile standard --host-class local` is the required
 setup command. It
-uses `/usr/share/ryeos` as the default bundle source. Package install
+reads the bundle tree beside the running binary (`<prefix>/share/ryeos` for
+`<prefix>/bin/ryeos`, so `/usr/share/ryeos` for the package) unless `--source`
+names another. Package install
 hooks validate `/usr/share/ryeos/*/.ryeos` and print `Initialize with:
 ryeos init --node-profile standard --host-class local`.
 
@@ -40,7 +43,7 @@ ryeos init --node-profile standard --host-class local`.
 The user lifecycle surface is exactly `ryeos init`, `ryeos start`,
 `ryeos stop`, and `ryeos node status`, with the one-time
 `ryeos node host setup` (and `ryeos node host retire`) that hands start, stop
-and status to a native host service. There is no restart, enable/disable, or
+and status to a native host service. Both run their own administrator step: it never uses an administrator credential cached by an earlier command. At a terminal it may ask for the administrator password once, for this command; without a terminal (a script, a service, a worker) it never asks, and runs only if the host's rules allow the exact command without a password, otherwise failing at once with "a password is required". There is no restart, enable/disable, or
 separate probe command. Lifecycle commands
 are local-node operations and ignore `RYEOSD_URL`.
 

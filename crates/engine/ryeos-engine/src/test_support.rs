@@ -326,3 +326,108 @@ pub fn pin_signer_chained(
     std::fs::write(dir.join(record.file_name()), sign(&body)).expect("write fixture signer record");
     record.fingerprint
 }
+
+/// Move the pinned signer `fingerprint` to `status` the way the registry
+/// does: append a node-signed `retired` or `revoked` event to the key-event
+/// log and rewrite the record, re-signed by the node key, to name it. The
+/// node key is read from `<app_root>/.ryeos/node/identity/private_key.pem`.
+pub fn set_signer_status(
+    app_root: &std::path::Path,
+    fingerprint: &str,
+    status: crate::trust::SignerStatus,
+) {
+    let kind = match status {
+        crate::trust::SignerStatus::Retired => crate::trust::TrustEventKind::Retired,
+        crate::trust::SignerStatus::Revoked => crate::trust::TrustEventKind::Revoked,
+        crate::trust::SignerStatus::Active => {
+            panic!("set_signer_status moves a signer to retired or revoked only")
+        }
+    };
+    let key_path = app_root
+        .join(crate::AI_DIR)
+        .join("node")
+        .join("identity")
+        .join("private_key.pem");
+    let node_key = lillux::crypto::load_signing_key(&key_path).expect("load fixture node key");
+    let dir = crate::trust::signers_dir(app_root);
+    let record_path = dir.join(format!("{fingerprint}.yaml"));
+    let text = std::fs::read_to_string(&record_path).expect("read fixture signer record");
+    let mut record: crate::trust::SignerRecord =
+        serde_yaml::from_str(&lillux::signature::strip_signature_lines(&text))
+            .expect("parse fixture signer record");
+    assert_eq!(
+        record.file_name(),
+        format!("{fingerprint}.yaml"),
+        "fixture signer record file name"
+    );
+    record.status = status;
+
+    let events = crate::trust::events_dir(app_root);
+    let mut chain = std::fs::read_dir(&events)
+        .expect("read fixture key-event dir")
+        .map(|entry| {
+            let path = entry.expect("fixture key-event entry").path();
+            let text = std::fs::read_to_string(&path).expect("read fixture key event");
+            serde_yaml::from_str::<crate::trust::TrustEvent>(
+                &lillux::signature::strip_signature_lines(&text),
+            )
+            .expect("parse fixture key event")
+        })
+        .collect::<Vec<_>>();
+    chain.sort_by_key(|event| event.seq);
+    let event = crate::trust::TrustEvent {
+        schema: crate::trust::TRUST_EVENT_SCHEMA.to_string(),
+        seq: chain.len() as u64 + 1,
+        previous: chain.last().map(crate::trust::TrustEvent::digest),
+        kind,
+        signer: fingerprint.to_string(),
+        record_digest: record.content_digest(),
+        request_digest: lillux::cas::sha256_hex(b"fixture"),
+        operator: crate::trust::compute_fingerprint(&node_key.verifying_key()),
+        predecessor: None,
+    };
+    let event_body = serde_yaml::to_string(&event).expect("serialize fixture key event");
+    std::fs::write(
+        events.join(event.file_name()),
+        lillux::signature::sign_content(&event_body, &node_key, "#", None),
+    )
+    .expect("write fixture key event");
+    record.event = event.digest();
+    let body = serde_yaml::to_string(&record).expect("serialize fixture signer record");
+    std::fs::write(
+        &record_path,
+        lillux::signature::sign_content(&body, &node_key, "#", None),
+    )
+    .expect("write fixture signer record");
+}
+
+/// Record `digests` as what the retired signer `fingerprint` still verifies:
+/// write its holdings record, signed by the node key read from
+/// `<app_root>/.ryeos/node/identity/private_key.pem`, with mode 0600. Pair with
+/// [`set_signer_status`] and [`crate::trust::held_content_digests`].
+pub fn write_retired_holdings(
+    app_root: &std::path::Path,
+    fingerprint: &str,
+    digests: std::collections::BTreeSet<String>,
+) {
+    use std::io::Write as _;
+    let key_path = app_root
+        .join(crate::AI_DIR)
+        .join("node")
+        .join("identity")
+        .join("private_key.pem");
+    let node_key = lillux::crypto::load_signing_key(&key_path).expect("load fixture node key");
+    let holdings = crate::trust::RetiredHoldings::new(fingerprint, digests);
+    let dir = crate::trust::holdings_dir(app_root);
+    std::fs::create_dir_all(&dir).expect("create fixture holdings dir");
+    let mut file =
+        std::fs::File::create(dir.join(holdings.file_name())).expect("create fixture holdings");
+    lillux::set_open_regular_file_mode(&file, 0o600).expect("set fixture holdings mode");
+    file.write_all(
+        holdings
+            .render_signed(&node_key)
+            .expect("render fixture holdings")
+            .as_bytes(),
+    )
+    .expect("write fixture holdings");
+}

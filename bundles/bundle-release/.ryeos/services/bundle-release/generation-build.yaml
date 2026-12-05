@@ -1,15 +1,17 @@
-# ryeos:signed:2026-11-24T20:26:04Z:adfd3bdc79e4b5e8d17f3732cde4e0c6f86b8b400a6592df06ef6d3695a7cdb3:lZiNHSsPlO9CJhbD5qf5UCAEM2ZyhJPw6w/omTrFeK3b/Tym1bP7v6Dxhimu1lJHRInOhdb8H4gQ+zCYKkYRDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T22:16:49Z:ce162464efdce6f1bf5f050670b674626e34c99633318eb7635833532b7d7d7d:oOWizcMkflxJEOrxKGUjDIO3UlCVZDHIDusgr3QWK359UZ02TTIL0dDlbyD6EJqFP9JXmdkwwWpkaOdzY7QiBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: generation-build
 version: "1.0.0"
 description: Build exactly the payloads selected by a verified release-input plan into a new clean tree.
 endpoint: bundle-release.generation-build
+class: operator_only
+issues_authority: false
 availability: daemon_only
 required_caps:
   - ryeos.execute.config.bundle-release/execution-environment-products
   - ryeos.execute.config.bundle-release/execution-tool-products
-  - ryeos.execute.config.bundle-release/native-build-products
-  - ryeos.execute.config.bundle-release/portable-build-products
+  - ryeos.execute.config.release-execution/native-build-products
+  - ryeos.execute.config.release-execution/portable-build-products
   - ryeos.execute.service.bundle-release/generation-build
   - ryeos.execute.tool.ryeos/bundle-release/native-build
   - ryeos.execute.tool.ryeos/bundle-release/portable-build

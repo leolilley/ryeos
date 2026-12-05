@@ -210,6 +210,13 @@ const CLASSIFIED: &[(&str, &str, Class, &str, &str)] = &[
         "require_admitted_operator(",
     ),
     (
+        "bundle-release/bootstrap",
+        "project_path",
+        Class::Admitted,
+        "crates/daemon/ryeos-api/src/handlers/bundle_release.rs",
+        "admit_handler_live_path(",
+    ),
+    (
         "bundle-release/submit",
         "project_path",
         Class::Admitted,
@@ -247,7 +254,6 @@ const CLASSIFIED: &[(&str, &str, Class, &str, &str)] = &[
         "crates/daemon/ryeos-api/src/handlers/bundle_pull.rs",
         "require_admitted_operator(",
     ),
-    ("bundle/sign", "registry_root", Class::LocalOnly, "", ""),
     (
         "bundle/verify",
         "registry_root",
@@ -650,6 +656,16 @@ const CLASSIFIED: &[(&str, &str, Class, &str, &str)] = &[
 /// reason, which must say what the value is and why it reaches nothing of the
 /// host or of another principal.
 const NO_HOST_RESOURCE: &[(&str, &str, &str)] = &[
+    (
+        "threads/list",
+        "facet_key",
+        "the name of a facet stamped on a thread, filtering rows the caller's reader already reads; it names no key, path or principal",
+    ),
+    (
+        "threads/list",
+        "project",
+        "a pid:v1 project identity, never a path (a path is refused thread_list_project_not_identity); it only narrows the candidate walk to the checkouts the node's registry holds for that identity, and every row is still judged against its signed subject by the caller's reader",
+    ),
     (
         "admission/claim",
         "public_key",

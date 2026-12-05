@@ -409,6 +409,7 @@ pub(super) fn spawn_runtime(params: SpawnRuntimeParams<'_>) -> Result<SpawnedRun
             state,
             workspace_lifeline.as_ref(),
             thread_id,
+            &super::super::declared_overlay_placeholders(&admitted_mounts),
         ) {
             Ok(view) => view,
             Err(error) => {
@@ -780,6 +781,12 @@ enum ManagedReleaseError {
 impl ReleaseTestimony for ManagedReleaseError {
     fn cleanup_is_settled(&self) -> bool {
         matches!(self, Self::Release(error) if error.cleanup_is_settled())
+    }
+    fn target_not_executed(&self) -> Option<&lillux::TargetNotExecuted> {
+        match self {
+            Self::Release(error) => error.target_not_executed(),
+            Self::IncompleteOccupancyContract => None,
+        }
     }
 }
 

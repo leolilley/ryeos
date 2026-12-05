@@ -133,6 +133,18 @@ jobs:
           echo "Tag commit: $TAG_COMMIT"
           echo "Build date: $BUILD_DATE"
 
+      # Every cut since the last release (a runtime epoch or schema/format
+      # version, a kind schema, a node-policy profile or section, a bundle
+      # re-sign) must have a release-notes entry with the operator's steps.
+      # It runs on rehearsals too, so a dry run shows the same refusal.
+      - name: Every cut since the last release has a release-notes entry
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+          SOURCE_SHA: ${{ steps.source.outputs.sha }}
+        run: |
+          python3 -I -B .ryeos/tools/ryeos/development/repository-validation/lib/release-cuts.py \
+            check --to "$SOURCE_SHA" --version "$VERSION"
+
   # The real release. It never runs in a rehearsal, and it is the only job that
   # names the official publisher key: a job that is not scheduled is never sent
   # to a runner, so a dry run cannot be handed the secret (decision 42).
@@ -141,6 +153,8 @@ jobs:
     needs: qualify
     if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-latest
+    # A real publish waits for the release environment's required reviewer.
+    environment: release
     permissions:
       contents: write # reads the release's existing assets to plan a retry
       packages: write # candidate tags only; promotion is the release job's
@@ -647,6 +661,8 @@ jobs:
     needs: [qualify, publish, rollover]
     if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-latest
+    # A real publish waits for the release environment's required reviewer.
+    environment: release
     permissions:
       contents: write # immutable bundle assets on the GitHub release
       packages: write # promotion to the version and latest tags

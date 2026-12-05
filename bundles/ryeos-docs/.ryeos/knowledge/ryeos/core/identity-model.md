@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T22:08:44Z:8d236a71ebf1657b8693ae94fd879e3956b290e3e9d4e7df81947db47a267619:SS1709+sLROFOLzlNFZnu+oBej+c2hhFIkJNYWf2loYx9ZmH3LVbaSGaZTBk/cVUKnYF03kKeKfoIe2C5kl6Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T03:07:12Z:a3545aa561cd8b0c78a7815ae742d3c7fc231379711e9a848b4a3ce0a24b53cc:ozgKtfVC24byshlCSOTaX0rlINg6KO7YzI2yceW66AvWGnUWJCdP2VYZHh453DLHabdi7SC8wsj3/QpAX2szDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [identity, trust, keys, security, fundamentals]
@@ -271,9 +271,13 @@ in its `authorized_keys` row.
 ### Naming principals across nodes
 
 A key is named by its fingerprint, `fp:<64 lowercase hex>`, on every node:
-request authentication, grants, thread records and per-principal storage keys
-all use that one spelling, and a handler that takes a principal from input
-accepts nothing else (`principal_storage_key` refuses any other form). A site
+request authentication, grants and thread records all use that one spelling,
+and a handler that takes a principal from input accepts nothing else
+(`principal_storage_key` refuses any other form). A person's hosted space and
+the owner named on their snapshots are keyed by the owner principal that the
+calling key speaks for, resolved at each use, so every key of one person
+reaches the same space; a key with no owner is refused, never given a space of
+its own by its fingerprint. A site
 is `site:<name>`. A principal that arrives from another site is shown as
 `fp:<hex>@site:<origin>` when its grant records an origin; that string is for
 display and is never parsed back into authority.

@@ -317,7 +317,10 @@ fn select_service_handler_context(
     current_site_id: &str,
     origin_site_id: &str,
 ) -> Result<ryeos_app::handler_context::HandlerContext> {
-    match ryeos_app::service_registry::extract_ui_dispatch(metadata)? {
+    // The bounds the signed item declares for its handler travel with the
+    // context, whichever way the context was chosen.
+    let limits = ryeos_app::service_registry::extract_service_limits(metadata)?;
+    let context = match ryeos_app::service_registry::extract_ui_dispatch(metadata)? {
         ryeos_app::service_registry::UiDispatchMode::SessionLocal => local_handler_context
             .ok_or_else(|| {
                 anyhow::anyhow!(
@@ -349,7 +352,8 @@ fn select_service_handler_context(
                 ))
             }
         }
-    }
+    }?;
+    Ok(context.with_service_limits(limits))
 }
 
 /// The terminal a durable stop intent commits for any later finalizer. A
@@ -1286,6 +1290,12 @@ pub async fn execute_service_verified(
                 ))
             })
             .transpose()?;
+        // The dispatching execution's chain root, read from its own thread
+        // record: the only source of a handler's invoking chain root. A direct
+        // invocation was dispatched by no execution and carries none.
+        let invoking_chain_root = inline_parent
+            .as_ref()
+            .map(|parent| parent.chain_root_id.clone());
         // Take the handler task's place in the state-task tracker before any
         // registration or write: a daemon that is shutting down refuses here,
         // leaving no running root behind, and the spawn below cannot be
@@ -1354,6 +1364,7 @@ pub async fn execute_service_verified(
         let task_service_ref = service_ref.to_string();
         let task_invocation_id = invocation_id.clone();
         let task_launch_origin = service_launch_origin;
+        let task_invoking_chain_root = invoking_chain_root;
         let task_principal = ctx.principal_fingerprint.clone();
         let task_scopes = ctx.caller_scopes.clone();
         let task_current_site_id = ctx.plan_ctx.current_site_id.clone();
@@ -1372,7 +1383,8 @@ pub async fn execute_service_verified(
                     &task_origin_site_id,
                 )?
                 .with_recorded_service_root_id(task_invocation_id.clone())?
-                .with_launch_origin_chain(task_launch_origin);
+                .with_launch_origin_chain(task_launch_origin)
+                .with_invoking_chain_root(task_invoking_chain_root);
                 let handler = task_state
                     .services
                     .get(&task_endpoint)
@@ -1473,7 +1485,10 @@ pub async fn execute_service_verified(
             &ctx.caller_scopes,
             &ctx.plan_ctx.current_site_id,
             &ctx.plan_ctx.origin_site_id,
-        )?;
+        )?
+        // Only a recorded call has a dispatching thread to read a chain root
+        // from; a trusted local context never carries one in.
+        .with_invoking_chain_root(None);
         let handler = state
             .services
             .get(&endpoint)
@@ -1484,48 +1499,8 @@ pub async fn execute_service_verified(
         disclose_node_service_result(state, disclosure_class, disclosure.as_ref(), result)
     };
 
-    let value = dispatch_result.map_err(|e| {
-        // Extract typed HandlerError to preserve HTTP semantics.
-        // Without this, HandlerError::NotFound surfaces as 500 via
-        // the generic Internal(#[from] anyhow::Error) path.
-        //
-        // Walk the whole error chain (not just the root) so a HandlerError
-        // wrapped in `.context(...)` still maps to the right status — this
-        // matches the route path's `extract_handler_error`. A root-only
-        // `downcast_ref` here silently degraded wrapped NotFound/Conflict to
-        // 500, diverging from the route (which returned 404/409 for the same
-        // handler error).
-        use ryeos_app::handler_error::HandlerError;
-        let e = match e.downcast::<crate::dispatch_error::DispatchError>() {
-            Ok(dispatch_error) => return dispatch_error,
-            Err(error) => error,
-        };
-        match ryeos_app::handler_error::extract_handler_error(&e) {
-            Some(HandlerError::NotFound) => crate::dispatch_error::DispatchError::NotFound,
-            Some(HandlerError::Conflict(msg)) => {
-                crate::dispatch_error::DispatchError::Conflict(msg)
-            }
-            // The handler's own refusal, in its own words. The capability
-            // check above already passed, so this is never reported as a
-            // missing capability.
-            Some(HandlerError::Forbidden(reason)) => {
-                crate::dispatch_error::DispatchError::ServiceRefused {
-                    service_ref: service_ref.to_string(),
-                    reason,
-                }
-            }
-            Some(HandlerError::BadRequest(msg)) => {
-                crate::dispatch_error::DispatchError::MethodInvalidArg {
-                    method: endpoint.clone(),
-                    reason: msg,
-                }
-            }
-            Some(HandlerError::Structured { code, status, body }) => {
-                crate::dispatch_error::DispatchError::StructuredService { code, status, body }
-            }
-            _ => crate::dispatch_error::DispatchError::Internal(e),
-        }
-    })?;
+    let value =
+        dispatch_result.map_err(|e| service_handler_dispatch_error(e, service_ref, &endpoint))?;
 
     Ok(ServiceExecutionResult {
         value,
@@ -1537,10 +1512,91 @@ pub async fn execute_service_verified(
     })
 }
 
+/// The dispatch error a service handler's failure becomes: a typed handler
+/// refusal keeps its status, code and body (the route path reads the same
+/// chain with `extract_handler_error`); anything else is internal.
+fn service_handler_dispatch_error(
+    e: anyhow::Error,
+    service_ref: &str,
+    endpoint: &str,
+) -> crate::dispatch_error::DispatchError {
+    // Extract typed HandlerError to preserve HTTP semantics.
+    // Without this, HandlerError::NotFound surfaces as 500 via
+    // the generic Internal(#[from] anyhow::Error) path.
+    //
+    // Walk the whole error chain (not just the root) so a HandlerError
+    // wrapped in `.context(...)` still maps to the right status — this
+    // matches the route path's `extract_handler_error`. A root-only
+    // `downcast_ref` here silently degraded wrapped NotFound/Conflict to
+    // 500, diverging from the route (which returned 404/409 for the same
+    // handler error).
+    use ryeos_app::handler_error::HandlerError;
+    let e = match e.downcast::<crate::dispatch_error::DispatchError>() {
+        Ok(dispatch_error) => return dispatch_error,
+        Err(error) => error,
+    };
+    match ryeos_app::handler_error::extract_handler_error(&e) {
+        Some(HandlerError::NotFound) => crate::dispatch_error::DispatchError::NotFound,
+        Some(HandlerError::Conflict(msg)) => crate::dispatch_error::DispatchError::Conflict(msg),
+        // The handler's own refusal, in its own words. The capability
+        // check above already passed, so this is never reported as a
+        // missing capability.
+        Some(HandlerError::Forbidden(reason)) => {
+            crate::dispatch_error::DispatchError::ServiceRefused {
+                service_ref: service_ref.to_owned(),
+                reason,
+            }
+        }
+        Some(HandlerError::BadRequest(msg)) => {
+            crate::dispatch_error::DispatchError::MethodInvalidArg {
+                method: endpoint.to_owned(),
+                reason: msg,
+            }
+        }
+        Some(HandlerError::Structured { code, status, body }) => {
+            crate::dispatch_error::DispatchError::StructuredService { code, status, body }
+        }
+        _ => crate::dispatch_error::DispatchError::Internal(e),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::collections::HashMap;
+
+    /// The route a service handler's stale-plan refusal takes to the caller:
+    /// the handler's error becomes the dispatch error the response is built
+    /// from, and that body names the differing plan paths and no value.
+    #[test]
+    fn a_service_handlers_stale_plan_refusal_reaches_the_response_body_with_its_paths() {
+        use ryeos_state::external_content::products::qualification::QualificationRefused;
+        let paths = vec![
+            "/nodes/0/spec/cwd".to_owned(),
+            "/nodes/0/spec/env/API_TOKEN".to_owned(),
+        ];
+        let handler_error = QualificationRefused::stale_with_plan_paths(
+            "qualification verifier consistency failed: current.artifact_identity",
+            paths.clone(),
+        )
+        .context("qualify the product");
+        let dispatch = service_handler_dispatch_error(
+            handler_error,
+            "service:external-content/qualify-product",
+            "external-content.qualify-product",
+        );
+        assert_eq!(dispatch.http_status(), axum::http::StatusCode::CONFLICT);
+        let body = crate::structured_error::dispatch_error_value(&dispatch);
+        assert_eq!(body["code"], "qualification_stale");
+        assert_eq!(
+            body["details"],
+            serde_json::json!({ "differing_plan_paths": paths })
+        );
+        let text = body.to_string();
+        for value in ["hunter2", "/work"] {
+            assert!(!text.contains(value), "{text}");
+        }
+    }
 
     fn no_floor() -> ryeos_app::secret_floor::SecretFloor {
         ryeos_app::secret_floor::SecretFloor::from_values(vec![])

@@ -1,5 +1,5 @@
-//! `ryeos trust {pin,scope,retire,revoke,succeed}`: request builders for the
-//! signed offline trust operations.
+//! `ryeos trust {pin,scope,retire,revoke,succeed,succession-statement}` and `ryeos trust principal
+//! {pin,unpin}`: request builders for the signed offline trust operations.
 //!
 //! Each verb turns its flags into an operation, arguments and inputs and
 //! applies it to the stopped local node through the same library the daemon
@@ -203,6 +203,157 @@ struct SucceedArgs {
     json: bool,
 }
 
+#[derive(Parser, Debug)]
+#[command(
+    name = "ryeos trust succession-statement",
+    about = "Write the statement that replaces a publisher key by a new one, signed by the old key",
+    long_about = "Signs a ryeos/trust-succession/v1 statement naming the new public key with the old private key, and writes it to --out, which must not exist. The old key is taken from the file you name and must hash to --old-fingerprint; no node key or operator key is read, and no node is needed. A puller applies the statement with `ryeos trust succeed --from <file> --old <fingerprint>`.",
+    no_binary_name = true
+)]
+struct SuccessionStatementArgs {
+    /// The old publisher's private key file (PEM).
+    #[arg(long = "old-key")]
+    old_key: PathBuf,
+
+    /// Fingerprint (64 hex) the old key file must have; anything else is refused.
+    #[arg(long = "old-fingerprint")]
+    old_fingerprint: String,
+
+    /// The new key: its PUBLISHER_TRUST.toml, or `ed25519:<base64 public key>`.
+    #[arg(long = "new-key")]
+    new_key: String,
+
+    /// Where to write the signed statement; refused when the file exists.
+    #[arg(long)]
+    out: PathBuf,
+}
+
+/// The new key named by `--new-key`: an inline `ed25519:<base64>` public key,
+/// or a publisher trust document read from the path.
+fn read_new_key(source: &str) -> Result<lillux::crypto::VerifyingKey> {
+    if let Some(encoded) = source.strip_prefix("ed25519:") {
+        let bytes = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, encoded)
+            .context("--new-key is not valid base64")?;
+        let array: [u8; 32] = bytes
+            .try_into()
+            .map_err(|_| anyhow::anyhow!("--new-key must decode to 32 bytes"))?;
+        return lillux::crypto::VerifyingKey::from_bytes(&array)
+            .map_err(|error| anyhow::anyhow!("--new-key is not an ed25519 public key: {error}"));
+    }
+    let bytes = crate::offline_apply::read_input(
+        std::path::Path::new(source),
+        "new key trust document",
+        DOCUMENT_MAX_BYTES,
+    )?;
+    let text = String::from_utf8(bytes).context("the new key trust document is not UTF-8")?;
+    ryeos_engine::trust::PublisherTrustDoc::parse(&text)
+        .and_then(|doc| doc.decode_verifying_key())
+        .map_err(|error| anyhow::anyhow!("{error}"))
+}
+
+/// Sign the succession of `old_key` by `new_key`, after checking that the old
+/// key is the one the caller named.
+fn render_succession_statement(
+    old_key: &lillux::crypto::SigningKey,
+    old_fingerprint: &str,
+    new_key: &lillux::crypto::VerifyingKey,
+    issued_at: &str,
+) -> Result<String> {
+    let actual = ryeos_engine::trust::compute_fingerprint(&old_key.verifying_key());
+    if actual != old_fingerprint {
+        bail!(
+            "the old key file has fingerprint {actual}, not the named {old_fingerprint};              nothing was signed"
+        );
+    }
+    if ryeos_engine::trust::compute_fingerprint(new_key) == actual {
+        bail!("the new key is the old key; nothing was signed");
+    }
+    ryeos_engine::trust::SuccessionStatement::new(&actual, new_key, issued_at)
+        .render_signed(old_key)
+        .map_err(|reason| anyhow::anyhow!("sign the succession statement: {reason}"))
+}
+
+fn run_succession_statement(argv: &[String], console: &crate::tty::Console) -> Result<()> {
+    let Some(args) = parse_or_render_help::<SuccessionStatementArgs>(argv, console)? else {
+        return Ok(());
+    };
+    let old_key = lillux::crypto::load_signing_key(&args.old_key)
+        .with_context(|| format!("read the old key file {}", args.old_key.display()))?;
+    let new_key = read_new_key(&args.new_key)?;
+    let statement = render_succession_statement(
+        &old_key,
+        &args.old_fingerprint,
+        &new_key,
+        &lillux::time::iso8601_now(),
+    )?;
+    if lillux::inspect_optional_entry_no_follow(&args.out)?.is_some() {
+        bail!(
+            "{} already exists; it is not overwritten",
+            args.out.display()
+        );
+    }
+    lillux::atomic_write(&args.out, statement.as_bytes())
+        .with_context(|| format!("write {}", args.out.display()))?;
+    console.text(&format!(
+        "wrote {}: {} succeeded by {}\napply it with `ryeos trust succeed --from {} --old {}`\n",
+        args.out.display(),
+        args.old_fingerprint,
+        ryeos_engine::trust::compute_fingerprint(&new_key),
+        args.out.display(),
+        args.old_fingerprint,
+    ))?;
+    Ok(())
+}
+
+/// Largest principal record the verb reads; the operation's input slot allows
+/// the same.
+const PRINCIPAL_RECORD_MAX_BYTES: u64 = 1024 * 1024;
+
+#[derive(Parser, Debug)]
+#[command(
+    name = "ryeos trust principal pin",
+    about = "Pin a principal record on a stopped node",
+    long_about = "Verifies the record, shows the keys it names and the events the pin adds (revokes first), and writes a node-signed pin beside the record. --expect-head is the digest of the record's last event as the operator read it; a record with another head is refused. A pinned record may later be replaced only by one that extends it. The node must be stopped.",
+    no_binary_name = true
+)]
+struct PrincipalPinArgs {
+    /// The principal record file (JSON).
+    #[arg(long = "record")]
+    record: PathBuf,
+
+    /// Digest of the record's last event (64 lowercase hex).
+    #[arg(long = "expect-head")]
+    expect_head: String,
+
+    #[arg(long)]
+    app_root: Option<PathBuf>,
+
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Parser, Debug)]
+#[command(
+    name = "ryeos trust principal unpin",
+    about = "Withdraw the pinned record of a principal on a stopped node",
+    long_about = "Writes a node-signed tombstone for the principal's pin. The pin cannot be put back. The node must be stopped.",
+    no_binary_name = true
+)]
+struct PrincipalUnpinArgs {
+    /// The principal, pid:v1:<hex>.
+    principal: String,
+
+    /// Why the pin is withdrawn.
+    #[arg(long)]
+    reason: String,
+
+    #[arg(long)]
+    app_root: Option<PathBuf>,
+
+    #[arg(long)]
+    json: bool,
+}
+
 fn app_root(explicit: Option<PathBuf>) -> Result<PathBuf> {
     Ok(ryeos_node::NodeConfig::load_local(explicit)?.app_root)
 }
@@ -253,6 +404,7 @@ pub fn run(verb: &str, argv: &[String], console: &crate::tty::Console) -> Result
         "retire" => run_fingerprint::<RetireArgs>(argv, console, "retire", "node.trust.retire"),
         "revoke" => run_fingerprint::<RevokeArgs>(argv, console, "revoke", "node.trust.revoke"),
         "succeed" => run_succeed(argv, console),
+        "succession-statement" => run_succession_statement(argv, console),
         other => bail!("unknown trust verb `{other}`"),
     }
 }
@@ -289,6 +441,131 @@ impl DeliveredRequest {
             self.runtime_authority.join(", ")
         ))
     }
+}
+
+/// `ryeos trust principal <verb>`; `argv` follows the verb.
+pub fn run_principal(verb: &str, argv: &[String], console: &crate::tty::Console) -> Result<()> {
+    match verb {
+        "pin" => run_principal_pin(argv, console),
+        "unpin" => run_principal_unpin(argv, console),
+        other => bail!("unknown trust principal verb `{other}`"),
+    }
+}
+
+/// What a principal pin shows the operator before it is applied: the keys the
+/// record names with their states, then the events the pin adds, revokes
+/// first.
+fn describe_principal_pin(
+    principal: &str,
+    head_seq: u64,
+    head_digest: &str,
+    report: &ryeos_engine::trust::PinReport,
+) -> String {
+    let mut text = format!("principal {principal}\nhead {head_seq} {head_digest}\nkeys:\n");
+    for (fp, state) in &report.keys {
+        text.push_str(&format!(
+            "  {fp} {}\n",
+            ryeos_node::offline_operation::handlers::principal_key_state_name(*state)
+        ));
+    }
+    if report.added_events.is_empty() {
+        text.push_str("events added: none\n");
+    } else {
+        text.push_str("events added (revokes first):\n");
+        for event in &report.added_events {
+            let kind = serde_json::to_value(event.kind)
+                .ok()
+                .and_then(|value| value.as_str().map(str::to_owned))
+                .unwrap_or_else(|| "?".to_owned());
+            text.push_str(&format!("  {} {kind} {}\n", event.seq, event.subject));
+        }
+    }
+    text
+}
+
+fn run_principal_pin(argv: &[String], console: &crate::tty::Console) -> Result<()> {
+    let Some(args) = parse_or_render_help::<PrincipalPinArgs>(argv, console)? else {
+        return Ok(());
+    };
+    let app_root = app_root(args.app_root.clone())?;
+    refuse_running(&app_root)?;
+    let bytes = crate::offline_apply::read_input(
+        &args.record,
+        "principal record",
+        PRINCIPAL_RECORD_MAX_BYTES,
+    )?;
+    let arguments = ryeos_node::offline_operation::handlers::PrincipalPinArguments {
+        expected_head_digest: args.expect_head.clone(),
+    };
+    arguments.validate()?;
+    let (_, verified) = ryeos_node::offline_operation::handlers::parse_principal_record(&bytes)?;
+    if verified.head_digest() != args.expect_head {
+        // The record's own head is not shown: the expected head must come
+        // from the person, out of band, never be copied from the record.
+        bail!(
+            "principal_pin_head_mismatch: the record's head is not the expected head {}; \
+             confirm the head with the person whose record this is, out of band",
+            args.expect_head
+        );
+    }
+    let report = ryeos_node::offline_operation::handlers::principal_pin_plan(&app_root, &verified)?;
+    if !args.json {
+        console.text(&describe_principal_pin(
+            &verified.principal().to_string(),
+            verified.head_seq(),
+            verified.head_digest(),
+            &report,
+        ))?;
+    }
+    let host = crate::offline_apply::CliHost::new();
+    let applied = host.apply(
+        &app_root,
+        "node.principal.pin",
+        serde_json::to_value(arguments)?,
+        BTreeMap::from([("record".to_owned(), bytes)]),
+        BTreeMap::new(),
+    )?;
+    if args.json {
+        return crate::tty::write_json(
+            &json!({ "status": "applied", "verb": "principal pin", "result": applied.result }),
+        )
+        .map_err(Into::into);
+    }
+    console.text("pinned\n")?;
+    Ok(())
+}
+
+fn run_principal_unpin(argv: &[String], console: &crate::tty::Console) -> Result<()> {
+    let Some(args) = parse_or_render_help::<PrincipalUnpinArgs>(argv, console)? else {
+        return Ok(());
+    };
+    let app_root = app_root(args.app_root.clone())?;
+    refuse_running(&app_root)?;
+    let arguments = ryeos_node::offline_operation::handlers::PrincipalUnpinArguments {
+        principal: args.principal.clone(),
+        reason: args.reason.clone(),
+    };
+    arguments.validate()?;
+    let host = crate::offline_apply::CliHost::new();
+    let applied = host.apply(
+        &app_root,
+        "node.principal.unpin",
+        serde_json::to_value(arguments)?,
+        BTreeMap::new(),
+        BTreeMap::new(),
+    )?;
+    if args.json {
+        return crate::tty::write_json(
+            &json!({ "status": "applied", "verb": "principal unpin", "result": applied.result }),
+        )
+        .map_err(Into::into);
+    }
+    console.text(&format!(
+        "unpinned {} (pin {})\n",
+        applied.result["principal"].as_str().unwrap_or("?"),
+        applied.result["pin_id"].as_str().unwrap_or("?"),
+    ))?;
+    Ok(())
 }
 
 /// The signer trust document a pin carries, the fingerprint its key has, and
@@ -700,6 +977,144 @@ mod tests {
         assert!(
             ScopeArgs::try_parse_from(["fp", "--any-project", "--project", "own:beta"]).is_err()
         );
+    }
+
+    fn throwaway(byte: u8) -> lillux::crypto::SigningKey {
+        lillux::crypto::SigningKey::from_bytes(&[byte; 32])
+    }
+
+    #[test]
+    fn succession_statement_refuses_a_key_with_another_fingerprint() {
+        let (old, other, new) = (throwaway(61), throwaway(62), throwaway(63));
+        let other_fp = ryeos_engine::trust::compute_fingerprint(&other.verifying_key());
+        let error = render_succession_statement(
+            &old,
+            &other_fp,
+            &new.verifying_key(),
+            "2026-12-01T00:00:00Z",
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("not the named"), "{error}");
+        let old_fp = ryeos_engine::trust::compute_fingerprint(&old.verifying_key());
+        let error = render_succession_statement(
+            &old,
+            &old_fp,
+            &old.verifying_key(),
+            "2026-12-01T00:00:00Z",
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("is the old key"), "{error}");
+    }
+
+    #[test]
+    fn succession_statement_output_is_what_succeed_verifies() {
+        let (old, new) = (throwaway(64), throwaway(65));
+        let old_fp = ryeos_engine::trust::compute_fingerprint(&old.verifying_key());
+        let text = render_succession_statement(
+            &old,
+            &old_fp,
+            &new.verifying_key(),
+            "2026-12-01T00:00:00Z",
+        )
+        .unwrap();
+        let record = ryeos_engine::trust::SignerRecord::new(
+            &old.verifying_key(),
+            "old",
+            ryeos_engine::trust::SignerRole::Publisher,
+            ryeos_engine::trust::SignerScope::publisher_default(),
+            ryeos_engine::trust::SignerStatus::Active,
+        );
+        let parsed =
+            ryeos_engine::trust::SuccessionStatement::parse_and_verify(&text, &record).unwrap();
+        assert_eq!(parsed.old_fingerprint, old_fp);
+        assert_eq!(
+            parsed.new_fingerprint,
+            ryeos_engine::trust::compute_fingerprint(&new.verifying_key())
+        );
+    }
+
+    #[test]
+    fn succession_statement_reads_the_new_key_inline_or_from_a_trust_document() {
+        use base64::Engine as _;
+        let new = throwaway(66);
+        let encoded = format!(
+            "ed25519:{}",
+            base64::engine::general_purpose::STANDARD.encode(new.verifying_key().as_bytes())
+        );
+        assert_eq!(read_new_key(&encoded).unwrap(), new.verifying_key());
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("PUBLISHER_TRUST.toml");
+        let doc = ryeos_engine::trust::PublisherTrustDoc {
+            public_key: encoded,
+            fingerprint: ryeos_engine::trust::compute_fingerprint(&new.verifying_key()),
+            owner: "t".to_owned(),
+        };
+        std::fs::write(&path, doc.to_toml()).unwrap();
+        assert_eq!(
+            read_new_key(path.to_str().unwrap()).unwrap(),
+            new.verifying_key()
+        );
+        assert!(read_new_key("ed25519:AAAA").is_err());
+    }
+
+    #[test]
+    fn succession_statement_arguments_parse() {
+        let args = SuccessionStatementArgs::try_parse_from([
+            "--old-key",
+            "old.pem",
+            "--old-fingerprint",
+            "ab",
+            "--new-key",
+            "new.toml",
+            "--out",
+            "s.yaml",
+        ])
+        .unwrap();
+        assert_eq!(args.old_fingerprint, "ab");
+        assert!(SuccessionStatementArgs::try_parse_from(["--old-key", "old.pem"]).is_err());
+    }
+
+    #[test]
+    fn principal_pin_preview_lists_keys_and_revokes_first() {
+        use ryeos_engine::trust::{PrincipalEventKind, principal_record_for_tests};
+        let key = |byte: u8| lillux::crypto::SigningKey::from_bytes(&[byte; 32]);
+        let (root, k2, k3) = (key(1), key(2), key(3));
+        let record = principal_record_for_tests(
+            &root,
+            &[
+                (PrincipalEventKind::AddKey, &root, &k2),
+                (PrincipalEventKind::AddKey, &root, &k3),
+                (PrincipalEventKind::RevokeKey, &root, &k2),
+            ],
+        );
+        let verified = record.verify().unwrap();
+        let report = ryeos_engine::trust::pin_report(None, &verified);
+        let text = describe_principal_pin(
+            &verified.principal().to_string(),
+            verified.head_seq(),
+            verified.head_digest(),
+            &report,
+        );
+        assert!(text.contains(&format!("principal {}", record.principal)));
+        let k2_fp = format!(
+            "fp:{}",
+            lillux::signature::compute_fingerprint(&k2.verifying_key())
+        );
+        assert!(text.contains(&format!("  {k2_fp} revoked\n")), "{text}");
+        let revoke = text.find("3 revoke_key").expect("the revoke is listed");
+        let add = text.find("1 add_key").expect("the adds are listed");
+        assert!(revoke < add, "{text}");
+    }
+
+    #[test]
+    fn principal_pin_arguments_parse() {
+        let pin = PrincipalPinArgs::try_parse_from(["--record", "r.json", "--expect-head", "ab"])
+            .unwrap();
+        assert_eq!(pin.expect_head, "ab");
+        let unpin =
+            PrincipalUnpinArgs::try_parse_from(["pid:v1:aa", "--reason", "because"]).unwrap();
+        assert_eq!(unpin.reason, "because");
+        assert!(PrincipalUnpinArgs::try_parse_from(["pid:v1:aa"]).is_err());
     }
 
     #[test]

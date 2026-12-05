@@ -61,6 +61,8 @@ BUNDLE_SET="standard"
 JOBS=""            # cargo -j N; empty = cargo default (all cores)
 CRATES_OVERRIDE="" # space-separated Cargo package list; empty = bundle-set default
 POPULATE_ALL=0     # explicit opt-in to rebuild the whole bundle set
+RETAIN_PAYLOADS=0  # build nothing; every payload comes from the existing generation
+PAYLOADS_ONLY=0    # build only packages that own a payload in the set (disposable targets only)
 # The build profile is an explicit artifact property, not ambient process
 # configuration. Containers pass the same closed value through this CLI.
 # `test` is release optimisation plus the test-only stub driver in the
@@ -80,6 +82,15 @@ while [[ $# -gt 0 ]]; do
     --crates) CRATES_OVERRIDE="$2"; shift 2 ;;
     --build-profile) BUILD_PROFILE="$2"; shift 2 ;;
     --all) POPULATE_ALL=1; shift ;;
+    # Select no package: every payload is taken from the existing bundle
+    # generation (already staged in bundles/*/.ryeos/bin/<triple>/), then the
+    # selected bundle set is published and signed as usual.
+    --retain-payloads) RETAIN_PAYLOADS=1; shift ;;
+    # Build only the selected packages that own a payload in the set. The
+    # policy readers that own no payload (the daemon and the CLI) are skipped,
+    # so no reader outlives this run: refused unless the target directory is
+    # marked disposable (see DISPOSABLE_TARGET_MARKER below).
+    --payloads-only) PAYLOADS_ONLY=1; shift ;;
     *) ryeos_term_fail "unknown argument: $1"; exit 2 ;;
   esac
 done
@@ -92,13 +103,21 @@ esac
 # Refuse to build the whole workspace implicitly — that full release build is
 # what exhausts memory. The caller must be explicit: name the packages that
 # changed, or opt into the whole set with --all.
-if [[ -n "$CRATES_OVERRIDE" && "$POPULATE_ALL" -eq 1 ]]; then
-  ryeos_term_fail "--crates and --all are mutually exclusive build scopes"
+scopes=0
+[[ -n "$CRATES_OVERRIDE" ]] && scopes=$((scopes + 1))
+(( POPULATE_ALL == 1 )) && scopes=$((scopes + 1))
+(( RETAIN_PAYLOADS == 1 )) && scopes=$((scopes + 1))
+if (( scopes > 1 )); then
+  ryeos_term_fail "--crates, --all and --retain-payloads are mutually exclusive build scopes"
   exit 2
 fi
-if [[ -z "$CRATES_OVERRIDE" && "$POPULATE_ALL" -ne 1 ]]; then
+if (( scopes == 0 )); then
   ryeos_term_fail "refusing to rebuild the full bundle set implicitly"
-  ryeos_term_info "pass --crates \"<Cargo package ...>\" for a focused rebuild, or --all to rebuild '$BUNDLE_SET'"
+  ryeos_term_info "pass --crates \"<Cargo package ...>\" for a focused rebuild, --all to rebuild '$BUNDLE_SET', or --retain-payloads to publish the existing generation"
+  exit 2
+fi
+if (( PAYLOADS_ONLY == 1 && RETAIN_PAYLOADS == 1 )); then
+  ryeos_term_fail "--payloads-only selects packages to build; --retain-payloads builds none"
   exit 2
 fi
 
@@ -257,6 +276,17 @@ elif [[ "$TARGET" != /* ]]; then
   TARGET="$ROOT/$TARGET"
 fi
 ryeos_term_info "target directory $TARGET"
+
+# A target directory whose build graph is removed after this run (the gate's
+# disposable bundle target) carries this marker. Only there may the policy
+# readers that own no payload be skipped: none of their builds would outlive
+# the run anyway.
+DISPOSABLE_TARGET_MARKER="$TARGET/.ryeos-disposable-bundle-target"
+if (( PAYLOADS_ONLY == 1 )) && [[ ! -f "$DISPOSABLE_TARGET_MARKER" ]]; then
+  ryeos_term_fail "--payloads-only requires a disposable target directory"
+  ryeos_term_info "$DISPOSABLE_TARGET_MARKER is absent; the daemon and CLI built here would be kept, so they must be built from the same sources as the payloads"
+  exit 2
+fi
 
 CORE="$ROOT/bundles/core"
 KNOWLEDGE="$ROOT/bundles/knowledge"
@@ -527,6 +557,25 @@ if [[ -n "$CRATES_OVERRIDE" ]]; then
       (( present == 1 )) || pkgs+=("$required")
     done
   fi
+fi
+if (( RETAIN_PAYLOADS == 1 )); then
+  pkgs=()
+fi
+
+# With --payloads-only the policy-reader rule above has already run over the
+# whole selection; dropping the readers that own no payload leaves every
+# published reader built from one source.
+if (( PAYLOADS_ONLY == 1 )); then
+  payload_owners="$(staged_payload_records_for_set | cut -f3 | sort -u)"
+  kept=()
+  for p in "${pkgs[@]}"; do
+    if grep -Fxq -- "$p" <<<"$payload_owners"; then
+      kept+=("$p")
+    else
+      ryeos_term_info "payloads only: not building $p (owns no payload in $BUNDLE_SET)"
+    fi
+  done
+  pkgs=("${kept[@]}")
 fi
 
 # Publication builds must use the reviewed lockfile. A required resolution

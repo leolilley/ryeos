@@ -1,8 +1,10 @@
 //! `ryeos-core-tools` — unified core tools binary.
 //!
-//! Subcommands: sign, fetch, verify, snapshot, identity, authorize-client.
+//! Subcommands: fetch, verify, snapshot, identity, authorize-client.
 //!
-//! Multi-tool binary for signing and inspecting RyeOS items.
+//! Multi-tool binary for inspecting RyeOS items and building bundles. Signing
+//! items or a bundle with the operator key is not a subcommand here; it runs
+//! only in the operator's own CLI process.
 //! Invoked by tool YAMLs via `bin:ryeos-core-tools <subcommand>`.
 
 use std::io::{self, Read};
@@ -11,11 +13,14 @@ use std::process::ExitCode;
 
 use anyhow::Context;
 use clap::{Parser, Subcommand};
+use ryeos_core_tools::actions::sign_bundle::{
+    bundle_verify_dependency_roots, canonical_bundle_source, registry_root_trust,
+};
 
 #[derive(Parser, Debug)]
 #[command(
     name = "ryeos-core-tools",
-    about = "Unified core tools binary (sign, fetch, verify, snapshot, identity, authorize-client, admission-token)",
+    about = "Unified core tools binary (fetch, verify, snapshot, identity, authorize-client, admission-token)",
     disable_help_subcommand = true
 )]
 struct Cli {
@@ -29,21 +34,6 @@ struct Cli {
 
 #[derive(Subcommand, Debug)]
 enum Cmd {
-    /// Sign a Rye item by canonical ref after path-anchoring validation.
-    Sign {
-        /// Canonical refs or `.ryeos/...` paths of the items to sign.
-        #[arg(value_name = "ITEM_REF", num_args = 0..)]
-        item_refs: Vec<String>,
-
-        /// Project root (parent of `.ryeos/`).
-        #[arg(long)]
-        project: Option<PathBuf>,
-
-        /// Where to look for the item: `project`.
-        #[arg(long, default_value = "project")]
-        source: String,
-    },
-
     /// Build (re-publish) a bundle from source using the user signing key.
     ///
     /// Runs the full publish pipeline: clean derived artifacts, bootstrap-sign
@@ -179,17 +169,6 @@ enum Cmd {
         source: Option<PathBuf>,
 
         /// Registry/dependency root to include while validating. May be repeated.
-        #[arg(long = "registry-root")]
-        registry_roots: Vec<PathBuf>,
-    },
-
-    /// Sign all signable items in a bundle source tree.
-    BundleSign {
-        /// Bundle source root (directory containing `.ryeos/`).
-        source: Option<PathBuf>,
-
-        /// Registry/dependency root supplying kind schemas, parsers, and handlers.
-        /// Defaults to installed bundle roots. May be repeated.
         #[arg(long = "registry-root")]
         registry_roots: Vec<PathBuf>,
     },
@@ -460,11 +439,6 @@ fn main() -> ExitCode {
 
 fn run(cli: Cli) -> anyhow::Result<()> {
     match cli.cmd {
-        Cmd::Sign {
-            item_refs,
-            project,
-            source,
-        } => run_sign(item_refs, project, source, cli.stdin_json),
         Cmd::Build {
             bundle_source,
             registry_roots,
@@ -499,10 +473,6 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             source,
             registry_roots,
         } => run_bundle_verify(source, registry_roots, cli.stdin_json),
-        Cmd::BundleSign {
-            source,
-            registry_roots,
-        } => run_bundle_sign(source, registry_roots, cli.stdin_json),
         Cmd::Fetch {
             item_ref,
             with_content,
@@ -899,23 +869,6 @@ fn run_build(
     Ok(())
 }
 
-/// Base trust for verifying a bundle's registry dependency roots.
-///
-/// Publishing and signing also run outside any node (a build host, CI): a root
-/// with no node public identity at all is not a node, so it contributes no
-/// signers and only the publishing key itself is trusted. A root that is a
-/// node must load its signer registry, and any failure there is an error.
-fn registry_root_trust(app_root: &Path) -> anyhow::Result<ryeos_engine::trust::TrustStore> {
-    let identity = ryeos_engine::trust::node_public_identity_path(app_root);
-    match std::fs::symlink_metadata(&identity) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            Ok(ryeos_engine::trust::TrustStore::empty())
-        }
-        _ => ryeos_engine::trust::TrustStore::load_node_registry(app_root)
-            .context("load trust store for registry roots"),
-    }
-}
-
 fn run_manifest_sign(
     bundle_source: Option<PathBuf>,
     name: Option<String>,
@@ -1248,7 +1201,9 @@ fn bundle_publish_dependency_roots(
         return bundle_verify_dependency_roots(source_path, registry_roots, app_root);
     }
 
-    if source_bundle_name(source_path)?.as_deref() == Some("core") {
+    if ryeos_core_tools::actions::sign_bundle::source_bundle_name(source_path)?.as_deref()
+        == Some("core")
+    {
         return Ok(vec![source_path.to_path_buf()]);
     }
 
@@ -1280,21 +1235,6 @@ fn reject_unpublished_source_registry_roots(
         }
     }
     Ok(())
-}
-
-fn source_bundle_name(source_path: &Path) -> anyhow::Result<Option<String>> {
-    let source_manifest = source_path
-        .join(ryeos_engine::AI_DIR)
-        .join("manifest.source.yaml");
-    if !source_manifest.exists() {
-        return Ok(None);
-    }
-
-    let raw = std::fs::read_to_string(&source_manifest)
-        .with_context(|| format!("read manifest source {}", source_manifest.display()))?;
-    let source: ryeos_bundle::manifest::BundleManifestSource = serde_yaml::from_str(&raw)
-        .with_context(|| format!("parse manifest source {}", source_manifest.display()))?;
-    Ok(Some(source.name))
 }
 
 fn run_bundle_verify(
@@ -1368,59 +1308,6 @@ fn run_bundle_verify(
     Ok(())
 }
 
-fn bundle_verify_dependency_roots(
-    source_path: &Path,
-    registry_roots: Vec<PathBuf>,
-    app_root: &Path,
-) -> anyhow::Result<Vec<PathBuf>> {
-    let mut dependency_roots: Vec<PathBuf> = Vec::new();
-    if !registry_roots.is_empty() {
-        for root in registry_roots {
-            let root = std::fs::canonicalize(&root)
-                .with_context(|| format!("resolve registry root {}", root.display()))?;
-            if root != source_path && !dependency_roots.iter().any(|seen| seen == &root) {
-                dependency_roots.push(root);
-            }
-        }
-    } else {
-        // Only the installed-bundle fallback needs the source's name. Reading
-        // it here, not up front, lets a caller that names its registry roots
-        // reach its own manifest check, which reports an unparseable source
-        // manifest as a finding instead of this resolver aborting first.
-        let source_name = source_bundle_name(source_path)?;
-        let trust_store = ryeos_engine::trust::TrustStore::load_node_registry(app_root)
-            .context("bundle verify: load node trust store")?;
-        let (registrations, _skipped) =
-            ryeos_node_runtime::bundle_bootstrap::BundleBootstrapLoader {
-                app_root,
-                trust_store: &trust_store,
-            }
-            .load_bundle_section_reporting_skipped()
-            .context("bundle verify: load installed bundle registrations")?;
-        // The dependency set install would plan with: the audited
-        // registrations, each bundle's manifest checked by the same planner
-        // step, so verify answers what install would.
-        let registrations: Vec<_> = registrations
-            .into_iter()
-            .filter(|r| r.path != source_path && Some(&r.name) != source_name.as_ref())
-            .map(|r| ryeos_bundle::installed::RegisteredBundle {
-                name: r.name,
-                registration_path: r.source_file,
-                bundle_root: r.path,
-            })
-            .collect();
-        let installed =
-            ryeos_bundle::installed::plan_inputs_from_registrations(&registrations, &trust_store)
-                .context("bundle verify: load verified installed bundle graph")?;
-        dependency_roots.extend(
-            installed
-                .into_iter()
-                .map(|input| input.source.root_path().clone()),
-        );
-    }
-    Ok(dependency_roots)
-}
-
 #[derive(serde::Deserialize)]
 struct BundleVerifyParams {
     source: PathBuf,
@@ -1438,176 +1325,6 @@ impl BundleVerifyParams {
             self.registry_roots.clone()
         }
     }
-}
-
-fn run_bundle_sign(
-    source: Option<PathBuf>,
-    registry_roots: Vec<PathBuf>,
-    stdin_json: bool,
-) -> anyhow::Result<()> {
-    let (source, registry_roots) = if stdin_json {
-        if source.is_some() {
-            anyhow::bail!("--stdin-json is mutually exclusive with positional SOURCE");
-        }
-        let params: BundleSignParams = serde_json::from_value(read_stdin_json()?)?;
-        let registry_roots = params.registry_roots();
-        (params.source, registry_roots)
-    } else {
-        let source =
-            source.ok_or_else(|| anyhow::anyhow!("SOURCE required (or pass --stdin-json)"))?;
-        (source, registry_roots)
-    };
-
-    let source_path = canonical_bundle_source(&source)?;
-    let app_root = std::env::var("RYEOS_APP_ROOT")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| {
-            dirs::data_dir()
-                .map(|d| d.join("ryeos"))
-                .expect("could not determine XDG data directory")
-        });
-    let dependency_roots = bundle_verify_dependency_roots(&source_path, registry_roots, &app_root)?;
-    let signing_key = load_operator_signing_key()?;
-    let trust_store = registry_root_trust(&app_root)?;
-
-    let report = ryeos_core_tools::actions::sign_bundle::rebuild_and_sign_bundle_items_with_trust(
-        &source_path,
-        &dependency_roots,
-        &signing_key,
-        Some(&trust_store),
-    )
-    .context("bundle sign failed")?;
-
-    println!("{}", serde_json::to_string_pretty(&report)?);
-    if !report.is_total_success() {
-        anyhow::bail!(
-            "bundle sign failed for {} of {} item(s)",
-            report.failed.len(),
-            report.total()
-        );
-    }
-    Ok(())
-}
-
-#[derive(serde::Deserialize)]
-struct BundleSignParams {
-    source: PathBuf,
-    #[serde(default)]
-    registry_root: Option<PathBuf>,
-    #[serde(default)]
-    registry_roots: Vec<PathBuf>,
-}
-
-impl BundleSignParams {
-    fn registry_roots(&self) -> Vec<PathBuf> {
-        if self.registry_roots.is_empty() {
-            self.registry_root.iter().cloned().collect()
-        } else {
-            self.registry_roots.clone()
-        }
-    }
-}
-
-fn canonical_bundle_source(root: &Path) -> anyhow::Result<PathBuf> {
-    let canonical = std::fs::canonicalize(root)
-        .with_context(|| format!("resolve bundle source path {}", root.display()))?;
-    let ai_dir = canonical.join(ryeos_engine::AI_DIR);
-    if !ai_dir.is_dir() {
-        anyhow::bail!(
-            "bundle source {} has no {} directory",
-            canonical.display(),
-            ryeos_engine::AI_DIR
-        );
-    }
-    Ok(canonical)
-}
-
-fn load_operator_signing_key() -> anyhow::Result<lillux::crypto::SigningKey> {
-    let key_path = ryeos_engine::roots::runtime_root()
-        .map_err(|e| anyhow::anyhow!("cannot resolve app root: {e}"))?
-        .operator_signing_key_path();
-
-    if !key_path.exists() {
-        anyhow::bail!(
-            "operator signing key not found at {} — run `ryeos init` first",
-            key_path.display()
-        );
-    }
-
-    ryeos_core_tools::actions::build_bundle::load_signing_key(&key_path)
-        .with_context(|| format!("load signing key from {}", key_path.display()))
-}
-
-fn run_sign(
-    item_refs: Vec<String>,
-    project: Option<PathBuf>,
-    source: String,
-    stdin_json: bool,
-) -> anyhow::Result<()> {
-    use ryeos_core_tools::actions::sign::{SignSource, run_sign_batch};
-
-    let (item_refs, project_arg, source_str) = if stdin_json {
-        if !item_refs.is_empty() {
-            anyhow::bail!("--stdin-json is mutually exclusive with positional ITEM_REF values");
-        }
-        let parsed: StdinSignParams = serde_json::from_value(read_stdin_json()?)?;
-        parsed.into_parts()
-    } else {
-        if item_refs.is_empty() {
-            anyhow::bail!("ITEM_REF required (or pass --stdin-json)");
-        }
-        (item_refs, project, source)
-    };
-
-    if item_refs.is_empty() {
-        anyhow::bail!("ITEM_REF required (or pass item_ref/item_refs in stdin JSON)");
-    }
-
-    let source = SignSource::parse(&source_str)?;
-    let project = project_arg.or_else(|| std::env::current_dir().ok());
-
-    let app_root = ryeos_engine::roots::runtime_root()
-        .map_err(|error| anyhow::anyhow!("cannot resolve app root: {error}"))?;
-    let batch = run_sign_batch(app_root.as_path(), &item_refs, project.as_deref(), source)?;
-    println!("{}", serde_json::to_string_pretty(&batch)?);
-    if !batch.is_total_success() {
-        anyhow::bail!(
-            "{}/{} items failed validation or signing",
-            batch.failed.len(),
-            batch.total()
-        );
-    }
-    Ok(())
-}
-
-#[derive(serde::Deserialize)]
-struct StdinSignParams {
-    #[serde(
-        default,
-        deserialize_with = "ryeos_runtime::scalar_or_vec::deserialize"
-    )]
-    item_refs: Vec<String>,
-    #[serde(default)]
-    item_ref: Option<String>,
-    #[serde(default)]
-    project_path: Option<PathBuf>,
-    #[serde(default = "default_source")]
-    source: String,
-}
-
-impl StdinSignParams {
-    fn into_parts(self) -> (Vec<String>, Option<PathBuf>, String) {
-        let item_refs = if !self.item_refs.is_empty() {
-            self.item_refs
-        } else {
-            self.item_ref.into_iter().collect()
-        };
-        (item_refs, self.project_path, self.source)
-    }
-}
-
-fn default_source() -> String {
-    "project".to_string()
 }
 
 fn resolve_app_root(opt: Option<String>) -> anyhow::Result<std::path::PathBuf> {
@@ -2069,7 +1786,8 @@ mod tests {
         assert_eq!(skipped.len(), 1);
         assert_eq!(skipped[0].name, "pulled");
         assert_eq!(skipped[0].code, "publication_lane_policy_unavailable");
-        // R-35: boot skipping it must not erase its registration or lane.
+        // Skipping a bundle at boot because its lane policy is unavailable
+        // must not erase its registration or its lane.
         let registered = loader.load_registrations().unwrap();
         assert!(
             registered

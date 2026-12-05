@@ -1,25 +1,27 @@
-# ryeos:signed:2026-11-24T20:26:04Z:103ce71af8103e85b2afb1cf873468167bb3373338ffcda6e0328c993345369e:xosBAMEy1DHubsHkcLIXMMeay+KNlmfbNoiApH7C6XobriYBiiXS+Q8LjTnDQSjZTYlzWvZ1Z3ogAcNw6qHTBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T22:32:26Z:8283f26621a6f16657622b1cc27ea8bb9ac0958555b1a69f61ec6281731ab363:X8hs5F5BNsh1jTIUUi3tE0dEtDl08EY6JHHVQbl3hUYn8KnSVsZoZwsAXD4dwFM/T2Mw7WKens3iFsMJmju6Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: authority-calibrate
 version: "1.1.0"
 description: Execute the fixed, operator-only portable, native, Core seed, and substrate calibration lanes and retain one node-authenticated calibration run; this service cannot finalize, authorize, compose, or publish a release.
 endpoint: bundle-release.authority-calibrate
+class: operator_only
+issues_authority: false
 ui_read_only: false
 state_access: read_write
 record_thread: true
 availability: daemon_only
 required_caps:
-  - ryeos.execute.config.bundle-release/core-seed-build-products
-  - ryeos.execute.config.bundle-release/core-seed-capture-products
   - ryeos.execute.config.bundle-release/execution-environment-products
   - ryeos.execute.config.bundle-release/execution-tool-products
-  - ryeos.execute.config.bundle-release/native-build-products
   - ryeos.execute.config.bundle-release/native-qualification
-  - ryeos.execute.config.bundle-release/portable-build-products
   - ryeos.execute.config.bundle-release/portable-qualification
-  - ryeos.execute.config.bundle-release/portable-signed-capture-products
-  - ryeos.execute.config.bundle-release/signed-capture-products
-  - ryeos.execute.config.bundle-release/substrate-build-products
+  - ryeos.execute.config.release-execution/core-seed-build-products
+  - ryeos.execute.config.release-execution/core-seed-capture-products
+  - ryeos.execute.config.release-execution/native-build-products
+  - ryeos.execute.config.release-execution/portable-build-products
+  - ryeos.execute.config.release-execution/portable-signed-capture-products
+  - ryeos.execute.config.release-execution/signed-capture-products
+  - ryeos.execute.config.release-execution/substrate-build-products
   - ryeos.execute.service.bundle-release/authority-calibrate
   - ryeos.execute.service.external-content/launch-product-qualification
   - ryeos.execute.tool.ryeos/bundle-release/core-seed-build

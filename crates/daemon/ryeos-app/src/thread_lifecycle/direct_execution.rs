@@ -35,6 +35,28 @@ fn persistent_session_spawn_error(error: ryeos_engine::error::EngineError) -> an
     }
 }
 
+pub const REALIZATION_MEMBER_ABSENT_CODE: &str = "realization_member_absent";
+pub const REALIZATION_MEMBER_NOT_EXECUTABLE_CODE: &str = "realization_member_not_executable";
+
+/// A `realization:` command names a member its admitted content cannot run.
+/// The command is never taken from anywhere else.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum RealizationMemberRefused {
+    #[error("realization command member `{member}` is absent from `{realization}`")]
+    Absent { member: String, realization: String },
+    #[error("realization command member `{member}` is not an executable regular file")]
+    NotExecutable { member: String },
+}
+
+impl RealizationMemberRefused {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Absent { .. } => REALIZATION_MEMBER_ABSENT_CODE,
+            Self::NotExecutable { .. } => REALIZATION_MEMBER_NOT_EXECUTABLE_CODE,
+        }
+    }
+}
+
 /// Read-only testimony from the existing item-spawn owner. Error text, an
 /// absent PID, or an arbitrary engine error never establish no process contact.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -287,6 +309,16 @@ impl ItemReleaseError {
                 if source.cleanup_is_settled()
         )
     }
+
+    /// Lillux's own statement that the released target was never executed.
+    pub fn target_not_executed(&self) -> Option<&lillux::TargetNotExecuted> {
+        match self {
+            Self::Release(ryeos_engine::error::EngineError::AttachmentReleaseFailed { source }) => {
+                source.target_not_executed()
+            }
+            _ => None,
+        }
+    }
 }
 
 impl SpawnedItemAwaitingAttachment {
@@ -479,6 +511,33 @@ pub struct PreparedItemPlan {
     /// Set by closure admission when a captured plan's callback authority was
     /// admitted through the captured-compatible protocol class.
     captured_callback_class: bool,
+    /// The recording depths the item's resolved executor declared, retained
+    /// into the admitted closure so recovery can re-judge without a registry.
+    recording_depths: Vec<ryeos_state::objects::AdmittedRecordingDepth>,
+}
+
+/// The recording depths a composed item descriptor declares, in the closed
+/// form the admitted closure retains. A malformed declaration is an error.
+fn admitted_recording_depths(
+    execution: &ryeos_engine::kind_registry::ExecutionSchema,
+    composed: &Value,
+) -> Result<Vec<ryeos_state::objects::AdmittedRecordingDepth>> {
+    Ok(retained_recording_depths(
+        ryeos_engine::protocols::item_recording_depths(execution, composed)
+            .context("recording_depths in the composed item descriptor")?,
+    ))
+}
+
+fn retained_recording_depths(
+    declarations: Vec<ryeos_engine::protocol_vocabulary::RecordingDepthDeclaration>,
+) -> Vec<ryeos_state::objects::AdmittedRecordingDepth> {
+    declarations
+        .into_iter()
+        .map(|declaration| ryeos_state::objects::AdmittedRecordingDepth {
+            protocol: declaration.protocol,
+            depth: declaration.depth.name().to_owned(),
+        })
+        .collect()
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -737,17 +796,24 @@ impl PreparedItemPlan {
             _ => return Ok(()),
         };
         let command_is_project_local = Path::new(&spec.cmd).starts_with(project_root);
-        let interpreter_env_is_project_local = spec.env_sources.iter().any(|(name, source)| {
-            *source == ryeos_engine::contracts::RuntimeEnvSource::RuntimeInterpreter
-                && spec
-                    .env
-                    .get(name)
-                    .is_some_and(|value| Path::new(value).starts_with(project_root))
-        });
-        if command_is_project_local || interpreter_env_is_project_local {
-            bail!(
-                "private admitted-input execution refused: the selected interpreter comes from the live project; declare the interpreter/dependency environment as admitted runtime content or use a non-project interpreter"
-            );
+        let project_interpreter = if command_is_project_local {
+            Some(spec.cmd.as_str())
+        } else {
+            spec.env_sources.iter().find_map(|(name, source)| {
+                (*source == ryeos_engine::contracts::RuntimeEnvSource::RuntimeInterpreter)
+                    .then(|| spec.env.get(name))
+                    .flatten()
+                    .filter(|value| Path::new(value.as_str()).starts_with(project_root))
+                    .map(String::as_str)
+            })
+        };
+        if let Some(interpreter) = project_interpreter {
+            return Err(ryeos_engine::error::EngineError::InterpreterNotAdmitted {
+                command: PathBuf::from(interpreter),
+                canonical: PathBuf::from(interpreter),
+                rule: ryeos_engine::error::InterpreterRule::ProjectInterpreterForPrivateInput,
+            }
+            .into());
         }
         Ok(())
     }
@@ -973,20 +1039,17 @@ impl PreparedItemPlan {
                     .entries
                     .iter()
                     .find(|entry| entry.path == selector.relative_path)
-                    .ok_or_else(|| {
-                        anyhow!(
-                            "realization command member `{}` is absent from `{}`",
-                            selector.relative_path,
-                            selector.realization_id
-                        )
+                    .ok_or_else(|| RealizationMemberRefused::Absent {
+                        member: selector.relative_path.clone(),
+                        realization: selector.realization_id.clone(),
                     })?;
                 if entry.kind != ryeos_state::objects::ExternalContentManifestEntryKind::File
                     || entry.mode != Some(0o755)
                 {
-                    bail!(
-                        "realization command member `{}` is not an executable regular file",
-                        selector.relative_path
-                    );
+                    return Err(RealizationMemberRefused::NotExecutable {
+                        member: selector.relative_path.clone(),
+                    }
+                    .into());
                 }
                 require_member_size(entry.size.expect("validated ordinary file has a size"))?;
                 let blob_hash = entry
@@ -1011,20 +1074,17 @@ impl PreparedItemPlan {
                     .entries
                     .iter()
                     .find(|entry| entry.path == selector.relative_path)
-                    .ok_or_else(|| {
-                        anyhow!(
-                            "realization command member `{}` is absent from `{}`",
-                            selector.relative_path,
-                            selector.realization_id
-                        )
+                    .ok_or_else(|| RealizationMemberRefused::Absent {
+                        member: selector.relative_path.clone(),
+                        realization: selector.realization_id.clone(),
                     })?;
                 if entry.kind != ryeos_state::objects::ExternalContentManifestEntryKind::File
                     || entry.mode != Some(0o755)
                 {
-                    bail!(
-                        "realization command member `{}` is not an executable regular file",
-                        selector.relative_path
-                    );
+                    return Err(RealizationMemberRefused::NotExecutable {
+                        member: selector.relative_path.clone(),
+                    }
+                    .into());
                 }
                 require_member_size(
                     entry
@@ -1084,7 +1144,10 @@ impl PreparedItemPlan {
         logical_project_root: Option<&Path>,
         resolved: &ResolvedExecutionRequest,
         protocol: &ryeos_engine::protocols::VerifiedProtocol,
-    ) -> Result<(ryeos_state::objects::AdmittedLaunchArtifactIdentity, String)> {
+    ) -> Result<(
+        ryeos_state::objects::AdmittedLaunchArtifactIdentity,
+        ComparablePlan,
+    )> {
         authority.ensure_guard(guard)?;
         self.bind_execution_endpoint_from_bindings(endpoint_bindings, engine, resolution)?;
         if let Some(selector) = self.realization_command_selector()? {
@@ -1099,13 +1162,12 @@ impl PreparedItemPlan {
         }
         self.bind_logical_project_root(logical_project_root)?;
         let identity = self.admitted_artifact_identity(resolved, protocol)?;
-        let comparable_plan_hash =
-            plan_hash_ignoring_run_bound(&admitted_execution_plan_value_for_command(
-                &self.plan,
-                self.realization_command.is_some(),
-            )?)?;
+        let comparable_plan = ComparablePlan::of(&admitted_execution_plan_value_for_command(
+            &self.plan,
+            self.realization_command.is_some(),
+        )?)?;
         authority.ensure_guard(guard)?;
-        Ok((identity, comparable_plan_hash))
+        Ok((identity, comparable_plan))
     }
 
     /// Return the portable realization coordinate that the executor must bind
@@ -1583,6 +1645,7 @@ impl PreparedItemPlan {
                     protocol_descriptor_document,
                     command: ryeos_state::objects::AdmittedDirectCommandClosure::NodePolicy,
                     admitted_project_root: admitted_project_root.map(Path::to_path_buf),
+                    recording_depths: self.recording_depths.clone(),
                 },
             );
         };
@@ -1625,6 +1688,7 @@ impl PreparedItemPlan {
                             execution_path,
                         },
                     admitted_project_root: admitted_project_root.map(Path::to_path_buf),
+                    recording_depths: self.recording_depths.clone(),
                 },
             );
         }
@@ -1705,6 +1769,7 @@ impl PreparedItemPlan {
                     host_origin,
                 },
                 admitted_project_root: admitted_project_root.map(Path::to_path_buf),
+                recording_depths: self.recording_depths.clone(),
             },
         )
     }
@@ -1782,6 +1847,7 @@ impl PreparedItemPlan {
         let ryeos_state::objects::AdmittedExecutionClosure::DirectItemExecutor {
             command,
             admitted_project_root,
+            recording_depths,
             ..
         } = execution_closure
         else {
@@ -1885,6 +1951,7 @@ impl PreparedItemPlan {
             resource_policy: PersistentSessionResourcePolicy::Ordinary,
             persistent_session_capsule_hash: None,
             captured_callback_class: false,
+            recording_depths: recording_depths.clone(),
         })
     }
 
@@ -2588,6 +2655,17 @@ fn admitted_execution_plan_value(plan: &ExecutionPlan) -> Result<Value> {
 /// there. The plan itself, timeout included, stays retained and hashed as
 /// admitted; this hash is only for comparing a launch with its re-derivation.
 pub(crate) fn plan_hash_ignoring_run_bound(plan_value: &Value) -> Result<String> {
+    let plan = plan_ignoring_run_bound(plan_value);
+    let canonical = lillux::canonical_json_bounded(
+        &plan,
+        ryeos_state::objects::MAX_ADMITTED_LAUNCH_CAPSULE_BYTES,
+    )?;
+    Ok(lillux::sha256_hex(&canonical))
+}
+
+/// The plan with every node's process timeout set to zero: the form a launch
+/// and a deadline-free re-derivation are compared in.
+pub(crate) fn plan_ignoring_run_bound(plan_value: &Value) -> Value {
     let mut plan = plan_value.clone();
     if let Some(nodes) = plan.get_mut("nodes").and_then(Value::as_array_mut) {
         for node in nodes {
@@ -2598,11 +2676,75 @@ pub(crate) fn plan_hash_ignoring_run_bound(plan_value: &Value) -> Result<String>
             }
         }
     }
-    let canonical = lillux::canonical_json_bounded(
-        &plan,
-        ryeos_state::objects::MAX_ADMITTED_LAUNCH_CAPSULE_BYTES,
-    )?;
-    Ok(lillux::sha256_hex(&canonical))
+    plan
+}
+
+/// A re-derived direct plan in its comparable form (every process timeout
+/// zeroed) and that form's hash.
+#[derive(Debug, Clone)]
+pub(crate) struct ComparablePlan {
+    pub hash: String,
+    pub value: Value,
+}
+
+impl ComparablePlan {
+    pub(crate) fn of(plan_value: &Value) -> Result<Self> {
+        Ok(Self {
+            hash: plan_hash_ignoring_run_bound(plan_value)?,
+            value: plan_ignoring_run_bound(plan_value),
+        })
+    }
+}
+
+/// The JSON pointers at which two plans differ, sorted, at most
+/// [`PLAN_OUTLINE_MAX_LEAVES`] of them followed by a count of the rest. A
+/// pointer names a field path (environment variable names included, as object
+/// keys) and never a value: a leaf that differs, or a subtree present on one
+/// side only, is named by its pointer alone.
+pub(crate) fn differing_plan_paths(launch: &Value, current: &Value) -> Vec<String> {
+    fn escape(key: &str) -> String {
+        key.replace('~', "~0").replace('/', "~1")
+    }
+    fn walk(pointer: &str, launch: Option<&Value>, current: Option<&Value>, out: &mut Vec<String>) {
+        match (launch, current) {
+            (Some(Value::Object(a)), Some(Value::Object(b))) => {
+                let keys: std::collections::BTreeSet<&String> = a.keys().chain(b.keys()).collect();
+                for key in keys {
+                    walk(
+                        &format!("{pointer}/{}", escape(key)),
+                        a.get(key),
+                        b.get(key),
+                        out,
+                    );
+                }
+            }
+            (Some(Value::Array(a)), Some(Value::Array(b))) => {
+                for index in 0..a.len().max(b.len()) {
+                    walk(
+                        &format!("{pointer}/{index}"),
+                        a.get(index),
+                        b.get(index),
+                        out,
+                    );
+                }
+            }
+            (a, b) if a == b => {}
+            _ => out.push(if pointer.is_empty() {
+                "/".to_owned()
+            } else {
+                pointer.to_owned()
+            }),
+        }
+    }
+    let mut paths = Vec::new();
+    walk("", Some(launch), Some(current), &mut paths);
+    paths.sort();
+    let total = paths.len();
+    paths.truncate(PLAN_OUTLINE_MAX_LEAVES);
+    if total > PLAN_OUTLINE_MAX_LEAVES {
+        paths.push(format!("...{} more paths", total - PLAN_OUTLINE_MAX_LEAVES));
+    }
+    paths
 }
 
 /// Whether a launched verifier's retained plan and a deadline-free
@@ -3348,7 +3490,10 @@ pub fn with_prepared_external_qualification_local_worker_plan<T>(
                 .isolation
                 .capture_verified_command(Path::new(&spec.cmd), None, None)
                 .map_err(|error| {
-                    anyhow!("capture qualification-only Worker executable: {error}")
+                    super::engine_error_in_context(
+                        "capture qualification-only Worker executable",
+                        error,
+                    )
                 })?;
             spec.verified_command = Some(
                 ryeos_engine::contracts::PlanVerifiedCommand::CapturedContent { code: captured },
@@ -3373,6 +3518,7 @@ pub fn with_prepared_external_qualification_local_worker_plan<T>(
                 resource_policy: PersistentSessionResourcePolicy::QualificationNoResources,
                 persistent_session_capsule_hash: None,
                 captured_callback_class: false,
+                recording_depths: admitted_recording_depths(execution, &resolution.composed.composed)?,
             },
             declaration,
             signed_protocol,
@@ -3454,7 +3600,9 @@ fn prepare_item_plan_with_logical_context(
                 };
                 let captured = isolation
                     .capture_verified_command(Path::new(&spec.cmd), project_root, live_access)
-                    .map_err(|error| anyhow!("capture direct executable identity: {error}"))?;
+                    .map_err(|error| {
+                        super::engine_error_in_context("capture direct executable identity", error)
+                    })?;
                 spec.verified_command = Some(
                     ryeos_engine::contracts::PlanVerifiedCommand::CapturedContent {
                         code: captured,
@@ -3471,6 +3619,23 @@ fn prepare_item_plan_with_logical_context(
             }
             None => bail!("item plan is empty"),
         };
+        let recording_depths = match resolved.root_admission.as_ref() {
+            Some(admission) => {
+                let execution = engine
+                    .kinds
+                    .get(&resolved.resolved_item.kind)
+                    .and_then(|schema| schema.execution.as_ref())
+                    .ok_or_else(|| anyhow!("execution kind has no execution schema"))?;
+                admitted_recording_depths(execution, &admission.resolution_output().composed.composed)?
+            }
+            // A fresh direct launch is admitted before it is planned, so a
+            // request with no admission has no composed descriptor to record
+            // the executor's depths from. Refuse it here rather than seal a
+            // launch whose depth cannot be judged again on recovery.
+            None => bail!(
+                "fresh direct launch has no admitted root to record the executor's recording depths from"
+            ),
+        };
         Ok(PreparedItemPlan {
             plan,
             timeout_secs,
@@ -3480,6 +3645,7 @@ fn prepare_item_plan_with_logical_context(
             resource_policy: PersistentSessionResourcePolicy::Ordinary,
             persistent_session_capsule_hash: None,
             captured_callback_class: false,
+            recording_depths,
         })
     })
 }
@@ -3513,7 +3679,9 @@ pub fn prepare_captured_item_plan(
         if spec.verified_command.is_none() {
             let captured = isolation
                 .capture_verified_command(Path::new(&spec.cmd), None, None)
-                .map_err(|error| anyhow!("capture persistent-session executable: {error}"))?;
+                .map_err(|error| {
+                    super::engine_error_in_context("capture persistent-session executable", error)
+                })?;
             spec.verified_command = Some(
                 ryeos_engine::contracts::PlanVerifiedCommand::CapturedContent { code: captured },
             );
@@ -3604,6 +3772,10 @@ fn assemble_captured_item_plan(
         resource_policy: PersistentSessionResourcePolicy::Ordinary,
         persistent_session_capsule_hash: None,
         captured_callback_class: false,
+        recording_depths: admitted_recording_depths(
+            execution,
+            &program.resolution().composed.composed,
+        )?,
     })
 }
 
@@ -4397,6 +4569,64 @@ mod process_containment_requirement_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    fn depth_descriptor(depth: &str) -> ryeos_engine::protocols::ProtocolDescriptor {
+        serde_yaml::from_str(&format!(
+            "kind: protocol\nname: depth_fixture\ncategory: ryeos/core\nabi_version: v1\nstdin:\n  shape: opaque\nstdout:\n  shape: opaque_bytes\n  mode: terminal\nenv_injections: []\ncapabilities:\n  allows_pushed_head: false\n  allows_target_site: false\n  allows_detached: false\nlifecycle:\n  mode: managed\ncallback_channel: none\nrecording_depth: {depth}\n"
+        ))
+        .unwrap()
+    }
+
+    /// What a fresh launch judges from the item's composed descriptor is what
+    /// recovery judges again from the declarations the closure retained from
+    /// that same descriptor: both admit, or both refuse.
+    #[test]
+    fn what_a_fresh_launch_judges_is_what_recovery_rejudges() {
+        let reference = "protocol:ryeos/core/depth_fixture";
+        for depth in ["opaque", "captured", "signalled", "structured"] {
+            let descriptor = depth_descriptor(depth);
+            for composed in [
+                json!({}),
+                json!({
+                    "execution_protocol": reference,
+                    "recording_depths": [{"protocol": reference, "depth": depth}],
+                }),
+                json!({
+                    "execution_protocol": reference,
+                    "recording_depths": [{"protocol": reference, "depth": "captured"}],
+                }),
+            ] {
+                let declarations: Vec<
+                    ryeos_engine::protocol_vocabulary::RecordingDepthDeclaration,
+                > = composed
+                    .get("recording_depths")
+                    .map(|value| serde_json::from_value(value.clone()).unwrap())
+                    .unwrap_or_default();
+                let fresh = ryeos_engine::protocols::admit_recording_depth(
+                    reference,
+                    &descriptor,
+                    &declarations,
+                )
+                .is_ok();
+                let closure = ryeos_state::objects::AdmittedExecutionClosure::DirectItemExecutor {
+                    execution_plan: json!({}),
+                    protocol_descriptor_document: String::new(),
+                    command: ryeos_state::objects::AdmittedDirectCommandClosure::NodePolicy,
+                    admitted_project_root: None,
+                    recording_depths: retained_recording_depths(declarations),
+                };
+                let recovered =
+                    crate::persistent_session_admission::admit_retained_recording_depth(
+                        reference,
+                        &descriptor,
+                        &closure,
+                    )
+                    .is_ok();
+                assert_eq!(fresh, recovered, "{depth} against {composed}");
+            }
+        }
+    }
 
     fn captured_callback_protocol(
         digest: &str,
@@ -4414,7 +4644,7 @@ mod tests {
             format!("qualification_callback: {qualification}\n")
         };
         serde_yaml::from_str(&format!(
-            "kind: protocol\nname: t\ncategory: ryeos/core\nabi_version: v1\nstdin:\n  shape: opaque\nstdout:\n  shape: opaque_bytes\n  mode: terminal\nenv_injections:\n  - {{ name: RYEOSD_SOCKET_PATH, source: callback_socket_path }}\n  - {{ name: RYEOSD_CALLBACK_TOKEN, source: callback_token }}\n  - {{ name: RYEOSD_THREAD_AUTH_TOKEN, source: thread_auth_token }}\ncapabilities:\n  allows_pushed_head: true\n  allows_target_site: false\n  allows_detached: false\nlifecycle:\n  mode: managed\ncallback_channel: runtime_socket\n{qualification_yaml}{class_yaml}"
+            "kind: protocol\nname: t\ncategory: ryeos/core\nabi_version: v1\nstdin:\n  shape: opaque\nstdout:\n  shape: opaque_bytes\n  mode: terminal\nenv_injections:\n  - {{ name: RYEOSD_SOCKET_PATH, source: callback_socket_path }}\n  - {{ name: RYEOSD_CALLBACK_TOKEN, source: callback_token }}\n  - {{ name: RYEOSD_THREAD_AUTH_TOKEN, source: thread_auth_token }}\ncapabilities:\n  allows_pushed_head: true\n  allows_target_site: false\n  allows_detached: false\nlifecycle:\n  mode: managed\ncallback_channel: runtime_socket\nrecording_depth: structured\n{qualification_yaml}{class_yaml}"
         ))
         .unwrap()
     }
@@ -4523,6 +4753,7 @@ mod tests {
         let proof = lillux::AbortedProcess { pid: 42, pgid: 42 };
         for retained in [None, Some(proof)] {
             let failure = SpawnItemFailure::engine(EngineError::SubprocessSpawnFailed {
+                placeholder_refusal: None,
                 reason: "before contact (diagnostic text is not authority)".into(),
                 aborted_before_attachment: retained,
             });
@@ -4663,6 +4894,7 @@ mod tests {
 
         for proof in [None, Some(lillux::AbortedProcess { pid: 42, pgid: 42 })] {
             let error = persistent_session_spawn_error(EngineError::SubprocessSpawnFailed {
+                placeholder_refusal: None,
                 reason: "cleanup proved (diagnostic text is not authority)".into(),
                 aborted_before_attachment: proof,
             });
@@ -4930,6 +5162,7 @@ mod tests {
             resource_policy: PersistentSessionResourcePolicy::Ordinary,
             persistent_session_capsule_hash: None,
             captured_callback_class: false,
+            recording_depths: Vec::new(),
         }
     }
 
@@ -5849,7 +6082,7 @@ execution:
         let isolation = ryeos_engine::isolation::IsolationRuntime::disabled_for_authoring();
 
         let descriptor: ryeos_engine::protocols::ProtocolDescriptor = serde_yaml::from_str(
-            "kind: protocol\nname: direct\ncategory: test\nabi_version: v1\nstdin: {shape: opaque}\nstdout: {shape: opaque_bytes, mode: terminal}\nenv_injections:\n  - {name: RYE_THREAD_ID, source: thread_id}\n  - {name: RYE_PROJECT_PATH, source: project_path}\ncapabilities: {allows_pushed_head: false, allows_target_site: false, allows_detached: false}\nlifecycle: {mode: managed}\ncallback_channel: none\n",
+            "kind: protocol\nname: direct\ncategory: test\nabi_version: v1\nstdin: {shape: opaque}\nstdout: {shape: opaque_bytes, mode: terminal}\nenv_injections:\n  - {name: RYE_THREAD_ID, source: thread_id}\n  - {name: RYE_PROJECT_PATH, source: project_path}\ncapabilities: {allows_pushed_head: false, allows_target_site: false, allows_detached: false}\nlifecycle: {mode: managed}\ncallback_channel: none\nrecording_depth: opaque\n",
         )
         .unwrap();
         let body = serde_yaml::to_string(&descriptor).unwrap();
@@ -5935,6 +6168,7 @@ execution:
                 resource_policy: PersistentSessionResourcePolicy::Ordinary,
                 persistent_session_capsule_hash: None,
                 captured_callback_class: false,
+                recording_depths: Vec::new(),
             }
         };
         let admit = |prepared: &mut PreparedItemPlan| {
@@ -6198,9 +6432,19 @@ execution:
             .ensure_no_project_local_interpreter(project_root)
             .expect_err("ambient project interpreter must not enter a private input root");
         assert!(
+            matches!(
+                error.downcast_ref::<ryeos_engine::error::EngineError>(),
+                Some(ryeos_engine::error::EngineError::InterpreterNotAdmitted {
+                    rule: ryeos_engine::error::InterpreterRule::ProjectInterpreterForPrivateInput,
+                    ..
+                })
+            ),
+            "{error:#}"
+        );
+        assert!(
             error
                 .to_string()
-                .contains("selected interpreter comes from the live project")
+                .contains("never runs an interpreter from the live project")
         );
     }
 
@@ -6474,8 +6718,82 @@ mod captured_verifier_admission_tests {
 
 #[cfg(test)]
 mod plan_outline_tests {
-    use super::redacted_plan_outline;
+    use super::{differing_plan_paths, plan_ignoring_run_bound, redacted_plan_outline};
     use serde_json::json;
+
+    #[test]
+    fn differing_paths_name_each_changed_field_and_never_a_value() {
+        let launch = json!({"nodes":[{"spec":{
+            "cmd":"/secret/path/bin","cwd":"/work",
+            "env":{"API_TOKEN":"hunter2","KEEP":"same"},"args":["a","b"]}}]});
+        let current = json!({"nodes":[{"spec":{
+            "cmd":"/secret/path/bin","cwd":"/elsewhere",
+            "env":{"API_TOKEN":"correct-horse","KEEP":"same","NEW":"x"},"args":["a"]}}]});
+        let paths = differing_plan_paths(&launch, &current);
+        assert_eq!(
+            paths,
+            vec![
+                "/nodes/0/spec/args/1",
+                "/nodes/0/spec/cwd",
+                "/nodes/0/spec/env/API_TOKEN",
+                "/nodes/0/spec/env/NEW",
+            ]
+        );
+        let joined = paths.join("\n");
+        for value in [
+            "hunter2",
+            "correct-horse",
+            "/elsewhere",
+            "/work",
+            "/secret/path",
+        ] {
+            assert!(!joined.contains(value), "{value} leaked into {joined}");
+        }
+    }
+
+    #[test]
+    fn equal_plans_have_no_differing_paths_and_keys_are_pointer_escaped() {
+        let plan = json!({"env":{"A/B~C":"1"}});
+        assert!(differing_plan_paths(&plan, &plan).is_empty());
+        assert_eq!(
+            differing_plan_paths(&plan, &json!({"env":{"A/B~C":"2"}})),
+            vec!["/env/A~1B~0C"]
+        );
+        assert_eq!(differing_plan_paths(&json!(1), &json!(2)), vec!["/"]);
+    }
+
+    #[test]
+    fn a_process_timeout_alone_is_not_a_difference_in_comparable_form() {
+        let launch = json!({"nodes":[{"spec":{"timeout_secs":30,"cwd":"/w"}}]});
+        let current = json!({"nodes":[{"spec":{"timeout_secs":900,"cwd":"/w"}}]});
+        assert_eq!(
+            differing_plan_paths(&launch, &current),
+            vec!["/nodes/0/spec/timeout_secs"]
+        );
+        assert!(
+            differing_plan_paths(
+                &plan_ignoring_run_bound(&launch),
+                &plan_ignoring_run_bound(&current)
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn differing_paths_are_bounded_with_a_count_of_the_rest() {
+        let launch: serde_json::Map<String, serde_json::Value> = (0..600)
+            .map(|index| (format!("K{index:04}"), json!(index)))
+            .collect();
+        let current: serde_json::Map<String, serde_json::Value> = (0..600)
+            .map(|index| (format!("K{index:04}"), json!(index + 1)))
+            .collect();
+        let paths = differing_plan_paths(&launch.into(), &current.into());
+        assert_eq!(paths.len(), super::PLAN_OUTLINE_MAX_LEAVES + 1);
+        assert_eq!(
+            paths.last().unwrap(),
+            &format!("...{} more paths", 600 - super::PLAN_OUTLINE_MAX_LEAVES)
+        );
+    }
 
     #[test]
     fn an_outline_names_every_path_and_shows_no_value() {

@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-28T17:18:53Z:8328e6ab97eecda90c5a6554d0d7a2c02435317beae99c0f1e23e85256e311b0:it89yRBwqW1yCMfjzvNLZP6zWMh1dGy+k6QOs+JyOZnSt3tfrg7p7iN6aBF1OY5yf8mZB4YnixzMhDL8qOV9CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-03T01:30:27Z:540abd5e64b9d863c166374bdbc8c8ff91674aee4fd32269b0459656aa79e28a:IhUA2nIP0B11nyQ3FwuzkqW2K7wQ6k3h/bGBKWQ/4nU0oInZ/5CYB/t7Yb9PYXEBjSdUmxnli8pCZoRjzekADQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/standard/graphs
 tags: [graph, follow, authoring, lineage, budget]
@@ -298,16 +298,33 @@ NOT recorded in the projection today — it lives only in the operational waiter
 while the follow is in flight (see `queries::ContinuationReasonMarker` for the
 two edge kinds).
 
-## Chain budget — decision (per-launch inheritance is sufficient)
+## Spend across a chain or cohort
 
-**Decision: a follow chain relies on per-launch limit inheritance; there is no
-separate chain-level cumulative spend budget, and none is planned.** Rationale:
+**A run's finite spend limit is one budget, shared by everything it launches.**
 
-- **Each child is individually clamped.** A follow child launches under the
-  parent's hard limits (turns / wall / spend) at parent depth + 1, exactly like a
-  normal callback-dispatched child. No single child can exceed the parent's
-  ceiling, and children cannot recurse unboundedly (depth + 1 clamp plus the
-  max-follow-nesting-depth admission bound).
+- **One shared budget.** A run launched with a finite `spend_usd` holds one
+  execution budget. Every paid descendant draws on it: a followed child, each
+  member of a cohort follow, any other callback-dispatched child, and the
+  continuations of each of them. A child never gets a fresh allowance. It may
+  carry its own directive limit, which only narrows what it may spend inside
+  the shared budget.
+- **Refused at reservation.** Each provider attempt reserves its worst-case
+  charge before the request is sent. An attempt that would take the run past
+  its limit is refused with `budget_exceeded`, and the provider is never
+  contacted. The settled and reserved charges of the whole run stay within its
+  limit.
+- **At exhaustion a cohort stops launching.** When the shared budget refuses a
+  cohort member, the cohort launches no further members. Members still waiting
+  end with outcome `budget_exhausted`, and this still happens if the daemon
+  restarts before they are settled. Members already running are not stopped.
+  Each can still only reserve within the shared budget, so the run cannot
+  overspend. The follow's result lists each member's status. A member refused
+  only by its own narrower directive limit fails alone, and the rest of the
+  cohort carries on.
+- **Other limits stay per child.** Turns and wall time are not shared: each
+  child launches under the parent's hard limits at parent depth + 1, exactly
+  like a normal callback-dispatched child, and follow nesting is bounded at
+  admission (max depth 8).
 - **The count of follows is graph- and expression-bounded.** A classic follow
   issues one child per node visit. A cohort follow issues one child per item in
   its bounded `over` result. Node visits are bounded by `max_steps`; cohort
@@ -319,14 +336,6 @@ separate chain-level cumulative spend budget, and none is planned.** Rationale:
   progress, not a runaway self-continuation), so follow never inflates the
   autonomous-run cap.
 
-**Residual risk (accepted, documented).** The limits bound each child, not the
-SUM across a chain or cohort: a graph that follows many expensive children can
-aggregate spend above any single child's ceiling. Keep `max_steps`, cohort input
-size, and `max_concurrency` no larger than the workflow requires.
-
-**Lever if it ever bites (spec, not built).** Thread a cumulative spend
-accumulator through the waiter/resume path and re-clamp each child launch against
-the remaining chain budget. This adds durable per-chain state and a new
-mid-chain budget-exhaustion failure mode (which would strand a suspended parent),
-so it is deliberately NOT implemented speculatively — the per-launch bound plus
-graph `max_steps` is the intended safety envelope today.
+A route with no signed spend tariff cannot carry a finite `spend_usd`: a
+launch on it under a finite limit is refused before the provider is contacted. Choose a model with a tariff in
+`ryeos setup`, or run without a spend limit.

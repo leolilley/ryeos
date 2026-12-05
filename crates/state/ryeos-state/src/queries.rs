@@ -597,8 +597,10 @@ pub struct ThreadListFilter {
     /// Exclude threads whose kind is exactly one of these names. Applied in
     /// SQL before ordering and limit.
     pub exclude_kinds: Vec<String>,
-    /// Exact local project scope. Unattributed rows do not match.
-    pub project_root: Option<PathBuf>,
+    /// Exact local project scope: rows whose project root is one of these
+    /// checkouts. `Some` of an empty list matches no row; unattributed rows
+    /// never match. `None` leaves the scope open.
+    pub project_roots: Option<Vec<PathBuf>>,
 }
 
 pub fn list_threads_sorted(
@@ -735,13 +737,22 @@ fn list_threads_query_after(
             conditions.push("kind != ?".into());
             params.push(kind);
         }
-        let project_root = filter
-            .project_root
-            .as_ref()
-            .map(|path| path.to_string_lossy().into_owned());
-        if let Some(project_root) = &project_root {
-            conditions.push("project_root = ?".into());
-            params.push(project_root);
+        let project_roots = filter.project_roots.as_ref().map(|roots| {
+            roots
+                .iter()
+                .map(|path| path.to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+        });
+        if let Some(project_roots) = &project_roots {
+            if project_roots.is_empty() {
+                conditions.push("0".into());
+            } else {
+                let marks = vec!["?"; project_roots.len()].join(", ");
+                conditions.push(format!("project_root IN ({marks})"));
+                for root in project_roots {
+                    params.push(root);
+                }
+            }
         }
         let cursor_rank = after.map(|cursor| i64::from(cursor.watch_terminal));
         if let Some(cursor) = after {
@@ -1215,6 +1226,37 @@ pub fn execution_tree(
     })
 }
 
+/// How many events of each type are stored for one thread. A single grouped
+/// count: it needs no bound, so it cannot answer partially.
+pub fn count_thread_events_by_type(
+    db: &ProjectionDb,
+    chain_root_id: &str,
+    thread_id: &str,
+) -> anyhow::Result<std::collections::BTreeMap<String, u64>> {
+    db.with_sql(|connection| {
+        let mut statement = connection
+            .prepare(
+                "SELECT event_type, COUNT(*) FROM events \
+                 WHERE chain_root_id = ?1 AND thread_id = ?2 GROUP BY event_type",
+            )
+            .context("prepare count_thread_events_by_type")?;
+        let rows = statement
+            .query_map(rusqlite::params![chain_root_id, thread_id], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+            })
+            .context("query count_thread_events_by_type")?;
+        let mut counts = std::collections::BTreeMap::new();
+        for row in rows {
+            let (event_type, count) = row.context("read count_thread_events_by_type row")?;
+            counts.insert(
+                event_type,
+                u64::try_from(count).context("event count is negative")?,
+            );
+        }
+        Ok(counts)
+    })
+}
+
 pub fn replay_events(
     db: &ProjectionDb,
     chain_root_id: &str,
@@ -1556,6 +1598,65 @@ pub fn chain_event_navigation(
             chain_root_id,
             None,
         )?,
+    })
+}
+
+/// The chain's highest-`chain_seq` projected event: the chain's head as the
+/// projection holds it. `None` when the chain has no projected event.
+pub fn chain_live_head(
+    db: &ProjectionDb,
+    chain_root_id: &str,
+) -> anyhow::Result<Option<ChainEventRefRow>> {
+    db.with_sql(|connection| {
+        connection
+            .query_row(
+                "SELECT chain_root_id, chain_seq, event_hash, thread_id FROM events \
+                 WHERE chain_root_id = ? ORDER BY chain_seq DESC LIMIT 1",
+                [chain_root_id],
+                |row| {
+                    Ok(ChainEventRefRow {
+                        chain_root_id: row.get(0)?,
+                        chain_seq: row.get(1)?,
+                        event_hash: row.get(2)?,
+                        thread_id: row.get(3)?,
+                    })
+                },
+            )
+            .optional()
+            .context("query chain_live_head")
+    })
+}
+
+/// The projected `child_thread_spawned` event in which `parent_thread_id`
+/// named `child_thread_id`, located through the edge that event derived (an
+/// edge derived from `upstream_thread_id` alone has no source event and does
+/// not count). `None` when no such event was projected. The earliest such
+/// event when the parent's history names the child more than once.
+pub fn thread_spawn_event(
+    db: &ProjectionDb,
+    parent_thread_id: &str,
+    child_thread_id: &str,
+) -> anyhow::Result<Option<ChainEventRefRow>> {
+    db.with_sql(|connection| {
+        connection
+            .query_row(
+                "SELECT ev.chain_root_id, ev.chain_seq, ev.event_hash, ev.thread_id \
+                 FROM thread_edges e JOIN events ev ON ev.event_hash = e.source_event_hash \
+                 WHERE e.parent_thread_id = ?1 AND e.child_thread_id = ?2 \
+                   AND ev.thread_id = ?1 AND ev.event_type = 'child_thread_spawned' \
+                 ORDER BY ev.chain_seq LIMIT 1",
+                rusqlite::params![parent_thread_id, child_thread_id],
+                |row| {
+                    Ok(ChainEventRefRow {
+                        chain_root_id: row.get(0)?,
+                        chain_seq: row.get(1)?,
+                        event_hash: row.get(2)?,
+                        thread_id: row.get(3)?,
+                    })
+                },
+            )
+            .optional()
+            .context("query thread_spawn_event")
     })
 }
 
