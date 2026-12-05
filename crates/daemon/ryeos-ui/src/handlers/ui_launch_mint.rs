@@ -171,6 +171,23 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
     for surface_ref in minted_surfaces(&compiled_binding, &presentation) {
         crate::session_surface_policy::require_surface_admitted(&state, seat_key, &surface_ref)?;
     }
+    // A presentation root is not a Surface: its own ceiling is held to the
+    // union of the ceilings of the Surfaces the seat's class names.
+    if let Some(root_ceiling) = presentation.definition.capabilities()
+        && !compiled_binding
+            .binding
+            .surface
+            .canonical_ref
+            .starts_with("surface:")
+    {
+        crate::session_root_policy::require_root_ceiling_covered(
+            &state,
+            &session_ctx,
+            seat_key,
+            &compiled_binding.binding.surface.canonical_ref,
+            root_ceiling,
+        )?;
+    }
     let _project_registry_gate = match (
         registered_project_id.as_deref(),
         project_authority.as_deref(),
