@@ -45,7 +45,9 @@ pub fn explicit_signing_key_path(path: &Path) -> Result<PathBuf, TransportError>
     validate_selected_key(path, None)
 }
 
-fn client_key_from(
+/// [`client_signing_key_path`] with the selection passed in instead of read
+/// from the environment.
+pub fn client_key_from(
     selected: Option<&std::ffi::OsStr>,
     app_root: &Path,
 ) -> Result<PathBuf, TransportError> {

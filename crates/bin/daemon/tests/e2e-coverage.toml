@@ -407,6 +407,10 @@ paths = ["crates/daemon/ryeos-api/src/routes/response_modes/static_mode.rs"]
 covers = ["ryeos-core-tools", "ryeos-state"]
 paths = ["crates/daemon/ryeos-app/src/state_store/**", "crates/state/ryeos-state/src/large_object_store.rs"]
 
+[tests.launch_trust_directive_e2e]
+covers = ["ryeos-engine", "ryeos-executor", "ryeos-node-runtime"]
+paths = ["crates/engine/ryeos-engine/src/authority/trust.rs", "crates/engine/ryeos-node-runtime/src/node_policy/sections/launch_trust.rs", "crates/engine/ryeos-node-runtime/src/launch_trust_admit.rs", "crates/engine/ryeos-executor/src/execution/launch_trust_gate.rs"]
+
 [tests.launch_trust_floor_e2e]
 covers = ["ryeos-engine", "ryeos-executor", "ryeos-vault"]
 paths = ["crates/daemon/ryeos-app/src/admitted_program_trust.rs"]
@@ -426,6 +430,11 @@ paths = ["crates/daemon/ryeos-app/src/dedicated_session_service.rs", "crates/dae
 [tests.node_start_failure_e2e]
 covers = ["ryeos-node"]
 paths = ["crates/daemon/ryeos-node/src/start.rs", "crates/daemon/ryeos-node/src/status.rs", "crates/daemon/ryeos-node/src/lifecycle_marker.rs"]
+
+[tests.fleet_operator_key_e2e]
+covers = ["ryeos-cli", "ryeos-node"]
+paths = ["crates/daemon/ryeos-node/src/init.rs", "crates/daemon/ryeos-node/src/native_capacity/account.rs", "crates/engine/ryeos-engine/src/authority/trust/acting_operator.rs"]
+authority = true
 
 [tests.init_card_pty_e2e]
 covers = ["ryeos-cli"]

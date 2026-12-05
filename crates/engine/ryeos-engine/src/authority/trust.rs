@@ -28,6 +28,7 @@ use std::path::{Path, PathBuf};
 use base64::Engine as _;
 use lillux::crypto::VerifyingKey;
 
+mod acting_operator;
 mod bundle_lane;
 mod catalog_channel_pointer;
 mod endorsement;
@@ -41,6 +42,7 @@ mod principal_record;
 mod publication;
 mod publication_index;
 mod registry;
+pub use acting_operator::*;
 pub use bundle_lane::*;
 pub use catalog_channel_pointer::*;
 pub use endorsement::*;
