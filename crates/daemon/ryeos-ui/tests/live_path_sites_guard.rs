@@ -38,6 +38,10 @@ const MUST_ADMIT: &[&str] = &[
 /// Files that name a live source without a key-supplied path, with why.
 const NEEDS_NO_ADMISSION: &[(&str, &str)] = &[
     (
+        "crates/daemon/ryeos-ui/src/session_root_policy.rs",
+        "names no project: it resolves the class's bundle Surfaces with no project root",
+    ),
+    (
         "crates/daemon/ryeos-api/src/routes/invokers/dispatch_invocation.rs",
         "route-authored: the project path is in the operator-signed route's own source_config, and only its `${path.*}` captures can vary it; no key names it",
     ),
@@ -318,7 +322,7 @@ fn every_live_project_site_admits_its_path_or_is_named_with_a_reason() {
     // A new site or a moved exemption changes these counts and so fails here:
     // add the file to the right list, with a reason if it is exempt.
     assert_eq!(MUST_ADMIT.len(), 8, "the must-admit list changed");
-    assert_eq!(NEEDS_NO_ADMISSION.len(), 28, "the exemption list changed");
+    assert_eq!(NEEDS_NO_ADMISSION.len(), 29, "the exemption list changed");
     let root = ryeos_engine::test_support::workspace_root();
     let mut files = Vec::new();
     workspace_files(&root, &root.join("crates"), &mut files);
@@ -689,8 +693,8 @@ fn the_exempt_daemon_sites_get_their_roots_only_from_admission() {
     let items = non_test_text("ui_items.rs", &items);
     assert_eq!(
         items.matches("seat_project_path(&caller").count(),
-        2,
-        "items.list and item.inspect both choose their project with seat_project_path"
+        1,
+        "item.inspect chooses its project with seat_project_path"
     );
     assert_eq!(
         items.matches("get(\"project_path\")").count(),

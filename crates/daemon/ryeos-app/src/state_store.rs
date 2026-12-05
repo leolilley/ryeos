@@ -515,6 +515,10 @@ pub struct StateStore {
     /// proves current ownership and gives cancellation/shutdown one exact task
     /// control instead of terminalizing a row while its handler keeps running.
     active_in_process_handlers: Mutex<HashMap<String, InProcessHandlerControl>>,
+    /// The one instant a test pins for terminal settlement, so a thread's
+    /// elapsed time is exact arithmetic. Production reads the clock.
+    #[cfg(test)]
+    settle_clock_override: Mutex<Option<String>>,
 }
 
 /// Enforces the global mutation order for every StateStore write: the

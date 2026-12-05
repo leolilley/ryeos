@@ -7,72 +7,6 @@
 use ryeos_api::test_support as test_state;
 use ryeos_app::runtime_capability_admission::ProjectMint;
 
-/// Pin a link adding `added` to the operator's owner for `lifetime_secs`, and
-/// return the added key's `fp:` id.
-fn link_into_operator_owner(
-    state: &mut ryeos_app::state::AppState,
-    added: &lillux::crypto::SigningKey,
-    lifetime_secs: u64,
-) -> String {
-    let operator =
-        ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
-            .unwrap();
-    let engine = std::sync::Arc::make_mut(&mut state.engine);
-    engine.trust_store = engine.trust_store.clone().with_succession_chain(&[]);
-    let owner = engine
-        .trust_store
-        .owner_for(&operator.principal_id())
-        .unwrap()
-        .principal
-        .to_string();
-    let link = ryeos_engine::trust::pin_link_for_tests(
-        &state.config.app_root,
-        state.identity.signing_key(),
-        operator.signing_key(),
-        added,
-        &owner,
-        lifetime_secs,
-    )
-    .unwrap();
-    engine.trust_store = engine.trust_store.clone().with_key_links(vec![link]);
-    format!(
-        "fp:{}",
-        lillux::sha256_hex(added.verifying_key().as_bytes())
-    )
-}
-
-fn operator_signer(
-    key: &lillux::crypto::SigningKey,
-    status: ryeos_engine::trust::SignerStatus,
-) -> ryeos_engine::trust::SignerRecord {
-    let mut record = ryeos_engine::trust::SignerRecord::new(
-        &key.verifying_key(),
-        "project-mint-test-key",
-        ryeos_engine::trust::SignerRole::Operator,
-        ryeos_engine::trust::SignerScope {
-            spaces: vec![ryeos_engine::trust::SignerSpace::Bundle],
-            kinds: vec!["*".to_owned()],
-            projects: Vec::new(),
-        },
-        status,
-    );
-    record.event = "e".repeat(64);
-    record
-}
-
-fn with_signers(
-    state: &mut ryeos_app::state::AppState,
-    extra: Vec<ryeos_engine::trust::SignerRecord>,
-) {
-    let mut records: Vec<_> = state.engine.trust_store.records().cloned().collect();
-    records.extend(extra);
-    let store =
-        ryeos_engine::trust::TrustStore::from_registry(*state.identity.verifying_key(), records)
-            .unwrap()
-            .with_succession_chain(&[]);
-    std::sync::Arc::make_mut(&mut state.engine).trust_store = store;
-}
-
 #[test]
 fn only_the_operator_key_and_an_active_operator_signer_mint() {
     let (_tmp, _owner, mut state) = test_state::build_test_state();
@@ -82,15 +16,18 @@ fn only_the_operator_key_and_an_active_operator_signer_mint() {
     // Signers first: the link is pinned onto the store as it then stands.
     let signer = lillux::crypto::SigningKey::from_bytes(&[32u8; 32]);
     let retired = lillux::crypto::SigningKey::from_bytes(&[33u8; 32]);
-    with_signers(
+    test_state::add_operator_role_signer(
         &mut state,
-        vec![
-            operator_signer(&signer, ryeos_engine::trust::SignerStatus::Active),
-            operator_signer(&retired, ryeos_engine::trust::SignerStatus::Retired),
-        ],
+        &signer,
+        ryeos_engine::trust::SignerStatus::Active,
+    );
+    test_state::add_operator_role_signer(
+        &mut state,
+        &retired,
+        ryeos_engine::trust::SignerStatus::Retired,
     );
     let linked = lillux::crypto::SigningKey::from_bytes(&[31u8; 32]);
-    let linked_key = link_into_operator_owner(&mut state, &linked, 3_600);
+    let linked_key = test_state::link_key_into_operator_owner(&mut state, &linked, 3_600);
     let key_of = |key: &lillux::crypto::SigningKey| {
         format!("fp:{}", lillux::sha256_hex(key.verifying_key().as_bytes()))
     };

@@ -2,7 +2,7 @@
 //! operation can request a new Surface. These are Core tests, not grant proofs.
 
 use super::content::{AffordanceInvoke, Payload, Producer, ViewBinding};
-use super::effect::RyeOsEffectKind;
+use super::effect::RyeosEffectKind;
 use super::reducer::test_support;
 use super::seat::SeatEventKind;
 use crate::presentation::{SharedPresentationConfig, UiCompositionDefinition};
@@ -18,7 +18,7 @@ fn authored(relative: &str) -> Value {
     serde_yaml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
 }
 
-fn catalogue_core() -> super::RyeOsCore {
+fn catalogue_core() -> super::RyeosCore {
     let mut session = test_support::shared_session();
     let root = &mut session.binding_attachments[0];
     root.posture = super::binding::UiEffectivePosture::Interactive;
@@ -67,11 +67,11 @@ fn authored_shared_configs_offer_discovery_without_changing_their_surface_seeds(
         assert_eq!(
             declared_sources,
             BTreeSet::from([
+                "ryeos.execute.service.items/list",
                 "ryeos.execute.service.node/status",
                 "ryeos.execute.service.projects/list",
                 "ryeos.execute.service.ui/ryeos-ui/config/get",
                 "ryeos.execute.service.ui/ryeos-ui/coverage/wording",
-                "ryeos.execute.service.ui/ryeos-ui/items/list",
                 "ryeos.execute.service.ui/ryeos-ui/work/attention",
             ]),
             "{file}"
@@ -108,8 +108,8 @@ fn catalogue_search_fetches_under_shared_root_without_surface_or_project() {
         .instance_key()
         .clone();
     let before = core.seat.events().len();
-    let effects = core.dispatch(super::event::RyeOsEvent::Ui {
-        event: super::event::RyeOsUiEvent::SetInputText {
+    let effects = core.dispatch(super::event::RyeosEvent::Ui {
+        event: super::event::RyeosUiEvent::SetInputText {
             text: "node".into(),
             cursor: 4,
         },
@@ -117,7 +117,7 @@ fn catalogue_search_fetches_under_shared_root_without_surface_or_project() {
     let requests: Vec<_> = effects
         .iter()
         .filter_map(|effect| match &effect.kind {
-            RyeOsEffectKind::FetchSource { request, .. } => Some(request),
+            RyeosEffectKind::FetchSource { request, .. } => Some(request),
             _ => None,
         })
         .collect();
@@ -198,7 +198,7 @@ fn catalogue_selection_waits_for_ack_and_assigns_its_exact_creation_identity() {
     let effects = core.acknowledge_seat_prefix(&producer, prefix);
     assert!(effects.iter().any(|effect| matches!(
         &effect.kind,
-        RyeOsEffectKind::InvokePresentationOperation { operation } if operation == &prepared
+        RyeosEffectKind::InvokePresentationOperation { operation } if operation == &prepared
     )));
     let view: ViewBinding =
         serde_json::from_value(authored("views/ryeos/surfaces/list.yaml")).unwrap();
