@@ -3,6 +3,8 @@
 //! - Every CLI site that touches a person key goes through the resolver; the
 //!   sites that still read a key themselves are named and each unlocks first.
 //! - The daemon holds no person key.
+//! - The wallet's password and consent paths never read standard input, so
+//!   piped input cannot type a password or consent for the person.
 //! - Every offline operation marked authority-bearing signs under a step-up
 //!   domain, and the domain ids the node and the wallet each name agree.
 //!
@@ -382,4 +384,65 @@ fn a_planted_unconsented_opener_is_caught() {
     let definition = format!("pub fn {name}(path: &Path) {{}}");
     assert!(!text_calls(&definition, &name));
     assert!(!text_calls("fn other() {}", &name));
+}
+
+/// The wallet's password and consent sources: the terminal reader, the key
+/// file and its unlock seams, the consent signer, the wallet client and the
+/// CLI's key loaders.
+const WALLET_INPUT_FILES: &[&str] = &[
+    "crates/kernel/lillux/src/wallet_host.rs",
+    "crates/kernel/lillux/src/item_signing.rs",
+    "crates/kernel/lillux/src/crypto/key_file.rs",
+    "crates/kernel/lillux/src/crypto/test_unlock.rs",
+    "crates/clients/transport/src/wallet",
+    "crates/bin/cli/src/person_key.rs",
+    "crates/bin/cli/src/client_key.rs",
+    "crates/bin/cli/src/agent.rs",
+];
+
+/// Whether `text` reads this process's standard input. Configuring a child's
+/// stdin (`.stdin(Stdio::null())`) is not a read.
+fn reads_stdin(text: &str) -> bool {
+    let needles = [
+        ["std", "in()"].concat(),
+        ["St", "din"].concat(),
+        ["Stdin", "Lock"].concat(),
+    ];
+    text.lines().any(|line| {
+        let code = line.split("//").next().unwrap_or("");
+        needles.iter().any(|needle| code.contains(needle.as_str()))
+    })
+}
+
+#[test]
+fn the_wallet_password_and_consent_paths_never_read_stdin() {
+    let root = repo_root();
+    let mut files = Vec::new();
+    for entry in WALLET_INPUT_FILES {
+        let path = root.join(entry);
+        assert!(path.exists(), "{entry} is gone; update the list");
+        if path.is_dir() {
+            rust_files(&path, &mut files);
+        } else {
+            files.push(path);
+        }
+    }
+    for file in files {
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(
+            !reads_stdin(&text),
+            "{} reads standard input; the wallet reads only the controlling terminal",
+            file.strip_prefix(&root).unwrap().display()
+        );
+    }
+}
+
+#[test]
+fn a_planted_stdin_read_is_caught() {
+    let call = ["std::io::std", "in()"].concat();
+    assert!(reads_stdin(&format!(
+        "let mut line = String::new(); {call}.read_line(&mut line);"
+    )));
+    assert!(!reads_stdin("command.stdin(Stdio::null());"));
+    assert!(!reads_stdin(&format!("// never {call}")));
 }
