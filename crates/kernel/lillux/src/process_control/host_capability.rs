@@ -758,7 +758,9 @@ fn decide_enclosure_exit(
     if !trusted_inits.iter().any(|trusted| trusted.name == init) {
         return Err(format!(
             "the node's parent is pid 1 ({init}), which node policy does not name as an init \
-             that exits with its only child"
+             that exits with its only child; to trust it, a signed node policy must list \
+             {{name: {init}, sha256: <the sha256 of the init's executable>}} under the isolation \
+             section's enclosure_inits"
         ));
     }
     let Some(digest) = pid1_sha256 else {
@@ -773,7 +775,9 @@ fn decide_enclosure_exit(
     {
         return Err(format!(
             "the node's parent is pid 1 ({init}) with sha256 {digest}, which node policy does \
-             not trust: it names another build of {init}"
+             not trust: it names another build of {init}; to trust this build, a signed node \
+             policy must list {{name: {init}, sha256: {digest}}} under the isolation section's \
+             enclosure_inits"
         ));
     }
     Ok(CapabilityEvidence {
