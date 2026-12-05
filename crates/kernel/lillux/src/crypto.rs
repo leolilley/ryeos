@@ -12,7 +12,7 @@ pub use roles::{
     KEY_ROLES, KeyRoleEntry, RoleKeyRefusal, admit_key, admit_key_in, admit_tagged,
     admit_tagged_in, admitted_algorithms, admitted_algorithms_in, require_role, role,
 };
-pub use signing::Ed25519SigningKey;
+pub use signing::{Ed25519SigningKey, same_signing_key, supervisor_journal_seed_base64};
 
 /// Verify a library Ed25519 signature with a library key through the one
 /// strict path, [`PublicKey::verify`]: a small-order key, a small-order or

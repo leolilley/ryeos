@@ -137,7 +137,7 @@ impl Attestation {
         let canonical = lillux::canonical_json(&unsigned)
             .context("failed to canonicalize unsigned attestation")?;
         crate::keys::verify_bytes(
-            &crate::keys::from_trusted(key)?,
+            crate::keys::from_trusted(key)?,
             canonical.as_bytes(),
             &sig_bytes,
             "signature verification failed",

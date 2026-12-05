@@ -267,7 +267,7 @@ impl HeadAdvanceRecord {
             .decode(&self.signature)
             .context("decode head advance signature")?;
         crate::keys::verify_bytes(
-            &crate::keys::from_trusted(key)?,
+            crate::keys::from_trusted(key)?,
             canonical.as_bytes(),
             &signature,
             "head advance signature does not verify",

@@ -42,12 +42,6 @@ impl Ed25519SigningKey {
             .expect("an Ed25519 signature is 64 bytes")
     }
 
-    /// The 32-byte seed, for the one record that persists a signing key as
-    /// its seed (a supervisor's journal). Zeroed when dropped.
-    pub fn to_seed(&self) -> zeroize::Zeroizing<[u8; 32]> {
-        zeroize::Zeroizing::new(self.0.to_bytes())
-    }
-
     /// The PKCS#8 PEM text, for Lillux's private key store only.
     pub fn to_pkcs8_pem(&self) -> anyhow::Result<zeroize::Zeroizing<String>> {
         use ed25519_dalek::pkcs8::EncodePrivateKey as _;
@@ -65,6 +59,29 @@ impl Ed25519SigningKey {
             .map(Ed25519SigningKey)
             .map_err(|error| anyhow::anyhow!("failed to decode signing key: {error}"))
     }
+}
+
+/// The base64 of `key`'s 32-byte seed, in the form an external supervisor's
+/// journal stores its signing key (`supervisor_signing_seed_base64`). Its one
+/// caller is the supervisor journal's creation in ryeos-state; the stored text
+/// is decoded back with [`Ed25519SigningKey::from_seed`]. Zeroed when dropped.
+pub fn supervisor_journal_seed_base64(key: &Ed25519SigningKey) -> zeroize::Zeroizing<String> {
+    use base64::Engine as _;
+    let seed = zeroize::Zeroizing::new(key.0.to_bytes());
+    zeroize::Zeroizing::new(base64::engine::general_purpose::STANDARD.encode(seed.as_slice()))
+}
+
+/// Whether two signing keys hold the same secret, compared in constant time.
+/// Its one caller is the supervisor journal's recovery check in ryeos-state,
+/// which guards that the signing key the database retains is the exact secret
+/// the journal was opened with, so the secrets themselves are compared.
+pub fn same_signing_key(a: &Ed25519SigningKey, b: &Ed25519SigningKey) -> bool {
+    let a = zeroize::Zeroizing::new(a.0.to_bytes());
+    let b = zeroize::Zeroizing::new(b.0.to_bytes());
+    a.iter()
+        .zip(b.iter())
+        .fold(0u8, |diff, (x, y)| diff | (x ^ y))
+        == 0
 }
 
 impl fmt::Debug for Ed25519SigningKey {
@@ -141,9 +158,22 @@ mod tests {
     }
 
     #[test]
-    fn the_seed_round_trips() {
+    fn the_journal_seed_round_trips_and_keys_compare_by_secret() {
+        use base64::Engine as _;
         let key = Ed25519SigningKey::from_seed(&[21u8; 32]);
-        assert_eq!(*key.to_seed(), [21u8; 32]);
+        let text = supervisor_journal_seed_base64(&key);
+        let seed: [u8; 32] = base64::engine::general_purpose::STANDARD
+            .decode(text.as_bytes())
+            .unwrap()
+            .try_into()
+            .unwrap();
+        assert_eq!(seed, [21u8; 32]);
+        let again = Ed25519SigningKey::from_seed(&seed);
+        assert!(same_signing_key(&key, &again));
+        assert!(!same_signing_key(
+            &key,
+            &Ed25519SigningKey::from_seed(&[22u8; 32])
+        ));
     }
 
     #[test]

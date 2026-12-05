@@ -371,8 +371,7 @@ impl PreparedExternalSupervisorJournal {
         let attachment_request_json = String::from_utf8(attachment_request.canonical_bytes()?)?;
         let supervisor_public_key =
             encode_channel_public_key(&supervisor_signing_key.public_key())?;
-        let signing_seed =
-            Zeroizing::new(STANDARD.encode(supervisor_signing_key.to_seed().as_slice()));
+        let signing_seed = lillux::crypto::supervisor_journal_seed_base64(&supervisor_signing_key);
         // SAFETY: this journal holds the directory's exclusive lifetime lock
         // for the whole capture; the caller's factory and destination come
         // from the process's one funded native host.
@@ -1082,7 +1081,7 @@ impl SupervisorStore {
                 && loaded_capture == self.transport_capture
                 && loaded_request.canonical_bytes()?
                     == self.attachment_request.canonical_bytes()?
-                && *loaded_key.to_seed() == *self.supervisor_signing_key.to_seed()
+                && lillux::crypto::same_signing_key(&loaded_key, &self.supervisor_signing_key)
                 && loaded_binding == self.binding
                 && loaded_launch == self.launch_intent,
             "external supervisor database changed its retained content"

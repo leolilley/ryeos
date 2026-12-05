@@ -604,7 +604,7 @@ pub fn verify_signed_ref(
         .context("failed to decode signature")?;
 
     crate::keys::verify_bytes(
-        &crate::keys::from_trusted(pubkey)?,
+        crate::keys::from_trusted(pubkey)?,
         canonical.as_bytes(),
         &sig_bytes,
         "signature verification failed",
