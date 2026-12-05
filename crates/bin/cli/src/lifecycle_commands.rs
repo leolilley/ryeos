@@ -2711,12 +2711,40 @@ async fn run_status_command(argv: &[String], console: &crate::tty::Console) -> R
                 })?
         }
     };
+    let failure = status_failure(&status);
     if args.json {
-        crate::tty::write_json(&status)?;
+        let mut document = serde_json::to_value(&status).context("encode node status")?;
+        if let Some((code, _)) = failure {
+            document["code"] = code.into();
+        }
+        crate::tty::write_json(&document)?;
     } else {
         render_lifecycle_status(console, &status)?;
     }
-    Ok(())
+    match failure {
+        Some((code, fix)) => Err(ReportedLocalFailure(format!("{code}: {fix}")).into()),
+        None => Ok(()),
+    }
+}
+
+/// The two statuses `ryeos node status` fails on, each with its stable code
+/// and the step that clears it. Every other state, a starting or cleanly
+/// stopped node included, is a successful report.
+fn status_failure(status: &LifecycleStatus) -> Option<(&'static str, &'static str)> {
+    match status {
+        LifecycleStatus::NotInitialized { .. } => {
+            Some(("node_not_initialized", "fix: run `ryeos init`"))
+        }
+        LifecycleStatus::Failed { .. } => Some((
+            "daemon_start_failed",
+            "fix: resolve the cause shown, then run `ryeos start`",
+        )),
+        LifecycleStatus::Running { .. }
+        | LifecycleStatus::Stopped { .. }
+        | LifecycleStatus::Starting { .. }
+        | LifecycleStatus::Stale { .. }
+        | LifecycleStatus::Unresponsive { .. } => None,
+    }
 }
 
 // ── ryeos node offline-operation facts ──────────────────────────────
