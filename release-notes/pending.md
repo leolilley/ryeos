@@ -118,6 +118,7 @@ a release-authority node keeps the old grants until its policy generation is reb
 Operator steps:
 1. On each release-authority node, after installing this release: `ryeos stop`, then `ryeos node reset policy-generation --node-profile release-authority --host-class <the class the node recorded> --confirm`, then `ryeos start`.
 2. `ryeos node doctor` passes. Nodes on other profiles do nothing.
+3. The same rebuild applies this release's other profile change, the item-listing disclosure swap (`service:items/list` replaces `service:ui/ryeos-ui/items/list`). A policy of your own that discloses the old name must name `service:items/list` instead.
 
 ### bundle-resign bundle-release
 Operator steps:
@@ -409,7 +410,7 @@ Operator steps:
 ### bundle-resign directive
 
 Operator steps:
-- None beyond "Upgrading an installed node from rc.1": the re-signed directive runtime declares the recording depth it provides for the runtime protocol (`recording_depths`); the re-init in "Upgrading an installed node from rc.1" installs it. A worker or runtime you installed from outside the official set needs its own entry; see the `kind-schema core/worker` and `kind-schema core/runtime` entries.
+- None beyond "Upgrading an installed node from rc.1": the re-signed directive runtime declares the recording depth it provides for the runtime protocol (`recording_depths`), and the directive kind schema gains a `display_name` block (see `kind-schema directive/directive`); the re-init in "Upgrading an installed node from rc.1" installs it. A worker or runtime you installed from outside the official set needs its own entry; see the `kind-schema core/worker` and `kind-schema core/runtime` entries.
 
 ### bundle-resign graph
 
@@ -418,11 +419,12 @@ Operator steps:
 
 ### bundle-resign core
 
-The core bundle is re-signed by four changes in this release. Installing the release brings all of them: an existing node takes them through the re-init in "Upgrading an installed node from rc.1".
+The core bundle is re-signed by five changes in this release. Installing the release brings all of them: an existing node takes them through the re-init in "Upgrading an installed node from rc.1".
 
 - Recording depth: the protocol kind schema requires a `recording_depth` on every protocol, all the shipped protocols are re-signed with theirs, the runtime and worker kind schemas gain `recording_depths` (the runtime kind also `recording_depth_judged_by`), the worker-execution runtime carries `recording_depth_judged_by: launched_worker`, and the method runtime protocol is opaque. The per-kind effects are in the `kind-schema core/protocol`, `core/runtime` and `core/worker` entries.
 - Isolation adapter protocol: the core manifest's isolation adapter declaration moves from `ryeos.isolation-adapter/v17` to `v18`, the protocol that adds the optional target-not-executed status document. The rc.2 adapter and daemon speak v18 and the core bundle is re-signed to declare it, so an installed node takes the rc.2 core bundle together with the rc.2 node.
 - Signing moved fully into the CLI: the `bundle.sign` service and the two tool items `ryeos/core/sign` and `ryeos/core/bundle/sign` are removed from core, so no daemon or tool path signs with the operator key any more. `ryeos sign <ref>` signs project and user items with the key the CLI selects, and `ryeos bundle sign` signs a bundle source tree; both are local CLI handlers (the core command item `bundle-sign` stays and now dispatches to the local `bundle_sign` handler). Anything that called the removed service or tool items (for example `ryeos execute tool:ryeos/core/sign`) should call `ryeos sign` or `ryeos bundle sign` instead. No step for nodes.
+- Item listing (U-6): core gains the read service `service:items/list` (`services/items/list.yaml`, schema `ryeos.read.items.list/v1`) and the core services knowledge item is re-signed to describe it. See `version crates/daemon/ryeos-api/src/handlers/items_list.rs::SCHEMA`.
 - Tool files: the `tool` kind schema no longer lists `.json` as a tool file extension, and the item-authoring and signing knowledge items were re-signed with it. See `kind-schema core/tool`.
 
 Operator steps:
@@ -450,56 +452,64 @@ The ryeos-ui bundle is re-signed. The UI's own item-listing wrapper (`service:ui
 
 Operator steps:
 - None beyond "Upgrading an installed node from rc.1".
-- A surface or view of your own that read `service:ui/ryeos-ui/items/list` or the item-titles config must read `service:items/list` instead, and be re-signed.
+- A surface or view of your own that read `service:ui/ryeos-ui/items/list` must read `service:items/list` instead, and be re-signed.
+- A config of your own at `config:ryeos/ui/item-titles` now does nothing: move its names into `display_name` blocks on the kind schemas (see the kind-schema entries) and remove it.
 
 ### kind-schema directive/directive
 
-The kind schema gains a `display_name` block that names its items for the core item listing: the authored title, then the first heading. The list and the item inspector read the name from this declaration, and the UI's separate item-titles config is removed.
+The kind schema gains a `display_name` block that names its items for the core item listing: the authored title, then the first heading. The list and the item inspector read the name from this declaration, and the UI's separate item-titles config is removed. Behaviour change: an item now names itself only from its kind's `display_name` block, so shipped graph and tool items and items of kinds you wrote yourself list by their derived bare-id name until their kind schema carries one.
 
 Operator steps:
-- None beyond "Upgrading an installed node from rc.1": the shipped kind schemas are re-signed with the release's bundle set.
+- None beyond "Upgrading an installed node from rc.1" for the shipped kind schemas: they are re-signed with the release's bundle set.
+- To keep authored names for a kind of your own (or for graph or tool), add `display_name: {authored: [title]}` (optionally `heading: true`) to its kind schema and re-sign it. Unknown keys in the block are refused.
 
 ### kind-schema knowledge/knowledge
 
-The kind schema gains a `display_name` block that names its items for the core item listing: the authored title, then the first heading. The list and the item inspector read the name from this declaration, and the UI's separate item-titles config is removed.
+The kind schema gains a `display_name` block that names its items for the core item listing: the authored title, then the first heading. The list and the item inspector read the name from this declaration, and the UI's separate item-titles config is removed. Behaviour change: an item now names itself only from its kind's `display_name` block, so shipped graph and tool items and items of kinds you wrote yourself list by their derived bare-id name until their kind schema carries one.
 
 Operator steps:
-- None beyond "Upgrading an installed node from rc.1": the shipped kind schemas are re-signed with the release's bundle set.
+- None beyond "Upgrading an installed node from rc.1" for the shipped kind schemas: they are re-signed with the release's bundle set.
+- To keep authored names for a kind of your own (or for graph or tool), add `display_name: {authored: [title]}` (optionally `heading: true`) to its kind schema and re-sign it. Unknown keys in the block are refused.
 
 ### kind-schema ryeos-ui/picture
 
-The kind schema gains a `display_name` block that names its items for the core item listing: the authored title. The list and the item inspector read the name from this declaration, and the UI's separate item-titles config is removed.
+The kind schema gains a `display_name` block that names its items for the core item listing: the authored title. The list and the item inspector read the name from this declaration, and the UI's separate item-titles config is removed. Behaviour change: an item now names itself only from its kind's `display_name` block, so shipped graph and tool items and items of kinds you wrote yourself list by their derived bare-id name until their kind schema carries one.
 
 Operator steps:
-- None beyond "Upgrading an installed node from rc.1": the shipped kind schemas are re-signed with the release's bundle set.
+- None beyond "Upgrading an installed node from rc.1" for the shipped kind schemas: they are re-signed with the release's bundle set.
+- To keep authored names for a kind of your own (or for graph or tool), add `display_name: {authored: [title]}` (optionally `heading: true`) to its kind schema and re-sign it. Unknown keys in the block are refused.
 
 ### kind-schema ryeos-ui/surface
 
-The kind schema gains a `display_name` block that names its items for the core item listing: the authored title. The list and the item inspector read the name from this declaration, and the UI's separate item-titles config is removed.
+The kind schema gains a `display_name` block that names its items for the core item listing: the authored title. The list and the item inspector read the name from this declaration, and the UI's separate item-titles config is removed. Behaviour change: an item now names itself only from its kind's `display_name` block, so shipped graph and tool items and items of kinds you wrote yourself list by their derived bare-id name until their kind schema carries one.
 
 Operator steps:
-- None beyond "Upgrading an installed node from rc.1": the shipped kind schemas are re-signed with the release's bundle set.
+- None beyond "Upgrading an installed node from rc.1" for the shipped kind schemas: they are re-signed with the release's bundle set.
+- To keep authored names for a kind of your own (or for graph or tool), add `display_name: {authored: [title]}` (optionally `heading: true`) to its kind schema and re-sign it. Unknown keys in the block are refused.
 
 ### kind-schema ryeos-ui/theme
 
-The kind schema gains a `display_name` block that names its items for the core item listing: the authored title. The list and the item inspector read the name from this declaration, and the UI's separate item-titles config is removed.
+The kind schema gains a `display_name` block that names its items for the core item listing: the authored title. The list and the item inspector read the name from this declaration, and the UI's separate item-titles config is removed. Behaviour change: an item now names itself only from its kind's `display_name` block, so shipped graph and tool items and items of kinds you wrote yourself list by their derived bare-id name until their kind schema carries one.
 
 Operator steps:
-- None beyond "Upgrading an installed node from rc.1": the shipped kind schemas are re-signed with the release's bundle set.
+- None beyond "Upgrading an installed node from rc.1" for the shipped kind schemas: they are re-signed with the release's bundle set.
+- To keep authored names for a kind of your own (or for graph or tool), add `display_name: {authored: [title]}` (optionally `heading: true`) to its kind schema and re-sign it. Unknown keys in the block are refused.
 
 ### kind-schema ryeos-ui/view
 
-The kind schema gains a `display_name` block that names its items for the core item listing: the authored title. The list and the item inspector read the name from this declaration, and the UI's separate item-titles config is removed.
+The kind schema gains a `display_name` block that names its items for the core item listing: the authored title. The list and the item inspector read the name from this declaration, and the UI's separate item-titles config is removed. Behaviour change: an item now names itself only from its kind's `display_name` block, so shipped graph and tool items and items of kinds you wrote yourself list by their derived bare-id name until their kind schema carries one.
 
 Operator steps:
-- None beyond "Upgrading an installed node from rc.1": the shipped kind schemas are re-signed with the release's bundle set.
+- None beyond "Upgrading an installed node from rc.1" for the shipped kind schemas: they are re-signed with the release's bundle set.
+- To keep authored names for a kind of your own (or for graph or tool), add `display_name: {authored: [title]}` (optionally `heading: true`) to its kind schema and re-sign it. Unknown keys in the block are refused.
 
 ### kind-schema ryeos-ui/view_set
 
-The kind schema gains a `display_name` block that names its items for the core item listing: the authored title. The list and the item inspector read the name from this declaration, and the UI's separate item-titles config is removed.
+The kind schema gains a `display_name` block that names its items for the core item listing: the authored title. The list and the item inspector read the name from this declaration, and the UI's separate item-titles config is removed. Behaviour change: an item now names itself only from its kind's `display_name` block, so shipped graph and tool items and items of kinds you wrote yourself list by their derived bare-id name until their kind schema carries one.
 
 Operator steps:
-- None beyond "Upgrading an installed node from rc.1": the shipped kind schemas are re-signed with the release's bundle set.
+- None beyond "Upgrading an installed node from rc.1" for the shipped kind schemas: they are re-signed with the release's bundle set.
+- To keep authored names for a kind of your own (or for graph or tool), add `display_name: {authored: [title]}` (optionally `heading: true`) to its kind schema and re-sign it. Unknown keys in the block are refused.
 
 ### node-policy profile bundle-source.yaml
 
