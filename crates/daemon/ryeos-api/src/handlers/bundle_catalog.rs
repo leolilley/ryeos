@@ -21,6 +21,17 @@ use serde_json::Value;
 
 use crate::registry::ServiceDescriptor;
 
+/// The caller's key fingerprint as the catalog policy names uploaders: bare
+/// lowercase hex. A service run through execution carries the sealed
+/// principal as `fp:<hex>`; a direct signed request carries the bare hex.
+/// Anything else stays as it is and the policy refuses it.
+pub(crate) fn uploader_fingerprint(ctx: &HandlerContext) -> String {
+    ctx.fingerprint
+        .strip_prefix("fp:")
+        .unwrap_or(&ctx.fingerprint)
+        .to_owned()
+}
+
 const MAX_UPLOAD_ENTRIES: usize = 4096;
 const MAX_INLINE_BLOB_BYTES: usize = 16 * 1024 * 1024;
 const MAX_BLOB_BYTES: u64 = 512 * 1024 * 1024;
@@ -77,7 +88,7 @@ pub async fn upload(
     }
     let policy = state.node_policy.require::<BundlePublicationPolicy>()?;
     let catalog = policy.require_catalog(&req.catalog_namespace)?;
-    catalog.require_uploader(&ctx.fingerprint)?;
+    catalog.require_uploader(&uploader_fingerprint(&ctx))?;
     let policy_digest = policy.section_digest()?;
     let publication_key = ryeos_state::DurableCasPublicationKey::bundle_catalog(
         &catalog.publisher_fingerprint,
@@ -224,7 +235,7 @@ pub async fn stage_local(
     let upload_session_id = stage_local_catalog_closure(
         &state,
         LocalCatalogClosureStageRequest {
-            authenticated_principal: ctx.fingerprint,
+            authenticated_principal: uploader_fingerprint(&ctx),
             catalog_namespace: req.catalog_namespace.clone(),
             candidate_attestation_hash: req.candidate_publication_attestation_hash.clone(),
             expected_current: expected_catalog_head.clone(),
@@ -365,7 +376,7 @@ pub async fn restore_genesis(
     let outcome = publish_catalog(
         &state,
         CatalogPublicationRequest {
-            authenticated_principal: ctx.fingerprint,
+            authenticated_principal: uploader_fingerprint(&ctx),
             catalog_namespace: req.catalog_namespace,
             candidate_attestation_hash: req.catalog_publication_attestation_hash,
             expected_current: None,
@@ -447,6 +458,17 @@ descriptor!(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_uploader_is_the_bare_key_fingerprint_whichever_path_called() {
+        let hex = "a".repeat(64);
+        let sealed = HandlerContext::new(format!("fp:{hex}"), Vec::new(), true);
+        let direct = HandlerContext::new(hex.clone(), Vec::new(), true);
+        assert_eq!(super::uploader_fingerprint(&sealed), hex);
+        assert_eq!(super::uploader_fingerprint(&direct), hex);
+        let principal = HandlerContext::new("pid:v1:x".to_owned(), Vec::new(), true);
+        assert_eq!(super::uploader_fingerprint(&principal), "pid:v1:x");
+    }
 
     #[test]
     fn descriptors_expand_with_and_without_handler_context() {

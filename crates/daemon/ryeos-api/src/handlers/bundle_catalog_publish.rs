@@ -37,7 +37,7 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
     let outcome = publish_catalog(
         &state,
         CatalogPublicationRequest {
-            authenticated_principal: ctx.fingerprint,
+            authenticated_principal: crate::handlers::bundle_catalog::uploader_fingerprint(&ctx),
             catalog_namespace: req.catalog_namespace,
             candidate_attestation_hash: req.candidate_publication_attestation_hash,
             expected_current: req.expected_catalog_head.0,
