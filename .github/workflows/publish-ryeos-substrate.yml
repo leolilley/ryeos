@@ -39,7 +39,7 @@ jobs:
   publish:
     if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-latest
-    # A real publish waits for the release environment's required reviewer.
+    # The job names environment: release for its secrets; no reviewer or approval.
     environment: release
     steps:
       # A dispatch publishes nothing: a real release comes only from the tag

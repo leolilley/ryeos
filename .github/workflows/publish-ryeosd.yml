@@ -153,7 +153,7 @@ jobs:
     needs: qualify
     if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-latest
-    # A real publish waits for the release environment's required reviewer.
+    # The job names environment: release for its secrets; no reviewer or approval.
     environment: release
     permissions:
       contents: write # reads the release's existing assets to plan a retry
@@ -635,7 +635,7 @@ jobs:
     needs: [qualify, publish, rollover]
     if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-latest
-    # A real publish waits for the release environment's required reviewer.
+    # The job names environment: release for its secrets; no reviewer or approval.
     environment: release
     permissions:
       contents: write # immutable bundle assets on the GitHub release
