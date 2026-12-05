@@ -208,6 +208,25 @@ impl AttachedProcessGuard {
         )
     }
 
+    /// Remove this execution's cgroup leaf once it has settled: after the
+    /// memory record was read and the reap proved every process gone. A
+    /// failure leaves a stranded leaf, which is reported, not the job's
+    /// outcome; restart reconciliation retires it later.
+    pub(crate) fn retire_scope_after_settlement(&self) {
+        let Some(recovery) = self.identity.process_scope.as_ref() else {
+            return;
+        };
+        if !self.settled {
+            return;
+        }
+        if let Err(error) = recovery.retire_after_settlement() {
+            tracing::warn!(
+                %error,
+                "settled job scope was not removed; it stays stranded until reconciliation"
+            );
+        }
+    }
+
     /// Call only after owned wait/reap. The existing group-absence check also
     /// refuses wait/cleanup errors whose SubprocessResult carries no reap proof.
     pub(crate) fn settle_after_reap(&mut self) -> Result<()> {

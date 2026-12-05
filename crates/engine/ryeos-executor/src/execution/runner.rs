@@ -7250,6 +7250,7 @@ pub async fn run_and_wait(
                     wait_settlement.into_unsettled_failure(error),
                 ));
             }
+            wait_settlement.retire_scope_after_settlement();
             record_deadline_cut(&mut c, tool_deadline_cut);
             c
         }
@@ -7261,6 +7262,7 @@ pub async fn run_and_wait(
                         .context(format!("observe waiting execution: {join_err:#}")),
                 );
             }
+            wait_settlement.retire_scope_after_settlement();
             guard.fail_thread("process_observation_failed");
             guard.cleanup();
             return Err(join_err);
@@ -8844,6 +8846,7 @@ async fn dispatch_detached_bg_task(
         );
         return;
     }
+    detached_settlement.retire_scope_after_settlement();
     // Extract the execution dir path while the Arc is still alive.
     let bg_exec_dir_path = bg_temp_dir.as_ref().and_then(|g| g.path());
     match wait_result {

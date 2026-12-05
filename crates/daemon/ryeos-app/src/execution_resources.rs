@@ -317,6 +317,18 @@ pub fn limit_job_scope(
         })
 }
 
+/// Remove a scope's cgroup leaf once its processes were terminated and
+/// waited gone. A failure leaves it stranded and reported; restart
+/// reconciliation retires it later.
+fn retire_terminated_scope(recovery: &lillux::ProcessScopeRecovery) {
+    if let Err(error) = recovery.retire_after_settlement() {
+        tracing::warn!(
+            %error,
+            "terminated scope was not removed; it stays stranded until reconciliation"
+        );
+    }
+}
+
 pub fn cleanup_thread_scope_only(
     state: &crate::state::AppState,
     reservation: &crate::runtime_db::ThreadProcessScopeReservationRecord,
@@ -325,6 +337,7 @@ pub fn cleanup_thread_scope_only(
         recovery
             .terminate_and_wait(state.isolation.process_scope_control_timeout()?)
             .map_err(anyhow::Error::msg)?;
+        retire_terminated_scope(recovery);
     } else {
         reservation
             .scope_allocation
@@ -740,9 +753,12 @@ pub fn cleanup_process_resource_reservation(
             allocation,
             recovery,
         } => match recovery {
-            Some(recovery) => recovery
-                .terminate_and_wait(state.isolation.process_scope_control_timeout()?)
-                .map_err(anyhow::Error::msg)?,
+            Some(recovery) => {
+                recovery
+                    .terminate_and_wait(state.isolation.process_scope_control_timeout()?)
+                    .map_err(anyhow::Error::msg)?;
+                retire_terminated_scope(recovery);
+            }
             None => allocation
                 .discard_unlaunched()
                 .map_err(anyhow::Error::msg)?,
