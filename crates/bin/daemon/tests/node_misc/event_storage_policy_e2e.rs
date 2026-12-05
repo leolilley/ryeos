@@ -46,7 +46,7 @@ async fn ryeos_offline(h: &DaemonHarness, args: &[&OsStr]) -> Result<String> {
 /// registry's own writer.
 fn give_the_signer_registry_its_event_chain(
     state_path: &std::path::Path,
-    node: &lillux::crypto::SigningKey,
+    node: &lillux::crypto::Ed25519SigningKey,
     operator_fp: &str,
 ) -> Result<()> {
     let directory = ryeos_engine::trust::signers_dir(state_path);
@@ -58,7 +58,7 @@ fn give_the_signer_registry_its_event_chain(
             serde_yaml::from_str(&lillux::signature::strip_signature_lines(&text))
                 .with_context(|| format!("parse {}", path.display()))?;
         let key = record
-            .verifying_key()
+            .public_key()
             .map_err(|error| anyhow::anyhow!("{}: {error}", path.display()))?;
         signers.push((key, record.label, record.role, record.scope));
         std::fs::remove_file(&path)?;

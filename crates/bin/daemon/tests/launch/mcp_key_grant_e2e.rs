@@ -10,27 +10,27 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use base64::Engine;
 use common::DaemonHarness;
 use common::fast_fixture::{FastFixture, register_workflow_bundles};
-use lillux::crypto::{Signer as _, SigningKey};
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_node_runtime::identity::{AuthorizedBy, GrantExpiry, GrantTerms};
 
 const READ_CAP: &str = "ryeos.execute.service.threads/list";
 
-fn fingerprint(key: &SigningKey) -> String {
-    lillux::signature::compute_fingerprint(&key.verifying_key())
+fn fingerprint(key: &Ed25519SigningKey) -> String {
+    key.fingerprint().to_hex()
 }
 
-fn public_key_text(key: &SigningKey) -> String {
+fn public_key_text(key: &Ed25519SigningKey) -> String {
     format!(
         "ed25519:{}",
-        base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes())
+        base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes())
     )
 }
 
 /// One request signed the way every RyeOS client signs it.
 fn signed_post(
     harness: &DaemonHarness,
-    audience_key: &SigningKey,
-    signer: &SigningKey,
+    audience_key: &Ed25519SigningKey,
+    signer: &Ed25519SigningKey,
     path: &str,
     body: serde_json::Value,
 ) -> reqwest::RequestBuilder {
@@ -51,7 +51,7 @@ fn signed_post(
         audience,
     );
     let content_hash = lillux::cas::sha256_hex(string_to_sign.as_bytes());
-    let signature: lillux::crypto::Signature = signer.sign(content_hash.as_bytes());
+    let signature = signer.sign(content_hash.as_bytes());
     reqwest::Client::new()
         .post(format!("http://{}{}", harness.bind, path))
         .header("content-type", "application/json")
@@ -60,7 +60,7 @@ fn signed_post(
         .header("x-ryeos-nonce", nonce)
         .header(
             "x-ryeos-signature",
-            base64::engine::general_purpose::STANDARD.encode(signature.to_bytes()),
+            base64::engine::general_purpose::STANDARD.encode(signature.as_bytes()),
         )
         .body(body)
 }
@@ -68,7 +68,7 @@ fn signed_post(
 fn plant_grant(
     state_path: &std::path::Path,
     fixture: &FastFixture,
-    subject: &SigningKey,
+    subject: &Ed25519SigningKey,
     scopes: &[&str],
 ) -> anyhow::Result<()> {
     let granter = format!("fp:{}", fingerprint(&fixture.user));
@@ -93,7 +93,7 @@ fn plant_grant(
 async fn execute(
     harness: &DaemonHarness,
     fixture: &FastFixture,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
     service: &str,
     parameters: serde_json::Value,
 ) -> (reqwest::StatusCode, serde_json::Value) {
@@ -120,8 +120,8 @@ async fn execute(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_key_with_a_narrowed_grant_is_refused_what_the_grant_does_not_name() {
-    let client = SigningKey::from_bytes(&[91u8; 32]);
-    let stranger = SigningKey::from_bytes(&[92u8; 32]);
+    let client = Ed25519SigningKey::from_seed(&[91u8; 32]);
+    let stranger = Ed25519SigningKey::from_seed(&[92u8; 32]);
     let (harness, fixture) = DaemonHarness::start_fast_with(
         |state_path, _user, fixture| {
             register_workflow_bundles(state_path, fixture)?;

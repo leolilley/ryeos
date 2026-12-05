@@ -23,7 +23,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, ensure};
 use base64::Engine as _;
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_node::offline_operation::sign::{Delivery, RemoteSigner, SignDraft, sign_request_now};
 use ryeos_node_runtime::remote_delegation::{DelegationBody, DelegationParties, SignedDelegation};
 use serde_json::{Value, json};
@@ -41,20 +41,20 @@ const STATUS_CAP: &str = "ryeos.execute.service.offline-operations/status";
 const STOP_CAP: &str = "ryeos.execute.service.offline-operations/stop";
 const OFFLINE_SCOPE: &str = "ryeos.offline.node.allow-restart";
 
-fn hosted_node_key() -> SigningKey {
-    SigningKey::from_bytes(&[181_u8; 32])
+fn hosted_node_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[181_u8; 32])
 }
 
-fn hosted_operator_key() -> SigningKey {
-    SigningKey::from_bytes(&[182_u8; 32])
+fn hosted_operator_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[182_u8; 32])
 }
 
-fn fingerprint(key: &SigningKey) -> String {
-    lillux::signature::compute_fingerprint(&key.verifying_key())
+fn fingerprint(key: &Ed25519SigningKey) -> String {
+    key.fingerprint().to_hex()
 }
 
-fn public_b64(key: &SigningKey) -> String {
-    base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes())
+fn public_b64(key: &Ed25519SigningKey) -> String {
+    base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes())
 }
 
 fn now() -> u64 {

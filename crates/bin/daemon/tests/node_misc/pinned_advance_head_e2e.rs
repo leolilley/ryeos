@@ -25,7 +25,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use common::DaemonHarness;
 use common::fast_fixture::{FastFixture, register_workflow_bundles};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_app::execution_policy::{
     ChildProjectPolicy, ExecutionPolicy, ExecutionResponse, PinnedRealization, PinnedSource,
     ProjectExecutionPolicy, TerminalPublication,
@@ -73,7 +73,7 @@ fn plant_declaration(project_dir: &Path) -> Result<()> {
 /// [`WRITTEN`] into its (copy-on-write) project root. The wait gives the test a
 /// window to move HEAD while the run holds its pinned base. If isolation hides
 /// the gate path the wait simply times out and the run continues.
-fn plant_writing_tool(project_dir: &Path, signer: &SigningKey) -> Result<()> {
+fn plant_writing_tool(project_dir: &Path, signer: &Ed25519SigningKey) -> Result<()> {
     let tool_dir = project_dir.join(".ryeos/tools/advance");
     std::fs::create_dir_all(&tool_dir)?;
     let body = format!(
@@ -108,7 +108,7 @@ print(json.dumps({{"written": True}}))
 
 /// `graph:advance_graph`: one action node running `tool:advance/write`, so the
 /// same publication goes through the managed graph runtime lane.
-fn plant_writing_graph(project_dir: &Path, signer: &SigningKey) -> Result<()> {
+fn plant_writing_graph(project_dir: &Path, signer: &Ed25519SigningKey) -> Result<()> {
     let graphs_dir = project_dir.join(".ryeos/graphs");
     std::fs::create_dir_all(&graphs_dir)?;
     let body = r#"category: test
@@ -194,9 +194,7 @@ async fn snapshot_create(h: &DaemonHarness, project: &Path, message: &str) -> Re
 
 fn head_key(fixture: &FastFixture) -> Result<ryeos_state::project_identity::ProjectHeadKey> {
     let owner = ryeos_engine::trust::SuccessionGraph::default()
-        .ownership_of(&lillux::signature::compute_fingerprint(
-            &fixture.user.verifying_key(),
-        ))
+        .ownership_of(&fixture.user.fingerprint().to_hex())
         .map_err(|refusal| anyhow::anyhow!("{refusal}"))?
         .principal;
     Ok(ryeos_state::project_identity::ProjectHeadKey::owned_by(
@@ -239,7 +237,10 @@ fn open_stopped_state(state_path: &Path) -> Result<TestStateStore> {
     let identity = NodeIdentity::load(&identity_path)?;
     let signer = Arc::new(NodeIdentitySigner::from_identity(&identity));
     let mut head_trust = ryeos_state::refs::TrustStore::new();
-    head_trust.insert(identity.fingerprint().to_owned(), *identity.verifying_key());
+    head_trust.insert(
+        identity.fingerprint().to_owned(),
+        identity.verifying_key().clone(),
+    );
     TestStateStore::open(state_path, signer, Arc::new(head_trust))
 }
 

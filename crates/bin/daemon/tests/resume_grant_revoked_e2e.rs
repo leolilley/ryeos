@@ -26,7 +26,7 @@ use common::fast_fixture::{
 use common::mock_provider::{MockProvider, MockResponse};
 use common::runtime_phase_cut::RuntimePhaseCutGate;
 use common::{DaemonHarness, build_signed_headers_for_bytes};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_engine::roots::RuntimeRoot;
 use ryeos_node_runtime::identity::{NodeIdentity, revoke_authorized_key};
 use serde_json::{Value, json};
@@ -38,7 +38,7 @@ const CUT_STAGE: &str = "provider_effect_settled";
 fn plant_recorded_mock_provider(
     root: &Path,
     mock_base_url: &str,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let dir = root.join(".ryeos/config/ryeos-runtime/model-providers");
     std::fs::create_dir_all(&dir)?;
@@ -82,7 +82,7 @@ fn register_recorded_mock_provider_bundle(
     )
 }
 
-fn plant_model_routing(root: &Path, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_model_routing(root: &Path, signer: &Ed25519SigningKey) -> anyhow::Result<()> {
     let dir = root.join(".ryeos/config/ryeos-runtime");
     std::fs::create_dir_all(&dir)?;
     let body = r#"tiers:
@@ -102,7 +102,7 @@ fn plant_model_routing(root: &Path, signer: &SigningKey) -> anyhow::Result<()> {
 /// key, not the operator's.
 async fn service_as(
     harness: &DaemonHarness,
-    key: &SigningKey,
+    key: &Ed25519SigningKey,
     item_ref: &str,
     parameters: Value,
 ) -> anyhow::Result<(u16, Value)> {
@@ -142,7 +142,7 @@ async fn service_as(
 /// The launcher's threads, as `(thread_id, item_ref, status)`.
 async fn launcher_threads(
     harness: &DaemonHarness,
-    launcher: &SigningKey,
+    launcher: &Ed25519SigningKey,
 ) -> anyhow::Result<Vec<(String, String, String)>> {
     let (status, body) = service_as(
         harness,
@@ -177,7 +177,7 @@ async fn launcher_threads(
 
 async fn root_thread_id(
     harness: &DaemonHarness,
-    launcher: &SigningKey,
+    launcher: &Ed25519SigningKey,
 ) -> anyhow::Result<Option<String>> {
     Ok(launcher_threads(harness, launcher)
         .await?
@@ -188,7 +188,7 @@ async fn root_thread_id(
 
 /// Everything a reader can see when the root row never appears: every thread
 /// the daemon lists.
-async fn describe_listed_threads(harness: &DaemonHarness, launcher: &SigningKey) -> String {
+async fn describe_listed_threads(harness: &DaemonHarness, launcher: &Ed25519SigningKey) -> String {
     match launcher_threads(harness, launcher).await {
         Ok(threads) => threads
             .iter()
@@ -201,7 +201,7 @@ async fn describe_listed_threads(harness: &DaemonHarness, launcher: &SigningKey)
 
 async fn await_root_thread(
     harness: &mut DaemonHarness,
-    launcher: &SigningKey,
+    launcher: &Ed25519SigningKey,
     request: &mut tokio::task::JoinHandle<Result<(u16, String), String>>,
 ) -> String {
     // The first execute on a cold node builds the request engine, verifies
@@ -233,7 +233,7 @@ async fn await_root_thread(
     }
 }
 
-fn plant_directive(root: &Path, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_directive(root: &Path, signer: &Ed25519SigningKey) -> anyhow::Result<()> {
     let path = root.join(".ryeos/directives/test/liveroot.md");
     std::fs::create_dir_all(path.parent().expect("directive parent"))?;
     let body = r#"---
@@ -261,7 +261,7 @@ Report completion.
 async fn start_execute_request(
     harness: &DaemonHarness,
     project_path: &Path,
-    launcher: &SigningKey,
+    launcher: &Ed25519SigningKey,
 ) -> tokio::task::JoinHandle<Result<(u16, String), String>> {
     let url = format!("http://{}/execute", harness.bind);
     let body = json!({
@@ -309,7 +309,7 @@ async fn start_execute_request(
 /// The resumed thread's detail once it is terminal.
 async fn await_terminal(
     harness: &mut DaemonHarness,
-    launcher: &SigningKey,
+    launcher: &Ed25519SigningKey,
     thread_id: &str,
 ) -> Value {
     let deadline = Instant::now() + Duration::from_secs(60);
@@ -349,11 +349,11 @@ async fn await_terminal(
 /// thread's terminal detail with the provider's request count before the kill
 /// and after the thread settled.
 async fn interrupt_and_resume(revoke_grant: bool) -> (Value, usize, usize) {
-    let launcher = SigningKey::from_bytes(&LAUNCHER_SEED);
-    let launcher_fp = lillux::signature::compute_fingerprint(&launcher.verifying_key());
+    let launcher = Ed25519SigningKey::from_seed(&LAUNCHER_SEED);
+    let launcher_fp = launcher.fingerprint().to_hex();
     let mock = MockProvider::start(vec![MockResponse::Text("liveroot complete".to_string())]).await;
     let mock_url = mock.base_url.clone();
-    let plant_launcher = launcher.clone();
+    let plant_launcher = Ed25519SigningKey::from_seed(&LAUNCHER_SEED);
     let plant =
         move |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
             register_workflow_bundles(state_path, fixture)?;
@@ -402,10 +402,7 @@ async fn interrupt_and_resume(revoke_grant: bool) -> (Value, usize, usize) {
         let state_root = RuntimeRoot::new(harness.state_path.clone());
         let node = NodeIdentity::load(&state_root.node_signing_key_path())
             .expect("load the node identity from the state");
-        let operator_fp = format!(
-            "fp:{}",
-            lillux::signature::compute_fingerprint(&fixture.user.verifying_key())
-        );
+        let operator_fp = format!("fp:{}", fixture.user.fingerprint().to_hex());
         revoke_authorized_key(
             &state_root.authorized_keys_dir(),
             &launcher_fp,

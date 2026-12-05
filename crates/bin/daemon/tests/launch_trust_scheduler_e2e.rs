@@ -13,7 +13,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use common::DaemonHarness;
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use serde_json::{Value, json};
 
 /// The audit's gap-B tool from `launch_trust_floor_e2e.rs`: points straight
@@ -26,7 +26,7 @@ config:
   args: [\"gap-b-check\"]
 ";
 
-fn plant_gap_echo(project: &Path, signer: Option<&SigningKey>) {
+fn plant_gap_echo(project: &Path, signer: Option<&Ed25519SigningKey>) {
     let dir = project.join(".ryeos/tools/gap");
     std::fs::create_dir_all(&dir).expect("create project tools dir");
     let content = match signer {
@@ -38,7 +38,7 @@ fn plant_gap_echo(project: &Path, signer: Option<&SigningKey>) {
 
 /// A live read-only project under the harness user space, as the Core doctor
 /// schedule in `scheduler_e2e.rs` uses, holding the planted tool.
-fn scheduled_project(h: &DaemonHarness, name: &str, signer: Option<&SigningKey>) -> String {
+fn scheduled_project(h: &DaemonHarness, name: &str, signer: Option<&Ed25519SigningKey>) -> String {
     let project = h.user_space.path().join(name);
     plant_gap_echo(&project, signer);
     project
@@ -221,7 +221,7 @@ async fn a_schedule_naming_an_unpinned_signed_project_tool_is_refused_when_it_fi
     let (mut h, _fixture) = DaemonHarness::start_fast_core_scheduling()
         .await
         .expect("start Core+Scheduling daemon");
-    let unpinned = SigningKey::from_bytes(&[0x5au8; 32]);
+    let unpinned = Ed25519SigningKey::from_seed(&[0x5au8; 32]);
     let project_root = scheduled_project(&h, "unpinned-schedule-project", Some(&unpinned));
 
     schedule_gap_echo(&h, "trust-floor-unpinned", &project_root).await;
@@ -265,7 +265,7 @@ runtime_authority:
 ";
 
 /// Plant [`MINT_TOOL`] and its signed manifest, both signed by `signer`.
-fn plant_mint_tool(project: &Path, signer: &SigningKey) {
+fn plant_mint_tool(project: &Path, signer: &Ed25519SigningKey) {
     let ai = project.join(".ryeos");
     let dir = ai.join("tools").join(MINT_BUNDLE);
     std::fs::create_dir_all(&dir).expect("create project mint tool dir");

@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use base64::Engine as _;
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_engine::contracts::{LogicalProject, SignatureEnvelope, SignatureHeader, TrustClass};
 use ryeos_engine::roots::RuntimeRoot;
 use ryeos_engine::trust::{
@@ -40,9 +40,9 @@ fn stated_project() -> LogicalProject {
 /// key at its canonical path, pinned the way `ryeos init` pins it.
 struct StoppedNode {
     root: tempfile::TempDir,
-    authoring: SigningKey,
+    authoring: Ed25519SigningKey,
     /// The operator's command-line tool holds this key; the test plays it.
-    operator: SigningKey,
+    operator: Ed25519SigningKey,
 }
 
 impl StoppedNode {
@@ -113,7 +113,7 @@ impl StoppedNode {
         TrustStore::load_node_registry(self.path()).expect("registry loads and verifies")
     }
 
-    fn installed_authoring(&self) -> SigningKey {
+    fn installed_authoring(&self) -> Ed25519SigningKey {
         lillux::crypto::load_signing_key(
             &RuntimeRoot::new(self.path().to_path_buf()).authoring_signing_key_path(),
         )
@@ -147,7 +147,7 @@ impl StoppedNode {
             signer: fingerprint.to_owned(),
             record_digest: record.content_digest(),
             request_digest: "0".repeat(64),
-            operator: compute_fingerprint(&self.operator.verifying_key()),
+            operator: compute_fingerprint(&self.operator.public_key()),
             predecessor: None,
         };
         std::fs::write(
@@ -175,15 +175,15 @@ impl StoppedNode {
     }
 }
 
-fn fingerprint(key: &SigningKey) -> String {
-    compute_fingerprint(&key.verifying_key())
+fn fingerprint(key: &Ed25519SigningKey) -> String {
+    compute_fingerprint(&key.public_key())
 }
 
-fn trust_document(key: &SigningKey) -> String {
+fn trust_document(key: &Ed25519SigningKey) -> String {
     PublisherTrustDoc {
         public_key: format!(
             "ed25519:{}",
-            base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes())
+            base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes())
         ),
         fingerprint: fingerprint(key),
         owner: "authoring".to_owned(),
@@ -199,7 +199,7 @@ fn envelope() -> SignatureEnvelope {
     }
 }
 
-fn signed_by(key: &SigningKey) -> (String, SignatureHeader) {
+fn signed_by(key: &Ed25519SigningKey) -> (String, SignatureHeader) {
     let content = lillux::signature::sign_content("name: authored-item\n", key, "#", None);
     let header = ryeos_engine::item_resolution::parse_signature_header(&content, &envelope())
         .expect("signature header");
@@ -207,7 +207,7 @@ fn signed_by(key: &SigningKey) -> (String, SignatureHeader) {
 }
 
 /// The class `key`'s signature earns for an item of `kind` in the project.
-fn class_of(store: &TrustStore, key: &SigningKey, kind: &str) -> TrustClass {
+fn class_of(store: &TrustStore, key: &Ed25519SigningKey, kind: &str) -> TrustClass {
     let (content, header) = signed_by(key);
     let project = stated_project();
     verify_item_signature(
@@ -255,7 +255,7 @@ fn trust_scope_refuses_to_widen_the_authoring_key_and_pin_refuses_a_wide_one() {
     assert!(text.contains("trust_authoring_scope_retired"), "{text}");
     assert!(text.contains("ryeos endorse"), "{text}");
 
-    let second = lillux::crypto::SigningKey::from_bytes(&[77; 32]);
+    let second = lillux::crypto::Ed25519SigningKey::from_seed(&[77; 32]);
     let error = node
         .try_apply(
             "node.trust.pin",
@@ -314,7 +314,7 @@ fn a_node_with_a_widened_authoring_scope_refuses_to_load_until_it_is_reset() {
 #[test]
 fn authoring_rotation_retires_the_old_key_and_the_new_one_signs_nothing_trusted() {
     let node = StoppedNode::new();
-    let old = node.authoring.clone();
+    let old = node.installed_authoring();
 
     let (result, new_fingerprint) = node.rotate_authoring();
     assert_eq!(result["old_fingerprint"], fingerprint(&old));
@@ -351,7 +351,7 @@ fn authoring_rotation_retires_the_old_key_and_the_new_one_signs_nothing_trusted(
 #[test]
 fn a_revoked_authoring_key_verifies_nothing_it_signed() {
     let node = StoppedNode::new();
-    let old = node.authoring.clone();
+    let old = node.installed_authoring();
     node.rotate_authoring();
     node.apply(
         "node.trust.revoke",
@@ -378,7 +378,7 @@ fn a_revoked_authoring_key_verifies_nothing_it_signed() {
 #[test]
 fn rotating_twice_follows_the_succession_chain() {
     let node = StoppedNode::new();
-    let first = node.authoring.clone();
+    let first = node.installed_authoring();
     let (_, second) = node.rotate_authoring();
     let (_, third) = node.rotate_authoring();
     let store = node.registry();

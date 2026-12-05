@@ -24,7 +24,7 @@ use common::fast_fixture::{
     FastFixture, register_config_fixture_bundle, register_workflow_bundles,
 };
 use common::{DaemonHarness, build_signed_headers_for_bytes};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_chat_stub::{Script, StubServer};
 use serde_json::{Value, json};
 
@@ -50,7 +50,11 @@ pub fn trunc(text: &str, max: usize) -> String {
     }
 }
 
-pub fn plant_provider(root: &Path, base_url: &str, signer: &SigningKey) -> anyhow::Result<()> {
+pub fn plant_provider(
+    root: &Path,
+    base_url: &str,
+    signer: &Ed25519SigningKey,
+) -> anyhow::Result<()> {
     plant_provider_priced(root, base_url, signer, false)
 }
 
@@ -61,7 +65,7 @@ pub fn plant_provider(root: &Path, base_url: &str, signer: &SigningKey) -> anyho
 pub fn plant_provider_priced(
     root: &Path,
     base_url: &str,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
     paid: bool,
 ) -> anyhow::Result<()> {
     plant_provider_with(root, base_url, signer, paid, "")
@@ -73,7 +77,7 @@ pub fn plant_provider_priced(
 pub fn plant_provider_with(
     root: &Path,
     base_url: &str,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
     paid: bool,
     schemas_extra: &str,
 ) -> anyhow::Result<()> {
@@ -90,7 +94,7 @@ pub fn plant_provider_with(
 pub fn plant_provider_full(
     root: &Path,
     base_url: &str,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
     paid: bool,
     schemas_extra: &str,
     top_extra: &str,
@@ -171,7 +175,7 @@ pub fn plant_named_provider(
     root: &Path,
     name: &str,
     base_url: &str,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     plant_provider_file(
         root,
@@ -190,7 +194,7 @@ fn plant_provider_file(
     root: &Path,
     name: &str,
     base_url: &str,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
     usage_metadata: &str,
     schemas_extra: &str,
     top_extra: &str,
@@ -228,7 +232,7 @@ pub fn plant_routing(
     root: &Path,
     context_window: u64,
     child_stub: bool,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let dir = root.join(".ryeos/config/ryeos-runtime");
     std::fs::create_dir_all(&dir)?;
@@ -247,7 +251,7 @@ pub fn plant_routing(
     Ok(())
 }
 
-pub fn plant_execution(root: &Path, yaml: &str, signer: &SigningKey) -> anyhow::Result<()> {
+pub fn plant_execution(root: &Path, yaml: &str, signer: &Ed25519SigningKey) -> anyhow::Result<()> {
     let dir = root.join(".ryeos/config/ryeos-runtime");
     std::fs::create_dir_all(&dir)?;
     let signed = lillux::signature::sign_content(yaml, signer, "#", None);
@@ -257,7 +261,11 @@ pub fn plant_execution(root: &Path, yaml: &str, signer: &SigningKey) -> anyhow::
 
 /// Plant the directive runtime's continuation config (the context threshold,
 /// the carry bounds and the compaction policy) in the project.
-pub fn plant_continuation(root: &Path, yaml: &str, signer: &SigningKey) -> anyhow::Result<()> {
+pub fn plant_continuation(
+    root: &Path,
+    yaml: &str,
+    signer: &Ed25519SigningKey,
+) -> anyhow::Result<()> {
     let dir = root.join(".ryeos/config/ryeos-runtime");
     std::fs::create_dir_all(&dir)?;
     let signed = lillux::signature::sign_content(yaml, signer, "#", None);
@@ -290,7 +298,7 @@ pub fn plant_python_tool(
     root: &Path,
     name: &str,
     code: &str,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     plant_python_tool_on(root, name, "script", code, signer)
 }
@@ -301,7 +309,7 @@ pub fn plant_python_function_tool(
     root: &Path,
     name: &str,
     code: &str,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     plant_python_tool_on(root, name, "function", code, signer)
 }
@@ -314,7 +322,7 @@ pub fn plant_python_tool_with_header(
     name: &str,
     schema_header: &str,
     code: &str,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     plant_python_tool_headed(root, name, "script", schema_header, code, signer)
 }
@@ -324,7 +332,7 @@ fn plant_python_tool_on(
     name: &str,
     runtime: &str,
     code: &str,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     plant_python_tool_headed(root, name, runtime, "", code, signer)
 }
@@ -335,7 +343,7 @@ fn plant_python_tool_headed(
     runtime: &str,
     header_extra: &str,
     code: &str,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let dir = root.join(format!(".ryeos/tools/{name}"));
     std::fs::create_dir_all(&dir)?;
@@ -426,7 +434,7 @@ pub fn plant_directive(
     root: &Path,
     header_extra: &str,
     limits: Option<(u64, u64)>,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     plant_directive_with(root, header_extra, limits, None, signer)
 }
@@ -439,7 +447,7 @@ pub fn plant_directive_with(
     header_extra: &str,
     limits: Option<(u64, u64)>,
     reasoning: Option<&str>,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let reasoning: String = reasoning
         .map(|lines| {
@@ -618,7 +626,7 @@ pub struct Rig {
     pub aux: tempfile::TempDir,
     /// The key that signs everything planted in the fixture, for tests that
     /// plant more items into `project`.
-    pub publisher: SigningKey,
+    pub publisher: Ed25519SigningKey,
     /// Instants captured while the harness started the node: when the signed
     /// fixture state was ready (just before the daemon was spawned).
     pub spawn_at: Instant,
@@ -651,7 +659,10 @@ impl Rig {
 /// the minimum 60 s cleanup occupancy and drain margin, so the planned
 /// rollover begins 180 s after the daemon starts. The window must exceed the
 /// margin plus the cleanup occupancy the reservation requires.
-pub fn lengthen_short_service_window(state_path: &Path, node: &SigningKey) -> anyhow::Result<()> {
+pub fn lengthen_short_service_window(
+    state_path: &Path,
+    node: &Ed25519SigningKey,
+) -> anyhow::Result<()> {
     let path = state_path.join(".ryeos/node/policies/native_capacity.yaml");
     let raw = std::fs::read_to_string(&path)?;
     let body = lillux::signature::strip_signature_lines(&raw);
@@ -872,7 +883,7 @@ pub async fn start_rig(script_yaml: &str, opts: RigOptions<'_>) -> anyhow::Resul
         child_stub,
         project,
         aux,
-        publisher: fixture.publisher.clone(),
+        publisher: common::fast_fixture::publisher_signing_key(),
         spawn_at,
         started_at,
         phase_gate,
@@ -897,8 +908,8 @@ fn counter_code(aux: &std::path::Path, tool: &str) -> String {
 
 pub async fn launch_live(
     bind: SocketAddr,
-    user: &SigningKey,
-    node: &SigningKey,
+    user: &Ed25519SigningKey,
+    node: &Ed25519SigningKey,
     project: &str,
 ) -> anyhow::Result<String> {
     launch_live_with(bind, user, node, project, json!({"name": "probe"})).await
@@ -907,8 +918,8 @@ pub async fn launch_live(
 /// Launch the probe directive with explicit launch parameters.
 pub async fn launch_live_with(
     bind: SocketAddr,
-    user: &SigningKey,
-    node: &SigningKey,
+    user: &Ed25519SigningKey,
+    node: &Ed25519SigningKey,
     project: &str,
     parameters: Value,
 ) -> anyhow::Result<String> {
@@ -927,8 +938,8 @@ pub async fn launch_live_with(
 /// Launch any item live with explicit reference bindings and parameters.
 pub async fn launch_item_with(
     bind: SocketAddr,
-    user: &SigningKey,
-    node: &SigningKey,
+    user: &Ed25519SigningKey,
+    node: &Ed25519SigningKey,
     project: &str,
     item_ref: &str,
     ref_bindings: Value,
@@ -954,8 +965,8 @@ pub async fn launch_item_with(
 #[allow(clippy::too_many_arguments)]
 pub async fn launch_item_with_policy(
     bind: SocketAddr,
-    user: &SigningKey,
-    node: &SigningKey,
+    user: &Ed25519SigningKey,
+    node: &Ed25519SigningKey,
     project: &str,
     item_ref: &str,
     ref_bindings: Value,

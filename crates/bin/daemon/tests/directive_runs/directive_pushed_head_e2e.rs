@@ -33,7 +33,7 @@ const LIVE_ONLY: &str = "only-in-live.txt";
 
 /// `tool:snap/read`: reports the head-only file's text, and `LIVE_SEEN` or
 /// `LIVE_HIDDEN` for the live-only file, from its project root.
-fn plant_reading_tool(project: &Path, signer: &lillux::crypto::SigningKey) {
+fn plant_reading_tool(project: &Path, signer: &lillux::crypto::Ed25519SigningKey) {
     let dir = project.join(".ryeos/tools/snap");
     std::fs::create_dir_all(&dir).expect("tool dir");
     let body = format!(
@@ -61,7 +61,7 @@ print(json.dumps({{
 }
 
 /// `graph:snap_graph`: one action node running `tool:snap/read`.
-fn plant_reading_graph(project: &Path, signer: &lillux::crypto::SigningKey) {
+fn plant_reading_graph(project: &Path, signer: &lillux::crypto::Ed25519SigningKey) {
     let dir = project.join(".ryeos/graphs");
     std::fs::create_dir_all(&dir).expect("graph dir");
     let body = r#"category: test

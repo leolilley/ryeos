@@ -34,7 +34,7 @@ use common::fast_fixture::{
     FastFixture, register_config_fixture_bundle, register_workflow_bundles,
 };
 use common::mock_provider::{MockProvider, MockResponse};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 
 // ── Helpers (mirror directive_provider_secret_injection_e2e.rs) ──
 
@@ -43,7 +43,7 @@ fn plant_provider_config(
     provider_id: &str,
     mock_base_url: &str,
     env_var: Option<&str>,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let dir = root
         .join(ryeos_engine::AI_DIR)
@@ -105,7 +105,7 @@ fn register_provider_config_bundle(
 fn plant_model_routing_to(
     root: &Path,
     provider_id: &str,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let dir = root.join(ryeos_engine::AI_DIR).join("config/ryeos-runtime");
     std::fs::create_dir_all(&dir)?;
@@ -122,7 +122,7 @@ fn plant_model_routing_to(
     Ok(())
 }
 
-fn plant_directive(root: &Path, rel_path: &str, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_directive(root: &Path, rel_path: &str, signer: &Ed25519SigningKey) -> anyhow::Result<()> {
     let path = root.join(format!("{}/directives/{rel_path}.md", ryeos_engine::AI_DIR));
     let stem = Path::new(rel_path)
         .file_stem()
@@ -462,7 +462,7 @@ async fn provider_with_no_auth_env_var_succeeds_with_empty_vault() {
 // resume remains independent of directive-owned preparation and secrets.
 
 /// Plant a `native_resume: true` tool + runtime in the project space.
-fn plant_native_resume_tool(project_path: &Path, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_native_resume_tool(project_path: &Path, signer: &Ed25519SigningKey) -> anyhow::Result<()> {
     // Runtime with native_resume, @subprocess executor, long-running
     // command. Placed in `.ryeos/tools/resume_tool/runtime.yaml` so the
     // engine's path-based category extraction yields "resume_tool".
@@ -847,7 +847,6 @@ async fn generic_tool_resume_does_not_require_provider_secret() {
 #[tokio::test(flavor = "multi_thread")]
 async fn execute_stream_emits_structured_required_secret_missing_stream_error() {
     use base64::Engine;
-    use lillux::crypto::Signer;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     // Set up a mock provider (won't be called — launch preparation blocks).
@@ -891,12 +890,12 @@ async fn execute_stream_emits_structured_required_secret_missing_stream_error() 
     });
     let body_bytes = serde_json::to_vec(&body_obj).expect("serialize body");
 
-    let node_fp = lillux::signature::compute_fingerprint(&fixture.node.verifying_key());
+    let node_fp = fixture.node.fingerprint().to_hex();
     let audience = format!("fp:{node_fp}");
     let path = "/execute/stream";
 
     // Build ryeos_signed auth headers using the user key.
-    let user_fp = lillux::signature::compute_fingerprint(&fixture.user.verifying_key());
+    let user_fp = fixture.user.fingerprint().to_hex();
     let timestamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
@@ -910,7 +909,7 @@ async fn execute_stream_emits_structured_required_secret_missing_stream_error() 
     );
     let content_hash = lillux::cas::sha256_hex(string_to_sign.as_bytes());
     let sig = fixture.user.sign(content_hash.as_bytes());
-    let sig_b64 = base64::engine::general_purpose::STANDARD.encode(sig.to_bytes());
+    let sig_b64 = base64::engine::general_purpose::STANDARD.encode(sig.as_bytes());
 
     let url = format!("http://{}{}", h.bind, path);
     let client = reqwest::Client::new();

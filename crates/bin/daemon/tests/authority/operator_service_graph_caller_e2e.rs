@@ -22,7 +22,7 @@ use common::DaemonHarness;
 use common::fast_fixture::{
     FastFixture, register_workflow_bundles, write_authorized_key_with_scopes,
 };
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_app::execution_policy::{
     ExecutionPolicy, ExecutionResponse, LIVE_PROJECT_READ_CAPABILITY, LIVE_PROJECT_WRITE_CAPABILITY,
 };
@@ -49,12 +49,12 @@ const OPERATOR_REFUSAL_SENTENCES: &[&str] = &[
     "operator actions reject remote_node grants",
 ];
 
-fn second_key() -> SigningKey {
-    SigningKey::from_bytes(&[0x37_u8; 32])
+fn second_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[0x37_u8; 32])
 }
 
 /// A graph whose one step calls `service:remote/descriptor`.
-fn plant_probe_graph(project_dir: &Path, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_probe_graph(project_dir: &Path, signer: &Ed25519SigningKey) -> anyhow::Result<()> {
     let graphs_dir = project_dir.join(".ryeos/graphs");
     std::fs::create_dir_all(&graphs_dir)?;
     let body = format!(
@@ -127,7 +127,7 @@ async fn start_node() -> (DaemonHarness, FastFixture, tempfile::TempDir) {
 /// A signed POST to `path` as `key`.
 async fn post_as(
     h: &DaemonHarness,
-    key: &SigningKey,
+    key: &Ed25519SigningKey,
     path: &str,
     body: Value,
 ) -> (reqwest::StatusCode, Value) {
@@ -153,7 +153,7 @@ async fn post_as(
 /// Run `graph:operator_service_probe` in `project` as `key`.
 async fn run_graph_as(
     h: &DaemonHarness,
-    key: &SigningKey,
+    key: &Ed25519SigningKey,
     project: &Path,
 ) -> (reqwest::StatusCode, Value) {
     post_as(
@@ -176,7 +176,7 @@ async fn run_graph_as(
 
 /// Everything the run says about its step's failure: the whole response and
 /// the error each persisted node receipt carries, read as `key`.
-async fn step_failure_text(h: &DaemonHarness, key: &SigningKey, body: &Value) -> String {
+async fn step_failure_text(h: &DaemonHarness, key: &Ed25519SigningKey, body: &Value) -> String {
     let mut text = body.to_string();
     let Some(thread_id) = body.pointer("/thread/thread_id").and_then(Value::as_str) else {
         return text;

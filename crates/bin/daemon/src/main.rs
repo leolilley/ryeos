@@ -4794,7 +4794,7 @@ async fn run(
             let mut head_trust = ryeos_state::refs::TrustStore::new();
             head_trust.insert(
                 identity.fingerprint().to_string(),
-                *identity.verifying_key(),
+                identity.verifying_key().clone(),
             );
             let head_trust = Arc::new(head_trust);
 
@@ -7430,7 +7430,7 @@ async fn reconcile_item_revisions(
     hub: &Arc<ryeos_app::item_revised::ItemRevisedHub>,
 ) {
     let app_root = state.config.app_root.clone();
-    let node_key = *state.identity.verifying_key();
+    let node_key = state.identity.verifying_key().clone();
     let hub = hub.clone();
     // The identity the registry holds for each checkout, resolved by the
     // registry as it stands now; a checkout it holds none for announces with
@@ -9290,7 +9290,7 @@ async fn run_service_standalone(
     let mut head_trust = ryeos_state::refs::TrustStore::new();
     head_trust.insert(
         identity.fingerprint().to_string(),
-        *identity.verifying_key(),
+        identity.verifying_key().clone(),
     );
     let write_barrier = ryeos_app::write_barrier::WriteBarrier::new();
     let head_trust = Arc::new(head_trust);

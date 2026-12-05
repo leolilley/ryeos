@@ -49,7 +49,7 @@ use common::fast_fixture::{
     FastFixture, register_config_fixture_bundle, register_workflow_bundles,
 };
 use common::mock_provider::{MockProvider, MockResponse};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 
 /// Plant a mock model_provider config with a fully-specified `auth`
 /// block. `env_var` names the env var the runtime will read; the
@@ -60,7 +60,7 @@ fn plant_mock_provider_with_auth(
     env_var: &str,
     header_name: Option<&str>,
     prefix: Option<&str>,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let dir = root.join(".ryeos/config/ryeos-runtime/model-providers");
     std::fs::create_dir_all(&dir)?;
@@ -123,7 +123,7 @@ fn register_mock_provider_bundle(
     )
 }
 
-fn plant_model_routing(root: &Path, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_model_routing(root: &Path, signer: &Ed25519SigningKey) -> anyhow::Result<()> {
     let dir = root.join(".ryeos/config/ryeos-runtime");
     std::fs::create_dir_all(&dir)?;
     let body = r#"tiers:
@@ -148,7 +148,7 @@ fn plant_directive_with_secrets(
     rel_path: &str,
     body_text: &str,
     required_secrets: &[&str],
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let path = root.join(format!(".ryeos/directives/{rel_path}.md"));
     let dir_relative = Path::new(rel_path)
@@ -934,8 +934,8 @@ async fn operator_vault_is_refused_without_capability_and_still_reaches_the_oper
     let env_var = "ZEN_API_KEY";
     let secret = "sk-operator-vault-gate-0ddba11c0ffee";
     let item_ref = "directive:test/operator_vault_gate";
-    let caller = SigningKey::from_bytes(&[0x5a_u8; 32]);
-    let caller_for_plant = caller.clone();
+    let caller = Ed25519SigningKey::from_seed(&[0x5a_u8; 32]);
+    let caller_for_plant = Ed25519SigningKey::from_seed(&[0x5a_u8; 32]);
 
     let mock = MockProvider::start(vec![MockResponse::Text("ok".into())]).await;
     let mock_url = mock.base_url.clone();

@@ -14,7 +14,7 @@ use ryeosd::test_support as common;
 use std::time::Duration;
 
 use common::DaemonHarness;
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_engine::roots::RuntimeRoot;
 use ryeos_node::lifecycle_marker::{LifecycleMarker, read as read_marker};
 use ryeos_node::offline_operation::sign::{Delivery, SignDraft, sign_request_now};
@@ -38,7 +38,10 @@ async fn get(daemon: &DaemonHarness, path: &str) -> anyhow::Result<(reqwest::Sta
 }
 
 /// Sign `node.allow-restart` against the facts the running node reports.
-async fn signed_delivery(daemon: &DaemonHarness, key: &SigningKey) -> anyhow::Result<Delivery> {
+async fn signed_delivery(
+    daemon: &DaemonHarness,
+    key: &Ed25519SigningKey,
+) -> anyhow::Result<Delivery> {
     let (status, report) = get(daemon, "/offline-operations/facts").await?;
     anyhow::ensure!(
         status.is_success(),
@@ -49,7 +52,7 @@ async fn signed_delivery(daemon: &DaemonHarness, key: &SigningKey) -> anyhow::Re
     assert_eq!(report["signer"]["local_operator"], true, "{report}");
     assert_eq!(
         report["signer"]["fingerprint"],
-        lillux::signature::compute_fingerprint(&key.verifying_key()).as_str(),
+        key.fingerprint().to_hex().as_str(),
         "{report}"
     );
     let facts = report["facts"].as_object().expect("facts object");

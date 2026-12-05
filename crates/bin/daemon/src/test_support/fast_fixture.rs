@@ -59,7 +59,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 use base64::Engine as _;
-use lillux::crypto::{EncodePrivateKey, SigningKey};
+use lillux::crypto::Ed25519SigningKey;
 
 use ryeos_engine::AI_DIR;
 
@@ -70,24 +70,24 @@ pub const FAST_FIXTURE_TIME: &str = "2026-01-01T00:00:00Z";
 
 /// Deterministic publisher signing key. Used for signing test bundle
 /// content (directives, routes, providers, …). Bytes pattern: `[42; 32]`.
-pub fn publisher_signing_key() -> SigningKey {
-    SigningKey::from_bytes(&[42u8; 32])
+pub fn publisher_signing_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[42u8; 32])
 }
 
 /// Deterministic node signing key — separate domain from publisher per
 /// the locked three-key role split. Bytes pattern: `[43; 32]`.
-pub fn node_signing_key() -> SigningKey {
-    SigningKey::from_bytes(&[43u8; 32])
+pub fn node_signing_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[43u8; 32])
 }
 
 /// Deterministic user signing key. Bytes pattern: `[44; 32]`.
-pub fn user_signing_key() -> SigningKey {
-    SigningKey::from_bytes(&[44u8; 32])
+pub fn user_signing_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[44u8; 32])
 }
 
 /// Deterministic authoring signing key. Bytes pattern: `[46; 32]`.
-pub fn authoring_signing_key() -> SigningKey {
-    SigningKey::from_bytes(&[46u8; 32])
+pub fn authoring_signing_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[46u8; 32])
 }
 
 /// Deterministic X25519 vault secret. Distinct from the Ed25519 keys
@@ -101,12 +101,14 @@ pub fn vault_secret_key() -> lillux::vault::VaultSecretKey {
 /// [`populate_initialized_state_with_profile`]. Tests use `fixture.publisher` to
 /// sign their own bundle/directive content.
 pub struct FastFixture {
-    pub publisher: SigningKey,
-    pub node: SigningKey,
-    pub user: SigningKey,
+    pub publisher: Ed25519SigningKey,
+    /// Shared so the daemon harness can keep the same key without a copy.
+    pub node: std::sync::Arc<Ed25519SigningKey>,
+    /// Shared so the daemon harness can keep the same key without a copy.
+    pub user: std::sync::Arc<Ed25519SigningKey>,
     /// The key the daemon signs runtime-authored items with. Pinned with the
     /// authoring role and the default scope, which admits no kind.
-    pub authoring: SigningKey,
+    pub authoring: Ed25519SigningKey,
     pub vault: lillux::vault::VaultSecretKey,
 }
 
@@ -315,16 +317,16 @@ pub fn validate_profile_bundle_records(
 
 impl FastFixture {
     pub fn publisher_fp(&self) -> String {
-        lillux::signature::compute_fingerprint(&self.publisher.verifying_key())
+        self.publisher.fingerprint().to_hex()
     }
     pub fn node_fp(&self) -> String {
-        lillux::signature::compute_fingerprint(&self.node.verifying_key())
+        self.node.fingerprint().to_hex()
     }
     pub fn user_fp(&self) -> String {
-        lillux::signature::compute_fingerprint(&self.user.verifying_key())
+        self.user.fingerprint().to_hex()
     }
     pub fn authoring_fp(&self) -> String {
-        lillux::signature::compute_fingerprint(&self.authoring.verifying_key())
+        self.authoring.fingerprint().to_hex()
     }
     pub fn site_id(&self) -> String {
         format!("site:{}", self.node_fp())
@@ -343,7 +345,7 @@ pub fn install_signed_bundle_binary(
     bundle_root: &Path,
     binary_name: &str,
     bytes: &[u8],
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> Result<String> {
     anyhow::ensure!(
         !binary_name.is_empty()
@@ -397,13 +399,13 @@ pub fn install_signed_bundle_binary(
     )?;
 
     let manifest_ref_path = ai_dir.join("refs").join("bundles").join("manifest");
-    let signer_key = signer.verifying_key();
-    let signer_fingerprint = lillux::signature::compute_fingerprint(&signer_key);
+    let signer_key = signer.public_key();
+    let signer_fingerprint = signer_key.fingerprint().to_hex();
     let mut item_source_hashes = match fs::read_to_string(&manifest_ref_path) {
         Ok(signed_ref) => {
             let verified = ryeos_engine::executor_resolution::verify_signed_executor_manifest_ref(
                 &signed_ref,
-                |candidate| (candidate == signer_fingerprint.as_str()).then_some(signer_key),
+                |candidate| (candidate == signer_fingerprint.as_str()).then(|| signer_key.clone()),
                 ryeos_engine::resolution::TrustClass::TrustedBundle,
             )?;
             anyhow::ensure!(
@@ -492,10 +494,12 @@ pub fn populate_initialized_state_with_profile(
 pub fn populate_initialized_state_with_profile_and_identities(
     state_path: &Path,
     _home_dir: &Path,
-    node: SigningKey,
-    user: SigningKey,
+    node: Ed25519SigningKey,
+    user: Ed25519SigningKey,
     profile: FastFixtureProfile,
 ) -> Result<FastFixture> {
+    let node = std::sync::Arc::new(node);
+    let user = std::sync::Arc::new(user);
     let publisher = publisher_signing_key();
     let authoring = authoring_signing_key();
     let vault = vault_secret_key();
@@ -578,7 +582,7 @@ pub fn populate_initialized_state_with_profile_and_identities(
     // The operator's public genesis, which the daemon reads in place of the key.
     ryeos_node_runtime::operator_identity::test_support::write_genesis(
         state_path,
-        &ryeos_engine::trust::compute_fingerprint(&user.verifying_key()),
+        &user.fingerprint().to_hex(),
         &user,
     );
 
@@ -604,19 +608,19 @@ pub fn populate_initialized_state_with_profile_and_identities(
     // The node key is the implicit root of the registry and needs no record.
     super::pin_signer(
         state_path,
-        &publisher.verifying_key(),
+        &publisher.public_key(),
         ryeos_engine::trust::SignerRole::Publisher,
         ryeos_engine::trust::SignerScope::everywhere(),
     );
     super::pin_signer(
         state_path,
-        &user.verifying_key(),
+        &user.public_key(),
         ryeos_engine::trust::SignerRole::Operator,
         ryeos_engine::trust::SignerScope::operator_default(),
     );
     super::pin_signer(
         state_path,
-        &authoring.verifying_key(),
+        &authoring.public_key(),
         ryeos_engine::trust::SignerRole::Authoring,
         ryeos_engine::trust::SignerScope::authoring_default(),
     );
@@ -1053,8 +1057,8 @@ pub fn register_ryeos_ui_bundle(state_path: &Path, fixture: &FastFixture) -> Res
 /// the node key. Passing a non-node signer is a test bug.
 pub fn write_authorized_key_signed_by(
     state_path: &Path,
-    subject_sk: &SigningKey,
-    signer_sk: &SigningKey,
+    subject_sk: &Ed25519SigningKey,
+    signer_sk: &Ed25519SigningKey,
 ) -> Result<()> {
     write_authorized_key_with_scopes(state_path, subject_sk, signer_sk, &["*"])
 }
@@ -1064,18 +1068,18 @@ pub fn write_authorized_key_signed_by(
 /// runtime-cap rejection). `signer_sk` MUST be the node identity.
 pub fn write_authorized_key_with_scopes(
     state_path: &Path,
-    subject_sk: &SigningKey,
-    signer_sk: &SigningKey,
+    subject_sk: &Ed25519SigningKey,
+    signer_sk: &Ed25519SigningKey,
     scopes: &[&str],
 ) -> Result<()> {
-    let vk = subject_sk.verifying_key();
-    let fp = lillux::signature::compute_fingerprint(&vk);
+    let vk = subject_sk.public_key();
+    let fp = vk.fingerprint().to_hex();
     let auth_dir = state_path
         .join(AI_DIR)
         .join("node")
         .join("auth")
         .join("authorized_keys");
-    let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.as_bytes());
+    let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.raw_bytes());
     ryeos_node_runtime::identity::write_authorized_key_toml(
         &auth_dir,
         &fp,
@@ -1085,7 +1089,7 @@ pub fn write_authorized_key_with_scopes(
             .map(|scope| (*scope).to_string())
             .collect::<Vec<_>>(),
         "fast-fixture-authorized-key",
-        &lillux::signature::compute_fingerprint(&signer_sk.verifying_key()),
+        &signer_sk.fingerprint().to_hex(),
         FAST_FIXTURE_TIME,
         // Fixture grants outlive any test run; they exercise nothing about
         // expiry.
@@ -1093,7 +1097,7 @@ pub fn write_authorized_key_with_scopes(
             expires_at: ryeos_node_runtime::identity::GrantExpiry::At(4_102_444_800),
             offline_constraints: Vec::new(),
             authorized_by: ryeos_node_runtime::identity::AuthorizedBy::principal_request(
-                &lillux::signature::compute_fingerprint(&signer_sk.verifying_key()),
+                &signer_sk.fingerprint().to_hex(),
                 None,
             ),
         },
@@ -1105,12 +1109,12 @@ pub fn write_authorized_key_with_scopes(
 
 // ── Internals ───────────────────────────────────────────────────────
 
-fn write_pem_signing_key(path: &Path, sk: &SigningKey) -> Result<()> {
+fn write_pem_signing_key(path: &Path, sk: &Ed25519SigningKey) -> Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
     let pem = sk
-        .to_pkcs8_pem(Default::default())
+        .to_pkcs8_pem()
         .context("encode signing key to PKCS8 PEM")?;
     fs::write(path, pem.as_bytes()).with_context(|| format!("write {}", path.display()))?;
     Ok(())
@@ -1118,7 +1122,7 @@ fn write_pem_signing_key(path: &Path, sk: &SigningKey) -> Result<()> {
 
 fn materialize_seed_node_policy_generation(
     state_path: &Path,
-    node: &SigningKey,
+    node: &Ed25519SigningKey,
     selected_profile: FastFixtureProfile,
 ) -> Result<()> {
     let source = super::workspace_root()
@@ -1490,7 +1494,7 @@ fn direct_host_isolation(isolation: &mut serde_json::Value) -> Result<()> {
 pub fn authorize_fixture_bundle(
     state_path: &Path,
     bundle_name: &str,
-    node: &SigningKey,
+    node: &Ed25519SigningKey,
 ) -> Result<()> {
     let path = state_path
         .join(AI_DIR)

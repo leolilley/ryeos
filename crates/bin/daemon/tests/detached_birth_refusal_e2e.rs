@@ -27,7 +27,7 @@ use common::fast_fixture::{
 };
 use common::mock_provider::MockProvider;
 use common::{DaemonHarness, build_signed_headers_for_bytes};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use serde_json::json;
 
 const CUT: &str = "sealed_unborn";
@@ -50,7 +50,11 @@ fn plant_vault_with_zen_key(state_path: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn plant_mock_provider(root: &Path, base_url: &str, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_mock_provider(
+    root: &Path,
+    base_url: &str,
+    signer: &Ed25519SigningKey,
+) -> anyhow::Result<()> {
     let dir = root.join(".ryeos/config/ryeos-runtime/model-providers");
     std::fs::create_dir_all(&dir)?;
     let body = format!(
@@ -83,7 +87,7 @@ pricing:
     Ok(())
 }
 
-fn plant_routing(root: &Path, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_routing(root: &Path, signer: &Ed25519SigningKey) -> anyhow::Result<()> {
     let dir = root.join(".ryeos/config/ryeos-runtime");
     std::fs::create_dir_all(&dir)?;
     let body = "tiers:\n  general:\n    provider: mock\n    model: mock-model\n    context_window: 200000\n";
@@ -92,7 +96,7 @@ fn plant_routing(root: &Path, signer: &SigningKey) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn plant_directive(project: &Path, signer: &SigningKey) {
+fn plant_directive(project: &Path, signer: &Ed25519SigningKey) {
     let dir = project.join(".ryeos/directives");
     std::fs::create_dir_all(&dir).expect("directives dir");
     let body = "---\nname: refused\ncategory: \"\"\ndescription: \"declares a hard spend limit\"\nmodel:\n  tier: general\nlimits:\n  spend_usd: \"1\"\n---\nSay hello.\n";
@@ -100,7 +104,7 @@ fn plant_directive(project: &Path, signer: &SigningKey) {
     std::fs::write(dir.join("refused.md"), signed).expect("write directive");
 }
 
-fn plant_graph(project: &Path, signer: &SigningKey, name: &str, body: &str) {
+fn plant_graph(project: &Path, signer: &Ed25519SigningKey, name: &str, body: &str) {
     let dir = project.join(".ryeos/graphs");
     std::fs::create_dir_all(&dir).expect("graphs dir");
     let signed = lillux::signature::sign_content(body, signer, "#", None);

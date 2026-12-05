@@ -23,7 +23,7 @@ use common::fast_fixture::{
     FastFixture, register_config_fixture_bundle, register_workflow_bundles,
 };
 use common::mock_provider::{MockProvider, MockResponse, MockToolCallSpec};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 
 use fanout_budget::{
     LedgerAccount, LedgerAttempt, fanout_children, fanout_label_index,
@@ -40,7 +40,7 @@ use fanout_budget::{
 fn plant_mock_provider(
     root: &Path,
     mock_base_url: &str,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let dir = root.join(".ryeos/config/ryeos-runtime/model-providers");
     std::fs::create_dir_all(&dir)?;
@@ -101,7 +101,7 @@ fn plant_directive(
     rel_path: &str,
     body_text: &str,
     execute_caps: &[&str],
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let path = root.join(format!(".ryeos/directives/{rel_path}.md"));
     std::fs::create_dir_all(path.parent().expect("directive parent dir"))?;
@@ -152,7 +152,11 @@ model:
 /// and registers it as `tool:<rel>.py` with the bare filename as the
 /// LLM-visible tool name. Project-owned executable source is signed by the
 /// fixture publisher so source-closure admission can retain its exact owner.
-fn plant_python_echo_tool(root: &Path, rel: &str, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_python_echo_tool(
+    root: &Path,
+    rel: &str,
+    signer: &Ed25519SigningKey,
+) -> anyhow::Result<()> {
     let dir_relative = Path::new(rel)
         .parent()
         .and_then(|p| p.to_str())
@@ -475,7 +479,7 @@ fn launch_succeeded(status: reqwest::StatusCode, body: &serde_json::Value) -> bo
 #[tokio::test(flavor = "multi_thread")]
 async fn a_project_execution_config_that_fails_verification_refuses_the_launch() {
     let (status, body, requests) = launch_with_project_config(|root, _fixture, _mock_url| {
-        let stranger = SigningKey::from_bytes(&[0x5a; 32]);
+        let stranger = Ed25519SigningKey::from_seed(&[0x5a; 32]);
         plant_execution_config(
             root,
             &stranger,
@@ -1008,7 +1012,7 @@ async fn e2e_directive_operator_follow_up_successor_completes() {
     // Each attestation verifies against the node's pin, the continuation's
     // included: its record carries the launch driver the attestation signs.
     let operator = h.user_key.clone().expect("fast fixture operator key");
-    let node = fixture.node.verifying_key();
+    let node = fixture.node.public_key();
     for thread_id in [&first_id, &successor_id] {
         let (status, served) = attestation_as(&h, &operator, thread_id).await;
         assert_eq!(status, reqwest::StatusCode::OK, "{served:#}");
@@ -1121,10 +1125,7 @@ async fn e2e_a_launched_directive_verifies_its_job_attestation_against_a_pinned_
     assert_eq!(thread.status, "completed", "{thread:#?}");
     assert_one_job_attestation(&h, &thread.chain_root_id, &thread.thread_id).await;
 
-    let node_pin = format!(
-        "fp:{}",
-        lillux::crypto::fingerprint(&fixture.node.verifying_key())
-    );
+    let node_pin = format!("fp:{}", fixture.node.public_key().fingerprint().to_hex());
     let (ok, text) = verify_attestation_cli(&h, &thread.thread_id, Some(&node_pin)).await;
     assert!(
         ok,
@@ -1166,7 +1167,11 @@ async fn e2e_a_launched_directive_verifies_its_job_attestation_against_a_pinned_
 
 /// A directive whose single required input is the operator text a
 /// `threads/input` launch binds as `input`.
-fn plant_input_directive(root: &Path, rel_path: &str, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_input_directive(
+    root: &Path,
+    rel_path: &str,
+    signer: &Ed25519SigningKey,
+) -> anyhow::Result<()> {
     let path = root.join(format!(".ryeos/directives/{rel_path}.md"));
     std::fs::create_dir_all(path.parent().expect("directive parent dir"))?;
     let body = format!(
@@ -1392,7 +1397,7 @@ fn plant_rebind_provider(
     id: &str,
     base_url: &str,
     auth: &str,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let dir = root.join(".ryeos/config/ryeos-runtime/model-providers");
     std::fs::create_dir_all(&dir)?;
@@ -1440,7 +1445,7 @@ fn plant_model_binding(
     provider: &str,
     model: &str,
     context_window: u64,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let path = root.join(format!(".ryeos/directives/rebind/models/{name}.md"));
     std::fs::create_dir_all(path.parent().expect("binding parent dir"))?;
@@ -1464,7 +1469,7 @@ Model binding fixture `{name}`.
 /// The directive the threads run: no `model` block, so its model comes only
 /// from the `model` ref binding, and a hard spend limit so the ledger
 /// accounts every provider attempt against one execution budget.
-fn plant_unmodelled_directive(root: &Path, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_unmodelled_directive(root: &Path, signer: &Ed25519SigningKey) -> anyhow::Result<()> {
     let path = root.join(".ryeos/directives/rebind/turn.md");
     std::fs::create_dir_all(path.parent().expect("directive parent dir"))?;
     let body = r#"---
@@ -1636,7 +1641,7 @@ async fn e2e_directive_operator_rebind_continues_on_another_model() {
         "mocktwo",
         "model-rogue",
         200_000,
-        &SigningKey::from_bytes(&[77; 32]),
+        &Ed25519SigningKey::from_seed(&[77; 32]),
     )
     .expect("plant rogue binding");
     // Below the token budget a successor's conversation starts from.
@@ -2268,7 +2273,7 @@ fn plant_directive_with_spend_limit(
     rel_path: &str,
     body_text: &str,
     spend_usd: &str,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     plant_directive_with_spend_limit_on_tier(
         root, rel_path, body_text, spend_usd, "general", signer,
@@ -2282,7 +2287,7 @@ fn plant_directive_with_spend_limit_on_tier(
     body_text: &str,
     spend_usd: &str,
     tier: &str,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let path = root.join(format!(".ryeos/directives/{rel_path}.md"));
     std::fs::create_dir_all(path.parent().expect("directive parent dir"))?;
@@ -3040,7 +3045,7 @@ fn plant_own_cap_child_directive(
     root: &Path,
     name: &str,
     spend_usd: &str,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let dir = root.join(".ryeos/directives");
     std::fs::create_dir_all(&dir)?;
@@ -3190,7 +3195,7 @@ fn plant_sleepy_marker_tool(
     index: u32,
     sleep_secs: f64,
     marker_dir: &Path,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let dir = root.join(".ryeos/tools").join(name);
     std::fs::create_dir_all(&dir)?;
@@ -3237,7 +3242,11 @@ fn read_marker(marker_dir: &Path, index: u32, which: &str) -> f64 {
 
 /// Plant a signed project execution config (`ryeos-runtime/execution`),
 /// deep-merged over the bundle defaults at directive boot.
-fn plant_execution_config(root: &Path, signer: &SigningKey, body: &str) -> anyhow::Result<()> {
+fn plant_execution_config(
+    root: &Path,
+    signer: &Ed25519SigningKey,
+    body: &str,
+) -> anyhow::Result<()> {
     let dir = root.join(".ryeos/config/ryeos-runtime");
     std::fs::create_dir_all(&dir)?;
     let signed = lillux::signature::sign_content(body, signer, "#", None);
@@ -3838,7 +3847,7 @@ async fn a_setup_written_route_runs_a_spend_limit_and_the_untariffed_default_nam
 /// A signed `/execute` call as `key`, returning the status and JSON body.
 async fn execute_as(
     h: &DaemonHarness,
-    key: &SigningKey,
+    key: &Ed25519SigningKey,
     body: serde_json::Value,
 ) -> (reqwest::StatusCode, serde_json::Value) {
     let bytes = serde_json::to_vec(&body).unwrap();
@@ -3864,7 +3873,7 @@ async fn execute_as(
 /// `threads/attestation` for `thread_id`, called as `key`.
 async fn attestation_as(
     h: &DaemonHarness,
-    key: &SigningKey,
+    key: &Ed25519SigningKey,
     thread_id: &str,
 ) -> (reqwest::StatusCode, serde_json::Value) {
     execute_as(
@@ -3886,7 +3895,7 @@ async fn attestation_as(
 /// the record it carries and the node's pinned key.
 fn verify_served_attestation(
     body: &serde_json::Value,
-    node: &lillux::crypto::VerifyingKey,
+    node: &lillux::crypto::PublicKey,
 ) -> ryeos_state::job_attestation::JobAttestationReport {
     let answer = body.get("result").unwrap_or(body);
     assert_eq!(answer["attested"], serde_json::json!(true), "{body:#}");
@@ -3904,7 +3913,7 @@ fn verify_served_attestation(
         admitted_launch_capsule_hash: text("admitted_launch_capsule_hash"),
         node_policy_generation_digest: None,
     };
-    let pin = lillux::crypto::fingerprint(node);
+    let pin = node.fingerprint().to_hex();
     ryeos_state::job_attestation::verify_job_attestation(&attestation, node, Some(&pin), &facts)
 }
 
@@ -3912,9 +3921,12 @@ fn verify_served_attestation(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn e2e_a_member_reads_and_verifies_only_its_own_threads_attestation() {
-    let member_a = SigningKey::from_bytes(&[0x3a_u8; 32]);
-    let member_b = SigningKey::from_bytes(&[0x3b_u8; 32]);
-    let (a_for_plant, b_for_plant) = (member_a.clone(), member_b.clone());
+    let member_a = Ed25519SigningKey::from_seed(&[0x3a_u8; 32]);
+    let member_b = Ed25519SigningKey::from_seed(&[0x3b_u8; 32]);
+    let (a_for_plant, b_for_plant) = (
+        Ed25519SigningKey::from_seed(&[0x3a_u8; 32]),
+        Ed25519SigningKey::from_seed(&[0x3b_u8; 32]),
+    );
     let mock = MockProvider::start(vec![MockResponse::Text("member run".into())]).await;
     let mock_url = mock.base_url.clone();
     let plant =
@@ -3978,7 +3990,7 @@ async fn e2e_a_member_reads_and_verifies_only_its_own_threads_attestation() {
 
     // A reads its own thread's attestation and it verifies against the
     // node's pin, as launched by A.
-    let node = fixture.node.verifying_key();
+    let node = fixture.node.public_key();
     let (status, own) = attestation_as(&h, &member_a, &thread_id).await;
     assert_eq!(status, reqwest::StatusCode::OK, "{own:#}");
     let report = verify_served_attestation(&own, &node);
@@ -3988,7 +4000,7 @@ async fn e2e_a_member_reads_and_verifies_only_its_own_threads_attestation() {
         answer["attestation"]["evidence"]["requested_by"],
         serde_json::json!(format!(
             "fp:{}",
-            lillux::crypto::fingerprint(&member_a.verifying_key())
+            member_a.public_key().fingerprint().to_hex()
         )),
         "the attestation names A as the launcher: {own:#}"
     );

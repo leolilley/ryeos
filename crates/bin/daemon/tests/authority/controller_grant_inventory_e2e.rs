@@ -40,7 +40,7 @@ use anyhow::{Context, Result};
 use base64::Engine as _;
 use common::DaemonHarness;
 use common::fast_fixture::{FastFixture, write_authorized_key_with_scopes};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_node_runtime::identity::NodeIdentity;
 use ryeos_node_runtime::remote_delegation::{
     DELEGATION_HEADER, DelegationBody, DelegationParties, SignedDelegation,
@@ -190,38 +190,38 @@ enum Lane {
     /// Signed by a remote-principal grant bound to an origin site and
     /// co-signed by the origin node as the forwarding authority.
     Forwarded {
-        operator: SigningKey,
-        origin_node: SigningKey,
+        operator: std::sync::Arc<Ed25519SigningKey>,
+        origin_node: std::sync::Arc<Ed25519SigningKey>,
     },
     /// Signed by the origin node under the operator's delegation. The
     /// operator holds the same remote-principal grant as on the forwarded lane.
     Delegated {
-        operator: SigningKey,
-        origin_node: SigningKey,
+        operator: std::sync::Arc<Ed25519SigningKey>,
+        origin_node: std::sync::Arc<Ed25519SigningKey>,
     },
 }
 
 impl Lane {
     fn forwarded() -> Self {
         Lane::Forwarded {
-            operator: common::fast_fixture::user_signing_key(),
-            origin_node: common::fast_fixture::node_signing_key(),
+            operator: std::sync::Arc::new(common::fast_fixture::user_signing_key()),
+            origin_node: std::sync::Arc::new(common::fast_fixture::node_signing_key()),
         }
     }
 
     fn delegated() -> Self {
         Lane::Delegated {
-            operator: common::fast_fixture::user_signing_key(),
-            origin_node: common::fast_fixture::node_signing_key(),
+            operator: std::sync::Arc::new(common::fast_fixture::user_signing_key()),
+            origin_node: std::sync::Arc::new(common::fast_fixture::node_signing_key()),
         }
     }
 }
 
-fn fingerprint(key: &SigningKey) -> String {
-    lillux::signature::compute_fingerprint(&key.verifying_key())
+fn fingerprint(key: &Ed25519SigningKey) -> String {
+    key.fingerprint().to_hex()
 }
 
-fn site_of(node_key: &SigningKey) -> String {
+fn site_of(node_key: &Ed25519SigningKey) -> String {
     format!("site:{}", fingerprint(node_key))
 }
 
@@ -240,10 +240,10 @@ fn scope_strings(scopes: &[&str]) -> Vec<String> {
 fn authorize_forwarding_node(
     state_path: &Path,
     local: &FastFixture,
-    remote_node: &SigningKey,
+    remote_node: &Ed25519SigningKey,
 ) -> Result<()> {
     let public_key =
-        base64::engine::general_purpose::STANDARD.encode(remote_node.verifying_key().as_bytes());
+        base64::engine::general_purpose::STANDARD.encode(remote_node.public_key().raw_bytes());
     ryeos_node_runtime::identity::write_authorized_remote_node_key_toml(
         &authorized_keys_dir(state_path),
         &fingerprint(remote_node),
@@ -264,12 +264,12 @@ fn authorize_forwarding_node(
 fn authorize_remote_principal(
     state_path: &Path,
     local: &FastFixture,
-    remote_principal: &SigningKey,
+    remote_principal: &Ed25519SigningKey,
     remote_site_id: &str,
     scopes: &[&str],
 ) -> Result<()> {
-    let public_key = base64::engine::general_purpose::STANDARD
-        .encode(remote_principal.verifying_key().as_bytes());
+    let public_key =
+        base64::engine::general_purpose::STANDARD.encode(remote_principal.public_key().raw_bytes());
     let identity_path = state_path
         .join(ryeos_engine::AI_DIR)
         .join("node/identity/private_key.pem");
@@ -300,7 +300,7 @@ fn authorize_remote_principal(
 fn link_origin_operator(
     state_path: &Path,
     fixture: &FastFixture,
-    origin_operator: &SigningKey,
+    origin_operator: &Ed25519SigningKey,
 ) -> Result<()> {
     let trust = ryeos_engine::trust::TrustStore::load_node_registry(state_path)?;
     let owner = trust
@@ -327,8 +327,8 @@ fn link_origin_operator(
 async fn post_forwarded(
     base: &str,
     audience: &str,
-    operator: &SigningKey,
-    origin_node: &SigningKey,
+    operator: &Ed25519SigningKey,
+    origin_node: &Ed25519SigningKey,
     delegation: Option<&SignedDelegation>,
     path: &str,
     body: &Value,
@@ -348,8 +348,8 @@ async fn post_forwarded(
     let to_sign =
         format!("ryeos-request-v1\nPOST\n{path}\n{body_hash}\n{timestamp}\n{nonce}\n{audience}");
     let content_hash = lillux::cas::sha256_hex(to_sign.as_bytes());
-    let signature = lillux::crypto::Signer::sign(operator, content_hash.as_bytes());
-    let signature_b64 = base64::engine::general_purpose::STANDARD.encode(signature.to_bytes());
+    let signature = operator.sign(content_hash.as_bytes());
+    let signature_b64 = base64::engine::general_purpose::STANDARD.encode(signature.as_bytes());
     let key_id = format!("fp:{}", fingerprint(operator));
     let forwarding_key_id = format!("fp:{}", fingerprint(origin_node));
     let origin_site_id = site_of(origin_node);
@@ -357,7 +357,7 @@ async fn post_forwarded(
         "ryeos-forwarded-request-v1\nPOST\n{path}\n{body_hash}\n{timestamp}\n{nonce}\n{audience}\n{key_id}\n{signature_b64}\n{forwarding_key_id}\n{origin_site_id}"
     );
     let forwarded_hash = lillux::cas::sha256_hex(forwarded.as_bytes());
-    let forwarding_signature = lillux::crypto::Signer::sign(origin_node, forwarded_hash.as_bytes());
+    let forwarding_signature = origin_node.sign(forwarded_hash.as_bytes());
     let mut request = reqwest::Client::new()
         .post(format!("{base}{path}"))
         .header("content-type", "application/json")
@@ -369,7 +369,7 @@ async fn post_forwarded(
         .header("x-ryeos-forwarding-site-id", &origin_site_id)
         .header(
             "x-ryeos-forwarding-signature",
-            base64::engine::general_purpose::STANDARD.encode(forwarding_signature.to_bytes()),
+            base64::engine::general_purpose::STANDARD.encode(forwarding_signature.as_bytes()),
         )
         .body(body_bytes);
     if let Some(delegation) = delegation {
@@ -450,8 +450,8 @@ impl Controller {
             // origin's operator is a remote principal on it, never its local one.
             Lane::Forwarded { .. } | Lane::Delegated { .. } => {
                 DaemonHarness::start_fast_with_node_and_user_keys(
-                    SigningKey::from_bytes(&[71_u8; 32]),
-                    SigningKey::from_bytes(&[72_u8; 32]),
+                    Ed25519SigningKey::from_seed(&[71_u8; 32]),
+                    Ed25519SigningKey::from_seed(&[72_u8; 32]),
                     plant,
                     |_| {},
                 )
@@ -562,7 +562,11 @@ impl Controller {
 
     /// The operator's delegation to the origin node for this controller, as
     /// `ryeos remote delegate` stores it on the origin.
-    fn sign_delegation(&self, operator: &SigningKey, origin_node: &SigningKey) -> SignedDelegation {
+    fn sign_delegation(
+        &self,
+        operator: &Ed25519SigningKey,
+        origin_node: &Ed25519SigningKey,
+    ) -> SignedDelegation {
         let not_after = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .expect("clock")
@@ -985,7 +989,7 @@ async fn a_forwarded_operator_is_admitted_only_by_speaking_for_the_controllers_o
     let Lane::Forwarded { origin_node, .. } = &controller.lane else {
         unreachable!("the controller was started on the forwarded lane");
     };
-    let stranger = SigningKey::from_bytes(&[73_u8; 32]);
+    let stranger = Ed25519SigningKey::from_seed(&[73_u8; 32]);
     let scopes: Vec<&str> = grant.iter().map(String::as_str).collect();
     authorize_remote_principal(
         &controller.harness.state_path,

@@ -16,7 +16,7 @@ use common::fast_fixture::{
     FastFixture, register_config_fixture_bundle, register_workflow_bundles,
 };
 use common::mock_provider::{MockProvider, MockResponse};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_node::offline_operation::BareHost;
 use ryeos_node::offline_operation::apply::{LocalDraft, apply_local};
 
@@ -24,11 +24,11 @@ const PROJECT_NAME: &str = "endorsed-launch-project";
 
 /// The identity the test project states for `operator` once it is the
 /// operator's registered live checkout.
-fn project_identity(operator: &SigningKey) -> ryeos_state::project_identity::ProjectIdentity {
+fn project_identity(
+    operator: &Ed25519SigningKey,
+) -> ryeos_state::project_identity::ProjectIdentity {
     let owner = ryeos_engine::trust::SuccessionGraph::default()
-        .ownership_of(&lillux::signature::compute_fingerprint(
-            &operator.verifying_key(),
-        ))
+        .ownership_of(&operator.fingerprint().to_hex())
         .expect("the operator key owns a principal")
         .principal;
     ryeos_state::project_identity::ProjectIdentity::new(
@@ -49,7 +49,7 @@ fn plant_project_declaration(project: &Path) -> anyhow::Result<()> {
 
 /// The operator registers the declared checkout while the node is stopped, so
 /// a launch from it states `pid:v1:<operator principal>/<name>`.
-async fn register_project(h: &mut DaemonHarness, operator: &SigningKey, project: &Path) {
+async fn register_project(h: &mut DaemonHarness, operator: &Ed25519SigningKey, project: &Path) {
     h.kill_daemon().await.expect("stop the daemon");
     apply_local(
         &h.state_path,
@@ -75,7 +75,7 @@ async fn register_project(h: &mut DaemonHarness, operator: &SigningKey, project:
 fn plant_mock_provider(
     user_space: &Path,
     mock_base_url: &str,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let dir = user_space.join(".ryeos/config/ryeos-runtime/model-providers");
     std::fs::create_dir_all(&dir)?;
@@ -105,7 +105,7 @@ pricing:
     Ok(())
 }
 
-fn plant_model_routing(user_space: &Path, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_model_routing(user_space: &Path, signer: &Ed25519SigningKey) -> anyhow::Result<()> {
     let dir = user_space.join(".ryeos/config/ryeos-runtime");
     std::fs::create_dir_all(&dir)?;
     let body = r#"tiers:
@@ -127,7 +127,7 @@ fn plant_knowledge_item(
     rel_path: &str,
     extra_yaml: &str,
     body: &str,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let path = user_space.join(format!(".ryeos/knowledge/{rel_path}.md"));
     std::fs::create_dir_all(path.parent().expect("knowledge parent dir"))?;
@@ -161,7 +161,7 @@ fn plant_directive_with_context(
     rel_path: &str,
     body_text: &str,
     context_system: &[&str],
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let path = user_space.join(format!(".ryeos/directives/{rel_path}.md"));
     std::fs::create_dir_all(path.parent().expect("directive parent dir"))?;

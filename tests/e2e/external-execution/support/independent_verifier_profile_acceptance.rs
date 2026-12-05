@@ -4,7 +4,7 @@
 
 use super::{GuestCommandFixture, POLICY_REF, TOOL_REF, tests::scenario_for_fixture};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_codex_runtime_verifier::{
     CandidateFixture, Parameters,
     guest_observation::{GuestScenario, check_guest_observation},
@@ -23,7 +23,7 @@ const SECRET_COMMAND: &str = "read < /controller/canary";
 const SECRET_DENIAL: &str = "no such file or directory: /controller/canary";
 const CANARY: &str = "synthetic-controller-secret-never-exposed";
 
-fn decode_signed(bytes: &[u8], key: &SigningKey) -> (Value, String) {
+fn decode_signed(bytes: &[u8], key: &Ed25519SigningKey) -> (Value, String) {
     let text = std::str::from_utf8(bytes).unwrap();
     let header =
         lillux::signature::parse_signature_line(text.lines().next().unwrap(), "#", None).unwrap();
@@ -33,8 +33,8 @@ fn decode_signed(bytes: &[u8], key: &SigningKey) -> (Value, String) {
         &header.signature_b64,
         &header.signer_fingerprint,
         &body,
-        &key.verifying_key(),
-        &lillux::signature::compute_fingerprint(&key.verifying_key()),
+        &key.public_key(),
+        &key.fingerprint().to_hex(),
     ));
     (serde_yaml::from_str(&body).unwrap(), header.content_hash)
 }
@@ -217,7 +217,7 @@ fn observed_streams(
 
 #[test]
 fn two_signed_profiles_share_the_observation_pipeline_and_refuse_substitution() {
-    let key = SigningKey::from_bytes(&[47; 32]);
+    let key = Ed25519SigningKey::from_seed(&[47; 32]);
     let executable = std::env::current_exe().unwrap();
     let fixtures = [
         GuestCommandFixture::WorkspaceRgVersion,
@@ -335,7 +335,7 @@ fn two_signed_profiles_share_the_observation_pipeline_and_refuse_substitution() 
 
 #[test]
 fn signed_candidate_data_changes_under_one_operation_and_refuses_cross_use() {
-    let key = SigningKey::from_bytes(&[47; 32]);
+    let key = Ed25519SigningKey::from_seed(&[47; 32]);
     let first = scenario_for_fixture(GuestCommandFixture::WorkspaceRgVersionRequireAbsentCandidate);
     let mut second = first.clone();
     second.profile.candidate = CandidateFixture {

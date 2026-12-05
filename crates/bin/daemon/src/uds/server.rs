@@ -2711,7 +2711,7 @@ mod tests {
         let mut head_trust = ryeos_state::refs::TrustStore::new();
         head_trust.insert(
             identity.fingerprint().to_string(),
-            *identity.verifying_key(),
+            identity.verifying_key().clone(),
         );
         let write_barrier = WriteBarrier::new();
         let store_owner = ryeos_app::test_support::TestStateStore::open_with_barrier(
@@ -4090,7 +4090,7 @@ mod tests {
                     project_authority.clone(),
                 );
         let signed_descriptor = |body: &str, seed: u8| {
-            let key = lillux::crypto::SigningKey::from_bytes(&[seed; 32]);
+            let key = lillux::crypto::Ed25519SigningKey::from_seed(&[seed; 32]);
             let document = lillux::signature::sign_content(body, &key, "#", None);
             let header = lillux::signature::parse_signature_line(
                 document.lines().next().unwrap(),
@@ -4374,7 +4374,7 @@ mod tests {
         let sealed =
             ryeos_app::thread_lifecycle::SealedRootExecutionRequest::storage_test_fixture();
         let signed_descriptor = |body: &str, seed: u8| {
-            let key = lillux::crypto::SigningKey::from_bytes(&[seed; 32]);
+            let key = lillux::crypto::Ed25519SigningKey::from_seed(&[seed; 32]);
             let document = lillux::signature::sign_content(body, &key, "#", None);
             let header = lillux::signature::parse_signature_line(
                 document.lines().next().unwrap(),

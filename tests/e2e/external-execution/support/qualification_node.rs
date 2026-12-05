@@ -160,7 +160,7 @@ pub fn install_operator_grant(state: &ryeos_app::state::AppState) {
     ryeos_node_runtime::identity::write_authorized_key_toml(
         &state.config.authorized_keys_dir,
         operator.fingerprint(),
-        &STANDARD.encode(operator.verifying_key().as_bytes()),
+        &STANDARD.encode(operator.verifying_key().raw_bytes()),
         &scopes,
         "synthetic runtime qualification test operator",
         state.identity.fingerprint(),
@@ -238,18 +238,18 @@ fn live_bundle_engine(
     let publisher_key = ryeos_engine::test_support::dev_publisher_verifying_key();
     let mut signers = vec![
         ryeos_engine::trust::TrustedSigner {
-            fingerprint: lillux::signature::compute_fingerprint(&platform_key),
+            fingerprint: ryeos_engine::trust::compute_fingerprint(&platform_key),
             verifying_key: platform_key,
             label: Some("test-support: platform author".into()),
         },
         ryeos_engine::trust::TrustedSigner {
-            fingerprint: lillux::signature::compute_fingerprint(&publisher_key),
+            fingerprint: ryeos_engine::trust::compute_fingerprint(&publisher_key),
             verifying_key: publisher_key,
             label: Some("test-support: dev publisher".into()),
         },
         ryeos_engine::trust::TrustedSigner {
             fingerprint: identity.fingerprint().to_owned(),
-            verifying_key: *identity.verifying_key(),
+            verifying_key: identity.verifying_key().clone(),
             label: Some("synthetic runtime qualification authoring bundle".into()),
         },
     ];

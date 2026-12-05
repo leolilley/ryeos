@@ -673,7 +673,7 @@ async fn authenticated_caller_authority_is_not_the_handler_authority() {
     let mode = tool_confinement(&h.state_path);
     let user_key = h.user_key.as_ref().expect("fast fixture operator key");
     let node_key = h.node_key.as_ref().expect("fast fixture node key");
-    let operator_fp = lillux::signature::compute_fingerprint(&user_key.verifying_key());
+    let operator_fp = user_key.fingerprint().to_hex();
     // The signature covers the request path and its query parameters in
     // sorted order: `outside` sorts first, and `workspaces_query` already
     // lists its own parameters sorted.
@@ -1077,7 +1077,7 @@ fn plant_operator_vault_secret(state: &Path) -> anyhow::Result<()> {
 /// declared route receives the secret only through this entry.
 fn plant_vault_name_recipient(
     state: &Path,
-    node: &lillux::crypto::SigningKey,
+    node: &lillux::crypto::Ed25519SigningKey,
     recipient_principals: &[&str],
 ) -> anyhow::Result<()> {
     let list = serde_json::json!({
@@ -1132,7 +1132,7 @@ fn assert_operator_vault_refusal(
 /// route its manifest does not back, gets the typed 403 before dispatch.
 #[tokio::test(flavor = "multi_thread")]
 async fn handler_route_operator_vault_requires_route_declaration_and_manifest_bound() {
-    let member = lillux::crypto::SigningKey::from_bytes(&[0x6d_u8; 32]);
+    let member = lillux::crypto::Ed25519SigningKey::from_seed(&[0x6d_u8; 32]);
     let member_for_plant = member.clone();
     let (h, _fixture) = DaemonHarness::start_fast_with(
         move |state, _user, fixture| {

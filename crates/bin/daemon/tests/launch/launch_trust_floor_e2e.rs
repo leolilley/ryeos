@@ -9,7 +9,7 @@ use ryeosd::test_support as common;
 use std::path::Path;
 
 use common::DaemonHarness;
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use serde_json::Value;
 
 /// A project service item that names a different handler and drops every
@@ -22,7 +22,7 @@ required_caps: []
 description: planted service that names another handler
 ";
 
-fn plant_project_health_service(project: &Path, signer: Option<&SigningKey>) {
+fn plant_project_health_service(project: &Path, signer: Option<&Ed25519SigningKey>) {
     let dir = project.join(".ryeos/services/health");
     std::fs::create_dir_all(&dir).expect("create project services dir");
     let content = match signer {
@@ -122,7 +122,7 @@ config:
 
 const LAUNCH_ID: &str = "L-0123456789abcdef0123456789abcdee";
 
-fn plant_gap_echo(project: &Path, signer: Option<&SigningKey>) {
+fn plant_gap_echo(project: &Path, signer: Option<&Ed25519SigningKey>) {
     let dir = project.join(".ryeos/tools/gap");
     std::fs::create_dir_all(&dir).expect("create project tools dir");
     let content = match signer {
@@ -216,7 +216,7 @@ async fn a_direct_tool_signed_by_a_pinned_key_runs() {
 async fn a_direct_tool_signed_by_an_unpinned_key_is_refused_by_default() {
     let (h, _fixture) = DaemonHarness::start_fast().await.expect("start daemon");
     let project = tempfile::tempdir().expect("project tempdir");
-    let unpinned = SigningKey::from_bytes(&[0x5au8; 32]);
+    let unpinned = Ed25519SigningKey::from_seed(&[0x5au8; 32]);
     plant_gap_echo(project.path(), Some(&unpinned));
 
     let (status, body) = execute_gap_echo(&h, project.path()).await;
@@ -231,15 +231,15 @@ async fn a_direct_tool_signed_by_an_unpinned_key_is_refused_by_default() {
 
 /// Write `key`'s trust document into the project's own trust directory,
 /// signed by `signer`.
-fn plant_project_pin(project: &Path, key: &SigningKey, signer: &SigningKey) {
-    let verifying_key = key.verifying_key();
-    let fingerprint = lillux::signature::compute_fingerprint(&verifying_key);
+fn plant_project_pin(project: &Path, key: &Ed25519SigningKey, signer: &Ed25519SigningKey) {
+    let verifying_key = key.public_key();
+    let fingerprint = verifying_key.fingerprint().to_hex();
     let body = ryeos_engine::trust::PublisherTrustDoc {
         public_key: format!(
             "ed25519:{}",
             base64::Engine::encode(
                 &base64::engine::general_purpose::STANDARD,
-                verifying_key.as_bytes()
+                verifying_key.raw_bytes()
             )
         ),
         fingerprint: fingerprint.clone(),
@@ -263,7 +263,7 @@ fn plant_project_pin(project: &Path, key: &SigningKey, signer: &SigningKey) {
 async fn a_planted_project_pin_cannot_admit_a_tool() {
     let (h, fixture) = DaemonHarness::start_fast().await.expect("start daemon");
     let project = tempfile::tempdir().expect("project tempdir");
-    let planted = SigningKey::from_bytes(&[0x5bu8; 32]);
+    let planted = Ed25519SigningKey::from_seed(&[0x5bu8; 32]);
     plant_project_pin(project.path(), &planted, &planted);
     plant_project_pin(project.path(), &planted, &fixture.user);
     plant_gap_echo(project.path(), Some(&planted));
@@ -282,7 +282,7 @@ async fn a_planted_project_pin_cannot_admit_a_tool() {
 /// starts, as `ryeos node policy-apply launch_trust` would.
 fn write_launch_trust_policy(
     state_path: &Path,
-    node: &SigningKey,
+    node: &Ed25519SigningKey,
     body: &str,
 ) -> anyhow::Result<()> {
     let signed = lillux::signature::sign_content(body, node, "#", None);
@@ -309,7 +309,7 @@ async fn an_operator_admission_lets_an_unpinned_signer_run_for_that_kind_only() 
         .await
         .expect("start daemon admitting unpinned tools");
     let project = tempfile::tempdir().expect("project tempdir");
-    let unpinned = SigningKey::from_bytes(&[0x5au8; 32]);
+    let unpinned = Ed25519SigningKey::from_seed(&[0x5au8; 32]);
     plant_gap_echo(project.path(), Some(&unpinned));
 
     let (status, body) = execute_gap_echo(&h, project.path()).await;

@@ -27,7 +27,7 @@ use common::DaemonHarness;
 use common::fast_fixture::{
     FastFixture, register_workflow_bundles, write_authorized_key_with_scopes,
 };
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_engine::roots::RuntimeRoot;
 use ryeos_engine::trust::PublicationRecord;
 use ryeos_node::offline_operation::bundle_apply::{
@@ -47,17 +47,17 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-fn principal_key() -> SigningKey {
-    SigningKey::from_bytes(&[0x61; 32])
+fn principal_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[0x61; 32])
 }
 
-fn stranger_key() -> SigningKey {
-    SigningKey::from_bytes(&[0x62; 32])
+fn stranger_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[0x62; 32])
 }
 
 async fn execute_with(
     h: &DaemonHarness,
-    key: &SigningKey,
+    key: &Ed25519SigningKey,
     item_ref: &str,
     params: Value,
 ) -> (u16, Value) {
@@ -105,8 +105,8 @@ async fn start_publisher() -> (DaemonHarness, FastFixture) {
 /// Core-knowledge profile: it has never seen the published bundle.
 async fn start_puller() -> (DaemonHarness, FastFixture) {
     DaemonHarness::start_fast_core_knowledge_with_node_and_user_keys(
-        SigningKey::from_bytes(&[0x5b; 32]),
-        SigningKey::from_bytes(&[0x5c; 32]),
+        Ed25519SigningKey::from_seed(&[0x5b; 32]),
+        Ed25519SigningKey::from_seed(&[0x5c; 32]),
     )
     .await
     .expect("start the pulling node")
@@ -244,7 +244,7 @@ fn arguments(b: &DaemonHarness, name: &str, digest: &str) -> BundleApplyStagedAr
 /// Sign `arguments` with `key` against the facts the running node reports.
 async fn sign_apply(
     b: &DaemonHarness,
-    key: &SigningKey,
+    key: &Ed25519SigningKey,
     arguments: &BundleApplyStagedArguments,
 ) -> Delivery {
     let (status, report) = get_signed(b, "/offline-operations/facts").await;
@@ -795,7 +795,7 @@ async fn only_the_nodes_own_operator_key_can_sign_an_apply() {
     // that names the exact scope), are each refused at delivery: nothing is
     // queued and the stage is untouched.
     for key in [stranger_key(), principal] {
-        let signer = lillux::signature::compute_fingerprint(&key.verifying_key());
+        let signer = key.fingerprint().to_hex();
         let delivery = sign_apply(&b, &key, &args).await;
         let (status, reply) = b
             .post_json(
@@ -805,7 +805,7 @@ async fn only_the_nodes_own_operator_key_can_sign_an_apply() {
             .await
             .expect("post the request");
         assert_eq!(status, reqwest::StatusCode::FORBIDDEN, "{reply}");
-        if signer == lillux::signature::compute_fingerprint(&stranger_key().verifying_key()) {
+        if signer == stranger_key().fingerprint().to_hex() {
             assert_eq!(reply["reason"], "unknown_signer", "{reply}");
         }
         let (_, report) = get_signed(&b, "/offline-operations").await;
@@ -992,8 +992,8 @@ async fn start_puller_with_tiny_staging_caps() -> (DaemonHarness, FastFixture) {
 /// key stages.
 async fn start_puller_with_staging_caps(caps: [u64; 4]) -> (DaemonHarness, FastFixture) {
     DaemonHarness::start_fast_core_knowledge_with_node_and_user_keys_and_plant(
-        SigningKey::from_bytes(&[0x5d; 32]),
-        SigningKey::from_bytes(&[0x5e; 32]),
+        Ed25519SigningKey::from_seed(&[0x5d; 32]),
+        Ed25519SigningKey::from_seed(&[0x5e; 32]),
         |state_path, _, fixture| {
             let path = state_path.join(".ryeos/node/policies/bundle_staging.yaml");
             assert!(path.is_file(), "the profile wrote no bundle_staging member");

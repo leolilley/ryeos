@@ -42,7 +42,7 @@ use common::fast_fixture::{
     FastFixture, register_config_fixture_bundle, register_workflow_bundles,
 };
 use common::mock_provider::{MockProvider, MockResponse};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_app::execution_policy::{
     ExecutionPolicy, ExecutionResponse, LIVE_PROJECT_WRITE_CAPABILITY, OPERATOR_VAULT_CAPABILITY,
 };
@@ -167,11 +167,8 @@ const SINKS: &[Sink] = &[
     },
 ];
 
-fn principal_of(key: &SigningKey) -> String {
-    format!(
-        "fp:{}",
-        lillux::signature::compute_fingerprint(&key.verifying_key())
-    )
+fn principal_of(key: &Ed25519SigningKey) -> String {
+    format!("fp:{}", key.fingerprint().to_hex())
 }
 
 fn plant_sealed_vault_secrets(state_path: &Path) -> anyhow::Result<()> {
@@ -197,7 +194,7 @@ fn plant_sealed_vault_secrets(state_path: &Path) -> anyhow::Result<()> {
 /// may receive the value; only the operator may write it.
 fn write_sealed_vault_names(
     state_path: &Path,
-    node: &SigningKey,
+    node: &Ed25519SigningKey,
     recipients: &[&str],
     writers: &[&str],
 ) -> anyhow::Result<()> {
@@ -221,7 +218,7 @@ fn write_sealed_vault_names(
 fn plant_mock_provider(
     root: &Path,
     mock_base_url: &str,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let dir = root.join(".ryeos/config/ryeos-runtime/model-providers");
     std::fs::create_dir_all(&dir)?;
@@ -254,7 +251,7 @@ pricing:
     Ok(())
 }
 
-fn plant_project(root: &Path, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_project(root: &Path, signer: &Ed25519SigningKey) -> anyhow::Result<()> {
     let dir = root.join(".ryeos/config/ryeos-runtime");
     std::fs::create_dir_all(&dir)?;
     let routing = "tiers:\n  general:\n    provider: mock\n    model: mock-model\n    context_window: 200000\n";
@@ -279,7 +276,7 @@ fn plant_project(root: &Path, signer: &SigningKey) -> anyhow::Result<()> {
 /// A signed request as `key`, returning the status and the raw body text.
 async fn request_as(
     h: &DaemonHarness,
-    key: &SigningKey,
+    key: &Ed25519SigningKey,
     method: reqwest::Method,
     path: &str,
     body: Option<&Value>,
@@ -314,7 +311,7 @@ async fn request_as(
 /// tails stay open after a terminal head, so a full-body read would hang.
 async fn stream_as(
     h: &DaemonHarness,
-    key: &SigningKey,
+    key: &Ed25519SigningKey,
     method: reqwest::Method,
     path: &str,
     body: Option<&Value>,
@@ -403,7 +400,7 @@ fn launch_body(project: &Path) -> Value {
 
 async fn service_as(
     h: &DaemonHarness,
-    key: &SigningKey,
+    key: &Ed25519SigningKey,
     service: &str,
     parameters: Value,
 ) -> (reqwest::StatusCode, String) {
@@ -460,7 +457,7 @@ fn judge(expect: Expect, status: reqwest::StatusCode, text: &str) -> Result<(), 
 
 async fn read_sink(
     h: &DaemonHarness,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
     project: &Path,
     run: &Run,
     read: Read,
@@ -526,8 +523,8 @@ async fn secret_floor_holds_at_every_sink_for_a_non_operator_key() {
     // The signer is pinned as an Operator-role registry signer and listed as a
     // recipient, so its own launch is delivered the value; it is still not the
     // node's configured operator.
-    let signer = SigningKey::from_bytes(&[0x5c_u8; 32]);
-    let signer_for_plant = signer.clone();
+    let signer_seed = [0x5c_u8; 32];
+    let signer = Ed25519SigningKey::from_seed(&signer_seed);
 
     // One answer per launch: the signer's stream launch, the signer's
     // synchronous launch, and the operator's control launch.
@@ -541,6 +538,7 @@ async fn secret_floor_holds_at_every_sink_for_a_non_operator_key() {
 
     let plant =
         move |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
+            let signer_for_plant = Ed25519SigningKey::from_seed(&signer_seed);
             register_workflow_bundles(state_path, fixture)?;
             register_config_fixture_bundle(
                 state_path,
@@ -561,7 +559,7 @@ async fn secret_floor_holds_at_every_sink_for_a_non_operator_key() {
             )?;
             common::pin_signer(
                 state_path,
-                &signer_for_plant.verifying_key(),
+                &signer_for_plant.public_key(),
                 ryeos_engine::trust::SignerRole::Operator,
                 ryeos_engine::trust::SignerScope::operator_default(),
             );

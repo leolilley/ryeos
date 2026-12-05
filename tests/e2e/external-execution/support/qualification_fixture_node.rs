@@ -120,7 +120,7 @@ where
 /// receiver's operator and node and by the remote key.
 pub fn link_remote_operator(
     state: &mut ryeos_app::state::AppState,
-    remote_operator: &lillux::crypto::SigningKey,
+    remote_operator: &lillux::crypto::Ed25519SigningKey,
 ) {
     let operator =
         ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)

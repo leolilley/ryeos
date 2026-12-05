@@ -13,7 +13,7 @@ use anyhow::Result;
 #[cfg(all(unix, feature = "handoff-test-support"))]
 use anyhow::{Context as _, ensure};
 #[cfg(all(unix, feature = "handoff-test-support"))]
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use serde_json::{Value, json};
 
 use crate::common;
@@ -81,8 +81,8 @@ pub(crate) struct HostBackedQualificationEndpoint {
     bind: SocketAddr,
     authority_digest: String,
     expected_revision: String,
-    user_key: SigningKey,
-    node_key: SigningKey,
+    user_key: Ed25519SigningKey,
+    node_key: Ed25519SigningKey,
     #[cfg(unix)]
     peer: lillux::local_ipc::AuthenticatedUnixPeer,
 }
@@ -152,16 +152,15 @@ impl HostBackedQualificationEndpoint {
             &state_path.join(".ryeos/node/identity/private_key.pem"),
         )?;
         ensure!(
-            lillux::signature::compute_fingerprint(&node_key.verifying_key())
-                == service.binding.runtime.node_fingerprint
-                && lillux::signature::compute_fingerprint(&node_key.verifying_key())
-                    == lillux::signature::compute_fingerprint(
-                        &common::fast_fixture::node_signing_key().verifying_key(),
-                    )
-                && lillux::signature::compute_fingerprint(&user_key.verifying_key())
-                    == lillux::signature::compute_fingerprint(
-                        &common::fast_fixture::user_signing_key().verifying_key(),
-                    ),
+            node_key.fingerprint().to_hex() == service.binding.runtime.node_fingerprint
+                && node_key.fingerprint().to_hex()
+                    == common::fast_fixture::node_signing_key()
+                        .fingerprint()
+                        .to_hex()
+                && user_key.fingerprint().to_hex()
+                    == common::fast_fixture::user_signing_key()
+                        .fingerprint()
+                        .to_hex(),
             "disposable host does not carry the signed diagnostic fixture identity"
         );
         service.binding.runtime.account.require_current_process()?;

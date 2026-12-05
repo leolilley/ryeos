@@ -4,7 +4,7 @@
 //! it returns claims. These sources are not wired into any Worker relationship.
 
 use anyhow::{Context as _, Result, ensure};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_codex_runtime_verifier::{
     DIRECT_QUALIFICATION_CLAIMS, GuestCommandFixture, QualificationExecutionEnvironment,
     RoutedRuntimeProfile,
@@ -193,7 +193,7 @@ impl IndependentVerifierScenario {
     /// This function writes nothing and does not register/activate a bundle.
     pub fn signed_sources(
         &self,
-        publisher: &SigningKey,
+        publisher: &Ed25519SigningKey,
         signed_at: &str,
     ) -> Result<BTreeMap<String, Vec<u8>>> {
         self.signed_sources_with_mode(publisher, signed_at, false)
@@ -201,7 +201,7 @@ impl IndependentVerifierScenario {
 
     pub(crate) fn signed_sources_with_mode(
         &self,
-        publisher: &SigningKey,
+        publisher: &Ed25519SigningKey,
         signed_at: &str,
         reserved_resume_race: bool,
     ) -> Result<BTreeMap<String, Vec<u8>>> {
@@ -597,7 +597,7 @@ pub(crate) mod tests {
             first.profile.command_script(),
             second.profile.command_script()
         );
-        let key = SigningKey::from_bytes(&[47; 32]);
+        let key = Ed25519SigningKey::from_seed(&[47; 32]);
         let sources = second.signed_sources(&key, "2026-09-29T00:00:00Z").unwrap();
         assert!(sources.contains_key(
             ".ryeos/config/fixtures/codex-runtime/direct-codex-empty-candidate.yaml"

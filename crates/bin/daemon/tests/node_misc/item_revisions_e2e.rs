@@ -449,7 +449,7 @@ async fn the_node_announces_an_operator_change_only_after_verifying_its_record()
     let path = rig.record_path(seq);
     let record = std::fs::read_to_string(&path).unwrap();
     let (_, body) = record.split_once('\n').unwrap();
-    let stranger = lillux::crypto::SigningKey::from_bytes(&[77; 32]);
+    let stranger = lillux::crypto::Ed25519SigningKey::from_seed(&[77; 32]);
     std::fs::write(
         &path,
         lillux::signature::sign_content(body, &stranger, "#", None),
@@ -522,7 +522,7 @@ async fn a_forged_request_announces_nothing() {
     };
 
     // Signed by a key the node does not know.
-    let stranger = lillux::crypto::SigningKey::from_bytes(&[88; 32]);
+    let stranger = lillux::crypto::Ed25519SigningKey::from_seed(&[88; 32]);
     let headers =
         common::build_signed_headers_for_bytes(&stranger, &node_key, "POST", "/execute", &body);
     let status = post(headers, body.clone()).await;

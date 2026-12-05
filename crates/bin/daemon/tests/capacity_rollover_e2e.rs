@@ -17,7 +17,7 @@ use std::path::Path;
 
 use common::DaemonHarness;
 use common::fast_fixture::{self, FastFixtureProfile};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_node::native_capacity::{
     CapacityCure, CapacityFile, CapacityRecordTorn, ReanchorRequest, ReissueRequest, RepairRequest,
     inspect_capacity_account, read_capacity_reanchors, read_capacity_reissuances,
@@ -49,7 +49,7 @@ fn sealed_core_root() -> (
 }
 
 /// The operator key as `ryeos node capacity reissue` reads it from the root.
-fn operator_key(app_root: &Path) -> SigningKey {
+fn operator_key(app_root: &Path) -> Ed25519SigningKey {
     let pem = String::from_utf8(
         lillux::read_regular_file_bounded_no_follow(
             &app_root.join(".ryeos/node/operator/signing/private_key.pem"),
@@ -58,14 +58,13 @@ fn operator_key(app_root: &Path) -> SigningKey {
         .expect("read operator key"),
     )
     .expect("operator key is utf-8");
-    use lillux::crypto::DecodePrivateKey as _;
-    lillux::crypto::SigningKey::from_pkcs8_pem(&pem).expect("decode operator key")
+    lillux::crypto::Ed25519SigningKey::from_pkcs8_pem(&pem).expect("decode operator key")
 }
 
 fn reissue(
     app_root: &Path,
     lock: &StateLock,
-    operator: &SigningKey,
+    operator: &Ed25519SigningKey,
     reason: &str,
 ) -> anyhow::Result<ryeos_node::native_capacity::ReissueReport> {
     reissue_capacity(ReissueRequest {
@@ -162,9 +161,8 @@ fn operator_reissue_opens_one_epoch_reruns_idempotently_and_refuses_tampering() 
     );
 
     let operator = operator_key(&app_root);
-    assert_eq!(
-        operator.to_bytes(),
-        fixture.user.to_bytes(),
+    assert!(
+        operator.public_key() == fixture.user.public_key(),
         "the fixture operator is the user key"
     );
     let lock = StateLock::acquire(&default_lock_path(&app_root)).expect("stopped node lock");
@@ -233,13 +231,13 @@ fn operator_reissue_opens_one_epoch_reruns_idempotently_and_refuses_tampering() 
 
     // A document signed by another key for the same body is foreign for the
     // same reason: its bytes are not the ones the anchor authorised.
-    let foreign = SigningKey::from_bytes(&[5; 32]);
+    let foreign = Ed25519SigningKey::from_seed(&[5; 32]);
     let body = serde_json::from_slice::<serde_json::Value>(&document).unwrap()["body"].clone();
     let canonical = lillux::canonical_json(&body).unwrap();
-    let signature = lillux::crypto::Signer::sign(&foreign, canonical.as_bytes());
+    let signature = foreign.sign(canonical.as_bytes());
     let foreign_document = serde_json::json!({
         "body": body,
-        "signature": format!("ed25519:{}", base64_standard(&signature.to_bytes())),
+        "signature": format!("ed25519:{}", base64_standard(signature.as_bytes())),
     });
     std::fs::write(
         &document_path,
@@ -261,7 +259,7 @@ fn operator_reissue_opens_one_epoch_reruns_idempotently_and_refuses_tampering() 
     );
 
     // Another operator key is refused before anything is read or written.
-    let other = SigningKey::from_bytes(&[11; 32]);
+    let other = Ed25519SigningKey::from_seed(&[11; 32]);
     let error = reissue(&app_root, &lock, &other, "e2e other key").expect_err("foreign operator");
     assert!(
         format!("{error:#}").contains("operator key differs"),
@@ -350,7 +348,7 @@ async fn reissue_is_refused_while_the_daemon_runs() {
 /// Rewrite the fixture's native-capacity allowance so an epoch funds exactly
 /// one incarnation (connection tickets bind first), re-signed by the fixture
 /// node key before the init completion seals the generation.
-fn fund_one_incarnation(state_path: &Path, node: &SigningKey) -> anyhow::Result<()> {
+fn fund_one_incarnation(state_path: &Path, node: &Ed25519SigningKey) -> anyhow::Result<()> {
     let path = state_path.join(".ryeos/node/policies/native_capacity.yaml");
     let raw = std::fs::read_to_string(&path)?;
     let body = lillux::signature::strip_signature_lines(&raw);
@@ -439,7 +437,7 @@ async fn start_refuses_a_spent_epoch_before_launch_until_reissue() {
 /// window, re-signed by the fixture node key before the init completion seals
 /// the generation. The window must still exceed the drain margin plus the
 /// cleanup occupancy the reservation requires (60 s each).
-fn shorten_service_window(state_path: &Path, node: &SigningKey) -> anyhow::Result<()> {
+fn shorten_service_window(state_path: &Path, node: &Ed25519SigningKey) -> anyhow::Result<()> {
     let path = state_path.join(".ryeos/node/policies/native_capacity.yaml");
     let raw = std::fs::read_to_string(&path)?;
     let body = lillux::signature::strip_signature_lines(&raw);
@@ -541,7 +539,7 @@ fn moved_copy(app_root: &Path) -> (tempfile::TempDir, std::path::PathBuf) {
 fn reanchor(
     app_root: &Path,
     lock: &StateLock,
-    operator: &SigningKey,
+    operator: &Ed25519SigningKey,
 ) -> anyhow::Result<ryeos_node::native_capacity::ReanchorReport> {
     reanchor_capacity(ReanchorRequest {
         app_root,

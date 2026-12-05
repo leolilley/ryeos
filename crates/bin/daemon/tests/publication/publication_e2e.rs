@@ -18,7 +18,7 @@ use common::fast_fixture::{
     FAST_FIXTURE_TIME, FastFixture, authorize_fixture_bundle, register_config_fixture_bundle,
     register_workflow_bundles, set_fixture_bundle_modes,
 };
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_app::bundle_publication::release_records::{
     CasOutput, GENESIS_EXISTS_CODE, RELEASE_STEP_UNROOTED_CODE, ReleaseCatalog, ReleaseRecordStore,
     ReleaseRunOutcome,
@@ -119,7 +119,11 @@ fn record_at(frozen: &Frozen, id_seed: u8, not_after: u64) -> PublicationRecord 
     )
 }
 
-async fn publish(h: &DaemonHarness, record: &PublicationRecord, key: &SigningKey) -> (u16, Value) {
+async fn publish(
+    h: &DaemonHarness,
+    record: &PublicationRecord,
+    key: &Ed25519SigningKey,
+) -> (u16, Value) {
     let signature = record.sign_operator(key).expect("sign");
     service(
         h,
@@ -149,7 +153,7 @@ fn report(h: &DaemonHarness) -> Value {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_stranger_reads_a_published_bundle_and_only_that_bundle() {
     let (h, fixture) = start().await;
-    let operator_fp = compute_fingerprint(&fixture.user.verifying_key());
+    let operator_fp = compute_fingerprint(&fixture.user.public_key());
 
     // Nothing is published yet, and the report says so.
     let (status, listed) = get_json(&h, "/published").await;
@@ -222,11 +226,11 @@ async fn a_stranger_reads_a_published_bundle_and_only_that_bundle() {
     served.as_object_mut().unwrap().remove("manifest");
     let served: ServedPublication = serde_json::from_value(served).expect("served form");
     served
-        .verify(&fixture.node.verifying_key())
+        .verify(&fixture.node.public_key())
         .expect("the node countersignature verifies under the node key");
     assert_eq!(served.record_hash, record_hash);
     assert!(
-        served.verify(&fixture.user.verifying_key()).is_err(),
+        served.verify(&fixture.user.public_key()).is_err(),
         "only the node key verifies the countersignature"
     );
 
@@ -665,7 +669,7 @@ async fn a_second_bootstrap_for_a_catalog_is_refused_and_writes_no_record() {
 /// before the init completion seals the generation.
 fn set_daily_cap(
     state_path: &std::path::Path,
-    node: &SigningKey,
+    node: &Ed25519SigningKey,
     bytes: u64,
 ) -> anyhow::Result<()> {
     let path = state_path.join(".ryeos/node/policies/publication.yaml");
@@ -822,7 +826,7 @@ async fn read_index(h: &DaemonHarness, fixture: &FastFixture) -> ServedIndex {
     assert_eq!(status, 200, "{value:#}");
     let index: ServedIndex = serde_json::from_value(value).expect("the index parses");
     index
-        .verify(&fixture.node.verifying_key(), lillux::time::unix_secs_now())
+        .verify(&fixture.node.public_key(), lillux::time::unix_secs_now())
         .expect("the index verifies against the node key");
     index
 }

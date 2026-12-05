@@ -27,7 +27,7 @@ use fanout_budget::{
     labels_in_request, launch_fanout_at_limit, launch_free_fanout, plant_model_routing,
     read_fanout_ledger, requests_per_label, wait_for_fanout_children, wait_for_fanout_progress,
 };
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use rusqlite::OptionalExtension as _;
 use serde_json::{Value, json};
 
@@ -67,7 +67,7 @@ impl CrashCut {
 fn plant_recorded_mock_provider(
     root: &Path,
     mock_base_url: &str,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let dir = root.join(".ryeos/config/ryeos-runtime/model-providers");
     std::fs::create_dir_all(&dir)?;
@@ -113,7 +113,7 @@ fn register_recorded_mock_provider_bundle(
 
 fn plant_retry_execution_policy(
     root: &Path,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
     backoff_base_ms: u64,
 ) -> anyhow::Result<()> {
     let dir = root.join(".ryeos/config/ryeos-runtime");
@@ -141,7 +141,7 @@ tool_preload: false
 
 fn plant_recovery_directive(
     root: &Path,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
     tool_call_limit: u32,
     declares_outputs: bool,
 ) -> anyhow::Result<()> {
@@ -195,7 +195,7 @@ fn plant_knowledge_item(
     root: &Path,
     rel: &str,
     body: &str,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let path = root.join(format!(".ryeos/knowledge/{rel}.md"));
     std::fs::create_dir_all(path.parent().expect("knowledge parent"))?;
@@ -217,7 +217,7 @@ fn plant_marker_tool(
     root: &Path,
     marker_path: &Path,
     sleep_after_marker: Duration,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let dir = root.join(".ryeos/tools/marker");
     std::fs::create_dir_all(&dir)?;
@@ -953,7 +953,10 @@ async fn resumes_once_across_every_durable_directive_cut() {
 }
 
 /// An execution policy that lets two consecutive turns end at the output limit.
-fn plant_output_limit_execution_policy(root: &Path, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_output_limit_execution_policy(
+    root: &Path,
+    signer: &Ed25519SigningKey,
+) -> anyhow::Result<()> {
     let dir = root.join(".ryeos/config/ryeos-runtime");
     std::fs::create_dir_all(&dir)?;
     let body = r#"category: "ryeos-runtime"
@@ -1364,7 +1367,10 @@ enum MidflightStop {
 /// the minimum 60 s cleanup occupancy and drain margin, so the planned
 /// rollover begins 180 s after the daemon starts. The window must exceed the
 /// margin plus the cleanup occupancy the reservation requires.
-fn lengthen_short_service_window(state_path: &Path, node: &SigningKey) -> anyhow::Result<()> {
+fn lengthen_short_service_window(
+    state_path: &Path,
+    node: &Ed25519SigningKey,
+) -> anyhow::Result<()> {
     let path = state_path.join(".ryeos/node/policies/native_capacity.yaml");
     let raw = std::fs::read_to_string(&path)?;
     let body = lillux::signature::strip_signature_lines(&raw);
@@ -1569,7 +1575,7 @@ fn plant_vault_with_zen_key(state_path: &Path) -> anyhow::Result<()> {
 
 /// A graph that follows the recovery directive: the directive runs as its own
 /// managed thread, detached from the parent, with the marker tool in flight.
-fn plant_follow_parent_graph(project_dir: &Path, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_follow_parent_graph(project_dir: &Path, signer: &Ed25519SigningKey) -> anyhow::Result<()> {
     let graphs_dir = project_dir.join(".ryeos/graphs");
     std::fs::create_dir_all(&graphs_dir)?;
     let body = r#"category: test
@@ -1872,7 +1878,7 @@ async fn orderly_stop_with_a_runtime_request_in_flight_closes_clean_and_exits_0(
 
 /// A graph that cuts a machine continuation after every step: four gates on
 /// four threads, with no tool or model dependency.
-fn plant_segment_chain_graph(project_dir: &Path, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_segment_chain_graph(project_dir: &Path, signer: &Ed25519SigningKey) -> anyhow::Result<()> {
     let graphs_dir = project_dir.join(".ryeos/graphs");
     std::fs::create_dir_all(&graphs_dir)?;
     let body = r#"category: test

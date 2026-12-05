@@ -19,12 +19,12 @@ use common::fast_fixture::{
     FastFixture, register_config_fixture_bundle, register_workflow_bundles,
 };
 use common::mock_provider::{MockProvider, MockResponse};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 
 fn plant_mock_provider(
     user_space: &Path,
     mock_base_url: &str,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let dir = user_space.join(".ryeos/config/ryeos-runtime/model-providers");
     std::fs::create_dir_all(&dir)?;
@@ -54,7 +54,7 @@ pricing:
     Ok(())
 }
 
-fn plant_model_routing(user_space: &Path, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_model_routing(user_space: &Path, signer: &Ed25519SigningKey) -> anyhow::Result<()> {
     let dir = user_space.join(".ryeos/config/ryeos-runtime");
     std::fs::create_dir_all(&dir)?;
     let body = r#"tiers:
@@ -76,7 +76,7 @@ fn plant_knowledge_item(
     rel_path: &str,
     extra_yaml: &str,
     body: &str,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let path = user_space.join(format!(".ryeos/knowledge/{rel_path}.md"));
     std::fs::create_dir_all(path.parent().expect("knowledge parent dir"))?;
@@ -110,7 +110,7 @@ fn plant_directive_with_context(
     rel_path: &str,
     body_text: &str,
     context_system: &[&str],
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let path = user_space.join(format!(".ryeos/directives/{rel_path}.md"));
     std::fs::create_dir_all(path.parent().expect("directive parent dir"))?;
@@ -312,7 +312,7 @@ const UNTRUSTED_PROJECT_NOTE: &str =
 /// starts, as `ryeos node policy-apply launch_trust` would.
 fn write_launch_trust_policy(
     state_path: &Path,
-    node: &SigningKey,
+    node: &Ed25519SigningKey,
     body: &str,
 ) -> anyhow::Result<()> {
     let signed = lillux::signature::sign_content(body, node, "#", None);
@@ -371,7 +371,7 @@ async fn execute_with_referenced_knowledge(
                 "",
                 note_body,
                 // A valid signature by a key no trust store pins.
-                &SigningKey::from_bytes(&[0x5a; 32]),
+                &Ed25519SigningKey::from_seed(&[0x5a; 32]),
             )?,
             ReferenceSigner::AdmittedUnpinned => {
                 write_launch_trust_policy(
@@ -384,7 +384,7 @@ async fn execute_with_referenced_knowledge(
                     "test/referenced_note",
                     "",
                     note_body,
-                    &SigningKey::from_bytes(&[0x5a; 32]),
+                    &Ed25519SigningKey::from_seed(&[0x5a; 32]),
                 )?
             }
             ReferenceSigner::Unsigned => {

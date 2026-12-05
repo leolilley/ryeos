@@ -109,7 +109,7 @@ async fn main() -> anyhow::Result<()> {
     let ownership_trust =
         ryeos_engine::trust::TrustStore::from_signers(vec![ryeos_engine::trust::TrustedSigner {
             fingerprint: identity.fingerprint().to_owned(),
-            verifying_key: identity.signing_key().verifying_key(),
+            verifying_key: identity.verifying_key().clone(),
             label: None,
         }]);
     let ownership =

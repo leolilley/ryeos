@@ -55,7 +55,7 @@ fn write_signed(
     project: &std::path::Path,
     relative: &str,
     body: &str,
-    signer: &lillux::crypto::SigningKey,
+    signer: &lillux::crypto::Ed25519SigningKey,
 ) -> Vec<u8> {
     let path = project.join(relative);
     std::fs::create_dir_all(path.parent().expect("item parent")).expect("create item directory");
@@ -69,7 +69,7 @@ fn write_signed(
 /// sequence number.
 fn operator_signs_view(
     project: &std::path::Path,
-    operator: &lillux::crypto::SigningKey,
+    operator: &lillux::crypto::Ed25519SigningKey,
     marker: &str,
 ) -> u64 {
     use ryeos_node_runtime::item_revision::{ActorRole, ChainItem, Change, append};
@@ -1002,7 +1002,7 @@ fn lapse_checkout(
     parent: &std::path::Path,
     directory: &str,
     name: &str,
-    operator: &lillux::crypto::SigningKey,
+    operator: &lillux::crypto::Ed25519SigningKey,
 ) -> std::path::PathBuf {
     let root = parent.join(directory);
     std::fs::create_dir_all(root.join(".ryeos")).expect("checkout .ryeos");
@@ -1045,7 +1045,7 @@ fn declare(root: &std::path::Path, name: &str) {
 /// node is stopped for it and started again after.
 async fn apply_project_verb(
     harness: &mut DaemonHarness,
-    operator: &lillux::crypto::SigningKey,
+    operator: &lillux::crypto::Ed25519SigningKey,
     operation: &str,
     checkouts: &[&std::path::Path],
 ) -> anyhow::Result<()> {

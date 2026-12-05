@@ -15,7 +15,7 @@ use common::DaemonHarness;
 use common::fast_fixture::{
     FAST_FIXTURE_TIME, FastFixture, register_config_fixture_bundle, register_workflow_bundles,
 };
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_engine::trust::PublicationRecord;
 use serde_json::{Value, json};
 
@@ -48,8 +48,8 @@ async fn start_publisher() -> (DaemonHarness, FastFixture) {
 /// Core-knowledge profile: it has never seen the published bundle and has no remote.
 async fn start_puller() -> (DaemonHarness, FastFixture) {
     DaemonHarness::start_fast_core_knowledge_with_node_and_user_keys(
-        SigningKey::from_bytes(&[0x5b; 32]),
-        SigningKey::from_bytes(&[0x5c; 32]),
+        Ed25519SigningKey::from_seed(&[0x5b; 32]),
+        Ed25519SigningKey::from_seed(&[0x5c; 32]),
     )
     .await
     .expect("start the pulling node")
@@ -277,8 +277,8 @@ async fn assert_staged_not_installed(b: &DaemonHarness, digest: &str) {
 /// A pins and B does not.
 const UNPINNED_BUNDLE: &str = "unpinned-demo";
 
-fn stranger_key() -> SigningKey {
-    SigningKey::from_bytes(&[0x77; 32])
+fn stranger_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[0x77; 32])
 }
 
 async fn start_publisher_with_stranger_bundle() -> (DaemonHarness, FastFixture) {
@@ -287,7 +287,7 @@ async fn start_publisher_with_stranger_bundle() -> (DaemonHarness, FastFixture) 
             let stranger = stranger_key();
             common::pin_signer(
                 state_path,
-                &stranger.verifying_key(),
+                &stranger.public_key(),
                 ryeos_engine::trust::SignerRole::Publisher,
                 ryeos_engine::trust::SignerScope::everywhere(),
             );
@@ -337,7 +337,7 @@ async fn a_publication_signed_by_a_publisher_the_puller_does_not_trust_is_refuse
         text.contains("publication_publisher_unpinned"),
         "{refused:#}"
     );
-    let stranger_fp = lillux::signature::compute_fingerprint(&stranger_key().verifying_key());
+    let stranger_fp = stranger_key().fingerprint().to_hex();
     assert!(text.contains(&stranger_fp), "{refused:#}");
     assert!(
         text.contains("ryeos trust pin --from <PUBLISHER_TRUST.toml> --role publisher"),
@@ -369,8 +369,8 @@ async fn a_publication_signed_by_a_publisher_the_puller_does_not_trust_is_refuse
 /// The registry name every registry test pins.
 const REGISTRY: &str = "pub";
 
-fn puller_node_key() -> SigningKey {
-    SigningKey::from_bytes(&[0x5b; 32])
+fn puller_node_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[0x5b; 32])
 }
 
 /// A puller whose registry pin (signed by its own node key) and optionally a
@@ -382,7 +382,7 @@ async fn start_puller_pinning(
 ) -> (DaemonHarness, FastFixture) {
     DaemonHarness::start_fast_core_knowledge_with_node_and_user_keys_and_plant(
         puller_node_key(),
-        SigningKey::from_bytes(&[0x5c; 32]),
+        Ed25519SigningKey::from_seed(&[0x5c; 32]),
         move |app_root, _, _| {
             ryeos_api::registry_pin::write_registry_pin(
                 app_root,
@@ -614,7 +614,7 @@ async fn a_pull_by_name_without_from_on_a_node_pinning_two_registries_is_refused
     let (b, _b_fixture) =
         DaemonHarness::start_fast_core_knowledge_with_node_and_user_keys_and_plant(
             puller_node_key(),
-            SigningKey::from_bytes(&[0x5c; 32]),
+            Ed25519SigningKey::from_seed(&[0x5c; 32]),
             move |app_root, _, _| {
                 for name in [REGISTRY, "mirror"] {
                     ryeos_api::registry_pin::write_registry_pin(

@@ -20,7 +20,7 @@ use common::fast_fixture::{
     FastFixture, register_config_fixture_bundle, register_workflow_bundles,
 };
 use common::mock_provider::{MockProvider, MockResponse};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use serde_json::{Value, json};
 
 const GRAPH: &str = "graph:ryeos/standard/examples/goal-judge";
@@ -47,7 +47,7 @@ fn plant_vault_with_zen_key(state_path: &Path) -> anyhow::Result<()> {
 fn plant_mock_provider(
     root: &Path,
     mock_base_url: &str,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let dir = root.join(".ryeos/config/ryeos-runtime/model-providers");
     std::fs::create_dir_all(&dir)?;
@@ -81,7 +81,7 @@ pricing:
     Ok(())
 }
 
-fn plant_model_routing(root: &Path, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_model_routing(root: &Path, signer: &Ed25519SigningKey) -> anyhow::Result<()> {
     let dir = root.join(".ryeos/config/ryeos-runtime");
     std::fs::create_dir_all(&dir)?;
     let body = r#"tiers:
@@ -113,7 +113,7 @@ fn verdict(pass: bool, failed: &[&str]) -> MockResponse {
 
 /// A project copy of the shipped example graph with one signed value of its
 /// state replaced, planted as `graph:variant` and signed by the test publisher.
-fn plant_variant(project: &Path, signer: &SigningKey, from: &str, to: &str) {
+fn plant_variant(project: &Path, signer: &Ed25519SigningKey, from: &str, to: &str) {
     let source =
         repo_root().join("bundles/directive/.ryeos/graphs/ryeos/standard/examples/goal-judge.yaml");
     let raw = std::fs::read_to_string(source).expect("shipped example graph");
@@ -180,7 +180,7 @@ async fn run_goal(script: Vec<MockResponse>) -> Run {
 /// value changed, for instance).
 async fn run_goal_with(
     graph: &str,
-    tweak: impl FnOnce(&Path, &SigningKey),
+    tweak: impl FnOnce(&Path, &Ed25519SigningKey),
     script: Vec<MockResponse>,
 ) -> Run {
     let mock = MockProvider::start(script).await;

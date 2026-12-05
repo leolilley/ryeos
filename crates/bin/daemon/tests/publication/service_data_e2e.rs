@@ -676,7 +676,7 @@ async fn stopped_node_services_reject_in_live_mode() {
 fn plant_knowledge_with_provenance(
     project: &std::path::Path,
     stem: &str,
-    signer: &lillux::crypto::SigningKey,
+    signer: &lillux::crypto::Ed25519SigningKey,
 ) {
     let path = project.join(format!(".ryeos/knowledge/notes/{stem}.md"));
     std::fs::create_dir_all(path.parent().expect("knowledge parent dir"))
@@ -771,7 +771,7 @@ fn plant_vault_with_zen_key(state_path: &std::path::Path) -> anyhow::Result<()> 
 
 fn plant_signed_graph(
     project_dir: &std::path::Path,
-    signer: &lillux::crypto::SigningKey,
+    signer: &lillux::crypto::Ed25519SigningKey,
     name: &str,
     body: &str,
 ) {
@@ -784,7 +784,10 @@ fn plant_signed_graph(
 /// A run of four chains: the parent follows `run_chains_child_a` and then
 /// `run_chains_child_b`, and child b follows `run_chains_grandchild` before it
 /// finishes. Each follow launches its child as a fresh chain root.
-fn plant_run_chains_graphs(project_dir: &std::path::Path, signer: &lillux::crypto::SigningKey) {
+fn plant_run_chains_graphs(
+    project_dir: &std::path::Path,
+    signer: &lillux::crypto::Ed25519SigningKey,
+) {
     let leaf = |work: &str| {
         format!(
             r#"category: test
@@ -1059,7 +1062,7 @@ async fn run_chains_lists_every_chain_of_a_fan_out() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn run_chains_refuses_another_owner() {
-    let second = lillux::crypto::SigningKey::from_bytes(&[0x5a_u8; 32]);
+    let second = lillux::crypto::Ed25519SigningKey::from_seed(&[0x5a_u8; 32]);
     let plant_key = second.clone();
     let (h, _fixture) = DaemonHarness::start_fast_with(
         move |state, _, fixture| {

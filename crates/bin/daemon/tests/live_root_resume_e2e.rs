@@ -25,7 +25,7 @@ use common::fast_fixture::{
 use common::mock_provider::{MockProvider, MockResponse};
 use common::runtime_phase_cut::RuntimePhaseCutGate;
 use common::{DaemonHarness, build_signed_headers_for_bytes};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use serde_json::{Value, json};
 
 const DIRECTIVE_REF: &str = "directive:test/liveroot";
@@ -34,7 +34,7 @@ const CUT_STAGE: &str = "provider_effect_settled";
 fn plant_recorded_mock_provider(
     root: &Path,
     mock_base_url: &str,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let dir = root.join(".ryeos/config/ryeos-runtime/model-providers");
     std::fs::create_dir_all(&dir)?;
@@ -78,7 +78,7 @@ fn register_recorded_mock_provider_bundle(
     )
 }
 
-fn plant_model_routing(root: &Path, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_model_routing(root: &Path, signer: &Ed25519SigningKey) -> anyhow::Result<()> {
     let dir = root.join(".ryeos/config/ryeos-runtime");
     std::fs::create_dir_all(&dir)?;
     let body = r#"tiers:
@@ -148,7 +148,7 @@ async fn await_root_thread(
     }
 }
 
-fn plant_directive(root: &Path, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_directive(root: &Path, signer: &Ed25519SigningKey) -> anyhow::Result<()> {
     let path = root.join(".ryeos/directives/test/liveroot.md");
     std::fs::create_dir_all(path.parent().expect("directive parent"))?;
     let body = r#"---

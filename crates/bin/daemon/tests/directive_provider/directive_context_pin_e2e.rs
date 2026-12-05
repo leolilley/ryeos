@@ -12,7 +12,7 @@ use stub_rig::*;
 use std::path::Path;
 use std::time::Duration;
 
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use serde_json::Value;
 
 const BEFORE_TEXT: &str = "PIN-BEFORE: the output contract is a single sentence.";
@@ -26,7 +26,7 @@ fn plant_knowledge(
     project: &Path,
     rel: &str,
     body: &str,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let path = project.join(format!(".ryeos/knowledge/{rel}.md"));
     std::fs::create_dir_all(path.parent().expect("knowledge parent dir"))?;

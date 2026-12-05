@@ -30,7 +30,7 @@ use common::fast_fixture::{
     write_authorized_key_signed_by,
 };
 use common::mock_provider::{MockProvider, MockResponse};
-use lillux::crypto::{Signer, SigningKey};
+use lillux::crypto::Ed25519SigningKey;
 use tokio::time::Instant;
 
 fn live_wait_policy() -> ryeos_app::execution_policy::ExecutionPolicy {
@@ -47,7 +47,7 @@ const PROVIDER_DELAY: Duration = Duration::from_millis(2000);
 fn plant_mock_provider(
     project: &Path,
     mock_base_url: &str,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let dir = project.join(".ryeos/config/ryeos-runtime/model-providers");
     std::fs::create_dir_all(&dir)?;
@@ -77,7 +77,7 @@ pricing:
     Ok(())
 }
 
-fn plant_model_routing(project: &Path, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_model_routing(project: &Path, signer: &Ed25519SigningKey) -> anyhow::Result<()> {
     let dir = project.join(".ryeos/config/ryeos-runtime");
     std::fs::create_dir_all(&dir)?;
     let body = r#"tiers:
@@ -95,7 +95,7 @@ fn plant_directive(
     project: &Path,
     rel_path: &str,
     body_text: &str,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let path = project.join(format!(".ryeos/directives/{rel_path}.md"));
     let dir_relative = Path::new(rel_path)
@@ -130,19 +130,19 @@ model:
 
 /// Plant the project-owned routing overlay and directive. Provider authority
 /// lives in the registered fixture bundle.
-fn plant_project_items(project: &Path, signer: &SigningKey) {
+fn plant_project_items(project: &Path, signer: &Ed25519SigningKey) {
     plant_model_routing(project, signer).expect("plant routing");
     plant_directive(project, "test/live_e2e", "Say hello.", signer).expect("plant directive");
 }
 
 fn build_ryeos_signed_auth_headers(
-    sk: &SigningKey,
+    sk: &Ed25519SigningKey,
     method: &str,
     path: &str,
     body: &[u8],
     audience: &str,
 ) -> Vec<(String, String)> {
-    let fp = lillux::signature::compute_fingerprint(&sk.verifying_key());
+    let fp = sk.fingerprint().to_hex();
     let timestamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
@@ -161,8 +161,8 @@ fn build_ryeos_signed_auth_headers(
         audience,
     );
     let content_hash = lillux::cas::sha256_hex(string_to_sign.as_bytes());
-    let sig: lillux::crypto::Signature = sk.sign(content_hash.as_bytes());
-    let sig_b64 = base64::engine::general_purpose::STANDARD.encode(sig.to_bytes());
+    let sig: lillux::crypto::KeySignature = sk.sign(content_hash.as_bytes());
+    let sig_b64 = base64::engine::general_purpose::STANDARD.encode(sig.as_bytes());
 
     vec![
         ("x-ryeos-key-id".into(), format!("fp:{fp}")),
@@ -265,8 +265,8 @@ async fn boot_live_daemon() -> (
     // The mock and project come first so they outlive the harness's teardown.
     Box<dyn std::any::Any>,
     DaemonHarness,
-    SigningKey,
-    SigningKey,
+    std::sync::Arc<Ed25519SigningKey>,
+    Ed25519SigningKey,
     String,
 ) {
     let mock = MockProvider::start_with_response_delay(
@@ -302,7 +302,7 @@ async fn boot_live_daemon() -> (
     .expect("start daemon with delayed mock + execute-stream route");
 
     let user_sk = fixture.user.clone();
-    let publisher_sk = fixture.publisher.clone();
+    let publisher_sk = common::fast_fixture::publisher_signing_key();
     let node_fp = fixture.node_fp();
     (Box::new(mock), h, user_sk, publisher_sk, node_fp)
 }
@@ -313,7 +313,7 @@ async fn boot_live_daemon() -> (
 /// follow-up chain-tail attach does not race the row's creation and 404.
 async fn open_gateway_stream(
     h: &DaemonHarness,
-    user_sk: &SigningKey,
+    user_sk: &Ed25519SigningKey,
     node_fp: &str,
     project_path: &str,
 ) -> (reqwest::Response, String) {

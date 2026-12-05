@@ -41,7 +41,7 @@ use common::fast_fixture::{
     FastFixture, register_config_fixture_bundle, register_workflow_bundles,
 };
 use common::mock_provider::{MockProvider, MockResponse};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use serde_json::Value;
 
 /// Plant ZEN_API_KEY in the sealed vault so the graph runtime preflight passes
@@ -72,7 +72,7 @@ const CHILD_SENTINEL: &str = "child-sentinel-9f3a2b";
 /// return node emits a real value (`CHILD_SENTINEL`) so we can prove the parent
 /// actually consumed the child's result on resume, not merely advanced past the
 /// follow node.
-fn plant_child_graph(project_dir: &Path, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_child_graph(project_dir: &Path, signer: &Ed25519SigningKey) -> anyhow::Result<()> {
     let graphs_dir = project_dir.join(".ryeos/graphs");
     std::fs::create_dir_all(&graphs_dir)?;
     // `output:` sets GraphResult.result — the child's terminal envelope `result`.
@@ -100,7 +100,7 @@ config:
 /// The PARENT: `fetch (follow → graph:child) → mark (gate) → done (return)`.
 /// `requires.capabilities.declared` grants execute authority over the child so
 /// the follow admission passes. `mark` runs only AFTER the follow node resumes.
-fn plant_parent_follow_graph(project_dir: &Path, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_parent_follow_graph(project_dir: &Path, signer: &Ed25519SigningKey) -> anyhow::Result<()> {
     let graphs_dir = project_dir.join(".ryeos/graphs");
     std::fs::create_dir_all(&graphs_dir)?;
     // `fetch` consumes the child result on resume and assigns the child's value
@@ -148,7 +148,10 @@ config:
 
 /// A project-writing tool used to prove that a pinned COW generation may move
 /// before the graph reaches its first follow boundary.
-fn plant_project_mutating_tool(project_dir: &Path, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_project_mutating_tool(
+    project_dir: &Path,
+    signer: &Ed25519SigningKey,
+) -> anyhow::Result<()> {
     let tool_dir = project_dir.join(".ryeos/tools/mutate");
     std::fs::create_dir_all(&tool_dir)?;
     let body = r#"# ryeos-tool:
@@ -180,7 +183,7 @@ print(json.dumps({"mutated": True}))
 /// workspace has a new operational generation.
 fn plant_mutating_parent_follow_graph(
     project_dir: &Path,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let graphs_dir = project_dir.join(".ryeos/graphs");
     std::fs::create_dir_all(&graphs_dir)?;
@@ -676,7 +679,7 @@ async fn pinned_graph_follow_preserves_authority_after_an_ordinary_project_write
 /// A CHILD graph that FAILS: its action dispatches an item the child has no cap for
 /// (the follow child declares no caps), so the dispatch is denied and the child
 /// terminates with a failure envelope.
-fn plant_failing_child_graph(project_dir: &Path, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_failing_child_graph(project_dir: &Path, signer: &Ed25519SigningKey) -> anyhow::Result<()> {
     let graphs_dir = project_dir.join(".ryeos/graphs");
     std::fs::create_dir_all(&graphs_dir)?;
     let body = r#"category: test
@@ -702,7 +705,10 @@ config:
 
 /// A PARENT following the failing child with an `on_error` branch: the child's
 /// failure must route the resumed parent to `recover`, NOT the success `unreached`.
-fn plant_parent_on_error_graph(project_dir: &Path, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_parent_on_error_graph(
+    project_dir: &Path,
+    signer: &Ed25519SigningKey,
+) -> anyhow::Result<()> {
     let graphs_dir = project_dir.join(".ryeos/graphs");
     std::fs::create_dir_all(&graphs_dir)?;
     let body = r#"category: test
@@ -840,7 +846,7 @@ async fn graph_follow_child_failure_routes_parent_on_error() {
 
 // ══ #25 daemon e2e: two sequential follow nodes ════════════════════════════════
 
-fn plant_seq_child_a(project_dir: &Path, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_seq_child_a(project_dir: &Path, signer: &Ed25519SigningKey) -> anyhow::Result<()> {
     let graphs_dir = project_dir.join(".ryeos/graphs");
     std::fs::create_dir_all(&graphs_dir)?;
     let body = r#"category: test
@@ -862,7 +868,10 @@ config:
     Ok(())
 }
 
-fn plant_seq_directive_child_b(project_dir: &Path, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_seq_directive_child_b(
+    project_dir: &Path,
+    signer: &Ed25519SigningKey,
+) -> anyhow::Result<()> {
     let directives_dir = project_dir.join(".ryeos/directives");
     std::fs::create_dir_all(&directives_dir)?;
     let body = r#"---
@@ -882,7 +891,10 @@ Reply with a short acknowledgement.
 }
 
 /// fetch1 (follow child_a) → fetch2 (follow child_b) → done.
-fn plant_parent_sequential_graph(project_dir: &Path, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_parent_sequential_graph(
+    project_dir: &Path,
+    signer: &Ed25519SigningKey,
+) -> anyhow::Result<()> {
     let graphs_dir = project_dir.join(".ryeos/graphs");
     std::fs::create_dir_all(&graphs_dir)?;
     let body = r#"category: test
@@ -1088,7 +1100,7 @@ async fn graph_follow_two_sequential_nodes_suspend_and_resume_in_order() {
 fn plant_mock_provider(
     root: &Path,
     mock_base_url: &str,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let dir = root.join(".ryeos/config/ryeos-runtime/model-providers");
     std::fs::create_dir_all(&dir)?;
@@ -1123,7 +1135,7 @@ pricing:
 }
 
 /// Map the `general` tier to the mock provider.
-fn plant_model_routing(root: &Path, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_model_routing(root: &Path, signer: &Ed25519SigningKey) -> anyhow::Result<()> {
     let dir = root.join(".ryeos/config/ryeos-runtime");
     std::fs::create_dir_all(&dir)?;
     let body = r#"tiers:
@@ -1139,7 +1151,10 @@ fn plant_model_routing(root: &Path, signer: &SigningKey) -> anyhow::Result<()> {
 
 /// A cost-bearing follow CHILD: a directive that calls the (mock) LLM, incurring
 /// 10 input / 5 output tokens.
-fn plant_cost_directive_child(project_dir: &Path, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_cost_directive_child(
+    project_dir: &Path,
+    signer: &Ed25519SigningKey,
+) -> anyhow::Result<()> {
     let dir = project_dir.join(".ryeos/directives");
     std::fs::create_dir_all(&dir)?;
     let body = r#"---
@@ -1157,7 +1172,7 @@ Say hello.
 }
 
 /// A PARENT graph that follows the cost-bearing directive child.
-fn plant_parent_cost_graph(project_dir: &Path, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_parent_cost_graph(project_dir: &Path, signer: &Ed25519SigningKey) -> anyhow::Result<()> {
     let graphs_dir = project_dir.join(".ryeos/graphs");
     std::fs::create_dir_all(&graphs_dir)?;
     let body = r#"category: test

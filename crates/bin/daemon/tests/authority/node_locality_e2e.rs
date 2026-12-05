@@ -18,7 +18,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result, ensure};
 use base64::Engine as _;
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_effect_contract::locality::{
     GroupState, LocalityGrade, LocalityGroup, LocalityGroups, MachineDeclaration, MemberAnswer,
     MemberKind, NodeLocalityFacts, REASON_EMULATED_KERNEL, REASON_UNREACHABLE, RELATION_ACCOUNT,
@@ -33,28 +33,28 @@ const LOCALITY_CAP: &str = "ryeos.execute.service.node/locality";
 const HOSTED_REMOTE: &str = "hosted";
 const GHOST_REMOTE: &str = "ghost";
 
-fn hosted_node_key() -> SigningKey {
-    SigningKey::from_bytes(&[181_u8; 32])
+fn hosted_node_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[181_u8; 32])
 }
 
-fn hosted_operator_key() -> SigningKey {
-    SigningKey::from_bytes(&[182_u8; 32])
+fn hosted_operator_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[182_u8; 32])
 }
 
-fn ghost_node_key() -> SigningKey {
-    SigningKey::from_bytes(&[183_u8; 32])
+fn ghost_node_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[183_u8; 32])
 }
 
-fn restricted_key() -> SigningKey {
-    SigningKey::from_bytes(&[184_u8; 32])
+fn restricted_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[184_u8; 32])
 }
 
-fn fingerprint(key: &SigningKey) -> String {
-    lillux::signature::compute_fingerprint(&key.verifying_key())
+fn fingerprint(key: &Ed25519SigningKey) -> String {
+    key.fingerprint().to_hex()
 }
 
-fn public_b64(key: &SigningKey) -> String {
-    base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes())
+fn public_b64(key: &Ed25519SigningKey) -> String {
+    base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes())
 }
 
 fn strings(values: &[&str]) -> Vec<String> {
@@ -75,7 +75,7 @@ fn gvisor() -> bool {
 fn authorize_local_client(
     state_path: &Path,
     fixture: &FastFixture,
-    key: &SigningKey,
+    key: &Ed25519SigningKey,
     scopes: &[&str],
 ) -> Result<()> {
     ryeos_node_runtime::identity::write_authorized_key_toml(
@@ -96,7 +96,7 @@ fn authorize_local_client(
 fn authorize_remote_node(
     state_path: &Path,
     fixture: &FastFixture,
-    node: &SigningKey,
+    node: &Ed25519SigningKey,
     site_id: &str,
 ) -> Result<()> {
     ryeos_node_runtime::identity::write_authorized_remote_node_key_toml(
@@ -117,7 +117,7 @@ fn authorize_remote_node(
 fn authorize_remote_principal(
     state_path: &Path,
     fixture: &FastFixture,
-    principal: &SigningKey,
+    principal: &Ed25519SigningKey,
     site_id: &str,
     scopes: &[&str],
 ) -> Result<()> {
@@ -146,7 +146,7 @@ fn authorize_remote_principal(
 fn remote_config(
     name: &str,
     url: String,
-    node_key: &SigningKey,
+    node_key: &Ed25519SigningKey,
     site_id: &str,
 ) -> ryeos_api::remote::config::RemoteConfig {
     ryeos_api::remote::config::RemoteConfig {

@@ -30,7 +30,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, ensure};
 use base64::Engine as _;
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_node_runtime::remote_delegation::{DelegationBody, DelegationParties, SignedDelegation};
 use serde_json::{Value, json};
 
@@ -49,20 +49,20 @@ const OBJECTS_GET: &str = "ryeos.execute.service.objects/get";
 /// A bundle HOSTED holds and ORIGIN does not, for the staging scenario.
 const STAGED_BUNDLE: &str = "staged-demo";
 
-fn hosted_node_key() -> SigningKey {
-    SigningKey::from_bytes(&[171_u8; 32])
+fn hosted_node_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[171_u8; 32])
 }
 
-fn hosted_operator_key() -> SigningKey {
-    SigningKey::from_bytes(&[172_u8; 32])
+fn hosted_operator_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[172_u8; 32])
 }
 
-fn u2_key() -> SigningKey {
-    SigningKey::from_bytes(&[173_u8; 32])
+fn u2_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[173_u8; 32])
 }
 
-fn fingerprint(key: &SigningKey) -> String {
-    lillux::signature::compute_fingerprint(&key.verifying_key())
+fn fingerprint(key: &Ed25519SigningKey) -> String {
+    key.fingerprint().to_hex()
 }
 
 fn now() -> u64 {
@@ -82,15 +82,15 @@ fn authorized_keys_dir(state_path: &Path) -> std::path::PathBuf {
         .join("node/auth/authorized_keys")
 }
 
-fn public_b64(key: &SigningKey) -> String {
-    base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes())
+fn public_b64(key: &Ed25519SigningKey) -> String {
+    base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes())
 }
 
 /// Grant `key` a `local_client` grant on the daemon at `state_path`.
 fn authorize_local_client(
     state_path: &Path,
     fixture: &FastFixture,
-    key: &SigningKey,
+    key: &Ed25519SigningKey,
     scopes: &[&str],
 ) -> Result<()> {
     ryeos_node_runtime::identity::write_authorized_key_toml(
@@ -111,7 +111,7 @@ fn authorize_local_client(
 fn authorize_remote_node(
     state_path: &Path,
     fixture: &FastFixture,
-    node: &SigningKey,
+    node: &Ed25519SigningKey,
     site_id: &str,
 ) -> Result<()> {
     ryeos_node_runtime::identity::write_authorized_remote_node_key_toml(
@@ -132,7 +132,7 @@ fn authorize_remote_node(
 fn authorize_remote_principal(
     state_path: &Path,
     fixture: &FastFixture,
-    principal: &SigningKey,
+    principal: &Ed25519SigningKey,
     site_id: &str,
     scopes: &[&str],
 ) -> Result<()> {
@@ -229,7 +229,7 @@ async fn start_pair() -> Result<Pair> {
     .await?;
     let hosted_node = hosted_node_key();
     let public =
-        base64::engine::general_purpose::STANDARD.encode(hosted_node.verifying_key().as_bytes());
+        base64::engine::general_purpose::STANDARD.encode(hosted_node.public_key().raw_bytes());
     ryeos_api::remote::config::write_remote_pin(
         &origin.state_path,
         &origin_fixture.node,
@@ -260,7 +260,7 @@ impl Pair {
     /// Call an ORIGIN service as `key`.
     async fn origin_service(
         &self,
-        key: &SigningKey,
+        key: &Ed25519SigningKey,
         service: &str,
         parameters: Value,
     ) -> Result<(reqwest::StatusCode, Value)> {
@@ -295,7 +295,7 @@ impl Pair {
 
     /// Sign a delegation with `key` for `hosted`, the way `ryeos remote
     /// delegate` does, and store it on ORIGIN.
-    async fn delegate(&self, key: &SigningKey, scopes: &[&str]) -> Result<SignedDelegation> {
+    async fn delegate(&self, key: &Ed25519SigningKey, scopes: &[&str]) -> Result<SignedDelegation> {
         let (status, template) = self
             .origin_service(
                 key,
@@ -330,7 +330,7 @@ impl Pair {
         Ok(signed)
     }
 
-    async fn store(&self, key: &SigningKey, signed: &SignedDelegation) -> Result<()> {
+    async fn store(&self, key: &Ed25519SigningKey, signed: &SignedDelegation) -> Result<()> {
         let (status, stored) = self
             .origin_service(
                 key,
@@ -346,7 +346,7 @@ impl Pair {
     /// forged-request scenarios.
     fn forged_delegation(
         &self,
-        key: &SigningKey,
+        key: &Ed25519SigningKey,
         audience_site: &str,
         not_after: u64,
         scopes: &[&str],
@@ -370,7 +370,7 @@ impl Pair {
     /// co-signed by ORIGIN's node key as the forwarding authority.
     async fn hosted_post(
         &self,
-        primary: &SigningKey,
+        primary: &Ed25519SigningKey,
         delegation: Option<&SignedDelegation>,
         body: &Value,
     ) -> Result<(reqwest::StatusCode, String)> {
@@ -384,21 +384,16 @@ impl Pair {
         let to_sign = format!(
             "ryeos-request-v1\nPOST\n{path}\n{body_hash}\n{timestamp}\n{nonce}\n{audience}"
         );
-        let signature = lillux::crypto::Signer::sign(
-            primary,
-            lillux::cas::sha256_hex(to_sign.as_bytes()).as_bytes(),
-        );
-        let signature_b64 = base64::engine::general_purpose::STANDARD.encode(signature.to_bytes());
+        let signature = primary.sign(lillux::cas::sha256_hex(to_sign.as_bytes()).as_bytes());
+        let signature_b64 = base64::engine::general_purpose::STANDARD.encode(signature.as_bytes());
         let key_id = format!("fp:{}", fingerprint(primary));
         let forwarding_key_id = format!("fp:{}", fingerprint(&origin_node));
         let site = self.origin_fixture.site_id();
         let forwarded = format!(
             "ryeos-forwarded-request-v1\nPOST\n{path}\n{body_hash}\n{timestamp}\n{nonce}\n{audience}\n{key_id}\n{signature_b64}\n{forwarding_key_id}\n{site}"
         );
-        let forwarding_signature = lillux::crypto::Signer::sign(
-            &origin_node,
-            lillux::cas::sha256_hex(forwarded.as_bytes()).as_bytes(),
-        );
+        let forwarding_signature =
+            origin_node.sign(lillux::cas::sha256_hex(forwarded.as_bytes()).as_bytes());
         let mut request = self
             .http
             .post(format!("http://{}{path}", self.hosted.bind))
@@ -411,7 +406,7 @@ impl Pair {
             .header("x-ryeos-forwarding-site-id", &site)
             .header(
                 "x-ryeos-forwarding-signature",
-                base64::engine::general_purpose::STANDARD.encode(forwarding_signature.to_bytes()),
+                base64::engine::general_purpose::STANDARD.encode(forwarding_signature.as_bytes()),
             )
             .body(bytes);
         if let Some(delegation) = delegation {

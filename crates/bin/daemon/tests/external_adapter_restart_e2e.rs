@@ -1959,12 +1959,8 @@ async fn host_backed_signed_direct_codex_diagnostic() -> anyhow::Result<()> {
     ];
     require_independent_verifier_imports_match_scenario(&staged, &scenario)?;
     for imported in &staged {
-        bind_independent_verifier_tree(
-            &host,
-            imported,
-            &lillux::signature::compute_fingerprint(&fixture_publisher.verifying_key()),
-        )
-        .await?;
+        bind_independent_verifier_tree(&host, imported, &fixture_publisher.fingerprint().to_hex())
+            .await?;
     }
     require_completed_producer_root_refused_as_direct_verifier(&host, &captured_subject).await?;
     // The disposable supervised node is owned by its supervisor and this

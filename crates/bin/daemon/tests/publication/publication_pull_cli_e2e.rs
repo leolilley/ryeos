@@ -24,7 +24,7 @@ use common::fast_fixture::{
     FAST_FIXTURE_TIME, FastFixture, authorize_fixture_bundle, register_workflow_bundles,
     set_fixture_bundle_modes,
 };
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use serde_json::{Value, json};
 
 /// A bundle with no command registration, which the publisher installs.
@@ -140,8 +140,8 @@ where
 /// Core-knowledge profile: it has never seen the published bundle.
 async fn start_puller() -> (DaemonHarness, FastFixture) {
     DaemonHarness::start_fast_core_knowledge_with_node_and_user_keys(
-        SigningKey::from_bytes(&[0x6b; 32]),
-        SigningKey::from_bytes(&[0x6c; 32]),
+        Ed25519SigningKey::from_seed(&[0x6b; 32]),
+        Ed25519SigningKey::from_seed(&[0x6c; 32]),
     )
     .await
     .expect("start the pulling node")
@@ -295,7 +295,7 @@ async fn ryeos_pull_of_an_expired_publication_is_refused_and_stages_nothing() {
 
 /// Rewrite the node-signed publication policy so the day's read cap is
 /// `bytes`, before the init completion seals the generation.
-fn set_daily_cap(state_path: &Path, node: &SigningKey, bytes: u64) -> anyhow::Result<()> {
+fn set_daily_cap(state_path: &Path, node: &Ed25519SigningKey, bytes: u64) -> anyhow::Result<()> {
     let path = state_path.join(".ryeos/node/policies/publication.yaml");
     let raw = std::fs::read_to_string(&path)?;
     let body = lillux::signature::strip_signature_lines(&raw);
@@ -336,11 +336,10 @@ async fn ryeos_pull_from_a_publisher_whose_day_is_spent_is_refused_and_stages_no
 /// the stub's address and the rebuilt record's hash, which the pull must pin.
 async fn serve_publication_with_an_unread_manifest(
     a: &DaemonHarness,
-    node: &SigningKey,
+    node: &Ed25519SigningKey,
     id: &str,
 ) -> (std::net::SocketAddr, String) {
     use base64::Engine as _;
-    use lillux::crypto::Signer as _;
     use ryeos_engine::trust::{NODE_DOMAIN, PublicationRecord};
 
     let key_doc: Value = reqwest::get(format!("http://{}/public-key", a.bind))
@@ -374,7 +373,7 @@ async fn serve_publication_with_an_unread_manifest(
     );
     described["record_hash"] = json!(record_hash);
     described["node_signature"] = json!(
-        base64::engine::general_purpose::STANDARD.encode(node.sign(text.as_bytes()).to_bytes())
+        base64::engine::general_purpose::STANDARD.encode(node.sign(text.as_bytes()).as_bytes())
     );
 
     let app = axum::Router::new()
@@ -907,7 +906,7 @@ async fn the_top_of_a_chain_applied_alone_is_refused_and_installs_nothing() {
 struct AlteringRegistry {
     upstream: String,
     client: reqwest::Client,
-    node: SigningKey,
+    node: std::sync::Arc<Ed25519SigningKey>,
     alter: Box<dyn Fn(&mut ryeos_engine::trust::ServedIndex) + Send + Sync>,
     requested: std::sync::Mutex<Vec<String>>,
 }
@@ -917,7 +916,7 @@ impl AlteringRegistry {
     /// handle that reads the recorded request paths.
     async fn start<F>(
         a: &DaemonHarness,
-        node: SigningKey,
+        node: std::sync::Arc<Ed25519SigningKey>,
         alter: F,
     ) -> (std::net::SocketAddr, std::sync::Arc<Self>)
     where

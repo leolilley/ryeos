@@ -24,8 +24,8 @@ pub fn plant_release_catalog(
     fixture: &FastFixture,
     catalog_namespace: &str,
 ) -> Result<()> {
-    let publisher = fixture.node.verifying_key();
-    let operator = lillux::crypto::fingerprint(&fixture.user.verifying_key());
+    let publisher = fixture.node.public_key();
+    let operator = fixture.user.fingerprint().to_hex();
     plant_catalog_authority(
         state_path,
         fixture,

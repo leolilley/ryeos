@@ -26,15 +26,15 @@ use common::fast_fixture::{
     FastFixture, register_central_auth_bundle, register_workflow_bundles,
     write_authorized_key_with_scopes,
 };
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_app::execution_policy::{ExecutionPolicy, ExecutionResponse};
 use serde_json::{Value, json};
 
 const REALM: &str = "tv";
 const PASSPHRASE: &str = "correct horse battery";
 
-fn caller(seed: u8) -> SigningKey {
-    SigningKey::from_bytes(&[seed; 32])
+fn caller(seed: u8) -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[seed; 32])
 }
 
 fn scopes(use_caps: &[&str]) -> Vec<String> {
@@ -43,7 +43,7 @@ fn scopes(use_caps: &[&str]) -> Vec<String> {
     scopes
 }
 
-async fn start(callers: Vec<(SigningKey, Vec<String>)>) -> (DaemonHarness, FastFixture) {
+async fn start(callers: Vec<(Ed25519SigningKey, Vec<String>)>) -> (DaemonHarness, FastFixture) {
     DaemonHarness::start_fast_standard_central_auth_with(
         move |state: &Path, _user: &Path, fixture: &FastFixture| {
             register_workflow_bundles(state, fixture)?;
@@ -62,7 +62,7 @@ async fn start(callers: Vec<(SigningKey, Vec<String>)>) -> (DaemonHarness, FastF
 
 async fn execute_as(
     h: &DaemonHarness,
-    caller: &SigningKey,
+    caller: &Ed25519SigningKey,
     item_ref: &str,
     parameters: Value,
 ) -> (reqwest::StatusCode, Value) {
@@ -106,7 +106,7 @@ fn login_parameters(realm: &str) -> Value {
 }
 
 /// Set the realm's policy and create its first principal as `operator`.
-async fn seed_realm(h: &DaemonHarness, operator: &SigningKey) {
+async fn seed_realm(h: &DaemonHarness, operator: &Ed25519SigningKey) {
     let (status, body) = execute_as(
         h,
         operator,
@@ -147,7 +147,7 @@ async fn seed_realm(h: &DaemonHarness, operator: &SigningKey) {
 async fn a_login_with_the_realm_cap_keeps_its_state_in_the_bundle_state_home() {
     let operator = caller(0x71);
     let (h, _fixture) = start(vec![(
-        operator.clone(),
+        caller(0x71),
         scopes(&["ryeos.use.bundle-state.central-auth/tv"]),
     )])
     .await;
@@ -198,12 +198,12 @@ async fn a_login_without_the_realm_cap_is_refused_and_creates_nothing() {
     let other_realm = caller(0x74);
     let (h, _fixture) = start(vec![
         (
-            operator.clone(),
+            caller(0x72),
             scopes(&["ryeos.use.bundle-state.central-auth/tv"]),
         ),
-        (outsider.clone(), scopes(&[])),
+        (caller(0x73), scopes(&[])),
         (
-            other_realm.clone(),
+            caller(0x74),
             scopes(&["ryeos.use.bundle-state.central-auth/other"]),
         ),
     ])
@@ -238,7 +238,7 @@ async fn a_login_without_the_realm_cap_is_refused_and_creates_nothing() {
 async fn an_operator_disabling_an_account_ends_its_session() {
     let backend = caller(0x75);
     let (h, _fixture) = start(vec![(
-        backend.clone(),
+        caller(0x75),
         scopes(&["ryeos.use.bundle-state.central-auth/tv"]),
     )])
     .await;

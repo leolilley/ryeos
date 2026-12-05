@@ -24,7 +24,7 @@ use common::fast_fixture::{
     FAST_FIXTURE_TIME, FastFixture, register_presigned_fixture_bundle, register_workflow_bundles,
     write_authorized_key_with_scopes,
 };
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_app::execution_policy::{ExecutionPolicy, ExecutionResponse};
 use serde_json::{Value, json};
 
@@ -113,11 +113,11 @@ fn plant_bundle(
 
 /// A caller that may execute any tool and may open exactly the namespaces
 /// named by `use_caps`.
-fn limited_caller(seed: u8) -> SigningKey {
-    SigningKey::from_bytes(&[seed; 32])
+fn limited_caller(seed: u8) -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[seed; 32])
 }
 
-async fn start(callers: Vec<(SigningKey, Vec<String>)>) -> (DaemonHarness, FastFixture) {
+async fn start(callers: Vec<(Ed25519SigningKey, Vec<String>)>) -> (DaemonHarness, FastFixture) {
     DaemonHarness::start_fast_with(
         move |state: &Path, _user: &Path, fixture: &FastFixture| {
             register_workflow_bundles(state, fixture)?;
@@ -174,7 +174,7 @@ async fn start(callers: Vec<(SigningKey, Vec<String>)>) -> (DaemonHarness, FastF
 /// parameter.
 async fn execute_as(
     h: &DaemonHarness,
-    caller: &SigningKey,
+    caller: &Ed25519SigningKey,
     item_ref: &str,
     realm: &str,
 ) -> (reqwest::StatusCode, Value) {
@@ -219,7 +219,7 @@ fn execute_scopes(use_caps: &[&str]) -> Vec<String> {
 async fn a_tool_with_the_caller_cap_writes_into_its_namespace() {
     let caller = limited_caller(0x61);
     let (h, _fixture) = start(vec![(
-        caller.clone(),
+        limited_caller(0x61),
         execute_scopes(&["ryeos.use.bundle-state.statefix/ns1"]),
     )])
     .await;
@@ -252,7 +252,7 @@ async fn a_tool_with_the_caller_cap_writes_into_its_namespace() {
 async fn a_caller_cap_for_one_namespace_does_not_open_another() {
     let caller = limited_caller(0x62);
     let (h, _fixture) = start(vec![(
-        caller.clone(),
+        limited_caller(0x62),
         execute_scopes(&["ryeos.use.bundle-state.statefix/ns1"]),
     )])
     .await;
@@ -276,7 +276,7 @@ async fn a_caller_cap_for_one_namespace_does_not_open_another() {
 async fn an_item_whose_bundle_declares_no_state_home_is_refused() {
     let caller = limited_caller(0x63);
     let (h, _fixture) = start(vec![(
-        caller.clone(),
+        limited_caller(0x63),
         execute_scopes(&["ryeos.use.bundle-state.statenone/ns1"]),
     )])
     .await;
@@ -297,7 +297,7 @@ async fn an_item_whose_bundle_declares_no_state_home_is_refused() {
 async fn an_invalid_namespace_is_refused_before_any_directory_exists() {
     let caller = limited_caller(0x64);
     let (h, _fixture) = start(vec![(
-        caller.clone(),
+        limited_caller(0x64),
         execute_scopes(&["ryeos.use.bundle-state.*"]),
     )])
     .await;
@@ -325,7 +325,7 @@ async fn an_invalid_namespace_is_refused_before_any_directory_exists() {
 async fn the_tool_sees_its_own_namespace_and_nothing_beside_it_under_enforced_isolation() {
     let caller = limited_caller(0x65);
     let (h, _fixture) = start(vec![(
-        caller.clone(),
+        limited_caller(0x65),
         execute_scopes(&["ryeos.use.bundle-state.statefix/*"]),
     )])
     .await;

@@ -29,7 +29,7 @@ use common::DaemonHarness;
 use common::fast_fixture::{
     FastFixture, register_workflow_bundles, write_authorized_key_with_scopes,
 };
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use reqwest::StatusCode;
 use ryeos_app::execution_policy::{ExecutionPolicy, ExecutionResponse};
 use serde_json::{Value, json};
@@ -85,20 +85,17 @@ config:
 "#;
 
 /// P2: a second key of the operator's principal, joined to it by a key link.
-fn second_key_of_p() -> SigningKey {
-    SigningKey::from_bytes(&[0x71_u8; 32])
+fn second_key_of_p() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[0x71_u8; 32])
 }
 
 /// Q: a key of another principal.
-fn other_principal() -> SigningKey {
-    SigningKey::from_bytes(&[0x72_u8; 32])
+fn other_principal() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[0x72_u8; 32])
 }
 
-fn principal_of(key: &SigningKey) -> String {
-    format!(
-        "fp:{}",
-        lillux::signature::compute_fingerprint(&key.verifying_key())
-    )
+fn principal_of(key: &Ed25519SigningKey) -> String {
+    format!("fp:{}", key.fingerprint().to_hex())
 }
 
 /// Seal a provider key in the node vault so the graph runtime's preflight
@@ -120,7 +117,7 @@ fn plant_vault_with_zen_key(state_path: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn plant_graph(project: &Path, signer: &SigningKey, name: &str, body: &str) {
+fn plant_graph(project: &Path, signer: &Ed25519SigningKey, name: &str, body: &str) {
     let dir = project.join(".ryeos/graphs");
     std::fs::create_dir_all(&dir).expect("graphs dir");
     let signed = lillux::signature::sign_content(body, signer, "#", None);
@@ -132,7 +129,7 @@ fn plant_graph(project: &Path, signer: &SigningKey, name: &str, body: &str) {
 fn link_to_operator_owner(
     state_path: &Path,
     fixture: &FastFixture,
-    added: &SigningKey,
+    added: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let trust = ryeos_engine::trust::TrustStore::load_node_registry(state_path)
         .map_err(|error| anyhow::anyhow!("{error}"))?;
@@ -157,15 +154,15 @@ fn link_to_operator_owner(
 /// the parent and child graphs.
 struct World {
     h: DaemonHarness,
-    p1: SigningKey,
-    p2: SigningKey,
-    q: SigningKey,
+    p1: std::sync::Arc<Ed25519SigningKey>,
+    p2: Ed25519SigningKey,
+    q: Ed25519SigningKey,
     project: tempfile::TempDir,
 }
 
 async fn start() -> World {
     let (p2, q) = (second_key_of_p(), other_principal());
-    let (p2_plant, q_plant) = (p2.clone(), q.clone());
+    let (p2_plant, q_plant) = (second_key_of_p(), other_principal());
     let plant =
         move |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
             register_workflow_bundles(state_path, fixture)?;
@@ -223,7 +220,11 @@ async fn start() -> World {
 }
 
 /// A signed `/execute` call as `key`.
-async fn execute_as(h: &DaemonHarness, key: &SigningKey, body: Value) -> (StatusCode, Value) {
+async fn execute_as(
+    h: &DaemonHarness,
+    key: &Ed25519SigningKey,
+    body: Value,
+) -> (StatusCode, Value) {
     let bytes = serde_json::to_vec(&body).expect("encode the request");
     let node_key = h.node_key.as_ref().expect("fast fixture node key");
     let mut request = reqwest::Client::new()
@@ -245,7 +246,7 @@ async fn execute_as(h: &DaemonHarness, key: &SigningKey, body: Value) -> (Status
 }
 
 /// `service:threads/tree` as `key` with `params`.
-async fn tree_as(w: &World, key: &SigningKey, params: Value) -> (StatusCode, Value) {
+async fn tree_as(w: &World, key: &Ed25519SigningKey, params: Value) -> (StatusCode, Value) {
     execute_as(
         &w.h,
         key,

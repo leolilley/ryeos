@@ -15,7 +15,7 @@ use common::fast_fixture::{
     FastFixture, register_config_fixture_bundle, register_workflow_bundles,
 };
 use common::mock_provider::{MockProvider, MockResponse};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use serde_json::{Value, json};
 
 const LAUNCH_ID: &str = "L-0123456789abcdef0123456789abcdef";
@@ -27,7 +27,7 @@ const LAUNCH_ID: &str = "L-0123456789abcdef0123456789abcdef";
 fn plant_mock_provider(
     root: &Path,
     mock_base_url: &str,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let dir = root.join(".ryeos/config/ryeos-runtime/model-providers");
     std::fs::create_dir_all(&dir)?;
@@ -71,7 +71,7 @@ fn register_mock_provider_bundle(
 }
 
 /// Plant `model_routing` mapping `tier: general` to provider `mock`.
-fn plant_model_routing(root: &Path, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_model_routing(root: &Path, signer: &Ed25519SigningKey) -> anyhow::Result<()> {
     let dir = root.join(".ryeos/config/ryeos-runtime");
     std::fs::create_dir_all(&dir)?;
     let body = r#"tiers:
@@ -103,7 +103,7 @@ fn plant_directive(
     rel_path: &str,
     body_text: &str,
     execute_caps: &[&str],
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let path = root.join(format!(".ryeos/directives/{rel_path}.md"));
     std::fs::create_dir_all(path.parent().expect("directive parent dir"))?;
@@ -151,7 +151,7 @@ fn plant_hanging_streaming_tool(
     root: &Path,
     pid_file: &Path,
     emit_frames: bool,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let dir = root.join(".ryeos/tools/cancelprobe");
     std::fs::create_dir_all(&dir)?;

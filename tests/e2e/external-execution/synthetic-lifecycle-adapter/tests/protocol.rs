@@ -254,18 +254,18 @@ fn live_bundle_engine(
     let publisher_key = ryeos_engine::test_support::dev_publisher_verifying_key();
     let trust = ryeos_engine::trust::TrustStore::from_signers(vec![
         ryeos_engine::trust::TrustedSigner {
-            fingerprint: lillux::signature::compute_fingerprint(&platform_key),
+            fingerprint: ryeos_engine::trust::compute_fingerprint(&platform_key),
             verifying_key: platform_key,
             label: Some("test-support: platform author".into()),
         },
         ryeos_engine::trust::TrustedSigner {
-            fingerprint: lillux::signature::compute_fingerprint(&publisher_key),
+            fingerprint: ryeos_engine::trust::compute_fingerprint(&publisher_key),
             verifying_key: publisher_key,
             label: Some("test-support: dev publisher".into()),
         },
         ryeos_engine::trust::TrustedSigner {
             fingerprint: identity.fingerprint().to_owned(),
-            verifying_key: *identity.verifying_key(),
+            verifying_key: identity.verifying_key().clone(),
             label: Some("external candidate E2E authoring bundle".into()),
         },
     ])
@@ -623,7 +623,7 @@ fn install_test_operator_grant(state: &ryeos_app::state::AppState) {
     ryeos_node_runtime::identity::write_authorized_key_toml(
         &state.config.authorized_keys_dir,
         operator.fingerprint(),
-        &STANDARD.encode(operator.verifying_key().as_bytes()),
+        &STANDARD.encode(operator.verifying_key().raw_bytes()),
         &scopes,
         "joined external candidate test operator",
         state.identity.fingerprint(),
@@ -3005,7 +3005,7 @@ fn install_signed_test_bundle_with_guests(
     independent_guest_runtime_admission: bool,
     static_guests: bool,
 ) -> (PathBuf, ryeos_engine::trust::TrustStore, PathBuf) {
-    let key = lillux::crypto::SigningKey::from_bytes(&[61; 32]);
+    let key = lillux::crypto::Ed25519SigningKey::from_seed(&[61; 32]);
     let supervisor_dynamic = env!("CARGO_BIN_EXE_ryeos-synthetic-external-candidate-supervisor");
     let launcher_dynamic = env!("CARGO_BIN_EXE_ryeos-synthetic-external-candidate-launcher");
     let connector_dynamic = env!("CARGO_BIN_EXE_ryeos-synthetic-external-candidate-connector");
@@ -3628,9 +3628,9 @@ fn composed_controller_attachment_on(
     )
     .unwrap();
     let controller = serve_production_controller_tls(listener, state.clone(), 3);
-    let supervisor = lillux::crypto::SigningKey::from_bytes(&[53; 32]);
+    let supervisor = lillux::crypto::Ed25519SigningKey::from_seed(&[53; 32]);
     let supervisor_public_key =
-        ryeos_state::external_execution::encode_channel_public_key(&supervisor.verifying_key())
+        ryeos_state::external_execution::encode_channel_public_key(&supervisor.public_key())
             .unwrap();
     let (binding, mut channel) =
         ryeos_external_candidate_supervisor::attach_external_execution_channel(
@@ -7506,7 +7506,7 @@ fn exercise_activation_fault(fault: &str) {
         guest_input_identity: guest_inputs.identity_digest().unwrap(),
         guest_inputs: guest_inputs.clone(),
         owner_public_key: ryeos_state::external_execution::encode_channel_public_key(
-            &lillux::crypto::SigningKey::from_bytes(&[51; 32]).verifying_key(),
+            &lillux::crypto::Ed25519SigningKey::from_seed(&[51; 32]).public_key(),
         )
         .unwrap(),
         bootstrap_capability: STANDARD.encode([7_u8; 32]),

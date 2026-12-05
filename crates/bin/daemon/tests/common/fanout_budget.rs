@@ -23,7 +23,7 @@ use common::fast_fixture::{
     FastFixture, register_config_fixture_bundle, register_workflow_bundles,
 };
 use common::mock_provider::{MockProvider, MockResponse};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 
 /// How long a fan-out may take to launch, progress or resume before the test
 /// gives up. A cohort of 32 spawns its members one by one in a single request,
@@ -31,7 +31,7 @@ use lillux::crypto::SigningKey;
 const FANOUT_DEADLINE: std::time::Duration = std::time::Duration::from_secs(240);
 
 /// Plant `model_routing` mapping `tier: general` to provider `mock`.
-pub fn plant_model_routing(root: &Path, signer: &SigningKey) -> anyhow::Result<()> {
+pub fn plant_model_routing(root: &Path, signer: &Ed25519SigningKey) -> anyhow::Result<()> {
     let dir = root.join(".ryeos/config/ryeos-runtime");
     std::fs::create_dir_all(&dir)?;
     let body = r#"tiers:
@@ -51,7 +51,7 @@ fn plant_mock_provider_entry(
     root: &Path,
     mock_base_url: &str,
     pricing_block: &str,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let dir = root.join(".ryeos/config/ryeos-runtime/model-providers");
     std::fs::create_dir_all(&dir)?;
@@ -87,7 +87,7 @@ schemas:
 pub fn plant_hard_budget_mock_provider(
     root: &Path,
     mock_base_url: &str,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     plant_mock_provider_entry(
         root,
@@ -116,7 +116,7 @@ spend_authority:
 pub fn plant_free_mock_provider(
     root: &Path,
     mock_base_url: &str,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     plant_mock_provider_entry(
         root,
@@ -135,7 +135,7 @@ pub fn plant_free_mock_provider(
 pub fn plant_fanout_child_directive(
     root: &Path,
     name: &str,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     plant_child_directive(root, name, false, signer)
 }
@@ -148,7 +148,7 @@ fn plant_child_directive(
     root: &Path,
     name: &str,
     item_input: bool,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let dir = root.join(".ryeos/directives");
     std::fs::create_dir_all(&dir)?;
@@ -191,7 +191,7 @@ pub fn plant_fanout_graph(
     spend_usd: Option<&str>,
     max_concurrency: u32,
     extra_caps: &[&str],
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     plant_fanout_graph_with_params(
         root,
@@ -216,7 +216,7 @@ pub fn plant_fanout_graph_with_params(
     max_concurrency: u32,
     extra_caps: &[&str],
     params: &str,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let dir = root.join(".ryeos/graphs");
     std::fs::create_dir_all(&dir)?;
@@ -632,7 +632,7 @@ pub async fn launch_free_fanout(
 struct FanoutRoute {
     /// Name of the config fixture bundle that carries the provider entry.
     bundle: &'static str,
-    plant_provider: fn(&Path, &str, &SigningKey) -> anyhow::Result<()>,
+    plant_provider: fn(&Path, &str, &Ed25519SigningKey) -> anyhow::Result<()>,
     /// The graph's authored hard spend limit, if any.
     spend_usd: Option<&'static str>,
     /// Whether each child takes its item as input `item`.

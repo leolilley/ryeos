@@ -14,7 +14,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use common::DaemonHarness;
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_app::execution_policy::{ExecutionPolicy, ExecutionResponse};
 use serde_json::{Value, json};
 
@@ -44,7 +44,7 @@ config:
   args: [\"-c\", \"echo live > written-by-subprocess.txt\"]
 ";
 
-fn plant(project: &Path, name: &str, ext: &str, body: &str, signer: &SigningKey) {
+fn plant(project: &Path, name: &str, ext: &str, body: &str, signer: &Ed25519SigningKey) {
     let dir = project.join(".ryeos/tools/livecheck");
     std::fs::create_dir_all(&dir).expect("create tools dir");
     std::fs::write(

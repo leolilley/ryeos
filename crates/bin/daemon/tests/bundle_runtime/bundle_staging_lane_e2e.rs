@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 
 use common::DaemonHarness;
 use common::fast_fixture::{FAST_FIXTURE_TIME, FastFixture, register_config_fixture_bundle};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_engine::roots::RuntimeRoot;
 use ryeos_engine::trust::PublicationRecord;
 use ryeos_node::offline_operation::bundle_apply::{
@@ -41,7 +41,7 @@ fn hex(bytes: &[u8]) -> String {
 
 async fn execute_with(
     h: &DaemonHarness,
-    key: &SigningKey,
+    key: &Ed25519SigningKey,
     item_ref: &str,
     params: Value,
 ) -> (u16, Value) {
@@ -114,7 +114,7 @@ fn arguments(b: &DaemonHarness, name: &str, digest: &str) -> BundleApplyStagedAr
 /// Sign `arguments` with `key` against the facts the running node reports.
 async fn sign_apply(
     b: &DaemonHarness,
-    key: &SigningKey,
+    key: &Ed25519SigningKey,
     arguments: &BundleApplyStagedArguments,
 ) -> Delivery {
     let (status, report) = get_signed(b, "/offline-operations/facts").await;
@@ -304,8 +304,8 @@ async fn pull(b: &DaemonHarness, publication: &Publication) -> (String, Value) {
 /// under keys that other nodes in a test may share.
 async fn start_puller() -> (DaemonHarness, FastFixture) {
     DaemonHarness::start_fast_core_knowledge_with_node_and_user_keys(
-        SigningKey::from_bytes(&[0x5b; 32]),
-        SigningKey::from_bytes(&[0x5c; 32]),
+        Ed25519SigningKey::from_seed(&[0x5b; 32]),
+        Ed25519SigningKey::from_seed(&[0x5c; 32]),
     )
     .await
     .expect("start the pulling node")
@@ -315,8 +315,8 @@ async fn start_puller() -> (DaemonHarness, FastFixture) {
 /// the same keys as [`start_puller`].
 async fn start_puller_naming_a_bundle() -> (DaemonHarness, FastFixture) {
     DaemonHarness::start_fast_core_knowledge_with_node_and_user_keys_and_plant(
-        SigningKey::from_bytes(&[0x5b; 32]),
-        SigningKey::from_bytes(&[0x5c; 32]),
+        Ed25519SigningKey::from_seed(&[0x5b; 32]),
+        Ed25519SigningKey::from_seed(&[0x5c; 32]),
         |state_path, _, fixture| {
             let body = format!(
                 "schema: 1\nadmit_activations:\n  - invoked\nliftable_facets:\n  - owns_namespaces\nnamed_bundles:\n  {NAMED_BUNDLE}:\n    kinds:\n      - config\n    facets:\n      - owns_namespaces\n"
@@ -795,7 +795,7 @@ async fn a_stage_whose_record_names_another_publication_than_its_evidence_is_ref
     .expect("node identity");
     let area = ryeos_node::bundle_staging::StagingArea::open(app_root(&b)).expect("open the area");
     let verified = area
-        .read(&digest, &node.signing_key().verifying_key())
+        .read(&digest, &node.signing_key().public_key())
         .expect("read the genuine stage");
     let mut record = verified.record.clone();
     record.source.publication_record_hash = Some("0".repeat(64));

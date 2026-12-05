@@ -14,14 +14,14 @@ use std::path::Path;
 
 use common::DaemonHarness;
 use common::fast_fixture::{FastFixture, register_config_fixture_bundle};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use serde_json::{Value, json};
 
 const ROUTE_ID: &str = "public/front";
 const ROUTE_PATH: &str = "/front";
 const BODY: &str = "public page";
 
-fn plant_public_route(root: &Path, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_public_route(root: &Path, signer: &Ed25519SigningKey) -> anyhow::Result<()> {
     use base64::Engine as _;
     let dir = root.join(".ryeos/node/routes/public");
     std::fs::create_dir_all(&dir)?;
@@ -38,13 +38,17 @@ fn plant_public_route(root: &Path, signer: &SigningKey) -> anyhow::Result<()> {
 
 /// Replace the node-signed `public_routes` section, as
 /// `ryeos node policy-apply public_routes` would on a stopped node.
-fn write_public_routes(state_path: &Path, node: &SigningKey, names: &[&str]) -> anyhow::Result<()> {
+fn write_public_routes(
+    state_path: &Path,
+    node: &Ed25519SigningKey,
+    names: &[&str],
+) -> anyhow::Result<()> {
     write_public_routes_with_cap(state_path, node, names, 1_048_576)
 }
 
 fn write_public_routes_with_cap(
     state_path: &Path,
-    node: &SigningKey,
+    node: &Ed25519SigningKey,
     names: &[&str],
     daily_bytes: u64,
 ) -> anyhow::Result<()> {

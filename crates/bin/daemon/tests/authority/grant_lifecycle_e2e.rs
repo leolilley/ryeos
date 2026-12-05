@@ -13,7 +13,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use base64::Engine;
 use common::DaemonHarness;
 use common::fast_fixture::{FastFixture, register_workflow_bundles};
-use lillux::crypto::{Signer as _, SigningKey};
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_node_runtime::identity::{AuthorizedBy, GrantExpiry, GrantTerms};
 
 const AUTHORIZE_KEY_CAP: &str = "ryeos.execute.service.identity/authorize-key";
@@ -21,14 +21,14 @@ const RENEW_KEY_CAP: &str = "ryeos.execute.service.identity/renew-key";
 const LIST_CAP: &str = "ryeos.execute.service.vault/list";
 const LOCAL_CLIENT_MAX_SECS: u64 = 365 * 24 * 60 * 60;
 
-fn fingerprint(key: &SigningKey) -> String {
-    lillux::signature::compute_fingerprint(&key.verifying_key())
+fn fingerprint(key: &Ed25519SigningKey) -> String {
+    key.fingerprint().to_hex()
 }
 
-fn public_key_text(key: &SigningKey) -> String {
+fn public_key_text(key: &Ed25519SigningKey) -> String {
     format!(
         "ed25519:{}",
-        base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes())
+        base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes())
     )
 }
 
@@ -36,9 +36,9 @@ fn public_key_text(key: &SigningKey) -> String {
 /// fingerprint and signing with `signer`.
 fn signed_post(
     harness: &DaemonHarness,
-    audience_key: &SigningKey,
-    key_id: &SigningKey,
-    signer: &SigningKey,
+    audience_key: &Ed25519SigningKey,
+    key_id: &Ed25519SigningKey,
+    signer: &Ed25519SigningKey,
     path: &str,
     body: serde_json::Value,
 ) -> reqwest::RequestBuilder {
@@ -59,7 +59,7 @@ fn signed_post(
         audience,
     );
     let content_hash = lillux::cas::sha256_hex(string_to_sign.as_bytes());
-    let signature: lillux::crypto::Signature = signer.sign(content_hash.as_bytes());
+    let signature: lillux::crypto::KeySignature = signer.sign(content_hash.as_bytes());
     reqwest::Client::new()
         .post(format!("http://{}{}", harness.bind, path))
         .header("content-type", "application/json")
@@ -68,7 +68,7 @@ fn signed_post(
         .header("x-ryeos-nonce", nonce)
         .header(
             "x-ryeos-signature",
-            base64::engine::general_purpose::STANDARD.encode(signature.to_bytes()),
+            base64::engine::general_purpose::STANDARD.encode(signature.as_bytes()),
         )
         .body(body)
 }
@@ -81,9 +81,9 @@ fn authorized_keys_dir(state_path: &Path) -> std::path::PathBuf {
 fn plant_grant(
     state_path: &Path,
     fixture: &FastFixture,
-    subject: &SigningKey,
+    subject: &Ed25519SigningKey,
     scopes: &[&str],
-    granted_by: &SigningKey,
+    granted_by: &Ed25519SigningKey,
     expires_at: GrantExpiry,
 ) -> anyhow::Result<()> {
     let granter = format!("fp:{}", fingerprint(granted_by));
@@ -116,8 +116,8 @@ async fn body_of(response: reqwest::Response) -> (reqwest::StatusCode, serde_jso
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_expired_grant_is_refused_with_a_typed_401_only_after_its_signature_verifies() {
-    let holder = SigningKey::from_bytes(&[71u8; 32]);
-    let stranger = SigningKey::from_bytes(&[72u8; 32]);
+    let holder = Ed25519SigningKey::from_seed(&[71u8; 32]);
+    let stranger = Ed25519SigningKey::from_seed(&[72u8; 32]);
     let (harness, fixture) = DaemonHarness::start_fast_with(
         |state_path, _user, fixture| {
             register_workflow_bundles(state_path, fixture)?;
@@ -180,8 +180,8 @@ async fn an_expired_grant_is_refused_with_a_typed_401_only_after_its_signature_v
 
 #[tokio::test(flavor = "multi_thread")]
 async fn issuance_above_the_class_maximum_is_refused_and_writes_no_grant() {
-    let granter = SigningKey::from_bytes(&[73u8; 32]);
-    let grantee = SigningKey::from_bytes(&[74u8; 32]);
+    let granter = Ed25519SigningKey::from_seed(&[73u8; 32]);
+    let grantee = Ed25519SigningKey::from_seed(&[74u8; 32]);
     let (harness, fixture) = DaemonHarness::start_fast_with(
         |state_path, _user, fixture| {
             register_workflow_bundles(state_path, fixture)?;
@@ -231,9 +231,9 @@ async fn issuance_above_the_class_maximum_is_refused_and_writes_no_grant() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn only_the_granter_renews_and_the_renewed_grant_authenticates_again() {
-    let granter = SigningKey::from_bytes(&[75u8; 32]);
-    let other = SigningKey::from_bytes(&[76u8; 32]);
-    let grantee = SigningKey::from_bytes(&[77u8; 32]);
+    let granter = Ed25519SigningKey::from_seed(&[75u8; 32]);
+    let other = Ed25519SigningKey::from_seed(&[76u8; 32]);
+    let grantee = Ed25519SigningKey::from_seed(&[77u8; 32]);
     let (harness, fixture) = DaemonHarness::start_fast_with(
         |state_path, _user, fixture| {
             register_workflow_bundles(state_path, fixture)?;
@@ -352,7 +352,7 @@ async fn only_the_granter_renews_and_the_renewed_grant_authenticates_again() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_grant_of_the_retired_class_keeps_the_node_from_starting_and_names_re_admission() {
-    let stale = SigningKey::from_bytes(&[78u8; 32]);
+    let stale = Ed25519SigningKey::from_seed(&[78u8; 32]);
     let plant = |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
         let dir = authorized_keys_dir(state_path);
         std::fs::create_dir_all(&dir)?;
@@ -384,7 +384,7 @@ const REVOKE_KEY_CAP: &str = "ryeos.execute.service.identity/revoke-key";
 async fn call(
     harness: &DaemonHarness,
     fixture: &FastFixture,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
     path: &str,
     body: serde_json::Value,
 ) -> (reqwest::StatusCode, serde_json::Value) {
@@ -399,9 +399,9 @@ async fn call(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn revoked_key_cannot_call_and_restored_file_stays_dead() {
-    let granter = SigningKey::from_bytes(&[81u8; 32]);
-    let stranger = SigningKey::from_bytes(&[82u8; 32]);
-    let grantee = SigningKey::from_bytes(&[83u8; 32]);
+    let granter = Ed25519SigningKey::from_seed(&[81u8; 32]);
+    let stranger = Ed25519SigningKey::from_seed(&[82u8; 32]);
+    let grantee = Ed25519SigningKey::from_seed(&[83u8; 32]);
     let (harness, fixture) = DaemonHarness::start_fast_with(
         |state_path, _user, fixture| {
             register_workflow_bundles(state_path, fixture)?;
@@ -505,7 +505,7 @@ async fn revoked_key_cannot_call_and_restored_file_stays_dead() {
 async fn thread_status(
     harness: &DaemonHarness,
     fixture: &FastFixture,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
     thread_id: &str,
 ) -> String {
     let body = serde_json::json!({
@@ -526,7 +526,7 @@ async fn thread_status(
 }
 
 /// A project tool that runs until it is cancelled.
-fn plant_sleeper_tool(root: &Path, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_sleeper_tool(root: &Path, signer: &Ed25519SigningKey) -> anyhow::Result<()> {
     let dir = root.join(".ryeos/tools/sleeper");
     std::fs::create_dir_all(&dir)?;
     let body = r#"#!/usr/bin/env python3
@@ -550,8 +550,8 @@ print(json.dumps({"slept": True}))
 
 #[tokio::test(flavor = "multi_thread")]
 async fn revoke_cancels_live_threads_of_principal() {
-    let granter = SigningKey::from_bytes(&[84u8; 32]);
-    let grantee = SigningKey::from_bytes(&[85u8; 32]);
+    let granter = Ed25519SigningKey::from_seed(&[84u8; 32]);
+    let grantee = Ed25519SigningKey::from_seed(&[85u8; 32]);
     let sleeper_caps = [
         "ryeos.execute.tool.sleeper/sleeper",
         "ryeos.read.project.live",

@@ -22,13 +22,13 @@ use ryeos_node_runtime::node_policy::{NodePolicySnapshot, NodePolicyTable};
 /// so there is exactly one TOML emitter.
 fn write_operator_authorized(
     entry_path: &Path,
-    operator_key: &lillux::crypto::VerifyingKey,
-    node_signing_key: &lillux::crypto::SigningKey,
+    operator_key: &lillux::crypto::PublicKey,
+    node_signing_key: &lillux::crypto::Ed25519SigningKey,
 ) -> Result<()> {
     let fp = ryeos_engine::trust::compute_fingerprint(operator_key);
     let key_b64 = base64::engine::Engine::encode(
         &base64::engine::general_purpose::STANDARD,
-        operator_key.as_bytes(),
+        operator_key.raw_bytes(),
     );
 
     let auth_dir = entry_path
@@ -659,7 +659,7 @@ fn load_node_config_two_phase_with_socket(
             provider_environment: provider_environment.environment().as_ref(),
             publications: ryeos_node::capability_report::PublicationsReport::observe(
                 app_root,
-                &node_identity.signing_key().verifying_key(),
+                node_identity.verifying_key(),
                 node_policy
                     .require::<ryeos_node_runtime::node_policy::sections::publication::PublicationPolicy>()?
                     .daily_bytes,

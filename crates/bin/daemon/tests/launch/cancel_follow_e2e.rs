@@ -34,7 +34,7 @@ use common::fast_fixture::{
     FastFixture, register_config_fixture_bundle, register_workflow_bundles,
 };
 use common::mock_provider::{MockProvider, MockResponse};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use serde_json::{Value, json};
 
 fn plant_vault_with_zen_key(state_path: &Path) -> anyhow::Result<()> {
@@ -57,7 +57,7 @@ fn plant_vault_with_zen_key(state_path: &Path) -> anyhow::Result<()> {
 fn plant_mock_provider(
     root: &Path,
     mock_base_url: &str,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let dir = root.join(".ryeos/config/ryeos-runtime/model-providers");
     std::fs::create_dir_all(&dir)?;
@@ -87,7 +87,7 @@ pricing:
     Ok(())
 }
 
-fn plant_model_routing(root: &Path, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_model_routing(root: &Path, signer: &Ed25519SigningKey) -> anyhow::Result<()> {
     let dir = root.join(".ryeos/config/ryeos-runtime");
     std::fs::create_dir_all(&dir)?;
     let body = r#"tiers:
@@ -107,7 +107,7 @@ fn plant_directive(
     project_dir: &Path,
     name: &str,
     declared_caps: &[&str],
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let dir = project_dir.join(".ryeos/directives");
     std::fs::create_dir_all(&dir)?;
@@ -140,7 +140,7 @@ Do the work.
 fn plant_hanging_tool(
     project_dir: &Path,
     pid_file: &Path,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let dir = project_dir.join(".ryeos/tools/cancelprobe");
     std::fs::create_dir_all(&dir)?;
@@ -174,7 +174,7 @@ fn plant_single_follow_graph(
     project_dir: &Path,
     graph: &str,
     child: &str,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let dir = project_dir.join(".ryeos/graphs");
     std::fs::create_dir_all(&dir)?;
@@ -217,7 +217,7 @@ fn plant_cohort_follow_graph(
     project_dir: &Path,
     graph: &str,
     child: &str,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let dir = project_dir.join(".ryeos/graphs");
     std::fs::create_dir_all(&dir)?;

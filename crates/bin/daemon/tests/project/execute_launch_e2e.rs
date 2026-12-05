@@ -26,7 +26,7 @@ use common::fast_fixture::{
     write_authorized_key_with_scopes,
 };
 use common::mock_provider::{MockProvider, MockResponse};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use serde_json::{Value, json};
 
 const TEST_LAUNCH_ID: &str = "L-0123456789abcdef0123456789abcdef";
@@ -106,7 +106,7 @@ fn unwrap_accepted(status: reqwest::StatusCode, body: &Value) -> String {
 
 async fn signed_launch_status_get(
     h: &DaemonHarness,
-    key: &SigningKey,
+    key: &Ed25519SigningKey,
     launch_id: &str,
 ) -> (reqwest::StatusCode, Value) {
     let path = format!("/launches/{launch_id}");
@@ -185,7 +185,7 @@ fn plant_unsigned_directive(project: &Path, rel_path: &str) -> anyhow::Result<()
 }
 
 /// Plant a trivial return-only graph in the project's `.ryeos/graphs/`.
-fn plant_smoke_graph(project_dir: &Path, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_smoke_graph(project_dir: &Path, signer: &Ed25519SigningKey) -> anyhow::Result<()> {
     let graphs_dir = project_dir.join(".ryeos/graphs");
     std::fs::create_dir_all(&graphs_dir)?;
     let body = r#"category: test
@@ -221,7 +221,11 @@ fn plant_vault_with_zen_key(state_path: &Path) -> anyhow::Result<()> {
 
 /// Plant a minimal directive that resolves, trust-verifies, and runs against
 /// the mock provider.
-fn plant_directive(project: &Path, rel_path: &str, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_directive(
+    project: &Path,
+    rel_path: &str,
+    signer: &Ed25519SigningKey,
+) -> anyhow::Result<()> {
     let path = project.join(format!(".ryeos/directives/{rel_path}.md"));
     let dir_relative = Path::new(rel_path)
         .parent()
@@ -251,7 +255,11 @@ Say hello.
 }
 
 /// Plant a minimal knowledge item (method-dispatched via `compose`/`query`).
-fn plant_knowledge_item(project: &Path, rel_path: &str, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_knowledge_item(
+    project: &Path,
+    rel_path: &str,
+    signer: &Ed25519SigningKey,
+) -> anyhow::Result<()> {
     let path = project.join(format!(".ryeos/knowledge/{rel_path}.md"));
     let dir_relative = Path::new(rel_path)
         .parent()
@@ -284,7 +292,7 @@ An accepted-launch knowledge fixture.
 fn plant_wrapper_tool_bad_manifest(
     project: &Path,
     rel_path: &str,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let path = project.join(format!(".ryeos/tools/{rel_path}.yaml"));
     let dir_relative = Path::new(rel_path)
@@ -320,7 +328,7 @@ requires:
 fn plant_mock_provider(
     project: &Path,
     mock_base_url: &str,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let dir = project.join(".ryeos/config/ryeos-runtime/model-providers");
     std::fs::create_dir_all(&dir)?;
@@ -351,7 +359,7 @@ pricing:
 }
 
 /// Map the `general` tier to the mock provider.
-fn plant_model_routing(project: &Path, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_model_routing(project: &Path, signer: &Ed25519SigningKey) -> anyhow::Result<()> {
     let dir = project.join(".ryeos/config/ryeos-runtime");
     std::fs::create_dir_all(&dir)?;
     let body = r#"tiers:
@@ -408,7 +416,7 @@ async fn execute_launch_returns_inspectable_thread_id() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn accepted_launch_owner_recovers_lost_ack_through_intrinsic_status_route() {
-    let foreign = SigningKey::generate(&mut rand::rngs::OsRng);
+    let foreign = Ed25519SigningKey::generate();
     let foreign_for_plant = foreign.clone();
     let plant =
         move |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
