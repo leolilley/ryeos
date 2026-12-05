@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T02:28:57Z:5ae709a6b09ba4619e6fe63c8ec1b15ab5db05c4b5452edb7dff9a2e0538f5c7:hD5QJtMu89pmGQndUJQ7gAbXYqLXx1iwaCdB0HPL/ltPUDh3xjsdKu7dQnHLRgCdrff0cPYSvL9/cgU6TNh5Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T05:19:23Z:e6cf4c54a78099b75069dc7c89ba7032ea02bdd36004bac51550b34e5a281dd0:JbbiEUnJT49S/wOhurbIBj7PRn6wff9EwHS2gPY5PG7pUUgY5UuTKEcpd25no+vDkoedZrLBe3QCJebAVw9ZAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "release-process"
@@ -204,6 +204,16 @@ entry for every cut since the last release. `release-cuts.py report --to HEAD
 version, one `### clean-cut` entry with the reinstall steps may cover the
 range; an rc or patch range is refused that cover and needs per-cut entries.
 The release workflow refuses a release that lacks them.
+
+The GitHub release page body is the tagged tree's release notes: its
+`release-notes/v<version>.md`, or the entries of `release-notes/pending.md`
+(from its first `## ` heading on, under the title `# ryeos <version>`) while
+that file does not exist yet. The release job's "Publish immutable official
+bundle assets" step builds it with `release-cuts.py notes-body` and creates the
+release with `--notes-file`; a release that already exists is left as it is.
+A body with no `## ` section fails the job, and GitHub's generated notes are
+never used. A dry run shows the body under "Release body (as it will be
+published)" in the qualify job's summary, so read it there before the tag.
 
 After the merge-back in section 6, the Coordinator moves the released
 entries to `release-notes/v<version>.md` on `next`. The released entries are
