@@ -100,6 +100,14 @@ pub fn start_scoped_producer(
         current == *selected,
         "selected producer recipe is no longer current"
     );
+    // A producer whose signed bound exceeds the node's per-job ceiling is
+    // refused before anything is reserved, rather than killed at the ceiling.
+    if let Some(ceiling) = state.isolation.job_scope_limits() {
+        crate::execution_resources::admit_declared_memory_bound(
+            selected.recipe.bounds.maximum_memory_bytes,
+            ceiling.maximum_memory_bytes,
+        )?;
+    }
     admit_recipe_subject(
         &selected.recipe.executable_source,
         purpose.subject_declaration_id(),

@@ -196,6 +196,44 @@ impl std::fmt::Display for JobMemoryLimitUnavailable {
 
 impl std::error::Error for JobMemoryLimitUnavailable {}
 
+/// The structured code a launch is refused with when its declared memory
+/// bound exceeds the node's per-job ceiling.
+pub const JOB_MEMORY_BOUND_ABOVE_CEILING: &str = "job_memory_bound_above_ceiling";
+
+/// A declared memory bound the node's per-job ceiling cannot honour.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JobMemoryBoundAboveCeiling {
+    pub declared_bytes: u64,
+    pub ceiling_bytes: u64,
+}
+
+impl std::fmt::Display for JobMemoryBoundAboveCeiling {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{JOB_MEMORY_BOUND_ABOVE_CEILING}: the declared memory bound ({} bytes) exceeds this \
+             node's per-job ceiling ({} bytes)",
+            self.declared_bytes, self.ceiling_bytes
+        )
+    }
+}
+
+impl std::error::Error for JobMemoryBoundAboveCeiling {}
+
+/// Admit a declared memory bound only within the node's per-job ceiling.
+pub fn admit_declared_memory_bound(
+    declared_bytes: u64,
+    ceiling_bytes: u64,
+) -> Result<(), JobMemoryBoundAboveCeiling> {
+    if declared_bytes > ceiling_bytes {
+        return Err(JobMemoryBoundAboveCeiling {
+            declared_bytes,
+            ceiling_bytes,
+        });
+    }
+    Ok(())
+}
+
 /// The structured code a thread fails with when the kernel killed its job
 /// scope for exceeding the scope's own memory ceiling.
 pub const JOB_MEMORY_LIMIT_EXCEEDED: &str = "job_memory_limit_exceeded";
@@ -1255,6 +1293,16 @@ mod tests {
             },
             limit_bytes,
         }
+    }
+
+    #[test]
+    fn a_declared_bound_above_the_ceiling_is_refused_naming_both() {
+        assert_eq!(admit_declared_memory_bound(7 << 30, 7 << 30), Ok(()));
+        let refused = admit_declared_memory_bound((7 << 30) + 1, 7 << 30).unwrap_err();
+        let text = refused.to_string();
+        assert!(text.starts_with(JOB_MEMORY_BOUND_ABOVE_CEILING), "{text}");
+        assert!(text.contains(&((7_u64 << 30) + 1).to_string()), "{text}");
+        assert!(text.contains(&(7_u64 << 30).to_string()), "{text}");
     }
 
     #[test]
