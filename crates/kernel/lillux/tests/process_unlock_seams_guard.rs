@@ -79,17 +79,20 @@ fn only_pinned_sites_install_the_process_unlock() {
 }
 
 #[test]
-fn the_descriptor_adoption_is_gated_to_test_builds_and_the_env_carries_only_a_number() {
+fn the_descriptor_adoption_is_gated_to_test_builds_and_reads_no_environment() {
     let src = workspace_root().join("crates/kernel/lillux/src");
     let crypto = std::fs::read_to_string(src.join("crypto.rs")).unwrap();
     let gate = "#[cfg(any(test, feature = \"test-support\"))]\npub mod test_unlock;";
     assert!(crypto.contains(gate), "test_unlock must be cfg-gated");
-    assert!(
-        crypto.contains(
-            "#[cfg(not(feature = \"test-support\"))]\npub fn adopt_test_unlock_at_start() {}"
-        ),
-        "a build without test-support must have an empty adoption"
-    );
+    for empty in [
+        "#[cfg(not(feature = \"test-support\"))]\npub fn adopt_test_unlock_at_start() {}",
+        "#[cfg(not(feature = \"test-support\"))]\npub fn forward_test_unlock_to_command(_command: &mut std::process::Command) {}",
+    ] {
+        assert!(
+            crypto.contains(empty),
+            "a build without test-support must do nothing: {empty}"
+        );
+    }
     let key_file = std::fs::read_to_string(src.join("crypto/key_file.rs")).unwrap();
     let ensure_gate = "#[cfg(any(test, feature = \"test-support\"))]\npub fn ensure_process_random_supplied_secret";
     assert!(key_file.contains(ensure_gate));
@@ -99,14 +102,18 @@ fn the_descriptor_adoption_is_gated_to_test_builds_and_the_env_carries_only_a_nu
         key_file.contains(getter),
         "the only byte accessor is test-gated and module-private"
     );
-    // The sealed-descriptor adoption is named only from the gated module.
-    let adopt = ["take_sealed_secret_payload", "_from_env("].concat();
-    for file in [src.join("crypto.rs"), src.join("crypto/key_file.rs")] {
-        let text = std::fs::read_to_string(file).unwrap();
-        assert!(!text.contains(&adopt));
-    }
+    // The adoption code (everything before its test module) reads no
+    // environment and names no environment slot.
     let unlock = std::fs::read_to_string(src.join("crypto/test_unlock.rs")).unwrap();
-    assert!(unlock.contains(&adopt));
+    let adoption = unlock.split("#[cfg(test)]\nmod tests").next().unwrap();
+    for needle in [
+        ["std::", "env"].concat(),
+        ["env", "::var"].concat(),
+        ["_from", "_env"].concat(),
+        ["DESCRIPTOR", "_SLOT"].concat(),
+    ] {
+        assert!(!adoption.contains(&needle), "{needle}");
+    }
 }
 
 #[test]

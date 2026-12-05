@@ -202,12 +202,17 @@ pub async fn start_with_endpoint_configuration(
     } else {
         let ryeosd = resolve_ryeosd();
         let (stderr_log_path, stderr_log_start, stderr_log) = open_startup_stderr_log(env)?;
-        let child = Command::new(&ryeosd)
+        let mut command = Command::new(&ryeosd);
+        command
             .arg("--app-root")
             .arg(&config.app_root)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::from(stderr_log))
+            .stderr(Stdio::from(stderr_log));
+        // A test-built CLI hands the unlock it adopted on to the daemon; any
+        // other build does nothing here.
+        lillux::crypto::forward_test_unlock_to_command(&mut command);
+        let child = command
             .spawn()
             .with_context(|| format!("spawn {}", ryeosd.display()))?;
         Some((child, stderr_log_path, stderr_log_start))

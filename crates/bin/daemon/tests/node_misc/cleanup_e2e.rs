@@ -60,7 +60,7 @@ async fn cli_daemon_up_uses_execute() {
     let (h, _fixture) = DaemonHarness::start_fast().await.expect("start daemon");
     let ryeos = ryeos_binary();
 
-    let out = tokio::process::Command::new(&ryeos)
+    let out = ryeosd::test_support::unlocked_tokio_command(&ryeos)
         .arg("execute")
         .arg("service:node/status")
         .env("RYEOS_APP_ROOT", &h.state_path)
@@ -103,7 +103,7 @@ async fn cli_initialized_but_stopped_suggests_start() {
     common::fast_fixture::seal_initialized_state(&state_path).expect("seal initialized state");
 
     let ryeos = ryeos_binary();
-    let out = tokio::process::Command::new(&ryeos)
+    let out = ryeosd::test_support::unlocked_tokio_command(&ryeos)
         .arg("execute")
         .arg("service:node/status")
         .env("RYEOS_APP_ROOT", &state_path)
@@ -141,7 +141,7 @@ async fn cli_initialized_but_stopped_suggests_start() {
     }
     .write(&state_path)
     .expect("write stale lifecycle metadata");
-    let stale = tokio::process::Command::new(&ryeos)
+    let stale = ryeosd::test_support::unlocked_tokio_command(&ryeos)
         .arg("execute")
         .arg("service:node/status")
         .env("RYEOS_APP_ROOT", &state_path)
@@ -229,7 +229,7 @@ async fn cli_execute_defaults_project_path_to_dot() {
     let ryeos = ryeos_binary();
 
     // The app root locates verified node metadata and the operator signing key.
-    let out = tokio::process::Command::new(&ryeos)
+    let out = ryeosd::test_support::unlocked_tokio_command(&ryeos)
         .arg("status") // signed snapshot-status command, no project selector
         .env("RYEOS_APP_ROOT", &h.state_path)
         .env("HOME", h.user_space.path())
@@ -265,7 +265,7 @@ async fn cli_maintenance_gc_token_command_runs_with_default_params() {
         "orphan object should exist before GC"
     );
 
-    let out = tokio::process::Command::new(&ryeos)
+    let out = ryeosd::test_support::unlocked_tokio_command(&ryeos)
         .args(["maintenance", "gc"])
         .env("RYEOS_APP_ROOT", &h.state_path)
         .env("RYEOSD_BIN", ryeosd_binary())

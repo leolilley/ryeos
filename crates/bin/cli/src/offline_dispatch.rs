@@ -1072,13 +1072,16 @@ fn run_standalone_service(
         detail: format!("encode standalone service params: {error}"),
     })?;
     let ryeosd = resolve_ryeosd_binary();
-    let output = std::process::Command::new(&ryeosd)
+    let mut command = std::process::Command::new(&ryeosd);
+    command
         .arg("--app-root")
         .arg(app_root)
         .arg("run-service")
         .arg(service_ref)
         .arg("--params")
-        .arg(params_json)
+        .arg(params_json);
+    lillux::crypto::forward_test_unlock_to_command(&mut command);
+    let output = command
         .output()
         .with_context(|| {
             format!(

@@ -21,6 +21,17 @@ pub fn adopt_test_unlock_at_start() {
 #[cfg(not(feature = "test-support"))]
 pub fn adopt_test_unlock_at_start() {}
 
+/// Hand an unlock this process adopted from its parent on to a child it
+/// spawns itself. With `test-support` off this does nothing.
+#[cfg(feature = "test-support")]
+pub fn forward_test_unlock_to_command(command: &mut std::process::Command) {
+    test_unlock::forward_adopted_to_command(command);
+}
+
+/// See the `test-support` build of this function.
+#[cfg(not(feature = "test-support"))]
+pub fn forward_test_unlock_to_command(_command: &mut std::process::Command) {}
+
 pub use key::{Fingerprint, KeyAlgorithm, KeySignature, PublicKey, TaggedSignature};
 
 /// Verify a library Ed25519 signature with a library key through the one
