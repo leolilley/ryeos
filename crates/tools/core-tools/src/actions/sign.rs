@@ -802,7 +802,12 @@ pub fn enumerate_with(
                         enumeration
                             .units
                             .push((file, target.kind.clone(), display_ref.clone()));
-                        enumeration.item_refs.push(display_ref);
+                        enumeration.item_refs.push(display_ref.clone());
+                        // A re-signed item also gets a revision record signed
+                        // by the same key: one more signature to consent to.
+                        enumeration
+                            .item_refs
+                            .push(format!("{display_ref} revision record"));
                     }
                 }
             }
@@ -2676,13 +2681,14 @@ print("fixture")
         let exact_dir = tempfile::tempdir().unwrap();
         let helper = source_unit_project(exact_dir.path());
         let enumerated = enumerate(exact_dir.path());
-        // Two descriptors and the one auxiliary file, all named.
+        // Two descriptors (each with its revision record) and the one
+        // auxiliary file, all named.
         assert_eq!(enumerated.files.len(), 2, "{:?}", enumerated.item_refs);
         assert_eq!(
             enumerated.auxiliary_files,
             std::collections::BTreeSet::from([helper.clone()])
         );
-        assert_eq!(enumerated.item_refs.len(), 3, "{:?}", enumerated.item_refs);
+        assert_eq!(enumerated.item_refs.len(), 5, "{:?}", enumerated.item_refs);
         let consented = enumerated.item_refs.len();
 
         let journals = tempfile::tempdir().unwrap();

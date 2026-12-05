@@ -918,7 +918,8 @@ pub(super) fn generate_and_sign_manifest_in_place(
         return Ok((target, false));
     }
 
-    let signed = lillux::signature::sign_content(&body, signing_key, "#", None);
+    let signed =
+        lillux::signature::try_sign_content_with_options(&body, signing_key, "#", None, false)?;
     atomic_write_str(&target, &signed)?;
 
     tracing::info!(

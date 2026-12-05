@@ -20,7 +20,7 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 use lillux::cas::CasStore;
 pub use lillux::crypto::SigningKey;
-use lillux::signature::{compute_fingerprint, sign_content};
+use lillux::signature::{compute_fingerprint, try_sign_content_with_options};
 
 /// Load a publisher signing key: a key file, or the known-public development key.
 ///
@@ -227,7 +227,8 @@ pub(super) fn rebuild_bundle_manifest_in_place(
 
             // Sidecar (signed body) — canonical JSON of the ItemSource.
             let body = lillux::cas::canonical_json(&item_source_value)?;
-            let signed_sidecar = sign_content(&body, signing_key, "#", None);
+            let signed_sidecar =
+                try_sign_content_with_options(&body, signing_key, "#", None, false)?;
             let sidecar_path = bin_path.with_file_name(format!("{bare}.item_source.json"));
             atomic_write_str(&sidecar_path, &signed_sidecar)?;
 
@@ -266,7 +267,7 @@ pub(super) fn rebuild_bundle_manifest_in_place(
             signing_key,
         )
     }) {
-        let signed_ref = sign_content(&ref_body, signing_key, "#", None);
+        let signed_ref = try_sign_content_with_options(&ref_body, signing_key, "#", None, false)?;
         atomic_write_str(&refs_path, &signed_ref)?;
     }
 
@@ -337,7 +338,7 @@ fn rebuild_picture_manifest(
         already_signed_manifest_ref(existing, domain, &manifest_hash, signing_key)
     }) {
         let ref_body = format!("{domain}\n{manifest_hash}\n");
-        let signed_ref = sign_content(&ref_body, signing_key, "#", None);
+        let signed_ref = try_sign_content_with_options(&ref_body, signing_key, "#", None, false)?;
         atomic_write_str(&refs_path, &signed_ref)?;
     }
     Ok(())
@@ -650,7 +651,7 @@ mod tests {
         let record = picture_record(&sha, &source_line, licence);
         fs::write(
             pictures.join("ryeos/test.yaml"),
-            sign_content(&record, key, "#", None),
+            lillux::signature::sign_content(&record, key, "#", None),
         )
         .unwrap();
         (bundle, sha)

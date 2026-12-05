@@ -46,11 +46,12 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// The production part of a source file: everything before its first test
-/// module.
+/// The production part of a source file: everything before its test module.
+/// A single `#[cfg(test)]` item earlier in the file (a test-only constructor)
+/// does not end the production text.
 fn production_text(path: &Path) -> String {
     let text = std::fs::read_to_string(path).expect("read source");
-    match text.find("#[cfg(test)]") {
+    match text.find("\n#[cfg(test)]\nmod ") {
         Some(index) => text[..index].to_owned(),
         None => text,
     }
@@ -107,21 +108,20 @@ fn the_cli_never_loads_a_person_key_directly_and_item_signing_has_a_closed_calle
         files_containing("crates/bin/cli/src", &needle),
         Vec::<String>::new()
     );
-    // Items are signed in this process with a freshly prompted key: the
-    // callers of that one path are pinned, beside `sign_undomained_in_process`.
+    // Items are signed in this process only with a key opened after a
+    // consent: the opener has no unconsented form left, and the callers of the
+    // consented one are pinned.
     let fresh = ["fresh_item_signing", "_key("].concat();
     assert_eq!(
         files_containing("crates/bin/cli/src", &fresh),
-        [
-            "crates/bin/cli/src/lifecycle_trust.rs",
-            "crates/bin/cli/src/person_key.rs",
-        ]
+        Vec::<String>::new()
     );
     let consented = ["consented_item_signing", "_key("].concat();
     assert_eq!(
         files_containing("crates/bin/cli/src", &consented),
         [
             "crates/bin/cli/src/client_key.rs",
+            "crates/bin/cli/src/lifecycle_trust.rs",
             "crates/bin/cli/src/person_key.rs",
         ]
     );

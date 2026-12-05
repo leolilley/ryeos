@@ -1354,7 +1354,8 @@ impl SuccessionStatement {
     /// Render signed by the old key.
     pub fn render_signed(&self, old_key: &SigningKey) -> Result<String, String> {
         let body = serde_yaml::to_string(self).map_err(|e| e.to_string())?;
-        Ok(lillux::signature::sign_content(&body, old_key, "#", None))
+        lillux::signature::try_sign_content_with_options(&body, old_key, "#", None, false)
+            .map_err(|refused| refused.to_string())
     }
 
     /// Read a statement's fields without verifying its signature. Only for

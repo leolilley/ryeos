@@ -24,7 +24,8 @@ fn fixture() -> Fixture {
     let key_path =
         ryeos_engine::roots::RuntimeRoot::new(app_root.clone()).operator_signing_key_path();
     std::fs::create_dir_all(key_path.parent().unwrap()).unwrap();
-    key_file::ensure_process_random_supplied_secret();
+    // A test-support build gives the process its own unlock on first use.
+    let _ = key_file::process_unlock();
     let key = lillux::crypto::generate_signing_key();
     key_file::create_path(
         &key_path,

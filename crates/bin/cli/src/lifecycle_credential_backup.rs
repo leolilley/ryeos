@@ -141,7 +141,8 @@ fn create_recovery_key(out: &Path, app_root: &Path) -> Result<String> {
         "credential_recovery_key_inside_app_root: write the recovery key outside the node's app root"
     );
     let key = lillux::vault::VaultSecretKey::generate();
-    lillux::vault::create_secret_key_file(out, &key)?;
+    lillux::vault::create_secret_key_file(out, &key)
+        .with_context(|| format!("create {}; it must not already exist", out.display()))?;
     Ok(lillux::vault::encode_public_key(&key.public_key()))
 }
 

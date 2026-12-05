@@ -200,6 +200,15 @@ impl Unlock {
         Self::none().with_supplied_secret(super::generate_random_bytes::<32>())
     }
 
+    /// Whether this unlock carries the material a slot of `kind` opens with.
+    fn has_material_for(&self, kind: &str) -> bool {
+        match kind {
+            SLOT_PASSWORD => self.password.is_some(),
+            SLOT_SUPPLIED_SECRET => self.supplied_secret.is_some(),
+            _ => false,
+        }
+    }
+
     fn is_empty(&self) -> bool {
         self.password.is_none() && self.supplied_secret.is_none()
     }
@@ -830,7 +839,9 @@ pub fn open(bytes: &[u8], unlock: &Unlock) -> Result<OpenedKeyFile, KeyFileError
             Some(data_key) if opened.is_none() => opened = Some((kind.clone(), data_key)),
             Some(_) => {}
             None if !is_known => skipped.push((kind.clone(), "slot_kind_unsupported")),
-            None if unlock.is_empty() => skipped.push((kind.clone(), "no_unlock_material")),
+            None if !unlock.has_material_for(kind) => {
+                skipped.push((kind.clone(), "no_unlock_material"))
+            }
             None => skipped.push((kind.clone(), "slot_did_not_open")),
         }
     }

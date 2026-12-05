@@ -526,7 +526,8 @@ pub fn append(
         provenance: change.provenance,
     };
     let yaml = serde_yaml::to_string(&body).context("render the revision record")?;
-    let signed = lillux::signature::sign_content(&yaml, signer, "#", None);
+    let signed = lillux::signature::try_sign_content_with_options(&yaml, signer, "#", None, false)
+        .map_err(anyhow::Error::new)?;
     ensure!(
         signed.len() as u64 <= MAX_RECORD_BYTES,
         "the revision record of `{item_ref}` exceeds {MAX_RECORD_BYTES} bytes"
