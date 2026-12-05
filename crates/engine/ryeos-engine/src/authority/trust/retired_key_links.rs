@@ -192,8 +192,7 @@ pub fn key_links_retired_message(app_root: &Path, found: &[RetiredKeyLink]) -> S
          `ryeos trust principal pin`. This release has no command that writes that event; a \
          later release before 0.6.0 adds one. Until then you may give the key its own grant \
          with `ryeos authorize-client`: a grant gives the key scopes but not its owner, so \
-         reads filtered by owner (the owner's threads, heads and vault names) do not show it \
-         the owner's data. Then remove {dir} and start the node.\n\
+         the owner's threads and project heads do not show under the grant. Then remove {dir} and start the node.\n\
          If you have already removed {dir}, start the node and pin the record or grant the \
          key then.",
         dir = dir.display(),

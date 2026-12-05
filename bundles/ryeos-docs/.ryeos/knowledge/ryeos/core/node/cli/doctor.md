@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T22:27:12Z:94438a1d6558e6ba9346a5d6b645403706958caa4715d201efe77bb8f4f80dc3:M0l0Osl6Aj/iyzrM145hZzZ13qsK1aNFBQC2Pkf6IthXbRvNPOUSsEXmfnVtoQfeWLIdzKaeFr2lpKp3dcxcBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T22:41:48Z:be8e69dd303e5e6725d817f17155ebdec9bc7830e56461a67d3753f1a07b433d:Yo4Ywi2JwphjTKjwYa6nZwjah7H7FyYoeuEl6Avgnr5A2MesbsjDk/Q9nRE+Cqsf4whJI2hup/te+DgEAwb2Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, doctor]
@@ -222,9 +222,7 @@ Rotation and keys:
   stopped, add each key that should keep its owner to the owner's principal
   record and pin it; remove `.ryeos/node/trust/links/`; start the node. Until
   the release that writes record events, you may give the key its own grant
-  instead: a grant gives it scopes but not its owner, so reads filtered by
-  owner (the owner's threads, heads and vault names) do not show it the owner's
-  data. If the directory is already gone, start the node and pin the record or
+  instead: a grant gives it scopes but not its owner, so the owner's threads and project heads do not show under the grant. If the directory is already gone, start the node and pin the record or
   grant the key then.
 
 Before installing, on the old binary: run `ryeos trust list` and re-scope every signer record that lists project paths (a v1 record with paths is refused by name). On the release authority, take the public dev key out of project space with `--space bundle --any-project`.
