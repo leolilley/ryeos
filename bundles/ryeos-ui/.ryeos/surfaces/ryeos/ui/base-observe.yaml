@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T18:22:50Z:71c4c87b281207fd71866f8b6bc65daf04e1c9152816f1d44b13fdc674ddd1de:VfOwVz80Z8a5VHv8fzHv1+ovb2xCuB5tBAOBkFsH4JRYEaVIORqS8A4/8zRz4BXS/5DpF7QIqwsIAwJay5f9BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T11:55:22Z:fe2593787441fed7b2a5a4d38b8e6faabeb36fd619d20f768d7c01db2c76d9b8:Mgr7Y++HYxBQQ9Eo2IzrvHY+RXHnPwjJSP0zloQI1qUrDrfzav8o3JZGW8N+OR7Xo6JpBAr6x7vb0Wlyr/C8Cw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 name: ryeos-ui-base-observe
 title: Home
 version: "3.0.0"
@@ -13,6 +13,7 @@ capabilities:
   sources:
     - ryeos.execute.service.bundle/list
     - ryeos.execute.service.commands/list
+    - ryeos.execute.service.items/list
     - ryeos.execute.service.node/status
     - ryeos.execute.service.projects/list
     - ryeos.execute.service.scheduler/list
@@ -27,7 +28,6 @@ capabilities:
     - ryeos.execute.service.ui/ryeos-ui/files/read
     - ryeos.execute.service.ui/ryeos-ui/files/tree
     - ryeos.execute.service.ui/ryeos-ui/gc/status
-    - ryeos.execute.service.ui/ryeos-ui/items/list
     - ryeos.execute.service.ui/ryeos-ui/node/activity
     - ryeos.execute.service.ui/ryeos-ui/node/usage
     - ryeos.execute.service.ui/ryeos-ui/remotes/list
