@@ -44,6 +44,7 @@ disclosure:
     - "/artifacts/*/artifact_type"
     - "/artifacts/*/content_hash"
   free_text:
+    - "/thread/title"
     - "/thread/requested_by"
     - "/thread/project_root"
     - "/thread/project/path"

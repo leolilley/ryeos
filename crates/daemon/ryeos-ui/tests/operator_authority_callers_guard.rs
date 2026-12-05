@@ -19,7 +19,7 @@ mod rust_source_text;
 const EXPECTED: &[(&str, usize)] = &[
     ("require_admitted_operator(", 111),
     ("require_admitted_operator_or_this_node(", 1),
-    ("disclosure_class_for(", 12),
+    ("disclosure_class_for(", 13),
     ("admitted_operator_authority_digest(", 11),
     ("admitted_operator_authority_for_principal(", 10),
     ("admitted_binding_owner_authority_for_principal(", 1),
@@ -188,6 +188,12 @@ const CALLERS: &[Caller] = &[
         class: "ACT / DURABLE-OP",
         unlocks: "the prove and qualify entry points and the qualification run's own operator checks",
         test: "the shared narrowing test; a non-operator remote principal is refused at require_admitted_operator",
+    },
+    Caller {
+        files: &["crates/daemon/ryeos-api/src/handlers/threads_set_facet.rs"],
+        class: "ACT",
+        unlocks: "renaming a thread's title when the caller can read the thread without owning it: the operator may, any other reader is refused with thread_title_rename_refused; a caller who cannot read the thread gets not-found whatever its class",
+        test: "a_reader_who_is_neither_owner_nor_operator_is_refused_with_a_typed_code (threads_set_facet.rs)",
     },
     Caller {
         files: &["crates/daemon/ryeos-api/src/handlers/endorsements.rs"],

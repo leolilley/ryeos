@@ -548,6 +548,11 @@ pub struct ThreadDetail {
     pub status: String,
     pub item_ref: String,
     pub executor_ref: String,
+    /// The thread's stored title (its `title` facet), read from the facet by
+    /// the exact thread read. Absent on list-built details and on a thread that
+    /// has none; never derived at read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
     pub launch_mode: String,
     pub current_site_id: String,
     pub origin_site_id: String,

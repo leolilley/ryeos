@@ -6279,6 +6279,7 @@ mod tests {
         lm: Option<RuntimeLaunchMetadata>,
     ) -> ThreadDetail {
         ThreadDetail {
+            title: None,
             thread_id: thread_id.into(),
             chain_root_id: "C".into(),
             kind: "directive".into(),

@@ -7122,8 +7122,19 @@ async fn build_and_launch_inner(
         &authority.augmentation_audits,
         &authority.node_requirements_met_by,
     )?;
+    // A fresh root with no stated title is titled from its item ref here, at
+    // admission, so every launch path stores one. A chained-resume successor
+    // keeps the lineage's title and is not defaulted.
+    let root_facets = if params.previous_thread_id.is_none() {
+        ryeos_app::thread_lifecycle::facets_with_default_title(
+            &params.initial_facets,
+            &params.resolved.item_ref,
+        )
+    } else {
+        params.initial_facets.clone()
+    };
     initial_events.extend(ryeos_app::state_store::NewEventRecord::thread_facet_set_events(
-        &params.initial_facets,
+        &root_facets,
     ));
     if params.effect_authority.is_some() {
         let intent = params
