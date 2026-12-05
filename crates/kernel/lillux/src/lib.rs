@@ -110,9 +110,8 @@ pub use host_service::{
     HostServiceLogDirectoryRefused, HostServiceManager, HostServiceManagerRefusal,
     HostServicePolicy, HostServiceProbe, LogRootAdmission, MAXIMUM_CONTROLLER_OOM_SCORE_ADJ,
     MINIMUM_CONTROLLER_OOM_SCORE_ADJ, NodeHostResources, NodeHostResourcesRefusal,
-    discover_host_service, exec_install_transaction, host_log_root_admission,
-    host_service_manager, list_host_services,
-    provision_host_service, retire_host_service, run_as_administrator,
+    discover_host_service, exec_install_transaction, host_log_root_admission, host_service_manager,
+    list_host_services, provision_host_service, retire_host_service, run_as_administrator,
     validate_install_transaction,
 };
 pub use json::deserialize_json_str_stack_safe;

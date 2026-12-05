@@ -585,6 +585,11 @@ if [[ "$HOST_SERVICE" == "1" ]]; then
   # below says so; the exact workload recorded before the stop must still be
   # the same process (same pid and start time).
   [[ "$(proc_identity "${WORKLOADS%%:*}")" == "$WORKLOADS" ]] || {
+    echo "--- after the stop: the unit, its cgroup and the marked processes" >&2
+    systemctl show -p ActiveState,SubState,ControlGroup,KillMode,MainPID "$(basename "$(ls /etc/systemd/system/ryeos-*.service 2>/dev/null | head -1)")" >&2 || true
+    sudo -n ls -la "$(dirname "$DELEGATION")" >&2 || true
+    sudo -n sh -c 'for p in /proc/[0-9]*; do tr "\0" " " <"$p/cmdline" 2>/dev/null | grep -F -- "$1" >/dev/null && echo "$p $(cat "$p/cgroup" 2>/dev/null)"; done' _ "$WORKLOAD_MARK" >&2 || true
+    sudo -n journalctl --no-pager -n 40 -u "$(basename "$(ls /etc/systemd/system/ryeos-*.service 2>/dev/null | head -1)")" >&2 || true
     ryeos_term_fail "the workload $WORKLOADS did not outlive the daemon stop (the launch shims in the cgroup may end with the daemon; the workload may not). Now in the cgroup: $(sudo -n cat "$DELEGATION/controller/cgroup.procs" | tr '\n' ' ')"
     exit 1
   }
