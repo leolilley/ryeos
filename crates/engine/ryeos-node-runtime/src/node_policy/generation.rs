@@ -1066,6 +1066,50 @@ fn read_signed_policy_bodies(
     })
 }
 
+/// Fixtures that lay a policy generation on disk as a node writes one.
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support {
+    use super::*;
+
+    /// Replace the generation under `app_root` with `policies`, every member
+    /// signed by `identity` (the node key), plus the operator-applied record
+    /// naming `record` when it is `Some`.
+    pub fn install_signed_generation(
+        app_root: &Path,
+        identity: &NodeIdentity,
+        policies: &BTreeMap<String, Value>,
+        record: Option<&[&str]>,
+    ) {
+        let directory = policy_directory(app_root);
+        if directory.exists() {
+            std::fs::remove_dir_all(&directory).unwrap();
+        }
+        std::fs::create_dir_all(&directory).unwrap();
+        for (section, body) in policies {
+            std::fs::write(
+                directory.join(format!("{section}.yaml")),
+                crate::node_document::render_signed_item(section, "policy", body, identity)
+                    .unwrap(),
+            )
+            .unwrap();
+        }
+        if let Some(record) = record {
+            let sections = record.iter().map(|name| (*name).to_owned()).collect();
+            std::fs::write(
+                directory.join(OPERATOR_SECTIONS_FILE),
+                crate::node_document::render_signed_item(
+                    "operator_sections",
+                    "policy",
+                    &operator_sections_body(&sections),
+                    identity,
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        }
+    }
+}
+
 /// Read one node-signed policy member as a raw body, verifying only that
 /// member's signature against the node's own key. Offline operations that
 /// need a single section while the node is stopped use it; it neither
@@ -1765,38 +1809,12 @@ mod tests {
 
         /// Install a generation as it lies on disk, with or without a record.
         fn install(&self, policies: &BTreeMap<String, Value>, record: Option<&[&str]>) {
-            let directory = policy_directory(self.root.path());
-            if directory.exists() {
-                std::fs::remove_dir_all(&directory).unwrap();
-            }
-            std::fs::create_dir_all(&directory).unwrap();
-            for (section, body) in policies {
-                std::fs::write(
-                    directory.join(format!("{section}.yaml")),
-                    crate::node_document::render_signed_item(
-                        section,
-                        "policy",
-                        body,
-                        &self.identity,
-                    )
-                    .unwrap(),
-                )
-                .unwrap();
-            }
-            if let Some(record) = record {
-                let sections = record.iter().map(|name| (*name).to_owned()).collect();
-                std::fs::write(
-                    directory.join(OPERATOR_SECTIONS_FILE),
-                    crate::node_document::render_signed_item(
-                        "operator_sections",
-                        "policy",
-                        &operator_sections_body(&sections),
-                        &self.identity,
-                    )
-                    .unwrap(),
-                )
-                .unwrap();
-            }
+            super::test_support::install_signed_generation(
+                self.root.path(),
+                &self.identity,
+                policies,
+                record,
+            );
         }
 
         fn cut(&self, choices: &PolicyCarryChoices) -> Result<NodePolicyGeneration> {
