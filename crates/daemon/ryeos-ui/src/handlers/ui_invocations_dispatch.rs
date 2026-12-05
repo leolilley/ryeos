@@ -1531,7 +1531,7 @@ struct TypedSessionFacts<'a> {
     /// The owner the session's key resolved to when the session was minted.
     /// When present, `@session:principal` answers it; a session that
     /// recorded none resolves the owner from the live registry.
-    recorded_owner: Option<&'a ryeos_engine::trust::ResolvedOwner>,
+    recorded_owner: Option<&'a ryeos_state::principal_id::PrincipalId>,
 }
 
 impl<'a> SessionMarkers<'a> {
@@ -1553,7 +1553,7 @@ impl<'a> SessionMarkers<'a> {
     /// These markers with the owner the session recorded at mint.
     pub(crate) fn with_recorded_owner(
         mut self,
-        owner: Option<&'a ryeos_engine::trust::ResolvedOwner>,
+        owner: Option<&'a ryeos_state::principal_id::PrincipalId>,
     ) -> Self {
         if let Some(typed) = self.typed.as_mut() {
             typed.recorded_owner = owner;
@@ -1588,7 +1588,7 @@ impl<'a> SessionMarkers<'a> {
     fn principal(&self) -> Result<String> {
         let facts = self.typed("@session:principal")?;
         if let Some(owner) = facts.recorded_owner {
-            return Ok(owner.principal.to_string());
+            return Ok(owner.to_string());
         }
         let key = &facts.compiled.binding.principal_id;
         match facts.state.engine.trust_store.owner_for(key) {
