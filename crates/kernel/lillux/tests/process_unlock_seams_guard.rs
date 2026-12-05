@@ -126,7 +126,10 @@ fn no_crate_enables_lillux_test_support_in_its_normal_dependencies() {
                     || (trimmed.starts_with("[target.") && trimmed.ends_with(".dependencies]"));
                 continue;
             }
-            if normal && trimmed.starts_with("lillux") && trimmed.contains("test-support") {
+            if normal
+                && (trimmed.starts_with("lillux ") || trimmed.starts_with("lillux="))
+                && trimmed.contains("test-support")
+            {
                 offenders.push(relative(&root, &manifest));
             }
         }
