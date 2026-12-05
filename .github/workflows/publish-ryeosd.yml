@@ -758,7 +758,7 @@ jobs:
               notes-body --to "$SOURCE_SHA" --version "$VERSION" > "$RUNNER_TEMP/release-body.md"
             gh release create "$TAG" \
               --verify-tag \
-              --title "RyeOS ${VERSION}" \
+              --title "ryeos ${VERSION}" \
               --notes-file "$RUNNER_TEMP/release-body.md" \
               "${PRERELEASE_FLAG[@]}"
           fi
