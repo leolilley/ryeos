@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-04T08:39:16Z:43cc235b4965437862340d53df28bc06563f61de11a208426d88bcb7c80e93b1:rFlVftja3zBbm5RBkZD2jHRvK6tqJ1BkSyq+5456pbIQfQf4e5woxbq6s44qEwUw6PQ/KvckNgRRS/6rEovrCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T05:55:34Z:ad0c89fadc00904c5cf0e3d855fcccdc42537d4f923576b12b427c39f2ba4d91:S9uhLzLz4bXl+7P2+TY0z7Zc/c+gvWJzuLLfS+7r7rzdNSquX/SB8nI3DMLPGXnvjmDF/6JQsfork2lq6JNHAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, trust]
@@ -131,6 +131,34 @@ After installing, on a stopped node:
 
 A stable project identity string (`{site}:{path}`) still appears in execution
 records; it is a locator, not authority.
+
+### Key files and `ryeos key import`
+
+Every private key ryeos writes is a `ryeos/key-file/v1` file: a clear header
+(format, algorithm, public key, an opaque role label), the seed encrypted once
+under a random data key with the header as associated data, and one or more
+unlock slots that each wrap that data key. A `password` slot derives its key
+from a password with PBKDF2-HMAC-SHA256 (600,000 iterations by default, a
+16-byte salt, and a floor of 600,000 on every read, refused
+`key_file_kdf_below_floor`). A `supplied_secret` slot wraps the data key under
+a key derived from a random 256-bit secret the node is given. An unknown format
+is refused `key_file_format_unknown`, an unknown kdf id `key_file_kdf_unknown`,
+and a file whose header, slot list or slot parameters were changed fails to
+open. A slot kind this build cannot use is skipped; the file is refused only
+when no slot opens it.
+
+Every reader opens a key through one loader. A plain PEM, or a plain vault key
+line, at a key path is refused `key_file_plain_refused` and never read. The one
+exception is the public development key: the signing tools admit a plain PEM
+only when its fingerprint is in the compiled known-public list.
+
+| Verb | Effect |
+|---|---|
+| `ryeos key import <path> --slot password\|supplied_secret [--slot ...] [--role <label>] [--out <path>] [--app-root <dir>]` | Turn a plain private key (a PEM, or a vault key line) into a key file, in place unless `--out` is named. The fingerprint and principal id are unchanged. A `password` slot reads `RYEOS_KEY_PASSWORD`; a `supplied_secret` slot uses `RYEOS_KEY_SUPPLIED_SECRET` (64 hex digits) when set, otherwise makes a random secret and prints it once. Run with the node stopped; a node that holds its state lock is refused `node_running_key_import`. |
+
+A process opens key files with the unlock material in its environment
+(`RYEOS_KEY_PASSWORD`, `RYEOS_KEY_SUPPLIED_SECRET`). A key that lay as plain text
+may survive in backups and snapshots: rotate it where that matters.
 
 ### Key rotation
 

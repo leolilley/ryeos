@@ -361,6 +361,11 @@ const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
         category: "maintenance",
     },
     LocalCommandDescriptor {
+        tokens: &["key", "import"],
+        summary: "Turn a plain private-key file into a key file, keeping the key",
+        category: "maintenance",
+    },
+    LocalCommandDescriptor {
         tokens: &["key", "link-body"],
         summary: "Build the body of a key link from the two public keys",
         category: "maintenance",
@@ -663,6 +668,10 @@ pub async fn try_dispatch(
             ),
         ) => {
             crate::lifecycle_trust::run(verb, &argv[2..], console).map_err(map_local_err)?;
+            Ok(true)
+        }
+        ("key", Some("import")) => {
+            crate::lifecycle_key_import::run(&argv[2..], console).map_err(map_local_err)?;
             Ok(true)
         }
         ("key", Some(verb @ ("link-body" | "link-sign" | "link" | "unlink"))) => {

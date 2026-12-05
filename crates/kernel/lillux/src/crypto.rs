@@ -185,37 +185,73 @@ pub fn load_known_public_signing_key_pem(
     Ok(key)
 }
 
-/// Read a plain PEM private key at `source` and write it as a key file at
-/// `target` with the given slots, keeping the key (its fingerprint and every
-/// identifier derived from it) unchanged. This is the only reader of a named
-/// plain file; it is used by `ryeos key import` with the node stopped.
-pub fn import_plain_pem_key(
+/// What a key import produced.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImportedKey {
+    pub algorithm: key_file::KeyFileAlgorithm,
+    /// The tagged public key, as the key file's header carries it.
+    pub public: String,
+    /// The fingerprint (sha256 hex of the raw public key).
+    pub fingerprint: String,
+}
+
+/// Turn a plain private-key file into a key file with the given slots, keeping
+/// the key (its fingerprint and every identifier derived from it) unchanged.
+/// The plain file is an Ed25519 PKCS#8 PEM or a vault `x25519-secret:` line.
+///
+/// With `target` the key file is created there (an existing file is never
+/// replaced); without it the plain file is replaced in place by one atomic
+/// private write. This is the only reader of a named plain file; it is for
+/// `ryeos key import`, run with the node stopped. A copy of the plain key
+/// that already lies in a backup or a snapshot is not touched.
+pub fn import_plain_key(
     source: &std::path::Path,
-    target: &std::path::Path,
+    target: Option<&std::path::Path>,
     role: &str,
     slots: &[key_file::SlotSpec],
-) -> anyhow::Result<SigningKey> {
+) -> anyhow::Result<ImportedKey> {
     let bytes = zeroize::Zeroizing::new(
-        crate::read_regular_file_bounded_no_follow(source, 64 * 1024)
+        crate::read_regular_file_bounded_no_follow(source, key_file::MAX_KEY_FILE_BYTES)
             .with_context(|| format!("failed to read key to import: {}", source.display()))?,
     );
-    let pem = std::str::from_utf8(&bytes)
+    let text = std::str::from_utf8(&bytes)
         .with_context(|| format!("key to import is not UTF-8: {}", source.display()))?;
-    let key = SigningKey::from_pkcs8_pem(pem).with_context(|| {
-        format!(
-            "key to import is not a PKCS#8 Ed25519 PEM: {}",
-            source.display()
+    let (algorithm, seed) = if text.trim_start().starts_with("x25519-secret:") {
+        let secret = crate::vault::decode_secret_key(text)
+            .with_context(|| format!("key to import is not a vault key: {}", source.display()))?;
+        (
+            key_file::KeyFileAlgorithm::X25519,
+            zeroize::Zeroizing::new(secret.to_bytes()),
         )
-    })?;
-    let seed = zeroize::Zeroizing::new(key.to_bytes());
-    key_file::create_path(
-        target,
-        key_file::KeyFileAlgorithm::Ed25519,
-        &seed,
-        role,
-        slots,
-    )?;
-    Ok(key)
+    } else {
+        let key = SigningKey::from_pkcs8_pem(text).with_context(|| {
+            format!(
+                "key to import is not a PKCS#8 Ed25519 PEM: {}",
+                source.display()
+            )
+        })?;
+        (
+            key_file::KeyFileAlgorithm::Ed25519,
+            zeroize::Zeroizing::new(key.to_bytes()),
+        )
+    };
+    let sealed = key_file::seal(algorithm, &seed, role, slots).map_err(anyhow::Error::new)?;
+    let header = key_file::read_header(&sealed).map_err(anyhow::Error::new)?;
+    let fingerprint = header.fingerprint_hex().map_err(anyhow::Error::new)?;
+    match target {
+        Some(target) => {
+            key_file::write_new_bytes(target, &sealed)?;
+        }
+        None => {
+            crate::atomic_write_private(source, &sealed)
+                .with_context(|| format!("replace {} with a key file", source.display()))?;
+        }
+    }
+    Ok(ImportedKey {
+        algorithm,
+        public: header.public,
+        fingerprint,
+    })
 }
 
 /// Compute the fingerprint (SHA256 hex) of a verifying key.
@@ -340,15 +376,45 @@ mod tests {
         std::fs::write(&source, plain_pem_of(&key)).unwrap();
         let target = dir.path().join("imported");
         let slots = key_file::slots_for_unlock(&key_file::process_unlock());
-        let imported = import_plain_pem_key(&source, &target, "operator", &slots).unwrap();
-        assert_eq!(
-            fingerprint(&imported.verifying_key()),
-            fingerprint(&key.verifying_key())
-        );
+        let imported = import_plain_key(&source, Some(&target), "operator", &slots).unwrap();
+        assert_eq!(imported.fingerprint, fingerprint(&key.verifying_key()));
         let loaded = load_signing_key(&target).unwrap();
         assert_eq!(loaded.to_bytes(), key.to_bytes());
         let header = key_file::read_header(&std::fs::read(&target).unwrap()).unwrap();
         assert_eq!(header.role, "operator");
+        // The source is untouched when a target is named, and an existing
+        // target is never replaced.
+        assert!(std::fs::read(&source).unwrap().starts_with(b"-----BEGIN"));
+        assert!(import_plain_key(&source, Some(&target), "operator", &slots).is_err());
+    }
+
+    #[test]
+    fn import_in_place_replaces_the_plain_file_and_keeps_the_key() {
+        key_file::ensure_process_random_supplied_secret();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("private_key.pem");
+        let key = SigningKey::from_bytes(&[12u8; 32]);
+        std::fs::write(&path, plain_pem_of(&key)).unwrap();
+        let slots = key_file::slots_for_unlock(&key_file::process_unlock());
+        let imported = import_plain_key(&path, None, "node", &slots).unwrap();
+        assert_eq!(imported.fingerprint, fingerprint(&key.verifying_key()));
+        assert!(!std::fs::read(&path).unwrap().starts_with(b"-----BEGIN"));
+        assert_eq!(load_signing_key(&path).unwrap().to_bytes(), key.to_bytes());
+    }
+
+    #[test]
+    fn import_turns_a_plain_vault_key_into_a_key_file() {
+        key_file::ensure_process_random_supplied_secret();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("vault_private_key.pem");
+        let secret = crate::vault::VaultSecretKey::generate();
+        std::fs::write(&path, crate::vault::encode_secret_key(&secret).as_bytes()).unwrap();
+        let slots = key_file::slots_for_unlock(&key_file::process_unlock());
+        let imported = import_plain_key(&path, None, "vault-box", &slots).unwrap();
+        assert_eq!(imported.algorithm, key_file::KeyFileAlgorithm::X25519);
+        assert_eq!(imported.fingerprint, secret.public_key().fingerprint());
+        let loaded = crate::vault::read_secret_key(&path).unwrap();
+        assert_eq!(loaded.to_bytes(), secret.to_bytes());
     }
 
     #[test]

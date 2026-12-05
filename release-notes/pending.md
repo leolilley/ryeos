@@ -627,3 +627,13 @@ The core read service `service:items/list` answers on the schema `ryeos.read.ite
 
 Operator steps:
 - None: a new read service; nothing is stored under the schema and no node state changes. Callers of the removed UI wrapper use `service:items/list`.
+
+### key-file v1
+
+Every private key ryeos writes is now a `ryeos/key-file/v1` file: the seed is encrypted, and the file opens only with a password or a supplied secret. A plain PEM private key (or a plain vault key line) at a key path is refused `key_file_plain_refused` and never read; one loader reads every private key (the node identity, the operator key, the vault key, the authoring key and any key file named by `RYEOS_CLIENT_KEY`), and `lillux identity keypair generate` writes key files. The one plain file still read is the public development key, and only where its fingerprint is in the compiled known-public list. A process opens key files with `RYEOS_KEY_SUPPLIED_SECRET` (64 hex digits) or `RYEOS_KEY_PASSWORD` in its environment.
+
+Operator steps:
+1. Stop the node: `ryeos stop`.
+2. Import each plain key with the node stopped: `ryeos key import <path> --slot supplied_secret` (or `--slot password`, with the password in `RYEOS_KEY_PASSWORD`) for the node identity key, the operator key, the vault key, the authoring key and any key file you point `RYEOS_CLIENT_KEY` at. The fingerprint and principal id do not change. Use one supplied secret for the node's keys: the first import prints it, and the later imports read it from `RYEOS_KEY_SUPPLIED_SECRET`.
+3. Start the node with the same environment value set, then `ryeos start`.
+4. A key that lay plain may survive in backups and snapshots: rotate it where that matters.
