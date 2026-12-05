@@ -15,7 +15,7 @@ pub struct Ed25519SigningKey(ed25519_dalek::SigningKey);
 impl Ed25519SigningKey {
     /// A new key from the platform CSPRNG.
     pub fn generate() -> Self {
-        Ed25519SigningKey(super::generate_signing_key())
+        Ed25519SigningKey(ed25519_dalek::SigningKey::generate(&mut rand::rngs::OsRng))
     }
 
     /// The key a 32-byte seed names: the same key the library derives from
@@ -139,7 +139,7 @@ mod tests {
         );
         assert_eq!(
             key.fingerprint().to_hex(),
-            super::super::fingerprint(&library.verifying_key())
+            crate::sha256_hex(library.verifying_key().as_bytes())
         );
     }
 

@@ -52,9 +52,9 @@ pub fn run(action: KeypairAction) -> serde_json::Value {
 /// The fingerprint signatures, trust documents and `/public-key` use: the
 /// full sha256 of the raw Ed25519 key, never a hash of the file.
 fn signing_fingerprint(pem: &str) -> Result<String, String> {
-    let key = crate::crypto::VerifyingKey::from_public_key_pem(pem)
+    let key = ed25519_dalek::VerifyingKey::from_public_key_pem(pem)
         .map_err(|e| format!("public key is not an Ed25519 SPKI PEM: {e}"))?;
-    Ok(crate::crypto::fingerprint(&key))
+    Ok(crate::sha256_hex(key.as_bytes()))
 }
 
 /// The vault's fingerprint of an X25519 public key: the full sha256 of the
@@ -112,7 +112,7 @@ fn do_generate(key_dir: &str) -> serde_json::Value {
     }
 
     serde_json::json!({
-        "fingerprint": crate::crypto::fingerprint(&verifying_key),
+        "fingerprint": crate::sha256_hex(verifying_key.as_bytes()),
         "key_dir": key_dir,
         "box_pub": box_public_b64,
     })
@@ -176,8 +176,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let generated = generated(&dir);
         let pem = fs::read_to_string(dir.path().join("keys/public_key.pem")).unwrap();
-        let key = crate::crypto::VerifyingKey::from_public_key_pem(&pem).unwrap();
-        let expected = crate::crypto::fingerprint(&key);
+        let key = ed25519_dalek::VerifyingKey::from_public_key_pem(&pem).unwrap();
+        let expected = crate::sha256_hex(key.as_bytes());
         assert_eq!(expected.len(), 64);
         assert_eq!(generated["fingerprint"], expected);
         assert_eq!(

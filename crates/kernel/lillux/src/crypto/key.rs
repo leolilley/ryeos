@@ -366,7 +366,7 @@ impl PublicKey {
     }
 
     /// Wrap an Ed25519 verifying key, refusing a small-order key.
-    pub fn from_ed25519(key: ed25519_dalek::VerifyingKey) -> Result<Self, KeyParseError> {
+    pub(crate) fn from_ed25519(key: ed25519_dalek::VerifyingKey) -> Result<Self, KeyParseError> {
         if key.is_weak() {
             return Err(KeyParseError::Malformed {
                 algorithm: KeyAlgorithm::Ed25519,
@@ -388,14 +388,6 @@ impl PublicKey {
         match &self.0 {
             KeyInner::Ed25519(key) => key.as_bytes(),
             KeyInner::P256(raw) => raw,
-        }
-    }
-
-    /// The Ed25519 library key, for code not yet moved onto this type.
-    pub fn as_ed25519(&self) -> Option<&ed25519_dalek::VerifyingKey> {
-        match &self.0 {
-            KeyInner::Ed25519(key) => Some(key),
-            KeyInner::P256(_) => None,
         }
     }
 
@@ -954,13 +946,10 @@ pub(crate) mod tests {
 
         use ed25519_dalek::Verifier as _;
         let library = ed25519_dalek::Signature::from_bytes(&bytes);
-        assert!(
-            public
-                .as_ed25519()
-                .unwrap()
-                .verify(MESSAGE, &library)
-                .is_ok()
-        );
+        let KeyInner::Ed25519(plain) = &public.0 else {
+            panic!("an Ed25519 key");
+        };
+        assert!(plain.verify(MESSAGE, &library).is_ok());
         let refused = public.verify(MESSAGE, &signature).unwrap_err();
         assert_eq!(refused, VerifyError::Ed25519NotStrict);
         assert_eq!(refused.code(), "ed25519_signature_not_strict");
@@ -1128,7 +1117,7 @@ pub(crate) mod tests {
     #[test]
     fn an_ed25519_fingerprint_is_unchanged_and_tags_separate_equal_bytes() {
         let (_, ed) = ed25519_pair();
-        let today = crate::crypto::fingerprint(ed.as_ed25519().unwrap());
+        let today = crate::sha256_hex(ed.raw_bytes());
         assert_eq!(ed.fingerprint().to_hex(), today);
         assert_eq!(Fingerprint::parse(&today).unwrap(), ed.fingerprint());
 
