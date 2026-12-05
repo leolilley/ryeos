@@ -232,16 +232,15 @@ impl KeyCustodyPolicy {
             let role = KeyRole::from_name(name)
                 .ok_or_else(|| KeyCustodyPolicyError::UnknownRole { role: name.clone() })?;
             let classes = parse_classes(name, classes)?;
-            if role.forbids_weak_storage() {
-                if let Some(class) = classes
+            if role.forbids_weak_storage()
+                && let Some(class) = classes
                     .iter()
                     .find(|class| FORBIDDEN_FOR_PUBLISHER_ROLES.contains(class))
-                {
-                    return Err(KeyCustodyPolicyError::ClassForbiddenForRole {
-                        role: role.as_str(),
-                        class: class.as_str(),
-                    });
-                }
+            {
+                return Err(KeyCustodyPolicyError::ClassForbiddenForRole {
+                    role: role.as_str(),
+                    class: class.as_str(),
+                });
             }
             roles.insert(role, classes);
         }
