@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-03T08:22:12Z:cc8ad2e5479b288f2833ee826a8dd6ae7b3e39e0d25e635cef4b852c3be5a12b:EZxR9HyNogH2qjXYiUTROsIAbn9293i+YBiwuL8k3ALPsVZXK6MqjIXrknrDion4dbxt/xsg/sIlPUunCZ2iAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T11:55:21Z:efad25dbdc6f1256c5ca60e509a466be6fa20e239599eeecbf104040d54651a1:x150iW3gFjgdOkqWu92cpGXE18fU5e8hTRrMlzGGr8cshWruI67abi+aEb9jIgn648NCxFl+Osn6daHG5kMcDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Optional application authentication above the standard set.
 schema: 1
 exact_bundles:
@@ -583,6 +583,7 @@ policies:
       - target: service:threads/list
       - target: service:threads/tree
       - target: service:scheduler/list
+      - target: service:items/list
       - target: service:items/effective
         deny_params:
         - project_path
@@ -647,7 +648,6 @@ policies:
       - target: service:ui/ryeos-ui/files/tree
       - target: service:ui/ryeos-ui/gc/status
       - target: service:ui/ryeos-ui/item/inspect
-      - target: service:ui/ryeos-ui/items/list
       - target: service:ui/ryeos-ui/node/activity
       - target: service:ui/ryeos-ui/node/capabilities/wording
       - target: service:ui/ryeos-ui/node/machines

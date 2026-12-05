@@ -12,6 +12,7 @@ pub mod dispatcher;
 mod doctor_external_bindings;
 mod doctor_external_status;
 mod doctor_public_routes;
+mod doctor_recording_depths;
 #[cfg(feature = "model-provider-setup")]
 mod doctor_spend_route;
 pub mod effective_metadata;
@@ -20,6 +21,7 @@ pub mod exec_stream;
 pub mod exit;
 pub mod help;
 pub mod help_source;
+mod lifecycle_bundle_resign;
 mod lifecycle_bundle_staging;
 mod lifecycle_bundle_state;
 pub mod lifecycle_commands;
