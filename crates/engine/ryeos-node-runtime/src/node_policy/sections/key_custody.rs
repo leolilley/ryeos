@@ -104,6 +104,15 @@ impl KeyRole {
         KeyRole::OfficialPublisher,
     ];
 
+    /// Roles whose key is a person's or a publisher's: they never accept
+    /// platform-held or memory-only storage.
+    fn forbids_weak_storage(self) -> bool {
+        matches!(
+            self,
+            KeyRole::Publisher | KeyRole::Operator | KeyRole::OfficialPublisher
+        )
+    }
+
     pub fn as_str(self) -> &'static str {
         match self {
             KeyRole::Identity => "identity",
@@ -120,6 +129,11 @@ impl KeyRole {
     }
 }
 
+/// Classes no policy may accept for the publisher, operator or official
+/// publisher keys: the parse refuses them whatever the signed data says.
+const FORBIDDEN_FOR_PUBLISHER_ROLES: [StorageClass; 2] =
+    [StorageClass::PlatformHeld, StorageClass::MemoryOnly];
+
 /// Why a section body is not a valid `key_custody` policy.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum KeyCustodyPolicyError {
@@ -133,6 +147,11 @@ pub enum KeyCustodyPolicyError {
     RoleMissing { role: &'static str },
     #[error("key_custody_unknown_class: `{class}` for `{subject}`")]
     UnknownClass { subject: String, class: String },
+    #[error("key_custody_class_forbidden_for_role: `{class}` for `{role}`")]
+    ClassForbiddenForRole {
+        role: &'static str,
+        class: &'static str,
+    },
     #[error("key_custody_duplicate_class: `{class}` for `{subject}`")]
     DuplicateClass {
         subject: String,
@@ -212,7 +231,19 @@ impl KeyCustodyPolicy {
         for (name, classes) in &raw.roles {
             let role = KeyRole::from_name(name)
                 .ok_or_else(|| KeyCustodyPolicyError::UnknownRole { role: name.clone() })?;
-            roles.insert(role, parse_classes(name, classes)?);
+            let classes = parse_classes(name, classes)?;
+            if role.forbids_weak_storage() {
+                if let Some(class) = classes
+                    .iter()
+                    .find(|class| FORBIDDEN_FOR_PUBLISHER_ROLES.contains(class))
+                {
+                    return Err(KeyCustodyPolicyError::ClassForbiddenForRole {
+                        role: role.as_str(),
+                        class: class.as_str(),
+                    });
+                }
+            }
+            roles.insert(role, classes);
         }
         for role in KeyRole::ALL {
             if !roles.contains_key(&role) {
@@ -547,6 +578,28 @@ mod tests {
             KeyCustodyPolicy::from_value(&workload_class),
             Err(KeyCustodyPolicyError::UnknownClass { .. })
         ));
+    }
+
+    #[test]
+    fn the_code_floor_refuses_weak_storage_for_publisher_operator_and_official_publisher() {
+        for role in ["publisher", "operator", "official_publisher"] {
+            for class in ["platform_held", "memory_only"] {
+                let error = KeyCustodyPolicy::from_value(&with_role(
+                    role,
+                    json!(["hardware_sealed", class]),
+                ))
+                .unwrap_err();
+                assert!(
+                    matches!(
+                        &error,
+                        KeyCustodyPolicyError::ClassForbiddenForRole { role: r, class: c }
+                            if *r == role && *c == class
+                    ),
+                    "{role} {class}: {error:?}"
+                );
+            }
+        }
+        assert!(KeyCustodyPolicy::from_value(&shipped_body()).is_ok());
     }
 
     #[test]
