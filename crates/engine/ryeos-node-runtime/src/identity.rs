@@ -75,11 +75,8 @@ impl PublicIdentityDoc {
         if self.kind != "identity/v1" {
             bail!("public node identity has an unsupported kind");
         }
-        let public = PublicKey::parse(&self.signing_key)
-            .context("public node identity requires an ed25519 key")?;
-        public
-            .require(&[KeyAlgorithm::Ed25519], "node identity")
-            .context("public node identity requires an ed25519 key")?;
+        // The refusal is the typed RoleKeyRefusal itself.
+        let public = lillux::crypto::admit_tagged(&self.signing_key, lillux::crypto::role::NODE)?;
         let key = *public
             .as_ed25519()
             .context("public node identity requires an ed25519 key")?;
@@ -1040,11 +1037,10 @@ fn load_grant_ignoring_revocation(
     if grant.fingerprint != fingerprint {
         bail!("fingerprint mismatch");
     }
-    let public = PublicKey::parse(&grant.public_key)
-        .map_err(|error| anyhow::anyhow!("invalid public key format: {}: {error}", error.code()))?;
-    public
-        .require(&[KeyAlgorithm::Ed25519], "authorized key")
-        .map_err(|error| anyhow::anyhow!("invalid public key format: {}: {error}", error.code()))?;
+    // The refusal is the typed RoleKeyRefusal itself, so a caller reads its
+    // code from the error rather than from the message.
+    let public =
+        lillux::crypto::admit_tagged(&grant.public_key, lillux::crypto::role::AUTHORIZED_KEY)?;
     let public_key = *public
         .as_ed25519()
         .ok_or_else(|| anyhow::anyhow!("invalid public key format"))?;
@@ -1295,8 +1291,11 @@ fn render_authorized_key_toml_for_subject(
     let key_bytes = base64::engine::general_purpose::STANDARD
         .decode(public_key_b64)
         .context("decode authorized-key public key")?;
-    let public_key = PublicKey::from_raw(KeyAlgorithm::Ed25519, &key_bytes)
-        .context("decode authorized-key Ed25519 public key")?;
+    let public_key = lillux::crypto::admit_key(
+        PublicKey::from_raw(KeyAlgorithm::Ed25519, &key_bytes)
+            .context("decode authorized-key Ed25519 public key")?,
+        lillux::crypto::role::AUTHORIZED_KEY,
+    )?;
     let computed_fingerprint = public_key.fingerprint().to_hex();
     if computed_fingerprint != fingerprint {
         bail!(

@@ -24,6 +24,7 @@ mod node_journal_e2e;
 mod node_start_failure_e2e;
 mod pinned_advance_head_e2e;
 mod records_read_e2e;
+mod respawn_taken_port_e2e;
 mod scheduler_e2e;
 mod state_span_tree;
 mod state_store_integration;

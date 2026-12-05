@@ -534,6 +534,46 @@ const TOOL_DEADLINE_ELAPSED: &str = "tool_deadline_elapsed";
 /// stop: the tool did not start, and the call is not retried. A tool started
 /// inside the reserve window would run toward the tree end and leave the
 /// runtime no time to settle itself.
+/// Code of the result a call gets when its arguments do not fit its tool's
+/// `config_schema`. The call is not dispatched and not charged.
+const TOOL_ARGUMENTS_INVALID: &str = "tool_arguments_invalid";
+
+/// Most faults one `tool_arguments_invalid` result lists.
+const TOOL_ARGUMENTS_FAULTS_SHOWN: usize = 8;
+
+/// The model-visible result for a call whose arguments miss the schema. Built
+/// from the schema and the JSON types found only, never the call's values.
+fn tool_arguments_invalid_error(
+    faults: &[ryeos_engine::runtime::config_schema::ParamFault],
+) -> String {
+    let fields: Vec<Value> = faults
+        .iter()
+        .take(TOOL_ARGUMENTS_FAULTS_SHOWN)
+        .map(|fault| {
+            let mut field = json!({
+                "path": fault.path,
+                "keyword": fault.keyword,
+                "found": fault.found,
+            });
+            if let Some(expected) = &fault.expected {
+                field["expected"] = expected.clone();
+            }
+            field
+        })
+        .collect();
+    serde_json::to_string(&json!({
+        "error": {
+            "code": TOOL_ARGUMENTS_INVALID,
+            "retryable": true,
+            "fields": fields,
+            "omitted_fields": faults.len().saturating_sub(TOOL_ARGUMENTS_FAULTS_SHOWN),
+            "message": "Not executed: the arguments do not fit this tool's input schema. \
+                        Re-issue the call with the fields shown.",
+        }
+    }))
+    .expect("tool-arguments refusal envelope serializes")
+}
+
 fn tool_deadline_elapsed_error() -> String {
     serde_json::to_string(&json!({
         "error": {
@@ -2021,6 +2061,9 @@ fn build_ledger_settlement(
 pub struct RunnerConfig {
     pub messages: Vec<ProviderMessage>,
     pub tools: Vec<ToolSchema>,
+    /// By tool name, the `config_schema` a call is checked against before it
+    /// is charged or dispatched.
+    pub argument_schemas: std::collections::HashMap<String, Value>,
     pub system_prompt: Option<String>,
     pub harness: Harness,
     pub budget: BudgetTracker,
@@ -2065,6 +2108,7 @@ impl Runner {
         let RunnerConfig {
             messages,
             tools,
+            argument_schemas,
             system_prompt,
             harness,
             budget,
@@ -2097,7 +2141,8 @@ impl Runner {
         let initial_messages = initial_messages(messages, system_prompt.as_deref());
 
         let effective_caps = harness.effective_caps().to_vec();
-        let dispatcher = Dispatcher::new(tools.clone(), effective_caps);
+        let dispatcher =
+            Dispatcher::new(tools.clone(), effective_caps).with_argument_schemas(argument_schemas);
         let inventory_tool_names = launch_inventory(
             &tools,
             harness.effective_caps(),
@@ -3211,6 +3256,17 @@ impl Runner {
     }
 
     /// Whether a call to `tool_name` arriving now is refused at the hard stop.
+    /// The `tool_arguments_invalid` result for a call whose arguments miss
+    /// its tool's checked schema, or `None` to go on. A call whose arguments
+    /// did not parse is left to the malformed-call path.
+    fn argument_refusal(&self, tool_name: &str, raw_args: &str, malformed: bool) -> Option<String> {
+        if malformed {
+            return None;
+        }
+        let faults = self.dispatcher.argument_faults(tool_name, raw_args);
+        (!faults.is_empty()).then(|| tool_arguments_invalid_error(&faults))
+    }
+
     fn tool_refused_at_hard_stop(&self, tool_name: &str) -> bool {
         refuse_tool_at_hard_stop(
             self.harness.run_clock().as_ref(),
@@ -5793,6 +5849,38 @@ impl Runner {
                                 &self.root_raw_content_digest,
                                 &self.effective_definition_digest,
                             )
+                        } else if let Some(body) = self.argument_refusal(
+                            &tc.name,
+                            &tc.arguments.to_string(),
+                            occurrence.malformed.is_some(),
+                        ) {
+                            // Refused before it takes tool-call budget, like a
+                            // hard-stop refusal: the arguments miss the schema
+                            // launch would check them against.
+                            let call_id = tc.id.clone().unwrap_or_default();
+                            let rendered = Self::rendered_error_envelope(&tc.name, body);
+                            if let Err(error) = self
+                                .settle_tool_result(
+                                    occurrence.operation_id,
+                                    call_id,
+                                    turn,
+                                    occurrence.call_index,
+                                    true,
+                                    rendered,
+                                )
+                                .await
+                            {
+                                state = State::RecoveryRequired { error };
+                                continue;
+                            }
+                            state_after_serial_tool_result(
+                                pending,
+                                index,
+                                turn,
+                                &self.definition_ref,
+                                &self.root_raw_content_digest,
+                                &self.effective_definition_digest,
+                            )
                         } else if tc.name != TIME_LEFT_TOOL
                             && !occurrence.counted
                             && !self.harness.try_record_tool_call()
@@ -6044,6 +6132,12 @@ impl Runner {
                             BatchWork::Local(self.time_left_report())
                         } else if self.tool_refused_at_hard_stop(&tc.name) {
                             BatchWork::Immediate(tool_deadline_elapsed_error())
+                        } else if let Some(body) = self.argument_refusal(
+                            &tc.name,
+                            &raw_args,
+                            occurrence.malformed.is_some(),
+                        ) {
+                            BatchWork::Immediate(body)
                         } else if occurrence.counted || self.harness.try_record_tool_call() {
                             if tc.name == PLAN_TOOL && self.plan.is_some() {
                                 match self.plan_answer(&raw_args) {
@@ -9249,6 +9343,29 @@ mod tests {
     }
 
     #[test]
+    fn the_arguments_refusal_lists_a_bounded_number_of_fields() {
+        use ryeos_engine::runtime::config_schema::ParamFault;
+        let faults: Vec<ParamFault> = (0..TOOL_ARGUMENTS_FAULTS_SHOWN + 3)
+            .map(|n| ParamFault {
+                path: format!("/f{n}"),
+                keyword: "type".to_string(),
+                expected: Some(json!("integer")),
+                found: "string",
+            })
+            .collect();
+        let body: Value = serde_json::from_str(&tool_arguments_invalid_error(&faults)).unwrap();
+        assert_eq!(body["error"]["code"], TOOL_ARGUMENTS_INVALID);
+        assert_eq!(body["error"]["retryable"], true);
+        let fields = body["error"]["fields"].as_array().unwrap();
+        assert_eq!(fields.len(), TOOL_ARGUMENTS_FAULTS_SHOWN);
+        assert_eq!(
+            fields[0],
+            json!({"path": "/f0", "keyword": "type", "expected": "integer", "found": "string"})
+        );
+        assert_eq!(body["error"]["omitted_fields"], 3);
+    }
+
+    #[test]
     fn tool_call_limit_error_is_structured_and_directs_finalization() {
         let body: Value = serde_json::from_str(&tool_call_limit_error()).unwrap();
         assert_eq!(body["error"]["code"], "tool_call_limit_exceeded");
@@ -9384,6 +9501,7 @@ mod tests {
         let runner = Runner::new(RunnerConfig {
             messages: vec![],
             tools: vec![],
+            argument_schemas: std::collections::HashMap::new(),
             system_prompt: None,
             harness: Harness::new(&make_policy(), 0, None),
             continuation: ContinuationConfig::Flag(true),
@@ -9472,6 +9590,7 @@ mod tests {
         let runner = Runner::new(RunnerConfig {
             messages: vec![],
             tools: vec![],
+            argument_schemas: std::collections::HashMap::new(),
             system_prompt: None,
             harness: Harness::new(&make_policy(), 0, None),
             continuation: ContinuationConfig::Flag(true),
@@ -9536,6 +9655,7 @@ mod tests {
         let runner = Runner::new(RunnerConfig {
             messages: vec![ProviderMessage::user("hello")],
             tools: vec![],
+            argument_schemas: std::collections::HashMap::new(),
             system_prompt: Some("You are helpful".to_string()),
             harness: Harness::new(&make_policy(), 0, None),
             continuation: ContinuationConfig::Flag(true),
@@ -9604,6 +9724,7 @@ mod tests {
         let runner = Runner::new(RunnerConfig {
             messages: vec![],
             tools: vec![],
+            argument_schemas: std::collections::HashMap::new(),
             system_prompt: None,
             harness: Harness::new(&make_policy(), 0, None),
             continuation: ContinuationConfig::Flag(true),
@@ -9678,6 +9799,7 @@ mod tests {
         let runner = Runner::new(RunnerConfig {
             messages: vec![ProviderMessage::assistant_text("hello")],
             tools: vec![],
+            argument_schemas: std::collections::HashMap::new(),
             system_prompt: None,
             harness: Harness::new(&make_policy(), 0, None),
             continuation: ContinuationConfig::Flag(true),
@@ -9860,6 +9982,7 @@ mod tests {
         let runner = Runner::new(RunnerConfig {
             messages: vec![],
             tools: vec![],
+            argument_schemas: std::collections::HashMap::new(),
             system_prompt: None,
             harness: Harness::new(&make_policy(), 0, None),
             continuation: ContinuationConfig::Flag(true),
@@ -9943,6 +10066,7 @@ mod tests {
         let mut runner = Runner::new(RunnerConfig {
             messages: vec![],
             tools: vec![],
+            argument_schemas: std::collections::HashMap::new(),
             system_prompt: None,
             harness: Harness::new(&make_policy(), 0, None),
             continuation: ContinuationConfig::Flag(true),
@@ -10023,6 +10147,7 @@ mod tests {
         let runner = Runner::new(RunnerConfig {
             messages: vec![],
             tools: vec![],
+            argument_schemas: std::collections::HashMap::new(),
             system_prompt: None,
             harness: Harness::new(&make_policy(), 0, None),
             continuation: ContinuationConfig::Flag(true),
@@ -10087,6 +10212,7 @@ mod tests {
         let runner = Runner::new(RunnerConfig {
             messages: vec![],
             tools: vec![],
+            argument_schemas: std::collections::HashMap::new(),
             system_prompt: None,
             harness: Harness::new(&make_policy(), 0, None),
             continuation: ContinuationConfig::Flag(true),
@@ -11342,6 +11468,7 @@ mod tests {
         Runner::new(RunnerConfig {
             messages: vec![],
             tools: vec![],
+            argument_schemas: std::collections::HashMap::new(),
             system_prompt: None,
             harness: Harness::new(&policy, 0, None),
             continuation: ContinuationConfig::Flag(true),

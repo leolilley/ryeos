@@ -4,8 +4,15 @@ use anyhow::Context;
 use rand::RngCore as _;
 pub mod agreement;
 pub mod key;
+pub mod roles;
+mod signing;
 
 pub use key::{Fingerprint, KeyAlgorithm, KeySignature, PublicKey, TaggedSignature};
+pub use roles::{
+    KEY_ROLES, KeyRoleEntry, RoleKeyRefusal, admit_key, admit_key_in, admit_tagged,
+    admit_tagged_in, admitted_algorithms, admitted_algorithms_in, require_role, role,
+};
+pub use signing::Ed25519SigningKey;
 
 /// Verify a library Ed25519 signature with a library key through the one
 /// strict path, [`PublicKey::verify`]: a small-order key, a small-order or
