@@ -619,8 +619,7 @@ printf '%s\n' "$response"
             .join(ryeos_engine::AI_DIR)
             .is_dir()
         {
-            eprintln!("skipping: bundles/core not found");
-            return;
+            panic!("the success test needs the repository's bundles/core tree");
         }
         let dev = lillux::crypto::load_signing_key(&workspace.join(".dev-keys/PUBLISHER_DEV.pem"))
             .expect("development publisher key");

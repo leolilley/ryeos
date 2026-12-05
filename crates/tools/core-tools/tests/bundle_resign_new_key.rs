@@ -192,7 +192,7 @@ fn a_tree_resigned_under_a_new_key_verifies_under_it_and_carries_no_old_signatur
     let second = ryeos_core_tools::actions::sign_bundle::run_bundle_sign_with_trust(
         &app_root,
         &bundle,
-        vec![registry],
+        vec![registry.clone()],
         &key_b,
         &trusting(&[&dev, &key_a]),
     )
