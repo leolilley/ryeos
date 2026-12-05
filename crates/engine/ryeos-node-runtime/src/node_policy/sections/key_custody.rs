@@ -725,24 +725,22 @@ mod tests {
 
     #[test]
     fn an_added_or_weaker_accepted_class_is_wider() {
-        let shipped = shipped_body();
-        // An added class.
+        let strict = with_role("identity", json!(["hardware_sealed", "operator_unlocked"]));
+        // An added, weaker class.
         assert!(widens(
-            &shipped,
+            &strict,
             &with_role(
-                "official_publisher",
-                json!(["hardware_sealed", "operator_unlocked", "memory_only"])
+                "identity",
+                json!(["hardware_sealed", "operator_unlocked", "platform_held"])
             )
         ));
         // A weaker class in place of a stronger one.
         assert!(widens(
-            &shipped,
-            &with_role("official_publisher", json!(["platform_held"]))
+            &strict,
+            &with_role("identity", json!(["hardware_sealed", "memory_only"]))
         ));
-        assert!(widens(
-            &shipped,
-            &with_role("publisher", json!(["hardware_sealed", "platform_held"]))
-        ));
+        assert!(widens(&strict, &with_role("vault", json!(["memory_only"]))));
+        let shipped = shipped_body();
         // A new workload entry only adds a need, so it is not wider.
         let mut named = shipped_body();
         named["workloads"] = json!({"worker": ["memory_only"]});
@@ -752,6 +750,16 @@ mod tests {
         more["workloads"]["worker"] = json!(["memory_only", "platform_held"]);
         assert!(widens(&named, &more));
         assert!(widens(&named, &shipped));
+    }
+
+    #[test]
+    fn a_forbidden_class_makes_the_candidate_unparsable_and_so_wider() {
+        let shipped = shipped_body();
+        for role in ["publisher", "operator", "official_publisher"] {
+            let candidate = with_role(role, json!(["hardware_sealed", "platform_held"]));
+            assert!(!parses(&candidate), "{role}");
+            assert!(widens(&shipped, &candidate), "{role}");
+        }
     }
 
     #[test]
