@@ -270,8 +270,12 @@ mod tests {
             stamp("hosted_approval.delivery_unknown", T2, "a1"),
         ];
         assert_eq!(
-            paused_seconds(&without_decision, seconds(T0).unwrap(), seconds(T10).unwrap())
-                .unwrap(),
+            paused_seconds(
+                &without_decision,
+                seconds(T0).unwrap(),
+                seconds(T10).unwrap()
+            )
+            .unwrap(),
             (10, true)
         );
     }
