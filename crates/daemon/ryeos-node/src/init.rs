@@ -2151,7 +2151,7 @@ fn load_node_signing_key(app_root: &Path) -> Result<Ed25519SigningKey> {
     let pem = Zeroizing::new(String::from_utf8(
         lillux::read_regular_file_bounded_no_follow(&path, 32 * 1024)?,
     )?);
-    Ok(Ed25519SigningKey::from_pkcs8_pem(pem.as_str())?)
+    Ed25519SigningKey::from_pkcs8_pem(pem.as_str())
 }
 
 /// Advance the whole-init commit point after a stopped-node policy update.
