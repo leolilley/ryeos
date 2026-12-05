@@ -948,24 +948,22 @@ fn verify_signed_assignment_handoff(
             && assignment.attachment_deadline_ms == authorization.attachment_deadline_ms,
         "signed guest assignment changed the exact import coordinates"
     );
-    use lillux::crypto::{Signature, VerifyingKey};
+    use lillux::crypto::{KeyAlgorithm, KeySignature, PublicKey};
     let owner_bytes: [u8; 32] = hex::decode(&assignment.owner_public_key_hex)?
         .try_into()
         .map_err(|_| anyhow::anyhow!("signed guest assignment owner key changed length"))?;
-    let owner_key = VerifyingKey::from_bytes(&owner_bytes)?;
-    ensure!(
-        !owner_key.is_weak(),
-        "signed guest assignment owner key is weak"
-    );
+    let owner_key = PublicKey::from_raw(KeyAlgorithm::Ed25519, &owner_bytes).map_err(|error| {
+        anyhow::anyhow!("signed guest assignment owner key is weak or invalid: {error}")
+    })?;
     let signature_bytes: [u8; 64] = hex::decode(&import.signature_hex)?
         .try_into()
         .map_err(|_| anyhow::anyhow!("signed guest import signature changed length"))?;
-    lillux::crypto::verify_ed25519(
-        &owner_key,
-        &authorization.signing_bytes()?,
-        &Signature::from_bytes(&signature_bytes),
-    )
-    .context("signed guest import differs from the assigned occurrence owner")?;
+    owner_key
+        .verify(
+            &authorization.signing_bytes()?,
+            &KeySignature::from_bytes(&signature_bytes)?,
+        )
+        .context("signed guest import differs from the assigned occurrence owner")?;
     Ok(())
 }
 
@@ -2017,7 +2015,7 @@ mod offline_fixture_tests {
 
     #[test]
     fn signed_import_descriptor_is_correlated_but_not_guest_trust() {
-        use lillux::crypto::{Signer as _, SigningKey};
+        use lillux::crypto::Ed25519SigningKey;
         use ryeos_external_execution_contract::guest_import_authorization::{
             GUEST_IMPORT_AUTHORIZATION_SCHEMA, GUEST_OCCURRENCE_ASSIGNMENT_SCHEMA,
             GuestImportAuthorization, GuestOccurrenceAssignmentDocument,
@@ -2120,7 +2118,7 @@ mod offline_fixture_tests {
             import_ticket: Box::new(ticket.clone()),
         };
         request.validate().unwrap();
-        let owner = SigningKey::from_bytes(&[41; 32]);
+        let owner = Ed25519SigningKey::from_seed(&[41; 32]);
         let mut signed = SignedGuestImportAuthorization {
             authorization: GuestImportAuthorization {
                 schema: GUEST_IMPORT_AUTHORIZATION_SCHEMA,
@@ -2147,12 +2145,12 @@ mod offline_fixture_tests {
         signed.signature_hex = hex::encode(
             owner
                 .sign(&signed.authorization.signing_bytes().unwrap())
-                .to_bytes(),
+                .as_bytes(),
         );
         let canonical = canonical_json(&signed).unwrap();
         verify_signed_import_handoff(&canonical, &request).unwrap();
         let authorization = &signed.authorization;
-        let node = SigningKey::from_bytes(&[43; 32]);
+        let node = Ed25519SigningKey::from_seed(&[43; 32]);
         let assignment =
             ryeos_external_execution::guest_import_authorization::sign_guest_occurrence_assignment(
                 GuestOccurrenceAssignmentDocument {
@@ -2166,8 +2164,8 @@ mod offline_fixture_tests {
                     activation_request_digest: authorization.activation_request_digest.clone(),
                     supervisor_runtime_hash: authorization.supervisor_runtime_hash.clone(),
                     guest_runtime_manifest_hash: authorization.guest_runtime_manifest_hash.clone(),
-                    owner_public_key_hex: hex::encode(owner.verifying_key().to_bytes()),
-                    controller_public_key_hex: hex::encode(node.verifying_key().to_bytes()),
+                    owner_public_key_hex: hex::encode(owner.public_key().raw_bytes()),
+                    controller_public_key_hex: hex::encode(node.public_key().raw_bytes()),
                     attachment_deadline_ms: authorization.attachment_deadline_ms,
                 },
                 &node,
@@ -2224,8 +2222,11 @@ mod offline_fixture_tests {
         bad_signature.signature_hex = "0".repeat(128);
         assert!(verify_signed_assignment_handoff(&assignment_bytes, &bad_signature).is_err());
         let mut bad_owner = assignment.clone();
-        bad_owner.assignment.owner_public_key_hex =
-            hex::encode(SigningKey::from_bytes(&[42; 32]).verifying_key().to_bytes());
+        bad_owner.assignment.owner_public_key_hex = hex::encode(
+            Ed25519SigningKey::from_seed(&[42; 32])
+                .public_key()
+                .raw_bytes(),
+        );
         assert!(
             verify_signed_assignment_handoff(&canonical_json(&bad_owner).unwrap(), &signed)
                 .is_err()
@@ -2237,7 +2238,7 @@ mod offline_fixture_tests {
         );
         let mut renamed_controller = assignment.clone();
         renamed_controller.assignment.controller_public_key_hex =
-            hex::encode(owner.verifying_key().to_bytes());
+            hex::encode(owner.public_key().raw_bytes());
         assert!(
             verify_signed_assignment_handoff(
                 &canonical_json(&renamed_controller).unwrap(),
