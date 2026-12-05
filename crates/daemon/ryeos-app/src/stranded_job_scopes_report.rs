@@ -35,6 +35,10 @@ pub struct StrandedJobScopesReport {
     pub kept: Vec<KeptLeaf>,
     /// Stranded leaves still present after the sweep.
     pub stranded_remaining: Vec<String>,
+    /// The sweep could not list the delegation or read its owners; nothing
+    /// was judged or removed.
+    #[serde(default)]
+    pub sweep_error: Option<String>,
 }
 
 /// Where the report of the node whose runtime state directory is
@@ -90,6 +94,7 @@ mod tests {
                 reason: "populated".to_owned(),
             }],
             stranded_remaining: Vec::new(),
+            sweep_error: None,
         };
         write_report(dir.path(), &report).unwrap();
         assert_eq!(read_report(dir.path()).unwrap().unwrap(), report);

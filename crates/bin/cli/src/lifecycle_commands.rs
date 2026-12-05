@@ -4814,7 +4814,18 @@ fn stranded_job_scopes_check(
                 .kept
                 .iter()
                 .any(|leaf| leaf.reason == "removal_failed");
-            if report.stranded_remaining.is_empty() && !removal_failed {
+            if let Some(error) = report.sweep_error.as_ref() {
+                check(
+                    "stranded_job_scopes",
+                    WARN,
+                    serde_json::json!({
+                        "message": "the start-up sweep could not list job scope leaves or their owners",
+                        "written_at": report.written_at,
+                        "error": error,
+                        "fix": "read the error and the daemon log, then restart the daemon",
+                    }),
+                )
+            } else if report.stranded_remaining.is_empty() && !removal_failed {
                 check("stranded_job_scopes", OK, serde_json::json!({}))
             } else {
                 check(

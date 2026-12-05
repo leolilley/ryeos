@@ -181,13 +181,26 @@ pub fn sweep(state: &AppState, unsettled_thread_count: usize) -> Result<()> {
         removed: Vec::new(),
         kept: Vec::new(),
         stranded_remaining: Vec::new(),
+        sweep_error: None,
     };
     let Some(provider) = provider else {
         report.refused_reason = Some("the node has no open process scope provider".to_owned());
         return write(state, &report);
     };
-    let facts = provider.child_leaves().map_err(anyhow::Error::msg)?;
-    let referenced = referenced_leaf_names(state)?;
+    // A listing or owner read that fails still leaves a report, so doctor
+    // never shows an earlier start's result.
+    let inputs = provider
+        .child_leaves()
+        .map_err(anyhow::Error::msg)
+        .and_then(|facts| Ok((facts, referenced_leaf_names(state)?)));
+    let (facts, referenced) = match inputs {
+        Ok(inputs) => inputs,
+        Err(error) => {
+            report.sweep_error = Some(format!("{error:#}"));
+            write(state, &report)?;
+            return Err(error);
+        }
+    };
     let verdicts = judge(&facts, &referenced);
 
     let may_remove = if unsettled_thread_count > 0 {
