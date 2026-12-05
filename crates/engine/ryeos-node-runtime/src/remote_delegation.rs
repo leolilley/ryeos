@@ -16,7 +16,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 use base64::Engine;
-use lillux::crypto::{Signature, Signer as _, SigningKey, Verifier as _, VerifyingKey};
+use lillux::crypto::{Signer as _, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 
 use crate::identity::{NodeIdentity, validate_canonical_site_id};
@@ -33,7 +33,9 @@ pub const MAX_DELEGATION_LIFETIME_SECS: u64 = 30 * 24 * 60 * 60;
 /// Capability a principal needs on node A to store a delegation.
 pub const DELEGATE_CAP: &str = "ryeos.execute.service.remote/delegate";
 
-const SIGNING_DOMAIN: &str = "ryeos-remote-delegation-v1";
+/// Domain prefix of the bytes a delegator signs for a remote delegation; no other
+/// act uses it.
+pub const REMOTE_DELEGATION_DOMAIN: &str = "ryeos-remote-delegation-v1";
 const STORE_SCHEMA_VERSION: u32 = 1;
 const MAX_RECORD_BYTES: u64 = 64 * 1024;
 
@@ -172,7 +174,7 @@ impl DelegationBody {
 
     fn signing_string(&self) -> Result<String> {
         let body = serde_json::to_string(self).context("serialize delegation body")?;
-        Ok(format!("{SIGNING_DOMAIN}\n{body}"))
+        Ok(format!("{REMOTE_DELEGATION_DOMAIN}\n{body}"))
     }
 
     /// The bytes the delegator signs: the hex digest of the signing string.
@@ -291,15 +293,14 @@ impl SignedDelegation {
         if lillux::signature::compute_fingerprint(delegator_key) != fingerprint {
             return Err(DelegationError::BadSignature);
         }
-        let bytes = base64::engine::general_purpose::STANDARD
-            .decode(&self.signature)
+        let signature = lillux::crypto::KeySignature::from_base64(&self.signature)
             .map_err(|_| DelegationError::BadSignature)?;
-        let signature = Signature::from_slice(&bytes).map_err(|_| DelegationError::BadSignature)?;
         let signing_bytes = self
             .body
             .signing_bytes()
             .map_err(|error| DelegationError::Malformed(format!("{error:#}")))?;
-        delegator_key
+        lillux::crypto::PublicKey::from_ed25519(*delegator_key)
+            .map_err(|_| DelegationError::BadSignature)?
             .verify(&signing_bytes, &signature)
             .map_err(|_| DelegationError::BadSignature)
     }
@@ -420,11 +421,9 @@ pub(crate) fn read_node_signed(
     if lillux::sha256_hex(body.as_bytes()) != header.content_hash {
         bail!("record {name} is tampered");
     }
-    let signature = Signature::from_slice(
-        &base64::engine::general_purpose::STANDARD
-            .decode(&header.signature_b64)
-            .context("record signature is not base64")?,
-    )?;
+    let signature = base64::engine::general_purpose::STANDARD
+        .decode(&header.signature_b64)
+        .context("record signature is not base64")?;
     node.verify_hash(&header.content_hash, &signature)?;
     Ok(Some(body))
 }

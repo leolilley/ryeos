@@ -1613,6 +1613,37 @@ mod tests {
     }
 
     #[test]
+    fn codex_default_environment_passes_the_launch_preparer_validator() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../bundles/codex/.ryeos/config/codex/environments/default.yaml");
+        let document: serde_yaml::Value =
+            serde_yaml::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let environment = LaunchPreparedItemWire {
+            canonical_ref: "config:codex/environments/default".to_string(),
+            source_space: ItemSpaceWire::Bundle,
+            effective_trust_class: TrustClassWire::TrustedBundle,
+            composed: ryeos_handler_protocol::LaunchComposedViewWire {
+                composed: serde_json::to_value(&document).unwrap(),
+                derived: BTreeMap::new(),
+                policy_facts: BTreeMap::new(),
+            },
+            resolution_digest: serde_json::json!({"digest":"retained"}),
+        };
+        let validated = validate_worker_environment(&environment)
+            .unwrap_or_else(|error| panic!("{}", error.message));
+        assert_eq!(validated.worker_ref, "worker:codex/hosted");
+        assert_eq!(validated.subject_projection_contract, "codex.account.v1");
+        assert!(validated.has_external_content);
+        assert_eq!(validated.executable_search.len(), 1);
+        assert_eq!(
+            validated.executable_search[0].realization_id,
+            "command-tools"
+        );
+        assert!(validated.process_environment.is_empty());
+        assert!(validated.workload_client.is_none());
+    }
+
+    #[test]
     fn worker_environment_rejects_the_previous_schema_version() {
         let environment = LaunchPreparedItemWire {
             canonical_ref: "config:fixture/environments/default".to_string(),

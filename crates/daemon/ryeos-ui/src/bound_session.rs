@@ -13,6 +13,7 @@
 use ryeos_api::auth::{BoundKeyRefusal, verify_request_by_bound_key};
 use ryeos_app::state::AppState;
 use ryeos_engine::trust::{OwnerRefusal, ResolvedOwner};
+use ryeos_state::principal_id::PrincipalId;
 
 use crate::browser_session::BrowserSession;
 use crate::state::UiState;
@@ -69,15 +70,14 @@ impl BoundSessionRefusal {
 
 /// Whether the key's live owner is still the one the session recorded. A key
 /// the trust store now refuses (retired or revoked), or one that now acts for
-/// a different principal (a re-pin or an unlink changed it), no longer
-/// stands for the session's owner. How the owner is reached (`via`) is
-/// evidence only and may change without ending the session.
+/// a different principal (a re-pin changed it), no longer stands for
+/// the session's owner. Only the owner principal is recorded and compared.
 pub fn judge_owner(
-    recorded: Option<&ResolvedOwner>,
+    recorded: Option<&PrincipalId>,
     live: Result<ResolvedOwner, OwnerRefusal>,
 ) -> Result<(), BoundSessionRefusal> {
     match (recorded, live) {
-        (Some(recorded), Ok(live)) if recorded.principal == live.principal => Ok(()),
+        (Some(recorded), Ok(live)) if *recorded == live.principal => Ok(()),
         _ => Err(BoundSessionRefusal::NoLongerOwner),
     }
 }
@@ -120,39 +120,30 @@ fn end_session(ui: &UiState, session_id: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ryeos_engine::trust::OwnerVia;
     use ryeos_state::principal_id::PrincipalId;
 
-    fn owner(digit: char, via: OwnerVia) -> ResolvedOwner {
+    fn principal(digit: char) -> PrincipalId {
+        format!("pid:v1:{}", digit.to_string().repeat(64))
+            .parse::<PrincipalId>()
+            .expect("fixture principal")
+    }
+
+    fn owner(digit: char) -> ResolvedOwner {
         ResolvedOwner {
-            principal: format!("pid:v1:{}", digit.to_string().repeat(64))
-                .parse::<PrincipalId>()
-                .expect("fixture principal"),
-            via,
+            principal: principal(digit),
+            via: ryeos_engine::trust::OwnerVia::Solo,
         }
     }
 
     #[test]
     fn the_same_owner_keeps_the_session() {
-        let recorded = owner('a', OwnerVia::Solo);
-        assert_eq!(judge_owner(Some(&recorded), Ok(recorded.clone())), Ok(()));
-    }
-
-    #[test]
-    fn a_changed_route_to_the_same_owner_keeps_the_session() {
-        let recorded = owner('a', OwnerVia::Solo);
-        let live = owner(
-            'a',
-            OwnerVia::Linked {
-                id: "link-1".into(),
-            },
-        );
-        assert_eq!(judge_owner(Some(&recorded), Ok(live)), Ok(()));
+        let recorded = principal('a');
+        assert_eq!(judge_owner(Some(&recorded), Ok(owner('a'))), Ok(()));
     }
 
     #[test]
     fn a_key_with_no_owner_now_ends_the_session() {
-        let recorded = owner('a', OwnerVia::Solo);
+        let recorded = principal('a');
         assert_eq!(
             judge_owner(Some(&recorded), Err(OwnerRefusal::Unavailable)),
             Err(BoundSessionRefusal::NoLongerOwner)
@@ -161,8 +152,8 @@ mod tests {
 
     #[test]
     fn a_key_now_acting_for_another_principal_ends_the_session() {
-        let recorded = owner('a', OwnerVia::Solo);
-        let live = owner('b', OwnerVia::Solo);
+        let recorded = principal('a');
+        let live = owner('b');
         assert_eq!(
             judge_owner(Some(&recorded), Ok(live)),
             Err(BoundSessionRefusal::NoLongerOwner)
@@ -171,7 +162,7 @@ mod tests {
 
     #[test]
     fn a_bound_session_with_no_recorded_owner_is_refused() {
-        let live = owner('a', OwnerVia::Solo);
+        let live = owner('a');
         assert_eq!(
             judge_owner(None, Ok(live)),
             Err(BoundSessionRefusal::NoLongerOwner)

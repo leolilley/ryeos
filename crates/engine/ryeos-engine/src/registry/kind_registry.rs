@@ -6224,6 +6224,74 @@ composed_value_contract:
         parse_execution_schema(&v, "test.yaml")
     }
 
+    fn shipped_execution(kind_schema: &str) -> ExecutionSchema {
+        parse_exec(kind_schema).unwrap().unwrap()
+    }
+
+    fn shipped_item(source: &str) -> serde_json::Value {
+        serde_yaml::from_str(source).unwrap()
+    }
+
+    const RUNTIME_KIND: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../bundles/core/.ryeos/node/engine/kinds/runtime/runtime.kind-schema.yaml"
+    ));
+    const WORKER_KIND: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../bundles/core/.ryeos/node/engine/kinds/worker/worker.kind-schema.yaml"
+    ));
+    const DIRECTIVE_RUNTIME: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../bundles/directive/.ryeos/runtimes/directive-runtime.yaml"
+    ));
+    const GRAPH_RUNTIME: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../bundles/graph/.ryeos/runtimes/graph-runtime.yaml"
+    ));
+
+    /// A runtime names no protocol itself: its kind fixes `core/runtime`, so
+    /// that is its own protocol and the shipped runtimes' declarations for it
+    /// are admitted. An entry for any session protocol is a foreign claim.
+    #[test]
+    fn a_runtime_declares_depths_for_the_protocol_its_kind_fixes_and_no_other() {
+        let execution = shipped_execution(RUNTIME_KIND);
+        for source in [DIRECTIVE_RUNTIME, GRAPH_RUNTIME] {
+            let declared =
+                crate::protocols::item_recording_depths(&execution, &shipped_item(source)).unwrap();
+            assert_eq!(declared.len(), 1);
+            assert_eq!(declared[0].protocol, "protocol:ryeos/core/runtime");
+            assert_eq!(declared[0].depth.name(), "structured");
+        }
+        let mut foreign = shipped_item(DIRECTIVE_RUNTIME);
+        foreign["recording_depths"] = serde_json::json!([
+            {"protocol": "protocol:ryeos/core/structured_session", "depth": "structured"}
+        ]);
+        let error = crate::protocols::item_recording_depths(&execution, &foreign).unwrap_err();
+        assert_eq!(error.code(), Some("recording_depth_foreign_protocol"));
+    }
+
+    /// A worker names its session protocol; an entry for the runtime protocol
+    /// it is launched through is a foreign claim.
+    #[test]
+    fn a_worker_declares_depths_only_for_the_protocols_it_names() {
+        let execution = shipped_execution(WORKER_KIND);
+        let session = "protocol:ryeos/core/structured_session";
+        let worker = |entries: serde_json::Value| serde_json::json!({"execution_protocol": session, "recording_depths": entries});
+        crate::protocols::item_recording_depths(
+            &execution,
+            &worker(serde_json::json!([{"protocol": session, "depth": "structured"}])),
+        )
+        .unwrap();
+        let error = crate::protocols::item_recording_depths(
+            &execution,
+            &worker(serde_json::json!([
+                {"protocol": "protocol:ryeos/core/runtime", "depth": "structured"}
+            ])),
+        )
+        .unwrap_err();
+        assert_eq!(error.code(), Some("recording_depth_foreign_protocol"));
+    }
+
     #[test]
     fn endpoint_projection_is_kind_owned_closed_and_explicitly_local_by_default() {
         use crate::contracts::ExecutionEndpointRequirement;
@@ -6884,6 +6952,7 @@ execution:
                 },
                 "lifecycle": {"mode": "managed"},
                 "callback_channel": "none",
+                "recording_depth": "opaque",
                 "holding": {
                     "requires_guarantees": ["isolation:enforced"],
                     "filesystem_authority": "captured_execution",

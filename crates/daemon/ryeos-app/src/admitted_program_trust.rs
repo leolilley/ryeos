@@ -34,6 +34,11 @@ pub fn verify_admitted_signed_descriptor_document(
     ) {
         bail!("admitted descriptor signature no longer verifies");
     }
+    trust_store.refuse_retired_unheld(
+        expected_signer,
+        expected_content_hash,
+        "admitted descriptor document",
+    )?;
     Ok(body)
 }
 
@@ -53,12 +58,17 @@ impl<'a> CurrentTrust<'a> {
         }
     }
 
+    /// Judge one captured contributor again under current trust.
+    /// `content_digest` is the digest of the contributor's content captured
+    /// with it; a retired signer passes only when that content is among what
+    /// the node held when it retired the signer.
     pub fn validate(
         &self,
         label: &str,
         source_space: ItemSpace,
         trust_class: TrustClass,
         signer: Option<&str>,
+        content_digest: &str,
     ) -> Result<()> {
         match (source_space, trust_class, signer) {
             (ItemSpace::Bundle, TrustClass::TrustedBundle, Some(signer)) => {
@@ -66,18 +76,24 @@ impl<'a> CurrentTrust<'a> {
                 if !self.node.is_trusted(signer) {
                     bail!("{label} signer is no longer node-trusted: {signer}");
                 }
+                self.node
+                    .refuse_retired_unheld(signer, content_digest, label)?;
             }
             (ItemSpace::Project, TrustClass::TrustedProject, Some(signer)) => {
                 validate_signer(label, signer)?;
                 if !self.project.is_trusted(signer) {
                     bail!("{label} signer is no longer project-trusted: {signer}");
                 }
+                self.project
+                    .refuse_retired_unheld(signer, content_digest, label)?;
             }
             (ItemSpace::Node, TrustClass::TrustedNode, Some(signer)) => {
                 validate_signer(label, signer)?;
                 if !self.node.is_trusted(signer) {
                     bail!("{label} signer is no longer node-trusted: {signer}");
                 }
+                self.node
+                    .refuse_retired_unheld(signer, content_digest, label)?;
             }
             (
                 ItemSpace::Bundle | ItemSpace::Project | ItemSpace::Node,
@@ -153,7 +169,112 @@ pub fn validate_hook_plan_trust(
             source.source_space,
             source.trust_class,
             Some(&source.signer_fingerprint),
+            &source.source_raw_content_digest,
         )?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lillux::crypto::SigningKey;
+    use ryeos_engine::trust::{
+        RetiredHoldings, SignerRecord, SignerRole, SignerScope, SignerStatus,
+    };
+
+    /// The captured content digest of the contributor the tests judge.
+    const HELD_DIGEST: &str = "1111111111111111111111111111111111111111111111111111111111111111";
+
+    /// A node store holding one publisher record in `status`, and that
+    /// publisher's fingerprint. A retired publisher holds [`HELD_DIGEST`].
+    fn node_store_with_contributor(status: SignerStatus) -> (TrustStore, String) {
+        let node = SigningKey::from_bytes(&[3; 32]).verifying_key();
+        let contributor = SigningKey::from_bytes(&[4; 32]).verifying_key();
+        let mut record = SignerRecord::new(
+            &contributor,
+            "contributor",
+            SignerRole::Publisher,
+            SignerScope::publisher_default(),
+            status,
+        );
+        record.event = "e".repeat(64);
+        let fingerprint = record.fingerprint.clone();
+        let store = TrustStore::from_registry(node, vec![record])
+            .unwrap()
+            .with_retired_holdings(RetiredHoldings::new(
+                &fingerprint,
+                [HELD_DIGEST.to_string()].into(),
+            ));
+        assert_eq!(store.signer(&fingerprint).unwrap().status, status);
+        (store, fingerprint)
+    }
+
+    #[test]
+    fn recovery_passes_with_a_retired_contributor() {
+        let (node, fingerprint) = node_store_with_contributor(SignerStatus::Retired);
+        assert!(node.is_retired(&fingerprint));
+        let project = TrustStore::empty();
+        let trust = CurrentTrust {
+            node: &node,
+            project: &project,
+        };
+        trust
+            .validate(
+                "admitted hook source",
+                ItemSpace::Bundle,
+                TrustClass::TrustedBundle,
+                Some(&fingerprint),
+                HELD_DIGEST,
+            )
+            .expect("a retired signer still verifies what the node already holds");
+    }
+
+    #[test]
+    fn retired_contributor_not_in_holdings_blocks_recovery() {
+        let (node, fingerprint) = node_store_with_contributor(SignerStatus::Retired);
+        let project = TrustStore::empty();
+        let trust = CurrentTrust {
+            node: &node,
+            project: &project,
+        };
+        let unheld = "2".repeat(64);
+        let error = trust
+            .validate(
+                "admitted hook source",
+                ItemSpace::Bundle,
+                TrustClass::TrustedBundle,
+                Some(&fingerprint),
+                &unheld,
+            )
+            .expect_err("a retired signer verifies only what the node held at retirement");
+        let refusal = error
+            .downcast_ref::<ryeos_engine::trust::TrustError>()
+            .expect("typed trust refusal");
+        assert_eq!(refusal.code(), "trust_signer_retired_unheld");
+        assert!(error.to_string().contains(&unheld), "{error:#}");
+    }
+
+    #[test]
+    fn recovery_refuses_a_revoked_contributor_record() {
+        let (node, fingerprint) = node_store_with_contributor(SignerStatus::Revoked);
+        let project = TrustStore::empty();
+        let trust = CurrentTrust {
+            node: &node,
+            project: &project,
+        };
+        let error = trust
+            .validate(
+                "admitted hook source",
+                ItemSpace::Bundle,
+                TrustClass::TrustedBundle,
+                Some(&fingerprint),
+                HELD_DIGEST,
+            )
+            .expect_err("a revoked signer verifies nothing");
+        assert!(
+            error.to_string().contains("no longer node-trusted"),
+            "{error:#}"
+        );
+    }
 }

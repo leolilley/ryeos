@@ -1,4 +1,4 @@
-# ryeos:signed:2026-08-11T02:28:12Z:5921560bf1a233028e13c8141dc6c6bf4216715223b2ea4486924d070f3726ee:Sl3QmYPoZO1tjMg8tF8R1/4xCvMD27Vp4WkQ2OxyGctiJ3ZZOHKISzxPFTVwFVw3P+d/CaOcCYX0fQgPZRAmBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T23:39:33Z:6f84febbecc0e6af447d70f6f4088bd6c1d28dc19649049ab33d6b70c2a55035:ertROfNaGKiJ5JauFSxa6U1i/qMTcBL+YuC2FLl1F+83kRHTbZi7PdPrxp7aPKHQ1Ps+Go9k7wHdkg3vHOskCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: protocol
 name: cli_exec
 category: ryeos/core
@@ -19,3 +19,4 @@ capabilities:
 lifecycle:
   mode: managed
 callback_channel: none
+recording_depth: opaque

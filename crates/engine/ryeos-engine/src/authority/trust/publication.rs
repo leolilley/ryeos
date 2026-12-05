@@ -84,7 +84,8 @@ pub const PUBLICATION_RETIREMENT_NOTE: &str = "version 1 does not record which o
 /// What the capability report states about node key rotation.
 pub const PUBLICATION_KEY_ROTATION_NOTE: &str = "a node key rotation invalidates every printed node pin: existing publication links stop verifying; re-share them";
 
-const OPERATOR_DOMAIN: &str = "ryeos-publication-v1";
+/// Domain prefix of the bytes the key signs for an operator publication signature; no other act uses it.
+pub const PUBLICATION_OPERATOR_DOMAIN: &str = "ryeos-publication-v1";
 /// Domain the node countersignature is signed under. It is the countersignature's
 /// format identifier: a different domain is a different format, and such a
 /// countersignature does not verify.
@@ -362,7 +363,10 @@ impl PublicationRecord {
 
     /// The text the operator signs.
     pub fn operator_signing_text(&self) -> Result<String, PublicationRefusal> {
-        Ok(format!("{OPERATOR_DOMAIN}\n{}", self.body_hash()?))
+        Ok(format!(
+            "{PUBLICATION_OPERATOR_DOMAIN}\n{}",
+            self.body_hash()?
+        ))
     }
 
     /// Sign with the operator's own key; the signature is base64.
@@ -376,6 +380,18 @@ impl PublicationRecord {
         signature: &str,
         key: &VerifyingKey,
     ) -> Result<(), PublicationRefusal> {
+        // The ledger keys on the signature's text (its digest is
+        // countersigned, and a republish compares it), so one signature
+        // has one text: standard padded base64, exactly as sign_operator
+        // writes it.
+        let canonical = base64::engine::general_purpose::STANDARD
+            .decode(signature)
+            .map(|bytes| base64::engine::general_purpose::STANDARD.encode(bytes));
+        if canonical.as_deref() != Ok(signature) {
+            return Err(PublicationRefusal::Malformed(
+                "operator_signature is not standard padded base64".into(),
+            ));
+        }
         if lillux::signature::verify_signature(&self.operator_signing_text()?, signature, key) {
             Ok(())
         } else {

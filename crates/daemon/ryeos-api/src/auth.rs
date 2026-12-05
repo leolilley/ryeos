@@ -5,8 +5,7 @@ use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Result, bail};
-use base64::Engine;
-use lillux::crypto::{Signature, Verifier, VerifyingKey};
+use lillux::crypto::VerifyingKey;
 
 use ryeos_app::state::AppState;
 use ryeos_node_runtime::identity::{
@@ -304,6 +303,9 @@ pub(crate) fn signed_request_digest(
     ))
 }
 
+/// Domain prefix of the string a forwarding node co-signs; no other act uses it.
+pub(crate) const FORWARDED_REQUEST_DOMAIN: &str = "ryeos-forwarded-request-v1";
+
 /// Hash the exact request facts authenticated by a source-node forwarding
 /// co-signature. The primary signature is included so the source node attests
 /// to this operator authorization, not merely to a coincident request body.
@@ -320,7 +322,7 @@ pub(crate) fn forwarding_request_content_hash(
     forwarding_site_id: &str,
 ) -> String {
     let string_to_sign = format!(
-        "ryeos-forwarded-request-v1\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
+        "{FORWARDED_REQUEST_DOMAIN}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
         method.to_uppercase(),
         canonical_path,
         body_hash,
@@ -370,15 +372,17 @@ pub(crate) fn verify_source_node_cosignature(
     if forwarding_key.configured_origin_site_id.as_deref() != Some(forwarding_site_id) {
         return Err("forwarding-node grant does not match the asserted source site".into());
     }
-    let forwarding_sig_bytes = base64::engine::general_purpose::STANDARD
-        .decode(forwarding_signature)
-        .map_err(|_| "invalid forwarding signature encoding".to_string())?;
-    let forwarding_sig = Signature::from_slice(&forwarding_sig_bytes)
-        .map_err(|_| "invalid forwarding signature".to_string())?;
-    forwarding_key
-        .public_key
-        .verify(content_hash.as_bytes(), &forwarding_sig)
-        .map_err(|_| "invalid forwarding signature".to_string())?;
+    crate::signature_check::verify_ed25519_base64(
+        &forwarding_key.public_key,
+        content_hash.as_bytes(),
+        forwarding_signature,
+    )
+    .map_err(|refusal| {
+        refusal.text(
+            "invalid forwarding signature encoding",
+            "invalid forwarding signature",
+        )
+    })?;
     Ok((forwarding_fingerprint.to_owned(), forwarding_key))
 }
 
@@ -572,14 +576,12 @@ pub fn verify_request_by_bound_key(
         nonce,
         &audience,
     );
-    let sig_bytes = base64::engine::general_purpose::STANDARD
-        .decode(signature)
-        .map_err(|_| BoundKeyRefusal::InvalidSignature)?;
-    let sig = Signature::from_slice(&sig_bytes).map_err(|_| BoundKeyRefusal::InvalidSignature)?;
-    auth_key
-        .public_key
-        .verify(content_hash.as_bytes(), &sig)
-        .map_err(|_| BoundKeyRefusal::InvalidSignature)?;
+    crate::signature_check::verify_ed25519_base64(
+        &auth_key.public_key,
+        content_hash.as_bytes(),
+        signature,
+    )
+    .map_err(|_| BoundKeyRefusal::InvalidSignature)?;
     auth_key
         .grant
         .ensure_unexpired(lillux::time::unix_secs_now())
@@ -668,14 +670,12 @@ pub(crate) fn verify_request(
         request_content_hash(method, &canon, &body_hash, timestamp, nonce, &audience);
 
     // Verify signature
-    let sig_bytes = base64::engine::general_purpose::STANDARD
-        .decode(signature)
-        .map_err(|_| "invalid signature encoding".to_string())?;
-    let sig = Signature::from_slice(&sig_bytes).map_err(|_| "invalid signature".to_string())?;
-    auth_key
-        .public_key
-        .verify(content_hash.as_bytes(), &sig)
-        .map_err(|_| "invalid signature".to_string())?;
+    crate::signature_check::verify_ed25519_base64(
+        &auth_key.public_key,
+        content_hash.as_bytes(),
+        signature,
+    )
+    .map_err(|refusal| refusal.text("invalid signature encoding", "invalid signature"))?;
 
     // The caller holds the key. A lapsed grant is refused with its cure, and a
     // grant without an end is honoured only for the configured operator.
@@ -868,11 +868,6 @@ fn verify_delegated(
     {
         return Err("forwarding-node grant lacks forwarded-operator attestation authority".into());
     }
-    let forwarding_sig_bytes = base64::engine::general_purpose::STANDARD
-        .decode(forwarding_signature)
-        .map_err(|_| "invalid forwarding signature encoding".to_string())?;
-    let forwarding_sig = Signature::from_slice(&forwarding_sig_bytes)
-        .map_err(|_| "invalid forwarding signature".to_string())?;
     let forwarding_content_hash = forwarding_request_content_hash(
         request.method,
         request.canonical_path,
@@ -885,10 +880,17 @@ fn verify_delegated(
         forwarding_key_id,
         forwarding_site_id,
     );
-    node_key
-        .public_key
-        .verify(forwarding_content_hash.as_bytes(), &forwarding_sig)
-        .map_err(|_| "invalid forwarding signature".to_string())?;
+    crate::signature_check::verify_ed25519_base64(
+        &node_key.public_key,
+        forwarding_content_hash.as_bytes(),
+        forwarding_signature,
+    )
+    .map_err(|refusal| {
+        refusal.text(
+            "invalid forwarding signature encoding",
+            "invalid forwarding signature",
+        )
+    })?;
 
     // From here the forwarding node has proved itself, so refusals name their
     // cure.
@@ -1059,15 +1061,319 @@ mod tests {
             )
         };
         assert!(
-            public
-                .verify(hash_for("/ui/invocations").as_bytes(), &sig)
+            lillux::crypto::verify_ed25519(&public, hash_for("/ui/invocations").as_bytes(), &sig)
                 .is_ok()
         );
         assert!(
-            public
-                .verify(hash_for("/ui/other").as_bytes(), &sig)
+            lillux::crypto::verify_ed25519(&public, hash_for("/ui/other").as_bytes(), &sig)
                 .is_err()
         );
+    }
+
+    /// Every act one person key signs puts its own fixed domain prefix in
+    /// the bytes the key signs. One key signs each act's bytes; each
+    /// signature verifies only as its own act and is refused as every other.
+    #[test]
+    fn a_signature_made_for_one_act_is_refused_as_every_other_act() {
+        use lillux::crypto::Signer;
+        use ryeos_engine::authority::trust::{
+            PRINCIPAL_EVENT_SCHEMA, PrincipalEventBody, PrincipalEventKind,
+        };
+        use ryeos_engine::principal_contract::AuthorizedKeyPrincipalClass;
+        use ryeos_node_runtime::remote_delegation::{DelegationBody, DelegationParties};
+
+        let key = SigningKey::from_bytes(&[9u8; 32]);
+        let public = key.verifying_key();
+        let hex64 = |c: char| c.to_string().repeat(64);
+        let fp = format!("fp:{}", hex64('a'));
+        let pid = format!("pid:v1:{}", hex64('b'));
+        let body_hash = lillux::cas::sha256_hex(b"{}");
+
+        let request = request_content_hash("POST", "/x", &body_hash, "1700000000", "n1", &fp);
+        let forwarded = forwarding_request_content_hash(
+            "POST",
+            "/x",
+            &body_hash,
+            "1700000000",
+            "n1",
+            &fp,
+            &fp,
+            "sig",
+            &fp,
+            "site",
+        );
+        let claim = lillux::cas::sha256_hex(
+            crate::handlers::admission_claim::claim_string(
+                &fp,
+                &hex64('c'),
+                AuthorizedKeyPrincipalClass::RemotePrincipal,
+                "pub",
+                None,
+                &["s".to_owned()],
+                1_700_000_000,
+                "n1",
+            )
+            .as_bytes(),
+        );
+        let principal_event = PrincipalEventBody {
+            schema: PRINCIPAL_EVENT_SCHEMA.to_owned(),
+            principal: pid.clone(),
+            seq: 1,
+            previous: hex64('e'),
+            kind: PrincipalEventKind::RetireKey,
+            subject: fp.clone(),
+            subject_public: None,
+            vouched: Vec::new(),
+            signer: fp.clone(),
+            signer_public: "pub".to_owned(),
+        }
+        .digest()
+        .unwrap();
+        let delegation = String::from_utf8(
+            DelegationBody::new(
+                &fp,
+                DelegationParties {
+                    delegate_site: "a",
+                    delegate_node: "fp:b",
+                    audience_site: "c",
+                    audience_node: "fp:d",
+                },
+                &["s".to_owned()],
+                1_800_000_000,
+            )
+            .signing_bytes()
+            .unwrap(),
+        )
+        .unwrap();
+
+        let endorsement = String::from_utf8(
+            ryeos_engine::authority::trust::EndorsementBody::standing(
+                &ryeos_state::project_identity::ProjectIdentity::new(
+                    pid.parse().unwrap(),
+                    ryeos_state::project_identity::ProjectName::new("p").unwrap(),
+                ),
+                &fp,
+                vec!["k".to_owned()],
+                None,
+                "2026-01-01T00:00:00Z",
+                &"0".repeat(32),
+                &hex64('f'),
+            )
+            .signing_bytes()
+            .unwrap(),
+        )
+        .unwrap();
+
+        let acts = [
+            ("request", request),
+            ("forwarded request", forwarded),
+            ("admission claim", claim),
+            ("principal event", principal_event),
+            ("remote delegation", delegation),
+            ("endorsement", endorsement),
+        ];
+        for (signed_as, signed_bytes) in &acts {
+            let signature = key.sign(signed_bytes.as_bytes());
+            for (presented_as, presented_bytes) in &acts {
+                let verdict =
+                    lillux::crypto::verify_ed25519(&public, presented_bytes.as_bytes(), &signature);
+                if signed_as == presented_as {
+                    assert!(verdict.is_ok(), "{signed_as} must verify as itself");
+                } else {
+                    assert!(
+                        verdict.is_err(),
+                        "a {signed_as} signature must be refused as a {presented_as}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Each act's signed bytes carry that act's own domain constant, read
+    /// from the constant its builder uses, and no domain is a prefix of
+    /// another (separator included), so bytes built for one act can never
+    /// be bytes another act's verifier accepts.
+    #[test]
+    fn every_signed_act_starts_with_its_own_prefix_free_domain() {
+        use ryeos_engine::authority::trust::{
+            ENDORSEMENT_DOMAIN, EndorsementBody, NODE_DOMAIN, PRINCIPAL_EVENT_DOMAIN,
+            PRINCIPAL_EVENT_SCHEMA, PRINCIPAL_PIN_DOMAIN, PRINCIPAL_PIN_SCHEMA,
+            PUBLICATION_OPERATOR_DOMAIN, PrincipalEventBody, PrincipalEventKind, PrincipalPinBody,
+            PublicationLimits, PublicationRecord, PublicationRoot,
+        };
+        use ryeos_engine::principal_contract::AuthorizedKeyPrincipalClass;
+        use ryeos_node_runtime::remote_delegation::{
+            DelegationBody, DelegationParties, REMOTE_DELEGATION_DOMAIN,
+        };
+        use ryeos_request_signing::REQUEST_SIGNING_DOMAIN;
+
+        use crate::handlers::admission_claim::{ADMISSION_CLAIM_DOMAIN, claim_string};
+
+        let hex64 = |c: char| c.to_string().repeat(64);
+        let fp = format!("fp:{}", hex64('a'));
+        let pid = format!("pid:v1:{}", hex64('b'));
+        // The act signs the hex digest of `"{domain}\n{body}"`: the digest
+        // the builder returns must be exactly that, so the domain is in the
+        // hashed bytes.
+        fn hashed<T: serde::Serialize>(domain: &str, body: &T) -> String {
+            lillux::sha256_hex(
+                format!("{domain}\n{}", serde_json::to_string(body).unwrap()).as_bytes(),
+            )
+        }
+
+        let event = PrincipalEventBody {
+            schema: PRINCIPAL_EVENT_SCHEMA.to_owned(),
+            principal: pid.clone(),
+            seq: 1,
+            previous: hex64('e'),
+            kind: PrincipalEventKind::RetireKey,
+            subject: fp.clone(),
+            subject_public: None,
+            vouched: Vec::new(),
+            signer: fp.clone(),
+            signer_public: "pub".to_owned(),
+        };
+        assert_eq!(
+            event.digest().unwrap(),
+            hashed(PRINCIPAL_EVENT_DOMAIN, &event)
+        );
+
+        let pin = PrincipalPinBody {
+            schema: PRINCIPAL_PIN_SCHEMA.to_owned(),
+            principal: pid.clone(),
+            head_seq: 0,
+            head_digest: hex64('e'),
+            request_digest: hex64('d'),
+        };
+        assert_eq!(pin.id().unwrap(), hashed(PRINCIPAL_PIN_DOMAIN, &pin));
+
+        let endorsement = EndorsementBody::standing(
+            &ryeos_state::project_identity::ProjectIdentity::new(
+                pid.parse().unwrap(),
+                ryeos_state::project_identity::ProjectName::new("p").unwrap(),
+            ),
+            &fp,
+            vec!["k".to_owned()],
+            None,
+            "2026-01-01T00:00:00Z",
+            &"0".repeat(32),
+            &hex64('f'),
+        );
+        assert_eq!(
+            endorsement.digest().unwrap(),
+            hashed(ENDORSEMENT_DOMAIN, &endorsement)
+        );
+
+        let delegation = DelegationBody::new(
+            &fp,
+            DelegationParties {
+                delegate_site: "a",
+                delegate_node: "fp:b",
+                audience_site: "c",
+                audience_node: "fp:d",
+            },
+            &["s".to_owned()],
+            1_800_000_000,
+        );
+        assert_eq!(
+            delegation.digest().unwrap(),
+            hashed(REMOTE_DELEGATION_DOMAIN, &delegation)
+        );
+
+        let publication = PublicationRecord {
+            schema: "s".to_owned(),
+            id: "0".repeat(32),
+            nonce: "n".to_owned(),
+            node_fingerprint: fp.clone(),
+            root: PublicationRoot {
+                kind: "k".to_owned(),
+                manifest_hash: hex64('c'),
+            },
+            bundle_name: "b".to_owned(),
+            version: "1.0.0".to_owned(),
+            not_after: "2027-01-01T00:00:00Z".to_owned(),
+            created_at: "2026-01-01T00:00:00Z".to_owned(),
+            limits: PublicationLimits {
+                max_bytes_per_read: 1,
+            },
+            statement: "x".to_owned(),
+        };
+        assert!(
+            publication
+                .operator_signing_text()
+                .unwrap()
+                .starts_with(&format!("{PUBLICATION_OPERATOR_DOMAIN}\n"))
+        );
+
+        let request_string = ryeos_request_signing::string_to_sign(
+            "post",
+            "/x",
+            &hex64('1'),
+            "1700000000",
+            "n1",
+            &fp,
+        );
+        assert!(request_string.starts_with(&format!("{REQUEST_SIGNING_DOMAIN}\n")));
+        assert_eq!(
+            request_content_hash("post", "/x", &hex64('1'), "1700000000", "n1", &fp),
+            lillux::sha256_hex(request_string.as_bytes())
+        );
+
+        let forwarded_string = format!(
+            "{FORWARDED_REQUEST_DOMAIN}\nPOST\n/x\n{}\n1700000000\nn1\n{fp}\npk\nps\nfk\nsite",
+            hex64('1')
+        );
+        assert_eq!(
+            forwarding_request_content_hash(
+                "post",
+                "/x",
+                &hex64('1'),
+                "1700000000",
+                "n1",
+                &fp,
+                "pk",
+                "ps",
+                "fk",
+                "site",
+            ),
+            lillux::sha256_hex(forwarded_string.as_bytes())
+        );
+
+        assert!(
+            claim_string(
+                &fp,
+                &hex64('c'),
+                AuthorizedKeyPrincipalClass::RemotePrincipal,
+                "pub",
+                None,
+                &[],
+                1_700_000_000,
+                "n1",
+            )
+            .starts_with(&format!("{ADMISSION_CLAIM_DOMAIN}\n"))
+        );
+
+        let domains = [
+            REQUEST_SIGNING_DOMAIN,
+            FORWARDED_REQUEST_DOMAIN,
+            ADMISSION_CLAIM_DOMAIN,
+            ENDORSEMENT_DOMAIN,
+            PRINCIPAL_EVENT_DOMAIN,
+            PRINCIPAL_PIN_DOMAIN,
+            REMOTE_DELEGATION_DOMAIN,
+            PUBLICATION_OPERATOR_DOMAIN,
+            NODE_DOMAIN,
+        ];
+        for (i, a) in domains.iter().enumerate() {
+            for (j, b) in domains.iter().enumerate() {
+                if i != j {
+                    assert!(
+                        !format!("{a}\n").starts_with(&format!("{b}\n")),
+                        "{b} is a prefix of {a}"
+                    );
+                }
+            }
+        }
     }
 
     use base64::Engine;
@@ -1075,6 +1381,7 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
+    use lillux::crypto::Signature;
     use ryeos_node_runtime::identity::NodeIdentity;
 
     fn make_node_identity(sk: &SigningKey, dir: &std::path::Path) -> NodeIdentity {
@@ -1609,6 +1916,7 @@ mod tests {
             ),
             vault: Arc::new(ryeos_app::vault::EmptyVault),
             provider_env: std::sync::Arc::new(ryeos_app::vault::ProviderEnvironment::none()),
+            route_handlers: Default::default(),
             vault_ceilings: std::sync::Arc::new(ryeos_app::vault::VaultCeilings::operator_only(
                 "fp:test-operator",
             )),
@@ -1782,13 +2090,12 @@ mod tests {
         let signature = base64::engine::general_purpose::STANDARD
             .decode(headers.get("x-ryeos-signature").unwrap().to_str().unwrap())
             .unwrap();
-        client_key
-            .verifying_key()
-            .verify(
-                digest.as_bytes(),
-                &Signature::from_slice(&signature).unwrap(),
-            )
-            .expect("the request digest is exactly what the caller signed");
+        lillux::crypto::verify_ed25519(
+            &client_key.verifying_key(),
+            digest.as_bytes(),
+            &Signature::from_slice(&signature).unwrap(),
+        )
+        .expect("the request digest is exactly what the caller signed");
         assert_ne!(
             signed_request_digest("fp:audience", "POST", &uri, &headers, b"{}"),
             Some(digest),

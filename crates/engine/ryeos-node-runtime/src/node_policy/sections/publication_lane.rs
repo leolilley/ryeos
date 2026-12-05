@@ -180,6 +180,10 @@ impl TypedNodePolicy for PublicationLanePolicy {
 pub struct PublicationLanePolicySection;
 
 impl NodePolicySection for PublicationLanePolicySection {
+    fn accepted_schemas(&self) -> &'static [u32] {
+        &[1]
+    }
+
     fn name(&self) -> &'static str {
         SECTION_NAME
     }

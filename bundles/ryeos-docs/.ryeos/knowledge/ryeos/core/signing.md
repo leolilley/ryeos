@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T09:22:30Z:ca0850428b28d0be4a9b87678e8f668f85e9b493f930b2d1028136b592108697:IsOrJ7Yn4/dYWMI/pJNbkJ8Fr35nrvQ8vXXkLWBYXMdeoPl8EnVg4ezQLlUY3Ro+zl3QetsDb3uqzogkZnDIAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-04T01:14:52Z:0df2df30210ff6640e2204c636aac07db2558b525d600236265bbe096f34096c:ymr40HJAWwEraDLRiIAMStnL8J7VrU8l6r0OGzSsx7L41xIgpfJHKbZsPvwEC2j9ZCREwNmBvqSPnJh7NEM0Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 category: ryeos/core
@@ -53,6 +53,14 @@ The envelope prefix and suffix vary by file type:
 | YAML (`*.yaml`) | `#` | (none) |
 | Markdown (`*.md`) | `<!--` | `-->` |
 | Other | Configurable via `SignatureEnvelope` | (none) |
+
+Each kind declares which file extensions it accepts and the envelope for each:
+a tool takes `.py` and `.sh` (`#`, below the shebang), `.yaml` and `.yml`
+(`#`), and `.js`, `.ts`, `.mjs` and `.cjs` (`//`); configuration takes YAML.
+No kind accepts `.json`: JSON has no comment to carry the signature line, and
+a signed file that parsed as YAML under a `.json` name would not be JSON, so
+authoring an item with that extension is refused. Configuration a worker
+writes is YAML.
 
 The signed content is every byte of the file except the signature line
 itself. For scripts with a shebang (`.py`, `.sh`), the signature line

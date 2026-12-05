@@ -304,6 +304,14 @@ pub enum DispatchError {
     /// Protocol descriptor not found in the protocol registry.
     #[error("protocol `{0}` not registered")]
     ProtocolNotRegistered(String),
+    /// The protocol's declared recording depth is not one the resolved
+    /// executor provides; refused before anything is spawned.
+    #[error("{reason}")]
+    RecordingDepthUnavailable { reason: String },
+    /// An item's `recording_depths` names a protocol the item does not run
+    /// under itself; refused before anything is spawned.
+    #[error("{reason}")]
+    RecordingDepthForeignProtocol { reason: String },
     /// Streaming protocol cannot be invoked with launch_mode=detached.
     #[error("streaming protocols cannot be invoked with launch_mode=detached")]
     StreamingNotDetachable,
@@ -481,6 +489,41 @@ pub fn required_secret_remediation(env_var: &str) -> String {
 }
 
 impl DispatchError {
+    /// A refusal to set up the config roots of a launch. A root of another
+    /// space at the node-config directory is the operator's to correct, so it
+    /// keeps its code; anything else is internal.
+    pub(crate) fn from_config_roots(error: ryeos_engine::error::EngineError) -> Self {
+        match error {
+            error @ ryeos_engine::error::EngineError::ConfigRootAmbiguous { .. } => {
+                Self::LaunchPreparationFailed {
+                    code: "config_root_ambiguous".to_owned(),
+                    message: error.to_string(),
+                    classification: "configuration".to_owned(),
+                    binding: None,
+                    details: Box::new(BTreeMap::new()),
+                }
+            }
+            other => Self::Internal(other.into()),
+        }
+    }
+
+    /// The same refusal where config roots were set up behind an `anyhow`
+    /// boundary: it is carried as the coded dispatch error. Every other error
+    /// is returned as it came.
+    pub(crate) fn code_config_roots_refusal(error: anyhow::Error) -> anyhow::Error {
+        use ryeos_engine::error::EngineError;
+        if !matches!(
+            error.downcast_ref::<EngineError>(),
+            Some(EngineError::ConfigRootAmbiguous { .. })
+        ) {
+            return error;
+        }
+        match error.downcast::<EngineError>() {
+            Ok(refusal) => anyhow::Error::new(Self::from_config_roots(refusal)),
+            Err(error) => error,
+        }
+    }
+
     /// Mark a failure as occurring before authoritative root admission.
     ///
     /// The wrapper is deliberately classification-transparent: callers still
@@ -613,6 +656,9 @@ impl DispatchError {
             Self::ProtocolNotRegistered(_) | Self::TargetSiteForwardBadGateway { .. } => {
                 StatusCode::BAD_GATEWAY
             }
+            Self::RecordingDepthUnavailable { .. } | Self::RecordingDepthForeignProtocol { .. } => {
+                StatusCode::UNPROCESSABLE_ENTITY
+            }
             Self::StreamingNotDetachable => StatusCode::BAD_REQUEST,
             Self::ProcessCreationBusy { .. } | Self::ShuttingDown => {
                 StatusCode::SERVICE_UNAVAILABLE
@@ -700,6 +746,8 @@ impl DispatchError {
             Self::MethodNotImplemented { .. } => "method_not_implemented",
             Self::ProjectionInvariant { .. } => "projection_invariant",
             Self::ProtocolNotRegistered(_) => "protocol_not_registered",
+            Self::RecordingDepthUnavailable { .. } => "recording_depth_unavailable",
+            Self::RecordingDepthForeignProtocol { .. } => "recording_depth_foreign_protocol",
             Self::StreamingNotDetachable => "streaming_not_detachable",
             Self::InvalidLaunchMode { .. } => "invalid_launch_mode",
             Self::ComposedValueContractViolation { .. } => "contract_violation",
@@ -831,6 +879,40 @@ pub(crate) fn native_headroom_refusal(
 mod tests {
     use super::*;
     use axum::http::StatusCode;
+
+    #[test]
+    fn an_ambiguous_config_root_keeps_its_code_and_other_errors_stay_internal() {
+        use ryeos_engine::error::EngineError;
+        let refused = DispatchError::from_config_roots(EngineError::ConfigRootAmbiguous {
+            path: "/node/.ryeos".to_owned(),
+            spaces: "node, project".to_owned(),
+        });
+        assert_eq!(refused.code(), "config_root_ambiguous");
+        assert_eq!(refused.http_status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(!refused.retryable());
+        assert!(refused.to_string().contains("/node/.ryeos"), "{refused}");
+
+        let other = DispatchError::from_config_roots(EngineError::Internal("x".to_owned()));
+        assert!(matches!(other, DispatchError::Internal(_)), "{other}");
+
+        let carried = DispatchError::code_config_roots_refusal(anyhow::Error::new(
+            EngineError::ConfigRootAmbiguous {
+                path: "/node/.ryeos".to_owned(),
+                spaces: "node, project".to_owned(),
+            },
+        ));
+        assert_eq!(
+            carried.downcast_ref::<DispatchError>().map(|e| e.code()),
+            Some("config_root_ambiguous")
+        );
+        let untouched = DispatchError::code_config_roots_refusal(anyhow::Error::new(
+            EngineError::Internal("x".to_owned()),
+        ));
+        assert!(
+            untouched.downcast_ref::<EngineError>().is_some(),
+            "{untouched}"
+        );
+    }
 
     #[test]
     fn selected_qualification_refusal_is_a_typed_non_retryable_conflict() {

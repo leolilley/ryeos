@@ -17,7 +17,7 @@
 //! admitted operator may mint a session on the local lane; a second admitted
 //! key stands in for "another key". Revoking the signer record of a running
 //! daemon is not possible in this harness, so the owner-changed branches
-//! (retired key, re-pin, unlink) are covered by the unit tests of
+//! (retired key, re-pin) are covered by the unit tests of
 //! `ryeos-ui::bound_session`; this test removes the grant instead.
 
 use ryeosd::test_support as common;

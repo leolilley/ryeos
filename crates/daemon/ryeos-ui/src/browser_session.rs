@@ -100,7 +100,7 @@ pub struct LaunchContext {
     /// signed by exactly this key.
     pub bound_key: Option<String>,
     /// The owner the minting key resolved to at mint time, recorded once.
-    pub owner: Option<ryeos_engine::trust::ResolvedOwner>,
+    pub owner: Option<ryeos_state::principal_id::PrincipalId>,
     /// Exact live project directory selected while the signed caller's
     /// project authority was checked. The browser retains no filesystem
     /// coordinate capable of replacing this descriptor authority.
@@ -751,7 +751,7 @@ pub struct BrowserSession {
     /// session was minted bound. Cookie-only requests are refused.
     pub bound_key: Option<String>,
     /// The owner the minting key resolved to at mint time.
-    pub owner: Option<ryeos_engine::trust::ResolvedOwner>,
+    pub owner: Option<ryeos_state::principal_id::PrincipalId>,
     /// Original authored launch composition. It is immutable provenance, not
     /// a mutable current/default project authority.
     pub root_attachment_id: String,
@@ -5330,13 +5330,10 @@ pub(crate) mod tests {
         );
     }
 
-    fn fixture_owner(digit: char) -> ryeos_engine::trust::ResolvedOwner {
-        ryeos_engine::trust::ResolvedOwner {
-            principal: format!("pid:v1:{}", digit.to_string().repeat(64))
-                .parse()
-                .expect("fixture principal"),
-            via: ryeos_engine::trust::OwnerVia::Solo,
-        }
+    fn fixture_owner(digit: char) -> ryeos_state::principal_id::PrincipalId {
+        format!("pid:v1:{}", digit.to_string().repeat(64))
+            .parse()
+            .expect("fixture principal")
     }
 
     #[test]
@@ -5355,7 +5352,7 @@ pub(crate) mod tests {
     #[test]
     fn an_unbound_session_records_no_key_and_no_owner() {
         // An unbound session's owner is resolved live on every use, so a
-        // revoke, retire, re-pin or unlink is seen at once; a recorded owner
+        // revoke, retire or re-pin is seen at once; a recorded owner
         // offered by the launch context is not kept.
         let store = BrowserSessionStore::new();
         let mut ctx = test_context();

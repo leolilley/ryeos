@@ -25,10 +25,10 @@ pub const OFFICIAL_PUBLISHER_FINGERPRINTS: &[&str] =
 
 /// Whether a retired known-public key may stay in a mixed node, so that the
 /// in-place move off the development key can finish by revoking it. That is
-/// safe only in a build that refuses every new registration under a retired
-/// signer (`trust_signer_retired`); until then a retired known-public key is
-/// refused like an active one.
-pub const RETIRED_KNOWN_PUBLIC_ADMITTED: bool = false;
+/// safe because this build refuses every new registration under a retired
+/// signer (`trust_signer_retired`) and a retired key verifies only what the
+/// node held when it was retired.
+pub const RETIRED_KNOWN_PUBLIC_ADMITTED: bool = true;
 
 /// Refusal code, stable for tests, doctor and operators.
 pub const KNOWN_PUBLIC_TRUST_REFUSED_CODE: &str = "known_public_trust_in_mixed_node";
@@ -401,11 +401,11 @@ mod tests {
     }
 
     #[test]
-    fn the_shipped_build_does_not_yet_admit_a_retired_known_public_key() {
+    fn the_shipped_build_admits_a_retired_known_public_key() {
         const {
             assert!(
-                !RETIRED_KNOWN_PUBLIC_ADMITTED,
-                "flip only with a refusal of every new registration under a retired signer"
+                RETIRED_KNOWN_PUBLIC_ADMITTED,
+                "admitted because new registrations under a retired signer are refused"
             )
         };
     }
