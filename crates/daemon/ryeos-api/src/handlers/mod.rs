@@ -144,6 +144,8 @@ pub mod scheduler_deregister;
 #[cfg(feature = "scheduling")]
 pub mod scheduler_explain;
 #[cfg(feature = "scheduling")]
+pub mod scheduler_explain_fire;
+#[cfg(feature = "scheduling")]
 pub mod scheduler_list;
 #[cfg(feature = "scheduling")]
 pub mod scheduler_pause;
@@ -406,6 +408,8 @@ pub const ALL: &[ServiceDescriptor] = &[
     scheduler_deregister::DESCRIPTOR,
     #[cfg(feature = "scheduling")]
     scheduler_explain::DESCRIPTOR,
+    #[cfg(feature = "scheduling")]
+    scheduler_explain_fire::DESCRIPTOR,
     #[cfg(feature = "scheduling")]
     scheduler_list::DESCRIPTOR,
     #[cfg(feature = "scheduling")]

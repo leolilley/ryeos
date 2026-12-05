@@ -130,6 +130,10 @@ impl TypedNodePolicy for NodeLaunchTrustPolicy {
 pub struct NodeLaunchTrustPolicySection;
 
 impl NodePolicySection for NodeLaunchTrustPolicySection {
+    fn accepted_schemas(&self) -> &'static [u32] {
+        &[1]
+    }
+
     fn name(&self) -> &'static str {
         SECTION_NAME
     }

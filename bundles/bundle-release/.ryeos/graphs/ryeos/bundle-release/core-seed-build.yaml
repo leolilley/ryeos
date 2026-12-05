@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-23T04:20:49Z:e075c7a28e16d4f6880e48690424860c346467a26fa174b068146a88f6d799f4:gi6ghResnDgBWlSk8UlsSQi66HYFJ1vBekAcT2UJ9EZuLp/CX1Zz8Przua4Bbs5jypVWQn0K0pBRcezJ2alWAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T22:16:49Z:d233abbfc213de3907a84d1804c06ddb6275b51e7123ef2734738fccf086b3e8:68lUHjUH0GIwpF1QKHNtYkDAAlZaADsadCsF3er9327p/mkzoj+GQxFDmDHrK6pLSryE5IrOSAQYN2iQ2gvJAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 version: "1.0.1"
 category: ryeos/bundle-release
 description: Build the exact unsigned Core generation that will seed a measured RyeOS substrate.
@@ -8,7 +8,7 @@ external_product_slots:
   - {id: platform, relationship_ref: config:bundle-release/execution-environment-products, relationship: platform_to_core_seed_build, kind: tree, mount_root: execution_runtime, mount: platform}
   - {id: cargo-vendor, relationship_ref: config:bundle-release/execution-environment-products, relationship: cargo_vendor_to_core_seed_build, kind: tree, mount_root: execution_runtime, mount: cargo-vendor}
   - {id: static-link-inputs, relationship_ref: config:bundle-release/execution-environment-products, relationship: static_link_inputs_to_core_seed_build, kind: tree, mount_root: execution_runtime, mount: static-link-inputs}
-product_recipe: config:bundle-release/core-seed-build-products
+product_recipe: config:release-execution/core-seed-build-products
 requires:
   capabilities:
     declared:

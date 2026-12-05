@@ -37,12 +37,16 @@ pub const BUILD_GRAPH: &str = "graph:ryeos/bundle-release/native-build";
 pub const PORTABLE_BUILD_GRAPH: &str = "graph:ryeos/bundle-release/portable-build";
 pub const CAPTURE_GRAPH: &str = "graph:ryeos/bundle-release/signed-capture";
 pub const PORTABLE_CAPTURE_GRAPH: &str = "graph:ryeos/bundle-release/portable-signed-capture";
-pub const BUILD_RECIPE_REF: &str = "config:bundle-release/native-build-products";
-pub const PORTABLE_BUILD_RECIPE_REF: &str = "config:bundle-release/portable-build-products";
-pub const CAPTURE_RECIPE_REF: &str = "config:bundle-release/signed-capture-products";
+pub const BUILD_RECIPE_REF: &str =
+    ryeos_bundle::release_execution_recipe_ref!("native-build-products");
+pub const PORTABLE_BUILD_RECIPE_REF: &str =
+    ryeos_bundle::release_execution_recipe_ref!("portable-build-products");
+pub const CAPTURE_RECIPE_REF: &str =
+    ryeos_bundle::release_execution_recipe_ref!("signed-capture-products");
 pub const PORTABLE_CAPTURE_RECIPE_REF: &str =
-    "config:bundle-release/portable-signed-capture-products";
-pub const SUBSTRATE_BUILD_RECIPE_REF: &str = "config:bundle-release/substrate-build-products";
+    ryeos_bundle::release_execution_recipe_ref!("portable-signed-capture-products");
+pub const SUBSTRATE_BUILD_RECIPE_REF: &str =
+    ryeos_bundle::release_execution_recipe_ref!("substrate-build-products");
 pub const SUBSTRATE_BUILD_GRAPH: &str = "graph:ryeos/bundle-release/substrate-build";
 
 /// The publisher may authorize only this receipt-shaped substrate producer.
@@ -105,7 +109,7 @@ impl AuthorizeSubstrateBuildRecipeRequest {
         let bounds = json!({"maximum_entries":2,"maximum_depth":2,
             "maximum_file_bytes":65536,"maximum_total_bytes":65536});
         let body = json!({
-            "category":"bundle-release", "version":"1.0.0",
+            "category":ryeos_bundle::RELEASE_EXECUTION_NAMESPACE, "version":"1.0.0",
             "description":"Receipt-only captured product contract for one measured RyeOS substrate release.",
             "recipe_purpose":"bundle_release_v1",
             "release_recipe_authorization": {
@@ -339,7 +343,7 @@ impl AuthorizeCaptureRecipeRequest {
             "maximum_file_bytes":ryeos_state::external_content::MAX_CAPTURE_FILE_BYTES,
             "maximum_total_bytes":ryeos_state::external_content::MAX_CAPTURE_BYTES});
         let body = json!({
-            "category":"bundle-release", "version":"1.0.0",
+            "category":ryeos_bundle::RELEASE_EXECUTION_NAMESPACE, "version":"1.0.0",
             "description":"Exact admitted signed-tree capture output recipe.",
             "recipe_purpose":"bundle_release_v1",
             "release_recipe_authorization": {
@@ -490,7 +494,7 @@ impl AuthorizeBuildRecipeRequest {
             "maximum_file_bytes":ryeos_state::external_content::MAX_CAPTURE_FILE_BYTES,
             "maximum_total_bytes":ryeos_state::external_content::MAX_CAPTURE_BYTES});
         let body = json!({
-            "category":"bundle-release", "version":"1.0.0",
+            "category":ryeos_bundle::RELEASE_EXECUTION_NAMESPACE, "version":"1.0.0",
             "description":"Exact admitted release build and signed-capture input recipe.",
             "recipe_purpose":"bundle_release_v1",
             "release_recipe_authorization": {
@@ -703,7 +707,7 @@ mod tests {
         let request = substrate_request();
         let source = include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../../bundles/bundle-release/.ryeos/config/bundle-release/substrate-build-products.yaml"
+            "/../../../bundles/bundle-release/.ryeos/config/release-execution/substrate-build-products.yaml"
         ));
         request.validate_source_template(source).unwrap();
         let body: Value = serde_json::from_str(&request.config_body().unwrap()).unwrap();

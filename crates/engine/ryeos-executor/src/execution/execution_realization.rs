@@ -852,6 +852,7 @@ mod tests {
                 protocol_descriptor_document: String::new(),
                 command: ryeos_state::objects::AdmittedDirectCommandClosure::NodePolicy,
                 admitted_project_root: None,
+                recording_depths: Vec::new(),
             }
         };
         persistent_session_execution_authority(&closure(&endpoint_plan(false))).unwrap();

@@ -87,6 +87,90 @@ impl std::fmt::Display for SectionSchemaStale {
 
 impl std::error::Error for SectionSchemaStale {}
 
+/// Refuse a section body by its schema number, read before the body: older
+/// than every number the build reads is [`SectionSchemaStale`] (the loader
+/// adds the cure), newer is [`SectionSchemaNewer`], and a body of a section
+/// that has a schema but names none is [`SectionSchemaMissing`].
+pub(crate) fn check_section_schema(
+    section: &str,
+    accepted: &[u32],
+    body: &serde_json::Value,
+) -> Result<()> {
+    let (Some(&oldest), Some(&current)) = (accepted.iter().min(), accepted.iter().max()) else {
+        return Ok(());
+    };
+    let held = body
+        .get("schema")
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|held| u32::try_from(held).ok());
+    let Some(held) = held else {
+        return Err(SectionSchemaMissing {
+            section: section.to_owned(),
+            required: current,
+        }
+        .into());
+    };
+    if accepted.contains(&held) {
+        Ok(())
+    } else if held < oldest {
+        Err(SectionSchemaStale {
+            section: section.to_owned(),
+            stored: held,
+            required: current,
+        }
+        .into())
+    } else {
+        Err(SectionSchemaNewer {
+            section: section.to_owned(),
+            stored: held,
+            required: current,
+        }
+        .into())
+    }
+}
+
+/// A section body is stored at a schema newer than this release reads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SectionSchemaNewer {
+    pub section: String,
+    pub stored: u32,
+    pub required: u32,
+}
+
+impl std::fmt::Display for SectionSchemaNewer {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "`{}` node policy is stored at schema {}, newer than the schema {} this release \
+             reads; run the release that wrote it, or with the daemon stopped replace the \
+             generation with `{POLICY_GENERATION_RESET_COMMAND}`",
+            self.section, self.stored, self.required
+        )
+    }
+}
+
+impl std::error::Error for SectionSchemaNewer {}
+
+/// A section body that must name its schema names none.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SectionSchemaMissing {
+    pub section: String,
+    pub required: u32,
+}
+
+impl std::fmt::Display for SectionSchemaMissing {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "`{}` node policy names no schema; this release reads schema {}; with the daemon \
+             stopped replace the generation with `{POLICY_GENERATION_RESET_COMMAND}`",
+            self.section, self.required
+        )
+    }
+}
+
+impl std::error::Error for SectionSchemaMissing {}
+
 /// The installed generation holds a section at a schema this release no
 /// longer reads, so the node does not load. The cure is the stopped-node
 /// policy generation replacement. `profile` and `host_class` are the node's
@@ -282,7 +366,7 @@ impl NodeInitProfile {
             signer_fingerprint: String::new(),
         };
         let record = section
-            .parse(&context, body)
+            .parse_record(&context, body)
             .with_context(|| format!("validate `{}` node policy", T::SECTION_NAME))?;
         record
             .as_any()
@@ -507,7 +591,7 @@ pub fn validate_policy_bodies(
             signer_fingerprint: String::new(),
         };
         let record = section
-            .parse(&context, body)
+            .parse_record(&context, body)
             .with_context(|| format!("validate `{section_name}` node policy"))?;
         if record.section_name() != section_name {
             bail!("node policy compiler `{section_name}` returned the wrong typed record");
