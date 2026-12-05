@@ -450,21 +450,24 @@ async fn start_publisher_with_items_bundle() -> (DaemonHarness, FastFixture) {
                 )?;
                 Ok(())
             })?;
-            let manifest = state_path
-                .join(".ryeos/bundles")
-                .join(ITEMS_BUNDLE)
-                .join(".ryeos/manifest.yaml");
-            std::fs::write(
-                &manifest,
-                sign_at(
-                    &format!(
-                        "name: {ITEMS_BUNDLE}\nversion: 1.0.0\ndescription: items only\nprovides_kinds: []\nrequires_kinds:\n  - tool\n  - knowledge\nuses_kinds: []\n"
-                    ),
-                    "#",
-                    None,
-                ),
-            )?;
-            Ok(())
+            common::fast_fixture::edit_registered_bundle(
+                state_path,
+                ITEMS_BUNDLE,
+                fixture,
+                |root| {
+                    std::fs::write(
+                        root.join(".ryeos/manifest.yaml"),
+                        sign_at(
+                            &format!(
+                                "name: {ITEMS_BUNDLE}\nversion: 1.0.0\ndescription: items only\nprovides_kinds: []\nrequires_kinds:\n  - tool\n  - knowledge\nuses_kinds: []\n"
+                            ),
+                            "#",
+                            None,
+                        ),
+                    )?;
+                    Ok(())
+                },
+            )
         },
         |_| {},
     )
@@ -692,7 +695,7 @@ async fn a_bundle_that_carries_more_than_invoked_items_stages_nothing_and_writes
         );
         let listed = listing(&b).await;
         assert!(staged_entry(&listed, bundle).is_none(), "{listed:#}");
-        assert!(!b.state_path.join(".ryeos/bundles").join(bundle).exists());
+        assert!(!ryeos_node_runtime::bundle_store::is_registered(&b.state_path, bundle));
     }
     // A refused stage appends nothing to the node-signed offline ledger.
     assert_eq!(receipt_count(&b), receipts_before);
@@ -768,10 +771,7 @@ async fn a_lift_the_policy_no_longer_names_is_refused_at_apply_and_shown_to_the_
     );
     assert_eq!(receipt_count(&b), receipts_before + 1);
     assert!(
-        !b.state_path
-            .join(".ryeos/bundles")
-            .join(NAMED_BUNDLE)
-            .exists()
+        !ryeos_node_runtime::bundle_store::is_registered(&b.state_path, NAMED_BUNDLE)
     );
 
     // The operator sees the stage as apply_refused with the closed code.
@@ -832,10 +832,7 @@ async fn a_stage_whose_record_names_another_publication_than_its_evidence_is_ref
     assert_eq!(result["outcome"], "refused", "{result:#}");
     assert_eq!(result["code"], "lane_evidence_invalid", "{result:#}");
     assert!(
-        !b.state_path
-            .join(".ryeos/bundles")
-            .join(ITEMS_BUNDLE)
-            .exists()
+        !ryeos_node_runtime::bundle_store::is_registered(&b.state_path, ITEMS_BUNDLE)
     );
 }
 

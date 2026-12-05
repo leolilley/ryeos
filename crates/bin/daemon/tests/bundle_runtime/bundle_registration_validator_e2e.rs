@@ -16,7 +16,7 @@ use common::fast_fixture::{FastFixture, seal_initialized_state};
 /// A registration the node key did not sign: its body is valid, its signer is
 /// a pinned publisher key.
 fn plant_publisher_signed_registration(state: &Path, fixture: &FastFixture) {
-    let bundle = state.join(".ryeos/bundles/extra");
+    let bundle = state.join(".ryeos/bundle-built/extra");
     std::fs::create_dir_all(&bundle).expect("create the bundle directory");
     let body = format!("kind: node\npath: {}\n", bundle.display());
     let signed = lillux::signature::sign_content(&body, &fixture.publisher, "#", None);

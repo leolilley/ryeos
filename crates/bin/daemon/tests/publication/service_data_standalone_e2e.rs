@@ -56,9 +56,9 @@ fn write_testbundle_source(harness: &StandaloneHarness) -> tempfile::TempDir {
     let src_kinds = src.path().join(".ryeos/node/engine/kinds/testkind");
     std::fs::create_dir_all(&src_kinds).unwrap();
     // Core is installed as an ordinary bundle below the node app root.
-    let core_kind = harness
-        .app_root
-        .join(".ryeos/bundles/core/.ryeos/node/engine/kinds/config/config.kind-schema.yaml");
+    let core_kind = ryeos_node_runtime::bundle_store::installed_bundle_root(&harness.app_root, "core")
+        .unwrap()
+        .join(".ryeos/node/engine/kinds/config/config.kind-schema.yaml");
     let config_schema = std::fs::read_to_string(&core_kind).expect("read core config kind schema");
     let test_schema = lillux::signature::strip_signature_lines(&config_schema)
         .replace(
@@ -123,9 +123,9 @@ async fn standalone_bundle_install_then_list_then_remove() {
     );
 
     // 2. Verify the bundle was copied to disk.
-    let installed = harness.app_root.join(
-        ".ryeos/bundles/testbundle/.ryeos/node/engine/kinds/testkind/testkind.kind-schema.yaml",
-    );
+    let installed = ryeos_node_runtime::bundle_store::installed_bundle_root(&harness.app_root, "testbundle")
+        .unwrap()
+        .join(".ryeos/node/engine/kinds/testkind/testkind.kind-schema.yaml");
     assert!(
         installed.exists(),
         "expected installed kind schema at {} (install handler didn't copy)",

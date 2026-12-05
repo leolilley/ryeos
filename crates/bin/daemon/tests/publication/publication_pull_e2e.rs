@@ -165,7 +165,7 @@ async fn a_second_node_pulls_a_published_bundle_with_the_pins_and_only_with_the_
     );
     // Nothing was installed by the refusals.
     assert!(
-        !b.state_path.join(".ryeos/bundles").join(BUNDLE).exists(),
+        !ryeos_node_runtime::bundle_store::is_registered(&b.state_path, BUNDLE),
         "a refused pull left a bundle behind"
     );
 
@@ -195,7 +195,7 @@ async fn a_second_node_pulls_a_published_bundle_with_the_pins_and_only_with_the_
         .expect("tree digest")
         .to_owned();
     assert!(
-        !b.state_path.join(".ryeos/bundles").join(BUNDLE).exists(),
+        !ryeos_node_runtime::bundle_store::is_registered(&b.state_path, BUNDLE),
         "a staged pull put a bundle in the bundle root"
     );
     assert!(
@@ -294,17 +294,28 @@ async fn start_publisher_with_stranger_bundle() -> (DaemonHarness, FastFixture) 
             register_config_fixture_bundle(state_path, UNPINNED_BUNDLE, fixture, |_| Ok(()))?;
             // The fixture signs the manifest with the shared fixture publisher;
             // sign it with the stranger instead.
-            let manifest = state_path
-                .join(".ryeos/bundles")
-                .join(UNPINNED_BUNDLE)
-                .join(".ryeos/manifest.yaml");
-            let body =
-                lillux::signature::strip_signature_lines(&std::fs::read_to_string(&manifest)?);
-            std::fs::write(
-                &manifest,
-                lillux::signature::sign_content_at(&body, &stranger, "#", None, FAST_FIXTURE_TIME),
-            )?;
-            Ok(())
+            common::fast_fixture::edit_registered_bundle(
+                state_path,
+                UNPINNED_BUNDLE,
+                fixture,
+                |root| {
+                    let manifest = root.join(".ryeos/manifest.yaml");
+                    let body = lillux::signature::strip_signature_lines(
+                        &std::fs::read_to_string(&manifest)?,
+                    );
+                    std::fs::write(
+                        &manifest,
+                        lillux::signature::sign_content_at(
+                            &body,
+                            &stranger,
+                            "#",
+                            None,
+                            FAST_FIXTURE_TIME,
+                        ),
+                    )?;
+                    Ok(())
+                },
+            )
         },
         |_| {},
     )
@@ -346,10 +357,7 @@ async fn a_publication_signed_by_a_publisher_the_puller_does_not_trust_is_refuse
 
     // Nothing was installed and the pull added no trust.
     assert!(
-        !b.state_path
-            .join(".ryeos/bundles")
-            .join(UNPINNED_BUNDLE)
-            .exists(),
+        !ryeos_node_runtime::bundle_store::is_registered(&b.state_path, UNPINNED_BUNDLE),
         "a refused pull left a bundle behind"
     );
     assert!(
@@ -420,7 +428,7 @@ fn assert_nothing_staged(b: &DaemonHarness) {
         "a refused pull staged something"
     );
     assert!(
-        !b.state_path.join(".ryeos/bundles").join(BUNDLE).exists(),
+        !ryeos_node_runtime::bundle_store::is_registered(&b.state_path, BUNDLE),
         "a refused pull left a bundle behind"
     );
 }
@@ -503,7 +511,7 @@ async fn a_pull_by_name_and_version_through_a_pinned_registry_stages_the_bundle(
         "the pull did not record the index high-water"
     );
     assert!(
-        !b.state_path.join(".ryeos/bundles").join(BUNDLE).exists(),
+        !ryeos_node_runtime::bundle_store::is_registered(&b.state_path, BUNDLE),
         "a staged pull put a bundle in the bundle root"
     );
 }

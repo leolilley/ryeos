@@ -789,7 +789,7 @@ fn plant_bundle(
     name: &str,
     manifest_body: &str,
 ) -> anyhow::Result<()> {
-    let root = state_path.join(".ryeos/bundles").join(name);
+    let root = state_path.join(".ryeos/bundle-built").join(name);
     std::fs::create_dir_all(root.join(".ryeos"))?;
     std::fs::write(
         root.join(".ryeos/manifest.yaml"),

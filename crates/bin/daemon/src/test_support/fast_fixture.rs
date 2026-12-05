@@ -1079,6 +1079,52 @@ pub(super) fn register_bundle_record_at(
     Ok(())
 }
 
+/// Change a registered bundle's tree: the edit runs on a copy, the copy becomes
+/// a new store folder, and the registration is rewritten to name it. The old
+/// folder is left in place, as a replace leaves it.
+pub fn edit_registered_bundle(
+    state_path: &Path,
+    bundle_name: &str,
+    fixture: &FastFixture,
+    edit: impl FnOnce(&Path) -> Result<()>,
+) -> Result<()> {
+    let current = ryeos_node_runtime::bundle_store::installed_bundle_root(state_path, bundle_name)?;
+    let scratch = state_path
+        .join(AI_DIR)
+        .join("fixture-edit")
+        .join(bundle_name);
+    let _ = fs::remove_dir_all(&scratch);
+    copy_tree_preserving(&current, &scratch)?;
+    edit(&scratch)?;
+    let body = node_bundle_record_body(state_path, bundle_name, &scratch)?;
+    let dir = state_path.join(AI_DIR).join("node").join("bundles");
+    let signed =
+        lillux::signature::sign_content_at(&body, &fixture.node, "#", None, FAST_FIXTURE_TIME);
+    fs::write(dir.join(format!("{bundle_name}.yaml")), signed)?;
+    Ok(())
+}
+
+fn copy_tree_preserving(source: &Path, target: &Path) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    fs::create_dir_all(target)?;
+    for entry in fs::read_dir(source)? {
+        let entry = entry?;
+        let from = entry.path();
+        let to = target.join(entry.file_name());
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            copy_tree_preserving(&from, &to)?;
+        } else if kind.is_symlink() {
+            std::os::unix::fs::symlink(fs::read_link(&from)?, &to)?;
+        } else {
+            fs::copy(&from, &to)?;
+        }
+    }
+    let mode = fs::metadata(source)?.permissions().mode();
+    fs::set_permissions(target, fs::Permissions::from_mode(mode))?;
+    Ok(())
+}
+
 /// Write a `kind: node` bundle record pointing at
 /// `bundles/ryeos-ui`, signed with the node key. Use this when
 /// a test needs the RyeOS UI bundle's UI routes and services.

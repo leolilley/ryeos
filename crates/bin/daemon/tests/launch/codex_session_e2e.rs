@@ -197,7 +197,7 @@ fn open_daemon_state(state_path: &Path) -> Result<TestStateStore> {
 /// directory, derived environment) and an active credential profile owned by
 /// the operator.
 fn plant_codex_double(state_path: &Path, fixture: &FastFixture, control: &Path) -> Result<()> {
-    let bundle_root = state_path.join(".ryeos/bundles").join(BUNDLE_NAME);
+    let bundle_root = state_path.join(".ryeos/bundle-built").join(BUNDLE_NAME);
     let double = DOUBLE_SOURCE
         .replace(
             "@@CONTROL@@",

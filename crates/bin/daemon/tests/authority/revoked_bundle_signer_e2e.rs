@@ -79,7 +79,7 @@ fn plant_second_publisher_bundle(
         SignerRole::Publisher,
         SignerScope::everywhere(),
     );
-    let root = state_path.join(".ryeos/bundles").join(BUNDLE);
+    let root = state_path.join(".ryeos/bundle-built").join(BUNDLE);
     std::fs::create_dir_all(root.join(".ryeos"))?;
     let manifest = format!(
         "name: {BUNDLE}\nversion: 1.0.0\ndescription: synthetic revoked-signer fixture\nprovides_kinds: []\nrequires_kinds:\n  - config\n  - handler\n  - parser\n  - runtime\nuses_kinds: []\n"

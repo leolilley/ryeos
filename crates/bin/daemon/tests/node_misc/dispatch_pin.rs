@@ -39,7 +39,7 @@ fn pin_test_signing_key() -> lillux::crypto::SigningKey {
 
 /// Pre-init hook used by the three native-runtime pin tests: pins
 /// `pin_test_signing_key()` in the app root's signer registry, then synthesizes a minimal registered
-/// `pin-fixture` bundle under `<app_root>/.ryeos/bundles/pin-fixture`
+/// `pin-fixture` bundle under `<app_root>/.ryeos/bundle-built/pin-fixture`
 /// carrying `.ryeos/runtimes/pin-fake-runtime.yaml` (`kind: runtime`,
 /// `serves: pin_fake_kind`, `binary_ref: bin/<triple>/pin-fake-runtime`)
 /// plus the `pin_fake_kind` schema. The v0.5.11 space collapse removed

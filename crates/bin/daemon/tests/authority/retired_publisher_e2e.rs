@@ -261,7 +261,7 @@ async fn a_node_boots_with_a_retired_publisher_bundle_and_refuses_its_successor(
         String::from_utf8_lossy(&installed.stdout),
         String::from_utf8_lossy(&installed.stderr)
     );
-    let bundle_root = app_root.join(".ryeos/bundles").join(HELD_BUNDLE);
+    let bundle_root = ryeos_node_runtime::bundle_store::installed_bundle_root(&app_root, HELD_BUNDLE).unwrap();
     let held_item = bundle_root.join(HELD_PATH);
     assert!(
         held_item.is_file(),
@@ -384,10 +384,7 @@ async fn a_node_boots_with_a_retired_publisher_bundle_and_refuses_its_successor(
         "install names the retired signer refusal:\n{stderr}"
     );
     assert!(
-        !app_root
-            .join(".ryeos/bundles")
-            .join(SUCCESSOR_BUNDLE)
-            .exists(),
+        !ryeos_node_runtime::bundle_store::is_registered(&app_root, SUCCESSOR_BUNDLE),
         "the refused bundle was not installed"
     );
     assert!(

@@ -263,26 +263,10 @@ impl ResponseMode for HandlerMode {
                 ),
             }
         })?;
-        let route_bundle_id = bundle_id_from_bundle_root(&project_root).ok_or_else(|| {
-            RouteConfigError::InvalidSourceConfig {
-                id: raw.id.clone(),
-                src: source_ref.into(),
-                reason: format!(
-                    "handler mode could not derive bundle id from bundle root '{}'",
-                    project_root.display()
-                ),
-            }
-        })?;
-        if route_bundle_id != source_bundle_id {
-            return Err(RouteConfigError::InvalidSourceConfig {
-                id: raw.id.clone(),
-                src: source_ref.into(),
-                reason: format!(
-                    "handler source bundle '{}' must match route bundle '{}'",
-                    source_bundle_id, route_bundle_id
-                ),
-            });
-        }
+        // The route's bundle is the one its handler source names. The bundle
+        // folder is a digest in the bundle store, so the registered name is
+        // only known at dispatch, which refuses a source in another bundle.
+        let route_bundle_id = source_bundle_id;
         let route_handler =
             ryeos_app::route_handler_principal::RouteHandlerPrincipal::for_installed_route(
                 &route_bundle_id,
@@ -659,6 +643,15 @@ fn assert_resolved_handler_source_anchored(
             ))
         })?
         .to_owned();
+    let source_bundle = ryeos_app::callback_token::effective_bundle_id_from_item_ref(source_ref)
+        .ok_or_else(|| {
+            RouteDispatchError::Internal(format!("handler source '{source_ref}' names no bundle"))
+        })?;
+    if source_bundle != route_bundle {
+        return Err(RouteDispatchError::Internal(format!(
+            "handler source bundle '{source_bundle}' must match route bundle '{route_bundle}'"
+        )));
+    }
     let bundle_engine = ctx
         .state
         .engine
@@ -862,14 +855,6 @@ pub(crate) fn bundle_root_from_route_source(source_file: &Path) -> Option<PathBu
         [root] => Some(root.clone()),
         _ => None,
     }
-}
-
-fn bundle_id_from_bundle_root(bundle_root: &Path) -> Option<String> {
-    bundle_root
-        .file_name()
-        .and_then(|name| name.to_str())
-        .filter(|name| !name.is_empty())
-        .map(str::to_string)
 }
 
 fn handler_output_value(value: &Value) -> &Value {
@@ -1397,15 +1382,17 @@ mod tests {
     }
 
     #[test]
-    fn compile_rejects_cross_bundle_source() {
+    fn compile_takes_the_route_bundle_from_the_handler_source() {
+        // The route bundle's folder is a digest in the bundle store, so the
+        // compiled route cannot name its bundle from the folder. Its source
+        // names it, and dispatch refuses a source outside the registered
+        // bundle the route file lives in.
         let mut raw = raw_handler_route(Value::Null);
         raw.response.source = Some("tool:other-bundle/webhook/track_click".into());
 
-        let err = match HandlerMode.compile(&raw) {
-            Ok(_) => panic!("expected cross-bundle source to be rejected"),
-            Err(err) => err.to_string(),
-        };
-        assert!(err.contains("must match route bundle"), "got: {err}");
+        HandlerMode
+            .compile(&raw)
+            .expect("a qualified tool source compiles");
     }
 
     #[test]

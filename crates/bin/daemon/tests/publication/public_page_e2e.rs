@@ -25,7 +25,7 @@ const FRONT_ITEM: &str = ".ryeos/node/routes/public/front.yaml";
 
 /// A synthetic bundle carrying the shipped, signed page route item unchanged.
 fn plant_shipped_page(state_path: &Path, fixture: &FastFixture) -> anyhow::Result<()> {
-    let bundle = state_path.join(".ryeos/bundles/public-page-fixture");
+    let bundle = state_path.join(".ryeos/bundle-built/public-page-fixture");
     let item = bundle.join(FRONT_ITEM);
     std::fs::create_dir_all(item.parent().expect("the item has a parent"))?;
     std::fs::copy(

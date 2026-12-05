@@ -247,7 +247,7 @@ fn plant_handler_bundle(
     with_tools: bool,
     fixture: &FastFixture,
 ) -> anyhow::Result<()> {
-    let bundle_root = state.join(".ryeos/bundles").join(bundle_name);
+    let bundle_root = state.join(".ryeos/bundle-built").join(bundle_name);
     let routes_dir = bundle_root.join(".ryeos/node/routes");
     write_signed(
         &routes_dir.join("oauth-callback.yaml"),
@@ -279,7 +279,7 @@ fn plant_handler_bundle(
 /// `tool:handler-fixture/oauth/callback` whenever the project (the empty
 /// request workspace) does not supply it.
 fn plant_shadow_bundle(state: &Path, fixture: &FastFixture) -> anyhow::Result<()> {
-    let bundle_root = state.join(".ryeos/bundles/a-shadow-fixture");
+    let bundle_root = state.join(".ryeos/bundle-built/a-shadow-fixture");
     write_signed(
         &bundle_root
             .join(".ryeos/tools")
@@ -295,7 +295,7 @@ fn plant_shadow_bundle(state: &Path, fixture: &FastFixture) -> anyhow::Result<()
 /// the route's tool ref unsigned, so dispatch's normal-order resolution meets
 /// an item it cannot verify.
 fn plant_unverifiable_shadow_bundle(state: &Path, fixture: &FastFixture) -> anyhow::Result<()> {
-    let bundle_root = state.join(".ryeos/bundles/a-unverifiable-fixture");
+    let bundle_root = state.join(".ryeos/bundle-built/a-unverifiable-fixture");
     let tool = bundle_root
         .join(".ryeos/tools")
         .join(BUNDLE)
@@ -440,10 +440,8 @@ fn assert_probe_write_reach(
                 "under enforced isolation the handler's process must not write into any \
                  request workspace; body: {body}"
             );
-            let bundle_escape = h
-                .state_path
-                .join(".ryeos/bundles")
-                .join(BUNDLE)
+            let bundle_escape = ryeos_node_runtime::bundle_store::installed_bundle_root(&h.state_path, BUNDLE)
+                .unwrap()
                 .join(".ryeos/handler-escape.txt");
             assert!(
                 !bundle_escape.exists(),
@@ -617,10 +615,8 @@ async fn handler_writes_stay_in_a_scratch_removed_after_the_request() {
     assert_eq!(status, reqwest::StatusCode::OK, "probe failed: {body}");
 
     let scratch = assert_handler_scratch(&report, &body, &h.state_path);
-    let installed_bundle_ai = h
-        .state_path
-        .join(".ryeos/bundles")
-        .join(BUNDLE)
+    let installed_bundle_ai = ryeos_node_runtime::bundle_store::installed_bundle_root(&h.state_path, BUNDLE)
+        .unwrap()
         .join(".ryeos")
         .canonicalize()
         .expect("canonical installed bundle .ryeos");
@@ -823,15 +819,14 @@ async fn shadowing_tool_from_another_bundle_is_refused() {
         .join(BUNDLE)
         .join("oauth/callback.py");
     assert!(
-        h.state_path
-            .join(".ryeos/bundles/a-shadow-fixture")
+        ryeos_node_runtime::bundle_store::installed_bundle_root(&h.state_path, "a-shadow-fixture")
+            .unwrap()
             .join(&tool)
             .is_file()
     );
     assert!(
-        h.state_path
-            .join(".ryeos/bundles")
-            .join(BUNDLE)
+        ryeos_node_runtime::bundle_store::installed_bundle_root(&h.state_path, BUNDLE)
+            .unwrap()
             .join(&tool)
             .is_file()
     );
@@ -1004,7 +999,7 @@ fn plant_vault_route_bundle(
     manifest_allows: bool,
     fixture: &FastFixture,
 ) -> anyhow::Result<()> {
-    let bundle_root = state.join(".ryeos/bundles").join(bundle);
+    let bundle_root = state.join(".ryeos/bundle-built").join(bundle);
     let routes_dir = bundle_root.join(".ryeos/node/routes");
     write_signed(
         &routes_dir.join("undeclared.yaml"),

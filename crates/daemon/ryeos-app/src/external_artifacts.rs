@@ -939,24 +939,8 @@ pub fn resolve_external_execution_artifacts(
 /// verification the daemon applies, but nothing is copied, sealed or
 /// executed, and no adapter is inspected: this grants no executable
 /// authority. Provider spec identities are the signed declarations' digests.
-pub fn installed_artifact_hashes(
-    bundle_roots: &[PathBuf],
-    node_trust_store: &ryeos_engine::trust::TrustStore,
-) -> Result<crate::node_config::coherence::InstalledArtifactHashes> {
-    let named = bundle_roots
-        .iter()
-        .map(|root| {
-            root.file_name()
-                .and_then(|value| value.to_str())
-                .map(|name| (name.to_owned(), root.clone()))
-                .context("registered bundle root has no UTF-8 name")
-        })
-        .collect::<Result<Vec<_>>>()?;
-    named_bundle_artifact_hashes(&named, node_trust_store)
-}
-
-/// [`installed_artifact_hashes`] over bundles whose root directory is not
-/// named after the bundle, such as a completed replacement staging tree.
+/// A bundle's name comes from its registration (or its stage), never from its
+/// root folder, which is a digest in the bundle store.
 pub fn named_bundle_artifact_hashes(
     bundles: &[(String, PathBuf)],
     node_trust_store: &ryeos_engine::trust::TrustStore,

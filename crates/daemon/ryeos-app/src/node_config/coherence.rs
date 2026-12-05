@@ -114,7 +114,7 @@ pub struct InstalledProviderArtifactHashes {
 }
 
 /// What the installed signed bundles ship, by role. Built by
-/// [`crate::external_artifacts::installed_artifact_hashes`].
+/// [`crate::external_artifacts::named_bundle_artifact_hashes`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct InstalledArtifactHashes {
     /// Lifecycle adapter declaration id (a binding's `backend`) to its
@@ -220,7 +220,13 @@ pub(crate) fn read_installed_artifact_hashes(
     )
     .context("capture verified bundle generation")?;
     generation.checked(node_trust_store, || {
-        crate::external_artifacts::installed_artifact_hashes(&generation.roots(), node_trust_store)
+        // A bundle's name is its registration's name: its folder is a digest.
+        let named: Vec<(String, std::path::PathBuf)> = generation
+            .records()
+            .iter()
+            .map(|record| (record.name.clone(), record.path.clone()))
+            .collect();
+        crate::external_artifacts::named_bundle_artifact_hashes(&named, node_trust_store)
     })
 }
 

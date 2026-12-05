@@ -81,11 +81,7 @@ async fn a_bundle_with_a_public_route_the_policy_does_not_name_is_refused() {
         "a refused install registered the bundle"
     );
     assert!(
-        !harness
-            .app_root
-            .join(".ryeos/bundles")
-            .join(BUNDLE)
-            .exists(),
+        !ryeos_node_runtime::bundle_store::is_registered(&harness.app_root, BUNDLE),
         "a refused install left the bundle in the bundle root"
     );
 }

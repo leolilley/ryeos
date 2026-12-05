@@ -352,7 +352,7 @@ fn plant_session_worker(
     report_path: &Path,
 ) -> Result<()> {
     common::fast_fixture::register_workflow_bundles(state_path, fixture)?;
-    let bundle_root = state_path.join(".ryeos/bundles").join(BUNDLE_NAME);
+    let bundle_root = state_path.join(".ryeos/bundle-built").join(BUNDLE_NAME);
     let script = SESSION_WORKER_SCRIPT
         .replace("@@NAME@@", SECRET_NAME)
         .replace(

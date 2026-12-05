@@ -372,7 +372,7 @@ fn registrations(b: &DaemonHarness) -> Vec<(String, Vec<u8>)> {
 
 fn nothing_was_installed(b: &DaemonHarness) {
     assert!(
-        !b.state_path.join(".ryeos/bundles").join(BUNDLE).exists(),
+        !ryeos_node_runtime::bundle_store::is_registered(&b.state_path, BUNDLE),
         "a refused apply left a bundle behind"
     );
     assert!(
@@ -382,9 +382,12 @@ fn nothing_was_installed(b: &DaemonHarness) {
             .exists(),
         "a refused apply registered a bundle"
     );
-    let leftovers: Vec<String> = std::fs::read_dir(b.state_path.join(".ryeos/bundles"))
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+    let leftovers: Vec<String> = std::fs::read_dir(ryeos_node_runtime::bundle_store::store_root(
+        &b.state_path,
+    ))
+    .into_iter()
+    .flatten()
+    .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
         .filter(|name| name.starts_with('.') && name.ends_with(".staging"))
         .collect();
     assert!(
@@ -418,7 +421,7 @@ async fn a_staged_bundle_is_installed_by_the_operators_signed_request_at_the_nex
         !stage_dir(&b, &digest).exists(),
         "the stage was not removed"
     );
-    assert!(b.state_path.join(".ryeos/bundles").join(BUNDLE).is_dir());
+    assert!(ryeos_node_runtime::bundle_store::installed_bundle_root(&b.state_path, BUNDLE).unwrap().is_dir());
     assert!(
         b.state_path
             .join(".ryeos/node/bundles")

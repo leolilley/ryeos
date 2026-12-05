@@ -107,7 +107,7 @@ fn principal_of(key: &SigningKey) -> String {
 /// Register a bundle holding [`ECHO_TOOL`], so it can be launched with or
 /// without a project.
 fn plant_bundle(state_path: &Path, fixture: &FastFixture, probe: bool) -> anyhow::Result<()> {
-    let root = state_path.join(".ryeos/bundles").join(BUNDLE);
+    let root = state_path.join(".ryeos/bundle-built").join(BUNDLE);
     if probe {
         let kinds = root.join(".ryeos/node/engine/kinds/probe");
         std::fs::create_dir_all(&kinds)?;

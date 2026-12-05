@@ -579,7 +579,7 @@ async fn e2e_direct_runtime_routes_through_native_dispatch() {
     // end-to-end, is covered by tests 5 / 5c / 5d below.
     let plant = |state: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
         common::fast_fixture::register_workflow_bundles(state, fixture)?;
-        let bundle_root = state.join(".ryeos/bundles/runtime-e2e-direct");
+        let bundle_root = state.join(".ryeos/bundle-built/runtime-e2e-direct");
         std::fs::create_dir_all(&bundle_root)?;
         install_kind_schema(&bundle_root, "e2e_kind", &fixture.publisher)?;
         install_runtime(
@@ -640,7 +640,7 @@ async fn e2e_rotated_native_resume_reconstruction_failure_retains_launch_failure
     let planted_release = release.clone();
     let plant = move |state: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
         common::fast_fixture::register_workflow_bundles(state, fixture)?;
-        let bundle_root = state.join(".ryeos/bundles/runtime-e2e-rotated-recovery");
+        let bundle_root = state.join(".ryeos/bundle-built/runtime-e2e-rotated-recovery");
         std::fs::create_dir_all(&bundle_root)?;
         install_kind_schema(&bundle_root, "e2e_recovery_kind", &fixture.publisher)?;
         let items = bundle_root.join(".ryeos/e2e_recovery_kind_items");
@@ -666,9 +666,9 @@ async fn e2e_rotated_native_resume_reconstruction_failure_retains_launch_failure
         .await
         .expect("start daemon with rotated-recovery runtime");
 
-    let admitted_item = h
-        .state_path
-        .join(".ryeos/bundles/runtime-e2e-rotated-recovery/.ryeos/e2e_recovery_kind_items/rotated-recovery.yaml");
+    let admitted_item = ryeos_node_runtime::bundle_store::installed_bundle_root(&h.state_path, "runtime-e2e-rotated-recovery")
+        .unwrap()
+        .join(".ryeos/e2e_recovery_kind_items/rotated-recovery.yaml");
     let execute = h.post_execute(
         "e2e_recovery_kind:rotated-recovery",
         ".",
@@ -899,7 +899,7 @@ async fn e2e_multi_default_conflict_aborts_startup() {
     // discovery hint and is expected to exist before verified boot finishes.
     let plant = |state: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
         common::fast_fixture::register_workflow_bundles(state, fixture)?;
-        let bundle_root = state.join(".ryeos/bundles/runtime-e2e-default-conflict");
+        let bundle_root = state.join(".ryeos/bundle-built/runtime-e2e-default-conflict");
         std::fs::create_dir_all(&bundle_root)?;
         install_kind_schema(&bundle_root, "dup_kind", &fixture.publisher)?;
         install_runtime(
@@ -1024,7 +1024,7 @@ inputs: []
 async fn e2e_malformed_runtime_binary_ref_is_rejected_at_boot_admission() {
     let plant = |state: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
         common::fast_fixture::register_workflow_bundles(state, fixture)?;
-        let bundle_root = state.join(".ryeos/bundles/runtime-e2e-malformed-ref");
+        let bundle_root = state.join(".ryeos/bundle-built/runtime-e2e-malformed-ref");
         std::fs::create_dir_all(&bundle_root)?;
         install_kind_schema(&bundle_root, "p15_kind", &fixture.publisher)?;
         // Keep every other executor-provenance link valid so `badshape` is the

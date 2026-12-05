@@ -88,7 +88,7 @@ fn plant_bundle(
     tools: &[(&str, String)],
     fixture: &FastFixture,
 ) -> anyhow::Result<()> {
-    let root = state.join(".ryeos/bundles").join(bundle);
+    let root = state.join(".ryeos/bundle-built").join(bundle);
     for (name, body) in tools {
         write_signed(
             &root.join(format!(".ryeos/tools/{bundle}/{name}.yaml")),

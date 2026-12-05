@@ -126,7 +126,7 @@ const SUBPROCESS_RUNTIME: &str = "tool:ryeos/core/subprocess/execute";
 /// Core item, hashed as the plan builder hashes a chain hop.
 fn subprocess_runtime_hash(state_path: &Path) -> String {
     let path =
-        state_path.join(".ryeos/bundles/core/.ryeos/tools/ryeos/core/subprocess/execute.yaml");
+        ryeos_node_runtime::bundle_store::installed_bundle_root(&state_path, "core").unwrap().join(".ryeos/tools/ryeos/core/subprocess/execute.yaml");
     let content = std::fs::read_to_string(&path)
         .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
     lillux::signature::content_hash(&content)

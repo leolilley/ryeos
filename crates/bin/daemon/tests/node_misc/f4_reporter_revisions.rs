@@ -273,7 +273,7 @@ async fn reporter_revisions_run_on_one_unchanged_native_set() {
     let native = NativeSet {
         interpreter: interpreter.clone(),
         script: common::workspace_root().join("scripts/release/inspect-core-native-set.py"),
-        core_root: h.state_path.join(".ryeos/bundles/core"),
+        core_root: ryeos_node_runtime::bundle_store::installed_bundle_root(&h.state_path, "core").unwrap(),
         binaries: vec![
             ("daemon".to_string(), common::ryeosd_binary()),
             ("cli".to_string(), common::ryeos_binary()),

@@ -109,7 +109,7 @@ fn covering_authority() -> Vec<&'static str> {
 /// authority to the launch profile and the execute capabilities of the tools
 /// and services the graph declares.
 fn plant_route_bundle(state: &Path, project: &Path, fixture: &FastFixture) -> anyhow::Result<()> {
-    let bundle_root = state.join(".ryeos/bundles").join(BUNDLE);
+    let bundle_root = state.join(".ryeos/bundle-built").join(BUNDLE);
     let routes = bundle_root.join(".ryeos/node/routes");
     for auth in ["none", "hmac"] {
         let covering = covering_authority();

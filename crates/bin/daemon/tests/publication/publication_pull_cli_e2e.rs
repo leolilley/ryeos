@@ -16,7 +16,7 @@
 
 use ryeosd::test_support as common;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Output;
 
 use common::DaemonHarness;
@@ -105,7 +105,7 @@ fn assert_nothing_staged_named(b: &DaemonHarness, bundle: &str) {
         .unwrap_or_default();
     assert!(stages.is_empty(), "a refused pull left a stage: {stages:?}");
     assert!(
-        !b.state_path.join(".ryeos/bundles").join(bundle).exists(),
+        !ryeos_node_runtime::bundle_store::is_registered(&b.state_path, bundle),
         "a refused pull left a bundle behind"
     );
     assert!(
@@ -458,7 +458,17 @@ fn plant_bundle(
     name: &str,
     manifest_body: &str,
 ) -> anyhow::Result<()> {
-    let root = state_path.join(".ryeos/bundles").join(name);
+    let root = build_bundle(state_path, fixture, name, manifest_body)?;
+    register_built_bundle(state_path, fixture, name, &root)
+}
+
+fn build_bundle(
+    state_path: &Path,
+    fixture: &FastFixture,
+    name: &str,
+    manifest_body: &str,
+) -> anyhow::Result<PathBuf> {
+    let root = state_path.join(".ryeos/bundle-built").join(name);
     std::fs::create_dir_all(root.join(".ryeos"))?;
     std::fs::write(
         root.join(".ryeos/manifest.yaml"),
@@ -471,12 +481,23 @@ fn plant_bundle(
         ),
     )?;
     set_fixture_bundle_modes(&root)?;
+    Ok(root)
+}
+
+/// Put a built tree in the store and register it under the node key.
+fn register_built_bundle(
+    state_path: &Path,
+    fixture: &FastFixture,
+    name: &str,
+    root: &Path,
+) -> anyhow::Result<()> {
+    let folder = ryeos_node_runtime::bundle_store::adopt_tree(state_path, root)?;
     let registrations = state_path.join(".ryeos/node/bundles");
     std::fs::create_dir_all(&registrations)?;
     std::fs::write(
         registrations.join(format!("{name}.yaml")),
         lillux::signature::sign_content_at(
-            &format!("kind: node\npath: {}\n", root.canonicalize()?.display()),
+            &format!("kind: node\npath: {}\n", folder.display()),
             &fixture.node,
             "#",
             None,
@@ -531,10 +552,8 @@ fn plant_bundle_with_payload(
     name: &str,
     manifest_body: &str,
 ) -> anyhow::Result<()> {
-    plant_bundle(state_path, fixture, name, manifest_body)?;
-    let item = state_path
-        .join(".ryeos/bundles")
-        .join(name)
+    let root = build_bundle(state_path, fixture, name, manifest_body)?;
+    let item = root
         .join(".ryeos/knowledge")
         .join(name)
         .join("payload.md");
@@ -550,7 +569,8 @@ fn plant_bundle_with_payload(
             FAST_FIXTURE_TIME,
         ),
     )?;
-    set_fixture_bundle_modes(&state_path.join(".ryeos/bundles").join(name))
+    set_fixture_bundle_modes(&root)?;
+    register_built_bundle(state_path, fixture, name, &root)
 }
 
 const PAYLOAD_BYTES: usize = 64 * 1024;
@@ -786,7 +806,7 @@ async fn a_chain_pulled_by_name() -> (DaemonHarness, DaemonHarness, Vec<String>)
     }
     for name in CHAIN {
         assert!(
-            !b.state_path.join(".ryeos/bundles").join(name).exists(),
+            !ryeos_node_runtime::bundle_store::is_registered(&b.state_path, name),
             "a staged pull put `{name}` in the bundle root"
         );
     }
@@ -1147,19 +1167,20 @@ fn updated_manifest(version: &str) -> String {
 /// declares `version`, signed by the fixture publisher, so the next
 /// `ryeos publish` offers that version.
 fn bump_published_bundle(a: &DaemonHarness, fixture: &FastFixture, version: &str) {
-    let root = a.state_path.join(".ryeos/bundles").join(UPDATED);
-    std::fs::write(
-        root.join(".ryeos/manifest.yaml"),
-        lillux::signature::sign_content_at(
-            &updated_manifest(version),
-            &fixture.publisher,
-            "#",
-            None,
-            FAST_FIXTURE_TIME,
-        ),
-    )
+    common::fast_fixture::edit_registered_bundle(&a.state_path, UPDATED, fixture, |root| {
+        std::fs::write(
+            root.join(".ryeos/manifest.yaml"),
+            lillux::signature::sign_content_at(
+                &updated_manifest(version),
+                &fixture.publisher,
+                "#",
+                None,
+                FAST_FIXTURE_TIME,
+            ),
+        )?;
+        set_fixture_bundle_modes(root)
+    })
     .expect("rewrite the published bundle's manifest");
-    set_fixture_bundle_modes(&root).expect("set the bundle's modes");
 }
 
 async fn restart(b: &mut DaemonHarness) {
@@ -1190,9 +1211,8 @@ fn installed_state(b: &DaemonHarness) -> (String, String) {
         )
         .expect("the bundle's registration"),
         std::fs::read_to_string(
-            b.state_path
-                .join(".ryeos/bundles")
-                .join(UPDATED)
+            ryeos_node_runtime::bundle_store::installed_bundle_root(&b.state_path, UPDATED)
+                .unwrap()
                 .join(".ryeos/manifest.yaml"),
         )
         .expect("the installed manifest"),

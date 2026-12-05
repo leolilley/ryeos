@@ -710,12 +710,7 @@ async fn an_authorized_remote_bundle_install_stages_and_registers_nothing() -> R
         .context("tree digest")?
         .to_owned();
     assert!(
-        !pair
-            .origin
-            .state_path
-            .join(".ryeos/bundles")
-            .join(bundle)
-            .exists(),
+        !ryeos_node_runtime::bundle_store::is_registered(&pair.origin.state_path, bundle),
         "a staged install put a bundle in the bundle root"
     );
     assert!(
