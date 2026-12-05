@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use base64::Engine;
-use lillux::crypto::{SigningKey, fingerprint as compute_fp, load_signing_key};
+use lillux::crypto::{Ed25519SigningKey, load_signing_key};
 
 use crate::error::TransportError;
 
@@ -72,7 +72,7 @@ fn client_key_from(
 
 /// Loaded signing material for request signing.
 pub struct Signer {
-    signing_key: SigningKey,
+    signing_key: Ed25519SigningKey,
     pub fingerprint: String,
 }
 
@@ -105,7 +105,7 @@ impl Signer {
             path: path.to_path_buf(),
             detail: e.to_string(),
         })?;
-        let fp = compute_fp(&sk.verifying_key());
+        let fp = sk.fingerprint().to_hex();
         Ok(Self {
             signing_key: sk,
             fingerprint: fp,
@@ -117,7 +117,7 @@ impl Signer {
         format!(
             "ed25519:{}",
             base64::engine::general_purpose::STANDARD
-                .encode(self.signing_key.verifying_key().as_bytes())
+                .encode(self.signing_key.public_key().raw_bytes())
         )
     }
 
@@ -125,8 +125,8 @@ impl Signer {
     /// owns what the bytes mean; this is how a principal signs a statement of
     /// its own, such as a remote delegation, without exposing the key.
     pub fn sign_bytes_base64(&self, bytes: &[u8]) -> String {
-        let signature = lillux::crypto::Signer::sign(&self.signing_key, bytes);
-        base64::engine::general_purpose::STANDARD.encode(signature.to_bytes())
+        let signature = self.signing_key.sign(bytes);
+        base64::engine::general_purpose::STANDARD.encode(signature.as_bytes())
     }
 
     /// Build the canonical request string and produce the four `x-ryeos-*`
@@ -181,8 +181,8 @@ impl Signer {
             nonce,
             audience,
         );
-        let sig = lillux::crypto::Signer::sign(&self.signing_key, content_hash.as_bytes());
-        let sig_b64 = base64::engine::general_purpose::STANDARD.encode(sig.to_bytes());
+        let sig = self.signing_key.sign(content_hash.as_bytes());
+        let sig_b64 = base64::engine::general_purpose::STANDARD.encode(sig.as_bytes());
 
         Ok(SignHeaders {
             key_id: format!("fp:{}", self.fingerprint),
@@ -295,9 +295,9 @@ mod tests {
         ))
         .unwrap();
         let seed = vectors["signing_key_seed_byte"].as_u64().unwrap() as u8;
-        let key = SigningKey::from_bytes(&[seed; 32]);
+        let key = Ed25519SigningKey::from_seed(&[seed; 32]);
         let signer = Signer {
-            fingerprint: compute_fp(&key.verifying_key()),
+            fingerprint: key.fingerprint().to_hex(),
             signing_key: key,
         };
         for v in vectors["vectors"].as_array().unwrap() {
