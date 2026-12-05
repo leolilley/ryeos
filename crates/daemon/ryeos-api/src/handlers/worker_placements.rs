@@ -213,7 +213,7 @@ pub async fn preflight(
             validate_returned_follow_reservation(&state, &reservation, &owner)
                 .map_err(|error| HandlerError::BadRequest(format!("{error:#}")))?;
             (
-                *state.identity.verifying_key(),
+                state.identity.verifying_key().clone(),
                 state.identity.fingerprint().to_owned(),
             )
         } else {
@@ -1862,7 +1862,7 @@ async fn adopt_authorized(
         writer_grant_hash: req.writer_grant_hash.clone(),
         target_chain_head_hash: req.target_chain_head_hash.clone(),
         source_node_verifying_key: source_key,
-        target_node_verifying_key: *state.identity.verifying_key(),
+        target_node_verifying_key: state.identity.verifying_key().clone(),
     };
     #[cfg(any(test, feature = "handoff-test-support"))]
     reach_target_handoff_crash_boundary(

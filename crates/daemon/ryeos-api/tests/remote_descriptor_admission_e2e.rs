@@ -815,7 +815,7 @@ fn public_key_response(remote: &RemoteIdentity) -> Value {
     let signing_key = format!(
         "ed25519:{}",
         base64::engine::general_purpose::STANDARD
-            .encode(remote.identity.verifying_key().as_bytes())
+            .encode(remote.identity.verifying_key().raw_bytes())
     );
     json!({
         "principal_id": remote.identity.principal_id(),

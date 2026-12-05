@@ -1386,7 +1386,7 @@ fn retained_preflight_target_signer_fingerprint(
     }
     let attestation = ryeos_state::objects::Attestation::from_value(&value)?;
     let target_key = target.pinned_signing_key()?;
-    let target_fingerprint = lillux::crypto::fingerprint(&target_key);
+    let target_fingerprint = target_key.fingerprint().to_hex();
     if attestation.issuer != target.principal_id
         || attestation.issuer_fingerprint()? != target_fingerprint
         || attestation.expires_at.is_some()
@@ -1605,7 +1605,7 @@ fn validate_source_handoff_terminal(
                     &current_head.target_hash,
                 )?;
                 let current_target_fingerprint =
-                    lillux::crypto::fingerprint(&target.config.pinned_signing_key()?);
+                    target.config.pinned_signing_key()?.fingerprint().to_hex();
                 if continuation.target_node_signer_fingerprint != current_target_fingerprint {
                     anyhow::bail!("target-completed handoff signer changed since writer transfer");
                 }
@@ -1669,7 +1669,7 @@ fn validate_source_handoff_terminal(
                 let continuation =
                     validate_source_handoff_continuation_head(&cas, operation, terminal_head)?;
                 let current_target_fingerprint =
-                    lillux::crypto::fingerprint(&target.config.pinned_signing_key()?);
+                    target.config.pinned_signing_key()?.fingerprint().to_hex();
                 if continuation.target_node_signer_fingerprint != current_target_fingerprint {
                     anyhow::bail!(
                         "completed source handoff target signer changed since writer transfer"
@@ -1785,7 +1785,7 @@ fn validate_source_handoff_terminal(
                 &current_head.target_hash,
             )?;
             let current_target_fingerprint =
-                lillux::crypto::fingerprint(&target.config.pinned_signing_key()?);
+                target.config.pinned_signing_key()?.fingerprint().to_hex();
             if continuation.target_node_signer_fingerprint != current_target_fingerprint {
                 anyhow::bail!("failed source handoff target signer changed since writer transfer");
             }
@@ -5042,8 +5042,11 @@ async fn validate_and_retain_target_adoption_result(
         &request.target_chain_head_hash,
     )
     .map_err(internal)?;
-    let target_fingerprint =
-        lillux::crypto::fingerprint(&target.pinned_signing_key().map_err(internal)?);
+    let target_fingerprint = target
+        .pinned_signing_key()
+        .map_err(internal)?
+        .fingerprint()
+        .to_hex();
     if continuation.target_node_signer_fingerprint != target_fingerprint {
         return Err(internal(
             "target adoption signer changed since the signed writer transfer",

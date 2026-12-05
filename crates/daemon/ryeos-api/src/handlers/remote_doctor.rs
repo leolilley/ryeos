@@ -30,7 +30,8 @@ fn default_remote() -> String {
 pub async fn handle(req: Request, state: Arc<AppState>) -> anyhow::Result<Value> {
     let local_public_key = format!(
         "ed25519:{}",
-        base64::engine::general_purpose::STANDARD.encode(state.identity.verifying_key().as_bytes())
+        base64::engine::general_purpose::STANDARD
+            .encode(state.identity.verifying_key().raw_bytes())
     );
     let local_fingerprint = state.identity.fingerprint().to_string();
     let local_principal_id = state.identity.principal_id();
@@ -128,7 +129,7 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> anyhow::Result<Value>
             let configured_vault_matches = value.vault_fingerprint == remote_cfg.vault_fingerprint;
             let pinned_fingerprint = remote_cfg
                 .pinned_signing_key()
-                .map(|key| lillux::crypto::fingerprint(&key))
+                .map(|key| key.fingerprint().to_hex())
                 .unwrap_or_else(|_| remote_cfg.principal_id.clone());
             let pinned_fingerprint_matches = value.fingerprint == pinned_fingerprint;
             checks.push(serde_json::json!({

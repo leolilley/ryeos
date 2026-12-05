@@ -103,7 +103,7 @@ fn build_test_state_at(
     let mut head_trust = ryeos_state::refs::TrustStore::new();
     head_trust.insert(
         identity.fingerprint().to_string(),
-        *identity.verifying_key(),
+        identity.verifying_key().clone(),
     );
     let write_barrier = ryeos_app::write_barrier::WriteBarrier::new();
     let store_owner = ryeos_app::test_support::TestStateStore::open_with_barrier(
@@ -388,13 +388,13 @@ fn test_object_closure_policy()
 /// principal id (`fp:` form).
 pub fn admit_key_into_class(
     state: &AppState,
-    key: &lillux::crypto::SigningKey,
+    key: &lillux::crypto::Ed25519SigningKey,
     class: &str,
     scopes: &[&str],
 ) -> String {
     use base64::Engine as _;
-    let vk = key.verifying_key();
-    let fp = lillux::signature::compute_fingerprint(&vk);
+    let vk = key.public_key();
+    let fp = vk.fingerprint().to_hex();
     let hash = lillux::cas::sha256_hex(format!("test-admission-{fp}").as_bytes());
     let dir = state.config.app_root.join(".ryeos/node/admission/tokens");
     std::fs::create_dir_all(&dir).expect("admission token directory");
@@ -410,7 +410,7 @@ pub fn admit_key_into_class(
     ryeos_node_runtime::identity::create_authorized_key_toml(
         &state.config.authorized_keys_dir,
         &fp,
-        &base64::engine::general_purpose::STANDARD.encode(vk.as_bytes()),
+        &base64::engine::general_purpose::STANDARD.encode(vk.raw_bytes()),
         &scopes
             .iter()
             .map(|scope| (*scope).to_owned())

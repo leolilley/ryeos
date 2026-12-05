@@ -15,18 +15,16 @@ use ryeos_engine::trust::{
     SignerStatus, TrustStore,
 };
 
-fn key_id(key: &lillux::crypto::SigningKey) -> String {
-    format!(
-        "fp:{}",
-        lillux::signature::compute_fingerprint(&key.verifying_key())
-    )
+fn key_id(key: &lillux::crypto::Ed25519SigningKey) -> String {
+    format!("fp:{}", key.fingerprint().to_hex())
 }
 
-fn operator_signing_key(state: &AppState) -> lillux::crypto::SigningKey {
-    ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
-        .unwrap()
-        .signing_key()
-        .clone()
+fn operator_signing_key(state: &AppState) -> lillux::crypto::Ed25519SigningKey {
+    lillux::crypto::load_signing_key(
+        &ryeos_engine::roots::RuntimeRoot::new(state.config.app_root.clone())
+            .operator_signing_key_path(),
+    )
+    .unwrap()
 }
 
 fn rebuild_store(
@@ -37,7 +35,7 @@ fn rebuild_store(
 ) {
     let mut records: Vec<SignerRecord> = state.engine.trust_store.records().cloned().collect();
     records.extend(extra);
-    let store = TrustStore::from_registry(*state.identity.verifying_key(), records)
+    let store = TrustStore::from_registry(state.identity.verifying_key().clone(), records)
         .unwrap()
         .with_succession_chain(&[])
         .with_key_links(links)
@@ -46,12 +44,12 @@ fn rebuild_store(
 }
 
 fn signer_record(
-    key: &lillux::crypto::SigningKey,
+    key: &lillux::crypto::Ed25519SigningKey,
     role: SignerRole,
     status: SignerStatus,
 ) -> SignerRecord {
     let mut record = SignerRecord::new(
-        &key.verifying_key(),
+        &key.public_key(),
         "node-secret-test-key",
         role,
         SignerScope {
@@ -78,7 +76,7 @@ fn the_configured_operator_key_and_an_active_operator_signer_receive_node_secret
         "the configured operator"
     );
 
-    let signer = lillux::crypto::SigningKey::from_bytes(&[51u8; 32]);
+    let signer = lillux::crypto::Ed25519SigningKey::from_seed(&[51u8; 32]);
     rebuild_store(
         &mut state,
         vec![signer_record(
@@ -98,7 +96,7 @@ fn the_configured_operator_key_and_an_active_operator_signer_receive_node_secret
 #[test]
 fn a_retired_or_revoked_operator_signer_and_a_non_operator_signer_are_refused() {
     let (_tmp, _owner, mut state) = test_state::build_test_state();
-    let signer = lillux::crypto::SigningKey::from_bytes(&[52u8; 32]);
+    let signer = lillux::crypto::Ed25519SigningKey::from_seed(&[52u8; 32]);
     for (role, status) in [
         (SignerRole::Operator, SignerStatus::Retired),
         (SignerRole::Operator, SignerStatus::Revoked),
@@ -124,7 +122,7 @@ fn a_key_linked_or_pinned_into_the_operators_principal_is_refused_node_secrets()
     let operator = operator_signing_key(&state);
 
     // A live key link into the operator's owner: ownership, not authority.
-    let linked = lillux::crypto::SigningKey::from_bytes(&[53u8; 32]);
+    let linked = lillux::crypto::Ed25519SigningKey::from_seed(&[53u8; 32]);
     rebuild_store(&mut state, Vec::new(), Vec::new(), Vec::new());
     let owner_principal = state
         .engine
@@ -156,7 +154,7 @@ fn a_key_linked_or_pinned_into_the_operators_principal_is_refused_node_secrets()
     assert!(!judged(&state, &key_id(&linked)), "a linked key");
 
     // A key the operator's pinned record holds active, with no signer entry.
-    let pinned = lillux::crypto::SigningKey::from_bytes(&[54u8; 32]);
+    let pinned = lillux::crypto::Ed25519SigningKey::from_seed(&[54u8; 32]);
     let record = ryeos_engine::trust::principal_record_for_tests(
         &operator,
         &[(PrincipalEventKind::AddKey, &operator, &pinned)],

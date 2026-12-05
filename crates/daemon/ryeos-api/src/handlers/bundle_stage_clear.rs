@@ -71,7 +71,7 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
     let selector = req.selector()?;
 
     let app_root = state.config.app_root.clone();
-    let node_key = state.identity.signing_key().verifying_key();
+    let node_key = state.identity.signing_key().public_key();
     let cleared = {
         let selector = selector.clone();
         tokio::task::spawn_blocking(move || -> Result<Cleared> {

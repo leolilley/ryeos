@@ -31,7 +31,7 @@ pub async fn handle(
     let operator =
         ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(&state.config.app_root)
             .context("load configured operator identity")?;
-    if lillux::crypto::fingerprint(&params.public_key) == operator.fingerprint() {
+    if params.public_key.fingerprint().to_hex() == operator.fingerprint() {
         return Err(anyhow::Error::from(
             super::grant_terms::operator_grant_refusal(),
         ));

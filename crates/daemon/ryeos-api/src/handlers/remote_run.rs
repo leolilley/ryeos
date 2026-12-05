@@ -545,7 +545,7 @@ mod tests {
                 signing_key: format!(
                     "ed25519:{}",
                     base64::engine::general_purpose::STANDARD
-                        .encode(fixture.state.identity.verifying_key().as_bytes())
+                        .encode(fixture.state.identity.verifying_key().raw_bytes())
                 ),
                 site_id: "site:fixture-peer".into(),
                 vault_fingerprint: "fixture-vault".into(),

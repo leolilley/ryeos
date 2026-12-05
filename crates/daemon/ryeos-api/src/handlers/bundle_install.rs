@@ -169,7 +169,7 @@ pub fn validate_name(name: &str) -> Result<()> {
 pub struct InstallAuthority<'a> {
     pub app_root: &'a Path,
     /// The node's signing key, which signs the bundle registration.
-    pub node_signing_key: &'a lillux::crypto::SigningKey,
+    pub node_signing_key: &'a lillux::crypto::Ed25519SigningKey,
     pub node_trust_store: &'a TrustStore,
     /// The node's kind registry, which the lane audit reads activations from.
     pub kinds: &'a ryeos_engine::kind_registry::KindRegistry,
@@ -436,7 +436,7 @@ impl InstallChecks<'static> {
 /// a composed node.
 struct InstallEnv<'a> {
     app_root: &'a Path,
-    node_signing_key: &'a lillux::crypto::SigningKey,
+    node_signing_key: &'a lillux::crypto::Ed25519SigningKey,
     generation_changed: &'a dyn Fn(&str),
     /// Admit the completed staging copy; returns the bindings it invalidates.
     admit: &'a dyn Fn(&Path, bool) -> Result<Vec<ryeos_app::node_config::coherence::BindingRef>>,
@@ -1937,7 +1937,7 @@ mod tests {
             lillux::crypto::create_signing_key(&root.path().join("publisher.pem")).unwrap();
         ryeos_engine::test_support::pin_signer(
             root.path(),
-            &publisher.verifying_key(),
+            &publisher.public_key(),
             "publisher",
             ryeos_engine::trust::SignerRole::Operator,
             ryeos_engine::trust::SignerScope::everywhere(),
@@ -1978,7 +1978,7 @@ mod tests {
             lillux::crypto::create_signing_key(&root.path().join("publisher.pem")).unwrap();
         ryeos_engine::test_support::pin_signer(
             root.path(),
-            &publisher.verifying_key(),
+            &publisher.public_key(),
             "publisher",
             ryeos_engine::trust::SignerRole::Operator,
             ryeos_engine::trust::SignerScope::everywhere(),
@@ -2495,7 +2495,9 @@ mod tests {
         check(ApplyRefusalCode::TreeDigestMismatch).unwrap();
     }
 
-    fn atomic_fixture(tmp: &Path) -> (PathBuf, PathBuf, PathBuf, lillux::crypto::SigningKey) {
+    fn atomic_fixture(
+        tmp: &Path,
+    ) -> (PathBuf, PathBuf, PathBuf, lillux::crypto::Ed25519SigningKey) {
         let src = tmp.join("src");
         let bundles = tmp.join(".ryeos/bundles");
         fs::create_dir_all(&bundles).unwrap();
@@ -2504,7 +2506,7 @@ mod tests {
             src,
             bundles.clone(),
             bundles.join("demo"),
-            lillux::crypto::SigningKey::from_bytes(&[3; 32]),
+            lillux::crypto::Ed25519SigningKey::from_seed(&[3; 32]),
         )
     }
 
@@ -2868,7 +2870,7 @@ mod tests {
     fn staged_rerun(
         tmp: &Path,
         src: &Path,
-        key: &lillux::crypto::SigningKey,
+        key: &lillux::crypto::Ed25519SigningKey,
         stage_digest: &str,
     ) -> (Result<Value>, usize) {
         let converged = |tree: &Path| {
@@ -2918,7 +2920,7 @@ mod tests {
         .unwrap();
         let trust = TrustStore::from_signers(vec![ryeos_engine::trust::TrustedSigner {
             fingerprint: identity.fingerprint().to_owned(),
-            verifying_key: identity.signing_key().verifying_key(),
+            verifying_key: identity.signing_key().public_key(),
             label: None,
         }]);
         fs::create_dir_all(target).unwrap();
@@ -3002,7 +3004,7 @@ mod tests {
         root: &Path,
         name: &str,
         requires: &[&str],
-        key: &lillux::crypto::SigningKey,
+        key: &lillux::crypto::Ed25519SigningKey,
     ) {
         write_manifest_version(root, name, "1.0.0", requires, key);
     }
@@ -3013,7 +3015,7 @@ mod tests {
         name: &str,
         version: &str,
         requires: &[&str],
-        key: &lillux::crypto::SigningKey,
+        key: &lillux::crypto::Ed25519SigningKey,
     ) {
         let mut body =
             format!("name: {name}\nversion: {version}\nprovides_kinds: []\nrequires_kinds: []\n");
@@ -3044,7 +3046,7 @@ mod tests {
         .unwrap();
         let trust = TrustStore::from_signers(vec![ryeos_engine::trust::TrustedSigner {
             fingerprint: identity.fingerprint().to_owned(),
-            verifying_key: identity.signing_key().verifying_key(),
+            verifying_key: identity.signing_key().public_key(),
             label: None,
         }]);
         for (name, laned, requires) in registered {

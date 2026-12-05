@@ -127,7 +127,10 @@ fn recorded_changes(
     project: &str,
     item_refs: &[String],
 ) -> HandlerResult<Vec<RevisedAt>> {
-    let heads = RevisionHeads::for_reader(&state.config.app_root, *state.identity.verifying_key());
+    let heads = RevisionHeads::for_reader(
+        &state.config.app_root,
+        state.identity.verifying_key().clone(),
+    );
     let mut events = Vec::with_capacity(item_refs.len());
     for item_ref in item_refs {
         let chain = ChainItem::parse(item_ref)

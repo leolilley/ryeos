@@ -252,7 +252,7 @@ mod tests {
             occurrence_id: "occurrence-one".into(),
             bootstrap_capability: "A".repeat(43) + "=",
             supervisor_public_key: ryeos_state::external_execution::encode_channel_public_key(
-                &lillux::crypto::SigningKey::from_bytes(&[31; 32]).verifying_key(),
+                &lillux::crypto::Ed25519SigningKey::from_seed(&[31; 32]).public_key(),
             )
             .unwrap(),
         }

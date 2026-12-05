@@ -60,8 +60,8 @@ fn caller_fingerprint(ctx: &HandlerContext) -> HandlerResult<String> {
         })
 }
 
-fn node_verifying_key(state: &AppState) -> lillux::crypto::VerifyingKey {
-    state.identity.signing_key().verifying_key()
+fn node_verifying_key(state: &AppState) -> lillux::crypto::PublicKey {
+    state.identity.signing_key().public_key()
 }
 
 fn load_ledger(state: &AppState) -> HandlerResult<EndorsementLedger> {

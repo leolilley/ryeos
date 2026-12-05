@@ -17,7 +17,7 @@ fn registry_files_are_owner_only_under_a_permissive_umask() {
     std::fs::create_dir_all(root.path().join(".ryeos/node")).unwrap();
     std::fs::create_dir_all(root.path().join(".ryeos/state")).unwrap();
 
-    let key = lillux::crypto::SigningKey::from_bytes(&[7; 32]);
+    let key = lillux::crypto::Ed25519SigningKey::from_seed(&[7; 32]);
     write_registry_pin(
         root.path(),
         &key,

@@ -116,7 +116,7 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> Result<Value> {
             remote_cfg.name, remote_cfg.name
         )
     })?;
-    let expected_signer = lillux::crypto::fingerprint(&expected_key);
+    let expected_signer = expected_key.fingerprint().to_hex();
     let expected_issuer = format!("fp:{expected_signer}");
     let ids = create_batch_job(&state, &remote_cfg.name, &req.policy)?;
     let mut progress = BatchProgress::new();
@@ -210,7 +210,7 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> Result<Value> {
                     subject_hash: subject_hash.clone(),
                     policy: req.policy.clone(),
                     expected_issuer: expected_issuer.clone(),
-                    expected_key,
+                    expected_key: expected_key.clone(),
                     expected_attestation_hash: Some(head.target_hash.clone()),
                     source_peer: Some(remote_cfg.name.clone()),
                     job_id: Some(ids.job_id.clone()),

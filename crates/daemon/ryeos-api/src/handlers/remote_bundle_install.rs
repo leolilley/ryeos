@@ -271,7 +271,7 @@ pub(crate) async fn stage_entries<S: BlobSource>(
     use ryeos_node::bundle_staging as staging;
 
     let node_key = state.identity.signing_key();
-    let verifying = node_key.verifying_key();
+    let verifying = node_key.public_key();
     let caps = stage_caps(&state.node_policy)?;
     let requested_by = actor.strip_prefix("fp:").unwrap_or(actor).to_owned();
     let declared_bytes = entries
@@ -1094,7 +1094,7 @@ mod tests {
     #[test]
     fn the_loaded_policy_sets_the_caps_a_stage_is_refused_by() {
         use ryeos_node::bundle_staging as staging;
-        let node = lillux::crypto::SigningKey::from_bytes(&[7; 32]);
+        let node = lillux::crypto::Ed25519SigningKey::from_seed(&[7; 32]);
         let dir = tempfile::tempdir().unwrap();
         let area = staging::StagingArea::open(dir.path()).unwrap();
         let caps = stage_caps(&snapshot(1)).unwrap();
@@ -1137,12 +1137,12 @@ mod tests {
         // The one stage the policy allows is held: the next is refused with
         // the typed node count code, before any transfer.
         let refused = area
-            .check_admission(&caps, "bb", 1, &node.verifying_key())
+            .check_admission(&caps, "bb", 1, &node.public_key())
             .unwrap_err();
         assert_eq!(refused.code(), "bundle_stage_node_count_cap");
         // A policy that allows two admits it.
         let wider = stage_caps(&snapshot(2)).unwrap();
-        area.check_admission(&wider, "bb", 1, &node.verifying_key())
+        area.check_admission(&wider, "bb", 1, &node.public_key())
             .unwrap();
         // A snapshot with no section is an error, not a default.
         let empty = ryeos_node_runtime::node_policy::NodePolicySnapshot::from_test_records(vec![]);

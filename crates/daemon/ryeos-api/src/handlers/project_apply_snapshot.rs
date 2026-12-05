@@ -3909,7 +3909,7 @@ schedules:
             let trust = Arc::new(ryeos_engine::trust::TrustStore::from_signers(vec![
                 ryeos_engine::trust::TrustedSigner {
                     fingerprint: identity.fingerprint().to_owned(),
-                    verifying_key: *identity.verifying_key(),
+                    verifying_key: identity.verifying_key().clone(),
                     label: Some(signer_label.to_owned()),
                 },
             ]));

@@ -4270,16 +4270,16 @@ mod tests {
     }
 
     fn make_remote(name: &str, site_id: &str) -> crate::remote::config::RemoteConfig {
-        let signing_key = lillux::crypto::SigningKey::from_bytes(&[name.as_bytes()[0]; 32]);
-        let verifying_key = signing_key.verifying_key();
+        let signing_key = lillux::crypto::Ed25519SigningKey::from_seed(&[name.as_bytes()[0]; 32]);
+        let verifying_key = signing_key.public_key();
         crate::remote::config::RemoteConfig {
             name: name.to_string(),
             url: Some(format!("https://{name}.example.com")),
             reachability: Default::default(),
-            principal_id: format!("fp:{}", lillux::crypto::fingerprint(&verifying_key)),
+            principal_id: format!("fp:{}", verifying_key.fingerprint().to_hex()),
             signing_key: format!(
                 "ed25519:{}",
-                base64::engine::general_purpose::STANDARD.encode(verifying_key.as_bytes())
+                base64::engine::general_purpose::STANDARD.encode(verifying_key.raw_bytes())
             ),
             site_id: site_id.to_string(),
             vault_fingerprint: "sha256:test".into(),

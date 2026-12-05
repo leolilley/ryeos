@@ -1597,7 +1597,7 @@ async fn observe_target_completion(
     target_admission: &TargetAdmissionEvidence,
     target_readiness: &TargetReadinessEvidence,
     launch_acceptance_drive_root_id: &str,
-    target_signing_key: &lillux::crypto::VerifyingKey,
+    target_signing_key: &lillux::crypto::PublicKey,
     settlement_drive_root_id: &str,
 ) -> Result<Option<Receipt>> {
     let Some((terminal_thread_id, graph_result, graph_result_digest)) =
@@ -1968,7 +1968,7 @@ fn validate_operation(operation: &Operation) -> Result<()> {
         bail!("remote-worker target principal fingerprint is invalid");
     }
     let target_key = config::decode_signing_key(&operation.target_signing_key)?;
-    if lillux::crypto::fingerprint(&target_key) != target_fingerprint {
+    if target_key.fingerprint().to_hex() != target_fingerprint {
         bail!("remote-worker target key differs from target principal");
     }
     let workflow = CanonicalRef::parse(&operation.workflow_ref)?;
@@ -3165,7 +3165,10 @@ mod tests {
             &identity,
         ));
         let mut trust = ryeos_state::refs::TrustStore::new();
-        trust.insert(identity.fingerprint().to_owned(), *identity.verifying_key());
+        trust.insert(
+            identity.fingerprint().to_owned(),
+            identity.verifying_key().clone(),
+        );
         ryeos_app::test_support::TestStateStore::open(root, signer, Arc::new(trust)).unwrap()
     }
 
@@ -4271,7 +4274,7 @@ mod tests {
     }
 
     fn operation_fixture() -> Operation {
-        let target_key = lillux::crypto::SigningKey::from_bytes(&[29_u8; 32]).verifying_key();
+        let target_key = lillux::crypto::Ed25519SigningKey::from_seed(&[29_u8; 32]).public_key();
         let request = serde_json::json!({
             "workflow_ref": "config:development/remote-worker",
             "credential_profile_id": "personal",
@@ -4294,10 +4297,10 @@ mod tests {
             remote: "default".into(),
             remote_url: "https://example.invalid".into(),
             target_site_id: "site:target".into(),
-            target_principal_id: format!("fp:{}", lillux::crypto::fingerprint(&target_key)),
+            target_principal_id: format!("fp:{}", target_key.fingerprint().to_hex()),
             target_signing_key: format!(
                 "ed25519:{}",
-                base64::engine::general_purpose::STANDARD.encode(target_key.as_bytes())
+                base64::engine::general_purpose::STANDARD.encode(target_key.raw_bytes())
             ),
             local_project_path: "/source".into(),
             target_project_path: "/target".into(),
@@ -4364,24 +4367,23 @@ mod tests {
 
     fn candidate_result_fixture(operation: &Operation) -> HostedCandidateResultResponse {
         struct TestSigner {
-            key: lillux::crypto::SigningKey,
+            key: lillux::crypto::Ed25519SigningKey,
             fingerprint: String,
         }
         impl Signer for TestSigner {
             fn sign(&self, data: &[u8]) -> Vec<u8> {
-                use lillux::crypto::Signer as _;
-                self.key.sign(data).to_bytes().to_vec()
+                self.key.sign(data).as_bytes().to_vec()
             }
             fn fingerprint(&self) -> &str {
                 &self.fingerprint
             }
-            fn verifying_key(&self) -> lillux::crypto::VerifyingKey {
-                self.key.verifying_key()
+            fn verifying_key(&self) -> lillux::crypto::PublicKey {
+                self.key.public_key()
             }
         }
-        let key = lillux::crypto::SigningKey::from_bytes(&[29_u8; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[29_u8; 32]);
         let signer = TestSigner {
-            fingerprint: lillux::crypto::fingerprint(&key.verifying_key()),
+            fingerprint: key.public_key().fingerprint().to_hex(),
             key,
         };
         let candidate = "6".repeat(64);

@@ -24,9 +24,9 @@ async fn push_to_a_remote_pinned_without_ingest_rules_is_refused_before_any_netw
 
     // A descriptor with a URL nothing listens on and no ingest rules: had the
     // push dialed it, the failure would be a connection error.
-    let remote_key = lillux::crypto::SigningKey::from_bytes(&[9; 32]);
-    let verifying = remote_key.verifying_key();
-    let fingerprint = lillux::crypto::fingerprint(&verifying);
+    let remote_key = lillux::crypto::Ed25519SigningKey::from_seed(&[9; 32]);
+    let verifying = remote_key.public_key();
+    let fingerprint = verifying.fingerprint().to_hex();
     let descriptor = RemoteDescriptor {
         version: REMOTE_DESCRIPTOR_VERSION,
         name: "bare".into(),
@@ -37,7 +37,7 @@ async fn push_to_a_remote_pinned_without_ingest_rules_is_refused_before_any_netw
         node: RemoteDescriptorNode {
             public_key: format!(
                 "ed25519:{}",
-                base64::engine::general_purpose::STANDARD.encode(verifying.as_bytes())
+                base64::engine::general_purpose::STANDARD.encode(verifying.raw_bytes())
             ),
             fingerprint,
         },

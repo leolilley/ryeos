@@ -99,7 +99,7 @@ pub(crate) fn is_canonical_hash(hash: &str) -> bool {
 pub(crate) struct PushAuthority {
     /// Principal that owns the upload stage and must own the witness.
     pub owner_principal: String,
-    pub origin_key: lillux::crypto::VerifyingKey,
+    pub origin_key: lillux::crypto::PublicKey,
     pub expected_issuer: String,
 }
 
@@ -147,7 +147,7 @@ pub(crate) fn authenticate_push_origin(
 fn resolve_push_origin(
     remotes: &std::collections::HashMap<String, RemoteConfig>,
     site_id: &str,
-) -> Result<(lillux::crypto::VerifyingKey, String)> {
+) -> Result<(lillux::crypto::PublicKey, String)> {
     let resolved = match resolve_remote_by_site_id(remotes, site_id) {
         Ok(resolved) => resolved,
         Err(error @ crate::remote::config::TargetSiteError::UnknownSite { .. }) => {
@@ -167,7 +167,7 @@ fn resolve_push_origin(
         .remote
         .pinned_signing_key()
         .context("product origin has no pinned signing key")?;
-    let issuer = format!("fp:{}", lillux::crypto::fingerprint(&key));
+    let issuer = format!("fp:{}", key.fingerprint().to_hex());
     Ok((key, issuer))
 }
 
@@ -548,37 +548,36 @@ mod tests {
     use std::collections::HashMap;
 
     struct TestSigner {
-        signing_key: lillux::crypto::SigningKey,
+        signing_key: lillux::crypto::Ed25519SigningKey,
         fingerprint: String,
     }
 
     impl TestSigner {
         fn new(seed: u8) -> Self {
-            let signing_key = lillux::crypto::SigningKey::from_bytes(&[seed; 32]);
-            let fingerprint = lillux::crypto::fingerprint(&signing_key.verifying_key());
+            let signing_key = lillux::crypto::Ed25519SigningKey::from_seed(&[seed; 32]);
+            let fingerprint = signing_key.public_key().fingerprint().to_hex();
             Self {
                 signing_key,
                 fingerprint,
             }
         }
 
-        fn key(&self) -> lillux::crypto::VerifyingKey {
-            self.signing_key.verifying_key()
+        fn key(&self) -> lillux::crypto::PublicKey {
+            self.signing_key.public_key()
         }
     }
 
     impl Signer for TestSigner {
         fn sign(&self, data: &[u8]) -> Vec<u8> {
-            use lillux::crypto::Signer as Ed25519Signer;
-            self.signing_key.sign(data).to_bytes().to_vec()
+            self.signing_key.sign(data).as_bytes().to_vec()
         }
 
         fn fingerprint(&self) -> &str {
             &self.fingerprint
         }
 
-        fn verifying_key(&self) -> lillux::crypto::VerifyingKey {
-            self.signing_key.verifying_key()
+        fn verifying_key(&self) -> lillux::crypto::PublicKey {
+            self.signing_key.public_key()
         }
     }
 
@@ -588,10 +587,10 @@ mod tests {
             name: name.to_owned(),
             url: Some(format!("https://{name}.example.com")),
             reachability: Default::default(),
-            principal_id: format!("fp:{}", lillux::crypto::fingerprint(&key)),
+            principal_id: format!("fp:{}", key.fingerprint().to_hex()),
             signing_key: format!(
                 "ed25519:{}",
-                base64::Engine::encode(&base64::engine::general_purpose::STANDARD, key.as_bytes())
+                base64::Engine::encode(&base64::engine::general_purpose::STANDARD, key.raw_bytes())
             ),
             site_id: site_id.to_owned(),
             vault_fingerprint: "sha256:test".to_owned(),
@@ -748,7 +747,7 @@ mod tests {
         );
         remotes.insert("other".to_owned(), remote("other", "site:other", &other));
         let (key, issuer) = resolve_push_origin(&remotes, "site:origin").unwrap();
-        assert_eq!(key.as_bytes(), origin.key().as_bytes());
+        assert_eq!(key.raw_bytes(), origin.key().raw_bytes());
         assert_eq!(issuer, format!("fp:{}", origin.fingerprint()));
         let error = refusal_text(&resolve_push_origin(&remotes, "site:unknown").unwrap_err());
         assert!(

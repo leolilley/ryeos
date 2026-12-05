@@ -307,7 +307,7 @@ mod tests {
 
     #[test]
     fn a_scheduler_service_signed_by_an_unknown_key_refuses_instead_of_deselecting() {
-        let unknown = lillux::crypto::SigningKey::from_bytes(&[0x5a; 32]);
+        let unknown = lillux::crypto::Ed25519SigningKey::from_seed(&[0x5a; 32]);
         let signed = lillux::signature::sign_content(&scheduler_list_body(), &unknown, "#", None);
         let root = root_with_scheduler_list(&signed);
         let engine = engine_over(&[root.path()]);

@@ -409,7 +409,7 @@ pub(crate) struct PublicKeyDoc {
 pub(crate) fn check_public_key(
     doc: &PublicKeyDoc,
     pinned_node: &str,
-) -> Result<lillux::crypto::VerifyingKey, PullRefusal> {
+) -> Result<lillux::crypto::PublicKey, PullRefusal> {
     let reported = doc
         .fingerprint
         .strip_prefix("fp:")
@@ -456,7 +456,7 @@ fn shape_refusal(what: &str, error: PublicationRefusal) -> PullRefusal {
 /// Steps 2 and 3: the describe answer against the pins and the node key.
 pub(crate) fn verify_publication(
     body: &Value,
-    node_key: &lillux::crypto::VerifyingKey,
+    node_key: &lillux::crypto::PublicKey,
     pins: &Pins,
     now_secs: u64,
 ) -> Result<VerifiedPublication, PullRefusal> {
@@ -468,7 +468,7 @@ pub(crate) fn verify_publication(
 /// then judges the window itself, with its own typed refusal.
 pub(crate) fn verify_publication_at(
     body: &Value,
-    node_key: &lillux::crypto::VerifyingKey,
+    node_key: &lillux::crypto::PublicKey,
     pins: &Pins,
     now_secs: Option<u64>,
 ) -> Result<VerifiedPublication, PullRefusal> {
@@ -1624,7 +1624,7 @@ async fn fetch_node_key(
     http: &PublicHttp,
     origin: &str,
     pinned_node: &str,
-) -> Result<(PublicKeyDoc, lillux::crypto::VerifyingKey), PullRefusal> {
+) -> Result<(PublicKeyDoc, lillux::crypto::PublicKey), PullRefusal> {
     let key_doc: PublicKeyDoc = serde_json::from_value(
         http.get_json(&format!("{origin}/public-key"), PUBLIC_KEY_MAX_BYTES)
             .await?,

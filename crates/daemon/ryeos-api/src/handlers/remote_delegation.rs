@@ -353,7 +353,7 @@ mod tests {
     use base64::Engine as _;
 
     fn pinned_remote(inbound_only: bool) -> config::RemoteConfig {
-        let key = lillux::crypto::SigningKey::from_bytes(&[91u8; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[91u8; 32]);
         config::RemoteConfig {
             name: "nat".to_owned(),
             url: (!inbound_only).then(|| "https://nat.example".to_owned()),
@@ -362,13 +362,10 @@ mod tests {
             } else {
                 config::Reachability::Outbound
             },
-            principal_id: format!(
-                "fp:{}",
-                lillux::signature::compute_fingerprint(&key.verifying_key())
-            ),
+            principal_id: format!("fp:{}", key.public_key().fingerprint().to_hex()),
             signing_key: format!(
                 "ed25519:{}",
-                base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes())
+                base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes())
             ),
             site_id: "site:nat".to_owned(),
             vault_fingerprint: "vault".to_owned(),
@@ -390,7 +387,7 @@ mod tests {
     #[tokio::test]
     async fn delegating_for_an_inbound_only_pin_is_refused() {
         let (_tmp, _store, state) = crate::test_support::build_test_state();
-        let node = state.identity.signing_key().clone();
+        let node = state.identity.signing_key_handle();
         config::write_remote_pin(
             &state.config.app_root,
             &node,
@@ -421,7 +418,7 @@ mod tests {
     #[tokio::test]
     async fn delegating_for_an_outbound_pin_returns_the_signing_facts() {
         let (_tmp, _store, state) = crate::test_support::build_test_state();
-        let node = state.identity.signing_key().clone();
+        let node = state.identity.signing_key_handle();
         config::write_remote_pin(
             &state.config.app_root,
             &node,

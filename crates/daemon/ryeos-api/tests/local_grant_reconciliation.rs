@@ -50,7 +50,7 @@ async fn local_operator_merges_exact_scopes_without_changing_remote_identity() {
     let client_dir = tempfile::tempdir().unwrap();
     let client = NodeIdentity::create(&client_dir.path().join("client.pem")).unwrap();
     let public_key =
-        base64::engine::general_purpose::STANDARD.encode(client.verifying_key().as_bytes());
+        base64::engine::general_purpose::STANDARD.encode(client.verifying_key().raw_bytes());
     let context = HandlerContext::new_with_authority(
         operator.principal_id(),
         vec!["*".into()],
@@ -192,7 +192,7 @@ async fn semantic_conversion_borrows_only_the_exact_standalone_lock() {
     let client_dir = tempfile::tempdir().unwrap();
     let client = NodeIdentity::create(&client_dir.path().join("client.pem")).unwrap();
     let public_key =
-        base64::engine::general_purpose::STANDARD.encode(client.verifying_key().as_bytes());
+        base64::engine::general_purpose::STANDARD.encode(client.verifying_key().raw_bytes());
     let context = HandlerContext::new_with_authority(
         operator.principal_id(),
         vec!["*".into()],
@@ -266,7 +266,7 @@ async fn authorize_client_refuses_to_rewrite_the_operator_grant() {
     );
     let request: Request = serde_json::from_value(json!({
         "public_key": base64::engine::general_purpose::STANDARD
-            .encode(operator.verifying_key().as_bytes()),
+            .encode(operator.verifying_key().raw_bytes()),
         "scopes": "ryeos.execute.service.health/status",
     }))
     .unwrap();

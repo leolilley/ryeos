@@ -94,7 +94,7 @@ pub async fn handle(_req: Request, ctx: HandlerContext, state: Arc<AppState>) ->
         }
         bundles.push(entry);
     }
-    let node_key = state.identity.signing_key().verifying_key();
+    let node_key = state.identity.signing_key().public_key();
     let staged: Vec<Value> =
         match StagingArea::open_if_present(&state.config.app_root).map_err(anyhow::Error::new)? {
             Some(area) => area

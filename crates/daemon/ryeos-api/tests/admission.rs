@@ -1,7 +1,6 @@
 use ryeos_api::test_support as test_state;
 
 use base64::Engine as _;
-use lillux::crypto::Signer as _;
 use serde_json::json;
 use std::path::Path;
 use std::sync::Arc;
@@ -141,7 +140,7 @@ async fn admission_claim_writes_authorized_key_and_rejects_reuse() {
     let (_tmp, _state_owner, state) = test_state::build_test_state_with_hosted_policy(600);
     let token = "test-admission-token";
     write_admission_token_file(&state, token, PUSH_SCOPES, None, 600);
-    let claimant = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
+    let claimant = lillux::crypto::Ed25519SigningKey::generate();
     let req = signed_claim_request(&state, token, &claimant, PUSH_SCOPES, Some("dev-machine"));
     let state = Arc::new(state);
 
@@ -191,7 +190,7 @@ async fn admission_claim_writes_authorized_key_and_rejects_reuse() {
 #[tokio::test]
 async fn a_token_record_the_node_did_not_sign_is_refused_at_claim() {
     let (_tmp, _state_owner, state) = test_state::build_test_state_with_hosted_policy(600);
-    let other = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
+    let other = lillux::crypto::Ed25519SigningKey::generate();
     let cases: [(&str, Box<dyn Fn(&str) -> String>); 3] = [
         (
             "unsigned-token",
@@ -223,7 +222,7 @@ async fn a_token_record_the_node_did_not_sign_is_refused_at_claim() {
         let path = token_file_paths(&state, token).0;
         let body = std::fs::read_to_string(&path).unwrap();
         std::fs::write(&path, rewrite(&body)).unwrap();
-        let claimant = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
+        let claimant = lillux::crypto::Ed25519SigningKey::generate();
         let result = admission_claim::handle(
             signed_claim_request(&state, token, &claimant, PUSH_SCOPES, None),
             Arc::new(state.clone()),
@@ -346,7 +345,7 @@ async fn admission_claim_rejects_wildcard_requested_scope() {
     let (_tmp, _state_owner, state) = test_state::build_test_state_with_hosted_policy(600);
     let token = "wildcard-request-token";
     write_admission_token_file(&state, token, PUSH_SCOPES, None, 600);
-    let claimant = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
+    let claimant = lillux::crypto::Ed25519SigningKey::generate();
     let req = signed_claim_request(
         &state,
         token,
@@ -364,7 +363,7 @@ async fn admission_claim_rejects_wildcard_token_file_scope() {
     let (_tmp, _state_owner, state) = test_state::build_test_state_with_hosted_policy(600);
     let token = "wildcard-token-file-token";
     write_admission_token_file(&state, token, &["ryeos.execute.service.*"], None, 600);
-    let claimant = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
+    let claimant = lillux::crypto::Ed25519SigningKey::generate();
     let req = signed_claim_request(
         &state,
         token,
@@ -382,7 +381,7 @@ async fn admission_claim_rejects_wrong_audience_signature() {
     let (_tmp, _state_owner, state) = test_state::build_test_state_with_hosted_policy(600);
     let token = "wrong-audience-token";
     write_admission_token_file(&state, token, PUSH_SCOPES, None, 600);
-    let claimant = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
+    let claimant = lillux::crypto::Ed25519SigningKey::generate();
     let mut req = signed_claim_request(&state, token, &claimant, PUSH_SCOPES, Some("dev-machine"));
     req.signature = sign_claim(
         ClaimToSign {
@@ -407,7 +406,7 @@ async fn admission_claim_rejects_origin_site_changed_after_signing() {
     let (_tmp, _state_owner, state) = test_state::build_test_state_with_hosted_policy(600);
     let token = "tampered-origin-site-token";
     write_admission_token_file(&state, token, PUSH_SCOPES, None, 600);
-    let claimant = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
+    let claimant = lillux::crypto::Ed25519SigningKey::generate();
     let mut req = signed_claim_request(&state, token, &claimant, PUSH_SCOPES, Some("node"));
     req.origin_site_id = Some("site:attacker".to_string());
 
@@ -420,7 +419,7 @@ async fn admission_claim_enforces_hosted_policy_token_ttl() {
     let (_tmp, _state_owner, state) = test_state::build_test_state_with_hosted_policy(60);
     let token = "too-long-hosted-token";
     write_admission_token_file(&state, token, PUSH_SCOPES, None, 600);
-    let claimant = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
+    let claimant = lillux::crypto::Ed25519SigningKey::generate();
     let req = signed_claim_request(&state, token, &claimant, PUSH_SCOPES, Some("dev-machine"));
 
     let result = admission_claim::handle(req, Arc::new(state)).await;
@@ -447,7 +446,7 @@ async fn admission_claim_rejects_aged_overlong_hosted_policy_token() {
         issued_at_unix,
         600,
     );
-    let claimant = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
+    let claimant = lillux::crypto::Ed25519SigningKey::generate();
     let req = signed_claim_request(&state, token, &claimant, PUSH_SCOPES, Some("dev-machine"));
 
     let result = admission_claim::handle(req, Arc::new(state)).await;
@@ -470,7 +469,7 @@ async fn admission_claim_refuses_explicitly_disabled_policy_before_token_use() {
         &state.config.app_root,
         &lillux::cas::sha256_hex(token.as_bytes()),
     );
-    let claimant = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
+    let claimant = lillux::crypto::Ed25519SigningKey::generate();
     let req = signed_claim_request(&state, token, &claimant, PUSH_SCOPES, Some("dev-machine"));
 
     let result = admission_claim::handle(req, Arc::new(state)).await;
@@ -497,14 +496,14 @@ async fn unknown_spent_and_expired_tokens_get_the_same_refusal() {
         now_unix() - 1000,
         600,
     );
-    let claimant = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
+    let claimant = lillux::crypto::Ed25519SigningKey::generate();
     let state = Arc::new(state);
     let spent_claim = signed_claim_request(&state, "spent-token", &claimant, PUSH_SCOPES, None);
     admission_claim::handle(spent_claim, state.clone())
         .await
         .unwrap();
 
-    let other = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
+    let other = lillux::crypto::Ed25519SigningKey::generate();
     let mut refusals = Vec::new();
     for token in ["never-minted", "spent-token", "expired-token"] {
         let req = signed_claim_request(&state, token, &other, PUSH_SCOPES, None);
@@ -601,15 +600,15 @@ fn write_local_client_token_file(state: &ryeos_app::state::AppState, token: &str
     .unwrap();
 }
 
-fn public_key_of(key: &lillux::crypto::SigningKey) -> String {
+fn public_key_of(key: &lillux::crypto::Ed25519SigningKey) -> String {
     format!(
         "ed25519:{}",
-        base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes())
+        base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes())
     )
 }
 
-fn sign_with(key: &lillux::crypto::SigningKey) -> impl FnOnce(&[u8]) -> String + '_ {
-    move |bytes| base64::engine::general_purpose::STANDARD.encode(key.sign(bytes).to_bytes())
+fn sign_with(key: &lillux::crypto::Ed25519SigningKey) -> impl FnOnce(&[u8]) -> String + '_ {
+    move |bytes| base64::engine::general_purpose::STANDARD.encode(key.sign(bytes).as_bytes())
 }
 
 fn minted(token: &str, class: AuthorizedKeyPrincipalClass) -> admission_claim::MintedToken {
@@ -630,7 +629,7 @@ async fn a_local_claim_built_from_a_minted_token_is_admitted_and_a_reuse_or_anot
 {
     let (_tmp, _state_owner, state) = test_state::build_test_state_with_hosted_policy(600);
     let audience = state.identity.principal_id();
-    let claimant = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
+    let claimant = lillux::crypto::Ed25519SigningKey::generate();
     write_local_client_token_file(&state, "local-claim-token", PUSH_SCOPES);
     let token = minted(
         "local-claim-token",
@@ -687,7 +686,7 @@ async fn a_local_claim_built_from_a_minted_token_is_admitted_and_a_reuse_or_anot
     // A fresh token claimed for one key but signed by another is refused, and
     // the token stays unclaimed.
     write_local_client_token_file(&state, "local-claim-token-2", PUSH_SCOPES);
-    let other = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
+    let other = lillux::crypto::Ed25519SigningKey::generate();
     let forged = admission_claim::signed_local_claim(
         &audience,
         &minted(
@@ -709,7 +708,7 @@ async fn a_local_claim_built_from_a_minted_token_is_admitted_and_a_reuse_or_anot
 
 #[test]
 fn a_remote_class_token_is_not_claimed_as_a_local_client() {
-    let claimant = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
+    let claimant = lillux::crypto::Ed25519SigningKey::generate();
     for class in [
         AuthorizedKeyPrincipalClass::RemoteNode,
         AuthorizedKeyPrincipalClass::RemotePrincipal,
@@ -735,13 +734,13 @@ fn a_remote_class_token_is_not_claimed_as_a_local_client() {
 fn signed_claim_request(
     state: &ryeos_app::state::AppState,
     token: &str,
-    claimant: &lillux::crypto::SigningKey,
+    claimant: &lillux::crypto::Ed25519SigningKey,
     scopes: &[&str],
     label: Option<&str>,
 ) -> admission_claim::Request {
     let public_key = format!(
         "ed25519:{}",
-        base64::engine::general_purpose::STANDARD.encode(claimant.verifying_key().as_bytes())
+        base64::engine::general_purpose::STANDARD.encode(claimant.public_key().raw_bytes())
     );
     let mut scopes = scopes.iter().map(|s| s.to_string()).collect::<Vec<_>>();
     scopes.sort();
@@ -790,7 +789,7 @@ struct ClaimToSign<'a> {
     nonce: &'a str,
 }
 
-fn sign_claim(claim: ClaimToSign<'_>, claimant: &lillux::crypto::SigningKey) -> String {
+fn sign_claim(claim: ClaimToSign<'_>, claimant: &lillux::crypto::Ed25519SigningKey) -> String {
     let token_hash = lillux::cas::sha256_hex(claim.token.as_bytes());
     let claim = format!(
         "ryeos-admission-claim-v3\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
@@ -805,7 +804,7 @@ fn sign_claim(claim: ClaimToSign<'_>, claimant: &lillux::crypto::SigningKey) -> 
     );
     let content_hash = lillux::cas::sha256_hex(claim.as_bytes());
     let signature = claimant.sign(content_hash.as_bytes());
-    base64::engine::general_purpose::STANDARD.encode(signature.to_bytes())
+    base64::engine::general_purpose::STANDARD.encode(signature.as_bytes())
 }
 
 fn admission_token_path(app_root: &Path, token_hash: &str) -> std::path::PathBuf {
@@ -839,7 +838,7 @@ async fn admission_claim_failed_grant_write_leaves_token_claimable() {
     let (tmp, _state_owner, mut state) = test_state::build_test_state_with_hosted_policy(600);
     let token = "test-admission-token-write-failure";
     write_admission_token_file(&state, token, PUSH_SCOPES, None, 600);
-    let claimant = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
+    let claimant = lillux::crypto::Ed25519SigningKey::generate();
 
     // A regular file where the grant directory should be makes the grant
     // write fail after the token has been consumed.
@@ -867,8 +866,8 @@ async fn admission_claim_concurrent_claims_with_different_keys_admit_exactly_one
     let (_tmp, _state_owner, state) = test_state::build_test_state_with_hosted_policy(600);
     let token = "test-admission-token-race";
     write_admission_token_file(&state, token, PUSH_SCOPES, None, 600);
-    let first_key = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
-    let second_key = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
+    let first_key = lillux::crypto::Ed25519SigningKey::generate();
+    let second_key = lillux::crypto::Ed25519SigningKey::generate();
     let first = signed_claim_request(&state, token, &first_key, PUSH_SCOPES, Some("one"));
     let second = signed_claim_request(&state, token, &second_key, PUSH_SCOPES, Some("two"));
     let state = Arc::new(state);
@@ -941,7 +940,7 @@ fn write_class_token(state: &ryeos_app::state::AppState, fixture: &ClassFixture,
 fn class_claim(
     state: &ryeos_app::state::AppState,
     token: &str,
-    claimant: &lillux::crypto::SigningKey,
+    claimant: &lillux::crypto::Ed25519SigningKey,
     class: AuthorizedKeyPrincipalClass,
     origin: Option<&str>,
 ) -> admission_claim::Request {
@@ -968,16 +967,16 @@ fn class_claim(
 /// forwarded-operator attestation scope.
 fn admit_forwarding_node(
     state: &ryeos_app::state::AppState,
-    forwarder: &lillux::crypto::SigningKey,
+    forwarder: &lillux::crypto::Ed25519SigningKey,
     site: &str,
     scopes: &[String],
 ) -> String {
-    let vk = forwarder.verifying_key();
-    let fp = lillux::signature::compute_fingerprint(&vk);
+    let vk = forwarder.public_key();
+    let fp = vk.fingerprint().to_hex();
     ryeos_node_runtime::identity::write_authorized_remote_node_key_toml(
         &state.config.authorized_keys_dir,
         &fp,
-        &base64::engine::general_purpose::STANDARD.encode(vk.as_bytes()),
+        &base64::engine::general_purpose::STANDARD.encode(vk.raw_bytes()),
         scopes,
         "forwarding-node",
         "test-granter",
@@ -1000,8 +999,8 @@ fn cosign(
     state: &ryeos_app::state::AppState,
     req: &mut admission_claim::Request,
     token: &str,
-    claimant: &lillux::crypto::SigningKey,
-    forwarder: &lillux::crypto::SigningKey,
+    claimant: &lillux::crypto::Ed25519SigningKey,
+    forwarder: &lillux::crypto::Ed25519SigningKey,
     site: &str,
 ) {
     let audience = state.identity.principal_id();
@@ -1015,14 +1014,14 @@ fn cosign(
         req.signed_at,
         &req.nonce,
     );
-    let forwarder_fp = lillux::signature::compute_fingerprint(&forwarder.verifying_key());
+    let forwarder_fp = forwarder.fingerprint().to_hex();
     let key_id = format!("fp:{forwarder_fp}");
     let hash = admission_claim::cosignature_content_hash(
         &audience,
         &lillux::cas::sha256_hex(claim.as_bytes()),
         req.signed_at,
         &req.nonce,
-        &lillux::signature::compute_fingerprint(&claimant.verifying_key()),
+        &claimant.fingerprint().to_hex(),
         &req.signature,
         &key_id,
         site,
@@ -1030,7 +1029,7 @@ fn cosign(
     let signature = forwarder.sign(hash.as_bytes());
     req.forwarding_key_id = Some(key_id);
     req.forwarding_signature =
-        Some(base64::engine::general_purpose::STANDARD.encode(signature.to_bytes()));
+        Some(base64::engine::general_purpose::STANDARD.encode(signature.as_bytes()));
 }
 
 fn refusal_code(result: &Result<serde_json::Value, HandlerError>) -> String {
@@ -1053,10 +1052,10 @@ async fn principal_token_requires_principal_and_node_cosignature() {
     write_class_token(&state, &PRINCIPAL_TOKEN, 3);
     let token = PRINCIPAL_TOKEN.token;
     let (toml, _) = token_file_paths(&state, token);
-    let principal = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
-    let home_node = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
-    let other_node = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
-    let unadmitted_node = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
+    let principal = lillux::crypto::Ed25519SigningKey::generate();
+    let home_node = lillux::crypto::Ed25519SigningKey::generate();
+    let other_node = lillux::crypto::Ed25519SigningKey::generate();
+    let unadmitted_node = lillux::crypto::Ed25519SigningKey::generate();
     admit_forwarding_node(&state, &home_node, "site:home", &attestation_scopes());
     admit_forwarding_node(&state, &other_node, "site:elsewhere", &attestation_scopes());
     let state = Arc::new(state);
@@ -1155,7 +1154,7 @@ async fn node_token_cannot_admit_principal_class_and_the_reverse() {
     };
     write_class_token(&state, &node_token, 3);
     write_class_token(&state, &PRINCIPAL_TOKEN, 3);
-    let claimant = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
+    let claimant = lillux::crypto::Ed25519SigningKey::generate();
     let state = Arc::new(state);
 
     let principal_claim_on_node_token = admission_claim::handle(
@@ -1199,8 +1198,8 @@ async fn node_token_cannot_admit_principal_class_and_the_reverse() {
 async fn principal_token_refuses_a_claim_for_another_origin_site() {
     let (_tmp, _state_owner, state) = test_state::build_test_state_with_hosted_policy(600);
     write_class_token(&state, &PRINCIPAL_TOKEN, 3);
-    let claimant = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
-    let forwarder = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
+    let claimant = lillux::crypto::Ed25519SigningKey::generate();
+    let forwarder = lillux::crypto::Ed25519SigningKey::generate();
     admit_forwarding_node(&state, &forwarder, "site:elsewhere", &attestation_scopes());
     let mut req = class_claim(
         &state,
@@ -1225,8 +1224,8 @@ async fn principal_token_refuses_a_claim_for_another_origin_site() {
 async fn forwarding_node_without_attestation_scope_cannot_cosign() {
     let (_tmp, _state_owner, state) = test_state::build_test_state_with_hosted_policy(600);
     write_class_token(&state, &PRINCIPAL_TOKEN, 3);
-    let claimant = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
-    let forwarder = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
+    let claimant = lillux::crypto::Ed25519SigningKey::generate();
+    let forwarder = lillux::crypto::Ed25519SigningKey::generate();
     admit_forwarding_node(
         &state,
         &forwarder,
@@ -1262,7 +1261,7 @@ async fn old_format_token_gets_the_one_invalid_token_refusal() {
         grant_lifetime_secs: None,
     };
     write_class_token(&state, &old, 1);
-    let claimant = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
+    let claimant = lillux::crypto::Ed25519SigningKey::generate();
     let req = class_claim(
         &state,
         old.token,
@@ -1288,7 +1287,7 @@ async fn token_grant_lifetime_is_bounded_by_the_authorization_policy() {
         grant_lifetime_secs: Some(10_000_000_000),
     };
     write_class_token(&state, &long, 3);
-    let claimant = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
+    let claimant = lillux::crypto::Ed25519SigningKey::generate();
     let req = class_claim(
         &state,
         long.token,
@@ -1315,7 +1314,7 @@ async fn local_client_token_admits_a_local_client_grant_without_origin_site() {
         grant_lifetime_secs: Some(3600),
     };
     write_class_token(&state, &local, 3);
-    let claimant = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
+    let claimant = lillux::crypto::Ed25519SigningKey::generate();
     let state = Arc::new(state);
 
     let with_origin = admission_claim::handle(

@@ -569,7 +569,7 @@ fn authority_measure_handler(
             .get(&request.substrate_build_signer_fingerprint)
             .context("substrate build signer is not pinned in the node trust store")?;
         anyhow::ensure!(
-            lillux::crypto::fingerprint(&substrate_build_signer.verifying_key)
+            substrate_build_signer.verifying_key.fingerprint().to_hex()
                 == request.substrate_build_signer_fingerprint,
             "substrate build signer trust entry has an inconsistent fingerprint"
         );
@@ -624,7 +624,7 @@ fn authority_measure_handler(
                 "substrate_qualification_verifier_effective_definition_digest": substrate_measured.qualification_verifier_effective_definition_digest,
                 "substrate_qualification_verifier_artifact_identity": substrate_measured.qualification_verifier_artifact_identity,
                 "required_substrate_qualification_claims": substrate_measured.required_qualification_claims,
-                "substrate_build_signer_public_key": substrate_build_signer.verifying_key.to_bytes(),
+                "substrate_build_signer_public_key": substrate_build_signer.verifying_key.raw_bytes(),
                 "substrate_build_signer_fingerprint": request.substrate_build_signer_fingerprint,
                 "publisher_tool_effective_definition_digest": publisher_tool.effective_definition_digest,
                 "publisher_tool_artifact_identity_hash": publisher_tool.artifact_identity_hash,
@@ -1767,11 +1767,10 @@ async fn run_authority_calibration(
             self.0.fingerprint()
         }
         fn sign(&self, data: &[u8]) -> Vec<u8> {
-            use lillux::crypto::Signer as _;
-            self.0.signing_key().sign(data).to_bytes().to_vec()
+            self.0.signing_key().sign(data).as_bytes().to_vec()
         }
-        fn verifying_key(&self) -> lillux::crypto::VerifyingKey {
-            *self.0.verifying_key()
+        fn verifying_key(&self) -> lillux::crypto::PublicKey {
+            self.0.verifying_key().clone()
         }
     }
     let attestation = evidence.sign_attestation(&IdentitySigner(state.identity.as_ref()))?;
@@ -2021,7 +2020,7 @@ fn captured_manifest_hash(
     cas: &lillux::CasStore,
     witness_hash: &str,
     owner_principal: &str,
-    key: &lillux::crypto::VerifyingKey,
+    key: &lillux::crypto::PublicKey,
     recipe_ref: &str,
     recipe_digest: &str,
     parameters: &Value,

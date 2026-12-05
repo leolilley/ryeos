@@ -11,18 +11,15 @@ use ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass;
 
 const OPERATION_TYPE: &str = "worker_session_handoff";
 
-fn node_key(seed: u8) -> lillux::crypto::SigningKey {
-    lillux::crypto::SigningKey::from_bytes(&[seed; 32])
+fn node_key(seed: u8) -> lillux::crypto::Ed25519SigningKey {
+    lillux::crypto::Ed25519SigningKey::from_seed(&[seed; 32])
 }
 
-fn principal_of(key: &lillux::crypto::SigningKey) -> String {
-    format!(
-        "fp:{}",
-        lillux::signature::compute_fingerprint(&key.verifying_key())
-    )
+fn principal_of(key: &lillux::crypto::Ed25519SigningKey) -> String {
+    format!("fp:{}", key.fingerprint().to_hex())
 }
 
-fn remote_node_ctx(key: &lillux::crypto::SigningKey) -> HandlerContext {
+fn remote_node_ctx(key: &lillux::crypto::Ed25519SigningKey) -> HandlerContext {
     HandlerContext::new_with_authority(
         principal_of(key),
         Vec::new(),
@@ -50,7 +47,7 @@ fn a_third_node_is_refused_a_placement_root_it_is_not_named_on() {
             principal_id: principal_of(&peer_b),
             signing_key: format!(
                 "ed25519:{}",
-                base64::engine::general_purpose::STANDARD.encode(peer_b.verifying_key().as_bytes())
+                base64::engine::general_purpose::STANDARD.encode(peer_b.public_key().raw_bytes())
             ),
             site_id: "site:node-b".to_owned(),
             vault_fingerprint: "vault".to_owned(),

@@ -3,7 +3,7 @@
 //! under the non-strict Ed25519 rules is told apart by its code.
 
 use lillux::crypto::key::{KeyParseError, MalformedKey, VerifyError};
-use lillux::crypto::{KeySignature, PublicKey, VerifyingKey};
+use lillux::crypto::{KeySignature, PublicKey};
 
 /// Why a signature was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,16 +46,6 @@ pub(crate) fn verify_base64(
             VerifyError::Ed25519NotStrict => SignatureCheck::NotStrict,
             _ => SignatureCheck::Invalid,
         })
-}
-
-/// Verify with a key a grant or pin still holds as the Ed25519 library key.
-pub(crate) fn verify_ed25519_base64(
-    key: &VerifyingKey,
-    message: &[u8],
-    signature_b64: &str,
-) -> Result<(), SignatureCheck> {
-    let key = PublicKey::from_ed25519(*key).map_err(|_| SignatureCheck::Invalid)?;
-    verify_base64(&key, message, signature_b64)
 }
 
 /// How a tagged key was refused, for the site to word.
@@ -111,7 +101,6 @@ pub(crate) fn role_key(text: &str, role: &str) -> Result<PublicKey, KeyRefusal> 
 mod tests {
     use super::*;
     use base64::Engine as _;
-    use lillux::crypto::Signer as _;
 
     /// The P-256 base point, uncompressed: a valid P-256 public key.
     const P256_GENERATOR: &str = "046b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c2964fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5";
@@ -149,20 +138,17 @@ mod tests {
 
     #[test]
     fn request_signatures_verify_and_refusals_keep_their_site_texts() {
-        let signing = lillux::crypto::signing_key_from_seed(&[4u8; 32]);
-        let verifying = signing.verifying_key();
+        let signing = lillux::crypto::Ed25519SigningKey::from_seed(&[4u8; 32]);
+        let verifying = signing.public_key();
         let encoded =
-            base64::engine::general_purpose::STANDARD.encode(signing.sign(b"request").to_bytes());
-        assert_eq!(
-            verify_ed25519_base64(&verifying, b"request", &encoded),
-            Ok(())
-        );
-        let wrong = verify_ed25519_base64(&verifying, b"other", &encoded).unwrap_err();
+            base64::engine::general_purpose::STANDARD.encode(signing.sign(b"request").as_bytes());
+        assert_eq!(verify_base64(&verifying, b"request", &encoded), Ok(()));
+        let wrong = verify_base64(&verifying, b"other", &encoded).unwrap_err();
         assert_eq!(
             wrong.text("bad encoding", "invalid signature"),
             "invalid signature"
         );
-        let garbled = verify_ed25519_base64(&verifying, b"request", "not base64!").unwrap_err();
+        let garbled = verify_base64(&verifying, b"request", "not base64!").unwrap_err();
         assert_eq!(
             garbled.text("bad encoding", "invalid signature"),
             "bad encoding"

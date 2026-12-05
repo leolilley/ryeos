@@ -155,7 +155,7 @@ fn map_trust_error(dir: &Path, error: ryeos_engine::trust::TrustError) -> Machin
 fn parse_record(
     path: &Path,
     bytes: &[u8],
-    node_key: &lillux::crypto::VerifyingKey,
+    node_key: &lillux::crypto::PublicKey,
 ) -> Result<MachineDeclarationRecord, MachineDeclarationError> {
     let dir = path.parent().unwrap_or(path);
     let invalid = |reason: String| MachineDeclarationError::Invalid {
@@ -280,7 +280,7 @@ pub fn load_declarations(app_root: &Path) -> Result<DeclarationsReport> {
 /// declaration: a node is on one machine.
 pub fn write_declaration(
     app_root: &Path,
-    node_key: &lillux::crypto::SigningKey,
+    node_key: &lillux::crypto::Ed25519SigningKey,
     declaration: &MachineDeclaration,
     request_digest: Option<String>,
 ) -> Result<PathBuf> {
@@ -299,7 +299,7 @@ pub fn write_declaration(
         .with_context(|| format!("open machine declaration directory {}", dir.display()))?;
     let _lock = directory.lock_exclusive()?;
     let path = machine_declaration_path(app_root, &declaration.label);
-    let verifying = node_key.verifying_key();
+    let verifying = node_key.public_key();
     let mut declared_at = None;
     for (existing, bytes) in read_record_files(&dir)? {
         let Ok(record) = parse_record(&existing, &bytes, &verifying) else {
@@ -362,7 +362,7 @@ pub fn remove_declaration(app_root: &Path, label: &str) -> Result<PathBuf> {
 mod tests {
     use super::*;
 
-    fn node_fixture(app_root: &Path) -> lillux::crypto::SigningKey {
+    fn node_fixture(app_root: &Path) -> std::sync::Arc<lillux::crypto::Ed25519SigningKey> {
         let identity = ryeos_node_runtime::identity::NodeIdentity::create(
             &ryeos_engine::roots::RuntimeRoot::new(app_root.to_path_buf()).node_signing_key_path(),
         )
@@ -370,7 +370,7 @@ mod tests {
         identity
             .write_public_identity(&ryeos_engine::trust::node_public_identity_path(app_root))
             .unwrap();
-        identity.signing_key().clone()
+        identity.signing_key_handle()
     }
 
     fn declaration(label: &str, members: &[&str]) -> MachineDeclaration {
@@ -380,7 +380,10 @@ mod tests {
         }
     }
 
-    fn setup() -> (tempfile::TempDir, lillux::crypto::SigningKey) {
+    fn setup() -> (
+        tempfile::TempDir,
+        std::sync::Arc<lillux::crypto::Ed25519SigningKey>,
+    ) {
         let tmp = tempfile::tempdir().unwrap();
         let key = node_fixture(tmp.path());
         (tmp, key)
@@ -425,7 +428,7 @@ mod tests {
         std::fs::write(dir.join("notes.txt"), "hello").unwrap();
 
         // A record signed by another key.
-        let other = lillux::crypto::SigningKey::from_bytes(&[7u8; 32]);
+        let other = lillux::crypto::Ed25519SigningKey::from_seed(&[7u8; 32]);
         let foreign = MachineDeclarationRecord {
             schema: MACHINE_DECLARATION_SCHEMA.to_owned(),
             declared_at: "2026-01-01T00:00:00Z".to_owned(),

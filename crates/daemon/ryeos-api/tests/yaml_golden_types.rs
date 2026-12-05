@@ -58,19 +58,18 @@ fn report(mismatches: Vec<String>) {
 /// The registration `bundle install` writes, from the production builder.
 #[test]
 fn the_bundle_registration_body_is_pinned() {
-    use lillux::crypto::EncodePrivateKey as _;
     let dir = tempfile::tempdir().expect("tempdir");
     let app_root = dir.path().join("node");
     let identity_dir = app_root.join(".ryeos/node/identity");
     std::fs::create_dir_all(&identity_dir).expect("identity dir");
     let key_path = identity_dir.join("private_key.pem");
-    let key = lillux::crypto::SigningKey::from_bytes(&[0x11; 32]);
-    let pem = key.to_pkcs8_pem(Default::default()).expect("pem");
+    let key = lillux::crypto::Ed25519SigningKey::from_seed(&[0x11; 32]);
+    let pem = key.to_pkcs8_pem().expect("pem");
     lillux::atomic_write_private(&key_path, pem.as_bytes()).expect("write key");
     let trust =
         ryeos_engine::trust::TrustStore::from_signers(vec![ryeos_engine::trust::TrustedSigner {
-            fingerprint: ryeos_engine::trust::compute_fingerprint(&key.verifying_key()),
-            verifying_key: key.verifying_key(),
+            fingerprint: key.fingerprint().to_hex(),
+            verifying_key: key.public_key(),
             label: None,
         }]);
 

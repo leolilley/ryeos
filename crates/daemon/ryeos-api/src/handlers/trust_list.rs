@@ -257,9 +257,9 @@ mod tests {
         use ryeos_engine::trust::{
             PrincipalEventKind, PrincipalPinEntry, principal_record_for_tests,
         };
-        let root = lillux::crypto::SigningKey::from_bytes(&[1u8; 32]);
-        let key = lillux::crypto::SigningKey::from_bytes(&[2u8; 32]);
-        let fingerprint = ryeos_engine::trust::compute_fingerprint(&key.verifying_key());
+        let root = lillux::crypto::Ed25519SigningKey::from_seed(&[1u8; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[2u8; 32]);
+        let fingerprint = ryeos_engine::trust::compute_fingerprint(&key.public_key());
         let v = view();
         let graph_with = |later: &[PrincipalEventKind]| {
             let mut events = vec![(PrincipalEventKind::AddKey, &root, &key)];

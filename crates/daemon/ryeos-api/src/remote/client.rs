@@ -1540,7 +1540,7 @@ impl RemoteClient {
         prefix: &str,
         limit: Option<usize>,
         expected_signer: &str,
-        verifying_key: &lillux::crypto::VerifyingKey,
+        verifying_key: &lillux::crypto::PublicKey,
     ) -> Result<FederationHeadsListResponse> {
         let mut body = serde_json::json!({ "prefix": prefix });
         if let Some(limit) = limit {
@@ -1561,7 +1561,7 @@ impl RemoteClient {
         &self,
         chain_root_id: &str,
         expected_signer: &str,
-        verifying_key: &lillux::crypto::VerifyingKey,
+        verifying_key: &lillux::crypto::PublicKey,
     ) -> Result<FederationHeadRemoteRecord> {
         let body = serde_json::json!({ "chain_root_id": chain_root_id });
         let resp = self.signed_post("/federation/heads/list", &body).await?;
@@ -1998,8 +1998,7 @@ impl RemoteClient {
             &nonce,
         );
         let content_hash = lillux::cas::sha256_hex(claim.as_bytes());
-        let signature =
-            lillux::crypto::Signer::sign(self.identity.signing_key(), content_hash.as_bytes());
+        let signature = self.identity.signing_key().sign(content_hash.as_bytes());
         let mut body = serde_json::json!({
             "protocol_version": 3,
             "principal_class": "remote_node",
@@ -2009,7 +2008,7 @@ impl RemoteClient {
             "scopes": scopes,
             "signed_at": signed_at,
             "nonce": nonce,
-            "signature": base64::engine::general_purpose::STANDARD.encode(signature.to_bytes()),
+            "signature": base64::engine::general_purpose::STANDARD.encode(signature.as_bytes()),
         });
         if let Some(label) = label {
             body["label"] = Value::String(label.to_string());
@@ -2311,9 +2310,8 @@ impl RemoteClient {
             &nonce,
             &self.audience,
         );
-        let sig =
-            lillux::crypto::Signer::sign(self.identity.signing_key(), content_hash.as_bytes());
-        let sig_b64 = base64::engine::general_purpose::STANDARD.encode(sig.to_bytes());
+        let sig = self.identity.signing_key().sign(content_hash.as_bytes());
+        let sig_b64 = base64::engine::general_purpose::STANDARD.encode(sig.as_bytes());
 
         let key_id = self.identity.principal_id();
         let forwarding = match (
@@ -2334,15 +2332,14 @@ impl RemoteClient {
                     &forwarding_key_id,
                     forwarding_site_id,
                 );
-                let signature = lillux::crypto::Signer::sign(
-                    forwarding_identity.signing_key(),
-                    forwarding_content_hash.as_bytes(),
-                );
+                let signature = forwarding_identity
+                    .signing_key()
+                    .sign(forwarding_content_hash.as_bytes());
                 Some(ForwardingHeaders {
                     key_id: forwarding_key_id,
                     site_id: forwarding_site_id.to_string(),
                     signature: base64::engine::general_purpose::STANDARD
-                        .encode(signature.to_bytes()),
+                        .encode(signature.as_bytes()),
                 })
             }
             (None, None) => None,
@@ -2577,10 +2574,10 @@ pub struct PublicKeyResponse {
 }
 
 impl PublicKeyResponse {
-    pub fn validate_identity_binding(&self) -> Result<lillux::crypto::VerifyingKey> {
+    pub fn validate_identity_binding(&self) -> Result<lillux::crypto::PublicKey> {
         let key = super::config::decode_signing_key(&self.signing_key)
             .context("invalid remote signing_key from /public-key")?;
-        let actual_fingerprint = lillux::crypto::fingerprint(&key);
+        let actual_fingerprint = key.fingerprint().to_hex();
         if self.fingerprint != actual_fingerprint {
             anyhow::bail!(
                 "remote /public-key fingerprint mismatch: response fingerprint {}, signing_key fingerprint {}",
@@ -2610,12 +2607,12 @@ impl PublicKeyResponse {
     pub fn validate_configured_identity(
         &self,
         configured: &super::config::RemoteConfig,
-    ) -> Result<lillux::crypto::VerifyingKey> {
+    ) -> Result<lillux::crypto::PublicKey> {
         let live_key = self.validate_identity_binding()?;
         let pinned_key = configured
             .pinned_signing_key()
             .context("invalid configured remote identity")?;
-        let pinned_fingerprint = lillux::crypto::fingerprint(&pinned_key);
+        let pinned_fingerprint = pinned_key.fingerprint().to_hex();
         let mut mismatches = Vec::new();
         if self.principal_id != configured.principal_id {
             mismatches.push("principal_id");
@@ -4093,7 +4090,7 @@ impl FederationHeadsListResponse {
     pub fn verify_signed_refs(
         &self,
         expected_signer: &str,
-        verifying_key: &lillux::crypto::VerifyingKey,
+        verifying_key: &lillux::crypto::PublicKey,
     ) -> Result<()> {
         for head in &self.heads {
             head.signed_ref
@@ -4196,7 +4193,7 @@ impl RemoteSignedRef {
     pub fn verify_with_key(
         &self,
         expected_signer: &str,
-        verifying_key: &lillux::crypto::VerifyingKey,
+        verifying_key: &lillux::crypto::PublicKey,
     ) -> Result<()> {
         self.validate()?;
         if self.signer != expected_signer {
@@ -4215,20 +4212,16 @@ impl RemoteSignedRef {
             "signer": self.signer,
         });
         let canonical = lillux::canonical_json(&unsigned)?;
-        crate::signature_check::verify_ed25519_base64(
-            verifying_key,
-            canonical.as_bytes(),
-            &self.signature,
-        )
-        .map_err(|refusal| {
-            anyhow::anyhow!(
-                "{}",
-                refusal.text(
-                    "failed to decode signed ref signature",
-                    "signed ref signature verification failed",
+        crate::signature_check::verify_base64(verifying_key, canonical.as_bytes(), &self.signature)
+            .map_err(|refusal| {
+                anyhow::anyhow!(
+                    "{}",
+                    refusal.text(
+                        "failed to decode signed ref signature",
+                        "signed ref signature verification failed",
+                    )
                 )
-            )
-        })
+            })
     }
 }
 
@@ -5149,15 +5142,15 @@ mod tests {
     }
 
     fn public_key_response(seed: u8) -> PublicKeyResponse {
-        let signing_key = lillux::crypto::SigningKey::from_bytes(&[seed; 32]);
-        let verifying_key = signing_key.verifying_key();
-        let fingerprint = lillux::crypto::fingerprint(&verifying_key);
+        let signing_key = lillux::crypto::Ed25519SigningKey::from_seed(&[seed; 32]);
+        let verifying_key = signing_key.public_key();
+        let fingerprint = verifying_key.fingerprint().to_hex();
         PublicKeyResponse {
             principal_id: format!("fp:{fingerprint}"),
             fingerprint,
             signing_key: format!(
                 "ed25519:{}",
-                base64::engine::general_purpose::STANDARD.encode(verifying_key.as_bytes())
+                base64::engine::general_purpose::STANDARD.encode(verifying_key.raw_bytes())
             ),
             vault_fingerprint: "sha256:vault".into(),
             site_id: "site:test".into(),
@@ -5168,7 +5161,7 @@ mod tests {
     fn public_key_response_validates_identity_binding() {
         let response = public_key_response(7);
         let key = response.validate_identity_binding().unwrap();
-        assert_eq!(lillux::crypto::fingerprint(&key), response.fingerprint);
+        assert_eq!(key.fingerprint().to_hex(), response.fingerprint);
     }
 
     #[test]
@@ -5220,13 +5213,11 @@ mod tests {
         let signature_bytes = base64::engine::general_purpose::STANDARD
             .decode(&proof.signature)
             .unwrap();
-        let signature = lillux::crypto::Signature::from_slice(&signature_bytes).unwrap();
-        lillux::crypto::verify_ed25519(
-            forwarding.verifying_key(),
-            content_hash.as_bytes(),
-            &signature,
-        )
-        .expect("source-node proof must cover the exact primary request authorization");
+        let signature = lillux::crypto::KeySignature::from_bytes(&signature_bytes).unwrap();
+        forwarding
+            .verifying_key()
+            .verify(content_hash.as_bytes(), &signature)
+            .expect("source-node proof must cover the exact primary request authorization");
     }
 
     #[test]
@@ -6257,12 +6248,12 @@ mod tests {
         ryeos_app::test_support::TestStateStore,
         AppState,
         super::super::config::RemoteConfig,
-        lillux::crypto::SigningKey,
+        lillux::crypto::Ed25519SigningKey,
         crate::handler_context::HandlerContext,
     ) {
         let (tmp, store_owner, state) = crate::test_support::build_test_state();
-        let user_key = lillux::crypto::SigningKey::from_bytes(&[61u8; 32]);
-        let fingerprint = lillux::signature::compute_fingerprint(&user_key.verifying_key());
+        let user_key = lillux::crypto::Ed25519SigningKey::from_seed(&[61u8; 32]);
+        let fingerprint = user_key.public_key().fingerprint().to_hex();
         let remote = super::super::config::RemoteConfig {
             name: "hosted".into(),
             url: Some("https://hosted.invalid".into()),
@@ -6285,11 +6276,11 @@ mod tests {
     fn store_delegation(
         state: &AppState,
         remote: &super::super::config::RemoteConfig,
-        user_key: &lillux::crypto::SigningKey,
+        user_key: &lillux::crypto::Ed25519SigningKey,
         not_after: u64,
     ) -> ryeos_node_runtime::remote_delegation::SignedDelegation {
         use ryeos_node_runtime::remote_delegation::{DelegationBody, DelegationParties};
-        let fingerprint = lillux::signature::compute_fingerprint(&user_key.verifying_key());
+        let fingerprint = user_key.public_key().fingerprint().to_hex();
         let body = DelegationBody::new(
             &format!("fp:{fingerprint}"),
             DelegationParties {

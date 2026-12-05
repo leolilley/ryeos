@@ -22,18 +22,16 @@ use ryeos_engine::trust::{
 };
 use ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass;
 
-fn key_id(key: &lillux::crypto::SigningKey) -> String {
-    format!(
-        "fp:{}",
-        lillux::signature::compute_fingerprint(&key.verifying_key())
-    )
+fn key_id(key: &lillux::crypto::Ed25519SigningKey) -> String {
+    format!("fp:{}", key.fingerprint().to_hex())
 }
 
-fn operator_signing_key(state: &AppState) -> lillux::crypto::SigningKey {
-    ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
-        .unwrap()
-        .signing_key()
-        .clone()
+fn operator_signing_key(state: &AppState) -> lillux::crypto::Ed25519SigningKey {
+    lillux::crypto::load_signing_key(
+        &ryeos_engine::roots::RuntimeRoot::new(state.config.app_root.clone())
+            .operator_signing_key_path(),
+    )
+    .unwrap()
 }
 
 /// Replace the node's trust store with one built from its own registry plus
@@ -46,7 +44,7 @@ fn rebuild_store(
 ) {
     let mut records: Vec<SignerRecord> = state.engine.trust_store.records().cloned().collect();
     records.extend(extra);
-    let store = TrustStore::from_registry(*state.identity.verifying_key(), records)
+    let store = TrustStore::from_registry(state.identity.verifying_key().clone(), records)
         .unwrap()
         .with_succession_chain(&[])
         .with_key_links(links)
@@ -57,7 +55,7 @@ fn rebuild_store(
 /// A live key link adding `added` to the operator's owner.
 fn link_into_operator_owner(
     state: &mut AppState,
-    added: &lillux::crypto::SigningKey,
+    added: &lillux::crypto::Ed25519SigningKey,
 ) -> ryeos_engine::trust::KeyLinkEntry {
     rebuild_store(state, Vec::new(), Vec::new(), Vec::new());
     let operator = operator_signing_key(state);
@@ -80,9 +78,9 @@ fn link_into_operator_owner(
 }
 
 /// A registry record for `key` with `status`.
-fn registry_record(key: &lillux::crypto::SigningKey, status: SignerStatus) -> SignerRecord {
+fn registry_record(key: &lillux::crypto::Ed25519SigningKey, status: SignerStatus) -> SignerRecord {
     let mut record = SignerRecord::new(
-        &key.verifying_key(),
+        &key.public_key(),
         "linked-test-key",
         SignerRole::Publisher,
         SignerScope {
@@ -100,7 +98,7 @@ fn registry_record(key: &lillux::crypto::SigningKey, status: SignerStatus) -> Si
 /// `later` to it.
 fn operator_record_with(
     state: &AppState,
-    key: &lillux::crypto::SigningKey,
+    key: &lillux::crypto::Ed25519SigningKey,
     later: &[PrincipalEventKind],
 ) -> PrincipalPinEntry {
     let operator = operator_signing_key(state);
@@ -164,7 +162,7 @@ fn judged_operator_at_every_point(state: &AppState, key: &str) -> [bool; 4] {
 #[test]
 fn an_active_linked_key_is_the_operator_everywhere_but_the_project_mint() {
     let (_tmp, _owner, mut state) = test_state::build_test_state();
-    let linked = lillux::crypto::SigningKey::from_bytes(&[41u8; 32]);
+    let linked = lillux::crypto::Ed25519SigningKey::from_seed(&[41u8; 32]);
     let link = link_into_operator_owner(&mut state, &linked);
     rebuild_store(&mut state, Vec::new(), vec![link], Vec::new());
     assert_eq!(
@@ -177,7 +175,7 @@ fn an_active_linked_key_is_the_operator_everywhere_but_the_project_mint() {
 #[test]
 fn a_registry_retired_linked_key_is_never_the_operator() {
     let (_tmp, _owner, mut state) = test_state::build_test_state();
-    let linked = lillux::crypto::SigningKey::from_bytes(&[42u8; 32]);
+    let linked = lillux::crypto::Ed25519SigningKey::from_seed(&[42u8; 32]);
     let link = link_into_operator_owner(&mut state, &linked);
     for status in [SignerStatus::Retired, SignerStatus::Revoked] {
         rebuild_store(
@@ -197,7 +195,7 @@ fn a_registry_retired_linked_key_is_never_the_operator() {
 #[test]
 fn a_key_the_operators_pinned_record_retired_is_never_the_operator() {
     let (_tmp, _owner, mut state) = test_state::build_test_state();
-    let key = lillux::crypto::SigningKey::from_bytes(&[43u8; 32]);
+    let key = lillux::crypto::Ed25519SigningKey::from_seed(&[43u8; 32]);
 
     // While the operator's record holds the key active, it is the operator.
     let active = operator_record_with(&state, &key, &[]);

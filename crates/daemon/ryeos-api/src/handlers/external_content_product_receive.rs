@@ -85,8 +85,8 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
         VerifiedRemoteImportRequest {
             subject_hash: req.witness_hash.clone(),
             policy: ryeos_state::admission::LOCAL_ADMISSION_POLICY.into(),
-            expected_issuer: format!("fp:{}", lillux::crypto::fingerprint(&key)),
-            expected_key: key,
+            expected_issuer: format!("fp:{}", key.fingerprint().to_hex()),
+            expected_key: key.clone(),
             expected_attestation_hash: Some(req.origin_admission_hash.clone()),
             source_peer: Some(remote.name.clone()),
             job_id: None,

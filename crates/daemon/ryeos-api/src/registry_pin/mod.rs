@@ -204,7 +204,7 @@ fn check_fingerprint(fingerprint: &str) -> Result<(), String> {
 /// already exist.
 pub fn write_registry_pin(
     app_root: &Path,
-    node_key: &lillux::crypto::SigningKey,
+    node_key: &lillux::crypto::Ed25519SigningKey,
     name: &str,
     url: &str,
     node_fingerprint: &str,
@@ -334,7 +334,7 @@ pub fn list_registry_pins(app_root: &Path) -> Result<RegistryPinsReport, Registr
 /// [`list_registry_pins`] with the node's verifying key supplied.
 pub fn list_registry_pins_under(
     app_root: &Path,
-    node_key: &lillux::crypto::VerifyingKey,
+    node_key: &lillux::crypto::PublicKey,
 ) -> Result<RegistryPinsReport, RegistryError> {
     let dir = registry_pins_dir(app_root);
     let entries = match std::fs::read_dir(&dir) {
@@ -430,7 +430,7 @@ pub fn load_registry_pin(app_root: &Path, name: &str) -> Result<RegistryPin, Reg
 pub fn load_registry_pin_under(
     app_root: &Path,
     name: &str,
-    node_key: &lillux::crypto::VerifyingKey,
+    node_key: &lillux::crypto::PublicKey,
 ) -> Result<RegistryPin, RegistryError> {
     let path = registry_pin_path(app_root, name)?;
     let bytes = lillux::read_optional_regular_file_bounded_no_follow(&path, MAX_REGISTRY_PIN_BYTES)
@@ -448,7 +448,7 @@ fn parse_registry_pin(
     path: &Path,
     bytes: &[u8],
     name: &str,
-    node_key: &lillux::crypto::VerifyingKey,
+    node_key: &lillux::crypto::PublicKey,
 ) -> Result<RegistryPin, RegistryError> {
     let invalid = |reason: String| RegistryError::PinInvalid {
         path: path.to_path_buf(),

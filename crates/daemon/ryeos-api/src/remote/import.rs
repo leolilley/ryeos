@@ -28,7 +28,7 @@ pub struct VerifiedRemoteImportRequest {
     pub subject_hash: String,
     pub policy: String,
     pub expected_issuer: String,
-    pub expected_key: lillux::crypto::VerifyingKey,
+    pub expected_key: lillux::crypto::PublicKey,
     pub expected_attestation_hash: Option<String>,
     pub source_peer: Option<String>,
     pub job_id: Option<String>,
@@ -399,7 +399,7 @@ pub fn verify_remote_attestation_record(
     subject_hash: &str,
     policy: &str,
     expected_issuer: &str,
-    expected_key: &lillux::crypto::VerifyingKey,
+    expected_key: &lillux::crypto::PublicKey,
 ) -> Result<ryeos_state::Attestation> {
     if record.subject_hash != subject_hash || record.policy != policy {
         anyhow::bail!("remote admission attestation does not match requested subject/policy");
@@ -652,37 +652,36 @@ mod tests {
     use ryeos_state::Signer;
 
     struct TestSigner {
-        signing_key: lillux::crypto::SigningKey,
+        signing_key: lillux::crypto::Ed25519SigningKey,
         fingerprint: String,
     }
 
     impl TestSigner {
         fn new(seed: [u8; 32]) -> Self {
-            let signing_key = lillux::crypto::SigningKey::from_bytes(&seed);
-            let fingerprint = lillux::crypto::fingerprint(&signing_key.verifying_key());
+            let signing_key = lillux::crypto::Ed25519SigningKey::from_seed(&seed);
+            let fingerprint = signing_key.public_key().fingerprint().to_hex();
             Self {
                 signing_key,
                 fingerprint,
             }
         }
 
-        fn verifying_key(&self) -> lillux::crypto::VerifyingKey {
-            self.signing_key.verifying_key()
+        fn verifying_key(&self) -> lillux::crypto::PublicKey {
+            self.signing_key.public_key()
         }
     }
 
     impl Signer for TestSigner {
         fn sign(&self, data: &[u8]) -> Vec<u8> {
-            use lillux::crypto::Signer as Ed25519Signer;
-            self.signing_key.sign(data).to_bytes().to_vec()
+            self.signing_key.sign(data).as_bytes().to_vec()
         }
 
         fn fingerprint(&self) -> &str {
             &self.fingerprint
         }
 
-        fn verifying_key(&self) -> lillux::crypto::VerifyingKey {
-            self.signing_key.verifying_key()
+        fn verifying_key(&self) -> lillux::crypto::PublicKey {
+            self.signing_key.public_key()
         }
     }
 

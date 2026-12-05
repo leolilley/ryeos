@@ -64,7 +64,8 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> Result<Value> {
     let configured_vault_matches = pubkey.vault_fingerprint == remote_cfg.vault_fingerprint;
     let local_public_key = format!(
         "ed25519:{}",
-        base64::engine::general_purpose::STANDARD.encode(state.identity.verifying_key().as_bytes())
+        base64::engine::general_purpose::STANDARD
+            .encode(state.identity.verifying_key().raw_bytes())
     );
     let local_fingerprint = state.identity.fingerprint().to_string();
     let local_principal_id = state.identity.principal_id();

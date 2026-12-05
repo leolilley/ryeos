@@ -23,7 +23,8 @@ pub async fn handle(_req: Request, state: Arc<AppState>) -> Result<Value> {
     let fingerprint = state.identity.fingerprint().to_string();
     let signing_key = format!(
         "ed25519:{}",
-        base64::engine::general_purpose::STANDARD.encode(state.identity.verifying_key().as_bytes())
+        base64::engine::general_purpose::STANDARD
+            .encode(state.identity.verifying_key().raw_bytes())
     );
     let site_id = state.threads.site_id().to_string();
     let mut resp = serde_json::json!({

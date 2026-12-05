@@ -90,7 +90,7 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> Result<Value> {
             ),
         )
     })?;
-    let expected_signer = lillux::crypto::fingerprint(&expected_key);
+    let expected_signer = expected_key.fingerprint().to_hex();
     let expected_issuer = format!("fp:{expected_signer}");
     if let Some(subject_hash) = req.subject_hash.as_deref() {
         validate_subject_hash(subject_hash)?;

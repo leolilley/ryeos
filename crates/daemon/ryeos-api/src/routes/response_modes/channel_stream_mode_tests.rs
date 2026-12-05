@@ -7,7 +7,7 @@ use std::sync::Mutex;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use futures_util::{SinkExt as _, StreamExt as _};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_external_execution::transport::{
     ExternalExecutionChannelTransport as _, ExternalTransportStepFailure,
 };
@@ -30,14 +30,14 @@ const OCCURRENCE: &str = "occ-stream";
 
 struct Fixture {
     binding: ExecutionChannelBinding,
-    owner_key: SigningKey,
-    supervisor_key: SigningKey,
+    owner_key: Ed25519SigningKey,
+    supervisor_key: Ed25519SigningKey,
 }
 
 impl Fixture {
     fn new() -> Self {
-        let owner_key = lillux::crypto::generate_signing_key();
-        let supervisor_key = lillux::crypto::generate_signing_key();
+        let owner_key = lillux::crypto::Ed25519SigningKey::generate();
+        let supervisor_key = lillux::crypto::Ed25519SigningKey::generate();
         let issued_at_ms = lillux::time::timestamp_millis() - 1_000;
         let binding = ExecutionChannelBinding {
             schema: EXECUTION_CHANNEL_BINDING_SCHEMA,
@@ -51,9 +51,8 @@ impl Fixture {
             supervisor_runtime_hash: "e".repeat(64),
             candidate_program_digest: "0".repeat(64),
             channel_nonce: "f".repeat(64),
-            owner_public_key: encode_channel_public_key(&owner_key.verifying_key()).unwrap(),
-            supervisor_public_key: encode_channel_public_key(&supervisor_key.verifying_key())
-                .unwrap(),
+            owner_public_key: encode_channel_public_key(&owner_key.public_key()).unwrap(),
+            supervisor_public_key: encode_channel_public_key(&supervisor_key.public_key()).unwrap(),
             issued_at_ms,
             execution_deadline_ms: issued_at_ms + 600_000,
             expires_at_ms: issued_at_ms + 1_200_000,
@@ -68,7 +67,7 @@ impl Fixture {
         }
     }
 
-    fn sign(&self, frame: ExecutionFrame, key: &SigningKey) -> Vec<u8> {
+    fn sign(&self, frame: ExecutionFrame, key: &Ed25519SigningKey) -> Vec<u8> {
         let signed = SignedExecutionFrame::sign(frame, &self.binding, key).unwrap();
         lillux::canonical_json(&serde_json::to_value(&signed).unwrap())
             .unwrap()
@@ -98,9 +97,9 @@ impl Fixture {
     /// A well-formed, correctly signed Ready for a different binding: the
     /// same occurrence coordinates under another supervisor key.
     fn ready_for_another_binding(&self) -> Vec<u8> {
-        let stranger = lillux::crypto::generate_signing_key();
+        let stranger = lillux::crypto::Ed25519SigningKey::generate();
         let mut other = self.binding.clone();
-        other.supervisor_public_key = encode_channel_public_key(&stranger.verifying_key()).unwrap();
+        other.supervisor_public_key = encode_channel_public_key(&stranger.public_key()).unwrap();
         let signed =
             SignedExecutionFrame::sign(Self::ready_frame(&other), &other, &stranger).unwrap();
         lillux::canonical_json(&serde_json::to_value(&signed).unwrap())

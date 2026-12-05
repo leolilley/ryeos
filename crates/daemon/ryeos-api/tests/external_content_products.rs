@@ -222,7 +222,7 @@ fn build_fixture_linking(
     ryeos_node_runtime::identity::reconcile_authorized_key_toml_scopes(
         &state.config.authorized_keys_dir,
         operator.fingerprint(),
-        &base64::engine::general_purpose::STANDARD.encode(operator.verifying_key().as_bytes()),
+        &base64::engine::general_purpose::STANDARD.encode(operator.verifying_key().raw_bytes()),
         &scopes,
         "product test operator",
         state.identity.fingerprint(),
@@ -927,7 +927,7 @@ fn remote_owned_product_binding_requires_unchanged_current_grant() {
     let (grant_path, _, _) = ryeos_node_runtime::identity::reconcile_authorized_key_toml_scopes(
         &fixture.state.config.authorized_keys_dir,
         operator.fingerprint(),
-        &base64::engine::general_purpose::STANDARD.encode(operator.verifying_key().as_bytes()),
+        &base64::engine::general_purpose::STANDARD.encode(operator.verifying_key().raw_bytes()),
         &["ryeos.execute.service.external-content/product".into()],
         "narrowed remote operator",
         fixture.state.identity.fingerprint(),

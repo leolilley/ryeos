@@ -5,7 +5,7 @@ use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Result, bail};
-use lillux::crypto::VerifyingKey;
+use lillux::crypto::PublicKey;
 
 use ryeos_app::state::AppState;
 use ryeos_node_runtime::identity::{
@@ -108,7 +108,7 @@ static REPLAY_GUARD: LazyLock<Mutex<ReplayGuard>> =
 
 #[derive(Debug)]
 pub(crate) struct AuthorizedKey {
-    public_key: VerifyingKey,
+    public_key: PublicKey,
     scopes: Vec<String>,
     owner: String,
     principal_class: AuthorizedKeyPrincipalClass,
@@ -181,7 +181,7 @@ fn load_authorized_key_unjudged(
     )?
     .ok_or_else(|| anyhow::anyhow!("unknown principal"))?;
     Ok(AuthorizedKey {
-        public_key: grant.public_key,
+        public_key: grant.public_key.clone(),
         scopes: grant.scopes.clone(),
         owner: grant.owner.clone(),
         principal_class: grant.principal_class,
@@ -369,7 +369,7 @@ pub(crate) fn verify_source_node_cosignature(
     if forwarding_key.configured_origin_site_id.as_deref() != Some(forwarding_site_id) {
         return Err("forwarding-node grant does not match the asserted source site".into());
     }
-    crate::signature_check::verify_ed25519_base64(
+    crate::signature_check::verify_base64(
         &forwarding_key.public_key,
         content_hash.as_bytes(),
         forwarding_signature,
@@ -521,12 +521,8 @@ pub(crate) fn verify_request(
         request_content_hash(method, &canon, &body_hash, timestamp, nonce, &audience);
 
     // Verify signature
-    crate::signature_check::verify_ed25519_base64(
-        &auth_key.public_key,
-        content_hash.as_bytes(),
-        signature,
-    )
-    .map_err(|refusal| refusal.text("invalid signature encoding", "invalid signature"))?;
+    crate::signature_check::verify_base64(&auth_key.public_key, content_hash.as_bytes(), signature)
+        .map_err(|refusal| refusal.text("invalid signature encoding", "invalid signature"))?;
 
     // The caller holds the key. A lapsed grant is refused with its cure, and a
     // grant without an end is honoured only for the configured operator.
@@ -740,7 +736,7 @@ fn verify_delegated(
         forwarding_key_id,
         forwarding_site_id,
     );
-    crate::signature_check::verify_ed25519_base64(
+    crate::signature_check::verify_base64(
         &node_key.public_key,
         forwarding_content_hash.as_bytes(),
         forwarding_signature,
@@ -861,7 +857,7 @@ mod tests {
             "../../../support/ryeos-request-signing/tests/vectors/request_signing.json"
         ))
         .unwrap();
-        let key = SigningKey::from_bytes(&[7u8; 32]);
+        let key = Ed25519SigningKey::from_seed(&[7u8; 32]);
         for v in vectors["vectors"].as_array().unwrap() {
             let s = |k: &str| v[k].as_str().unwrap();
             let uri: axum::http::Uri = s("path_and_query").parse().unwrap();
@@ -879,9 +875,9 @@ mod tests {
                 s("audience"),
             );
             assert_eq!(hash, s("content_hash"), "{}", s("name"));
-            let sig = lillux::crypto::Signer::sign(&key, hash.as_bytes());
+            let sig = key.sign(hash.as_bytes());
             assert_eq!(
-                base64::engine::general_purpose::STANDARD.encode(sig.to_bytes()),
+                base64::engine::general_purpose::STANDARD.encode(sig.as_bytes()),
                 s("signature"),
                 "{}",
                 s("name")
@@ -890,15 +886,14 @@ mod tests {
     }
 
     use base64::Engine;
-    use lillux::crypto::{EncodePrivateKey, SigningKey};
+    use lillux::crypto::Ed25519SigningKey;
     use tempfile::TempDir;
 
     use super::*;
-    use lillux::crypto::Signature;
     use ryeos_node_runtime::identity::NodeIdentity;
 
-    fn make_node_identity(sk: &SigningKey, dir: &std::path::Path) -> NodeIdentity {
-        let pem = sk.to_pkcs8_pem(Default::default()).unwrap();
+    fn make_node_identity(sk: &Ed25519SigningKey, dir: &std::path::Path) -> NodeIdentity {
+        let pem = sk.to_pkcs8_pem().unwrap();
         let key_path = dir.join("node_key.pem");
         std::fs::write(&key_path, pem.as_bytes()).unwrap();
         NodeIdentity::load(&key_path).unwrap()
@@ -906,19 +901,19 @@ mod tests {
 
     #[test]
     fn load_authorized_key_rejects_fingerprint_public_key_mismatch() {
-        let real_subject = SigningKey::from_bytes(&[1u8; 32]);
-        let attacker_subject = SigningKey::from_bytes(&[2u8; 32]);
-        let node_signer = SigningKey::from_bytes(&[3u8; 32]);
+        let real_subject = Ed25519SigningKey::from_seed(&[1u8; 32]);
+        let attacker_subject = Ed25519SigningKey::from_seed(&[2u8; 32]);
+        let node_signer = Ed25519SigningKey::from_seed(&[3u8; 32]);
 
         let tmp = TempDir::new().unwrap();
         let node_identity = make_node_identity(&node_signer, tmp.path());
         let auth_dir = tmp.path().join("auth");
         std::fs::create_dir_all(&auth_dir).unwrap();
 
-        let real_fp = lillux::signature::compute_fingerprint(&real_subject.verifying_key());
-        let attacker_vk = attacker_subject.verifying_key();
+        let real_fp = real_subject.public_key().fingerprint().to_hex();
+        let attacker_vk = attacker_subject.public_key();
         let attacker_key_b64 =
-            base64::engine::general_purpose::STANDARD.encode(attacker_vk.as_bytes());
+            base64::engine::general_purpose::STANDARD.encode(attacker_vk.raw_bytes());
 
         let toml_body = format!(
             "schema_version = 3\nprincipal_class = \"local_client\"\nfingerprint = \"{real_fp}\"\npublic_key = \"ed25519:{attacker_key_b64}\"\nscopes = [\"*\"]\nlabel = \"evil\"\ngranted_by = \"test\"\ncreated_at = \"2026-01-01T00:00:00Z\"\nexpires_at = \"2100-01-01T00:00:00Z\"\n[authorized_by]\nprincipal = \"fp:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n"
@@ -946,15 +941,15 @@ mod tests {
 
     #[test]
     fn load_authorized_key_rejects_unversioned_grant() {
-        let subject = SigningKey::from_bytes(&[4u8; 32]);
-        let node_signer = SigningKey::from_bytes(&[5u8; 32]);
+        let subject = Ed25519SigningKey::from_seed(&[4u8; 32]);
+        let node_signer = Ed25519SigningKey::from_seed(&[5u8; 32]);
         let tmp = TempDir::new().unwrap();
         let node_identity = make_node_identity(&node_signer, tmp.path());
         let auth_dir = tmp.path().join("auth");
         std::fs::create_dir_all(&auth_dir).unwrap();
-        let vk = subject.verifying_key();
-        let fp = lillux::signature::compute_fingerprint(&vk);
-        let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.as_bytes());
+        let vk = subject.public_key();
+        let fp = vk.fingerprint().to_hex();
+        let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.raw_bytes());
         let body = format!(
             "fingerprint = \"{fp}\"\npublic_key = \"ed25519:{key_b64}\"\nscopes = [\"ryeos.execute.service.vault/list\"]\nlabel = \"old\"\n"
         );
@@ -974,17 +969,18 @@ mod tests {
     /// Round-trip: write via canonical writer → load via auth loader → verify.
     #[test]
     fn canonical_writer_auth_loader_round_trip() {
-        let client_key = SigningKey::from_bytes(&[42u8; 32]);
-        let node_signer = SigningKey::from_bytes(&[99u8; 32]);
+        let client_key = Ed25519SigningKey::from_seed(&[42u8; 32]);
+        let node_signer = Ed25519SigningKey::from_seed(&[99u8; 32]);
 
         let tmp = TempDir::new().unwrap();
         let node_identity = make_node_identity(&node_signer, tmp.path());
         let auth_dir = tmp.path().join("auth");
         std::fs::create_dir_all(&auth_dir).unwrap();
 
-        let client_vk = client_key.verifying_key();
-        let client_fp = lillux::signature::compute_fingerprint(&client_vk);
-        let client_key_b64 = base64::engine::general_purpose::STANDARD.encode(client_vk.as_bytes());
+        let client_vk = client_key.public_key();
+        let client_fp = client_vk.fingerprint().to_hex();
+        let client_key_b64 =
+            base64::engine::general_purpose::STANDARD.encode(client_vk.raw_bytes());
 
         // Write via canonical writer using REAL handler-required caps
         // (long-form `ryeos.execute.service.<subject>`). Short-form
@@ -1014,7 +1010,7 @@ mod tests {
 
         // Verify contents
         assert_eq!(
-            lillux::signature::compute_fingerprint(&loaded.public_key),
+            loaded.public_key.fingerprint().to_hex(),
             client_fp,
             "loaded public key fingerprint must match"
         );
@@ -1034,14 +1030,14 @@ mod tests {
 
     #[test]
     fn remote_node_grant_round_trip_carries_authenticated_site() {
-        let client_key = SigningKey::from_bytes(&[43u8; 32]);
-        let node_signer = SigningKey::from_bytes(&[98u8; 32]);
+        let client_key = Ed25519SigningKey::from_seed(&[43u8; 32]);
+        let node_signer = Ed25519SigningKey::from_seed(&[98u8; 32]);
         let tmp = TempDir::new().unwrap();
         let node_identity = make_node_identity(&node_signer, tmp.path());
         let auth_dir = tmp.path().join("auth");
-        let client_vk = client_key.verifying_key();
-        let client_fp = lillux::signature::compute_fingerprint(&client_vk);
-        let key_b64 = base64::engine::general_purpose::STANDARD.encode(client_vk.as_bytes());
+        let client_vk = client_key.public_key();
+        let client_fp = client_vk.fingerprint().to_hex();
+        let key_b64 = base64::engine::general_purpose::STANDARD.encode(client_vk.raw_bytes());
 
         ryeos_node_runtime::identity::write_authorized_remote_node_key_toml(
             &auth_dir,
@@ -1070,15 +1066,15 @@ mod tests {
 
     #[test]
     fn remote_principal_grant_rejects_missing_or_noncanonical_origin() {
-        let client_key = SigningKey::from_bytes(&[44u8; 32]);
-        let node_signer = SigningKey::from_bytes(&[99u8; 32]);
+        let client_key = Ed25519SigningKey::from_seed(&[44u8; 32]);
+        let node_signer = Ed25519SigningKey::from_seed(&[99u8; 32]);
         let tmp = TempDir::new().unwrap();
         let node_identity = make_node_identity(&node_signer, tmp.path());
         let auth_dir = tmp.path().join("auth");
         std::fs::create_dir_all(&auth_dir).unwrap();
-        let client_vk = client_key.verifying_key();
-        let client_fp = lillux::signature::compute_fingerprint(&client_vk);
-        let key_b64 = base64::engine::general_purpose::STANDARD.encode(client_vk.as_bytes());
+        let client_vk = client_key.public_key();
+        let client_fp = client_vk.fingerprint().to_hex();
+        let key_b64 = base64::engine::general_purpose::STANDARD.encode(client_vk.raw_bytes());
         let path = auth_dir.join(format!("{client_fp}.toml"));
 
         for origin_line in ["", "origin_site_id = \"source\"\n"] {
@@ -1099,7 +1095,7 @@ mod tests {
 
     #[test]
     fn directory_validation_rejects_unexpected_entries() {
-        let node_signer = SigningKey::from_bytes(&[97u8; 32]);
+        let node_signer = Ed25519SigningKey::from_seed(&[97u8; 32]);
         let tmp = TempDir::new().unwrap();
         let node_identity = make_node_identity(&node_signer, tmp.path());
         let auth_dir = tmp.path().join("auth");
@@ -1115,7 +1111,7 @@ mod tests {
     fn directory_validation_rejects_symlinked_grants() {
         use std::os::unix::fs::symlink;
 
-        let node_signer = SigningKey::from_bytes(&[96u8; 32]);
+        let node_signer = Ed25519SigningKey::from_seed(&[96u8; 32]);
         let tmp = TempDir::new().unwrap();
         let node_identity = make_node_identity(&node_signer, tmp.path());
         let auth_dir = tmp.path().join("auth");
@@ -1138,17 +1134,17 @@ mod tests {
     /// the operator never sees that their TOML is broken.
     #[test]
     fn load_authorized_key_rejects_short_form_scopes() {
-        let subject = SigningKey::from_bytes(&[7u8; 32]);
-        let node_signer = SigningKey::from_bytes(&[8u8; 32]);
+        let subject = Ed25519SigningKey::from_seed(&[7u8; 32]);
+        let node_signer = Ed25519SigningKey::from_seed(&[8u8; 32]);
 
         let tmp = TempDir::new().unwrap();
         let node_identity = make_node_identity(&node_signer, tmp.path());
         let auth_dir = tmp.path().join("auth");
         std::fs::create_dir_all(&auth_dir).unwrap();
 
-        let vk = subject.verifying_key();
-        let fp = lillux::signature::compute_fingerprint(&vk);
-        let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.as_bytes());
+        let vk = subject.public_key();
+        let fp = vk.fingerprint().to_hex();
+        let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.raw_bytes());
 
         // Hand-craft a TOML with short-form scopes that bypass the
         // canonical writer (which would reject them at write time).
@@ -1184,17 +1180,17 @@ mod tests {
     /// short-form regression above).
     #[test]
     fn load_authorized_key_accepts_canonical_scopes() {
-        let subject = SigningKey::from_bytes(&[9u8; 32]);
-        let node_signer = SigningKey::from_bytes(&[10u8; 32]);
+        let subject = Ed25519SigningKey::from_seed(&[9u8; 32]);
+        let node_signer = Ed25519SigningKey::from_seed(&[10u8; 32]);
 
         let tmp = TempDir::new().unwrap();
         let node_identity = make_node_identity(&node_signer, tmp.path());
         let auth_dir = tmp.path().join("auth");
         std::fs::create_dir_all(&auth_dir).unwrap();
 
-        let vk = subject.verifying_key();
-        let fp = lillux::signature::compute_fingerprint(&vk);
-        let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.as_bytes());
+        let vk = subject.public_key();
+        let fp = vk.fingerprint().to_hex();
+        let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.raw_bytes());
 
         let body = format!(
             "schema_version = 3\nprincipal_class = \"local_client\"\nfingerprint = \"{fp}\"\npublic_key = \"ed25519:{key_b64}\"\nscopes = [\"ryeos.execute.service.vault/list\"]\nlabel = \"ok\"\ngranted_by = \"test\"\ncreated_at = \"2026-01-01T00:00:00Z\"\nexpires_at = \"2100-01-01T00:00:00Z\"\n[authorized_by]\nprincipal = \"fp:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n"
@@ -1222,17 +1218,17 @@ mod tests {
     /// header no longer matches the body.
     #[test]
     fn authorized_key_rejects_tampered_body() {
-        let subject = SigningKey::from_bytes(&[11u8; 32]);
-        let node_signer = SigningKey::from_bytes(&[12u8; 32]);
+        let subject = Ed25519SigningKey::from_seed(&[11u8; 32]);
+        let node_signer = Ed25519SigningKey::from_seed(&[12u8; 32]);
 
         let tmp = TempDir::new().unwrap();
         let node_identity = make_node_identity(&node_signer, tmp.path());
         let auth_dir = tmp.path().join("auth");
         std::fs::create_dir_all(&auth_dir).unwrap();
 
-        let vk = subject.verifying_key();
-        let fp = lillux::signature::compute_fingerprint(&vk);
-        let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.as_bytes());
+        let vk = subject.public_key();
+        let fp = vk.fingerprint().to_hex();
+        let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.raw_bytes());
 
         // Write a valid node-signed key file via the canonical writer.
         let file_path = ryeos_node_runtime::identity::write_authorized_key_toml(
@@ -1319,7 +1315,7 @@ mod tests {
         let mut head_trust = ryeos_state::refs::TrustStore::new();
         head_trust.insert(
             identity.fingerprint().to_string(),
-            *identity.verifying_key(),
+            identity.verifying_key().clone(),
         );
         let write_barrier = ryeos_app::write_barrier::WriteBarrier::new();
         let store_owner = ryeos_app::test_support::TestStateStore::open_with_barrier(
@@ -1460,10 +1456,13 @@ mod tests {
     /// Register `client_key` as an authorized principal via the
     /// canonical writer (signed by the node's own identity). Returns the
     /// client fingerprint.
-    fn register_client_key(state: &ryeos_app::state::AppState, client_key: &SigningKey) -> String {
-        let vk = client_key.verifying_key();
-        let fp = lillux::signature::compute_fingerprint(&vk);
-        let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.as_bytes());
+    fn register_client_key(
+        state: &ryeos_app::state::AppState,
+        client_key: &Ed25519SigningKey,
+    ) -> String {
+        let vk = client_key.public_key();
+        let fp = vk.fingerprint().to_hex();
+        let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.raw_bytes());
         ryeos_node_runtime::identity::write_authorized_key_toml(
             &state.config.authorized_keys_dir,
             &fp,
@@ -1482,7 +1481,7 @@ mod tests {
 
     fn register_remote_principal_key(
         state: &ryeos_app::state::AppState,
-        operator_key: &SigningKey,
+        operator_key: &Ed25519SigningKey,
         site_id: &str,
     ) -> String {
         register_remote_principal_key_with_scopes(
@@ -1495,13 +1494,13 @@ mod tests {
 
     fn register_remote_principal_key_with_scopes(
         state: &ryeos_app::state::AppState,
-        operator_key: &SigningKey,
+        operator_key: &Ed25519SigningKey,
         site_id: &str,
         scopes: &[String],
     ) -> String {
-        let vk = operator_key.verifying_key();
-        let fp = lillux::signature::compute_fingerprint(&vk);
-        let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.as_bytes());
+        let vk = operator_key.public_key();
+        let fp = vk.fingerprint().to_hex();
+        let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.raw_bytes());
         ryeos_node_runtime::identity::reconcile_authorized_key_toml_scopes(
             &state.config.authorized_keys_dir,
             &fp,
@@ -1523,12 +1522,12 @@ mod tests {
 
     fn register_remote_node_key(
         state: &ryeos_app::state::AppState,
-        node_key: &SigningKey,
+        node_key: &Ed25519SigningKey,
         site_id: &str,
     ) -> String {
-        let vk = node_key.verifying_key();
-        let fp = lillux::signature::compute_fingerprint(&vk);
-        let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.as_bytes());
+        let vk = node_key.public_key();
+        let fp = vk.fingerprint().to_hex();
+        let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.raw_bytes());
         ryeos_node_runtime::identity::write_authorized_remote_node_key_toml(
             &state.config.authorized_keys_dir,
             &fp,
@@ -1550,7 +1549,7 @@ mod tests {
     /// The canonical string is computed over `signed_uri`, which may
     /// differ from the URI later presented to verify_request.
     fn signed_headers(
-        client_key: &SigningKey,
+        client_key: &Ed25519SigningKey,
         fingerprint: &str,
         method: &str,
         signed_uri: &axum::http::Uri,
@@ -1569,8 +1568,8 @@ mod tests {
             nonce,
             audience,
         );
-        let sig = lillux::crypto::Signer::sign(client_key, content_hash.as_bytes());
-        let sig_b64 = base64::engine::general_purpose::STANDARD.encode(sig.to_bytes());
+        let sig = client_key.sign(content_hash.as_bytes());
+        let sig_b64 = base64::engine::general_purpose::STANDARD.encode(sig.as_bytes());
 
         let mut headers = axum::http::HeaderMap::new();
         headers.insert(
@@ -1585,7 +1584,7 @@ mod tests {
 
     #[test]
     fn signed_request_digest_is_the_signed_content_hash() {
-        let client_key = SigningKey::from_bytes(&[31u8; 32]);
+        let client_key = Ed25519SigningKey::from_seed(&[31u8; 32]);
         let uri: axum::http::Uri = "/execute?b=2&a=1".parse().unwrap();
         let body = br#"{"item_ref":"tool:example/run"}"#;
         let headers = signed_headers(
@@ -1603,12 +1602,13 @@ mod tests {
         let signature = base64::engine::general_purpose::STANDARD
             .decode(headers.get("x-ryeos-signature").unwrap().to_str().unwrap())
             .unwrap();
-        lillux::crypto::verify_ed25519(
-            &client_key.verifying_key(),
-            digest.as_bytes(),
-            &Signature::from_slice(&signature).unwrap(),
-        )
-        .expect("the request digest is exactly what the caller signed");
+        client_key
+            .public_key()
+            .verify(
+                digest.as_bytes(),
+                &lillux::crypto::KeySignature::from_bytes(&signature).unwrap(),
+            )
+            .expect("the request digest is exactly what the caller signed");
         assert_ne!(
             signed_request_digest("fp:audience", "POST", &uri, &headers, b"{}"),
             Some(digest),
@@ -1628,7 +1628,7 @@ mod tests {
 
     fn add_forwarding_proof(
         headers: &mut axum::http::HeaderMap,
-        forwarding_key: &SigningKey,
+        forwarding_key: &Ed25519SigningKey,
         forwarding_fingerprint: &str,
         forwarding_site_id: &str,
         method: &str,
@@ -1654,7 +1654,7 @@ mod tests {
             &forwarding_key_id,
             forwarding_site_id,
         );
-        let signature = lillux::crypto::Signer::sign(forwarding_key, content_hash.as_bytes());
+        let signature = forwarding_key.sign(content_hash.as_bytes());
         headers.insert(
             "x-ryeos-forwarding-key-id",
             forwarding_key_id.parse().unwrap(),
@@ -1666,7 +1666,7 @@ mod tests {
         headers.insert(
             "x-ryeos-forwarding-signature",
             base64::engine::general_purpose::STANDARD
-                .encode(signature.to_bytes())
+                .encode(signature.as_bytes())
                 .parse()
                 .unwrap(),
         );
@@ -1689,7 +1689,7 @@ mod tests {
         state.started_at = Instant::now()
             .checked_sub(std::time::Duration::from_secs(60))
             .expect("the clock reaches back a minute");
-        let client_key = SigningKey::from_bytes(&[22u8; 32]);
+        let client_key = Ed25519SigningKey::from_seed(&[22u8; 32]);
         let fp = register_client_key(&state, &client_key);
         let audience = state.identity.principal_id();
         let uri: axum::http::Uri = "/api/v1/status".parse().unwrap();
@@ -1749,7 +1749,7 @@ mod tests {
             .checked_sub(since_start)
             .expect("the clock reaches back two seconds");
         let start_second = (wall - since_start).as_secs();
-        let client_key = SigningKey::from_bytes(&[23u8; 32]);
+        let client_key = Ed25519SigningKey::from_seed(&[23u8; 32]);
         let fp = register_client_key(&state, &client_key);
         let audience = state.identity.principal_id();
         let uri: axum::http::Uri = "/api/v1/status".parse().unwrap();
@@ -1774,7 +1774,7 @@ mod tests {
     #[test]
     fn replay_guard_rejects_stale_timestamp() {
         let (_tmp, _store_owner, state) = build_test_state();
-        let client_key = SigningKey::from_bytes(&[21u8; 32]);
+        let client_key = Ed25519SigningKey::from_seed(&[21u8; 32]);
         let fp = register_client_key(&state, &client_key);
         let audience = state.identity.principal_id();
         let uri: axum::http::Uri = "/api/v1/status".parse().unwrap();
@@ -1821,7 +1821,7 @@ mod tests {
     #[test]
     fn signature_binds_query_param_order() {
         let (_tmp, _store_owner, state) = build_test_state();
-        let client_key = SigningKey::from_bytes(&[22u8; 32]);
+        let client_key = Ed25519SigningKey::from_seed(&[22u8; 32]);
         let fp = register_client_key(&state, &client_key);
         let audience = state.identity.principal_id();
 
@@ -1869,8 +1869,8 @@ mod tests {
     #[test]
     fn remote_principal_requires_and_verifies_source_node_cosignature() {
         let (_tmp, _store_owner, state) = build_test_state();
-        let operator_key = SigningKey::from_bytes(&[23u8; 32]);
-        let forwarding_key = SigningKey::from_bytes(&[24u8; 32]);
+        let operator_key = Ed25519SigningKey::from_seed(&[23u8; 32]);
+        let forwarding_key = Ed25519SigningKey::from_seed(&[24u8; 32]);
         let site_id = "site:source";
         let operator_fp = register_remote_principal_key(&state, &operator_key, site_id);
         let forwarding_fp = register_remote_node_key(&state, &forwarding_key, site_id);
@@ -1924,8 +1924,8 @@ mod tests {
     #[test]
     fn remote_principal_rejects_forwarding_proof_from_wrong_site() {
         let (_tmp, _store_owner, state) = build_test_state();
-        let operator_key = SigningKey::from_bytes(&[25u8; 32]);
-        let forwarding_key = SigningKey::from_bytes(&[26u8; 32]);
+        let operator_key = Ed25519SigningKey::from_seed(&[25u8; 32]);
+        let forwarding_key = Ed25519SigningKey::from_seed(&[26u8; 32]);
         let operator_fp =
             register_remote_principal_key(&state, &operator_key, "site:expected-source");
         let forwarding_fp =
@@ -1965,8 +1965,8 @@ mod tests {
     #[test]
     fn configured_operator_key_is_never_accepted_as_remote_node() {
         let (_tmp, _store_owner, state) = build_test_state();
-        let operator_key = SigningKey::from_bytes(&[27u8; 32]);
-        let pem = operator_key.to_pkcs8_pem(Default::default()).unwrap();
+        let operator_key = Ed25519SigningKey::from_seed(&[27u8; 32]);
+        let pem = operator_key.to_pkcs8_pem().unwrap();
         let operator_pem = _tmp.path().join("operator-27.pem");
         std::fs::write(&operator_pem, pem.as_bytes()).unwrap();
         let operator = NodeIdentity::load(&operator_pem).unwrap();
@@ -2000,11 +2000,11 @@ mod tests {
     /// Write a grant for `client_key` that lapsed long ago.
     fn register_expired_client_key(
         state: &ryeos_app::state::AppState,
-        client_key: &SigningKey,
+        client_key: &Ed25519SigningKey,
     ) -> String {
-        let vk = client_key.verifying_key();
-        let fp = lillux::signature::compute_fingerprint(&vk);
-        let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.as_bytes());
+        let vk = client_key.public_key();
+        let fp = vk.fingerprint().to_hex();
+        let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.raw_bytes());
         ryeos_node_runtime::identity::create_authorized_key_toml(
             &state.config.authorized_keys_dir,
             &fp,
@@ -2030,8 +2030,8 @@ mod tests {
     #[test]
     fn expired_grant_reveals_expiry_only_after_signature_check() {
         let (_tmp, _store_owner, state) = build_test_state();
-        let client_key = SigningKey::from_bytes(&[81u8; 32]);
-        let impostor_key = SigningKey::from_bytes(&[82u8; 32]);
+        let client_key = Ed25519SigningKey::from_seed(&[81u8; 32]);
+        let impostor_key = Ed25519SigningKey::from_seed(&[82u8; 32]);
         let fp = register_expired_client_key(&state, &client_key);
         let audience = state.identity.principal_id();
         let uri: axum::http::Uri = "/execute".parse().unwrap();
@@ -2078,17 +2078,17 @@ mod tests {
     #[test]
     fn a_lapsed_grant_is_not_a_boot_failure_but_a_stale_one_is() {
         let (_tmp, _store_owner, state) = build_test_state();
-        let client_key = SigningKey::from_bytes(&[83u8; 32]);
+        let client_key = Ed25519SigningKey::from_seed(&[83u8; 32]);
         register_expired_client_key(&state, &client_key);
         validate_authorized_key_directory(&state.config.authorized_keys_dir, &state.identity)
             .expect("a lapsed grant keeps its integrity");
 
-        let stale_key = SigningKey::from_bytes(&[84u8; 32]);
-        let vk = stale_key.verifying_key();
-        let fp = lillux::signature::compute_fingerprint(&vk);
+        let stale_key = Ed25519SigningKey::from_seed(&[84u8; 32]);
+        let vk = stale_key.public_key();
+        let fp = vk.fingerprint().to_hex();
         let body = format!(
             "schema_version = 2\nprincipal_class = \"local_client\"\nfingerprint = \"{fp}\"\npublic_key = \"ed25519:{}\"\nscopes = [\"ryeos.execute.service.vault/list\"]\nlabel = \"old\"\ngranted_by = \"test\"\ncreated_at = \"2026-01-01T00:00:00Z\"\n",
-            base64::engine::general_purpose::STANDARD.encode(vk.as_bytes())
+            base64::engine::general_purpose::STANDARD.encode(vk.raw_bytes())
         );
         std::fs::write(
             state.config.authorized_keys_dir.join(format!("{fp}.toml")),
@@ -2120,8 +2120,8 @@ mod tests {
         state: ryeos_app::state::AppState,
         _store_owner: ryeos_app::test_support::TestStateStore,
         _tmp: TempDir,
-        user_key: SigningKey,
-        node_key: SigningKey,
+        user_key: Ed25519SigningKey,
+        node_key: Ed25519SigningKey,
         node_fp: String,
         user_fp: String,
     }
@@ -2129,8 +2129,8 @@ mod tests {
     impl Delegated {
         fn new(seed: u8) -> Self {
             let (tmp, store_owner, state) = build_test_state();
-            let user_key = SigningKey::from_bytes(&[seed; 32]);
-            let node_key = SigningKey::from_bytes(&[seed + 1; 32]);
+            let user_key = Ed25519SigningKey::from_seed(&[seed; 32]);
+            let node_key = Ed25519SigningKey::from_seed(&[seed + 1; 32]);
             let scopes: Vec<String> = GRANT_SCOPES.iter().map(|s| (*s).to_owned()).collect();
             let user_fp =
                 register_remote_principal_key_with_scopes(&state, &user_key, SITE_A, &scopes);
@@ -2371,7 +2371,7 @@ mod tests {
         let node = Delegated::new(50);
         // The delegator is admitted for a different origin site than the
         // forwarding node's.
-        let other_user = SigningKey::from_bytes(&[90u8; 32]);
+        let other_user = Ed25519SigningKey::from_seed(&[90u8; 32]);
         let other_fp = register_remote_principal_key_with_scopes(
             &node.state,
             &other_user,
@@ -2401,12 +2401,9 @@ mod tests {
             Some("remote_delegation_principal_not_admitted")
         );
         // A delegator with no grant at all is refused the same way.
-        let stranger = SigningKey::from_bytes(&[91u8; 32]);
+        let stranger = Ed25519SigningKey::from_seed(&[91u8; 32]);
         let body = DelegationBody::new(
-            &format!(
-                "fp:{}",
-                lillux::signature::compute_fingerprint(&stranger.verifying_key())
-            ),
+            &format!("fp:{}", stranger.public_key().fingerprint().to_hex()),
             DelegationParties {
                 delegate_site: SITE_A,
                 delegate_node: &format!("fp:{}", node.node_fp),
@@ -2461,9 +2458,9 @@ mod tests {
         // delegation alone. An origin this node pinned inbound-only (a node
         // that only calls in) must still verify.
         let node = Delegated::new(54);
-        let origin = SigningKey::from_bytes(&[92u8; 32]);
+        let origin = Ed25519SigningKey::from_seed(&[92u8; 32]);
         let public =
-            base64::engine::general_purpose::STANDARD.encode(origin.verifying_key().as_bytes());
+            base64::engine::general_purpose::STANDARD.encode(origin.public_key().raw_bytes());
         crate::remote::config::write_remote_pin(
             &node.state.config.app_root,
             node.state.identity.signing_key(),
@@ -2471,10 +2468,7 @@ mod tests {
                 name: "origin".to_owned(),
                 url: None,
                 reachability: crate::remote::config::Reachability::InboundOnly,
-                principal_id: format!(
-                    "fp:{}",
-                    lillux::signature::compute_fingerprint(&origin.verifying_key())
-                ),
+                principal_id: format!("fp:{}", origin.public_key().fingerprint().to_hex()),
                 signing_key: format!("ed25519:{public}"),
                 site_id: SITE_A.to_owned(),
                 vault_fingerprint: "vault".to_owned(),
@@ -2502,16 +2496,16 @@ mod tests {
     /// canonical writer. Returns the key's fingerprint.
     fn grant_issued_by(
         state: &ryeos_app::state::AppState,
-        key: &SigningKey,
+        key: &Ed25519SigningKey,
         scopes: &[&str],
         granted_by: &str,
     ) -> String {
-        let vk = key.verifying_key();
-        let fp = lillux::signature::compute_fingerprint(&vk);
+        let vk = key.public_key();
+        let fp = vk.fingerprint().to_hex();
         ryeos_node_runtime::identity::create_authorized_key_toml(
             &state.config.authorized_keys_dir,
             &fp,
-            &base64::engine::general_purpose::STANDARD.encode(vk.as_bytes()),
+            &base64::engine::general_purpose::STANDARD.encode(vk.raw_bytes()),
             &scopes
                 .iter()
                 .map(|scope| (*scope).to_owned())
@@ -2534,7 +2528,7 @@ mod tests {
 
     fn verify_as(
         state: &ryeos_app::state::AppState,
-        key: &SigningKey,
+        key: &Ed25519SigningKey,
         fp: &str,
         nonce: &str,
     ) -> Result<Principal, RequestAuthError> {
@@ -2569,7 +2563,7 @@ mod tests {
         .unwrap();
 
         // A worker-style grant authorize-key writes: issued by the operator.
-        let worker = SigningKey::from_bytes(&[101u8; 32]);
+        let worker = Ed25519SigningKey::from_seed(&[101u8; 32]);
         let worker_fp = grant_issued_by(&state, &worker, &MEMBER_SCOPES, &operator.principal_id());
         let principal = verify_as(&state, &worker, &worker_fp, "nonce-member-worker")
             .expect("an operator-issued grant is never judged by membership");
@@ -2577,7 +2571,7 @@ mod tests {
         assert_eq!(principal.scopes, MEMBER_SCOPES);
 
         // The operator's own bootstrap grant form: the bare fingerprint.
-        let bare = SigningKey::from_bytes(&[102u8; 32]);
+        let bare = Ed25519SigningKey::from_seed(&[102u8; 32]);
         let bare_fp = grant_issued_by(&state, &bare, &MEMBER_SCOPES, operator.fingerprint());
         let principal = verify_as(&state, &bare, &bare_fp, "nonce-member-bare")
             .expect("a bootstrap-issued grant is never judged by membership");
@@ -2585,7 +2579,7 @@ mod tests {
         assert_eq!(principal.scopes, MEMBER_SCOPES);
 
         // A remote node's grant, written by the node's own authorize path.
-        let node_key = SigningKey::from_bytes(&[103u8; 32]);
+        let node_key = Ed25519SigningKey::from_seed(&[103u8; 32]);
         let node_fp = register_remote_node_key(&state, &node_key, "site:peer");
         let principal = verify_as(&state, &node_key, &node_fp, "nonce-member-node")
             .expect("a remote node's grant is never judged by membership");
@@ -2600,7 +2594,7 @@ mod tests {
     fn a_token_grant_whose_retained_record_has_no_class_is_refused() {
         let (_tmp, _store_owner, mut state) = crate::test_support::build_test_state();
         crate::test_support::set_membership_classes(&mut state, &[]);
-        let key = SigningKey::from_bytes(&[104u8; 32]);
+        let key = Ed25519SigningKey::from_seed(&[104u8; 32]);
         // A token minted before a class existed: its record has no class and
         // an older format.
         let granted_by = retain_claimed_token(&state, "token-classless", 2, None, "");
@@ -2617,7 +2611,7 @@ mod tests {
             None,
             "",
         );
-        let other = SigningKey::from_bytes(&[105u8; 32]);
+        let other = Ed25519SigningKey::from_seed(&[105u8; 32]);
         let fp = grant_issued_by(&state, &other, &MEMBER_SCOPES, &granted_by);
         let error = verify_as(&state, &other, &fp, "nonce-member-classless-current")
             .expect_err("a record that keeps no class is refused");
@@ -2631,7 +2625,7 @@ mod tests {
             &mut state,
             &[("guest", &["ryeos.fetch.item.*"])],
         );
-        let key = SigningKey::from_bytes(&[106u8; 32]);
+        let key = Ed25519SigningKey::from_seed(&[106u8; 32]);
         let granted_by = retain_claimed_token(
             &state,
             "token-guest",
@@ -2654,7 +2648,7 @@ mod tests {
             &state.config.app_root,
         )
         .unwrap();
-        let linked = SigningKey::from_bytes(&[107u8; 32]);
+        let linked = Ed25519SigningKey::from_seed(&[107u8; 32]);
         let operator_owner = state
             .engine
             .trust_store
@@ -2685,7 +2679,7 @@ mod tests {
         assert_eq!(principal.scopes, MEMBER_SCOPES);
 
         // A key that does not speak for the owner, admitted the same way, is.
-        let stranger = SigningKey::from_bytes(&[108u8; 32]);
+        let stranger = Ed25519SigningKey::from_seed(&[108u8; 32]);
         let fp = grant_issued_by(&state, &stranger, &MEMBER_SCOPES, &granted_by);
         let error = verify_as(&state, &stranger, &fp, "nonce-member-stranger")
             .expect_err("a key outside the operator owner is judged by membership");
@@ -2720,7 +2714,7 @@ mod tests {
             ),
         ];
         for (index, (token, stored_hash, extra, label)) in cases.into_iter().enumerate() {
-            let key = SigningKey::from_bytes(&[110 + index as u8; 32]);
+            let key = Ed25519SigningKey::from_seed(&[110 + index as u8; 32]);
             let granted_by = retain_claimed_token(&state, token, version, stored_hash, extra);
             let fp = grant_issued_by(&state, &key, &MEMBER_SCOPES, &granted_by);
             let error = verify_as(&state, &key, &fp, &format!("nonce-member-record-{index}"))
@@ -2733,7 +2727,7 @@ mod tests {
         }
 
         // No claimed record at all.
-        let key = SigningKey::from_bytes(&[120u8; 32]);
+        let key = Ed25519SigningKey::from_seed(&[120u8; 32]);
         let fp = grant_issued_by(&state, &key, &MEMBER_SCOPES, "admission:0123456789ab");
         let error = verify_as(&state, &key, &fp, "nonce-member-no-record")
             .expect_err("a grant whose token record is gone is refused");
@@ -2741,7 +2735,7 @@ mod tests {
 
         // The class existed when the token was claimed and was later removed
         // from the policy.
-        let key = SigningKey::from_bytes(&[121u8; 32]);
+        let key = Ed25519SigningKey::from_seed(&[121u8; 32]);
         let granted_by = retain_claimed_token(
             &state,
             "token-class-withdrawn",
@@ -2780,7 +2774,7 @@ mod tests {
         };
 
         // The same record, signed by a key that is not the node's.
-        let other = SigningKey::from_bytes(&[130u8; 32]);
+        let other = Ed25519SigningKey::from_seed(&[130u8; 32]);
         let granted_by = retain_claimed_token(
             &state,
             "token-wrong-signer",
@@ -2794,7 +2788,7 @@ mod tests {
             lillux::signature::sign_content(&body, &other, "#", None),
         )
         .unwrap();
-        let key = SigningKey::from_bytes(&[131u8; 32]);
+        let key = Ed25519SigningKey::from_seed(&[131u8; 32]);
         let fp = grant_issued_by(&state, &key, &MEMBER_SCOPES, &granted_by);
         let error = verify_as(&state, &key, &fp, "nonce-member-wrong-signer")
             .expect_err("a record signed by another key is refused");
@@ -2809,7 +2803,7 @@ mod tests {
             "membership_class = \"guest\"\n",
         );
         std::fs::write(record_path("token-unsigned"), body_of("token-unsigned")).unwrap();
-        let key = SigningKey::from_bytes(&[132u8; 32]);
+        let key = Ed25519SigningKey::from_seed(&[132u8; 32]);
         let fp = grant_issued_by(&state, &key, &MEMBER_SCOPES, &granted_by);
         let error = verify_as(&state, &key, &fp, "nonce-member-unsigned")
             .expect_err("an unsigned record is refused");
@@ -2831,7 +2825,7 @@ mod tests {
                 "membership_class = \"admin\"",
             );
         std::fs::write(record_path("token-edited-class"), edited).unwrap();
-        let key = SigningKey::from_bytes(&[133u8; 32]);
+        let key = Ed25519SigningKey::from_seed(&[133u8; 32]);
         let fp = grant_issued_by(&state, &key, &MEMBER_SCOPES, &granted_by);
         let error = verify_as(&state, &key, &fp, "nonce-member-edited")
             .expect_err("an edited record is refused");
@@ -2845,13 +2839,13 @@ mod tests {
         // The record keeps no class at all; the grant still keeps its scopes
         // and gets no member class.
         let granted_by = retain_claimed_token(&state, "token-peer", 2, None, "");
-        let key = SigningKey::from_bytes(&[134u8; 32]);
-        let vk = key.verifying_key();
-        let fp = lillux::signature::compute_fingerprint(&vk);
+        let key = Ed25519SigningKey::from_seed(&[134u8; 32]);
+        let vk = key.public_key();
+        let fp = vk.fingerprint().to_hex();
         ryeos_node_runtime::identity::write_authorized_remote_node_key_toml(
             &state.config.authorized_keys_dir,
             &fp,
-            &base64::engine::general_purpose::STANDARD.encode(vk.as_bytes()),
+            &base64::engine::general_purpose::STANDARD.encode(vk.raw_bytes()),
             &[ryeos_node_runtime::identity::FORWARDED_OPERATOR_ATTESTATION_SCOPE.to_string()],
             "token-admitted-peer",
             &granted_by,
@@ -2874,7 +2868,7 @@ mod tests {
     fn a_classless_remote_principal_token_grant_is_refused() {
         let (_tmp, _store_owner, mut state) = crate::test_support::build_test_state();
         crate::test_support::set_membership_classes(&mut state, &[]);
-        let key = SigningKey::from_bytes(&[135u8; 32]);
+        let key = Ed25519SigningKey::from_seed(&[135u8; 32]);
         let fp = register_remote_principal_key(&state, &key, "site:peer");
         let mut grant =
             load_authorized_key_unjudged(&fp, &state.config.authorized_keys_dir, &state.identity)
@@ -3085,7 +3079,7 @@ mod tests {
     #[test]
     fn the_launch_gate_leaves_a_key_membership_does_not_judge() {
         let (_tmp, _store_owner, state) = crate::test_support::build_test_state();
-        let key = SigningKey::from_bytes(&[46; 32]);
+        let key = Ed25519SigningKey::from_seed(&[46; 32]);
         let fp = register_remote_principal_key(&state, &key, "site:peer");
         assert_eq!(
             ryeos_app::membership_judgement::admit_member_launch(&state, &fp, None, &[]).unwrap(),

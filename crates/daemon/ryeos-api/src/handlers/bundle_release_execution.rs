@@ -1302,7 +1302,7 @@ mod tests {
         ryeos_node_runtime::identity::reconcile_authorized_key_toml_scopes(
             &state.config.authorized_keys_dir,
             operator.fingerprint(),
-            &base64::engine::general_purpose::STANDARD.encode(operator.verifying_key().as_bytes()),
+            &base64::engine::general_purpose::STANDARD.encode(operator.verifying_key().raw_bytes()),
             &scopes,
             "release qualification test operator",
             state.identity.fingerprint(),

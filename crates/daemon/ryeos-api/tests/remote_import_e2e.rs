@@ -432,7 +432,7 @@ async fn serve_scenario(
         "signing_key": format!(
             "ed25519:{}",
             base64::engine::general_purpose::STANDARD
-                .encode(state.identity.verifying_key().as_bytes())
+                .encode(state.identity.verifying_key().raw_bytes())
         ),
         "site_id": state.threads.site_id(),
         "subjects": subjects,
@@ -823,12 +823,12 @@ async fn import_admitted_head_rejects_wrong_pinned_key() {
 
     let (_local_tmp, _local_state_owner, local_state) = test_state::build_test_state();
     let mut cfg = remote_config("upstream", &remote);
-    let wrong_key = lillux::crypto::SigningKey::from_bytes(&[42; 32]).verifying_key();
+    let wrong_key = lillux::crypto::Ed25519SigningKey::from_seed(&[42; 32]).public_key();
     cfg.signing_key = format!(
         "ed25519:{}",
-        base64::engine::general_purpose::STANDARD.encode(wrong_key.as_bytes())
+        base64::engine::general_purpose::STANDARD.encode(wrong_key.raw_bytes())
     );
-    cfg.principal_id = format!("fp:{}", lillux::crypto::fingerprint(&wrong_key));
+    cfg.principal_id = format!("fp:{}", wrong_key.fingerprint().to_hex());
     install_remote(&local_state, cfg);
     let local_state = Arc::new(local_state);
 
@@ -866,12 +866,12 @@ async fn sync_admitted_heads_rejects_wrong_pinned_key_before_importing() {
 
     let (_local_tmp, _local_state_owner, local_state) = test_state::build_test_state();
     let mut cfg = remote_config("upstream", &remote);
-    let wrong_key = lillux::crypto::SigningKey::from_bytes(&[43; 32]).verifying_key();
+    let wrong_key = lillux::crypto::Ed25519SigningKey::from_seed(&[43; 32]).public_key();
     cfg.signing_key = format!(
         "ed25519:{}",
-        base64::engine::general_purpose::STANDARD.encode(wrong_key.as_bytes())
+        base64::engine::general_purpose::STANDARD.encode(wrong_key.raw_bytes())
     );
-    cfg.principal_id = format!("fp:{}", lillux::crypto::fingerprint(&wrong_key));
+    cfg.principal_id = format!("fp:{}", wrong_key.fingerprint().to_hex());
     install_remote(&local_state, cfg);
     let local_state = Arc::new(local_state);
 

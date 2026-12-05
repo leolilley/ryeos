@@ -99,7 +99,10 @@ fn read_item_chain(
     let item_directory: PathBuf = project_root
         .join(ryeos_engine::AI_DIR)
         .join(&schema.directory);
-    let heads = RevisionHeads::for_reader(&state.config.app_root, *state.identity.verifying_key());
+    let heads = RevisionHeads::for_reader(
+        &state.config.app_root,
+        state.identity.verifying_key().clone(),
+    );
     read_chain(
         &project_root,
         &item_directory,

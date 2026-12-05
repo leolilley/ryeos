@@ -440,7 +440,7 @@ pub async fn list(
     operator_caller(&ctx, &state)?;
     let ledger = PublicationLedger::load(
         &state.config.app_root,
-        &state.identity.signing_key().verifying_key(),
+        &state.identity.signing_key().public_key(),
     )
     .map_err(|refusal| refusal_error(&refusal))?;
     let now = lillux::time::unix_secs_now();
