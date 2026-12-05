@@ -8,5 +8,6 @@ pub mod discovery;
 pub mod error;
 pub mod http;
 pub mod signing;
+pub mod wallet;
 
 pub use error::TransportError;

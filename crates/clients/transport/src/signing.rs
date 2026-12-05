@@ -1,9 +1,12 @@
 use std::path::{Path, PathBuf};
 
 use base64::Engine;
-use lillux::crypto::{SigningKey, fingerprint as compute_fp, load_signing_key};
+use lillux::crypto::VerifyingKey;
 
 use crate::error::TransportError;
+use crate::wallet::domains::HTTP_REQUEST_DOMAIN;
+use crate::wallet::prompt::TerminalPrompt;
+use crate::wallet::resolver::PersonSigner;
 
 /// Location of the operator's persistent signing key under an app root,
 /// `<app_root>/.ryeos/node/operator/signing/private_key.pem`, as created by
@@ -70,10 +73,18 @@ fn client_key_from(
     }
 }
 
-/// Loaded signing material for request signing.
+/// A person key ready to sign requests: through the agent when one holds the
+/// key, otherwise in this process after a password prompt.
 pub struct Signer {
-    signing_key: SigningKey,
+    person: PersonSigner,
     pub fingerprint: String,
+}
+
+fn wallet_error(refusal: crate::wallet::WalletRefusal) -> TransportError {
+    TransportError::Wallet {
+        code: refusal.code().to_owned(),
+        detail: refusal.detail().to_owned(),
+    }
 }
 
 impl Signer {
@@ -94,22 +105,23 @@ impl Signer {
         Self::load(&client_signing_key_path(app_root)?)
     }
 
-    /// Load signing material from an explicit key file.
+    /// Load signing material from an explicit key file, through the wallet.
     pub fn load(path: &Path) -> Result<Self, TransportError> {
         if !path.exists() {
             return Err(TransportError::SigningKeyMissing {
                 path: path.to_path_buf(),
             });
         }
-        let sk = load_signing_key(path).map_err(|e| TransportError::SigningKeyUnloadable {
-            path: path.to_path_buf(),
-            detail: e.to_string(),
-        })?;
-        let fp = compute_fp(&sk.verifying_key());
+        let person = PersonSigner::resolve(path, Box::new(TerminalPrompt)).map_err(wallet_error)?;
         Ok(Self {
-            signing_key: sk,
-            fingerprint: fp,
+            fingerprint: person.fingerprint().to_owned(),
+            person,
         })
+    }
+
+    /// The key's public half.
+    pub fn verifying_key(&self) -> VerifyingKey {
+        self.person.verifying_key()
     }
 
     /// This key's public half as `ed25519:<base64>`, the form a node admits.
@@ -117,16 +129,39 @@ impl Signer {
         format!(
             "ed25519:{}",
             base64::engine::general_purpose::STANDARD
-                .encode(self.signing_key.verifying_key().as_bytes())
+                .encode(self.person.verifying_key().as_bytes())
         )
     }
 
-    /// Sign raw bytes with this key and return the base64 signature. The caller
-    /// owns what the bytes mean; this is how a principal signs a statement of
-    /// its own, such as a remote delegation, without exposing the key.
-    pub fn sign_bytes_base64(&self, bytes: &[u8]) -> String {
-        let signature = lillux::crypto::Signer::sign(&self.signing_key, bytes);
-        base64::engine::general_purpose::STANDARD.encode(signature.to_bytes())
+    /// Sign bytes of a document format that carries no signing domain, in this
+    /// process, and return the base64 signature. The agent never signs these;
+    /// with an agent holding the key this asks for the password at the
+    /// terminal and signs here.
+    pub fn sign_undomained_in_process_base64(
+        &self,
+        bytes: &[u8],
+    ) -> Result<String, TransportError> {
+        let signature = self
+            .person
+            .sign_undomained_in_process(bytes)
+            .map_err(wallet_error)?;
+        Ok(base64::engine::general_purpose::STANDARD.encode(signature.to_bytes()))
+    }
+
+    /// Sign `payload` under the signing `domain` and return the base64
+    /// signature. The signed bytes are built from the two by the domain's
+    /// framing; this is how a principal signs a statement of its own, such as
+    /// a remote delegation, without exposing the key.
+    pub fn sign_in_domain_base64(
+        &self,
+        domain: &str,
+        payload: &[u8],
+    ) -> Result<String, TransportError> {
+        let signature = self
+            .person
+            .sign_in_domain(domain, payload)
+            .map_err(wallet_error)?;
+        Ok(base64::engine::general_purpose::STANDARD.encode(signature.to_bytes()))
     }
 
     /// Build the canonical request string and produce the four `x-ryeos-*`
@@ -173,7 +208,7 @@ impl Signer {
         nonce: &str,
     ) -> Result<SignHeaders, TransportError> {
         use ryeos_request_signing as rs;
-        let content_hash = rs::content_hash(
+        let to_sign = rs::string_to_sign(
             method,
             &rs::canonical_path_and_query(path_and_query),
             &rs::body_digest(body),
@@ -181,8 +216,13 @@ impl Signer {
             nonce,
             audience,
         );
-        let sig = lillux::crypto::Signer::sign(&self.signing_key, content_hash.as_bytes());
-        let sig_b64 = base64::engine::general_purpose::STANDARD.encode(sig.to_bytes());
+        let payload = to_sign
+            .strip_prefix(rs::REQUEST_SIGNING_DOMAIN)
+            .and_then(|rest| rest.strip_prefix('\n'))
+            .ok_or_else(|| TransportError::BodyDecode {
+                detail: "the request string does not begin with its domain".to_owned(),
+            })?;
+        let sig_b64 = self.sign_in_domain_base64(HTTP_REQUEST_DOMAIN, payload.as_bytes())?;
 
         Ok(SignHeaders {
             key_id: format!("fp:{}", self.fingerprint),
@@ -295,10 +335,11 @@ mod tests {
         ))
         .unwrap();
         let seed = vectors["signing_key_seed_byte"].as_u64().unwrap() as u8;
-        let key = SigningKey::from_bytes(&[seed; 32]);
+        let key = lillux::crypto::SigningKey::from_bytes(&[seed; 32]);
+        let person = PersonSigner::from_process_key(key, Box::new(TerminalPrompt));
         let signer = Signer {
-            fingerprint: compute_fp(&key.verifying_key()),
-            signing_key: key,
+            fingerprint: person.fingerprint().to_owned(),
+            person,
         };
         for v in vectors["vectors"].as_array().unwrap() {
             let s = |k: &str| v[k].as_str().unwrap();

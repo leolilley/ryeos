@@ -32,6 +32,11 @@ pub enum TransportError {
     )]
     ClientKeyUnreadable { path: PathBuf, detail: String },
 
+    /// A person-wallet refusal: `wallet_locked`, `wallet_password_wrong`,
+    /// `wallet_step_up_required` or another typed wallet code.
+    #[error("{code}: {detail}")]
+    Wallet { code: String, detail: String },
+
     #[error("audience discovery failed for {url}: {detail}")]
     AudienceDiscoveryFailed { url: String, detail: String },
 }

@@ -61,6 +61,7 @@ pub fn transport_exit_code(error: &CliTransportError) -> i32 {
         CliTransportError::SigningKeyMissing { .. } => EX_TEMPFAIL,
         CliTransportError::SigningKeyUnloadable { .. } => EX_CONFIG,
         CliTransportError::ClientKeyUnreadable { .. } => EX_CONFIG,
+        CliTransportError::Wallet { .. } => EX_NOPERM,
         CliTransportError::AudienceDiscoveryFailed { .. } => EX_TEMPFAIL,
     }
 }
