@@ -1,8 +1,9 @@
 // Every non-test caller of the functions that decide whether a key is the
 // node's operator. Operator class unlocks data, acts and durable operations
-// at each of them, and a `remote_principal` is an operator only if its key
-// speaks for the operator's owner, so a new caller is a new place where that
-// rule matters. This guard counts the callers and holds, in `CALLERS` below,
+// at each of them, and a key, local or a forwarded `remote_principal`, is the
+// operator only if it is the configured operator key or an active
+// Operator-role signer, so a new caller is a new place where that rule
+// matters. This guard counts the callers and holds, in `CALLERS` below,
 // the reason for every file that calls one: what operator class unlocks there
 // and the test that shows a non-operator key is refused or narrowed. A new
 // caller fails it until the count changes here together with its row.
