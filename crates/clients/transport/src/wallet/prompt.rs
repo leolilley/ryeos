@@ -29,7 +29,7 @@ impl PasswordPrompt for TerminalPrompt {
 }
 
 /// Map a key-file refusal to the wallet's typed refusal.
-pub fn refusal_of(error: &anyhow::Error) -> WalletRefusal {
+pub fn refusal_of(error: &key_file::Error) -> WalletRefusal {
     match key_file::refusal_code(error) {
         Some("key_file_no_slot_opens") => WalletRefusal::new(
             WALLET_PASSWORD_WRONG,
@@ -57,7 +57,7 @@ pub fn fresh_signing_key(
         ));
     }
     lillux::item_signing::fresh_item_signing_key(path, batch, |purpose| {
-        prompt.password(purpose).map_err(anyhow::Error::from)
+        prompt.password(purpose).map_err(key_file::Error::from)
     })
     .map_err(|error| refusal_of(&error))
 }

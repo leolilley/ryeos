@@ -1586,6 +1586,7 @@ pub(crate) fn reset_execution_history_for_test(
         request: &request,
         signed: &SignedRequest {
             body: request.clone(),
+            domain: request.signing_domain().to_owned(),
             signature: String::new(),
         },
         request_digest: &"c".repeat(64),
@@ -2990,6 +2991,7 @@ managed_activation:
                 request,
                 signed: &SignedRequest {
                     body: request.clone(),
+                    domain: request.signing_domain().to_owned(),
                     signature: String::new(),
                 },
                 request_digest: &"c".repeat(64),
@@ -3073,6 +3075,7 @@ managed_activation:
             request: &request,
             signed: &SignedRequest {
                 body: request.clone(),
+                domain: request.signing_domain().to_owned(),
                 signature: String::new(),
             },
             request_digest: &"c".repeat(64),
@@ -3146,6 +3149,7 @@ managed_activation:
             request: &request,
             signed: &SignedRequest {
                 body: request.clone(),
+                domain: request.signing_domain().to_owned(),
                 signature: String::new(),
             },
             request_digest: &"c".repeat(64),

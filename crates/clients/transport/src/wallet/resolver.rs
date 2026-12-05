@@ -246,7 +246,7 @@ impl PersonSigner {
 
 /// Whether the process's own unlock material left the file closed, so the
 /// person should be asked.
-pub(super) fn needs_password(error: &anyhow::Error) -> bool {
+pub(super) fn needs_password(error: &key_file::Error) -> bool {
     matches!(
         key_file::refusal_code(error),
         Some("key_file_locked" | "key_file_no_slot_opens")

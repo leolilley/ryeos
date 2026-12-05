@@ -116,6 +116,10 @@ impl fmt::Display for KeyFileError {
 
 impl std::error::Error for KeyFileError {}
 
+/// The error every key-file operation returns; its chain carries a
+/// [`KeyFileError`] when the refusal is the key file's own.
+pub type Error = anyhow::Error;
+
 /// The refusal code carried anywhere in an error chain, if any.
 pub fn refusal_code(error: &anyhow::Error) -> Option<&'static str> {
     error
