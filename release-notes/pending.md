@@ -107,3 +107,7 @@ Operator steps:
 ### bundle-resign ryeos-docs
 Operator steps:
 - None: documentation only, carried by the release's bundle set.
+
+### bundle-resign scheduling
+Operator steps:
+- None: the release's bundle set carries the re-signed scheduling bundle, which adds the read-only `scheduler.explain_fire` service (`ryeos scheduler explain-fire <fire id>`).
