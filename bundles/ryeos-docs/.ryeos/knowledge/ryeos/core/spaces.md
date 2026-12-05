@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T00:28:39Z:44e3458b6c83d15d3a5fe59e3bca1053806c43a6712feeaed3d622fc4f206711:sNn4O7Y2r1TJrvgvrssWzUid5sOmX8Hx2jbNqX5h7frAB+6KfttMKPm451Bx+lKROEsdrXN1P9aUgRTqFKmlDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T06:29:53Z:4203832e31cdb2a4005d16fdf055edc28503079d13979273924b19eb8185bda1:f8ybGisuZ5A/2iHLpsQZScpqnEbddokUBYiPny7ypPSDYO1QG3DvDwys/FcXcmE0GLcVs37ijVbfXreJ5IWVDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [fundamentals, spaces, resolution, bundles]
@@ -45,13 +45,13 @@ overridable via `RYEOS_APP_ROOT`. Created by `ryeos init`.
 <system_space_dir>/.ryeos/
 ├── node/
 │   ├── operator/
-│   │   ├── signing/private_key.pem  ← operator's Ed25519 identity
+│   │   ├── signing/private_key.pem  ← operator's Ed25519 identity (key file; unlocked by the wallet)
 │   │   └── genesis.json             ← operator-signed genesis record
 │   ├── remotes/<name>.yaml          ← node-signed remote pin records
 │   ├── trust/
 │   │   ├── signers/<fp>.yaml        ← node-signed signer records
 │   │   └── events/                  ← node-signed hash-chained key events
-│   ├── identity/private_key.pem     ← daemon's Ed25519 signing key
+│   ├── identity/private_key.pem     ← daemon's Ed25519 key file
 │   ├── vault/{private_key,public_key}.pem  ← X25519 sealed secrets
 │   ├── config.yaml                  ← daemon config
 │   ├── policies/<section>.yaml      ← complete node-signed policy generation

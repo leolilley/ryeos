@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T01:22:15Z:ef18fa40eb5299e850c6ec22b295326b132624910ea4b33efc2301e70a17ef50:6Y5JqrWMtmKfLH50sZl6C94TQ2GxxMJYXNrmjPZ7GkWKcDK+f9mXmY8kQNIGUBSQkxxBzn3zVQL6hxdQ1YXWBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T06:29:53Z:f3018f21a76b89f9dc88c1a0164f8edc98c646f0b2bef38967f23199881fb1eb:DQRO/KxpjAJKnzre0JC0dar1Mb92ziE0czch26YNii6cy1jX0+80oSNygfV+j/Q2NB1bMLl5BH4gcpajnVEWAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [fundamentals, install, setup, init, bundles, getting-started]
@@ -123,6 +123,12 @@ scripts/pkg/install-local-direct.sh --prefix /opt/ryeos-dev \
   serialise on its package lock; different prefixes do not share a lock.
 
 ## Directory layout after init/start
+
+Every `private_key.pem` below is a key file (`ryeos/key-file/v1`): the key is
+encrypted and opened through an unlock slot, never stored as a plain PEM. The
+operator key is a person key: unlock it for a session with `ryeos agent` and
+`ryeos unlock`, or let each command ask for the password at the terminal (see
+[The person wallet](identity-model.md#the-person-wallet)).
 
 ```text
 <system-space>/.ryeos/node/operator/signing/private_key.pem

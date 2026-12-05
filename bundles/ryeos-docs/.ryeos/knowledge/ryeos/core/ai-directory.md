@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T09:22:29Z:8a2857e01ee05bfe88a2e8547e959de47bd52547ceeeb9a1efce4bc00b35e034:NimTLf8w8IMnzaZQV8q5bdbeY9LU6YXbtqhWHsJzOJya8Qj6pOYWJNbbwIZRH9qbPNO7FeqoyraVZR8HNJEBAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T06:29:52Z:7cfd52101c72f89e16ad8f2ee4678627d00e7e513e988fc11e7e2787f63b6847:5HVAsHJkGCdNKcA02OcB5qEhYwrawkuuSQWDv4nCNAyQFIgko0JDxnFZwR1xeaplSDJsCNJULl/dx68zjMU6AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [reference, directory, layout, filesystem]
@@ -125,13 +125,13 @@ Created by `ryeos init`. Lives in the system space
 └── .ryeos/
     ├── config/
     │   └── keys/
-    │       ├── signing/private_key.pem  # operator Ed25519 signing key (0600)
+    │       ├── signing/private_key.pem  # operator Ed25519 key file (0600, encrypted)
     │       └── trusted/<fp>.toml        # trusted publisher/operator/node keys
     ├── node/
     │   ├── config.yaml                  # daemon bootstrap paths and listener addresses
     │   ├── isolation.yaml                 # create-once strict execution policy
     │   ├── identity/
-    │   │   ├── private_key.pem          # node Ed25519 signing key (0600)
+    │   │   ├── private_key.pem          # node Ed25519 key file (0600, encrypted)
     │   │   └── public-identity.json     # node public identity document
     │   ├── auth/
     │   │   └── authorized_keys/         # <fingerprint>.toml per authorized key

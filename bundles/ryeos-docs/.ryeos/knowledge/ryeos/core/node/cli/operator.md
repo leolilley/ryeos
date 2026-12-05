@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-04T04:57:25Z:41606426687db2363f3c849a382115ca7737b0b684ccc947a6eee497d42bcc71:+Hoxd0bDYpdWO9WnCKZ6P5ON9YM7wuD9Viw6/OgmkJyuyYZ/YQ0d7W5+M2THrjss70H3/rufJU85lt2WAPC7Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T06:29:53Z:61f33ab6e229a50e7b4dfb1f7821316b96f2b120bad74b223df10176cbae3a0b:Hh2ZWs0zQ3l4x7xrbcahefExRdnrMLwDIfMrMvQSrpavUI6sxRfu9cpVeAYBWVgX1Tcq0FYPRaHgnqqqpjYNCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, operator, endorsement]
@@ -17,7 +17,7 @@ Part of the [CLI reference](../cli-reference.md).
 - `ryeos authorize-key --public-key <ed25519:...> --label <label> --scopes <scope,...>` — authorize a caller. Daemon-backed: the node must be running.
 - `ryeos remote-descriptor --name <name> --url <url>` — ask the running daemon for this node's signed remote descriptor (a trust pin signed by the node key inside the daemon). The reply carries the descriptor and its signed `yaml`.
 - `ryeos admission-token --class <local_client|remote_node|remote_principal> --membership-class <class id> --scopes <scope,...> [--origin-site-id <site:id>] [--label <label>] [--ttl-secs <seconds>] [--grant-lifetime-secs <seconds>]` — mint a one-time local admission token file that admits one grant class into one membership class. `--membership-class` is required and must name a class of the node's membership policy, or the mint is refused `membership_class_unknown`. `--origin-site-id` is required for `remote_principal` and refused otherwise.
-- `RYEOS_CLIENT_KEY=<key> ryeos admission claim --token-file <minted-token.json>` — claim a `local_client` admission token as the person being admitted. The token file is the minted result the operator handed over; the claim carries exactly its token, class, scopes and label, signed by the key `RYEOS_CLIENT_KEY` names, and is posted to `/admission/claim`. With no key selected it is refused `client_key_required`, never signed by the operator key; a remote-class token is refused `admission_claim_class_not_local` (claim those with `ryeos remote admit`).
+- `RYEOS_CLIENT_KEY=<key> ryeos admission claim --token-file <minted-token.json>` — claim a `local_client` admission token as the person being admitted. The token file is the minted result the operator handed over; the claim carries exactly its token, class, scopes and label, signed by the key `RYEOS_CLIENT_KEY` names (in the command's own process, after a password prompt: a claim carries no signing domain, so the agent does not sign it), and is posted to `/admission/claim`. With no key selected it is refused `client_key_required`, never signed by the operator key; a remote-class token is refused `admission_claim_class_not_local` (claim those with `ryeos remote admit`).
 - `ryeos bundle publish <source>` — the full bundle release pipeline (sign, manifest, trust doc).
 - `ryeos publish <bundle> --not-after <YYYY-MM-DD or RFC 3339 UTC instant>` — publish an installed bundle to anyone holding the link, signing the record with your operator key in this CLI. The handler runs in the CLI and calls the node's publication service, so the node must be running.
   The node also serves `GET /published/index` with no credential: a node-signed list of its live publications by name and version, with each entry's record hash and the bundle's `requires_bundles`. Its sequence moves up only when the list changes and is kept in `<app root>/.ryeos/state/publication-index.state`. If that file becomes unreadable, the index answers 503 and the sequence is not reset, because pullers refuse a lower sequence than one they have seen: restore the file, or write `{"sequence": N, "entries_digest": ""}` with N above the last sequence the node served.
@@ -27,6 +27,36 @@ Part of the [CLI reference](../cli-reference.md).
 
   `--replace true` makes the pull an update of the publication-lane bundle this node already holds under that name; without it an installed name is still refused. Before any payload is fetched the node reads the installed bundle's lane marker and judges the target, taken from the verified record and the index entry, against it: the publisher key must be the same (`publication_publisher_changed`), the serving node must be the same (`publication_node_changed`), the index sequence must not be below the marker's (`update_index_rollback_refused`), one version must be one record (`update_equivocation_refused`), and the version must order above the installed one (`update_rollback_refused`; versions that cannot be ordered are `update_version_not_comparable`). `--allow-rollback true`, valid only with `--replace`, lifts that last rule alone. An update that would leave another installed bundle's `requires_bundles` unmet is refused naming the dependent (`update_strands_dependent`). The target's requirements and kinds are checked as for a first pull, and its manifest signer must still be one the node admits (`publication_publisher_unpinned`). A name held by a native install is refused (`bundle_name_held_by_native_lane`), and so is a name that is not installed (`bundle_not_installed`). A target that is exactly the installed record answers `update.status` `already_current` and stages nothing. Otherwise the bundle is staged and the answer's `update` says it replaces version X with Y; the receipt says the installed bundle is unchanged and the update takes effect only through a signed apply-plan stage with replace, at the next start.
 - `ryeos node bundle-staging apply-plan --stage <name>:<tree digest>:<record hash> ...` — queue the signed request that applies a pull's stages in the plan's order at the node's next start, one `--stage` per bundle, dependencies first. The request pins the bundle set the whole plan leaves. A refused stage stops the plan: earlier stages stay installed, it and later ones stay staged, and the receipt is `partially_applied`. Each stage is signed stating `replace` and `allow_rollback`, both false unless named: `--replace <name>` signs the stage of that name as an update of the installed publication-lane bundle (the stage of a pull made with `--replace true`), and `--allow-rollback <name>`, which needs `--replace` for the same name, lets its version order below the installed one. A name that is not one of the `--stage` bundles is refused.
+
+## Wallet verbs
+
+These run in the CLI and need no daemon. They manage the per-user signing agent
+that holds unlocked person keys (see
+[The person wallet](../../identity-model.md#the-person-wallet)).
+
+| Verb | Effect |
+|---|---|
+| `ryeos agent` | Run the agent in this terminal: a per-user process that holds unlocked person keys in memory only and signs by domain. It listens on `$XDG_RUNTIME_DIR/ryeos/agent.sock` (directory 0700, socket 0600), admits only your own user by the kernel's peer credentials, and has no network listener. It disables core dumps and same-user debugger attach and locks seeds out of swap where the host allows it |
+| `ryeos unlock [--key <file>] [--app-root <dir>]` | Ask for the key's password at the terminal (no echo) and hand it to the running agent. The key is the one `RYEOS_CLIENT_KEY` selects, the operator key under the app root, or the file `--key` names |
+| `ryeos lock` | Tell the agent to forget every key; each seed is zeroed. The agent keeps running |
+| `ryeos agent status [--json]` | Locked or unlocked, the keys held, the lifetimes and time remaining, the hardening each process achieved (core dumps, debugger attach, seeds locked out of swap), and the recent signatures: time, pid, executable, domain and a payload digest, never the payload |
+| `ryeos agent stop` | Lock the agent and end it |
+
+The agent locks itself after 30 minutes with no signature and after 12 hours in
+all. Set `idle_minutes` and `absolute_hours` in `ryeos/agent.json` under your
+config directory to change either; zero and "never" are refused. It also locks
+on `ryeos lock`, on `ryeos agent stop`, when your session's runtime directory is
+removed, and after five wrong passwords in a row.
+
+Signing for a command goes through one resolver. With an agent that holds the
+key, the agent signs; a key it does not hold is refused `wallet_locked`. With no
+agent, the command asks for the password and signs in its own process. Signing
+that changes authority (key links, delegations, endorsements, publication
+records, admission claims, and offline operations marked authority-bearing in
+`ryeos node offline-operation list`) asks for the password again even while the
+agent is unlocked; with the agent that is a second prompt, and without a
+terminal it is refused `wallet_step_up_required`. A wrong password is
+`wallet_password_wrong`.
 
 ## Endorsement verbs
 

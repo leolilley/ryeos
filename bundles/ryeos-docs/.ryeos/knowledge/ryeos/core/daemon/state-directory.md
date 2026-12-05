@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T09:22:29Z:a5ed92748dff119e4278b0b03e45e7e162a793a38942eef1c49a082528469876:NqTulhrcyftMHzdyCBW43atxZvwiJufSXGmRZ7m+k4YFtTRYdZ/XHb/H7riLZ3oK0COtkaa/9w/q1qMsnVCFBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T06:29:52Z:cf582a572081717351b86e9fe5dbc3e5c6417ca00fe5402fc0723a8009cefcc3:hrSx5R4wJS6lS8m0qzrXFNl3mBHJFk6D88vdTpI6UC5cZfesjpv6mRBooS2tZ8Ot9Yrr5XWIsxXckTYnGOxCCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/daemon
 tags: [daemon, state, cas, sqlite, vault, locks, ownership]
@@ -18,7 +18,9 @@ working directories.
 
 Operator artifacts owned by `ryeos init`:
 
-- `<system>/.ryeos/node/operator/signing/private_key.pem` — operator/CLI key.
+- `<system>/.ryeos/node/operator/signing/private_key.pem` — operator/CLI key,
+  a key file the CLI opens through the wallet agent or a password prompt. The
+  daemon never reads it and holds no person key.
 - `<system>/.ryeos/node/trust/signers/<fp>.yaml` — node-signed signer
   records (publisher, operator, project author).
 - `<system>/.ryeos/node/trust/events/` — node-signed hash-chained key events.

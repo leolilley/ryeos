@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T09:22:28Z:dab3b77e71106b7ee45dbca4463614c818ce30413302fe4834b8a1b543e8fc34:pHdhBqGjLY930iOUF75k3OSQ+KWiW802c40ruMq6eHR/5DW8a3QStpH1C4S4cfXTvYcLIoKQTKWbsB7cgv60AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T06:29:52Z:1749e07375d9ee7be6e5cab1cb4eb5f08a435928c20c2468e4216ca93e948688:WYcLPHJnN/vMuKJ9p6Nn0Gzhi1xvz3a55OMtAeUkuEC2B/KxtwhtOgVsjBSDxBCE3fNuqx8uG659klcJiqcuCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "signing"
@@ -47,7 +47,8 @@ ryeos bundle profile-sign <source>/.ryeos/node/init/profiles/<name>.yaml <publis
 
 The profile is parsed and validated first, so a malformed one is refused
 rather than signed. Without the key file argument the app root's operator signing key
-signs. An unchanged profile signed again by the same key is left untouched.
+signs: it is a key file, so the command asks for its password at the terminal
+(no echo) unless the process already carries unlock material. An unchanged profile signed again by the same key is left untouched.
 The key path is read and never printed.
 
 ## Dev key

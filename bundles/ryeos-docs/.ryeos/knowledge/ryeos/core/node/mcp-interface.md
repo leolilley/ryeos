@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T09:22:30Z:8faacdc7f0af8e4ab9cc6d2754e9e515a584ebb774e39420f69a834a2946800e:CrS256mi/zsFuzXt29M7PxG9ispXyHzbh9vX78FExrOX9vqUWLftyRDzMN0wUFgzyolkzBz4Fa+0Bfh0q414Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T06:29:53Z:9b997ad0a77288cb8492c8e59389f3ca38a8c4a15b2c2cdee10e1d73a1d3a698:qOe01Ekw4IxMG0TWJO2Ia0P5AHHG8jnC2TOPSIFYN96+O4SCComAz4wK/1xUzGHwsarl7tOrF0OQM+L4ghMaDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 category: ryeos/core
@@ -25,7 +25,12 @@ and nothing else. The MCP server follows the same rule as every other client:
 - It starts only when `RYEOS_CLIENT_KEY` names its key file in the server's
   environment. There is no default and no fallback to the operator's key.
 - It hands that key to every `ryeos` process it starts, so every request is
-  signed by the server's key.
+  signed by the server's key. The key is a key file, encrypted at rest. The
+  server has no terminal to ask for a password on, so the key must already be
+  unlocked in the wallet agent (`ryeos agent`, `ryeos unlock`). A locked wallet
+  refuses with `wallet_locked`, and an act that needs the password again
+  (authority-bearing signing) is refused `wallet_step_up_required`; the server
+  never has the password.
 - The daemon authorizes each request by that key's grant, the way it does for any
   other key. A service the grant does not name is refused with a
   missing-capability error, for whoever holds the key.
@@ -39,23 +44,33 @@ restrict it further, narrow the key's grant.
 ### Set it up
 
 ```bash
-# 1. The server's own key, readable by its owner only.
+# 1. The server's own key, made as a plain file once.
 openssl genpkey -algorithm ed25519 -out mcp-key.pem && chmod 600 mcp-key.pem
 
 # 2. Its public key in the form a grant takes (ed25519:<base64 of the 32 raw bytes>).
 echo "ed25519:$(openssl pkey -in mcp-key.pem -pubout -outform DER | tail -c 32 | base64)"
 
-# 3. As the operator, authorize that public key with a narrowed grant and a
+# 3. Turn the plain file into a key file in place (a password slot; run it with
+#    the node stopped), which keeps the key and its fingerprint. A copy of the
+#    plain file that lay in a backup is not touched: delete those.
+ryeos key import mcp-key.pem --slot password --password-file <file holding the password>
+
+# 4. As the operator, authorize that public key with a narrowed grant and a
 #    lifetime (see `ryeos help authorize-key` for the form).
 ryeos authorize-key ...
 
-# 4. Run the server with the key.
+# 5. Start the wallet agent and unlock the key in it.
+ryeos agent &
+ryeos unlock --key /abs/path/to/mcp-key.pem
+
+# 6. Run the server with the key.
 RYEOS_CLIENT_KEY=/abs/path/to/mcp-key.pem ryeosd-mcp
 ```
 
 The key file must be an absolute path to a regular file readable by its owner
 only (mode 0600), and it must not sit inside the node's own state
 (`<app root>/.ryeos/node/`). Anything else is refused with `client_key_unreadable`.
+A plain PEM at that path is refused `key_file_plain_refused`.
 
 Give the key only the capabilities its work needs, for example
 `ryeos.execute.service.threads/list` and `ryeos.execute.service.threads/get` to
@@ -84,11 +99,13 @@ trusted in them. That is intended for a narrowed key.
 Commands that act directly on a node's files (key rotation, signer pinning,
 project registration, state resets) have no daemon to check them. They need the
 node's operator key, so with another key selected they are refused with
-`operator_key_required`. But a file's permissions are an OS fact: on a node that
-does not enclose its processes, a process of the same OS user can read the
-operator's key files. Operations on a node's files require the operator key, and
-only its holder can use it; to keep that key out of reach, run the server as a
-separate OS user or inside the enclosure.
+`operator_key_required`. But key files are encrypted at rest, so a copy of one is not a key. While the
+wallet is unlocked, though, any process of the same OS user can ask the agent for
+a routine signature, and on a node that does not enclose its processes that
+includes a run's code. Operations on a node's files require the operator key,
+and signing them asks for the password again; to keep the unlocked key out of
+reach, run the server as a separate OS user or inside the enclosure, where the
+agent's socket is not visible.
 
 Do not expose the server over a network without a separate auth-terminating
 proxy: the key it holds is the only gate.

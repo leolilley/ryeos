@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T05:17:39Z:7f017cc48be1013052d3ebdf606fbdeee6eea0d083323d08263ab2c434ca202f:tkbwKy5ZcqUYh+Kcx7m8Gr8CxuYY7z5ItpFxrtHmTqKdWhGjrhM6vV2z3s8uxji41yOCweH0OqccQpwNmSOgBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T06:29:53Z:55949e5dc90cb62154d785e2c50084b0ac5d69e87281765316271696b596cc98:Xqw9F2rN795pLf9R1Lg2vyNoL7RbURest0B1ATvv/PSjqu8Zo5EIhf/VIqxlMm7lo84pseDAwJobTl2Ohw8YAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/tools
 tags: [tool, sign, signatures, authoring]
@@ -14,14 +14,21 @@ Signing runs in the CLI, in the operator's own process, whether the daemon is
 healthy or stopped. The daemon holds no operator private key and exposes no
 signing service, and no tool item, thread, graph or subprocess signs with the
 operator key. The CLI takes the key through the client key selector
-(`RYEOS_CLIENT_KEY` when set, else the operator key under the app root), requires
-it to be an active operator signer of the node, and passes it to the signing
-code, which reads no key file of its own. It verifies items against the node's
-registered kind, parser and trust generation. Ordinary signing does not require
-a stop/start cycle.
+(`RYEOS_CLIENT_KEY` when set, else the operator key under the app root), asks
+for its password at the terminal (no echo; a key file is encrypted and is never
+read as plain text), requires it to be an active operator signer of the node,
+and passes it to the signing code, which reads no key file of its own. It
+verifies items against the node's registered kind, parser and trust generation.
+Ordinary signing does not require a stop/start cycle.
 
-This is defence in depth. It does not hide a readable key file from a process of
-the same OS user on a host whose jobs are not enclosed.
+Item signing happens in this process, not in the wallet agent: an item signature
+carries no signing domain, and the agent signs only by domain. The key is read
+for the command and let go when it ends.
+
+This is defence in depth. The key file is encrypted at rest, so a copy of it is
+not a key; but while the command runs, the key is in its process, and on a host
+whose jobs are not enclosed a process of the same OS user could reach that
+process.
 
 ```bash
 ryeos sign <canonical-ref> --project <dir>

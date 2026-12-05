@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T00:27:25Z:942c0ec47b8d4135fb68a87dc460a619dc37ba6d6f7bf8393cffbbe181febc63:b/0kHbWU9D9pui1XDeS2040RA7004lIIu1LM5onsh9hjcwk/gctnIrpR1s4Jsi8Qw6yHdeTtLecp5fP1lMMCBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T06:29:53Z:1c41e3c533481f333dbb4ca2c9ae29d055724acc044b23966bb539e93d09e9ab:AvNH1Cw85gK2oN13mJRllsNLMfaE4x/N2vUcWxA4RMzVmK6e7pXCkGJqaqI88vEncycgiyD6+OWXA0vPR39sBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 category: ryeos/core
@@ -23,6 +23,16 @@ Every executable item must be signed before the daemon will run it.
 | **Node key** | Daemon identity — bundle registrations, node config | `<system>/.ryeos/node/identity/private_key.pem` |
 | **Authoring key** | Items the runtime authors; machine drafts, untrusted until an operator endorsement covers them (see [Endorsements](#endorsements)) | `<system>/.ryeos/node/authoring/signing/private_key.pem` |
 | **Publisher key** | Bundle author identity — signs items in published bundles | Signer record in `<system>/.ryeos/node/trust/signers/` |
+
+Every private key is a key file: encrypted, opened by an unlock slot, never a
+plain PEM. The operator key, and any key `RYEOS_CLIENT_KEY` selects, is a person
+key: it signs through the wallet agent (`ryeos agent`, `ryeos unlock`), or, with
+no agent, after a password prompt in the command that needs it. Authority-bearing
+signing asks for the password again even while the agent is unlocked, and the
+agent builds every signed byte string from a signing domain and a payload; see
+[The person wallet](identity-model.md#the-person-wallet). Item signing (`ryeos
+sign`, bundle signing) runs in the CLI's own process after a password prompt: an
+item signature carries no signing domain, so the agent does not sign it.
 
 The operator, authoring and node keys are generated at `ryeos init` time.
 Operator and authoring keys rotate with `ryeos node operator rotate` and

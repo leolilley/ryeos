@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T14:05:27Z:84b46c4981b7aafe142b92e7584bee6bea9dbb299866749ad76f3ff8cfeb4989:mWFkcmGzMmYdZepq3UWTRSlYyh+01BFNS2RpDRN9Apxj2rSMfewgtYny3GvehtJghwo4d84DpTQuIl1n5MMtCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T06:29:52Z:8cdb1ff49ec68422f5c32915c364cbe198c7f9ae8a4c8facdbc9e12682092156:gDByrsy2pp/rI333sSmF9tYCgjCdl/MsyaC9dFLx+xeZBgHPHiupX52inXH6XCzmacEfxhxEhRrizEqZbgIBDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [identity, trust, keys, security, fundamentals]
@@ -43,6 +43,56 @@ ryeOS has five distinct identity/trust layers:
 | Authoring key | Sign items the runtime authors (`runtime.author_item`); machine drafts | `<system>/.ryeos/node/authoring/signing/private_key.pem` | `ryeos init` |
 | Vault X25519 | Seal/unseal vault secrets | `<system>/.ryeos/node/vault/private_key.pem` | `ryeos init`, repaired if missing after init |
 
+## The person wallet
+
+A person key is the operator key or a key you select with `RYEOS_CLIENT_KEY`.
+Every private key ryeos writes is a key file (`ryeos/key-file/v1`): the key is
+encrypted, and one or more unlock slots (a password, or a supplied secret) open
+it. A plain PEM is refused (`key_file_plain_refused`), never read. Two ways to
+sign with a person key:
+
+- **The agent.** `ryeos agent` runs a per-user process that holds unlocked
+  person keys in memory only. `ryeos unlock` asks for the password at the
+  terminal and hands it to the agent. The agent listens only on an owner-private
+  socket under your runtime directory (`$XDG_RUNTIME_DIR/ryeos/agent.sock`, the
+  directory mode 0700, the socket 0600), and the kernel's peer credentials admit
+  only your own user. It never returns a key: it signs, and it builds the signed
+  bytes itself from a signing domain and a payload. It has no export operation
+  and no operation that signs bytes the caller built.
+- **No agent.** The command asks for the password at the terminal (no echo),
+  opens the key in its own process, signs, and lets the key go. Nothing is
+  cached beyond the command.
+
+Authority-bearing signing (principal-record events, key links, delegations,
+endorsements, publication records, admission claims, and offline operations the
+node's table marks authority-bearing) asks for the password again even while the
+wallet is unlocked (step-up). A signing domain is step-up unless it is
+classified as routine, and a domain nobody classified is step-up. Routine
+requests (authenticated HTTP requests, offline operations that change no
+authority) sign without it. A document format that carries no signing domain
+(an attestation, an admission claim) is signed in the command's own process
+after a password prompt; the agent never signs it.
+
+The agent locks after 30 minutes with no signature and after 12 hours in all
+(both can be set in `ryeos/agent.json` under your config directory, as
+`idle_minutes` and `absolute_hours`; there is no "never"), on `ryeos lock`, on
+`ryeos agent stop`, and when your session's runtime directory goes away. Locking
+zeroes every seed. Five wrong passwords in a row lock it. Its journal records,
+for each signature, the time, the requesting process's pid and executable, the
+domain and a digest of the payload, never the payload; `ryeos agent status`
+shows it, with the hardening it achieved (no core dumps, no same-user debugger
+attach, seeds locked out of swap) reported per process.
+
+The refusals are typed: `wallet_locked` (the agent does not hold the key; run
+`ryeos unlock`), `wallet_password_wrong`, `wallet_step_up_required`, and
+`wallet_agent_unavailable` when a command that needs an agent finds none.
+
+What this protects, plainly: it protects a key at rest and stops key theft. It
+does not make an unlocked machine safe from code running as you: while the
+wallet is unlocked, any process of your user can ask the agent for a routine
+signature. The enclosure keeps a run's code away from the socket. The daemon
+never holds a person key.
+
 ## Publisher trust
 
 `ryeos init` pins the compiled official publisher key and any
@@ -56,9 +106,12 @@ binary release because the public key bytes are compiled into
 ## User (CLI) key
 
 The user key is the operator identity for signing local daemon requests.
-The CLI resolves it from `RYEOS_CLI_KEY_PATH` when set, otherwise from
-`<user>/.ryeos/node/operator/signing/private_key.pem`. It must not fall back
-to the node key.
+The CLI resolves it from the key file `RYEOS_CLIENT_KEY` names when set,
+otherwise from `<user>/.ryeos/node/operator/signing/private_key.pem` (a key
+file, not a plain PEM). It signs through the wallet agent when one holds the
+key and otherwise after a password prompt (see
+[The person wallet](#the-person-wallet)). It must not fall back to the node
+key.
 
 ## Authoring key
 

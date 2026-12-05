@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T09:22:30Z:615333ba0e328cd04427bd58562f5160d9b8ba1815c078c136c7dbdc56888b95:rxINMaFXlfhs0E2O3W0rz+PiwxwDJ3dfYdxFThymYz717Sdc0ES5oa57BMGnarQwDlWa9PuWPM8m9zkrOmlOBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T06:29:53Z:b57bfdcb47335dfa8311bd96b2abf93e9b667b517e6c37681e48f0e4cc6b41be:epMOCvb/vwDMq1cwvkcw2Im9GAv82mCWPO+Ap0jqFgvc4u5aNvMkU28bTzKxjPxcUxU6ewFexFgG0VqhK6qEDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [remote, operations, trust, security, networking]
@@ -654,7 +654,7 @@ the signer records, which the node key signs.
 Safe rotation requires explicit operator action:
 
 1. Stop the daemon.
-2. Replace/regenerate the node signing key under
+2. Replace/regenerate the node signing key (a key file) under
    `<system>/.ryeos/node/identity/private_key.pem`.
 3. Re-pin every signer with `ryeos trust pin` so each signer record is
    signed by the new node key.
