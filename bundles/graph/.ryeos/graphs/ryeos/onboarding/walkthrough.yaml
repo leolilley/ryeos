@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-05T18:47:11Z:4a4e6a58dcff7188bd831f2e4b1d5d398c4a1f68557778c33c885b244548dfb4:TXH6NuvXjq44rNajqhZVKstTudAYvgT3EVVjSg1V5+uIM12zRArHsbFuWMm/xTLFs+OlA8XNvcTc+u2J6QipDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T23:08:54Z:24bb6f2ccbb3d7fab0979fef89c9b093b46565a460490de12302820cd1a1e2c7:IqqJJcoxzYL27/0/mYirzRPGZg0ss+FBVoxbAcToqifuZbVaha8oG6J9+bDKduLGfNoCLWkFmN1oE0zzMxA/Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 version: "1.0.0"
 category: ryeos/onboarding
 description: "The first steps of a new node, with no model: fixed text and one next step each, in this file's order, with the node's own state read through its signed reads. It calls no provider and reads no secret."
@@ -50,14 +50,15 @@ config:
         worker_installed: "${length(result.rows) > 0}"
       next: {type: unconditional, to: runs}
 
-    # The walkthrough's own run is left out, so a new node reads as one that
-    # has run nothing.
+    # The walkthrough's own run is left out, and so are service calls (its own
+    # reads are recorded as threads), so a new node reads as one that has run
+    # nothing.
     runs:
       action:
         item_id: "service:threads/list"
         ref_bindings: {}
         params:
-          exclude_item_prefixes: ["graph:ryeos/onboarding/"]
+          exclude_item_prefixes: ["graph:ryeos/onboarding/", "service:"]
           limit: 1
       assign:
         has_run: "${length(result.rows) > 0}"
