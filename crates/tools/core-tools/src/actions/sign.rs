@@ -211,7 +211,15 @@ pub fn run_sign_batch(
     source: SignSource,
     signing_key: &SigningKey,
 ) -> Result<BatchReport> {
-    run_sign_batch_inner(app_root, item_refs, project_path, source, signing_key, None)
+    run_sign_batch_inner(
+        app_root,
+        item_refs,
+        project_path,
+        source,
+        signing_key,
+        None,
+        None,
+    )
 }
 
 /// [`run_sign_batch`] over what [`enumerate_sign_targets`] returned: only the
