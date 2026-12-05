@@ -1,6 +1,8 @@
 name: Build contained-workflow qualification image
 
 # This produces an exact, signed candidate for installed host qualification.
+# Its outputs are an official-key-signed qualification candidate built from the
+# release tag through the release environment; dispatch it with `--ref v<version>`.
 # It does not promote the image to an official release or enable any worker.
 on:
   workflow_dispatch:
@@ -40,6 +42,10 @@ jobs:
         run: |
           VERSION="$(scripts/release/resolve-version.sh workflow_dispatch '' "$REQUESTED_VERSION")"
           TAG="v${VERSION}"
+          if [[ "${GITHUB_REF}" != "refs/tags/v${VERSION}" ]]; then
+            echo "::error::this workflow signs with the official key and runs only on the release tag; dispatch it with --ref v${VERSION} (got ${GITHUB_REF})"
+            exit 1
+          fi
           git fetch --force origin "refs/tags/${TAG}:refs/tags/${TAG}"
           SOURCE_SHA="$(git rev-parse --verify "${TAG}^{commit}")"
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]

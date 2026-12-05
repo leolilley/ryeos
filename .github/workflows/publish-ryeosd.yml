@@ -1,5 +1,7 @@
 name: Publish RyeOS release artifacts
 
+# Outputs are official: built from the tag push through the release environment
+# (dry runs use the dev key and never name the environment).
 # Triggered by project release tags. Publishes signed GHCR images plus the
 # officially signed bundle archive consumed by native packages.
 # Qualification belongs to CI and deliberately does not gate this workflow.
@@ -145,6 +147,13 @@ jobs:
           python3 -I -B .ryeos/tools/ryeos/development/repository-validation/lib/release-cuts.py \
             check --to "$SOURCE_SHA" --version "$VERSION"
 
+      # A tree that ships an official publisher-claims document must carry one
+      # that verifies under the official key compiled into the node, so no tag
+      # ships a tree whose node init would abort. Rehearsals run it too.
+      - name: The official publisher claims document verifies under the official key
+        run: |
+          python3 -I -B .ryeos/tools/ryeos/development/repository-validation/lib/test-official-claims-check.py
+          python3 -I -B .ryeos/tools/ryeos/development/repository-validation/lib/official-claims-check.py check --root .
       # The release page body is the tagged tree's release notes, never
       # GitHub's generated notes. A rehearsal shows the body here, and a tree
       # with nothing to publish fails the job.

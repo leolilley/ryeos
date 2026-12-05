@@ -1877,6 +1877,19 @@ impl DaemonHarness {
         Ok(())
     }
 
+    /// The endpoint a replacement daemon binds. A restarted node keeps its
+    /// resolved endpoint so peers that recorded it need no route rewrite, but
+    /// that port is only the harness's to keep while nothing else holds it: the
+    /// kernel hands a freed port to any other process. When the old port is
+    /// taken, the replacement binds `:0` on the same address and the harness
+    /// reads the new endpoint from `daemon.json` once it publishes.
+    fn respawn_bind(&self) -> SocketAddr {
+        match std::net::TcpListener::bind(self.bind) {
+            Ok(_probe) => self.bind,
+            Err(_) => SocketAddr::new(self.bind.ip(), 0),
+        }
+    }
+
     /// The command that starts this harness's node again on its resolved
     /// endpoint: a direct child normally, a node under its protected
     /// host-runtime binding in the real process-scope mode.
@@ -1921,10 +1934,11 @@ impl DaemonHarness {
     /// **No ``** is passed — state is already initialized.
     pub async fn respawn_with<F: FnOnce(&mut Command)>(&mut self, tweak: F) -> anyhow::Result<()> {
         self.stop_live_daemon_before_respawn().await?;
-        // A restarted node keeps the same configured endpoint. Cross-node
-        // recovery peers must not need an out-of-band route rewrite merely
-        // because this test process replaced the daemon generation.
-        let bind = self.bind;
+        // A restarted node keeps the same configured endpoint while that port
+        // is free. Cross-node recovery peers must not need an out-of-band
+        // route rewrite merely because this test process replaced the daemon
+        // generation.
+        let bind = self.respawn_bind();
         let harness_id = next_harness_id();
         let stderr_log_path = daemon_stderr_log_path(self._state_dir_outer.path(), harness_id);
 
@@ -2013,8 +2027,9 @@ impl DaemonHarness {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
 
-        // 4. Re-spawn with `:0`; read actual bind from daemon.json.
-        let bind = self.bind;
+        // 4. Re-spawn on the old endpoint, or on `:0` when something else
+        // holds it; read the actual bind from daemon.json.
+        let bind = self.respawn_bind();
         let harness_id = next_harness_id();
         let stderr_log_path = daemon_stderr_log_path(self._state_dir_outer.path(), harness_id);
         let daemon_json = self.state_path.join("daemon.json");

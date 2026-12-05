@@ -382,6 +382,13 @@ const CLASSIFIED: &[(&str, &str, Class, &str, &str)] = &[
         "admit_handler_live_path(",
     ),
     (
+        "items/list",
+        "project",
+        Class::Admitted,
+        "crates/daemon/ryeos-api/src/handlers/items_list.rs",
+        "admit_handler_live_path(",
+    ),
+    (
         "items/revised",
         "project_path",
         Class::Admitted,

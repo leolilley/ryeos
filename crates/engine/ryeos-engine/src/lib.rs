@@ -20,6 +20,7 @@ pub mod handlers;
 pub mod history_policy;
 pub mod hooks;
 pub mod identity;
+pub mod item_display_name;
 pub mod item_resolution;
 pub mod launch;
 pub mod lifecycle;

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-19T05:58:47Z:25dfeaa0ccdd64625f5aa7a9ee5c97823ef46a1761cca598d955fb170aa40488:jkkYpK/mZKqb4cwRiwV1CN66UeMvZZgICkEfCUtcNrXcOo8T/ND0/N4he/t9j1v7Dpqit3VlLnkaiDZwKj0WAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-03T11:55:22Z:385893c53e23c64c4ddea2dd03bb051b9a563a9a2e157d4459d7f6ed47c9a006:yJgmw0dCXNDNDdxpS6PpvNVlOm8GJlHX9XsLY6XRR0kmqh4R98gGu9pCWek2UC+nv6skCS0tlwkgvJbEZUxNDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 name: surfaces-list
 title: Surfaces
 version: "1.0.0"
@@ -10,11 +10,11 @@ description: >-
 widget: table
 sources:
   default:
-    ref: service:ui/ryeos-ui/items/list
+    ref: service:items/list
     params:
       kind: surface
       limit: 200
-    collection: items
+    collection: rows
     coverage: coverage
 projections:
   columns:
