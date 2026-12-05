@@ -784,3 +784,10 @@ paths = [
     "crates/kernel/lillux/tests/root_overlay_native.rs",
     "crates/tools/lillux-isolation-adapter/**",
 ]
+
+# A merge gate runs the changed crates' tests in one job (120-minute limit). When
+# the selected packages' measured test seconds (workspace-test-binary-seconds.yaml)
+# exceed this budget, it runs the workspace test archive and its shards instead.
+# Half the job's limit, by Review-B's ruling.
+[merge_gate]
+sharded_budget_seconds = 3600

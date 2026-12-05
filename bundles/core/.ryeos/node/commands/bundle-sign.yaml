@@ -1,12 +1,20 @@
-# ryeos:signed:2026-08-11T02:28:07Z:198f009aedb4bdaa929b31a7cebd61634ab0220ba41eea03c6917325b17a6943:PSFLNIdFRIf1raNqTUw40bTSieCM3OoUBNrijlmv+6le8XU2X6/FjklZ/MTTbRtE8n608gSJ+S3iZBeW0+8vDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T05:17:39Z:6e6332b6d2fd2733a3927922ab0b84d1aacc513e6e6361eeb8e8e092df0be9a9:/TmfA1Z2QsSRnZEl8oEF/XVoI8crKLx2ioMFl8UDBD6xJN1iP6gis102KV+iNRWCr32Q4O/uFMY2JaRBN2ycAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 tokens:
 - bundle
 - sign
-description: Sign all signable items in a bundle source tree
+description: Sign all signable items in a bundle source tree with your operator key, in this CLI
+help:
+  usage: "ryeos bundle sign <source> [--registry-root <path>]..."
+  examples:
+    - "ryeos bundle sign ./bundles/my-bundle --registry-root ./bundles/core"
 forms:
 - slots:
   - field: source
     matcher: path
+parameter_binding:
+  mode: tail_object
+  flag_key_normalization: hyphen_to_underscore
 dispatch:
-  kind: execute_ref
-  execute: service:bundle/sign
+  kind: local_handler
+  handler: bundle_sign
+  bootstrap: false

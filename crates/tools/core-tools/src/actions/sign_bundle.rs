@@ -126,6 +126,114 @@ pub fn rebuild_and_sign_bundle_items_with_trust(
     sign_bundle_generation(source, registry_roots, signing_key, base_trust_store, true)
 }
 
+/// Base trust for verifying a bundle's registry dependency roots.
+///
+/// Publishing and signing also run outside any node (a build host, CI): a root
+/// with no node public identity at all is not a node, so it contributes no
+/// signers and only the publishing key itself is trusted. A root that is a
+/// node must load its signer registry, and any failure there is an error.
+pub fn registry_root_trust(app_root: &Path) -> anyhow::Result<ryeos_engine::trust::TrustStore> {
+    let identity = ryeos_engine::trust::node_public_identity_path(app_root);
+    match std::fs::symlink_metadata(&identity) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Ok(ryeos_engine::trust::TrustStore::empty())
+        }
+        _ => ryeos_engine::trust::TrustStore::load_node_registry(app_root)
+            .context("load trust store for registry roots"),
+    }
+}
+
+/// Registry roots a bundle operation resolves against: the explicit roots when
+/// given, else the node's installed bundle graph.
+pub fn bundle_verify_dependency_roots(
+    source_path: &Path,
+    registry_roots: Vec<PathBuf>,
+    app_root: &Path,
+) -> anyhow::Result<Vec<PathBuf>> {
+    let mut dependency_roots: Vec<PathBuf> = Vec::new();
+    if !registry_roots.is_empty() {
+        for root in registry_roots {
+            let root = std::fs::canonicalize(&root)
+                .with_context(|| format!("resolve registry root {}", root.display()))?;
+            if root != source_path && !dependency_roots.iter().any(|seen| seen == &root) {
+                dependency_roots.push(root);
+            }
+        }
+    } else {
+        // Only the installed-bundle fallback needs the source's name. Reading
+        // it here, not up front, lets a caller that names its registry roots
+        // reach its own manifest check, which reports an unparseable source
+        // manifest as a finding instead of this resolver aborting first.
+        let source_name = source_bundle_name(source_path)?;
+        let trust_store = ryeos_engine::trust::TrustStore::load_node_registry(app_root)
+            .context("bundle verify: load node trust store")?;
+        let (registrations, _skipped) =
+            ryeos_node_runtime::bundle_bootstrap::BundleBootstrapLoader {
+                app_root,
+                trust_store: &trust_store,
+            }
+            .load_bundle_section_reporting_skipped()
+            .context("bundle verify: load installed bundle registrations")?;
+        // The dependency set install would plan with: the audited
+        // registrations, each bundle's manifest checked by the same planner
+        // step, so verify answers what install would.
+        let registrations: Vec<_> = registrations
+            .into_iter()
+            .filter(|r| r.path != source_path && Some(&r.name) != source_name.as_ref())
+            .map(|r| ryeos_bundle::installed::RegisteredBundle {
+                name: r.name,
+                registration_path: r.source_file,
+                bundle_root: r.path,
+            })
+            .collect();
+        let installed =
+            ryeos_bundle::installed::plan_inputs_from_registrations(&registrations, &trust_store)
+                .context("bundle verify: load verified installed bundle graph")?;
+        dependency_roots.extend(
+            installed
+                .into_iter()
+                .map(|input| input.source.root_path().clone()),
+        );
+    }
+    Ok(dependency_roots)
+}
+
+pub fn canonical_bundle_source(root: &Path) -> anyhow::Result<PathBuf> {
+    let canonical = std::fs::canonicalize(root)
+        .with_context(|| format!("resolve bundle source path {}", root.display()))?;
+    let ai_dir = canonical.join(ryeos_engine::AI_DIR);
+    if !ai_dir.is_dir() {
+        anyhow::bail!(
+            "bundle source {} has no {} directory",
+            canonical.display(),
+            ryeos_engine::AI_DIR
+        );
+    }
+    Ok(canonical)
+}
+
+/// The `bundle sign` workflow, run by the operator's own CLI process with the
+/// key that process selected: rebuild binary manifests and sign every item of
+/// the bundle at `source` as one atomic generation. The key is a parameter and
+/// is never read from a path here.
+pub fn run_bundle_sign(
+    app_root: &Path,
+    source: &Path,
+    registry_roots: Vec<PathBuf>,
+    signing_key: &lillux::crypto::SigningKey,
+) -> Result<SignBundleReport> {
+    let source_path = canonical_bundle_source(source)?;
+    let dependency_roots = bundle_verify_dependency_roots(&source_path, registry_roots, app_root)?;
+    let trust_store = registry_root_trust(app_root)?;
+    rebuild_and_sign_bundle_items_with_trust(
+        &source_path,
+        &dependency_roots,
+        signing_key,
+        Some(&trust_store),
+    )
+    .context("bundle sign failed")
+}
+
 fn sign_bundle_generation(
     source: &Path,
     registry_roots: &[PathBuf],
@@ -376,6 +484,23 @@ pub(super) fn sign_bundle_items_with_trust_in_place(
     report.failed.sort_by(|a, b| a.item_ref.cmp(&b.item_ref));
 
     Ok(report)
+}
+
+/// The bundle name a source tree's manifest declares, or `None` when the
+/// tree has no source manifest.
+pub fn source_bundle_name(source_path: &Path) -> anyhow::Result<Option<String>> {
+    let source_manifest = source_path
+        .join(ryeos_engine::AI_DIR)
+        .join("manifest.source.yaml");
+    if !source_manifest.exists() {
+        return Ok(None);
+    }
+
+    let raw = std::fs::read_to_string(&source_manifest)
+        .with_context(|| format!("read manifest source {}", source_manifest.display()))?;
+    let source: ryeos_bundle::manifest::BundleManifestSource = serde_yaml::from_str(&raw)
+        .with_context(|| format!("parse manifest source {}", source_manifest.display()))?;
+    Ok(Some(source.name))
 }
 
 fn read_bundle_source_name(source: &Path) -> Result<String> {
