@@ -132,12 +132,25 @@ pub fn host_service_manager() -> std::result::Result<HostServiceProbe, HostServi
 /// carries no limits of its own and restarts after any exit until its
 /// controller inhibits the restart.
 pub fn provision_host_service(
+    manager: HostServiceManager,
     name: &str,
     launch: &HostServiceLaunch,
     policy: &HostServicePolicy,
 ) -> Result<()> {
     policy.validate()?;
-    match host_service_manager_for(name)? {
+    // The caller chose `manager` once for the association (and its publisher);
+    // an association already recorded under the other manager is refused, never
+    // moved, and nothing here probes again.
+    if let Some(recorded) = recorded_manager(name)?
+        && recorded != manager
+    {
+        anyhow::bail!(
+            "host_service_association_conflict: `{name}` is recorded under {} and is being provisioned under {}; refusing to move it",
+            recorded.as_str(),
+            manager.as_str()
+        );
+    }
+    match manager {
         HostServiceManager::Runit => runit::provision(name, launch),
         HostServiceManager::Systemd => systemd::provision(name, launch, policy),
     }
@@ -151,12 +164,26 @@ pub fn provision_host_service(
 /// so a host whose supervisor changed after setup cannot split one
 /// association across two managers.
 pub fn host_service_manager_for(name: &str) -> Result<HostServiceManager> {
-    select_manager(
-        name,
-        runit::discover(name)?.is_some(),
-        systemd::has_records(name)?,
-        || Ok(host_service_manager().map_err(anyhow::Error::new)?.manager),
-    )
+    match recorded_manager(name)? {
+        Some(recorded) => Ok(recorded),
+        None => select_manager(name, false, false, || {
+            Ok(host_service_manager().map_err(anyhow::Error::new)?.manager)
+        }),
+    }
+}
+
+/// The manager an association is already recorded under, if any; records under
+/// both are a typed conflict.
+fn recorded_manager(name: &str) -> Result<Option<HostServiceManager>> {
+    let runit_recorded = runit::discover(name)?.is_some();
+    let systemd_recorded = systemd::has_records(name)?;
+    match (runit_recorded, systemd_recorded) {
+        (false, false) => Ok(None),
+        _ => select_manager(name, runit_recorded, systemd_recorded, || {
+            unreachable!("a recorded association is never probed")
+        })
+        .map(Some),
+    }
 }
 
 fn select_manager(
@@ -222,23 +249,23 @@ pub fn list_host_services(prefix: &str) -> Result<Option<Vec<HostServiceAssociat
 /// records, so a caller retires exactly what it inspected. `Ok(false)` means
 /// no association existed; leftovers of an interrupted retirement are removed.
 pub fn retire_host_service(name: &str, expected: &HostServiceLaunch) -> Result<bool> {
-    // The recorded manager retires it; with no records of either, runit's
-    // retire removes interrupted leftovers and returns `Ok(false)`, and a
-    // host that probes as systemd with leftovers of an interrupted systemd
-    // setup is handled by the systemd records check inside `systemd::retire`.
-    match (
-        systemd::has_records(name)?,
+    // The recorded manager retires it. With no records of either, a host that
+    // probes as systemd goes to systemd's retire (leftovers of an interrupted
+    // setup) and every other host to runit's, which returns `Ok(false)`.
+    let manager = select_manager(
+        name,
         runit::discover(name)?.is_some(),
-    ) {
-        (true, true) => anyhow::bail!(
-            "host_service_association_conflict: `{name}` is associated with both runit and systemd; refusing to choose"
-        ),
-        (true, false) => systemd::retire(name, expected),
-        (false, true) => runit::retire(name, expected),
-        (false, false) => match host_service_manager().map(|probe| probe.manager) {
-            Ok(HostServiceManager::Systemd) => systemd::retire(name, expected),
-            _ => runit::retire(name, expected),
+        systemd::has_records(name)?,
+        || {
+            Ok(match host_service_manager().map(|probe| probe.manager) {
+                Ok(HostServiceManager::Systemd) => HostServiceManager::Systemd,
+                _ => HostServiceManager::Runit,
+            })
         },
+    )?;
+    match manager {
+        HostServiceManager::Systemd => systemd::retire(name, expected),
+        HostServiceManager::Runit => runit::retire(name, expected),
     }
 }
 

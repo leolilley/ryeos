@@ -458,7 +458,8 @@ pub fn provision_host_service(
     daemon.require_executable()?;
 
     // One manager for the association, read from its records or probed once
-    // when it has none; the publisher goes through the same one.
+    // when it has none; the publisher's delegation and provision go through
+    // the same one, and a publisher recorded under the other is refused.
     let manager = lillux::host_service_manager_for(&association_name)?;
     let process_scopes = lillux::ProcessScopeConfiguration::provision_host_service_delegation(
         manager,
@@ -494,6 +495,7 @@ pub fn provision_host_service(
     let node_existed = lillux::discover_host_service(&association_name)?.is_some();
     let launch = expected_native_launch(&binding);
     lillux::provision_host_service(
+        manager,
         &association_name,
         &launch,
         &lillux::HostServicePolicy {
@@ -511,6 +513,7 @@ pub fn provision_host_service(
         // exit status that must not be restarted: a failed launch is retried
         // as on runit.
         Some(_) => lillux::provision_host_service(
+            manager,
             &publisher_name,
             &expected_publisher_launch(&binding),
             &lillux::HostServicePolicy {

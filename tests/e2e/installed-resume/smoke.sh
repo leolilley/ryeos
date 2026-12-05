@@ -122,20 +122,40 @@ workload_identity() {
 # unit leaks the manager's or the caller's environment into the node.
 daemon_environment_check() {
   [[ "$EXPECT_MANAGER" == systemd ]] || return 0
-  local pid="$1" unit allowed name unexpected=""
+  local pid="$1" unit listed allowed environ name unexpected="" missing=""
   unit="$(ls /etc/systemd/system/ryeos-*.service)"
-  allowed="$(sed -n 's/^Environment="\{0,1\}\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' "$unit" | tr '\n' ' ')"
-  allowed="$allowed PATH LANG INVOCATION_ID JOURNAL_STREAM SYSLOG_IDENTIFIER SYSTEMD_EXEC_PID MANAGERPID NOTIFY_SOCKET LISTEN_PID LISTEN_FDS LISTEN_FDNAMES"
-  echo "--- the daemon's environment as started (names only): $(sudo -n tr '\0' '\n' </proc/"$pid"/environ | cut -d= -f1 | tr '\n' ' ')" >&2
+  listed="$(sed -n 's/^Environment="\{0,1\}\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' "$unit" | tr '\n' ' ')"
+  # systemd.exec(5), "Environment Variables in Spawned Processes", for the
+  # floor version (254): PATH, LANG, the invocation and journal variables,
+  # and the memory-pressure pair set for a unit with memory accounting.
+  allowed="$listed PATH LANG INVOCATION_ID JOURNAL_STREAM SYSLOG_IDENTIFIER SYSTEMD_EXEC_PID MANAGERPID NOTIFY_SOCKET LISTEN_PID LISTEN_FDS LISTEN_FDNAMES MEMORY_PRESSURE_WATCH MEMORY_PRESSURE_WRITE"
+  # Read as root: the daemon runs as root, and the redirection of a plain
+  # `sudo cmd </proc/...` would be opened by this unprivileged shell.
+  environ="$(sudo -n cat "/proc/$pid/environ" | tr '\0' '\n')" || {
+    ryeos_term_fail "could not read the daemon's environment as root"
+    return 1
+  }
+  [[ -n "$environ" ]] || {
+    ryeos_term_fail "the daemon's environment read back empty"
+    return 1
+  }
+  echo "--- the daemon's environment as started (names only): $(cut -d= -f1 <<<"$environ" | tr '\n' ' ')" >&2
   while read -r name; do
     [[ -n "$name" ]] || continue
     case " $allowed " in
       *" $name "*) ;;
       *) unexpected="$unexpected $name" ;;
     esac
-  done < <(sudo -n tr '\0' '\n' </proc/"$pid"/environ | cut -d= -f1)
+  done < <(cut -d= -f1 <<<"$environ")
+  for name in $listed; do
+    grep -q "^$name=" <<<"$environ" || missing="$missing $name"
+  done
   [[ -z "$unexpected" ]] || {
     ryeos_term_fail "the daemon started with variables the unit does not name and systemd does not add:$unexpected"
+    return 1
+  }
+  [[ -z "$missing" ]] || {
+    ryeos_term_fail "variables the unit lists are missing from the daemon's environment:$missing"
     return 1
   }
 }
@@ -160,8 +180,33 @@ force_kill_daemon() {
   fi
 }
 
+# The daemon's pid as the node itself reports it.
+node_daemon_pid() {
+  timeout 5 ryeos node status --json 2>/dev/null | python3 -c '
+import json, sys
+def find(value):
+    if isinstance(value, dict):
+        if isinstance(value.get("pid"), int):
+            return value["pid"]
+        for item in value.values():
+            found = find(item)
+            if found is not None:
+                return found
+    elif isinstance(value, list):
+        for item in value:
+            found = find(item)
+            if found is not None:
+                return found
+    return None
+try:
+    pid = find(json.load(sys.stdin))
+except ValueError:
+    pid = None
+print("" if pid is None else pid)'
+}
+
 killed_daemon_check() {
-  local delegation workload deadline daemon_pid
+  local delegation workload deadline daemon_pid restarts_before="" unit=""
   delegation="$(node_delegation)"
   deadline=$((SECONDS + 60))
   workload=""
@@ -173,17 +218,40 @@ killed_daemon_check() {
     ryeos_term_fail "expected one resumed workload carrying the mark $WORKLOAD_MARK, found: ${workload:-none}"
     return 1
   }
-  daemon_pid="$(sudo -n cat "$delegation/controller/cgroup.procs" | head -1)"
+  daemon_pid="$(node_daemon_pid)"
+  [[ -n "$daemon_pid" ]] || {
+    ryeos_term_fail "ryeos node status named no daemon pid after the restart"
+    return 1
+  }
+  if [[ "$EXPECT_MANAGER" == systemd ]]; then
+    unit="$(basename "$(ls /etc/systemd/system/ryeos-*.service)")"
+    restarts_before="$(systemctl show -p NRestarts --value "$unit")"
+  fi
   force_kill_daemon
   deadline=$((SECONDS + 30))
-  while [[ -d "/proc/$daemon_pid" ]] && [[ -n "$(proc_identity "$daemon_pid")" ]] && ((SECONDS < deadline)); do
+  while [[ -n "$(proc_identity "$daemon_pid")" ]] && ((SECONDS < deadline)); do
     sleep 0.2
   done
   [[ -z "$(proc_identity "$daemon_pid")" ]] || {
     ryeos_term_fail "the daemon $daemon_pid did not end after the forced kill"
     return 1
   }
-  sleep 2
+  if [[ -n "$unit" ]]; then
+    # The unit must read down and must not have restarted across the kill, or
+    # a fresh daemon's reconcile, not the manager, would have ended the job.
+    deadline=$((SECONDS + 30))
+    while [[ "$(systemctl show -p ActiveState --value "$unit")" != inactive ]] && ((SECONDS < deadline)); do
+      sleep 0.2
+    done
+    [[ "$(systemctl show -p ActiveState --value "$unit")" == inactive ]] || {
+      ryeos_term_fail "$unit did not read down after the forced kill"
+      return 1
+    }
+    [[ "$(systemctl show -p NRestarts --value "$unit")" == "$restarts_before" ]] || {
+      ryeos_term_fail "$unit restarted across the forced kill, so the survival check would prove nothing"
+      return 1
+    }
+  fi
   [[ "$(proc_identity "${workload%%:*}")" == "$workload" ]] || {
     ryeos_term_fail "the workload $workload did not survive a killed daemon; the service manager swept it"
     return 1
