@@ -1976,6 +1976,24 @@ impl KeyUnlinkArguments {
     }
 }
 
+/// End the enrolled grant of every self-enrolled key the change just made no
+/// longer belongs to the owner its grant records. Runs in the same operation
+/// as the pin or unpin that moved the owner.
+fn end_moved_enrolments(
+    ctx: &HandlerContext<'_>,
+) -> Result<crate::signer_grants::SignerGrantsEnded> {
+    let operator_fp = operator_public(ctx)?.fingerprint().to_owned();
+    let auth_dir = super::authorized_keys_dir(ctx.app_root);
+    crate::signer_grants::end_moved_enrolments(
+        ctx.app_root,
+        &auth_dir,
+        ctx.node,
+        &operator_fp,
+        ctx.request_digest,
+        lillux::time::unix_secs_now(),
+    )
+}
+
 pub(super) fn key_link(ctx: &HandlerContext<'_>) -> Result<Value> {
     let arguments: KeyLinkArguments = ctx.arguments()?;
     arguments.validate()?;
@@ -2155,7 +2173,10 @@ pub(super) fn principal_pin(ctx: &HandlerContext<'_>) -> Result<Value> {
         .iter()
         .map(|(fp, state)| json!({ "fp": fp, "state": principal_key_state_name(*state) }))
         .collect();
-    let ended = end_pinned_stops(ctx, previous.as_ref(), &verified)?;
+    let mut ended = end_pinned_stops(ctx, previous.as_ref(), &verified)?;
+    let moved = end_moved_enrolments(ctx)?;
+    ended.revoked.extend(moved.revoked);
+    ended.operator_grant_ended |= moved.operator_grant_ended;
     let mut receipt = json!({
         "principal": verified.principal().to_string(),
         "head_seq": verified.head_seq(),
@@ -2224,7 +2245,12 @@ pub(super) fn principal_unpin(ctx: &HandlerContext<'_>) -> Result<Value> {
         &arguments.reason,
         ctx.request_digest,
     )?;
-    Ok(json!({ "principal": arguments.principal, "pin_id": pin_id }))
+    let moved = end_moved_enrolments(ctx)?;
+    let mut receipt = json!({ "principal": arguments.principal, "pin_id": pin_id });
+    if let (Some(fields), Value::Object(grants)) = (receipt.as_object_mut(), moved.to_receipt()) {
+        fields.extend(grants);
+    }
+    Ok(receipt)
 }
 
 pub(super) fn remote_pin(ctx: &HandlerContext<'_>) -> Result<Value> {
