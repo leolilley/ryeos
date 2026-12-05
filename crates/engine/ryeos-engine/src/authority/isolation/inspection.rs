@@ -523,7 +523,7 @@ pub struct IsolationInspection {
     pub requires_capabilities: Vec<lillux::process_control::CapabilityRequirement>,
     /// Signed executable names of inits trusted to exit with their only
     /// child, which can make the node's exit end its container enclosure.
-    pub enclosure_inits: Vec<String>,
+    pub enclosure_inits: Vec<lillux::process_control::TrustedEnclosureInit>,
     /// Signed hard lifetime of the node's host class, when declared.
     pub host_lifetime_bound: Option<lillux::process_control::HostLifetimeBound>,
     /// Whether this host class offers the host-direct execution posture.

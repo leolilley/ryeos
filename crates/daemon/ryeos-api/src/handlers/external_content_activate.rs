@@ -101,7 +101,13 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
         req.mode,
     )?;
     let operator_authority_digest =
-        ryeos_app::operator_authority::admitted_operator_authority_digest(&state, &operator)?;
+        ryeos_app::operator_authority::admitted_operator_authority_digest(&state, &operator)
+            .with_context(|| {
+                format!(
+                    "managed activation `{}`: the requesting operator has no admitted operator authority",
+                    activation.activation_ref
+                )
+            })?;
     let operation = ManagedActivationJobOperation::new(
         &activation,
         operator,
@@ -255,7 +261,13 @@ impl<'a> CurrentActivationAuthority<'a> {
             ryeos_app::operator_authority::admitted_operator_authority_digest(
                 state,
                 &operation.operator_fingerprint,
-            )?;
+            )
+            .with_context(|| {
+                format!(
+                    "managed activation operation `{}` ({}): its operator no longer has admitted operator authority",
+                    operation.activation_id, operation.activation_ref
+                )
+            })?;
         operation.validate_current(
             activation,
             external_content_policy(state)?,
@@ -1010,7 +1022,13 @@ fn acquire_and_import(
         ryeos_app::operator_authority::admitted_operator_authority_digest(
             state,
             &operation.operator_fingerprint,
-        )?;
+        )
+        .with_context(|| {
+            format!(
+                "managed activation operation `{}` ({}): its operator no longer has admitted operator authority",
+                operation.activation_id, operation.activation_ref
+            )
+        })?;
     operation.validate_current(
         activation,
         external_content_policy(state)?,

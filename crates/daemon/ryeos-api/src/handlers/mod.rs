@@ -56,6 +56,7 @@ pub mod external_content_products;
 pub mod external_content_rebind;
 pub mod external_content_release;
 pub mod external_content_scrub;
+pub mod external_content_stranded;
 pub mod external_content_unregister;
 pub mod external_execution_candidate_program;
 pub mod external_execution_channel;
@@ -181,6 +182,7 @@ pub mod trace_branch;
 pub mod trace_inspect;
 pub mod trust_list;
 pub mod usage_summary;
+pub mod usage_window;
 pub mod vault_delete;
 pub mod vault_list;
 pub mod vault_set;
@@ -249,6 +251,7 @@ pub const ALL: &[ServiceDescriptor] = &[
     threads_input::DESCRIPTOR,
     accounting_summary::DESCRIPTOR,
     usage_summary::DESCRIPTOR,
+    usage_window::DESCRIPTOR,
     events_replay::DESCRIPTOR,
     events_chain_replay::DESCRIPTOR,
     external_content_import::DESCRIPTOR,
@@ -289,6 +292,7 @@ pub const ALL: &[ServiceDescriptor] = &[
     external_content_rebind::REBIND_DESCRIPTOR,
     external_content_release::DESCRIPTOR,
     external_content_scrub::DESCRIPTOR,
+    external_content_stranded::DESCRIPTOR,
     external_content_unregister::DESCRIPTOR,
     external_execution_candidate_program::DESCRIPTOR,
     external_execution_product_program::DESCRIPTOR,

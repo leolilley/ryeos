@@ -308,6 +308,12 @@ pub(crate) fn prepare_apply_lane(
 /// held by a laned bundle is left to the install's own replacement guard.
 fn refuse_name_held(name: &str, authority: &InstallAuthority<'_>) -> Result<()> {
     let name_refused = |detail: String| refusal(ApplyRefusalCode::LaneNameRefused, detail);
+    if ryeos_app::admission_events::refuse_reserved_bundle_id(name).is_err() {
+        return Err(refusal(
+            ApplyRefusalCode::BundleIdReserved,
+            format!("bundle id `{name}` is reserved for the node's own records"),
+        ));
+    }
     if name == "core" {
         return Err(name_refused(
             "the `core` bundle is never installed through a publication".to_owned(),
@@ -484,6 +490,7 @@ mod tests {
             ApplyRefusalCode::PublisherStandingRefused,
             ApplyRefusalCode::LanePolicyUnavailable,
             ApplyRefusalCode::LaneNameRefused,
+            ApplyRefusalCode::BundleIdReserved,
             ApplyRefusalCode::PublicationOfferExpired,
         ] {
             assert_eq!(ApplyRefusalCode::parse(code.as_str()), Some(code));

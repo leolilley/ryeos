@@ -298,7 +298,7 @@ paths = ["crates/daemon/ryeos-app/src/thread_lifecycle/direct_execution.rs", "cr
 
 [tests.external_content_project_binding]
 covers = ["ryeos-executor"]
-paths = ["crates/daemon/ryeos-api/src/handlers/external_content_bind.rs", "crates/daemon/ryeos-api/src/handlers/external_content_rebind.rs", "crates/daemon/ryeos-api/src/routes/response_modes/execute_mode.rs", "crates/daemon/ryeos-app/src/external_content_admission.rs", "crates/daemon/ryeos-app/src/operator_external_content.rs", "crates/daemon/ryeos-app/src/operator_external_content/rebind.rs", "crates/state/ryeos-state/src/objects/external_content_binding.rs"]
+paths = ["crates/daemon/ryeos-api/src/handlers/external_content_bind.rs", "crates/daemon/ryeos-api/src/handlers/external_content_rebind.rs", "crates/daemon/ryeos-api/src/routes/response_modes/execute_mode.rs", "crates/daemon/ryeos-app/src/external_content_admission.rs", "crates/daemon/ryeos-app/src/operator_external_content.rs", "crates/daemon/ryeos-app/src/operator_external_content/rebind.rs", "crates/daemon/ryeos-app/src/operator_external_content/stranded.rs", "crates/daemon/ryeos-api/src/handlers/external_content_stranded.rs", "crates/state/ryeos-state/src/objects/external_content_binding.rs"]
 
 [tests.external_status_e2e]
 covers = ["ryeos-core-tools", "ryeos-external-execution", "ryeos-external-execution-contract"]
@@ -407,6 +407,10 @@ paths = ["crates/daemon/ryeos-api/src/routes/response_modes/static_mode.rs"]
 covers = ["ryeos-core-tools", "ryeos-state"]
 paths = ["crates/daemon/ryeos-app/src/state_store/**", "crates/state/ryeos-state/src/large_object_store.rs"]
 
+[tests.launch_trust_directive_e2e]
+covers = ["ryeos-engine", "ryeos-executor", "ryeos-node-runtime"]
+paths = ["crates/engine/ryeos-engine/src/authority/trust.rs", "crates/engine/ryeos-node-runtime/src/node_policy/sections/launch_trust.rs", "crates/engine/ryeos-node-runtime/src/launch_trust_admit.rs", "crates/engine/ryeos-executor/src/execution/launch_trust_gate.rs"]
+
 [tests.launch_trust_floor_e2e]
 covers = ["ryeos-engine", "ryeos-executor", "ryeos-vault"]
 paths = ["crates/daemon/ryeos-app/src/admitted_program_trust.rs"]
@@ -426,6 +430,11 @@ paths = ["crates/daemon/ryeos-app/src/dedicated_session_service.rs", "crates/dae
 [tests.node_start_failure_e2e]
 covers = ["ryeos-node"]
 paths = ["crates/daemon/ryeos-node/src/start.rs", "crates/daemon/ryeos-node/src/status.rs", "crates/daemon/ryeos-node/src/lifecycle_marker.rs"]
+
+[tests.fleet_operator_key_e2e]
+covers = ["ryeos-cli", "ryeos-node"]
+paths = ["crates/daemon/ryeos-node/src/init.rs", "crates/daemon/ryeos-node/src/native_capacity/account.rs", "crates/engine/ryeos-engine/src/authority/trust/acting_operator.rs"]
+authority = true
 
 [tests.init_card_pty_e2e]
 covers = ["ryeos-cli"]
@@ -603,6 +612,11 @@ authority = true
 [tests.root_admission_e2e]
 covers = ["ryeos-executor", "ryeos-expression", "ryeos-graph-definition", "ryeos-graph-runtime", "ryeos-runtime", "ryeos-scheduler", "ryeos-scheduler-contract", "ryeos-scheduler-service"]
 paths = ["crates/daemon/ryeos-app/src/admission_events.rs", "crates/daemon/ryeos-app/src/prospective_admission.rs"]
+authority = true
+
+[tests.remote_principal_operator_key_e2e]
+covers = ["ryeos-api", "ryeos-app", "ryeos-node-runtime"]
+paths = ["crates/daemon/ryeos-app/src/operator_authority.rs", "crates/daemon/ryeos-api/src/auth.rs"]
 authority = true
 
 [tests.route_principal_authority_e2e]

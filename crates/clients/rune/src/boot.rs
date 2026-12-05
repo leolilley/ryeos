@@ -8,7 +8,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use ryeos_client_base::ui::{RyeOsCore, RyeOsEvent};
+use ryeos_client_base::ui::{RyeosCore, RyeosEvent};
 use ryeos_client_runtime::ClientRuntime;
 use ryeos_client_runtime::documents::{DocumentOffer, DocumentState, document_path};
 use ryeos_client_runtime::inbox::WakeFn;
@@ -387,8 +387,8 @@ fn install(
     wake: WakeFn,
     platform: Rc<Host>,
     runtime: ClientRuntime<Host>,
-    core: RyeOsCore,
-    effects: Vec<ryeos_client_base::ui::RyeOsEffect>,
+    core: RyeosCore,
+    effects: Vec<ryeos_client_base::ui::RyeosEffect>,
 ) -> Result<Running, (Running, String)> {
     let producer = runtime.producer();
     let mut running = Running::new(platform, runtime, core, effects);
@@ -451,7 +451,7 @@ struct Routes {
 pub struct Running<P: Platform + 'static = Host> {
     platform: Rc<P>,
     runtime: ClientRuntime<P>,
-    core: RyeOsCore,
+    core: RyeosCore,
     last_tick_ms: u64,
     documents_generation: u64,
     #[cfg(target_arch = "wasm32")]
@@ -548,8 +548,8 @@ impl<P: Platform + 'static> Running<P> {
     fn new(
         platform: Rc<P>,
         mut runtime: ClientRuntime<P>,
-        core: RyeOsCore,
-        effects: Vec<ryeos_client_base::ui::RyeOsEffect>,
+        core: RyeosCore,
+        effects: Vec<ryeos_client_base::ui::RyeosEffect>,
     ) -> Running<P> {
         runtime.submit(effects);
         runtime.after_mutation(&core);
@@ -566,7 +566,7 @@ impl<P: Platform + 'static> Running<P> {
         }
     }
 
-    pub fn core(&self) -> &RyeOsCore {
+    pub fn core(&self) -> &RyeosCore {
         &self.core
     }
 
@@ -580,13 +580,13 @@ impl<P: Platform + 'static> Running<P> {
         }
         self.last_tick_ms = now_ms;
         let before = self.core.generation;
-        let effects = self.core.dispatch(RyeOsEvent::Tick { now_ms });
+        let effects = self.core.dispatch(RyeosEvent::Tick { now_ms });
         self.runtime.submit(effects);
         self.runtime.after_mutation(&self.core);
         let changed = self.core.generation != before;
         for message in self.runtime.take_layout_errors() {
             self.core
-                .notice(message, ryeos_client_base::ui::view_model::RyeOsTone::Warn);
+                .notice(message, ryeos_client_base::ui::view_model::RyeosTone::Warn);
         }
         changed || self.core.generation != before
     }
@@ -601,7 +601,7 @@ impl<P: Platform + 'static> Running<P> {
         std::time::Duration::from_millis(wait).max(super::TICK)
     }
 
-    pub fn dispatch(&mut self, event: RyeOsEvent) {
+    pub fn dispatch(&mut self, event: RyeosEvent) {
         self.catch_up_clock();
         let effects = self.core.dispatch(event);
         self.runtime.submit(effects);
@@ -610,11 +610,11 @@ impl<P: Platform + 'static> Running<P> {
 
     /// Run a key through the core's keymap. False when the core leaves the
     /// key alone, so Rune may use it.
-    pub fn apply_key(&mut self, event: ryeos_client_base::ui::RyeOsKeyEvent) -> bool {
-        use ryeos_client_base::ui::{RyeOsKeyCommand, ryeos_key_command};
+    pub fn apply_key(&mut self, event: ryeos_client_base::ui::RyeosKeyEvent) -> bool {
+        use ryeos_client_base::ui::{RyeosKeyCommand, ryeos_key_command};
         self.catch_up_clock();
         let command = ryeos_key_command(event, self.core.key_context());
-        if matches!(command, RyeOsKeyCommand::Ignore | RyeOsKeyCommand::Quit) {
+        if matches!(command, RyeosKeyCommand::Ignore | RyeosKeyCommand::Quit) {
             return false;
         }
         let effects = self.core.apply_key_command(command);
@@ -654,7 +654,7 @@ impl<P: Platform + 'static> Running<P> {
                 .map(|routes| routes.queue.borrow_mut().drain(..).collect())
                 .unwrap_or_default();
             for route in routes {
-                self.dispatch(RyeOsEvent::RouteChanged { route });
+                self.dispatch(RyeosEvent::RouteChanged { route });
                 changed = true;
             }
         }
@@ -681,7 +681,7 @@ mod tests {
         let platform = FakePlatform::new();
         platform.clock.set_now(1_000);
         let runtime = ClientRuntime::new(platform.clone(), Rc::new(|| {}), RetryPolicy::WEB);
-        let core = RyeOsCore::new(
+        let core = RyeosCore::new(
             BrowserSession::default(),
             "11111111-1111-4111-8111-111111111111",
             BrowserViewport::default(),

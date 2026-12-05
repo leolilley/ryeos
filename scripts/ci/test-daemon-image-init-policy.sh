@@ -136,7 +136,7 @@ for image in "${daemon_images[@]}"; do
         END { printf "%s", stage }
     ' <<<"$instructions")"
 
-    if ! grep -Eqi '^run .*apt-get .*install .*tini([[:space:]]|$)|^copy .* /usr/bin/tini([[:space:]]|$)' <<<"$final_stage"; then
+    if ! grep -Eqi '^run .*apt-get .*install .*tini(=[^[:space:]]+)?([[:space:]]|$)|^copy .* /usr/bin/tini([[:space:]]|$)' <<<"$final_stage"; then
         echo "$image final stage does not install tini" >&2
         exit 1
     fi
@@ -182,10 +182,10 @@ release_runtime_base() {
 }
 for stage in "${release_daemon_stages[@]}"; do
     final_stage="$(dockerfile_stage_instructions "$root/Dockerfile.release" "$stage")"
-    if ! grep -Eqi '^run .*apt-get .*install .*tini([[:space:]]|$)|^copy .* /usr/bin/tini([[:space:]]|$)' <<<"$final_stage"; then
+    if ! grep -Eqi '^run .*apt-get .*install .*tini(=[^[:space:]]+)?([[:space:]]|$)|^copy .* /usr/bin/tini([[:space:]]|$)' <<<"$final_stage"; then
         # The named final stages inherit the separately asserted runtime base.
         runtime_stage="$(dockerfile_stage_instructions "$root/Dockerfile.release" "$(release_runtime_base "$stage")")"
-        grep -Eqi '^run .*apt-get .*install .*tini([[:space:]]|$)|^copy .* /usr/bin/tini([[:space:]]|$)' <<<"$runtime_stage" || {
+        grep -Eqi '^run .*apt-get .*install .*tini(=[^[:space:]]+)?([[:space:]]|$)|^copy .* /usr/bin/tini([[:space:]]|$)' <<<"$runtime_stage" || {
             echo "Dockerfile.release target $stage does not inherit an installed tini" >&2
             exit 1
         }
@@ -844,7 +844,7 @@ if grep -Fq 'uses: docker/build-push-action@' "$release_workflow" \
     echo "release workflow contains an independent image or archive build" >&2
     exit 1
 fi
-for target in bundle-artifact standard central-host local-inference hosted-workflow; do
+for target in bundle-artifact standard central-host hosted-workflow; do
     grep -Fq "target \"$target\"" "$release_bake" || {
         echo "release Bake contract is missing target $target" >&2
         exit 1
@@ -1119,19 +1119,22 @@ shipped_violations="$(shipped_bundle_tree_violations "$root")"
 }
 
 # The built node binaries must not need a glibc newer than the floor the node
-# enforces (read from the Lillux constant). Planted reds: a listing with
-# GLIBC_2.40 is refused, GLIBC_2.39 passes, versions compare as versions (2.4
-# is older than 2.39), and the check fails closed on a missing binary or tool.
+# enforces (read from the Lillux constant), and the highest need across every
+# shipped ELF must equal that floor. Planted reds: a listing with GLIBC_2.35 is
+# refused at floor 2.34, GLIBC_2.34 passes, versions compare as versions (2.4 is
+# older than 2.34), a floor above the highest need is refused, a floor that is
+# not MAJOR.MINOR is refused, a non-executable ELF under a bundle's bin/ is
+# walked, and the check fails closed on a missing binary or tool.
 (
     # shellcheck source=scripts/pkg/bundle-sets.sh
     source "$root/scripts/pkg/bundle-sets.sh"
     floor="$(ryeos_glibc_floor "$root")"
-    [[ "$floor" == 2.39 ]] || { echo "glibc floor read as $floor, expected 2.39" >&2; exit 1; }
-    ryeos_assert_glibc_listing 2.39 planted <<<'0000 g DF .text 0 (GLIBC_2.39) pthread_foo
-0000 g DF .text 0 (GLIBC_2.4) memcpy' >/dev/null || { echo "glibc 2.39 listing was refused" >&2; exit 1; }
-    if ryeos_assert_glibc_listing 2.39 planted <<<'0000 g DF .text 0 (GLIBC_2.40) newer
+    [[ "$floor" == 2.34 ]] || { echo "glibc floor read as $floor, expected 2.34" >&2; exit 1; }
+    ryeos_assert_glibc_listing 2.34 planted <<<'0000 g DF .text 0 (GLIBC_2.34) pthread_foo
+0000 g DF .text 0 (GLIBC_2.4) memcpy' >/dev/null || { echo "glibc 2.34 listing was refused" >&2; exit 1; }
+    if ryeos_assert_glibc_listing 2.34 planted <<<'0000 g DF .text 0 (GLIBC_2.35) newer
 0000 g DF .text 0 (GLIBC_2.5) memcpy' >/dev/null 2>&1; then
-        echo "a listing carrying GLIBC_2.40 was accepted" >&2
+        echo "a listing carrying GLIBC_2.35 was accepted" >&2
         exit 1
     fi
     work="$(mktemp -d)"
@@ -1150,22 +1153,35 @@ case "$1" in
 esac
 FAKE
     chmod +x "$work/fakebin/objdump"
-    printf '(GLIBC_2.39) a\n(GLIBC_2.4) b\n' >"$work/ryeosd.syms"
+    tool="$work/tree/core/.ryeos/bin/x86_64-unknown-linux-gnu/tool"
+    printf '(GLIBC_2.34) a\n(GLIBC_2.4) b\n' >"$work/ryeosd.syms"
     printf '(GLIBC_2.17) a\n' >"$work/ryeos.syms"
-    printf '(GLIBC_2.5) a\n' >"$work/tree/core/.ryeos/bin/x86_64-unknown-linux-gnu/tool.syms"
-    check() { PATH="$work/fakebin:$PATH" ryeos_assert_glibc_floor 2.39 "$work/tree" "$work/ryeosd" "$work/ryeos"; }
-    check >/dev/null 2>&1 || { echo "a tree at glibc 2.39 was refused" >&2; exit 1; }
-    printf '(GLIBC_2.40) a\n' >"$work/tree/core/.ryeos/bin/x86_64-unknown-linux-gnu/tool.syms"
-    if check >/dev/null 2>&1; then echo "a bundle binary needing GLIBC_2.40 was accepted" >&2; exit 1; fi
-    printf '(GLIBC_2.5) a\n' >"$work/tree/core/.ryeos/bin/x86_64-unknown-linux-gnu/tool.syms"
+    printf '(GLIBC_2.5) a\n' >"$tool.syms"
+    check() { PATH="$work/fakebin:$PATH" ryeos_assert_glibc_floor "${1-2.34}" "$work/tree" "$work/ryeosd" "$work/ryeos"; }
+    check >/dev/null 2>&1 || { echo "a tree whose highest need is glibc 2.34 was refused at floor 2.34" >&2; exit 1; }
+    printf '(GLIBC_2.35) a\n' >"$tool.syms"
+    if check >/dev/null 2>&1; then echo "a bundle binary needing GLIBC_2.35 was accepted" >&2; exit 1; fi
+    printf '(GLIBC_2.5) a\n' >"$tool.syms"
+    # The other direction: a floor above the highest need is refused, naming both.
+    out="$(check 2.35 2>&1)" && { echo "a floor above the highest need was accepted" >&2; exit 1; }
+    [[ "$out" == *"floor 2.35 is above the highest need 2.34"* ]] || { echo "the equality refusal did not name both numbers: $out" >&2; exit 1; }
+    # A floor that is not MAJOR.MINOR is refused before anything is read.
+    for bad in "" 2 2.34.1 abc "2.34 " v2.34; do
+        if check "$bad" >/dev/null 2>&1; then echo "the glibc check accepted the floor '$bad'" >&2; exit 1; fi
+    done
+    # A non-executable ELF under a bundle's bin/ is walked by magic, not mode.
+    printf '\177ELF' >"$work/tree/core/.ryeos/bin/x86_64-unknown-linux-gnu/libhelper.so"
+    printf '(GLIBC_2.35) a\n' >"$work/tree/core/.ryeos/bin/x86_64-unknown-linux-gnu/libhelper.so.syms"
+    if check >/dev/null 2>&1; then echo "a non-executable ELF needing GLIBC_2.35 was not walked" >&2; exit 1; fi
+    rm "$work/tree/core/.ryeos/bin/x86_64-unknown-linux-gnu/libhelper.so" "$work/tree/core/.ryeos/bin/x86_64-unknown-linux-gnu/libhelper.so.syms"
     rm "$work/ryeos.syms"
     if check >/dev/null 2>&1; then echo "a node binary naming no GLIBC version was accepted" >&2; exit 1; fi
     printf '(GLIBC_2.17) a\n' >"$work/ryeos.syms"
-    if PATH="$work/fakebin:$PATH" ryeos_assert_glibc_floor 2.39 "$work/tree" "$work/no-such-binary" >/dev/null 2>&1; then
+    if PATH="$work/fakebin:$PATH" ryeos_assert_glibc_floor 2.34 "$work/tree" "$work/no-such-binary" >/dev/null 2>&1; then
         echo "the glibc check accepted a missing binary" >&2
         exit 1
     fi
-    if PATH=/nonexistent ryeos_assert_glibc_floor 2.39 "$work/tree" "$work/ryeosd" >/dev/null 2>&1; then
+    if PATH=/nonexistent ryeos_assert_glibc_floor 2.34 "$work/tree" "$work/ryeosd" >/dev/null 2>&1; then
         echo "the glibc check accepted a missing objdump" >&2
         exit 1
     fi

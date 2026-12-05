@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-03T17:39:05Z:c8f0fdf1106b49647a0ed481aad09a296c11631d3a605ca4cecd4b56bec9abd9:Ud/chdXVb3r56IW/CdTRoOFd/E9XhWV84VPNPMXM8kfxZVdkSMxyYT4buE/LbtalwcutJUqEpI7zeW5UsoB1Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T09:42:43Z:00480a9cec1e39dc9f08bf995c35f10e2de743cec7c66ee11aca24c549a30a37:D7COQM1eCFyZSkxiW2/rs1aQIMhx6ho3tUz8sjGVQb0ywnXiBiXdsSPzy2mH1eL9fMzrZi3tHt5c798r0+P3Ag==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [platform, linux, containers, compatibility, portability, support]
@@ -26,10 +26,14 @@ not mean every distribution currently runs on every operating system or CPU.
 | macOS and other Unix systems | Not distributed | Not supported | Some libraries have Unix fallbacks, but the complete distribution depends on Linux-target payloads and Linux-only activation/durability guarantees. The current enforced isolation bundle is Linux-only. |
 | Windows | Not distributed | Not supported | Process isolation and several filesystem guarantees do not have a production backend. |
 
-The host floor is Linux 6.9 or newer and glibc 2.39 or newer. The
-distributions that meet it are Debian 13 or newer, Ubuntu 26.04, Ubuntu 24.04
-with the HWE kernel (its stock 6.8 kernel is below the floor), Fedora, Arch and
-Void. `ryeos init` refuses a host below the floor before it writes anything,
+The host floor is Linux 6.9 or newer and glibc 2.34 or newer. The glibc number
+is the highest any shipped binary needs, and the release build checks that the
+floor equals it. The kernel is a separate requirement, for the process control
+the node uses, and is usually the one that binds. The distributions that meet
+both are Debian 13 or newer, Ubuntu 26.04, Ubuntu 24.04 with the HWE kernel (its
+stock 6.8 kernel is below the floor), Fedora, Arch and Void. Debian 12 (stock
+kernel 6.1) and Ubuntu 22.04 (5.15) have a new enough glibc but need a newer
+kernel. `ryeos init` refuses a host below the floor before it writes anything,
 naming what is missing (`kernel_feature_missing`, `glibc_below_floor` or
 `glibc_missing`); `ryeos node doctor` reports the same in its `host_floor` row;
 and the release installer checks it before it fetches anything. A host whose

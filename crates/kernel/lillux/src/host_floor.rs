@@ -10,11 +10,15 @@ use std::fmt;
 /// The Linux release a node requires.
 pub const KERNEL_FLOOR: &str = "6.9";
 
-/// The glibc version a node requires: the highest symbol version the shipped
-/// binaries need.
+/// The glibc version a node requires: the highest symbol version any shipped
+/// binary needs, which is what the release build measures (2.34, over the node
+/// binaries and every bundle executable of the bookworm build). The release
+/// build's glibc check requires this constant to equal that measurement, so it
+/// can sit neither below nor above what the binaries need. The kernel floor
+/// above is a separate requirement and is usually the one that binds.
 pub const GLIBC_FLOOR: GlibcVersion = GlibcVersion {
     major: 2,
-    minor: 39,
+    minor: 34,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -247,21 +251,23 @@ mod tests {
 
     #[test]
     fn a_host_at_or_above_the_floor_passes() {
-        for glibc in ["2.39", "2.41", "2.43"] {
+        for glibc in ["2.34", "2.36", "2.39", "2.41", "2.43"] {
             assert_eq!(judge(&facts(Some(glibc))), Ok(()), "{glibc}");
         }
     }
 
     #[test]
     fn each_missing_floor_refuses_with_its_own_code() {
-        let mut old_kernel = facts(Some("2.39"));
+        let mut old_kernel = facts(Some("2.36"));
         old_kernel.group_signal = Err("EINVAL".into());
         let refused = judge(&old_kernel).unwrap_err();
         assert_eq!(refused.code(), "kernel_feature_missing");
         assert!(refused.to_string().contains("6.9"), "{refused}");
-        let refused = judge(&facts(Some("2.36"))).unwrap_err();
-        assert_eq!(refused.code(), "glibc_below_floor");
-        assert!(refused.to_string().contains("2.39"), "{refused}");
+        for old in ["2.33", "2.31"] {
+            let refused = judge(&facts(Some(old))).unwrap_err();
+            assert_eq!(refused.code(), "glibc_below_floor", "{old}");
+            assert!(refused.to_string().contains("2.34"), "{refused}");
+        }
         assert_eq!(judge(&facts(None)).unwrap_err().code(), "glibc_missing");
     }
 

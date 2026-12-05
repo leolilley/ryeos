@@ -3,11 +3,11 @@ use sha2::{Digest, Sha256};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::dto::{RyeOsDimensionDto, RyeOsFilesDto, RyeOsProjectsDto, RyeOsThreadsDto};
-use super::effect::{RyeOsEffect, RyeOsEffectKind, RyeOsUiError};
-use super::event::{RyeOsTransportChannel, RyeOsTransportFreshness};
-use super::view_model::{RyeOsMotionEventVm, RyeOsNoticeVm, RyeOsTone, RyeOsViewModel};
-use crate::ids::RyeOsViewInstanceKey;
+use super::dto::{RyeosDimensionDto, RyeosFilesDto, RyeosProjectsDto, RyeosThreadsDto};
+use super::effect::{RyeosEffect, RyeosEffectKind, RyeosUiError};
+use super::event::{RyeosTransportChannel, RyeosTransportFreshness};
+use super::view_model::{RyeosMotionEventVm, RyeosNoticeVm, RyeosTone, RyeosViewModel};
+use crate::ids::RyeosViewInstanceKey;
 use crate::view_set::{FieldCursorScopeState, ViewLocalState, ViewSet};
 use std::collections::HashMap;
 
@@ -52,27 +52,27 @@ impl Default for BrowserViewport {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct RyeOsEnvelope {
+pub struct RyeosEnvelope {
     pub schema_version: String,
     pub generation: u64,
-    pub view_model: RyeOsViewModel,
-    pub effects: Vec<RyeOsEffect>,
+    pub view_model: RyeosViewModel,
+    pub effects: Vec<RyeosEffect>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct RyeOsFilters {
+pub struct RyeosFilters {
     pub items_query: String,
     pub items_kind: String,
     pub services_query: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct RyeOsFilesState {
+pub struct RyeosFilesState {
     pub root: String,
     pub path: String,
 }
 
-impl Default for RyeOsFilesState {
+impl Default for RyeosFilesState {
     fn default() -> Self {
         Self {
             root: "project_ai".to_string(),
@@ -82,16 +82,16 @@ impl Default for RyeOsFilesState {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct RyeOsNotice {
+pub struct RyeosNotice {
     pub id: String,
     pub message: String,
-    pub tone: RyeOsTone,
+    pub tone: RyeosTone,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
-pub enum RyeOsFocusTarget {
-    MountedView { instance_key: RyeOsViewInstanceKey },
+pub enum RyeosFocusTarget {
+    MountedView { instance_key: RyeosViewInstanceKey },
     ViewSetTile { tile_id: String },
 }
 
@@ -99,7 +99,7 @@ pub enum RyeOsFocusTarget {
 /// `input.route` facet on the seat braid (`ui::seat`), not a field
 /// here.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct RyeOsInputState {
+pub struct RyeosInputState {
     pub text: String,
     pub cursor: usize,
     /// For a cyclable live filter: which declared field the buffer currently
@@ -108,7 +108,7 @@ pub struct RyeOsInputState {
     pub filter_field: usize,
 }
 
-impl RyeOsInputState {
+impl RyeosInputState {
     pub(crate) fn validate_retained_binding(
         &self,
         key: &InputBufferKey,
@@ -261,7 +261,7 @@ fn is_thread_collection(path: Option<&str>) -> bool {
 /// `view_instance_key` is a typed layout address, not a semantic category.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct InputBufferKey {
-    pub view_instance_key: RyeOsViewInstanceKey,
+    pub view_instance_key: RyeosViewInstanceKey,
     pub binding_scope: String,
     pub view_ref: String,
     pub input_id: String,
@@ -277,18 +277,18 @@ pub struct InputBufferKey {
 /// submission still goes through the existing compiled binding and seat route.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct RyeOsInputAddress {
+pub struct RyeosInputAddress {
     pub session_id: String,
     pub binding_attachment_id: String,
     pub binding_generation: u64,
     pub binding_digest: String,
-    pub owner: RyeOsInputOwner,
+    pub owner: RyeosInputOwner,
     pub buffer: InputBufferKey,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum RyeOsInputOwner {
+pub enum RyeosInputOwner {
     Shared {
         presentation_id: crate::ids::PresentationId,
     },
@@ -305,7 +305,7 @@ pub enum RyeOsInputOwner {
 
 impl InputBufferKey {
     pub fn new(
-        view_instance_key: RyeOsViewInstanceKey,
+        view_instance_key: RyeosViewInstanceKey,
         view_ref: impl Into<String>,
         input_id: impl Into<String>,
         descriptor: &super::binding::UiBindingAttachment,
@@ -325,7 +325,7 @@ impl InputBufferKey {
     /// Construct data from an exact coordinate; this does not admit it.
     /// Address validation still compares against the mounted binding owner.
     pub fn from_binding_coordinate(
-        view_instance_key: RyeOsViewInstanceKey,
+        view_instance_key: RyeosViewInstanceKey,
         view_ref: impl Into<String>,
         input_id: impl Into<String>,
         binding: &super::binding::UiBindingAttachmentCoordinate,
@@ -382,7 +382,7 @@ impl InputBufferKey {
         }
         super::composition_operation::view(parts[2]).ok()?;
         let key = Self {
-            view_instance_key: RyeOsViewInstanceKey::from_canonical(parts[0])?,
+            view_instance_key: RyeosViewInstanceKey::from_canonical(parts[0])?,
             binding_scope: parts[1].to_owned(),
             view_ref: parts[2].to_owned(),
             input_id: parts[3].to_owned(),
@@ -393,7 +393,7 @@ impl InputBufferKey {
 
     /// Inspect ownership without re-deriving the current route: a mounted
     /// composer can retain drafts for previously selected subjects as well.
-    pub fn storage_key_belongs_to(key: &str, instance: &RyeOsViewInstanceKey) -> bool {
+    pub fn storage_key_belongs_to(key: &str, instance: &RyeosViewInstanceKey) -> bool {
         key.split_once('\u{1f}')
             .is_some_and(|(owner, _)| owner == instance.as_str())
     }
@@ -407,7 +407,7 @@ impl InputBufferKey {
 
     pub fn storage_key_matches_view_binding(
         key: &str,
-        instance: &RyeOsViewInstanceKey,
+        instance: &RyeosViewInstanceKey,
         view_ref: &str,
         binding: &super::binding::UiBindingAttachmentCoordinate,
     ) -> bool {
@@ -435,17 +435,17 @@ fn route_draft_scope(route: &super::seat::InputRoute) -> String {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct RyeOsUiState {
-    pub filters: RyeOsFilters,
-    pub files: RyeOsFilesState,
-    pub motion: Vec<RyeOsMotionEventVm>,
+pub struct RyeosUiState {
+    pub filters: RyeosFilters,
+    pub files: RyeosFilesState,
+    pub motion: Vec<RyeosMotionEventVm>,
     pub loading: BTreeMap<String, bool>,
-    pub notices: Vec<RyeOsNotice>,
+    pub notices: Vec<RyeosNotice>,
     /// Bounded structured failures keyed by the exact effect coordinate. A
     /// mutation whose outcome is unknown stays distinguishable from a refused
     /// request after its transient notice is gone.
     #[serde(default)]
-    pub effect_failures: BTreeMap<u64, RyeOsUiError>,
+    pub effect_failures: BTreeMap<u64, RyeosUiError>,
     pub route: Option<String>,
     #[serde(default)]
     pub top_status_visible: bool,
@@ -453,14 +453,14 @@ pub struct RyeOsUiState {
     pub bottom_status_visible: bool,
     /// The attention overlay: open state, selection and the rows it lists.
     #[serde(default)]
-    pub overlay: super::view_model::RyeOsOverlayVm,
+    pub overlay: super::view_model::RyeosOverlayVm,
 }
 
-impl Default for RyeOsUiState {
+impl Default for RyeosUiState {
     fn default() -> Self {
         Self {
-            filters: RyeOsFilters::default(),
-            files: RyeOsFilesState::default(),
+            filters: RyeosFilters::default(),
+            files: RyeosFilesState::default(),
             motion: Vec::new(),
             loading: BTreeMap::new(),
             notices: Vec::new(),
@@ -481,18 +481,18 @@ fn default_true() -> bool {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct RyeOsDataState {
+pub struct RyeosDataState {
     pub session: Option<BrowserSession>,
-    pub dimension: Option<RyeOsDimensionDto>,
+    pub dimension: Option<RyeosDimensionDto>,
     /// The attention queue's counts for the bars, from the surface source with
     /// the `attention` role.
     #[serde(default)]
-    pub attention: Option<super::dto::RyeOsAttentionDto>,
+    pub attention: Option<super::dto::RyeosAttentionDto>,
     /// The signed words for table coverage lines, from the surface source with
     /// the `coverage_wording` role. Absent until read; a coverage line then
     /// reads as unknown rather than showing codes.
     #[serde(default)]
-    pub coverage_wording: Option<super::dto::RyeOsCoverageWordingDto>,
+    pub coverage_wording: Option<super::dto::RyeosCoverageWordingDto>,
     /// The principal's stored theme preference, from the surface source with
     /// the `theme_preference` role. Absent until read; the presentation then
     /// follows the platform (`system`).
@@ -504,10 +504,10 @@ pub struct RyeOsDataState {
     /// palette.
     #[serde(default)]
     pub theme_catalogue: Option<crate::theme_preference::ThemeCatalogue>,
-    pub projects: Option<RyeOsProjectsDto>,
-    pub threads: Option<RyeOsThreadsDto>,
-    pub files: Option<RyeOsFilesDto>,
-    pub tile_files: HashMap<String, RyeOsFilesDto>,
+    pub projects: Option<RyeosProjectsDto>,
+    pub threads: Option<RyeosThreadsDto>,
+    pub files: Option<RyeosFilesDto>,
+    pub tile_files: HashMap<String, RyeosFilesDto>,
     /// Bound-view source responses, keyed by the canonical source-instance
     /// identity (mounted view host plus channel). The values remain open JSON
     /// projected through view bindings.
@@ -517,12 +517,12 @@ pub struct RyeOsDataState {
     /// exactly like `sources`, cleared when a retry launches or newer data
     /// lands, and rendered only when no usable response exists.
     #[serde(default)]
-    pub source_errors: HashMap<String, RyeOsUiError>,
+    pub source_errors: HashMap<String, RyeosUiError>,
     /// Transient projected timeline cache, keyed by the same source key as
     /// `sources`. Rebuilt only when source data lands so scroll keys do not
     /// re-project long transcripts on every frame.
     #[serde(default, skip)]
-    pub(crate) timeline_sources: HashMap<String, RyeOsTimelineSourceCache>,
+    pub(crate) timeline_sources: HashMap<String, RyeosTimelineSourceCache>,
     /// Parsed, bounded field documents keyed by source-instance identity.
     /// Rebuilt only when a response is accepted, so local selection/replay
     /// envelopes never deserialize multi-megabyte fact documents again.
@@ -533,7 +533,7 @@ pub struct RyeOsDataState {
     /// rerun joins/rules over the complete accepted fact set.
     #[serde(default, skip)]
     pub(crate) field_projections:
-        RefCell<HashMap<RyeOsViewInstanceKey, super::field::FieldProjectionCacheEntry>>,
+        RefCell<HashMap<RyeosViewInstanceKey, super::field::FieldProjectionCacheEntry>>,
     /// The newest fetch effect id issued for each source key (the current
     /// revalidation target; informational once a floor exists).
     #[serde(default)]
@@ -570,14 +570,14 @@ pub struct RyeOsDataState {
     /// ephemeral deltas accumulated between durable snapshots. Not truth;
     /// the braid snapshot is. Cleared once a fresh snapshot supersedes it.
     #[serde(default)]
-    pub live_delta: Option<RyeOsLiveDelta>,
+    pub live_delta: Option<RyeosLiveDelta>,
     /// The raw-events fetch a timeline entry action is waiting on.
     #[serde(default, skip)]
     pub(crate) pending_timeline_raw: Option<super::timeline::PendingTimelineRaw>,
 }
 
 #[derive(Debug, Clone, Default)]
-pub(crate) struct RyeOsTimelineSourceCache {
+pub(crate) struct RyeosTimelineSourceCache {
     /// The service items mapped onto entries and fold sections, derived once
     /// when the source response lands rather than rescanned per render frame.
     pub layout: super::timeline::TimelineLayout,
@@ -586,7 +586,7 @@ pub(crate) struct RyeOsTimelineSourceCache {
 
 // The live cognition buffer type + its accumulation logic live with the rest
 // of the thread-execution-stream concern in `super::timeline`.
-pub use super::timeline::RyeOsLiveDelta;
+pub use super::timeline::RyeosLiveDelta;
 
 /// `params` without the `if_revision` the client adds to them.
 pub(crate) fn without_if_revision(params: &serde_json::Value) -> serde_json::Value {
@@ -597,7 +597,7 @@ pub(crate) fn without_if_revision(params: &serde_json::Value) -> serde_json::Val
     params
 }
 
-impl RyeOsDataState {
+impl RyeosDataState {
     /// The signed bound on rows one source shows, if the wording carries one.
     ///
     /// Until the wording has loaded the bound is not known, and a source draws
@@ -612,7 +612,7 @@ impl RyeOsDataState {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct RyeOsRuntimeState {
+pub struct RyeosRuntimeState {
     pub viewport: BrowserViewport,
     pub now_ms: u64,
     #[serde(default)]
@@ -624,10 +624,10 @@ pub struct RyeOsRuntimeState {
     /// Renderer-neutral continuity state. Channels are recorded separately so
     /// a lossy hint reconnect cannot masquerade as durable-tail freshness.
     #[serde(default)]
-    pub transport: RyeOsTransportState,
+    pub transport: RyeosTransportState,
 }
 
-impl Default for RyeOsRuntimeState {
+impl Default for RyeosRuntimeState {
     fn default() -> Self {
         Self {
             viewport: BrowserViewport::default(),
@@ -635,24 +635,24 @@ impl Default for RyeOsRuntimeState {
             last_tick_ms: 0,
             activity_pulse: 0.0,
             attention_until_ms: 0,
-            transport: RyeOsTransportState::default(),
+            transport: RyeosTransportState::default(),
         }
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct RyeOsTransportChannelState {
-    pub freshness: RyeOsTransportFreshness,
+pub struct RyeosTransportChannelState {
+    pub freshness: RyeosTransportFreshness,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_observed_at_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub error: Option<RyeOsUiError>,
+    pub error: Option<RyeosUiError>,
 }
 
-impl Default for RyeOsTransportChannelState {
+impl Default for RyeosTransportChannelState {
     fn default() -> Self {
         Self {
-            freshness: RyeOsTransportFreshness::Connecting,
+            freshness: RyeosTransportFreshness::Connecting,
             last_observed_at_ms: None,
             error: None,
         }
@@ -660,52 +660,52 @@ impl Default for RyeOsTransportChannelState {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct RyeOsTransportState {
+pub struct RyeosTransportState {
     #[serde(default)]
-    pub channels: BTreeMap<RyeOsTransportChannel, RyeOsTransportChannelState>,
+    pub channels: BTreeMap<RyeosTransportChannel, RyeosTransportChannelState>,
 }
 
-impl Default for RyeOsTransportState {
+impl Default for RyeosTransportState {
     fn default() -> Self {
         Self {
             channels: BTreeMap::from([(
-                RyeOsTransportChannel::Session,
-                // `RyeOsCore` is constructed only after the exact session
+                RyeosTransportChannel::Session,
+                // `RyeosCore` is constructed only after the exact session
                 // bootstrap succeeds. Pre-bootstrap connecting state belongs
                 // to the launcher adapter; once a core exists its session
                 // channel starts current.
-                RyeOsTransportChannelState {
-                    freshness: RyeOsTransportFreshness::Current,
-                    ..RyeOsTransportChannelState::default()
+                RyeosTransportChannelState {
+                    freshness: RyeosTransportFreshness::Current,
+                    ..RyeosTransportChannelState::default()
                 },
             )]),
         }
     }
 }
 
-impl RyeOsTransportState {
-    pub fn overall_freshness(&self) -> RyeOsTransportFreshness {
+impl RyeosTransportState {
+    pub fn overall_freshness(&self) -> RyeosTransportFreshness {
         let session = self
             .channels
-            .get(&RyeOsTransportChannel::Session)
+            .get(&RyeosTransportChannel::Session)
             .map(|state| state.freshness)
-            .unwrap_or(RyeOsTransportFreshness::Connecting);
-        if session == RyeOsTransportFreshness::ExpiredOrRevoked {
+            .unwrap_or(RyeosTransportFreshness::Connecting);
+        if session == RyeosTransportFreshness::ExpiredOrRevoked {
             return session;
         }
         if self
             .channels
             .values()
-            .any(|state| state.freshness == RyeOsTransportFreshness::GapResnapshotRequired)
+            .any(|state| state.freshness == RyeosTransportFreshness::GapResnapshotRequired)
         {
-            return RyeOsTransportFreshness::GapResnapshotRequired;
+            return RyeosTransportFreshness::GapResnapshotRequired;
         }
-        if session != RyeOsTransportFreshness::Current {
+        if session != RyeosTransportFreshness::Current {
             return session;
         }
-        match self.channels.get(&RyeOsTransportChannel::FocusedTail) {
-            Some(state) if state.freshness != RyeOsTransportFreshness::Current => state.freshness,
-            _ => RyeOsTransportFreshness::Current,
+        match self.channels.get(&RyeosTransportChannel::FocusedTail) {
+            Some(state) if state.freshness != RyeosTransportFreshness::Current => state.freshness,
+            _ => RyeosTransportFreshness::Current,
         }
     }
 
@@ -718,10 +718,10 @@ impl RyeOsTransportState {
 }
 
 #[derive(Debug, Clone, Default)]
-pub struct RyeOsCore {
+pub struct RyeosCore {
     /// Adapter implementation fact only; never an admission or authority grant.
     pub supports_independent_documents: bool,
-    pub data: RyeOsDataState,
+    pub data: RyeosDataState,
     /// Parsed, retained binding tables keyed by daemon-issued attachment id.
     pub binding_attachments: BTreeMap<String, super::binding_context::RetainedUiBindingAttachment>,
     /// Context used only when inserting a new mount into a view set.
@@ -735,7 +735,7 @@ pub struct RyeOsCore {
     pub view_set_template_ids: BTreeMap<crate::ids::ViewSetId, String>,
     /// Immutable launch-composition provenance.
     pub root_attachment_id: String,
-    pub ui: RyeOsUiState,
+    pub ui: RyeosUiState,
     /// Seat braid (engine-local log while the engine holds append
     /// authority; see `ui::seat`). Seat truth — route, selection —
     /// folds from here, never from renderer state.
@@ -770,30 +770,30 @@ pub struct RyeOsCore {
     /// Runtime-only mounted-view selection relationships. Reusable layout
     /// preferences intentionally never serialize this map.
     pub selection_attachments:
-        BTreeMap<RyeOsViewInstanceKey, super::attachment::SelectionAttachment>,
+        BTreeMap<RyeosViewInstanceKey, super::attachment::SelectionAttachment>,
     /// Immutable admitted fallback, rebuilt from the acknowledged seat prefix.
     /// Explicit durable selection (including null) always takes precedence.
     pub(crate) retained_work_selections: BTreeMap<crate::ids::ViewSetId, serde_json::Value>,
     /// Derived only from the acknowledged causal composition history.
     pub(crate) retained_lens_frames:
-        BTreeMap<RyeOsViewInstanceKey, Vec<super::composition_lens::RetainedLensFrame>>,
+        BTreeMap<RyeosViewInstanceKey, Vec<super::composition_lens::RetainedLensFrame>>,
     pub(crate) retained_input_routes:
-        BTreeMap<RyeOsViewInstanceKey, (u64, Option<serde_json::Value>)>,
-    pub(crate) retained_lens_labels: BTreeMap<RyeOsViewInstanceKey, Option<String>>,
+        BTreeMap<RyeosViewInstanceKey, (u64, Option<serde_json::Value>)>,
+    pub(crate) retained_lens_labels: BTreeMap<RyeosViewInstanceKey, Option<String>>,
     pub presentation: Option<super::presentation_state::PresentationComposition>,
     /// Draft writes stay inside Core's exact-instance mutation guards. Platform
     /// adapters use the focused input accessors, not a mutable draft registry.
-    pub(crate) input_buffers: BTreeMap<String, RyeOsInputState>,
-    pub focused_input: Option<RyeOsViewInstanceKey>,
-    pub(crate) dialog_return_focus: Option<RyeOsViewInstanceKey>,
+    pub(crate) input_buffers: BTreeMap<String, RyeosInputState>,
+    pub focused_input: Option<RyeosViewInstanceKey>,
+    pub(crate) dialog_return_focus: Option<RyeosViewInstanceKey>,
     /// The launcher's second stage: the dialog showing it and the view whose
     /// place is being chosen. Local to the open launcher; never persisted.
-    pub(crate) launcher_stage: Option<(RyeOsViewInstanceKey, String)>,
+    pub(crate) launcher_stage: Option<(RyeosViewInstanceKey, String)>,
     /// A rename a command asked for, until a client takes it.
-    pub(crate) rename_request: Option<super::view_model::RyeOsRenameVm>,
-    pub field_query_editing: Option<RyeOsViewInstanceKey>,
-    pub runtime: RyeOsRuntimeState,
-    pub pending_effects: BTreeMap<u64, RyeOsEffectKind>,
+    pub(crate) rename_request: Option<super::view_model::RyeosRenameVm>,
+    pub field_query_editing: Option<RyeosViewInstanceKey>,
+    pub runtime: RyeosRuntimeState,
+    pub pending_effects: BTreeMap<u64, RyeosEffectKind>,
     /// Surface-instance-scoped replay state declared by signed field views.
     /// The storage key combines the mounted surface instance and scope id.
     pub field_cursor_scopes: BTreeMap<String, FieldCursorScopeState>,
@@ -815,7 +815,7 @@ pub(crate) struct DeferredSourceFetch {
     pub params: serde_json::Value,
 }
 
-impl RyeOsCore {
+impl RyeosCore {
     pub fn active_surface(&self) -> Option<&super::presentation_state::SurfaceComposition> {
         self.presentation.as_ref()?.active_surface()
     }
@@ -854,7 +854,7 @@ impl RyeOsCore {
             .clone();
         self.presentation.as_mut()?.view_set_mut(&surface, id)
     }
-    pub fn view_set_for_instance(&self, instance: &RyeOsViewInstanceKey) -> Option<&ViewSet> {
+    pub fn view_set_for_instance(&self, instance: &RyeosViewInstanceKey) -> Option<&ViewSet> {
         Some(
             self.presentation
                 .as_ref()?
@@ -862,49 +862,49 @@ impl RyeOsCore {
                 .1,
         )
     }
-    pub fn mounted_local_state(&self, instance: &RyeOsViewInstanceKey) -> Option<&ViewLocalState> {
+    pub fn mounted_local_state(&self, instance: &RyeosViewInstanceKey) -> Option<&ViewLocalState> {
         Some(self.presentation.as_ref()?.mount(instance)?.local())
     }
     pub fn mounted_local_state_mut(
         &mut self,
-        instance: &RyeOsViewInstanceKey,
+        instance: &RyeosViewInstanceKey,
     ) -> Option<&mut ViewLocalState> {
         if self.move_freeze_restricts_instance(instance) {
             return None;
         }
         self.presentation.as_mut()?.mount_local_mut(instance)
     }
-    pub fn input_owner(&self, instance: &RyeOsViewInstanceKey) -> Option<RyeOsInputOwner> {
+    pub fn input_owner(&self, instance: &RyeosViewInstanceKey) -> Option<RyeosInputOwner> {
         let composition = self.presentation.as_ref()?;
         match composition.mount(instance)? {
             super::presentation_state::MountRef::SurfaceTile {
                 surface_id,
                 view_set_id,
                 ..
-            } => Some(RyeOsInputOwner::Surface {
+            } => Some(RyeosInputOwner::Surface {
                 presentation_id: composition.id().clone(),
                 surface_instance_id: surface_id.clone(),
                 view_set_id,
             }),
             super::presentation_state::MountRef::SurfaceDialog { surface_id, .. } => {
-                Some(RyeOsInputOwner::SurfaceDialog {
+                Some(RyeosInputOwner::SurfaceDialog {
                     presentation_id: composition.id().clone(),
                     surface_instance_id: surface_id.clone(),
                 })
             }
-            _ => Some(RyeOsInputOwner::Shared {
+            _ => Some(RyeosInputOwner::Shared {
                 presentation_id: composition.id().clone(),
             }),
         }
     }
     pub fn mount_owner(
         &self,
-        instance: &RyeOsViewInstanceKey,
+        instance: &RyeosViewInstanceKey,
     ) -> Option<crate::ids::UiViewMountOwner> {
         self.presentation.as_ref()?.mount(instance)?;
         instance.mount_owner()
     }
-    pub fn mounted_instances(&self) -> impl Iterator<Item = RyeOsViewInstanceKey> + '_ {
+    pub fn mounted_instances(&self) -> impl Iterator<Item = RyeosViewInstanceKey> + '_ {
         self.presentation.iter().flat_map(|presentation| {
             presentation
                 .dialogs()
@@ -919,7 +919,7 @@ impl RyeOsCore {
     }
     pub fn same_surface(
         &self,
-        instance: &RyeOsViewInstanceKey,
+        instance: &RyeosViewInstanceKey,
         set_id: crate::ids::ViewSetId,
     ) -> bool {
         let Some(presentation) = self.presentation.as_ref() else {
@@ -942,7 +942,7 @@ impl RyeOsCore {
         &mut self,
         id: &crate::ids::SurfaceInstanceId,
         binding: &super::binding::UiBindingAttachmentCoordinate,
-    ) -> Vec<RyeOsEffect> {
+    ) -> Vec<RyeosEffect> {
         if !self.composition_write_available() {
             return Vec::new();
         }
@@ -996,7 +996,7 @@ impl RyeOsCore {
 
     pub(crate) fn input_key_for(
         &self,
-        view_instance_key: RyeOsViewInstanceKey,
+        view_instance_key: RyeosViewInstanceKey,
         view_ref: impl Into<String>,
         input: &super::content::InputBlock,
     ) -> Option<InputBufferKey> {
@@ -1012,7 +1012,7 @@ impl RyeOsCore {
 
     pub(crate) fn route_for_instance(
         &self,
-        instance: &RyeOsViewInstanceKey,
+        instance: &RyeosViewInstanceKey,
     ) -> super::seat::InputRoute {
         // Local sequences and canonical chain positions cannot be compared.
         let facet = super::seat::input_route_facet_key(instance);
@@ -1045,7 +1045,7 @@ impl RyeOsCore {
         }
     }
 
-    pub(crate) fn route_seq_for_instance(&self, instance: &RyeOsViewInstanceKey) -> Option<u64> {
+    pub(crate) fn route_seq_for_instance(&self, instance: &RyeosViewInstanceKey) -> Option<u64> {
         let prefix = self.presentation_operations.acknowledged_prefix_len;
         let facet = super::seat::input_route_facet_key(instance);
         self.seat
@@ -1088,10 +1088,10 @@ impl RyeOsCore {
         ))
     }
 
-    pub(crate) fn input_address_for(&self, key: InputBufferKey) -> Option<RyeOsInputAddress> {
+    pub(crate) fn input_address_for(&self, key: InputBufferKey) -> Option<RyeosInputAddress> {
         let session = self.data.session.as_ref()?;
         let attachment = self.binding_attachment_for_instance(&key.view_instance_key)?;
-        Some(RyeOsInputAddress {
+        Some(RyeosInputAddress {
             session_id: session.session_id.clone(),
             binding_attachment_id: attachment.binding_attachment_id.clone(),
             binding_generation: attachment.binding_generation,
@@ -1101,7 +1101,7 @@ impl RyeOsCore {
         })
     }
 
-    pub(crate) fn input_address_is_live(&self, address: &RyeOsInputAddress) -> bool {
+    pub(crate) fn input_address_is_live(&self, address: &RyeosInputAddress) -> bool {
         let Some(session) = self.data.session.as_ref() else {
             return false;
         };
@@ -1150,7 +1150,7 @@ impl RyeOsCore {
         #[cfg(test)]
         {
             core.data.coverage_wording =
-                Some(super::dto::RyeOsCoverageWordingDto::unit_test_default());
+                Some(super::dto::RyeosCoverageWordingDto::unit_test_default());
         }
         core.runtime.viewport = viewport;
         core.runtime.now_ms = now_ms;
@@ -1205,16 +1205,16 @@ impl RyeOsCore {
                 core.root_attachment_id = root_attachment_id;
                 core.presentation = Some(composition);
             }
-            Err(reason) => core.notice(reason, RyeOsTone::Danger),
+            Err(reason) => core.notice(reason, RyeosTone::Danger),
         }
         core
     }
 
-    pub(crate) fn emit(&mut self, kind: RyeOsEffectKind) -> RyeOsEffect {
+    pub(crate) fn emit(&mut self, kind: RyeosEffectKind) -> RyeosEffect {
         self.next_effect_id += 1;
         self.pending_effects
             .insert(self.next_effect_id, kind.clone());
-        RyeOsEffect {
+        RyeosEffect {
             id: self.next_effect_id,
             kind,
         }
@@ -1274,7 +1274,7 @@ impl RyeOsCore {
 
     pub(crate) fn compiled_binding_operation(
         &self,
-        instance: &RyeOsViewInstanceKey,
+        instance: &RyeosViewInstanceKey,
         coordinate: super::binding::UiBindingCoordinate,
         payload: super::binding::UiBindingPayload,
     ) -> Option<(
@@ -1345,20 +1345,20 @@ impl RyeOsCore {
             .is_some_and(|path| !path.is_empty())
     }
 
-    pub(crate) fn instance_has_project_bound(&self, instance: &RyeOsViewInstanceKey) -> bool {
+    pub(crate) fn instance_has_project_bound(&self, instance: &RyeosViewInstanceKey) -> bool {
         self.binding_attachment_for_instance(instance)
             .and_then(|attachment| attachment.project_path.as_deref())
             .is_some_and(|path| !path.is_empty())
     }
 
-    pub fn initial_effects(&mut self) -> Vec<RyeOsEffect> {
+    pub fn initial_effects(&mut self) -> Vec<RyeosEffect> {
         self.initial_effects_excluding_subject_refresh(&BTreeSet::new())
     }
 
     pub(crate) fn initial_effects_excluding_subject_refresh(
         &mut self,
-        refreshed_subjects: &BTreeSet<RyeOsViewInstanceKey>,
-    ) -> Vec<RyeOsEffect> {
+        refreshed_subjects: &BTreeSet<RyeosViewInstanceKey>,
+    ) -> Vec<RyeosEffect> {
         if self.data.session.as_ref().is_some_and(|session| {
             !session.session_id.is_empty()
                 && session.ui_binding_contract_revision != crate::UI_BINDING_CONTRACT_REVISION
@@ -1405,7 +1405,7 @@ impl RyeOsCore {
                 .map(|(channel, source)| (channel.clone(), source.clone()))
                 .collect::<Vec<_>>();
             for (channel, source) in sources {
-                let tile_id = super::source_key::RyeOsSurfaceSourceKey {
+                let tile_id = super::source_key::RyeosSurfaceSourceKey {
                     presentation_id: presentation_id.clone(),
                     surface_instance_id: surface_id.clone(),
                     channel: channel.clone(),
@@ -1424,7 +1424,7 @@ impl RyeOsCore {
                         super::binding::UiBindingPayload::SourceParameters { params },
                     )
                 {
-                    effects.push(self.emit(RyeOsEffectKind::FetchSource {
+                    effects.push(self.emit(RyeosEffectKind::FetchSource {
                         tile_id,
                         request,
                         request_bounds,
@@ -1452,7 +1452,7 @@ impl RyeOsCore {
                 let input = binding.input.as_ref()?;
                 input.mentions.as_ref()?;
                 Some((
-                    super::source_key::RyeOsSourceInstanceKey::mention(
+                    super::source_key::RyeosSourceInstanceKey::mention(
                         instance_key.clone(),
                         &input.id,
                     )
@@ -1463,7 +1463,7 @@ impl RyeOsCore {
             })
             .collect();
         for (key, view_ref, channel) in mention_fetches {
-            let Some(source_instance) = super::source_key::RyeOsSourceInstanceKey::decode(&key)
+            let Some(source_instance) = super::source_key::RyeosSourceInstanceKey::decode(&key)
                 .map(|key| key.view_instance)
             else {
                 continue;
@@ -1477,7 +1477,7 @@ impl RyeOsCore {
             ) else {
                 continue;
             };
-            effects.push(self.emit(RyeOsEffectKind::FetchSource {
+            effects.push(self.emit(RyeosEffectKind::FetchSource {
                 tile_id: key,
                 request,
                 request_bounds,
@@ -1498,7 +1498,7 @@ impl RyeOsCore {
                 let input = binding.input.as_ref()?;
                 input.completion.as_ref()?;
                 Some((
-                    super::source_key::RyeOsSourceInstanceKey::completion(
+                    super::source_key::RyeosSourceInstanceKey::completion(
                         instance_key.clone(),
                         &input.id,
                     )
@@ -1509,7 +1509,7 @@ impl RyeOsCore {
             })
             .collect();
         for (key, view_ref, channel) in completion_fetches {
-            let Some(source_instance) = super::source_key::RyeOsSourceInstanceKey::decode(&key)
+            let Some(source_instance) = super::source_key::RyeosSourceInstanceKey::decode(&key)
                 .map(|key| key.view_instance)
             else {
                 continue;
@@ -1523,7 +1523,7 @@ impl RyeOsCore {
             ) else {
                 continue;
             };
-            effects.push(self.emit(RyeOsEffectKind::FetchSource {
+            effects.push(self.emit(RyeosEffectKind::FetchSource {
                 tile_id: key,
                 request,
                 request_bounds,
@@ -1618,7 +1618,7 @@ impl RyeOsCore {
                             .and_then(super::content::CollectionBinding::as_plain),
                     ) {
                         targets.push((
-                            super::source_key::RyeOsSourceInstanceKey::named(
+                            super::source_key::RyeosSourceInstanceKey::named(
                                 instance_key.clone(),
                                 &section.source_channel,
                             )
@@ -1641,7 +1641,7 @@ impl RyeOsCore {
                 )
             {
                 targets.push((
-                    super::source_key::RyeOsSourceInstanceKey::named(instance_key, channel)
+                    super::source_key::RyeosSourceInstanceKey::named(instance_key, channel)
                         .encode(),
                     source
                         .collection
@@ -1682,7 +1682,7 @@ impl RyeOsCore {
     /// Hint arrival: refetch every bound tile or visible slot whose binding
     /// declares `refresh.on_hint: <kind>` or includes it in an array. Content
     /// decides its own liveness.
-    pub fn effects_for_hint(&mut self, kind: &str) -> Vec<RyeOsEffect> {
+    pub fn effects_for_hint(&mut self, kind: &str) -> Vec<RyeosEffect> {
         self.effects_for_hints(&[kind.to_string()])
     }
 
@@ -1690,7 +1690,7 @@ impl RyeOsCore {
     /// kinds before any effects are emitted, then each source key goes through
     /// the hint single-flight gate. This prevents `[thread, activity]` views
     /// from issuing duplicate reads for one burst.
-    pub fn effects_for_hints(&mut self, kinds: &[String]) -> Vec<RyeOsEffect> {
+    pub fn effects_for_hints(&mut self, kinds: &[String]) -> Vec<RyeosEffect> {
         let matching_channels = |binding: &super::content::ViewBinding| {
             binding
                 .sources
@@ -1737,7 +1737,7 @@ impl RyeOsCore {
     /// Refetch the active Surface's own sources (the ones a Surface declares
     /// for shell chrome, such as the attention counts) whose signed
     /// `refresh.on_hint` names one of `kinds`.
-    fn surface_source_hint_effects(&mut self, kinds: &[String]) -> Vec<RyeOsEffect> {
+    fn surface_source_hint_effects(&mut self, kinds: &[String]) -> Vec<RyeosEffect> {
         let Some(composition) = self.presentation.as_ref() else {
             return Vec::new();
         };
@@ -1781,7 +1781,7 @@ impl RyeOsCore {
             .filter_map(|(channel, source)| {
                 self.build_fetch_source(
                     &attachment_id,
-                    super::source_key::RyeOsSurfaceSourceKey {
+                    super::source_key::RyeosSurfaceSourceKey {
                         presentation_id: presentation_id.clone(),
                         surface_instance_id: surface_instance_id.clone(),
                         channel: channel.clone(),
@@ -1804,7 +1804,7 @@ impl RyeOsCore {
         &mut self,
         tile_id: crate::ids::TileId,
         view_ref: &str,
-    ) -> Vec<RyeOsEffect> {
+    ) -> Vec<RyeosEffect> {
         if self.active_view_set().is_none() {
             return Vec::new();
         }
@@ -1830,20 +1830,20 @@ impl RyeOsCore {
     /// reference those channels and never create hidden fetch identities.
     pub fn emit_fetch_source_for_instance(
         &mut self,
-        instance_key: RyeOsViewInstanceKey,
+        instance_key: RyeosViewInstanceKey,
         view_ref: &str,
-    ) -> Vec<RyeOsEffect> {
+    ) -> Vec<RyeosEffect> {
         self.emit_fetch_source_for_instance_policy(instance_key, view_ref, false, None)
     }
 
     pub(crate) fn refresh_source_channel(
         &mut self,
-        instance_key: RyeOsViewInstanceKey,
+        instance_key: RyeosViewInstanceKey,
         view_ref: &str,
         channel: &str,
-    ) -> Vec<RyeOsEffect> {
+    ) -> Vec<RyeosEffect> {
         let source_key =
-            super::source_key::RyeOsSourceInstanceKey::named(instance_key.clone(), channel)
+            super::source_key::RyeosSourceInstanceKey::named(instance_key.clone(), channel)
                 .encode();
         // Fence the old subject even when the newly resolved params are null
         // and therefore emit no replacement fetch.
@@ -1865,11 +1865,11 @@ impl RyeOsCore {
 
     fn emit_fetch_source_for_instance_policy(
         &mut self,
-        instance_key: RyeOsViewInstanceKey,
+        instance_key: RyeosViewInstanceKey,
         view_ref: &str,
         hint_single_flight: bool,
         only_channel: Option<&str>,
-    ) -> Vec<RyeOsEffect> {
+    ) -> Vec<RyeosEffect> {
         if self.move_freeze_restricts_instance(&instance_key) {
             return Vec::new();
         }
@@ -1945,7 +1945,7 @@ impl RyeOsCore {
                     }
                 }
                 Some((
-                    super::source_key::RyeOsSourceInstanceKey::named(
+                    super::source_key::RyeosSourceInstanceKey::named(
                         instance_key.clone(),
                         &channel,
                     )
@@ -1982,9 +1982,9 @@ impl RyeOsCore {
     /// response older than this batch must never land under it. Ordinary
     /// refetches skip this — they keep prior data rendering while the
     /// fresh response is in flight.
-    pub(crate) fn floor_source_fetches(&mut self, effects: &[RyeOsEffect], evict: bool) {
+    pub(crate) fn floor_source_fetches(&mut self, effects: &[RyeosEffect], evict: bool) {
         for effect in effects {
-            if let RyeOsEffectKind::FetchSource { tile_id, .. } = &effect.kind {
+            if let RyeosEffectKind::FetchSource { tile_id, .. } = &effect.kind {
                 self.data.source_floor.insert(tile_id.clone(), effect.id);
                 if evict {
                     self.data.sources.remove(tile_id);
@@ -1992,7 +1992,7 @@ impl RyeOsCore {
                     self.data.source_stored_epoch.remove(tile_id);
                     self.data.timeline_sources.remove(tile_id);
                     self.data.field_sources.remove(tile_id);
-                    if let Some(key) = super::source_key::RyeOsSourceInstanceKey::decode(tile_id) {
+                    if let Some(key) = super::source_key::RyeosSourceInstanceKey::decode(tile_id) {
                         self.data
                             .field_projections
                             .borrow_mut()
@@ -2007,17 +2007,17 @@ impl RyeOsCore {
     /// view host. Subject transitions call this before resolving the new
     /// parameters, so an unresolved new subject stays empty and responses for
     /// the prior subject are ignored rather than landing under the new route.
-    pub(crate) fn invalidate_view_sources(&mut self, instance_key: &RyeOsViewInstanceKey) {
+    pub(crate) fn invalidate_view_sources(&mut self, instance_key: &RyeosViewInstanceKey) {
         if let Some(tile) = instance_key.surface_tile_id() {
             let key = tile.0.to_string();
             self.data.tile_files.remove(&key);
         }
         let belongs = |encoded: &str| {
-            super::source_key::RyeOsSourceInstanceKey::decode(encoded)
+            super::source_key::RyeosSourceInstanceKey::decode(encoded)
                 .is_some_and(|key| key.belongs_to(instance_key))
         };
         self.pending_effects.retain(|_, kind| {
-            !matches!(kind, RyeOsEffectKind::FetchSource { tile_id, .. } if belongs(tile_id))
+            !matches!(kind, RyeosEffectKind::FetchSource { tile_id, .. } if belongs(tile_id))
         });
         self.data.sources.retain(|key, _| !belongs(key));
         self.data.source_errors.retain(|key, _| !belongs(key));
@@ -2104,11 +2104,11 @@ impl RyeOsCore {
 
     /// Refetch a timeline source's whole window, after an incremental update
     /// that the stored window could not absorb.
-    pub(crate) fn refetch_window_in_full(&mut self, source_key: &str) -> Vec<RyeOsEffect> {
-        let Some(key) = super::source_key::RyeOsSourceInstanceKey::decode(source_key) else {
+    pub(crate) fn refetch_window_in_full(&mut self, source_key: &str) -> Vec<RyeosEffect> {
+        let Some(key) = super::source_key::RyeosSourceInstanceKey::decode(source_key) else {
             return Vec::new();
         };
-        let super::source_key::RyeOsSourceChannel::Named(channel) = &key.channel else {
+        let super::source_key::RyeosSourceChannel::Named(channel) = &key.channel else {
             return Vec::new();
         };
         let Some(view_ref) = self
@@ -2139,7 +2139,7 @@ impl RyeOsCore {
         source: &super::content::SourceBinding,
         params: serde_json::Value,
         hint_single_flight: bool,
-    ) -> Option<RyeOsEffect> {
+    ) -> Option<RyeosEffect> {
         let subject_fingerprint =
             super::field::source_subject_fingerprint(&source.item_ref, &params);
         let prior_subject = self
@@ -2156,7 +2156,7 @@ impl RyeOsCore {
             self.data.source_stored_epoch.remove(&source_key);
             self.data.timeline_sources.remove(&source_key);
             self.data.field_sources.remove(&source_key);
-            if let Some(key) = super::source_key::RyeOsSourceInstanceKey::decode(&source_key) {
+            if let Some(key) = super::source_key::RyeosSourceInstanceKey::decode(&source_key) {
                 self.data
                     .field_projections
                     .borrow_mut()
@@ -2175,7 +2175,7 @@ impl RyeOsCore {
         let params = self.with_if_revision(&source_key, source, params);
         if hint_single_flight
             && self.pending_effects.values().any(|kind| {
-                matches!(kind, RyeOsEffectKind::FetchSource { tile_id, .. } if tile_id == &source_key)
+                matches!(kind, RyeosEffectKind::FetchSource { tile_id, .. } if tile_id == &source_key)
             })
         {
             self.deferred_source_fetches.insert(
@@ -2202,7 +2202,7 @@ impl RyeOsCore {
             },
             super::binding::UiBindingPayload::SourceParameters { params },
         )?;
-        let effect = self.emit(RyeOsEffectKind::FetchSource {
+        let effect = self.emit(RyeosEffectKind::FetchSource {
             tile_id: source_key.clone(),
             request,
             request_bounds,
@@ -2217,11 +2217,11 @@ impl RyeOsCore {
     /// signed view metadata; this lookup never chooses an executable target.
     pub(crate) fn fetch_view_source_role(
         &mut self,
-        instance_key: RyeOsViewInstanceKey,
+        instance_key: RyeosViewInstanceKey,
         view_ref: &str,
         role: &str,
         dynamic_params: serde_json::Value,
-    ) -> Option<RyeOsEffect> {
+    ) -> Option<RyeosEffect> {
         if self.instance_has_unresolved_required_subject(&instance_key) {
             return None;
         }
@@ -2237,7 +2237,7 @@ impl RyeOsCore {
         let channel = channel.clone();
         let source = source.clone();
         let source_key =
-            super::source_key::RyeOsSourceInstanceKey::named(instance_key.clone(), &channel)
+            super::source_key::RyeosSourceInstanceKey::named(instance_key.clone(), &channel)
                 .encode();
         self.build_fetch_source(
             &attachment_id,
@@ -2254,7 +2254,7 @@ impl RyeOsCore {
         &mut self,
         role: &str,
         dynamic_params: serde_json::Value,
-    ) -> Option<RyeOsEffect> {
+    ) -> Option<RyeosEffect> {
         let composition = self.presentation.as_ref()?;
         let surface = composition.active_surface()?;
         let presentation_id = composition.id().clone();
@@ -2278,7 +2278,7 @@ impl RyeOsCore {
         let attachment_id = attachment.descriptor.binding_attachment_id.clone();
         self.build_fetch_source(
             &attachment_id,
-            super::source_key::RyeOsSurfaceSourceKey {
+            super::source_key::RyeosSurfaceSourceKey {
                 presentation_id,
                 surface_instance_id,
                 channel: channel.clone(),
@@ -2298,8 +2298,8 @@ impl RyeOsCore {
     pub(crate) fn release_deferred_source_fetch(
         &mut self,
         source_key: &str,
-    ) -> Option<RyeOsEffect> {
-        let instance = super::source_key::RyeOsSourceInstanceKey::decode(source_key)?.view_instance;
+    ) -> Option<RyeosEffect> {
+        let instance = super::source_key::RyeosSourceInstanceKey::decode(source_key)?.view_instance;
         // Keep the trailing observation parked while its exact source is
         // frozen. Neither its cache/error state nor its request epoch may
         // advance before authoritative transfer reconciliation.
@@ -2307,7 +2307,7 @@ impl RyeOsCore {
             return None;
         }
         if self.pending_effects.values().any(|kind| {
-            matches!(kind, RyeOsEffectKind::FetchSource { tile_id, .. } if tile_id == source_key)
+            matches!(kind, RyeosEffectKind::FetchSource { tile_id, .. } if tile_id == source_key)
         }) {
             return None;
         }
@@ -2330,7 +2330,7 @@ impl RyeOsCore {
                 params: deferred.params,
             },
         )?;
-        let effect = self.emit(RyeOsEffectKind::FetchSource {
+        let effect = self.emit(RyeosEffectKind::FetchSource {
             tile_id: source_key.to_string(),
             request,
             request_bounds,
@@ -2342,7 +2342,7 @@ impl RyeOsCore {
     }
 
     fn source_key_is_live(&self, source_key: &str) -> bool {
-        super::source_key::RyeOsSourceInstanceKey::decode(source_key).is_some_and(|key| {
+        super::source_key::RyeosSourceInstanceKey::decode(source_key).is_some_and(|key| {
             self.presentation
                 .as_ref()
                 .and_then(|presentation| presentation.mount(&key.view_instance))
@@ -2350,7 +2350,7 @@ impl RyeOsCore {
         })
     }
 
-    pub fn visible_mounted_views(&self) -> Vec<(RyeOsViewInstanceKey, String)> {
+    pub fn visible_mounted_views(&self) -> Vec<(RyeosViewInstanceKey, String)> {
         self.mounted_instances()
             .filter_map(|instance| {
                 let mount = self.presentation.as_ref()?.mount(&instance)?;
@@ -2363,7 +2363,7 @@ impl RyeOsCore {
 
     /// Does the instance addressed by `instance_id`/`view_ref` declare an
     /// input buffer? (Layout-neutral — slots and tiles answer the same.)
-    pub fn instance_declares_input(&self, instance: &RyeOsViewInstanceKey, view_ref: &str) -> bool {
+    pub fn instance_declares_input(&self, instance: &RyeosViewInstanceKey, view_ref: &str) -> bool {
         self.binding_for_instance(instance, view_ref)
             .is_some_and(|binding| binding.input.is_some())
     }
@@ -2387,7 +2387,7 @@ impl RyeOsCore {
         if overlay.open {
             let before = i64::try_from(previous_ms).unwrap_or(i64::MAX);
             let after = i64::try_from(now_ms).unwrap_or(i64::MAX);
-            let label_moves = |row: &super::view_model::RyeOsOverlayRowVm| {
+            let label_moves = |row: &super::view_model::RyeosOverlayRowVm| {
                 super::view_model::elapsed_label(after.saturating_sub(row.since_ms))
                     != super::view_model::elapsed_label(before.saturating_sub(row.since_ms))
             };
@@ -2480,9 +2480,9 @@ impl RyeOsCore {
         self.generation = self.generation.saturating_add(1);
     }
 
-    pub fn notice(&mut self, message: impl Into<String>, tone: RyeOsTone) {
+    pub fn notice(&mut self, message: impl Into<String>, tone: RyeosTone) {
         let id = format!("notice:{}", self.generation.saturating_add(1));
-        self.ui.notices.push(RyeOsNotice {
+        self.ui.notices.push(RyeosNotice {
             id,
             message: message.into(),
             tone,
@@ -2499,7 +2499,7 @@ impl RyeOsCore {
         &mut self,
         prefix: &str,
         message: impl Into<String>,
-        tone: RyeOsTone,
+        tone: RyeosTone,
     ) {
         self.ui
             .notices
@@ -2510,7 +2510,7 @@ impl RyeOsCore {
     /// Like `notice`, but skips when the most recent notice carries the same
     /// message — for repeatable intents (e.g. Tab on an untargetable route)
     /// that must surface the reason once without spamming it on every press.
-    pub fn notice_deduped(&mut self, message: impl Into<String>, tone: RyeOsTone) {
+    pub fn notice_deduped(&mut self, message: impl Into<String>, tone: RyeosTone) {
         let message = message.into();
         if self
             .ui
@@ -2531,12 +2531,12 @@ impl RyeOsCore {
         source_key: &str,
         response: &serde_json::Value,
     ) -> Option<String> {
-        let key = super::source_key::RyeOsSourceInstanceKey::decode(source_key)?;
+        let key = super::source_key::RyeosSourceInstanceKey::decode(source_key)?;
         let view_ref = self.mounted_view_ref(&key.view_instance)?;
         let binding = self.binding_for_instance(&key.view_instance, view_ref)?;
         let primary = binding.widget == "timeline"
             && binding.primary_source().is_some_and(|(channel, _)| {
-                key.channel == super::source_key::RyeOsSourceChannel::Named(channel.into())
+                key.channel == super::source_key::RyeosSourceChannel::Named(channel.into())
             });
         if !primary {
             return None;
@@ -2560,7 +2560,7 @@ impl RyeOsCore {
             .insert(source_key.to_string(), result_id);
         self.data.source_errors.insert(
             source_key.to_string(),
-            super::effect::RyeOsUiError::definite("timeline_contract_mismatch", message),
+            super::effect::RyeosUiError::definite("timeline_contract_mismatch", message),
         );
     }
 
@@ -2569,9 +2569,9 @@ impl RyeOsCore {
     /// that index still names a row, and moves to the last row when the list
     /// shrank under it.
     pub(crate) fn rebuild_overlay_rows(&mut self) {
-        use super::dto::RyeOsAttentionItemDto;
-        use super::event::RyeOsUiIntent;
-        use super::view_model::{RyeOsOverlayActionVm, RyeOsOverlayRowVm};
+        use super::dto::RyeosAttentionItemDto;
+        use super::event::RyeosUiIntent;
+        use super::view_model::{RyeosOverlayActionVm, RyeosOverlayRowVm};
         let projects = self.data.projects.as_ref();
         let where_ = |project_root: Option<&str>| -> String {
             let Some(root) = project_root.filter(|root| !root.is_empty()) else {
@@ -2588,27 +2588,27 @@ impl RyeOsCore {
                 })
                 .unwrap_or_else(|| "this node".to_string())
         };
-        let row = |item: &RyeOsAttentionItemDto, running: bool| -> RyeOsOverlayRowVm {
+        let row = |item: &RyeosAttentionItemDto, running: bool| -> RyeosOverlayRowVm {
             let mut actions = Vec::new();
             if running || item.actions.get("open").copied().unwrap_or(false) {
-                actions.push(RyeOsOverlayActionVm {
+                actions.push(RyeosOverlayActionVm {
                     keys: "enter".to_string(),
                     word: "open".to_string(),
-                    intent: RyeOsUiIntent::OpenAttentionItem {
+                    intent: RyeosUiIntent::OpenAttentionItem {
                         chain_root_id: item.subject.chain_root_id.clone(),
                     },
                 });
             }
             if !running && item.actions.get("acknowledge").copied().unwrap_or(false) {
-                actions.push(RyeOsOverlayActionVm {
+                actions.push(RyeosOverlayActionVm {
                     keys: "a".to_string(),
                     word: "acknowledge".to_string(),
-                    intent: RyeOsUiIntent::AcknowledgeAttentionItem {
+                    intent: RyeosUiIntent::AcknowledgeAttentionItem {
                         item_id: item.id.clone(),
                     },
                 });
             }
-            RyeOsOverlayRowVm {
+            RyeosOverlayRowVm {
                 id: item.id.clone(),
                 title: item.title.clone(),
                 where_: where_(item.project_root.as_deref()),
@@ -2652,7 +2652,7 @@ impl RyeOsCore {
 
     pub(crate) fn rebuild_timeline_source_cache(&mut self, source_key: &str) {
         let previous = self.data.timeline_sources.remove(source_key);
-        let Some(instance) = super::source_key::RyeOsSourceInstanceKey::decode(source_key)
+        let Some(instance) = super::source_key::RyeosSourceInstanceKey::decode(source_key)
             .map(|key| key.view_instance)
         else {
             return;
@@ -2669,9 +2669,9 @@ impl RyeOsCore {
         // Only the timeline's own channel is a folded timeline; other channels
         // (such as the on-demand raw events) are plain responses.
         let is_primary =
-            super::source_key::RyeOsSourceInstanceKey::decode(source_key).is_some_and(|key| {
+            super::source_key::RyeosSourceInstanceKey::decode(source_key).is_some_and(|key| {
                 binding.primary_source().is_some_and(|(channel, _)| {
-                    key.channel == super::source_key::RyeOsSourceChannel::Named(channel.into())
+                    key.channel == super::source_key::RyeosSourceChannel::Named(channel.into())
                 })
             });
         if !is_primary {
@@ -2720,12 +2720,12 @@ impl RyeOsCore {
             .collect();
         self.data.timeline_sources.insert(
             source_key.to_string(),
-            RyeOsTimelineSourceCache { layout, arrivals },
+            RyeosTimelineSourceCache { layout, arrivals },
         );
     }
 
     pub(crate) fn rebuild_field_source_cache(&mut self, source_key: &str) {
-        let is_field_instance = super::source_key::RyeOsSourceInstanceKey::decode(source_key)
+        let is_field_instance = super::source_key::RyeosSourceInstanceKey::decode(source_key)
             .is_some_and(|key| {
                 matches!(
                     self.mounted_local_state(&key.view_instance),
@@ -2736,7 +2736,7 @@ impl RyeOsCore {
             self.data.field_sources.remove(source_key);
             return;
         }
-        if let Some(key) = super::source_key::RyeOsSourceInstanceKey::decode(source_key) {
+        if let Some(key) = super::source_key::RyeosSourceInstanceKey::decode(source_key) {
             self.data
                 .field_projections
                 .borrow_mut()
@@ -2759,8 +2759,8 @@ impl RyeOsCore {
         }
     }
 
-    pub fn envelope(&self, effects: Vec<RyeOsEffect>) -> RyeOsEnvelope {
-        RyeOsEnvelope {
+    pub fn envelope(&self, effects: Vec<RyeosEffect>) -> RyeosEnvelope {
+        RyeosEnvelope {
             schema_version: "ryeos.ui.envelope.v1".to_string(),
             generation: self.generation,
             view_model: super::view_model::build_view_model(self),
@@ -2768,11 +2768,11 @@ impl RyeOsCore {
         }
     }
 
-    pub fn notices_vm(&self) -> Vec<RyeOsNoticeVm> {
+    pub fn notices_vm(&self) -> Vec<RyeosNoticeVm> {
         self.ui
             .notices
             .iter()
-            .map(|notice| RyeOsNoticeVm {
+            .map(|notice| RyeosNoticeVm {
                 id: notice.id.clone(),
                 message: notice.message.clone(),
                 tone: notice.tone,
@@ -2782,7 +2782,7 @@ impl RyeOsCore {
 
     /// The currently selected UI target. `None` means the view set's
     /// focused tile remains selected.
-    pub(crate) fn open_dialog(&mut self, dialog_id: &str) -> Vec<RyeOsEffect> {
+    pub(crate) fn open_dialog(&mut self, dialog_id: &str) -> Vec<RyeosEffect> {
         let predecessor = self.focused_view_instance_key();
         let Some((dialog_id, key)) = self
             .presentation
@@ -2834,7 +2834,7 @@ impl RyeOsCore {
         self.initial_effects()
     }
 
-    pub(crate) fn close_dialog(&mut self, instance_key: &RyeOsViewInstanceKey) -> Vec<RyeOsEffect> {
+    pub(crate) fn close_dialog(&mut self, instance_key: &RyeosViewInstanceKey) -> Vec<RyeosEffect> {
         if !self
             .presentation
             .as_mut()
@@ -2864,26 +2864,26 @@ impl RyeOsCore {
         Vec::new()
     }
 
-    pub fn focus_target(&self) -> Option<RyeOsFocusTarget> {
+    pub fn focus_target(&self) -> Option<RyeosFocusTarget> {
         if let Some(instance) = self.focused_input.as_ref().filter(|instance| {
             self.presentation
                 .as_ref()
                 .and_then(|presentation| presentation.mount(instance))
                 .is_some_and(|mount| mount.visible())
         }) {
-            return Some(RyeOsFocusTarget::MountedView {
+            return Some(RyeosFocusTarget::MountedView {
                 instance_key: instance.clone(),
             });
         }
         self.focus_target_without_input_focus()
     }
 
-    fn focus_target_without_input_focus(&self) -> Option<RyeOsFocusTarget> {
+    fn focus_target_without_input_focus(&self) -> Option<RyeosFocusTarget> {
         let set = self.active_view_set()?;
         Some(
             set.focus_target
                 .clone()
-                .unwrap_or_else(|| RyeOsFocusTarget::ViewSetTile {
+                .unwrap_or_else(|| RyeosFocusTarget::ViewSetTile {
                     tile_id: set.focused_tile.0.to_string(),
                 }),
         )
@@ -2912,23 +2912,23 @@ impl RyeOsCore {
             .unwrap_or_default()
     }
 
-    pub(crate) fn focused_view_instance_key(&self) -> Option<RyeOsViewInstanceKey> {
+    pub(crate) fn focused_view_instance_key(&self) -> Option<RyeosViewInstanceKey> {
         self.view_instance_key_for_focus_target(self.focus_target()?)
     }
 
     pub(crate) fn focused_view_instance_key_without_input_focus(
         &self,
-    ) -> Option<RyeOsViewInstanceKey> {
+    ) -> Option<RyeosViewInstanceKey> {
         self.view_instance_key_for_focus_target(self.focus_target_without_input_focus()?)
     }
 
     fn view_instance_key_for_focus_target(
         &self,
-        target: RyeOsFocusTarget,
-    ) -> Option<RyeOsViewInstanceKey> {
+        target: RyeosFocusTarget,
+    ) -> Option<RyeosViewInstanceKey> {
         match target {
-            RyeOsFocusTarget::MountedView { instance_key } => Some(instance_key),
-            RyeOsFocusTarget::ViewSetTile { tile_id } => {
+            RyeosFocusTarget::MountedView { instance_key } => Some(instance_key),
+            RyeosFocusTarget::ViewSetTile { tile_id } => {
                 let tile_id = tile_id.parse::<u64>().ok().map(crate::ids::TileId::new)?;
                 Some(
                     self.active_view_set()?
@@ -2941,7 +2941,7 @@ impl RyeOsCore {
         }
     }
 
-    pub(crate) fn mounted_view_ref(&self, instance: &RyeOsViewInstanceKey) -> Option<&str> {
+    pub(crate) fn mounted_view_ref(&self, instance: &RyeosViewInstanceKey) -> Option<&str> {
         Some(self.presentation.as_ref()?.mount(instance)?.view_ref())
     }
 
@@ -2951,7 +2951,7 @@ impl RyeOsCore {
         self.focused_input.is_some()
     }
 
-    pub fn default_input_instance(&self) -> Option<RyeOsViewInstanceKey> {
+    pub fn default_input_instance(&self) -> Option<RyeosViewInstanceKey> {
         self.mounted_instances().find(|instance| {
             self.presentation
                 .as_ref()
@@ -2966,11 +2966,11 @@ impl RyeOsCore {
     pub fn has_focused_input(&self) -> bool {
         self.focused_input_instance().is_some()
     }
-    pub fn focused_input_buffer(&self) -> Option<&RyeOsInputState> {
+    pub fn focused_input_buffer(&self) -> Option<&RyeosInputState> {
         let (key, _) = self.focused_input_instance()?;
         self.input_buffers.get(&key.storage_key())
     }
-    pub fn focused_input_buffer_mut(&mut self) -> Option<&mut RyeOsInputState> {
+    pub fn focused_input_buffer_mut(&mut self) -> Option<&mut RyeosInputState> {
         let (key, _) = self.focused_input_instance()?;
         if self.move_freeze_restricts_instance(&key.view_instance_key) {
             return None;
@@ -2996,7 +2996,7 @@ impl RyeOsCore {
         {
             return true;
         }
-        self.notice("Input edit exceeds the admitted binding budget or has no valid budget; draft unchanged.", RyeOsTone::Warn);
+        self.notice("Input edit exceeds the admitted binding budget or has no valid budget; draft unchanged.", RyeosTone::Warn);
         false
     }
 
@@ -3015,7 +3015,7 @@ impl RyeOsCore {
     /// One base helper so terminal and web build the same context and don't
     /// drift — physical key mapping lives in `ryeos_key_command`, capability
     /// resolution lives here.
-    pub fn key_context(&self) -> super::keymap::RyeOsKeyContext {
+    pub fn key_context(&self) -> super::keymap::RyeosKeyContext {
         let focused = self.focused_input_instance();
         let (text, cursor) = focused
             .as_ref()
@@ -3042,7 +3042,7 @@ impl RyeOsCore {
                     .completion
                     .as_ref()?;
                 let response = self.data.sources.get(
-                    &super::source_key::RyeOsSourceInstanceKey::completion(
+                    &super::source_key::RyeosSourceInstanceKey::completion(
                         key.view_instance_key.clone(),
                         &key.input_id,
                     )
@@ -3068,7 +3068,7 @@ impl RyeOsCore {
                     .as_ref()?;
                 let (_, partial) = super::tokenize::active_mention(&text, cursor)?;
                 let response = self.data.sources.get(
-                    &super::source_key::RyeOsSourceInstanceKey::mention(
+                    &super::source_key::RyeosSourceInstanceKey::mention(
                         key.view_instance_key.clone(),
                         &key.input_id,
                     )
@@ -3085,7 +3085,7 @@ impl RyeOsCore {
             self.focused_tree_row_fold_state().unwrap_or((false, false));
         let timeline_keys = self.focused_timeline_key_state();
 
-        super::keymap::RyeOsKeyContext {
+        super::keymap::RyeosKeyContext {
             overlay_open: self.ui.overlay.open,
             dialog_open: self.focused_view_instance_key().is_some_and(|key| {
                 self.presentation.as_ref().is_some_and(|presentation| {
@@ -3158,7 +3158,7 @@ impl RyeOsCore {
         old: Option<&serde_json::Value>,
         new: &serde_json::Value,
     ) {
-        let Some(instance) = super::source_key::RyeOsSourceInstanceKey::decode(source_key)
+        let Some(instance) = super::source_key::RyeosSourceInstanceKey::decode(source_key)
             .map(|key| key.view_instance)
         else {
             return;
@@ -3267,7 +3267,7 @@ impl RyeOsCore {
 
     pub(crate) fn set_view_row_expanded(
         &mut self,
-        instance: &RyeOsViewInstanceKey,
+        instance: &RyeosViewInstanceKey,
         expand: bool,
     ) -> bool {
         if self.active_view_set().is_none() {
@@ -3332,7 +3332,7 @@ impl RyeOsCore {
         super::content::table_hierarchy(binding)?;
         let (channel, _) = binding.primary_source()?;
         let source_key =
-            super::source_key::RyeOsSourceInstanceKey::named(tile.instance_key.clone(), channel)
+            super::source_key::RyeosSourceInstanceKey::named(tile.instance_key.clone(), channel)
                 .encode();
         let response = self.data.sources.get(&source_key)?;
         let (records, _) = super::content::source_collection_limited(
@@ -3404,7 +3404,7 @@ impl RyeOsCore {
 
     pub(crate) fn set_view_tree_row_collapsed_key(
         &mut self,
-        instance: &RyeOsViewInstanceKey,
+        instance: &RyeosViewInstanceKey,
         key: String,
         collapsed: bool,
     ) -> bool {
@@ -3448,7 +3448,7 @@ impl RyeOsCore {
         };
         let (channel, _) = binding.primary_source()?;
         let source_key =
-            super::source_key::RyeOsSourceInstanceKey::named(tile.instance_key.clone(), channel)
+            super::source_key::RyeosSourceInstanceKey::named(tile.instance_key.clone(), channel)
                 .encode();
         let response = self.data.sources.get(&source_key)?;
         match binding.widget.as_str() {
@@ -3566,7 +3566,7 @@ impl RyeOsCore {
                 flat += 1;
                 continue;
             }
-            let source_key = super::source_key::RyeOsSourceInstanceKey::named(
+            let source_key = super::source_key::RyeosSourceInstanceKey::named(
                 tile.instance_key.clone(),
                 &section.source_channel,
             )
@@ -3751,8 +3751,8 @@ mod scoped_source_parameter_tests {
 }
 
 fn field_local_state_for_instance<'a>(
-    core: &'a RyeOsCore,
-    instance_key: &RyeOsViewInstanceKey,
+    core: &'a RyeosCore,
+    instance_key: &RyeosViewInstanceKey,
 ) -> Option<&'a crate::view_set::FieldLocalState> {
     match core.mounted_local_state(instance_key)? {
         ViewLocalState::Field(state) => Some(state),
@@ -3819,10 +3819,10 @@ mod tests {
     #[test]
     fn rows_wait_for_the_signed_bound_and_a_stated_absence_of_one_is_no_bound() {
         use super::*;
-        let mut data = RyeOsDataState::default();
+        let mut data = RyeosDataState::default();
         // Nothing loaded: the bound is not known, so no row is drawn.
         assert_eq!(data.source_row_limit(), Some(0));
-        let mut wording = crate::ui::dto::RyeOsCoverageWordingDto::unit_test_default();
+        let mut wording = crate::ui::dto::RyeosCoverageWordingDto::unit_test_default();
         data.coverage_wording = Some(wording.clone());
         assert_eq!(data.source_row_limit(), Some(500));
         // Loaded wording that states no bound is a source with no bound.
@@ -3958,7 +3958,7 @@ mod tests {
         conflicting.project_path = Some("/other/project".into());
         conflicting.subject = super::super::binding::UiBindingSubject::UnregisteredProject;
         session.binding_attachments.push(conflicting);
-        let mut core = RyeOsCore::new(
+        let mut core = RyeosCore::new(
             session,
             crate::ui::reducer::test_support::FIXTURE_PRESENTATION_ID,
             BrowserViewport::default(),
@@ -3976,7 +3976,7 @@ mod tests {
         invalid.binding_attachment_id = "invalid-additional".into();
         invalid.binding_generation = 0;
         session.binding_attachments.push(invalid);
-        let core = RyeOsCore::new(
+        let core = RyeosCore::new(
             session,
             crate::ui::reducer::test_support::FIXTURE_PRESENTATION_ID,
             BrowserViewport::default(),
@@ -4010,7 +4010,7 @@ mod tests {
                     crate::presentation::UiCompositionDefinition::Surface { .. }
                 ))
         );
-        let mut candidate = RyeOsCore::new(
+        let mut candidate = RyeosCore::new(
             session,
             crate::ui::reducer::test_support::FIXTURE_PRESENTATION_ID,
             BrowserViewport::default(),
@@ -4076,7 +4076,7 @@ mod tests {
             .find(|effect| {
                 matches!(
                     effect.kind,
-                    crate::ui::effect::RyeOsEffectKind::InvokePresentationOperation { .. }
+                    crate::ui::effect::RyeosEffectKind::InvokePresentationOperation { .. }
                 )
             })
             .unwrap();
@@ -4119,8 +4119,8 @@ mod tests {
             )
             .unwrap();
         let before = core.presentation.as_ref().unwrap().surfaces().len();
-        core.apply_effect_result(crate::ui::effect::RyeOsEffectResult {
-            id: invocation.id, ok: true, kind: crate::ui::effect::RyeOsEffectResultKind::BindingInvoked,
+        core.apply_effect_result(crate::ui::effect::RyeosEffectResult {
+            id: invocation.id, ok: true, kind: crate::ui::effect::RyeosEffectResultKind::BindingInvoked,
             data: Some(serde_json::json!({"particular_surface":membership.saved_surface,
                 "particular_selection":{"kind":"surface","id":"saved-collection","expected_revision":1},
                 "ui_transition":{"kind":"resume_particular_surface","presentation_id":producer.presentation_id,
@@ -4134,7 +4134,7 @@ mod tests {
         );
         let events = core.seat.events().to_vec();
         assert_eq!(events.len(), core.acknowledged_seat_prefix_len());
-        let mut core = RyeOsCore::new(
+        let mut core = RyeosCore::new(
             core.data.session.clone().unwrap(),
             crate::ui::reducer::test_support::FIXTURE_PRESENTATION_ID,
             BrowserViewport::default(),
@@ -4233,7 +4233,7 @@ mod tests {
             ..Default::default()
         };
 
-        let mut core = RyeOsCore::new(
+        let mut core = RyeosCore::new(
             session,
             crate::ui::reducer::test_support::FIXTURE_PRESENTATION_ID,
             BrowserViewport::default(),
@@ -4245,7 +4245,7 @@ mod tests {
 
     #[test]
     fn ryeos_input_handles_non_boundary_cursor() {
-        let mut input = RyeOsInputState {
+        let mut input = RyeosInputState {
             text: "é".to_string(),
             cursor: 1,
             ..Default::default()
@@ -4280,7 +4280,7 @@ mod tests {
                 }
             }
         }));
-        let mut core = RyeOsCore::new(
+        let mut core = RyeosCore::new(
             session,
             crate::ui::reducer::test_support::FIXTURE_PRESENTATION_ID,
             BrowserViewport::default(),
@@ -4291,7 +4291,7 @@ mod tests {
             .initial_effects()
             .iter()
             .filter_map(|effect| match &effect.kind {
-                RyeOsEffectKind::FetchSource {
+                RyeosEffectKind::FetchSource {
                     tile_id,
                     request:
                         crate::ui::binding::UiBindingRequest {
@@ -4310,9 +4310,9 @@ mod tests {
         let by_channel = fetches
             .iter()
             .map(|(key, binding_channel)| {
-                let decoded = crate::ui::source_key::RyeOsSourceInstanceKey::decode(key)
+                let decoded = crate::ui::source_key::RyeosSourceInstanceKey::decode(key)
                     .expect("typed source key");
-                let crate::ui::source_key::RyeOsSourceChannel::Named(channel) = decoded.channel
+                let crate::ui::source_key::RyeosSourceChannel::Named(channel) = decoded.channel
                 else {
                     panic!("view source must use a named channel");
                 };
@@ -4343,7 +4343,7 @@ mod tests {
                 }
             }
         }));
-        let mut core = RyeOsCore::new(
+        let mut core = RyeosCore::new(
             session,
             crate::ui::reducer::test_support::FIXTURE_PRESENTATION_ID,
             BrowserViewport::default(),
@@ -4352,7 +4352,7 @@ mod tests {
         core = crate::ui::reducer::test_support::core(core.data.session.clone().unwrap());
         let effects = core.initial_effects();
         let fetch = effects.iter().find_map(|effect| match &effect.kind {
-            RyeOsEffectKind::FetchSource { request, .. } => match &request.payload {
+            RyeosEffectKind::FetchSource { request, .. } => match &request.payload {
                 crate::ui::binding::UiBindingPayload::SourceParameters { params } => {
                     Some((request.coordinate.clone(), params.clone()))
                 }
@@ -4440,7 +4440,7 @@ mod tests {
                 }
             }
         }));
-        let mut core = RyeOsCore::new(
+        let mut core = RyeosCore::new(
             session,
             crate::ui::reducer::test_support::FIXTURE_PRESENTATION_ID,
             BrowserViewport::default(),
@@ -4452,7 +4452,7 @@ mod tests {
             .effects_for_hints(&["activity".to_string(), "thread".to_string()])
             .iter()
             .filter_map(|effect| match &effect.kind {
-                RyeOsEffectKind::FetchSource { request, .. } => match &request.coordinate {
+                RyeosEffectKind::FetchSource { request, .. } => match &request.coordinate {
                     crate::ui::binding::UiBindingCoordinate::Source { view_ref, .. } => {
                         Some(view_ref.clone())
                     }
@@ -4488,7 +4488,7 @@ mod tests {
                 }
             }
         }));
-        let mut project_bound = RyeOsCore::new(
+        let mut project_bound = RyeosCore::new(
             session.clone(),
             crate::ui::reducer::test_support::FIXTURE_PRESENTATION_ID,
             BrowserViewport::default(),
@@ -4500,14 +4500,14 @@ mod tests {
             project_bound
                 .effects_for_hint("activity")
                 .iter()
-                .any(|effect| matches!(effect.kind, RyeOsEffectKind::FetchSource { .. }))
+                .any(|effect| matches!(effect.kind, RyeosEffectKind::FetchSource { .. }))
         );
 
         let mut projectless_session = session;
         projectless_session.binding_attachments[0].project_path = None;
         projectless_session.binding_attachments[0].subject =
             super::super::binding::UiBindingSubject::Projectless;
-        let mut projectless = RyeOsCore::new(
+        let mut projectless = RyeosCore::new(
             projectless_session,
             crate::ui::reducer::test_support::FIXTURE_PRESENTATION_ID,
             BrowserViewport::default(),
@@ -4519,13 +4519,13 @@ mod tests {
             !projectless
                 .initial_effects()
                 .iter()
-                .any(|effect| matches!(effect.kind, RyeOsEffectKind::FetchSource { .. }))
+                .any(|effect| matches!(effect.kind, RyeosEffectKind::FetchSource { .. }))
         );
         assert!(
             !projectless
                 .effects_for_hint("activity")
                 .iter()
-                .any(|effect| matches!(effect.kind, RyeOsEffectKind::FetchSource { .. }))
+                .any(|effect| matches!(effect.kind, RyeosEffectKind::FetchSource { .. }))
         );
     }
 
@@ -4547,7 +4547,7 @@ mod tests {
             .effects_for_hint("thread")
             .iter()
             .filter_map(|effect| match &effect.kind {
-                RyeOsEffectKind::FetchSource {
+                RyeosEffectKind::FetchSource {
                     tile_id, request, ..
                 } => Some((tile_id.clone(), request.coordinate.clone())),
                 _ => None,
@@ -4556,7 +4556,7 @@ mod tests {
         assert_eq!(
             fetches,
             vec![(
-                crate::ui::source_key::RyeOsSourceInstanceKey::named(
+                crate::ui::source_key::RyeosSourceInstanceKey::named(
                     core.active_view_set()
                         .unwrap()
                         .tiles
@@ -4577,7 +4577,7 @@ mod tests {
     }
 
     /// Seed a `view:ryeos/input` binding (chat box: route-fold submit).
-    fn with_input_view(core: &mut RyeOsCore) {
+    fn with_input_view(core: &mut RyeosCore) {
         *core = crate::ui::reducer::test_support::core(
             crate::ui::reducer::test_support::session_with_surface(
                 serde_json::json!({"name":"input-fixture"}),
@@ -4590,7 +4590,7 @@ mod tests {
 
     #[test]
     fn input_follows_focused_view_instance() {
-        let mut core = RyeOsCore::default();
+        let mut core = RyeosCore::default();
         // No input view embedded yet: no instance owns input.
         assert!(!core.has_focused_input());
         with_input_view(&mut core);
@@ -4598,16 +4598,16 @@ mod tests {
         // focus explicitly moves there.
         assert!(!core.has_focused_input());
         let input = core.default_input_instance().unwrap();
-        core.dispatch(super::super::event::RyeOsEvent::Ui {
-            event: super::super::event::RyeOsUiEvent::FocusInput,
+        core.dispatch(super::super::event::RyeosEvent::Ui {
+            event: super::super::event::RyeosUiEvent::FocusInput,
         });
         let (key, view_ref) = core.focused_input_instance().expect("input focused");
         assert_eq!(view_ref, "view:ryeos/input");
         assert_eq!(key.view_instance_key, input);
         assert_eq!(key.input_id, "line");
         // Closing the dialog removes the instance: focus falls through.
-        core.dispatch(super::super::event::RyeOsEvent::Ui {
-            event: super::super::event::RyeOsUiEvent::CloseDialog {
+        core.dispatch(super::super::event::RyeosEvent::Ui {
+            event: super::super::event::RyeosUiEvent::CloseDialog {
                 instance_key: input,
             },
         });
@@ -4618,7 +4618,7 @@ mod tests {
     fn draft_namespace_requires_the_exact_admitted_binding_coordinate() {
         let session = crate::ui::reducer::test_support::session();
         let descriptor = &session.binding_attachments[0];
-        let instance = RyeOsViewInstanceKey::shared_dialog(
+        let instance = RyeosViewInstanceKey::shared_dialog(
             &crate::ids::PresentationId::try_new(
                 crate::ui::reducer::test_support::FIXTURE_PRESENTATION_ID,
             )
@@ -4674,7 +4674,7 @@ mod tests {
         .unwrap();
         let base = || {
             InputBufferKey::new(
-                RyeOsViewInstanceKey::shared_dialog(
+                RyeosViewInstanceKey::shared_dialog(
                     &crate::ids::PresentationId::try_new(
                         crate::ui::reducer::test_support::FIXTURE_PRESENTATION_ID,
                     )
@@ -4742,7 +4742,7 @@ mod tests {
             }],
             ..Default::default()
         };
-        let core = RyeOsCore::new(
+        let core = RyeosCore::new(
             session,
             crate::ui::reducer::test_support::FIXTURE_PRESENTATION_ID,
             BrowserViewport::default(),
@@ -4756,7 +4756,7 @@ mod tests {
 
     #[test]
     fn ryeos_core_exposes_the_open_input_dialog_as_default_input() {
-        let mut core = RyeOsCore::default();
+        let mut core = RyeosCore::default();
         with_input_view(&mut core);
         let vm = super::super::view_model::build_view_model(&core);
         assert!(crate::ui::reducer::test_support::fixture_input_vm(&vm).is_some());
@@ -4765,30 +4765,30 @@ mod tests {
 
     #[test]
     fn hidden_input_ignores_stale_input_events() {
-        let mut core = RyeOsCore::default();
+        let mut core = RyeosCore::default();
         with_input_view(&mut core);
-        core.dispatch(super::super::event::RyeOsEvent::Ui {
-            event: super::super::event::RyeOsUiEvent::FocusInput,
+        core.dispatch(super::super::event::RyeosEvent::Ui {
+            event: super::super::event::RyeosUiEvent::FocusInput,
         });
         let (key, _) = core.focused_input_instance().unwrap();
         let stale_address = core.input_address_for(key).unwrap();
         let input = core.default_input_instance().unwrap();
-        core.dispatch(super::super::event::RyeOsEvent::Ui {
-            event: super::super::event::RyeOsUiEvent::CloseDialog {
+        core.dispatch(super::super::event::RyeosEvent::Ui {
+            event: super::super::event::RyeosUiEvent::CloseDialog {
                 instance_key: input,
             },
         });
 
-        let effects = core.dispatch(super::super::event::RyeOsEvent::Ui {
-            event: super::super::event::RyeOsUiEvent::InsertInputChar { ch: 'x' },
+        let effects = core.dispatch(super::super::event::RyeosEvent::Ui {
+            event: super::super::event::RyeosUiEvent::InsertInputChar { ch: 'x' },
         });
         assert!(effects.is_empty());
         assert!(core.focused_input_buffer().is_none());
 
-        let effects = core.dispatch(super::super::event::RyeOsEvent::Ui {
-            event: super::super::event::RyeOsUiEvent::InputAt {
+        let effects = core.dispatch(super::super::event::RyeosEvent::Ui {
+            event: super::super::event::RyeosUiEvent::InputAt {
                 address: stale_address,
-                action: super::super::event::RyeOsInputAction::SetText {
+                action: super::super::event::RyeosInputAction::SetText {
                     text: "must not become another mount's draft".into(),
                     cursor: 0,
                 },
@@ -4802,8 +4802,8 @@ mod tests {
         );
 
         // No focused input instance: submit is a no-op.
-        let effects = core.dispatch(super::super::event::RyeOsEvent::Ui {
-            event: super::super::event::RyeOsUiEvent::SubmitInput,
+        let effects = core.dispatch(super::super::event::RyeosEvent::Ui {
+            event: super::super::event::RyeosUiEvent::SubmitInput,
         });
         assert!(effects.is_empty());
         assert!(core.ui.notices.is_empty());
@@ -4811,18 +4811,18 @@ mod tests {
 
     #[test]
     fn visible_input_without_a_route_refuses_before_dispatch_and_preserves_draft() {
-        let mut core = RyeOsCore::default();
+        let mut core = RyeosCore::default();
         with_input_view(&mut core);
         // A shared input owns its own route; it must not borrow the active
         // Surface's target. No executable binding is reached without a route.
-        core.dispatch(super::super::event::RyeOsEvent::Ui {
-            event: super::super::event::RyeOsUiEvent::FocusInput,
+        core.dispatch(super::super::event::RyeosEvent::Ui {
+            event: super::super::event::RyeosUiEvent::FocusInput,
         });
         core.focused_input_buffer_mut()
             .unwrap()
             .set_text("run this".to_string(), 8);
-        let effects = core.dispatch(super::super::event::RyeOsEvent::Ui {
-            event: super::super::event::RyeOsUiEvent::SubmitInput,
+        let effects = core.dispatch(super::super::event::RyeosEvent::Ui {
+            event: super::super::event::RyeosUiEvent::SubmitInput,
         });
         assert!(effects.is_empty());
         assert_eq!(core.ui.notices.len(), 1);
