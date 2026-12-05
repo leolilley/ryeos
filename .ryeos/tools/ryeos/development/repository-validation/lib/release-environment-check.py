@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-05T01:32:17Z:2b9a8b44c6511faceded6a1b45835b74a9236371722515f02dcfb811a961bd5c:e10XB0mDh1NIER8a65XoLMwclcPEQIyz5RR5uLTDcF5UAlebW4Abet0RineSV765ucmDlnbru+Zd3Hz5egt7AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T02:28:57Z:b7a4614045fd849aeb2a4d119a996c995c046cf57d287924e48576c4fddc22cc:RzVLPSB/nx4MZOIMaHTW0Sog/AhXoEvGczjKfn2FFyhUgV6cmkECtF9oNfKYYzs9HKB+fljqQgHkHF78FCmBDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -55,11 +55,40 @@ WRITE = {"contents", "packages", "id-token", "attestations"}
 NON_PUBLISHING_SECRETS = {
     "SCCACHE_R2_": "compile-cache credentials; where they may be read is held by runner-host/lib/sccache-scope.py",
 }
-SECRET = re.compile(r"secrets\.([A-Za-z0-9_]+)|secrets\[\s*['\"]([A-Za-z0-9_]+)['\"]\s*\]")
+# GitHub reads context and secret names case-insensitively, so names are
+# matched without case and compared upper-cased.
+SECRET = re.compile(r"\bsecrets\.([A-Za-z0-9_]+)|\bsecrets\[\s*['\"]([A-Za-z0-9_]+)['\"]\s*\]", re.IGNORECASE)
+# The secrets context read whole (toJSON(secrets)) or by a computed name
+# (secrets[format(...)]): every secret the job can see, none of them named.
+WHOLE_SECRETS = re.compile(r"\bsecrets\b(?!\s*\.[A-Za-z0-9_]|\s*\[\s*['\"][A-Za-z0-9_]+['\"]\s*\])", re.IGNORECASE)
+EXPRESSION = re.compile(r"\$\{\{(.*?)\}\}", re.DOTALL)
 
 
-def secret_names(text: str) -> set[str]:
-    return {a or b for a, b in SECRET.findall(text)}
+def strings(node) -> list[str]:
+    """Every string in a parsed YAML node, keys and values, as written (no re-quoting)."""
+    if isinstance(node, str):
+        return [node]
+    if isinstance(node, dict):
+        return [s for k, v in node.items() for s in strings(k) + strings(v)]
+    if isinstance(node, list):
+        return [s for item in node for s in strings(item)]
+    return []
+
+
+def text_of(node) -> str:
+    return "\n".join(strings(node))
+
+
+def secret_names(node) -> set[str]:
+    return {(a or b).upper() for a, b in SECRET.findall(text_of(node))}
+
+
+def whole_secrets(node) -> bool:
+    """True when an expression (`${{ }}` or an `if:` value) reads the secrets context whole or by a computed name."""
+    exprs = [m for s in strings(node) for m in EXPRESSION.findall(s)]
+    if isinstance(node, dict) and isinstance(node.get("if"), str):
+        exprs.append(node["if"])
+    return any(WHOLE_SECRETS.search(e) for e in exprs)
 
 # A compile cache can be poisoned by any of its writers, so nothing released is
 # built through it: a gated or exempt job must not read its credentials, use its
@@ -96,7 +125,7 @@ def publishing(job: dict, workflow_perms) -> list[str]:
         reasons += [f"{k}: write" for k, v in perms.items() if k in WRITE and v == "write"]
     elif perms == "write-all":
         reasons.append("write-all")
-    names = secret_names(yaml.safe_dump(job, sort_keys=False))
+    names = secret_names(job)
     reasons += [
         f"secrets.{n}" for n in sorted(names - {"GITHUB_TOKEN"})
         if not any(n.startswith(prefix) for prefix in NON_PUBLISHING_SECRETS)
@@ -113,7 +142,9 @@ def faults(workflows: Path) -> tuple[list[str], list[str]]:
         doc = yaml.safe_load(text) or {}
         workflow_perms = doc.get("permissions")
         dry_run_mode = has_dry_run(doc, text)
-        for n in sorted(secret_names(yaml.safe_dump(doc.get("env") or {}, sort_keys=False)) & RELEASE_SECRETS):
+        if whole_secrets(doc.get("env") or {}):
+            found.append(f"{path.name} reads the secrets context whole or by a computed name in a workflow-level env:")
+        for n in sorted(secret_names(doc.get("env") or {}) & RELEASE_SECRETS):
             found.append(f"{path.name} reads secrets.{n} in a workflow-level env: (inherited by every job, outside environment: {ENVIRONMENT})")
         for name, job in (doc.get("jobs") or {}).items():
             if not isinstance(job, dict):
@@ -124,14 +155,16 @@ def faults(workflows: Path) -> tuple[list[str], list[str]]:
             why = publishing(job, workflow_perms)
             where = f"{path.name} job {name}"
             key = (path.name, name)
-            for n in sorted(secret_names(yaml.safe_dump(job, sort_keys=False)) & RELEASE_SECRETS):
+            if whole_secrets(job) or any(whole_secrets(step) for step in job.get("steps") or [] if isinstance(step, dict)):
+                found.append(f"{where} reads the secrets context whole or by a computed name (toJSON(secrets), secrets[<expression>]): name each secret it needs")
+            for n in sorted(secret_names(job) & RELEASE_SECRETS):
                 if env_name != ENVIRONMENT:
                     found.append(f"{where} reads secrets.{n} without environment: {ENVIRONMENT}")
             if "uses" in job:
                 passed = job.get("secrets")
                 if passed == "inherit":
                     found.append(f"{where} calls a reusable workflow with secrets: inherit (a called workflow cannot be put behind environment: {ENVIRONMENT})")
-                elif isinstance(passed, dict) and secret_names(yaml.safe_dump(passed)) & RELEASE_SECRETS:
+                elif isinstance(passed, dict) and secret_names(passed) & RELEASE_SECRETS:
                     found.append(f"{where} maps a release secret in secrets: to a reusable workflow (a called workflow cannot be put behind environment: {ENVIRONMENT})")
             uses_cache = bool(COMPILE_CACHE.search(yaml.safe_dump(job, sort_keys=False)))
             if uses_cache and (env_name == ENVIRONMENT or key in EXEMPT):
@@ -213,6 +246,15 @@ def self_test(root: Path) -> int:
         "secrets: inherit to a reusable workflow": (leak.format(top="", job="    uses: ./.github/workflows/x.yml\n    secrets: inherit\n"), "secrets: inherit"),
         "a release secret mapped into a reusable workflow": (leak.format(top="", job=f"    uses: ./.github/workflows/x.yml\n    secrets:\n      k: {key}\n"), "maps a release secret in secrets:"),
         "an exempt-listed job reading a release secret": (leak.replace("  sign:", "  build:").format(top="", job=steps.format(step=f"env:\n          K: {key}\n        run: echo")), reads),
+        "a release secret by index inside a multiline run: block": (leak.format(top="", job=steps.format(
+            step="run: |\n          echo \"${{ secrets['RYEOS_PUBLISHER_KEY'] }}\" > k\n          echo done")), reads),
+        "a release secret named in lower case": (leak.format(top="", job=steps.format(step="run: echo ${{ secrets.ryeos_publisher_key }}")), reads),
+        "a release secret in mixed case by index, in an exempt-listed job": (leak.replace("  sign:", "  build:").format(top="", job=steps.format(
+            step="run: |\n          echo \"${{ Secrets['Ryeos_Publisher_Key'] }}\"\n          echo done")), reads),
+        "the secrets context whole in a step env": (leak.format(top="", job=steps.format(step="env:\n          ALL: ${{ toJSON(secrets) }}\n        run: echo")), "whole or by a computed name"),
+        "a secret by a computed name": (leak.format(top="", job=steps.format(step="run: echo ${{ secrets[format('{0}_KEY', 'RYEOS_PUBLISHER')] }}")), "whole or by a computed name"),
+        "the secrets context whole in a step if:": (leak.format(top="", job=steps.format(step="if: contains(toJSON(secrets), 'x')\n        run: echo")), "whole or by a computed name"),
+        "the secrets context whole in a workflow-level env": (leak.format(top="env:\n  ALL: ${{ toJSON(secrets) }}\n", job=steps.format(step="run: echo")), "whole or by a computed name in a workflow-level env"),
     })
     for label, (text, expect) in plants.items():
         with tempfile.TemporaryDirectory() as tmp:
@@ -220,7 +262,7 @@ def self_test(root: Path) -> int:
             for p in source.glob("*.y*ml"):
                 shutil.copyfile(p, work / p.name)
             target = "qualify-planted.yml" if label == "a publishing job outside publish-* names" else "publish-planted.yml"
-            if label.startswith("an exempt-listed"):
+            if label.startswith("an exempt-listed") or "exempt-listed job" in label:
                 target = "build-controller-from-release.yml"
             (work / target).write_text(text)
             got = faults(work)[0]
