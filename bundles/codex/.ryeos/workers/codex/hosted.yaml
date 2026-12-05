@@ -1,9 +1,11 @@
-# ryeos:signed:2026-12-01T05:07:04Z:681165df6034ddc917e4b5c6da45ffb8ac506f61dcb994d274fe94fab4f1aa90:KtmQFo/NHrzpvfmvLX+XpybjVfXoTLlWBYSWu4Ig6E9iu331N/rzNDC8+SeI7Sf12jMcgPYG+oJzI7gP/wwCCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T02:09:38Z:739cc7d66aa388263ee75befe5d2012973fcb203861ef8bac4c2cb6eea178856:wkX3dKpxnmos8OIGL6EV32KiQgR1/+yRyP6MphpU+h4F6DT14/t4OpHYUkNuvLofdQ5er6sIHIIjlwCQc0R8CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "codex"
 version: "1.0.4"
 executor_id: "@subprocess"
 description: "Codex App Server profile for one RyeOS session-bound worker execution."
 execution_protocol: protocol:ryeos/core/structured_session
+recording_depths:
+  - { protocol: "protocol:ryeos/core/structured_session", depth: structured }
 external_product_slots: []
 supported_target:
   os: linux
