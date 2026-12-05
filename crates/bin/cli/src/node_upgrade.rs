@@ -4364,6 +4364,68 @@ mod tests {
         );
     }
 
+    fn command_registration_body(bundles: serde_json::Value) -> serde_json::Value {
+        json!({
+            "schema": 1,
+            "claim_rules": [],
+            "system_source_caps": [],
+            "bundle_source_caps": bundles
+        })
+    }
+
+    #[test]
+    fn a_retaken_section_gaining_an_empty_bundle_entry_needs_a_choice() {
+        let node = command_registration_body(json!({}));
+        let shipped = command_registration_body(json!({"x": []}));
+        let sections = one_section("command_registration", node, Some(shipped), false);
+        assert_eq!(sections[0].judgement, Judgement::Wider);
+        let plan = build_plan(&with_sections(sections, true));
+        assert_eq!(plan.section_choices_needed, ["command_registration"]);
+        assert_eq!(
+            apply_preconditions(&plan, everything_allowed())
+                .unwrap_err()
+                .code,
+            CODE_SECTION_CHOICE_REQUIRED
+        );
+    }
+
+    #[test]
+    fn a_new_command_registration_section_with_any_entry_needs_a_reset() {
+        let new = only_in_profile(
+            "command_registration",
+            command_registration_body(json!({"core": []})),
+        );
+        assert_eq!(new[0].judgement, Judgement::Wider);
+        let mut facts = with_sections(new, true);
+        assert_eq!(
+            build_plan(&facts).section_choices_needed,
+            ["command_registration"]
+        );
+        facts
+            .section_choices
+            .reset
+            .insert("command_registration".to_owned());
+        assert!(apply_preconditions(&build_plan(&facts), everything_allowed()).is_ok());
+    }
+
+    #[test]
+    fn a_launch_trust_body_of_another_schema_could_not_be_judged_and_needs_a_choice() {
+        let node = json!({"schema": 2, "admit": {}});
+        let shipped = launch_trust_body(json!({}));
+        let sections = one_section("launch_trust", node, Some(shipped), true);
+        assert!(sections[0].unparsed);
+        assert_eq!(sections[0].judgement, Judgement::Wider);
+        assert!(
+            sections[0]
+                .verdict_text()
+                .contains("could not be judged: the body does not parse")
+        );
+        assert_eq!(
+            build_plan(&with_sections(sections, true)).section_choices_needed,
+            ["launch_trust"]
+        );
+    }
+
     #[test]
     fn a_stale_generation_listed_meaning_blind_still_needs_a_choice_for_a_retaken_section() {
         use ryeos_node_runtime::node_policy::generation::InstalledPolicyBodies;

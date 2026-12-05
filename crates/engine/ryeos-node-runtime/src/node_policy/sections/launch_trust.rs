@@ -163,7 +163,14 @@ impl NodePolicySection for NodeLaunchTrustPolicySection {
 
 /// Whether `body` reads as this section.
 pub fn parses(body: &Value) -> bool {
-    serde_json::from_value::<NodeLaunchTrustPolicy>(body.clone()).is_ok()
+    read_current(body).is_some()
+}
+
+/// The body as this section's current schema, or `None`.
+fn read_current(body: &Value) -> Option<NodeLaunchTrustPolicy> {
+    serde_json::from_value::<NodeLaunchTrustPolicy>(body.clone())
+        .ok()
+        .filter(|policy| policy.schema == 1)
 }
 
 /// The body of a section that admits nothing beyond each kind's default.
@@ -176,8 +183,7 @@ pub fn grants_nothing() -> Value {
 /// cannot be compared is never passed as safe; [`parses`] tells that case
 /// apart.
 pub fn widens(shipped: &Value, node: &Value) -> bool {
-    let read = |body: &Value| serde_json::from_value::<NodeLaunchTrustPolicy>(body.clone()).ok();
-    let (Some(shipped), Some(node)) = (read(shipped), read(node)) else {
+    let (Some(shipped), Some(node)) = (read_current(shipped), read_current(node)) else {
         return true;
     };
     node.admit.iter().any(|(kind, classes)| {
@@ -231,6 +237,13 @@ mod tests {
         assert!(!super::widens(&shipped, &none));
         assert!(!super::widens(&shipped, &shipped));
         assert!(super::widens(&shipped, &serde_json::json!({"schema": 1})));
+    }
+
+    #[test]
+    fn a_body_of_another_schema_does_not_parse_and_is_wider() {
+        let other = serde_json::json!({"schema": 2, "admit": {}});
+        assert!(!super::parses(&other));
+        assert!(super::widens(&super::grants_nothing(), &other));
     }
 
     #[test]

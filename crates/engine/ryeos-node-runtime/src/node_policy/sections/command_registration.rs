@@ -110,9 +110,11 @@ impl NodePolicySection for CommandRegistrationPolicySection {
 }
 
 /// Whether `node` carries a grant that `shipped` does not: a claim rule, a
-/// system-source capability, or a bundle-source capability (or a bundle entry
-/// with one) absent from the shipped body. A body that does not read as this
-/// section is judged wider.
+/// system-source capability, a bundle entry absent from the shipped body
+/// (whatever its capabilities: the entry itself lets that bundle register
+/// commands that need no capability), or a bundle-source capability the
+/// shipped entry lacks. A body that does not read as the current schema of
+/// this section is judged wider.
 pub fn widens(shipped: &Value, node: &Value) -> bool {
     let (Some(shipped), Some(node)) = (read_grants(shipped), read_grants(node)) else {
         return true;
@@ -126,9 +128,10 @@ pub fn widens(shipped: &Value, node: &Value) -> bool {
         let Some(caps) = caps.as_array() else {
             return true;
         };
-        let known = shipped.bundles.get(name).and_then(Value::as_array);
-        caps.iter()
-            .any(|cap| !known.is_some_and(|known| known.contains(cap)))
+        let Some(known) = shipped.bundles.get(name).and_then(Value::as_array) else {
+            return true;
+        };
+        caps.iter().any(|cap| !known.contains(cap))
     })
 }
 
@@ -140,6 +143,13 @@ struct Grants<'a> {
 }
 
 fn read_grants(body: &Value) -> Option<Grants<'_>> {
+    let schema = u32::try_from(body.get("schema")?.as_u64()?).ok()?;
+    if !CommandRegistrationPolicySection
+        .accepted_schemas()
+        .contains(&schema)
+    {
+        return None;
+    }
     Some(Grants {
         rules: body.get("claim_rules")?.as_array()?,
         system: body.get("system_source_caps")?.as_array()?,
@@ -147,7 +157,8 @@ fn read_grants(body: &Value) -> Option<Grants<'_>> {
     })
 }
 
-/// Whether `body` has the three grant lists the judge compares.
+/// Whether `body` is the current schema of this section with the three grant
+/// lists the judge compares.
 pub fn parses(body: &Value) -> bool {
     read_grants(body).is_some()
 }
@@ -197,6 +208,26 @@ mod tests {
         assert!(!super::widens(&shipped, &body(&[], &[("core", &[])])));
         assert!(!super::widens(&shipped, &shipped));
         assert!(super::widens(&shipped, &json!({"schema": 1})));
+    }
+
+    #[test]
+    fn a_bundle_entry_the_base_lacks_is_wider_even_with_no_capabilities() {
+        let base = body(&[], &[]);
+        let gained = body(&[], &[("x", &[])]);
+        assert!(super::widens(&base, &gained));
+        assert!(super::widens(
+            &super::grants_nothing(),
+            &json!({"schema": 1, "claim_rules": [], "system_source_caps": [], "bundle_source_caps": {"core": []}})
+        ));
+        assert!(!super::widens(&gained, &base));
+    }
+
+    #[test]
+    fn a_body_of_another_schema_does_not_parse() {
+        let mut other = super::grants_nothing();
+        other["schema"] = json!(2);
+        assert!(!super::parses(&other));
+        assert!(super::widens(&super::grants_nothing(), &other));
     }
 
     #[test]
