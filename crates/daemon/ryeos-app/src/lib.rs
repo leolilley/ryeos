@@ -151,6 +151,7 @@ pub mod temp_dir_guard;
 pub mod thread_lifecycle;
 pub mod thread_list_read;
 pub mod thread_tree_read;
+pub mod turn_metrics;
 pub mod vault;
 pub mod worker_handoff;
 pub mod write_barrier;
