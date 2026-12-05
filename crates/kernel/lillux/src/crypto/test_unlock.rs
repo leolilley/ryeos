@@ -141,8 +141,6 @@ pub fn adopt_at_start() {
 mod tests {
     use super::*;
     use crate::sealed_secret_descriptor::seal_secret_payload;
-    use std::os::fd::AsRawFd as _;
-    use std::os::unix::fs::FileExt as _;
 
     fn payload(secret: u8) -> Vec<u8> {
         let mut bytes = MARKER.to_vec();

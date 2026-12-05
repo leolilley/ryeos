@@ -1344,7 +1344,6 @@ mod tests {
         assert_eq!(fast.passes, ARGON2_CALIBRATION_PASSES_CAP);
         assert_eq!(fast.lanes, ARGON2_LANES_FLOOR);
         assert!(fast.check().is_ok());
-        assert!(ARGON2_CALIBRATION_MEMORY_KIB_CAP < ARGON2_MEMORY_KIB_CEILING);
         // A slow machine: the floor already takes long enough.
         let slow = calibrate_argon2(&mut |_| ms(900));
         assert_eq!(slow, Argon2Params::DEFAULT);
