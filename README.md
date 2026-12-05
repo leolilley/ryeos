@@ -185,11 +185,12 @@ authority.
 
 ## Quick start
 
-The supported production target is x86-64 Linux 6.9 or newer with glibc 2.34 or
-newer. The kernel is the requirement that usually binds: Debian 13+, Ubuntu
-26.04, Ubuntu 24.04 with the HWE kernel, Fedora, Arch and Void meet both.
-Debian 12 (stock kernel 6.1) and Ubuntu 22.04 (5.15) have a new enough glibc
-but need a newer kernel. `ryeos init` and the installer refuse a host below that by name. On a
+A node runs on x86-64 Linux 6.9 or newer with glibc 2.34 or newer. Tested and
+promised: Debian 13+, Ubuntu 26.04, Ubuntu 24.04 with the HWE kernel, Fedora,
+Arch and Void. Any other host that meets both floors runs without that promise.
+The kernel is the floor that usually binds: Debian 12 (stock kernel 6.1) and
+Ubuntu 22.04 (5.15) have a new enough glibc but need a newer kernel.
+`ryeos init` and the installer refuse a host below either floor by name. On a
 bare machine, local nodes run under a native host service; today that host
 service only supports `runit` (`systemd` support ships in `0.6.0`). See the
 [platform support matrix](bundles/ryeos-docs/.ryeos/knowledge/ryeos/core/platform-support.md).
