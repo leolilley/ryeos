@@ -67,6 +67,7 @@ paths = [
     "crates/bin/cli/src/lifecycle_credential_backup.rs",
     "crates/bin/cli/src/lifecycle_key_link.rs",
     "crates/bin/cli/src/lifecycle_offline_operation.rs",
+    "crates/bin/cli/src/lifecycle_principal_authoring.rs",
     "crates/bin/cli/src/lifecycle_trust.rs",
     "crates/daemon/ryeos-api/src/handlers/offline_operations.rs",
     "crates/daemon/ryeos-api/src/handlers/project_owner.rs",
@@ -498,6 +499,11 @@ paths = ["crates/state/ryeos-state/src/project_materialization.rs"]
 
 [tests.plan_tool_e2e]
 covers = ["ryeos-accounting", "ryeos-chat-stub", "ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-http-egress", "ryeos-provider-contract", "ryeos-runtime"]
+
+[tests.principal_record_join_e2e]
+covers = []
+paths = ["crates/daemon/ryeos-app/src/thread_list_read.rs", "crates/engine/ryeos-engine/src/authority/trust/**"]
+authority = true
 
 [tests.product_transport_large_content_e2e]
 covers = ["ryeos-api", "ryeos-http-transport", "ryeos-node", "ryeos-node-runtime", "ryeos-project-capture", "ryeos-state"]

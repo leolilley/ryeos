@@ -361,6 +361,21 @@ const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
         category: "maintenance",
     },
     LocalCommandDescriptor {
+        tokens: &["trust", "principal", "add-key"],
+        summary: "Write a principal record with one more key, signed by the new key and an active key (`add-key request` and `add-key complete` split it across two devices); touches no node",
+        category: "meta",
+    },
+    LocalCommandDescriptor {
+        tokens: &["trust", "principal", "retire-key"],
+        summary: "Write a principal record with one key retired, signed by another active key; touches no node",
+        category: "meta",
+    },
+    LocalCommandDescriptor {
+        tokens: &["trust", "principal", "revoke-key"],
+        summary: "Write a principal record with one key revoked, signed by another active key; touches no node",
+        category: "meta",
+    },
+    LocalCommandDescriptor {
         tokens: &["agent"],
         summary: "Run the per-user signing agent, or show its status (`agent status`) or stop it (`agent stop`)",
         category: "lifecycle",
@@ -670,7 +685,10 @@ pub async fn try_dispatch(
             Ok(true)
         }
         ("trust", Some("principal"))
-            if matches!(argv.get(2).map(String::as_str), Some("pin" | "unpin")) =>
+            if matches!(
+                argv.get(2).map(String::as_str),
+                Some("pin" | "unpin" | "add-key" | "retire-key" | "revoke-key")
+            ) =>
         {
             crate::lifecycle_trust::run_principal(argv[2].as_str(), &argv[3..], console)
                 .map_err(map_local_err)?;

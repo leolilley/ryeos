@@ -18,12 +18,18 @@
 use std::path::Path;
 
 use anyhow::Result;
-use ryeos_client_transport::wallet::prompt::TerminalPrompt;
+use ryeos_client_transport::wallet::prompt::{PasswordPrompt, TerminalPrompt};
 use ryeos_client_transport::wallet::resolver::{KeyFilePublic, PersonSigner, read_public};
 
 /// Resolve `path` for domain signing.
 pub fn resolve(path: &Path) -> Result<PersonSigner> {
     PersonSigner::resolve(path, Box::new(TerminalPrompt)).map_err(anyhow::Error::from)
+}
+
+/// [`resolve`] with a caller's own password prompt, for a signing whose
+/// prompt must say what is being signed.
+pub fn resolve_with_prompt(path: &Path, prompt: Box<dyn PasswordPrompt>) -> Result<PersonSigner> {
+    PersonSigner::resolve(path, prompt).map_err(anyhow::Error::from)
 }
 
 /// The key file's fingerprint and public key, from its header.

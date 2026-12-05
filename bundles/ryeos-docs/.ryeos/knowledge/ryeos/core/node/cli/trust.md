@@ -1,10 +1,10 @@
-<!-- ryeos:signed:2026-12-05T06:24:45Z:63857070215c89a49ce53276b183bdea542f24dcaaaa6f4739e4b08ca87e726e:bArXRjacQs3skV3aQ4IF3M8jfuNcFu8tCE2yCJfDqjsdZAaJIgzjeRpcrstlWzeSQP5fE+YJkaHuX2PKdaQ/AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T22:36:49Z:d886e66479d2c9a0c1bd1d4e1c7e94e544e63045bb1c104b2f8abc68bef26211:lZGOyK43Vq+ENosDfoC/ZB6jsWWUtrYAWeWawtU8JcV/Ov+WFWwFboaDwOt392YGx0s6YtiAjBYI+3CDtfiKCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, trust]
 version: "1.0.0"
 description: >
-  CLI reference: pinning, scoping, retiring and revoking signers; project registrations; key rotation.
+  CLI reference: pinning, scoping, retiring and revoking signers; principal records; project registrations; key rotation.
 ---
 
 # Trust verbs
@@ -40,6 +40,75 @@ Each change appends a node-signed, hash-chained key event under
 ### The development key on a node that holds official bundles
 
 The repository's development publisher key (`741a8bc6…`) has a published private half, so anyone can sign with it. A node whose profile or an installed bundle verifies under an official publisher key (current or retired) is mixed if it also trusts a known-public key: anything signed with the public key would load beside the official set. That is refused with `known_public_trust_in_mixed_node` at `ryeos init` (a `--trust-file` naming the key beside an official-signed profile or bundle), at every start, by a `ryeos trust pin` of the key on such a node, and by `ryeos node doctor`, whose `known_public_trust` row fails and names the key. A development node, signed under the development key, with bundles of your own or of a third party beside it, is not refused; doctor's `known_public_trust` row warns, with the key's label, that anything signed with the public key loads beside those bundles. A retired known-public key is refused the same way until a build refuses every new registration under a retired signer; doctor then warns instead, until the key is revoked. Initialise an official-signed set without the development trust file; on a node that keeps state, replace its dev-signed bundles with official-signed ones, then retire and revoke the key.
+
+### Principal records
+
+A principal record names the keys that act for one principal: a root key plus a
+hash-chained list of signed events that add, retire and revoke keys. A node
+pins a record with `ryeos trust principal pin` and withdraws it with
+`ryeos trust principal unpin`; both are signed offline operations that refuse on
+a running node.
+
+| Verb | Effect |
+|---|---|
+| `ryeos trust principal add-key --record <file> --key <new key file> --signer-key <active key file> --out <file>` | Write the record with one more key. The new key and an active key of the principal both sign the same event, the new key first |
+| `ryeos trust principal add-key request --record <file> --key <new key file> --signer fp:<hex> --out <file>` | Where the new key is: sign, as the new key, a request to join, and write the half-signed request |
+| `ryeos trust principal add-key complete --record <file> --request <file> --signer-key <active key file> --out <file>` | Where an active key is: check the request, sign as the signer and write the extended record |
+| `ryeos trust principal retire-key --record <file> --subject fp:<hex> --signer-key <active key file> --out <file>` | Write the record with one key retired: it stops signing but its past statements stand |
+| `ryeos trust principal revoke-key --record <file> --subject fp:<hex> --signer-key <active key file> --out <file>` | Write the record with one key revoked: its statements stand only if vouched |
+
+These verbs read the record you name, write the extended record to `--out`
+(atomic, mode 0644, never over `--record`) and touch no node. Apply the result
+with `ryeos trust principal pin --record <out> --expect-head <digest>`; the verb
+prints that command with the new head digest.
+
+Every signature goes through the wallet under the principal-event signing
+domain, which is step-up: the password is asked again for each signature, even
+while the agent is unlocked. The prompt names the principal, the event kind and
+number, the key the event is about and the key that signs. For `retire-key` and
+`revoke-key` it also says when the subject is the root key and when the signer
+would be left as the only active key. No verb reads a key file itself, and the
+agent's journal records the digest of each event it signed.
+
+**Adding a key from a second device.** An `add_key` carries two signatures over
+one event digest: the new key proves its holder chose to join, and an active key
+admits it after seeing which key that is. When the keys are on different
+devices, nothing private travels:
+
+1. On the new device: `ryeos trust principal add-key request --record <record>
+   --key <new key file> --signer fp:<active key> --out request.json`. It signs as
+   the new key and writes the half-signed request.
+2. Carry `request.json` and the current record to a device that holds an active
+   key: `ryeos trust principal add-key complete --record <record> --request
+   request.json --signer-key <active key file> --out extended.json`.
+3. Pin `extended.json` on each node with `ryeos trust principal pin`.
+
+When both key files are on one device, `add-key` with `--key` and `--signer-key`
+does both signatures in one command.
+
+Each verb refuses before any signature, with a typed code: the record does not
+verify (`principal_record_*`); the request is not the record's next event
+(`principal_event_stale`, build the request again); the request is for another
+principal (`principal_event_principal_mismatch`); the request was changed after
+the new key signed it (`principal_event_request_tampered`); the new key's public
+key does not hash to the subject (`principal_event_subject_key_mismatch`); the
+signer is unknown, not active, or the subject itself
+(`principal_event_signer_unknown`, `principal_event_signer_not_active`,
+`principal_event_signer_is_subject`); the key given does not match the signer
+the request names (`principal_event_signer_key_mismatch`); the key is already in
+the record (`principal_event_key_already_present`); a retire names a key that is
+not active (`principal_event_subject_not_active`); a revoke names a key that is
+already revoked (`principal_event_subject_already_revoked`); the subject is not
+in the record (`principal_event_subject_unknown`); and `--out` is the `--record`
+file, a link, or inside an app root's `.ryeos/node`
+(`principal_event_out_refused`). The extended record is verified again before
+`--out` is written, so a record that does not verify is never written.
+`vouch` events are not authored by these verbs.
+
+A key added this way is owned by the principal, which a grant does not give: a
+grant gives scopes, not ownership. Until a node pins the extended record, a
+key link (`ryeos key link`) stays the way to make a second key act for the same
+owner there.
 
 ### Project registrations
 

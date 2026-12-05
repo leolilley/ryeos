@@ -1,5 +1,7 @@
 //! `ryeos trust {pin,scope,retire,revoke,succeed,succession-statement}` and `ryeos trust principal
-//! {pin,unpin}`: request builders for the signed offline trust operations.
+//! {pin,unpin}`: request builders for the signed offline trust operations. The
+//! principal verbs that author record events (`add-key`, `retire-key`,
+//! `revoke-key`) live in `lifecycle_principal_authoring`.
 //!
 //! Each verb turns its flags into an operation, arguments and inputs and
 //! applies it to the stopped local node through the same library the daemon
@@ -368,6 +370,9 @@ pub fn run_principal(verb: &str, argv: &[String], console: &crate::tty::Console)
     match verb {
         "pin" => run_principal_pin(argv, console),
         "unpin" => run_principal_unpin(argv, console),
+        "add-key" => crate::lifecycle_principal_authoring::run_add_key(argv, console),
+        "retire-key" => crate::lifecycle_principal_authoring::run_retire_key(argv, console),
+        "revoke-key" => crate::lifecycle_principal_authoring::run_revoke_key(argv, console),
         other => bail!("unknown trust principal verb `{other}`"),
     }
 }

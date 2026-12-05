@@ -91,6 +91,7 @@ fn the_cli_files_that_use_the_person_key_resolver_are_pinned() {
             "crates/bin/cli/src/lifecycle_commands.rs",
             "crates/bin/cli/src/lifecycle_key_link.rs",
             "crates/bin/cli/src/lifecycle_offline_operation.rs",
+            "crates/bin/cli/src/lifecycle_principal_authoring.rs",
             "crates/bin/cli/src/lifecycle_registry.rs",
             "crates/bin/cli/src/lifecycle_trust.rs",
             "crates/bin/cli/src/offline_apply.rs",
@@ -463,4 +464,80 @@ fn a_planted_stdin_read_is_caught() {
     )));
     assert!(!reads_stdin("command.stdin(Stdio::null());"));
     assert!(!reads_stdin(&format!("// never {call}")));
+}
+
+/// The one CLI file that authors principal-record events.
+const PRINCIPAL_AUTHORING_FILE: &str = "crates/bin/cli/src/lifecycle_principal_authoring.rs";
+
+/// Whether `text` loads, opens or reads a key file itself, by any of the
+/// loaders and readers a key goes through.
+fn touches_a_key_file(text: &str) -> bool {
+    [
+        ["load_signing", "_key"].concat(),
+        ["key_file", "::"].concat(),
+        ["item_signing", "_key"].concat(),
+        ["consented_item", "_signing"].concat(),
+        ["open_in", "_process"].concat(),
+        ["sign_undomained", "_in_process"].concat(),
+        ["PRIVATE", " KEY"].concat(),
+        [".p", "em"].concat(),
+    ]
+    .iter()
+    .any(|needle| text.contains(needle.as_str()))
+}
+
+#[test]
+fn the_principal_event_verbs_sign_only_through_the_wallet_resolver() {
+    let root = repo_root();
+    let text = production_text(&root.join(PRINCIPAL_AUTHORING_FILE));
+    // No loader, key-file reader or item signer is named: the only way to a
+    // signature is the resolver.
+    assert!(!touches_a_key_file(&text));
+    // Exactly one place asks for a signature, through `person_key`, by domain.
+    assert_eq!(text.matches(".sign_in_domain(").count(), 1);
+    assert_eq!(text.matches("person_key::resolve_with_prompt(").count(), 1);
+    assert_eq!(text.matches("person_key::public_of(").count(), 1);
+    // The signed bytes are built by the engine from the event body.
+    assert!(text.contains("signing_domain_and_payload()"));
+    // The call sites of the engine's event signing helpers are pinned: this
+    // file is the only CLI code that builds a principal event signature.
+    assert_eq!(
+        files_containing("crates/bin/cli/src", "signing_domain_and_payload("),
+        [PRINCIPAL_AUTHORING_FILE]
+    );
+    assert_eq!(
+        files_containing("crates/bin/cli/src", "PrincipalEventBody {"),
+        [PRINCIPAL_AUTHORING_FILE]
+    );
+    // `SignedPrincipalEvent::sign` takes private keys; the CLI never calls it.
+    assert_eq!(
+        files_containing("crates/bin/cli/src", "SignedPrincipalEvent::sign("),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn a_planted_direct_key_load_in_the_event_verbs_is_caught() {
+    let load = ["let key = lillux::crypto::load_signing", "_key(path)?;"].concat();
+    assert!(touches_a_key_file(&load));
+    let opener = ["key_file", "::open_path(path, &unlock)"].concat();
+    assert!(touches_a_key_file(&opener));
+    assert!(!touches_a_key_file(
+        "let person = crate::person_key::resolve_with_prompt(&path, prompt)?;"
+    ));
+}
+
+#[test]
+fn the_wallet_signs_principal_events_under_the_engines_domain_and_asks_again() {
+    use ryeos_client_transport::wallet::domains::{Framing, PRINCIPAL_EVENT_DOMAIN};
+    assert_eq!(
+        PRINCIPAL_EVENT_DOMAIN,
+        ryeos_engine::trust::PRINCIPAL_EVENT_DOMAIN
+    );
+    assert_eq!(
+        framing_of(PRINCIPAL_EVENT_DOMAIN),
+        Some(Framing::DigestOfPrefixed)
+    );
+    assert!(requires_step_up(PRINCIPAL_EVENT_DOMAIN));
+    assert!(!NOT_STEP_UP.contains(&PRINCIPAL_EVENT_DOMAIN));
 }
