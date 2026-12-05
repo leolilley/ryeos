@@ -35,7 +35,7 @@ pub fn accept_imported_product(
     context: &HandlerContext,
     origin_admission_hash: &str,
     witness_hash: &str,
-    pinned_origin_key: &lillux::crypto::VerifyingKey,
+    pinned_origin_key: &lillux::crypto::PublicKey,
     maximum_bytes: u64,
 ) -> anyhow::Result<(ryeos_state::AdmissionResult, VerifiedProductWitness)> {
     crate::operator_authority::require_local_configured_operator(state, context)?;
@@ -62,7 +62,7 @@ pub fn accept_product_for_owner(
     owner_principal: &str,
     origin_admission_hash: &str,
     witness_hash: &str,
-    pinned_origin_key: &lillux::crypto::VerifyingKey,
+    pinned_origin_key: &lillux::crypto::PublicKey,
     maximum_bytes: u64,
 ) -> anyhow::Result<(ryeos_state::AdmissionResult, VerifiedProductWitness)> {
     require_hash(origin_admission_hash)?;
@@ -82,7 +82,7 @@ pub fn accept_product_for_owner(
     let evidence = ReceivedProductEvidence {
         schema: RECEIVED_PRODUCT_SCHEMA.into(),
         owner_principal: owner_principal.to_owned(),
-        origin_verifying_key: *pinned_origin_key.as_bytes(),
+        origin_verifying_key: crate::keys::ed25519_array(pinned_origin_key)?,
     };
     let signer = crate::state_store::NodeIdentitySigner::from_identity(&state.identity);
     let candidate =

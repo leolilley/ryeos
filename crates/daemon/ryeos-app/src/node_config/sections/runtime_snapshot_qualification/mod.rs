@@ -179,10 +179,7 @@ impl RetainedRuntimeSnapshotQualificationBinding {
             signer_key.fingerprint().to_hex() == self.signer,
             "retained snapshot qualification signer changed"
         );
-        let key = signer_key
-            .as_ed25519()
-            .copied()
-            .ok_or_else(|| anyhow::anyhow!("key is not an Ed25519 key"))?;
+        let key = signer_key;
         ensure!(
             !self.signed_source.is_empty()
                 && self.signed_source.len()
@@ -320,9 +317,9 @@ impl InstalledRuntimeSnapshotQualificationBinding {
             verifier_artifact_hash,
             BTreeMap::new(),
         );
-        let key = lillux::crypto::SigningKey::from_bytes(&[37; 32]);
-        fixture.signer = lillux::signature::compute_fingerprint(&key.verifying_key());
-        fixture.signer_verifying_key = key.verifying_key().to_bytes();
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[37; 32]);
+        fixture.signer = key.fingerprint().to_hex();
+        fixture.signer_verifying_key = crate::keys::ed25519_array(&key.public_key()).unwrap();
         let signed = lillux::signature::sign_content_at(
             &serde_yaml::to_string(&fixture.document).unwrap(),
             &key,

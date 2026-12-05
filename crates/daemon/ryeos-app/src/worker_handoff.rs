@@ -2791,7 +2791,7 @@ impl WorkerPlacementPreflightResponse {
     pub fn validate_against(
         &self,
         request: &WorkerPlacementPreflightRequest,
-        target_key: &lillux::crypto::VerifyingKey,
+        target_key: &lillux::crypto::PublicKey,
     ) -> anyhow::Result<()> {
         request.validate()?;
         self.evidence.validate()?;
@@ -3121,7 +3121,7 @@ impl WorkerHandoffAbortFenceEvidence {
 
     pub fn from_attestation(
         attestation: &Attestation,
-        verifying_key: &lillux::crypto::VerifyingKey,
+        verifying_key: &lillux::crypto::PublicKey,
     ) -> anyhow::Result<Self> {
         attestation.verify_with_key(verifying_key)?;
         if attestation.policy != WORKER_HANDOFF_ABORT_FENCE_POLICY
@@ -3200,7 +3200,7 @@ impl WorkerHandoffAdoptionReceiptEvidence {
 
     pub fn from_attestation(
         attestation: &Attestation,
-        verifying_key: &lillux::crypto::VerifyingKey,
+        verifying_key: &lillux::crypto::PublicKey,
     ) -> anyhow::Result<Self> {
         attestation.verify_with_key(verifying_key)?;
         if attestation.policy != WORKER_HANDOFF_ADOPTION_RECEIPT_POLICY
@@ -3318,7 +3318,7 @@ impl WorkerHandoffTerminalCompletionEvidence {
 
     pub fn from_attestation(
         attestation: &Attestation,
-        verifying_key: &lillux::crypto::VerifyingKey,
+        verifying_key: &lillux::crypto::PublicKey,
     ) -> anyhow::Result<Self> {
         attestation.verify_with_key(verifying_key)?;
         if attestation.policy != WORKER_HANDOFF_TERMINAL_COMPLETION_POLICY
@@ -3374,7 +3374,7 @@ impl WorkerHandoffTerminalFailureEvidence {
 
     pub fn from_attestation(
         attestation: &Attestation,
-        verifying_key: &lillux::crypto::VerifyingKey,
+        verifying_key: &lillux::crypto::PublicKey,
     ) -> anyhow::Result<Self> {
         attestation.verify_with_key(verifying_key)?;
         if attestation.policy != WORKER_HANDOFF_TERMINAL_FAILURE_POLICY
@@ -3394,7 +3394,7 @@ impl WorkerHandoffTerminalFailureEvidence {
 impl WorkerHandoffTargetTerminalEvidence {
     pub fn from_attestation(
         attestation: &Attestation,
-        verifying_key: &lillux::crypto::VerifyingKey,
+        verifying_key: &lillux::crypto::PublicKey,
     ) -> anyhow::Result<Self> {
         match attestation.policy.as_str() {
             WORKER_HANDOFF_ADOPTION_RECEIPT_POLICY => Ok(Self::Adoption(
@@ -4573,14 +4573,14 @@ mod tests {
     };
 
     struct PreflightTestSigner {
-        signing_key: lillux::crypto::SigningKey,
+        signing_key: lillux::crypto::Ed25519SigningKey,
         fingerprint: String,
     }
 
     impl PreflightTestSigner {
         fn new() -> Self {
-            let signing_key = lillux::crypto::SigningKey::from_bytes(&[42; 32]);
-            let fingerprint = lillux::crypto::fingerprint(&signing_key.verifying_key());
+            let signing_key = lillux::crypto::Ed25519SigningKey::from_seed(&[42; 32]);
+            let fingerprint = signing_key.fingerprint().to_hex();
             Self {
                 signing_key,
                 fingerprint,
@@ -4590,16 +4590,15 @@ mod tests {
 
     impl Signer for PreflightTestSigner {
         fn sign(&self, data: &[u8]) -> Vec<u8> {
-            use lillux::crypto::Signer as _;
-            self.signing_key.sign(data).to_bytes().to_vec()
+            self.signing_key.sign(data).as_bytes().to_vec()
         }
 
         fn fingerprint(&self) -> &str {
             &self.fingerprint
         }
 
-        fn verifying_key(&self) -> lillux::crypto::VerifyingKey {
-            self.signing_key.verifying_key()
+        fn verifying_key(&self) -> lillux::crypto::PublicKey {
+            self.signing_key.public_key()
         }
     }
 
@@ -5153,21 +5152,21 @@ mod tests {
             evidence,
         };
         response
-            .validate_against(&request, &target.verifying_key())
+            .validate_against(&request, &target.public_key())
             .unwrap();
 
         let mut wrong_owner = request.clone();
         wrong_owner.owner_principal = "fp:other-owner".into();
         assert!(
             response
-                .validate_against(&wrong_owner, &target.verifying_key())
+                .validate_against(&wrong_owner, &target.public_key())
                 .is_err()
         );
 
         response.evidence.target_credential_generation += 1;
         assert!(
             response
-                .validate_against(&request, &target.verifying_key())
+                .validate_against(&request, &target.public_key())
                 .is_err()
         );
     }

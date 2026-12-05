@@ -1819,8 +1819,8 @@ pub(super) mod tests {
         };
         let operation = "3".repeat(64);
         let placement = qualification_candidate_placement_key(&coordinate, &operation).unwrap();
-        let owner_key = lillux::crypto::generate_signing_key();
-        let supervisor_key = lillux::crypto::generate_signing_key();
+        let owner_key = lillux::crypto::Ed25519SigningKey::generate();
+        let supervisor_key = lillux::crypto::Ed25519SigningKey::generate();
         let binding = ExecutionChannelBinding {
             schema: EXECUTION_CHANNEL_BINDING_SCHEMA,
             execution_mode: ryeos_state::external_execution::ExternalExecutionMode::QualificationStructuredSession {},
@@ -1833,8 +1833,8 @@ pub(super) mod tests {
             supervisor_runtime_hash: program.runtime_manifest_hash.clone(),
             candidate_program_digest: program.digest().unwrap(),
             channel_nonce: "f".repeat(64),
-            owner_public_key: STANDARD.encode(owner_key.verifying_key().as_bytes()),
-            supervisor_public_key: STANDARD.encode(supervisor_key.verifying_key().as_bytes()),
+            owner_public_key: STANDARD.encode(owner_key.public_key().raw_bytes()),
+            supervisor_public_key: STANDARD.encode(supervisor_key.public_key().raw_bytes()),
             issued_at_ms: 1,
             execution_deadline_ms: 60_001,
             expires_at_ms: 120_001,

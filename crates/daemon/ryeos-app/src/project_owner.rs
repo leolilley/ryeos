@@ -207,15 +207,15 @@ pub fn require_expected_owner(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lillux::crypto::SigningKey;
+    use lillux::crypto::Ed25519SigningKey;
     use ryeos_engine::trust::{
         SignerRecord, SignerRole, SignerScope, SignerStatus, TrustEvent, TrustEventKind,
         compute_fingerprint,
     };
 
-    fn record(key: &SigningKey, status: SignerStatus) -> SignerRecord {
+    fn record(key: &Ed25519SigningKey, status: SignerStatus) -> SignerRecord {
         SignerRecord::new(
-            &key.verifying_key(),
+            &key.public_key(),
             "owner-test",
             SignerRole::ProjectAuthor,
             SignerScope::authoring_default(),
@@ -232,11 +232,11 @@ mod tests {
 
     #[test]
     fn expected_owner_is_compared_with_the_resolver_never_adopted() {
-        let node = SigningKey::from_bytes(&[1u8; 32]).verifying_key();
-        let root = SigningKey::from_bytes(&[2u8; 32]);
-        let successor = SigningKey::from_bytes(&[3u8; 32]);
-        let root_fp = compute_fingerprint(&root.verifying_key());
-        let successor_fp = compute_fingerprint(&successor.verifying_key());
+        let node = Ed25519SigningKey::from_seed(&[1u8; 32]).public_key();
+        let root = Ed25519SigningKey::from_seed(&[2u8; 32]);
+        let successor = Ed25519SigningKey::from_seed(&[3u8; 32]);
+        let root_fp = compute_fingerprint(&root.public_key());
+        let successor_fp = compute_fingerprint(&successor.public_key());
         let succeeded = TrustEvent {
             schema: "x".into(),
             seq: 1,
@@ -273,11 +273,11 @@ mod tests {
 
     #[test]
     fn a_root_admission_takes_the_owner_the_acting_key_resolves_to() {
-        let node = SigningKey::from_bytes(&[1u8; 32]).verifying_key();
-        let root = SigningKey::from_bytes(&[2u8; 32]);
-        let successor = SigningKey::from_bytes(&[3u8; 32]);
-        let root_fp = compute_fingerprint(&root.verifying_key());
-        let successor_fp = compute_fingerprint(&successor.verifying_key());
+        let node = Ed25519SigningKey::from_seed(&[1u8; 32]).public_key();
+        let root = Ed25519SigningKey::from_seed(&[2u8; 32]);
+        let successor = Ed25519SigningKey::from_seed(&[3u8; 32]);
+        let root_fp = compute_fingerprint(&root.public_key());
+        let successor_fp = compute_fingerprint(&successor.public_key());
         let succeeded = TrustEvent {
             schema: "x".into(),
             seq: 1,
@@ -334,13 +334,13 @@ mod tests {
     fn a_sealed_fire_states_its_project_only_while_the_key_speaks_for_its_owner() {
         use ryeos_engine::contracts::{LogicalProject, LogicalProjectAbsence};
         use ryeos_state::project_identity::{ProjectIdentity, ProjectName};
-        let node = SigningKey::from_bytes(&[1u8; 32]).verifying_key();
-        let root = SigningKey::from_bytes(&[2u8; 32]);
-        let successor = SigningKey::from_bytes(&[3u8; 32]);
-        let revoked = SigningKey::from_bytes(&[6u8; 32]);
-        let root_fp = compute_fingerprint(&root.verifying_key());
-        let successor_fp = compute_fingerprint(&successor.verifying_key());
-        let revoked_fp = compute_fingerprint(&revoked.verifying_key());
+        let node = Ed25519SigningKey::from_seed(&[1u8; 32]).public_key();
+        let root = Ed25519SigningKey::from_seed(&[2u8; 32]);
+        let successor = Ed25519SigningKey::from_seed(&[3u8; 32]);
+        let revoked = Ed25519SigningKey::from_seed(&[6u8; 32]);
+        let root_fp = compute_fingerprint(&root.public_key());
+        let successor_fp = compute_fingerprint(&successor.public_key());
+        let revoked_fp = compute_fingerprint(&revoked.public_key());
         let succeeded = TrustEvent {
             schema: "x".into(),
             seq: 1,
@@ -399,9 +399,9 @@ mod tests {
     /// project a key acts in: it refuses, never falls back to a solo owner.
     #[test]
     fn a_store_without_the_node_registry_refuses_owner_resolution() {
-        let node = SigningKey::from_bytes(&[1u8; 32]).verifying_key();
-        let key = SigningKey::from_bytes(&[5u8; 32]);
-        let fp = compute_fingerprint(&key.verifying_key());
+        let node = Ed25519SigningKey::from_seed(&[1u8; 32]).public_key();
+        let key = Ed25519SigningKey::from_seed(&[5u8; 32]);
+        let fp = compute_fingerprint(&key.public_key());
         let owner = solo(&fp);
         for trust in [
             TrustStore::empty(),
@@ -423,9 +423,9 @@ mod tests {
 
     #[test]
     fn a_key_with_no_succession_matches_only_its_own_principal() {
-        let node = SigningKey::from_bytes(&[1u8; 32]).verifying_key();
-        let key = SigningKey::from_bytes(&[4u8; 32]);
-        let fp = compute_fingerprint(&key.verifying_key());
+        let node = Ed25519SigningKey::from_seed(&[1u8; 32]).public_key();
+        let key = Ed25519SigningKey::from_seed(&[4u8; 32]);
+        let fp = compute_fingerprint(&key.public_key());
         let trust = TrustStore::from_registry(node, vec![record(&key, SignerStatus::Active)])
             .unwrap()
             .with_succession_chain(&[]);

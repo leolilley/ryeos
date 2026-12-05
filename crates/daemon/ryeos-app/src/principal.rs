@@ -415,11 +415,11 @@ mod tests {
     }
 
     fn record(
-        key: &lillux::crypto::SigningKey,
+        key: &lillux::crypto::Ed25519SigningKey,
         status: ryeos_engine::trust::SignerStatus,
     ) -> ryeos_engine::trust::SignerRecord {
         ryeos_engine::trust::SignerRecord::new(
-            &key.verifying_key(),
+            &key.public_key(),
             "principal-test",
             ryeos_engine::trust::SignerRole::ProjectAuthor,
             ryeos_engine::trust::SignerScope::authoring_default(),
@@ -427,10 +427,10 @@ mod tests {
         )
     }
 
-    fn key_fp(key: &lillux::crypto::SigningKey) -> String {
+    fn key_fp(key: &lillux::crypto::Ed25519SigningKey) -> String {
         format!(
             "fp:{}",
-            ryeos_engine::trust::compute_fingerprint(&key.verifying_key())
+            ryeos_engine::trust::compute_fingerprint(&key.public_key())
         )
     }
 
@@ -446,13 +446,13 @@ mod tests {
     /// plus an unrelated active `solo` key.
     fn rotated_registry() -> (
         ryeos_engine::trust::TrustStore,
-        [lillux::crypto::SigningKey; 3],
+        [lillux::crypto::Ed25519SigningKey; 3],
     ) {
         use ryeos_engine::trust::{SignerStatus, TrustEvent, TrustEventKind};
-        let node = lillux::crypto::SigningKey::from_bytes(&[1u8; 32]).verifying_key();
-        let root = lillux::crypto::SigningKey::from_bytes(&[2u8; 32]);
-        let successor = lillux::crypto::SigningKey::from_bytes(&[3u8; 32]);
-        let solo = lillux::crypto::SigningKey::from_bytes(&[4u8; 32]);
+        let node = lillux::crypto::Ed25519SigningKey::from_seed(&[1u8; 32]).public_key();
+        let root = lillux::crypto::Ed25519SigningKey::from_seed(&[2u8; 32]);
+        let successor = lillux::crypto::Ed25519SigningKey::from_seed(&[3u8; 32]);
+        let solo = lillux::crypto::Ed25519SigningKey::from_seed(&[4u8; 32]);
         let succeeded = TrustEvent {
             schema: "x".into(),
             seq: 1,
@@ -546,8 +546,8 @@ mod tests {
 
     fn link_entry(
         id: &str,
-        key: &lillux::crypto::SigningKey,
-        to: &lillux::crypto::SigningKey,
+        key: &lillux::crypto::Ed25519SigningKey,
+        to: &lillux::crypto::Ed25519SigningKey,
         not_after_secs: u64,
     ) -> ryeos_engine::trust::KeyLinkEntry {
         ryeos_engine::trust::KeyLinkEntry {
@@ -566,7 +566,7 @@ mod tests {
     #[test]
     fn hosted_space_for_a_key_whose_link_expired_is_a_typed_refusal_not_a_solo_space() {
         let (trust, [_, _, person]) = rotated_registry();
-        let added = lillux::crypto::SigningKey::from_bytes(&[5u8; 32]);
+        let added = lillux::crypto::Ed25519SigningKey::from_seed(&[5u8; 32]);
         let live =
             trust
                 .clone()
@@ -605,8 +605,8 @@ mod tests {
     #[test]
     fn hosted_space_for_a_key_linked_to_two_people_is_a_typed_conflict() {
         let (trust, [_, _, solo]) = rotated_registry();
-        let added = lillux::crypto::SigningKey::from_bytes(&[6u8; 32]);
-        let other = lillux::crypto::SigningKey::from_bytes(&[7u8; 32]);
+        let added = lillux::crypto::Ed25519SigningKey::from_seed(&[6u8; 32]);
+        let other = lillux::crypto::Ed25519SigningKey::from_seed(&[7u8; 32]);
         let conflicted = trust.with_key_links(vec![
             link_entry("link-a", &added, &solo, u64::MAX),
             link_entry("link-b", &added, &other, u64::MAX),
@@ -627,8 +627,8 @@ mod tests {
     #[test]
     fn hosted_space_for_a_revoked_key_is_a_typed_refusal() {
         use ryeos_engine::trust::SignerStatus;
-        let node = lillux::crypto::SigningKey::from_bytes(&[1u8; 32]).verifying_key();
-        let revoked = lillux::crypto::SigningKey::from_bytes(&[8u8; 32]);
+        let node = lillux::crypto::Ed25519SigningKey::from_seed(&[1u8; 32]).public_key();
+        let revoked = lillux::crypto::Ed25519SigningKey::from_seed(&[8u8; 32]);
         let trust = ryeos_engine::trust::TrustStore::from_registry(
             node,
             vec![record(&revoked, SignerStatus::Revoked)],
@@ -656,7 +656,7 @@ mod tests {
             .unwrap();
         // The same key under a registry that does not join it to the root
         // resolves to its own solo principal: nothing is cached on the key.
-        let node = lillux::crypto::SigningKey::from_bytes(&[1u8; 32]).verifying_key();
+        let node = lillux::crypto::Ed25519SigningKey::from_seed(&[1u8; 32]).public_key();
         let moved = ryeos_engine::trust::TrustStore::from_registry(
             node,
             vec![record(

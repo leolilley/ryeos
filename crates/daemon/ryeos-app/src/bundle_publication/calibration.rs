@@ -439,10 +439,10 @@ mod tests {
 
     #[test]
     fn calibration_attestation_is_domain_separated_and_node_bound() {
-        let key = lillux::crypto::SigningKey::from_bytes(&[31; 32]);
-        let fingerprint = lillux::crypto::fingerprint(&key.verifying_key());
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[31; 32]);
+        let fingerprint = key.fingerprint().to_hex();
         struct BoundSigner {
-            key: lillux::crypto::SigningKey,
+            key: lillux::crypto::Ed25519SigningKey,
             fingerprint: String,
         }
         impl Signer for BoundSigner {
@@ -450,11 +450,10 @@ mod tests {
                 &self.fingerprint
             }
             fn sign(&self, data: &[u8]) -> Vec<u8> {
-                use lillux::crypto::Signer as _;
-                self.key.sign(data).to_bytes().to_vec()
+                self.key.sign(data).as_bytes().to_vec()
             }
-            fn verifying_key(&self) -> lillux::crypto::VerifyingKey {
-                self.key.verifying_key()
+            fn verifying_key(&self) -> lillux::crypto::PublicKey {
+                self.key.public_key()
             }
         }
         let recipe = CalibrationRecipeIdentity {

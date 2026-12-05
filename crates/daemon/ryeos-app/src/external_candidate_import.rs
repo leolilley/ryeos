@@ -354,8 +354,8 @@ mod tests {
         root: std::path::PathBuf,
         pool: Arc<ExternalCandidateImportPool>,
         binding: ExecutionChannelBinding,
-        owner: lillux::crypto::SigningKey,
-        supervisor: lillux::crypto::SigningKey,
+        owner: lillux::crypto::Ed25519SigningKey,
+        supervisor: lillux::crypto::Ed25519SigningKey,
         next_supervisor_sequence: u64,
         previous_supervisor_digest: String,
         quiesce_sequence: u64,
@@ -413,8 +413,8 @@ mod tests {
 
             let retained = RetainedExternalExecutionBinding::test_fixture();
             let channel_authority = ExternalChannelAuthority::test_fixture(&"3".repeat(64));
-            let owner = lillux::crypto::SigningKey::from_bytes(&[19; 32]);
-            let supervisor = lillux::crypto::generate_signing_key();
+            let owner = lillux::crypto::Ed25519SigningKey::from_seed(&[19; 32]);
+            let supervisor = lillux::crypto::Ed25519SigningKey::generate();
             let now = lillux::time::timestamp_millis();
             let startup_deadline =
                 lillux::time::MonotonicDeadline::after(lillux::time::Duration::from_secs(60));
@@ -532,8 +532,8 @@ mod tests {
                 supervisor_runtime_hash: activation.supervisor_runtime_hash,
                 candidate_program_digest: "0".repeat(64),
                 channel_nonce: "9".repeat(64),
-                owner_public_key: STANDARD.encode(owner.verifying_key().as_bytes()),
-                supervisor_public_key: STANDARD.encode(supervisor.verifying_key().as_bytes()),
+                owner_public_key: STANDARD.encode(owner.public_key().raw_bytes()),
+                supervisor_public_key: STANDARD.encode(supervisor.public_key().raw_bytes()),
                 issued_at_ms: now,
                 execution_deadline_ms: now + 60_000,
                 expires_at_ms: now + 180_000,
@@ -693,14 +693,17 @@ mod tests {
             &identity,
         ));
         let mut trust = ryeos_state::refs::TrustStore::new();
-        trust.insert(identity.fingerprint().to_owned(), *identity.verifying_key());
+        trust.insert(
+            identity.fingerprint().to_owned(),
+            identity.verifying_key().clone(),
+        );
         crate::state_store::test_native::TestStateStore::open(root, signer, Arc::new(trust))
             .unwrap()
     }
 
     fn signed_wire(
         binding: &ExecutionChannelBinding,
-        key: &lillux::crypto::SigningKey,
+        key: &lillux::crypto::Ed25519SigningKey,
         direction: ChannelDirection,
         sequence: u64,
         previous: Option<String>,

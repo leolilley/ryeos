@@ -251,7 +251,7 @@ impl Guest {
     /// two first frames are authored now and ready to send.
     fn start(
         binding: ExecutionChannelBinding,
-        supervisor_key: &lillux::crypto::SigningKey,
+        supervisor_key: &lillux::crypto::Ed25519SigningKey,
         verified_inputs: Vec<String>,
         authority: &ryeos_state::PinnedStateAuthority,
     ) -> Self {
@@ -399,7 +399,10 @@ fn open_store(
         identity,
     ));
     let mut trust = ryeos_state::refs::TrustStore::new();
-    trust.insert(identity.fingerprint().to_owned(), *identity.verifying_key());
+    trust.insert(
+        identity.fingerprint().to_owned(),
+        identity.verifying_key().clone(),
+    );
     let owner =
         crate::state_store::test_native::TestStateStore::open(root, signer, Arc::new(trust))
             .unwrap();
@@ -460,7 +463,7 @@ struct Loopback {
     vault: Arc<crate::vault::SealedEnvelopeVault>,
     script: Arc<AdapterScript>,
     binding: ExecutionChannelBinding,
-    owner_key: [u8; 32],
+    owner_authority: crate::vault::external_channel::ExternalChannelAuthority,
     verified_inputs: Vec<String>,
 }
 
@@ -483,7 +486,6 @@ impl Loopback {
         let authority = access
             .decode(vault.ensure_external_channel_authority(&access).unwrap())
             .unwrap();
-        let owner_key = authority.owner_signing_key().to_bytes();
 
         let retained = RetainedExternalExecutionBinding::test_fixture();
         let now = now_ms();
@@ -586,7 +588,7 @@ impl Loopback {
 
         // The guest's key is registered at attachment; the channel binding is
         // the one attachment would build.
-        let supervisor_key = lillux::crypto::generate_signing_key();
+        let supervisor_key = lillux::crypto::Ed25519SigningKey::generate();
         let issued = lillux::time::timestamp_millis();
         let binding = ExecutionChannelBinding {
             schema: EXECUTION_CHANNEL_BINDING_SCHEMA,
@@ -602,7 +604,7 @@ impl Loopback {
             candidate_program_digest: "0".repeat(64),
             channel_nonce: "9".repeat(64),
             owner_public_key: authority.owner_public_key(),
-            supervisor_public_key: STANDARD.encode(supervisor_key.verifying_key().as_bytes()),
+            supervisor_public_key: STANDARD.encode(supervisor_key.public_key().raw_bytes()),
             issued_at_ms: issued - 1_000,
             execution_deadline_ms: issued + 59_000,
             expires_at_ms: issued + 120_000,
@@ -646,7 +648,7 @@ impl Loopback {
             vault,
             script,
             binding,
-            owner_key,
+            owner_authority: authority,
             verified_inputs,
             guest,
         }
@@ -790,10 +792,6 @@ fn refusal_of(result: Result<ExternalChannelExchangeResult>) -> String {
     }
 }
 
-fn owner_signing_key(bytes: &[u8; 32]) -> lillux::crypto::SigningKey {
-    lillux::crypto::SigningKey::from_bytes(bytes)
-}
-
 fn payload_kind(binding: &ExecutionChannelBinding, wire: &[u8]) -> &'static str {
     let verified =
         SignedExecutionFrame::decode_and_verify(wire, binding, lillux::time::timestamp_millis())
@@ -872,7 +870,7 @@ fn an_admitted_guest_is_journalled_released_and_launched() {
 
     // The owner releases the candidate the way its start loop does once Ready
     // is journalled; the guest's retry of its report collects the owner frames.
-    let owner = owner_signing_key(&loopback.owner_key);
+    let owner = loopback.owner_authority.owner_signing_key();
     let release = loopback
         .state
         .state_store
@@ -1029,7 +1027,7 @@ fn a_release_authored_before_the_reports_exchange_strands_nothing() {
         ["ready", "capability_report"]
     );
 
-    let owner = owner_signing_key(&loopback.owner_key);
+    let owner = loopback.owner_authority.owner_signing_key();
     let release = loopback
         .state
         .state_store

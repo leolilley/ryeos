@@ -541,7 +541,7 @@ pub(crate) fn closed_store_for_test(
     let mut head_trust = ryeos_state::refs::TrustStore::new();
     head_trust.insert(
         identity.fingerprint().to_string(),
-        *identity.verifying_key(),
+        identity.verifying_key().clone(),
     );
     let mut opened = TestStateStore::open(app_root, signer, Arc::new(head_trust))
         .expect("test StateStore opens");
@@ -742,7 +742,7 @@ mod tests {
         let mut trust = ryeos_state::refs::TrustStore::new();
         trust.insert(
             identity.fingerprint().to_string(),
-            *identity.verifying_key(),
+            identity.verifying_key().clone(),
         );
         (signer, Arc::new(trust))
     }

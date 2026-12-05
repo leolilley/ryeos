@@ -187,7 +187,7 @@ pub(crate) fn admit_signed_qualification(
         id: id.to_owned(),
         document,
         signer: identity.fingerprint().to_owned(),
-        signer_verifying_key: identity.verifying_key().to_bytes(),
+        signer_verifying_key: crate::keys::ed25519_array(identity.verifying_key())?,
         signed_source: signed.into(),
         digest,
     })

@@ -486,7 +486,7 @@ impl CatalogPolicyAuthority for CurrentCatalogPolicyAuthority<'_> {
 }
 
 impl CurrentCatalogPolicyAuthority<'_> {
-    fn publisher_key(&self, fingerprint: &str) -> anyhow::Result<&lillux::crypto::VerifyingKey> {
+    fn publisher_key(&self, fingerprint: &str) -> anyhow::Result<&lillux::crypto::PublicKey> {
         self.trust_store
             .get(fingerprint)
             .with_context(|| format!("catalog publisher {fingerprint} is not currently trusted"))
@@ -906,9 +906,12 @@ mod transport_binding_tests {
         let mut trust = ryeos_state::TrustStore::new();
         trust.insert(
             publisher.fingerprint().to_owned(),
-            *publisher.verifying_key(),
+            publisher.verifying_key().clone(),
         );
-        trust.insert(uploader.fingerprint().to_owned(), *uploader.verifying_key());
+        trust.insert(
+            uploader.fingerprint().to_owned(),
+            uploader.verifying_key().clone(),
+        );
         let policy = BundlePublicationPolicy {
             schema: 2,
             catalogs: vec![],

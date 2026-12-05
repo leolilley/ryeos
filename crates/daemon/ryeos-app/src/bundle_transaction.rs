@@ -4,7 +4,7 @@ use std::ops::Deref;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_node_runtime::registry::BundleRegistryMutationLock;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -57,10 +57,10 @@ pub fn prepare_signed_bundle_registration(
     if metadata.file_type().is_symlink() || !metadata.is_file() {
         anyhow::bail!("node registration key must be a regular non-symlink file");
     }
-    use lillux::crypto::DecodePrivateKey as _;
     let pem = lillux::read_regular_file_bounded_no_follow(node_signing_key, 64 * 1024)?;
     let pem = std::str::from_utf8(&pem).context("node registration key is not UTF-8 PEM")?;
-    let key = SigningKey::from_pkcs8_pem(pem).context("decode explicit node registration key")?;
+    let key =
+        Ed25519SigningKey::from_pkcs8_pem(pem).context("decode explicit node registration key")?;
     let yaml = serde_yaml::to_string(&serde_json::json!({
         "kind": "node",
         "path": target,
@@ -274,7 +274,7 @@ impl BundleTransaction {
         self.write_journal(&journal)
     }
 
-    pub fn commit_present(&self, signing_key: &SigningKey) -> Result<PathBuf> {
+    pub fn commit_present(&self, signing_key: &Ed25519SigningKey) -> Result<PathBuf> {
         let journal = self.read_validated_journal()?;
         if journal.phase != BundlePhase::Activated {
             anyhow::bail!("cannot commit a bundle transaction before activation");
@@ -319,7 +319,7 @@ impl BundleTransaction {
         self.finish()
     }
 
-    pub fn reconcile(&self, signing_key: &SigningKey) -> Result<Option<BundleOperation>> {
+    pub fn reconcile(&self, signing_key: &Ed25519SigningKey) -> Result<Option<BundleOperation>> {
         if !self.journal.exists() {
             return Ok(None);
         }
@@ -416,7 +416,7 @@ impl BundleTransaction {
         Ok(())
     }
 
-    fn complete_present(&self, journal: &Journal, signing_key: &SigningKey) -> Result<()> {
+    fn complete_present(&self, journal: &Journal, signing_key: &Ed25519SigningKey) -> Result<()> {
         let expected = journal
             .generation_digest
             .as_deref()
@@ -475,7 +475,7 @@ impl BundleTransaction {
     fn write_registration(
         &self,
         registration: &serde_json::Value,
-        signing_key: &SigningKey,
+        signing_key: &Ed25519SigningKey,
     ) -> Result<()> {
         let yaml = serde_yaml::to_string(registration)?;
         let signed = lillux::signature::sign_content(&yaml, signing_key, "#", None);
@@ -534,7 +534,7 @@ pub fn inspect_bundle_transactions(app_root: &Path) -> Result<BundleTransactionD
 
 pub fn reconcile_all_bundle_transactions(
     app_root: &Path,
-    signing_key: &SigningKey,
+    signing_key: &Ed25519SigningKey,
 ) -> Result<Vec<String>> {
     let registry_lock = BundleRegistryMutationLock::acquire(app_root)?;
     let diagnostics = inspect_bundle_transactions(app_root)?;
@@ -679,7 +679,7 @@ mod tests {
     #[test]
     fn startup_reconciles_activated_present_transaction() {
         let root = tempfile::tempdir().unwrap();
-        let key = SigningKey::generate(&mut OsRng);
+        let key = Ed25519SigningKey::generate();
         let tx = BundleTransaction::acquire(root.path(), "demo").unwrap();
         let staging = root.path().join(".ryeos/bundles/.demo.staging");
         std::fs::create_dir_all(staging.join(".ryeos")).unwrap();
@@ -714,7 +714,7 @@ mod tests {
         let trust = ryeos_engine::trust::TrustStore::from_signers(vec![
             ryeos_engine::trust::TrustedSigner {
                 fingerprint: identity.fingerprint().to_owned(),
-                verifying_key: identity.signing_key().verifying_key(),
+                verifying_key: identity.signing_key().public_key(),
                 label: None,
             },
         ]);

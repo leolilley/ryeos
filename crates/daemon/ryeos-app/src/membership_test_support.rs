@@ -97,9 +97,9 @@ pub fn retain_claimed_token(
 /// `class`, with `scopes`. Returns its fingerprint.
 pub fn register_member_key(state: &AppState, seed: u8, class: &str, scopes: &[String]) -> String {
     use base64::Engine as _;
-    let key = lillux::crypto::SigningKey::from_bytes(&[seed; 32]);
-    let verifying_key = key.verifying_key();
-    let fingerprint = lillux::signature::compute_fingerprint(&verifying_key);
+    let key = lillux::crypto::Ed25519SigningKey::from_seed(&[seed; 32]);
+    let verifying_key = key.public_key();
+    let fingerprint = verifying_key.fingerprint().to_hex();
     let granted_by = retain_claimed_token(
         state,
         &format!("token-{seed}"),
@@ -110,7 +110,7 @@ pub fn register_member_key(state: &AppState, seed: u8, class: &str, scopes: &[St
     ryeos_node_runtime::identity::reconcile_authorized_key_toml_scopes(
         &state.config.authorized_keys_dir,
         &fingerprint,
-        &base64::engine::general_purpose::STANDARD.encode(verifying_key.as_bytes()),
+        &base64::engine::general_purpose::STANDARD.encode(verifying_key.raw_bytes()),
         scopes,
         "test-member",
         &granted_by,

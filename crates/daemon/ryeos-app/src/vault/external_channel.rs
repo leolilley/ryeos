@@ -43,14 +43,16 @@ impl ExternalChannelAuthorityAccess {
     }
 
     pub(crate) fn generate_value(&self) -> Result<String> {
-        let owner = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
+        // An Ed25519 key is its 32 random seed bytes; the document keeps the
+        // seed, and the key is derived from it when the document is decoded.
+        let owner_seed = Zeroizing::new(lillux::crypto::generate_random_bytes::<32>());
         let mut bootstrap = Zeroizing::new([0_u8; 32]);
         rand::rngs::OsRng.fill_bytes(bootstrap.as_mut());
         Ok(lillux::canonical_json(&serde_json::to_value(
             ExternalChannelAuthorityDocument {
                 schema: 1,
                 generation: self.generation.clone(),
-                owner_signing_key: STANDARD.encode(owner.to_bytes()),
+                owner_signing_key: STANDARD.encode(owner_seed.as_ref()),
                 bootstrap_capability: STANDARD.encode(bootstrap.as_ref()),
             },
         )?)?)
@@ -88,11 +90,7 @@ impl ExternalChannelAuthorityAccess {
             "external channel owner signing key",
             &document.owner_signing_key,
         )?;
-        let owner_signing_key = lillux::crypto::signing_key_from_seed(&owner_bytes);
-        ensure!(
-            !owner_signing_key.verifying_key().is_weak(),
-            "external channel owner signing key is weak"
-        );
+        let owner_signing_key = lillux::crypto::Ed25519SigningKey::from_seed(&owner_bytes);
         Ok(ExternalChannelAuthority {
             generation: document.generation,
             owner_signing_key,
@@ -109,7 +107,7 @@ impl ExternalChannelAuthorityAccess {
 /// deliberately implements neither `Debug`, serialization nor cloning.
 pub(crate) struct ExternalChannelAuthority {
     generation: String,
-    owner_signing_key: lillux::crypto::SigningKey,
+    owner_signing_key: lillux::crypto::Ed25519SigningKey,
     bootstrap_capability: Zeroizing<String>,
 }
 
@@ -118,12 +116,12 @@ impl ExternalChannelAuthority {
         &self.generation
     }
 
-    pub(crate) fn owner_signing_key(&self) -> &lillux::crypto::SigningKey {
+    pub(crate) fn owner_signing_key(&self) -> &lillux::crypto::Ed25519SigningKey {
         &self.owner_signing_key
     }
 
     pub(crate) fn owner_public_key(&self) -> String {
-        STANDARD.encode(self.owner_signing_key.verifying_key().to_bytes())
+        STANDARD.encode(self.owner_signing_key.public_key().raw_bytes())
     }
 
     pub(crate) fn bootstrap_capability(&self) -> &str {
@@ -138,7 +136,7 @@ impl ExternalChannelAuthority {
     pub(crate) fn test_fixture(generation: &str) -> Self {
         Self {
             generation: generation.to_owned(),
-            owner_signing_key: lillux::crypto::signing_key_from_seed(&[19; 32]),
+            owner_signing_key: lillux::crypto::Ed25519SigningKey::from_seed(&[19; 32]),
             bootstrap_capability: Zeroizing::new(STANDARD.encode([23_u8; 32])),
         }
     }

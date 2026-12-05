@@ -1409,11 +1409,11 @@ mod tests {
     /// arms are covered by the predicate's own unit test.
     #[test]
     fn relationship_resolution_records_project_dependence_from_its_real_source() {
-        use lillux::crypto::SigningKey;
+        use lillux::crypto::Ed25519SigningKey;
         use ryeos_engine::trust::TrustedSigner;
 
         const REF: &str = "config:product-fixture/relationships";
-        let sign = |path: &std::path::Path, source: &str, key: &SigningKey| {
+        let sign = |path: &std::path::Path, source: &str, key: &Ed25519SigningKey| {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(
                 path,
@@ -1424,7 +1424,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let (_store_owner, mut state) =
             crate::state::test_support::build(directory.path()).unwrap();
-        let signer = SigningKey::from_bytes(&[53; 32]);
+        let signer = Ed25519SigningKey::from_seed(&[53; 32]);
         let relationship_source = |marker: &str| {
             format!(
                 "category: product-fixture\nname: relationships\nversion: '1.0.0'\nmarker: {marker}\n"
@@ -1447,8 +1447,8 @@ mod tests {
         let core = ryeos_engine::test_support::core_bundle_root();
         let roots = vec![core.clone(), bundle];
         let trust = crate::state::test_support::live_trust_store_with(vec![TrustedSigner {
-            fingerprint: lillux::signature::compute_fingerprint(&signer.verifying_key()),
-            verifying_key: signer.verifying_key(),
+            fingerprint: signer.fingerprint().to_hex(),
+            verifying_key: signer.public_key(),
             label: Some("product fixture".into()),
         }]);
         let kinds = ryeos_engine::kind_registry::KindRegistry::load_base(

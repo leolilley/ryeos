@@ -120,10 +120,7 @@ pub(crate) fn verify_retained_lifecycle_declaration(
             wrong_length: "retained lifecycle public verifier length changed",
             malformed: "retained lifecycle public verifier is malformed",
         },
-    )?
-    .as_ed25519()
-    .copied()
-    .ok_or_else(|| anyhow::anyhow!("key is not an Ed25519 key"))?;
+    )?;
     let verified = ryeos_bundle::manifest::verify_retained_manifest_bytes(
         signed_manifest,
         &source.bundle_name,
@@ -223,10 +220,7 @@ pub(crate) fn verify_retained_lifecycle_closure(
             wrong_length: "retained lifecycle verifier length changed",
             malformed: "retained lifecycle verifier is malformed",
         },
-    )?
-    .as_ed25519()
-    .copied()
-    .ok_or_else(|| anyhow::anyhow!("key is not an Ed25519 key"))?;
+    )?;
     for executable in &source.executables {
         let signed_manifest_ref = cas
             .get_blob_bounded(
@@ -302,10 +296,7 @@ pub(crate) fn publish_retained_lifecycle_artifacts(
         verifier_key.fingerprint().to_hex() == capture.signer_fingerprint,
         "captured lifecycle verifier differs from admitted signer"
     );
-    let verifier = verifier_key
-        .as_ed25519()
-        .copied()
-        .ok_or_else(|| anyhow::anyhow!("key is not an Ed25519 key"))?;
+    let verifier = verifier_key;
     let target = lillux::platform::current_binary_target()?;
     let mut executables = Vec::with_capacity(capture.executables.len());
     for item in &capture.executables {
@@ -857,8 +848,7 @@ pub fn resolve_external_execution_artifacts(
                 .context("lifecycle Bundle signer has no retained public verifier")?;
             ensure!(
                 verifier.fingerprint == verified.signer_fingerprint
-                    && lillux::crypto::fingerprint(&verifier.verifying_key)
-                        == verified.signer_fingerprint,
+                    && verifier.verifying_key.fingerprint().to_hex() == verified.signer_fingerprint,
                 "lifecycle Bundle public verifier differs from admitted signer"
             );
             lifecycle_adapters.push(ResolvedExternalLifecycleArtifacts {
@@ -867,7 +857,7 @@ pub fn resolve_external_execution_artifacts(
                 bundle_manifest_digest: verified.body_digest.clone(),
                 signer_fingerprint: verified.signer_fingerprint.clone(),
                 signed_bundle_manifest: signed_manifest.signed_bytes,
-                bundle_verifying_key: verifier.verifying_key.to_bytes(),
+                bundle_verifying_key: crate::keys::ed25519_array(&verifier.verifying_key)?,
                 adapter: capture_declared_executable(
                     root,
                     node_trust_store,
@@ -1118,8 +1108,8 @@ mod tests {
 
     #[test]
     fn historical_lifecycle_roles_and_specs_must_match_signed_bundle() {
-        let signing_key = lillux::crypto::SigningKey::from_bytes(&[31u8; 32]);
-        let verifier = signing_key.verifying_key();
+        let signing_key = lillux::crypto::Ed25519SigningKey::from_seed(&[31u8; 32]);
+        let verifier = signing_key.public_key();
         let target = "x86_64-unknown-linux-gnu";
         let spec_bytes = b"{}";
         let spec_hash = lillux::sha256_hex(spec_bytes);
@@ -1169,7 +1159,7 @@ mod tests {
         let verified = ryeos_bundle::manifest::verify_retained_manifest_bytes(
             signed.as_bytes(),
             "test-bundle",
-            &lillux::crypto::fingerprint(&verifier),
+            &verifier.fingerprint().to_hex(),
             &verifier,
         )
         .unwrap();
@@ -1191,10 +1181,10 @@ mod tests {
             bundle_name: "test-bundle".to_owned(),
             signed_bundle_manifest_blob_hash: lillux::sha256_hex(signed.as_bytes()),
             bundle_manifest_body_digest: verified.body_digest,
-            signer_fingerprint: lillux::crypto::fingerprint(&verifier),
+            signer_fingerprint: verifier.fingerprint().to_hex(),
             signer_verifying_key: format!(
                 "ed25519:{}",
-                base64::engine::general_purpose::STANDARD.encode(verifier.to_bytes())
+                base64::engine::general_purpose::STANDARD.encode(verifier.raw_bytes())
             ),
             declaration_id: declaration.id.clone(),
             executables: vec![

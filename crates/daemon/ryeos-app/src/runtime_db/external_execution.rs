@@ -3492,7 +3492,7 @@ pub(crate) mod tests {
             capacity_owner: binding.capacity_owner().into(),
             channel_authority_generation: "3".repeat(64),
             channel_owner_public_key: ryeos_state::external_execution::encode_channel_public_key(
-                &lillux::crypto::SigningKey::from_bytes(&[19; 32]).verifying_key(),
+                &lillux::crypto::Ed25519SigningKey::from_seed(&[19; 32]).public_key(),
             )
             .unwrap(),
             channel_bootstrap_capability_hash: "4".repeat(64),
@@ -3941,7 +3941,7 @@ pub(crate) mod tests {
             capacity_owner: binding.capacity_owner().to_owned(),
             channel_authority_generation: "3".repeat(64),
             channel_owner_public_key: ryeos_state::external_execution::encode_channel_public_key(
-                &lillux::crypto::SigningKey::from_bytes(&[19; 32]).verifying_key(),
+                &lillux::crypto::Ed25519SigningKey::from_seed(&[19; 32]).public_key(),
             )
             .unwrap(),
             channel_bootstrap_capability_hash: "4".repeat(64),

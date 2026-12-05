@@ -836,16 +836,10 @@ mod tests {
             .owner_for(&operator_key)
             .unwrap()
             .principal;
-        let linked = lillux::crypto::SigningKey::from_bytes(&[0x61; 32]);
-        let linked_key = format!(
-            "fp:{}",
-            lillux::signature::compute_fingerprint(&linked.verifying_key())
-        );
-        let stranger = lillux::crypto::SigningKey::from_bytes(&[0x62; 32]);
-        let stranger_key = format!(
-            "fp:{}",
-            lillux::signature::compute_fingerprint(&stranger.verifying_key())
-        );
+        let linked = lillux::crypto::Ed25519SigningKey::from_seed(&[0x61; 32]);
+        let linked_key = format!("fp:{}", linked.fingerprint().to_hex());
+        let stranger = lillux::crypto::Ed25519SigningKey::from_seed(&[0x62; 32]);
+        let stranger_key = format!("fp:{}", stranger.fingerprint().to_hex());
         let link = ryeos_engine::trust::pin_link_for_tests(
             &state.config.app_root,
             state.identity.signing_key(),

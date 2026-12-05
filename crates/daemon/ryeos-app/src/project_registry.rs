@@ -131,7 +131,7 @@ pub struct LoadedRegistration {
 /// path are refused. Pre-cut owner directories are skipped, never read.
 pub fn load_registrations(
     app_root: &Path,
-    node_key: &lillux::crypto::VerifyingKey,
+    node_key: &lillux::crypto::PublicKey,
 ) -> Result<Vec<LoadedRegistration>> {
     Ok(load_registrations_reporting(app_root, node_key)?.0)
 }
@@ -141,7 +141,7 @@ pub fn load_registrations(
 /// registered again with `ryeos project register`.
 pub fn load_registrations_reporting(
     app_root: &Path,
-    node_key: &lillux::crypto::VerifyingKey,
+    node_key: &lillux::crypto::PublicKey,
 ) -> Result<(Vec<LoadedRegistration>, Vec<PathBuf>)> {
     let mut pre_cut = Vec::new();
     let root = projects_dir(app_root);
@@ -248,7 +248,7 @@ pub fn inspect_checkout(app_root: &Path, raw: &Path) -> Result<(PathBuf, Option<
 pub fn read_registration(
     owner_directory: &lillux::PinnedDirectory,
     file_name: &OsStr,
-    node_key: &lillux::crypto::VerifyingKey,
+    node_key: &lillux::crypto::PublicKey,
 ) -> Result<Option<(lillux::PinnedRegularFile, ProjectRegistration)>> {
     let Some(file) = owner_directory.open_pinned_regular(file_name, false)? else {
         return Ok(None);
@@ -271,7 +271,7 @@ pub fn read_registration(
 /// registry that cannot be read refuses.
 pub fn live_signer_project(
     app_root: &Path,
-    node_key: &lillux::crypto::VerifyingKey,
+    node_key: &lillux::crypto::PublicKey,
     trust: &ryeos_engine::trust::TrustStore,
     launcher: &str,
     launcher_holds_live_write: bool,
@@ -341,7 +341,7 @@ pub enum LiveSignerOutcome {
 /// checkout that cannot be read refuses.
 pub fn live_signer_project_outcome(
     app_root: &Path,
-    node_key: &lillux::crypto::VerifyingKey,
+    node_key: &lillux::crypto::PublicKey,
     trust: &ryeos_engine::trust::TrustStore,
     launcher: &str,
     launcher_holds_live_write: bool,
@@ -363,7 +363,7 @@ pub fn live_signer_project_outcome(
 /// (pinned by `admission_never_judges_by_registration_alone`).
 pub fn registered_project_outcome(
     app_root: &Path,
-    node_key: &lillux::crypto::VerifyingKey,
+    node_key: &lillux::crypto::PublicKey,
     trust: &ryeos_engine::trust::TrustStore,
     launcher: &str,
     checkout: &Path,
@@ -464,7 +464,7 @@ mod quarantine_skip_tests {
         let app = tempfile::tempdir().unwrap();
         let root = projects_dir(app.path());
         std::fs::create_dir_all(&root).unwrap();
-        let key = lillux::crypto::SigningKey::from_bytes(&[7; 32]).verifying_key();
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[7; 32]).public_key();
         std::fs::write(root.join(".ryeos-quarantine.4242.1.YS5qc29u"), "q").unwrap();
         assert!(load_registrations(app.path(), &key).unwrap().is_empty());
         std::fs::write(root.join(".ryeos-quarantine.4242.01.YS5qc29u"), "q").unwrap();

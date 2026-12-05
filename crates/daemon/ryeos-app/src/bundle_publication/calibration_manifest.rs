@@ -335,12 +335,11 @@ impl Signer for NodeSigner<'_> {
     }
 
     fn sign(&self, data: &[u8]) -> Vec<u8> {
-        use lillux::crypto::Signer as _;
-        self.0.signing_key().sign(data).to_bytes().to_vec()
+        self.0.signing_key().sign(data).as_bytes().to_vec()
     }
 
-    fn verifying_key(&self) -> lillux::crypto::VerifyingKey {
-        *self.0.verifying_key()
+    fn verifying_key(&self) -> lillux::crypto::PublicKey {
+        self.0.verifying_key().clone()
     }
 }
 

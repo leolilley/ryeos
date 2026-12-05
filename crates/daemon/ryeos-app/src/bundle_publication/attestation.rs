@@ -37,7 +37,7 @@ pub fn verify_release_attestation(
     subject_hash: &str,
     subject_kind: ReleaseSubjectKind,
     publisher_fingerprint: &str,
-    publisher_key: &lillux::crypto::VerifyingKey,
+    publisher_key: &lillux::crypto::PublicKey,
 ) -> anyhow::Result<()> {
     attestation.verify_with_key(publisher_key)?;
     if attestation.subject_hash != subject_hash {
@@ -55,7 +55,7 @@ pub fn verify_release_attestation(
     if attestation.issuer_fingerprint()? != publisher_fingerprint {
         anyhow::bail!("release attestation belongs to a different publisher");
     }
-    let key_fingerprint = lillux::crypto::fingerprint(publisher_key);
+    let key_fingerprint = publisher_key.fingerprint().to_hex();
     if key_fingerprint != publisher_fingerprint {
         anyhow::bail!("publisher key disagrees with publication policy");
     }
@@ -76,7 +76,7 @@ pub fn authorize_generation_release(
         anyhow::bail!("release signer differs from in-tree publisher");
     }
     let verifying_key = signer.verifying_key();
-    if lillux::crypto::fingerprint(&verifying_key) != signer.fingerprint() {
+    if verifying_key.fingerprint().to_hex() != signer.fingerprint() {
         anyhow::bail!("release signer fingerprint disagrees with its key");
     }
     let subject_hash = generation.generation().content_hash()?;
@@ -105,7 +105,7 @@ pub fn authorize_substrate_release(
 ) -> anyhow::Result<Attestation> {
     release.validate()?;
     let verifying_key = signer.verifying_key();
-    if lillux::crypto::fingerprint(&verifying_key) != signer.fingerprint() {
+    if verifying_key.fingerprint().to_hex() != signer.fingerprint() {
         anyhow::bail!("substrate release signer fingerprint disagrees with its key");
     }
     Attestation::unsigned(
@@ -138,30 +138,29 @@ mod tests {
     use serde_json::json;
 
     struct TestSigner {
-        key: lillux::crypto::SigningKey,
+        key: lillux::crypto::Ed25519SigningKey,
         fingerprint: String,
     }
 
     impl TestSigner {
         fn new() -> Self {
-            let key = lillux::crypto::SigningKey::from_bytes(&[29; 32]);
-            let fingerprint = lillux::crypto::fingerprint(&key.verifying_key());
+            let key = lillux::crypto::Ed25519SigningKey::from_seed(&[29; 32]);
+            let fingerprint = key.fingerprint().to_hex();
             Self { key, fingerprint }
         }
     }
 
     impl Signer for TestSigner {
         fn sign(&self, data: &[u8]) -> Vec<u8> {
-            use lillux::crypto::Signer as _;
-            self.key.sign(data).to_bytes().to_vec()
+            self.key.sign(data).as_bytes().to_vec()
         }
 
         fn fingerprint(&self) -> &str {
             &self.fingerprint
         }
 
-        fn verifying_key(&self) -> lillux::crypto::VerifyingKey {
-            self.key.verifying_key()
+        fn verifying_key(&self) -> lillux::crypto::PublicKey {
+            self.key.public_key()
         }
     }
 

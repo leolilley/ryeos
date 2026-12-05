@@ -4021,7 +4021,7 @@ mod authority_tests {
                 scopes: vec!["*".to_string()],
             },
         };
-        let runtime_key = lillux::crypto::SigningKey::from_bytes(&[5; 32]);
+        let runtime_key = lillux::crypto::Ed25519SigningKey::from_seed(&[5; 32]);
         let runtime_descriptor_document =
             lillux::signature::sign_content("runtime fixture\n", &runtime_key, "#", None);
         let runtime_header = lillux::signature::parse_signature_line(
@@ -4030,7 +4030,7 @@ mod authority_tests {
             None,
         )
         .unwrap();
-        let protocol_key = lillux::crypto::SigningKey::from_bytes(&[6; 32]);
+        let protocol_key = lillux::crypto::Ed25519SigningKey::from_seed(&[6; 32]);
         let protocol_descriptor_document =
             lillux::signature::sign_content("protocol fixture\n", &protocol_key, "#", None);
         let protocol_header = lillux::signature::parse_signature_line(

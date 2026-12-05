@@ -138,10 +138,7 @@ impl RetainedRuntimeSnapshotProductionBinding {
             signer_key.fingerprint().to_hex() == self.signer,
             "retained snapshot producer signer changed"
         );
-        let key = signer_key
-            .as_ed25519()
-            .copied()
-            .ok_or_else(|| anyhow::anyhow!("key is not an Ed25519 key"))?;
+        let key = signer_key;
         ensure!(
             !self.signed_source.is_empty()
                 && self.signed_source.len()
@@ -269,8 +266,8 @@ impl InstalledRuntimeSnapshotProductionBinding {
             maximum_bootstrap_lifetime_seconds: 900,
             maximum_upload_bytes: 1024 * 1024,
         };
-        let key = lillux::crypto::SigningKey::from_bytes(&[37; 32]);
-        let signer = lillux::signature::compute_fingerprint(&key.verifying_key());
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[37; 32]);
+        let signer = key.fingerprint().to_hex();
         let signed_source = lillux::signature::sign_content_at(
             &serde_yaml::to_string(&document).unwrap(),
             &key,
@@ -290,7 +287,7 @@ impl InstalledRuntimeSnapshotProductionBinding {
             document,
             signed_source: signed_source.into(),
             signer,
-            signer_verifying_key: key.verifying_key().to_bytes(),
+            signer_verifying_key: crate::keys::ed25519_array(&key.public_key()).unwrap(),
             digest,
         }
     }
@@ -485,8 +482,8 @@ mod tests {
         let mut changed = document.clone();
         changed.maximum_bootstrap_lifetime_seconds = 3601;
         assert!(changed.validate().is_err());
-        let key = lillux::crypto::SigningKey::from_bytes(&[37; 32]);
-        let signer = lillux::signature::compute_fingerprint(&key.verifying_key());
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[37; 32]);
+        let signer = key.fingerprint().to_hex();
         let signed_source = lillux::signature::sign_content_at(
             &serde_yaml::to_string(&document).unwrap(),
             &key,
@@ -507,7 +504,7 @@ mod tests {
             document: document.clone(),
             signed_source: signed_source.into(),
             signer,
-            signer_verifying_key: key.verifying_key().to_bytes(),
+            signer_verifying_key: crate::keys::ed25519_array(&key.public_key()).unwrap(),
             digest,
         };
         let retained = installed.retained_generation().unwrap();

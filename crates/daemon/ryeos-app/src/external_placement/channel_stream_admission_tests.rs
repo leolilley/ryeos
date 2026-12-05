@@ -10,8 +10,8 @@ use ryeos_state::external_execution::transport::{
 const OCCURRENCE: &str = "occ-stream";
 
 fn binding(now_ms: i64) -> ExecutionChannelBinding {
-    let owner = lillux::crypto::generate_signing_key();
-    let supervisor = lillux::crypto::generate_signing_key();
+    let owner = lillux::crypto::Ed25519SigningKey::generate();
+    let supervisor = lillux::crypto::Ed25519SigningKey::generate();
     ExecutionChannelBinding {
         schema: ryeos_state::external_execution::EXECUTION_CHANNEL_BINDING_SCHEMA,
         execution_mode: ryeos_state::external_execution::ExternalExecutionMode::StructuredSession {},
@@ -25,11 +25,11 @@ fn binding(now_ms: i64) -> ExecutionChannelBinding {
         candidate_program_digest: "0".repeat(64),
         channel_nonce: "f".repeat(64),
         owner_public_key: ryeos_state::external_execution::encode_channel_public_key(
-            &owner.verifying_key(),
+            &owner.public_key(),
         )
         .unwrap(),
         supervisor_public_key: ryeos_state::external_execution::encode_channel_public_key(
-            &supervisor.verifying_key(),
+            &supervisor.public_key(),
         )
         .unwrap(),
         issued_at_ms: now_ms - 1_000,
@@ -223,7 +223,7 @@ fn a_repeated_attachment_is_answered_only_for_the_same_supervisor_key() {
     .unwrap();
     // A guest whose state root was lost has a new key and is refused.
     let other_key = ryeos_state::external_execution::encode_channel_public_key(
-        &lillux::crypto::generate_signing_key().verifying_key(),
+        &lillux::crypto::Ed25519SigningKey::generate().public_key(),
     )
     .unwrap();
     let refusal = require_attachment_replay_matches(

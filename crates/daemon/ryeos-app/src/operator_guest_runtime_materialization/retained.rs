@@ -99,7 +99,7 @@ pub(super) struct VerifiedMaterializationTestimony {
 pub(super) fn verify_testimony(
     cas: &lillux::CasStore,
     attestation: &Attestation,
-    node_key: &lillux::crypto::VerifyingKey,
+    node_key: &lillux::crypto::PublicKey,
 ) -> Result<VerifiedMaterializationTestimony> {
     ensure!(
         lillux::canonical_json(&attestation.to_value())?.len() as u64 <= 64 * 1024,
@@ -116,7 +116,7 @@ pub(super) fn verify_testimony(
         serde_json::from_value(attestation.evidence.clone())?;
     evidence.validate()?;
     let source = evidence.source;
-    let node_fingerprint = lillux::crypto::fingerprint(node_key);
+    let node_fingerprint = node_key.fingerprint().to_hex();
     ensure!(
         source.node_site_id == format!("site:{node_fingerprint}"),
         "materialization node testimony differs from controller identity"

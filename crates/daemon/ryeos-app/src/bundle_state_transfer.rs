@@ -16,7 +16,7 @@ use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context, Result, bail, ensure};
 use base64::Engine as _;
-use lillux::crypto::{Signature, Signer as _, VerifyingKey};
+use lillux::crypto::PublicKey;
 use ryeos_bundle::runtime_authority::validate_state_home_segment;
 use ryeos_node_runtime::identity::NodeIdentity;
 use serde::{Deserialize, Serialize};
@@ -85,7 +85,7 @@ impl ArchiveManifest {
     }
 
     /// Verify the signature with `key`, the verifying key of `source_node`.
-    pub fn verify(&self, key: &VerifyingKey) -> Result<()> {
+    pub fn verify(&self, key: &PublicKey) -> Result<()> {
         ensure!(
             self.schema == ARCHIVE_SCHEMA,
             "archive schema {} is not the supported schema {ARCHIVE_SCHEMA}",
@@ -283,8 +283,8 @@ pub fn export_archive(
         namespaces: manifest_namespaces,
         signature: String::new(),
     };
-    let signature: Signature = node.signing_key().sign(&manifest.payload()?);
-    manifest.signature = base64::engine::general_purpose::STANDARD.encode(signature.to_bytes());
+    let signature = node.signing_key().sign(&manifest.payload()?);
+    manifest.signature = base64::engine::general_purpose::STANDARD.encode(signature.as_bytes());
 
     let mut builder = tar::Builder::new(Vec::new());
     append_entry(
@@ -434,7 +434,7 @@ pub fn parse_archive(bytes: &[u8]) -> Result<ParsedArchive> {
 pub struct ImportPolicy<'a> {
     /// The verifying key for a `fp:<fingerprint>` signer this node trusts, or
     /// `None`. This node's own key and every pinned peer node key belong here.
-    pub signer_key: &'a dyn Fn(&str) -> Option<VerifyingKey>,
+    pub signer_key: &'a dyn Fn(&str) -> Option<PublicKey>,
     /// Whether `bundle_id` is installed and its signed manifest declares a
     /// state home backing `namespace`; the error names what is missing.
     pub namespace_backed: &'a dyn Fn(&str, &str) -> std::result::Result<(), String>,
@@ -765,7 +765,7 @@ mod tests {
     }
 
     fn policy<'a>(
-        key: &'a dyn Fn(&str) -> Option<VerifyingKey>,
+        key: &'a dyn Fn(&str) -> Option<PublicKey>,
         backed: &'a dyn Fn(&str, &str) -> std::result::Result<(), String>,
         replace: &'a [String],
     ) -> ImportPolicy<'a> {
@@ -796,9 +796,9 @@ mod tests {
 
         // A fresh node that pinned the source node's key installs it.
         let target = node();
-        let source_key = *source.identity.verifying_key();
+        let source_key = source.identity.verifying_key().clone();
         let source_fp = source.identity.principal_id();
-        let trust = move |fp: &str| (fp == source_fp).then_some(source_key);
+        let trust = move |fp: &str| (fp == source_fp).then(|| source_key.clone());
         let imported = import_archive(
             target.app.path(),
             &target.identity,
@@ -861,7 +861,7 @@ mod tests {
         let target = node();
 
         // A signer this node has not pinned is refused.
-        let nobody = |_: &str| -> Option<VerifyingKey> { None };
+        let nobody = |_: &str| -> Option<PublicKey> { None };
         let error = import_archive(
             target.app.path(),
             &target.identity,
@@ -877,9 +877,9 @@ mod tests {
         // Trusting the wrong key for the claimed signer fails the signature
         // binding, as does tampering with the manifest body.
         let other = node();
-        let other_key = *other.identity.verifying_key();
+        let other_key = other.identity.verifying_key().clone();
         let claimed = source.identity.principal_id();
-        let wrong_key = move |fp: &str| (fp == claimed).then_some(other_key);
+        let wrong_key = move |fp: &str| (fp == claimed).then(|| other_key.clone());
         assert!(
             import_archive(
                 target.app.path(),
@@ -892,9 +892,9 @@ mod tests {
 
         // Rewriting the manifest (here, the bundle id) without the source's
         // key breaks the signature; so does corrupting a file's bytes.
-        let source_key = *source.identity.verifying_key();
+        let source_key = source.identity.verifying_key().clone();
         let source_fp = source.identity.principal_id();
-        let trust = move |fp: &str| (fp == source_fp).then_some(source_key);
+        let trust = move |fp: &str| (fp == source_fp).then(|| source_key.clone());
         let parsed = parse_archive(&archive).unwrap();
         let mut forged = parsed.manifest.clone();
         forged.bundle_id = "other-bundle".to_owned();
@@ -954,9 +954,9 @@ mod tests {
         seed(&source, "central-auth", "realm-a", &[("x", b"new")]);
         let (archive, _) =
             export_archive(source.app.path(), &source.identity, "central-auth", None).unwrap();
-        let key = *source.identity.verifying_key();
+        let key = source.identity.verifying_key().clone();
         let fp = source.identity.principal_id();
-        let trust = move |candidate: &str| (candidate == fp).then_some(key);
+        let trust = move |candidate: &str| (candidate == fp).then(|| key.clone());
 
         let target = node();
         let landed = seed(

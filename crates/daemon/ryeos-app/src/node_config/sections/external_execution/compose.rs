@@ -769,7 +769,7 @@ pub(crate) fn admit_signed_binding(
         document,
         signed_source: signed.into(),
         signer,
-        signer_verifying_key: identity.verifying_key().to_bytes(),
+        signer_verifying_key: crate::keys::ed25519_array(identity.verifying_key())?,
     })
 }
 
@@ -1837,7 +1837,7 @@ pub(crate) mod tests {
         let root = tempfile::tempdir().unwrap();
         let identity = identity_in(root.path());
         let document = compose(&program(), &https(), serde_json::json!({"region": "r"})).unwrap();
-        let sign = |key: &lillux::crypto::SigningKey| {
+        let sign = |key: &lillux::crypto::Ed25519SigningKey| {
             lillux::signature::sign_content_at(
                 &serde_yaml::to_string(&document).unwrap(),
                 key,
@@ -1853,7 +1853,7 @@ pub(crate) mod tests {
         assert_eq!(installed.signer, identity.fingerprint());
         installed.retained_generation().unwrap();
 
-        let foreign = lillux::crypto::SigningKey::from_bytes(&TEST_SIGNER_KEY);
+        let foreign = lillux::crypto::Ed25519SigningKey::from_seed(&TEST_SIGNER_KEY);
         let error =
             admit_signed_binding(root.path(), "operator", &sign(&foreign), &identity).unwrap_err();
         assert!(

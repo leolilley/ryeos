@@ -3,7 +3,7 @@
 //! No workload admission, workload process, credential, or provider contact is minted.
 
 use super::*;
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_engine::trust::TrustedSigner;
 use ryeos_state::objects::{
     LogicalSourceRoot, SourceClosureFile, SourceClosureManifest, SourceFileMode,
@@ -19,7 +19,7 @@ struct Fixture {
     state: AppState,
     bundle: PathBuf,
     kind_root: PathBuf,
-    signer: SigningKey,
+    signer: Ed25519SigningKey,
     worker_body: String,
     manifest: SourceClosureManifest,
     _store_owner: crate::state_store::test_native::TestStateStore,
@@ -131,7 +131,7 @@ external_content:
             kind_root: root.path().join("fixture-kinds"),
             state,
             bundle,
-            signer: SigningKey::from_bytes(&[19; 32]),
+            signer: Ed25519SigningKey::from_seed(&[19; 32]),
             worker_body,
             manifest,
             _store_owner: store_owner,
@@ -163,7 +163,7 @@ external_content:
         roots.push(self.bundle.clone());
         let key = self.signer.verifying_key();
         let trust = crate::state::test_support::live_trust_store_with(vec![TrustedSigner {
-            fingerprint: lillux::signature::compute_fingerprint(&key),
+            fingerprint: key.fingerprint().to_hex(),
             verifying_key: key,
             label: Some("source observation fixture".into()),
         }]);
@@ -287,7 +287,7 @@ fn signed_observer_matches_admission_and_preserves_missing_helpers_without_write
     assert!(!observed.bundle_generation_identity.is_empty());
     assert_eq!(
         observed.publisher_fingerprint,
-        lillux::signature::compute_fingerprint(&fixture.signer.verifying_key())
+        fixture.signer.fingerprint().to_hex()
     );
     assert_eq!(
         observed.expected_source_content_manifest_hash.as_deref(),

@@ -5,10 +5,7 @@
 //! reason after it.
 
 use lillux::crypto::key::{KeyParseError, MalformedKey};
-use lillux::crypto::{KeyAlgorithm, KeySignature, PublicKey, VerifyingKey};
-
-/// The algorithms any key this crate reads may have.
-pub(crate) const ADMITTED_ALGORITHMS: &[KeyAlgorithm] = &[KeyAlgorithm::Ed25519];
+use lillux::crypto::{KeyAlgorithm, KeySignature, PublicKey, admitted_algorithms, role};
 
 /// The refusal texts a site uses for each way a carried key can be wrong.
 pub(crate) struct KeyRefusals<'a> {
@@ -32,14 +29,15 @@ fn parse_refusal(error: &KeyParseError, refusals: &KeyRefusals<'_>) -> anyhow::E
     anyhow::anyhow!("{text}: {}: {error}", error.code())
 }
 
-/// A tagged `ed25519:<base64>` key, admitted for `role`.
+/// A tagged `<algorithm>:<base64>` key, admitted by the item-signer row of
+/// the key-role table and named `role` in refusals.
 pub(crate) fn tagged_key(
     text: &str,
     role: &str,
     refusals: &KeyRefusals<'_>,
 ) -> anyhow::Result<PublicKey> {
     let key = PublicKey::parse(text).map_err(|error| parse_refusal(&error, refusals))?;
-    key.require(ADMITTED_ALGORITHMS, role)
+    key.require(admitted_algorithms(role::ITEM_SIGNER), role)
         .map_err(|error| anyhow::anyhow!("{}: {}: {error}", refusals.not_ed25519, error.code()))?;
     Ok(key)
 }
@@ -50,10 +48,23 @@ pub(crate) fn raw_key(bytes: &[u8], refusal: &str) -> anyhow::Result<PublicKey> 
         .map_err(|error| anyhow::anyhow!("{refusal}: {}: {error}", error.code()))
 }
 
-/// A trust store's or identity's Ed25519 key as the one path's key.
-pub(crate) fn from_trusted(key: &VerifyingKey) -> anyhow::Result<PublicKey> {
-    PublicKey::from_ed25519(*key)
+/// A node's own key, refused unless the node role admits its algorithm.
+pub(crate) fn from_trusted(key: &PublicKey) -> anyhow::Result<PublicKey> {
+    lillux::crypto::require_role(key, role::NODE)
+        .map(PublicKey::clone)
         .map_err(|error| anyhow::anyhow!("trusted key refused: {}: {error}", error.code()))
+}
+
+/// The 32 raw bytes of an Ed25519 key, for the fixed-width key fields of
+/// retained documents.
+pub(crate) fn ed25519_array(key: &PublicKey) -> anyhow::Result<[u8; 32]> {
+    anyhow::ensure!(
+        key.algorithm() == KeyAlgorithm::Ed25519,
+        "the key is not an Ed25519 key"
+    );
+    key.raw_bytes()
+        .try_into()
+        .map_err(|_| anyhow::anyhow!("the Ed25519 key is not 32 bytes"))
 }
 
 /// Signature bytes read for verification.
@@ -117,18 +128,15 @@ mod tests {
 
     #[test]
     fn an_ed25519_key_reads_and_keeps_its_fingerprint() {
-        let signing = lillux::crypto::signing_key_from_seed(&[9u8; 32]);
-        let verifying = signing.verifying_key();
+        let signing = lillux::crypto::Ed25519SigningKey::from_seed(&[9u8; 32]);
+        let verifying = signing.public_key();
         let text = format!(
             "ed25519:{}",
-            base64::engine::general_purpose::STANDARD.encode(verifying.as_bytes())
+            base64::engine::general_purpose::STANDARD.encode(verifying.raw_bytes())
         );
         let key = tagged_key(&text, "signer", &REFUSALS).unwrap();
-        assert_eq!(
-            key.fingerprint().to_hex(),
-            lillux::crypto::fingerprint(&verifying)
-        );
-        assert_eq!(key.as_ed25519().copied().unwrap(), verifying);
+        assert_eq!(key.fingerprint().to_hex(), verifying.fingerprint().to_hex());
+        assert_eq!(key, verifying);
     }
 
     #[test]

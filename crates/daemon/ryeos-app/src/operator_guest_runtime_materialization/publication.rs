@@ -158,7 +158,7 @@ pub fn load_current_guest_owner_materialization(
                     "ed25519:{}",
                     base64::Engine::encode(
                         &base64::engine::general_purpose::STANDARD,
-                        current.verifying_key.to_bytes()
+                        current.verifying_key.raw_bytes()
                     )
                 ) == signer.verifying_key,
             "materialization source publisher key differs from current trust"
@@ -227,7 +227,7 @@ fn publish_checked_generation(
                     "ed25519:{}",
                     base64::Engine::encode(
                         &base64::engine::general_purpose::STANDARD,
-                        current.verifying_key.to_bytes()
+                        current.verifying_key.raw_bytes()
                     )
                 ) == signer.verifying_key,
             "materialization Bundle publisher key changed after preparation"
@@ -344,7 +344,7 @@ fn publish_checked_generation(
                     "ed25519:{}",
                     base64::Engine::encode(
                         &base64::engine::general_purpose::STANDARD,
-                        current.verifying_key.to_bytes()
+                        current.verifying_key.raw_bytes()
                     )
                 ) == signer.verifying_key,
             "materialization publisher key changed during publication"

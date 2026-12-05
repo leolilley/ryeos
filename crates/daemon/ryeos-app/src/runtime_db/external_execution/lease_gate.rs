@@ -188,7 +188,7 @@ mod tests {
 
     fn sign(
         binding: &ExecutionChannelBinding,
-        key: &lillux::crypto::SigningKey,
+        key: &lillux::crypto::Ed25519SigningKey,
         sequence: u64,
         previous: Option<String>,
         payload: ExecutionChannelPayload,
@@ -258,8 +258,8 @@ mod tests {
             db.begin_external_supervisor_activation(&held.placement_thread_id, &activation)
                 .unwrap()
         );
-        let owner = lillux::crypto::SigningKey::from_bytes(&[19; 32]);
-        let supervisor = lillux::crypto::generate_signing_key();
+        let owner = lillux::crypto::Ed25519SigningKey::from_seed(&[19; 32]);
+        let supervisor = lillux::crypto::Ed25519SigningKey::generate();
         let now = lillux::time::timestamp_millis();
         let binding = ExecutionChannelBinding {
             schema: ryeos_state::external_execution::EXECUTION_CHANNEL_BINDING_SCHEMA,
@@ -274,8 +274,8 @@ mod tests {
             supervisor_runtime_hash: activation.supervisor_runtime_hash.clone(),
             candidate_program_digest: "0".repeat(64),
             channel_nonce: "9".repeat(64),
-            owner_public_key: STANDARD.encode(owner.verifying_key().as_bytes()),
-            supervisor_public_key: STANDARD.encode(supervisor.verifying_key().as_bytes()),
+            owner_public_key: STANDARD.encode(owner.public_key().raw_bytes()),
+            supervisor_public_key: STANDARD.encode(supervisor.public_key().raw_bytes()),
             issued_at_ms: now,
             execution_deadline_ms: now + 60_000,
             expires_at_ms: now + 120_000,

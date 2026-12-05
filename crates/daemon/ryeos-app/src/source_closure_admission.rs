@@ -1411,12 +1411,12 @@ pub(crate) mod temporary_source_fixture {
         let bundle = tempfile::tempdir()?;
         let kinds = bundle.path().join("fixture-kinds");
         std::fs::create_dir_all(kinds.join("worker"))?;
-        let key = lillux::crypto::SigningKey::from_bytes(&[113; 32]);
-        let fingerprint = lillux::signature::compute_fingerprint(&key.verifying_key());
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[113; 32]);
+        let fingerprint = key.fingerprint().to_hex();
         let trust = ryeos_engine::trust::TrustStore::from_signers(vec![
             ryeos_engine::trust::TrustedSigner {
                 fingerprint: fingerprint.clone(),
-                verifying_key: key.verifying_key(),
+                verifying_key: key.public_key(),
                 label: None,
             },
         ]);
@@ -1522,7 +1522,7 @@ composer: handler:ryeos/core/identity
                 &header.signature_b64,
                 &header.signer_fingerprint,
                 &body,
-                &key.verifying_key(),
+                &key.public_key(),
                 &fingerprint,
             ),
             "temporary Worker signature invalid"
@@ -1782,7 +1782,7 @@ mod owner_signer_project_controls {
 mod owner_signed_files_project_scope_controls {
     use std::path::PathBuf;
 
-    use lillux::crypto::SigningKey;
+    use lillux::crypto::Ed25519SigningKey;
     use ryeos_engine::contracts::{ItemSourceRoot, ItemSpace};
     use ryeos_engine::item_resolution::ResolutionRoots;
     use ryeos_engine::resolution::{
@@ -1834,15 +1834,15 @@ composer: handler:ryeos/core/identity
         registry: ryeos_engine::kind_registry::KindRegistry,
         candidate: ryeos_engine::source_closure::CapturedSourceCandidate,
         resolution: ResolutionOutput,
-        author: SigningKey,
+        author: Ed25519SigningKey,
     }
 
     fn fixture() -> Fixture {
         let checkout = tempfile::tempdir().unwrap();
-        let kind_key = SigningKey::from_bytes(&[121; 32]);
+        let kind_key = Ed25519SigningKey::from_seed(&[121; 32]);
         let kind_trust = TrustStore::from_signers(vec![TrustedSigner {
-            fingerprint: lillux::signature::compute_fingerprint(&kind_key.verifying_key()),
-            verifying_key: kind_key.verifying_key(),
+            fingerprint: kind_key.fingerprint().to_hex(),
+            verifying_key: kind_key.public_key(),
             label: None,
         }]);
         let kinds = checkout.path().join("fixture-kinds");
@@ -1855,8 +1855,8 @@ composer: handler:ryeos/core/identity
         let registry =
             ryeos_engine::kind_registry::KindRegistry::load_base(&[kinds], &kind_trust).unwrap();
 
-        let author = SigningKey::from_bytes(&[122; 32]);
-        let author_fingerprint = lillux::signature::compute_fingerprint(&author.verifying_key());
+        let author = Ed25519SigningKey::from_seed(&[122; 32]);
+        let author_fingerprint = author.fingerprint().to_hex();
         let prefix = PathBuf::from(".ryeos/workers/test/source");
         std::fs::create_dir_all(checkout.path().join(&prefix)).unwrap();
         let document = lillux::signature::sign_content("name: unit\n", &author, "#", None);
@@ -1918,9 +1918,9 @@ composer: handler:ryeos/core/identity
 
     /// The author is a project signer scoped to exactly one project identity.
     fn scoped_store(fixture: &Fixture, project: &str) -> TrustStore {
-        let node_key = SigningKey::from_bytes(&[123; 32]).verifying_key();
+        let node_key = Ed25519SigningKey::from_seed(&[123; 32]).public_key();
         let mut record = SignerRecord::new(
-            &fixture.author.verifying_key(),
+            &fixture.author.public_key(),
             "project-author",
             SignerRole::ProjectAuthor,
             SignerScope {

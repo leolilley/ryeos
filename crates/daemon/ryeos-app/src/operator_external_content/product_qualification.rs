@@ -4365,11 +4365,11 @@ fn prepare_remote_consumer_verifier_from_admitted_sources_in_generation(
                 .get(&fingerprint)
                 .context("remote verifier captured signer has no checked public verifier")?;
             if key.fingerprint != fingerprint
-                || lillux::crypto::fingerprint(&key.verifying_key) != fingerprint
+                || key.verifying_key.fingerprint().to_hex() != fingerprint
             {
                 bail!("remote verifier public verifier differs from captured signer");
             }
-            Ok((fingerprint, key.verifying_key.to_bytes()))
+            Ok((fingerprint, crate::keys::ed25519_array(&key.verifying_key)?))
         })
         .collect::<anyhow::Result<BTreeMap<_, _>>>()?;
     Ok(PreparedRemoteConsumerVerifier {
@@ -5303,7 +5303,7 @@ pub(crate) fn load_current_qualification_with_key(
     limits: ryeos_state::object_closure::ObjectClosureLimits,
     owner_principal: &str,
     qualification_hash: &str,
-    node_key: &lillux::crypto::VerifyingKey,
+    node_key: &lillux::crypto::PublicKey,
 ) -> anyhow::Result<VerifiedQualificationWitness> {
     require_canonical_hash("qualification witness", qualification_hash)?;
     let value = load_product_attestation_value(authority, qualification_hash, limits, guard)?
@@ -5773,7 +5773,9 @@ pub fn measure_current_qualification_authority_with_project_context_resolver(
             .product_coordinate
             .owner_principal
             .clone(),
-        qualification_signer_public_key: state.identity.verifying_key().to_bytes(),
+        qualification_signer_public_key: crate::keys::ed25519_array(
+            state.identity.verifying_key(),
+        )?,
         qualification_signer_fingerprint: state.identity.fingerprint().to_owned(),
         qualification_policy: current_policy,
         qualification_verifier_effective_definition_digest: current_verifier

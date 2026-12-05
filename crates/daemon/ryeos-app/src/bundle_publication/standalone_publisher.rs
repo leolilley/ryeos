@@ -908,7 +908,7 @@ mod policy_invariant_tests {
 pub struct StandalonePublisherProof {
     cas: Arc<lillux::CasStore>,
     policy: StandalonePublisherPolicy,
-    qualification_key: lillux::crypto::VerifyingKey,
+    qualification_key: lillux::crypto::PublicKey,
     /// `Some` pins the ownership every release input must select; `None`
     /// resolves each input's ownership from the proof's CAS by the content
     /// hash the input commits to.
@@ -963,10 +963,7 @@ impl StandalonePublisherProof {
         let qualification_key = crate::keys::raw_key(
             &policy.qualification_signer_public_key,
             "qualification signer public key is invalid",
-        )?
-        .as_ed25519()
-        .copied()
-        .ok_or_else(|| anyhow::anyhow!("key is not an Ed25519 key"))?;
+        )?;
         Ok(Self {
             cas,
             policy,
@@ -987,10 +984,7 @@ impl StandalonePublisherProof {
         let qualification_key = crate::keys::raw_key(
             &policy.qualification_signer_public_key,
             "qualification signer public key is invalid",
-        )?
-        .as_ed25519()
-        .copied()
-        .ok_or_else(|| anyhow::anyhow!("key is not an Ed25519 key"))?;
+        )?;
         Ok(Self {
             cas,
             policy,
@@ -1074,13 +1068,9 @@ impl BundleReleaseEvidenceProof for StandalonePublisherProof {
         let build_key = crate::keys::raw_key(
             &self.policy.substrate_build_signer_public_key,
             "substrate build signer public key is invalid",
-        )?
-        .as_ed25519()
-        .copied()
-        .ok_or_else(|| anyhow::anyhow!("key is not an Ed25519 key"))?;
+        )?;
         anyhow::ensure!(
-            lillux::crypto::fingerprint(&build_key)
-                == self.policy.substrate_build_signer_fingerprint,
+            build_key.fingerprint().to_hex() == self.policy.substrate_build_signer_fingerprint,
             "substrate build signer key and fingerprint disagree"
         );
         let evidence = ryeos_state::external_content::products::ProductCaptureEvidence::verify_attestation_for_owner(
@@ -1260,10 +1250,7 @@ impl BundleReleaseEvidenceProof for StandalonePublisherProof {
         let build_key = crate::keys::raw_key(
             &self.policy.substrate_build_signer_public_key,
             "substrate build signer public key is invalid",
-        )?
-        .as_ed25519()
-        .copied()
-        .ok_or_else(|| anyhow::anyhow!("key is not an Ed25519 key"))?;
+        )?;
         for (result, witness_hash) in [
             (accepted, &generation.selected_product_witness),
             (
@@ -2180,8 +2167,8 @@ mod declared_publisher_tests {
         tool: &ObservedPublisherToolIdentity,
     ) -> BundlePublicationPolicy {
         use ryeos_bundle_publication_contract as contract;
-        let signer_key = publisher.verifying_key().to_bytes();
-        let signer_fingerprint = lillux::crypto::fingerprint(publisher.verifying_key());
+        let signer_key = crate::keys::ed25519_array(publisher.verifying_key()).unwrap();
+        let signer_fingerprint = publisher.verifying_key().fingerprint().to_hex();
         BundlePublicationPolicy {
             schema: 2,
             catalogs: vec![BundleCatalogPolicy {

@@ -94,7 +94,7 @@ pub fn namespace_for_bare_id(bare_id: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lillux::crypto::SigningKey;
+    use lillux::crypto::Ed25519SigningKey;
     use ryeos_engine::trust::{TrustedSigner, compute_fingerprint};
 
     #[test]
@@ -110,8 +110,8 @@ mod tests {
 
     #[test]
     fn classify_trust_does_not_trust_tampered_signed_content() {
-        let signing_key = SigningKey::from_bytes(&[11u8; 32]);
-        let verifying_key = signing_key.verifying_key();
+        let signing_key = Ed25519SigningKey::from_seed(&[11u8; 32]);
+        let verifying_key = signing_key.public_key();
         let fingerprint = compute_fingerprint(&verifying_key);
         let trust_store = TrustStore::from_signers(vec![TrustedSigner {
             fingerprint: fingerprint.clone(),

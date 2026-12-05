@@ -758,7 +758,7 @@ mod tests {
         suffix: &str,
     ) -> (
         ryeos_state::external_execution::ExecutionChannelBinding,
-        lillux::crypto::SigningKey,
+        lillux::crypto::Ed25519SigningKey,
     ) {
         let (_, _, _, binding, owner, supervisor) = super::super::channel::tests::pending_channel(
             db,

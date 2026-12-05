@@ -1414,7 +1414,10 @@ fn scratch_recovery_preserves_birth_authority_after_physical_removal_lost_ack() 
     let identity = ryeos_node_runtime::identity::NodeIdentity::create(&key).unwrap();
     let signer = Arc::new(NodeIdentitySigner::from_identity(&identity));
     let mut trust = ryeos_state::refs::TrustStore::new();
-    trust.insert(identity.fingerprint().to_owned(), *identity.verifying_key());
+    trust.insert(
+        identity.fingerprint().to_owned(),
+        identity.verifying_key().clone(),
+    );
     let trust = Arc::new(trust);
     let open = || TestStateStore::open(root.path(), signer.clone(), trust.clone()).unwrap();
     let store = open();
@@ -2573,7 +2576,7 @@ fn attached_process_registry_is_seeded_from_durable_runtime_state() {
     let mut head_trust = ryeos_state::refs::TrustStore::new();
     head_trust.insert(
         identity.fingerprint().to_string(),
-        *identity.verifying_key(),
+        identity.verifying_key().clone(),
     );
     let head_trust = Arc::new(head_trust);
     let open_store = || {
@@ -2807,7 +2810,7 @@ impl Signer for BrokenSigner {
     fn fingerprint(&self) -> &str {
         self.0.fingerprint()
     }
-    fn verifying_key(&self) -> lillux::crypto::VerifyingKey {
+    fn verifying_key(&self) -> lillux::crypto::PublicKey {
         self.0.verifying_key()
     }
 }

@@ -25770,7 +25770,7 @@ mod tests {
                 ino: 1,
             }),
         };
-        let runtime_key = lillux::crypto::SigningKey::from_bytes(&[21; 32]);
+        let runtime_key = lillux::crypto::Ed25519SigningKey::from_seed(&[21; 32]);
         let runtime_document =
             lillux::signature::sign_content("runtime fixture\n", &runtime_key, "#", None);
         let runtime_header = lillux::signature::parse_signature_line(
@@ -25779,7 +25779,7 @@ mod tests {
             None,
         )
         .expect("runtime signature header");
-        let protocol_key = lillux::crypto::SigningKey::from_bytes(&[22; 32]);
+        let protocol_key = lillux::crypto::Ed25519SigningKey::from_seed(&[22; 32]);
         let protocol_document =
             lillux::signature::sign_content("protocol fixture\n", &protocol_key, "#", None);
         let protocol_header = lillux::signature::parse_signature_line(

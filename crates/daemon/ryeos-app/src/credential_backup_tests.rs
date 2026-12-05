@@ -85,7 +85,7 @@ fn node() -> Node {
         &node.identity,
     )
     .unwrap();
-    let operator_key = lillux::crypto::generate_signing_key();
+    let operator_key = lillux::crypto::Ed25519SigningKey::generate();
     let operator_path = root.operator_signing_key_path();
     std::fs::create_dir_all(operator_path.parent().unwrap()).unwrap();
     std::fs::write(
@@ -231,8 +231,8 @@ fn a_manifest_signed_by_another_key_is_refused() {
             return Some(body);
         }
         let mut manifest: BackupManifest = serde_json::from_slice(&body).unwrap();
-        let signature: Signature = other.signing_key().sign(&manifest.payload().unwrap());
-        manifest.signature = base64::engine::general_purpose::STANDARD.encode(signature.to_bytes());
+        let signature = other.signing_key().sign(&manifest.payload().unwrap());
+        manifest.signature = base64::engine::general_purpose::STANDARD.encode(signature.as_bytes());
         Some(serde_json::to_vec(&manifest).unwrap())
     });
     assert!(error_text(verify(&forged, None, None)).contains("credential_backup_signature"));

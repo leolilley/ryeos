@@ -415,15 +415,15 @@ mod tests {
             use base64::Engine as _;
             let root = tempfile::tempdir().unwrap();
             let node = NodeIdentity::create(&root.path().join("node.pem")).unwrap();
-            let principal = lillux::crypto::SigningKey::from_bytes(&[0x42; 32]);
-            let verifying_key = principal.verifying_key();
+            let principal = lillux::crypto::Ed25519SigningKey::from_seed(&[0x42; 32]);
+            let verifying_key = principal.public_key();
             Self {
                 auth_dir: root.path().join("authorized_keys"),
                 _root: root,
                 node,
-                principal_fp: lillux::signature::compute_fingerprint(&verifying_key),
+                principal_fp: verifying_key.fingerprint().to_hex(),
                 principal_key_b64: base64::engine::general_purpose::STANDARD
-                    .encode(verifying_key.to_bytes()),
+                    .encode(verifying_key.raw_bytes()),
             }
         }
 

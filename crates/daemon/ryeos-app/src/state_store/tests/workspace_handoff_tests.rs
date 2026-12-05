@@ -671,7 +671,7 @@ fn handoff_reservation_fences_the_exact_project_head_until_adoption() {
     let mut head_trust = ryeos_state::refs::TrustStore::new();
     head_trust.insert(
         identity.fingerprint().to_string(),
-        *identity.verifying_key(),
+        identity.verifying_key().clone(),
     );
     let store = TestStateStore::open(tmp.path(), signer.clone(), Arc::new(head_trust))
         .expect("state store");
@@ -1320,7 +1320,7 @@ fn credential_authority_reconciles_a_runtime_commit_gap_on_reopen() {
     let mut trust = ryeos_state::refs::TrustStore::new();
     trust.insert(
         identity.fingerprint().to_string(),
-        *identity.verifying_key(),
+        identity.verifying_key().clone(),
     );
     let trust = Arc::new(trust);
     let open = || {
@@ -1376,7 +1376,7 @@ fn recreated_credential_profile_persists_its_advanced_generation() {
     let mut trust = ryeos_state::refs::TrustStore::new();
     trust.insert(
         identity.fingerprint().to_string(),
-        *identity.verifying_key(),
+        identity.verifying_key().clone(),
     );
     let trust = Arc::new(trust);
     let open = || {
@@ -1434,7 +1434,7 @@ fn terminal_credential_cancellation_folds_stable_authority_and_reopens() {
     let mut trust = ryeos_state::refs::TrustStore::new();
     trust.insert(
         identity.fingerprint().to_string(),
-        *identity.verifying_key(),
+        identity.verifying_key().clone(),
     );
     let trust = Arc::new(trust);
     let open = || {
@@ -1643,7 +1643,7 @@ fn predecessor_released_binding_head_requires_explicit_epoch_reset() {
     let mut trust = ryeos_state::refs::TrustStore::new();
     trust.insert(
         identity.fingerprint().to_string(),
-        *identity.verifying_key(),
+        identity.verifying_key().clone(),
     );
     let trust = Arc::new(trust);
     let state =

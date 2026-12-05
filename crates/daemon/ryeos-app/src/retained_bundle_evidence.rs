@@ -88,7 +88,7 @@ pub(crate) fn verify_retained_signed_bundle_manifest(
 
 pub(crate) fn retained_verifier(
     signer: &RetainedBundleSignerKey,
-) -> Result<lillux::crypto::VerifyingKey> {
+) -> Result<lillux::crypto::PublicKey> {
     let key = crate::keys::tagged_key(
         &signer.verifying_key,
         "retained recipe verifier",
@@ -102,7 +102,5 @@ pub(crate) fn retained_verifier(
         key.fingerprint().to_hex() == signer.signer_fingerprint,
         "retained recipe verifier differs from fingerprint"
     );
-    key.as_ed25519()
-        .copied()
-        .ok_or_else(|| anyhow::anyhow!("key is not an Ed25519 key"))
+    Ok(key)
 }

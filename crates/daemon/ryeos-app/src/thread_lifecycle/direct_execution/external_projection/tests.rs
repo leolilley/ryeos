@@ -345,9 +345,8 @@ impl Fixture {
 
     fn seal(&mut self) -> (AdmittedExecutionClosure, AdmittedLaunchArtifactIdentity) {
         let body = serde_yaml::to_string(&self.protocol.descriptor).unwrap();
-        let key = lillux::crypto::SigningKey::from_bytes(&[73; 32]);
-        self.protocol.signer_fingerprint =
-            lillux::signature::compute_fingerprint(&key.verifying_key());
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[73; 32]);
+        self.protocol.signer_fingerprint = key.fingerprint().to_hex();
         self.protocol.raw_content_digest = lillux::signature::content_hash(&body);
         let execution_plan = serde_json::to_value(&self.plan).unwrap();
         let artifact = AdmittedLaunchArtifactIdentity::DirectItemExecutor {
@@ -772,11 +771,11 @@ fn external_closure_capture_is_portable_and_rechecks_final_authority() {
             protocol_descriptor_document,
         )
         .unwrap();
-        let key = lillux::crypto::SigningKey::from_bytes(&[73; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[73; 32]);
         let trust = ryeos_engine::trust::TrustStore::from_signers(vec![
             ryeos_engine::trust::TrustedSigner {
                 fingerprint: fixture.protocol.signer_fingerprint.clone(),
-                verifying_key: key.verifying_key(),
+                verifying_key: key.public_key(),
                 label: None,
             },
         ]);

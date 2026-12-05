@@ -392,7 +392,7 @@ pub mod test_support {
             ryeos_engine::test_support::dev_publisher_verifying_key(),
         ] {
             signers.push(ryeos_engine::trust::TrustedSigner {
-                fingerprint: lillux::signature::compute_fingerprint(&verifying_key),
+                fingerprint: verifying_key.fingerprint().to_hex(),
                 verifying_key,
                 label: Some("test-support live signer".into()),
             });
@@ -424,7 +424,7 @@ pub mod test_support {
         build_with_bundle_admission(root, |identity| {
             let mut signers = vec![ryeos_engine::trust::TrustedSigner {
                 fingerprint: identity.fingerprint().to_owned(),
-                verifying_key: *identity.verifying_key(),
+                verifying_key: identity.verifying_key().clone(),
                 label: Some("test node identity".into()),
             }];
             signers.extend(publisher);
@@ -443,7 +443,10 @@ pub mod test_support {
             &identity,
         ));
         let mut head_trust = ryeos_state::refs::TrustStore::new();
-        head_trust.insert(identity.fingerprint().to_owned(), *identity.verifying_key());
+        head_trust.insert(
+            identity.fingerprint().to_owned(),
+            identity.verifying_key().clone(),
+        );
         let write_barrier = crate::write_barrier::WriteBarrier::new();
         let store_owner = TestStateStore::open_with_bundle_admission_trust(
             root,

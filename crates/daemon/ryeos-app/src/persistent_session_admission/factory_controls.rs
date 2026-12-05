@@ -41,13 +41,13 @@ pub(crate) fn populate_fixture(
     state: &mut crate::state::AppState,
     startup: Option<ryeos_engine::protocols::descriptor::PersistentSessionStartupContractSelection>,
 ) -> String {
-    let key = lillux::crypto::signing_key_from_seed(&[113; 32]);
-    let fp = lillux::signature::compute_fingerprint(&key.verifying_key());
+    let key = lillux::crypto::Ed25519SigningKey::from_seed(&[113; 32]);
+    let fp = key.fingerprint().to_hex();
     let mut engine = (*state.engine).clone();
     engine.node_trust_store =
         ryeos_engine::trust::TrustStore::from_signers(vec![ryeos_engine::trust::TrustedSigner {
             fingerprint: fp.clone(),
-            verifying_key: key.verifying_key(),
+            verifying_key: key.public_key(),
             label: None,
         }]);
     state.engine = Arc::new(engine);

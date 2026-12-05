@@ -248,8 +248,8 @@ fn projected_event_read_surfaces_preserve_indexed_class_and_thread_scope() {
 
 #[test]
 fn rooted_bundle_member_proof_rechecks_current_owner_and_signatures() {
-    let key = lillux::crypto::SigningKey::from_bytes(&[41; 32]);
-    let fingerprint = lillux::crypto::fingerprint(&key.verifying_key());
+    let key = lillux::crypto::Ed25519SigningKey::from_seed(&[41; 32]);
+    let fingerprint = key.fingerprint().to_hex();
     let trust = bundle_admission_trust_for(&[&key]);
     let capsule = rooted_bundle_proof_fixture(&key, &fingerprint);
     verify_rooted_bundle_member_source_proof(&capsule, &trust)
@@ -306,9 +306,9 @@ fn rooted_bundle_member_proof_rechecks_current_owner_and_signatures() {
 
 #[test]
 fn rooted_bundle_member_proof_follows_admitting_trust_not_head_trust() {
-    let bundle_key = lillux::crypto::SigningKey::from_bytes(&[41; 32]);
-    let node_key = lillux::crypto::SigningKey::from_bytes(&[42; 32]);
-    let bundle_fingerprint = lillux::crypto::fingerprint(&bundle_key.verifying_key());
+    let bundle_key = lillux::crypto::Ed25519SigningKey::from_seed(&[41; 32]);
+    let node_key = lillux::crypto::Ed25519SigningKey::from_seed(&[42; 32]);
+    let bundle_fingerprint = bundle_key.fingerprint().to_hex();
     let capsule = rooted_bundle_proof_fixture(&bundle_key, &bundle_fingerprint);
 
     verify_rooted_bundle_member_source_proof(
@@ -658,7 +658,7 @@ fn abandoned_external_guest_package_is_removed_on_state_store_reopen() {
     let mut trust = ryeos_state::refs::TrustStore::new();
     trust.insert(
         identity.fingerprint().to_string(),
-        *identity.verifying_key(),
+        identity.verifying_key().clone(),
     );
     let trust = Arc::new(trust);
     let open = || {

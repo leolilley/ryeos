@@ -592,7 +592,7 @@ pub fn finish_testimony_export(
     let testimony = RemoteQualificationTestimonyBody::finish(
         prepared.unsigned,
         &signature,
-        operator.verifying_key(),
+        operator.public_key(),
         state.identity.verifying_key(),
     )
     .map_err(|error| bad_signature(format!("{error:#}")))?;
@@ -633,7 +633,7 @@ fn testimony_expiry(qualification: &Attestation, now: &str) -> anyhow::Result<St
 pub fn accept_testimony_for_owner(
     state: &AppState,
     owner_principal: &str,
-    origin_node_key: &lillux::crypto::VerifyingKey,
+    origin_node_key: &lillux::crypto::PublicKey,
     testimony: Attestation,
     now: &str,
 ) -> anyhow::Result<TestimonyAcceptance> {
@@ -704,8 +704,8 @@ pub fn accept_testimony_for_owner(
         product_source,
         acceptance_policy_ref: verified.body.acceptance_policy_ref.clone(),
         acceptance_policy_digest: policy.digest()?,
-        attester_verifying_key: grant.key.to_bytes(),
-        origin_node_verifying_key: origin_node_key.to_bytes(),
+        attester_verifying_key: crate::keys::ed25519_array(&grant.key)?,
+        origin_node_verifying_key: crate::keys::ed25519_array(origin_node_key)?,
         accepted_claims: accepted.claims.clone(),
         rederived: verified.lane().rederived(),
         asserted: verified.lane().asserted(),
@@ -722,7 +722,7 @@ pub fn accept_testimony_for_owner(
     )
     .sign(&signer)?;
 
-    let node_key = *state.identity.verifying_key();
+    let node_key = state.identity.verifying_key().clone();
     // A coordinate is accepted once. A testimony signed again for it, or the
     // same testimony under an edited policy, is refused here with the
     // incumbent named; re-qualification is the remedy, not a supersede.
@@ -1294,7 +1294,7 @@ pub(crate) fn verify_retained_remote_content_testimony_guarded(
 }
 
 struct AttesterGrant {
-    key: lillux::crypto::VerifyingKey,
+    key: lillux::crypto::PublicKey,
     origin_site_id: String,
 }
 
@@ -1330,11 +1330,11 @@ fn current_attester_grant(state: &AppState, principal: &str) -> anyhow::Result<A
 /// node-signed `remote_node` grant for the attester's site.
 fn require_current_origin_node_grant(
     state: &AppState,
-    origin_node_key: &lillux::crypto::VerifyingKey,
+    origin_node_key: &lillux::crypto::PublicKey,
     origin_site_id: &str,
 ) -> anyhow::Result<()> {
     let grant = ryeos_node_runtime::identity::load_verified_authorized_key(
-        &lillux::crypto::fingerprint(origin_node_key),
+        &origin_node_key.fingerprint().to_hex(),
         &state.config.authorized_keys_dir,
         &state.identity,
     )?
@@ -1457,7 +1457,7 @@ fn find_received_acceptance(
     limits: ObjectClosureLimits,
     owner_principal: &str,
     witness_hash: &str,
-    origin_key: &lillux::crypto::VerifyingKey,
+    origin_key: &lillux::crypto::PublicKey,
 ) -> anyhow::Result<String> {
     authority.ensure_guard(guard)?;
     let namespace = format!("admissions/{RECEIVED_PRODUCT_POLICY}");
@@ -1489,7 +1489,7 @@ fn find_received_acceptance(
         ) else {
             continue;
         };
-        if received.origin_verifying_key != origin_key.to_bytes() {
+        if received.origin_verifying_key != crate::keys::ed25519_array(origin_key)? {
             continue;
         }
         let Ok(admission_value) =
@@ -1548,7 +1548,7 @@ struct LoadedAcceptance {
 /// re-verify the testimony it retains with its retained keys.
 fn verify_acceptance_attestation(
     attestation: &Attestation,
-    node_key: &lillux::crypto::VerifyingKey,
+    node_key: &lillux::crypto::PublicKey,
 ) -> anyhow::Result<LoadedAcceptance> {
     attestation.verify_with_key(node_key)?;
     ensure!(
@@ -1638,26 +1638,25 @@ mod tests {
     };
     use std::sync::Arc;
 
-    struct KeySigner(lillux::crypto::SigningKey, String);
+    struct KeySigner(lillux::crypto::Ed25519SigningKey, String);
 
     impl KeySigner {
         fn new(seed: u8) -> Self {
-            let key = lillux::crypto::SigningKey::from_bytes(&[seed; 32]);
-            let fingerprint = lillux::crypto::fingerprint(&key.verifying_key());
+            let key = lillux::crypto::Ed25519SigningKey::from_seed(&[seed; 32]);
+            let fingerprint = key.fingerprint().to_hex();
             Self(key, fingerprint)
         }
     }
 
     impl Signer for KeySigner {
         fn sign(&self, bytes: &[u8]) -> Vec<u8> {
-            use lillux::crypto::Signer as _;
-            self.0.sign(bytes).to_bytes().to_vec()
+            self.0.sign(bytes).as_bytes().to_vec()
         }
         fn fingerprint(&self) -> &str {
             &self.1
         }
-        fn verifying_key(&self) -> lillux::crypto::VerifyingKey {
-            self.0.verifying_key()
+        fn verifying_key(&self) -> lillux::crypto::PublicKey {
+            self.0.public_key()
         }
     }
 
@@ -1705,7 +1704,7 @@ mod tests {
         let testimony = body
             .sign(
                 &attester,
-                &origin_node.verifying_key(),
+                &origin_node.public_key(),
                 "2026-10-21T00:00:00Z".into(),
                 "2026-10-25T00:00:00Z".into(),
             )
@@ -1719,8 +1718,9 @@ mod tests {
             }),
             acceptance_policy_ref: ACCEPTANCE_REF.into(),
             acceptance_policy_digest: "b".repeat(64),
-            attester_verifying_key: attester.verifying_key().to_bytes(),
-            origin_node_verifying_key: origin_node.verifying_key().to_bytes(),
+            attester_verifying_key: crate::keys::ed25519_array(&attester.public_key()).unwrap(),
+            origin_node_verifying_key: crate::keys::ed25519_array(&origin_node.public_key())
+                .unwrap(),
             accepted_claims: body.asserted_claims.clone(),
             rederived: QualificationLane::Product.rederived(),
             asserted: QualificationLane::Product.asserted(),
@@ -1751,17 +1751,14 @@ mod tests {
     fn acceptance_attestation_round_trips_under_the_receiver_key_only() {
         let f = fixture();
         let attestation = acceptance(&f);
-        let loaded =
-            verify_acceptance_attestation(&attestation, &f.receiver.verifying_key()).unwrap();
+        let loaded = verify_acceptance_attestation(&attestation, &f.receiver.public_key()).unwrap();
         assert_eq!(loaded.verified.testimony, f.testimony);
         assert_eq!(
             loaded.hash,
             canonical_value_digest(&attestation.to_value()).unwrap()
         );
-        assert!(
-            verify_acceptance_attestation(&attestation, &f.origin_node.verifying_key()).is_err()
-        );
-        assert!(verify_acceptance_attestation(&attestation, &f.attester.verifying_key()).is_err());
+        assert!(verify_acceptance_attestation(&attestation, &f.origin_node.public_key()).is_err());
+        assert!(verify_acceptance_attestation(&attestation, &f.attester.public_key()).is_err());
     }
 
     #[test]
@@ -1779,7 +1776,7 @@ mod tests {
             .sign(&f.receiver)
             .unwrap()
         };
-        let key = f.receiver.verifying_key();
+        let key = f.receiver.public_key();
         let good_subject = f.testimony.subject_hash.clone();
         let good_expiry = f.testimony.expires_at.clone();
         assert!(
@@ -1877,7 +1874,7 @@ mod tests {
         // The same hash is not an acceptance until the receiver's own key
         // signed it and its head exists.
         let wrong_node = KeySigner::new(13);
-        assert!(verify_acceptance_attestation(&attestation, &wrong_node.verifying_key()).is_err());
+        assert!(verify_acceptance_attestation(&attestation, &wrong_node.public_key()).is_err());
     }
 
     #[test]
@@ -1889,7 +1886,7 @@ mod tests {
         let error = accept_testimony_for_owner(
             &state,
             &owner,
-            &f.origin_node.verifying_key(),
+            &f.origin_node.public_key(),
             f.testimony.clone(),
             "2026-10-22T00:00:00Z",
         )
@@ -1900,7 +1897,7 @@ mod tests {
         let error = accept_testimony_for_owner(
             &state,
             &stranger,
-            &f.origin_node.verifying_key(),
+            &f.origin_node.public_key(),
             f.testimony,
             "2026-10-22T00:00:00Z",
         )

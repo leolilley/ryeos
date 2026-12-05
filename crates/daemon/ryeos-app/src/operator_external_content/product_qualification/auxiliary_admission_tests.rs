@@ -4,7 +4,7 @@
 use super::*;
 use anyhow::Result;
 use base64::Engine as _;
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_engine::trust::TrustedSigner;
 use ryeos_state::external_content::products::composition;
 use ryeos_state::objects::*;
@@ -631,7 +631,7 @@ struct Fixture {
     directory: tempfile::TempDir,
 }
 
-fn write_signed(path: &Path, source: &str, key: &SigningKey) -> Result<()> {
+fn write_signed(path: &Path, source: &str, key: &Ed25519SigningKey) -> Result<()> {
     fs::create_dir_all(path.parent().unwrap())?;
     fs::write(
         path,
@@ -670,7 +670,7 @@ fn fixture() -> Result<Fixture> {
     ryeos_node_runtime::identity::write_authorized_key_toml(
         &state.config.authorized_keys_dir,
         operator.fingerprint(),
-        &base64::engine::general_purpose::STANDARD.encode(operator.verifying_key().as_bytes()),
+        &base64::engine::general_purpose::STANDARD.encode(operator.public_key().raw_bytes()),
         &scopes,
         "qualification fixture",
         "fixture",
@@ -696,7 +696,7 @@ fn fixture() -> Result<Fixture> {
         "entry_count":1,"total_bytes":bytes.len(),
     }))?;
     let bundle = directory.path().join("fixture-bundle");
-    let signer = SigningKey::from_bytes(&[53; 32]);
+    let signer = Ed25519SigningKey::from_seed(&[53; 32]);
     write_signed(
         &bundle.join(".ryeos/manifest.yaml"),
         "name: qualification-fixture\nversion: '1.0'\nprovides_kinds: []\nrequires_kinds: []\nuses_kinds: []\n",
@@ -873,8 +873,8 @@ product_qualification_policy:
     roots.extend(workflow.iter().cloned());
     roots.push(bundle);
     let trust = crate::state::test_support::live_trust_store_with(vec![TrustedSigner {
-        fingerprint: lillux::signature::compute_fingerprint(&signer.verifying_key()),
-        verifying_key: signer.verifying_key(),
+        fingerprint: signer.fingerprint().to_hex(),
+        verifying_key: signer.public_key(),
         label: Some("qualification fixture".into()),
     }]);
     let mut kind_roots = vec![core.join(".ryeos/node/engine/kinds")];
@@ -1979,7 +1979,7 @@ fn pinned_finalizer_refuses_missing_unknown_swapped_and_stale_auxiliary_proofs()
     write_signed(
         &policy_path,
         &format!("{source}\n"),
-        &SigningKey::from_bytes(&[53; 32]),
+        &Ed25519SigningKey::from_seed(&[53; 32]),
     )?;
     let error = finalize_pinned(&fixture, &pinned, &pinned.request)
         .err()

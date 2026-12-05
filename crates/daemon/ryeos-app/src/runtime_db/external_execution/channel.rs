@@ -527,7 +527,7 @@ impl RuntimeDb {
     pub(crate) fn ensure_external_protocol_input_closed(
         &self,
         placement: &str,
-        signing_key: &lillux::crypto::SigningKey,
+        signing_key: &lillux::crypto::Ed25519SigningKey,
     ) -> Result<AuthenticatedExecutionFrame> {
         self.conn.with_sql(|conn| {
             let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
@@ -585,7 +585,7 @@ impl RuntimeDb {
         &self,
         placement: &str,
         completion_request_digest: &str,
-        signing_key: &lillux::crypto::SigningKey,
+        signing_key: &lillux::crypto::Ed25519SigningKey,
     ) -> Result<AuthenticatedExecutionFrame> {
         self.conn.with_sql(|conn| {
             ensure!(
@@ -657,7 +657,7 @@ impl RuntimeDb {
     pub(crate) fn ensure_external_qualification_complete(
         &self,
         placement: &str,
-        signing_key: &lillux::crypto::SigningKey,
+        signing_key: &lillux::crypto::Ed25519SigningKey,
     ) -> Result<AuthenticatedExecutionFrame> {
         self.conn.with_sql(|conn| {
             let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
@@ -1583,7 +1583,7 @@ impl RuntimeDb {
     pub(crate) fn author_external_owner_frame(
         &self,
         placement: &str,
-        signing_key: &lillux::crypto::SigningKey,
+        signing_key: &lillux::crypto::Ed25519SigningKey,
         payload: ExecutionChannelPayload,
     ) -> Result<AuthenticatedExecutionFrame> {
         self.conn.with_sql(|conn| {
@@ -1615,7 +1615,7 @@ impl RuntimeDb {
     pub(crate) fn admit_external_ready_and_author_release(
         &self,
         placement: &str,
-        signing_key: &lillux::crypto::SigningKey,
+        signing_key: &lillux::crypto::Ed25519SigningKey,
         live_deadline: lillux::time::MonotonicDeadline,
     ) -> Result<Option<AuthenticatedExecutionFrame>> {
         self.admit_external_ready_and_author_release_with_proof(
@@ -1629,7 +1629,7 @@ impl RuntimeDb {
     pub(crate) fn admit_external_qualification_ready_and_author_release(
         &self,
         placement: &str,
-        signing_key: &lillux::crypto::SigningKey,
+        signing_key: &lillux::crypto::Ed25519SigningKey,
         live_deadline: lillux::time::MonotonicDeadline,
         proof: &crate::state_store::VerifiedExternalQualificationOwner,
     ) -> Result<Option<AuthenticatedExecutionFrame>> {
@@ -1644,7 +1644,7 @@ impl RuntimeDb {
     fn admit_external_ready_and_author_release_with_proof(
         &self,
         placement: &str,
-        signing_key: &lillux::crypto::SigningKey,
+        signing_key: &lillux::crypto::Ed25519SigningKey,
         live_deadline: lillux::time::MonotonicDeadline,
         qualification_proof: Option<&crate::state_store::VerifiedExternalQualificationOwner>,
     ) -> Result<Option<AuthenticatedExecutionFrame>> {
@@ -1696,7 +1696,7 @@ impl RuntimeDb {
             );
             ensure!(
                 ryeos_state::external_execution::encode_channel_public_key(
-                    &signing_key.verifying_key()
+                    &signing_key.public_key()
                 )? == binding.owner_public_key,
                 "protected external readiness signer changed its channel binding"
             );
@@ -1826,7 +1826,7 @@ impl RuntimeDb {
     pub(crate) fn author_external_owner_revocation(
         &self,
         placement: &str,
-        signing_key: &lillux::crypto::SigningKey,
+        signing_key: &lillux::crypto::Ed25519SigningKey,
     ) -> Result<AuthenticatedExecutionFrame> {
         self.conn.with_sql(|conn| {
             let first = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
@@ -1873,7 +1873,7 @@ impl RuntimeDb {
         &self,
         placement: &str,
         wire: &[u8],
-        signing_key: &lillux::crypto::SigningKey,
+        signing_key: &lillux::crypto::Ed25519SigningKey,
         frame_limit: usize,
         byte_limit: usize,
     ) -> Result<ExternalSupervisorExchange> {
@@ -2524,7 +2524,7 @@ fn retained_owner_revocation(
 fn ensure_owner_revocation_tx(
     tx: &Transaction<'_>,
     placement: &str,
-    signing_key: &lillux::crypto::SigningKey,
+    signing_key: &lillux::crypto::Ed25519SigningKey,
 ) -> Result<AuthenticatedExecutionFrame> {
     if let Some(frame) = retained_owner_revocation(tx, placement)? {
         return Ok(frame);
@@ -2561,7 +2561,7 @@ fn append_retained_owner_revocation_tx(tx: &Transaction<'_>, placement: &str) ->
 fn ensure_applied_export_acknowledgement_tx(
     tx: &Transaction<'_>,
     placement: &str,
-    signing_key: &lillux::crypto::SigningKey,
+    signing_key: &lillux::crypto::Ed25519SigningKey,
 ) -> Result<()> {
     let binding = load_binding(tx, placement)?;
     require_structured_session_channel(&binding)?;
@@ -2694,7 +2694,7 @@ fn retain_external_candidate_import_tx(
 fn ensure_applied_supervisor_acknowledgements_tx(
     tx: &Transaction<'_>,
     placement: &str,
-    signing_key: &lillux::crypto::SigningKey,
+    signing_key: &lillux::crypto::Ed25519SigningKey,
 ) -> Result<()> {
     let binding = load_binding(tx, placement)?;
     if !matches!(
@@ -2735,7 +2735,7 @@ fn ensure_owner_acknowledgement_tx(
     placement: &str,
     peer_sequence: u64,
     peer_digest: &str,
-    signing_key: &lillux::crypto::SigningKey,
+    signing_key: &lillux::crypto::Ed25519SigningKey,
 ) -> Result<Option<AuthenticatedExecutionFrame>> {
     journal::ensure_application_acknowledgement(
         tx,
@@ -3099,7 +3099,7 @@ pub(super) mod tests {
     fn retain_fixture_owner_release(
         db: &RuntimeDb,
         placement: &str,
-        owner: &SigningKey,
+        owner: &Ed25519SigningKey,
         expected: &[u8],
     ) -> Result<()> {
         let retained = db
@@ -3113,12 +3113,18 @@ pub(super) mod tests {
     }
     use super::*;
     use base64::{Engine as _, engine::general_purpose::STANDARD};
-    use lillux::crypto::SigningKey;
+    use lillux::crypto::Ed25519SigningKey;
     use ryeos_state::external_execution::{
         ExecutionFrame, ExecutionFrameApplication, ExternalStopReason,
     };
 
-    fn setup(db: &RuntimeDb) -> (ExecutionChannelBinding, SigningKey, SigningKey) {
+    fn setup(
+        db: &RuntimeDb,
+    ) -> (
+        ExecutionChannelBinding,
+        Ed25519SigningKey,
+        Ed25519SigningKey,
+    ) {
         setup_limits(db, 100, 1024 * 1024)
     }
 
@@ -3126,7 +3132,11 @@ pub(super) mod tests {
         db: &RuntimeDb,
         max_frames: u32,
         max_bytes: u64,
-    ) -> (ExecutionChannelBinding, SigningKey, SigningKey) {
+    ) -> (
+        ExecutionChannelBinding,
+        Ed25519SigningKey,
+        Ed25519SigningKey,
+    ) {
         let (_, _, _, binding, owner, supervisor) =
             pending_channel(db, "channel", "external-one", max_frames, max_bytes);
         db.register_external_execution_channel(&binding).unwrap();
@@ -3144,8 +3154,8 @@ pub(super) mod tests {
         ExternalAllocationOccurrence,
         ExternalSupervisorActivationIntent,
         ExecutionChannelBinding,
-        SigningKey,
-        SigningKey,
+        Ed25519SigningKey,
+        Ed25519SigningKey,
     ) {
         pending_channel_with_base(db, suffix, occurrence_id, max_frames, max_bytes, None)
     }
@@ -3162,8 +3172,8 @@ pub(super) mod tests {
         ExternalAllocationOccurrence,
         ExternalSupervisorActivationIntent,
         ExecutionChannelBinding,
-        SigningKey,
-        SigningKey,
+        Ed25519SigningKey,
+        Ed25519SigningKey,
     ) {
         pending_channel_with_startup(
             db,
@@ -3189,8 +3199,8 @@ pub(super) mod tests {
         ExternalAllocationOccurrence,
         ExternalSupervisorActivationIntent,
         ExecutionChannelBinding,
-        SigningKey,
-        SigningKey,
+        Ed25519SigningKey,
+        Ed25519SigningKey,
     ) {
         let mut reservation = match base_snapshot_hash {
             Some(base_snapshot_hash) => {
@@ -3223,8 +3233,8 @@ pub(super) mod tests {
             db.begin_external_supervisor_activation(&reservation.placement_thread_id, &activation)
                 .unwrap()
         );
-        let owner = lillux::crypto::SigningKey::from_bytes(&[19; 32]);
-        let supervisor = lillux::crypto::generate_signing_key();
+        let owner = lillux::crypto::Ed25519SigningKey::from_seed(&[19; 32]);
+        let supervisor = lillux::crypto::Ed25519SigningKey::generate();
         let now = lillux::time::timestamp_millis();
         let binding = ExecutionChannelBinding {
             schema: ryeos_state::external_execution::EXECUTION_CHANNEL_BINDING_SCHEMA,
@@ -3239,8 +3249,8 @@ pub(super) mod tests {
             supervisor_runtime_hash: activation.supervisor_runtime_hash.clone(),
             candidate_program_digest: "0".repeat(64),
             channel_nonce: "9".repeat(64),
-            owner_public_key: STANDARD.encode(owner.verifying_key().as_bytes()),
-            supervisor_public_key: STANDARD.encode(supervisor.verifying_key().as_bytes()),
+            owner_public_key: STANDARD.encode(owner.public_key().raw_bytes()),
+            supervisor_public_key: STANDARD.encode(supervisor.public_key().raw_bytes()),
             issued_at_ms: now,
             execution_deadline_ms: now + 60_000,
             expires_at_ms: now + 120_000,
@@ -3357,8 +3367,11 @@ pub(super) mod tests {
             candidate_program_digest: program.digest().unwrap(),
             channel_nonce: "9".repeat(64),
             owner_public_key: reservation.channel_owner_public_key.clone(),
-            supervisor_public_key: STANDARD
-                .encode(SigningKey::from_bytes(&[23; 32]).verifying_key().as_bytes()),
+            supervisor_public_key: STANDARD.encode(
+                Ed25519SigningKey::from_seed(&[23; 32])
+                    .public_key()
+                    .raw_bytes(),
+            ),
             issued_at_ms: now,
             execution_deadline_ms: now + i64::from(reservation.timeout_seconds) * 1000,
             expires_at_ms: now + i64::from(reservation.timeout_seconds) * 1000 + 60_000,
@@ -3601,7 +3614,7 @@ pub(super) mod tests {
                 );
                 let (_, binding, intent) = direct_bound_channel_fixture(&db);
                 let placement = &binding.placement_thread_id;
-                let owner = SigningKey::from_bytes(&[19; 32]);
+                let owner = Ed25519SigningKey::from_seed(&[19; 32]);
                 if boundary != "activation" {
                     assert!(
                         db.begin_external_supervisor_activation(placement, &intent)
@@ -3610,7 +3623,7 @@ pub(super) mod tests {
                 }
                 if boundary == "release" {
                     db.register_external_execution_channel(&binding).unwrap();
-                    ready(&db, &binding, &SigningKey::from_bytes(&[23; 32]));
+                    ready(&db, &binding, &Ed25519SigningKey::from_seed(&[23; 32]));
                 }
                 if loss == "stop" {
                     db.request_thread_stop(
@@ -3694,8 +3707,8 @@ pub(super) mod tests {
         let db = crate::runtime_db::test_native::TestRuntime::open(&path);
         let (_, binding, intent) = direct_bound_channel_fixture(&db);
         let placement = &binding.placement_thread_id;
-        let owner = SigningKey::from_bytes(&[19; 32]);
-        let supervisor = SigningKey::from_bytes(&[23; 32]);
+        let owner = Ed25519SigningKey::from_seed(&[19; 32]);
+        let supervisor = Ed25519SigningKey::from_seed(&[23; 32]);
         assert!(
             db.begin_external_supervisor_activation(placement, &intent)
                 .unwrap()
@@ -3801,7 +3814,7 @@ pub(super) mod tests {
     fn direct_output_fixture(
         db: &RuntimeDb,
         exit_code: i32,
-    ) -> (ExecutionChannelBinding, SigningKey, Vec<u8>, String) {
+    ) -> (ExecutionChannelBinding, Ed25519SigningKey, Vec<u8>, String) {
         direct_output_fixture_with_exit(
             db,
             ryeos_state::external_execution::ExternalTargetExit::Code(exit_code),
@@ -3811,7 +3824,7 @@ pub(super) mod tests {
     fn direct_output_fixture_with_exit(
         db: &RuntimeDb,
         target_exit: ryeos_state::external_execution::ExternalTargetExit,
-    ) -> (ExecutionChannelBinding, SigningKey, Vec<u8>, String) {
+    ) -> (ExecutionChannelBinding, Ed25519SigningKey, Vec<u8>, String) {
         direct_output_fixture_with_release_application(
             db,
             target_exit,
@@ -3823,15 +3836,15 @@ pub(super) mod tests {
         db: &RuntimeDb,
         target_exit: ryeos_state::external_execution::ExternalTargetExit,
         release_application: ExecutionFrameApplication,
-    ) -> (ExecutionChannelBinding, SigningKey, Vec<u8>, String) {
+    ) -> (ExecutionChannelBinding, Ed25519SigningKey, Vec<u8>, String) {
         use ryeos_state::external_execution::{
             ExternalCommandOutputCommitment, ExternalCommandOutputStream,
             ExternalCommandTermination, ExternalCommandTerminationReason,
         };
         let (_, binding, intent) = direct_bound_channel_fixture(db);
         let placement = &binding.placement_thread_id;
-        let owner = SigningKey::from_bytes(&[19; 32]);
-        let supervisor = SigningKey::from_bytes(&[23; 32]);
+        let owner = Ed25519SigningKey::from_seed(&[19; 32]);
+        let supervisor = Ed25519SigningKey::from_seed(&[23; 32]);
         db.begin_external_supervisor_activation(placement, &intent)
             .unwrap();
         db.register_external_execution_channel(&binding).unwrap();
@@ -3987,7 +4000,7 @@ pub(super) mod tests {
                 )?)
             })
             .unwrap();
-        let supervisor = SigningKey::from_bytes(&[23; 32]);
+        let supervisor = Ed25519SigningKey::from_seed(&[23; 32]);
         let (ack, _) = wire(
             &binding,
             &supervisor,
@@ -4122,7 +4135,7 @@ pub(super) mod tests {
             let acknowledged = exchange.acknowledgement.unwrap();
             let (ack, _) = wire(
                 &binding,
-                &SigningKey::from_bytes(&[23; 32]),
+                &Ed25519SigningKey::from_seed(&[23; 32]),
                 ChannelDirection::SupervisorToOwner,
                 6,
                 Some(digest.clone()),
@@ -4509,8 +4522,8 @@ pub(super) mod tests {
             let db = crate::runtime_db::test_native::TestRuntime::open(&path);
             let (_, mut binding, intent) = direct_bound_channel_fixture(&db);
             let placement = binding.placement_thread_id.clone();
-            let owner = SigningKey::from_bytes(&[19; 32]);
-            let supervisor = SigningKey::from_bytes(&[23; 32]);
+            let owner = Ed25519SigningKey::from_seed(&[19; 32]);
+            let supervisor = Ed25519SigningKey::from_seed(&[23; 32]);
             assert!(
                 db.begin_external_supervisor_activation(&placement, &intent)
                     .unwrap()
@@ -4642,8 +4655,8 @@ pub(super) mod tests {
         let db = crate::runtime_db::test_native::TestRuntime::open(&path);
         let (_, binding, intent) = direct_bound_channel_fixture(&db);
         let placement = &binding.placement_thread_id;
-        let owner = SigningKey::from_bytes(&[19; 32]);
-        let supervisor = SigningKey::from_bytes(&[23; 32]);
+        let owner = Ed25519SigningKey::from_seed(&[19; 32]);
+        let supervisor = Ed25519SigningKey::from_seed(&[23; 32]);
         db.begin_external_supervisor_activation(placement, &intent)
             .unwrap();
         db.register_external_execution_channel(&binding).unwrap();
@@ -4741,8 +4754,8 @@ pub(super) mod tests {
         let db = crate::runtime_db::test_native::TestRuntime::open(&path);
         let (_, binding, intent) = direct_bound_channel_fixture(&db);
         let placement = &binding.placement_thread_id;
-        let owner = SigningKey::from_bytes(&[19; 32]);
-        let supervisor = SigningKey::from_bytes(&[23; 32]);
+        let owner = Ed25519SigningKey::from_seed(&[19; 32]);
+        let supervisor = Ed25519SigningKey::from_seed(&[23; 32]);
         db.begin_external_supervisor_activation(placement, &intent)
             .unwrap();
         db.register_external_execution_channel(&binding).unwrap();
@@ -4829,8 +4842,8 @@ pub(super) mod tests {
             db.begin_external_supervisor_activation(&reservation.placement_thread_id, &activation)
                 .unwrap()
         );
-        let owner = lillux::crypto::SigningKey::from_bytes(&[19; 32]);
-        let supervisor = lillux::crypto::generate_signing_key();
+        let owner = lillux::crypto::Ed25519SigningKey::from_seed(&[19; 32]);
+        let supervisor = lillux::crypto::Ed25519SigningKey::generate();
         // Simulate authentication while the bootstrap window was valid, then
         // delayed attachment after contact + observation expiry. No sleep or
         // mutable clock is part of the authority contract.
@@ -4848,8 +4861,8 @@ pub(super) mod tests {
             supervisor_runtime_hash: activation.supervisor_runtime_hash,
             candidate_program_digest: "0".repeat(64),
             channel_nonce: "9".repeat(64),
-            owner_public_key: STANDARD.encode(owner.verifying_key().as_bytes()),
-            supervisor_public_key: STANDARD.encode(supervisor.verifying_key().as_bytes()),
+            owner_public_key: STANDARD.encode(owner.public_key().raw_bytes()),
+            supervisor_public_key: STANDARD.encode(supervisor.public_key().raw_bytes()),
             issued_at_ms: now,
             execution_deadline_ms: now + 60_000,
             expires_at_ms: now + 120_000,
@@ -4987,7 +5000,7 @@ pub(super) mod tests {
 
     fn wire(
         binding: &ExecutionChannelBinding,
-        key: &SigningKey,
+        key: &Ed25519SigningKey,
         direction: ChannelDirection,
         sequence: u64,
         previous: Option<String>,
@@ -5017,7 +5030,7 @@ pub(super) mod tests {
     pub(in super::super) fn ready(
         db: &RuntimeDb,
         binding: &ExecutionChannelBinding,
-        supervisor: &SigningKey,
+        supervisor: &Ed25519SigningKey,
     ) -> String {
         let (wire, digest) = wire(
             binding,
@@ -5464,7 +5477,7 @@ pub(super) mod tests {
         let placement = &binding.placement_thread_id;
         ready(&db, &binding, &supervisor);
 
-        let wrong_owner = lillux::crypto::generate_signing_key();
+        let wrong_owner = lillux::crypto::Ed25519SigningKey::generate();
         assert!(
             db.admit_external_ready_and_author_release(
                 placement,
@@ -5568,7 +5581,7 @@ pub(super) mod tests {
         };
 
         let db = crate::runtime_db::test_native::TestRuntime::open(&path);
-        let owner = lillux::crypto::SigningKey::from_bytes(&[19; 32]);
+        let owner = lillux::crypto::Ed25519SigningKey::from_seed(&[19; 32]);
         let replay = db
             .admit_external_ready_and_author_release(&placement, &owner, test_startup_deadline())
             .unwrap()
@@ -7496,7 +7509,7 @@ pub(super) mod tests {
         db.register_external_execution_channel(&binding).unwrap();
         let mut wrong = binding.clone();
         wrong.supervisor_public_key = ryeos_state::external_execution::encode_channel_public_key(
-            &lillux::crypto::generate_signing_key().verifying_key(),
+            &lillux::crypto::Ed25519SigningKey::generate().public_key(),
         )
         .unwrap();
         assert!(db.register_external_execution_channel(&wrong).is_err());

@@ -517,7 +517,7 @@ mod tests {
     use std::fs;
 
     use anyhow::{Result, ensure};
-    use lillux::crypto::SigningKey;
+    use lillux::crypto::Ed25519SigningKey;
     use ryeos_engine::trust::TrustedSigner;
     use ryeos_state::external_execution::admission::ExternalCandidateQualificationUse;
     use ryeos_state::external_execution::admission::test_support;
@@ -791,7 +791,7 @@ mod tests {
         let test_bundle = root.path().join("test-bundle");
         let policy_path = test_bundle.join(".ryeos/config/test/consumer-qualification.yaml");
         fs::create_dir_all(policy_path.parent().unwrap())?;
-        let signer = SigningKey::from_bytes(&[7u8; 32]);
+        let signer = Ed25519SigningKey::from_seed(&[7u8; 32]);
         let relationships_path = test_bundle.join(".ryeos/config/test/relationships.yaml");
         let relationships = r#"category: test
 version: "1.0.0"
@@ -846,9 +846,9 @@ product_qualification_policy:
         roots.extend(workflow.iter().cloned());
         roots.push(codex);
         roots.push(test_bundle);
-        let verifier = signer.verifying_key();
+        let verifier = signer.public_key();
         let trust = crate::state::test_support::live_trust_store_with(vec![TrustedSigner {
-            fingerprint: lillux::signature::compute_fingerprint(&verifier),
+            fingerprint: verifier.fingerprint().to_hex(),
             verifying_key: verifier,
             label: Some("consumer context fixture".into()),
         }]);

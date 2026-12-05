@@ -261,14 +261,14 @@ mod tests {
     use super::*;
 
     struct TestSigner {
-        signing_key: lillux::crypto::SigningKey,
+        signing_key: lillux::crypto::Ed25519SigningKey,
         fingerprint: String,
     }
 
     impl TestSigner {
         fn new() -> Self {
-            let signing_key = lillux::crypto::SigningKey::from_bytes(&[23_u8; 32]);
-            let fingerprint = lillux::crypto::fingerprint(&signing_key.verifying_key());
+            let signing_key = lillux::crypto::Ed25519SigningKey::from_seed(&[23_u8; 32]);
+            let fingerprint = signing_key.fingerprint().to_hex();
             Self {
                 signing_key,
                 fingerprint,
@@ -278,16 +278,15 @@ mod tests {
 
     impl Signer for TestSigner {
         fn sign(&self, data: &[u8]) -> Vec<u8> {
-            use lillux::crypto::Signer as _;
-            self.signing_key.sign(data).to_bytes().to_vec()
+            self.signing_key.sign(data).as_bytes().to_vec()
         }
 
         fn fingerprint(&self) -> &str {
             &self.fingerprint
         }
 
-        fn verifying_key(&self) -> lillux::crypto::VerifyingKey {
-            self.signing_key.verifying_key()
+        fn verifying_key(&self) -> lillux::crypto::PublicKey {
+            self.signing_key.public_key()
         }
     }
 
@@ -484,7 +483,7 @@ impl HostedCandidateResultResponse {
         request: &HostedCandidateResultRequest,
         expected_owner_principal: &str,
         expected_target_site_id: &str,
-        target_key: &lillux::crypto::VerifyingKey,
+        target_key: &lillux::crypto::PublicKey,
     ) -> Result<()> {
         request.validate()?;
         self.evidence.validate()?;
