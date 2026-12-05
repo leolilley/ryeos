@@ -9,9 +9,11 @@
 //! 1. cannot overwrite a name whose writers list only the operator, and the
 //!    stored value is unchanged;
 //! 2. cannot have that name delivered into its launch, and the provider is
-//!    never contacted;
-//! 3. receives it once the operator lists it as a recipient and the node
-//!    restarts on the new policy;
+//!    never contacted: it is not an operator signer, so it receives none of
+//!    the node's own secrets (`principal_vault_unavailable`);
+//! 3. is still refused once the operator lists it as a recipient, while an
+//!    operator signer is held to the same ceiling: refused while unlisted
+//!    (`vault_name_not_delivered`), delivered once listed;
 //! 4. never sees a name it may neither receive nor write in `vault/list`.
 
 use ryeosd::test_support as common;
@@ -205,6 +207,28 @@ async fn launch_as(
     .await
 }
 
+/// The same launch as [`launch_as`], previewed only: nothing runs, and the
+/// preview reports whether each declared secret would be delivered.
+async fn preview_as(
+    h: &DaemonHarness,
+    key: &SigningKey,
+    project: &Path,
+) -> (reqwest::StatusCode, Value) {
+    execute_as(
+        h,
+        key,
+        json!({
+            "item_ref": ITEM_REF,
+            "ref_bindings": {"model": ITEM_REF},
+            "project_path": project.to_str().unwrap(),
+            "parameters": {"name": "World"},
+            "validate_only": true,
+            "execution_policy": ExecutionPolicy::local_live(ExecutionResponse::Wait),
+        }),
+    )
+    .await
+}
+
 fn listed_names(body: &Value) -> Vec<String> {
     let secrets = body
         .pointer("/result/secrets")
@@ -224,6 +248,10 @@ async fn a_second_principal_is_bounded_by_the_name_ceilings() {
     let overwrite = "sk-vault-ceiling-overwrite-bad";
     let principal_b = SigningKey::from_bytes(&[0x5a_u8; 32]);
     let b_for_plant = principal_b.clone();
+    // C is pinned as an operator signer of this node, so only the name
+    // ceilings stand between it and the node's own secrets.
+    let signer_c = SigningKey::from_bytes(&[0x5c_u8; 32]);
+    let c_for_plant = signer_c.clone();
 
     let mock = MockProvider::start(vec![
         MockResponse::Text("ok".into()),
@@ -258,6 +286,22 @@ async fn a_second_principal_is_bounded_by_the_name_ceilings() {
                     OPERATOR_VAULT_CAPABILITY,
                 ],
             )?;
+            common::fast_fixture::write_authorized_key_with_scopes(
+                state_path,
+                &c_for_plant,
+                &fixture.node,
+                &[
+                    "ryeos.execute.*",
+                    LIVE_PROJECT_WRITE_CAPABILITY,
+                    OPERATOR_VAULT_CAPABILITY,
+                ],
+            )?;
+            common::pin_signer(
+                state_path,
+                &c_for_plant.verifying_key(),
+                ryeos_engine::trust::SignerRole::Operator,
+                ryeos_engine::trust::SignerScope::operator_default(),
+            );
             // Only the operator may receive or write the secret.
             let operator = format!("fp:{}", fixture.user_fp());
             write_sealed_vault_names(state_path, &fixture.node, &[&operator], &[&operator])
@@ -326,6 +370,22 @@ async fn a_second_principal_is_bounded_by_the_name_ceilings() {
         .expect("register B's checkout");
     let (status, body) = launch_as(&h, &principal_b, project.path()).await;
     assert_eq!(status, reqwest::StatusCode::FORBIDDEN, "{body:#}");
+    assert_eq!(
+        body["code"], "principal_vault_unavailable",
+        "a key that is not an operator signer receives none of the node's secrets: {body:#}"
+    );
+    // The presence preview refuses B the same way, before anything runs.
+    let (status, body) = preview_as(&h, &principal_b, project.path()).await;
+    assert!(
+        body.to_string().contains("principal_vault_unavailable"),
+        "the preview names the refusal: {status} {body:#}"
+    );
+    // The operator signer C is held to the name's ceiling, which lists only
+    // the operator.
+    h.register_checkout_for_key(&signer_c, project.path(), "vault-ceiling-project-c")
+        .expect("register C's checkout");
+    let (status, body) = launch_as(&h, &signer_c, project.path()).await;
+    assert_eq!(status, reqwest::StatusCode::FORBIDDEN, "{body:#}");
     assert!(
         body.to_string().contains("vault_name_not_delivered"),
         "the refusal names its code: {body:#}"
@@ -347,11 +407,18 @@ async fn a_second_principal_is_bounded_by_the_name_ceilings() {
         "{captured:#?}"
     );
 
-    // 3. The operator lists B as a recipient; after the node restarts on the
-    // new policy B's launch is delivered the name. B stays no writer.
+    // 3. The operator lists B and C as recipients. After the node restarts on
+    // the new policy, the operator signer C is delivered the name and B is
+    // still refused: a listing never makes another owner a recipient of the
+    // node's own secrets. Neither becomes a writer.
     h.kill_daemon().await.expect("stop the daemon");
     let principal_b_id = principal_of(&principal_b);
-    let mut recipients = [operator.as_str(), principal_b_id.as_str()];
+    let signer_c_id = principal_of(&signer_c);
+    let mut recipients = [
+        operator.as_str(),
+        principal_b_id.as_str(),
+        signer_c_id.as_str(),
+    ];
     recipients.sort();
     write_sealed_vault_names(&h.state_path, &fixture.node, &recipients, &[&operator])
         .expect("apply the new ceiling");
@@ -365,6 +432,10 @@ async fn a_second_principal_is_bounded_by_the_name_ceilings() {
         .expect("restart on the new policy");
 
     let (status, body) = launch_as(&h, &principal_b, project.path()).await;
+    assert_eq!(status, reqwest::StatusCode::FORBIDDEN, "{body:#}");
+    assert_eq!(body["code"], "principal_vault_unavailable", "{body:#}");
+    assert_eq!(mock.captured_headers().await.len(), 1);
+    let (status, body) = launch_as(&h, &signer_c, project.path()).await;
     assert_eq!(status, reqwest::StatusCode::OK, "{body:#}");
     let captured = mock.captured_headers().await;
     assert_eq!(captured.len(), 2, "{captured:#?}");

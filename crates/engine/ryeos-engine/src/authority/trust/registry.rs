@@ -672,18 +672,26 @@ impl SignerRecord {
 
     /// Decode `public_key` and check it hashes to `fingerprint`.
     pub fn verifying_key(&self) -> Result<VerifyingKey, String> {
-        let encoded = self
-            .public_key
-            .strip_prefix("ed25519:")
-            .ok_or_else(|| "public_key must be ed25519:<base64>".to_string())?;
-        let bytes = base64::engine::general_purpose::STANDARD
-            .decode(encoded)
-            .map_err(|e| format!("public_key is not valid base64: {e}"))?;
-        let array: [u8; 32] = bytes
-            .try_into()
-            .map_err(|_| "public_key must decode to 32 bytes".to_string())?;
-        let key = VerifyingKey::from_bytes(&array)
-            .map_err(|e| format!("public_key is not an Ed25519 key: {e}"))?;
+        let key =
+            super::keys::tagged(&self.public_key, "trusted signer").map_err(
+                |error| match error {
+                    super::keys::KeyRead::NotAdmitted(d) => {
+                        format!("public_key must be ed25519:<base64>: {d}")
+                    }
+                    super::keys::KeyRead::Base64(d) => {
+                        format!("public_key is not valid base64: {d}")
+                    }
+                    super::keys::KeyRead::Length(_) => {
+                        "public_key must decode to 32 bytes".to_string()
+                    }
+                    super::keys::KeyRead::Invalid(d) => {
+                        format!("public_key is not an Ed25519 key: {d}")
+                    }
+                },
+            )?;
+        let key = *key
+            .as_ed25519()
+            .ok_or_else(|| "public_key is not an Ed25519 key".to_string())?;
         let actual = super::compute_fingerprint(&key);
         if actual != self.fingerprint {
             return Err(format!(
@@ -770,6 +778,41 @@ pub struct TrustedSignerEntry {
     /// without endorsements digests exactly as before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub endorsements: Option<super::EndorsementSnapshot>,
+    /// Present exactly when the signer is retired in the daemon's registry:
+    /// the retirement as the daemon judges it, so a runtime judges the same.
+    /// Absent for an active signer, so a list without a retired signer
+    /// digests exactly as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retired: Option<RetiredEntry>,
+}
+
+/// A retired signer as handed to a runtime. The daemon decides whether the
+/// retirement binds holdings and which content it held; the runtime takes
+/// both from here and never derives them. The whole value is part of the
+/// signer entry, so the sealed signer-list digest changes with it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RetiredEntry {
+    /// Whether the signer verifies only content in `holdings`. When false
+    /// the retired signer verifies anything it signed.
+    pub binds_holdings: bool,
+    /// Digests of the content the daemon held when it retired the signer
+    /// (see `held_content_digests`). Empty unless `binds_holdings`.
+    pub holdings: std::collections::BTreeSet<String>,
+}
+
+impl RetiredEntry {
+    /// The one valid form: a retirement that does not bind holdings carries
+    /// none. `fingerprint` only names the signer in the refusal.
+    pub fn validate(&self, fingerprint: &str) -> Result<(), String> {
+        if !self.binds_holdings && !self.holdings.is_empty() {
+            return Err(format!(
+                "retired signer {fingerprint} does not bind holdings but carries {} held digests",
+                self.holdings.len()
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// Digest of a signer-entry list, order independent. Runtimes compare it to
@@ -935,15 +978,19 @@ pub fn load_node_verifying_key(app_root: &Path) -> Result<VerifyingKey, TrustErr
     let encoded = doc
         .get("signing_key")
         .and_then(|v| v.as_str())
-        .and_then(|v| v.strip_prefix("ed25519:"))
         .ok_or_else(|| unavailable("missing `signing_key` (ed25519:<base64>)".to_string()))?;
-    let raw = base64::engine::general_purpose::STANDARD
-        .decode(encoded)
-        .map_err(|e| unavailable(e.to_string()))?;
-    let array: [u8; 32] = raw
-        .try_into()
-        .map_err(|_| unavailable("signing_key must decode to 32 bytes".to_string()))?;
-    let key = VerifyingKey::from_bytes(&array).map_err(|e| unavailable(e.to_string()))?;
+    let key = super::keys::tagged(encoded, "node").map_err(|error| {
+        unavailable(match error {
+            super::keys::KeyRead::NotAdmitted(d) => {
+                format!("missing `signing_key` (ed25519:<base64>): {d}")
+            }
+            super::keys::KeyRead::Base64(d) | super::keys::KeyRead::Invalid(d) => d,
+            super::keys::KeyRead::Length(_) => "signing_key must decode to 32 bytes".to_string(),
+        })
+    })?;
+    let key = *key
+        .as_ed25519()
+        .ok_or_else(|| unavailable("missing `signing_key` (ed25519:<base64>)".to_string()))?;
     if let Some(principal) = doc.get("principal_id").and_then(|v| v.as_str()) {
         let expected = format!("fp:{}", super::compute_fingerprint(&key));
         if principal != expected {
@@ -1364,16 +1411,23 @@ impl SuccessionStatement {
     }
 
     pub fn new_verifying_key(&self) -> Result<VerifyingKey, String> {
-        let encoded = self
-            .new_public_key
-            .strip_prefix("ed25519:")
-            .ok_or_else(|| "new_public_key must be ed25519:<base64>".to_string())?;
-        let bytes = base64::engine::general_purpose::STANDARD
-            .decode(encoded)
-            .map_err(|e| format!("new_public_key is not valid base64: {e}"))?;
-        let array: [u8; 32] = bytes
-            .try_into()
-            .map_err(|_| "new_public_key must decode to 32 bytes".to_string())?;
-        VerifyingKey::from_bytes(&array).map_err(|e| format!("invalid new public key: {e}"))
+        let key =
+            super::keys::tagged(&self.new_public_key, "successor signer").map_err(|error| {
+                match error {
+                    super::keys::KeyRead::NotAdmitted(d) => {
+                        format!("new_public_key must be ed25519:<base64>: {d}")
+                    }
+                    super::keys::KeyRead::Base64(d) => {
+                        format!("new_public_key is not valid base64: {d}")
+                    }
+                    super::keys::KeyRead::Length(_) => {
+                        "new_public_key must decode to 32 bytes".to_string()
+                    }
+                    super::keys::KeyRead::Invalid(d) => format!("invalid new public key: {d}"),
+                }
+            })?;
+        key.as_ed25519()
+            .copied()
+            .ok_or_else(|| "invalid new public key".to_string())
     }
 }

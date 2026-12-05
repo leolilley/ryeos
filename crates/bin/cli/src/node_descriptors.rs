@@ -163,7 +163,7 @@ mod tests {
                     bind_no_project_parameter: None,
                 }),
                 dispatch: ryeos_runtime::CommandDispatch::ExecuteRef {
-                    execute: "tool:bundle/sign".into(),
+                    execute: "tool:ryeos/core/fetch".into(),
                     availability: ryeos_runtime::CommandAvailability::Auto,
                 },
                 source_file: PathBuf::from("/tmp/command.yaml"),
@@ -286,6 +286,12 @@ mod tests {
                 "scheduler-explain.yaml",
                 vec!["nightly"],
                 serde_json::json!({"schedule_id": "nightly"}),
+            ),
+            (
+                "scheduling",
+                "scheduler-explain-fire.yaml",
+                vec!["nightly@1700000000000"],
+                serde_json::json!({"fire_id": "nightly@1700000000000"}),
             ),
             (
                 "scheduling",

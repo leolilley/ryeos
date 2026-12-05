@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-23T04:20:49Z:8a45fca75df80df6a34222bcc6d21e5f165eac41a2984012a661c721b8d2e74f:tSJHB9WRatNWIjwBV8Z3I1A+sIz1IEVkmJtUgjT9vEosUaClmaiLSKCXl9Ffpw+K9FyojLAaj260i7zG11uiDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T22:16:49Z:c669715ad866f2023a0a03dd33a4a512243719c7a61bbbf451fe4dd325ab3337:1rFM95qtqK1grVIpJv4yxj65TEIw5XUzYXlE5BfYS8+iFv2a0i0OEu7E31H0uEaHX9hfz22lGAw+ag8IeklzBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 version: "1.0.0"
 category: ryeos/bundle-release
 description: Materialize the publisher-signed bundle tree as a second admitted product.
@@ -6,12 +6,12 @@ effects: live
 external_product_slots:
   - {id: python, relationship_ref: config:bundle-release/execution-environment-products, relationship: python_to_signed_capture, kind: tree, mount_root: execution_runtime, mount: python-gnu}
   - id: unsigned_bundle
-    relationship_ref: config:bundle-release/native-build-products
+    relationship_ref: config:release-execution/native-build-products
     relationship: native_bundle_to_signed_capture
     kind: tree
     mount_root: execution_runtime
     mount: unsigned-native-bundle
-product_recipe: config:bundle-release/signed-capture-products
+product_recipe: config:release-execution/signed-capture-products
 requires:
   capabilities:
     declared:

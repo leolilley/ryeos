@@ -11,9 +11,11 @@ mod stub_rig;
 
 mod delegate_e2e;
 mod directive_observing_hooks_e2e;
+mod directive_pushed_head_e2e;
 mod directive_runtime_e2e;
 mod finish_check_e2e;
 mod issued_attempt_kill_e2e;
 mod plan_tool_e2e;
+mod published_directive_caller_e2e;
 mod restart_resume_retry_e2e;
 mod run_deadline_e2e;

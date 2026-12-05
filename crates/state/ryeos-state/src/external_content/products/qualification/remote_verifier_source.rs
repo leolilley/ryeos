@@ -7,7 +7,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context as _, Result, ensure};
-use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 
 use super::super::{validate_canonical_unsuffixed_ref, validate_hash, validate_name};
@@ -261,21 +260,18 @@ impl QualificationRemoteVerifierSource {
             "retained remote verifier keys differ from referenced publishers"
         );
         for key in &self.signer_keys {
-            let encoded = key
-                .verifying_key
-                .strip_prefix("ed25519:")
-                .context("retained remote verifier public key is not Ed25519")?;
-            let bytes: [u8; 32] = base64::engine::general_purpose::STANDARD
-                .decode(encoded)?
-                .try_into()
-                .map_err(|_| {
-                    anyhow::anyhow!("retained remote verifier public key has wrong length")
-                })?;
-            let verifier = lillux::crypto::VerifyingKey::from_bytes(&bytes)?;
+            let verifier = crate::keys::tagged_signer_key(
+                &key.verifying_key,
+                "retained remote verifier",
+                &crate::keys::KeyRefusals {
+                    not_ed25519: "retained remote verifier public key is not Ed25519",
+                    wrong_length: "retained remote verifier public key has wrong length",
+                    differs: "retained remote verifier public key differs from publisher",
+                    small_order: "retained remote verifier public key differs from publisher",
+                },
+            )?;
             ensure!(
-                !verifier.is_weak()
-                    && lillux::crypto::fingerprint(&verifier) == key.signer_fingerprint
-                    && base64::engine::general_purpose::STANDARD.encode(bytes) == encoded,
+                verifier.fingerprint().to_hex() == key.signer_fingerprint,
                 "retained remote verifier public key differs from publisher"
             );
         }
@@ -339,6 +335,7 @@ impl QualificationRemoteVerifierSource {
 pub(crate) mod tests {
     use super::*;
     use crate::objects::RetainedSignatureEnvelope;
+    use base64::Engine as _;
 
     pub(crate) fn fixture() -> (
         QualificationRemoteVerifierSource,

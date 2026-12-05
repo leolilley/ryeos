@@ -96,6 +96,10 @@ impl BundleStagingPolicy {
 pub struct BundleStagingPolicySection;
 
 impl NodePolicySection for BundleStagingPolicySection {
+    fn accepted_schemas(&self) -> &'static [u32] {
+        &[CURRENT_SCHEMA]
+    }
+
     fn name(&self) -> &'static str {
         SECTION_NAME
     }

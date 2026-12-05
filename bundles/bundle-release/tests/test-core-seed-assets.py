@@ -99,8 +99,8 @@ class CoreSeedAssetTests(unittest.TestCase):
         self.assertIsNone(remote["expected_catalog_head"])
 
     def test_assets_close_the_exact_rust_coordinates(self):
-        build = yaml.safe_load((ASSET / "config/bundle-release/core-seed-build-products.yaml").read_text())
-        capture = yaml.safe_load((ASSET / "config/bundle-release/core-seed-capture-products.yaml").read_text())
+        build = yaml.safe_load((ASSET / "config/release-execution/core-seed-build-products.yaml").read_text())
+        capture = yaml.safe_load((ASSET / "config/release-execution/core-seed-capture-products.yaml").read_text())
         policy = yaml.safe_load((ASSET / "config/bundle-release/core-seed-qualification.yaml").read_text())
         build_graph = yaml.safe_load((ASSET / "graphs/ryeos/bundle-release/core-seed-build.yaml").read_text())
         capture_graph = yaml.safe_load((ASSET / "graphs/ryeos/bundle-release/core-seed-capture.yaml").read_text())
@@ -144,9 +144,9 @@ class CoreSeedAssetTests(unittest.TestCase):
         self.assertEqual(policy["product_qualification_policy"]["allowed_claims"],
                          ["substrate_core_seed_checks_v1"])
         self.assertEqual(build_graph["product_recipe"],
-                         "config:bundle-release/core-seed-build-products")
+                         "config:release-execution/core-seed-build-products")
         self.assertEqual(capture_graph["product_recipe"],
-                         "config:bundle-release/core-seed-capture-products")
+                         "config:release-execution/core-seed-capture-products")
         for owner, slot_id, relationship, mount in (
             (capture_graph, "unsigned_core", "core_seed_to_signed_capture", "unsigned-core-seed"),
             (qualifier, "subject", "signed_core_seed_to_qualifier_input", "core-seed"),

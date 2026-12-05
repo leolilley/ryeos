@@ -234,7 +234,7 @@ class E2ESelection(unittest.TestCase):
         "crates/k/Cargo.toml": '[package]\nname = "pkg-k"\nversion = "0"\n',
         "crates/k/src/lib.rs": "pub fn f() {}\n",
         "crates/k/src/proc/mod.rs": "pub fn p() {}\n",
-        "crates/bin/daemon/Cargo.toml": '[package]\nname = "ryeosd"\nversion = "0"\n',
+        "crates/bin/daemon/Cargo.toml": '[package]\nname = "ryeosd"\nversion = "0"\n\n[[test]]\nname = "one_e2e"\npath = "tests/one_e2e.rs"\n\n[[test]]\nname = "two_e2e"\npath = "tests/two_e2e.rs"\n',
         "crates/bin/daemon/src/main.rs": "fn main() {}\n",
         "crates/bin/daemon/tests/one_e2e.rs": "// e2e\n",
         "crates/bin/daemon/tests/two_e2e.rs": "// e2e\n",
@@ -423,6 +423,12 @@ class E2EFamilySelection(unittest.TestCase):
         root, _ = self.repo({})
         self.assertEqual(classify_mod.check_e2e_coverage(root)[0], [])
 
+    def test_a_standalone_test_without_its_cargo_entry_is_refused(self):
+        manifest = '[package]\nname = "ryeosd"\nversion = "0"\n\n[[test]]\nname = "one_e2e"\npath = "tests/one_e2e.rs"\n'
+        root, _ = self.repo({"crates/bin/daemon/Cargo.toml": manifest})
+        self.assertIn("tests/two_e2e.rs is its own test binary but has no [[test]] entry",
+                      "\n".join(classify_mod.check_e2e_coverage(root)[0]))
+
     def test_a_module_file_missing_from_its_family_is_refused(self):
         root, _ = self.repo({"crates/bin/daemon/tests/fam/main.rs": "mod four_e2e;\n"})
         faults = "\n".join(classify_mod.check_e2e_coverage(root)[0])
@@ -440,6 +446,130 @@ class E2EFamilySelection(unittest.TestCase):
         root, _ = self.repo({}, removed=("crates/bin/daemon/tests/fam/four_e2e.rs",))
         self.assertIn("declares `mod four_e2e;` but tests/fam/four_e2e.rs does not exist",
                       "\n".join(classify_mod.check_e2e_coverage(root)[0]))
+
+
+class TestSharding(unittest.TestCase):
+    """A merge gate shards the changed crates' tests when their measured seconds exceed the budget."""
+
+    SECONDS = ("seconds:\n  pkg-a: 100.0\n  pkg-a::one: 900.0\n  pkg-a::bin/tool: 10.0\n"
+               "  pkg-b: 3000.0\n  pkg-c: 50.0\n")
+
+    def root(self, seconds=SECONDS, merge_gate="[merge_gate]\nsharded_budget_seconds = 3600\n"):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        (root / classify_mod.TEST_SECONDS).parent.mkdir(parents=True)
+        (root / classify_mod.TEST_SECONDS).write_text(seconds)
+        (root / classify_mod.E2E_COVERAGE).parent.mkdir(parents=True)
+        (root / classify_mod.E2E_COVERAGE).write_text('[tests.x]\ncovers = []\n\n' + merge_gate)
+        return root
+
+    @staticmethod
+    def entry(package, *args):
+        return {"package": package, "manifest": None, "args": list(args)}
+
+    def test_a_whole_package_counts_all_its_binaries(self):
+        _, reason = classify_mod.test_sharding(self.root(), [self.entry("pkg-a")])
+        self.assertIn("1010 s of measured tests selected", reason)
+
+    def test_named_test_binaries_count_only_themselves(self):
+        _, reason = classify_mod.test_sharding(self.root(), [self.entry("pkg-a", "--test", "one")])
+        self.assertIn("900 s of measured tests selected", reason)
+
+    def test_lib_and_bins_count_the_unit_tests_only(self):
+        _, reason = classify_mod.test_sharding(self.root(), [self.entry("pkg-a", "--lib", "--bins", "--no-tests=pass")])
+        self.assertIn("110 s of measured tests selected", reason)
+
+    def test_an_argument_it_cannot_narrow_by_counts_the_whole_package(self):
+        _, reason = classify_mod.test_sharding(self.root(), [self.entry("pkg-a", "--features", "x")])
+        self.assertIn("1010 s of measured tests selected", reason)
+
+    def test_a_selection_under_the_budget_keeps_the_changed_crates_job(self):
+        sharded, reason = classify_mod.test_sharding(self.root(), [self.entry("pkg-a"), self.entry("pkg-c")])
+        self.assertFalse(sharded)
+        self.assertIn("1060 s of measured tests selected, budget 3600 s", reason)
+
+    def test_a_selection_over_the_budget_shards(self):
+        sharded, reason = classify_mod.test_sharding(self.root(), [self.entry("pkg-a"), self.entry("pkg-b")])
+        self.assertTrue(sharded)
+        self.assertIn("4010 s of measured tests selected, budget 3600 s, 99% of the workspace's 4060 s", reason)
+
+    def test_an_unmeasured_package_counts_as_the_mean(self):
+        # the mean measured package is 4060 / 3 s
+        sharded, reason = classify_mod.test_sharding(self.root(), [self.entry("pkg-b"), self.entry("pkg-new")])
+        self.assertTrue(sharded)
+        self.assertIn("4353 s of measured tests selected", reason)
+
+    def test_a_missing_or_bad_budget_is_a_fault(self):
+        for table in ("", "[merge_gate]\nsharded_budget_seconds = 0\n", "[merge_gate]\nsharded_budget_seconds = 1\nextra = 2\n"):
+            with self.assertRaises(ValueError):
+                classify_mod.test_sharding(self.root(merge_gate=table), [self.entry("pkg-a")])
+
+    def test_empty_seconds_data_is_a_fault(self):
+        with self.assertRaises(ValueError):
+            classify_mod.test_sharding(self.root(seconds="seconds:\n"), [self.entry("pkg-a")])
+
+    def test_the_shipped_budget_reads(self):
+        self.assertEqual(classify_mod.sharded_budget(TOP), 3600.0)
+
+
+class E2ERouting(unittest.TestCase):
+    """Tests that need another bundle set or the process-scope job leave the ordinary shards."""
+
+    repo = E2ESelection.repo
+    select = E2ESelection.select
+    MAP = E2ESelection.MAP + (
+        '\n[tests.ra_e2e]\ncovers = ["pkg-b"]\nbundle_set = "release-authority"\nisolation = "process_scope"\n\n'
+        '[tests.bs_e2e]\ncovers = ["pkg-b"]\nbundle_set = "bundle-source"\n\n'
+        '[tests.three_e2e]\ncovers = []\n'
+    )
+    BASE_FILES = {
+        **E2ESelection.BASE_FILES,
+        "crates/bin/daemon/tests/ra_e2e.rs": "// routed\n",
+        "crates/bin/daemon/tests/bs_e2e.rs": "// routed\n",
+        "crates/bin/daemon/tests/fam/main.rs": "mod three_e2e;\n",
+        "crates/bin/daemon/tests/fam/three_e2e.rs": "// module\n",
+        "scripts/pkg/bundle-sets.sh": "ryeos_bundle_set_ids() {\n  printf '%s\\n' development release-authority bundle-source core\n}\n",
+        "crates/bin/daemon/Cargo.toml": '[package]\nname = "ryeosd"\nversion = "0"\n' + "".join(
+            f'\n[[test]]\nname = "{n}"\npath = "tests/{n}.rs"\n' for n in ("one_e2e", "two_e2e", "ra_e2e", "bs_e2e")),
+        "crates/bin/daemon/tests/e2e-coverage.toml": MAP,
+    }
+
+    def outputs(self, changed):
+        root, _ = self.repo(changed)
+        done = subprocess.run(["python3", "-I", str(CLASSIFY), "--root", root, "--base-ref", "origin/next"],
+                              capture_output=True, text=True)
+        return dict(l.split("=", 1) for l in done.stdout.splitlines() if "=" in l)
+
+    def test_routed_tests_leave_the_ordinary_selection_and_are_grouped(self):
+        out = self.outputs({"crates/b/src/lib.rs": "pub fn f() { }\n"})
+        self.assertEqual(json.loads(out["e2e_tests"]), [])
+        self.assertEqual(json.loads(out["e2e_routed"]), [
+            {"bundle_set": "bundle-source", "isolation": "none", "tests": ["bs_e2e"]},
+            {"bundle_set": "release-authority", "isolation": "process_scope", "tests": ["ra_e2e"]},
+        ])
+        self.assertEqual(out["e2e_exclude"], "binary(bs_e2e) | binary(ra_e2e)")
+        self.assertEqual(len(json.loads(out["e2e_routed_all"])), 2)
+
+    def test_an_unrouted_change_routes_nothing_but_the_full_list_stays(self):
+        out = self.outputs({"crates/a/src/lib.rs": "pub fn f() { }\n"})
+        self.assertEqual(json.loads(out["e2e_tests"]), ["one_e2e"])
+        self.assertEqual(json.loads(out["e2e_routed"]), [])
+        self.assertEqual(len(json.loads(out["e2e_routed_all"])), 2)
+
+    def test_lint_passes_and_refuses_bad_routing(self):
+        root, _ = self.repo({})
+        self.assertEqual(classify_mod.check_e2e_coverage(root)[0], [])
+        bad = self.MAP.replace('bundle_set = "bundle-source"', 'bundle_set = "nope-set"') + 'bundle_set = "core"\n'
+        root, _ = self.repo({"crates/bin/daemon/tests/e2e-coverage.toml": bad})
+        faults = "\n".join(classify_mod.check_e2e_coverage(root)[0])
+        self.assertIn("[tests.bs_e2e].bundle_set 'nope-set' is not a set", faults)
+        self.assertIn("[tests.three_e2e] names bundle_set or isolation but is a module of family fam", faults)
+
+    def test_an_unknown_isolation_is_an_error(self):
+        root, _ = self.repo({"crates/bin/daemon/tests/e2e-coverage.toml": self.MAP.replace('isolation = "process_scope"', 'isolation = "vm"')})
+        with self.assertRaises(ValueError):
+            classify_mod.load_e2e_coverage(Path(root))
 
 
 class WorkflowWiring(unittest.TestCase):
@@ -472,11 +602,96 @@ class WorkflowWiring(unittest.TestCase):
         self.assertNotIn("!inputs.merge_gates && (!inputs.process_scope_suite", job)
         self.assertIn("SUITES: ${{ env.PS_FULL != 'true' && join(", job)
 
+    def test_a_routed_classification_fault_fails_a_job(self):
+        import yaml
+
+        jobs = yaml.safe_load((TOP / ".github/workflows/ci.yml").read_text())["jobs"]
+        job = jobs["e2e-routed-classification"]
+        self.assertIn("needs.classify.outputs.e2e_routed_all == 'ERROR'", job["if"])
+        self.assertIn("inputs.merge_gates && needs.classify.outputs.e2e_routed == 'ERROR'", job["if"])
+        self.assertIn("exit 1", job["steps"][-1]["run"])
+
+    def test_a_full_run_classifies_the_routed_groups(self):
+        # A full run (next's push, a run_tests dispatch) skips the gate classification but
+        # must still set e2e_routed_all and e2e_exclude, or the routed tests would run in
+        # the workspace shards and never in their own job.
+        import yaml
+
+        jobs = yaml.safe_load((TOP / ".github/workflows/ci.yml").read_text())["jobs"]
+        script = next(s["run"] for s in jobs["classify"]["steps"] if s.get("id") == "classify")
+        full = script.split('if [[ "$EVENT" != workflow_dispatch || "$MERGE_GATES" != true ]]; then', 1)[1]
+        # yaml.safe_load strips the run block's indentation, so the full-run branch ends
+        # at the first unindented `fi`; the slice must stop there.
+        full = full.split("\nfi\n", 1)[0]
+        self.assertNotIn("Gate: full (classifier failed)", full, "the slice reached the merge-gate branch")
+        self.assertIn("classify-merge-gate.py --base-ref origin/next --rule wide", full)
+        want = 'grep -E \'^(e2e_routed_all|e2e_exclude)=\' "$RUNNER_TEMP/classification" >> "$GITHUB_OUTPUT"'
+        self.assertIn(want, full)
+
+    def test_routed_tests_have_their_own_job_and_leave_the_workspace_shards(self):
+        text = (TOP / ".github/workflows/ci.yml").read_text()
+        self.assertIn("  e2e-routed:\n", text)
+        self.assertIn("needs.classify.outputs.e2e_routed || needs.classify.outputs.e2e_routed_all", text)
+        self.assertIn('exclude=(-E "not ($E2E_EXCLUDE)" --no-tests=pass)', text)
+        self.assertIn("bundle-set: ${{ matrix.group.bundle_set }}", text)
+        self.assertIn('"RYEOS_TEST_REQUIRE_PROCESS_SCOPES=1"', text)
+
+    def test_the_release_path_never_brings_a_node_up_in_hosted_mode(self):
+        # node-up.sh's hosted mode (an enclosure, the node as root) is for runner
+        # proofs only; the release rollover check keeps the local host service.
+        text = (TOP / ".ryeos/tools/ryeos/development/release-rollover/lib/rollover-check.sh").read_text()
+        classes = re.findall(r"--host-class\s+(\S+)", text)
+        self.assertTrue(classes, "rollover-check.sh no longer names its host class")
+        self.assertTrue(all(c in ("local", "local_unconfined") for c in classes), classes)
+        self.assertNotIn("NODE_UP_PLANT_NO_ENCLOSURE", text)
+
+    def test_every_artifact_download_has_a_time_limit(self):
+        # A stalled download otherwise holds its job until the job's own limit
+        # (a daemon e2e shard sat 120 minutes in one); each attempt is bounded and
+        # a failed one is retried by a second step.
+        import yaml
+
+        doc = yaml.safe_load((TOP / ".github/workflows/ci.yml").read_text())
+        unbounded = [
+            f"{job} / {step.get('name')}"
+            for job, spec in doc["jobs"].items()
+            for step in spec.get("steps", [])
+            if "actions/download-artifact@" in str(step.get("uses", "")) and "timeout-minutes" not in step
+        ]
+        self.assertEqual(unbounded, [])
+
+    def test_the_non_matrix_handoff_tests_split_across_shards_one_and_seven(self):
+        import yaml
+
+        jobs = yaml.safe_load((TOP / ".github/workflows/ci.yml").read_text())["jobs"]
+        job = jobs["process-scope-e2e"]
+        self.assertIn("[1, 2, 3, 4, 5, 6, 7]", job["strategy"]["matrix"]["shard"])
+        steps = {step.get("name"): step for step in job["steps"]}
+        matrix = steps["Handoff acceptance matrix cases of this shard (real isolation)"]
+        self.assertIn("matrix.shard != 1 && matrix.shard != 7", matrix["if"])
+        self.assertIn('plan --shards "$((SHARDS - 2))"', matrix["run"])
+        half = steps["Handoff crash recovery, this shard's half of the non-matrix tests (real isolation)"]
+        self.assertIn("(matrix.shard == 1 || matrix.shard == 7)", half["if"])
+        self.assertIn("tests-plan --listing", half["run"])
+        self.assertIn('run-suite" handoff_crash_recovery_e2e "@$dir/plan"', half["run"])
+        report = {step.get("name"): step for step in jobs["process-scope-e2e-report"]["steps"]}
+        self.assertIn("tests-merge", report["Every non-matrix handoff test ran exactly once"]["run"])
+
+    def test_a_sharded_merge_gate_runs_the_archive_and_shards_instead_of_the_changed_crates_job(self):
+        import yaml
+
+        jobs = yaml.safe_load((TOP / ".github/workflows/ci.yml").read_text())["jobs"]
+        self.assertIn("steps.classify.outputs.test_sharded || 'true'", str(jobs["classify"]["outputs"]["test_sharded"]))
+        self.assertIn("needs.classify.outputs.test_sharded != 'true'", jobs["touched-tests"]["if"])
+        self.assertIn("inputs.merge_gates && needs.classify.outputs.test_sharded == 'true'", jobs["workspace-archive"]["if"])
+        self.assertIn("needs.classify.outputs.test_sharded == 'true'", jobs["bundles"]["if"])
+        self.assertIn("workspace-archive", jobs["test-shard"]["needs"])
+
     def test_classify_publishes_both_outputs(self):
         text = (TOP / ".github/workflows/ci.yml").read_text()
         self.assertIn("process_scope: ${{ steps.classify.outputs.process_scope || 'ERROR' }}", text)
         self.assertIn("crash: ${{ steps.classify.outputs.crash || 'ERROR' }}", text)
-        self.assertIn("e2e_shards|e2e_binaries|e2e_filter|process_scope_suites|process_scope|crash)=", text)
+        self.assertIn("e2e_shards|e2e_binaries|e2e_filter|e2e_routed|e2e_routed_all|e2e_exclude|process_scope_suites|process_scope|crash)=", text)
         self.assertIn("e2e_binaries: ${{ steps.classify.outputs.e2e_binaries || 'ERROR' }}", text)
         self.assertIn("e2e_filter: ${{ steps.classify.outputs.e2e_filter || 'ERROR' }}", text)
 
@@ -507,7 +722,7 @@ class AuthoritySelection(unittest.TestCase):
         "crates/k/src/lib.rs": "pub fn f() {}\n",
         "crates/k/src/authority/trust.rs": "pub fn t() {}\n",
         "crates/k/src/proc/mod.rs": "pub fn p() {}\n",
-        "crates/bin/daemon/Cargo.toml": '[package]\nname = "ryeosd"\nversion = "0"\n',
+        "crates/bin/daemon/Cargo.toml": '[package]\nname = "ryeosd"\nversion = "0"\n\n[[test]]\nname = "one_e2e"\npath = "tests/one_e2e.rs"\n\n[[test]]\nname = "two_e2e"\npath = "tests/two_e2e.rs"\n',
         "crates/bin/daemon/src/main.rs": "fn main() {}\n",
         "crates/bin/daemon/tests/one_e2e.rs": "#[test]\nfn smoke_one() {}\n",
         "crates/bin/daemon/tests/two_e2e.rs": "// e2e\n",
@@ -1214,6 +1429,12 @@ class UnsignedItems(unittest.TestCase):
         ITEM_ROOT + "/tools/ryeos/development/runner-host/lib/handoff-matrix-case-seconds.yaml":
             "data under the tool kind's excluded lib/; its only reader, handoff-matrix-shards.py beside it, "
             "reads its case lines without a YAML library and verifies no signature",
+        ITEM_ROOT + "/tools/ryeos/development/repository-validation/lib/pre-review.yaml":
+            "data under the tool kind's excluded lib/; its only reader, pre-review.py beside it, "
+            "loads it with yaml.safe_load and verifies no signature",
+        ITEM_ROOT + "/tools/ryeos/development/runner-host/lib/handoff-test-seconds.yaml":
+            "data under the tool kind's excluded lib/; its only reader, handoff-matrix-shards.py beside it, "
+            "reads its test lines without a YAML library and verifies no signature",
     }
 
     # path -> owner (and the row that decides it).

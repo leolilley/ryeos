@@ -1,0 +1,406 @@
+#!/usr/bin/env python3
+# ryeos:signed:2026-12-05T01:38:27Z:a38a80efaba9cedd3b05f3159a1cd78c60575723e0d9005d31d427089fa79c91:3dBlkl7+WkVdmy/HJBTSWulfDVdpSaczjVFRPesgI0HcCLif6mOonNxsz89KWpQaghrc1MJBox+Kz1zviMAAAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# Externally invoked host helper in the development bundle; lib/ is excluded
+# from Tool resolution, so this is signed source, not an admitted Tool. It
+# grants no RyeOS authority. Run it from a checkout of this repository.
+"""Planted-repository tests for release-cuts.py. Run: python3 -I -B test-release-cuts.py"""
+
+from __future__ import annotations
+
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+HELPER = Path(__file__).resolve().parent / "release-cuts.py"
+EPOCH_FILE = "crates/daemon/ryeos-app/src/runtime_db.rs"
+EPOCH_ID = f"version {EPOCH_FILE}::RUNTIME_OPERATOR_SCHEMA_EPOCH"
+
+
+def runtime_db(epoch: int) -> str:
+    return (
+        f"const RUNTIME_OPERATOR_SCHEMA_EPOCH: u32 = {epoch};\n"
+        "pub const RETRY_LIMIT: u32 = 3;\n"
+        "#[cfg(test)]\nmod tests {\n    const PLANTED_SCHEMA_VERSION: u32 = 1;\n    fn f() { if true { } }\n}\n"
+    )
+
+
+def signed(content_hash: str, body: str) -> str:
+    return f"# ryeos:signed:2026-12-04T00:00:00Z:{content_hash}:c2ln:{'f' * 64}\n{body}"
+
+
+class Repo:
+    def __init__(self, path: Path):
+        self.path = path
+        self.git("init", "-q", "-b", "next")
+        for key, value in (("user.name", "test"), ("user.email", "test@example.invalid"), ("commit.gpgsign", "false"),
+                           ("tag.gpgsign", "false")):
+            self.git("config", key, value)
+        self.write(EPOCH_FILE, runtime_db(152))
+        self.commit("base")
+
+    def git(self, *args: str) -> str:
+        result = subprocess.run(["git", *args], cwd=self.path, capture_output=True, text=True)
+        if result.returncode != 0:
+            raise AssertionError(f"git {args}: {result.stderr}")
+        return result.stdout
+
+    def write(self, rel: str, text: str):
+        path = self.path / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    def commit(self, message: str, tag: str | None = None):
+        self.git("add", "-A")
+        self.git("commit", "-q", "--allow-empty", "-m", message)
+        if tag:
+            self.git("tag", tag)
+
+    def run(self, command: str, version: str | None):
+        args = [sys.executable, "-I", "-B", str(HELPER), command, "--to", "HEAD"]
+        if version:
+            args += ["--version", version]
+        return subprocess.run(args, cwd=self.path, capture_output=True, text=True)
+
+
+def entry(cut: str, steps: str = "Operator steps:\n- run `node reset execution-history --schema-cut-from 152 --schema-cut-to 153`\n") -> str:
+    return f"## Cuts\n\n### {cut}\n{steps}\n"
+
+
+class ReleaseCuts(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.repo = Repo(self.tmp)
+        self.repo.git("tag", "v0.5.0")
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def bump_epoch(self):
+        self.repo.write(EPOCH_FILE, runtime_db(153))
+
+    def assert_refused(self, result, *needles):
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("REFUSE:", result.stdout)
+        for needle in needles:
+            self.assertIn(needle, result.stdout)
+
+    def assert_passes(self, result):
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("NO ENTRY", result.stdout)
+
+    def test_epoch_bump_without_entry_is_refused(self):
+        self.repo.commit("rc1", tag="v0.6.0-rc.1")
+        self.bump_epoch()
+        self.repo.commit("epoch")
+        self.assert_refused(self.repo.run("check", "0.6.0-rc.2"), f"{EPOCH_ID}: NO ENTRY")
+
+    def test_epoch_bump_with_entry_passes(self):
+        self.repo.commit("rc1", tag="v0.6.0-rc.1")
+        self.bump_epoch()
+        self.repo.write("release-notes/pending.md", "# Pending\n\n" + entry(EPOCH_ID))
+        self.repo.commit("epoch")
+        result = self.repo.run("check", "0.6.0-rc.2")
+        self.assert_passes(result)
+        self.assertIn(f"{EPOCH_ID}: entry", result.stdout)
+
+    def test_entry_without_operator_steps_is_refused(self):
+        self.bump_epoch()
+        self.repo.write("release-notes/pending.md", f"## Cuts\n\n### {EPOCH_ID}\nThe epoch moved.\nOperator steps:\n\n")
+        self.repo.commit("epoch")
+        self.assert_refused(self.repo.run("check", "0.6.0-rc.1"), "entry has no operator steps")
+
+    def test_none_with_a_reason_is_a_step(self):
+        self.bump_epoch()
+        self.repo.write("release-notes/pending.md", entry(EPOCH_ID, "Operator steps: None: no node was issued on 152.\n"))
+        self.repo.commit("epoch")
+        self.assert_passes(self.repo.run("check", "0.6.0-rc.1"))
+
+    def test_stable_range_starts_at_previous_stable_and_reads_rc_notes(self):
+        # 0.5.0 -> (epoch) -> rc.1 -> (schema) -> 0.6.0: the stable release covers both cuts.
+        self.bump_epoch()
+        self.repo.write("release-notes/v0.6.0-rc.1.md", entry(EPOCH_ID))
+        self.repo.commit("epoch", tag="v0.6.0-rc.1")
+        self.repo.write("crates/clients/base/src/presentation.rs", "pub const SHARED_PRESENTATION_SCHEMA: u32 = 3;\n")
+        self.repo.commit("schema")
+        schema_id = "version crates/clients/base/src/presentation.rs::SHARED_PRESENTATION_SCHEMA"
+        refused = self.repo.run("check", "0.6.0")
+        self.assert_refused(refused, f"cuts from v0.5.0", f"{schema_id}: NO ENTRY", f"{EPOCH_ID}: entry")
+        self.repo.write("release-notes/pending.md", entry(schema_id, "Operator steps:\n- None: a client-side format.\n"))
+        self.repo.commit("notes")
+        self.assert_passes(self.repo.run("check", "0.6.0"))
+        # Without the rc's notes file, the rc-era cut is refused again.
+        self.repo.git("rm", "-q", "release-notes/v0.6.0-rc.1.md")
+        self.repo.commit("drop rc notes")
+        self.assert_refused(self.repo.run("check", "0.6.0"), f"{EPOCH_ID}: NO ENTRY")
+
+    def test_an_rc_starts_at_the_previous_rc(self):
+        self.bump_epoch()
+        self.repo.commit("epoch", tag="v0.6.0-rc.1")
+        result = self.repo.run("check", "0.6.0-rc.2")
+        self.assert_passes(result)
+        self.assertIn("cuts from v0.6.0-rc.1", result.stdout)
+
+    def test_entry_in_the_released_notes_file_passes(self):
+        self.bump_epoch()
+        self.repo.write("release-notes/v0.6.0-rc.1.md", entry(EPOCH_ID))
+        self.repo.commit("epoch")
+        self.assert_passes(self.repo.run("check", "0.6.0-rc.1"))
+
+    def test_other_tag_suffixes_are_not_releases(self):
+        self.repo.commit("ple", tag="v0.6.0-ple.11")
+        self.bump_epoch()
+        self.repo.commit("epoch")
+        self.assert_refused(self.repo.run("check", "0.6.0-rc.1"), "cuts from v0.5.0", EPOCH_ID)
+
+    def test_integer_schema_and_string_id_bumps_are_cuts(self):
+        self.repo.write("crates/clients/base/src/ui/layout.rs",
+                        'pub const VIEW_SET_COMPOSITION_SCHEMA: u32 = 2;\nconst SCHEMA: &str = "ryeos.ui.layout-preferences.v6";\n'
+                        'const SPEC_SCHEMA: &str =\n    "ryeos/onboarding/v2";\nconst LABEL_SCHEMA: &str = "plain";\n')
+        self.repo.commit("consts", tag="v0.6.0-rc.1")
+        self.repo.write("crates/clients/base/src/ui/layout.rs",
+                        'pub const VIEW_SET_COMPOSITION_SCHEMA: u32 = 3;\nconst SCHEMA: &str = "ryeos.ui.layout-preferences.v7";\n'
+                        'const SPEC_SCHEMA: &str =\n    "ryeos/onboarding/v3";\nconst LABEL_SCHEMA: &str = "other";\n')
+        self.repo.commit("bump")
+        result = self.repo.run("report", None)
+        base = "version crates/clients/base/src/ui/layout.rs::"
+        self.assertIn(f"{base}VIEW_SET_COMPOSITION_SCHEMA: NO ENTRY (2->3)", result.stdout)
+        self.assertIn(f"{base}SCHEMA: NO ENTRY (ryeos.ui.layout-preferences.v6->ryeos.ui.layout-preferences.v7)", result.stdout)
+        self.assertIn(f"{base}SPEC_SCHEMA: NO ENTRY (ryeos/onboarding/v2->ryeos/onboarding/v3)", result.stdout)
+        self.assertNotIn("LABEL_SCHEMA", result.stdout)
+        self.assertEqual(result.returncode, 0)
+
+    def test_test_code_constants_are_ignored(self):
+        self.repo.write("crates/demo/tests/planted.rs", "const PLANTED_SCHEMA_VERSION: u32 = 1;\n")
+        self.repo.write(EPOCH_FILE, runtime_db(152).replace("PLANTED_SCHEMA_VERSION: u32 = 1", "PLANTED_SCHEMA_VERSION: u32 = 2"))
+        self.repo.write("crates/demo/src/thing.rs", "pub const RETRY_LIMIT: u32 = 9;\n")
+        self.repo.commit("tests only")
+        result = self.repo.run("check", "0.6.0-rc.1")
+        self.assert_passes(result)
+        self.assertIn("  none", result.stdout)
+
+    def test_kind_schema_profile_section_and_bundle_resign_are_cuts(self):
+        self.repo.write("bundles/core/.ryeos/node/engine/kinds/tool/tool.kind-schema.yaml", signed("a" * 64, "x: 1\n"))
+        self.repo.write("bundles/.ryeos/node/init/profiles/standard.yaml", "a: 1\n")
+        self.repo.write("crates/engine/ryeos-node-runtime/src/node_policy/sections/membership.rs", "fn a() {}\n")
+        self.repo.write("bundles/codex/.ryeos/tools/codex/run.py", signed("b" * 64, "print(1)\n"))
+        self.repo.write("bundles/codex/README.md", "unsigned\n")
+        self.repo.commit("files", tag="v0.6.0-rc.1")
+        self.repo.write("bundles/core/.ryeos/node/engine/kinds/tool/tool.kind-schema.yaml", signed("c" * 64, "x: 2\n"))
+        self.repo.write("bundles/.ryeos/node/init/profiles/standard.yaml", "a: 2\n")
+        self.repo.write("crates/engine/ryeos-node-runtime/src/node_policy/sections/membership.rs", "fn b() {}\n")
+        self.repo.write("bundles/codex/.ryeos/tools/codex/run.py", signed("d" * 64, "print(2)\n"))
+        self.repo.write("bundles/web/README.md", "unsigned change\n")
+        self.repo.commit("change")
+        result = self.repo.run("check", "0.6.0-rc.2")
+        self.assert_refused(result, "kind-schema core/tool: NO ENTRY", "node-policy profile standard.yaml: NO ENTRY",
+                            "node-policy section membership.rs: NO ENTRY", "bundle-resign core: NO ENTRY",
+                            "bundle-resign codex: NO ENTRY")
+        self.assertNotIn("bundle-resign web", result.stdout)
+
+    CLEAN = "## Cuts\n\n### clean-cut\nOperator steps:\n- retire the node and install 0.6.0 fresh (ryeos init)\n"
+
+    def test_clean_cut_covers_a_stable_minor_crossing(self):
+        self.bump_epoch()
+        self.repo.commit("epoch", tag="v0.6.0-rc.1")
+        self.repo.write("crates/clients/base/src/presentation.rs", "pub const SHARED_PRESENTATION_SCHEMA: u32 = 3;\n")
+        self.repo.write("release-notes/pending.md", self.CLEAN)
+        self.repo.commit("schema + clean cut")
+        result = self.repo.run("check", "0.6.0")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("clean-cut: entry covers every cut below", result.stdout)
+        self.assertIn(f"{EPOCH_ID}: covered by clean-cut", result.stdout)
+
+    def test_clean_cut_is_ignored_for_an_rc_with_its_per_cut_entries(self):
+        self.repo.commit("rc1", tag="v0.6.0-rc.1")
+        self.bump_epoch()
+        self.repo.write("release-notes/pending.md", self.CLEAN + "\n" + entry(EPOCH_ID).replace("## Cuts\n\n", ""))
+        self.repo.commit("epoch + clean cut + per-cut entry")
+        result = self.repo.run("check", "0.6.0-rc.2")
+        self.assert_passes(result)
+        self.assertIn("clean-cut: not applicable to this range (v0.6.0-rc.1 to 0.6.0-rc.2)", result.stdout)
+        self.assertIn(f"{EPOCH_ID}: entry", result.stdout)
+        self.assertNotIn("covered by clean-cut", result.stdout)
+
+    def test_clean_cut_does_not_cover_a_missing_per_cut_entry_for_an_rc(self):
+        self.repo.commit("rc1", tag="v0.6.0-rc.1")
+        self.bump_epoch()
+        schema = "crates/clients/base/src/presentation.rs"
+        self.repo.write(schema, "pub const SHARED_PRESENTATION_SCHEMA: u32 = 3;\n")
+        self.repo.write("release-notes/pending.md", self.CLEAN + "\n" + entry(EPOCH_ID).replace("## Cuts\n\n", ""))
+        self.repo.commit("epoch + schema, one entry")
+        result = self.repo.run("check", "0.6.0-rc.2")
+        self.assert_refused(result, f"version {schema}::SHARED_PRESENTATION_SCHEMA: NO ENTRY (added 3)", "1 cut(s)")
+        self.assertIn(f"{EPOCH_ID}: entry", result.stdout)
+
+    def test_clean_cut_is_not_applicable_to_a_patch_range(self):
+        self.repo.commit("0.6.0", tag="v0.6.0")
+        self.bump_epoch()
+        self.repo.write("release-notes/pending.md", self.CLEAN)
+        self.repo.commit("epoch + clean cut")
+        result = self.repo.run("check", "0.6.1")
+        self.assert_refused(result, f"{EPOCH_ID}: NO ENTRY")
+        self.assertIn("clean-cut: not applicable to this range (v0.6.0 to 0.6.1)", result.stdout)
+        self.assertNotIn("covers only", result.stdout)
+        self.repo.write("release-notes/pending.md", self.CLEAN + "\n" + entry(EPOCH_ID).replace("## Cuts\n\n", ""))
+        self.repo.commit("per-cut entry")
+        self.assert_passes(self.repo.run("check", "0.6.1"))
+
+
+    def test_headings_outside_the_cuts_section_are_not_entries(self):
+        self.bump_epoch()
+        self.repo.write("release-notes/pending.md",
+                        f"# Pending release notes\n\n## Known issues\n\n### {EPOCH_ID}\nOperator steps:\n- not an entry here\n\n"
+                        "### rc.1 known issue\nText.\n")
+        self.repo.commit("epoch")
+        result = self.repo.run("check", "0.6.0-rc.1")
+        self.assert_refused(result, f"{EPOCH_ID}: NO ENTRY")
+        self.assertNotIn("stale entry", result.stdout)
+
+    def test_the_shipped_pending_file_parses_and_passes_its_stable_release(self):
+        # The shipped notes may carry entries (the 0.6.0 clean-cut entry), so
+        # they are checked against the stable minor crossing they are written
+        # for, which a clean-cut entry is allowed to cover.
+        # Per-id entries for real cuts are expected beside it: in this small
+        # planted repository none of those cuts exist, so they are reported
+        # stale here (a report, never a refusal) and must not fail the test.
+        shipped = (Path(__file__).resolve().parents[6] / "release-notes/pending.md").read_text()
+        self.repo.write("release-notes/pending.md", shipped)
+        self.repo.commit("shipped notes")
+        result = self.repo.run("check", "0.6.0")
+        self.assert_passes(result)
+        self.assertIn("clean-cut: entry covers every cut below", result.stdout)
+        self.assertNotIn("REFUSE", result.stdout)
+
+    def test_a_per_id_entry_beside_the_clean_cut_never_fails_the_shipped_file(self):
+        shipped = (Path(__file__).resolve().parents[6] / "release-notes/pending.md").read_text()
+        planted = "version crates/elsewhere/src/lib.rs::REAL_CUT_SCHEMA 3->4"
+        self.repo.write("release-notes/pending.md", shipped.rstrip("\n") + "\n\n" +
+                        entry(planted).replace("## Cuts\n\n", ""))
+        self.repo.commit("shipped notes + a per-id entry for a cut this fixture lacks")
+        result = self.repo.run("check", "0.6.0")
+        self.assert_passes(result)
+        self.assertIn(f"stale entry (no such cut in this range): {planted}", result.stdout)
+
+    def test_one_entry_covers_every_bump_of_a_constant_in_the_range(self):
+        # Two merges bump the epoch (152->153, 153->154); the release range shows one
+        # cut, and the entry written for the first merge still matches it.
+        self.repo.commit("rc1", tag="v0.6.0-rc.1")
+        self.bump_epoch()
+        self.repo.write("release-notes/pending.md", entry(EPOCH_ID))
+        self.repo.commit("epoch 153 with its entry")
+        self.repo.write(EPOCH_FILE, runtime_db(154))
+        self.repo.commit("epoch 154")
+        result = self.repo.run("check", "0.6.0-rc.2")
+        self.assert_passes(result)
+        self.assertIn(f"{EPOCH_ID}: entry (152->154)", result.stdout)
+
+    def test_an_entry_matches_whatever_the_range_starts_from(self):
+        # The same change reads "added" from an older start and "old->new" from a newer one.
+        self.repo.write("crates/demo/src/v.rs", "pub const DEMO_SCHEMA_VERSION: u32 = 4;\n")
+        self.repo.commit("v4", tag="v0.6.0-rc.1")
+        self.repo.write("crates/demo/src/v.rs", "pub const DEMO_SCHEMA_VERSION: u32 = 5;\n")
+        self.repo.write("release-notes/pending.md", entry("version crates/demo/src/v.rs::DEMO_SCHEMA_VERSION"))
+        self.repo.commit("v5 with its entry")
+        from_rc = self.repo.run("check", "0.6.0-rc.2")
+        self.assert_passes(from_rc)
+        self.assertIn("DEMO_SCHEMA_VERSION: entry (4->5)", from_rc.stdout)
+        from_stable = self.repo.run("report", "0.6.0")
+        self.assertIn("DEMO_SCHEMA_VERSION: entry (added 5)", from_stable.stdout)
+    SCOPED = "crates/demo/src/scoped.rs"
+
+    def scoped_id(self, key: str) -> str:
+        return f"version {self.SCOPED}::{key}"
+
+    def test_same_name_consts_in_different_impls_get_distinct_stable_ids(self):
+        self.repo.write(self.SCOPED, "impl Alpha { const FORMAT_VERSION: u32 = 1; }\n"
+                        "impl<T> Beta<T> { const FORMAT_VERSION: u32 = 1; }\n"
+                        "impl Codec for Gamma { const FORMAT_VERSION: u32 = 1; }\n"
+                        "mod outer { impl Inner { const FORMAT_VERSION: u32 = 1; } }\n")
+        self.repo.commit("consts", tag="v0.6.0-rc.1")
+        self.repo.write(self.SCOPED, "impl Alpha { const FORMAT_VERSION: u32 = 2; }\n"
+                        "impl<T> Beta<T> { const FORMAT_VERSION: u32 = 2; }\n"
+                        "impl Codec for Gamma { const FORMAT_VERSION: u32 = 2; }\n"
+                        "mod outer { impl Inner { const FORMAT_VERSION: u32 = 2; } }\n")
+        self.repo.commit("bump")
+        out = self.repo.run("report", None).stdout
+        for key in ("Alpha::FORMAT_VERSION", "Beta::FORMAT_VERSION", "Gamma::FORMAT_VERSION", "outer::Inner::FORMAT_VERSION"):
+            self.assertIn(f"{self.scoped_id(key)}: NO ENTRY (1->2)", out)
+
+    def test_a_same_name_const_inserted_above_does_not_rename_the_existing_id(self):
+        self.repo.write(self.SCOPED, "impl Old { const FORMAT_VERSION: u32 = 1; }\n")
+        self.repo.commit("old", tag="v0.6.0-rc.1")
+        self.repo.write(self.SCOPED, "impl New { const FORMAT_VERSION: u32 = 7; }\n"
+                        "impl Old { const FORMAT_VERSION: u32 = 2; }\n")
+        self.repo.write("release-notes/pending.md", entry(self.scoped_id("Old::FORMAT_VERSION")))
+        self.repo.commit("insert New above Old, bump Old")
+        result = self.repo.run("report", "0.6.0-rc.2")
+        self.assertIn(f"{self.scoped_id('Old::FORMAT_VERSION')}: entry (1->2)", result.stdout)
+        self.assertIn(f"{self.scoped_id('New::FORMAT_VERSION')}: NO ENTRY (added 7)", result.stdout)
+        self.assertNotIn("stale entry", result.stdout)
+
+    def test_a_top_level_const_keeps_its_plain_id_beside_scoped_ones(self):
+        self.repo.write(self.SCOPED, "pub const FORMAT_VERSION: u32 = 1;\nimpl A { const FORMAT_VERSION: u32 = 1; }\n"
+                        "fn f() { const LOCAL_EPOCH: u32 = 1; }\n")
+        self.repo.commit("consts", tag="v0.6.0-rc.1")
+        self.repo.write(self.SCOPED, "pub const FORMAT_VERSION: u32 = 2;\nimpl A { const FORMAT_VERSION: u32 = 1; }\n"
+                        "fn f() { const LOCAL_EPOCH: u32 = 2; }\n")
+        self.repo.commit("bump")
+        out = self.repo.run("report", None).stdout
+        self.assertIn(f"{self.scoped_id('FORMAT_VERSION')}: NO ENTRY (1->2)", out)
+        self.assertIn(f"{self.scoped_id('f::LOCAL_EPOCH')}: NO ENTRY (1->2)", out)
+        self.assertNotIn("A::FORMAT_VERSION", out)
+
+    def test_two_same_name_consts_in_one_scope_are_a_fault(self):
+        self.repo.commit("rc1", tag="v0.6.0-rc.1")
+        self.repo.write(self.SCOPED, "impl A { const FORMAT_VERSION: u32 = 1; }\nimpl A { const FORMAT_VERSION: u32 = 2; }\n")
+        self.repo.commit("duplicate")
+        for command in ("report", "check"):
+            result = self.repo.run(command, "0.6.0-rc.2")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(self.SCOPED, result.stderr)
+            self.assertIn("A::FORMAT_VERSION", result.stderr)
+            self.assertIn("no stable id", result.stderr)
+
+    def test_braces_in_strings_and_comments_do_not_break_the_scope(self):
+        self.repo.write(self.SCOPED, 'const OPEN: &str = "{";\n// impl Fake {\n/* impl Fake2 { */\n'
+                        "const RAW: &str = r#\"} impl Fake3 {\"#;\nconst BRACE: char = '{';\nconst QUOTE: char = '\"';\n"
+                        "fn lifetimes<'a>(x: &'a str) -> &'a str { x }\n"
+                        "impl Real { const FORMAT_VERSION: u32 = 1; }\npub const TOP_EPOCH: u32 = 1;\n")
+        self.repo.commit("consts", tag="v0.6.0-rc.1")
+        self.repo.write(self.SCOPED, self.repo.path.joinpath(self.SCOPED).read_text().replace("= 1;", "= 2;"))
+        self.repo.commit("bump")
+        out = self.repo.run("report", None).stdout
+        self.assertIn(f"{self.scoped_id('Real::FORMAT_VERSION')}: NO ENTRY (1->2)", out)
+        self.assertIn(f"{self.scoped_id('TOP_EPOCH')}: NO ENTRY (1->2)", out)
+        self.assertNotIn("Fake", out)
+
+    def test_cfg_predicates_requiring_test_are_stripped_and_others_kept(self):
+        def module(cfg: str, name: str) -> str:
+            return f"#[cfg({cfg})]\nmod {name} {{ const {name.upper()}_SCHEMA_VERSION: u32 = 1; }}\n"
+        body = (module("test", "plain") + module('all(test, target_os = "linux")', "first")
+                + module('all(target_os = "linux", test)', "last")
+                + module("any(test, feature = \"x\")", "either") + module("not(test)", "outside"))
+        self.repo.write(self.SCOPED, body)
+        self.repo.commit("mods", tag="v0.6.0-rc.1")
+        self.repo.write(self.SCOPED, body.replace("= 1;", "= 2;"))
+        self.repo.commit("bump")
+        out = self.repo.run("report", None).stdout
+        self.assertIn(f"{self.scoped_id('either::EITHER_SCHEMA_VERSION')}: NO ENTRY (1->2)", out)
+        self.assertIn(f"{self.scoped_id('outside::OUTSIDE_SCHEMA_VERSION')}: NO ENTRY (1->2)", out)
+        for name in ("PLAIN", "FIRST", "LAST"):
+            self.assertNotIn(name, out)
+
+
+    def test_stale_entry_is_reported_not_refused(self):
+        self.repo.write("release-notes/pending.md", entry("version crates/x.rs::GONE_SCHEMA 1->2"))
+        self.repo.commit("notes")
+        result = self.repo.run("check", "0.6.0-rc.1")
+        self.assert_passes(result)
+        self.assertIn("stale entry (no such cut in this range): version crates/x.rs::GONE_SCHEMA 1->2", result.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()
