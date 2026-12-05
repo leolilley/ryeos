@@ -2531,9 +2531,16 @@ printf '%s\n' fixture
 
         let enumerated =
             enumerate_with(&engine.kinds, &refs, project, SignSource::Project).unwrap();
+        // Each re-signed item also signs its revision record with the same
+        // key, so the consent names both.
         assert_eq!(
             enumerated.item_refs,
-            ["knowledge:notes/a", "knowledge:notes/b"]
+            [
+                "knowledge:notes/a",
+                "knowledge:notes/a revision record",
+                "knowledge:notes/b",
+                "knowledge:notes/b revision record"
+            ]
         );
 
         // The consent was given for those two; this one appears afterwards.
