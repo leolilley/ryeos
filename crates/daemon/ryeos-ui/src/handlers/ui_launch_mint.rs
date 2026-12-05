@@ -126,7 +126,7 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
     // cannot hold a bound session.
     let owner = if req.bind_session_to_key {
         match state.engine.trust_store.owner_for(&ctx.fingerprint) {
-            Ok(owner) => Some(owner),
+            Ok(owner) => Some(owner.principal),
             Err(refusal) => {
                 let code = refusal.code();
                 return Err(HandlerError::Structured {

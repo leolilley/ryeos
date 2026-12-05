@@ -1077,8 +1077,7 @@ mod tests {
     fn a_signature_made_for_one_act_is_refused_as_every_other_act() {
         use lillux::crypto::Signer;
         use ryeos_engine::authority::trust::{
-            KEY_LINK_SCHEMA, KeyLinkBody, PRINCIPAL_EVENT_SCHEMA, PrincipalEventBody,
-            PrincipalEventKind,
+            PRINCIPAL_EVENT_SCHEMA, PrincipalEventBody, PrincipalEventKind,
         };
         use ryeos_engine::principal_contract::AuthorizedKeyPrincipalClass;
         use ryeos_node_runtime::remote_delegation::{DelegationBody, DelegationParties};
@@ -1116,23 +1115,6 @@ mod tests {
             )
             .as_bytes(),
         );
-        let key_link = String::from_utf8(
-            KeyLinkBody {
-                schema: KEY_LINK_SCHEMA.to_owned(),
-                nonce: "0".repeat(32),
-                principal: pid.clone(),
-                key: fp.clone(),
-                key_public: "pub".to_owned(),
-                linked_by: fp.clone(),
-                linked_by_public: "pub".to_owned(),
-                created_at: "2026-01-01T00:00:00Z".to_owned(),
-                not_after: "2027-01-01T00:00:00Z".to_owned(),
-                request_digest: hex64('d'),
-            }
-            .signing_bytes()
-            .unwrap(),
-        )
-        .unwrap();
         let principal_event = PrincipalEventBody {
             schema: PRINCIPAL_EVENT_SCHEMA.to_owned(),
             principal: pid.clone(),
@@ -1186,7 +1168,6 @@ mod tests {
             ("request", request),
             ("forwarded request", forwarded),
             ("admission claim", claim),
-            ("key link", key_link),
             ("principal event", principal_event),
             ("remote delegation", delegation),
             ("endorsement", endorsement),
@@ -1215,11 +1196,10 @@ mod tests {
     #[test]
     fn every_signed_act_starts_with_its_own_prefix_free_domain() {
         use ryeos_engine::authority::trust::{
-            ENDORSEMENT_DOMAIN, EndorsementBody, KEY_LINK_DOMAIN, KEY_LINK_SCHEMA, KeyLinkBody,
-            NODE_DOMAIN, PRINCIPAL_EVENT_DOMAIN, PRINCIPAL_EVENT_SCHEMA, PRINCIPAL_PIN_DOMAIN,
-            PRINCIPAL_PIN_SCHEMA, PUBLICATION_OPERATOR_DOMAIN, PrincipalEventBody,
-            PrincipalEventKind, PrincipalPinBody, PublicationLimits, PublicationRecord,
-            PublicationRoot,
+            ENDORSEMENT_DOMAIN, EndorsementBody, NODE_DOMAIN, PRINCIPAL_EVENT_DOMAIN,
+            PRINCIPAL_EVENT_SCHEMA, PRINCIPAL_PIN_DOMAIN, PRINCIPAL_PIN_SCHEMA,
+            PUBLICATION_OPERATOR_DOMAIN, PrincipalEventBody, PrincipalEventKind, PrincipalPinBody,
+            PublicationLimits, PublicationRecord, PublicationRoot,
         };
         use ryeos_engine::principal_contract::AuthorizedKeyPrincipalClass;
         use ryeos_node_runtime::remote_delegation::{
@@ -1240,20 +1220,6 @@ mod tests {
                 format!("{domain}\n{}", serde_json::to_string(body).unwrap()).as_bytes(),
             )
         }
-
-        let key_link = KeyLinkBody {
-            schema: KEY_LINK_SCHEMA.to_owned(),
-            nonce: "0".repeat(32),
-            principal: pid.clone(),
-            key: fp.clone(),
-            key_public: "pub".to_owned(),
-            linked_by: fp.clone(),
-            linked_by_public: "pub".to_owned(),
-            created_at: "2026-01-01T00:00:00Z".to_owned(),
-            not_after: "2027-01-01T00:00:00Z".to_owned(),
-            request_digest: hex64('d'),
-        };
-        assert_eq!(key_link.id().unwrap(), hashed(KEY_LINK_DOMAIN, &key_link));
 
         let event = PrincipalEventBody {
             schema: PRINCIPAL_EVENT_SCHEMA.to_owned(),
@@ -1392,7 +1358,6 @@ mod tests {
             FORWARDED_REQUEST_DOMAIN,
             ADMISSION_CLAIM_DOMAIN,
             ENDORSEMENT_DOMAIN,
-            KEY_LINK_DOMAIN,
             PRINCIPAL_EVENT_DOMAIN,
             PRINCIPAL_PIN_DOMAIN,
             REMOTE_DELEGATION_DOMAIN,
