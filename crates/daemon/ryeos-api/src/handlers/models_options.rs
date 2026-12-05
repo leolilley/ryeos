@@ -429,10 +429,13 @@ pub struct EngineSource<'a> {
 fn rule_of(runtime: &ryeos_engine::runtime_registry::RuntimeYaml) -> RebindRule {
     let contract = &runtime.launch_contract;
     RebindRule {
-        rebindable: contract.ref_bindings.get(MODEL_BINDING).is_some_and(|binding| {
-            binding.continuation_rebind
-                == ryeos_engine::runtime_registry::ContinuationRebind::Operator
-        }),
+        rebindable: contract
+            .ref_bindings
+            .get(MODEL_BINDING)
+            .is_some_and(|binding| {
+                binding.continuation_rebind
+                    == ryeos_engine::runtime_registry::ContinuationRebind::Operator
+            }),
         carry_minimum: contract
             .runtime_facts
             .get(MINIMUM_FACT)

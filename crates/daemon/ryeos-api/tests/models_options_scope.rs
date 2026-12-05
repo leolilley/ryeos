@@ -8,9 +8,7 @@ use ryeos_api::test_support as test_state;
 use std::collections::BTreeMap;
 
 use ryeos_api::handler_context::HandlerContext;
-use ryeos_api::handlers::models_options::{
-    OptionsSource, RebindRule, Routing, Sealed, answer,
-};
+use ryeos_api::handlers::models_options::{OptionsSource, RebindRule, Routing, Sealed, answer};
 use ryeos_app::handler_error::HandlerError;
 use ryeos_app::state::AppState;
 use ryeos_app::state_store::NewThreadRecord;
@@ -334,9 +332,13 @@ fn an_item_reads_its_own_model_and_never_a_rebind_it_may_not_have() {
     assert_eq!(read["target"], "item");
     assert_eq!(read["applies"], "now");
     assert_eq!(read["current"]["model"], "model-big");
-    assert!(read["choices"].as_array().unwrap().iter().all(|row| {
-        row["reason"] == "rebind_operator_only" && row["enabled"] == false
-    }));
+    assert!(
+        read["choices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| { row["reason"] == "rebind_operator_only" && row["enabled"] == false })
+    );
     // An item the caller cannot execute is not described to it.
     let bare = HandlerContext::new_with_authority(
         MEMBER.to_owned(),

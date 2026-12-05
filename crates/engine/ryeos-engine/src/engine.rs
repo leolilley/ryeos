@@ -1739,11 +1739,7 @@ impl Engine {
     /// are candidates, and listing verifies nothing, so a caller reads each id
     /// through the effective-item read before it trusts one. An unknown kind
     /// lists nothing.
-    pub fn installed_item_ids(
-        &self,
-        kind: &str,
-        prefix: &str,
-    ) -> Result<Vec<String>, EngineError> {
+    pub fn installed_item_ids(&self, kind: &str, prefix: &str) -> Result<Vec<String>, EngineError> {
         let Some(schema) = self.kinds.get(kind) else {
             return Ok(Vec::new());
         };
