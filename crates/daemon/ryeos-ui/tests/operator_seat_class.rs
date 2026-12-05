@@ -85,6 +85,16 @@ async fn decline(state: &Arc<ryeos_app::state::AppState>, seat: &Seat) -> String
     }
 }
 
+/// The stable code a dispatch answer carries: `not_found` when the operator
+/// check passed and the chain or approval does not exist, `service_refused`
+/// when a non-operator caller is refused (its detail is withheld from it by
+/// design, so the code and the 403 are what it is told).
+fn answer_code(answer: &str) -> Option<&str> {
+    answer
+        .strip_prefix("structured error: ")
+        .and_then(|rest| rest.split(':').next())
+}
+
 fn operator_seat_field(state: &ryeos_app::state::AppState, session_id: &str) -> bool {
     ryeos_ui::state::get_ui_state(state)
         .unwrap()
@@ -135,15 +145,15 @@ async fn only_the_operators_own_seat_passes_the_operator_check() {
     let state = Arc::new(state);
 
     let own_answer = approvals(&state, &own).await;
-    eprintln!("approvals own: {own_answer}");
-    assert!(
-        !own_answer.contains("refused") && !own_answer.contains("operator required"),
+    assert_eq!(
+        answer_code(&own_answer),
+        Some("not_found"),
         "the operator's own seat passes the operator check: {own_answer}"
     );
     let hosted_answer = approvals(&state, &hosted).await;
-    eprintln!("approvals hosted: {hosted_answer}");
-    assert!(
-        hosted_answer.contains("refused"),
+    assert_eq!(
+        answer_code(&hosted_answer),
+        Some("service_refused"),
         "a hosted-lane seat minted with the operator's key is refused: {hosted_answer}"
     );
     if let Ok(device) = device {
@@ -152,8 +162,9 @@ async fn only_the_operators_own_seat_passes_the_operator_check() {
             "another key's seat never"
         );
         let device_answer = approvals(&state, &device).await;
-        assert!(
-            device_answer.contains("refused"),
+        assert_eq!(
+            answer_code(&device_answer),
+            Some("service_refused"),
             "another key's seat is refused: {device_answer}"
         );
     }
@@ -191,7 +202,11 @@ async fn an_operator_seat_stops_holding_once_the_operator_is_reconfigured() {
         .expect("the operator mints its own seat");
     let state = Arc::new(state);
     let before = approvals(&state, &own).await;
-    assert!(!before.contains("refused"), "holds before: {before}");
+    assert_eq!(
+        answer_code(&before),
+        Some("not_found"),
+        "holds before: {before}"
+    );
 
     // A new operator key is configured; the old key stays an active operator
     // signer, which is not enough for the seat it minted.
@@ -201,9 +216,10 @@ async fn an_operator_seat_stops_holding_once_the_operator_is_reconfigured() {
         &lillux::crypto::SigningKey::from_bytes(&[0x77; 32]),
     );
     let after = approvals(&state, &own).await;
-    assert!(
-        after.contains("refused"),
-        "the open seat is refused at its next read: {after}"
+    assert_eq!(
+        answer_code(&after),
+        Some("service_refused"),
+        "the open seat is refused by the operator check at its next read: {after}"
     );
 }
 
@@ -333,19 +349,14 @@ async fn a_planted_vault_value_is_absent_from_the_operators_answers() {
 async fn the_decline_reaches_the_resolver_only_from_the_operators_own_seat() {
     let (_tmp, _owner, state) = test_state::build_test_state_with_live_bundles();
     let operator = test_state::operator_launch_context(&state);
-    let own = test_state::live_surface_presentation_as(
-        &state,
-        operator.clone(),
-        "surface:ryeos/ui/lens",
-        None,
-        None,
-    )
-    .await
-    .expect("the operator's own seat on lens");
+    let own =
+        test_state::live_surface_presentation_as(&state, operator.clone(), ASSISTANT, None, None)
+            .await
+            .expect("the operator's own seat on the assistant");
     let hosted = test_state::live_surface_presentation_as(
         &state,
         operator.clone(),
-        "surface:ryeos/ui/lens",
+        ASSISTANT,
         Some(operator.fingerprint.clone()),
         None,
     )
@@ -353,15 +364,15 @@ async fn the_decline_reaches_the_resolver_only_from_the_operators_own_seat() {
     .expect("a hosted-lane seat of the operator's key");
     let state = Arc::new(state);
     let own_answer = decline(&state, &own).await;
-    eprintln!("decline own: {own_answer}");
-    assert!(
-        !own_answer.contains("refused") && !own_answer.contains("operator required"),
+    assert_eq!(
+        answer_code(&own_answer),
+        Some("not_found"),
         "the operator's own Decline reaches the resolver: {own_answer}"
     );
     let hosted_answer = decline(&state, &hosted).await;
-    eprintln!("decline hosted: {hosted_answer}");
     assert!(
-        hosted_answer.contains("refused"),
+        hosted_answer.contains("absent from the compiled binding")
+            || answer_code(&hosted_answer) == Some("service_refused"),
         "a hosted-lane seat's Decline is refused: {hosted_answer}"
     );
 }
