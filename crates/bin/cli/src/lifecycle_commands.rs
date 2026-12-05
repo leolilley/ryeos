@@ -7164,8 +7164,8 @@ fn require_host_service_adapter_for_node(app_root: &std::path::Path) -> Result<(
 fn host_service_init_unsupported(init: lillux::host_floor::InitSystem) -> anyhow::Error {
     anyhow::anyhow!(
         "host_service_init_unsupported: this host's init system ({}) has no host-service adapter; \
-         only runit has one; fix: use a host class without process scopes, or run the node on a \
-         runit host",
+         only runit has one; fix: run the node on a runit host (there is no systemd adapter in \
+         this release), or inside a container initialize with `--host-class hosted`",
         init.name()
     )
 }
@@ -7232,6 +7232,7 @@ fn host_floor_check(
 ) -> ryeos_core_tools::actions::doctor::CheckResult {
     use ryeos_core_tools::actions::doctor::{FAIL, OK};
     let found = serde_json::json!({
+        "kernel": lillux::host_floor::kernel_release(),
         "kernel_floor": lillux::host_floor::KERNEL_FLOOR,
         "glibc_floor": lillux::host_floor::GLIBC_FLOOR.to_string(),
         "glibc": facts.glibc.map(|version| version.to_string()),
@@ -8933,6 +8934,10 @@ mod tests {
         assert!(line.contains("linux-generic-hwe-24.04"), "{line}");
         let row = host_floor_check(&facts);
         assert_eq!(row.detail["fix"], refused.fix());
+        assert_eq!(
+            row.detail["kernel"],
+            serde_json::json!(lillux::host_floor::kernel_release())
+        );
     }
 
     fn host_setup_args(extra: &[&str]) -> std::result::Result<NodeHostSetupArgs, clap::Error> {

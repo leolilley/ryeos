@@ -4186,7 +4186,7 @@ async fn run(
     lillux::process_control::establish_own_process_session().map_err(anyhow::Error::msg)?;
     // Prove the kernel features process control needs before any state is
     // touched; a kernel below the floor refuses here, not on first use.
-    kernel_floor::require_kernel_floor()?;
+    kernel_floor::require_kernel_floor().map_err(kernel_floor::refusal_with_fix)?;
     if let Some(service) = &host_service {
         // An association is not placement: only a process the host supervisor
         // put in the controller leaf may take the supervised node route. The

@@ -183,6 +183,20 @@ fn host_glibc() -> Option<GlibcVersion> {
     }
 }
 
+/// The running kernel's release as the kernel names it, or `None` where it
+/// does not say. Reported beside the floor; the feature probes judge.
+pub fn kernel_release() -> Option<String> {
+    #[cfg(target_os = "linux")]
+    {
+        let text = std::fs::read_to_string("/proc/sys/kernel/osrelease").ok()?;
+        Some(text.trim().to_owned()).filter(|release| !release.is_empty())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
+}
+
 /// Why a host is below the floor.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HostFloorRefused {
@@ -252,6 +266,17 @@ pub fn judge(facts: &HostFloorFacts) -> Result<(), HostFloorRefused> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_running_kernels_release_is_read() {
+        let release = kernel_release().expect("a Linux kernel names its release");
+        assert!(
+            release.starts_with(|c: char| c.is_ascii_digit()),
+            "{release}"
+        );
+        assert!(!release.contains('\n'));
+    }
 
     #[test]
     fn every_refusal_names_its_fix_on_one_line() {
