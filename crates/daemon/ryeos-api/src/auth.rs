@@ -2647,46 +2647,75 @@ mod tests {
     }
 
     #[test]
-    fn a_key_that_speaks_for_the_operator_owner_is_never_judged_by_membership() {
+    fn a_key_linked_into_the_operator_owner_is_judged_by_membership() {
         let (_tmp, _store_owner, mut state) = crate::test_support::build_test_state();
-        crate::test_support::set_membership_classes(&mut state, &[]);
-        let operator = ryeos_node_runtime::operator_identity::test_support::load_operator(
-            &state.config.app_root,
-        )
-        .unwrap();
+        crate::test_support::set_membership_classes(
+            &mut state,
+            &[("guest", &["ryeos.fetch.item.*"])],
+        );
+        let signer = SigningKey::from_bytes(&[116u8; 32]);
+        let retired = SigningKey::from_bytes(&[117u8; 32]);
+        let signer_fp = crate::test_support::add_operator_role_signer(
+            &mut state,
+            &signer,
+            ryeos_engine::trust::SignerStatus::Active,
+        );
+        let retired_fp = crate::test_support::add_operator_role_signer(
+            &mut state,
+            &retired,
+            ryeos_engine::trust::SignerStatus::Retired,
+        );
+        // Two keys linked into the operator's owner in turn: one granted with
+        // no class, then one granted into a class (one grant per key). The
+        // helper pins one link at a time, so each key is linked just before
+        // it is judged.
         let linked = SigningKey::from_bytes(&[107u8; 32]);
-        let operator_owner = state
-            .engine
-            .trust_store
-            .owner_for(&operator.principal_id())
-            .unwrap()
-            .principal
-            .to_string();
-        let link = ryeos_engine::trust::pin_link_for_tests(
-            &state.config.app_root,
-            state.identity.signing_key(),
-            operator.signing_key(),
-            &linked,
-            &operator_owner,
-            3600,
-        )
-        .unwrap();
-        let mut engine = (*state.engine).clone();
-        engine.trust_store = engine.trust_store.with_key_links(vec![link]);
-        state.engine = std::sync::Arc::new(engine);
+        crate::test_support::link_key_into_operator_owner(&mut state, &linked, 3600);
 
-        // Admitted by a token whose record has no class, and the policy names
-        // no class at all: the key still acts as the operator's owner.
-        let granted_by = retain_claimed_token(&state, "token-linked", 2, None, "");
-        let fp = grant_issued_by(&state, &linked, &MEMBER_SCOPES, &granted_by);
-        let principal = verify_as(&state, &linked, &fp, "nonce-member-linked")
-            .expect("a key speaking for the operator owner is not refused by membership");
+        // A token whose record has no class, with the policy naming a class
+        // only for other tokens.
+        let classless = retain_claimed_token(&state, "token-linked", 2, None, "");
+        let guest = retain_claimed_token(
+            &state,
+            "token-linked-guest",
+            token_format_version(),
+            None,
+            "membership_class = \"guest\"\n",
+        );
+
+        // The linked key keeps only its own grant: with no class it is
+        // refused, and with a class its scopes are cut by the class ceiling.
+        let fp = grant_issued_by(&state, &linked, &MEMBER_SCOPES, &classless);
+        let error = verify_as(&state, &linked, &fp, "nonce-member-linked")
+            .expect_err("a linked key is judged by membership");
+        assert_eq!(membership_code(&error), Some("membership_class_unknown"));
+        let linked_member = SigningKey::from_bytes(&[109u8; 32]);
+        crate::test_support::link_key_into_operator_owner(&mut state, &linked_member, 3600);
+        let fp = grant_issued_by(&state, &linked_member, &MEMBER_SCOPES, &guest);
+        let principal = verify_as(&state, &linked_member, &fp, "nonce-member-linked-guest")
+            .expect("a linked key with a class is admitted at its class");
+        assert_eq!(principal.member_class.as_deref(), Some("guest"));
+        assert_eq!(principal.scopes, ["ryeos.fetch.item.read"]);
+
+        // The configured operator key and an active operator signer are not
+        // judged by membership.
+        let fp = grant_issued_by(&state, &signer, &MEMBER_SCOPES, &classless);
+        assert_eq!(fp, signer_fp.trim_start_matches("fp:"));
+        let principal = verify_as(&state, &signer, &fp, "nonce-member-signer")
+            .expect("an active operator signer is never judged by membership");
         assert_eq!(principal.member_class, None);
         assert_eq!(principal.scopes, MEMBER_SCOPES);
 
-        // A key that does not speak for the owner, admitted the same way, is.
+        // A retired operator signer is judged by membership.
+        let fp = grant_issued_by(&state, &retired, &MEMBER_SCOPES, &classless);
+        assert_eq!(fp, retired_fp.trim_start_matches("fp:"));
+        let error = verify_as(&state, &retired, &fp, "nonce-member-retired")
+            .expect_err("a retired operator signer is judged by membership");
+        assert_eq!(membership_code(&error), Some("membership_class_unknown"));
+
+        // A key with its own owner, admitted the same way, is judged too.
         let stranger = SigningKey::from_bytes(&[108u8; 32]);
-        let fp = grant_issued_by(&state, &stranger, &MEMBER_SCOPES, &granted_by);
+        let fp = grant_issued_by(&state, &stranger, &MEMBER_SCOPES, &classless);
         let error = verify_as(&state, &stranger, &fp, "nonce-member-stranger")
             .expect_err("a key outside the operator owner is judged by membership");
         assert_eq!(membership_code(&error), Some("membership_class_unknown"));

@@ -18,6 +18,40 @@ version as a clean cut (every node reinstalls fresh) may instead carry one
 entry whose id is `clean-cut`, with the reinstall steps. Other sections, such
 as known issues, are free text.
 
+## Operator authority
+
+Keys linked to your operator identity (`ryeos key link`), or listed in a
+principal record pinned for it, no longer act as the operator, locally or
+when another node forwards them as a remote principal. The node's operator
+is its configured operator key or an Active Operator-role signer; a linked
+device acts on its own grant. Nothing in remote pinning or delegation made a
+key the operator by itself, so only keys you linked or listed this way are
+affected. To give a key on another of
+your nodes operator authority here, re-pin or re-issue the work under your
+operator key (preferred), or register the key with
+`ryeos trust pin --role operator <key>`, which gives that key full operator
+authority on this node. `ryeos node doctor` lists Active Operator signers
+(`operator_signers`) and the retained sessions, requests, allocations and
+bindings whose key no longer qualifies (`retained_operator_owners`), each
+with its cure; other retained owners fail closed when used. Known limit
+until revocation ends a running thread's callbacks: a thread a linked key
+launched as operator before the upgrade keeps its callback capabilities
+until it ends. The bundle id `ryeos-node` is reserved and is refused at
+install, stage and pull (`bundle_id_reserved`).
+
+An Active Operator-role signer is a full operator everywhere, including a
+signer registered only so it can endorse; there is no narrower endorsing key.
+Endorsing needs the configured operator key or an Active Operator signer, and
+the cure for a refused endorser is to register its key as an Operator signer
+(`ryeos trust pin --role operator <key>`).
+
+Only a signed act of the configured operator key, run on this node, makes a
+key an Operator-role signer: `ryeos init`, `ryeos node operator rotate`, or
+`ryeos trust pin --role operator <key>` (local-signer only). An Operator
+signer never adds another one. A second known limit, beside the callback
+one: a guest scratch area keeps the authority judged when it was issued and
+is not re-judged at use.
+
 ## Upgrading an installed node from rc.1
 
 Nothing in a newer release reaches an existing node by itself: at start the node verifies the bundles it already holds, and a release that changes their schema fails start ("verify bundle manifest for 'core': ... unknown variant ..."). Upgrade a stopped node from the new release's bundle tree:
