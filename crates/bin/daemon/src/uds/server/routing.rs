@@ -17,13 +17,25 @@ pub(crate) async fn dispatch_on(
     surface: super::SocketSurface,
 ) -> RpcResponse {
     let lifecycle = super::ready_lifecycle_response(state);
-    dispatch_with_state(request, Some(state), None, &lifecycle, peer, surface).await
+    dispatch_with_state(request, Some(state), None, &lifecycle, peer, None, surface).await
 }
 
 pub(super) async fn dispatch_dynamic(
     request: RpcRequest,
     state: &super::DynamicServerState,
     peer: Option<&super::AuthenticatedUnixPeer>,
+    surface: super::SocketSurface,
+) -> RpcResponse {
+    dispatch_dynamic_with_credentials(request, state, peer, None, surface).await
+}
+
+/// [`dispatch_dynamic`] for a connection whose peer credentials the transport
+/// read, which `lifecycle.identity_proof` names in what it signs.
+pub(super) async fn dispatch_dynamic_with_credentials(
+    request: RpcRequest,
+    state: &super::DynamicServerState,
+    peer: Option<&super::AuthenticatedUnixPeer>,
+    credentials: Option<lillux::PeerCredentials>,
     surface: super::SocketSurface,
 ) -> RpcResponse {
     let lifecycle = state.lifecycle();
@@ -37,6 +49,7 @@ pub(super) async fn dispatch_dynamic(
         application.as_deref(),
         &lifecycle,
         peer,
+        credentials,
         surface,
     )
     .await;
@@ -50,6 +63,7 @@ async fn dispatch_with_state(
     publication: Option<&ryeos_executor::SelectedApplicationPublication>,
     lifecycle: &ryeos_node::LifecycleResponse,
     peer: Option<&super::AuthenticatedUnixPeer>,
+    credentials: Option<lillux::PeerCredentials>,
     surface: super::SocketSurface,
 ) -> RpcResponse {
     // The surface gate precedes routing for both sockets. A refused method is
@@ -61,6 +75,13 @@ async fn dispatch_with_state(
     match request.method.as_str() {
         // Local lifecycle control has no public HTTP surface.
         "lifecycle.status" => lifecycle_status(request.request_id, lifecycle, state),
+
+        // A signed answer to a challenge, proving to a pinned local client
+        // that this process holds the node key. The control socket only: the
+        // callback-only socket admits `runtime.*` alone.
+        "lifecycle.identity_proof" => {
+            identity_proof(request.request_id, &request.params, credentials, state).await
+        }
 
         // The UDS-only health read remains available to ready clients, but it
         // is not a bootstrap alias for lifecycle.status. Before Ready,
@@ -95,6 +116,47 @@ async fn dispatch_with_state(
             }
         }
         other => unknown_method(request.request_id, other),
+    }
+}
+
+/// Answer `lifecycle.identity_proof`. The daemon builds the whole signed body
+/// itself from the kernel's peer credentials, its own pid and image, and the
+/// caller's challenge; nothing else of the request is signed. Before the node
+/// signing key is available (no application published yet) the answer is the
+/// unsigned `locked` form.
+async fn identity_proof(
+    request_id: u64,
+    params: &serde_json::Value,
+    credentials: Option<lillux::PeerCredentials>,
+    state: Option<&AppState>,
+) -> RpcResponse {
+    let Some(client) = credentials else {
+        return RpcResponse::err(
+            request_id,
+            ryeos_node::daemon_identity::CODE_PROOF_UNAVAILABLE,
+            "the connection's peer credentials are unavailable",
+        );
+    };
+    let signer = state.map(|state| state.identity.clone());
+    let params = params.clone();
+    let answered = tokio::task::spawn_blocking(move || {
+        ryeos_node::daemon_identity::answer_identity_proof(
+            &params,
+            client,
+            lillux::current_process_credentials().pid,
+            signer.as_deref(),
+            lillux::current_executable_sha256,
+        )
+    })
+    .await;
+    match answered {
+        Ok(Ok(response)) => RpcResponse::ok(request_id, json!(response)),
+        Ok(Err(refusal)) => RpcResponse::err(request_id, refusal.code, refusal.message),
+        Err(error) => RpcResponse::err(
+            request_id,
+            ryeos_node::daemon_identity::CODE_PROOF_UNAVAILABLE,
+            format!("identity proof task failed: {error}"),
+        ),
     }
 }
 

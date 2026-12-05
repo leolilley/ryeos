@@ -93,9 +93,19 @@ the same persisted configuration.
 ryeos stop [--force] [--app-root <dir>]
 ```
 
-Connects to a configured live UDS, captures the kernel-authenticated peer with
-`SO_PEERCRED` and `SO_PEERPIDFD`, verifies the peer names `ryeosd`, and sends
-`SIGTERM` through that pidfd. The default graceful wait is 10 seconds.
+Connects to a configured live UDS and captures the kernel-authenticated peer
+with a pidfd (`SO_PEERPIDFD`; on a kernel before 6.5, `pidfd_open` on the
+`SO_PEERCRED` pid fenced by a process start-time check). The daemon clears its
+dumpable flag at start, so stop cannot read its executable from `/proc`.
+Instead stop sends a fresh random 32-byte challenge and the daemon answers
+with its node-key signature over the challenge, its pid, stop's own pid and
+uid, the node fingerprint and the SHA-256 of its own executable. Stop verifies
+that signature against the node's public identity and requires the pid to be
+the pinned one, then sends `SIGTERM` through the pidfd. A daemon that holds no
+usable node key answers unsigned (`unproven-locked`); stop accepts that only
+when the pinned process's boot, pid and start time equal those the daemon
+recorded in its lifecycle marker, and reports `identity=unproven-locked`.
+The default graceful wait is 10 seconds.
 `--force` takes a fresh socket peer pidfd before escalating to `SIGKILL` and
 waiting two more seconds. Neither mode signals a PID from `daemon.json` or an
 RPC response.
