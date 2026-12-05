@@ -1449,7 +1449,7 @@ fn origin_descriptor(origin_state: &Path, url: &str) -> Result<Vec<u8>> {
         name: ORIGIN_REMOTE.to_owned(),
         url: Some(url.to_owned()),
         site_id: format!("site:{fingerprint}"),
-        vault_fingerprint: vault,
+        vault_fingerprint: ryeos_api::remote::descriptor::tagged_vault_fingerprint(&vault),
         node: ryeos_api::remote::config::RemoteDescriptorNode {
             public_key: format!(
                 "ed25519:{}",

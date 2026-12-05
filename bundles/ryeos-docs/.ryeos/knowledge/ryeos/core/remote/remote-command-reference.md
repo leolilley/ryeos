@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-04T02:01:58Z:504073f4a93b0f63406ebaf9db87840c338f5451aa53f5f009b11cfc131a7650:vwob2UGfadwgLF5YT74PqVV7TGs/VfGO5tpbmYBtX9MQ7u1q542oRg8gmpvmVNxA8mPXf2z1GZn2rwzg6a3hBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T01:33:08Z:c44bf64ea8fe424d06ab445d84c3d775d4badae25e348e8d52198c51e5b48cae:Xu0x5SX7Gc7LHuGwhIqxkrrVq6HnW9N0rsRlHdY53qhBTEVPn5Y4Nn/EGCnE7yZtSZAG2vMpfyH5P7B+DpbuAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/remote
 tags: [remote, cli, reference, manpage, capabilities]
@@ -246,7 +246,7 @@ fingerprint, site ID and vault fingerprint), the distributed-substrate
 protocol versions it speaks, the keyless lanes it serves (`--serves
 publication`) and the time it was issued, signs it with the node key it
 holds, and returns it: the signed document is the `yaml` field of the reply,
-and `descriptor_id` is its content hash (`sha256:<hex>` of the signed text). The descriptor's `vault_fingerprint` is written tagged (`sha256:<hex>`); a pin made from it still matches the node's live `/public-key` answer, which writes the same fingerprint bare, because every check reads either form.
+and `descriptor_id` is its content hash (`sha256:<hex>` of the signed text). The descriptor's `vault_fingerprint` is written tagged (`sha256:<hex>`), and the live `/public-key` answer writes the same tagged form: there is one form on the wire, and a peer that answers a bare fingerprint does not match a pin.
 With `--issue` the daemon also keeps the document as the one `GET
 /published/node` serves to anyone without a key. The route is off unless the
 node's signed `public_routes` policy names `published/node` (off, it answers as

@@ -178,28 +178,19 @@ pub fn read_issued_descriptor(app_root: &std::path::Path) -> std::io::Result<Opt
 
 const VAULT_FINGERPRINT_TAG: &str = "sha256:";
 
-/// A vault fingerprint in the tagged form a descriptor carries
-/// (`sha256:<hex>`, decision 101). A value already tagged is kept.
-pub fn tagged_vault_fingerprint(fingerprint: &str) -> String {
-    if fingerprint.starts_with(VAULT_FINGERPRINT_TAG) {
-        fingerprint.to_owned()
-    } else {
-        format!("{VAULT_FINGERPRINT_TAG}{fingerprint}")
-    }
+/// The one wire form of a vault fingerprint, `sha256:<hex>` (decision 101):
+/// what a v3 descriptor carries and what the live `/public-key` answer
+/// reports. The node's own state holds the bare hex; this is the only place
+/// it is tagged, and nothing reads the bare form off the wire.
+pub fn tagged_vault_fingerprint(bare_hex: &str) -> String {
+    format!("{VAULT_FINGERPRINT_TAG}{bare_hex}")
 }
 
-/// Whether two vault fingerprints name the same key, whether each is written
-/// bare (the live `/public-key` answer today) or tagged (a v3 descriptor).
-/// The one comparison every site that checks a pinned vault against a live or
-/// described one goes through.
+/// Whether two wire vault fingerprints are the same value. Both sides are
+/// the tagged form; a bare value never equals a tagged one, so a peer that
+/// still answers bare is a mismatch, not a second accepted shape.
 pub fn vault_fingerprints_match(a: &str, b: &str) -> bool {
-    let bare = |fingerprint: &str| -> String {
-        fingerprint
-            .strip_prefix(VAULT_FINGERPRINT_TAG)
-            .unwrap_or(fingerprint)
-            .to_owned()
-    };
-    bare(a) == bare(b)
+    a == b
 }
 
 /// The content-hash identity of a signed descriptor document: the tagged
@@ -653,12 +644,12 @@ mod tests {
     }
 
     #[test]
-    fn the_vault_fingerprint_is_tagged_and_compared_tagged_or_bare() {
+    fn the_vault_fingerprint_has_one_tagged_wire_form() {
         assert_eq!(tagged_vault_fingerprint("abc"), "sha256:abc");
-        assert_eq!(tagged_vault_fingerprint("sha256:abc"), "sha256:abc");
-        assert!(vault_fingerprints_match("abc", "sha256:abc"));
         assert!(vault_fingerprints_match("sha256:abc", "sha256:abc"));
-        assert!(!vault_fingerprints_match("abc", "sha256:abd"));
+        // One form only: a bare value is not the tagged one.
+        assert!(!vault_fingerprints_match("abc", "sha256:abc"));
+        assert!(!vault_fingerprints_match("sha256:abc", "sha256:abd"));
         let (_dir, identity) = identity();
         let (descriptor, _) = build_signed_descriptor(
             request("https://node.example.com"),
