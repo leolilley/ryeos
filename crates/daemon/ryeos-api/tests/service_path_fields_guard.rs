@@ -254,7 +254,6 @@ const CLASSIFIED: &[(&str, &str, Class, &str, &str)] = &[
         "crates/daemon/ryeos-api/src/handlers/bundle_pull.rs",
         "require_admitted_operator(",
     ),
-    ("bundle/sign", "registry_root", Class::LocalOnly, "", ""),
     (
         "bundle/verify",
         "registry_root",

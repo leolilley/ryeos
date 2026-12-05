@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-05T03:30:21Z:8b1ae2385dc1d9ea2a770f6513a645b50049d208c92b28810ba378d8f0b93e6b:GiyXEKwBMkF5XgB3e6vkpcunm/y+V1hHuSGZ14zjaQM3FSyPbWCLOPggNUhyubRw13YokquYC5m6JYUstZqsAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T03:30:40Z:77be4dba1af59b94144e6b30d38ad2d3d97da128ab011986ebceb26f8980f9d3:vaKVqK93tzWcfZWEplqJeHQYcIjsH9SgHS6wU3nTXaZk3ohXPIXa33qr2v9Fa/La+pusq+iUzwUYe6oJH5cGDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -22,6 +22,10 @@ merge gate must run for this branch (see `touched_packages`), plus the
 workspace source guards whenever any Rust file under crates/ changed (see
 `add_source_guards`). A fault yields
 `test_packages=ERROR`, which the workflow treats as a failure, never as "none".
+And `test_sharded=true|false`: whether those packages' measured test seconds
+(workspace-test-binary-seconds.yaml) exceed [merge_gate] sharded_budget_seconds
+in the coverage map, in which case the merge gate runs the workspace archive
+and its shards instead of the changed-crates job; any fault yields `true`.
 
 It also prints `e2e_tests=<json>` and `e2e_shards=<json>`: the daemon
 end-to-end test binaries the merge gate must build and run, chosen from the
@@ -625,8 +629,8 @@ def load_e2e_coverage(root: Path) -> dict[str, dict]:
     """
     doc = tomllib.loads((root / E2E_COVERAGE).read_text())
     tests = doc.get("tests")
-    if not isinstance(tests, dict) or not set(doc) <= {"tests", "full_ci", "authority", "readers"}:
-        raise ValueError(f"{E2E_COVERAGE} must hold only [tests.<binary>], [full_ci.<suite>], [authority] and [readers] tables")
+    if not isinstance(tests, dict) or not set(doc) <= {"tests", "full_ci", "authority", "readers", "merge_gate"}:
+        raise ValueError(f"{E2E_COVERAGE} must hold only [tests.<binary>], [full_ci.<suite>], [authority], [readers] and [merge_gate] tables")
     out: dict[str, dict] = {}
     for name, entry in tests.items():
         if not isinstance(entry, dict) or not set(entry) <= {"covers", "paths", "authority", "bundle_set", "isolation"} or "covers" not in entry:
@@ -1123,6 +1127,95 @@ def bundles_reason(root: str, paths: list[str]) -> str | None:
         return f"could not decide whether a bundle bin is affected ({error})"
 
 
+TEST_SECONDS = ".ryeos/tools/ryeos/development/runner-host/lib/workspace-test-binary-seconds.yaml"
+
+
+def binary_test_seconds(root: Path) -> dict[str, float]:
+    """Measured test seconds per test binary key: `<pkg>` (lib unit tests),
+    `<pkg>::<test binary>` and `<pkg>::bin/<binary>`."""
+    seconds: dict[str, float] = {}
+    for line in (root / TEST_SECONDS).read_text().splitlines():
+        m = re.fullmatch(r"\s+([A-Za-z0-9_.:/-]+):\s*([0-9]+(?:\.[0-9]+)?)\s*", line)
+        if m:
+            seconds[m.group(1)] = float(m.group(2))
+    if not seconds:
+        raise ValueError(f"{TEST_SECONDS} holds no measured seconds")
+    return seconds
+
+
+def selected_keys(entry: dict, keys: list[str]) -> list[str] | None:
+    """The measured keys one test_packages entry runs, or None when its whole
+    package runs (no args, or an argument this does not narrow by)."""
+    package, args = entry["package"], list(entry.get("args") or [])
+    if not args:
+        return None
+    chosen: list[str] = []
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if arg == "--test" and i + 1 < len(args):
+            chosen.append(f"{package}::{args[i + 1]}")
+            i += 2
+            continue
+        if arg == "--lib":
+            chosen.append(package)
+        elif arg == "--bins":
+            chosen += [k for k in keys if k.startswith(f"{package}::bin/")]
+        elif arg != "--no-tests=pass":
+            return None
+        i += 1
+    return chosen
+
+
+def sharded_budget(root: Path) -> float:
+    """[merge_gate] sharded_budget_seconds: the changed-crates job's selection above which a merge gate shards."""
+    table = tomllib.loads((root / E2E_COVERAGE).read_text()).get("merge_gate")
+    if not isinstance(table, dict) or set(table) != {"sharded_budget_seconds"}:
+        raise ValueError(f"{E2E_COVERAGE} needs a [merge_gate] table with only sharded_budget_seconds")
+    budget = table["sharded_budget_seconds"]
+    if isinstance(budget, bool) or not isinstance(budget, (int, float)) or budget <= 0:
+        raise ValueError("[merge_gate] sharded_budget_seconds must be a positive number")
+    return float(budget)
+
+
+def test_sharding(root: Path, entries: list[dict]) -> tuple[bool, str]:
+    """Whether the merge gate runs the workspace archive and shards instead of the
+    changed-crates job: the measured seconds of the test binaries the entries select
+    above the budget. An entry with no args (or an argument this does not narrow by)
+    counts its whole package; a selected binary, or a package, with no measurement
+    counts as the mean measured package. Returns the decision and its reason."""
+    seconds = binary_test_seconds(root)
+    keys = list(seconds)
+    budget = sharded_budget(root)
+    packages: dict[str, float] = {}
+    for key, value in seconds.items():
+        name = key.split("::", 1)[0]
+        packages[name] = packages.get(name, 0.0) + value
+    mean = sum(packages.values()) / len(packages)
+    selected, unmeasured = 0.0, 0
+    for entry in entries:
+        chosen = selected_keys(entry, keys)
+        if chosen is None:
+            if entry["package"] in packages:
+                selected += packages[entry["package"]]
+            else:
+                selected += mean
+                unmeasured += 1
+            continue
+        for key in chosen:
+            if key in seconds:
+                selected += seconds[key]
+            else:
+                selected += mean
+                unmeasured += 1
+    total = sum(packages.values()) + mean * unmeasured
+    sharded = selected > budget
+    reason = (f"{selected:.0f} s of measured tests selected, budget {budget:.0f} s, "
+              f"{100 * selected / total:.0f}% of the workspace's {total:.0f} s: "
+              f"{'the workspace archive and shards' if sharded else 'the changed-crates job'}")
+    return sharded, reason
+
+
 def classify(root: str, base_ref: str) -> tuple[str, list[str], str, bool, str]:
     """Return (mode, changed paths, reason, bundles_changed, bundles reason)."""
     if not base_ref or base_ref.startswith("-"):
@@ -1177,6 +1270,13 @@ def selection(
         packages, test_packages, guard_only = None, "ERROR", set()
         reason += f"; test package detection failed: {error}"
     try:
+        if test_packages == "ERROR":
+            raise RuntimeError("no package list")
+        on, sharding_reason = test_sharding(Path(root).resolve(), json.loads(test_packages))
+        test_sharded = "true" if on else "false"
+    except BaseException as error:  # a fault shards, never the single job that runs past its limit
+        test_sharded, sharding_reason = "true", f"sharding decision failed ({error}): the workspace archive and shards"
+    try:
         if not paths and reason != "no changed paths":
             raise RuntimeError(reason)
         e2e, uncovered, e2e_reason = select_e2e_tests(root, paths)
@@ -1227,6 +1327,8 @@ def selection(
         "packages": packages,
         "guard_only": guard_only,
         "test_packages": test_packages,
+        "test_sharded": test_sharded,
+        "sharding_reason": sharding_reason,
         "e2e_names": e2e_names,
         "e2e_tests": e2e_tests,
         "e2e_shards": e2e_shards,
@@ -1599,11 +1701,13 @@ def main() -> None:
     sel = selection(args.root, args.base_ref, paths, mode, args.rule, reason)
     reason = sel["reason"]
     test_packages, e2e_tests, e2e_shards = sel["test_packages"], sel["e2e_tests"], sel["e2e_shards"]
+    test_sharded, sharding_reason = sel["test_sharded"], sel["sharding_reason"]
     e2e_uncovered, e2e_binaries, e2e_filter = sel["e2e_uncovered"], sel["e2e_binaries"], sel["e2e_filter"]
     e2e_routed, e2e_routed_all, e2e_exclude = sel["e2e_routed"], sel["e2e_routed_all"], sel["e2e_exclude"]
     e2e_reason, process_scope_suites = sel["e2e_reason"], sel["process_scope_suites"]
     suite_values, suite_reasons = sel["suite_values"], sel["suite_reasons"]
     print(f"test_packages={test_packages}")
+    print(f"test_sharded={test_sharded}")
     print(f"e2e_tests={e2e_tests}")
     print(f"e2e_binaries={e2e_binaries}")
     print(f"e2e_filter={e2e_filter}")
@@ -1619,6 +1723,7 @@ def main() -> None:
     print(f"bundles_changed={'true' if bundles_changed else 'false'}")
     print(f"# classification: {mode} ({reason})")
     print(f"# bundles: {'refresh from the branch' if bundles_changed else 'restore next'} ({bundles_why})")
+    print(f"# changed crates' tests: {sharding_reason}")
     print(f"# daemon e2e: {e2e_reason}")
     for name in FULL_CI_SUITES:
         print(f"# full-CI suite {name}: {suite_values[name]} ({suite_reasons[name]})")

@@ -913,14 +913,41 @@ fn capture_and_validate_with_hook_snapshots(
         trust_store,
         snapshots,
     )
-    .map_err(DispatchError::Internal)
+    .map_err(hook_plan_error)
 }
 
 pub(crate) fn validate_captured_hook_plan_pre_spawn(
     plan: &EffectiveHookPlan,
 ) -> Result<(), DispatchError> {
     ryeos_app::effective_program_preparation::validate_captured_hook_plan_pre_spawn(plan)
-        .map_err(DispatchError::Internal)
+        .map_err(hook_plan_error)
+}
+
+/// A hook action the launch parser refuses is an authoring fault in the
+/// launched content: a typed configuration refusal naming the layer and hook,
+/// not an internal error. Every other failure stays internal.
+fn hook_plan_error(error: anyhow::Error) -> DispatchError {
+    use ryeos_app::effective_program_preparation::HookActionInvalid;
+    use ryeos_handler_protocol::LaunchDiagnosticScalarWire;
+    let Some(invalid) = error.downcast_ref::<HookActionInvalid>() else {
+        return DispatchError::Internal(error);
+    };
+    DispatchError::LaunchPreparationFailed {
+        code: HookActionInvalid::CODE.to_owned(),
+        message: invalid.to_string(),
+        classification: "configuration".to_owned(),
+        binding: None,
+        details: Box::new(std::collections::BTreeMap::from([
+            (
+                "layer".to_owned(),
+                LaunchDiagnosticScalarWire::String(invalid.layer.clone()),
+            ),
+            (
+                "hook_id".to_owned(),
+                LaunchDiagnosticScalarWire::String(invalid.hook_id.clone()),
+            ),
+        ])),
+    }
 }
 
 /// Content admission failures stay internal, except a large object scrub
@@ -1083,5 +1110,32 @@ mod tests {
         invalid.operator.hooks[0].result = HookResultMode::Observation;
         let error = validate_captured_hook_plan_pre_spawn(&invalid).unwrap_err();
         assert!(error.to_string().contains("undeclared root `state`"));
+    }
+
+    #[test]
+    fn an_authored_hook_action_the_parser_refuses_is_a_typed_configuration_refusal() {
+        let missing_bindings = plan(
+            serde_json::json!({
+                "item_id": "directive:test/summarize",
+                "thread": "inline",
+                "params": {},
+            }),
+            vec![],
+        );
+        let error = validate_captured_hook_plan_pre_spawn(&missing_bindings).unwrap_err();
+        assert_eq!(error.code(), "hook_action_invalid");
+        assert_eq!(
+            error.http_status(),
+            axum::http::StatusCode::UNPROCESSABLE_ENTITY
+        );
+        let message = error.to_string();
+        assert!(
+            message.contains("missing field `ref_bindings`"),
+            "{message}"
+        );
+        let DispatchError::LaunchPreparationFailed { details, .. } = &error else {
+            panic!("expected a launch-preparation refusal, got {error:?}");
+        };
+        assert!(details.contains_key("hook_id") && details.contains_key("layer"));
     }
 }
