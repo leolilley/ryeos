@@ -976,10 +976,6 @@ fn prepare_journal_layout(
     // Existing live identities must match the admitted predecessor before any
     // candidate is moved or journal is published.
     for action in &journal.actions {
-        let live_tree = recovery_path(
-            app_root,
-            &format!("{}/bundles/{}", ryeos_engine::AI_DIR, action.bundle_name),
-        )?;
         let live_registration = recovery_path(
             app_root,
             &format!(
@@ -988,13 +984,13 @@ fn prepare_journal_layout(
                 action.bundle_name
             ),
         )?;
-        if action.old_tree_digest.is_some() {
-            require_tree_digest(&live_tree, action.old_tree_digest.as_deref().unwrap())?;
+        if let Some(old_digest) = action.old_tree_digest.as_deref() {
+            require_tree_digest(&store_tree(app_root, old_digest), old_digest)?;
             require_file_digest(
                 &live_registration,
                 action.old_registration_digest.as_deref().unwrap(),
             )?;
-        } else if live_tree.exists() || live_registration.exists() {
+        } else if live_registration.exists() {
             bail!("add action collides with installed bundle state");
         }
     }
@@ -1038,35 +1034,23 @@ fn materialize_new_candidates(
     Ok(())
 }
 
-/// Back up and replace the live trees. The old tree is copied into the
-/// transaction root before the live path changes; the new one is published
-/// through a sibling in `.ryeos/bundles`, so the live path names a complete old
-/// tree, a complete new tree, or (for a removal) nothing.
+/// Place the new trees in the store. A tree is put in the folder its digest
+/// names and is never written again; the old generation stays in its own
+/// folder, so there is nothing to back up and nothing to swap. A removal
+/// places nothing.
 fn activate_trees(app_root: &Path, journal: &BundleSetJournal) -> anyhow::Result<()> {
     for action in &journal.actions {
         if matches!(action.kind, BundleSetActionKind::Keep) {
             continue;
         }
-        let live = recovery_path(
-            app_root,
-            &format!("{}/bundles/{}", ryeos_engine::AI_DIR, action.bundle_name),
-        )?;
-        if let Some(backup) = action.old_tree_backup_path.as_deref() {
-            stage_exact_tree(
-                &live,
-                &recovery_path(app_root, backup)?,
-                action.old_tree_digest.as_deref().unwrap(),
+        if let Some(staging) = action.new_tree_staging_path.as_deref() {
+            let digest = action.new_tree_digest.as_deref().unwrap();
+            install_exact_tree(
+                &recovery_path(app_root, staging)?,
+                &store_tree(app_root, digest),
+                digest,
                 &journal.transaction_id,
             )?;
-        }
-        match action.new_tree_staging_path.as_deref() {
-            Some(staging) => install_exact_tree(
-                &recovery_path(app_root, staging)?,
-                &live,
-                action.new_tree_digest.as_deref().unwrap(),
-                &journal.transaction_id,
-            )?,
-            None => remove_tree_if_present(&live)?,
         }
     }
     Ok(())
@@ -1254,12 +1238,8 @@ impl BundleSetRecoveryExecutor for BootstrapBundleSetRecoveryExecutor {
 fn restore_old_action(
     app_root: &Path,
     action: &BundleSetAction,
-    transaction_id: &str,
+    _transaction_id: &str,
 ) -> anyhow::Result<()> {
-    let live_tree = recovery_path(
-        app_root,
-        &format!("{}/bundles/{}", ryeos_engine::AI_DIR, action.bundle_name),
-    )?;
     let live_registration = recovery_path(
         app_root,
         &format!(
@@ -1268,26 +1248,15 @@ fn restore_old_action(
             action.bundle_name
         ),
     )?;
-    // A crash can leave this transaction's publication sibling beside the
-    // live tree whichever way recovery goes; it is never live state.
-    remove_tree_if_present(&publication_sibling(&live_tree, transaction_id)?)?;
     match action.kind {
-        BundleSetActionKind::Add => {
-            remove_tree_if_present(&live_tree)?;
-            remove_file_if_present(&live_registration)?;
-        }
+        // The new tree, if it was placed, stays in the store unregistered.
+        BundleSetActionKind::Add => remove_file_if_present(&live_registration)?,
         BundleSetActionKind::Replace | BundleSetActionKind::Remove => {
-            let tree_backup =
-                recovery_path(app_root, action.old_tree_backup_path.as_deref().unwrap())?;
+            let old_digest = action.old_tree_digest.as_deref().unwrap();
+            require_tree_digest(&store_tree(app_root, old_digest), old_digest)?;
             let registration_backup = recovery_path(
                 app_root,
                 action.old_registration_backup_path.as_deref().unwrap(),
-            )?;
-            install_exact_tree(
-                &tree_backup,
-                &live_tree,
-                action.old_tree_digest.as_deref().unwrap(),
-                transaction_id,
             )?;
             install_exact_file(
                 &registration_backup,
@@ -1296,7 +1265,8 @@ fn restore_old_action(
             )?;
         }
         BundleSetActionKind::Keep => {
-            require_tree_digest(&live_tree, action.old_tree_digest.as_deref().unwrap())?;
+            let old_digest = action.old_tree_digest.as_deref().unwrap();
+            require_tree_digest(&store_tree(app_root, old_digest), old_digest)?;
             require_file_digest(
                 &live_registration,
                 action.old_registration_digest.as_deref().unwrap(),
@@ -1311,10 +1281,6 @@ fn complete_new_action(
     action: &BundleSetAction,
     transaction_id: &str,
 ) -> anyhow::Result<()> {
-    let live_tree = recovery_path(
-        app_root,
-        &format!("{}/bundles/{}", ryeos_engine::AI_DIR, action.bundle_name),
-    )?;
     let live_registration = recovery_path(
         app_root,
         &format!(
@@ -1323,9 +1289,9 @@ fn complete_new_action(
             action.bundle_name
         ),
     )?;
-    remove_tree_if_present(&publication_sibling(&live_tree, transaction_id)?)?;
     match action.kind {
         BundleSetActionKind::Add | BundleSetActionKind::Replace => {
+            let digest = action.new_tree_digest.as_deref().unwrap();
             let tree_staging =
                 recovery_path(app_root, action.new_tree_staging_path.as_deref().unwrap())?;
             let registration_staging = recovery_path(
@@ -1334,8 +1300,8 @@ fn complete_new_action(
             )?;
             install_exact_tree(
                 &tree_staging,
-                &live_tree,
-                action.new_tree_digest.as_deref().unwrap(),
+                &store_tree(app_root, digest),
+                digest,
                 transaction_id,
             )?;
             install_exact_file(
@@ -1344,12 +1310,11 @@ fn complete_new_action(
                 action.new_registration_digest.as_deref().unwrap(),
             )?;
         }
-        BundleSetActionKind::Remove => {
-            remove_tree_if_present(&live_tree)?;
-            remove_file_if_present(&live_registration)?;
-        }
+        // The old tree stays in the store until it is collected.
+        BundleSetActionKind::Remove => remove_file_if_present(&live_registration)?,
         BundleSetActionKind::Keep => {
-            require_tree_digest(&live_tree, action.new_tree_digest.as_deref().unwrap())?;
+            let digest = action.new_tree_digest.as_deref().unwrap();
+            require_tree_digest(&store_tree(app_root, digest), digest)?;
             require_file_digest(
                 &live_registration,
                 action.new_registration_digest.as_deref().unwrap(),
@@ -1357,6 +1322,13 @@ fn complete_new_action(
         }
     }
     Ok(())
+}
+
+/// The store folder a tree of this digest lives in. The set transaction never
+/// overwrites or deletes one: the old generation stays where it is, and the
+/// registration alone says which tree a name uses.
+fn store_tree(app_root: &Path, digest: &str) -> PathBuf {
+    ryeos_node_runtime::bundle_store::store_folder(app_root, digest)
 }
 
 fn recovery_path(app_root: &Path, relative: &str) -> anyhow::Result<PathBuf> {

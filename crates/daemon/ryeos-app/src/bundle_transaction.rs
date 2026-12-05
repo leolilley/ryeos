@@ -654,10 +654,18 @@ mod tests {
 
         let reader = BundleRegistryReadLock::acquire(root.path()).unwrap();
         assert!(root.path().join(".ryeos/.bundles.lock").is_file());
-        assert!(!root.path().join(".ryeos/bundles").exists());
+        assert!(!root.path().join(".ryeos/bundle-store").exists());
         drop(reader);
 
         drop(BundleRegistryMutationLock::acquire(root.path()).unwrap());
+    }
+
+    fn staged(root: &Path, name: &str, text: &str) -> PathBuf {
+        let staging =
+            ryeos_node_runtime::bundle_store::store_root(root).join(format!(".{name}.staging"));
+        std::fs::create_dir_all(staging.join(".ryeos")).unwrap();
+        std::fs::write(staging.join(".ryeos/manifest.yaml"), text).unwrap();
+        staging
     }
 
     #[test]
@@ -665,13 +673,11 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let key = SigningKey::generate(&mut OsRng);
         let tx = BundleTransaction::acquire(root.path(), "demo").unwrap();
-        let staging = root.path().join(".ryeos/bundles/.demo.staging");
-        std::fs::create_dir_all(staging.join(".ryeos")).unwrap();
-        let registration = serde_json::json!({ "kind": "node", "path": tx.target() });
+        let staging = staged(root.path(), "demo", "one");
+        let registration = serde_json::json!({ "kind": "node", "path": "" });
         tx.begin_present(BundleOperation::Install, &staging, registration)
             .unwrap();
-        std::fs::rename(&staging, tx.target()).unwrap();
-        tx.mark_activated().unwrap();
+        tx.activate().unwrap();
         drop(tx);
 
         assert_eq!(
@@ -679,6 +685,142 @@ mod tests {
             vec!["demo"]
         );
         assert!(root.path().join(".ryeos/node/bundles/demo.yaml").is_file());
+    }
+
+    #[test]
+    fn an_install_lands_in_the_folder_its_digest_names_and_registers_that_path() {
+        let root = tempfile::tempdir().unwrap();
+        let key = SigningKey::generate(&mut OsRng);
+        let tx = BundleTransaction::acquire(root.path(), "demo").unwrap();
+        let staging = staged(root.path(), "demo", "one");
+        let digest = tree_digest(&staging).unwrap();
+        let folder = tx
+            .begin_present(
+                BundleOperation::Install,
+                &staging,
+                serde_json::json!({ "kind": "node", "path": "" }),
+            )
+            .unwrap();
+        assert_eq!(
+            folder,
+            ryeos_node_runtime::bundle_store::store_folder(root.path(), &digest)
+        );
+        assert_eq!(tx.activate().unwrap(), folder);
+        assert!(!staging.exists());
+        tx.commit_present(&key).unwrap();
+        assert_eq!(
+            ryeos_node_runtime::bundle_store::installed_bundle_root(root.path(), "demo").unwrap(),
+            folder
+        );
+    }
+
+    #[test]
+    fn a_replace_leaves_the_old_folder_and_registers_the_new_one() {
+        let root = tempfile::tempdir().unwrap();
+        let key = SigningKey::generate(&mut OsRng);
+        let mut folders = Vec::new();
+        for text in ["one", "two"] {
+            let tx = BundleTransaction::acquire(root.path(), "demo").unwrap();
+            let staging = staged(root.path(), "demo", text);
+            let operation = if folders.is_empty() {
+                BundleOperation::Install
+            } else {
+                BundleOperation::Replace
+            };
+            tx.begin_present(
+                operation,
+                &staging,
+                serde_json::json!({ "kind": "node", "path": "" }),
+            )
+            .unwrap();
+            folders.push(tx.activate().unwrap());
+            tx.commit_present(&key).unwrap();
+        }
+        assert_ne!(folders[0], folders[1]);
+        assert!(folders[0].is_dir(), "the old generation is not overwritten");
+        assert_eq!(
+            ryeos_node_runtime::bundle_store::installed_bundle_root(root.path(), "demo").unwrap(),
+            folders[1]
+        );
+    }
+
+    #[test]
+    fn a_remove_deletes_the_registration_and_leaves_the_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let key = SigningKey::generate(&mut OsRng);
+        let tx = BundleTransaction::acquire(root.path(), "demo").unwrap();
+        let staging = staged(root.path(), "demo", "one");
+        tx.begin_present(
+            BundleOperation::Install,
+            &staging,
+            serde_json::json!({ "kind": "node", "path": "" }),
+        )
+        .unwrap();
+        let folder = tx.activate().unwrap();
+        tx.commit_present(&key).unwrap();
+        tx.begin_remove().unwrap();
+        tx.commit_absent().unwrap();
+        assert!(!root.path().join(".ryeos/node/bundles/demo.yaml").exists());
+        assert!(folder.is_dir());
+    }
+
+    #[test]
+    fn a_crash_after_the_journal_before_placement_completes_from_the_staging_tree() {
+        let root = tempfile::tempdir().unwrap();
+        let key = SigningKey::generate(&mut OsRng);
+        let tx = BundleTransaction::acquire(root.path(), "demo").unwrap();
+        let staging = staged(root.path(), "demo", "one");
+        let folder = tx
+            .begin_present(
+                BundleOperation::Install,
+                &staging,
+                serde_json::json!({ "kind": "node", "path": "" }),
+            )
+            .unwrap();
+        drop(tx);
+        assert_eq!(
+            reconcile_all_bundle_transactions(root.path(), &key).unwrap(),
+            vec!["demo"]
+        );
+        assert!(folder.is_dir());
+        assert!(root.path().join(".ryeos/node/bundles/demo.yaml").is_file());
+    }
+
+    #[test]
+    fn a_staging_tree_changed_after_the_journal_is_dropped_not_installed() {
+        let root = tempfile::tempdir().unwrap();
+        let key = SigningKey::generate(&mut OsRng);
+        let tx = BundleTransaction::acquire(root.path(), "demo").unwrap();
+        let staging = staged(root.path(), "demo", "one");
+        tx.begin_present(
+            BundleOperation::Install,
+            &staging,
+            serde_json::json!({ "kind": "node", "path": "" }),
+        )
+        .unwrap();
+        std::fs::write(staging.join(".ryeos/manifest.yaml"), "tampered").unwrap();
+        drop(tx);
+        reconcile_all_bundle_transactions(root.path(), &key).unwrap();
+        assert!(!staging.exists());
+        assert!(!root.path().join(".ryeos/node/bundles/demo.yaml").exists());
+    }
+
+    #[test]
+    fn a_folder_changed_after_placement_is_refused_at_commit() {
+        let root = tempfile::tempdir().unwrap();
+        let key = SigningKey::generate(&mut OsRng);
+        let tx = BundleTransaction::acquire(root.path(), "demo").unwrap();
+        let staging = staged(root.path(), "demo", "one");
+        tx.begin_present(
+            BundleOperation::Install,
+            &staging,
+            serde_json::json!({ "kind": "node", "path": "" }),
+        )
+        .unwrap();
+        let folder = tx.activate().unwrap();
+        std::fs::write(folder.join(".ryeos/manifest.yaml"), "tampered").unwrap();
+        assert!(tx.commit_present(&key).is_err());
+        assert!(!root.path().join(".ryeos/node/bundles/demo.yaml").exists());
     }
 
     /// A node with a native bundle `base` and a laned bundle `pulled` whose
@@ -711,8 +853,15 @@ mod tests {
             "1.0.0",
         );
         for (name, lane) in [("base", None), ("pulled", Some(lane))] {
-            let dir = root.join(".ryeos/bundles").join(name);
-            std::fs::create_dir_all(&dir).unwrap();
+            let scratch = root.join(format!("scratch-{name}"));
+            std::fs::create_dir_all(scratch.join(".ryeos")).unwrap();
+            std::fs::write(scratch.join(".ryeos/manifest.yaml"), name).unwrap();
+            let dir = ryeos_node_runtime::bundle_store::store_folder(
+                root,
+                &tree_digest(&scratch).unwrap(),
+            );
+            std::fs::create_dir_all(dir.parent().unwrap()).unwrap();
+            std::fs::rename(&scratch, &dir).unwrap();
             let mut body = serde_json::json!({ "kind": "node", "path": dir });
             if let Some(lane) = lane {
                 body["lane"] = serde_json::to_value(lane).unwrap();
