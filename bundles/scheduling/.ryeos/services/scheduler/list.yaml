@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-05T20:18:25Z:89d548c36ed8ada51540c2e89beed2398761a4e59fc653136cf6c587aff8a27b:2j+CCoCojmUePPLa9MZ9RhZPKTrs1um6E9CBInJysib8ig3AE7eWGSsStsxs5vY2OjYoJIOESOqk6NUpTiz3Ag==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T20:29:33Z:b1725134bfa49b14420d3283fd24033f5f689169c8c2d9005e55aabaa7bec1a3:4G3hTHM1UkEJ7aFx5Qmm7VRfZKauGLqqfXYvJyoMmu+OcpF8thOw7/Z0JK7SOw5uJ5oXKs23h35WIS1KOa5mAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "scheduler"
 name: "list"
 kind: service
@@ -43,6 +43,7 @@ disclosure:
     - "/schedules/*/decision"
     - "/schedules/*/lifetime_exhausted"
     - "/schedules/*/total_fires"
+    - "/schedules/*/manual_fires"
   free_text:
     - "/note"
     - "/schedules/*/last_fire_reason"

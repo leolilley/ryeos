@@ -424,10 +424,81 @@ pub struct ScheduleCursorRecord {
 
 pub use ryeos_state::gc::retention::FireRecord;
 
-/// Signal sent via mpsc to reload the timer loop.
+/// Signal sent via mpsc to reload the timer loop, or, with `run_now`, to ask
+/// it to fire one schedule by hand and answer on the request's own channel.
 #[derive(Debug, Clone)]
 pub struct ReloadSignal {
     pub schedule_id: Option<String>,
+    pub run_now: Option<RunNowRequest>,
+}
+
+impl ReloadSignal {
+    /// A plain reload of one schedule, or of all of them.
+    pub fn reload(schedule_id: Option<String>) -> Self {
+        Self {
+            schedule_id,
+            run_now: None,
+        }
+    }
+
+    /// A request to fire `schedule_id` now, and the receiver its answer comes on.
+    pub fn run_now(
+        schedule_id: String,
+    ) -> (
+        Self,
+        tokio::sync::oneshot::Receiver<Result<RunNowOutcome, String>>,
+    ) {
+        let (reply, receiver) = tokio::sync::oneshot::channel();
+        let request = RunNowRequest {
+            reply: std::sync::Arc::new(std::sync::Mutex::new(Some(reply))),
+        };
+        (
+            Self {
+                schedule_id: Some(schedule_id),
+                run_now: Some(request),
+            },
+            receiver,
+        )
+    }
+}
+
+/// The answer channel of one run-now request. Cloneable only because the
+/// signal it rides on is; it answers once.
+#[derive(Clone)]
+pub struct RunNowRequest {
+    reply: std::sync::Arc<
+        std::sync::Mutex<Option<tokio::sync::oneshot::Sender<Result<RunNowOutcome, String>>>>,
+    >,
+}
+
+impl std::fmt::Debug for RunNowRequest {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("RunNowRequest")
+    }
+}
+
+impl RunNowRequest {
+    pub fn answer(&self, outcome: Result<RunNowOutcome, String>) {
+        if let Some(reply) = self.reply.lock().ok().and_then(|mut slot| slot.take()) {
+            let _ = reply.send(outcome);
+        }
+    }
+}
+
+/// What a manual fire came to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RunNowOutcome {
+    /// The fire was claimed and its item enqueued.
+    Dispatched { fire_id: String, thread_id: String },
+    /// The schedule is paused or disabled; nothing was claimed.
+    Paused,
+    /// The schedule's overlap policy is `skip` and a fire is still running.
+    OverlapSkip,
+    /// Another fire already holds this millisecond's id; press again.
+    Collision,
+    /// The fire was claimed and then refused (authority or launch); the
+    /// recorded outcome says why.
+    Refused { fire_id: String, outcome: String },
 }
 
 /// A pending fire to dispatch (from misfire catch-up or recovery).

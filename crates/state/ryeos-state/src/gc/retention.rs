@@ -527,6 +527,9 @@ pub fn sweep_fire_jsonl_in_directory(
     Ok(targets.into_iter().collect())
 }
 
+/// The `trigger_reason` of a fire an owner started by hand.
+pub const MANUAL_TRIGGER_REASON: &str = "manual";
+
 /// Terminal fire statuses — a group whose newest line has one of these is
 /// settled and eligible for retention.
 pub fn is_terminal_fire_status(status: &str) -> bool {
@@ -619,9 +622,12 @@ fn sweep_one_fires_file(
 
     // The lexicographically greatest valid (scheduled_at, fire_id) is a durable
     // planning watermark. It is retained regardless of authored age/count
-    // bounds, even if already terminal.
+    // bounds, even if already terminal. A fire an owner started by hand is
+    // never the watermark: the planner does not read it, so protecting it
+    // would leave the real last boundary open to retention.
     let watermark_order = groups
         .iter()
+        .filter(|group| group.latest.trigger_reason != MANUAL_TRIGGER_REASON)
         .max_by(|left, right| {
             left.latest
                 .scheduled_at
@@ -969,6 +975,50 @@ mod tests {
         let retained = fs::read_to_string(&fires).unwrap();
         assert!(!retained.contains("sched@1"));
         assert!(retained.contains("sched@2"));
+    }
+
+    #[test]
+    fn a_manual_fire_is_never_the_planning_watermark() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state_dir = tmp.path();
+        let sched_dir = state_dir.join("schedules").join("sched");
+        fs::create_dir_all(&sched_dir).unwrap();
+        let fires = sched_dir.join("fires.jsonl");
+        let old = millis_days_ago(100);
+        let manual = fire_snapshot_line("sched@3", "sched", 3, Some(old), "completed").replace(
+            "\"trigger_reason\":\"normal\"",
+            "\"trigger_reason\":\"manual\"",
+        );
+        assert!(manual.contains("\"manual\""));
+        let content = [
+            fire_snapshot_line("sched@1", "sched", 1, Some(old), "completed"),
+            fire_snapshot_line("sched@2", "sched", 2, Some(old), "completed"),
+            manual,
+        ]
+        .join("\n")
+            + "\n";
+        fs::write(&fires, content).unwrap();
+
+        let mut result = GcResult::default();
+        let targets = sweep_fire_jsonl(
+            state_dir,
+            FireRetentionPolicy {
+                cutoff_ms: Some(millis_days_ago(30)),
+                max_count: Some(0),
+            }
+            .into(),
+            false,
+            &mut result,
+        )
+        .unwrap();
+
+        // The real last boundary stays; the newer manual row does not shield
+        // itself at its expense.
+        let dropped: Vec<&str> = targets.iter().map(|t| t.fire_id.as_str()).collect();
+        assert_eq!(dropped, ["sched@1", "sched@3"]);
+        let retained = fs::read_to_string(&fires).unwrap();
+        assert!(retained.contains("sched@2"));
+        assert!(!retained.contains("sched@3"));
     }
 
     #[test]

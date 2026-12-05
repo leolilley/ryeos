@@ -172,10 +172,29 @@ impl SchedulerService {
     pub fn notify_reload(&self, schedule_id: Option<String>) {
         let sender = self.reload_tx.read().ok().and_then(|slot| slot.clone());
         if let Some(sender) = sender
-            && let Err(error) = sender.try_send(ryeos_scheduler::ReloadSignal { schedule_id })
+            && let Err(error) = sender.try_send(ryeos_scheduler::ReloadSignal::reload(schedule_id))
         {
             tracing::warn!(%error, "scheduler reload notification was not queued; timer repair will reconcile state");
         }
+    }
+
+    /// Ask the timer loop, which owns dispatch, to fire one schedule by hand
+    /// and wait for its answer.
+    pub async fn run_now(&self, schedule_id: &str) -> Result<ryeos_scheduler::RunNowOutcome> {
+        let sender = self
+            .reload_tx
+            .read()
+            .ok()
+            .and_then(|slot| slot.clone())
+            .ok_or_else(|| anyhow::anyhow!("the scheduler timer is not running"))?;
+        let (signal, answer) = ryeos_scheduler::ReloadSignal::run_now(schedule_id.to_owned());
+        sender
+            .try_send(signal)
+            .map_err(|error| anyhow::anyhow!("run-now request was not queued: {error}"))?;
+        answer
+            .await
+            .map_err(|_| anyhow::anyhow!("the scheduler timer stopped before answering"))?
+            .map_err(|error| anyhow::anyhow!(error))
     }
 
     pub fn require_dispatch_available(&self) -> Result<()> {

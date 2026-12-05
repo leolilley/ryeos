@@ -271,6 +271,12 @@ mod tests {
             ),
             (
                 "scheduling",
+                "scheduler-run-now.yaml",
+                vec!["nightly"],
+                serde_json::json!({"schedule_id": "nightly"}),
+            ),
+            (
+                "scheduling",
                 "scheduler-resume.yaml",
                 vec!["nightly"],
                 serde_json::json!({"schedule_id": "nightly"}),

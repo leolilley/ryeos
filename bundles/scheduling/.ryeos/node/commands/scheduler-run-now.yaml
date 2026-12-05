@@ -1,0 +1,11 @@
+# ryeos:signed:2026-12-05T20:29:33Z:bcd53886b742dc1a2894a99cad7730ee661e532122183a2386e5521475793395:FQ1Ad99e4QSfhbYMgcxJ8KGmAgdbACfsbFF9+uggc7Ec9k2T1nGnJ2XMIWlQOEjbJPpWxHoz34tihZTcrsgPAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens:
+- scheduler
+- run-now
+description: Fire one occurrence of a schedule now
+forms:
+- slots:
+  - field: schedule_id
+dispatch:
+  kind: execute_ref
+  execute: service:scheduler/run_now

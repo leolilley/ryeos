@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T06:13:49Z:271d36fc7a544383b6410f6fb93b1c88f211a0aa269732a05442ea3a46157c10:zTFwjK+59hQBHBz1mPpyadeO/bTcGdXZgiXvxF8cAsf1t9if1WCkzZKL+iep3m2av46n/VAFJA/uHjkCTj9TBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T20:29:33Z:cc67cfd4fd634fdcb22b5f457b9ace06ebb8033ec2443f58c35b56143e3b777a:Zp6iK065LzxxhjTsuoJcar2pWKES3IDdnVwPN7yfsZ+L1zzVgsescN2wlNvvCBbmcfrZ0hUHG1qeHV9J5gsBAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 category: ryeos/core
@@ -320,6 +320,7 @@ The `threads/*`, `events/*` and `commands/*` services below are shipped by the c
 | `scheduler/list` | `scheduler.list` | `ryeos.execute.service.scheduler/list` |
 | `scheduler/deregister` | `scheduler.deregister` | `ryeos.execute.service.scheduler/deregister` |
 | `scheduler/pause` | `scheduler.pause` | `ryeos.execute.service.scheduler/pause` |
+| `scheduler/run_now` | `scheduler.run_now` | `ryeos.execute.service.scheduler/run_now` |
 | `scheduler/resume` | `scheduler.resume` | `ryeos.execute.service.scheduler/resume` |
 | `scheduler/reauthorize` | `scheduler.reauthorize` | `ryeos.execute.service.scheduler/reauthorize` |
 | `scheduler/show_fires` | `scheduler.show_fires` | `ryeos.execute.service.scheduler/show_fires` |

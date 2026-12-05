@@ -759,6 +759,10 @@ filter = ["require_owner("]
 handler_fns = ["handle"]
 filter = ["require_owner("]
 
+[services."scheduler/run_now"]
+handler_fns = ["handle"]
+filter = ["require_owner("]
+
 [services."scheduler/register"]
 handler_fns = ["handle"]
 filter = ["require_owner("]

@@ -157,6 +157,8 @@ pub mod scheduler_register;
 #[cfg(feature = "scheduling")]
 pub mod scheduler_resume;
 #[cfg(feature = "scheduling")]
+pub mod scheduler_run_now;
+#[cfg(feature = "scheduling")]
 pub mod scheduler_show_fires;
 pub(crate) mod stage_lane;
 pub mod sync_jobs_inspect;
@@ -420,6 +422,8 @@ pub const ALL: &[ServiceDescriptor] = &[
     scheduler_show_fires::DESCRIPTOR,
     #[cfg(feature = "scheduling")]
     scheduler_pause::DESCRIPTOR,
+    #[cfg(feature = "scheduling")]
+    scheduler_run_now::DESCRIPTOR,
     #[cfg(feature = "scheduling")]
     scheduler_resume::DESCRIPTOR,
     #[cfg(feature = "scheduling")]

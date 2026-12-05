@@ -1,0 +1,16 @@
+# ryeos:signed:2026-12-05T20:29:33Z:ad2f31cb39c65f53c99cd5e46ed9245ad45a465d689cf3d2cc241e7a275c9b34:UsPNFY/j4vygu3jsHYaszz8IWXodIT5hFt/ms9pNcwVcuszCTcuhGimv7gLHLHHwTrultrGpYWMdd9yl2aTVDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: "scheduler"
+name: "run_now"
+kind: service
+endpoint: scheduler.run_now
+class: owner_filtered
+issues_authority: false
+record_thread: false
+required_caps: ["ryeos.execute.service.scheduler/run_now"]
+description: "Fire one occurrence of a schedule now, recorded as a manual fire"
+disclosure:
+  principal:
+    - "/schedule_id"
+    - "/fire_id"
+    - "/thread_id"
+    - "/trigger_reason"

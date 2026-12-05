@@ -53,6 +53,7 @@ fn path_class(trigger_reason: &str) -> &'static str {
         | "misfire_skipped_window" => "misfire_skip",
         "recovery" | "recovery_thread_lost" => "recovery",
         "overlap_policy_skip" => "overlap_skip",
+        "manual" => "manual_run",
         _ => NOT_RECORDED,
     }
 }
@@ -194,6 +195,7 @@ mod tests {
         assert_eq!(path_class("misfire_skipped_window"), "misfire_skip");
         assert_eq!(path_class("recovery_thread_lost"), "recovery");
         assert_eq!(path_class("overlap_policy_skip"), "overlap_skip");
+        assert_eq!(path_class("manual"), "manual_run");
         assert_eq!(path_class("manual_resume"), NOT_RECORDED);
         assert_eq!(path_class(""), NOT_RECORDED);
     }

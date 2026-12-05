@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T20:22:16Z:28507370722cd1fdf3d4d34f392b567f3309c5155bf6bf1dbc13780ec7f86b93:Sy9oIBYEmD0CS3qPCVw7/ex/N+edJo2Y6R7wGkUCQK9CFagX649mO3Xdp4QnuwjD+c8FNFioFQe7l/dd9akIAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T20:29:33Z:f13186fd942cda8212eefefd365d5a8c5c717a4c15b19b8fe2420b37e276cb35:UpxW/DYceilp+j4DZ9tpuz1CfDa2MhDuP4EWV4i0jlzMapdDKHOKxfgvea9HGrmpyTwJEo4jCan671Mr3U+oDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/standard/services
 tags: [service, scheduler, scheduling]
@@ -10,7 +10,7 @@ description: Scheduler service reference.
 
 Invariant: scheduler services manage one-shot and recurring capsule-producing subprocess Tool specs and fire history in daemon state.
 
-Services: `scheduler/register`, `scheduler/list`, `scheduler/deregister`, `scheduler/pause`, `scheduler/resume`, `scheduler/reauthorize`, `scheduler/explain`, `scheduler/explain_fire`, and `scheduler/show_fires`.
+Services: `scheduler/register`, `scheduler/list`, `scheduler/deregister`, `scheduler/pause`, `scheduler/resume`, `scheduler/run_now`, `scheduler/reauthorize`, `scheduler/explain`, `scheduler/explain_fire`, and `scheduler/show_fires`.
 
 `scheduler/register` requires an explicit complete schedule contract:
 `schedule_id`, `item_ref`, `schedule_type`, `expression`, object `params`,
@@ -53,6 +53,24 @@ matches, schedules whose grant lapses within the policy's warning window, and
 schedules paused for want of authority under `schedule_authority`, each with
 its fix. `scheduler/explain`'s `authority` block also carries `expires_at`,
 the earlier of the pinned grant's expiry and the schedule's own `expires_at`.
+
+`scheduler/run_now` fires one occurrence of a schedule now, for the schedule's
+owner (a node-owned schedule, for a verified local operator, as for pause and
+resume). It takes the path every timed fire takes: the same claim, the same
+live revalidation of the schedule's grant, the same launch refusals. The fire
+is recorded with `trigger_reason` `manual` (`scheduler/explain_fire` reports
+its `path_class` as `manual_run`), and the answer carries its `fire_id` and
+`thread_id`. A manual fire never moves the schedule: the planner, the cursor,
+fire retention's watermark and `max_fires` do not read it, so the next timed
+fire, the boundaries and the spec are as they were; `scheduler/list` counts it
+in `total_fires` and in `manual_fires`. The overlap policy applies as for a
+timed fire. Refusals are typed and claim nothing: `schedule_paused` for a
+paused or disabled schedule, `schedule_overlap_skip` when the policy is `skip`
+and a fire is still running, and `run_now_collision` when another fire holds
+the same millisecond (press again). A schedule whose grant has lapsed is
+refused where every fire is, at admission: the manual fire is recorded
+failed with the same code, and the schedule pauses as it would for a timed
+fire.
 
 Each schedule `scheduler/list` returns carries `node`: `site_id`, the origin
 site its signed execution authority was sealed for (`site:local` on a single

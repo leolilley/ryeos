@@ -1259,9 +1259,9 @@ impl ScheduleReconcileTx {
 fn reload_touched(ctx: &ProjectContext, touched: &HashSet<String>) {
     if let Some(tx) = ctx.reload_tx.as_ref() {
         for schedule_id in touched {
-            if let Err(e) = tx.try_send(ryeos_scheduler::ReloadSignal {
-                schedule_id: Some(schedule_id.clone()),
-            }) {
+            if let Err(e) = tx.try_send(ryeos_scheduler::ReloadSignal::reload(Some(
+                schedule_id.clone(),
+            ))) {
                 tracing::warn!(schedule_id = %schedule_id, error = %e, "scheduler reload channel full or closed — timer will pick up changes on next tick");
             }
         }
@@ -1684,9 +1684,9 @@ fn reload_touched_sender(
 ) {
     if let Some(sender) = sender {
         for schedule_id in touched {
-            if let Err(error) = sender.try_send(ryeos_scheduler::ReloadSignal {
-                schedule_id: Some(schedule_id.clone()),
-            }) {
+            if let Err(error) = sender.try_send(ryeos_scheduler::ReloadSignal::reload(Some(
+                schedule_id.clone(),
+            ))) {
                 tracing::warn!(%schedule_id, %error, "scheduler reload notification failed; timer repair will reconcile changes");
             }
         }

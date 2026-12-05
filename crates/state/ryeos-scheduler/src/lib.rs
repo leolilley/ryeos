@@ -28,7 +28,9 @@ pub use result_outcome::{
     ThreadResultOutcome, classify_result_payload, completed_fire_outcome,
     fire_outcome_for_terminal, fire_status_for_thread_status, thread_status_is_terminal,
 };
-pub use types::{FireRecord, PendingFire, ReloadSignal, ScheduleSpecRecord};
+pub use types::{
+    FireRecord, PendingFire, ReloadSignal, RunNowOutcome, RunNowRequest, ScheduleSpecRecord,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScheduledDispatchReceipt {
