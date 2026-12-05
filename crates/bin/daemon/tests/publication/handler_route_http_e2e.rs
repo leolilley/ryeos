@@ -1133,7 +1133,7 @@ fn assert_operator_vault_refusal(
 #[tokio::test(flavor = "multi_thread")]
 async fn handler_route_operator_vault_requires_route_declaration_and_manifest_bound() {
     let member = lillux::crypto::Ed25519SigningKey::from_seed(&[0x6d_u8; 32]);
-    let member_for_plant = member.clone();
+    let member_for_plant = lillux::crypto::Ed25519SigningKey::from_seed(&[0x6d_u8; 32]);
     let (h, _fixture) = DaemonHarness::start_fast_with(
         move |state, _user, fixture| {
             plant_operator_vault_secret(state)?;

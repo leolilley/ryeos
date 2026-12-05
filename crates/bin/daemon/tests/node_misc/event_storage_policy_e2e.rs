@@ -58,7 +58,7 @@ fn give_the_signer_registry_its_event_chain(
             serde_yaml::from_str(&lillux::signature::strip_signature_lines(&text))
                 .with_context(|| format!("parse {}", path.display()))?;
         let key = record
-            .public_key()
+            .verifying_key()
             .map_err(|error| anyhow::anyhow!("{}: {error}", path.display()))?;
         signers.push((key, record.label, record.role, record.scope));
         std::fs::remove_file(&path)?;

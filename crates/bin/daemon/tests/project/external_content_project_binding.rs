@@ -629,7 +629,7 @@ async fn a_key_with_no_claim_on_the_checkout_never_reaches_the_binding() -> Resu
     // is judged, so the project binding can never authorize it.
     let narrow = Ed25519SigningKey::from_seed(&[0x6du8; 32]);
     let scenario = Scenario::start(Some((
-        narrow.clone(),
+        Ed25519SigningKey::from_seed(&[0x6du8; 32]),
         &["ryeos.execute.*", "ryeos.read.project.live"],
     )))
     .await?;

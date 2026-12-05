@@ -416,8 +416,8 @@ async fn execute_launch_returns_inspectable_thread_id() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn accepted_launch_owner_recovers_lost_ack_through_intrinsic_status_route() {
-    let foreign = Ed25519SigningKey::generate();
-    let foreign_for_plant = foreign.clone();
+    let foreign = Ed25519SigningKey::from_seed(&[0x4fu8; 32]);
+    let foreign_for_plant = Ed25519SigningKey::from_seed(&[0x4fu8; 32]);
     let plant =
         move |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
             write_authorized_key_with_scopes(

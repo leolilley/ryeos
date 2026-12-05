@@ -256,7 +256,7 @@ async fn post_json_as(
 #[tokio::test(flavor = "multi_thread")]
 async fn another_principals_head_states_no_identity_for_the_launcher() {
     let other = Ed25519SigningKey::from_seed(&[0x5au8; 32]);
-    let other_for_plant = other.clone();
+    let other_for_plant = Ed25519SigningKey::from_seed(&[0x5au8; 32]);
     let (h, fixture) = DaemonHarness::start_fast_with(
         move |state, _, fixture| {
             write_authorized_key_with_scopes(
