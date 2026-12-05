@@ -120,6 +120,28 @@ pub fn create_signing_key_file_from(
         .with_context(|| format!("write key file {}", path.display()))
 }
 
+/// Write `key` as a key file at `path` under a fresh random supplied secret
+/// and return the explicit unlock that opens it. Fixtures pass the unlock to
+/// [`load_signing_key_with`]; the secret exists nowhere else.
+pub fn write_test_key_file(
+    path: &std::path::Path,
+    key: &SigningKey,
+    role: &str,
+) -> anyhow::Result<key_file::Unlock> {
+    let secret = generate_random_bytes::<32>();
+    let seed = zeroize::Zeroizing::new(key.to_bytes());
+    let bytes = key_file::seal(
+        key_file::KeyFileAlgorithm::Ed25519,
+        &seed,
+        role,
+        &[key_file::SlotSpec::supplied_secret(secret)],
+    )
+    .map_err(anyhow::Error::new)?;
+    crate::atomic_write_private(path, &bytes)
+        .with_context(|| format!("write key file {}", path.display()))?;
+    Ok(key_file::Unlock::none().with_supplied_secret(secret))
+}
+
 fn signing_key_of(opened: key_file::OpenedKeyFile) -> anyhow::Result<SigningKey> {
     if opened.algorithm != key_file::KeyFileAlgorithm::Ed25519 {
         anyhow::bail!("key file holds a {:?} key, not Ed25519", opened.algorithm);
@@ -332,6 +354,18 @@ mod tests {
         assert!(!bytes.starts_with(b"-----BEGIN"));
         let loaded = load_signing_key(&path).unwrap();
         assert_eq!(loaded.to_bytes(), created.to_bytes());
+    }
+
+    #[test]
+    fn a_key_file_is_locked_without_an_unlock_and_opens_with_the_returned_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("private_key.pem");
+        let key = SigningKey::from_bytes(&[21u8; 32]);
+        let unlock = write_test_key_file(&path, &key, "node").unwrap();
+        let locked = load_signing_key_with(&path, &key_file::Unlock::none()).unwrap_err();
+        assert_eq!(key_file::refusal_code(&locked), Some("key_file_locked"));
+        let loaded = load_signing_key_with(&path, &unlock).unwrap();
+        assert_eq!(loaded.to_bytes(), key.to_bytes());
     }
 
     #[test]

@@ -1581,9 +1581,16 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let identity_dir = dir.path().join(".ryeos/node/identity");
         fs::create_dir_all(&identity_dir).unwrap();
-        fs::copy(
-            workspace.join(".dev-keys/PUBLISHER_DEV.pem"),
-            identity_dir.join("private_key.pem"),
+        // The node key path holds the known-public development key, as a key
+        // file under a per-test unlock.
+        let dev = ryeos_engine::trust::load_known_public_signing_key(
+            &workspace.join(".dev-keys/PUBLISHER_DEV.pem"),
+        )
+        .unwrap();
+        lillux::crypto::create_signing_key_file_from(
+            &identity_dir.join("private_key.pem"),
+            "node",
+            &dev,
         )
         .unwrap();
         dir

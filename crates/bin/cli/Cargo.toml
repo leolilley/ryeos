@@ -51,6 +51,7 @@ ryeos-core-tools    = { workspace = true }
 ryeos-directive-definition = { workspace = true, optional = true }
 
 [dev-dependencies]
+lillux = { workspace = true, features = ["test-support"] }
 tempfile = { workspace = true }
 ryeos-engine = { workspace = true, features = ["test-support"] }
 

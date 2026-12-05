@@ -28,6 +28,9 @@
 //! - `supplied_secret`: a random 256-bit secret; the key-encryption key is
 //!   HKDF-SHA256 of the secret with the file id as salt (no slow kdf).
 //!
+//! The unlock is an explicit value ([`Unlock`]): password bytes, a supplied
+//! secret, or nothing (locked). Nothing in this module reads the environment.
+//!
 //! A slot kind this build cannot use is skipped and reported; the file is
 //! refused only when no slot opens it. Plain PEM text at a key path is refused
 //! `key_file_plain_refused` and never parsed.
@@ -63,12 +66,6 @@ const SUPPLIED_SECRET_INFO: &[u8] = b"ryeos/key-file/v1/supplied_secret";
 const SALT_LEN: usize = 16;
 const FILE_ID_LEN: usize = 16;
 const NONCE_LEN: usize = 24;
-
-/// The environment variable a process may carry a key password in.
-pub const PASSWORD_ENV: &str = "RYEOS_KEY_PASSWORD";
-/// The environment variable a process may carry a supplied secret in
-/// (64 lowercase or uppercase hex digits).
-pub const SUPPLIED_SECRET_ENV: &str = "RYEOS_KEY_SUPPLIED_SECRET";
 
 /// A typed key-file refusal. `code()` is the stable refusal code; the detail
 /// never carries a secret.
@@ -217,53 +214,21 @@ pub fn ensure_process_random_supplied_secret() {
     let _ = PROCESS_UNLOCK.set(Unlock::random_supplied_secret());
 }
 
-/// The installed supplied secret as 64 hex digits, for a spawned process's
-/// [`SUPPLIED_SECRET_ENV`]. `None` when none is installed.
-pub fn installed_supplied_secret_hex() -> Option<Zeroizing<String>> {
-    let secret = PROCESS_UNLOCK.get()?.supplied_secret.as_ref()?;
-    Some(Zeroizing::new(
-        secret.iter().map(|byte| format!("{byte:02x}")).collect(),
-    ))
-}
-
-/// The unlock material of this process: the installed material, else the
-/// environment ([`PASSWORD_ENV`], [`SUPPLIED_SECRET_ENV`]).
+/// The unlock material installed for this process with
+/// [`install_process_unlock`], or none (locked). Nothing here reads the
+/// environment.
+///
+/// Under `cfg(test)` and the `test-support` feature a process that installed
+/// nothing gets a fresh random supplied secret of its own on first use, so a
+/// test's fixtures and the code under test share one unlock. A production
+/// build never does this.
 pub fn process_unlock() -> Unlock {
-    if let Some(installed) = PROCESS_UNLOCK.get() {
-        return installed.duplicate();
+    #[cfg(any(test, feature = "test-support"))]
+    ensure_process_random_supplied_secret();
+    match PROCESS_UNLOCK.get() {
+        Some(installed) => installed.duplicate(),
+        None => Unlock::none(),
     }
-    let mut unlock = Unlock::none();
-    if let Some(password) = std::env::var_os(PASSWORD_ENV) {
-        let password = Zeroizing::new(password.to_string_lossy().into_owned().into_bytes());
-        if !password.is_empty() {
-            unlock = unlock.with_password(&password);
-        }
-    }
-    if let Some(secret) = std::env::var_os(SUPPLIED_SECRET_ENV) {
-        let secret = Zeroizing::new(secret.to_string_lossy().into_owned());
-        if let Some(bytes) = decode_hex_32(secret.trim()) {
-            unlock = unlock.with_supplied_secret(bytes);
-        }
-    }
-    unlock
-}
-
-fn decode_hex_32(text: &str) -> Option<[u8; 32]> {
-    let raw = text.as_bytes();
-    if raw.len() != 64 {
-        return None;
-    }
-    let nibble = |byte: u8| match byte {
-        b'0'..=b'9' => Some(byte - b'0'),
-        b'a'..=b'f' => Some(byte - b'a' + 10),
-        b'A'..=b'F' => Some(byte - b'A' + 10),
-        _ => None,
-    };
-    let mut out = [0u8; 32];
-    for (index, pair) in raw.chunks(2).enumerate() {
-        out[index] = (nibble(pair[0])? << 4) | nibble(pair[1])?;
-    }
-    Some(out)
 }
 
 /// A slot to write.
@@ -732,6 +697,12 @@ pub fn open(bytes: &[u8], unlock: &Unlock) -> Result<OpenedKeyFile, KeyFileError
         }
     }
     let Some((opened_with, data_key)) = opened else {
+        if unlock.is_empty() {
+            return Err(KeyFileError::new(
+                "key_file_locked",
+                "no unlock material was supplied for this key file",
+            ));
+        }
         return Err(KeyFileError::new(
             "key_file_no_slot_opens",
             format!(
@@ -837,16 +808,14 @@ pub fn write_new_bytes(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The slots a process-unlock creation uses, or the typed refusal when the
+/// The slots a process-unlock creation uses, or `key_file_locked` when the
 /// process carries no unlock material.
 pub fn process_slots() -> Result<Vec<SlotSpec>, KeyFileError> {
     let slots = slots_for_unlock(&process_unlock());
     if slots.is_empty() {
         return Err(KeyFileError::new(
-            "key_file_unlock_unavailable",
-            format!(
-                "no unlock material: set {SUPPLIED_SECRET_ENV} (64 hex digits) or {PASSWORD_ENV}"
-            ),
+            "key_file_locked",
+            "this process holds no unlock material for key files",
         ));
     }
     Ok(slots)
@@ -877,33 +846,48 @@ mod tests {
         }
     }
 
+    fn hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    // Published vectors: RFC 7914 section 11, PBKDF2-HMAC-SHA-256 test
+    // vectors (dkLen 64). Only the first 32 bytes, the first PBKDF2 block,
+    // are compared, because the derivation here yields 32 bytes.
     #[test]
-    fn pbkdf2_hmac_sha256_matches_the_standard_vectors() {
-        let hex = |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    fn pbkdf2_hmac_sha256_matches_rfc_7914_section_11() {
         assert_eq!(
-            hex(pbkdf2_hmac_sha256_32(b"password", b"salt", 1).as_slice()),
-            "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b"
+            hex(pbkdf2_hmac_sha256_32(b"passwd", b"salt", 1).as_slice()),
+            "55ac046e56e3089fec1691c22544b605f94185216dde0465e68b9d57c20dacbc"
         );
         assert_eq!(
-            hex(pbkdf2_hmac_sha256_32(b"password", b"salt", 2).as_slice()),
-            "ae4d0c95af6b46d32d0adff928f06dd02a303f8ef3c251dfd6e2d85a95474c43"
-        );
-        assert_eq!(
-            hex(pbkdf2_hmac_sha256_32(b"password", b"salt", 4096).as_slice()),
-            "c5e478d59288c841aa530db6845c4c8d962893a001ce4e11a4963873aa98134a"
+            hex(pbkdf2_hmac_sha256_32(b"Password", b"NaCl", 80000).as_slice()),
+            "4ddcd8f60b98be21830cee5ef22701f9641a4418d04c0414aeff08876b34ab56"
         );
     }
 
+    // Published vectors: RFC 5869 appendix A, test cases 1 to 3 (SHA-256).
+    // Only the first 32 bytes of each output keying material are compared.
     #[test]
-    fn hkdf_sha256_matches_rfc_5869_case_1() {
-        let ikm = [0x0bu8; 22];
+    fn hkdf_sha256_matches_rfc_5869_appendix_a_cases_1_to_3() {
+        // A.1
         let salt: Vec<u8> = (0u8..=0x0c).collect();
         let info: Vec<u8> = (0xf0u8..=0xf9).collect();
-        let out = hkdf_sha256_32(&ikm, &salt, &info);
-        let hex: String = out.iter().map(|b| format!("{b:02x}")).collect();
         assert_eq!(
-            hex,
+            hex(hkdf_sha256_32(&[0x0b; 22], &salt, &info).as_slice()),
             "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf"
+        );
+        // A.2
+        let ikm: Vec<u8> = (0u8..=0x4f).collect();
+        let salt: Vec<u8> = (0x60u8..=0xaf).collect();
+        let info: Vec<u8> = (0xb0u8..=0xff).collect();
+        assert_eq!(
+            hex(hkdf_sha256_32(&ikm, &salt, &info).as_slice()),
+            "b11e398dc80327a1c8e7f78c596a49344f012eda2d4efad8a050cc4c19afa97c"
+        );
+        // A.3: empty salt and info.
+        assert_eq!(
+            hex(hkdf_sha256_32(&[0x0b; 22], &[], &[]).as_slice()),
+            "8da4e775a563c18f715f802a063c5a31b8a11f5c5ee1879ec3454e5f3c738d2d"
         );
     }
 
@@ -983,10 +967,7 @@ mod tests {
             code(open(&bytes, &secret_unlock(2))),
             "key_file_no_slot_opens"
         );
-        assert_eq!(
-            code(open(&bytes, &Unlock::none())),
-            "key_file_no_slot_opens"
-        );
+        assert_eq!(code(open(&bytes, &Unlock::none())), "key_file_locked");
     }
 
     fn edit(bytes: &[u8], change: impl FnOnce(&mut Value)) -> Vec<u8> {
@@ -1254,12 +1235,5 @@ mod tests {
             header.fingerprint_hex().unwrap(),
             crate::crypto::fingerprint(&key.verifying_key())
         );
-    }
-
-    #[test]
-    fn hex_secret_decoding_is_exact() {
-        assert_eq!(decode_hex_32(&"ab".repeat(32)), Some([0xab; 32]));
-        assert_eq!(decode_hex_32("ab"), None);
-        assert_eq!(decode_hex_32(&"zz".repeat(32)), None);
     }
 }

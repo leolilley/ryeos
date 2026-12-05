@@ -800,19 +800,33 @@ fn open_sealed_files(
     let node_pem = opened
         .get(PRIVATE_KEYS[0].1)
         .context("credential_backup_no_identity: backup carries no node signing key")?;
-    let node_header = lillux::crypto::key_file::read_header(node_pem)
-        .context("credential_backup_key_mismatch: the node signing key is not a key file")?;
+    // The backed-up key files open under the process's unlock, through the
+    // one key-file loader; without one they stay locked and the backup is
+    // refused rather than half-checked.
+    let unlock = lillux::crypto::key_file::process_unlock();
+    let node_file = lillux::crypto::key_file::open(node_pem, &unlock)
+        .context("credential_backup_key_mismatch: the node signing key does not open")?;
     ensure!(
-        node_header.fingerprint_hex()? == fingerprint,
+        node_file.algorithm == lillux::crypto::key_file::KeyFileAlgorithm::Ed25519,
+        "credential_backup_key_mismatch: the node signing key is not an Ed25519 key file"
+    );
+    let node_key = lillux::crypto::signing_key_from_seed(node_file.seed());
+    ensure!(
+        lillux::crypto::fingerprint(&node_key.verifying_key()) == fingerprint,
         "credential_backup_key_mismatch: the sealed node signing key is not node fp:{fingerprint}"
     );
     if let Some(vault_file) = opened.get(PRIVATE_KEYS[1].1) {
-        let vault_header = lillux::crypto::key_file::read_header(vault_file)
-            .context("credential_backup_key_mismatch: the vault key is not a key file")?;
+        let vault_opened = lillux::crypto::key_file::open(vault_file, &unlock)
+            .context("credential_backup_key_mismatch: the vault key does not open")?;
         ensure!(
-            vault_header.algorithm == lillux::crypto::key_file::KeyFileAlgorithm::X25519,
+            vault_opened.algorithm == lillux::crypto::key_file::KeyFileAlgorithm::X25519,
             "credential_backup_key_mismatch: the vault key is not an X25519 key file"
         );
+        let vault_key = lillux::vault::VaultSecretKey::from_bytes(*vault_opened.seed());
+        let store = staged_root.join(ryeos_engine::AI_DIR).join(VAULT_STORE);
+        crate::vault::read_sealed_secrets(&store, &vault_key).context(
+            "credential_backup_key_mismatch: the sealed vault key does not open the vault store",
+        )?;
     } else {
         ensure!(
             parsed.manifest.file(VAULT_STORE).is_none(),

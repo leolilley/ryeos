@@ -49,6 +49,7 @@ tracing = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
+lillux = { workspace = true, features = ["test-support"] }
 ryeos-ui = { workspace = true, features = ["test-support"] }
 ryeos-node-runtime = { workspace = true, features = ["test-support"] }
 ryeos-accounting = { workspace = true }

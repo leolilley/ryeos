@@ -19,7 +19,7 @@ use crate::lifecycle_commands::parse_or_render_help;
 #[command(
     name = "ryeos key import",
     about = "Turn a plain private-key file into a key file, keeping the key",
-    long_about = "Reads a plain private key (a PEM, or a vault key line) and writes it as a ryeos key file with the slots named by --slot, in place unless --out is given. The fingerprint and principal id are unchanged. A `password` slot reads the password from RYEOS_KEY_PASSWORD. A `supplied_secret` slot uses RYEOS_KEY_SUPPLIED_SECRET (64 hex digits) when set, otherwise makes a random 256-bit secret and prints it once; keep it where the node can supply it. Run with the node stopped. A copy of the plain key that lay in a backup or a snapshot is not touched: rotate the key where it matters.",
+    long_about = "Reads a plain private key (a PEM, or a vault key line) and writes it as a ryeos key file with the slots named by --slot, in place unless --out is given. The fingerprint and principal id are unchanged. A `password` slot reads the password from the file named by --password-file (its first line). A `supplied_secret` slot uses the 64 hex digits in --secret-file when given, otherwise makes a random 256-bit secret and prints it once; keep it where the node can supply it. Run with the node stopped. A copy of the plain key that lay in a backup or a snapshot is not touched: rotate the key where it matters.",
     no_binary_name = true
 )]
 struct ImportArgs {
@@ -34,6 +34,14 @@ struct ImportArgs {
     /// The opaque role label stored in the header.
     #[arg(long, default_value = "key")]
     role: String,
+
+    /// A file whose first line is the password for a `password` slot.
+    #[arg(long)]
+    password_file: Option<PathBuf>,
+
+    /// A file holding 64 hex digits for a `supplied_secret` slot.
+    #[arg(long)]
+    secret_file: Option<PathBuf>,
 
     /// Write the key file here instead of replacing the plain file.
     #[arg(long)]
@@ -55,35 +63,43 @@ pub fn run(argv: &[String], console: &crate::tty::Console) -> Result<()> {
     for kind in &args.slots {
         match kind.as_str() {
             "password" => {
-                let Some(password) = std::env::var_os(key_file::PASSWORD_ENV) else {
-                    bail!(
-                        "the password slot reads the password from {}; set it and run again",
-                        key_file::PASSWORD_ENV
-                    );
+                let Some(path) = &args.password_file else {
+                    bail!("the password slot needs --password-file <file>");
                 };
-                let password =
-                    zeroize::Zeroizing::new(password.to_string_lossy().into_owned().into_bytes());
+                let text = zeroize::Zeroizing::new(
+                    std::fs::read_to_string(path)
+                        .with_context(|| format!("read {}", path.display()))?,
+                );
+                let password = text.lines().next().unwrap_or("");
                 if password.is_empty() {
-                    bail!("{} is empty", key_file::PASSWORD_ENV);
+                    bail!("the password file {} is empty", path.display());
                 }
-                slots.push(SlotSpec::password(&password));
+                slots.push(SlotSpec::password(password.as_bytes()));
             }
-            "supplied_secret" => {
-                let supplied = key_file::process_unlock();
-                let configured = key_file::slots_for_unlock(&supplied)
-                    .into_iter()
-                    .find(|slot| matches!(slot, SlotSpec::SuppliedSecret(_)));
-                match configured {
-                    Some(slot) => slots.push(slot),
-                    None => {
-                        let secret = lillux::crypto::generate_random_bytes::<32>();
-                        generated_secret = Some(zeroize::Zeroizing::new(
-                            secret.iter().map(|byte| format!("{byte:02x}")).collect(),
-                        ));
-                        slots.push(SlotSpec::supplied_secret(secret));
+            "supplied_secret" => match &args.secret_file {
+                Some(path) => {
+                    let text = zeroize::Zeroizing::new(
+                        std::fs::read_to_string(path)
+                            .with_context(|| format!("read {}", path.display()))?,
+                    );
+                    let hex = text.trim();
+                    if hex.len() != 64 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+                        bail!("{} must hold exactly 64 hex digits", path.display());
                     }
+                    let mut secret = [0u8; 32];
+                    for (index, pair) in hex.as_bytes().chunks(2).enumerate() {
+                        secret[index] = u8::from_str_radix(std::str::from_utf8(pair)?, 16)?;
+                    }
+                    slots.push(SlotSpec::supplied_secret(secret));
                 }
-            }
+                None => {
+                    let secret = lillux::crypto::generate_random_bytes::<32>();
+                    generated_secret = Some(zeroize::Zeroizing::new(
+                        secret.iter().map(|byte| format!("{byte:02x}")).collect(),
+                    ));
+                    slots.push(SlotSpec::supplied_secret(secret));
+                }
+            },
             other => bail!("`{other}` is not a slot kind; use `password` or `supplied_secret`"),
         }
     }
@@ -99,8 +115,7 @@ pub fn run(argv: &[String], console: &crate::tty::Console) -> Result<()> {
     ))?;
     if let Some(secret) = generated_secret {
         console.text(&format!(
-            "supplied secret (shown once; set {} to this value wherever the key is used):\n  {}\n",
-            key_file::SUPPLIED_SECRET_ENV,
+            "supplied secret (shown once; keep it where the node can supply it):\n  {}\n",
             secret.as_str()
         ))?;
     }

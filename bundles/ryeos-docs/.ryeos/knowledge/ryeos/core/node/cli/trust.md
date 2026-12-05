@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T05:55:34Z:ad0c89fadc00904c5cf0e3d855fcccdc42537d4f923576b12b427c39f2ba4d91:S9uhLzLz4bXl+7P2+TY0z7Zc/c+gvWJzuLLfS+7r7rzdNSquX/SB8nI3DMLPGXnvjmDF/6JQsfork2lq6JNHAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T06:00:10Z:bfb168b128390cdc1d8b8de298b3af1968d67b4eff31d2615b43c862f11ab46a:iQ/0+TsONx230WezdQ1p2FZf+ctS9IZAi1ivMOghHpEarNga1PWDILgwtyiCfUUW370xVvAf7K99cIOyY6hIAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, trust]
@@ -154,11 +154,11 @@ only when its fingerprint is in the compiled known-public list.
 
 | Verb | Effect |
 |---|---|
-| `ryeos key import <path> --slot password\|supplied_secret [--slot ...] [--role <label>] [--out <path>] [--app-root <dir>]` | Turn a plain private key (a PEM, or a vault key line) into a key file, in place unless `--out` is named. The fingerprint and principal id are unchanged. A `password` slot reads `RYEOS_KEY_PASSWORD`; a `supplied_secret` slot uses `RYEOS_KEY_SUPPLIED_SECRET` (64 hex digits) when set, otherwise makes a random secret and prints it once. Run with the node stopped; a node that holds its state lock is refused `node_running_key_import`. |
+| `ryeos key import <path> --slot password\|supplied_secret [--slot ...] [--password-file <file>] [--secret-file <file>] [--role <label>] [--out <path>] [--app-root <dir>]` | Turn a plain private key (a PEM, or a vault key line) into a key file, in place unless `--out` is named. The fingerprint and principal id are unchanged. A `password` slot reads the first line of `--password-file`; a `supplied_secret` slot uses the 64 hex digits in `--secret-file` when given, otherwise makes a random secret and prints it once. Run with the node stopped; a node that holds its state lock is refused `node_running_key_import`. |
 
-A process opens key files with the unlock material in its environment
-(`RYEOS_KEY_PASSWORD`, `RYEOS_KEY_SUPPLIED_SECRET`). A key that lay as plain text
-may survive in backups and snapshots: rotate it where that matters.
+A key file opens only with an explicit unlock (a password, a supplied secret, or
+none, which leaves it locked and refused `key_file_locked`). A key that lay as
+plain text may survive in backups and snapshots: rotate it where that matters.
 
 ### Key rotation
 
