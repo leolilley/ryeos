@@ -42,6 +42,32 @@ const NODE_MEMORY_BYTES: u64 = 8 * 1024 * 1024 * 1024;
 const NODE_PROCESSES: u32 = 8192;
 /// Kept for the daemon, below the envelope: each job's ceiling is 7 GiB.
 const CONTROLLER_RESERVE_BYTES: u64 = 1024 * 1024 * 1024;
+
+/// An envelope and controller reserve a test binary asked for in place of the
+/// defaults above, as `(envelope_bytes, reserve_bytes)`.
+static JOB_ENVELOPE_OVERRIDE: Mutex<Option<(u64, u64)>> = Mutex::new(None);
+
+/// Give every node this test binary prepares a smaller memory envelope and
+/// controller reserve, so a job can pass its ceiling (the envelope less the
+/// reserve) quickly. Call it before the first node starts; it applies to the
+/// whole binary.
+pub fn use_job_envelope(envelope_bytes: u64, reserve_bytes: u64) {
+    *JOB_ENVELOPE_OVERRIDE.lock().unwrap() = Some((envelope_bytes, reserve_bytes));
+}
+
+fn job_envelope() -> (u64, u64) {
+    JOB_ENVELOPE_OVERRIDE
+        .lock()
+        .unwrap()
+        .unwrap_or((NODE_MEMORY_BYTES, CONTROLLER_RESERVE_BYTES))
+}
+
+/// The memory ceiling each job's scope gets on a node prepared here: the
+/// envelope less the controller reserve.
+pub fn job_memory_ceiling_bytes() -> u64 {
+    let (envelope, reserve) = job_envelope();
+    envelope - reserve
+}
 /// Administrator-owned directory holding the daemon image and bindings. The
 /// external controller refuses an image or binding whose directories are not
 /// owned by the administrator, so neither can sit in the test's temp tree.
@@ -192,10 +218,11 @@ pub fn prepare(state_path: &Path, owned: &[&Path], placement: Placement) -> Resu
     chown_tree(&owned, uid, gid)?;
 
     let account = lillux::ControllerAccount::unix(uid, gid);
+    let (envelope_bytes, reserve_bytes) = job_envelope();
     let node_resources = lillux::NodeHostResources {
-        maximum_memory_bytes: NODE_MEMORY_BYTES,
+        maximum_memory_bytes: envelope_bytes,
         maximum_processes: NODE_PROCESSES,
-        controller_reserve_bytes: CONTROLLER_RESERVE_BYTES,
+        controller_reserve_bytes: reserve_bytes,
         controller_oom_score_adj: lillux::MAXIMUM_CONTROLLER_OOM_SCORE_ADJ,
     };
     let label = format!(
@@ -306,6 +333,26 @@ fn enclosure_command(daemon: &Path, state_path: &Path) -> tokio::process::Comman
         command.env("RUST_LOG", filter);
     }
     command
+}
+
+/// The delegated cgroup directory the node at `state_path` runs under: its
+/// controller leaf and every job's leaf are children of it. Only a node in the
+/// controller placement has one.
+pub fn delegation_parent(state_path: &Path) -> Result<PathBuf> {
+    let binding = match registry().lock().unwrap().get(state_path) {
+        Some(registration) if registration.placement == Placement::Controller => {
+            registration.binding.clone()
+        }
+        _ => anyhow::bail!("the node is not in the controller placement"),
+    };
+    let value: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(&binding).with_context(|| format!("read {}", binding.display()))?,
+    )?;
+    value
+        .pointer("/process_scopes/backend/parent")
+        .and_then(serde_json::Value::as_str)
+        .map(PathBuf::from)
+        .context("the binding names no delegation parent")
 }
 
 /// The processes still in the node's controller leaf, for a start refused

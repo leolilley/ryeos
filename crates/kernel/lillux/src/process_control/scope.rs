@@ -3622,6 +3622,160 @@ mod tests {
             .unwrap();
         provider.retire(&recovery, Duration::from_secs(5)).unwrap();
     }
+
+    /// A held-launch request for `/bin/sh -c SCRIPT` with the extra
+    /// positional arguments, for the native fixtures below.
+    #[cfg(target_os = "linux")]
+    fn native_shell_request(script: &str, positional: &[String]) -> crate::SubprocessRequest {
+        let mut args = vec!["-c".to_owned(), script.to_owned(), "fixture".to_owned()];
+        args.extend(positional.iter().cloned());
+        crate::SubprocessRequest {
+            cmd: "/bin/sh".to_owned(),
+            argv0: None,
+            args,
+            cwd: None,
+            envs: vec![("PATH".to_owned(), "/usr/bin:/bin".to_owned())],
+            stdin_data: None,
+            timeout: 30.0,
+            limits: None,
+            inherited_fds: Vec::new(),
+            inherited_fd_mappings: Vec::new(),
+            supervised_status: None,
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires explicitly delegated disposable host scope; no node or installed-state mutation"]
+    fn scope_native_memory_limit_kills_the_allocating_job_and_spares_a_sibling() {
+        if super::super::cgroup::tests::run_in_disposable_delegation(
+            "process_control::scope::tests::scope_native_memory_limit_kills_the_allocating_job_and_spares_a_sibling",
+        ) {
+            return;
+        }
+        let root = std::env::var_os("LILLUX_TEST_CGROUP_PARENT")
+            .expect("set explicit disposable delegation");
+        let configuration: ProcessScopeConfiguration = serde_json::from_value(serde_json::json!({
+            "version": SCOPE_CONFIGURATION_VERSION,
+            "backend": {"implementation": "linux_cgroup_v2", "parent": std::path::Path::new(&root)}
+        }))
+        .unwrap();
+        let provider = ProcessScopeProvider::open(&configuration).unwrap();
+        // A process outside the limited scope, in the controller's own leaf.
+        let mut sibling = std::process::Command::new("/bin/sleep")
+            .arg("60")
+            .spawn()
+            .unwrap();
+
+        let limit: u64 = 64 * 1024 * 1024;
+        let scope = provider
+            .reserve(
+                &format!("oom-{:032x}", rand::random::<u128>()),
+                Duration::from_secs(5),
+            )
+            .unwrap();
+        let recovery = scope.recovery().clone();
+        let limited = scope
+            .into_resource_limited(ProcessScopeResourceLimits {
+                maximum_memory_bytes: limit,
+                maximum_processes: 16,
+            })
+            .map_err(|(_, reason)| reason)
+            .unwrap();
+        // Touch every page of a buffer four times the limit. Swap is zero, so
+        // the kernel can only kill.
+        let request = native_shell_request(
+            "exec /usr/bin/python3 -c \"b = bytearray(b'a' * (256 * 1024 * 1024)); print(len(b))\"",
+            &[],
+        );
+        let running = limited
+            .spawn_awaiting_attachment(request)
+            .unwrap()
+            .release_after_attachment()
+            .unwrap();
+        let completed = running.wait();
+        assert!(
+            !completed.success,
+            "the allocating job must not finish normally: {}",
+            completed.stderr
+        );
+
+        let ended = provider.recover(&recovery, Duration::from_secs(5)).unwrap();
+        ended.wait_empty(Duration::from_secs(5)).unwrap();
+        let outcome = ended.memory_outcome().unwrap();
+        assert!(outcome.events.oom_kill >= 1, "{outcome:?}");
+        assert_eq!(outcome.limit_bytes, Some(limit));
+        assert_eq!(outcome.killed_at_limit(), Some(Some(limit)));
+
+        assert!(
+            sibling.try_wait().unwrap().is_none(),
+            "a process outside the limited scope must survive its kill"
+        );
+        provider.retire(&recovery, Duration::from_secs(5)).unwrap();
+        assert!(provider.recover(&recovery, Duration::from_secs(5)).is_err());
+        sibling.kill().unwrap();
+        sibling.wait().unwrap();
+    }
+
+    /// Where the job sees the host cgroup tree as its own uid, it can write
+    /// its leaf's own limit file: the kernel gives it no protection from
+    /// itself. This is why a node that cannot isolate the job's view of the
+    /// tree reports its job controls as not isolated.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires explicitly delegated disposable host scope; no node or installed-state mutation"]
+    fn scope_native_job_with_the_host_view_can_lift_its_own_memory_limit() {
+        if super::super::cgroup::tests::run_in_disposable_delegation(
+            "process_control::scope::tests::scope_native_job_with_the_host_view_can_lift_its_own_memory_limit",
+        ) {
+            return;
+        }
+        let root = std::env::var_os("LILLUX_TEST_CGROUP_PARENT")
+            .expect("set explicit disposable delegation");
+        let configuration: ProcessScopeConfiguration = serde_json::from_value(serde_json::json!({
+            "version": SCOPE_CONFIGURATION_VERSION,
+            "backend": {"implementation": "linux_cgroup_v2", "parent": std::path::Path::new(&root)}
+        }))
+        .unwrap();
+        let provider = ProcessScopeProvider::open(&configuration).unwrap();
+        let scope = provider
+            .reserve(
+                &format!("lift-{:032x}", rand::random::<u128>()),
+                Duration::from_secs(5),
+            )
+            .unwrap();
+        let recovery = scope.recovery().clone();
+        let BackendRecovery::LinuxCgroupV2 { name, .. } = &recovery.backend else {
+            panic!("cgroup fixture");
+        };
+        let limit_file = std::path::Path::new(&root).join(name).join("memory.max");
+        let limited = scope
+            .into_resource_limited(ProcessScopeResourceLimits {
+                maximum_memory_bytes: 64 * 1024 * 1024,
+                maximum_processes: 16,
+            })
+            .map_err(|(_, reason)| reason)
+            .unwrap();
+        let request = native_shell_request(
+            "printf max > \"$1\"",
+            &[limit_file.to_string_lossy().into_owned()],
+        );
+        let completed = limited
+            .spawn_awaiting_attachment(request)
+            .unwrap()
+            .release_after_attachment()
+            .unwrap()
+            .wait();
+        assert!(
+            completed.success,
+            "the job could not write its own memory.max: {}",
+            completed.stderr
+        );
+        let ended = provider.recover(&recovery, Duration::from_secs(5)).unwrap();
+        ended.wait_empty(Duration::from_secs(5)).unwrap();
+        assert_eq!(ended.memory_outcome().unwrap().limit_bytes, None);
+        provider.retire(&recovery, Duration::from_secs(5)).unwrap();
+    }
 }
 #[cfg(target_os = "linux")]
 #[test]

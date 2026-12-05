@@ -399,6 +399,11 @@ covers = []
 paths = ["bundles/core/.ryeos/services/items/list.yaml", "crates/daemon/ryeos-api/src/handler_context.rs", "crates/daemon/ryeos-api/src/handlers/items_list.rs", "crates/daemon/ryeos-api/src/read_envelope.rs", "crates/daemon/ryeos-app/src/handler_context.rs", "crates/daemon/ryeos-app/src/item_trust.rs", "crates/daemon/ryeos-app/src/live_project_path.rs", "crates/daemon/ryeos-app/src/seat_authority.rs", "crates/engine/ryeos-engine/src/item_display_name.rs", "crates/engine/ryeos-engine/src/registry/kind_registry.rs"]
 authority = true
 
+[tests.job_memory_limit_e2e]
+covers = ["lillux", "ryeos-executor"]
+paths = ["crates/daemon/ryeos-app/src/execution_resources.rs", "crates/daemon/ryeos-app/src/thread_lifecycle/**"]
+isolation = "process_scope"
+
 [tests.keyless_static_routes_e2e]
 covers = ["ryeos-ui"]
 paths = ["crates/daemon/ryeos-api/src/routes/response_modes/static_mode.rs"]
@@ -774,6 +779,7 @@ paths = [
     "crates/bin/daemon/tests/claude_code_worker_follow_e2e.rs",
     "crates/bin/daemon/tests/full-ci-subjects.toml",
     "crates/bin/daemon/tests/handoff_crash_recovery_e2e.rs",
+    "crates/bin/daemon/tests/job_memory_limit_e2e.rs",
     "crates/bin/daemon/tests/session_secret_delivery_e2e.rs",
     "crates/daemon/ryeos-api/src/handlers/dedicated_sessions.rs",
     "crates/daemon/ryeos-api/src/handlers/worker_placements.rs",
