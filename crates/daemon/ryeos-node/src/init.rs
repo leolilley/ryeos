@@ -2788,7 +2788,7 @@ fn require_host_service_adapter(
         bail!(
             "host_service_init_unsupported: node profile `{name}`'s selected host class needs a \
              host service, and this host's init system ({}) has no adapter for one; only runit \
-             has. Choose a host class without process scopes, or run on a runit host",
+             has; fix: choose a host class without process scopes, or run on a runit host",
             init.name()
         );
     }

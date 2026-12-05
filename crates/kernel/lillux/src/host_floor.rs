@@ -218,6 +218,18 @@ impl fmt::Display for HostFloorRefused {
 impl std::error::Error for HostFloorRefused {}
 
 impl HostFloorRefused {
+    /// The step that clears the refusal, as one line.
+    pub fn fix(&self) -> String {
+        match self {
+            Self::Kernel(_) => format!(
+                "boot Linux {KERNEL_FLOOR} or newer; on Ubuntu 24.04 run `sudo apt install \
+                 --install-recommends linux-generic-hwe-24.04` and reboot"
+            ),
+            Self::Glibc { .. } => format!("use a host with glibc {GLIBC_FLOOR} or newer"),
+            Self::NoGlibc => format!("use a glibc-based host with glibc {GLIBC_FLOOR} or newer"),
+        }
+    }
+
     pub fn code(&self) -> &'static str {
         match self {
             Self::Kernel(_) => KernelFeatureMissing::CODE,
@@ -240,6 +252,34 @@ pub fn judge(facts: &HostFloorFacts) -> Result<(), HostFloorRefused> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_refusal_names_its_fix_on_one_line() {
+        let kernel = HostFloorRefused::Kernel(KernelFeatureMissing {
+            feature: KernelFeature::SoPeerPidfd,
+            reason: "ENOPROTOOPT".to_owned(),
+        });
+        assert!(kernel.fix().contains("boot Linux 6.9 or newer"));
+        assert!(
+            kernel
+                .fix()
+                .contains("sudo apt install --install-recommends linux-generic-hwe-24.04")
+        );
+        let old = HostFloorRefused::Glibc {
+            found: GlibcVersion {
+                major: 2,
+                minor: 31,
+            },
+        };
+        assert_eq!(old.fix(), "use a host with glibc 2.34 or newer");
+        assert_eq!(
+            HostFloorRefused::NoGlibc.fix(),
+            "use a glibc-based host with glibc 2.34 or newer"
+        );
+        for refused in [kernel, old, HostFloorRefused::NoGlibc] {
+            assert!(!refused.fix().contains('\n'), "{}", refused.fix());
+        }
+    }
 
     fn facts(glibc: Option<&str>) -> HostFloorFacts {
         HostFloorFacts {
