@@ -149,7 +149,7 @@ impl UpgradeLock {
             }
         };
         let key = registry_key(&lock);
-        let mut guard = Self {
+        let guard = Self {
             _lock: held,
             progress,
             key: key.clone(),
