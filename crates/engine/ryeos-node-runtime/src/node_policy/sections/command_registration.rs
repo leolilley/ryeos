@@ -223,6 +223,15 @@ mod tests {
     }
 
     #[test]
+    fn an_added_claim_rule_is_wider() {
+        let base = super::grants_nothing();
+        let mut gained = super::grants_nothing();
+        gained["claim_rules"] = json!([{"bundle": "core", "claim": "x"}]);
+        assert!(super::widens(&base, &gained));
+        assert!(!super::widens(&gained, &base));
+    }
+
+    #[test]
     fn a_body_of_another_schema_does_not_parse() {
         let mut other = super::grants_nothing();
         other["schema"] = json!(2);

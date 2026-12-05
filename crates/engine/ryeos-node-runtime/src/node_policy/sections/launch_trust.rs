@@ -178,19 +178,22 @@ pub fn grants_nothing() -> Value {
     serde_json::json!({"schema": 1, "admit": {}})
 }
 
-/// Whether `node` admits any (kind, class) pair that `shipped` does not. A
-/// body that does not read as this section is judged wider, so a section that
-/// cannot be compared is never passed as safe; [`parses`] tells that case
-/// apart.
+/// Whether `node` admits more than `shipped`: an admit key `shipped` lacks,
+/// whatever its classes (every key is checked against its kind schema when
+/// the node starts, so a new key can change whether the node starts even
+/// with no classes), or a (kind, class) pair `shipped` does not admit. A body
+/// that does not read as the current schema of this section is judged wider,
+/// so a section that cannot be compared is never passed as safe; [`parses`]
+/// tells that case apart.
 pub fn widens(shipped: &Value, node: &Value) -> bool {
     let (Some(shipped), Some(node)) = (read_current(shipped), read_current(node)) else {
         return true;
     };
     node.admit.iter().any(|(kind, classes)| {
-        let admitted = shipped.admit.get(kind);
-        classes
-            .iter()
-            .any(|class| !admitted.is_some_and(|known| known.contains(class)))
+        let Some(admitted) = shipped.admit.get(kind) else {
+            return true;
+        };
+        classes.iter().any(|class| !admitted.contains(class))
     })
 }
 
@@ -237,6 +240,16 @@ mod tests {
         assert!(!super::widens(&shipped, &none));
         assert!(!super::widens(&shipped, &shipped));
         assert!(super::widens(&shipped, &serde_json::json!({"schema": 1})));
+    }
+
+    #[test]
+    fn an_admit_key_the_base_lacks_is_wider_even_with_no_classes() {
+        let empty_key = serde_json::json!({"schema": 1, "admit": {"tool": []}});
+        let none = serde_json::json!({"schema": 1, "admit": {}});
+        assert!(super::widens(&none, &empty_key));
+        assert!(super::widens(&super::grants_nothing(), &empty_key));
+        assert!(!super::widens(&empty_key, &none));
+        assert!(!super::widens(&empty_key, &super::grants_nothing()));
     }
 
     #[test]
