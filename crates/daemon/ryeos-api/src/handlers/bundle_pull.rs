@@ -256,7 +256,7 @@ impl PullRefusal {
             Self::ChannelExpired => "catalog_channel_expired",
             Self::ChannelRollback { .. } => "catalog_channel_rollback_refused",
             Self::NameAmbiguous { .. } => "index_name_ambiguous",
-            Self::Coordinate { code, .. } => *code,
+            Self::Coordinate { code, .. } => code,
             Self::ChannelHighWater(_) => "catalog_channel_high_water_unusable",
             Self::ChannelStage(_) => "catalog_channel_stage_failed",
             Self::PublisherRetired { .. } => "trust_signer_retired",
