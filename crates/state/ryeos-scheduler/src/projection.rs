@@ -719,7 +719,7 @@ mod tests {
     ) -> String {
         fs::create_dir_all(schedules_dir).unwrap();
         let signing_key = lillux::crypto::Ed25519SigningKey::from_seed(&key);
-        let signed = lillux::signature::sign_content_at_with_signing_key(
+        let signed = lillux::signature::sign_content_at(
             body,
             &signing_key,
             "#",
