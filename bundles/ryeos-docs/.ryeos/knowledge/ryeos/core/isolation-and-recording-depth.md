@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-03T23:28:37Z:2c912966f5324197f4da34c4fbdeb57f5e3091e0ed298e5df703bdb9f09703d1:6Wn54UhbIolVrXTGLXqqdM8Dk7XtkZczn0O/vsD3+LLp7zFO5iDb/fdoSYBta03l1AYC0ro+cRwyayLeKvi/AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T02:36:43Z:01ccbdf37b1ca5b58aa1b698f383521b94f160805af317c05c3aadc5f110cdbd:1PUu+F/xmPyHiU9xBm15Vl0YbpsJdwWYM7+Gshlhif8+77t9gpiwsxi+Dc78PfIgMNzyK05j3ZFT6QmVUA0WAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [fundamentals, getting-started, isolation, recording, host-class, security]
@@ -105,7 +105,7 @@ What exists today, and what shows it:
   [Protocol: opaque](protocols/opaque.md). Every run's thread carries
   lifecycle events, among them `thread_created` and `thread_completed`
   (the recognized event types in
-  `crates/daemon/ryeos-app/src/event_store_service.rs`, near its line 1187). The terminal event is a summary and keeps a large result out
+  `crates/daemon/ryeos-app/src/event_store_service.rs`). The terminal event is a summary and keeps a large result out
   of the event: the test in
   `crates/daemon/ryeos-app/src/state_store/tests/launch_tests.rs` that finds the
   `thread_completed` event and asserts `result_present` and
@@ -138,9 +138,43 @@ Rules that hold at every depth:
    observed against what was declared (for example "signalled, 0 signals
    received"), and a run is never shown at a depth other than the one declared.
 
-Rule 6 is **not yet enforced**: no protocol schema or launch path today carries
-a declared recording depth, so there is no refusal to cite and no record of
-declared against observed. Today only opaque and structured runs exist, and each
-is what its protocol and kind do; nothing downgrades because nothing declares a
-depth to fall short of. The other rules are the definition; the citations above
-show only what is built today.
+What enforces rule 6 today, and the test that shows it:
+
+- Every core protocol declares its depth in its `recording_depth` field, for
+  example `bundles/core/.ryeos/protocols/ryeos/core/opaque.yaml` (opaque).
+  A launch is admitted only when the resolved executor declares that depth for
+  the protocol: `admit_recording_depth` in
+  `crates/engine/ryeos-engine/src/authority/protocols/registry.rs`, shown by
+  `a_depth_is_admitted_only_when_the_resolved_executor_declares_it_for_the_protocol`
+  in that file.
+- Otherwise the launch is refused before anything starts, with the typed code
+  `recording_depth_unavailable`, and never downgraded: a worker whose entry is
+  opaque, lesser or missing is refused by
+  `an_opaque_lesser_or_missing_entry_is_refused_typed`, and a worker naming no
+  protocol or the runtime protocol beside its own by
+  `a_worker_naming_no_protocol_is_refused_typed` and
+  `a_worker_naming_the_runtime_protocol_is_refused_typed_even_beside_its_own`
+  (same file). The launch path ends such a row with that code and spawns and
+  attaches nothing:
+  `a_recovered_direct_item_without_the_required_depth_ends_with_the_typed_code`
+  (`crates/engine/ryeos-executor/src/execution/runner.rs`), and
+  `a_marker_with_no_worker_or_with_two_workers_is_refused_typed`
+  (`crates/engine/ryeos-executor/src/execution/launch_preparation.rs`).
+- So a protocol declaring `captured` or `signalled` is refused the same way
+  wherever no executor declares that depth for it, which is every shipped
+  bundle today (see above). No test names that case on its own yet.
+- The record states declared against observed: the daemon counts the typed
+  actions among a run's stored events when it settles, in
+  `crates/daemon/ryeos-app/src/recording_observation.rs`, and writes the depth
+  once, on the signed terminal snapshot. `the_recording_depth_is_written_once`
+  and `the_second_write_refusal_is_a_typed_error` pin the write-once rule, and
+  `only_the_settle_path_writes_a_snapshots_recording_depth`
+  (`crates/daemon/ryeos-app/tests/recording_depth_writer_guard.rs`) pins that no
+  other path writes it.
+
+Not yet enforced: the node's capability report does not yet list the depths a
+node provides, so an operator cannot read them there before a launch; and no
+client display of declared against observed is built, so "a run is never shown
+at a depth other than the one declared" is held by the record, not by a view.
+Both are the open part of the recording-depth work, and a claim about them on
+this page is a definition only.
