@@ -1340,6 +1340,42 @@ class RustCacheSteps(unittest.TestCase):
         self.assertTrue(any(file.parent.name != "workflows" for file in self.workflow_files()))
 
 
+class ReleaseBodyIsNeverGenerated(unittest.TestCase):
+    """The release page body comes from the tagged tree's release notes. GitHub's
+    generated notes (`gh release create --generate-notes`, or the
+    `generate_release_notes` input of a release action) are refused in every
+    workflow and composite action."""
+
+    FORBIDDEN = ("--generate-notes", "generate_release_notes")
+
+    def violations(self, name: str, text: str) -> list[str]:
+        out = []
+        for number, line in enumerate(text.split("\n"), 1):
+            if line.lstrip().startswith("#"):
+                continue
+            for token in self.FORBIDDEN:
+                if token in line:
+                    out.append(f"{name}:{number} uses {token}")
+        return out
+
+    def test_no_workflow_or_action_generates_release_notes(self):
+        github = TOP / ".github"
+        files = sorted([*github.rglob("*.yml"), *github.rglob("*.yaml")])
+        self.assertGreaterEqual(len(files), 2, "the scan must find the workflow files")
+        problems: list[str] = []
+        for file in files:
+            problems += self.violations(str(file.relative_to(TOP)), file.read_text())
+        self.assertEqual(problems, [])
+
+    def test_the_scan_refuses_generated_notes_in_either_form(self):
+        self.assertEqual(len(self.violations("w", "        run: gh release create v1 --generate-notes\n")), 1)
+        self.assertEqual(len(self.violations("w", "        with:\n          generate_release_notes: true\n")), 1)
+
+    def test_the_scan_accepts_a_notes_file_and_comments(self):
+        self.assertEqual(self.violations("w", "        run: gh release create v1 --notes-file body.md\n"), [])
+        self.assertEqual(self.violations("w", "      # never --generate-notes\n"), [])
+
+
 class AcknowledgedAdvisoryNeedsStableToolchain(unittest.TestCase):
     """RUSTSEC-2026-0620 (curve25519-dalek 4.1.3, AVX-512 backend) is ignored in
     deny.toml because that backend compiles only under a nightly rustc and every

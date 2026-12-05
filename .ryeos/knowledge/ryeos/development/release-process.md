@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T02:28:57Z:5ae709a6b09ba4619e6fe63c8ec1b15ab5db05c4b5452edb7dff9a2e0538f5c7:hD5QJtMu89pmGQndUJQ7gAbXYqLXx1iwaCdB0HPL/ltPUDh3xjsdKu7dQnHLRgCdrff0cPYSvL9/cgU6TNh5Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T09:37:38Z:eec161d1f1f2a48592c3df16dc5825be2304ed9d49fbd22ab77dc3f69ab3b395:z4Ge0eYun2nYolqs9FRZXvKx7NHRYg6ctroJ7sSL4dcjEWoJRNJ5Y+WBlnXQsukyg+1dNi7JY2v1bSmu1PmSBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "release-process"
@@ -205,6 +205,16 @@ version, one `### clean-cut` entry with the reinstall steps may cover the
 range; an rc or patch range is refused that cover and needs per-cut entries.
 The release workflow refuses a release that lacks them.
 
+The GitHub release page body is the tagged tree's release notes: its
+`release-notes/v<version>.md`, or the entries of `release-notes/pending.md`
+(from its first `## ` heading on, under the title `# ryeos <version>`) while
+that file does not exist yet. The release job's "Publish immutable official
+bundle assets" step builds it with `release-cuts.py notes-body` and creates the
+release with `--notes-file`; a release that already exists is left as it is.
+A body with no `## ` section fails the job, and GitHub's generated notes are
+never used. A dry run shows the body under "Release body (as it will be
+published)" in the qualify job's summary, so read it there before the tag.
+
 After the merge-back in section 6, the Coordinator moves the released
 entries to `release-notes/v<version>.md` on `next`. The released entries are
 exactly what the tagged tree's pending file carries (`git show
@@ -392,7 +402,6 @@ GitHub release assets:
 GHCR image tags:
   ghcr.io/leolilley/ryeos-standard:$new
   ghcr.io/leolilley/ryeos-central-host:$new
-  ghcr.io/leolilley/ryeos-local-inference:$new
   ghcr.io/leolilley/ryeos-hosted-workflow:$new
 ```
 
@@ -404,7 +413,7 @@ without recompiling ryeos. The workload-client archive carries canonical build
 testimony both as a sidecar and embedded in the executable; recovery verifies
 their exact equality against the tagged release coordinate. The workflow checks
 provenance and SBOM attestations, verifies keyless signatures, promotes the
-immutable version tags, and only then advances all four `latest` tags. Runtime
+immutable version tags, and only then advances all three `latest` tags. Runtime
 qualification is separate and non-gating. Verify the immutable tags, release
 assets, and successful publication workflow run; do not use the mutable tags as
 the release identity.

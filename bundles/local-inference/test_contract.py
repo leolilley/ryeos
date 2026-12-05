@@ -783,15 +783,18 @@ class LocalInferenceContractTests(unittest.TestCase):
         release_workflow = RYEOS_RELEASE_WORKFLOW_PATH.read_text(encoding="utf-8")
         source_qualifier = SOURCE_QUALIFIER_WORKFLOW_PATH.read_text(encoding="utf-8")
         verifier = RELEASE_VERIFIER_PATH.read_text(encoding="utf-8")
-        self.assertIn(
-            "Verify promoted local-inference artifact dependency",
-            release_workflow,
-        )
-        self.assertIn("--require-promoted", release_workflow)
-        self.assertNotIn(
-            "uses: ./.github/workflows/qualify-local-inference-source.yml",
-            release_workflow,
-        )
+        # The ryeosd release neither verifies nor requires this artifact; its
+        # promotion is checked by the bundle's own realization workflow.
+        for needle in (
+            "local-inference",
+            "verify-local-inference-release",
+            "--require-promoted",
+            "qualify-local-inference-source.yml",
+        ):
+            self.assertNotIn(needle, release_workflow)
+        realizations = WORKFLOW_PATH.read_text(encoding="utf-8")
+        self.assertIn("scripts/release/verify-local-inference-release.py", realizations)
+        self.assertIn("--require-promoted", realizations)
         self.assertIn("publish-local-inference-realizations.yml/runs", source_qualifier)
         self.assertIn('run.get("head_sha") == source_sha', source_qualifier)
         self.assertIn('asset.get("digest") != f"sha256:{digest}"', verifier)

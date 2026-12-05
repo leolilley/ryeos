@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-05T05:49:20Z:f44b274438db12a0cb61f0a16eeb12e2b267a8214ca68494b6840ec06a217eb4:AKkTpMw7iWrxHDMBJJgtQJQ370jLqDXu9wFlhrddpKmNMO8Hkwzv+QAve/GsaYdq/yAu5dfAdK2dsMj/RygqDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T14:50:11Z:f1412ed3c294952b0cd422fa6f8cf88814cde0c88c685c512feec54d19ebe5c0:nnCDczpVfzOaasNImCS3wEL1I3cVwtYJ1mf8rGtqdx3LSP8/nRpGniLIzy3qD650D47ghSilxgRdLcCkOjKKBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core plus the knowledge bundle.
 schema: 1
 exact_bundles:
@@ -297,7 +297,7 @@ policies:
   isolation:
     schema: 1
     policy:
-      version: 11
+      version: 12
       # Host classes this profile supports. The deployment names one at
       # init (`ryeos init --host-class`), and the node runs under that
       # class's floor and isolation lane from then on. A class names the
@@ -346,7 +346,7 @@ policies:
       # parent is pid 1 and pid 1 is one of these, the node's exit is trusted
       # to end its container, so a new container on the same boot proves
       # the old one's jobs dead. A node that is pid 1 proves this itself.
-      enclosure_inits: [catatonit, dumb-init, tini]
+      enclosure_inits: [{name: tini, sha256: "3e148efb1f764f243e477f45d73cebaeeeb9d4ddfb44405c10523497830a33e3"}]
       filesystem:
         live_project:
           mode: fixed_parents

@@ -146,16 +146,21 @@ impl PublisherTrustDoc {
 
     /// Decode the `ed25519:<base64>` public key into a `VerifyingKey`.
     pub fn decode_verifying_key(&self) -> Result<VerifyingKey, EngineError> {
-        let key = keys::tagged(&self.public_key, "trusted signer").map_err(|error| {
-            EngineError::Internal(match error {
-                keys::KeyRead::NotAdmitted(d) => {
-                    format!("public_key must be ed25519:<base64> format: {d}")
-                }
-                keys::KeyRead::Base64(d) => format!("invalid base64 in public_key: {d}"),
-                keys::KeyRead::Length(n) => format!("public_key must decode to 32 bytes, got {n}"),
-                keys::KeyRead::Invalid(d) => format!("invalid Ed25519 public key: {d}"),
-            })
-        })?;
+        // A publisher trust document names no signer role, and the key it
+        // carries is a publisher's, so it is judged under the publisher row.
+        let key =
+            keys::tagged(&self.public_key, lillux::crypto::role::PUBLISHER).map_err(|error| {
+                EngineError::Internal(match error {
+                    keys::KeyRead::NotAdmitted(d) => {
+                        format!("public_key must be ed25519:<base64> format: {d}")
+                    }
+                    keys::KeyRead::Base64(d) => format!("invalid base64 in public_key: {d}"),
+                    keys::KeyRead::Length(n) => {
+                        format!("public_key must decode to 32 bytes, got {n}")
+                    }
+                    keys::KeyRead::Invalid(d) => format!("invalid Ed25519 public key: {d}"),
+                })
+            })?;
         key.as_ed25519()
             .copied()
             .ok_or_else(|| EngineError::Internal("invalid Ed25519 public key".to_string()))
@@ -426,16 +431,25 @@ impl TrustStore {
                 path: PathBuf::from(format!("{}.yaml", entry.fingerprint)),
                 reason,
             };
-            let key = keys::tagged(&entry.public_key, "trusted signer").map_err(|error| {
-                refusal(match error {
-                    keys::KeyRead::NotAdmitted(d) => {
-                        format!("public_key must be ed25519:<base64>: {d}")
-                    }
-                    keys::KeyRead::Base64(d) => format!("public_key is not valid base64: {d}"),
-                    keys::KeyRead::Length(_) => "public_key must decode to 32 bytes".to_string(),
-                    keys::KeyRead::Invalid(d) => format!("public_key is not an Ed25519 key: {d}"),
-                })
-            })?;
+            // A launch-envelope signer entry carries a scope but no signer
+            // role, so its key is judged under the publisher row; every
+            // signer row admits the same algorithms.
+            let key = keys::tagged(&entry.public_key, lillux::crypto::role::PUBLISHER).map_err(
+                |error| {
+                    refusal(match error {
+                        keys::KeyRead::NotAdmitted(d) => {
+                            format!("public_key must be ed25519:<base64>: {d}")
+                        }
+                        keys::KeyRead::Base64(d) => format!("public_key is not valid base64: {d}"),
+                        keys::KeyRead::Length(_) => {
+                            "public_key must decode to 32 bytes".to_string()
+                        }
+                        keys::KeyRead::Invalid(d) => {
+                            format!("public_key is not an Ed25519 key: {d}")
+                        }
+                    })
+                },
+            )?;
             let key = *key
                 .as_ed25519()
                 .ok_or_else(|| refusal("public_key is not an Ed25519 key".to_string()))?;
@@ -1087,6 +1101,31 @@ impl TrustStore {
     /// Look up a signer's verifying key. Revoked signers are absent.
     pub fn get(&self, fingerprint: &str) -> Option<&TrustedSigner> {
         self.signers.get(fingerprint)
+    }
+
+    /// This store with one more registry record, every other part of it kept
+    /// (signer entries and their scopes included). A record that is not
+    /// revoked is trusted as a signer too, as [`TrustStore::from_registry`]
+    /// does. For tests whose store is built from signer entries and that need
+    /// a role-bearing record beside them.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_registry_record_for_tests(&self, record: SignerRecord) -> Self {
+        let mut store = self.clone();
+        if record.status != SignerStatus::Revoked {
+            let verifying_key = record
+                .verifying_key()
+                .expect("a test registry record carries a valid key");
+            store.signers.insert(
+                record.fingerprint.clone(),
+                TrustedSigner {
+                    fingerprint: record.fingerprint.clone(),
+                    verifying_key,
+                    label: Some(record.label.clone()),
+                },
+            );
+        }
+        store.records.insert(record.fingerprint.clone(), record);
+        store
     }
 
     /// The registry record for a signer in any status. The node root has none.
@@ -3503,7 +3542,10 @@ mod tests {
             statement
         );
         assert_eq!(
-            parsed.new_verifying_key().unwrap().as_bytes(),
+            parsed
+                .new_verifying_key(old_record.role)
+                .unwrap()
+                .as_bytes(),
             new_vk.as_bytes()
         );
 

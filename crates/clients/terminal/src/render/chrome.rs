@@ -5,9 +5,9 @@
 use ryeos_client_base::layout::Rect;
 use ryeos_client_base::layout_table::LAYOUT;
 use ryeos_client_base::text_surface::{Border, Style, TextSurface};
-use ryeos_client_base::ui::event::RyeOsTransportFreshness;
+use ryeos_client_base::ui::event::RyeosTransportFreshness;
 use ryeos_client_base::ui::view_model::{
-    RyeOsInputVm, RyeOsStatusBarVm, RyeOsTone, RyeOsViewModel, RyeOsViewVm,
+    RyeosInputVm, RyeosStatusBarVm, RyeosTone, RyeosViewModel, RyeosViewVm,
 };
 
 use super::input::draw_input_tile;
@@ -18,7 +18,7 @@ use super::theme::{ACCENT, BG, FG, MUTED, WARN, mix_toward, style_fg, style_mute
 /// The Surfaces switcher as the top line: each open Surface by its number and
 /// name, the current one reversed, then `+`. With no open Surface the
 /// session's title stands in.
-pub fn draw_switcher(surface: &mut TextSurface, y: usize, vm: &RyeOsViewModel) {
+pub fn draw_switcher(surface: &mut TextSurface, y: usize, vm: &RyeosViewModel) {
     fill_line(surface, 0, y, surface.width, Style::new().fg(FG).bg(BG));
     // With the status line hidden, a lone dot at the right of this line keeps
     // the node's health visible, as the Rune client's corner dot does.
@@ -82,7 +82,7 @@ pub fn draw_switcher(surface: &mut TextSurface, y: usize, vm: &RyeOsViewModel) {
 /// The view-set tabs as one line: bare words, the current one reversed, then
 /// `+`. When they do not fit, the line starts at the current tab so it stays
 /// in view.
-pub fn draw_tab_band(surface: &mut TextSurface, y: usize, vm: &RyeOsViewModel) {
+pub fn draw_tab_band(surface: &mut TextSurface, y: usize, vm: &RyeosViewModel) {
     fill_line(surface, 0, y, surface.width, Style::new().fg(FG).bg(BG));
     let entries: Vec<StripEntry> = vm
         .presentation
@@ -115,7 +115,7 @@ const PROJECT_MARK: &str = "·";
 struct StripEntry {
     label: String,
     active: bool,
-    dot: Option<RyeOsTone>,
+    dot: Option<RyeosTone>,
 }
 
 impl StripEntry {
@@ -127,11 +127,11 @@ impl StripEntry {
 }
 
 /// The dot for work needing you (warn) or running (accent); needing you wins.
-fn work_dot(needs_you: bool, running: bool) -> Option<RyeOsTone> {
+fn work_dot(needs_you: bool, running: bool) -> Option<RyeosTone> {
     if needs_you {
-        Some(RyeOsTone::Warn)
+        Some(RyeosTone::Warn)
     } else if running {
-        Some(RyeOsTone::Accent)
+        Some(RyeosTone::Accent)
     } else {
         None
     }
@@ -199,14 +199,14 @@ fn draw_strip(
 
 /// The node's tone as the bars show it: a node the client cannot reach is
 /// danger, a feed still connecting or catching up is warn.
-pub(super) fn node_tone(vm: &RyeOsViewModel) -> RyeOsTone {
+pub(super) fn node_tone(vm: &RyeosViewModel) -> RyeosTone {
     match vm.transport.freshness {
-        RyeOsTransportFreshness::Current => vm.chrome.health_tone,
-        RyeOsTransportFreshness::Reconnecting | RyeOsTransportFreshness::ExpiredOrRevoked => {
-            RyeOsTone::Danger
+        RyeosTransportFreshness::Current => vm.chrome.health_tone,
+        RyeosTransportFreshness::Reconnecting | RyeosTransportFreshness::ExpiredOrRevoked => {
+            RyeosTone::Danger
         }
-        RyeOsTransportFreshness::Connecting | RyeOsTransportFreshness::GapResnapshotRequired => {
-            RyeOsTone::Warn
+        RyeosTransportFreshness::Connecting | RyeosTransportFreshness::GapResnapshotRequired => {
+            RyeosTone::Warn
         }
     }
 }
@@ -214,7 +214,7 @@ pub(super) fn node_tone(vm: &RyeOsViewModel) -> RyeOsTone {
 /// The status line (the bottom line, or the top one when the Surface puts it
 /// there): the keys at the left, then the status parts separated by
 /// ` | ` at the right, ending with the node. No product name.
-pub fn draw_status_bar(surface: &mut TextSurface, y: usize, vm: &RyeOsViewModel) {
+pub fn draw_status_bar(surface: &mut TextSurface, y: usize, vm: &RyeosViewModel) {
     let model = &vm.presentation.chrome.status_bar;
     let energy = model.energy.clamp(0.0, 1.0);
     let mut bg = mix_toward(BG, ACCENT, 0.12 * energy);
@@ -224,7 +224,7 @@ pub fn draw_status_bar(surface: &mut TextSurface, y: usize, vm: &RyeOsViewModel)
     fill_line(surface, 0, y, surface.width, Style::new().fg(MUTED).bg(bg));
 
     // The status parts, right-aligned: each segment, then the node.
-    let mut parts: Vec<(Option<String>, String, RyeOsTone)> = model
+    let mut parts: Vec<(Option<String>, String, RyeosTone)> = model
         .segments
         .iter()
         .map(|segment| {
@@ -236,7 +236,7 @@ pub fn draw_status_bar(surface: &mut TextSurface, y: usize, vm: &RyeOsViewModel)
         })
         .collect();
     parts.push((None, format!("● {}", vm.chrome.health_label), node_tone(vm)));
-    let part_width = |(label, value, _): &(Option<String>, String, RyeOsTone)| {
+    let part_width = |(label, value, _): &(Option<String>, String, RyeosTone)| {
         label.as_ref().map_or(0, |label| display_width(label) + 1) + display_width(value)
     };
     const SEP: &str = " | ";
@@ -289,7 +289,7 @@ pub fn draw_status_bar(surface: &mut TextSurface, y: usize, vm: &RyeOsViewModel)
 }
 
 /// The key hints as the terminal shows them: `[keys] word`, two spaces apart.
-fn key_hints_line(model: &RyeOsStatusBarVm) -> String {
+fn key_hints_line(model: &RyeosStatusBarVm) -> String {
     model
         .key_hints
         .iter()
@@ -305,13 +305,13 @@ fn key_hints_line(model: &RyeOsStatusBarVm) -> String {
 pub fn draw_tile(
     surface: &mut TextSurface,
     rect: Rect,
-    _instance_key: &ryeos_client_base::ids::RyeOsViewInstanceKey,
+    _instance_key: &ryeos_client_base::ids::RyeosViewInstanceKey,
     _tile_id: &str,
     focused: bool,
     title: &str,
     _intent_count: usize,
-    view: &RyeOsViewVm,
-    input: Option<&RyeOsInputVm>,
+    view: &RyeosViewVm,
+    input: Option<&RyeosInputVm>,
     border: Option<Border>,
     now_ms: u64,
 ) {
@@ -410,30 +410,30 @@ pub fn draw_tile(
     super::draw_view(surface, inner, view, now_ms);
 }
 
-fn view_chrome(view: &RyeOsViewVm) -> Option<(&str, &[String])> {
+fn view_chrome(view: &RyeosViewVm) -> Option<(&str, &[String])> {
     match view {
-        RyeOsViewVm::Field { field } => field
+        RyeosViewVm::Field { field } => field
             .provenance
             .first()
             .map(|provenance| (provenance.as_str(), &[][..])),
-        RyeOsViewVm::Rows {
+        RyeosViewVm::Rows {
             provenance,
             affordance_hints,
             ..
         }
-        | RyeOsViewVm::Timeline {
+        | RyeosViewVm::Timeline {
             provenance,
             affordance_hints,
             ..
         }
-        | RyeOsViewVm::Table {
+        | RyeosViewVm::Table {
             provenance,
             affordance_hints,
             ..
         } => provenance
             .as_deref()
             .map(|provenance| (provenance, affordance_hints.as_slice())),
-        RyeOsViewVm::Document { provenance, .. } => Some((provenance.as_str(), &[])),
+        RyeosViewVm::Document { provenance, .. } => Some((provenance.as_str(), &[])),
         _ => None,
     }
 }
@@ -443,8 +443,8 @@ mod tests {
     use super::*;
     #[test]
     fn live_filter_tile_composes_filter_line_above_the_widget() {
-        use ryeos_client_base::ui::view_model::{RyeOsTableRowVm, RyeOsTone};
-        let view = RyeOsViewVm::Table {
+        use ryeos_client_base::ui::view_model::{RyeosTableRowVm, RyeosTone};
+        let view = RyeosViewVm::Table {
             title: "threads".into(),
             source_status: None,
             columns: vec!["thread".into()],
@@ -456,13 +456,13 @@ mod tests {
             empty: None,
             provenance: None,
             affordance_hints: vec![],
-            rows: vec![RyeOsTableRowVm {
+            rows: vec![RyeosTableRowVm {
                 id: "T-ab".into(),
                 cursor: 0,
                 cells: vec!["T-ab".into()],
                 hierarchy: None,
                 cell_tones: Vec::new(),
-                tone: RyeOsTone::Neutral,
+                tone: RyeosTone::Neutral,
                 intent: None,
                 selected: false,
                 expandable: false,
@@ -473,13 +473,13 @@ mod tests {
                 raw: serde_json::Value::Null,
             }],
         };
-        let input = RyeOsInputVm {
-            address: ryeos_client_base::ui::model::RyeOsInputAddress {
+        let input = RyeosInputVm {
+            address: ryeos_client_base::ui::model::RyeosInputAddress {
                 session_id: "fixture".into(),
                 binding_attachment_id: "fixture".into(),
                 binding_generation: 1,
                 binding_digest: "fixture".into(),
-                owner: ryeos_client_base::ui::model::RyeOsInputOwner::Surface {
+                owner: ryeos_client_base::ui::model::RyeosInputOwner::Surface {
                     presentation_id: ryeos_client_base::ids::PresentationId::try_new(
                         "fixture-seat",
                     )
@@ -491,7 +491,7 @@ mod tests {
                     view_set_id: ryeos_client_base::ids::ViewSetId::new(1),
                 },
                 buffer: ryeos_client_base::ui::model::InputBufferKey::from_binding_coordinate(
-                    ryeos_client_base::ids::RyeOsViewInstanceKey::surface_tile(
+                    ryeos_client_base::ids::RyeosViewInstanceKey::surface_tile(
                         &ryeos_client_base::ids::PresentationId::try_new("fixture-seat").unwrap(),
                         &ryeos_client_base::ids::SurfaceInstanceId::try_new("fixture-surface")
                             .unwrap(),
@@ -521,7 +521,7 @@ mod tests {
         draw_tile(
             &mut surface,
             Rect::new(0, 0, 40, 10),
-            &ryeos_client_base::ids::RyeOsViewInstanceKey::surface_tile(
+            &ryeos_client_base::ids::RyeosViewInstanceKey::surface_tile(
                 &ryeos_client_base::ids::PresentationId::try_new("fixture-seat").unwrap(),
                 &ryeos_client_base::ids::SurfaceInstanceId::try_new("fixture-surface").unwrap(),
                 ryeos_client_base::ids::TileId::new(1),

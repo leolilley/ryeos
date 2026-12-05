@@ -18,7 +18,7 @@ use std::rc::Rc;
 use std::task::Poll;
 use std::time::Duration;
 
-use ryeos_client_base::ui::{RyeOsTransportChannel, RyeOsTransportFreshness};
+use ryeos_client_base::ui::{RyeosTransportChannel, RyeosTransportFreshness};
 use serde_json::Value;
 
 use crate::api::HINT_BATCH_MS;
@@ -57,8 +57,8 @@ fn state(
     platform: &impl Platform,
     inbox: &Inbox,
     tag: &StreamTag,
-    channel: RyeOsTransportChannel,
-    freshness: RyeOsTransportFreshness,
+    channel: RyeosTransportChannel,
+    freshness: RyeosTransportFreshness,
 ) -> bool {
     inbox.push(
         tag.clone(),
@@ -102,16 +102,16 @@ pub fn spawn_tail<P: Platform + 'static>(
 }
 
 async fn run_hints<P: Platform>(platform: &P, inbox: &Inbox, tag: StreamTag, path: &str) {
-    let channel = RyeOsTransportChannel::Hints;
+    let channel = RyeosTransportChannel::Hints;
     let mut backoff = RECONNECT_MIN;
     let mut opened_before = false;
     loop {
         if let Ok(source) = platform.transport().open_sse(path).await {
             backoff = RECONNECT_MIN;
             let freshness = if opened_before {
-                RyeOsTransportFreshness::GapResnapshotRequired
+                RyeosTransportFreshness::GapResnapshotRequired
             } else {
-                RyeOsTransportFreshness::Current
+                RyeosTransportFreshness::Current
             };
             if !state(platform, inbox, &tag, channel, freshness) {
                 return;
@@ -129,7 +129,7 @@ async fn run_hints<P: Platform>(platform: &P, inbox: &Inbox, tag: StreamTag, pat
             inbox,
             &tag,
             channel,
-            RyeOsTransportFreshness::Reconnecting,
+            RyeosTransportFreshness::Reconnecting,
         ) {
             return;
         }
@@ -186,12 +186,12 @@ async fn read_hints<P: Platform>(
             "snapshot_required" => {
                 dirty.clear();
                 timer = None;
-                let freshness = RyeOsTransportFreshness::GapResnapshotRequired;
+                let freshness = RyeosTransportFreshness::GapResnapshotRequired;
                 if !state(
                     platform,
                     inbox,
                     tag,
-                    RyeOsTransportChannel::Hints,
+                    RyeosTransportChannel::Hints,
                     freshness,
                 ) || !inbox.push(tag.clone(), InboxPayload::Resubscribed)
                 {
@@ -253,16 +253,16 @@ async fn run_tail<P: Platform>(
     path: &str,
     chain_root_id: &str,
 ) {
-    let channel = RyeOsTransportChannel::FocusedTail;
+    let channel = RyeosTransportChannel::FocusedTail;
     let mut backoff = RECONNECT_MIN;
     let mut opened_before = false;
     loop {
         if let Ok(source) = platform.transport().open_sse(path).await {
             backoff = RECONNECT_MIN;
             let freshness = if opened_before {
-                RyeOsTransportFreshness::GapResnapshotRequired
+                RyeosTransportFreshness::GapResnapshotRequired
             } else {
-                RyeOsTransportFreshness::Current
+                RyeosTransportFreshness::Current
             };
             opened_before = true;
             if !state(platform, inbox, &tag, channel, freshness) {
@@ -288,7 +288,7 @@ async fn run_tail<P: Platform>(
             inbox,
             &tag,
             channel,
-            RyeOsTransportFreshness::Reconnecting,
+            RyeosTransportFreshness::Reconnecting,
         ) {
             return;
         }
