@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T02:36:43Z:01ccbdf37b1ca5b58aa1b698f383521b94f160805af317c05c3aadc5f110cdbd:1PUu+F/xmPyHiU9xBm15Vl0YbpsJdwWYM7+Gshlhif8+77t9gpiwsxi+Dc78PfIgMNzyK05j3ZFT6QmVUA0WAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T06:10:49Z:a8c157449aba87f98daf42c270574881b8581733b7469bffd614ade1b5401a4e:daDONzkU5dSLxmXTo92+eGb7emak1WQWPIhkAo80fvKl6d9epeT0tN8qL76xIzXHpWUeg8hJUVQ8lc29KZb6Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [fundamentals, getting-started, isolation, recording, host-class, security]
@@ -172,9 +172,20 @@ What enforces rule 6 today, and the test that shows it:
   (`crates/daemon/ryeos-app/tests/recording_depth_writer_guard.rs`) pins that no
   other path writes it.
 
-Not yet enforced: the node's capability report does not yet list the depths a
-node provides, so an operator cannot read them there before a launch; and no
-client display of declared against observed is built, so "a run is never shown
-at a depth other than the one declared" is held by the record, not by a view.
-Both are the open part of the recording-depth work, and a claim about them on
-this page is a definition only.
+What an operator can read before a launch: `ryeos bundle list` carries a
+`recording_depths` listing, and `ryeos node doctor` a `recording_depths` row,
+of the depths the installed runtimes and workers declare for the protocols they
+run under. It is worded "declared by installed items (not measured)": a list of
+declarations from signed installed items, read through the one reader of an
+item's `recording_depths`, never a measurement and never a guarantee. An
+operator sees which items declare each depth; any other caller sees the
+protocol, the depth and a count. An item whose declaration names a protocol it
+does not run under is listed as refused, typed, and contributes nothing. The
+signed node capability report does not list recording depths: it states what the
+host proves, and a declaration by an installed item is not that.
+
+Not yet enforced: no client display of declared against observed is built (the
+thread read carries both on the settled record; a screen showing them is not),
+so "a run is never shown at a depth other than the one declared" is held by the
+record, not by a view. That is the open part of the recording-depth work, and a
+claim about it on this page is a definition only.
