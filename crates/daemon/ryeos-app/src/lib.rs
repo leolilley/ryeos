@@ -116,6 +116,7 @@ pub mod recovery_nudge;
 pub mod remote_consumer_launch;
 pub mod resolution_cache;
 mod retained_bundle_evidence;
+pub mod retained_operator_owners;
 pub mod retention_exclusion;
 pub mod route_diagnostics;
 pub mod route_handler_principal;

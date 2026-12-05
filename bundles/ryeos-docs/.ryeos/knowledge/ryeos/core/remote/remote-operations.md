@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T09:22:30Z:615333ba0e328cd04427bd58562f5160d9b8ba1815c078c136c7dbdc56888b95:rxINMaFXlfhs0E2O3W0rz+PiwxwDJ3dfYdxFThymYz717Sdc0ES5oa57BMGnarQwDlWa9PuWPM8m9zkrOmlOBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-04T04:35:10Z:53f508988fdf402bd390066e676e222d7bfe02ea29f7f749e817209c5f357717:1koWxvnesV2peN0Vs9SRMBA8Sa5oQNNZIKY6p95WNlI0BJ+uFP15Ke6G3ZJU1ja1hU+B/opRxvP7qp1FsqDIDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [remote, operations, trust, security, networking]
@@ -488,7 +488,11 @@ can make (through the platform channel below, once): the origin node as a
 attestation scope, and the origin operator as a `remote_principal` bound to the
 same site whose scopes name the offline-operations routes
 (`ryeos.execute.service.offline-operations/submit`, `/facts`, `/status`) and
-the exact `ryeos.offline.node.*` scopes it may sign. Queueing a request and stopping
+the exact `ryeos.offline.node.*` scopes it may sign. The origin operator's
+key must also be registered on the controller as an Active Operator-role
+signer (`ryeos trust pin --role operator <key>`): a forwarded key is the
+operator there only by being that key itself, and a key linked to the
+controller operator's owner acts only on its own grant. Queueing a request and stopping
 the node are separate scopes: a delivery that asks for `--stop` is refused
 with `offline_stop_scope_required` (403, before anything is queued) unless the
 caller holds the exact `ryeos.execute.service.offline-operations/stop` scope.
