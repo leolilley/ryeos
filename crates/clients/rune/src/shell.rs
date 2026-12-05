@@ -5,6 +5,7 @@
 use rune::{El, Key, KeyEvent, ScrollSpec, col, el, row, text, text_input};
 use ryeos_client_base::layout::SplitBranch;
 use ryeos_client_base::layout_table::LAYOUT;
+use ryeos_client_base::surface::view_sets::ViewSetPresentation;
 use ryeos_client_base::ui::event::{RyeOsInputAction, RyeOsTransportFreshness};
 use ryeos_client_base::ui::view_model::{
     RyeOsChipMarkVm, RyeOsDialogVm, RyeOsEdgeVm, RyeOsInputVm, RyeOsLayoutNodeVm, RyeOsNoticeVm,
@@ -191,13 +192,109 @@ pub fn shell(
     page
 }
 
+/// How the ground is drawn: a tiled view set softens the picture under its
+/// sheets; a page view set shows it sharp, as a hero, with the left third
+/// shaded for the type (the look study's home and working renders).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum GroundMode {
+    Tiled,
+    Hero,
+}
+
+impl GroundMode {
+    fn of(vm: &RyeOsViewModel) -> Self {
+        Self::for_presentation(vm.view_set.as_ref().map(|set| set.presentation))
+    }
+
+    /// A page view set draws the hero ground; a tiled one, or none open,
+    /// the soft ground.
+    fn for_presentation(presentation: Option<ViewSetPresentation>) -> Self {
+        match presentation {
+            Some(ViewSetPresentation::Page) => GroundMode::Hero,
+            Some(ViewSetPresentation::Tiled) | None => GroundMode::Tiled,
+        }
+    }
+
+    /// The picture's opacity and blur sigma in this mode.
+    fn picture(self) -> (f32, f32) {
+        match self {
+            GroundMode::Tiled => (theme::GROUND_OPACITY, theme::GROUND_BLUR),
+            GroundMode::Hero => (theme::HERO_OPACITY, 0.0),
+        }
+    }
+
+    /// The `bg` layers drawn over the picture in this mode, bottom first.
+    fn layers(self, t: &Tokens, viewport: (f32, f32)) -> Vec<GroundLayer> {
+        match self {
+            GroundMode::Tiled => vec![GroundLayer::Linear {
+                angle: std::f32::consts::PI,
+                stops: vec![
+                    (0.0, t.bg_at(theme::GROUND_WASH_TOP)),
+                    (1.0, t.bg_at(theme::GROUND_WASH_BOTTOM)),
+                ],
+            }],
+            GroundMode::Hero => {
+                let (width, height) = viewport;
+                vec![
+                    GroundLayer::Radial {
+                        center: [0.62, 0.45],
+                        radius: [width * 0.62, height * 0.75],
+                        stops: vec![
+                            (0.0, t.bg_at(0.0)),
+                            (0.55, t.bg_at(0.0)),
+                            (1.0, t.bg_at(theme::HERO_VIGNETTE)),
+                        ],
+                    },
+                    GroundLayer::Linear {
+                        angle: std::f32::consts::FRAC_PI_2,
+                        stops: vec![
+                            (0.0, t.bg_at(theme::HERO_SHADE_LEFT)),
+                            (0.33, t.bg_at(theme::HERO_SHADE_THIRD)),
+                            (theme::HERO_SHADE_CLEAR, t.bg_at(0.0)),
+                        ],
+                    },
+                ]
+            }
+        }
+    }
+}
+
+/// One gradient of `bg` drawn over the ground's picture.
+#[derive(Clone, Debug, PartialEq)]
+enum GroundLayer {
+    Linear {
+        angle: f32,
+        stops: Vec<(f32, rune::Color)>,
+    },
+    Radial {
+        center: [f32; 2],
+        radius: [f32; 2],
+        stops: Vec<(f32, rune::Color)>,
+    },
+}
+
+impl GroundLayer {
+    fn el(&self) -> El {
+        let full = el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0));
+        match self {
+            GroundLayer::Linear { angle, stops } => full.linear_gradient(*angle, stops),
+            GroundLayer::Radial {
+                center,
+                radius,
+                stops,
+            } => full.radial_gradient(*center, *radius, stops),
+        }
+    }
+}
+
 /// The picture drawn behind the panels: the active Surface's ground in the
 /// theme in force, once the daemon's granted bytes are fetched and decoded.
-/// Dimmed and softened, with a vertical wash of the theme's ground colour so
-/// the words above it keep their contrast. Nothing is drawn when the theme
-/// names no ground for this Surface, when its binding failed
-/// (`picture_state: unavailable`), or while the picture is still arriving:
-/// the Surface is flat, and no other picture stands in.
+/// Under a tiled view set it is dimmed and softened, with a vertical wash of
+/// the theme's ground colour so the words above it keep their contrast;
+/// under a page view set it is sharp, shaded at the left and vignetted.
+/// Nothing is drawn when the theme names no ground for this Surface, when its
+/// binding failed (`picture_state: unavailable`), or while the picture is
+/// still arriving: the Surface is flat, and no other picture stands in.
 fn ground(vm: &RyeOsViewModel, local: &Local) -> Option<El> {
     let theme_ref = theme::current_theme_ref()?;
     let art = vm
@@ -209,29 +306,24 @@ fn ground(vm: &RyeOsViewModel, local: &Local) -> Option<El> {
         .as_ref()?;
     let image = local.pictures.image(&art.sha256)?;
     let t = Tokens::get();
+    let mode = GroundMode::of(vm);
+    let (opacity, blur) = mode.picture();
     // Keyed by picture, so a Surface with another ground fades one out and
     // the next in.
     let picture = el()
         .key(format!("ground-{}", art.sha256))
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .opacity(theme::GROUND_OPACITY)
+        .opacity(opacity)
         .pixels_fit(image.pixels(), rune::SurfaceFit::Fill)
-        .blur(theme::GROUND_BLUR);
-    let wash = el()
+        .blur(blur);
+    let mut layer = el()
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .linear_gradient(
-            std::f32::consts::PI,
-            [
-                (0.0, t.bg_at(theme::GROUND_WASH_TOP)),
-                (1.0, t.bg_at(theme::GROUND_WASH_BOTTOM)),
-            ],
-        );
-    Some(
-        el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            .fill(t.bg)
-            .child(picture)
-            .child(wash),
-    )
+        .fill(t.bg)
+        .child(picture);
+    for over in mode.layers(&t, local.viewport.unwrap_or((1600.0, 1000.0))) {
+        layer = layer.child(over.el());
+    }
+    Some(layer)
 }
 
 /// Where the switcher and the status bar sit, as this frame draws them.
@@ -1865,3 +1957,100 @@ const PENDING_BORDER: f32 = LAYOUT.px.shell.pending_border;
 const PENDING_DOT: f32 = LAYOUT.px.shell.pending_dot;
 /// The filter line's height.
 const FILTER_HEIGHT: f32 = LAYOUT.px.shell.filter_height;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const THEMES: [&str; 3] = ["night", "paper", "gruvbox"];
+
+    fn shade_at_left(layers: &[GroundLayer]) -> f32 {
+        layers
+            .iter()
+            .find_map(|layer| match layer {
+                GroundLayer::Linear { angle, stops } if *angle == std::f32::consts::FRAC_PI_2 => {
+                    stops.first().map(|(_, colour)| colour.a)
+                }
+                _ => None,
+            })
+            .expect("the hero ground shades the left")
+    }
+
+    #[test]
+    fn a_page_view_set_draws_the_hero_ground_and_a_tiled_one_the_soft_ground() {
+        assert_eq!(
+            GroundMode::for_presentation(Some(ViewSetPresentation::Page)),
+            GroundMode::Hero
+        );
+        assert_eq!(
+            GroundMode::for_presentation(Some(ViewSetPresentation::Tiled)),
+            GroundMode::Tiled
+        );
+    }
+
+    #[test]
+    fn an_absent_presentation_draws_the_tiled_ground_and_an_unknown_one_never_decodes() {
+        // No view set open, or one that names no presentation (the default).
+        assert_eq!(GroundMode::for_presentation(None), GroundMode::Tiled);
+        assert_eq!(
+            GroundMode::for_presentation(Some(ViewSetPresentation::default())),
+            GroundMode::Tiled
+        );
+        // The presentation is a closed set: an unknown word is refused when
+        // the view set is read, so it can never reach the ground.
+        assert!(
+            serde_json::from_value::<ViewSetPresentation>(serde_json::json!("poster")).is_err()
+        );
+    }
+
+    #[test]
+    fn the_tiled_ground_is_the_specs_picture_token_in_every_theme() {
+        // look-spec 0.3 `picture`: opacity 0.70, blur 10, a wash of bg 0.45 to 0.90.
+        assert_eq!(GroundMode::Tiled.picture(), (0.70, 10.0));
+        for id in THEMES {
+            let t = theme::embedded(id).expect("embedded theme");
+            let layers = GroundMode::Tiled.layers(&t, (1600.0, 1000.0));
+            assert_eq!(
+                layers,
+                vec![GroundLayer::Linear {
+                    angle: std::f32::consts::PI,
+                    stops: vec![(0.0, t.bg_at(0.45)), (1.0, t.bg_at(0.90))],
+                }],
+                "{id}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_hero_ground_is_sharp_and_keeps_the_left_third_dark_in_every_theme() {
+        let (opacity, blur) = GroundMode::Hero.picture();
+        assert_eq!(blur, 0.0, "the hero picture is not blurred");
+        assert!(
+            opacity > theme::GROUND_OPACITY,
+            "the hero picture is stronger"
+        );
+        for id in THEMES {
+            let t = theme::embedded(id).expect("embedded theme");
+            let layers = GroundMode::Hero.layers(&t, (1600.0, 1000.0));
+            // The type at the left sits on bg at least 0.94 at the edge
+            // whatever the theme, so paper's light ground cannot leave dark
+            // type on a bright picture, nor night's light type on one.
+            let left = shade_at_left(&layers);
+            assert!(left >= 0.94 - 1e-3, "{id}: left shade {left}");
+            for layer in &layers {
+                let stops = match layer {
+                    GroundLayer::Linear { stops, .. } | GroundLayer::Radial { stops, .. } => stops,
+                };
+                for (_, colour) in stops {
+                    assert_eq!(
+                        (colour.r, colour.g, colour.b),
+                        (t.bg.r, t.bg.g, t.bg.b),
+                        "{id}: every layer is the theme's bg"
+                    );
+                }
+            }
+        }
+        assert!(theme::HERO_SHADE_LEFT > theme::HERO_SHADE_THIRD);
+        assert!(theme::HERO_SHADE_CLEAR > 0.33 && theme::HERO_SHADE_CLEAR < 0.75);
+    }
+}
