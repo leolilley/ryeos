@@ -596,13 +596,13 @@ mod tests {
     #[test]
     fn signing_matches_the_library_key_of_the_same_seed() {
         use ed25519_dalek::Signer as _;
-        let library = ed25519_dalek::Ed25519SigningKey::from_seed(&[5u8; 32]);
+        let library = ed25519_dalek::SigningKey::from_bytes(&[5u8; 32]);
         let opaque = Ed25519SigningKey::from_seed(&[5u8; 32]);
         let body = "an item body\n";
         let hash = content_hash(body);
         let signature = base64::engine::general_purpose::STANDARD
             .encode(library.sign(hash.as_bytes()).to_bytes());
-        let fingerprint = crate::sha256_hex(library.public_key().as_bytes());
+        let fingerprint = crate::sha256_hex(library.verifying_key().as_bytes());
         assert_eq!(
             sign_content_at(body, &opaque, "#", None, "2026-01-01T00:00:00Z"),
             format!("# ryeos:signed:2026-01-01T00:00:00Z:{hash}:{signature}:{fingerprint}\n{body}")
