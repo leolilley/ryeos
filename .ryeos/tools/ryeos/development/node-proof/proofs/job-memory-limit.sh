@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-05T11:01:21Z:e65570626451d4058ecced0fa43bd80f58dacc47e695af0e474da06b8f0fa89e:/G6phMW/4iXd/KjUysD0yrCcxEnhtqUtxsSkorT56QWf75ootCeMS9fasSCPGmyR8CpgIFsG9KNPxTiNLLZmCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T11:59:27Z:23e0406033f00b01f0547b688de40b31d9a797b606fda74d157bdec938ba662d:PA2F5FooGMNjvrQ6CNPhstC+XRoeP8cvpYV5/J5OVQou2TEqNlOY0Nshj+QSkC4sDPitKt4XsAHdEkiLcHbyBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -35,20 +35,28 @@ run() { RYEOS_APP_ROOT="$app_root" timeout 300 "$ryeos" "$@"; }
 
 # The daemon's pid and start time, from its own status answer.
 daemon_identity() {
-    run status --json 2>/dev/null | python3 -I -c '
+    run status --json >"$work/status.json" 2>"$work/status.err" || true
+    printf 'status: %s\n' "$(head -c 600 "$work/status.json")" >&2
+    python3 -I - "$work/status.json" <<'PY'
 import json, sys
-d = json.load(sys.stdin)
+try:
+    d = json.load(open(sys.argv[1]))
+except Exception:
+    print("None None")
+    raise SystemExit
 def find(v, key):
     if isinstance(v, dict):
         if key in v and isinstance(v[key], (int, str)):
             return v[key]
-        for inner in v.values():
+        v = list(v.values())
+    if isinstance(v, list):
+        for inner in v:
             found = find(inner, key)
             if found is not None:
                 return found
     return None
 print(find(d, "pid"), find(d, "started_at"))
-'
+PY
 }
 
 cat >"$project/.ryeos/tools/jobmemory/allocate.yaml" <<'YAML'
