@@ -299,9 +299,14 @@ async fn the_admit_does_not_launch_a_draft_signed_by_a_revoked_pinned_key() {
         Some(&revoked),
     )
     .await;
-    assert!(!outcome.status.is_success(), "{}", outcome.text());
+    assert_eq!(
+        outcome.status,
+        reqwest::StatusCode::FORBIDDEN,
+        "{}",
+        outcome.text()
+    );
     assert!(
-        outcome.text().to_lowercase().contains("revoke"),
+        outcome.text().contains("trust_signer_revoked"),
         "{}",
         outcome.text()
     );
