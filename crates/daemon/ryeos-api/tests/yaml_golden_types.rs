@@ -116,7 +116,7 @@ fn typed_signed_documents_are_pinned() {
         name: "home".into(),
         url: None,
         site_id: format!("site:{}", hex('a')),
-        vault_fingerprint: hex('b'),
+        vault_fingerprint: format!("sha256:{}", hex('b')),
         node: RemoteDescriptorNode {
             public_key: "ed25519:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=".into(),
             fingerprint: hex('c'),
@@ -135,7 +135,7 @@ fn typed_signed_documents_are_pinned() {
         "version: 3\n\
          name: home\n\
          site_id: site:{a}\n\
-         vault_fingerprint: {b}\n\
+         vault_fingerprint: sha256:{b}\n\
          node:\n  \
          public_key: ed25519:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\n  \
          fingerprint: {c}\n\

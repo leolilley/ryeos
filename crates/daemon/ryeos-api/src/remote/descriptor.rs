@@ -220,6 +220,15 @@ impl RemoteDescriptor {
                 descriptor.version
             )));
         }
+        if descriptor
+            .vault_fingerprint
+            .strip_prefix(VAULT_FINGERPRINT_TAG)
+            .is_none_or(str::is_empty)
+        {
+            return Err(RemoteDescriptorError::Malformed(
+                "vault_fingerprint must be written sha256:<hex>".to_owned(),
+            ));
+        }
         let key = decode_node_key(&descriptor.node.public_key)
             .map_err(|e| RemoteDescriptorError::Malformed(format!("node.public_key: {e}")))?;
         let actual = lillux::crypto::fingerprint(&key);
@@ -603,6 +612,17 @@ mod tests {
         let err = RemoteDescriptor::parse_signed(&v2).unwrap_err();
         assert_eq!(err.code(), "remote_descriptor_malformed");
         assert!(err.to_string().contains("ryeos remote-descriptor"));
+    }
+
+    #[test]
+    fn a_descriptor_with_a_bare_vault_fingerprint_is_refused_at_parse() {
+        let (_dir, identity) = identity();
+        let (mut descriptor, _) = build("https://node.example.com", &identity);
+        descriptor.vault_fingerprint = "a".repeat(64);
+        let bare = descriptor.render_signed(identity.signing_key()).unwrap();
+        let err = RemoteDescriptor::parse_signed(&bare).unwrap_err();
+        assert_eq!(err.code(), "remote_descriptor_malformed");
+        assert!(err.to_string().contains("sha256:<hex>"), "{err}");
     }
 
     #[test]

@@ -719,3 +719,12 @@ The core read service `service:items/list` answers on the schema `ryeos.read.ite
 
 Operator steps:
 - None: a new read service; nothing is stored under the schema and no node state changes. Callers of the removed UI wrapper use `service:items/list`.
+
+### version crates/daemon/ryeos-api/src/remote/descriptor.rs::REMOTE_DESCRIPTOR_VERSION
+
+The signed remote descriptor is version 3: it adds `issued_at`, `protocol_versions` and `serves`, and its `descriptor_id` is the `sha256:` hash of the signed text. A version 2 descriptor is refused with `remote_descriptor_malformed` and the cure (export a new one); there is no reader for it. The same release gives the vault fingerprint one wire form, `sha256:<hex>`: a descriptor carries it tagged, the live `/public-key` answer reports it tagged, and the comparison is exact, so a bare value never matches a tagged one. Two consequences follow. A remote you configured with `ryeos remote configure` on an earlier release stored the bare fingerprint its old `/public-key` answered, and this release refuses authenticated contact with it until it is configured again. A node on this release also refuses a peer that still answers a bare vault fingerprint, so both ends of every remote must run this release. A node can now publish its own descriptor to anyone without a key at `GET /published/node`; the route stays off unless the node's signed `public_routes` policy names `published/node`.
+
+Operator steps:
+1. On every remote's node (on this release), export a new descriptor: `ryeos remote-descriptor --name <name> --url <url>` (add `--issue` to keep it for `GET /published/node`).
+2. On every node that pins or configured that remote, pin the new descriptor with `ryeos remote pin <name> --descriptor <file>`, or run `ryeos remote configure` again, so the stored vault fingerprint is the tagged one.
+3. Upgrade both ends of a remote before relying on it: a node on this release and a peer on an earlier one refuse each other.
