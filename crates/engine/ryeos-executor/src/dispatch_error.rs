@@ -304,6 +304,14 @@ pub enum DispatchError {
     /// Protocol descriptor not found in the protocol registry.
     #[error("protocol `{0}` not registered")]
     ProtocolNotRegistered(String),
+    /// The protocol's declared recording depth is not one the resolved
+    /// executor provides; refused before anything is spawned.
+    #[error("{reason}")]
+    RecordingDepthUnavailable { reason: String },
+    /// An item's `recording_depths` names a protocol the item does not run
+    /// under itself; refused before anything is spawned.
+    #[error("{reason}")]
+    RecordingDepthForeignProtocol { reason: String },
     /// Streaming protocol cannot be invoked with launch_mode=detached.
     #[error("streaming protocols cannot be invoked with launch_mode=detached")]
     StreamingNotDetachable,
@@ -557,7 +565,7 @@ impl DispatchError {
             Self::PreBirthAdmissionRefused(error) => return error.http_status(),
             _ => {}
         }
-        if source_owner_trust_refusal(self).is_some() {
+        if source_owner_trust_refusal(self).is_some() || signer_standing_refusal(self).is_some() {
             return StatusCode::FORBIDDEN;
         }
         if native_headroom_refusal(self).is_some() {
@@ -648,6 +656,9 @@ impl DispatchError {
             Self::ProtocolNotRegistered(_) | Self::TargetSiteForwardBadGateway { .. } => {
                 StatusCode::BAD_GATEWAY
             }
+            Self::RecordingDepthUnavailable { .. } | Self::RecordingDepthForeignProtocol { .. } => {
+                StatusCode::UNPROCESSABLE_ENTITY
+            }
             Self::StreamingNotDetachable => StatusCode::BAD_REQUEST,
             Self::ProcessCreationBusy { .. } | Self::ShuttingDown => {
                 StatusCode::SERVICE_UNAVAILABLE
@@ -685,6 +696,9 @@ impl DispatchError {
         if let Some(refused) = refused_reference_large_object(self) {
             return refused.code.as_str();
         }
+        if let Some(refusal) = signer_standing_refusal(self) {
+            return refusal.code();
+        }
         if let Some(refusal) = source_owner_trust_refusal(self) {
             return if refusal.unsigned {
                 "effective_trust_unsigned"
@@ -696,7 +710,7 @@ impl DispatchError {
             Self::InvalidRef(..) => "invalid_ref",
             Self::NotRootExecutable { .. } => "not_root_executable",
             Self::AmbiguousItemFormats { .. } => "ambiguous_item_formats",
-            Self::ReservedNamespaceShadow { .. } => "reserved_namespace_shadow",
+            Self::ReservedNamespaceShadow { .. } => "project_item_shadows_installed_bundle",
             Self::InsufficientCaps { .. } => "insufficient_caps",
             Self::AliasCycle { .. } => "alias_cycle",
             Self::AliasChainTooLong { .. } => "alias_chain_too_long",
@@ -735,6 +749,8 @@ impl DispatchError {
             Self::MethodNotImplemented { .. } => "method_not_implemented",
             Self::ProjectionInvariant { .. } => "projection_invariant",
             Self::ProtocolNotRegistered(_) => "protocol_not_registered",
+            Self::RecordingDepthUnavailable { .. } => "recording_depth_unavailable",
+            Self::RecordingDepthForeignProtocol { .. } => "recording_depth_foreign_protocol",
             Self::StreamingNotDetachable => "streaming_not_detachable",
             Self::InvalidLaunchMode { .. } => "invalid_launch_mode",
             Self::ComposedValueContractViolation { .. } => "contract_violation",
@@ -787,6 +803,42 @@ fn source_owner_trust_refusal(
         }),
         _ => None,
     }
+}
+
+/// The error behind any number of shared (cached) wrappers, which a cause
+/// chain does not descend into.
+fn unshared(error: &ryeos_engine::error::EngineError) -> &ryeos_engine::error::EngineError {
+    let mut error = error;
+    while let ryeos_engine::error::EngineError::Shared(inner) = error {
+        error = inner;
+    }
+    error
+}
+
+/// A launch item signed by a key the node revoked or retired is refused by the
+/// trust registry deep inside verification; it travels as an internal error's
+/// cause and is still a launch-policy refusal that keeps the registry's code.
+fn signer_standing_refusal(error: &DispatchError) -> Option<&ryeos_engine::trust::TrustError> {
+    use ryeos_engine::trust::TrustError;
+    let DispatchError::Internal(error) = error else {
+        return None;
+    };
+    error.chain().find_map(|cause| {
+        let trust = match cause.downcast_ref::<ryeos_engine::error::EngineError>() {
+            Some(engine) => match unshared(engine) {
+                ryeos_engine::error::EngineError::Trust(trust) => trust,
+                _ => return None,
+            },
+            None => cause.downcast_ref::<TrustError>()?,
+        };
+        matches!(
+            trust,
+            TrustError::SignerRevoked { .. }
+                | TrustError::SignerRetired { .. }
+                | TrustError::SignerRetiredUnheld { .. }
+        )
+        .then_some(trust)
+    })
 }
 
 /// A launch whose content needs a large object that scrub quarantined is an
@@ -1276,6 +1328,43 @@ mod tests {
         ));
         assert_eq!(unpinned.code(), "effective_trust_refused");
         let other = DispatchError::Internal(anyhow::anyhow!("disk full"));
+        assert_eq!(other.http_status(), StatusCode::INTERNAL_SERVER_ERROR);
+    }
+
+    #[test]
+    fn a_revoked_or_retired_signer_is_a_typed_launch_policy_refusal() {
+        use ryeos_engine::error::EngineError;
+        use ryeos_engine::trust::TrustError;
+        let revoked = DispatchError::Internal(
+            anyhow::Error::new(EngineError::Trust(TrustError::SignerRevoked {
+                fingerprint: "ab".repeat(32),
+                label: "former author".to_owned(),
+            }))
+            .context("verify the launch root"),
+        );
+        assert_eq!(revoked.http_status(), StatusCode::FORBIDDEN);
+        assert_eq!(revoked.code(), "trust_signer_revoked");
+        let shared = DispatchError::Internal(anyhow::Error::new(EngineError::Shared(
+            std::sync::Arc::new(EngineError::Trust(TrustError::SignerRevoked {
+                fingerprint: "ef".repeat(32),
+                label: "former author".to_owned(),
+            })),
+        )));
+        assert_eq!(shared.http_status(), StatusCode::FORBIDDEN);
+        assert_eq!(shared.code(), "trust_signer_revoked");
+        let retired = DispatchError::Internal(anyhow::Error::new(TrustError::SignerRetired {
+            fingerprint: "cd".repeat(32),
+            label: "former author".to_owned(),
+            path: "directives/x.md".to_owned(),
+        }));
+        assert_eq!(retired.http_status(), StatusCode::FORBIDDEN);
+        assert_eq!(retired.code(), "trust_signer_retired");
+        let other = DispatchError::Internal(anyhow::Error::new(EngineError::Trust(
+            TrustError::Unreadable {
+                path: "x".into(),
+                reason: "io".to_owned(),
+            },
+        )));
         assert_eq!(other.http_status(), StatusCode::INTERNAL_SERVER_ERROR);
     }
 

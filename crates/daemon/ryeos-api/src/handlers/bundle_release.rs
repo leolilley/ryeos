@@ -757,6 +757,9 @@ fn calibration_invocation_recipe_body(
         recipe["recipe_purpose"] == "authority_calibration_v1",
         "calibration template has another purpose"
     );
+    // The derived recipe is materialized under the release-execution
+    // namespace, and Config metadata must name the directory it lives in.
+    recipe["category"] = json!(ryeos_bundle::RELEASE_EXECUTION_NAMESPACE);
     let relationships = recipe["product_relationships"]["relationships"]
         .as_array_mut()
         .context("calibration template has no relationships")?;
@@ -783,11 +786,10 @@ fn calibration_invocation_recipe_body(
     AdmittedProductRecipeBinding {
         schema: PRODUCT_RECIPE_BINDING_SCHEMA.to_owned(),
         binding_name: "product_recipe".to_owned(),
-        recipe_ref: format!(
-            "config:bundle-release/{}",
+        recipe_ref: ryeos_bundle::release_execution_recipe_ref(
             overlay_filename
                 .strip_suffix(".yaml")
-                .context("calibration overlay recipe is not YAML")?
+                .context("calibration overlay recipe is not YAML")?,
         ),
         recipe_raw_content_digest: sha256_bytes(body.as_bytes()),
         purpose: ProductRecipePurpose::AuthorityCalibrationV1,
@@ -2112,7 +2114,7 @@ async fn calibrate_substrate(
         false,
         "signed-capture-products.yaml",
         None,
-        "config:bundle-release/substrate-build-products",
+        ryeos_bundle::release_execution_recipe_ref!("substrate-build-products"),
         build_digest.clone(),
         build_parameters.clone(),
         environment_selections.clone(),
@@ -2134,7 +2136,7 @@ async fn calibrate_substrate(
         &product.witness_hash,
         &accepted.owner_principal,
         state.identity.verifying_key(),
-        "config:bundle-release/substrate-build-products",
+        ryeos_bundle::release_execution_recipe_ref!("substrate-build-products"),
         &build_digest,
         &build_parameters,
     )?;
@@ -2146,7 +2148,7 @@ async fn calibrate_substrate(
         false,
         "signed-capture-products.yaml",
         None,
-        "config:bundle-release/substrate-build-products",
+        ryeos_bundle::release_execution_recipe_ref!("substrate-build-products"),
         build_digest.clone(),
         {
             let mut selections = environment_selections;
@@ -2887,7 +2889,7 @@ fn substrate_build_handler(
             receipt
         };
         let (signed_source_template, _) = source_generation.signed_recipe(
-            "bundles/bundle-release/.ryeos/config/bundle-release/substrate-build-products.yaml",
+            "bundles/bundle-release/.ryeos/config/release-execution/substrate-build-products.yaml",
         )?;
         verified_source_recipe_body(&signed_source_template, &state)?;
         let selections = ryeos_state::external_content::products::composition::canonicalize_product_selection_inputs(
@@ -2931,7 +2933,7 @@ fn substrate_build_handler(
             false,
             "signed-capture-products.yaml",
             None,
-            "config:bundle-release/substrate-build-products",
+            ryeos_bundle::release_execution_recipe_ref!("substrate-build-products"),
             recipe_digest.clone(),
             recipe_request.parameters(),
             selections,
@@ -3011,7 +3013,7 @@ fn substrate_qualify_handler(
         let policy = state.node_policy.require::<ryeos_node_runtime::node_policy::sections::bundle_publication::BundlePublicationPolicy>()?;
         let catalog = policy.require_catalog(&request.catalog_namespace)?;
         let (signed_source_template, _) = source_generation.signed_recipe(
-            "bundles/bundle-release/.ryeos/config/bundle-release/substrate-build-products.yaml",
+            "bundles/bundle-release/.ryeos/config/release-execution/substrate-build-products.yaml",
         )?;
         verified_source_recipe_body(&signed_source_template, &state)?;
         let (signature_line, recipe_body) = request
@@ -3065,7 +3067,7 @@ fn substrate_qualify_handler(
             false,
             "signed-capture-products.yaml",
             None,
-            "config:bundle-release/substrate-build-products",
+            ryeos_bundle::release_execution_recipe_ref!("substrate-build-products"),
             request.substrate_build_recipe_raw_digest,
             selections,
             request.substrate_product_witness.clone(),
@@ -4415,17 +4417,17 @@ pub const AUTHORITY_CALIBRATE: ServiceDescriptor = ServiceDescriptor {
     endpoint: "bundle-release.authority-calibrate",
     availability: ServiceAvailability::DaemonOnly,
     required_caps: &[
-        "ryeos.execute.config.bundle-release/core-seed-build-products",
-        "ryeos.execute.config.bundle-release/core-seed-capture-products",
+        ryeos_bundle::release_execution_capability!("core-seed-build-products"),
+        ryeos_bundle::release_execution_capability!("core-seed-capture-products"),
         "ryeos.execute.config.bundle-release/execution-environment-products",
         "ryeos.execute.config.bundle-release/execution-tool-products",
-        "ryeos.execute.config.bundle-release/native-build-products",
+        ryeos_bundle::release_execution_capability!("native-build-products"),
         "ryeos.execute.config.bundle-release/native-qualification",
-        "ryeos.execute.config.bundle-release/portable-build-products",
+        ryeos_bundle::release_execution_capability!("portable-build-products"),
         "ryeos.execute.config.bundle-release/portable-qualification",
-        "ryeos.execute.config.bundle-release/portable-signed-capture-products",
-        "ryeos.execute.config.bundle-release/signed-capture-products",
-        "ryeos.execute.config.bundle-release/substrate-build-products",
+        ryeos_bundle::release_execution_capability!("portable-signed-capture-products"),
+        ryeos_bundle::release_execution_capability!("signed-capture-products"),
+        ryeos_bundle::release_execution_capability!("substrate-build-products"),
         "ryeos.execute.service.bundle-release/authority-calibrate",
         "ryeos.execute.service.external-content/launch-product-qualification",
         "ryeos.execute.tool.ryeos/bundle-release/core-seed-build",
@@ -4449,8 +4451,8 @@ pub const GENERATION_BUILD: ServiceDescriptor = ServiceDescriptor {
     required_caps: &[
         "ryeos.execute.config.bundle-release/execution-environment-products",
         "ryeos.execute.config.bundle-release/execution-tool-products",
-        "ryeos.execute.config.bundle-release/native-build-products",
-        "ryeos.execute.config.bundle-release/portable-build-products",
+        ryeos_bundle::release_execution_capability!("native-build-products"),
+        ryeos_bundle::release_execution_capability!("portable-build-products"),
         "ryeos.execute.service.bundle-release/generation-build",
         "ryeos.execute.tool.ryeos/bundle-release/native-build",
         "ryeos.execute.tool.ryeos/bundle-release/portable-build",
@@ -4462,7 +4464,7 @@ pub const CORE_SEED_BUILD: ServiceDescriptor = ServiceDescriptor {
     endpoint: "bundle-release.core-seed-build",
     availability: ServiceAvailability::DaemonOnly,
     required_caps: &[
-        "ryeos.execute.config.bundle-release/core-seed-build-products",
+        ryeos_bundle::release_execution_capability!("core-seed-build-products"),
         "ryeos.execute.config.bundle-release/execution-environment-products",
         "ryeos.execute.config.bundle-release/execution-tool-products",
         "ryeos.execute.service.bundle-release/core-seed-build",
@@ -4482,7 +4484,7 @@ pub const CORE_SEED_CAPTURE: ServiceDescriptor = ServiceDescriptor {
     endpoint: "bundle-release.core-seed-capture",
     availability: ServiceAvailability::DaemonOnly,
     required_caps: &[
-        "ryeos.execute.config.bundle-release/core-seed-capture-products",
+        ryeos_bundle::release_execution_capability!("core-seed-capture-products"),
         "ryeos.execute.config.bundle-release/execution-environment-products",
         "ryeos.execute.config.bundle-release/execution-tool-products",
         "ryeos.execute.service.bundle-release/core-seed-capture",
@@ -4517,8 +4519,8 @@ pub const GENERATION_CAPTURE: ServiceDescriptor = ServiceDescriptor {
     required_caps: &[
         "ryeos.execute.config.bundle-release/execution-environment-products",
         "ryeos.execute.config.bundle-release/execution-tool-products",
-        "ryeos.execute.config.bundle-release/portable-signed-capture-products",
-        "ryeos.execute.config.bundle-release/signed-capture-products",
+        ryeos_bundle::release_execution_capability!("portable-signed-capture-products"),
+        ryeos_bundle::release_execution_capability!("signed-capture-products"),
         "ryeos.execute.service.bundle-release/generation-capture",
         "ryeos.execute.tool.ryeos/bundle-release/portable-signed-capture",
         "ryeos.execute.tool.ryeos/bundle-release/signed-capture",
@@ -4554,7 +4556,7 @@ pub const SUBSTRATE_BUILD: ServiceDescriptor = ServiceDescriptor {
     required_caps: &[
         "ryeos.execute.config.bundle-release/execution-environment-products",
         "ryeos.execute.config.bundle-release/execution-tool-products",
-        "ryeos.execute.config.bundle-release/substrate-build-products",
+        ryeos_bundle::release_execution_capability!("substrate-build-products"),
         "ryeos.execute.service.bundle-release/substrate-build",
         "ryeos.execute.tool.ryeos/bundle-release/substrate-build",
     ],
@@ -4747,7 +4749,7 @@ mod tests {
                 .expect_err("a non-operator key must be refused");
             let text = format!("{refused:#}");
             assert!(
-                text.contains("local action requires the configured local operator"),
+                text.contains("operator_key_required"),
                 "{}: refused for the wrong reason: {text}",
                 descriptor.endpoint
             );
@@ -4895,7 +4897,7 @@ mod tests {
             .expect_err("a non-operator key must be refused");
         let text = format!("{refused:#}");
         assert!(
-            text.contains("local action requires the configured local operator"),
+            text.contains("operator_key_required"),
             "refused for the wrong reason: {text}"
         );
         assert!(
@@ -4981,7 +4983,7 @@ mod tests {
             .await
             .expect_err("a non-operator-launched graph's callback is refused");
         assert!(
-            format!("{refused:#}").contains("local action requires the configured local operator"),
+            format!("{refused:#}").contains("operator_key_required"),
             "{refused:#}"
         );
     }
@@ -5116,6 +5118,7 @@ mod tests {
                     .unwrap();
             let template: Value = serde_yaml::from_str(template_body).unwrap();
             let mut expected = template.clone();
+            expected["category"] = json!(ryeos_bundle::RELEASE_EXECUTION_NAMESPACE);
             for relationship in expected["product_relationships"]["relationships"]
                 .as_array_mut()
                 .unwrap()
@@ -5125,6 +5128,11 @@ mod tests {
                 }
             }
             let actual: Value = serde_json::from_str(&derived).unwrap();
+            assert_eq!(
+                actual["category"],
+                ryeos_bundle::RELEASE_EXECUTION_NAMESPACE,
+                "calibration overlay must carry its materialized namespace: {source}"
+            );
             assert_eq!(
                 actual, expected,
                 "calibration template changed outside parameters: {source}"

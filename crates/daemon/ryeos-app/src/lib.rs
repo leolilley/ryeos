@@ -8,6 +8,7 @@ pub(crate) const APP_TEMP_PURPOSE: lillux::TempPurpose = lillux::TempPurpose::ne
 
 pub mod accounting_anchor;
 pub mod accounting_db;
+pub mod accounting_version;
 pub mod admission_events;
 pub mod admitted_program_trust;
 pub mod app_state_tasks;
@@ -66,6 +67,7 @@ pub mod ignore;
 #[path = "io/mod.rs"]
 pub mod io;
 pub mod item_revised;
+pub mod item_trust;
 pub(crate) mod keys;
 pub mod kind_profiles;
 pub mod launch_metadata;
@@ -109,11 +111,13 @@ pub mod qualification_consumer_input;
 mod qualification_consumer_observation;
 pub mod qualification_workspace_custody;
 pub mod reads_projection;
+pub mod recording_observation;
 pub mod recovery_execution_gate;
 pub mod recovery_nudge;
 pub mod remote_consumer_launch;
 pub mod resolution_cache;
 mod retained_bundle_evidence;
+pub mod retained_operator_owners;
 pub mod retention_exclusion;
 pub mod route_diagnostics;
 pub mod route_handler_principal;
@@ -150,6 +154,7 @@ pub mod temp_dir_guard;
 pub mod thread_lifecycle;
 pub mod thread_list_read;
 pub mod thread_tree_read;
+pub mod turn_metrics;
 pub mod vault;
 pub mod worker_handoff;
 pub mod write_barrier;

@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-04T01:14:52Z:0df2df30210ff6640e2204c636aac07db2558b525d600236265bbe096f34096c:ymr40HJAWwEraDLRiIAMStnL8J7VrU8l6r0OGzSsx7L41xIgpfJHKbZsPvwEC2j9ZCREwNmBvqSPnJh7NEM0Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T02:14:33Z:1ca5ab76ad2044b4b1e13f75d96140c3e414c4e230a2ba86cf8948eda61a426e:5hAPTTQNCQ8ATqk78OF6F+fgpmkM1SvxS1yCF4foXnROMfAlz/lBpJnpjavCi5176htOuKUdvX5qzfvmKEGNBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 category: ryeos/core
@@ -126,8 +126,14 @@ that class may run:
 |---|---|---|
 | `trusted_bundle` | Signed by a pinned publisher key, from an installed bundle | Yes |
 | `trusted_project` | Signed by a pinned key, from the project | Where the kind admits projects |
-| `untrusted_project` | Signed, but by a key that is not pinned | **No** — only if node policy admits it |
-| `unsigned` | No signature, or one that does not verify | **Never** |
+| `untrusted_project` | A well-formed signature line whose content hash matches the body, naming a key that is not pinned; the signature itself is checked only for a pinned key, so this class also covers a signature that would not verify. Also an item in project space signed by a pinned key outside its scope: that signature is verified, and the item is still `untrusted_project` | **No** — only if node policy admits it |
+| `unsigned` | No signature line | **Never** |
+
+An item gets no class and is refused outright when its content hash does
+not match its signature line; when the signature on the line is not valid
+base64 or not 64 bytes; when its signature under a pinned key does not
+verify; or when its signer is revoked, under any fingerprint (a revoked
+signer verifies nothing; see Trust Store below).
 
 The rule holds on every path that runs something: direct tools, executor
 hops, in-process services, method dispatch (knowledge), compose, managed
@@ -166,8 +172,9 @@ admit:
 
 Apply it to a stopped node with `ryeos node policy-apply launch_trust
 <file>`. Admission is by class, not by signer: admitting
-`untrusted_project` for a kind admits every item of that kind signed by
-any key, in every project on the node. Withdrawing it also stops work
+`untrusted_project` for a kind admits every item of that kind whose
+signature line names a key the node has not pinned and whose hash matches,
+whether or not that signature would verify, in every project on the node. Withdrawing it also stops work
 admitted under it from resuming.
 
 **Projects cannot pin keys.** Trust is held only by the node, in
@@ -180,7 +187,7 @@ key the node has pinned, for that project.
 can declare `owns_namespaces` (core owns `ryeos/core`). A project file inside
 an owned namespace, such as a copy of a core runtime at
 `.ryeos/tools/ryeos/core/runtimes/python/function.yaml`, is refused with a 409
-`reserved_namespace_shadow` instead of winning resolution, even when a pinned
+`project_item_shadows_installed_bundle` instead of winning resolution, even when a pinned
 key signed it. An installed bundle's name is reserved the same way, so a
 project item under another installed bundle's name is refused too. See
 [Spaces](spaces.md).
@@ -444,7 +451,11 @@ nothing on the node under `endorsements_covering_nothing`. It reads the node's e
 a body that carries the project, the endorser, the exact targets, the time, a
 nonce and that head, and submits it to the running node. The node checks the
 signature against its signer registry (the endorser must be an active
-`operator`), countersigns the document with a receipt time and stores it under
+`operator`: the configured operator key or an Active Operator-role signer; a key
+linked to the operator's identity is refused with
+`endorsement_endorser_not_operator`, and the cure is `ryeos trust pin --role
+operator <key>`, which makes that key a full operator on this node, not a
+narrower endorsing key), countersigns the document with a receipt time and stores it under
 `<state>/endorsements/`. Two endorsements signed against the same head cannot
 both apply: the second is refused with `endorsement_ledger_moved`, sign again.
 The body names its own time, and a time more than two minutes from the node's

@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T09:22:29Z:b5c1a3cd813d6a0ac8a1b571112fc70940a542827dcd598b6ec59b8fc309a94a:HT2HGv8HTUcUQAuiRlojlHYhBeNKV0Xa4FJzNX/7AbGGAX/ww9kOKDnBda9F2CqMPJD5OWbF94YEag6JGnlcBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T05:17:39Z:fd4c2cad5d3d61cef9ba72f13af1739759940a7340219fd5c7b2237fd14556ad:NVjQ5lYG09akoCSKLVPsIJCz7sDC7Qe+/aV2yIvCCNZ07AeImjoD6w4fD1JHOrpEaz2LaEjnpnOzPrl3I1pvDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [fundamentals, architecture, overview]
@@ -102,7 +102,7 @@ Items are addressed by **canonical ref**: `kind:path/to/item`
 
 Examples:
 - `directive:my-project/deploy` → `.ryeos/directives/my-project/deploy.md`
-- `tool:ryeos/core/sign` → `.ryeos/tools/ryeos/core/sign.yaml`
+- `tool:ryeos/core/fetch` → `.ryeos/tools/ryeos/core/fetch.yaml`
 - `knowledge:ryeos/core/mental-model` → `.ryeos/knowledge/ryeos/core/mental-model.md`
 
 The kind prefix determines which directory to look in. The path is

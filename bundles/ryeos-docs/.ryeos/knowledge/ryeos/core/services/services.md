@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-04T18:59:41Z:2a20e4bdaaab5c72db6092549d855226ccb10778e401796278829168186b7714:qzympwyEmA996/E3FqMPPxb9sD8bla4RtBzdSWsdKscVi3NwI1MKM5xq2sgKpRoVyr2y59vq+h8brqqHONHDBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T21:48:21Z:de061de7defb6ccdf88f79fefe7b8ec09ec2a9cb0483d692a9e9c0878898b514:r0R/RXvMMYcSpoBIiNQjzkNefoa16Q1RL9XBKpDKK2HRPipLyCpz2i7n1SHBpToYOc4zm6NiwrzMd6IpA61YCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 category: ryeos/core
@@ -138,7 +138,9 @@ membership policy); the claimed token file keeps it, and request
 authentication reads it back through the grant's `granted_by`. A token grant
 whose retained record is missing, altered or classless, or whose class the
 policy no longer names, is refused `membership_class_unknown`; a key that
-speaks for the operator's owner is never judged by membership.
+is the operator (the configured operator key, or an Active Operator-role
+signer) is never judged by membership. A key linked to the operator's owner
+holds no operator authority and is judged by membership like any other.
 
 The claim signature covers:
 
@@ -258,6 +260,34 @@ Params: `limit` (1..200, default 50), `cursor`, `if_revision`, `sort`
 `listing: exact_id_only` are left out unless `include_exact_id_only` is set.
 `GET /threads`, `ryeos thread list` and `ryeos remote threads` answer the same
 envelope.
+
+## Core Item List Service
+
+The core bundle ships `items/list` (`items.list`, no caps required). It lists
+the items the caller's reader may resolve, on the shared read envelope with
+schema `ryeos.read.items.list/v1`. Rows are ordered by kind, then canonical
+ref, and each carries `canonical_ref`, `kind`, `bare_id`, `namespace`,
+`label`, `space` (`project` | `bundle`), `executable`, `trust{class, reason}`
+and `name{text, source}`; `source_path` and, on request, `shadowed` reach the
+operator only.
+
+A row's name comes from its kind schema's `display_name` declaration: an
+authored top-level key, then a markdown body's first level-one heading, then
+the leaf of the bare id (`source` is `authored`, `heading` or `derived`). A
+name is read from an item only when the reader judges the item trusted;
+every other item is named by its bare id.
+
+The bundle spaces are readable by any key. A browser seat also reads its own
+project; a signed key reads the project it names by `project` (a `pid:v1:`
+identity its key is admitted to; a path is refused
+`items_list_project_not_identity`, another owner's project
+`no_project_bound`). Params: `limit` (1..200, default 50), `cursor`,
+`if_revision`, `kind`, `space`, `query` (a case-insensitive substring of the
+bare id or label), `include_shadowed` and `project`. `page.total` counts the
+matched rows: `exact`, or `at_least` when the walk was cut short.
+Coverage is `complete`, or `partial` with reason `item_unresolvable`,
+`item_enumeration_failed` or `items_walk_bound` and the counts in its extra
+fields; `coverage.by_kind` and `coverage.by_space` count the matched rows.
 
 ## Core Thread Tree Service
 

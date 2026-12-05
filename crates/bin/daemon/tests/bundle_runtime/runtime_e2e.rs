@@ -89,6 +89,8 @@ serves: {serves}
 default: {default}
 binary_ref: {binary_ref}
 abi_version: "{abi_version}"
+recording_depths:
+  - {{ protocol: "protocol:ryeos/core/runtime", depth: structured }}
 required_caps:
   - runtime.execute
 launch_contract:
@@ -282,6 +284,8 @@ serves: e2e_recovery_kind
 default: true
 binary_ref: {binary_ref}
 abi_version: "v3"
+recording_depths:
+  - {{ protocol: "protocol:ryeos/core/runtime", depth: structured }}
 required_caps:
   - runtime.execute
 native_resume:

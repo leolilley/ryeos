@@ -2276,6 +2276,54 @@ pub struct KindSchema {
     /// A version that is not a comparable version in three parts refuses the
     /// schema at load.
     pub version: Option<String>,
+    /// How an item of this kind is named in listings. Absent means every
+    /// item is named by the leaf of its bare id.
+    pub display_name: Option<DisplayNameDecl>,
+}
+
+/// How a kind's items are named: an authored top-level key of the item's own
+/// document, tried in order, then the first level-one heading of a markdown
+/// body. A reader shows such a name only for an item it judges trusted, and
+/// otherwise the leaf of the bare id.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DisplayNameDecl {
+    #[serde(default)]
+    pub authored: Vec<String>,
+    #[serde(default)]
+    pub heading: bool,
+    /// How much of a body is scanned for a heading.
+    pub heading_scan_bytes: usize,
+    /// The longest name read from an item, in characters.
+    pub max_chars: usize,
+}
+
+impl DisplayNameDecl {
+    /// Most bytes of a body any kind may scan for a heading.
+    pub const MAX_HEADING_SCAN_BYTES: usize = 1 << 20;
+    /// Longest name any kind may declare.
+    pub const MAX_NAME_CHARS: usize = 512;
+
+    fn validate(&self, display: &str) -> Result<(), EngineError> {
+        let refuse = |why: &str| {
+            Err(EngineError::SchemaLoaderError {
+                reason: format!("{display}: invalid `display_name`: {why}"),
+            })
+        };
+        if self.authored.is_empty() && !self.heading {
+            return refuse("names no authored key and no heading");
+        }
+        if self.authored.iter().any(|key| key.trim().is_empty()) {
+            return refuse("an authored key is empty");
+        }
+        if self.heading_scan_bytes == 0 || self.heading_scan_bytes > Self::MAX_HEADING_SCAN_BYTES {
+            return refuse("heading_scan_bytes is outside 1..=1048576");
+        }
+        if self.max_chars == 0 || self.max_chars > Self::MAX_NAME_CHARS {
+            return refuse("max_chars is outside 1..=512");
+        }
+        Ok(())
+    }
 }
 
 /// The signed, kind-owned answer to how an item of the kind comes to act.
@@ -3138,6 +3186,19 @@ fn parse_kind_schema_content(display: &str, content: &str) -> Result<KindSchema,
             })?,
         _ => Activation::default(),
     };
+    let display_name = match data.get("display_name") {
+        Some(value) if !value.is_null() => {
+            let declared =
+                serde_yaml::from_value::<DisplayNameDecl>(value.clone()).map_err(|error| {
+                    EngineError::SchemaLoaderError {
+                        reason: format!("{display}: invalid `display_name`: {error}"),
+                    }
+                })?;
+            declared.validate(display)?;
+            Some(declared)
+        }
+        _ => None,
+    };
     let root_executable = execution
         .as_ref()
         .and_then(|execution| execution.thread_profile.as_ref())
@@ -3186,6 +3247,7 @@ fn parse_kind_schema_content(display: &str, content: &str) -> Result<KindSchema,
         standing_endorsement,
         activation,
         version,
+        display_name,
     })
 }
 
@@ -3258,6 +3320,7 @@ const KIND_SCHEMA_KEYS: &[&str] = &[
     "standing_endorsement",
     "thread_profile",
     "activation",
+    "display_name",
 ];
 
 fn refuse_unknown_kind_schema_keys(
@@ -5820,6 +5883,63 @@ formats:
     }
 
     #[test]
+    fn a_display_name_declaration_loads_with_its_keys_and_bounds() {
+        let tmp = tempdir();
+        let sk = test_signing_key();
+        let ts = test_trust_store(&sk);
+        let declared = format!(
+            "{SCHEMA_WITH_RESOLUTION}display_name:\n  authored: [title]\n  heading: true\n  heading_scan_bytes: 65536\n  max_chars: 120\n"
+        );
+        sign_and_write_schema(&tmp, "directive", &declared, &sk);
+        let registry = KindRegistry::load_base(&[tmp], &ts).unwrap();
+        assert_eq!(
+            registry.get("directive").unwrap().display_name,
+            Some(DisplayNameDecl {
+                authored: vec!["title".to_owned()],
+                heading: true,
+                heading_scan_bytes: 65536,
+                max_chars: 120,
+            })
+        );
+    }
+
+    #[test]
+    fn a_display_name_with_an_unknown_key_or_out_of_bounds_is_refused() {
+        for (block, expected) in [
+            (
+                "display_name:\n  authored: [title]\n  heading_scan_bytes: 1024\n  max_chars: 80\n  markup: html\n",
+                "unknown field `markup`",
+            ),
+            (
+                "display_name:\n  authored: [title]\n  heading_scan_bytes: 4194304\n  max_chars: 80\n",
+                "heading_scan_bytes",
+            ),
+            (
+                "display_name:\n  authored: [title]\n  heading_scan_bytes: 1024\n  max_chars: 0\n",
+                "max_chars",
+            ),
+            (
+                "display_name:\n  heading_scan_bytes: 1024\n  max_chars: 80\n",
+                "no authored key and no heading",
+            ),
+        ] {
+            let tmp = tempdir();
+            let sk = test_signing_key();
+            let ts = test_trust_store(&sk);
+            sign_and_write_schema(
+                &tmp,
+                "directive",
+                &format!("{SCHEMA_WITH_RESOLUTION}{block}"),
+                &sk,
+            );
+            let error = KindRegistry::load_base(&[tmp], &ts)
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains(expected), "{block}: {error}");
+        }
+    }
+
+    #[test]
     fn launch_trust_admitting_unsigned_is_refused() {
         let tmp = tempdir();
         let sk = test_signing_key();
@@ -6222,6 +6342,74 @@ composed_value_contract:
     fn parse_exec(yaml: &str) -> Result<Option<ExecutionSchema>, EngineError> {
         let v: serde_yaml::Value = serde_yaml::from_str(yaml).unwrap();
         parse_execution_schema(&v, "test.yaml")
+    }
+
+    fn shipped_execution(kind_schema: &str) -> ExecutionSchema {
+        parse_exec(kind_schema).unwrap().unwrap()
+    }
+
+    fn shipped_item(source: &str) -> serde_json::Value {
+        serde_yaml::from_str(source).unwrap()
+    }
+
+    const RUNTIME_KIND: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../bundles/core/.ryeos/node/engine/kinds/runtime/runtime.kind-schema.yaml"
+    ));
+    const WORKER_KIND: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../bundles/core/.ryeos/node/engine/kinds/worker/worker.kind-schema.yaml"
+    ));
+    const DIRECTIVE_RUNTIME: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../bundles/directive/.ryeos/runtimes/directive-runtime.yaml"
+    ));
+    const GRAPH_RUNTIME: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../bundles/graph/.ryeos/runtimes/graph-runtime.yaml"
+    ));
+
+    /// A runtime names no protocol itself: its kind fixes `core/runtime`, so
+    /// that is its own protocol and the shipped runtimes' declarations for it
+    /// are admitted. An entry for any session protocol is a foreign claim.
+    #[test]
+    fn a_runtime_declares_depths_for_the_protocol_its_kind_fixes_and_no_other() {
+        let execution = shipped_execution(RUNTIME_KIND);
+        for source in [DIRECTIVE_RUNTIME, GRAPH_RUNTIME] {
+            let declared =
+                crate::protocols::item_recording_depths(&execution, &shipped_item(source)).unwrap();
+            assert_eq!(declared.len(), 1);
+            assert_eq!(declared[0].protocol, "protocol:ryeos/core/runtime");
+            assert_eq!(declared[0].depth.name(), "structured");
+        }
+        let mut foreign = shipped_item(DIRECTIVE_RUNTIME);
+        foreign["recording_depths"] = serde_json::json!([
+            {"protocol": "protocol:ryeos/core/structured_session", "depth": "structured"}
+        ]);
+        let error = crate::protocols::item_recording_depths(&execution, &foreign).unwrap_err();
+        assert_eq!(error.code(), Some("recording_depth_foreign_protocol"));
+    }
+
+    /// A worker names its session protocol; an entry for the runtime protocol
+    /// it is launched through is a foreign claim.
+    #[test]
+    fn a_worker_declares_depths_only_for_the_protocols_it_names() {
+        let execution = shipped_execution(WORKER_KIND);
+        let session = "protocol:ryeos/core/structured_session";
+        let worker = |entries: serde_json::Value| serde_json::json!({"execution_protocol": session, "recording_depths": entries});
+        crate::protocols::item_recording_depths(
+            &execution,
+            &worker(serde_json::json!([{"protocol": session, "depth": "structured"}])),
+        )
+        .unwrap();
+        let error = crate::protocols::item_recording_depths(
+            &execution,
+            &worker(serde_json::json!([
+                {"protocol": "protocol:ryeos/core/runtime", "depth": "structured"}
+            ])),
+        )
+        .unwrap_err();
+        assert_eq!(error.code(), Some("recording_depth_foreign_protocol"));
     }
 
     #[test]
@@ -6884,6 +7072,7 @@ execution:
                 },
                 "lifecycle": {"mode": "managed"},
                 "callback_channel": "none",
+                "recording_depth": "opaque",
                 "holding": {
                     "requires_guarantees": ["isolation:enforced"],
                     "filesystem_authority": "captured_execution",

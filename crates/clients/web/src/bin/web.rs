@@ -14,7 +14,6 @@ use anyhow::{Context, Result, bail};
 use base64::Engine;
 use clap::Parser;
 use ryeos_client_transport::discovery::discover_audience;
-use ryeos_client_transport::signing::operator_signing_key_path;
 use serde::Deserialize;
 
 #[derive(Parser)]
@@ -260,14 +259,15 @@ struct SignedHeaders {
 }
 
 impl WebSigner {
+    /// The key this client signs with: the key selected by `RYEOS_CLIENT_KEY`
+    /// (never a fallback when it fails), otherwise the node's operator key.
     fn resolve(app_root: &std::path::Path) -> Result<Self> {
-        let operator_key = operator_signing_key_path(app_root);
-
-        if operator_key.exists() {
-            return Self::load_from(operator_key);
+        let key = ryeos_client_transport::signing::client_signing_key_path(app_root)
+            .map_err(|error| anyhow::anyhow!("{error}"))?;
+        if key.exists() {
+            return Self::load_from(key);
         }
-
-        bail!("no signing key found at {}", operator_key.display())
+        bail!("no signing key found at {}", key.display())
     }
 
     fn load_from(path: PathBuf) -> Result<Self> {

@@ -252,6 +252,58 @@ fn runtime_state_dir(app_root: &Path) -> std::path::PathBuf {
     app_root.join(ryeos_engine::AI_DIR).join("state")
 }
 
+/// The journal entries recorded for one fire, oldest first, read without
+/// writing or locking. A final line with no newline is a crash-truncated
+/// append that the next append removes, so it is not read as an entry. An
+/// absent journal reads as no entries.
+pub fn read_fire_journal_entries(
+    app_root: &Path,
+    schedule_id: &str,
+    fire_id: &str,
+) -> Result<Vec<FireRecord>> {
+    ryeos_scheduler_contract::validate_schedule_id(schedule_id)?;
+    let path = runtime_state_dir(app_root)
+        .join("schedules")
+        .join(schedule_id)
+        .join("fires.jsonl");
+    match std::fs::symlink_metadata(&path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => {
+            return Err(error).with_context(|| format!("inspect {}", path.display()));
+        }
+        Ok(_) => {}
+    }
+    let content = lillux::read_regular_file_to_string_no_follow(&path)
+        .with_context(|| format!("read fire journal {}", path.display()))?;
+    let complete = match content.rfind('\n') {
+        Some(end) => &content[..end],
+        None => return Ok(Vec::new()),
+    };
+    let mut entries = Vec::new();
+    for (index, line) in complete.split('\n').enumerate() {
+        let record: FireRecord = serde_json::from_str(line).with_context(|| {
+            format!(
+                "decode fire snapshot in {} at line {}",
+                path.display(),
+                index + 1
+            )
+        })?;
+        record.validate()?;
+        if record.schedule_id != schedule_id {
+            bail!(
+                "fire {} belongs to schedule {} but is stored under {}",
+                record.fire_id,
+                record.schedule_id,
+                schedule_id
+            );
+        }
+        if record.fire_id == fire_id {
+            entries.push(record);
+        }
+    }
+    Ok(entries)
+}
+
 /// Commit one complete fire snapshot and synchronously drain the transactional
 /// outbox into its durable JSONL journal. The caller must hold the scheduler
 /// runtime gate for the full call.

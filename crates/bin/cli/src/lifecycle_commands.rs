@@ -18,6 +18,7 @@
 //!   - `ryeos node capacity reanchor` — sign a stopped node's native-capacity account onto the filesystem its data moved to
 //!   - `ryeos node reset execution-history` — explicit offline epoch retirement
 //!   - `ryeos node reset execution-history-scratch` — clear stranded reset scratch
+//!   - `ryeos node reset accounting-ledger` — remove an older-format accounting ledger and its anchor under a signed record
 //!   - `ryeos node reset replay-indexes` — explicit clean-cut replay activation
 //!   - `ryeos node reset external-content-bindings` — retire realization bindings
 //!   - `ryeos node large-objects purge-quarantine` — discard large objects scrub quarantined
@@ -236,6 +237,11 @@ const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
         category: "meta",
     },
     LocalCommandDescriptor {
+        tokens: &["node", "reset", "accounting-ledger"],
+        summary: "Remove an older-format accounting ledger and its anchor under a signed record",
+        category: "maintenance",
+    },
+    LocalCommandDescriptor {
         tokens: &["node", "reset", "replay-indexes"],
         summary: "Discard predecessor graph/provider replay indexes",
         category: "maintenance",
@@ -359,6 +365,11 @@ const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
         tokens: &["trust", "principal", "unpin"],
         summary: "Withdraw a principal's pinned record on a stopped node",
         category: "maintenance",
+    },
+    LocalCommandDescriptor {
+        tokens: &["bundle", "resign"],
+        summary: "Re-sign every item of a bundle source tree under a replacement publisher key given by path; reads no node; writes the source and, beside it, a staging directory and .publisher-locks/",
+        category: "meta",
     },
     LocalCommandDescriptor {
         tokens: &["key", "link-body"],
@@ -595,6 +606,10 @@ pub async fn try_dispatch(
             run_node_auth_revoke_command(&argv[3..], console).map_err(map_local_err)?;
             Ok(true)
         }
+        ("node", Some("reset")) if argv.get(2).map(String::as_str) == Some("accounting-ledger") => {
+            run_node_accounting_ledger_reset_command(&argv[3..], console).map_err(map_local_err)?;
+            Ok(true)
+        }
         ("node", Some("reset")) if argv.get(2).map(String::as_str) == Some("replay-indexes") => {
             run_node_replay_reset_command(&argv[3..], console).map_err(map_local_err)?;
             Ok(true)
@@ -663,6 +678,10 @@ pub async fn try_dispatch(
             ),
         ) => {
             crate::lifecycle_trust::run(verb, &argv[2..], console).map_err(map_local_err)?;
+            Ok(true)
+        }
+        ("bundle", Some("resign")) => {
+            crate::lifecycle_bundle_resign::run(&argv[2..], console).map_err(map_local_err)?;
             Ok(true)
         }
         ("key", Some(verb @ ("link-body" | "link-sign" | "link" | "unlink"))) => {
@@ -1406,6 +1425,94 @@ fn run_node_policy_apply_command(argv: &[String], console: &crate::tty::Console)
             ))?;
         }
     }
+    Ok(())
+}
+
+#[derive(Parser, Debug)]
+#[command(
+    name = "ryeos node reset accounting-ledger",
+    about = "Remove an accounting ledger of an older format, with its financial anchor",
+    long_about = "The one cure for an accounting ledger whose stored format is older than this build. The daemon must be stopped. The ledger (accounting.sqlite3 with its WAL and shm files), its accounting.initialized marker and its financial anchor are removed together, in one step; the credential binding key is kept. The old ledger is not read, so its unsettled reservations and spend are lost: copy the file first if you want to keep it. A ledger at this build's version or a newer one is refused. Before anything is removed, a record signed under your operator key is appended to accounting.resets in runtime state; if that write fails nothing is removed.",
+    no_binary_name = true
+)]
+struct NodeAccountingLedgerResetArgs {
+    /// App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos.
+    #[arg(long)]
+    app_root: Option<PathBuf>,
+
+    /// Required acknowledgement that unsettled reservations and spend in the
+    /// old ledger are lost.
+    #[arg(long)]
+    confirm: bool,
+
+    /// Emit structured JSON.
+    #[arg(long)]
+    json: bool,
+}
+
+fn run_node_accounting_ledger_reset_command(
+    argv: &[String],
+    console: &crate::tty::Console,
+) -> Result<()> {
+    let Some(args) = parse_or_render_help::<NodeAccountingLedgerResetArgs>(argv, console)? else {
+        return Ok(());
+    };
+    if !args.confirm {
+        return Err(anyhow::Error::new(
+            ryeos_node::accounting_reset::AccountingResetRefusal::confirm_required(),
+        ));
+    }
+    let app_root = ryeos_node::NodeConfig::load_local(args.app_root.clone())?.app_root;
+    // Read what the operator consents to before signing: the stored schema and
+    // the ledger file's digest. The handler reads both again under its locks.
+    let runtime_dir = ryeos_engine::roots::RuntimeRoot::new(app_root.clone()).state();
+    let consent = ryeos_node::accounting_reset::inspect_current_for_consent(&runtime_dir)?;
+    let host = crate::offline_apply::CliHost::new();
+    let applied = host.apply(
+        &app_root,
+        "node.reset.accounting-ledger",
+        serde_json::to_value(ryeos_node::accounting_reset::ResetArguments {
+            confirm: true,
+            stored_schema: consent.stored_schema,
+            ledger_sha256: consent.ledger_sha256,
+        })?,
+        std::collections::BTreeMap::new(),
+        std::collections::BTreeMap::new(),
+    )?;
+    let receipt: ryeos_node::accounting_reset::AccountingResetReceipt =
+        serde_json::from_value(applied.result).context("read the accounting reset receipt")?;
+    if args.json {
+        crate::tty::write_json(&serde_json::json!({
+            "status": "reset",
+            "receipt": receipt,
+        }))?;
+        return Ok(());
+    }
+    let anchor = match &receipt.anchor {
+        ryeos_node::accounting_reset::AnchorEvidence::Unreadable(text) => text.clone(),
+        ryeos_node::accounting_reset::AnchorEvidence::Record {
+            site,
+            ledger_epoch,
+            financial_high_water,
+            financial_chain_digest,
+        } => format!(
+            "site {site}, epoch {ledger_epoch}, high water {financial_high_water}, chain {financial_chain_digest}"
+        ),
+    };
+    let mut status =
+        crate::tty::StatusBanner::new(crate::tty::Tone::Good, "ACCOUNTING LEDGER RESET COMPLETE");
+    status.rows = vec![
+        crate::tty::Row::key_value("old schema", receipt.old_schema.to_string()),
+        crate::tty::Row::key_value("files removed", receipt.files_removed.join(", ")),
+        crate::tty::Row::key_value("old anchor", anchor),
+        crate::tty::Row::key_value("held funds", receipt.held.clone()),
+        crate::tty::Row::key_value(
+            "credential binding key",
+            receipt.credential_binding_key.clone(),
+        ),
+        crate::tty::Row::key_value("record", receipt.record_path.clone()),
+    ];
+    console.success(&status)?;
     Ok(())
 }
 
@@ -2420,6 +2527,15 @@ struct InitArgs {
     #[arg(long = "invalidate-binding", action = clap::ArgAction::Append, value_parser = parse_binding_ref)]
     invalidate_bindings: Vec<ryeos_app::node_config::coherence::BindingRef>,
 
+    /// An operator key you already hold, as an absolute path outside the app
+    /// root to an owner-only (0600) PKCS#8 file. It becomes this node's
+    /// operator, signs the init records and the first capacity issuance, and
+    /// is never written into the app root; later operator commands find it
+    /// through RYEOS_CLIENT_KEY or --signing-key. One key on several nodes
+    /// makes a compromise of it a compromise of all of them.
+    #[arg(long)]
+    operator_key: Option<PathBuf>,
+
     /// Emit the exact structured initialization report.
     #[arg(long)]
     json: bool,
@@ -2484,21 +2600,24 @@ async fn run_init_command(argv: &[String], console: &crate::tty::Console) -> Res
         )))?;
     }
 
-    if !args.json
+    // A supplied operator key needs no onboarding ceremony: its identity is
+    // the operator's already.
+    let supplied_key = args
+        .operator_key
+        .as_deref()
+        .map(|path| ryeos_node::SuppliedOperatorKey::read(path, &opts.app_root))
+        .transpose()?;
+    let interactive = supplied_key.is_none()
+        && !args.json
         && !args.non_interactive
-        && console.capabilities().interactive()
-        && !crate::tty::onboarding_flow::supported_geometry()
-    {
+        && console.capabilities().interactive();
+    if interactive && !crate::tty::onboarding_flow::supported_geometry() {
         anyhow::bail!(
             "interactive onboarding requires a terminal of at least 40x12; resize it or pass --non-interactive/--json explicitly"
         );
     }
 
-    if !args.json
-        && !args.non_interactive
-        && console.capabilities().interactive()
-        && crate::tty::onboarding_flow::supported_geometry()
-    {
+    if interactive && crate::tty::onboarding_flow::supported_geometry() {
         return crate::tty::onboarding_flow::run(
             console,
             crate::tty::onboarding_flow::OnboardingOptions {
@@ -2520,8 +2639,17 @@ async fn run_init_command(argv: &[String], console: &crate::tty::Console) -> Res
             "initializing node state",
         )?
     };
+    let ceremony = supplied_key.map(|key| ryeos_node::InitOperatorCeremony {
+        profile: ryeos_node::InitOperatorProfile::default(),
+        entropy_contribution: None,
+        supplied_key: Some(key),
+    });
+    let run = |observe: &mut dyn FnMut(&ryeos_node::InitProgress) -> Result<()>| match ceremony {
+        Some(ceremony) => ryeos_node::run_init_with_operator_ceremony(&opts, ceremony, observe),
+        None => ryeos_node::run_init_with_progress(&opts, observe),
+    };
     let report = if let Some(progress) = progress.as_mut() {
-        ryeos_node::run_init_with_progress(&opts, |event| {
+        run(&mut |event| {
             let label = match event.phase {
                 ryeos_node::InitPhase::PreparingLayout => "preparing node layout",
                 ryeos_node::InitPhase::InitializingIdentity => "initializing operator identity",
@@ -2541,7 +2669,7 @@ async fn run_init_command(argv: &[String], console: &crate::tty::Console) -> Res
             Ok(())
         })
     } else {
-        ryeos_node::run_init(&opts)
+        run(&mut |_| Ok(()))
     }
     .context("ryeos init failed")?;
     if let Some(progress) = progress {
@@ -2558,7 +2686,17 @@ async fn run_init_command(argv: &[String], console: &crate::tty::Console) -> Res
         ));
         status.rows = vec![
             crate::tty::Row::key_value("app root", report.app_root.display().to_string()),
-            crate::tty::Row::key_value("operator", report.user_key_fingerprint),
+            crate::tty::Row::key_value(
+                "operator",
+                if report.operator_key == "supplied" {
+                    format!(
+                        "{} (supplied; held off the node: run operator commands with RYEOS_CLIENT_KEY)",
+                        report.user_key_fingerprint
+                    )
+                } else {
+                    report.user_key_fingerprint
+                },
+            ),
             crate::tty::Row::key_value("node", report.node_key_fingerprint),
             crate::tty::Row::key_value("authoring", report.authoring_key_fingerprint),
             crate::tty::Row::key_value("vault", report.vault_pubkey_fingerprint),
@@ -3516,6 +3654,16 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
         ));
     }
     if initialized {
+        checks.push(accounting_ledger_check(&config.app_root));
+        checks.push(launch_trust_admit_check(&config.app_root));
+    } else {
+        checks.push(check(
+            "launch_trust_admit",
+            NA,
+            serde_json::json!({ "note": "not initialized" }),
+        ));
+    }
+    if initialized {
         checks.push(host_access_check(&config.app_root));
     } else {
         checks.push(check(
@@ -3528,7 +3676,11 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
     // Operator key material left at an old location: init refuses it and
     // nothing reads it, so the node cannot be initialized until it is moved.
     match ryeos_node::operator_layout::check_operator_layout(&config.app_root) {
-        Ok(()) => checks.push(check("operator_key", OK, serde_json::json!({}))),
+        Ok(()) => checks.push(check(
+            "operator_key",
+            OK,
+            operator_key_location(&config.app_root),
+        )),
         Err(error) => checks.push(check(
             "operator_key",
             FAIL,
@@ -3889,6 +4041,27 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
         checks.push(crate::doctor_public_routes::check(&config.app_root).await);
     } else {
         checks.push(crate::doctor_public_routes::not_checked(
+            "this row asks the running daemon, and the node is not running",
+            initialized.then_some("start the node: ryeos start"),
+        ));
+    }
+
+    // Project-product content bindings that can no longer be used.
+    if daemon_running {
+        checks.push(crate::doctor_external_bindings::check(&config.app_root).await);
+    } else {
+        checks.push(crate::doctor_external_bindings::not_checked(
+            "this row asks the running daemon, and the node is not running",
+            initialized.then_some("start the node: ryeos start"),
+        ));
+    }
+
+    // What installed runtimes and workers declare they record, as the running
+    // daemon lists it. A declaration is information, not a guarantee.
+    if daemon_running {
+        checks.push(crate::doctor_recording_depths::check(&config.app_root).await);
+    } else {
+        checks.push(crate::doctor_recording_depths::not_checked(
             "this row asks the running daemon, and the node is not running",
             initialized.then_some("start the node: ryeos start"),
         ));
@@ -4397,6 +4570,30 @@ fn operator_grant_revoked(
 /// each with the time it entered service and its age in days. Age is a
 /// report, never a failure. The row warns when the node has no active
 /// operator or authoring key, because `ryeos init` creates both.
+/// Where the node's operator key lives: on the node's volume, or held off it
+/// (supplied at init), with the stated limit of a key that drives several
+/// nodes. Read from the node's public operator identity; never the key.
+fn operator_key_location(app_root: &Path) -> serde_json::Value {
+    let on_volume = ryeos_engine::roots::RuntimeRoot::new(app_root.to_path_buf())
+        .operator_signing_key_path()
+        .is_file();
+    let fingerprint = ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(app_root)
+        .ok()
+        .map(|operator| operator.fingerprint().to_owned());
+    match (fingerprint, on_volume) {
+        (None, _) => serde_json::json!({}),
+        (Some(fingerprint), true) => serde_json::json!({
+            "operator": fingerprint,
+            "location": "on the node's volume",
+        }),
+        (Some(fingerprint), false) => serde_json::json!({
+            "operator": fingerprint,
+            "location": "held off the node (supplied at init); run operator commands with RYEOS_CLIENT_KEY",
+            "limit": "if this key is the operator of other nodes too, a compromise of it is a compromise of every one of them; until fleet rotation exists, answer a compromise by re-initialising each node under a new key",
+        }),
+    }
+}
+
 fn key_age_check(
     app_root: &std::path::Path,
     now_unix: u64,
@@ -5003,6 +5200,97 @@ fn host_access_check(app_root: &std::path::Path) -> ryeos_core_tools::actions::d
             "host_access",
             FAIL,
             serde_json::json!({ "error": format!("{error:#}"), "fix": fix }),
+        ),
+    }
+}
+
+/// The accounting ledger's stored format against this build, with the cure
+/// when it is older, and the latest recorded reset.
+fn accounting_ledger_check(
+    app_root: &std::path::Path,
+) -> ryeos_core_tools::actions::doctor::CheckResult {
+    use ryeos_core_tools::actions::doctor::{FAIL, OK, WARN};
+    use ryeos_node::accounting_reset::DoctorSeverity;
+    let runtime_dir = ryeos_engine::roots::RuntimeRoot::new(app_root.to_path_buf()).state();
+    let finding = ryeos_node::accounting_reset::doctor_finding(
+        &runtime_dir,
+        ryeos_app::accounting_db::ACCOUNTING_SCHEMA_VERSION,
+    );
+    let status = match finding.severity {
+        DoctorSeverity::Ok => OK,
+        DoctorSeverity::Warn => WARN,
+        DoctorSeverity::Fail => FAIL,
+    };
+    check("accounting_ledger", status, finding.detail)
+}
+
+/// Whether the node's `launch_trust` admission is still in force. It ends by
+/// itself once the node holds more than the operator's history (an admission
+/// token was issued, another principal is pinned, another key holds a grant),
+/// so a policy that still names classes then admits nothing.
+fn launch_trust_admit_check(
+    app_root: &std::path::Path,
+) -> ryeos_core_tools::actions::doctor::CheckResult {
+    use ryeos_core_tools::actions::doctor::{FAIL, NA, OK};
+    use ryeos_node_runtime::node_policy::sections::launch_trust::NodeLaunchTrustPolicy;
+    const NOT_CHECKED: &str =
+        "a second writer of the project tree leaves no node-side trace and is not checked";
+    let loaded = (|| -> Result<NodeLaunchTrustPolicy> {
+        let root = ryeos_engine::roots::RuntimeRoot::new(app_root.to_path_buf());
+        let node = ryeos_node_runtime::identity::NodeIdentity::load(&root.node_signing_key_path())?;
+        NodeLaunchTrustPolicy::load_offline(app_root, &node)
+    })();
+    let policy = match loaded {
+        Ok(policy) => policy,
+        Err(error) => {
+            return check(
+                "launch_trust_admit",
+                FAIL,
+                serde_json::json!({
+                    "error": format!("{error:#}"),
+                    "fix": "publish a complete valid `.ryeos/node/policies/` generation; then run `ryeos node doctor` again",
+                }),
+            );
+        }
+    };
+    if !policy.admits_anything() {
+        return check(
+            "launch_trust_admit",
+            NA,
+            serde_json::json!({ "note": "the launch_trust policy admits nothing" }),
+        );
+    }
+    let grants = match ryeos_node_runtime::config::Config::stored_authorized_keys_dir(app_root) {
+        Ok(grants) => grants,
+        Err(error) => {
+            return check(
+                "launch_trust_admit",
+                FAIL,
+                serde_json::json!({
+                    "error": format!("{error:#}"),
+                    "fix": "repair the node's config.yaml; the admission cannot be judged without the directory the node authenticates grants against",
+                }),
+            );
+        }
+    };
+    match ryeos_node_runtime::launch_trust_admit::admit_end(app_root, &grants) {
+        None => check(
+            "launch_trust_admit",
+            OK,
+            serde_json::json!({
+                "note": "the launch_trust admission is in force: the node holds only the operator's history",
+                "not_checked": NOT_CHECKED,
+            }),
+        ),
+        Some(end) => check(
+            "launch_trust_admit",
+            FAIL,
+            serde_json::json!({
+                "code": end.code(),
+                "reason": end.to_string(),
+                "fix": "set `admit: {}` with `ryeos node policy-apply launch_trust`",
+                "not_checked": NOT_CHECKED,
+            }),
         ),
     }
 }
@@ -5955,6 +6243,50 @@ fn bundle_publisher_service_check(
     }
 }
 
+/// Every `Operator`-role signer this node holds as active. Such a signer is
+/// the node's operator wherever the node asks, exactly as the configured
+/// operator key is; a key linked to the operator's owner is not, and acts only
+/// on its own grant. The row names each active signer so the operator sees who
+/// holds that standing, and the cure for a key that should have it.
+fn operator_signers_check(
+    records: &[ryeos_engine::trust::SignerRecord],
+) -> ryeos_core_tools::actions::doctor::CheckResult {
+    use ryeos_core_tools::actions::doctor::{OK, WARN};
+    let active: Vec<serde_json::Value> = records
+        .iter()
+        .filter(|record| {
+            record.role == ryeos_engine::trust::SignerRole::Operator
+                && record.status == ryeos_engine::trust::SignerStatus::Active
+        })
+        .map(|record| {
+            serde_json::json!({
+                "fingerprint": record.fingerprint,
+                "label": record.label,
+            })
+        })
+        .collect();
+    if active.is_empty() {
+        return check(
+            "operator_signers",
+            WARN,
+            serde_json::json!({
+                "signers": active,
+                "note": "no active Operator-role signer: only the configured operator key is the operator here",
+                "fix": "give a key operator standing on this node with `ryeos trust pin --role operator <key>`",
+            }),
+        );
+    }
+    check(
+        "operator_signers",
+        OK,
+        serde_json::json!({
+            "signers": active,
+            "note": "each active Operator-role signer is the operator on this node; a key linked to the operator's owner is not, and acts only on its own grant",
+            "fix": "to give another key operator standing, run `ryeos trust pin --role operator <key>`",
+        }),
+    )
+}
+
 /// The `remote_pins` doctor row.
 /// The two project registration rows. `project_registrations` verifies every
 /// record under the node key and warns when one name lists more than one
@@ -6118,6 +6450,7 @@ fn trust_identity_checks(app_root: &Path) -> Vec<ryeos_core_tools::actions::doct
         }
     };
     rows.push(known_public_trust_check(app_root, &records));
+    rows.push(operator_signers_check(&records));
     let unscoped: Vec<serde_json::Value> = records
         .iter()
         .filter(|record| {
@@ -7661,7 +7994,15 @@ pub(crate) fn parse_or_render_help<P: Parser>(
 /// the caller, so they need the node's operator key. With another key selected
 /// (`RYEOS_CLIENT_KEY`) they refuse; `help`-style entries touch no node files.
 fn require_operator_key_for_node_files(argv: &[String]) -> Result<(), CliError> {
-    let acts_on_node_files = LOCAL_COMMANDS.iter().any(|descriptor| {
+    if acts_on_node_files(argv) {
+        crate::client_key::require_operator_key(&default_app_root())?;
+    }
+    Ok(())
+}
+
+/// Whether `argv` names a local command that acts on a node's files.
+fn acts_on_node_files(argv: &[String]) -> bool {
+    LOCAL_COMMANDS.iter().any(|descriptor| {
         descriptor.category != "meta"
             && argv.len() >= descriptor.tokens.len()
             && descriptor
@@ -7669,11 +8010,7 @@ fn require_operator_key_for_node_files(argv: &[String]) -> Result<(), CliError> 
                 .iter()
                 .zip(argv)
                 .all(|(want, got)| want == got)
-    });
-    if acts_on_node_files {
-        crate::client_key::require_operator_key(&default_app_root())?;
-    }
-    Ok(())
+    })
 }
 
 fn default_app_root() -> PathBuf {
@@ -7702,6 +8039,16 @@ fn policy_carry_choices(
 #[cfg(test)]
 mod tests {
     use std::path::Path;
+
+    #[test]
+    fn bundle_resign_is_not_subject_to_the_operator_key_for_node_files_check() {
+        let argv = |words: &[&str]| words.iter().map(|w| w.to_string()).collect::<Vec<_>>();
+        assert!(!super::acts_on_node_files(&argv(&[
+            "bundle", "resign", "--source", "/x"
+        ])));
+        // A node-file command is still subject to it.
+        assert!(super::acts_on_node_files(&argv(&["trust", "pin"])));
+    }
 
     fn development_signing_key() -> lillux::crypto::SigningKey {
         lillux::crypto::load_signing_key(
@@ -7751,6 +8098,45 @@ mod tests {
         )
         .unwrap();
         root
+    }
+
+    #[test]
+    fn doctor_lists_every_active_operator_signer_and_no_other() {
+        use ryeos_engine::trust::{SignerRecord, SignerRole, SignerScope, SignerStatus};
+        let record = |seed: u8, role: SignerRole, status: SignerStatus| {
+            SignerRecord::new(
+                &lillux::crypto::SigningKey::from_bytes(&[seed; 32]).verifying_key(),
+                &format!("signer-{seed}"),
+                role,
+                SignerScope::everywhere(),
+                status,
+            )
+        };
+        let none = super::operator_signers_check(&[record(
+            1,
+            SignerRole::Publisher,
+            SignerStatus::Active,
+        )]);
+        assert_eq!(none.name, "operator_signers");
+        assert_eq!(none.status, ryeos_core_tools::actions::doctor::WARN);
+        assert_eq!(none.detail["signers"].as_array().unwrap().len(), 0);
+
+        let row = super::operator_signers_check(&[
+            record(2, SignerRole::Operator, SignerStatus::Active),
+            record(3, SignerRole::Operator, SignerStatus::Retired),
+            record(4, SignerRole::Operator, SignerStatus::Revoked),
+            record(5, SignerRole::Publisher, SignerStatus::Active),
+        ]);
+        assert_eq!(row.status, ryeos_core_tools::actions::doctor::OK, "{row:?}");
+        let listed = row.detail["signers"].as_array().unwrap();
+        assert_eq!(listed.len(), 1, "{row:?}");
+        assert_eq!(listed[0]["label"], "signer-2");
+        assert!(
+            row.detail["fix"]
+                .as_str()
+                .unwrap()
+                .contains("ryeos trust pin --role operator <key>")
+        );
     }
 
     fn known_public_row(root: &Path) -> ryeos_core_tools::actions::doctor::CheckResult {
@@ -7834,6 +8220,12 @@ mod tests {
         assert_eq!(listed["principal"], record.principal);
         assert_eq!(listed["head_seq"], 3);
         assert_eq!(listed["head_digest"], verified.head_digest());
+        assert!(
+            listed["head_digest"]
+                .as_str()
+                .is_some_and(|head| head.starts_with("sha256:")),
+            "a printed head is tagged"
+        );
         let fp = |key: &lillux::crypto::SigningKey| {
             format!(
                 "fp:{}",
@@ -9367,6 +9759,25 @@ mod tests {
             InitArgs::try_parse_from(["--node-profile", "core", "--host-class", "hosted"]).unwrap();
         assert_eq!(parsed.host_class.as_deref(), Some("hosted"));
         assert!(InitArgs::try_parse_from(["--host-class", "hosted"]).is_err());
+    }
+
+    #[test]
+    fn init_takes_a_supplied_operator_key() {
+        use clap::Parser as _;
+        let parsed = InitArgs::try_parse_from([
+            "--node-profile",
+            "core",
+            "--host-class",
+            "local",
+            "--operator-key",
+            "/keys/roadmap-operator.pem",
+            "--non-interactive",
+        ])
+        .unwrap();
+        assert_eq!(
+            parsed.operator_key.as_deref(),
+            Some(Path::new("/keys/roadmap-operator.pem"))
+        );
     }
 
     #[test]

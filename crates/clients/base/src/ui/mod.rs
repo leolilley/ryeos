@@ -64,26 +64,26 @@ pub use binding::{
 };
 pub use content::{ProjectedRecord, SourceBinding, ViewBinding};
 pub use effect::{
-    RyeOsEffect, RyeOsEffectKind, RyeOsEffectOutcome, RyeOsEffectResult, RyeOsEffectResultKind,
-    RyeOsUiError,
+    RyeosEffect, RyeosEffectKind, RyeosEffectOutcome, RyeosEffectResult, RyeosEffectResultKind,
+    RyeosUiError,
 };
 pub use event::{
-    RyeOsEvent, RyeOsFilterField, RyeOsRenameTarget, RyeOsTransportChannel,
-    RyeOsTransportFreshness, RyeOsUiEvent, RyeOsUiIntent,
+    RyeosEvent, RyeosFilterField, RyeosRenameTarget, RyeosTransportChannel,
+    RyeosTransportFreshness, RyeosUiEvent, RyeosUiIntent,
 };
-pub use field::{RyeOsFieldVm, project_field};
+pub use field::{RyeosFieldVm, project_field};
 pub use keymap::{
-    RyeOsKey, RyeOsKeyCommand, RyeOsKeyContext, RyeOsKeyEvent, RyeOsKeyModifiers, ryeos_key_command,
+    RyeosKey, RyeosKeyCommand, RyeosKeyContext, RyeosKeyEvent, RyeosKeyModifiers, ryeos_key_command,
 };
 pub use model::{
-    BrowserSession, BrowserViewport, RyeOsCore, RyeOsEnvelope, RyeOsTransportChannelState,
-    RyeOsTransportState,
+    BrowserSession, BrowserViewport, RyeosCore, RyeosEnvelope, RyeosTransportChannelState,
+    RyeosTransportState,
 };
 pub use reproof::AuthenticatedReproofGuard;
 pub use seat::{InputRoute, InvokeTemplate, SeatEvent, SeatEventKind, SeatFold, SeatLog};
 pub use seat_digest::{SeatPayloadDigestError, seat_payload_digest};
 pub use seat_project::{UiSeatAbsence, UiSeatProject, UiSeatProjectChip};
-pub use source_key::{RyeOsSourceChannel, RyeOsSourceInstanceKey};
-pub use timeline::{RyeOsLiveDelta, RyeOsTimelineEntryVm};
+pub use source_key::{RyeosSourceChannel, RyeosSourceInstanceKey};
+pub use timeline::{RyeosLiveDelta, RyeosTimelineEntryVm};
 pub use tokenize::{InputLine, TokenizeError, classify_line};
-pub use view_model::RyeOsViewModel;
+pub use view_model::RyeosViewModel;

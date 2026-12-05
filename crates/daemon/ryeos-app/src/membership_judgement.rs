@@ -132,7 +132,8 @@ pub fn refuse_member_launch_capability(
 }
 
 /// Whether `grant` is judged by membership: issued by an admission token, not
-/// a peer node's, and not the admitted operator's by key.
+/// a peer node's, and not the operator's own key. A key linked to the operator's owner is judged
+/// by membership like any other.
 fn judged_by_membership(
     state: &AppState,
     grant: &VerifiedAuthorizedKeyGrant,
@@ -140,11 +141,10 @@ fn judged_by_membership(
 ) -> bool {
     grant.granted_by.starts_with("admission:")
         && grant.principal_class != AuthorizedKeyPrincipalClass::RemoteNode
-        && !crate::operator_authority::is_admitted_operator_key(
+        && !crate::operator_authority::is_operator_key(
             &state.config.app_root,
             &state.engine.trust_store,
             fingerprint,
-            lillux::time::unix_secs_now(),
         )
 }
 

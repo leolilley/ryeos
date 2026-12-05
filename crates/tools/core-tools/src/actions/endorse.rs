@@ -40,11 +40,12 @@ pub fn describe_project_items(
     app_root: &Path,
     item_refs: &[String],
     project: &Path,
+    signing_key: &lillux::crypto::SigningKey,
 ) -> Result<Vec<DescribedItem>> {
     if item_refs.is_empty() {
         bail!("endorse requires at least one item ref");
     }
-    let authoring = load_offline_authoring(app_root)?;
+    let authoring = load_offline_authoring(app_root, signing_key)?;
     describe_with(
         &authoring.kinds,
         &authoring.node_trust_store,

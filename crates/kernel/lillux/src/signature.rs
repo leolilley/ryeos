@@ -1,5 +1,5 @@
 use base64::Engine as _;
-use ed25519_dalek::{Signer, SigningKey, Verifier, VerifyingKey};
+use ed25519_dalek::{Signer, SigningKey, VerifyingKey};
 use sha2::{Digest, Sha256};
 
 /// Canonical prefix for the Ed25519 signature envelope.
@@ -25,6 +25,53 @@ pub fn compute_fingerprint(key: &VerifyingKey) -> String {
         let _ = write!(&mut out, "{byte:02x}");
     }
     out
+}
+
+pub mod domains;
+
+/// An item whose content is a framed signing-domain message: its first line
+/// is a registered signing domain, so the item's content hash equals the
+/// digest that domain signs. Signing it would mint a valid signature for the
+/// other domain, so the item signer refuses it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemContentFramed {
+    /// The signing domain the content starts with.
+    pub domain: &'static str,
+}
+
+impl ItemContentFramed {
+    /// Stable machine-readable refusal code.
+    pub fn code(&self) -> &'static str {
+        "item_content_is_framed_message"
+    }
+}
+
+impl std::fmt::Display for ItemContentFramed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{}: item content starts with the signing domain `{}` and would sign as a message of that domain",
+            self.code(),
+            self.domain
+        )
+    }
+}
+
+impl std::error::Error for ItemContentFramed {}
+
+/// Refuse content whose first line is exactly a registered signing domain
+/// (the whole content, or the domain followed by `\n`). Content that only
+/// contains a domain string later, or a longer first line that merely begins
+/// with one, is ordinary item content.
+pub fn refuse_framed_item_content(content: &str) -> Result<(), ItemContentFramed> {
+    for &domain in domains::SIGNING_DOMAINS {
+        if let Some(rest) = content.strip_prefix(domain)
+            && (rest.is_empty() || rest.starts_with('\n'))
+        {
+            return Err(ItemContentFramed { domain });
+        }
+    }
+    Ok(())
 }
 
 pub fn content_hash(content: &str) -> String {
@@ -55,6 +102,32 @@ pub fn sign_content_at_with_options(
     signed_at: &str,
     after_shebang: bool,
 ) -> String {
+    // Callers that sign a body they built themselves cannot start it with a
+    // signing domain; a caller signing content it did not author uses
+    // `try_sign_content_at_with_options` and reports the refusal.
+    match try_sign_content_at_with_options(
+        body,
+        signing_key,
+        prefix,
+        suffix,
+        signed_at,
+        after_shebang,
+    ) {
+        Ok(signed) => signed,
+        Err(refused) => panic!("{refused}"),
+    }
+}
+
+/// The item signer: like [`sign_content_at_with_options`] but refuses content
+/// that is a framed signing-domain message instead of panicking.
+pub fn try_sign_content_at_with_options(
+    body: &str,
+    signing_key: &SigningKey,
+    prefix: &str,
+    suffix: Option<&str>,
+    signed_at: &str,
+    after_shebang: bool,
+) -> Result<String, ItemContentFramed> {
     let (shebang, rest) = split_shebang_body(body, after_shebang);
     let newline = preferred_newline(body);
     // The signature covers every byte of the file except its own line, so a
@@ -64,6 +137,7 @@ pub fn sign_content_at_with_options(
         Some(shebang) => format!("{shebang}{newline}{rest}"),
         None => rest.to_owned(),
     };
+    refuse_framed_item_content(&signed_content)?;
     let hash = content_hash(&signed_content);
     let signature: ed25519_dalek::Signature = signing_key.sign(hash.as_bytes());
     let sig_b64 = base64::engine::general_purpose::STANDARD.encode(signature.to_bytes());
@@ -74,10 +148,10 @@ pub fn sign_content_at_with_options(
         None => format!("{prefix} {SIGNATURE_PREFIX}{signed_at}:{hash}:{sig_b64}:{fp}"),
     };
 
-    match shebang {
+    Ok(match shebang {
         Some(shebang) => format!("{shebang}{newline}{sig_line}{newline}{rest}"),
         None => format!("{sig_line}{newline}{rest}"),
-    }
+    })
 }
 
 pub fn sign_content(
@@ -124,6 +198,7 @@ pub fn sign_content_bounded(
     suffix: Option<&str>,
     maximum_bytes: usize,
 ) -> Result<String, &'static str> {
+    refuse_framed_item_content(body).map_err(|refused| refused.code())?;
     let newline = preferred_newline(body);
     let mut signed_at = FixedSignedAt {
         bytes: [0; 32],
@@ -206,6 +281,24 @@ pub fn sign_content_bounded(
         return Err("signature envelope differs from checked dimensions");
     }
     String::from_utf8(output.into_vec()).map_err(|_| "signed content is not UTF-8")
+}
+
+/// [`sign_content_with_options`] that refuses framed signing-domain content.
+pub fn try_sign_content_with_options(
+    body: &str,
+    signing_key: &SigningKey,
+    prefix: &str,
+    suffix: Option<&str>,
+    after_shebang: bool,
+) -> Result<String, ItemContentFramed> {
+    try_sign_content_at_with_options(
+        body,
+        signing_key,
+        prefix,
+        suffix,
+        &crate::time::iso8601_now(),
+        after_shebang,
+    )
 }
 
 pub fn sign_content_with_options(
@@ -415,11 +508,25 @@ pub fn verified_leading_body<'a>(
     Ok(body)
 }
 
+/// [`check_signature`] as a yes or no.
 pub fn verify_signature(
     content_hash: &str,
     signature_b64: &str,
     verifying_key: &VerifyingKey,
 ) -> bool {
+    check_signature(content_hash, signature_b64, verifying_key).is_ok()
+}
+
+/// Check a base64 Ed25519 signature over `content_hash` through Lillux's one
+/// strict path ([`crate::crypto::PublicKey::verify`]). The refusal keeps its
+/// code: `ed25519_signature_not_strict` for a signature only the non-strict
+/// rules accept, `signature_invalid`, or `signature_malformed`.
+pub fn check_signature(
+    content_hash: &str,
+    signature_b64: &str,
+    verifying_key: &VerifyingKey,
+) -> Result<(), crate::crypto::key::VerifyError> {
+    use crate::crypto::key::{KeyAlgorithm, KeySignature, PublicKey, VerifyError};
     // Ed25519 signatures decode to exactly 64 bytes. Base64 decode_slice may
     // conservatively require 66 slots for an 88-character padded encoding;
     // retain that fixed scratch on the stack rather than allocating a Vec.
@@ -434,12 +541,19 @@ pub fn verify_signature(
         .or_else(|_| {
             base64::engine::general_purpose::URL_SAFE.decode_slice(signature_b64, &mut bytes)
         });
+    let malformed = |found: usize| VerifyError::Malformed {
+        algorithm: KeyAlgorithm::Ed25519,
+        expected: 64,
+        found,
+    };
     match decoded {
-        Ok(64) => match ed25519_dalek::Signature::from_slice(&bytes[..64]) {
-            Ok(sig) => verifying_key.verify(content_hash.as_bytes(), &sig).is_ok(),
-            Err(_) => false,
-        },
-        _ => false,
+        Ok(64) => {
+            let key = PublicKey::from_ed25519(*verifying_key).map_err(|_| VerifyError::Invalid)?;
+            let signature = KeySignature::from_bytes(&bytes[..64]).map_err(|_| malformed(64))?;
+            key.verify(content_hash.as_bytes(), &signature)
+        }
+        Ok(found) => Err(malformed(found)),
+        Err(_) => Err(malformed(0)),
     }
 }
 
@@ -558,6 +672,28 @@ fn is_signature_line(line: &str, prefix: &str, suffix: Option<&str>) -> bool {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn an_item_signature_valid_only_non_strictly_is_refused_not_strict() {
+        use base64::Engine as _;
+        let body = "an item body\n";
+        let hash = content_hash(body);
+        let (public, bytes) = crate::crypto::key::tests::non_strict_only_signature(hash.as_bytes());
+        let key = public.as_ed25519().copied().unwrap();
+        let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+        let fingerprint = compute_fingerprint(&key);
+        let refused = check_signature(&hash, &encoded, &key).unwrap_err();
+        assert_eq!(refused.code(), "ed25519_signature_not_strict");
+        assert!(!verify_signature(&hash, &encoded, &key));
+        assert!(!is_valid_signature_for(
+            &hash,
+            &encoded,
+            &fingerprint,
+            body,
+            &key,
+            &fingerprint
+        ));
+    }
     use super::*;
 
     #[test]

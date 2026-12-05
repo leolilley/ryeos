@@ -1,9 +1,11 @@
-# ryeos:signed:2026-12-01T08:34:31Z:712bc7b248eada8539788deb13d15c903117fd0926eba34d20ed2504cee35e12:P8Ivoduj3p+9EEV++B9aFPv3/EmXvg3yybm9jjPQXiurlMQTXSDr+HUdEMkx19bo8EOIT3EvE5u/GUn18BOrCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-04T02:09:38Z:491dd2e5601d353bc8ae94c81856281d01ab7ac5dd5ab256d457c1c44e643350:D8/ktlbNTjXipQjNiHtEmXFpTjgoOUMHQJLqZIRvIUz0PH0emxVz5yf2kssKoqJQsRX7IUfwbbK87/ZxSWxaDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: runtime
 serves: directive
 default: true
 binary_ref: bin/x86_64-unknown-linux-gnu/ryeos-directive-runtime
 abi_version: "v3"
+recording_depths:
+  - { protocol: "protocol:ryeos/core/runtime", depth: structured }
 native_resume: true
 replay_continuation: true
 required_caps:

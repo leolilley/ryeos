@@ -1,0 +1,15 @@
+# ryeos:signed:2026-12-02T06:45:23Z:dc3270393fe61e7d906a897e8120b1e576ded262623ad156f34f79f05d62b59f:mwSNrERbuIWLDwjjfnVu4LRzYBR1cqyLjoFOTal9Tyy8216kBmuKAwrXieVRVeXxmWDicbOTdxbH1xut2425AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+id: identity/self-enrol
+path: /identity/self-enrol
+methods:
+  - POST
+auth: ryeos_signed_self_certified
+request:
+  body: json
+limits:
+  body_bytes_max: 4096
+  timeout_ms: 30000
+  concurrent_max: 4
+response:
+  mode: json
+  source: service:identity/self-enrol

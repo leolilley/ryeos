@@ -339,6 +339,16 @@ pub(crate) fn require_method_runtime_protocol<'a>(
         .require(protocol_ref)
         .map_err(|_| DispatchError::ProtocolNotRegistered(protocol_ref.to_string()))?;
     subprocess_execution::validate_method_protocol_contract(protocol, kind)?;
+    // The method wire runs at the depth its protocol declares, judged against
+    // the method runtime's own declarations like any other launch.
+    ryeos_engine::protocols::admit_runtime_recording_depth(
+        &protocol.canonical_ref,
+        &protocol.descriptor,
+        &verified_runtime.yaml,
+    )
+    .map_err(|error| DispatchError::RecordingDepthUnavailable {
+        reason: error.to_string(),
+    })?;
     Ok(protocol)
 }
 
@@ -448,21 +458,30 @@ pub struct DispatchRequest<'a> {
 }
 
 /// Check the schema-derived `DispatchCapabilities` for the matched
-/// terminator against the request shape. On mismatch, returns the
-/// V5.2 wording verbatim (pin tests assert byte equality):
-/// * `pushed_head` → "pushed_head not yet supported for native runtimes"
+/// terminator against the request shape. On mismatch:
+/// * a pinned project source on a worker session protocol (one that declares
+///   a persistent session channel) → the typed
+///   [`WORKER_SESSION_REQUIRES_WORKER_EXECUTION_ROOT`] refusal
+/// * a pinned project source on any other protocol that does not admit one →
+///   "this protocol runs only on a live project source"
 /// * `target_site_id` → "remote execution not yet supported for native runtimes"
 /// * `launch_mode == "detached"` → "detached mode not yet supported for native runtimes"
 fn check_dispatch_capabilities(
-    caps: &ryeos_engine::protocol_vocabulary::ProtocolCapabilities,
+    descriptor: &ryeos_engine::protocols::descriptor::ProtocolDescriptor,
     request: &DispatchRequest<'_>,
     declares_pushed_head: bool,
 ) -> Result<(), DispatchError> {
+    let caps = &descriptor.capabilities;
     let is_pushed = matches!(
         request.provenance.project_source(),
         ProjectSourceKind::PushedHead
     );
-    check_pushed_head_capability(caps, is_pushed, declares_pushed_head)?;
+    check_pushed_head_capability(
+        caps,
+        descriptor.session.is_some(),
+        is_pushed,
+        declares_pushed_head,
+    )?;
     if request.target_site_id.is_some() && !caps.allows_target_site {
         return Err(DispatchError::CapabilityRejected {
             reason: "remote execution not yet supported for native runtimes".into(),
@@ -493,20 +512,46 @@ pub(crate) fn pushed_head_declaration_if_gated(
     }
 }
 
+/// Stable code of the refusal for a worker session item dispatched directly
+/// on a pinned project source.
+pub const WORKER_SESSION_REQUIRES_WORKER_EXECUTION_ROOT: &str =
+    "worker_session_requires_worker_execution_root";
+
 /// A pushed-head project source needs the protocol to allow it and, when the
 /// protocol requires a declaration, the launched item to have declared the
 /// pinned-snapshot project source through its kind's signed projection.
+///
+/// A worker session protocol never admits a pinned source on a direct
+/// dispatch: the session takes its pinned generation from the
+/// `worker_execution` root it runs under, which also holds the dedicated
+/// session's own fences (root operation, credential gate, one session per
+/// root). Dispatching the session item directly would bypass them, so it is
+/// refused with its own typed code.
+///
+/// No dispatch path reaches the worker session refusal today: a hop
+/// terminates only on a kind that declares a thread profile, and the worker
+/// kind declares a terminator without one, so a worker item is refused
+/// earlier. The guard stays so that a root-executable worker kind could not
+/// bypass the `worker_execution` root.
 fn check_pushed_head_capability(
     caps: &ryeos_engine::protocol_vocabulary::ProtocolCapabilities,
+    session_protocol: bool,
     is_pushed: bool,
     declares_pushed_head: bool,
 ) -> Result<(), DispatchError> {
     if !is_pushed {
         return Ok(());
     }
+    if !caps.allows_pushed_head && session_protocol {
+        return Err(DispatchError::LaunchPolicyForbidden {
+            code: WORKER_SESSION_REQUIRES_WORKER_EXECUTION_ROOT.to_owned(),
+            message: "a worker session runs only under a worker_execution root, which takes the pinned project generation".to_owned(),
+            binding: None,
+        });
+    }
     if !caps.allows_pushed_head {
         return Err(DispatchError::CapabilityRejected {
-            reason: "pushed_head not yet supported for native runtimes".into(),
+            reason: "this protocol runs only on a live project source; a pinned project generation is not admitted".into(),
         });
     }
     if caps.pushed_head_requires_declaration && !declares_pushed_head {
@@ -5659,6 +5704,30 @@ fn finish_root_dispatch_preflight(
                 .protocols
                 .require(&protocol_ref)
                 .map_err(|_| DispatchError::ProtocolNotRegistered(protocol_ref))?;
+            // The item's own composed descriptor must declare the depth this
+            // protocol requires; checked before anything is spawned.
+            let depths = ryeos_engine::protocols::item_recording_depths(
+                execution,
+                &root_admission.resolution_output().composed.composed,
+            )
+            .map_err(|error| match error.code() {
+                Some("recording_depth_foreign_protocol") => {
+                    DispatchError::RecordingDepthForeignProtocol {
+                        reason: error.to_string(),
+                    }
+                }
+                _ => DispatchError::RecordingDepthUnavailable {
+                    reason: error.to_string(),
+                },
+            })?;
+            ryeos_engine::protocols::admit_recording_depth(
+                &selected.canonical_ref,
+                &selected.descriptor,
+                &depths,
+            )
+            .map_err(|error| DispatchError::RecordingDepthUnavailable {
+                reason: error.to_string(),
+            })?;
             validate_direct_result_retention(
                 selected,
                 root_admission.resolved_result_policy().retention,
@@ -7067,19 +7136,53 @@ mod tests {
     #[test]
     fn a_pushed_head_needs_the_protocol_and_when_required_the_item_declaration() {
         // not a pushed head: nothing is checked
-        assert!(check_pushed_head_capability(&capabilities(false, false), false, false).is_ok());
+        assert!(
+            check_pushed_head_capability(&capabilities(false, false), false, false, false).is_ok()
+        );
         // closed protocol refuses regardless of any declaration
-        assert!(check_pushed_head_capability(&capabilities(false, false), true, true).is_err());
+        assert!(
+            check_pushed_head_capability(&capabilities(false, false), false, true, true).is_err()
+        );
         // open protocol without a declaration requirement admits every item
-        assert!(check_pushed_head_capability(&capabilities(true, false), true, false).is_ok());
+        assert!(
+            check_pushed_head_capability(&capabilities(true, false), false, true, false).is_ok()
+        );
         // declaration-gated protocol admits only the declaring item
-        assert!(check_pushed_head_capability(&capabilities(true, true), true, true).is_ok());
-        let refused = check_pushed_head_capability(&capabilities(true, true), true, false)
+        assert!(check_pushed_head_capability(&capabilities(true, true), false, true, true).is_ok());
+        let refused = check_pushed_head_capability(&capabilities(true, true), false, true, false)
             .unwrap_err()
             .to_string();
         assert!(
             refused.contains("declare the pinned snapshot project lane"),
             "{refused}"
+        );
+    }
+
+    #[test]
+    fn a_worker_session_protocol_refuses_a_pinned_source_typed_and_others_keep_their_wording() {
+        let refused = check_pushed_head_capability(&capabilities(false, false), true, true, false)
+            .unwrap_err();
+        assert_eq!(
+            refused.code(),
+            WORKER_SESSION_REQUIRES_WORKER_EXECUTION_ROOT
+        );
+        let text = refused.to_string();
+        assert!(
+            text.contains("runs only under a worker_execution root") && !text.contains("not yet"),
+            "{text}"
+        );
+        // a live source on a session protocol is not judged here
+        assert!(
+            check_pushed_head_capability(&capabilities(false, false), true, false, false).is_ok()
+        );
+        // a closed protocol that is not a session keeps its own wording
+        let other = check_pushed_head_capability(&capabilities(false, false), false, true, false)
+            .unwrap_err();
+        assert_eq!(other.code(), "capability_rejected");
+        let other = other.to_string();
+        assert!(
+            other.contains("runs only on a live project source") && !other.contains("not yet"),
+            "{other}"
         );
     }
 
@@ -7245,7 +7348,7 @@ mod tests {
             ),
         };
         let direct = reserved_namespace_shadow_error(&error).expect("typed refusal");
-        assert_eq!(direct.code(), "reserved_namespace_shadow");
+        assert_eq!(direct.code(), "project_item_shadows_installed_bundle");
         assert_eq!(direct.http_status(), axum::http::StatusCode::CONFLICT);
 
         let wrapped = anyhow::Error::new(error).context("admitted root resolution failed");

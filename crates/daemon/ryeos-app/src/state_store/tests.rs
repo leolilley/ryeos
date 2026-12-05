@@ -9,6 +9,7 @@ mod birth_tests;
 mod core_tests;
 mod launch_tests;
 mod lineage_tests;
+mod turn_metrics_tests;
 mod workspace_handoff_tests;
 mod workspace_input_roots_tests;
 
@@ -179,6 +180,7 @@ pub(super) fn rooted_bundle_proof_fixture(
             protocol_descriptor_document: protocol_document,
             command: Command::NodePolicy,
             admitted_project_root: None,
+            recording_depths: Vec::new(),
         },
         execution_realization_hash: "2".repeat(64),
         source_binding_hash: None,
@@ -414,6 +416,7 @@ pub(super) fn signed_direct_storage_root(store: &StateStore, thread_id: &str, ex
         execution_plan,
         protocol_descriptor_document,
         admitted_project_root: None,
+        recording_depths: Vec::new(),
         command: if external {
             AdmittedDirectCommandClosure::ContentAddressed {
                 executable_blob_hash: command_hash,

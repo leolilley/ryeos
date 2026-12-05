@@ -156,8 +156,6 @@ handler_fns = ["handle"]
 
 [services."bundle/remove"]
 
-[services."bundle/sign"]
-
 [services."bundle/smoke"]
 handler_fns = ["handle"]
 
@@ -357,6 +355,10 @@ gate_in = ["crates/daemon/ryeos-app/src/operator_runtime_snapshot.rs::get_qualif
 handler_fns = ["handle"]
 gate_in = ["crates/daemon/ryeos-app/src/operator_external_content.rs::scrub"]
 
+[services."external-content/stranded"]
+handler_fns = ["handle", "report"]
+gate_in = ["crates/daemon/ryeos-app/src/operator_external_content/stranded.rs::active_project_bindings"]
+
 [services."external-content/terminate-bootstrap-runtime-source"]
 handler_fns = ["terminate_bootstrap_runtime_source"]
 gate_in = ["crates/daemon/ryeos-app/src/operator_runtime_snapshot.rs::terminate_bootstrap_source", "crates/daemon/ryeos-app/src/operator_runtime_snapshot.rs::get_bootstrap_source"]
@@ -446,9 +448,21 @@ filter = ["ctx.fingerprint == req.delegator"]
 handler_fns = ["handle"]
 filter = ["was_granted_by(&ctx.fingerprint)"]
 
+[services."identity/self-enrol"]
+handler_fns = ["handle"]
+filter = ["ctx.fingerprint"]
+
+[services."identity/self-enrol-renew"]
+handler_fns = ["handle_renew"]
+filter = ["ctx.fingerprint"]
+
 [services."items/effective"]
 handler_fns = ["handle"]
 filter = ["admit_handler_live_path("]
+
+[services."items/list"]
+handler_fns = ["handle", "project_scope", "admit_project"]
+filter = ["ctx.thread_reader()", "admit_handler_live_path(", "admit_live_project_path("]
 
 [services."items/revised"]
 handler_fns = ["handle", "endorsed_changes", "endorsed_project"]
@@ -741,6 +755,10 @@ filter = ["require_owner("]
 handler_fns = ["handle"]
 filter = ["require_owner("]
 
+[services."scheduler/explain_fire"]
+handler_fns = ["handle"]
+filter = ["require_owner("]
+
 [services."scheduler/list"]
 handler_fns = ["handle"]
 filter = ["visible_to("]
@@ -848,6 +866,10 @@ filter = ["ctx.thread_reader()", "authorize_exact_thread_subjects(", "authorize_
 handler_fns = ["handle"]
 filter = ["asserted_by = Some(ctx.fingerprint"]
 
+[services."threads/usage/window"]
+handler_fns = ["handle", "handle_at"]
+filter = ["asserted_by = match req.scope", "Scope::Own => Some(ctx.fingerprint"]
+
 [services."tool/env-check"]
 handler_fns = ["handle"]
 filter = ["admit_handler_live_path("]
@@ -951,10 +973,6 @@ filter = ["require_seat_caller("]
 
 [services."ui/ryeos-ui/item/inspect"]
 handler_fns = ["handle_item_inspect"]
-filter = ["require_seat_caller("]
-
-[services."ui/ryeos-ui/items/list"]
-handler_fns = ["handle_items_list"]
 filter = ["require_seat_caller("]
 
 [services."ui/ryeos-ui/node/activity"]

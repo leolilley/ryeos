@@ -448,6 +448,71 @@ class E2EFamilySelection(unittest.TestCase):
                       "\n".join(classify_mod.check_e2e_coverage(root)[0]))
 
 
+class TestSharding(unittest.TestCase):
+    """A merge gate shards the changed crates' tests when their measured seconds exceed the budget."""
+
+    SECONDS = ("seconds:\n  pkg-a: 100.0\n  pkg-a::one: 900.0\n  pkg-a::bin/tool: 10.0\n"
+               "  pkg-b: 3000.0\n  pkg-c: 50.0\n")
+
+    def root(self, seconds=SECONDS, merge_gate="[merge_gate]\nsharded_budget_seconds = 3600\n"):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        (root / classify_mod.TEST_SECONDS).parent.mkdir(parents=True)
+        (root / classify_mod.TEST_SECONDS).write_text(seconds)
+        (root / classify_mod.E2E_COVERAGE).parent.mkdir(parents=True)
+        (root / classify_mod.E2E_COVERAGE).write_text('[tests.x]\ncovers = []\n\n' + merge_gate)
+        return root
+
+    @staticmethod
+    def entry(package, *args):
+        return {"package": package, "manifest": None, "args": list(args)}
+
+    def test_a_whole_package_counts_all_its_binaries(self):
+        _, reason = classify_mod.test_sharding(self.root(), [self.entry("pkg-a")])
+        self.assertIn("1010 s of measured tests selected", reason)
+
+    def test_named_test_binaries_count_only_themselves(self):
+        _, reason = classify_mod.test_sharding(self.root(), [self.entry("pkg-a", "--test", "one")])
+        self.assertIn("900 s of measured tests selected", reason)
+
+    def test_lib_and_bins_count_the_unit_tests_only(self):
+        _, reason = classify_mod.test_sharding(self.root(), [self.entry("pkg-a", "--lib", "--bins", "--no-tests=pass")])
+        self.assertIn("110 s of measured tests selected", reason)
+
+    def test_an_argument_it_cannot_narrow_by_counts_the_whole_package(self):
+        _, reason = classify_mod.test_sharding(self.root(), [self.entry("pkg-a", "--features", "x")])
+        self.assertIn("1010 s of measured tests selected", reason)
+
+    def test_a_selection_under_the_budget_keeps_the_changed_crates_job(self):
+        sharded, reason = classify_mod.test_sharding(self.root(), [self.entry("pkg-a"), self.entry("pkg-c")])
+        self.assertFalse(sharded)
+        self.assertIn("1060 s of measured tests selected, budget 3600 s", reason)
+
+    def test_a_selection_over_the_budget_shards(self):
+        sharded, reason = classify_mod.test_sharding(self.root(), [self.entry("pkg-a"), self.entry("pkg-b")])
+        self.assertTrue(sharded)
+        self.assertIn("4010 s of measured tests selected, budget 3600 s, 99% of the workspace's 4060 s", reason)
+
+    def test_an_unmeasured_package_counts_as_the_mean(self):
+        # the mean measured package is 4060 / 3 s
+        sharded, reason = classify_mod.test_sharding(self.root(), [self.entry("pkg-b"), self.entry("pkg-new")])
+        self.assertTrue(sharded)
+        self.assertIn("4353 s of measured tests selected", reason)
+
+    def test_a_missing_or_bad_budget_is_a_fault(self):
+        for table in ("", "[merge_gate]\nsharded_budget_seconds = 0\n", "[merge_gate]\nsharded_budget_seconds = 1\nextra = 2\n"):
+            with self.assertRaises(ValueError):
+                classify_mod.test_sharding(self.root(merge_gate=table), [self.entry("pkg-a")])
+
+    def test_empty_seconds_data_is_a_fault(self):
+        with self.assertRaises(ValueError):
+            classify_mod.test_sharding(self.root(seconds="seconds:\n"), [self.entry("pkg-a")])
+
+    def test_the_shipped_budget_reads(self):
+        self.assertEqual(classify_mod.sharded_budget(TOP), 3600.0)
+
+
 class E2ERouting(unittest.TestCase):
     """Tests that need another bundle set or the process-scope job leave the ordinary shards."""
 
@@ -555,7 +620,10 @@ class WorkflowWiring(unittest.TestCase):
         jobs = yaml.safe_load((TOP / ".github/workflows/ci.yml").read_text())["jobs"]
         script = next(s["run"] for s in jobs["classify"]["steps"] if s.get("id") == "classify")
         full = script.split('if [[ "$EVENT" != workflow_dispatch || "$MERGE_GATES" != true ]]; then', 1)[1]
-        full = full.split("\n          fi\n", 1)[0]
+        # yaml.safe_load strips the run block's indentation, so the full-run branch ends
+        # at the first unindented `fi`; the slice must stop there.
+        full = full.split("\nfi\n", 1)[0]
+        self.assertNotIn("Gate: full (classifier failed)", full, "the slice reached the merge-gate branch")
         self.assertIn("classify-merge-gate.py --base-ref origin/next --rule wide", full)
         want = 'grep -E \'^(e2e_routed_all|e2e_exclude)=\' "$RUNNER_TEMP/classification" >> "$GITHUB_OUTPUT"'
         self.assertIn(want, full)
@@ -591,6 +659,33 @@ class WorkflowWiring(unittest.TestCase):
             if "actions/download-artifact@" in str(step.get("uses", "")) and "timeout-minutes" not in step
         ]
         self.assertEqual(unbounded, [])
+
+    def test_the_non_matrix_handoff_tests_split_across_shards_one_and_seven(self):
+        import yaml
+
+        jobs = yaml.safe_load((TOP / ".github/workflows/ci.yml").read_text())["jobs"]
+        job = jobs["process-scope-e2e"]
+        self.assertIn("[1, 2, 3, 4, 5, 6, 7]", job["strategy"]["matrix"]["shard"])
+        steps = {step.get("name"): step for step in job["steps"]}
+        matrix = steps["Handoff acceptance matrix cases of this shard (real isolation)"]
+        self.assertIn("matrix.shard != 1 && matrix.shard != 7", matrix["if"])
+        self.assertIn('plan --shards "$((SHARDS - 2))"', matrix["run"])
+        half = steps["Handoff crash recovery, this shard's half of the non-matrix tests (real isolation)"]
+        self.assertIn("(matrix.shard == 1 || matrix.shard == 7)", half["if"])
+        self.assertIn("tests-plan --listing", half["run"])
+        self.assertIn('run-suite" handoff_crash_recovery_e2e "@$dir/plan"', half["run"])
+        report = {step.get("name"): step for step in jobs["process-scope-e2e-report"]["steps"]}
+        self.assertIn("tests-merge", report["Every non-matrix handoff test ran exactly once"]["run"])
+
+    def test_a_sharded_merge_gate_runs_the_archive_and_shards_instead_of_the_changed_crates_job(self):
+        import yaml
+
+        jobs = yaml.safe_load((TOP / ".github/workflows/ci.yml").read_text())["jobs"]
+        self.assertIn("steps.classify.outputs.test_sharded || 'true'", str(jobs["classify"]["outputs"]["test_sharded"]))
+        self.assertIn("needs.classify.outputs.test_sharded != 'true'", jobs["touched-tests"]["if"])
+        self.assertIn("inputs.merge_gates && needs.classify.outputs.test_sharded == 'true'", jobs["workspace-archive"]["if"])
+        self.assertIn("needs.classify.outputs.test_sharded == 'true'", jobs["bundles"]["if"])
+        self.assertIn("workspace-archive", jobs["test-shard"]["needs"])
 
     def test_classify_publishes_both_outputs(self):
         text = (TOP / ".github/workflows/ci.yml").read_text()
@@ -1245,6 +1340,42 @@ class RustCacheSteps(unittest.TestCase):
         self.assertTrue(any(file.parent.name != "workflows" for file in self.workflow_files()))
 
 
+class ReleaseBodyIsNeverGenerated(unittest.TestCase):
+    """The release page body comes from the tagged tree's release notes. GitHub's
+    generated notes (`gh release create --generate-notes`, or the
+    `generate_release_notes` input of a release action) are refused in every
+    workflow and composite action."""
+
+    FORBIDDEN = ("--generate-notes", "generate_release_notes")
+
+    def violations(self, name: str, text: str) -> list[str]:
+        out = []
+        for number, line in enumerate(text.split("\n"), 1):
+            if line.lstrip().startswith("#"):
+                continue
+            for token in self.FORBIDDEN:
+                if token in line:
+                    out.append(f"{name}:{number} uses {token}")
+        return out
+
+    def test_no_workflow_or_action_generates_release_notes(self):
+        github = TOP / ".github"
+        files = sorted([*github.rglob("*.yml"), *github.rglob("*.yaml")])
+        self.assertGreaterEqual(len(files), 2, "the scan must find the workflow files")
+        problems: list[str] = []
+        for file in files:
+            problems += self.violations(str(file.relative_to(TOP)), file.read_text())
+        self.assertEqual(problems, [])
+
+    def test_the_scan_refuses_generated_notes_in_either_form(self):
+        self.assertEqual(len(self.violations("w", "        run: gh release create v1 --generate-notes\n")), 1)
+        self.assertEqual(len(self.violations("w", "        with:\n          generate_release_notes: true\n")), 1)
+
+    def test_the_scan_accepts_a_notes_file_and_comments(self):
+        self.assertEqual(self.violations("w", "        run: gh release create v1 --notes-file body.md\n"), [])
+        self.assertEqual(self.violations("w", "      # never --generate-notes\n"), [])
+
+
 class AcknowledgedAdvisoryNeedsStableToolchain(unittest.TestCase):
     """RUSTSEC-2026-0620 (curve25519-dalek 4.1.3, AVX-512 backend) is ignored in
     deny.toml because that backend compiles only under a nightly rustc and every
@@ -1334,6 +1465,12 @@ class UnsignedItems(unittest.TestCase):
         ITEM_ROOT + "/tools/ryeos/development/runner-host/lib/handoff-matrix-case-seconds.yaml":
             "data under the tool kind's excluded lib/; its only reader, handoff-matrix-shards.py beside it, "
             "reads its case lines without a YAML library and verifies no signature",
+        ITEM_ROOT + "/tools/ryeos/development/repository-validation/lib/pre-review.yaml":
+            "data under the tool kind's excluded lib/; its only reader, pre-review.py beside it, "
+            "loads it with yaml.safe_load and verifies no signature",
+        ITEM_ROOT + "/tools/ryeos/development/runner-host/lib/handoff-test-seconds.yaml":
+            "data under the tool kind's excluded lib/; its only reader, handoff-matrix-shards.py beside it, "
+            "reads its test lines without a YAML library and verifies no signature",
     }
 
     # path -> owner (and the row that decides it).
