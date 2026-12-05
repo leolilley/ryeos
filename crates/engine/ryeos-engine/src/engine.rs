@@ -7000,11 +7000,18 @@ formats:
             fs::write(path, text).unwrap();
         };
         let engine_over = |bundle: &Path| {
+            let kinds = crate::test_support::load_live_kind_registry();
+            let composers = crate::composers::ComposerRegistry::from_kinds(
+                &kinds,
+                &crate::test_support::load_live_handler_registry(),
+            )
+            .unwrap();
             Engine::new(
-                crate::test_support::load_live_kind_registry(),
+                kinds,
                 crate::parsers::test_helpers::dispatcher_with_canonical_bundle_descriptors(),
                 vec![],
             )
+            .with_composers(composers)
             .with_trust_store(test_trust_store())
             .with_registered_bundle_roots(vec![
                 crate::item_resolution::RegisteredBundleRoot {
@@ -7017,23 +7024,33 @@ formats:
 
         let bundle = tempdir();
         let key = test_signing_key();
-        install(&bundle, "workers/fixture/ok.yaml", &worker_body, Some(&key));
         install(
             &bundle,
-            "workers/fixture/foreign.yaml",
+            "workers/claude-code/ok.yaml",
+            &worker_body,
+            Some(&key),
+        );
+        install(
+            &bundle,
+            "workers/claude-code/foreign.yaml",
             &foreign_body,
             Some(&key),
         );
-        install(&bundle, "workers/fixture/unsigned.yaml", &worker_body, None);
         install(
             &bundle,
-            "workers/fixture/untrusted.yaml",
+            "workers/claude-code/unsigned.yaml",
+            &worker_body,
+            None,
+        );
+        install(
+            &bundle,
+            "workers/claude-code/untrusted.yaml",
             &worker_body,
             Some(&other_key),
         );
         install(
             &bundle,
-            "runtimes/fixture/graph.yaml",
+            "runtimes/graph-runtime.yaml",
             &runtime_body,
             Some(&key),
         );
@@ -7057,14 +7074,14 @@ formats:
                 (
                     "protocol:ryeos/core/runtime",
                     "structured",
-                    vec!["runtime:fixture/graph"]
+                    vec!["runtime:graph-runtime"]
                 ),
-                (session, "structured", vec!["worker:fixture/ok"]),
+                (session, "structured", vec!["worker:claude-code/ok"]),
             ],
             "{why}"
         );
         assert_eq!(listing.refused.len(), 1, "{why}");
-        assert_eq!(listing.refused[0].item, "worker:fixture/foreign");
+        assert_eq!(listing.refused[0].item, "worker:claude-code/foreign");
         assert_eq!(listing.refused[0].code, "recording_depth_foreign_protocol");
         assert_eq!(listing.unverified.len(), 2, "{why}");
 
