@@ -16,7 +16,7 @@
 //! - A self-enrolled key whose owner moves loses its enrolled grant: the grant
 //!   was written because the key's owner was a listed principal, so when the
 //!   owner the registry now gives the key differs from the one recorded on the
-//!   grant (a pin, unpin, re-pin, link revoke or unlink moved it), the grant
+//!   grant (a pin, unpin or re-pin moved it), the grant
 //!   ends in the same step ([`end_moved_enrolments`]). Its delegates, if it
 //!   had any, keep acting.
 //!
@@ -140,7 +140,7 @@ pub fn end_signer_grants(
 }
 
 /// End the enrolled grant of every self-enrolled key whose owner is no longer
-/// the one the grant records. Call after a pin, unpin, re-pin, link or unlink
+/// the one the grant records. Call after a pin, unpin or re-pin
 /// is written: the owner graph is read fresh from `app_root`, so it sees the
 /// change. A key that still resolves to its recorded owner keeps its grant. A
 /// key that resolves to no owner (retired, revoked, in conflict) or to another
@@ -272,10 +272,29 @@ mod tests {
         .unwrap()
     }
 
+    /// Pin the operator's principal record: an inception, an `add_key` event
+    /// for `added`, and a `retire_key` event for it when `retired`.
+    fn pin_record(rig: &Rig, operator: &SigningKey, added: &SigningKey, retired: bool) {
+        use ryeos_engine::trust::PrincipalEventKind;
+        let mut events = vec![(PrincipalEventKind::AddKey, operator, added)];
+        if retired {
+            events.push((PrincipalEventKind::RetireKey, operator, added));
+        }
+        let record = ryeos_engine::trust::principal_record_for_tests(operator, &events);
+        ryeos_engine::trust::write_principal_pin(
+            rig.app_root.path(),
+            rig.node.signing_key(),
+            &record,
+            &"aa".repeat(32),
+        )
+        .unwrap();
+    }
+
     #[test]
-    fn self_enrol_grant_is_kept_while_the_owner_holds_and_ends_when_unlinked() {
+    fn self_enrol_grant_is_kept_while_the_owner_holds_and_ends_when_the_key_is_retired() {
         let rig = rig();
         let (operator, enrolled, bystander) = (key(1), key(2), key(3));
+        pin_record(&rig, &operator, &enrolled, false);
         let trust =
             ryeos_engine::trust::TrustStore::load_node_registry(rig.app_root.path()).unwrap();
         let owner = trust
@@ -283,19 +302,12 @@ mod tests {
             .unwrap()
             .principal
             .to_string();
-        let link = ryeos_engine::trust::pin_link_for_tests(
-            rig.app_root.path(),
-            rig.node.signing_key(),
-            &operator,
-            &enrolled,
-            &owner,
-            3_600,
-        )
-        .unwrap();
+        let resolved = trust.owner_for(&fp(&enrolled)).unwrap();
+        assert_eq!(resolved.principal.to_string(), owner);
         let evidence = EnrolmentEvidence {
             owner: owner.clone(),
             policy_generation: "d".repeat(64),
-            via: format!("linked:{}", link.id),
+            via: serde_json::to_string(&resolved.via).unwrap(),
         };
         write_grant(&rig, &enrolled, &evidence.to_granted_by());
         // A grant that is not an enrolled one is never judged by this rule.
@@ -305,7 +317,8 @@ mod tests {
         assert!(ended.revoked.is_empty(), "the owner has not moved");
         assert!(holds_a_grant(&rig, &enrolled));
 
-        unlink_all(&rig, &operator, &link.id);
+        // Re-pinning the record with the key retired moves its owner.
+        pin_record(&rig, &operator, &enrolled, true);
         let ended = end_moved(&rig, &operator);
         assert_eq!(ended.revoked.len(), 1);
         assert_eq!(ended.revoked[0].fingerprint, fp(&enrolled));
@@ -317,18 +330,6 @@ mod tests {
 
         let rerun = end_moved(&rig, &operator);
         assert!(rerun.revoked.is_empty(), "a rerun converges");
-    }
-
-    fn unlink_all(rig: &Rig, operator: &SigningKey, link_id: &str) {
-        crate::key_link::unlink_keys(
-            rig.app_root.path(),
-            &rig.node,
-            &crate::key_link::UnlinkSelector::Id(link_id.to_owned()),
-            &format!("fp:{}", fp(operator)),
-            "test unlink",
-            lillux::time::unix_secs_now(),
-        )
-        .unwrap();
     }
 
     #[test]

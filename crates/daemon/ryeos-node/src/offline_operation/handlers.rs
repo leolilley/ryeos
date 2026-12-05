@@ -1958,7 +1958,7 @@ impl KeyUnlinkArguments {
 
 /// End the enrolled grant of every self-enrolled key the change just made no
 /// longer belongs to the owner its grant records. Runs in the same operation
-/// as the pin, unpin, link or unlink that moved the owner.
+/// as the pin or unpin that moved the owner.
 fn end_moved_enrolments(
     ctx: &HandlerContext<'_>,
 ) -> Result<crate::signer_grants::SignerGrantsEnded> {
@@ -1986,14 +1986,10 @@ pub(super) fn key_link(ctx: &HandlerContext<'_>) -> Result<Value> {
     let outcome =
         crate::key_link::link_key(ctx.app_root, ctx.node, &trust, arguments.link, linked_at)?;
     let linked_key = outcome.key.clone();
-    let moved = end_moved_enrolments(ctx)?;
     let mut receipt = serde_json::to_value(outcome)?;
     let fields = receipt
         .as_object_mut()
         .context("the link outcome is not a JSON object")?;
-    if let Value::Object(grants) = moved.to_receipt() {
-        fields.extend(grants);
-    }
     fields.insert("grant_digest".to_owned(), json!(grant_digest));
     fields.insert("linked_key".to_owned(), json!(linked_key));
     fields.insert("linked_at".to_owned(), json!(linked_at));
@@ -2017,12 +2013,7 @@ pub(super) fn key_unlink(ctx: &HandlerContext<'_>) -> Result<Value> {
         &arguments.reason,
         lillux::time::unix_secs_now(),
     )?;
-    let moved = end_moved_enrolments(ctx)?;
-    let mut receipt = serde_json::to_value(outcome)?;
-    if let (Some(fields), Value::Object(grants)) = (receipt.as_object_mut(), moved.to_receipt()) {
-        fields.extend(grants);
-    }
-    Ok(receipt)
+    Ok(serde_json::to_value(outcome)?)
 }
 
 // ── Pinned principal records ─────────────────────────────────────────────

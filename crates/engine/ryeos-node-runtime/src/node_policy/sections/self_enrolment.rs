@@ -3,7 +3,7 @@
 //! how long the grant lives.
 //!
 //! The operator signs the section once. A key whose owner (a pinned principal
-//! record, a live key link or a succession lineage) is one of `principals`
+//! record or a succession lineage) is one of `principals`
 //! presents itself to the node, and the node writes an expiring grant carrying
 //! exactly `scopes`. Eligibility decides only whether the grant is written; the
 //! key's requests then run under the grant's scopes like any key's.
@@ -517,8 +517,8 @@ pub struct EnrolmentEvidence {
     pub owner: String,
     /// Digest of the node-policy generation the grant was issued under.
     pub policy_generation: String,
-    /// How the owner resolved: `solo`, `lineage:<root>`, `linked:<link id>`
-    /// or `record:<head digest>`.
+    /// How the owner resolved, as the owner graph's tagged form (it holds no
+    /// `|`).
     pub via: String,
 }
 
@@ -881,7 +881,10 @@ mod tests {
         let evidence = EnrolmentEvidence {
             owner: principal('c'),
             policy_generation: "d".repeat(64),
-            via: format!("linked:{}", "e".repeat(16)),
+            via: format!(
+                "{{\"kind\":\"record\",\"principal_head\":\"{}\"}}",
+                "e".repeat(16)
+            ),
         };
         assert_eq!(
             EnrolmentEvidence::parse(&evidence.to_granted_by()),

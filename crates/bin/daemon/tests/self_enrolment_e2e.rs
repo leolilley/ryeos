@@ -122,35 +122,40 @@ fn plant_policy(
     Ok(())
 }
 
-/// Join `added` to the operator's owner by a live key link.
-fn plant_link(
+/// Pin the operator's principal record with `added` joined to it by an
+/// `add_key` event, and with that key retired when `retired`. Pinned again with
+/// `retired` it is the operator's re-pin that moves the key's owner.
+fn pin_record(
     state_path: &Path,
     fixture: &FastFixture,
-    owner: &str,
     added: &SigningKey,
-) -> anyhow::Result<String> {
-    let entry = ryeos_engine::trust::pin_link_for_tests(
+    retired: bool,
+) -> anyhow::Result<()> {
+    use ryeos_engine::trust::PrincipalEventKind;
+    let mut events = vec![(PrincipalEventKind::AddKey, &fixture.user, added)];
+    if retired {
+        events.push((PrincipalEventKind::RetireKey, &fixture.user, added));
+    }
+    let record = ryeos_engine::trust::principal_record_for_tests(&fixture.user, &events);
+    ryeos_engine::trust::write_principal_pin(
         state_path,
         &fixture.node,
-        &fixture.user,
-        added,
-        owner,
-        86_400,
+        &record,
+        &lillux::sha256_hex(b"self-enrolment-e2e-pin"),
     )
-    .map_err(|error| anyhow::anyhow!("pin the link: {error}"))?;
-    Ok(entry.id)
+    .map_err(|error| anyhow::anyhow!("pin the principal record: {error}"))?;
+    Ok(())
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn self_enrolment_enrols_a_linked_key_and_ends_its_grant_when_the_link_is_withdrawn() {
+async fn self_enrolment_enrols_a_key_added_to_the_record_and_ends_its_grant_when_it_is_retired() {
     let laptop = SigningKey::from_bytes(&[101u8; 32]);
     let stranger = SigningKey::from_bytes(&[102u8; 32]);
-    let link_id = std::cell::RefCell::new(String::new());
     let (harness, fixture) = DaemonHarness::start_fast_with(
         |state_path, _user, fixture| {
             let owner = operator_owner(state_path, fixture)?;
             plant_policy(state_path, fixture, &owner, &[LIST_CAP])?;
-            *link_id.borrow_mut() = plant_link(state_path, fixture, &owner, &laptop)?;
+            pin_record(state_path, fixture, &laptop, false)?;
             Ok(())
         },
         |_| {},
@@ -197,7 +202,7 @@ async fn self_enrolment_enrols_a_linked_key_and_ends_its_grant_when_the_link_is_
             .exists()
     );
 
-    // The linked key enrols: exactly the policy's scopes, expiring soon.
+    // The key added to the record enrols: exactly the policy's scopes, expiring soon.
     let before = lillux::time::unix_secs_now();
     let (status, json) = body_of(enrol(&laptop, &laptop).send().await.unwrap()).await;
     assert_eq!(status, reqwest::StatusCode::OK, "{json}");
@@ -272,23 +277,15 @@ async fn self_enrolment_enrols_a_linked_key_and_ends_its_grant_when_the_link_is_
     assert_eq!(status, reqwest::StatusCode::FORBIDDEN, "{json}");
     assert_eq!(json["error_code"], NOT_ELIGIBLE, "{json}");
 
-    // Withdrawing the link moves the key's owner: the offline step that does
-    // it ends the enrolled grant in the same operation, and the key's next
+    // Re-pinning the record with the key retired moves its owner: the pin
+    // ends the enrolled grant in the same operation, and the key's next
     // request is refused.
     let node = ryeos_node_runtime::identity::NodeIdentity::load(
         &ryeos_engine::roots::RuntimeRoot::new(harness.state_path.clone()).node_signing_key_path(),
     )
     .unwrap();
     let operator_fp = fingerprint(&fixture.user);
-    ryeos_node::key_link::unlink_keys(
-        &harness.state_path,
-        &node,
-        &ryeos_node::key_link::UnlinkSelector::Id(link_id.borrow().clone()),
-        &format!("fp:{operator_fp}"),
-        "e2e unlink",
-        lillux::time::unix_secs_now(),
-    )
-    .unwrap();
+    pin_record(&harness.state_path, &fixture, &laptop, true).unwrap();
     let ended = ryeos_node::signer_grants::end_moved_enrolments(
         &harness.state_path,
         &authorized_keys_dir(&harness.state_path),

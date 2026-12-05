@@ -9,9 +9,9 @@
 //!
 //! A key is eligible when all of these hold, and every failure of any of them
 //! returns the same code, [`NOT_ELIGIBLE`], so the entry reveals nothing about
-//! who is listed, linked, retired or already holds a grant:
-//! - the policy is on, and the key's owner (a pinned record, a live link or a
-//!   lineage) is a principal the policy lists;
+//! who is listed, retired or already holds a grant:
+//! - the policy is on, and the key's owner (a pinned record or a lineage) is a
+//!   principal the policy lists;
 //! - the configured operator's own grant is current and still covers every
 //!   policy scope, and the scopes are within the node's host-class floor;
 //! - the key is not the node key, an authoring key or the configured operator;
@@ -156,13 +156,9 @@ struct Eligible {
 }
 
 fn via_text(via: &ryeos_engine::trust::OwnerVia) -> String {
-    use ryeos_engine::trust::OwnerVia;
-    match via {
-        OwnerVia::Solo => "solo".to_owned(),
-        OwnerVia::Lineage { root } => format!("lineage:{root}"),
-        OwnerVia::Linked { id } => format!("linked:{id}"),
-        OwnerVia::Record { principal_head } => format!("record:{principal_head}"),
-    }
+    // The owner graph's own tagged form, so the evidence names exactly how the
+    // owner resolved whatever ways the graph has. It holds no `|`.
+    serde_json::to_string(via).unwrap_or_else(|_| "unrepresentable".to_owned())
 }
 
 /// The scopes of the configured operator's own grant, when it is current.
@@ -744,6 +740,8 @@ mod tests {
         state: Arc<AppState>,
         operator: ryeos_node_runtime::identity::NodeIdentity,
         owner: String,
+        /// Keys added to the operator's pinned principal record, in order.
+        added: Vec<lillux::crypto::SigningKey>,
         _store: ryeos_app::test_support::TestStateStore,
         _tmp: tempfile::TempDir,
     }
@@ -822,6 +820,7 @@ mod tests {
             state: Arc::new(state),
             operator,
             owner,
+            added: Vec::new(),
         })
     }
 
@@ -829,28 +828,44 @@ mod tests {
         node_with(&[SCOPE], false).expect("the policy is admitted")
     }
 
-    /// Join `added` to the operator's owner by a live key link and rebuild the
-    /// state's owner graph from it.
-    fn link(node: &mut Node, added: &lillux::crypto::SigningKey) {
-        let state = Arc::get_mut(&mut node.state).expect("the state is not shared yet");
-        let entry = ryeos_engine::trust::pin_link_for_tests(
-            &state.config.app_root,
-            state.identity.signing_key(),
-            node.operator.signing_key(),
-            added,
-            &node.owner,
-            3_600,
+    /// The pinned principal-record entries of the node's app root.
+    fn pinned_records(node: &Node) -> Vec<ryeos_engine::trust::PrincipalPinEntry> {
+        ryeos_engine::trust::load_principal_pins(
+            &node.state.config.app_root,
+            node.state.identity.verifying_key(),
+        )
+        .unwrap()
+    }
+
+    /// Add `added` to the operator's principal record (an inception and one
+    /// `add_key` event per added key), pin the record, and rebuild the state's
+    /// owner graph from the pins.
+    fn add_to_record(node: &mut Node, added: &lillux::crypto::SigningKey) {
+        node.added.push(added.clone());
+        pin_record(node);
+    }
+
+    /// Pin the operator's record holding every added key.
+    fn pin_record(node: &mut Node) {
+        use ryeos_engine::trust::PrincipalEventKind;
+        let root = node.operator.signing_key().clone();
+        let events: Vec<_> = node
+            .added
+            .iter()
+            .map(|key| (PrincipalEventKind::AddKey, &root, key))
+            .collect();
+        let record = ryeos_engine::trust::principal_record_for_tests(&root, &events);
+        ryeos_engine::trust::write_principal_pin(
+            &node.state.config.app_root,
+            node.state.identity.signing_key(),
+            &record,
+            &"a".repeat(64),
         )
         .unwrap();
+        let pins = pinned_records(node);
+        let state = Arc::get_mut(&mut node.state).expect("the state is not shared yet");
         let engine = Arc::make_mut(&mut state.engine);
-        let links = engine
-            .trust_store
-            .succession()
-            .map(|graph| graph.links().cloned().collect::<Vec<_>>())
-            .unwrap_or_default();
-        let mut links = links;
-        links.push(entry);
-        engine.trust_store = engine.trust_store.clone().with_key_links(links);
+        engine.trust_store = engine.trust_store.clone().with_principal_records(pins);
     }
 
     fn caller(key: &lillux::crypto::SigningKey) -> HandlerContext {
@@ -885,10 +900,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn self_enrol_writes_exactly_the_policy_scopes_and_expiry_for_a_linked_key() {
+    async fn self_enrol_writes_exactly_the_policy_scopes_and_expiry_for_a_key_added_to_the_owners_record()
+     {
         let mut node = node();
         let laptop = key(81);
-        link(&mut node, &laptop);
+        add_to_record(&mut node, &laptop);
         let before = lillux::time::unix_secs_now();
 
         let response = handle(request(&laptop), caller(&laptop), node.state.clone())
@@ -905,7 +921,7 @@ mod tests {
         assert!(expires >= before + LIFETIME && expires <= before + LIFETIME + 60);
         let evidence = EnrolmentEvidence::parse(&grant.granted_by).expect("evidence is recorded");
         assert_eq!(evidence.owner, node.owner);
-        assert!(evidence.via.starts_with("linked:"), "{}", evidence.via);
+        assert!(evidence.via.contains("\"record\""), "{}", evidence.via);
         assert_eq!(
             evidence.policy_generation,
             node.state.node_policy.generation_digest()
@@ -941,10 +957,10 @@ mod tests {
             assert_eq!(code_of(error), NOT_ELIGIBLE);
         }
 
-        // A linked key signing a request that names another key.
-        let linked = key(83);
-        link(&mut node, &linked);
-        let error = handle(request(&stranger), caller(&linked), node.state.clone())
+        // A key of the record signing a request that names another key.
+        let member_key = key(83);
+        add_to_record(&mut node, &member_key);
+        let error = handle(request(&stranger), caller(&member_key), node.state.clone())
             .await
             .unwrap_err();
         assert_eq!(code_of(error), NOT_ELIGIBLE);
@@ -956,8 +972,9 @@ mod tests {
         let mut node = node();
         let authoring = key(84);
         let retired = key(85);
-        link(&mut node, &authoring);
-        link(&mut node, &retired);
+        add_to_record(&mut node, &authoring);
+        add_to_record(&mut node, &retired);
+        let pins = pinned_records(&node);
         {
             let state = Arc::get_mut(&mut node.state).unwrap();
             let engine = Arc::make_mut(&mut state.engine);
@@ -977,18 +994,13 @@ mod tests {
                     ryeos_engine::trust::SignerStatus::Retired,
                 ),
             ];
-            let links = engine
-                .trust_store
-                .succession()
-                .map(|graph| graph.links().cloned().collect::<Vec<_>>())
-                .unwrap_or_default();
             engine.trust_store = ryeos_engine::trust::TrustStore::from_registry(
                 *state.identity.verifying_key(),
                 records,
             )
             .unwrap()
             .with_succession_chain(&[])
-            .with_key_links(links);
+            .with_principal_records(pins);
         }
         for refused in [&authoring, &retired] {
             let error = handle(request(refused), caller(refused), node.state.clone())
@@ -1003,7 +1015,7 @@ mod tests {
     async fn self_enrol_refuses_when_the_operators_grant_is_gone() {
         let mut node = node();
         let laptop = key(86);
-        link(&mut node, &laptop);
+        add_to_record(&mut node, &laptop);
         std::fs::remove_file(
             node.state
                 .config
@@ -1021,7 +1033,7 @@ mod tests {
     async fn self_enrol_is_off_when_the_policy_was_never_admitted() {
         let mut node = node();
         let laptop = key(87);
-        link(&mut node, &laptop);
+        add_to_record(&mut node, &laptop);
         let state = Arc::get_mut(&mut node.state).unwrap();
         state.extensions = Arc::new(ryeos_app::extension_state::ExtensionState::new());
         let error = handle(request(&laptop), caller(&laptop), node.state.clone())
@@ -1034,7 +1046,7 @@ mod tests {
     async fn self_enrol_renew_rechecks_eligibility_and_waits_for_the_window() {
         let mut node = node();
         let laptop = key(88);
-        link(&mut node, &laptop);
+        add_to_record(&mut node, &laptop);
         handle(request(&laptop), caller(&laptop), node.state.clone())
             .await
             .unwrap();
@@ -1079,12 +1091,15 @@ mod tests {
         };
         assert!(expires >= before + LIFETIME && expires <= before + LIFETIME + 60);
 
-        // The renewal judges eligibility again: once the key's link is gone
+        // The renewal judges eligibility again: once the key's record is gone
         // from the owner graph the same request is refused.
         {
             let state = Arc::get_mut(&mut node.state).unwrap();
             let engine = Arc::make_mut(&mut state.engine);
-            engine.trust_store = engine.trust_store.clone().with_key_links(Vec::new());
+            engine.trust_store = engine
+                .trust_store
+                .clone()
+                .with_principal_records(Vec::new());
         }
         let existing = grant_of(&node, &laptop).unwrap();
         let near_end = GrantTerms {
@@ -1119,8 +1134,8 @@ mod tests {
         let mut node = node();
         let laptop = key(89);
         let phone = key(90);
-        link(&mut node, &laptop);
-        link(&mut node, &phone);
+        add_to_record(&mut node, &laptop);
+        add_to_record(&mut node, &phone);
         handle(request(&laptop), caller(&laptop), node.state.clone())
             .await
             .unwrap();
@@ -1192,10 +1207,10 @@ mod tests {
     }
 
     /// Make the operator's owner a member of class `guest` whose ceiling is
-    /// `ceiling`, by an admitted key linked into that owner.
+    /// `ceiling`, by an admitted key added to that owner's record.
     fn make_member_owner(node: &mut Node, ceiling: &[&str]) {
         let member = key(110);
-        link(node, &member);
+        add_to_record(node, &member);
         set_member_ceiling(node, ceiling);
         crate::test_support::admit_key_into_class(&node.state, &member, "guest", &[SCOPE]);
     }
@@ -1209,7 +1224,7 @@ mod tests {
     async fn self_enrol_refuses_when_the_owners_member_class_ceiling_is_below_the_scopes() {
         let mut node = node();
         let laptop = key(111);
-        link(&mut node, &laptop);
+        add_to_record(&mut node, &laptop);
         make_member_owner(&mut node, &["ryeos.fetch.item.*"]);
         let error = handle(request(&laptop), caller(&laptop), node.state.clone())
             .await
@@ -1222,7 +1237,7 @@ mod tests {
     async fn self_enrol_refuses_when_the_membership_policy_is_missing_from_the_snapshot() {
         let mut node = node();
         let laptop = key(114);
-        link(&mut node, &laptop);
+        add_to_record(&mut node, &laptop);
         {
             let state = Arc::get_mut(&mut node.state).unwrap();
             state.node_policy = Arc::new(
@@ -1241,7 +1256,7 @@ mod tests {
     async fn self_enrol_a_former_member_keeps_its_class_ceiling_after_its_admission_is_revoked() {
         let mut node = node();
         let laptop = key(115);
-        link(&mut node, &laptop);
+        add_to_record(&mut node, &laptop);
         make_member_owner(&mut node, &["ryeos.fetch.item.*"]);
         // The member's admission grant is revoked and removed.
         let member = key(110);
@@ -1266,7 +1281,7 @@ mod tests {
     async fn self_enrol_an_unreadable_admission_record_refuses_eligibility() {
         let mut node = node();
         let laptop = key(116);
-        link(&mut node, &laptop);
+        add_to_record(&mut node, &laptop);
         let dir =
             ryeos_node_runtime::admission_token::admission_members_dir(&node.state.config.app_root);
         std::fs::create_dir_all(&dir).unwrap();
@@ -1336,7 +1351,7 @@ mod tests {
     async fn self_enrol_enrols_a_member_owners_key_when_the_scopes_are_within_the_ceiling() {
         let mut node = node();
         let laptop = key(112);
-        link(&mut node, &laptop);
+        add_to_record(&mut node, &laptop);
         make_member_owner(&mut node, &[SCOPE]);
         handle(request(&laptop), caller(&laptop), node.state.clone())
             .await
@@ -1348,7 +1363,7 @@ mod tests {
     async fn self_enrol_renew_refuses_when_the_member_class_ceiling_no_longer_covers_the_scopes() {
         let mut node = node();
         let laptop = key(113);
-        link(&mut node, &laptop);
+        add_to_record(&mut node, &laptop);
         make_member_owner(&mut node, &[SCOPE]);
         handle(request(&laptop), caller(&laptop), node.state.clone())
             .await
