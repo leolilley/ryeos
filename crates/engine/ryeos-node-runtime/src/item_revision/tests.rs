@@ -5,13 +5,13 @@ struct Fixture {
     project: tempfile::TempDir,
     app_root: tempfile::TempDir,
     node: NodeIdentity,
-    authoring: SigningKey,
-    operator: SigningKey,
+    authoring: Ed25519SigningKey,
+    operator: Ed25519SigningKey,
     trust: TrustStore,
 }
 
-fn key(seed: u8) -> SigningKey {
-    SigningKey::from_bytes(&[seed; 32])
+fn key(seed: u8) -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[seed; 32])
 }
 
 fn fixture() -> Fixture {
@@ -38,12 +38,12 @@ fn fixture() -> Fixture {
     }
 }
 
-fn trust_with(node: &NodeIdentity, keys: &[(&SigningKey, SignerRole)]) -> TrustStore {
+fn trust_with(node: &NodeIdentity, keys: &[(&Ed25519SigningKey, SignerRole)]) -> TrustStore {
     let records = keys
         .iter()
         .map(|(key, role)| {
             SignerRecord::new(
-                &key.verifying_key(),
+                &key.public_key(),
                 "test",
                 *role,
                 match role {
@@ -54,7 +54,7 @@ fn trust_with(node: &NodeIdentity, keys: &[(&SigningKey, SignerRole)]) -> TrustS
             )
         })
         .collect();
-    TrustStore::from_registry(*node.verifying_key(), records).unwrap()
+    TrustStore::from_registry(node.verifying_key().clone(), records).unwrap()
 }
 
 impl Fixture {
@@ -71,7 +71,12 @@ impl Fixture {
     }
 
     /// Write `content` as the item file and record it, signed by `signer`.
-    fn change(&self, signer: &SigningKey, role: ActorRole, content: Option<&str>) -> Recorded {
+    fn change(
+        &self,
+        signer: &Ed25519SigningKey,
+        role: ActorRole,
+        content: Option<&str>,
+    ) -> Recorded {
         let item = ChainItem::parse("directive:greet").unwrap();
         let path = self.item_directory().join("greet.yaml");
         let before = std::fs::read(&path).ok();
@@ -180,7 +185,7 @@ fn author_upsert_and_remove_chain_by_digest() {
         Some(
             format!(
                 "fp:{}",
-                lillux::signature::compute_fingerprint(&f.authoring.verifying_key())
+                ryeos_engine::trust::compute_fingerprint(&f.authoring.public_key())
             )
             .as_str()
         )

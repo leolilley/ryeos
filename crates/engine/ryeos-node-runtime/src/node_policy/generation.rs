@@ -1049,7 +1049,7 @@ pub fn load_signed_policy_member(
     let directory = lillux::PinnedDirectory::open(&policy_directory(app_root))?
         .context("node has no explicit signed policy generation")?;
     let trust_store =
-        ryeos_engine::trust::TrustStore::from_registry(*node.verifying_key(), Vec::new())
+        ryeos_engine::trust::TrustStore::from_registry(node.verifying_key().clone(), Vec::new())
             .context("build the node-key trust root")?;
     let mut bodies = read_signed_policy_bodies(&directory, &trust_store)?;
     bodies
@@ -1575,7 +1575,8 @@ mod tests {
         let identity_path = node.join("identity/private_key.pem");
         std::fs::create_dir_all(identity_path.parent().unwrap()).unwrap();
         let identity = NodeIdentity::create(&identity_path).unwrap();
-        let trust = TrustStore::from_registry(*identity.verifying_key(), Vec::new()).unwrap();
+        let trust =
+            TrustStore::from_registry(identity.verifying_key().clone(), Vec::new()).unwrap();
         let directory = policy_directory(root.path());
         std::fs::create_dir_all(&directory).unwrap();
         let profile_path = ryeos_engine::test_support::workspace_root()
@@ -1716,7 +1717,8 @@ mod tests {
                 .join("node/identity/private_key.pem");
             std::fs::create_dir_all(identity_path.parent().unwrap()).unwrap();
             let identity = NodeIdentity::create(&identity_path).unwrap();
-            let trust = TrustStore::from_registry(*identity.verifying_key(), Vec::new()).unwrap();
+            let trust =
+                TrustStore::from_registry(identity.verifying_key().clone(), Vec::new()).unwrap();
             let table = NodePolicyTable::new();
             let profile = authored_profile("standard")
                 .for_host_class("local")

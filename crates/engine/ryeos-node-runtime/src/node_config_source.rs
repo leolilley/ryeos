@@ -210,7 +210,9 @@ pub fn verify_and_parse_in_space(
         .get(&signer_fingerprint)
         .context("verified node-config signer disappeared from trust store")?
         .verifying_key
-        .to_bytes();
+        .raw_bytes()
+        .try_into()
+        .context("verified node-config signer key is not 32 bytes")?;
 
     let body_str = strip_signature(content);
     let body: Value = serde_yaml::from_str(&body_str)

@@ -12,7 +12,7 @@
 use std::path::{Path, PathBuf};
 
 use base64::Engine as _;
-use lillux::crypto::{KeyAlgorithm, PublicKey, TaggedSignature, VerifyingKey};
+use lillux::crypto::{KeyAlgorithm, PublicKey, TaggedSignature};
 use ryeos_engine::roots::RuntimeRoot;
 use ryeos_engine::trust::{SignerRole, load_node_verifying_key, load_signer_records, signers_dir};
 
@@ -60,7 +60,7 @@ impl OperatorIdentityError {
 /// public key, never a signing key.
 #[derive(Debug, Clone)]
 pub struct OperatorPublicIdentity {
-    verifying_key: VerifyingKey,
+    verifying_key: PublicKey,
     fingerprint: String,
 }
 
@@ -115,8 +115,7 @@ impl OperatorPublicIdentity {
 
         let canonical = lillux::canonical_json(&document)
             .map_err(|error| invalid(format!("cannot canonicalize: {error}")))?;
-        PublicKey::from_ed25519(verifying_key)
-            .map_err(|error| not_pinned(format!("{}: {error}", error.code())))?
+        verifying_key
             .verify_tagged(canonical.as_bytes(), &signature)
             .map_err(|_| OperatorIdentityError::GenesisSignatureInvalid {
                 path: genesis_path.clone(),
@@ -146,7 +145,7 @@ impl OperatorPublicIdentity {
         self.principal_id() == key
     }
 
-    pub fn verifying_key(&self) -> &VerifyingKey {
+    pub fn verifying_key(&self) -> &PublicKey {
         &self.verifying_key
     }
 }
@@ -175,8 +174,11 @@ pub mod test_support {
     }
 
     /// Write the genesis naming `fingerprint`, signed by `signer`.
-    pub fn write_genesis(app_root: &Path, fingerprint: &str, signer: &lillux::crypto::SigningKey) {
-        use lillux::crypto::Signer as _;
+    pub fn write_genesis(
+        app_root: &Path,
+        fingerprint: &str,
+        signer: &lillux::crypto::Ed25519SigningKey,
+    ) {
         let runtime = RuntimeRoot::new(app_root.to_path_buf());
         let mut genesis = serde_json::json!({
             "schema": GENESIS_SCHEMA,
@@ -188,7 +190,7 @@ pub mod test_support {
         let signature = signer.sign(canonical.as_bytes());
         genesis["signature"] = serde_json::Value::String(format!(
             "ed25519:{}",
-            base64::engine::general_purpose::STANDARD.encode(signature.to_bytes())
+            base64::engine::general_purpose::STANDARD.encode(signature.as_bytes())
         ));
         let path = runtime.operator_genesis_path();
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -203,13 +205,13 @@ pub mod test_support {
     /// [`write_operator_records`] for bare keys.
     pub fn write_operator_records_for_key(
         app_root: &Path,
-        node_key: &lillux::crypto::SigningKey,
-        operator_key: &lillux::crypto::SigningKey,
+        node_key: &lillux::crypto::Ed25519SigningKey,
+        operator_key: &lillux::crypto::Ed25519SigningKey,
     ) {
-        let verifying = operator_key.verifying_key();
+        let verifying = operator_key.public_key();
         write_genesis(
             app_root,
-            &lillux::sha256_hex(verifying.as_bytes()),
+            &lillux::sha256_hex(verifying.raw_bytes()),
             operator_key,
         );
         ryeos_engine::test_support::pin_signer_with_node_key(
