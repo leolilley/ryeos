@@ -84,7 +84,21 @@ fn require_active_operator(
 /// key from here and passes it down; no signing code reads a key path of its
 /// own. This is defence in depth and does not hide a readable key file from a
 /// process of the same OS user on a host that does not enclose its jobs.
-pub fn load_operator_signing_key(app_root: &Path) -> Result<lillux::crypto::SigningKey, CliError> {
+///
+/// One password prompt names `targets` and their count; the key is bound to
+/// `cap` signatures, each journalled before it is made. The guard ends the
+/// consent when dropped, so keep it with the key.
+pub fn load_operator_signing_key(
+    app_root: &Path,
+    targets: &[String],
+    cap: usize,
+) -> Result<
+    (
+        lillux::crypto::SigningKey,
+        lillux::item_signing::ConsentGuard,
+    ),
+    CliError,
+> {
     let path = client_signing_key_path(app_root)?;
     let unreadable = |error: anyhow::Error| {
         refusal(format!(
@@ -92,7 +106,8 @@ pub fn load_operator_signing_key(app_root: &Path) -> Result<lillux::crypto::Sign
             path.display()
         ))
     };
-    let key = crate::person_key::fresh_item_signing_key(&path).map_err(unreadable)?;
+    let (key, consent) =
+        crate::person_key::consented_item_signing_key(&path, targets, cap).map_err(unreadable)?;
     let trust = TrustStore::load_node_registry(app_root).map_err(|error| {
         refusal(format!(
             "operator_key_required: the node's signer registry cannot be read to check the \
@@ -100,7 +115,7 @@ pub fn load_operator_signing_key(app_root: &Path) -> Result<lillux::crypto::Sign
         ))
     })?;
     require_active_operator(&key, &trust)?;
-    Ok(key)
+    Ok((key, consent))
 }
 
 #[cfg(test)]

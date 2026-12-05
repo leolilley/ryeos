@@ -181,6 +181,22 @@ const DEFAULT_DELEGATION_LIFETIME_SECS: u64 = 8 * 60 * 60;
 /// Sign a bounded delegation with the caller's own key and hand it to the
 /// node. The node supplies the identities of both parties; the key never
 /// leaves this process.
+/// The signature cap for an invocation whose item count is not known from its
+/// arguments (a bundle tree, a glob): the prompt says so, and the cap is a
+/// ceiling rather than an exact count.
+const ITEM_SIGNING_OPEN_CAP: usize = 100_000;
+
+/// The consent for `sign` over `item_refs`: an exact ref signs once, so the
+/// cap is the count; a glob can expand to any number of items, so it takes the
+/// open ceiling and the prompt names the glob.
+fn item_signing_consent(item_refs: &[String]) -> (usize, Vec<String>) {
+    if item_refs.iter().any(|item| item.contains('*')) {
+        (ITEM_SIGNING_OPEN_CAP, item_refs.to_vec())
+    } else {
+        (item_refs.len(), item_refs.to_vec())
+    }
+}
+
 pub(crate) async fn remote_delegate(
     app_root: &Path,
     parameters: &Value,
@@ -353,8 +369,14 @@ pub(crate) async fn endorse_items(
     } else {
         let app_root = app_root.to_path_buf();
         let project = project.clone();
-        let signing_key = crate::client_key::load_operator_signing_key(&app_root)?;
+        let targets: Vec<String> = items.clone();
+        let (signing_key, consent) = crate::client_key::load_operator_signing_key(
+            &app_root,
+            &targets,
+            ITEM_SIGNING_OPEN_CAP,
+        )?;
         tokio::task::spawn_blocking(move || {
+            let _consent = consent;
             ryeos_core_tools::actions::endorse::describe_project_items(
                 &app_root,
                 &items,
@@ -704,8 +726,11 @@ pub(crate) async fn sign_items(app_root: &Path, parameters: &Value) -> Result<Va
     let app_root_for_announce = app_root.to_path_buf();
     let project_path_for_announce = params.project_path.clone();
     let app_root = app_root.to_path_buf();
-    let signing_key = crate::client_key::load_operator_signing_key(&app_root)?;
+    let (cap, targets) = item_signing_consent(&params.item_refs);
+    let (signing_key, consent) =
+        crate::client_key::load_operator_signing_key(&app_root, &targets, cap)?;
     let report = tokio::task::spawn_blocking(move || {
+        let _consent = consent;
         ryeos_core_tools::actions::sign::run_sign_batch(
             &app_root,
             &params.item_refs,
@@ -778,8 +803,11 @@ pub(crate) async fn bundle_sign(app_root: &Path, parameters: &Value) -> Result<V
     let mut registry_roots = params.registry_roots;
     registry_roots.extend(params.registry_root);
     let app_root = app_root.to_path_buf();
-    let signing_key = crate::client_key::load_operator_signing_key(&app_root)?;
+    let targets = vec![format!("every item under {}", params.source.display())];
+    let (signing_key, consent) =
+        crate::client_key::load_operator_signing_key(&app_root, &targets, ITEM_SIGNING_OPEN_CAP)?;
     let report = tokio::task::spawn_blocking(move || {
+        let _consent = consent;
         ryeos_core_tools::actions::sign_bundle::run_bundle_sign(
             &app_root,
             &params.source,
@@ -809,8 +837,13 @@ pub(crate) async fn item_remove(app_root: &Path, parameters: &Value) -> Result<V
     let app_root_for_announce = app_root.to_path_buf();
     let project_path = params.project_path.clone();
     let app_root = app_root.to_path_buf();
-    let signing_key = crate::client_key::load_operator_signing_key(&app_root)?;
+    let (signing_key, consent) = crate::client_key::load_operator_signing_key(
+        &app_root,
+        std::slice::from_ref(&params.item_ref),
+        1,
+    )?;
     let report = tokio::task::spawn_blocking(move || {
+        let _consent = consent;
         ryeos_core_tools::actions::revision::run_item_remove(
             &app_root,
             &params.item_ref,
@@ -854,8 +887,13 @@ pub(crate) async fn content_pin(app_root: &Path, parameters: &Value) -> Result<V
     let params: ContentPinParameters = serde_json::from_value(parameters.clone())
         .map_err(|error| local(format!("content pin parameters are invalid: {error}")))?;
     let app_root = app_root.to_path_buf();
-    let signing_key = crate::client_key::load_operator_signing_key(&app_root)?;
+    let (signing_key, consent) = crate::client_key::load_operator_signing_key(
+        &app_root,
+        std::slice::from_ref(&params.item_ref),
+        1,
+    )?;
     let report = tokio::task::spawn_blocking(move || {
+        let _consent = consent;
         ryeos_core_tools::actions::content_pin::run_content_pin(
             &app_root,
             &params.item_ref,

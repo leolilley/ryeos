@@ -42,6 +42,27 @@ pub fn fresh_item_signing_key(path: &Path) -> Result<lillux::crypto::SigningKey>
     .map_err(anyhow::Error::from)
 }
 
+/// The signing key for an item-signing invocation, after one prompt that names
+/// the count and the targets. The key is bound to a consent of `cap`
+/// signatures: each is journalled and synced before it is made, and the one
+/// after the cap is refused `item_signing_over_consented_count`. Keep the guard
+/// alive while the key signs.
+pub fn consented_item_signing_key(
+    path: &Path,
+    targets: &[String],
+    cap: usize,
+) -> Result<(
+    lillux::crypto::SigningKey,
+    lillux::item_signing::ConsentGuard,
+)> {
+    if ryeos_client_transport::signing::agent_only_requested() {
+        anyhow::bail!(
+            "wallet_agent_required: item signing asks for the password itself and cannot run in an agent-only mode"
+        );
+    }
+    lillux::item_signing::consented_item_signing_key_at_terminal(path, targets, cap)
+}
+
 /// A person key as an offline-operation request signer.
 pub struct PersonRequestSigner(pub PersonSigner);
 

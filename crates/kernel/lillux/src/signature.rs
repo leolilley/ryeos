@@ -65,6 +65,13 @@ pub fn sign_content_at_with_options(
         None => rest.to_owned(),
     };
     let hash = content_hash(&signed_content);
+    if let Err(refusal) =
+        crate::item_signing::before_item_signature(&signing_key.verifying_key(), &hash)
+    {
+        // A refused item signature is never made; the envelope signer has no
+        // error channel, so the refusal stops the command.
+        panic!("{refusal}");
+    }
     let signature: ed25519_dalek::Signature = signing_key.sign(hash.as_bytes());
     let sig_b64 = base64::engine::general_purpose::STANDARD.encode(signature.to_bytes());
     let fp = compute_fingerprint(&signing_key.verifying_key());
@@ -164,6 +171,11 @@ pub fn sign_content_bounded(
     // written below, and the final String checks the complete UTF-8 encoding.
     let mut output = unsafe { output.assume_init() };
     let hash = fixed_hex_digest(body.as_bytes());
+    if let Ok(text) = std::str::from_utf8(&hash)
+        && crate::item_signing::before_item_signature(&signing_key.verifying_key(), text).is_err()
+    {
+        return Err("item_signing_refused");
+    }
     let signature = signing_key.sign(&hash);
     let mut encoded = [0; 88];
     let encoded_len = base64::engine::general_purpose::STANDARD

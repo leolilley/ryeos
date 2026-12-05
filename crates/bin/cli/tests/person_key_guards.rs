@@ -111,8 +111,15 @@ fn the_cli_never_loads_a_person_key_directly_and_item_signing_has_a_closed_calle
     assert_eq!(
         files_containing("crates/bin/cli/src", &fresh),
         [
-            "crates/bin/cli/src/client_key.rs",
             "crates/bin/cli/src/lifecycle_trust.rs",
+            "crates/bin/cli/src/person_key.rs",
+        ]
+    );
+    let consented = ["consented_item_signing", "_key("].concat();
+    assert_eq!(
+        files_containing("crates/bin/cli/src", &consented),
+        [
+            "crates/bin/cli/src/client_key.rs",
             "crates/bin/cli/src/person_key.rs",
         ]
     );
