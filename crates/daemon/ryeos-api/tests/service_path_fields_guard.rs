@@ -375,6 +375,20 @@ const CLASSIFIED: &[(&str, &str, Class, &str, &str)] = &[
         "was_granted_by(",
     ),
     (
+        "identity/self-enrol",
+        "public_key",
+        Class::OwnerFiltered,
+        "crates/daemon/ryeos-api/src/handlers/self_enrol.rs",
+        "owner_for(",
+    ),
+    (
+        "identity/self-enrol-renew",
+        "public_key",
+        Class::OwnerFiltered,
+        "crates/daemon/ryeos-api/src/handlers/self_enrol.rs",
+        "owner_for(",
+    ),
+    (
         "items/effective",
         "project_path",
         Class::Admitted,
