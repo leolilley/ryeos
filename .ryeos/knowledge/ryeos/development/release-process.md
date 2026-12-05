@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T02:12:40Z:b4ae5f8811f7f60cca767a6f4faf21a14c42cbb38a7baab5e7eab4bc86830a81:DQ9uW305M7+Ta6mpHq5IhUD9ptWXdseHdD22dsTmAm5AAUUXH/Ec7irmTGa69DPaj/2plNPWhvoydHIML7W7Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-05T03:12:37Z:85e395fb058c231e545a4d5de0bd20467a7af81dc41a10f1aba96fbb53ef2306:eGgiAC9aAamj5JmVku7+dC7t3VkQRelaiD1YgWnxR9iYgy9ljvBm1XdBt/mzjm5YkZ9vyhFEaiVdqH4ox+b2BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "release-process"
@@ -389,7 +389,6 @@ GitHub release assets:
 GHCR image tags:
   ghcr.io/leolilley/ryeos-standard:$new
   ghcr.io/leolilley/ryeos-central-host:$new
-  ghcr.io/leolilley/ryeos-local-inference:$new
   ghcr.io/leolilley/ryeos-hosted-workflow:$new
 ```
 
@@ -401,7 +400,7 @@ without recompiling ryeos. The workload-client archive carries canonical build
 testimony both as a sidecar and embedded in the executable; recovery verifies
 their exact equality against the tagged release coordinate. The workflow checks
 provenance and SBOM attestations, verifies keyless signatures, promotes the
-immutable version tags, and only then advances all four `latest` tags. Runtime
+immutable version tags, and only then advances all three `latest` tags. Runtime
 qualification is separate and non-gating. Verify the immutable tags, release
 assets, and successful publication workflow run; do not use the mutable tags as
 the release identity.
