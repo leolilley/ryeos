@@ -3746,9 +3746,24 @@ mod tests {
             .release_after_attachment()
             .unwrap()
             .wait();
+        // What the enclosing cgroup holds, so a failure says whether its
+        // limit was in force at all.
+        let parent_path = std::path::PathBuf::from(
+            std::env::var_os("LILLUX_TEST_CGROUP_PARENT").expect("the disposable delegation"),
+        );
+        let parent_control = |name: &str| {
+            std::fs::read_to_string(parent_path.join(name))
+                .unwrap_or_else(|error| format!("<{name}: {error}>"))
+        };
         assert!(
             !completed.success,
-            "the allocating job must not finish normally: {}",
+            "the allocating job must not finish normally under the parent's limit: \
+             parent {} memory.max={} memory.events={:?} subtree_control={:?}; job stdout={} stderr={}",
+            parent_path.display(),
+            parent_control("memory.max").trim(),
+            parent_control("memory.events"),
+            parent_control("cgroup.subtree_control").trim(),
+            completed.stdout.trim(),
             completed.stderr
         );
 
